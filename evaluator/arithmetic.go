@@ -29,7 +29,7 @@ func evalArithmeticCall(name string, args []ast.Expression, env *object.Environm
 	operands := make([]*big.Int, 2)
 	for i, arg := range args {
 		value := Eval(arg, env)
-		if isError(value) {
+		if isAbrupt(value) {
 			return value, true
 		}
 		integer, isInt := value.(*object.Integer)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/callgraph"
 )
 
 // The program's call graph (docs/notes/optimizer-search-2026-09.md "An
@@ -164,7 +165,12 @@ func (g *CallGraph) Reachable() map[string]bool {
 // realization, or a callee of a body left to the C backend is reached all
 // the same.
 func (g *CallGraph) EntryReachable() map[string]bool {
-	entry := g.Nodes["main"]
+	return g.ReachableFromEntry("main")
+}
+
+// ReachableFromEntry includes the selected process entry and every kernel.
+func (g *CallGraph) ReachableFromEntry(name string) map[string]bool {
+	entry := g.Nodes[name]
 	if entry == nil {
 		return nil
 	}
@@ -207,57 +213,56 @@ func (g *CallGraph) Unreachable() []string {
 // sorted; a component of more than one member, or one calling itself, is
 // recursion.
 func (g *CallGraph) Components() [][]string {
-	// Tarjan's algorithm over the function nodes; the root is left out.
-	index := map[string]int{}
-	low := map[string]int{}
-	onStack := map[string]bool{}
-	var stack []string
-	var components [][]string
-	next := 0
-	var strong func(name string)
-	strong = func(name string) {
-		index[name] = next
-		low[name] = next
-		next++
-		stack = append(stack, name)
-		onStack[name] = true
-		for _, e := range g.Nodes[name].Out {
-			callee := e.Callee.Name
-			if _, visited := index[callee]; !visited {
-				strong(callee)
-				if low[callee] < low[name] {
-					low[name] = low[callee]
-				}
-			} else if onStack[callee] && index[callee] < low[name] {
-				low[name] = index[callee]
-			}
-		}
-		if low[name] == index[name] {
-			var component []string
-			for {
-				top := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				onStack[top] = false
-				component = append(component, top)
-				if top == name {
-					break
-				}
-			}
-			sort.Strings(component)
-			components = append(components, component)
-		}
-	}
 	names := make([]string, 0, len(g.Nodes))
 	for name := range g.Nodes {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		if _, visited := index[name]; !visited {
-			strong(name)
-		}
+	components := callgraph.Components(names, func(name string) []*CallEdge { return g.Nodes[name].Out },
+		func(edge *CallEdge) string { return edge.Callee.Name })
+	for _, members := range components {
+		sort.Strings(members)
 	}
 	return components
+}
+
+// MutualGroups indexes the multi-function components by member. An entry
+// shares the component's sorted list with the other members.
+func (g *CallGraph) MutualGroups() map[string][]string {
+	groups := make(map[string][]string, len(g.Nodes))
+	for _, component := range g.Components() {
+		if len(component) > 1 {
+			for _, name := range component {
+				groups[name] = component
+			}
+		}
+	}
+	return groups
+}
+
+// SiblingTargets includes the members of each recursive group and direct
+// entry wrappers whose entire result is a call to one member. A singleton
+// names an entry target, never a recursive component.
+func (g *CallGraph) SiblingTargets() map[string][]string {
+	targets := g.MutualGroups()
+	for name, node := range g.Nodes {
+		if len(targets[name]) != 0 {
+			continue
+		}
+		body := node.Fn.Body
+		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil && len(block.Block.Statements) == 1 {
+			body = block.Result()
+		}
+		call, ok := body.(*ast.InvocationExpression)
+		if !ok || call.ResolvedMethod != "" {
+			continue
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if ok && len(targets[id.Value]) > 1 {
+			targets[name] = []string{id.Value}
+		}
+	}
+	return targets
 }
 
 // Recursive reports the functions in a cycle of the graph.

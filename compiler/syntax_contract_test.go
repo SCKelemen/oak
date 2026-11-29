@@ -22,6 +22,14 @@ const (
 )
 
 var syntaxContracts = map[string]syntaxContract{
+	"functions/verified_tail_dispatch.exit42.oak":         {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md recursive tail dispatch"},
+	"functions/verified_framed_tail_entry.exit42.oak":     {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md framed tail transfers"},
+	"functions/verified_tail_register_shuffle.exit42.oak": {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md sibling argument forwarding"},
+
+	"arrays/indexed_read.exit42.oak":                 {Status: syntaxCanonical, Spec: "50-borrowing.md fixed array indexing"},
+	"arrays/indexed_store.exit42.oak":                {Status: syntaxCanonical, Spec: "50-borrowing.md fixed array indexing"},
+	"arrays/length_evaluates_argument.exit42.oak":    {Status: syntaxCanonical, Spec: "20-types.md fixed arrays, 50-borrowing.md views"},
+	"control/nested_assignment.exit42.oak":           {Status: syntaxCanonical, Spec: "10-syntax.md conditional expressions and block values"},
 	"declarations/typed.exit42.oak":                  {Status: syntaxCanonical, Spec: "10-syntax.md §2"},
 	"declarations/inferred_or.exit42.oak":            {Status: syntaxCanonical, Spec: "10-syntax.md §§2,3b"},
 	"declarations/inferred.exit42.oak":               {Status: syntaxCanonical, Spec: "10-syntax.md §2"},
@@ -32,9 +40,12 @@ var syntaxContracts = map[string]syntaxContract{
 	"functions/declaration_arrow.exit42.oak":         {Status: syntaxCanonical, Spec: "10-syntax.md §3"},
 	"functions/colonless.exit42.oak":                 {Status: syntaxCanonical, Spec: "10-syntax.md §3"},
 	"functions/fn_form.exit42.oak":                   {Status: syntaxCanonical, Spec: "10-syntax.md §3"},
+	"functions/deep_tail_calls.exit42.oak":           {Status: syntaxCanonical, Spec: "10-syntax.md §3, 85-discipline.md tail recursion"},
+	"functions/verified_tail_entry.exit42.oak":       {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md recursive tail transfers"},
 	"functions/layout_body.exit42.oak":               {Status: syntaxCanonical, Spec: "10-syntax.md §4"},
 	"functions/variadic.exit42.oak":                  {Status: syntaxCanonical, Spec: "10-syntax.md §3 variadic"},
 	"functions/generic_declaration.exit42.oak":       {Status: syntaxCanonical, Spec: "20-types.md §11.2"},
+	"functions/generic_optional.exit42.oak":          {Status: syntaxCanonical, Spec: "20-types.md §11.2, 75-standard-library.md core types"},
 	"functions/function_literal.parse.oak":           {Status: syntaxCompatibility, Spec: "05-ergonomics-and-cost.md closure direction", NoNativeReason: "captureless function literals are accepted but C function-literal emission is not the canonical function-value surface", CompatibilityNote: "accepted parser surface pending an explicit literal syntax decision"},
 	"matching/positional_inline.exit42.oak":          {Status: syntaxCanonical, Spec: "10-syntax.md §3a"},
 	"matching/pattern_fat_arrow.exit42.oak":          {Status: syntaxCanonical, Spec: "10-syntax.md §7"},
@@ -60,6 +71,8 @@ var syntaxContracts = map[string]syntaxContract{
 	"arrays/slice_all.exit42.oak":                    {Status: syntaxCanonical, Spec: "50-borrowing.md"},
 	"arrays/typed_literal_legacy.parse.oak":          {Status: syntaxCompatibility, Spec: "10-syntax.md array migration", NoNativeReason: "typed aggregate literal [N]T{...} is historical parser compatibility", CompatibilityNote: "canonical source uses contextual [a, b, ...] literals with an expected [N]T"},
 	"adts/dot_variant.exit42.oak":                    {Status: syntaxCanonical, Spec: "10-syntax.md §6"},
+	"adts/stdlib_ordering.exit42.oak":                {Status: syntaxCanonical, Spec: "75-standard-library.md core types"},
+	"adts/match_destination.exit42.oak":              {Status: syntaxCanonical, Spec: "10-syntax.md §7 match arm bindings"},
 	"adts/qualified_dot.exit42.oak":                  {Status: syntaxCanonical, Spec: "10-syntax.md §6"},
 	"adts/brace_legacy.parse.oak":                    {Status: syntaxCompatibility, Spec: "10-syntax.md §6", NoNativeReason: "brace-delimited ADT declaration is historical parser compatibility", CompatibilityNote: "canonical multiline ADTs use layout with leading pipes"},
 	"adts/pipeless.exit42.oak":                       {Status: syntaxCanonical, Spec: "10-syntax.md §6"},
@@ -75,27 +88,26 @@ var syntaxContracts = map[string]syntaxContract{
 	"types/generic_application.check.oak":            {Status: syntaxCanonical, Spec: "10-syntax.md §1", NoNativeReason: "generic application typing is the observation; executable generic instantiations have separate native cases"},
 	"types/lowercase_bool.parse.oak":                 {Status: syntaxCompatibility, Spec: "20-types.md primitive naming", NoNativeReason: "lowercase bool is a historical parser spelling", CompatibilityNote: "canonical Boolean type is Bool"},
 	"unsafe/block.check.oak":                         {Status: syntaxCanonical, Spec: "10-syntax.md §10", NoNativeReason: "unsafe is a static assumption boundary; this case observes acceptance without pretending the marker has runtime behavior"},
-	"repl/exit.parse.oak":                            {Status: syntaxCompatibility, Spec: "REPL command surface", NoNativeReason: "REPL directives are tooling syntax, not compiled program runtime", CompatibilityNote: "kept as an interactive parser route rather than canonical compilation-unit syntax"},
 }
 
 var syntaxFamilies = map[string][]string{
+	"control flow":             {"control/nested_assignment.exit42.oak"},
 	"declarations":             {"declarations/typed.exit42.oak", "declarations/inferred.exit42.oak", "declarations/inferred_or.exit42.oak", "declarations/semicolon_block.exit42.oak"},
 	"package and import":       {"packages/package.parse.oak", "packages/import.parse.oak"},
-	"function declarations":    {"functions/declaration_colon.exit42.oak", "functions/declaration_arrow.exit42.oak", "functions/colonless.exit42.oak", "functions/fn_form.exit42.oak", "functions/layout_body.exit42.oak"},
+	"function declarations":    {"functions/deep_tail_calls.exit42.oak", "functions/verified_tail_entry.exit42.oak", "functions/verified_tail_dispatch.exit42.oak", "functions/verified_framed_tail_entry.exit42.oak", "functions/verified_tail_register_shuffle.exit42.oak", "functions/declaration_colon.exit42.oak", "functions/declaration_arrow.exit42.oak", "functions/colonless.exit42.oak", "functions/fn_form.exit42.oak", "functions/layout_body.exit42.oak"},
 	"function values":          {"functions/function_literal.parse.oak"},
-	"generics":                 {"functions/generic_declaration.exit42.oak", "types/generic_application.check.oak"},
+	"generics":                 {"functions/generic_declaration.exit42.oak", "functions/generic_optional.exit42.oak", "types/generic_application.check.oak"},
 	"variadics":                {"functions/variadic.exit42.oak"},
 	"matches and conditionals": {"matching/positional_inline.exit42.oak", "matching/pattern_fat_arrow.exit42.oak", "matching/braced_fat_arrow.exit42.oak", "matching/legacy_arrow.parse.oak"},
 	"operators":                {"expressions/operators.exit42.oak", "expressions/address_of.exit42.oak", "expressions/pipeline.exit42.oak", "expressions/field_accessor_pipeline.exit42.oak"},
 	"integer literals":         {"literals/decimal.exit42.oak", "literals/hex.exit42.oak", "literals/binary.exit42.oak", "literals/radix.exit42.oak", "literals/radix_separator.exit42.oak", "literals/unicode_radix.exit242.oak"},
 	"literals":                 {"expressions/string.exit42.oak", "arrays/contextual_literal.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "expressions/record_literal.parse.oak", "expressions/struct_literal.parse.oak"},
-	"arrays and slices":        {"arrays/contextual_literal.exit42.oak", "arrays/slice.exit42.oak", "arrays/slice_open_low.exit42.oak", "arrays/slice_open_high.exit42.oak", "arrays/slice_all.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "types/array_forms.parse.oak"},
-	"ADTs":                     {"adts/dot_variant.exit42.oak", "adts/qualified_dot.exit42.oak", "adts/brace_legacy.parse.oak", "adts/pipeless.exit42.oak", "adts/type_keyword_legacy.parse.oak", "adts/indexed.check.oak"},
+	"arrays and slices":        {"arrays/contextual_literal.exit42.oak", "arrays/slice.exit42.oak", "arrays/slice_open_low.exit42.oak", "arrays/slice_open_high.exit42.oak", "arrays/slice_all.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "types/array_forms.parse.oak", "arrays/indexed_read.exit42.oak", "arrays/indexed_store.exit42.oak", "arrays/length_evaluates_argument.exit42.oak"},
+	"ADTs":                     {"adts/match_destination.exit42.oak", "adts/dot_variant.exit42.oak", "adts/stdlib_ordering.exit42.oak", "adts/qualified_dot.exit42.oak", "adts/brace_legacy.parse.oak", "adts/pipeless.exit42.oak", "adts/type_keyword_legacy.parse.oak", "adts/indexed.check.oak"},
 	"records":                  {"records/semantic.check.oak", "records/struct.exit42.oak", "records/extensible.parse.oak", "records/composition.parse.oak"},
 	"interfaces":               {"interfaces/declaration.parse.oak", "interfaces/keyword_legacy.parse.oak"},
 	"primitive compatibility":  {"types/lowercase_bool.parse.oak"},
 	"unsafe boundary":          {"unsafe/block.check.oak"},
-	"REPL tooling":             {"repl/exit.parse.oak"},
 }
 
 func TestSyntaxContractClosesCorpus(t *testing.T) {

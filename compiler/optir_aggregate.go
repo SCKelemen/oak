@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -272,6 +273,13 @@ func (lowerer *optIRLowerer) lowerAggregate(expression ast.Expression, shape *op
 	}
 	switch current := expression.(type) {
 	case *ast.Identifier:
+		if at := lowerer.constantTableReader(current, shape); at != nil {
+			value := optIRValue{shape: shape}
+			for i := range shape.fields {
+				value.leaves = append(value.leaves, at(region, i).leaves...)
+			}
+			return value, nil
+		}
 		return lowerer.aggregateBinding(current.Value, shape, current.Token)
 	case *ast.ArrayLiteral:
 		if len(current.Elements) != len(shape.fields) {
@@ -500,6 +508,37 @@ func optIRMemberName(target *ast.IndexExpression) (string, bool) {
 	return "", false
 }
 
+// constantTableReader materializes each folded element in the region that
+// needs it. A direct indexed read can skip all other elements. Taking an
+// owned copy instead materializes every element in the caller's region.
+func (lowerer *optIRLowerer) constantTableReader(expr ast.Expression, shape *optIRShape) func(*optir.Region, int) optIRValue {
+	id, ok := expr.(*ast.Identifier)
+	if !ok {
+		return nil
+	}
+	table := lowerer.profile.tables[id.Value]
+	if len(table) == 0 || len(shape.fields) != len(table) {
+		return nil
+	}
+	for i, c := range table {
+		if shape.fields[i].shape.leaf != c.typ {
+			return nil
+		}
+	}
+	if _, local := lowerer.env[id.Value+shape.leafPaths()[0]]; local {
+		return nil
+	}
+	return func(r *optir.Region, i int) optIRValue {
+		c := table[i]
+		code := optir.OpConstInt
+		if c.typ == optir.TypeBool {
+			code = optir.OpConstBool
+		}
+		leaf := lowerer.emitPlain(r, code, c.typ, id.Value, id.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: c.spelling}})
+		return optIRValue{shape: shape.fields[i].shape, leaves: []optir.Value{leaf}}
+	}
+}
+
 // lowerMember selects a field or fixed element. Lowering the base once
 // preserves the effects of a call that returns an aggregate.
 func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region *optir.Region) (optIRValue, error) {
@@ -515,16 +554,16 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 	if baseShape.sum || baseShape.leaf != "" {
 		return optIRValue{}, refuseOptIR(expression.Token, "field %s of %s is outside the OptIR profile", name, baseShape.describe())
 	}
-	base, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
-	if err != nil {
-		return optIRValue{}, err
-	}
 	if !expression.Dot {
 		array, ok := baseType.(*typechecker.ArrayType)
 		if !ok || array.IsSlice || array.IsSpan {
 			return optIRValue{}, refuseOptIR(expression.Token, "index requires an owned fixed array")
 		}
-		return lowerer.lowerArrayRead(expression, base, region)
+		return lowerer.lowerArrayRead(expression, baseShape, region)
+	}
+	base, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
+	if err != nil {
+		return optIRValue{}, err
 	}
 	offset := 0
 	for _, field := range baseShape.fields {
@@ -539,43 +578,36 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 
 // lowerArrayRead evaluates the index once. Bounded fixed arrays live in SSA
 // locals, so a binary decision tree selects an element in logarithmic depth.
-func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, array optIRValue, region *optir.Region) (optIRValue, error) {
-	n := len(array.shape.fields)
-	element := array.shape.fields[0].shape
-	stride := element.count()
-	at := func(i int) optIRValue {
-		return optIRValue{shape: element, leaves: array.leaves[i*stride : (i+1)*stride]}
+func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *optIRShape, region *optir.Region) (optIRValue, error) {
+	n := len(shape.fields)
+	element := shape.fields[0].shape
+	at := lowerer.constantTableReader(expr.Left, shape)
+	if at == nil {
+		array, err := lowerer.lowerAggregate(expr.Left, shape, region)
+		if err != nil {
+			return optIRValue{}, err
+		}
+		stride := element.count()
+		at = func(_ *optir.Region, i int) optIRValue {
+			return optIRValue{shape: element, leaves: array.leaves[i*stride : (i+1)*stride]}
+		}
 	}
 	if literal, ok := expr.Index.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < int64(n) {
-		return at(int(literal.Value)), nil
+		return at(region, int(literal.Value)), nil
 	}
-	index, err := lowerer.lowerExpression(expr.Index, region)
+	index, err := lowerer.arrayIndex(expr, region)
 	if err != nil {
 		return optIRValue{}, err
 	}
-	width, integer := optIRIntegerType(index.Type)
-	if !integer || width > 64 {
-		return optIRValue{}, refuseOptIR(expr.Token, "array index requires an integer of at most 64 bits")
-	}
-	// The unsigned comparison also rejects every negative signed index.
-	if index.Type[0] == 'i' {
-		unsigned := optir.Type("u" + strconv.Itoa(width))
-		index = lowerer.emitPlain(region, optir.OpIntBits, unsigned, "index.bits", expr.Token, []optir.ValueID{index.ID}, nil, nil)
-	}
-	lessThan := func(r *optir.Region, limit int) optir.Value {
-		bound := lowerer.emitPlain(r, optir.OpConstInt, index.Type, "index.bound", expr.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.Itoa(limit)}})
-		return lowerer.emitPlain(r, optir.OpLess, optir.TypeBool, "index.below", expr.Token, []optir.ValueID{index.ID, bound.ID}, nil, nil)
-	}
-	valid := lessThan(region, n)
-	lowerer.emitPlain(region, optir.OpAssert, optir.Type("()"), "index.guard", expr.Token, []optir.ValueID{valid.ID}, []optir.Effect{optir.EffectTrap}, nil)
+	lowerer.guardArrayIndex(region, index, n, expr.Token)
 
 	var choose func(*optir.Region, int, int) optIRValue
 	choose = func(r *optir.Region, lo, hi int) optIRValue {
 		if hi-lo == 1 {
-			return at(lo)
+			return at(r, lo)
 		}
 		mid := lo + (hi-lo)/2
-		condition := lessThan(r, mid)
+		condition := lowerer.compareArrayIndex(r, index, mid, optir.OpLess, expr.Token)
 		var left, right optir.Region
 		a, b := choose(&left, lo, mid), choose(&right, mid, hi)
 		result := optIRValue{shape: element}
@@ -588,6 +620,34 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, array opt
 		return result
 	}
 	return choose(region, 0, n), nil
+}
+
+// Keep every input bit until the unsigned bounds check, including the sign
+// bit of a signed index. This also rejects negative inputs.
+func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir.Region) (optir.Value, error) {
+	index, err := lowerer.lowerExpression(expr.Index, region)
+	if err != nil {
+		return optir.Value{}, err
+	}
+	width, integer := optIRIntegerType(index.Type)
+	if !integer || width > 64 {
+		return optir.Value{}, refuseOptIR(expr.Token, "array index requires an integer of at most 64 bits")
+	}
+	if index.Type[0] == 'i' {
+		unsigned := optir.Type("u" + strconv.Itoa(width))
+		index = lowerer.emitPlain(region, optir.OpIntBits, unsigned, "index.bits", expr.Token, []optir.ValueID{index.ID}, nil, nil)
+	}
+	return index, nil
+}
+
+func (lowerer *optIRLowerer) compareArrayIndex(region *optir.Region, index optir.Value, n int, op string, tok token.Token) optir.Value {
+	bound := lowerer.emitPlain(region, optir.OpConstInt, index.Type, "index.bound", tok, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.Itoa(n)}})
+	return lowerer.emitPlain(region, op, optir.TypeBool, "index.compare", tok, []optir.ValueID{index.ID, bound.ID}, nil, nil)
+}
+
+func (lowerer *optIRLowerer) guardArrayIndex(region *optir.Region, index optir.Value, n int, tok token.Token) {
+	valid := lowerer.compareArrayIndex(region, index, n, optir.OpLess, tok)
+	lowerer.emitPlain(region, optir.OpAssert, optir.Type("()"), "index.guard", tok, []optir.ValueID{valid.ID}, []optir.Effect{optir.EffectTrap}, nil)
 }
 
 func (lowerer *optIRLowerer) lowerMemberScalar(expression *ast.IndexExpression, resultType optir.Type, region *optir.Region) (optir.Value, error) {
@@ -749,23 +809,17 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 	arm := arms[0]
 	if arm.test == nil || len(arms) == 1 {
 		// The default arm, or the last arm of an exhaustive sum match.
-		var bound []string
-		if arm.bind != nil {
-			bound = arm.bind(lowerer)
-		}
+		unbind := lowerer.bindArm(arm)
 		value, err := lowerer.lowerValueAs(arm.body, shape, region)
-		for _, name := range bound {
-			delete(lowerer.env, name) // pattern variables end with their arm
-		}
+		unbind()
 		return value, err
 	}
 	condition := arm.test(lowerer, region)
 	thenLowerer, elseLowerer := lowerer.clone(), lowerer.clone()
 	thenRegion, elseRegion := optir.Region{}, optir.Region{}
-	if arm.bind != nil {
-		arm.bind(thenLowerer)
-	}
+	unbind := thenLowerer.bindArm(arm)
 	thenValue, err := thenLowerer.lowerValueAs(arm.body, shape, &thenRegion)
+	unbind()
 	if err != nil {
 		return optIRValue{}, err
 	}
@@ -774,6 +828,32 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 		return optIRValue{}, err
 	}
 	return lowerer.finishConditionalLeaves(condition, thenValue, elseValue, thenLowerer, elseLowerer, thenRegion, elseRegion, tok, region)
+}
+
+// bindArm introduces an arm's pattern variables and returns the function
+// that ends them with the arm (docs/spec/10-syntax.md §4c: the arms of a `?`
+// are scopes). A variable that shadows an outer name gives the name back to
+// the outer value: leaving the binding in place let the merge after the
+// match read the payload as the outer variable, and deleting it lost the
+// outer variable altogether.
+func (lowerer *optIRLowerer) bindArm(arm optIRArm) func() {
+	if arm.bind == nil {
+		return func() {}
+	}
+	outer := make(map[string]optir.Value, len(lowerer.env))
+	for name, value := range lowerer.env {
+		outer[name] = value
+	}
+	bound := arm.bind(lowerer)
+	return func() {
+		for _, name := range bound {
+			if value, shadowed := outer[name]; shadowed {
+				lowerer.env[name] = value
+			} else {
+				delete(lowerer.env, name)
+			}
+		}
+	}
 }
 
 func bindPattern(name string, value optIRValue) func(*optIRLowerer) []string {
@@ -1039,47 +1119,132 @@ func (lowerer *optIRLowerer) lowerAggregateStatement(statement ast.Statement, re
 		if current.Target == nil {
 			return false, nil
 		}
-		root, path, ok := optIRFieldPath(current.Target)
-		if !ok {
-			return true, refuseOptIR(current.Token, "assignment target must be a local path of fields or literal indices")
-		}
-		value, err := lowerer.lowerValue(current.Value, region)
-		if err != nil {
-			return true, err
-		}
-		prefix := root + path
-		for i, leafPath := range value.shape.leafPaths() {
-			prior, exists := lowerer.env[prefix+leafPath]
-			if !exists || prior.Type != value.leaves[i].Type {
-				return true, refuseOptIR(current.Token, "field assignment does not match a flattened local field")
-			}
-		}
-		lowerer.bindAggregate(prefix, value)
-		return true, nil
+		return true, lowerer.storeLocalMember(current, region)
 	}
 	return false, nil
 }
 
-// optIRFieldPath returns the root binding and path of fields and literal indices.
-func optIRFieldPath(expression ast.Expression) (string, string, bool) {
-	var path []string
+// Walk a local lvalue from its root in source evaluation order. Loops use
+// the same root to carry all leaves that an indexed store may modify.
+func optIRStorePath(expression ast.Expression) (*ast.Identifier, []*ast.IndexExpression) {
+	var steps []*ast.IndexExpression
 	for {
 		switch current := expression.(type) {
 		case *ast.Identifier:
-			out := ""
-			for i := len(path) - 1; i >= 0; i-- {
-				out += "#" + path[i]
-			}
-			return current.Value, out, true
+			slices.Reverse(steps)
+			return current, steps
 		case *ast.IndexExpression:
-			field, named := optIRMemberName(current)
-			if !named {
-				return "", "", false
-			}
-			path = append(path, field)
+			steps = append(steps, current)
 			expression = current.Left
 		default:
-			return "", "", false
+			return nil, nil
+		}
+	}
+}
+
+type optIRStoreStep struct {
+	offset int          // first leaf of a statically named member
+	width  int          // leaves per selected member
+	index  *optir.Value // dynamic array index, evaluated once
+	count  int          // array length for a dynamic index
+	token  token.Token
+}
+
+func (lowerer *optIRLowerer) storeLocalMember(stmt *ast.IndexAssignmentStatement, region *optir.Region) error {
+	root, path := optIRStorePath(stmt.Target)
+	if root == nil {
+		return refuseOptIR(stmt.Token, "assignment target must be a local field or owned fixed array")
+	}
+	typ, tok, aggregate := lowerer.checkedAggregateType(root)
+	if !aggregate {
+		return refuseOptIR(stmt.Token, "assignment target must be a flattened local aggregate")
+	}
+	rootShape, err := lowerer.shapeOf(typ, tok)
+	if err != nil {
+		return err
+	}
+	var steps []optIRStoreStep
+	shape := rootShape
+	for i, part := range path {
+		name, named := optIRMemberName(part)
+		step := optIRStoreStep{token: part.Token}
+		var member *optIRShape
+		if named {
+			for _, field := range shape.fields {
+				if field.name == name {
+					member = field.shape
+					break
+				}
+				step.offset += field.shape.count()
+			}
+		}
+		if member == nil {
+			baseType, _, _ := lowerer.checkedAggregateType(part.Left)
+			array, ok := baseType.(*typechecker.ArrayType)
+			if part.Dot || !ok || array.IsSpan || array.IsSlice || len(shape.fields) == 0 {
+				return refuseOptIR(part.Token, "store requires a flattened field or owned fixed array")
+			}
+			index, err := lowerer.arrayIndex(part, region)
+			if err != nil {
+				return err
+			}
+			step.index, step.count = &index, len(shape.fields)
+			member = shape.fields[0].shape
+			if i+1 < len(path) {
+				lowerer.guardArrayIndex(region, index, step.count, part.Token)
+			}
+		}
+		step.width = member.count()
+		steps = append(steps, step)
+		shape = member
+	}
+	value, err := lowerer.lowerValueAs(stmt.Value, shape, region)
+	if err != nil {
+		return err
+	}
+	// Oak evaluates the stored value before checking the final element.
+	last := steps[len(steps)-1]
+	if last.index != nil {
+		lowerer.guardArrayIndex(region, *last.index, last.count, last.token)
+	}
+	base, err := lowerer.aggregateBinding(root.Value, rootShape, root.Token)
+	if err != nil {
+		return err
+	}
+	lowerer.replaceLocalLeaves(base.leaves, steps, value.leaves, region)
+	lowerer.bindAggregate(root.Value, base)
+	return nil
+}
+
+// Only branches that change a leaf yield a replacement for it. Each
+// candidate member is disjoint, and the bounds check selected exactly one.
+func (lowerer *optIRLowerer) replaceLocalLeaves(leaves []optir.Value, steps []optIRStoreStep, value []optir.Value, region *optir.Region) {
+	if len(steps) == 0 {
+		copy(leaves, value)
+		return
+	}
+	step := steps[0]
+	if step.index == nil {
+		lowerer.replaceLocalLeaves(leaves[step.offset:step.offset+step.width], steps[1:], value, region)
+		return
+	}
+	for i := 0; i < step.count; i++ {
+		current := leaves[i*step.width : (i+1)*step.width]
+		next := slices.Clone(current)
+		branch := &optir.If{}
+		lowerer.replaceLocalLeaves(next, steps[1:], value, &branch.Then)
+		for j, old := range current {
+			if old.ID == next[j].ID {
+				continue
+			}
+			branch.Then.Yield = append(branch.Then.Yield, next[j].ID)
+			branch.Else.Yield = append(branch.Else.Yield, old.ID)
+			current[j] = lowerer.ids.value(old.Type, "index.store", optIRSource(step.token))
+			branch.Results = append(branch.Results, current[j])
+		}
+		if len(branch.Results) != 0 {
+			branch.Condition = lowerer.compareArrayIndex(region, *step.index, i, optir.OpEqual, step.token).ID
+			region.Nodes = append(region.Nodes, optir.Node{If: branch})
 		}
 	}
 }

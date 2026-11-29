@@ -1,6 +1,8 @@
 package typechecker
 
 import (
+	"math"
+
 	"github.com/SCKelemen/oak/ast"
 )
 
@@ -10,9 +12,10 @@ import (
 // never by assumption, only by a law the extent facts already carry
 // (Oak.Extents) or by evaluation. The predicate is read by shape:
 //
-//   - a constant argument: the predicate is evaluated at the base width;
+//   - a constant argument: value starts at the base width, and each operation uses its checked width;
 //   - an argument already of a refinement with the same predicate;
-//   - `a && b`: both discharged; `a || b`: either;
+//   - `a && b`: both discharged; `a || b`: the left is proven, or the
+//     right is proven and evaluating the left always finishes;
 //   - `value < K`, `value <= K` (either order): the argument is proven
 //     below the bound by the index laws;
 //   - `value >= K`, `value > K` (either order): a live literal lower
@@ -30,12 +33,12 @@ import (
 // predicate[value := arg].
 func (tc *TypeChecker) dischargePredicate(predicate, arg ast.Expression, argType Type, base string) bool {
 	if constant, isConst := constantIndex(arg); isConst {
-		if holds, ok := foldPredicate(predicate, constant, base); ok {
+		if holds, ok := tc.foldPredicate(predicate, constant, base); ok {
 			return holds
 		}
 	}
 	if prim, isPrim := argType.(*PrimitiveType); isPrim && prim.Refinement != "" {
-		if info, ok := tc.refinements[prim.Refinement]; ok && info.predicate.String() == predicate.String() {
+		if info, ok := tc.refinements[prim.Refinement]; ok && info.base.Name == base && info.predicate.String() == predicate.String() {
 			return true
 		}
 	}
@@ -47,7 +50,8 @@ func (tc *TypeChecker) dischargePredicate(predicate, arg ast.Expression, argType
 	case "&&":
 		return tc.dischargePredicate(infix.Left, arg, argType, base) && tc.dischargePredicate(infix.Right, arg, argType, base)
 	case "||":
-		return tc.dischargePredicate(infix.Left, arg, argType, base) || tc.dischargePredicate(infix.Right, arg, argType, base)
+		return tc.dischargePredicate(infix.Left, arg, argType, base) ||
+			(tc.dischargePredicate(infix.Right, arg, argType, base) && tc.predicateAlwaysDefined(infix.Left))
 	}
 	if bound, ok := upperBoundOf(infix); ok {
 		return tc.provenBelow(arg, bound)
@@ -57,6 +61,46 @@ func (tc *TypeChecker) dischargePredicate(predicate, arg ast.Expression, argType
 	}
 	if k, ok := divisibilityOf(infix); ok {
 		return tc.provenDivisible(arg, k)
+	}
+	return false
+}
+
+// predicateAlwaysDefined recognizes pure scalar expressions that return a
+// value for every input. In particular, a known true right disjunct cannot
+// stand in for a left operand which might trap before reaching it.
+func (tc *TypeChecker) predicateAlwaysDefined(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral, *ast.Boolean:
+		return true
+	case *ast.Identifier:
+		return e.Value == "value"
+	case *ast.InvocationExpression:
+		fn, ok := e.Function.(*ast.Identifier)
+		if !ok || len(e.Arguments) != 1 {
+			return false
+		}
+		_, integerCast := tc.predicateWidth(fn.Value)
+		return integerCast && tc.predicateAlwaysDefined(e.Arguments[0])
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "^" || e.Operator == "!") && tc.predicateAlwaysDefined(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "&", "|", "^", "<", "<=", ">", ">=", "==", "!=", "&&", "||":
+		case "/", "%":
+			divisor, known := constantIndex(e.Right)
+			if !known || divisor == 0 {
+				return false
+			}
+		case "<<", ">>":
+			count, known := constantIndex(e.Right)
+			width, checked := tc.ShiftWidth(e.Token)
+			if !known || !checked || count < 0 || count >= int64(width) {
+				return false
+			}
+		default:
+			return false
+		}
+		return tc.predicateAlwaysDefined(e.Left) && tc.predicateAlwaysDefined(e.Right)
 	}
 	return false
 }
@@ -73,7 +117,9 @@ func upperBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case "<":
 			return k, true
 		case "<=":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	if isValue(infix.Right) {
@@ -85,7 +131,9 @@ func upperBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case ">":
 			return k, true
 		case ">=":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	return 0, false
@@ -103,7 +151,9 @@ func lowerBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case ">=":
 			return k, true
 		case ">":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	if isValue(infix.Right) {
@@ -115,7 +165,9 @@ func lowerBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case "<=":
 			return k, true
 		case "<":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	return 0, false
@@ -220,43 +272,56 @@ func (tc *TypeChecker) provenDivisible(arg ast.Expression, k int64) bool {
 	return false
 }
 
-// foldPredicate evaluates a predicate at a constant value of the base
-// type, with the base's wrapping arithmetic. ok is false for a shape the
-// folder does not cover or an operation that would trap.
-func foldPredicate(predicate ast.Expression, value int64, base string) (holds bool, ok bool) {
-	width, known := conversionPrimitives[base]
-	if !known || IsFloatName(base) {
+// foldPredicate evaluates a checked predicate at a constant value of its
+// base type. Each operation uses its own checked width, including operations
+// nested inside a widening conversion. Unknown shapes keep their guard.
+func (tc *TypeChecker) foldPredicate(predicate ast.Expression, value int64, base string) (holds bool, ok bool) {
+	width, known := tc.predicateWidth(base)
+	info := tc.env.borrowMetadata()
+	if !known || info == nil {
 		return false, false
 	}
-	f := &folder{value: value, width: uint(width), signed: isSignedName(base)}
+	f := folder{checker: tc, types: info.expressions, value: width.normalize(uint64(value))}
 	return f.boolean(predicate)
 }
 
 type folder struct {
-	value  int64
-	width  uint
+	checker *TypeChecker
+	types   map[ast.Expression]Type
+	value   uint64
+}
+
+type predicateWidth struct {
+	bits   uint
 	signed bool
 }
 
-func (f *folder) wrap(v uint64) uint64 {
-	if f.width >= 64 {
-		return v
-	}
-	return v & (uint64(1)<<f.width - 1)
+func (tc *TypeChecker) predicateWidth(name string) (predicateWidth, bool) {
+	bits := tc.getTypeWidth(name)
+	return predicateWidth{bits: uint(bits), signed: tc.isSignedType(name)}, bits > 0 && bits <= 64
 }
 
-// signedOf reads wrapped bits as the base's signed value.
-func (f *folder) signedOf(v uint64) int64 {
-	if f.width >= 64 {
-		return int64(v)
+func (f *folder) widthOf(expr ast.Expression) (predicateWidth, bool) {
+	prim, ok := f.types[expr].(*PrimitiveType)
+	if !ok {
+		return predicateWidth{}, false
 	}
-	shift := 64 - f.width
-	return int64(v<<shift) >> shift
+	return f.checker.predicateWidth(prim.Name)
 }
 
-func (f *folder) less(a, b uint64) bool {
-	if f.signed {
-		return f.signedOf(a) < f.signedOf(b)
+// Normalize to a mathematical integer represented in one host word. Signed
+// results are sign-extended so a subsequent widening preserves their value.
+func (w predicateWidth) normalize(bits uint64) uint64 {
+	shift := 64 - w.bits
+	if w.signed {
+		return uint64(int64(bits<<shift) >> shift)
+	}
+	return bits << shift >> shift
+}
+
+func (w predicateWidth) less(a, b uint64) bool {
+	if w.signed {
+		return int64(a) < int64(b)
 	}
 	return a < b
 }
@@ -264,33 +329,34 @@ func (f *folder) less(a, b uint64) bool {
 func (f *folder) integer(expr ast.Expression) (uint64, bool) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		if e.Wide {
-			return 0, false
-		}
-		return f.wrap(uint64(e.Value)), true
+		return uint64(e.Value), true
 	case *ast.Identifier:
 		if e.Value == "value" {
-			return f.wrap(uint64(f.value)), true
+			return f.value, true
 		}
 	case *ast.InvocationExpression:
+		// A checked integer constructor is a representable literal or a
+		// value-preserving widening, including unsigned to a wider signed type.
 		fn, isIdent := e.Function.(*ast.Identifier)
 		if !isIdent || len(e.Arguments) != 1 {
 			return 0, false
 		}
-		if _, isConversion := conversionPrimitives[fn.Value]; !isConversion || IsFloatName(fn.Value) {
+		if _, ok := f.checker.predicateWidth(fn.Value); !ok {
 			return 0, false
 		}
 		return f.integer(e.Arguments[0])
 	case *ast.PrefixExpression:
-		if e.Operator != "-" {
+		width, known := f.widthOf(e)
+		if !known || e.Operator != "-" {
 			return 0, false
 		}
 		v, ok := f.integer(e.Right)
-		if !ok {
+		return width.normalize(-v), ok
+	case *ast.InfixExpression:
+		width, known := f.widthOf(e)
+		if !known {
 			return 0, false
 		}
-		return f.wrap(-v), true
-	case *ast.InfixExpression:
 		a, okA := f.integer(e.Left)
 		b, okB := f.integer(e.Right)
 		if !okA || !okB {
@@ -298,11 +364,11 @@ func (f *folder) integer(expr ast.Expression) (uint64, bool) {
 		}
 		switch e.Operator {
 		case "+":
-			return f.wrap(a + b), true
+			return width.normalize(a + b), true
 		case "-":
-			return f.wrap(a - b), true
+			return width.normalize(a - b), true
 		case "*":
-			return f.wrap(a * b), true
+			return width.normalize(a * b), true
 		case "&":
 			return a & b, true
 		case "|":
@@ -313,29 +379,23 @@ func (f *folder) integer(expr ast.Expression) (uint64, bool) {
 			if b == 0 {
 				return 0, false
 			}
-			if f.signed {
-				x, y := f.signedOf(a), f.signedOf(b)
-				if y == -1 && x == f.signedOf(f.wrap(uint64(1)<<(f.width-1))) {
-					return 0, false // the overflowing quotient traps
-				}
+			if width.signed {
 				if e.Operator == "/" {
-					return f.wrap(uint64(x / y)), true
+					return width.normalize(uint64(int64(a) / int64(b))), true
 				}
-				return f.wrap(uint64(x % y)), true
+				return uint64(int64(a) % int64(b)), true
 			}
 			if e.Operator == "/" {
 				return a / b, true
 			}
 			return a % b, true
 		case "<<", ">>":
-			if b >= uint64(f.width) {
-				return 0, false // out-of-range shifts trap
+			// The checker admits shifts on same-width unsigned operands.
+			if b >= uint64(width.bits) {
+				return 0, false
 			}
 			if e.Operator == "<<" {
-				return f.wrap(a << b), true
-			}
-			if f.signed {
-				return f.wrap(uint64(f.signedOf(a) >> b)), true
+				return width.normalize(a << b), true
 			}
 			return a >> b, true
 		}
@@ -356,19 +416,17 @@ func (f *folder) boolean(expr ast.Expression) (bool, bool) {
 	case *ast.InfixExpression:
 		switch e.Operator {
 		case "&&", "||":
-			a, okA := f.boolean(e.Left)
-			b, okB := f.boolean(e.Right)
-			if !okA || !okB {
+			a, ok := f.boolean(e.Left)
+			if !ok {
 				return false, false
 			}
-			if e.Operator == "&&" {
-				return a && b, true
+			if e.Operator == "&&" && !a || e.Operator == "||" && a {
+				return a, true
 			}
-			return a || b, true
+			return f.boolean(e.Right)
 		case "<", "<=", ">", ">=", "==", "!=":
-			a, okA := f.integer(e.Left)
-			b, okB := f.integer(e.Right)
-			if !okA || !okB {
+			width, numeric := f.widthOf(e.Left)
+			if !numeric {
 				if e.Operator != "==" && e.Operator != "!=" {
 					return false, false
 				}
@@ -379,15 +437,20 @@ func (f *folder) boolean(expr ast.Expression) (bool, bool) {
 				}
 				return (p == q) == (e.Operator == "=="), true
 			}
+			a, okA := f.integer(e.Left)
+			b, okB := f.integer(e.Right)
+			if !okA || !okB {
+				return false, false
+			}
 			switch e.Operator {
 			case "<":
-				return f.less(a, b), true
+				return width.less(a, b), true
 			case "<=":
-				return !f.less(b, a), true
+				return !width.less(b, a), true
 			case ">":
-				return f.less(b, a), true
+				return width.less(b, a), true
 			case ">=":
-				return !f.less(a, b), true
+				return !width.less(a, b), true
 			case "==":
 				return a == b, true
 			default:

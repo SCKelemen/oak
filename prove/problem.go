@@ -32,21 +32,33 @@ func deciderInputs(model *compiler.SemanticModel, name string) (*ast.FunctionSta
 	if model == nil || model.Tree == nil || model.Tree.Root == nil || model.TypeChecker == nil {
 		return nil, nil, nil, asm.Declarations{}, "", fmt.Errorf("prove: no checked program")
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	var theorem *ast.FunctionStatement
-	for _, stmt := range model.Tree.Root.Statements {
-		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || fn.Name == nil {
-			continue
-		}
-		functions[fn.Name.Value] = fn
-		if fn.Theorem && fn.Name.Value == name {
-			theorem = fn
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return nil, nil, nil, asm.Declarations{}, "", err
 	}
-	if theorem == nil {
+	theorem := functions[name]
+	if theorem == nil || !theorem.Theorem {
 		return nil, nil, nil, asm.Declarations{}, "", fmt.Errorf("prove: no theorem %s", name)
 	}
-	stated, callees, guards, reason := forDecider(model.TypeChecker, theorem, functions)
-	return stated, callees, guards, declarationsOf(model.Tree.Root, model.TypeChecker), reason, nil
+	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
+	stated, callees, guards, reason := forDecider(model.TypeChecker, theorem, functions, decls)
+	return stated, callees, guards, decls, reason, nil
+}
+
+// A theorem and a direct call resolve in the free function namespace. A
+// receiver-qualified declaration with the same spelling is a different body.
+func proofFunctions(root *ast.Program) (map[string]*ast.FunctionStatement, error) {
+	functions := make(map[string]*ast.FunctionStatement)
+	for _, stmt := range root.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Name == nil || fn.Receiver != nil {
+			continue
+		}
+		name := fn.Name.Value
+		if functions[name] != nil {
+			return nil, fmt.Errorf("prove: duplicate function declaration %s", name)
+		}
+		functions[name] = fn
+	}
+	return functions, nil
 }

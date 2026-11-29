@@ -60,14 +60,29 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `bitset`: `storage_bytes`, `contains`, `set`, `count_ones`, `Error`": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_bitset_package_test.go"},
 	},
+	"Qualified `utf8`: scalar values, widths, counting, first ill-formed byte, and the vector validator": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_utf8_package_test.go", "compiler/e2e_stdlib_utf8_test.go"},
+	},
 	"Qualified `endian`: concrete `u16`/`u32`/`u64` reads and writes in both byte orders": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_endian_package_test.go"},
+	},
+	"Qualified `strconv`: explicit-width integer formatting, parsing, and scanning in decimal, hexadecimal, and binary": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_strconv_package_test.go"},
 	},
 	"Qualified `buffer`: contiguous byte queue cursor and value-state builder": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_buffer_package_test.go"},
 	},
+	"Qualified `stream`: byte-stream transfers, in-memory reader and writer, `read_full`/`write_all`, progress and copy machines": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_stream_package_test.go"},
+	},
 	"Qualified `array_list`: bounded generic vectors over caller storage": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_array_list_package_test.go"},
+	},
+	"Core `Ordering` and qualified `cmp`: three-way comparison, `minimum`/`maximum`/`clamp`, the `Ordering` algebra, total and partial float orders": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_cmp_package_test.go"},
+	},
+	"Qualified `atomic`: the builtin namespace, `fetch_sub`/`fetch_and`/`fetch_or`/`fetch_xor`, and fetch-max/fetch-min compositions": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_atomic_package_test.go"},
 	},
 	"Derived declarations (`derive.equal/hash/compare/format`)": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_derived_json_test.go", "compiler/e2e_modules_test.go"},
@@ -123,6 +138,10 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	},
 	"`view_as[U]` / `span_as[U]` scalar views of record views": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_scalar_view_test.go"},
+	},
+	"Standard test properties (`testing/laws`, `testing/consistency`)": {
+		Lane: sourceSurfaceTooling, Files: []string{"testrunner/laws_example_test.go", "testrunner/consistency_example_test.go", "compiler/e2e_stdlib_testing_laws_package_test.go"},
+		Reason: "the property packages report through the oak test host: they execute through the interpreter and the runner rather than an ordinary hosted Oak binary",
 	},
 	"`Launch` test targets and `test_launch`": {
 		Lane: sourceSurfaceTooling, Files: []string{"testrunner/launches_test.go"},

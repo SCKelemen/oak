@@ -7,6 +7,18 @@ import("net/status")
 import("net/tls")
 import("example.com/networking/svc_echo")
 
+asset_fields: (body: http.Body): Result[Bool, status.Code] {
+  length: [4]u8
+  first: [3]u8
+  second: [3]u8
+  n: u32 = try http.read_response_header(body, "content-length", u32(0), span(&length))
+  a: u32 = try http.read_response_header(body, "set-cookie", u32(0), span(&first))
+  b: u32 = try http.read_response_header(body, "SET-COOKIE", u32(1), span(&second))
+  done: Bool = http.read_response_header(body, "Set-Cookie", u32(2), span(&second)) ? | .Ok(v) => false | .Err(e) => status.number(e) == u32(5)
+  content: [1]u8
+  end: u32 = try http.read_response(body, span(&content))
+  .Ok(n == u32(4) && bytes.equal(view(&length), str_bytes("8192")) && a == u32(3) && bytes.equal(view(&first), str_bytes("a=1")) && b == u32(3) && bytes.equal(view(&second), str_bytes("b=2")) && done && end == u32(0))
+}
 check_http: (protocol: http.Protocol, version: tls.Version, major: u32, tls_id: u32): Result[Bool, status.Code] {
   agent: http.Client = try http.client(protocol, version, "CERT_FILE")
   buf: [3]u8
@@ -16,8 +28,11 @@ check_http: (protocol: http.Protocol, version: tls.Version, major: u32, tls_id: 
   posted: http.Response = try http.post(agent, "BASE_URL/mirror", "application/octet-stream", view(&msg), span(&buf), u32(4000))
   got_post: Bool = posted.status == u32(201) && posted.size == u32(3) && bytes.equal(view(&buf), view(&msg))
   direct: http.Response = try http.fetch_into(agent, "GET", "BASE_URL/healthz", "", str_bytes(""), span(&buf), u32(4000))
+  head: http.Transfer = try http.open_response(agent, "HEAD", "BASE_URL/asset", "", str_bytes(""), false, u32(4000))
+  metadata: Bool = asset_fields(head.body) ? | .Ok(ok) => ok | .Err(e) => false
+  http.close_response(head.body)
   http.close_client(agent)
-  .Ok(got_get && got_post && direct.size == u32(3) && resp.status == u32(200) && resp.size == u32(3) && resp.protocol == major && resp.tls_version == tls_id && bytes.equal(view(&buf), str_bytes("ok\n")))
+  .Ok(metadata && head.status == u32(200) && got_get && got_post && direct.size == u32(3) && resp.status == u32(200) && resp.size == u32(3) && resp.protocol == major && resp.tls_version == tls_id && bytes.equal(view(&buf), str_bytes("ok\n")))
 }
 check_headers: (): Result[Bool, status.Code] {
   agent: http.Client = try http.client(.Http3, .Tls13, "CERT_FILE")

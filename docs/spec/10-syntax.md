@@ -28,6 +28,13 @@ for compatibility with older source. Function types use `->`.
 
 `Type::Case` is legacy syntax and not canonical.
 
+A `:` never begins a statement. The REPL's directives (`:help`,
+`:typeof(x)`; `83-modules.md` §10) are input to the REPL, not Oak source.
+Only the REPL's parser reads one, and only at the top level of an input,
+never inside a block. In a source file a `:` where a statement would begin
+is a syntax error at the colon (`OAK-P1003`, `15-diagnostics.md` §2), worded
+like any other token that cannot begin a statement.
+
 ## 2. Declarations
 
 Explicitly typed declaration:
@@ -68,8 +75,11 @@ This is not a universal `NULL` default or definite-assignment analysis:
 - Function values have no zero value. Callable storage, including owned
   record fields, nonempty owned arrays, and sum payload alternatives,
   requires an explicit initializer (`OAK-T0801`; `20-types.md` §12).
-- Refined scalars, fixed arrays, and named record fields must admit zero;
-  otherwise the checker requires an initializer (`OAK-T0602`; `20-types.md` §12).
+- A refined scalar must admit zero wherever the declaration constructs
+  one: as the binding itself, in a record field, in an element of a
+  nonempty fixed array, and in the payload of a sum's first variant, which
+  is the variant its zero value holds. Otherwise the checker requires an
+  initializer (`OAK-T0602`; `20-types.md` §12).
 - A `Buffer[T]` binding and records holding buffers must use their permitted
   construction forms (`92-ffi.md` §2.8); sealed resource handles must use
   their designated constructor and transitions (`112-protocols.md`).
@@ -85,8 +95,8 @@ the intended or permitted state.
 
 A string literal is delimited by double quotes and holds UTF-8 text
 (`70-strings.md`). The scanner decodes the following escape sequences, once,
-so every later phase — the evaluator, `text_literal`, the C backend's own
-re-escaping — sees the bytes the program means:
+so every later phase — the evaluator, `text_literal`, the C backend's byte
+array (`90-backend.md` §8b) — sees the bytes the program means:
 
 | Escape | Byte |
 | --- | --- |
@@ -136,7 +146,11 @@ wrote by hand — `stdlib/encoding.oak`'s eight
 (`compiler/try.go`): the rest of the block nests into the `Ok` arm, the
 `Err` arm re-raises the error unchanged under a binder no program spells.
 So it costs what a match costs, and the checker, the borrow checker, the
-interpreter, and both backends see one form.
+interpreter, and both backends see one form. Borrowing follows the same
+form: the operand's value is held until the `Ok` arm ends, which is the
+end of the block, so a payload that carries a view or span keeps its
+owner borrowed for the rest of the block, as the binding `x` would if it
+were declared from the call directly (`50-borrowing.md` §8c, increment 7).
 
 ```oak
 hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
@@ -256,6 +270,14 @@ find: (v: [*]u32, want: u32): u32 {
   `c ? { e } | { rest; tail }` (the `try` lowering's move, §2d). A guard
   clause therefore costs one branch, no flag. Statements after a return in
   its own block are unreachable and dropped.
+- Expression operands evaluate in source order. If an operand returns, the
+  function exits with its value. Earlier operand effects are visible and
+  later operands are skipped. This applies to calls, aggregate elements and
+  fields, indexed expressions, and assignment targets and values. A store
+  takes effect only after its destination and value finish evaluating.
+  A short-circuited operand can contain a return without taking it.
+- A `while` condition is evaluated on each visit. A return from the condition
+  exits the function before that iteration's body runs.
 - A return inside a `while` sets two function-scoped locals the lowering
   declares first — the value cell `return__value: T` (T the declared
   return type; a scalar starts at zero) and the flag `return__done: Bool`
@@ -271,14 +293,20 @@ find: (v: [*]u32, want: u32): u32 {
   by the deferred statements of the blocks it leaves, as a written `break`
   is.
 
+In the scalar trace model, `Oak.ReturnValues.lowerOperands_correct` proves
+that lowering preserves the operand values, exit value and effects visible
+to the enclosing operation. `lowerWhile_correct` proves agreement for
+every finite unrolling, including an exit from the loop condition.
+
 The rules: `return` is legal only inside a function body (a function
 literal owns its returns); a value in a unit function, or none in a valued
 one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
 (the cell needs a type; a guard clause does not). Type errors surface
 through the ordinary checker on the lowered form. The names
-`return__value` and `return__done` are the lowering's; a program that
-declares them itself collides with it.
+The lowering chooses fresh names for its temporaries. In single-file
+programs these spellings keep their source meaning. Package sources follow
+the identifier rules in `83-modules.md`.
 
 ## 3. Functions
 
@@ -450,7 +478,10 @@ best = max(best, v)
 
 `cmp` and `max` are written once, generically (`20-types.md` §11.2), and
 the Bool sugar bottoms out the tower — some primitive comparison must
-exist, and everything above it is constructed evidence.
+exist, and everything above it is constructed evidence. The standard library
+supplies both: `Ordering` is a core type and `cmp.compare`, `cmp.maximum`, and
+their relatives are the `cmp` package (`84-cmp.md`), so a program that imports
+the library uses those instead of declaring its own.
 
 ## 3b. Bitwise and shift operators
 
@@ -576,11 +607,16 @@ some_blue: (): Bool = exists (c: Color) { c == .Blue }
 
 `forall (binders) { body }` and `exists (binders) { body }` are `Bool`
 expressions. The binders use the parameter grammar (§3) and are in scope
-in the body only; the body is a `Bool` block. `forall` is the conjunction
+in the body only. Names in one binder list must be distinct. A binder may
+reuse an outer name, which becomes visible again after the body. Every
+binder's type annotation resolves in the enclosing scope. The body is
+a `Bool` block. `forall` is the conjunction
 of the body over every assignment of the binders, `exists` the
 disjunction. Every binder type must be finite and small enough to
 enumerate: `Bool`, `u8`, `i8`, `u16`, `i16`, or a sum type whose variants
-carry no payload (at most 65536 values per binder); a refined integer is
+carry no data (at most 65536 values per binder). A constructor declared
+with an explicit `()` argument contributes one value with that argument
+set to unit; a refined integer is
 stated by its base with the refinement in the body, and anything else is
 a type error naming the binder.
 
@@ -595,9 +631,11 @@ ascending (`false` before `true`, variants in declaration order), the
 last binder fastest, stopping at the first assignment that decides the
 result — a false body under `forall`, a true one under `exists`. The
 body's effects happen for the assignments visited, in that order, so a
-body that traps for an assignment past the deciding one does not trap;
-in the theorem decider (`125-verification.md` §2), whose bit level has no
-order, a trap under any assignment of a binder is the quantifier's trap.
+body that traps for an assignment past the deciding one does not trap.
+The theorem decider may summarize a quantifier symbolically when it can
+establish that the body and its calls preserve state and evaluate without
+trapping. Otherwise it uses ordered execution when available. A claim
+that exceeds the supported execution or proof budget stays open.
 The C backend realizes the enumeration as a loop per binder around the
 body; the native lanes leave a body with a quantifier to C. A quantifier
 compiles as the loop it is — over `u16` that is 65536 evaluations of the
@@ -948,7 +986,10 @@ Resolution of `recv.f(args)`, in order:
    `recv`'s type is declared by an imported package, an **exported**
    function `f` of that package, as if written `alias.f(recv, args)`.
    Unexported functions of other packages are not reachable: the `pub`
-   boundary is the same as for a qualified call.
+   boundary is the same as for a qualified call. An instance of a generic
+   type (`Box[u8]`, `Maybe[u8]`) is declared by the package that declares
+   the generic type, and `f` may be a generic function
+   (`get[T]: (b: Box[T]): T`).
 4. Nothing found is an error naming `f` and the receiver's type.
 
 The rewritten call is then checked exactly as `f(recv, args...)`: arity,

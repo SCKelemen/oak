@@ -320,19 +320,20 @@ layout_for_clauses: (cap: u32, terms: u32, clause_words: u32): Layout {
   }
 }
 
+// The unique and operation tables occupy the contiguous words up to the
+// explicit stack. Clearing the slice gives the backend one checked range.
+clear_table_words: (table: [*]u32): () {
+  i: u32 = 0
+  while i < len(table) {
+    table[i] = u32(0)
+    i = i + u32(1)
+  }
+}
+
 // solver_init clears the tables and places the terminal.
 solver_init: (l: Layout, mem: [*]u32): () {
+  clear_table_words(subslice(mem, l.unique_at, l.stack_at - l.unique_at))
   i: u32 = 0
-  while i <= l.umask {
-    mem[l.unique_at + i] = u32(0)
-    i = i + u32(1)
-  }
-  i = u32(0)
-  while i <= l.cmask {
-    mem[l.cache_at + i * u32(4)] = u32(0)
-    i = i + u32(1)
-  }
-  i = u32(0)
   while i < l.select_cap {
     mem[l.selects_at + i * SELECT_SLOT_WORDS + u32(1)] = u32(0)
     i = i + u32(1)

@@ -151,7 +151,7 @@ main: (): i32 {
 	// are the typedef, its layout assertions (sizeof/offsetof), and the
 	// pool declarator — never a compound literal, a Packet-typed local or
 	// temporary, or a whole-element load into a variable.
-	for _, copyForm := range []string{"((oak_Packet)", "oak_Packet oak_scrutinee", " = oak_index( packets", "oak_Packet v ", "oak_Packet tmp"} {
+	for _, copyForm := range []string{"((oak_Packet)", "oak_Packet oak_scrutinee", " = oak_0index( packets", "oak_Packet v ", "oak_Packet tmp"} {
 		if strings.Contains(output, copyForm) {
 			t.Fatalf("Packet copy form %q found in emitted C:\n%s", copyForm, output)
 		}

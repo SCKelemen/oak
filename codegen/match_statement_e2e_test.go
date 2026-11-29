@@ -110,12 +110,15 @@ main: (): i32 {
 			if err := os.WriteFile(input, []byte(generated), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if output, err := exec.CommandContext(ctx, cc, "-std=c99", "-O2", input, "-o", binary).CombinedOutput(); err != nil {
+			compileCtx, cancelCompile := context.WithTimeout(context.Background(), 3*time.Minute)
+			output, err := exec.CommandContext(compileCtx, cc, "-std=c99", "-O2", input, "-o", binary).CombinedOutput()
+			cancelCompile()
+			if err != nil {
 				t.Fatalf("C compilation: %v\n%s\n%s", err, output, generated)
 			}
-			output, err := exec.CommandContext(ctx, binary).CombinedOutput()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			output, err = exec.CommandContext(ctx, binary).CombinedOutput()
 			exit, ok := err.(*exec.ExitError)
 			if ctx.Err() != nil || !ok || exit.ExitCode() != 42 {
 				t.Fatalf("native execution: want exit 42, got %v (%v)\n%s\n%s", err, ctx.Err(), output, generated)

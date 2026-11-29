@@ -35,3 +35,45 @@ Each release build measures the cold and repeated Node paths on the same host. T
 The two builds produced byte-identical command modules and byte-identical reactors. Each of the six native and reactor interfaces wrote a record that all six could read, using unchanged committed bytes copied between the hosts' local filesystems. A separate experiment with both operating systems accessing a single live Lima VirtioFS directory encountered a stale guest lookup after a host rename. Use local stores and transfer committed records between hosts.
 
 A second qualification at `868b678f` produced identical bytes for each native executable, the WASI command, and the reactor. Both installed archives passed again on each host, including upgrades from `59a78ba8` and all 36 writer/reader combinations. Under heavier concurrent host load, repeated Node reads measured 0.147 ms p50 and 5.52 ms p99 on macOS and 0.066 ms p50 and 0.27 ms p99 on Linux. One-shot Node reads on the same runs measured 367.42 ms and 149.59 ms p50 respectively. Each release's checksummed JSON reports retain every sample.
+
+## Native upgrade performance
+
+When the qualification has a previous native binary, it runs both installed
+commands on the same store with the same 4 KiB payloads. The two binaries
+alternate first position over 100 put/get pairs each. The report includes
+every child-process CPU observation, including process startup, and the
+candidate-to-previous ratio for each operation. The gate permits each CPU
+median to increase by up to 40%. Wall times and peak RSS are recorded
+separately. In same-binary controls on an Apple M5 Max, ten macOS rounds
+ranged from 0.97× to 1.03× and sixteen Debian ARM64 VM rounds ranged
+from 0.91× to 1.11× across the two operations.
+
+## Portable CRC-32C in the WASI reactor
+
+The portable checksum processes four bytes per table lookup group. The
+Checkpoint reactor grew from 14,771 to 17,248 bytes. Wasmtime 51 measured
+the following instruction fuel for a read through the same open handle on
+both macOS ARM64 and Linux ARM64.
+
+| Payload bytes | Byte-table fuel | Four-byte-table fuel |
+| ---: | ---: | ---: |
+| 512 | 15,663 | 12,207 |
+| 4,096 | 81,906 | 53,874 |
+
+The comparison checked the on-disk header and payload against an independent
+bit-by-bit Castagnoli checksum and read the record back at 225 payload sizes.
+The runtime tests also compare the ARM64 hardware path with the portable path.
+The Wasmtime release check limits a verified 4 KiB read to 70,000 fuel.
+
+## Opening a Wasmtime handle in a running Python worker
+
+Reusing compiled module bytes reduced the median CPU cost of opening a
+handle, reading and checking a three-byte record, and closing the handle.
+Each group opened ten handles and alternated between two directories with
+different contents. Sixteen paired groups followed one warmup group.
+Compilation on the first open is outside these warm measurements.
+
+| Wasmtime 51 host | Compile each open | Reuse compiled code |
+| --- | ---: | ---: |
+| macOS ARM64 | 10.30 ms | 0.46 ms |
+| Linux ARM64 | 10.06 ms | 1.10 ms |

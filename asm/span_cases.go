@@ -344,6 +344,12 @@ func canonicalLinear(t *term, memo map[*term]*term) *term {
 			known := left.knownBits()
 			if left.kind == termCmp {
 				known = 1 // a comparison is one bit whatever width it is read at
+				if right.value&1 == 0 {
+					// No bit of the comparison survives. The ABI may
+					// preserve high register bits through a narrow value.
+					out = constTerm(0, t.width)
+					break
+				}
 			}
 			if k > 0 && known <= k {
 				if left.width == t.width {

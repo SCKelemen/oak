@@ -1,6 +1,9 @@
 package evaluator
 
 import (
+	"math"
+	"strconv"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
 )
@@ -10,7 +13,8 @@ import (
 // (docs/spec/50-borrowing.md). subslice admits start <= len and
 // n <= len - start — compared without adding, exactly the backend helper —
 // and derives a window of the same mutability class over the same storage.
-func evalBorrowInvocation(name string, args []ast.Expression, env *object.Environment) (object.Object, bool) {
+func evalBorrowInvocation(name string, call *ast.InvocationExpression, env *object.Environment) (object.Object, bool) {
+	args := call.Arguments
 	switch name {
 	case "view", "span":
 		if len(args) != 1 {
@@ -21,7 +25,7 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			operand = prefix.Right
 		}
 		owner := Eval(operand, env)
-		if isError(owner) {
+		if isAbrupt(owner) {
 			return owner, true
 		}
 		array, isArray := owner.(*object.Array)
@@ -38,12 +42,31 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("view_as expects one view of records"), true
 		}
 		source := Eval(args[0], env)
-		if isError(source) {
+		if isAbrupt(source) {
 			return source, true
 		}
 		view, isView := source.(*object.View)
 		if !isView {
 			return newError("view_as requires a view, got %s", source.Type()), true
+		}
+		declaredOrder, factor := env.ScalarViewLayout(call)
+		if view.Len > 0 && factor == 0 {
+			// In the unchecked interpreter, recover the row width from the
+			// first value. Checked casts use the type's fixed field extents.
+			row, ok := view.Array.Elements[view.Start].(*object.Record)
+			if !ok {
+				return newError("view_as requires a view of records"), true
+			}
+			for _, name := range row.Order {
+				if field, ok := row.Fields[name].(*object.Array); ok {
+					factor += int64(len(field.Elements))
+				} else {
+					factor++
+				}
+			}
+		}
+		if view.Len > 0 && factor > math.MaxUint32/int64(view.Len) {
+			return newError("view_as scalar length exceeds u32"), true
 		}
 		flat := &object.Array{}
 		for i := 0; i < view.Len; i++ {
@@ -51,7 +74,11 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			if !isRecord {
 				return newError("view_as requires a view of records, got %s", view.Array.Elements[view.Start+i].Type()), true
 			}
-			for _, name := range record.Order {
+			order := declaredOrder
+			if order == nil {
+				order = record.Order // the unchecked interpreter uses the constructed value
+			}
+			for _, name := range order {
 				switch field := record.Fields[name].(type) {
 				case *object.Array:
 					flat.Elements = append(flat.Elements, field.Elements...)
@@ -68,7 +95,7 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("subslice expects (view, start, len)"), true
 		}
 		source := Eval(args[0], env)
-		if isError(source) {
+		if isAbrupt(source) {
 			return source, true
 		}
 		view, isView := source.(*object.View)
@@ -76,22 +103,22 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("subslice requires a view or span, got %s", source.Type()), true
 		}
 		startObj := Eval(args[1], env)
-		if isError(startObj) {
+		if isAbrupt(startObj) {
 			return startObj, true
 		}
 		countObj := Eval(args[2], env)
-		if isError(countObj) {
+		if isAbrupt(countObj) {
 			return countObj, true
 		}
-		start, okS := startObj.(*object.Integer)
-		count, okN := countObj.(*object.Integer)
-		if !okS || !okN || start.Value < 0 || count.Value < 0 {
+		start, okS := sequenceBound(startObj)
+		count, okN := sequenceBound(countObj)
+		if !okS || !okN {
 			return newError("subslice bounds must be non-negative integers"), true
 		}
-		if start.Value > int64(view.Len) || count.Value > int64(view.Len)-start.Value {
-			return newError("subslice out of range: start %d, len %d over a %d-element %s", start.Value, count.Value, view.Len, view.Type()), true
+		if start > uint64(view.Len) || count > uint64(view.Len)-start {
+			return newError("subslice out of range: start %s, len %s over a %d-element %s", startObj.Inspect(), countObj.Inspect(), view.Len, view.Type()), true
 		}
-		return &object.View{Array: view.Array, Start: view.Start + int(start.Value), Len: int(count.Value), Writable: view.Writable}, true
+		return &object.View{Array: view.Array, Start: view.Start + int(start), Len: int(count), Writable: view.Writable}, true
 	}
 	return nil, false
 }
@@ -133,6 +160,23 @@ func (w window) bytes() ([]byte, bool) {
 	return out, true
 }
 
+// sequenceBound projects an integer onto the range used by sequence guards.
+// A high u128 word maps to a sentinel above every representable length.
+// Signed negatives also exceed the maximum length when read as u64.
+func sequenceBound(value object.Object) (uint64, bool) {
+	switch n := value.(type) {
+	case *object.Integer:
+		return uint64(n.Value), true
+	case *object.U128:
+		if n.Hi != 0 {
+			return math.MaxUint64, true
+		}
+		return n.Lo, true
+	default:
+		return 0, false
+	}
+}
+
 // evalSliceExpression realizes v[lo:hi] over an owned array or a view: a
 // window [lo, hi) with 0 <= lo <= hi <= len, sharing the source's storage.
 // Read-only versus writable is the declared type's business, enforced by
@@ -140,7 +184,7 @@ func (w window) bytes() ([]byte, bool) {
 // array's slice is writable).
 func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) object.Object {
 	source := Eval(expr.Seq, env)
-	if isError(source) {
+	if isAbrupt(source) {
 		return source
 	}
 	var array *object.Array
@@ -154,31 +198,36 @@ func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) obj
 	default:
 		return newError("slice requires an array, view, or span, got %s", source.Type())
 	}
-	lo, hi := int64(0), int64(length)
+	lo, hi := uint64(0), uint64(length)
+	var lowValue, highValue object.Object
+	var ok bool
 	if expr.Low != nil {
-		value := Eval(expr.Low, env)
-		if isError(value) {
-			return value
+		lowValue = Eval(expr.Low, env)
+		if isAbrupt(lowValue) {
+			return lowValue
 		}
-		integer, ok := value.(*object.Integer)
-		if !ok {
-			return newError("slice bound must be an integer, got %s", value.Type())
+		if lo, ok = sequenceBound(lowValue); !ok {
+			return newError("slice bound must be an integer, got %s", lowValue.Type())
 		}
-		lo = integer.Value
 	}
 	if expr.High != nil {
-		value := Eval(expr.High, env)
-		if isError(value) {
-			return value
+		highValue = Eval(expr.High, env)
+		if isAbrupt(highValue) {
+			return highValue
 		}
-		integer, ok := value.(*object.Integer)
-		if !ok {
-			return newError("slice bound must be an integer, got %s", value.Type())
+		if hi, ok = sequenceBound(highValue); !ok {
+			return newError("slice bound must be an integer, got %s", highValue.Type())
 		}
-		hi = integer.Value
 	}
-	if lo < 0 || hi < lo || hi > int64(length) {
-		return newError("slice out of range: [%d:%d] over %d elements", lo, hi, length)
+	if hi < lo || hi > uint64(length) {
+		lowText, highText := "0", strconv.Itoa(length)
+		if lowValue != nil {
+			lowText = lowValue.Inspect()
+		}
+		if highValue != nil {
+			highText = highValue.Inspect()
+		}
+		return newError("slice out of range: [%s:%s] over %d elements", lowText, highText, length)
 	}
 	return &object.View{Array: array, Start: base + int(lo), Len: int(hi - lo), Writable: writable}
 }

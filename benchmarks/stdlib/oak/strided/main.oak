@@ -1,0 +1,171 @@
+// Benchmark entry points for the strided package.
+//
+// bench_compose runs a chain of sixteen movement operations (four rounds
+// of permute, shrink, expand, shrink) on a rank-4 base, with every
+// parameter drawn from the chain counter so nothing folds to a constant,
+// and folds the final view into a checksum. bench_index_view sums a buffer
+// through a permuted and shrunk view; bench_index_copy materializes that
+// view into a contiguous buffer first and sums the copy. bench_walk sums
+// an n x n buffer through its transpose, in the order of the view's shape
+// (the inner axis strides n elements) or in memory order (the stride-one
+// axis innermost).
+package main
+
+sv := import("strided")
+
+or: (r: Result[sv.Strided, sv.Error], other: sv.Strided): sv.Strided = r ?
+  | .Ok(v) => v
+  | .Err(reason) => other
+
+// perm_axis is axis d of the n-th permutation of four axes in
+// lexicographic order (n below 24).
+perm_axis: (n: u32, d: u32): u32 {
+  table: [96]u8 = [
+    0, 1, 2, 3, 0, 1, 3, 2, 0, 2, 1, 3, 0, 2, 3, 1, 0, 3, 1, 2, 0, 3, 2, 1,
+    1, 0, 2, 3, 1, 0, 3, 2, 1, 2, 0, 3, 1, 2, 3, 0, 1, 3, 0, 2, 1, 3, 2, 0,
+    2, 0, 1, 3, 2, 0, 3, 1, 2, 1, 0, 3, 2, 1, 3, 0, 2, 3, 0, 1, 2, 3, 1, 0,
+    3, 0, 1, 2, 3, 0, 2, 1, 3, 1, 0, 2, 3, 1, 2, 0, 3, 2, 0, 1, 3, 2, 1, 0
+  ]
+  u32(table[n * u32(4) + d])
+}
+
+grown: (v: sv.Strided, d: u32, salt: u32): u32 {
+  have: u32 = sv.shape_at(v, d)
+  have == u32(1) ? u32(2) + (salt + d) % u32(3) | have
+}
+
+fold: (acc: u64, v: sv.Strided): u64 {
+  h: u64 = acc
+  h = (h ^ u64(v.s0)) * u64(1099511628211)
+  h = (h ^ u64(v.s1)) * u64(1099511628211)
+  h = (h ^ u64(v.s2)) * u64(1099511628211)
+  h = (h ^ u64(v.s3)) * u64(1099511628211)
+  h = (h ^ u64(v.t0)) * u64(1099511628211)
+  h = (h ^ u64(v.t1)) * u64(1099511628211)
+  h = (h ^ u64(v.t2)) * u64(1099511628211)
+  h = (h ^ u64(v.t3)) * u64(1099511628211)
+  (h ^ u64(v.offset)) * u64(1099511628211)
+}
+
+pub bench_compose: (chains: u32): u64 {
+  base: sv.Strided = or(sv.contiguous(u32(4), u32(8), u32(1), u32(16), u32(20)), sv.Strided { rank: u32(0), s0: u32(0), s1: u32(0), s2: u32(0), s3: u32(0), t0: u32(0), t1: u32(0), t2: u32(0), t3: u32(0), offset: u32(0) })
+  acc: u64 = u64(14695981039346656037)
+  k: u32 = u32(0)
+  while k < chains {
+    v: sv.Strided = base
+    r: u32 = u32(0)
+    while r < u32(4) {
+      n: u32 = (k + r) % u32(24)
+      v = or(sv.permute(v, perm_axis(n, u32(0)), perm_axis(n, u32(1)), perm_axis(n, u32(2)), perm_axis(n, u32(3))), v)
+      axis: u32 = (k + r) & u32(3)
+      v = or(sv.shrink(v, axis, (k >> r) & u32(1), sv.shape_at(v, axis) - ((k >> (r + u32(4))) & u32(1))), v)
+      v = or(sv.expand(v, grown(v, u32(0), k + r), grown(v, u32(1), k + r), grown(v, u32(2), k + r), grown(v, u32(3), k + r)), v)
+      half: u32 = (k + r + u32(1)) & u32(3)
+      v = or(sv.shrink(v, half, u32(0), (sv.shape_at(v, half) + u32(1)) >> u32(1)), v)
+      r = r + u32(1)
+    }
+    acc = fold(acc, v)
+    k = k + u32(1)
+  }
+  acc
+}
+
+// composed is the view both index workloads read through: a (64, 64, 16,
+// 16) base permuted to (16, 64, 16, 64) and shrunk to rows 8..56 of the
+// second axis.
+composed: (): sv.Strided {
+  none: sv.Strided = sv.Strided { rank: u32(0), s0: u32(0), s1: u32(0), s2: u32(0), s3: u32(0), t0: u32(0), t1: u32(0), t2: u32(0), t3: u32(0), offset: u32(0) }
+  base: sv.Strided = or(sv.contiguous(u32(4), u32(64), u32(64), u32(16), u32(16)), none)
+  turned: sv.Strided = or(sv.permute(base, u32(2), u32(0), u32(3), u32(1)), none)
+  or(sv.shrink(turned, u32(1), u32(8), u32(56)), none)
+}
+
+pub bench_index_view: (data: []u32): u64 {
+  v: sv.Strided = composed()
+  assert(sv.required_len(v) <= len(data))
+  acc: u64 = u64(0)
+  i0: u32 = u32(0)
+  while i0 < v.s0 {
+    i1: u32 = u32(0)
+    while i1 < v.s1 {
+      i2: u32 = u32(0)
+      while i2 < v.s2 {
+        i3: u32 = u32(0)
+        while i3 < v.s3 {
+          acc = acc + u64(data[sv.address(v, i0, i1, i2, i3)])
+          i3 = i3 + u32(1)
+        }
+        i2 = i2 + u32(1)
+      }
+      i1 = i1 + u32(1)
+    }
+    i0 = i0 + u32(1)
+  }
+  acc
+}
+
+pub bench_index_copy: (data: []u32, scratch: [*]u32): u64 {
+  v: sv.Strided = composed()
+  assert(sv.required_len(v) <= len(data) && sv.numel(v) <= len(scratch))
+  k: u32 = u32(0)
+  i0: u32 = u32(0)
+  while i0 < v.s0 {
+    i1: u32 = u32(0)
+    while i1 < v.s1 {
+      i2: u32 = u32(0)
+      while i2 < v.s2 {
+        i3: u32 = u32(0)
+        while i3 < v.s3 {
+          scratch[k] = data[sv.address(v, i0, i1, i2, i3)]
+          k = k + u32(1)
+          i3 = i3 + u32(1)
+        }
+        i2 = i2 + u32(1)
+      }
+      i1 = i1 + u32(1)
+    }
+    i0 = i0 + u32(1)
+  }
+  acc: u64 = u64(0)
+  j: u32 = u32(0)
+  while j < k {
+    acc = acc + u64(scratch[j])
+    j = j + u32(1)
+  }
+  acc
+}
+
+pub bench_walk: (data: []u32, n: u32, memory_order: Bool, reps: u32): u64 {
+  none: sv.Strided = sv.Strided { rank: u32(0), s0: u32(0), s1: u32(0), s2: u32(0), s3: u32(0), t0: u32(0), t1: u32(0), t2: u32(0), t3: u32(0), offset: u32(0) }
+  v: sv.Strided = or(sv.permute(or(sv.contiguous(u32(2), n, n, u32(1), u32(1)), none), u32(1), u32(0), u32(0), u32(0)), none)
+  assert(v.rank == u32(2) && sv.required_len(v) <= len(data))
+  acc: u64 = u64(0)
+  rep: u32 = u32(0)
+  while rep < reps {
+    memory_order ? {
+      i1: u32 = u32(0)
+      while i1 < v.s1 {
+        i0: u32 = u32(0)
+        while i0 < v.s0 {
+          acc = acc + u64(data[sv.address(v, i0, i1, u32(0), u32(0))])
+          i0 = i0 + u32(1)
+        }
+        i1 = i1 + u32(1)
+      }
+    } | {
+      i0: u32 = u32(0)
+      while i0 < v.s0 {
+        i1: u32 = u32(0)
+        while i1 < v.s1 {
+          acc = acc + u64(data[sv.address(v, i0, i1, u32(0), u32(0))])
+          i1 = i1 + u32(1)
+        }
+        i0 = i0 + u32(1)
+      }
+    }
+    rep = rep + u32(1)
+  }
+  acc
+}
+
+main: (): i32 = 0

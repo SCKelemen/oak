@@ -66,6 +66,11 @@ func firstIterationTrap(ev *loopEvent, lastLoop int) (*term, bool) {
 				}
 			}
 		}
+		for _, arg := range t.args {
+			if !closed(arg) {
+				return false
+			}
+		}
 		return closed(t.cond) && closed(t.left) && closed(t.right)
 	}
 	if !closed(entry) {
@@ -74,10 +79,38 @@ func firstIterationTrap(ev *loopEvent, lastLoop int) (*term, bool) {
 	return entry, true
 }
 
+// omitProjectedTraps drops optional disjuncts from the source trap domain.
+// Conjunctions, negations, and other atoms remain intact. Covering this
+// subset is sufficient. A hoisted guard may still require the full domain.
+func omitProjectedTraps(t *term, projected map[*term]bool, memo map[*term]*term) *term {
+	if t == nil || projected[t] {
+		return nil
+	}
+	if t.kind != termBinary || t.op != "or" {
+		return t
+	}
+	if prior, seen := memo[t]; seen {
+		return prior
+	}
+	l := omitProjectedTraps(t.left, projected, memo)
+	r := omitProjectedTraps(t.right, projected, memo)
+	out := t
+	switch {
+	case l == nil:
+		out = r
+	case r == nil:
+		out = l
+	case l != t.left || r != t.right:
+		out = binaryTerm("or", l, r)
+	}
+	memo[t] = out
+	return out
+}
+
 // decideLoopTrapDomains uses the selected coupling, but no machine path
 // condition, no !machineTrap premise, and no loop exit premise. Its
 // deliberately stronger source-only premises avoid circular admission.
-func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[string]*term, newImplies func() func(*term, *term, *term) (bool, bool)) (string, bool) {
+func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[string]*term, widthOf func(string) int, newImplies func() func(*term, *term, *term) (bool, bool)) (string, bool) {
 	if !source.trapDomainTracked {
 		return "source loop traps were not collected", false
 	}
@@ -116,7 +149,36 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 	// literals.oak's count came back undecided with nothing left).
 	implies := newImplies()
 	check := func(premise, machineTrap, oakTrap *term) bool {
+		if machineTrap == nil {
+			return true
+		}
 		machine, oak := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma))), trapOrFalse(oakTrap)
+		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) {
+			return true
+		}
+		covers := func(sourceTrap *term) bool {
+			return equalTerms(machine, sourceTrap) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
+				decideAbstractingShared(premise, machine, sourceTrap, widthOf, true)
+		}
+		if len(source.projectedTraps) != 0 {
+			direct := omitProjectedTraps(oak, source.projectedTraps, map[*term]*term{})
+			if direct != nil && direct != oak {
+				// The arithmetic bounds of a direct vector load are small.
+				// A callee's projected first iteration can add thousands of
+				// unrelated source terms to the same disjunction.
+				if _, large := dagNodes(512, machine, direct); !large {
+					if holds, decided := newImplies()(premise, conjoin(machine, notTerm(direct)), constTerm(0, 1)); decided && holds {
+						return true
+					}
+				}
+				if covers(direct) {
+					return true
+				}
+			}
+		}
+		if covers(oak) {
+			return true
+		}
 		bad := binaryTerm("and", machine, notTerm(oak))
 		if holds, decided := implies(premise, bad, constTerm(0, 1)); decided && holds {
 			return true
@@ -248,6 +310,8 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		}, result.Callees)
 	}
 	source := prepareLowering(fn, sig, nil)
+	source.expandCallApplications = len(exec.appliedCallees) == 0
+	source.allowedApplications = exec.appliedCallees
 	source.trapDomainTracked = true
 	source.resultChunk = exec.resultChunk
 	if exec.notes != nil {
@@ -354,13 +418,25 @@ func sourceTrapOnPath(path, oak *term) bool {
 // `c and X` and `not c and Y`, each of which must reach a source trap.
 const sourceTrapSplitDepth = 8
 
+// The original eight binary splits can visit 511 paths. Sharing that
+// allowance across conditional and disjunctive splits bounds their product.
+const sourceTrapPathLimit = 1<<(sourceTrapSplitDepth+1) - 1
+
 // All machine ends at this scope refer to the same Oak trap expression.
 type sourceTrapProof struct {
 	source     *term
+	pathsLeft  int
 	normalized [sourceTrapSplitDepth + 1]*term
 }
 
 func (p *sourceTrapProof) onPath(path *term, depth int) bool {
+	if depth == 0 {
+		p.pathsLeft = sourceTrapPathLimit
+	}
+	if p.pathsLeft == 0 {
+		return false
+	}
+	p.pathsLeft--
 	// Respelled before pruning: the machine's index masks and the Oak
 	// side's meet only once both are in the one spelling, and the facts
 	// are read from the respelled path.
@@ -450,6 +526,26 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		if holds {
 			return true
 		}
+	}
+	// A callee may group its own trapping ends in a disjunction guarded
+	// by the call's entry path. Each possible end must reach a source
+	// trap under the same entry facts.
+	for i, fact := range facts {
+		if fact.kind != termBinary || fact.op != "or" || depth >= sourceTrapSplitDepth {
+			continue
+		}
+		parts := disjunctsOf(fact)
+		if len(parts) < 2 || len(parts) > p.pathsLeft {
+			continue
+		}
+		alternative := append([]*term{}, facts...)
+		for _, part := range parts {
+			alternative[i] = truncate(part, 1)
+			if !p.onPath(conjoinAll(alternative), depth+1) {
+				return false
+			}
+		}
+		return true
 	}
 	if os.Getenv("OAK_VERIFY_TRACE_TRAPS") != "" {
 		// The respelled source traps and path facts of an undecided end.

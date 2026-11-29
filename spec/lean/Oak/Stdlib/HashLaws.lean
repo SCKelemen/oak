@@ -87,60 +87,134 @@ def le64 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : UInt64 :=
 def wordByte (word : UInt64) (k : UInt32) : UInt8 := (word >>> ((8 : UInt64) * k.toUInt64)).toUInt8
 
 theorem le64_byte0 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 0 = b0 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte1 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 1 = b1 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte2 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 2 = b2 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte3 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 3 = b3 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte4 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 4 = b4 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte5 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 5 = b5 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte6 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 6 = b6 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 theorem le64_byte7 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : wordByte (le64 b0 b1 b2 b3 b4 b5 b6 b7) 7 = b7 := by
-  unfold wordByte le64; bv_decide
+  unfold wordByte le64; bv_decide (config := { timeout := 90 })
 
 /-- The table step over a word's bytes from byte `k`, `n` of them. -/
 def wordFold (word : UInt64) (state : UInt32) (k : UInt32) : Nat → UInt32
   | 0 => state
   | n + 1 => wordFold word (crcStep state (wordByte word k)) (k + 1) n
 
-/-- The word loop is the fold over the remaining bytes of the word. -/
-theorem word_loop (word : UInt64) : ∀ (fuel : Nat) (next : UInt32) (i : UInt32), i.toNat ≤ 8 → 8 - i.toNat < fuel →
-    crc32c_word.loop1 word next i fuel = some (wordFold word next i (8 - i.toNat), 8) := by
-  intro fuel
-  induction fuel with
-  | zero => intro next i _ hf; omega
-  | succ fuel ih =>
-    intro next i hi hf
-    unfold crc32c_word.loop1
-    by_cases hlt : i.toNat < 8
-    · have hd : decide (i < (8 : UInt32)) = true := by
-        rw [decide_eq_true_iff, UInt32.lt_iff_toNat_lt]; simpa using hlt
-      simp only [hd, ↓reduceIte]
-      have hi1 : (i + 1).toNat = i.toNat + 1 := by
-        rw [UInt32.toNat_add, show (1 : UInt32).toNat = 1 by decide]; exact Nat.mod_eq_of_lt (by omega)
-      rw [ih _ (i + 1) (by omega) (by omega), hi1]
-      rw [show 8 - i.toNat = (8 - (i.toNat + 1)) + 1 by omega]
-      rfl
-    · have hd : decide (i < (8 : UInt32)) = false := by
-        rw [decide_eq_false_iff_not, UInt32.lt_iff_toNat_lt]; simpa using hlt
-      simp only [hd, Bool.false_eq_true, ↓reduceIte, Option.pure_def]
-      have h8 : 8 - i.toNat = 0 := by omega
-      rw [h8]
-      have hi' : i = 8 := by apply UInt32.toNat.inj; simp; omega
-      rw [hi']
-      rfl
+/-- Advance one reflected Castagnoli polynomial bit. -/
+private def crcBit (x : UInt32) : UInt32 :=
+  (x >>> 1) ^^^ (if x &&& 1 = 0 then 0 else 0x82f63b78)
 
-/-- `crc32c_word` folds the eight bytes of its word, low byte first. -/
-theorem crc32c_word_spec (state : UInt32) (word : UInt64) (fuel : Nat) (hf : 8 < fuel) :
+private def crcByte (x : UInt32) : UInt32 :=
+  crcBit (crcBit (crcBit (crcBit (crcBit (crcBit (crcBit (crcBit x)))))))
+
+private theorem crcBit_xor (x y : UInt32) :
+    crcBit (x ^^^ y) = crcBit x ^^^ crcBit y := by unfold crcBit; bv_decide (config := { timeout := 90, acNf := true })
+
+private theorem crcByte_xor (x y : UInt32) :
+    crcByte (x ^^^ y) = crcByte x ^^^ crcByte y := by simp only [crcByte, crcBit_xor]
+
+private theorem crcBit_even (x : UInt32) (h : x &&& 1 = 0) :
+    crcBit x = x >>> 1 := by simp [crcBit, h]
+
+private theorem crcByte_shift (x : UInt32) :
+    crcByte (x <<< 8) = x &&& 0x00ffffff := by
+  unfold crcByte
+  simp (disch := bv_decide (config := { timeout := 90, acNf := true })) only [crcBit_even]
+  bv_decide (config := { timeout := 90, acNf := true })
+
+private theorem crcByte_split (x : UInt32) :
+    crcByte x = crcByte x.toUInt8.toUInt32 ^^^ (x >>> 8) := by
+  calc
+    crcByte x = crcByte (x.toUInt8.toUInt32 ^^^ ((x >>> 8) <<< 8)) := congrArg crcByte (by bv_decide (config := { timeout := 90, acNf := true }))
+    _ = _ := by rw [crcByte_xor, crcByte_shift, show (x >>> (8 : UInt32)) &&& (0x00ffffff : UInt32) = x >>> (8 : UInt32) by bv_decide (config := { timeout := 90, acNf := true })]
+
+private theorem crcTables : ∀ i : Fin 256,
+    let b := i.val.toUInt32
+    CRC32C_TABLE.getD i.val 0 = crcByte b ∧
+    CRC32C_ADVANCE_1.getD i.val 0 = crcByte (crcByte b) ∧
+    CRC32C_ADVANCE_2.getD i.val 0 = crcByte (crcByte (crcByte b)) ∧
+    CRC32C_ADVANCE_3.getD i.val 0 = crcByte (crcByte (crcByte (crcByte b))) := by
+  decide +kernel
+
+private theorem crcTables_byte (b : UInt8) :
+    CRC32C_TABLE.getD b.toNat 0 = crcByte b.toUInt32 ∧
+    CRC32C_ADVANCE_1.getD b.toNat 0 = crcByte (crcByte b.toUInt32) ∧
+    CRC32C_ADVANCE_2.getD b.toNat 0 = crcByte (crcByte (crcByte b.toUInt32)) ∧
+    CRC32C_ADVANCE_3.getD b.toNat 0 = crcByte (crcByte (crcByte (crcByte b.toUInt32))) := by
+  simpa using crcTables b.toFin
+
+private theorem lowByteIndex (x : UInt32) : (x &&& 255).toNat = x.toUInt8.toNat := by
+  rw [show x &&& 255 = x.toUInt8.toUInt32 by bv_decide (config := { timeout := 90, acNf := true })]
+  simp
+
+
+private def packFour (a b c d : UInt8) : UInt32 :=
+  ((a.toUInt32 ^^^ (b.toUInt32 <<< 8)) ^^^ (c.toUInt32 <<< 16)) ^^^ (d.toUInt32 <<< 24)
+
+private theorem crcByte_shift8 (b : UInt8) :
+    crcByte (b.toUInt32 <<< 8) = b.toUInt32 := by rw [crcByte_shift]; bv_decide (config := { timeout := 90, acNf := true })
+private theorem crcByte_shift16 (b : UInt8) :
+    crcByte (b.toUInt32 <<< 16) = b.toUInt32 <<< 8 := by
+  rw [show b.toUInt32 <<< 16 = (b.toUInt32 <<< 8) <<< 8 by bv_decide (config := { timeout := 90, acNf := true }), crcByte_shift]
+  bv_decide (config := { timeout := 90, acNf := true })
+private theorem crcByte_shift24 (b : UInt8) :
+    crcByte (b.toUInt32 <<< 24) = b.toUInt32 <<< 16 := by
+  rw [show b.toUInt32 <<< 24 = (b.toUInt32 <<< 16) <<< 8 by bv_decide (config := { timeout := 90, acNf := true }), crcByte_shift]
+  bv_decide (config := { timeout := 90, acNf := true })
+
+private theorem four_eq_clocks (w : UInt32) (fuel : Nat) :
+    crc32c_four w fuel = some (crcByte (crcByte (crcByte (crcByte w)))) := by
+  let a := w.toUInt8
+  let b := (w >>> 8).toUInt8
+  let c := (w >>> 16).toUInt8
+  let d := (w >>> 24).toUInt8
+  have packed : w = packFour a b c d := by dsimp [a,b,c,d,packFour]; bv_decide (config := { timeout := 90, acNf := true })
+  unfold crc32c_four
+  rw [lowByteIndex, lowByteIndex, lowByteIndex]
+  rw [show (w >>> 24).toNat = d.toNat by
+    have h : w >>> 24 = d.toUInt32 := by dsimp [d]; bv_decide (config := { timeout := 90, acNf := true })
+    rw [h]; simp]
+  rw [(crcTables_byte a).2.2.2, (crcTables_byte b).2.2.1,
+      (crcTables_byte c).2.1, (crcTables_byte d).1]
+  rw [packed]
+  simp only [packFour, crcByte_xor, crcByte_shift24, crcByte_shift16, crcByte_shift8]
+  rfl
+
+private theorem crcStep_clocks (s : UInt32) (b : UInt8) :
+    crcStep s b = crcByte (s ^^^ b.toUInt32) := by
+  unfold crcStep
+  rw [lowByteIndex, (crcTables_byte _).1, crcByte_split (s ^^^ b.toUInt32)]
+  rw [show (s ^^^ b.toUInt32) >>> 8 = s >>> 8 by bv_decide (config := { timeout := 90, acNf := true })]
+
+private theorem four_fold (s : UInt32) (a b c d : UInt8) :
+    crcByte (crcByte (crcByte (crcByte (s ^^^ packFour a b c d)))) =
+      crcStep (crcStep (crcStep (crcStep s a) b) c) d := by
+  simp only [crcStep_clocks, packFour, crcByte_xor, crcByte_shift24,
+    crcByte_shift16, crcByte_shift8, UInt32.xor_assoc]
+
+/-- The portable word step folds all eight bytes, low byte first. -/
+theorem crc32c_word_spec (state : UInt32) (word : UInt64) (fuel : Nat) (_hf : 8 < fuel) :
     crc32c_word state word fuel = some (wordFold word state 0 8) := by
+  have lo : word.toUInt32 = packFour (wordByte word 0) (wordByte word 1) (wordByte word 2) (wordByte word 3) := by
+    unfold packFour wordByte
+    bv_decide (config := { timeout := 90, acNf := true })
+  have hi : (word >>> 32).toUInt32 = packFour (wordByte word 4) (wordByte word 5) (wordByte word 6) (wordByte word 7) := by
+    unfold packFour wordByte
+    bv_decide (config := { timeout := 90, acNf := true })
   unfold crc32c_word
-  dsimp only
-  rw [word_loop word fuel state 0 (by simp) (by simpa using hf)]
+  simp only [four_eq_clocks]
+  let clocks (s : UInt32) := crcByte (crcByte (crcByte (crcByte s)))
+  change some (clocks (clocks (state ^^^ word.toUInt32) ^^^ (word >>> 32).toUInt32)) = _
+  dsimp only [clocks]
+  rw [lo, hi, four_fold, four_fold]
   rfl
 
 /-- The eight steps of a word, spelled out. -/
@@ -168,6 +242,7 @@ theorem word_at_spec (chunk : Array UInt8) (at_ : UInt32) (fuel : Nat) (hsz : ch
     hk 7 (by decide)]
   rfl
 
+set_option maxHeartbeats 12000000 in
 /-- A whole chunk through the word path is the byte fold over its 56 bytes. -/
 theorem chunk_spec (state : UInt32) (chunk : Array UInt8) (fuel : Nat) (hsz : chunk.size = 56) (hf : 8 < fuel) :
     crc32c_chunk state chunk fuel = some (crcRange chunk state 0 56) := by

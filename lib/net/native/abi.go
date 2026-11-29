@@ -122,22 +122,7 @@ func oak_rpc_http_reply(id C.int64_t, code C.uint32_t, ct unsafe.Pointer, cn C.s
 	if !ok || r.http == nil {
 		return result(0, expired)
 	}
-	media := textAt(ct, cn)
-	if code < 200 || code > 599 || strings.ContainsAny(media, "\r\n") {
-		return result(0, invalid)
-	}
-	if n > messageLimit {
-		return result(0, tooLarge)
-	}
-	return result(0, r.apply(func() error {
-		r.writer.Header().Set("Content-Type", media)
-		r.writer.WriteHeader(int(code))
-		if n == 0 {
-			return nil
-		}
-		_, err := r.writer.Write(bytesAt(p, n))
-		return err
-	}, true, nil))
+	return result(0, r.respond(int(code), textAt(ct, cn), bytesAt(p, n)))
 }
 
 //export oak_rpc_connect
@@ -302,11 +287,8 @@ func oak_http_request_value(id C.int64_t, field C.uint32_t, k unsafe.Pointer, kn
 		if strings.EqualFold(key, "host") {
 			value = r.http.Host
 		} else {
-			values := r.http.Header.Values(key)
-			if len(values) == 0 {
-				return result(0, status.Error(codes.NotFound, "header absent"))
-			}
-			value = values[0]
+			size, err := copyHTTPHeader(r.http.Header, key, 0, bytesAt(p, n))
+			return result(int64(size), err)
 		}
 	default:
 		return result(0, invalid)
@@ -319,6 +301,15 @@ func oak_http_request_value(id C.int64_t, field C.uint32_t, k unsafe.Pointer, kn
 
 //export oak_http_response_header
 func oak_http_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, v unsafe.Pointer, vn C.size_t) C.int64_t {
+	return updateResponseHeader(id, k, kn, v, vn, false)
+}
+
+//export oak_http_add_response_header
+func oak_http_add_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, v unsafe.Pointer, vn C.size_t) C.int64_t {
+	return updateResponseHeader(id, k, kn, v, vn, true)
+}
+
+func updateResponseHeader(id C.int64_t, k unsafe.Pointer, kn C.size_t, v unsafe.Pointer, vn C.size_t, add bool) C.int64_t {
 	r, ok := requests.get(int64(id))
 	if !ok || r.http == nil {
 		return result(0, expired)
@@ -327,7 +318,14 @@ func oak_http_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, v uns
 	if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
 		return result(0, invalid)
 	}
-	return result(0, r.apply(func() error { r.writer.Header().Set(key, value); return nil }, false, nil))
+	return result(0, r.apply(func() error {
+		if add {
+			r.writer.Header().Add(key, value)
+		} else {
+			r.writer.Header().Set(key, value)
+		}
+		return nil
+	}, false, nil))
 }
 
 //export oak_http_handler_returned
@@ -343,8 +341,9 @@ func oak_http_handler_returned(id C.int64_t, code C.uint32_t) {
 	// that returned early still owes its peer a terminal response.
 	if r.http != nil {
 		_ = r.apply(func() error {
-			http.Error(r.writer, "handler returned without a response", http.StatusInternalServerError)
-			return nil
+			r.writer.Header().Del("Content-Length")
+			r.writer.Header().Set("X-Content-Type-Options", "nosniff")
+			return r.writeReply(http.StatusInternalServerError, "text/plain; charset=utf-8", []byte("handler returned without a response\n"))
 		}, true, nil)
 		return
 	}

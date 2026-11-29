@@ -69,6 +69,9 @@ type Server struct {
 	mu     sync.Mutex
 	docs   map[string]string // absolute path -> text
 	models map[string]*analysis
+	// checked is each package directory's last model that compiled:
+	// completion reads it while the document is mid-edit and does not.
+	checked map[string]*compiler.SemanticModel
 }
 
 // analysis is the last compilation of a package directory.
@@ -81,7 +84,7 @@ type analysis struct {
 // arrives (which ends the session with an error rather than being partially
 // processed).
 func Serve(in io.Reader, out, log io.Writer) error {
-	s := &Server{in: bufio.NewReaderSize(in, 1<<16), out: out, log: log, docs: map[string]string{}, models: map[string]*analysis{}}
+	s := &Server{in: bufio.NewReaderSize(in, 1<<16), out: out, log: log, docs: map[string]string{}, models: map[string]*analysis{}, checked: map[string]*compiler.SemanticModel{}}
 	for {
 		body, err := s.readFrame()
 		if err != nil {
@@ -101,7 +104,7 @@ func Serve(in io.Reader, out, log io.Writer) error {
 		if message.Method == "exit" {
 			return nil
 		}
-		if exit := s.dispatch(message.ID, message.Method, message.Params); exit {
+		if exit := s.handle(message.ID, message.Method, message.Params); exit {
 			return nil
 		}
 	}
@@ -200,6 +203,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 				"hoverProvider":          true,
 				"definitionProvider":     true,
 				"documentSymbolProvider": true,
+				"completionProvider":     map[string]interface{}{"triggerCharacters": []string{"."}},
 				"semanticTokensProvider": map[string]interface{}{
 					"legend": map[string]interface{}{"tokenTypes": semanticTokenTypes, "tokenModifiers": []string{}},
 					"full":   true,
@@ -262,6 +266,11 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, s.definition(path, p.Position))
+		}
+	case "textDocument/completion":
+		var p positionParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.completion(path, p.Position))
 		}
 	case "textDocument/documentSymbol":
 		var p struct {
@@ -367,9 +376,12 @@ func (s *Server) analyze(dir string) {
 		}
 	}
 	s.mu.Unlock()
-	model, err := compiler.New().WithPackageDir(dir).WithOverlay(overlay).SemanticModel().Get()
+	model, err := s.checkPackage(dir, overlay)
 	s.mu.Lock()
 	s.models[dir] = &analysis{model: model, err: err}
+	if model != nil {
+		s.checked[dir] = model
+	}
 	s.mu.Unlock()
 
 	var all []*diagnostic.Diagnostic
@@ -382,7 +394,7 @@ func (s *Server) analyze(dir string) {
 	} else if err != nil && len(open) != 0 {
 		// A failure without diagnostics (a manifest problem, an unreadable
 		// dependency): attach it to the first open document.
-		all = append(all, &diagnostic.Diagnostic{File: open[0], Severity: diagnostic.SeverityError, Code: "OAK-LSP", Message: err.Error()})
+		all = append(all, failureDiagnostic(open[0], err))
 	}
 	sort.Strings(open)
 	for _, path := range open {
@@ -493,6 +505,13 @@ func (s *Server) document(path string) (string, bool) {
 	return text, ok
 }
 
+// checkedModel is the package's last model that compiled, if any.
+func (s *Server) checkedModel(dir string) *compiler.SemanticModel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checked[dir]
+}
+
 func (s *Server) modelFor(dir string) *compiler.SemanticModel {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -569,8 +588,10 @@ func localDeclaration(text, name string, position lsp.Position) string {
 			}
 			if decl.Type != nil {
 				rendered = fmt.Sprintf("%s: %s", name, decl.Type.String())
-			} else {
+			} else if decl.Value != nil {
 				rendered = fmt.Sprintf("%s := %s", name, truncate(decl.Value.String(), 60))
+			} else {
+				rendered = name
 			}
 		})
 		if rendered != "" {
@@ -613,6 +634,11 @@ func declaredSignature(text, name string) string {
 			if d.Name != nil && d.Name.Value == name {
 				if d.Type != nil {
 					return fmt.Sprintf("%s: %s", name, d.Type.String())
+				}
+				if d.Value == nil {
+					// A declaration the parser kept without its value
+					// (`a := (x: u8)` while being typed).
+					return name
 				}
 				return fmt.Sprintf("%s := %s", name, truncate(d.Value.String(), 60))
 			}

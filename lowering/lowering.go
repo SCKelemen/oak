@@ -1,6 +1,9 @@
 package lowering
 
 import (
+	"reflect"
+	"strconv"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/hostform"
 	"github.com/SCKelemen/oak/typechecker"
@@ -61,7 +64,7 @@ func lowerStatement(stmt ast.Statement, tc *typechecker.TypeChecker) ast.Stateme
 		// field name is not an expression and is never index-lowered.
 		targetIndex := s.Target.Index
 		if !s.Target.Dot {
-			targetIndex = lowerExpression(s.Target.Index, tc)
+			targetIndex = lowerSequenceBound(s.Target.Index, tc)
 		}
 		return &ast.IndexAssignmentStatement{
 			BaseNode: s.BaseNode,
@@ -131,7 +134,7 @@ func lowerVariableDeclaration(vd *ast.VariableDeclaration, tc *typechecker.TypeC
 			BaseNode:    vd.BaseNode,
 			Token:       vd.Token,
 			Name:        vd.Name,
-			Type:        vd.Type,
+			Type:        tc.LoweredDeclarationAnnotation(vd),
 			Value:       lowerExpression(vd.Value, tc),
 			Section:     vd.Section,
 			Measured:    vd.Measured,
@@ -279,11 +282,7 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 	statements := body.Block.Statements
 	lowered := make([]ast.Statement, 0, len(statements))
 	for _, stmt := range statements[:len(statements)-1] {
-		if hoisted, wasHoisted := hoistBoolMatchValue(stmt, tc); wasHoisted {
-			lowered = append(lowered, hoisted...)
-			continue
-		}
-		lowered = append(lowered, lowerStatement(stmt, tc))
+		lowered = appendLoweredStatement(lowered, stmt, tc)
 	}
 	last := statements[len(statements)-1]
 	if exprStmt, isExpr := last.(*ast.ExpressionStatement); isExpr {
@@ -294,7 +293,7 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 			Discard:    exprStmt.Discard,
 		})
 	} else {
-		lowered = append(lowered, lowerStatement(last, tc))
+		lowered = appendLoweredStatement(lowered, last, tc)
 	}
 	return &ast.BlockExpression{
 		BaseNode: body.BaseNode,
@@ -311,21 +310,22 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 func lowerBlockStatement(block *ast.BlockStatement, tc *typechecker.TypeChecker) *ast.BlockStatement {
 	loweredStmts := make([]ast.Statement, 0, len(block.Statements))
 	for _, stmt := range block.Statements {
-		// A declaration or assignment whose value is a Bool condition match
-		// with statement-bearing branches hoists into a declaration plus a
-		// branch statement assigning each branch's trailing value — the C an
-		// author would write (docs/spec/10-syntax.md §3a).
-		if hoisted, wasHoisted := hoistBoolMatchValue(stmt, tc); wasHoisted {
-			loweredStmts = append(loweredStmts, hoisted...)
-			continue
-		}
-		loweredStmts = append(loweredStmts, lowerStatement(stmt, tc))
+		loweredStmts = appendLoweredStatement(loweredStmts, stmt, tc)
 	}
 	return &ast.BlockStatement{
 		BaseNode:   block.BaseNode,
 		Token:      block.Token,
 		Statements: loweredStmts,
 	}
+}
+
+// A declaration or assignment at any statement position may need a sequence
+// of branches to compute its value, including the final statement of an arm.
+func appendLoweredStatement(out []ast.Statement, stmt ast.Statement, tc *typechecker.TypeChecker) []ast.Statement {
+	if hoisted, ok := hoistBoolMatchValue(stmt, tc); ok {
+		return append(out, hoisted...)
+	}
+	return append(out, lowerStatement(stmt, tc))
 }
 
 // hoistBoolMatchValue expands `x: T = cond ? {…; a} | {…; b}` (and the
@@ -346,7 +346,7 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		name = s.Name
 		match = candidate
 		lead = &ast.VariableDeclaration{
-			BaseNode: s.BaseNode, Token: s.Token, Name: s.Name, Type: s.Type, Section: s.Section, Measured: s.Measured, Threadgroup: s.Threadgroup,
+			BaseNode: s.BaseNode, Token: s.Token, Name: s.Name, Type: tc.LoweredDeclarationAnnotation(s), Section: s.Section, Measured: s.Measured, Threadgroup: s.Threadgroup,
 		}
 	case *ast.AssignmentStatement:
 		candidate, isMatch := s.Value.(*ast.MatchExpression)
@@ -364,6 +364,8 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		if !(branchCarriesStatements(trueBody) || branchCarriesStatements(falseBody)) {
 			return nil, false
 		}
+		unshadowArm(trueBody, name.Value, name.Value+"__then")
+		unshadowArm(falseBody, name.Value, name.Value+"__else")
 		trueBlock, trueOK := branchAssignBlock(name, trueBody, tc)
 		falseBlock, falseOK := branchAssignBlock(name, falseBody, tc)
 		if !trueOK || !falseOK {
@@ -387,7 +389,9 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 	// statement-position match whose arm bodies end in an assignment of
 	// each arm's trailing value; the backend emits tag-guarded statement
 	// blocks with payload bindings intact.
-	if !matchNeedsHoist(match) {
+	// A payload with the destination name would capture the synthesized
+	// assignment. Keep a value match so codegen uses a fresh result temporary.
+	if !matchNeedsHoist(match) || match.BindsPayload(name.Value) {
 		return nil, false
 	}
 	rewritten := &ast.MatchExpression{
@@ -395,14 +399,27 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		Token:     match.Token,
 		Scrutinee: lowerExpression(match.Scrutinee, tc),
 	}
-	for _, arm := range match.Arms {
-		armBlock, ok := branchAssignBlock(name, arm.Body, tc)
+	for i, arm := range match.Arms {
+		// The arm ends in `name = value`. A pattern binding the same name
+		// (`n: u32 = f() ? | .Ok(n) => n + u32(1)`) would shadow the target
+		// there, so the assignment wrote the binding and the declaration
+		// kept its zero. The binding is renamed within its arm to a name
+		// the compiler reserves (`__`), which no source name can take.
+		pattern, body := arm.Pattern, arm.Body
+		if patternBinds(pattern, name.Value) {
+			fresh := name.Value + "__arm" + strconv.Itoa(i)
+			renameBinding(reflect.ValueOf(pattern), name.Value, fresh)
+			renameBinding(reflect.ValueOf(body), name.Value, fresh)
+		} else {
+			unshadowArm(body, name.Value, name.Value+"__arm"+strconv.Itoa(i))
+		}
+		armBlock, ok := branchAssignBlock(name, body, tc)
 		if !ok {
 			return nil, false
 		}
 		rewritten.Arms = append(rewritten.Arms, &ast.MatchArm{
 			Token:   arm.Token,
-			Pattern: arm.Pattern,
+			Pattern: pattern,
 			Body:    &ast.BlockExpression{Token: arm.Token, Block: armBlock},
 		})
 	}
@@ -413,12 +430,103 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 	return []ast.Statement{hoisted}, true
 }
 
+// unshadowArm renames a local the arm's own block declares with the
+// target's name (`v: u32 = n ? | .Ok(x) => { v: u32 = x + u32(1); v } |
+// ...`): the arm ends in `v = value`, which the inner local would take,
+// leaving the target at zero. The declaration's name and every later
+// statement are renamed; its initializer and the statements before it
+// still read the target.
+func unshadowArm(body ast.Expression, name, fresh string) {
+	block, ok := body.(*ast.BlockExpression)
+	if !ok || block.Block == nil {
+		return
+	}
+	for k, stmt := range block.Block.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Name.Value != name {
+			continue
+		}
+		decl.Name.Value = fresh
+		decl.Name.Token.Literal = fresh
+		for _, later := range block.Block.Statements[k+1:] {
+			renameBinding(reflect.ValueOf(later), name, fresh)
+		}
+		return
+	}
+}
+
+// patternBinds reports whether a match pattern binds name: a catch-all
+// binding, or a variant's payload binding.
+func patternBinds(pattern ast.Pattern, name string) bool {
+	switch p := pattern.(type) {
+	case *ast.BindingPattern:
+		return p.Name != nil && p.Name.Value == name
+	case *ast.VariantPattern:
+		if p.Payload != nil {
+			return patternBinds(p.Payload, name)
+		}
+	}
+	return false
+}
+
+// renameBinding renames the references to a binding in a pattern or arm
+// body: identifiers in value position and binding names, never a member
+// label (`p.n`), a variant name (`.n`) or a record literal's field.
+func renameBinding(v reflect.Value, from, to string) {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return
+		}
+		switch n := v.Interface().(type) {
+		case *ast.Identifier:
+			if n.Value == from {
+				n.Value = to
+				n.Token.Literal = to
+			}
+			return
+		case *ast.IndexExpression:
+			renameBinding(reflect.ValueOf(n.Left), from, to)
+			if !n.Dot {
+				renameBinding(reflect.ValueOf(n.Index), from, to)
+			}
+			return
+		case *ast.VariantExpression:
+			renameBinding(reflect.ValueOf(n.Payload), from, to)
+			return
+		case *ast.VariantPattern:
+			renameBinding(reflect.ValueOf(n.Payload), from, to)
+			return
+		}
+		renameBinding(v.Elem(), from, to)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).IsExported() {
+				renameBinding(v.Field(i), from, to)
+			}
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			renameBinding(v.Index(i), from, to)
+		}
+	}
+}
+
 // matchNeedsHoist reports whether a value-position match cannot inline as a
-// C expression: variant patterns need tag guards and payload bindings, and
+// C expression: variant patterns need tag guards and payload bindings, a
+// named catch-all (`| other => ...`) needs its binding declared, and
 // statement-bearing block arms need statement position.
 func matchNeedsHoist(match *ast.MatchExpression) bool {
+	// A call scrutinee is evaluated once in statement position (a
+	// temporary); the inline ternary chain would call it once per arm.
+	if _, isCall := match.Scrutinee.(*ast.InvocationExpression); isCall {
+		return true
+	}
 	for _, arm := range match.Arms {
 		if _, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant {
+			return true
+		}
+		if binding, isBinding := arm.Pattern.(*ast.BindingPattern); isBinding && binding.Name != nil && binding.Name.Value != "_" {
 			return true
 		}
 		if branchCarriesStatements(arm.Body) {
@@ -463,37 +571,46 @@ func boolMatchArms(match *ast.MatchExpression) (trueBody, falseBody ast.Expressi
 }
 
 func branchCarriesStatements(body ast.Expression) bool {
-	block, isBlock := body.(*ast.BlockExpression)
-	return isBlock && block.Block != nil && len(block.Block.Statements) > 1
+	switch e := body.(type) {
+	case *ast.MatchExpression:
+		return matchNeedsHoist(e)
+	case *ast.BlockExpression:
+		if e.Block != nil && len(e.Block.Statements) == 1 {
+			if tail, ok := e.Block.Statements[0].(*ast.ExpressionStatement); ok {
+				return branchCarriesStatements(tail.Expression)
+			}
+		}
+		return e.Block != nil && len(e.Block.Statements) > 1
+	}
+	return false
 }
 
-// branchAssignBlock lowers one value branch into a block whose final
-// statement assigns the branch's trailing value to name.
+// branchAssignBlock lowers one value branch and assigns its trailing value.
+// A nested match can itself require branches to fill the destination.
 func branchAssignBlock(name *ast.Identifier, body ast.Expression, tc *typechecker.TypeChecker) (*ast.BlockStatement, bool) {
-	assign := func(value ast.Expression) ast.Statement {
-		return &ast.AssignmentStatement{Name: name, Value: lowerExpression(value, tc)}
-	}
 	block, isBlock := body.(*ast.BlockExpression)
-	if !isBlock {
-		return &ast.BlockStatement{Statements: []ast.Statement{assign(body)}}, true
+	result := &ast.BlockStatement{}
+	if isBlock {
+		if block.Block == nil || len(block.Block.Statements) == 0 {
+			return nil, false
+		}
+		statements := block.Block.Statements
+		trailing, ok := statements[len(statements)-1].(*ast.ExpressionStatement)
+		if !ok || trailing.Discard {
+			return nil, false
+		}
+		result.BaseNode, result.Token = block.Block.BaseNode, block.Block.Token
+		for _, inner := range statements[:len(statements)-1] {
+			if decl, ok := inner.(*ast.VariableDeclaration); ok && decl.Name.Value == name.Value {
+				// This arm shadows the target of the synthesized assignment.
+				return nil, false
+			}
+			result.Statements = appendLoweredStatement(result.Statements, inner, tc)
+		}
+		body = trailing.Expression
 	}
-	if block.Block == nil || len(block.Block.Statements) == 0 {
-		return nil, false
-	}
-	statements := block.Block.Statements
-	trailing, isExpr := statements[len(statements)-1].(*ast.ExpressionStatement)
-	if !isExpr {
-		return nil, false
-	}
-	loweredLead := make([]ast.Statement, 0, len(statements))
-	for _, inner := range statements[:len(statements)-1] {
-		loweredLead = append(loweredLead, lowerStatement(inner, tc))
-	}
-	return &ast.BlockStatement{
-		BaseNode:   block.Block.BaseNode,
-		Token:      block.Block.Token,
-		Statements: append(loweredLead, assign(trailing.Expression)),
-	}, true
+	result.Statements = appendLoweredStatement(result.Statements, &ast.AssignmentStatement{Name: name, Value: body}, tc)
+	return result, true
 }
 
 // lowerExpression lowers an expression
@@ -538,12 +655,18 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 		lowered.FieldOrder = make([]ast.RecordField, 0, len(e.FieldOrder))
 		ordered := make(map[string]struct{}, len(e.FieldOrder))
 		for _, field := range e.FieldOrder {
-			value := lowerExpression(field.Value, tc)
+			// Rewrites can replace a lookup-map value or clone the two
+			// representations separately. Lower the tree actually checked.
+			checked, present := e.Fields[field.Name]
+			if !present {
+				checked = field.Value
+			}
+			value := lowerExpression(checked, tc)
 			copied := field
 			copied.Value = value
 			lowered.FieldOrder = append(lowered.FieldOrder, copied)
 			ordered[field.Name] = struct{}{}
-			if _, present := e.Fields[field.Name]; present {
+			if present {
 				lowered.Fields[field.Name] = value
 			}
 		}
@@ -640,12 +763,13 @@ func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker
 		Value: "core_index",
 	}
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreIndex,
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreIndex,
+		CheckedBinding: ast.CallIntrinsic,
 		Arguments: []ast.Expression{
 			lowerExpression(expr.Left, tc),
-			lowerExpression(expr.Index, tc),
+			lowerSequenceBound(expr.Index, tc),
 		},
 	}
 }
@@ -668,53 +792,56 @@ func lowerSliceExpression(expr *ast.SliceExpression, tc *typechecker.TypeChecker
 			Value: 0,
 		}
 	} else {
-		low = lowerExpression(low, tc)
+		low = lowerSequenceBound(low, tc)
 	}
 
-	high := expr.High
-	if high == nil {
-		// Default high bound is len(seq)
-		// We'll use a special intrinsic: core_len(seq)
-		coreLen := &ast.Identifier{
-			Token: expr.Token,
-			Value: "core_len",
-		}
-		high = &ast.InvocationExpression{
-			Token:    expr.Token,
-			Function: coreLen,
-			Arguments: []ast.Expression{
-				lowerExpression(expr.Seq, tc),
-			},
-		}
-	} else {
-		high = lowerExpression(high, tc)
+	// Omit the upper argument for a suffix. The backend takes the length
+	// from the already evaluated receiver, even when the receiver is a call.
+	args := []ast.Expression{lowerExpression(expr.Seq, tc), low}
+	if expr.High != nil {
+		args = append(args, lowerSequenceBound(expr.High, tc))
 	}
-
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreSlice,
-		Arguments: []ast.Expression{
-			lowerExpression(expr.Seq, tc),
-			low,
-			high,
-		},
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreSlice,
+		Arguments:      args,
+		CheckedBinding: ast.CallIntrinsic,
+	}
+}
+
+// lowerSequenceBound preserves a wide operand's range before the sequence
+// helper accepts it as a u64. UINT64_MAX exceeds every sequence length, so
+// saturation preserves both admissibility and the value of every valid bound.
+// It cannot trap early, including before a store RHS or a later slice bound.
+func lowerSequenceBound(bound ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
+	lowered := lowerExpression(bound, tc)
+	if !tc.WideSequenceBound(bound) {
+		return lowered
+	}
+	return &ast.InvocationExpression{
+		Function:       &ast.Identifier{Value: "u64_saturating_u128"},
+		Arguments:      []ast.Expression{lowered},
+		CheckedBinding: ast.CallIntrinsic,
 	}
 }
 
 // lowerInvocationExpression lowers invocation expressions (recursively)
 func lowerInvocationExpression(expr *ast.InvocationExpression, tc *typechecker.TypeChecker) *ast.InvocationExpression {
 	loweredArgs := make([]ast.Expression, 0, len(expr.Arguments))
-	for _, arg := range expr.Arguments {
-		loweredArgs = append(loweredArgs, lowerExpression(arg, tc))
+	id, named := expr.Function.(*ast.Identifier)
+	subslice := named && id.Value == "subslice" && expr.CheckedBinding == ast.CallIntrinsic && len(expr.Arguments) == 3
+	for i, arg := range expr.Arguments {
+		if subslice && i > 0 {
+			loweredArgs = append(loweredArgs, lowerSequenceBound(arg, tc))
+		} else {
+			loweredArgs = append(loweredArgs, lowerExpression(arg, tc))
+		}
 	}
-	return &ast.InvocationExpression{
-		BaseNode:       expr.BaseNode,
-		Token:          expr.Token,
-		Function:       lowerExpression(expr.Function, tc),
-		Arguments:      loweredArgs,
-		ResolvedMethod: expr.ResolvedMethod, // the checker's Type::method resolution rides along
-	}
+	lowered := *expr
+	lowered.Function = lowerExpression(expr.Function, tc)
+	lowered.Arguments = loweredArgs
+	return &lowered
 }
 
 // NormalizeSliceBounds normalizes slice bounds for negative indices

@@ -74,9 +74,32 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `cc6c98c65c951d24df2c1e307d806069d1b49b91cde40ca78aabeba65233c712` |
-| `stdlib/std.oak` | `10bbc09408ba76fccbac59f06936411e29eff8b81777c788b2b77b8e57eaa0e7` |
-| `BytesExtracted.lean` | `c5a917e2b9d8ee9e8e3bcec0aaecbb609f042fb2143e6a6c577ef8666cab1b0d` |
+| `stdlib/bytes.oak` | `fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b` |
+| `stdlib/std.oak` | `145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d` |
+| `BytesExtracted.lean` | `d9d953313564b538658e26b672314bfb069fe52303b418baf44184d40aef0aa1` |
+
+The `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
+were re-frozen on 2026-11-29 for two changes that landed together. The core
+prelude gained `Ordering` and `bytes` gained `order`, with `compare` derived
+from it (`docs/spec/84-cmp.md`). The core prelude also gained
+`index_range_fits`, and `bytes.range_fits` became its package spelling, so
+that `endian` and `utf8` import nothing (`docs/spec/75-standard-library.md`
+section 6, `docs/spec/72-utf8.md`). Each change alone has its own identities;
+the three above are those of the combined texts. `copy_into`, `CopyError`,
+and the `Result[T, E]` template are textually unchanged, the extracted
+`copy_into`, `copy_into.loop1`, `CopyError` and `Result_u32_CopyError` are
+unchanged, and the closure test below still compares the resolved callee body
+with a fresh parse of the package. The extraction differs only in the added
+`Ordering`, `index_range_fits`, `order` and `order.loop1`, and in `compare`
+and `range_fits`, which are now forwards, and in `move_within`, whose
+`range_fits(...) && range_fits(...)` guard the extractor now sequences
+because `range_fits` is itself a call.
+
+The prelude at `7302ac35` added the `Optional[T]` alias and the `Ordering`
+type; that declaration and the one `84-cmp.md` specifies are the same line,
+so the combined prelude declares `Ordering` once. The copy operation uses the
+existing `Result[T, E]` declaration.
+The interpreter fixtures use the checked arithmetic widths and variant declarations.
 
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
 dependency hashes, real module resolution, the production monomorphic

@@ -76,6 +76,12 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	if lo.recordApplications != nil {
 		lo.recordApplications[name] = true
 	}
+	if lo.trapDomainTracked {
+		// The argument tuple determines whether this pure call returns
+		// normally as well as its result. Its trap bit is uninterpreted:
+		// equal calls share it, and a speculated call must still justify it.
+		lo.addTrap(applyTerm("call:"+name+":trap", 1, args...))
+	}
 	return args, true
 }
 
@@ -125,6 +131,13 @@ func appendApplicationLeaves(value *oakValue, typ *oakType, into *[]*term, bits 
 }
 
 func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visiting map[string]bool) bool {
+	return lo.pureCall(callee, visiting, false)
+}
+
+// A replayed header may read borrowed input through a helper. Its result is
+// expanded in the original memory domain. An opaque value application needs
+// finite arguments instead. Neither mode admits external effects.
+func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[string]bool, allowReadOnlyViews bool) bool {
 	if callee == nil || callee.Name == nil || callee.Name.Value == "" || callee.Body == nil ||
 		callee.ExternSymbol != "" || callee.Receiver != nil || len(callee.TypeParams) != 0 ||
 		len(callee.Effects) != 0 || unitFunction(callee) {
@@ -137,8 +150,28 @@ func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visi
 	visiting[name] = true
 	defer delete(visiting, name)
 
+	// With borrowed inputs, writes are permitted only to the helper's
+	// own scalar bindings. A whole aggregate assignment may write through
+	// a borrowed owner even when it contains no indexed assignment.
+	privateScalars := map[string]bool{}
+	var assigned []string
+	declare := func(name *ast.Identifier, typ ast.Expression) {
+		if !allowReadOnlyViews || name == nil {
+			return
+		}
+		_, _, scalar := contractBits(typ)
+		old, seen := privateScalars[name.Value]
+		privateScalars[name.Value] = scalar && (!seen || old)
+	}
 	for _, param := range callee.Parameters {
-		if param == nil || param.Name == nil || param.Variadic || isBorrowType(param.Type) {
+		if param == nil || param.Name == nil || param.Variadic {
+			return false
+		}
+		declare(param.Name, param.Type)
+		if isBorrowType(param.Type) {
+			if allowReadOnlyViews && !isWritableSpan(param.Type) {
+				continue
+			}
 			return false
 		}
 		typ, ok := lo.oakTypeOf(param.Type)
@@ -161,12 +194,38 @@ func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visi
 			if _, mutable := lo.globals[node.Value]; mutable && !lo.declaredTables[node.Value] {
 				safe = false
 			}
+		case *ast.VariableDeclaration:
+			declare(node.Name, node.Type)
+		case *ast.AssignmentStatement:
+			if allowReadOnlyViews && node.Name != nil {
+				assigned = append(assigned, node.Name.Value)
+			}
+		case *ast.IndexAssignmentStatement:
+			if allowReadOnlyViews {
+				safe = false
+			}
+		case *ast.RecordLiteral:
+			// The AST walker visits ordered fields. Every evaluated field
+			// must be present in that traversal.
+			if len(node.FieldOrder) != len(node.Fields) {
+				safe = false
+			}
+			seen := map[string]bool{}
+			for _, field := range node.FieldOrder {
+				if value, exists := node.Fields[field.Name]; seen[field.Name] || !exists || value != field.Value {
+					safe = false
+				}
+				seen[field.Name] = true
+			}
 		case *ast.InvocationExpression:
 			if node.ResolvedMethod != "" {
 				safe = false
 				return
 			}
-			if _, simd := simdMember(node.Function); simd {
+			if member, simd := simdMember(node.Function); simd {
+				if allowReadOnlyViews {
+					safe = readOnlyHeaderSIMD(member)
+				}
 				return
 			}
 			if _, _, instruction := instructionFunction(node); instruction {
@@ -185,7 +244,7 @@ func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visi
 				return
 			}
 			if nested := lo.functions[ident.Value]; nested != nil {
-				safe = lo.finiteCallApplication(nested, visiting)
+				safe = lo.pureCall(nested, visiting, allowReadOnlyViews)
 				return
 			}
 			if external := lo.externs[ident.Value]; external != nil || !finiteApplicationBuiltin(ident.Value, node) {
@@ -193,7 +252,17 @@ func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visi
 			}
 		}
 	})
+	for _, name := range assigned {
+		if !privateScalars[name] {
+			return false
+		}
+	}
 	return safe
+}
+
+func readOnlyHeaderSIMD(member string) bool {
+	op, _, known := simdOpShape(member)
+	return known && op != "store" && (simdIntegerOps[op] || simdFloatOps[op])
 }
 
 func finiteApplicationType(typ *oakType) bool {

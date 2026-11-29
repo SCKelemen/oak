@@ -142,16 +142,20 @@ async function compile(runAfter) {
       error(response.error);
       return;
     }
+    const validators = new Map([
+      ["oak.wasm.scalar.v2", "oak.wasm.check.v2"],
+      ["oak.wasm.scalar.v3", "oak.wasm.check.v3"],
+    ]);
     if (
       response.sourceChecked !== true ||
-      response.module?.profile !== "oak.wasm.scalar.v2" ||
+      !validators.has(response.module?.profile) ||
       response.module.translationVerified !== false
     ) {
       throw Error("Unexpected verification claim.");
     }
     const byteCheck = response.module.byteValidation;
     if (
-      byteCheck?.validator !== "oak.wasm.check.v2" ||
+      byteCheck?.validator !== validators.get(response.module.profile) ||
       byteCheck.profile !== response.module.profile ||
       byteCheck.sha256 !== response.moduleSHA256
     ) {

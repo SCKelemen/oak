@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/token"
 )
 
 func TestIdentifierFirstAndMixedLayoutParseEquivalently(t *testing.T) {
@@ -46,5 +48,23 @@ func TestIdentifierFirstAndMixedLayoutParseEquivalently(t *testing.T) {
 				t.Fatalf("layout and explicit trees differ:\nlayout: %s\nexplicit: %s", got.String(), want.String())
 			}
 		})
+	}
+}
+
+// Both parser entry paths preserve tree shape, trivia, token positions,
+// and diagnostics even when a lookahead crosses a synthetic brace.
+func TestNormalizedAndStreamingParserLookaheadAgree(t *testing.T) {
+	for _, source := range []string{
+		"score: (x: u32): u32\n  // condition\n  x < 7 ? x * 2 | x + 1\n",
+		"id[T]: (x: T): T = x\nresult: (): u32 = id[u32](3)",
+		"Pair: type = struct { a: u32, b: u32 }\nf: (): Pair = Pair { b: 3, a: 5 }",
+		"score: (x: u32): u32\n  x +",
+	} {
+		direct := New(layout.New(scanner.New(source)))
+		streaming := New(struct{ token.LocatedSource }{layout.New(scanner.New(source))})
+		got, want := direct.ParseProgram(), streaming.ParseProgram()
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(direct.Diagnostics(), streaming.Diagnostics()) {
+			t.Fatalf("parser entry paths differ for %q: direct %v %v; streaming %v %v", source, got, direct.Errors(), want, streaming.Errors())
+		}
 	}
 }

@@ -64,6 +64,24 @@ func TestVerifyLoopRootGuardHoist(t *testing.T) {
 	}
 }
 
+func TestExtraMachineHeaderMustBeTotal(t *testing.T) {
+	decl := "count: (n, b: u32) -> u32"
+	source := "n != u32(0) ? " + loopTrapCountSource + " | u32(0)"
+	code := strings.Replace(loopTrapCountMachine, "  bind w0 = n\n", "  bind w0 = n\n  bind w1 = b\n", 1)
+	code = strings.Replace(code, "  cmp w9, #1234\n  b.eq trap\n", "", 1)
+	code = strings.Replace(code, "loop:\n", "loop:\n  cbnz w0, test\n  cmp w1, #1234\n  b.eq trap\ntest:\n", 1)
+	if v := verifyCase(t, decl, source, code); v.Kind != VerdictWitnessed || !strings.Contains(v.Message, "header the source skips") {
+		t.Fatalf("n=0, b=1234 traps only in the extra machine header: %s: %s", v.Kind, v.Message)
+	}
+	// For n=0 the extra machine header is now total. For n>0 both
+	// source and machine check b, including on their exiting header.
+	source = strings.Replace(source, "while i < n", "while (true ? { assert(b != u32(1234)); i } | u32(0)) < n", 1)
+	code = strings.Replace(code, "cbnz w0, test", "cbz w0, test", 1)
+	if v := verifyCase(t, decl, source, code); v.Kind != VerdictProven {
+		t.Fatalf("a total extra header and matching reached assertions: %s: %s", v.Kind, v.Message)
+	}
+}
+
 func TestFirstIterationTrapRequiresEntryState(t *testing.T) {
 	i := paramTerm("loop1.i", 32)
 	ev := &loopEvent{index: 1, cond: constTerm(1, 1), fresh: map[string]*term{"i": i}, header: map[string]*term{"i": constTerm(0, 32)}, entry: map[string][]*spanWrite{"p": nil}}
@@ -81,7 +99,7 @@ func TestFirstIterationTrapRequiresEntryState(t *testing.T) {
 			t.Fatalf("entry-memory trap at p[0]=%d: got %d, want %d (%s)", value, got, want, projected)
 		}
 	}
-	for _, unknown := range []*term{paramTerm("loop2.j", 32), selectTerm("loop2.p", i, 32), paramTerm("loop2[0].p", 32), paramTerm("loop1.orphan", 32)} {
+	for _, unknown := range []*term{paramTerm("loop2.j", 32), selectTerm("loop2.p", i, 32), paramTerm("loop2[0].p", 32), paramTerm("loop1.orphan", 32), applyTerm("f", 32, paramTerm("loop2.j", 32))} {
 		ev.bodyTrap = cmpTerm("eq", unknown, constTerm(7, 32))
 		if projected, known := firstIterationTrap(ev, 2); known {
 			t.Fatalf("a hypothetical state %s escaped to the outer scope: %s", unknown, projected)
@@ -195,5 +213,20 @@ func TestVerifyLoopRecordArrayTrapDomain(t *testing.T) {
 		if v := Verify(fn, sig, sig.Body); v.Kind != want {
 			t.Fatalf("record array loop (extra trap %v): want %s, got %s: %s", extra, want, v.Kind, v.Message)
 		}
+	}
+}
+
+func TestVerifyLoopRequiresCompletedWitness(t *testing.T) {
+	// All of the small concrete inputs trap at entry on both sides. The
+	// machine has an extra trap on iteration 1234.
+	source := strings.Replace(loopTrapCountSource, " i: u32", " assert(n > u32(100))\n i: u32", 1)
+	machine := strings.Replace(loopTrapCountMachine, "  mov w9, #0", "  cmp w0, #100\n  b.ls trap\n  mov w9, #0", 1)
+	v := verifyCase(t, "count: (n: u32) -> u32", source, machine)
+	if v.Kind != VerdictTrusted || !strings.Contains(v.Message, "no completed witness") {
+		t.Fatalf("an unresolved loop without a completed witness returned %s: %s", v.Kind, v.Message)
+	}
+	matching := strings.Replace(machine, "  cmp w9, #1234\n  b.eq trap\n", "", 1)
+	if v := verifyCase(t, "count: (n: u32) -> u32", source, matching); v.Kind != VerdictProven {
+		t.Fatalf("the matching loop induction returned %s: %s", v.Kind, v.Message)
 	}
 }

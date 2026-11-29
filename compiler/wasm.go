@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/target"
@@ -12,9 +13,10 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v11: the nested-region stackification (v10 upstream) merged with the
-// scalar.v2 forms (v10 on that branch); neither v10 names this encoder.
-const wasmEncodeRevision = "oak.wasm.encode.v11/" + wasm.Profile
+// v12 adds direct return_call for cycles in the structured lowering.
+const wasmEncodeRevision = "oak.wasm.encode.v12/" + wasm.TailCallProfile
+
+const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.CoreSpecRevision
 
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.
@@ -48,6 +50,10 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		return Failure[WasmEmission](err)
 	}
 	return comp.Check().Then(func(model *SemanticModel) (WasmEmission, error) {
+		ice.Enter(ice.Codegen)
+		if model.Tree.EntryFunction != "" {
+			return WasmEmission{}, fmt.Errorf("wasm: a core Wasm module has no process entry")
+		}
 		if len(model.AsmFunctions) != 0 {
 			return WasmEmission{}, fmt.Errorf("wasm: assembler units are unsupported")
 		}
@@ -106,7 +112,7 @@ func emitStructuredWasmGraph(ctx context.Context, description target.Description
 		Version: opt.DeriveArtifactVersion("oak.wasm.checked-structured-cfg.v1", inputs...)}
 	module, report, err := runEmissionGraph(ctx, description, key, owned, emissionBackend[[]wasm.FunctionInput, wasm.Module]{
 		name: "wasm", materializeRevision: wasmEncodeRevision,
-		admissionRevision: "oak.wasm.manifest-admission.v1/" + check.Validator + "/" + check.CoreSpecRevision,
+		admissionRevision: wasmAdmissionRevision,
 		materialize: func(_ context.Context, _ target.Description, input []wasm.FunctionInput) (wasm.Module, error) {
 			return wasm.EncodeStructuredCandidate(input)
 		},
@@ -145,7 +151,7 @@ func emitWasmGraph(ctx context.Context, description target.Description, cfgs []o
 		Version: opt.DeriveArtifactVersion("oak.wasm.checked-raw-cfg.v1", inputs...)}
 	module, report, err := runEmissionGraph(ctx, description, key, owned, emissionBackend[[]optir.CFG, wasm.Module]{
 		name: "wasm", materializeRevision: wasmEncodeRevision,
-		admissionRevision: "oak.wasm.manifest-admission.v1/" + check.Validator + "/" + check.CoreSpecRevision,
+		admissionRevision: wasmAdmissionRevision,
 		materialize: func(_ context.Context, _ target.Description, input []optir.CFG) (wasm.Module, error) {
 			return wasm.EncodeCandidate(input)
 		},

@@ -1,0 +1,482 @@
+// The sorted sets and the bounded counter of package crdt
+// (docs/spec/106-crdt.md sections 3.1 and 5) held to the ready-made
+// lattice and convergence properties (docs/spec/111-test-properties.md
+// section 4.3).
+//
+// The wrappers put a count and a fixed array in one record so that a
+// state is a value: `Keys` (a G-Set of up to 8 keys, 72 bytes), `TwoP`
+// (two of them, 144 bytes), `Stamped` (an LWW-element set of up to 8
+// records, 200 bytes), `Rights` (a bounded counter for 3 actors, 96
+// bytes). Keys are drawn from 0..7, so no union overflows its storage.
+//
+// Invariant ids: 790x G-Set, 791x 2P-Set, 792x LWW-element set, 793x and
+// 794x bounded counter.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+import("crdt")
+
+// --- G-Set -------------------------------------------------------------
+
+Keys: type = struct { n: u32, items: [8]u64 }
+
+keys_empty: (): Keys {
+  items: [8]u64
+  Keys { n: u32(0), items: items }
+}
+
+keys_eq: (a: Keys, b: Keys): Bool {
+  same: Bool = a.n == b.n
+  i: u32 = u32(0)
+  while same && i < a.n {
+    same = a.items[i] == b.items[i]
+    i = i + u32(1)
+  }
+  same
+}
+
+keys_join: (a: Keys, b: Keys): Keys {
+  items: [8]u64
+  left: Keys = a
+  right: Keys = b
+  n: u32 = crdt.gset_merge(span(&items), view(&left.items)[u32(0):left.n], view(&right.items)[u32(0):right.n]) ?
+    | .Ok(count) => count
+    | .Err(e) => {
+      assert(false)
+      u32(0)
+    }
+  Keys { n: n, items: items }
+}
+
+keys_has: (s: Keys, key: u64): Bool {
+  state: Keys = s
+  crdt.gset_contains(view(&state.items)[u32(0):state.n], key)
+}
+
+// The set's own order: inclusion, element by element.
+keys_le: (a: Keys, b: Keys): Bool {
+  inside: Bool = true
+  i: u32 = u32(0)
+  while i < a.n {
+    !keys_has(b, a.items[i]) ? { inside = false }
+    i = i + u32(1)
+  }
+  inside
+}
+
+keys_add: (s: Keys, key: u64): Keys {
+  items: [8]u64 = s.items
+  n: u32 = crdt.gset_add(span(&items), s.n, key) ?
+    | .Ok(count) => count
+    | .Err(e) => {
+      assert(false)
+      u32(0)
+    }
+  Keys { n: n, items: items }
+}
+
+// A command adds the key `value`; it is also the delta of that add.
+keys_step: (s: [*]Keys, c: TestCommand): u64 {
+  s[0] = keys_add(s[0], u64(c.value))
+  u64(s[0].n)
+}
+
+keys_draw: (choices: [*]TestChoices, data: []u8): Keys {
+  s: Keys = keys_empty()
+  mask: u32 = u32(test_byte(choices, data))
+  key: u32 = u32(0)
+  while key < u32(8) {
+    ((mask >> key) & u32(1)) == u32(1) ? { s = keys_add(s, u64(key)) }
+    key = key + u32(1)
+  }
+  s
+}
+
+key_command: (choices: [*]TestChoices, data: []u8, kind: u32): TestCommand =
+  TestCommand { kind: kind, target: u32(0), value: test_range(choices, data, u32(0), u32(7)) }
+
+PropertyGSetLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: Keys = keys_draw(choices, data)
+  b: Keys = keys_draw(choices, data)
+  c: Keys = keys_draw(choices, data)
+  aa: Keys = a
+  test_check(crdt.gset_valid(view(&aa.items)[u32(0):aa.n]), u32(7900))
+  laws.law_join_semilattice(a, b, c, keys_join, keys_eq, u32(7901))
+  laws.law_bounded_join(keys_empty(), a, keys_join, keys_eq, u32(7902))
+  laws.law_join_order(a, b, c, keys_join, keys_le, keys_eq, u32(7903))
+  state: [1]Keys
+  state[0] = a
+  laws.law_state_convergent(span(&state), b, c, key_command(choices, data, u32(0)), keys_step, keys_join, keys_eq, u32(7904))
+  // The deltas of six adds, in any order and any number of times, give
+  // the union of the base with the six singletons.
+  adds: [6]TestCommand
+  expected: Keys = a
+  i: u32 = u32(0)
+  while i < u32(6) {
+    adds[i] = key_command(choices, data, u32(0))
+    expected = keys_join(expected, keys_add(keys_empty(), u64(adds[i].value)))
+    i = i + u32(1)
+  }
+  replicas: [2]Keys
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&adds), choices, data, keys_step, keys_eq, u32(7905))
+  test_check(keys_eq(replicas[1], expected), u32(7906))
+}
+
+// --- 2P-Set ------------------------------------------------------------
+
+TwoP: type = struct { added: Keys, removed: Keys }
+
+twop_eq: (a: TwoP, b: TwoP): Bool = keys_eq(a.added, b.added) && keys_eq(a.removed, b.removed)
+
+twop_join: (a: TwoP, b: TwoP): TwoP = TwoP { added: keys_join(a.added, b.added), removed: keys_join(a.removed, b.removed) }
+
+twop_le: (a: TwoP, b: TwoP): Bool = keys_le(a.added, b.added) && keys_le(a.removed, b.removed)
+
+// Kind 0 adds the key. Kind 1 removes it locally, which the type refuses
+// for a key never added. Kind 2 is the delta of a remove arriving: the
+// key joins the removed set whether or not its add has arrived.
+twop_step: (s: [*]TwoP, c: TestCommand): u64 {
+  state: TwoP = s[0]
+  key: u64 = u64(c.value)
+  c.kind == u32(0) ? { state.added = keys_add(state.added, key) }
+  c.kind == u32(1) ? {
+    added: Keys = state.added
+    tombs: [8]u64 = state.removed.items
+    crdt.twopset_remove(view(&added.items)[u32(0):added.n], span(&tombs), state.removed.n, key) ?
+      | .Ok(count) => { state.removed = Keys { n: count, items: tombs } }
+      | .Err(e) => { }
+  }
+  c.kind == u32(2) ? { state.removed = keys_add(state.removed, key) }
+  s[0] = state
+  u64(state.added.n) * u64(16) + u64(state.removed.n)
+}
+
+twop_draw: (choices: [*]TestChoices, data: []u8): TwoP {
+  cell: [1]TwoP
+  cell[0] = TwoP { added: keys_draw(choices, data), removed: keys_empty() }
+  i: u32 = u32(0)
+  while i < u32(3) {
+    twop_step(span(&cell), key_command(choices, data, u32(1)))
+    i = i + u32(1)
+  }
+  cell[0]
+}
+
+// Key 3 has been removed. Chapter 106: a removed element never returns,
+// that is, this is monotone on the lattice.
+three_removed: (s: TwoP): Bool = keys_has(s.removed, u64(3))
+
+three_present: (s: TwoP): Bool {
+  added: Keys = s.added
+  removed: Keys = s.removed
+  crdt.twopset_contains(view(&added.items)[u32(0):added.n], view(&removed.items)[u32(0):removed.n], u64(3))
+}
+
+bool_le: (a: Bool, b: Bool): Bool = !a || b
+
+bool_ge: (a: Bool, b: Bool): Bool = a || !b
+
+PropertyTwoPSetLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: TwoP = twop_draw(choices, data)
+  b: TwoP = twop_draw(choices, data)
+  c: TwoP = twop_draw(choices, data)
+  empty: TwoP = TwoP { added: keys_empty(), removed: keys_empty() }
+  laws.law_join_semilattice(a, b, c, twop_join, twop_eq, u32(7911))
+  laws.law_bounded_join(empty, a, twop_join, twop_eq, u32(7912))
+  laws.law_join_order(a, b, c, twop_join, twop_le, twop_eq, u32(7913))
+  state: [1]TwoP
+  state[0] = a
+  laws.law_state_convergent(span(&state), b, c, key_command(choices, data, test_range(choices, data, u32(0), u32(1))), twop_step, twop_join, twop_eq, u32(7914))
+  // A removed element never returns: "removed" only becomes true going up
+  // the lattice, and once removed the element is absent in every state
+  // above.
+  laws.law_monotone_by(a, twop_join(a, b), three_removed, twop_le, bool_le, u32(7915))
+  three_removed(a) ? { test_check(!three_present(twop_join(a, b)), u32(7916)) }
+  // Deltas of adds and removes converge in any order, with redelivery.
+  deltas: [6]TestCommand
+  i: u32 = u32(0)
+  while i < u32(6) {
+    deltas[i] = key_command(choices, data, test_bool(choices, data) ? u32(0) | u32(2))
+    i = i + u32(1)
+  }
+  replicas: [2]TwoP
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&deltas), choices, data, twop_step, twop_eq, u32(7917))
+}
+
+// --- LWW-element set ---------------------------------------------------
+
+Stamped: type = struct { n: u32, items: [8]crdt.LwwElem }
+
+stamped_empty: (): Stamped {
+  items: [8]crdt.LwwElem
+  Stamped { n: u32(0), items: items }
+}
+
+stamped_eq: (a: Stamped, b: Stamped): Bool {
+  same: Bool = a.n == b.n
+  i: u32 = u32(0)
+  while same && i < a.n {
+    same = a.items[i].key == b.items[i].key && a.items[i].add == b.items[i].add && a.items[i].rm == b.items[i].rm
+    i = i + u32(1)
+  }
+  same
+}
+
+stamped_join: (a: Stamped, b: Stamped): Stamped {
+  items: [8]crdt.LwwElem
+  left: Stamped = a
+  right: Stamped = b
+  n: u32 = crdt.lwwset_merge(span(&items), view(&left.items)[u32(0):left.n], view(&right.items)[u32(0):right.n]) ?
+    | .Ok(count) => count
+    | .Err(e) => {
+      assert(false)
+      u32(0)
+    }
+  Stamped { n: n, items: items }
+}
+
+// The order of the lattice: every element of a is in b with both
+// timestamps at least as great.
+stamped_le: (a: Stamped, b: Stamped): Bool {
+  below: Bool = true
+  i: u32 = u32(0)
+  while i < a.n {
+    covered: Bool = false
+    j: u32 = u32(0)
+    while j < b.n {
+      b.items[j].key == a.items[i].key && a.items[i].add <= b.items[j].add && a.items[i].rm <= b.items[j].rm ? { covered = true }
+      j = j + u32(1)
+    }
+    !covered ? { below = false }
+    i = i + u32(1)
+  }
+  below
+}
+
+// Kind 0 adds, kind 1 removes, key `target` at time `value`.
+stamped_step: (s: [*]Stamped, c: TestCommand): u64 {
+  items: [8]crdt.LwwElem = s[0].items
+  result: Result[u32, crdt.Error] = c.kind == u32(0) ? crdt.lwwset_add(span(&items), s[0].n, u64(c.target), u64(c.value)) | crdt.lwwset_remove(span(&items), s[0].n, u64(c.target), u64(c.value))
+  n: u32 = result ?
+    | .Ok(count) => count
+    | .Err(e) => {
+      assert(false)
+      u32(0)
+    }
+  s[0] = Stamped { n: n, items: items }
+  u64(n)
+}
+
+stamp_command: (choices: [*]TestChoices, data: []u8): TestCommand =
+  TestCommand { kind: test_range(choices, data, u32(0), u32(1)), target: test_range(choices, data, u32(0), u32(7)), value: test_range(choices, data, u32(1), u32(4)) }
+
+stamped_draw: (choices: [*]TestChoices, data: []u8): Stamped {
+  cell: [1]Stamped
+  cell[0] = stamped_empty()
+  count: u32 = test_range(choices, data, u32(0), u32(6))
+  i: u32 = u32(0)
+  while i < count {
+    stamped_step(span(&cell), stamp_command(choices, data))
+    i = i + u32(1)
+  }
+  cell[0]
+}
+
+PropertyLwwSetLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: Stamped = stamped_draw(choices, data)
+  b: Stamped = stamped_draw(choices, data)
+  c: Stamped = stamped_draw(choices, data)
+  aa: Stamped = a
+  test_check(crdt.lwwset_valid(view(&aa.items)[u32(0):aa.n]), u32(7920))
+  laws.law_join_semilattice(a, b, c, stamped_join, stamped_eq, u32(7921))
+  laws.law_bounded_join(stamped_empty(), a, stamped_join, stamped_eq, u32(7922))
+  laws.law_join_order(a, b, c, stamped_join, stamped_le, stamped_eq, u32(7923))
+  state: [1]Stamped
+  state[0] = a
+  laws.law_state_convergent(span(&state), b, c, stamp_command(choices, data), stamped_step, stamped_join, stamped_eq, u32(7924))
+  operations: [6]TestCommand
+  i: u32 = u32(0)
+  while i < u32(6) {
+    operations[i] = stamp_command(choices, data)
+    i = i + u32(1)
+  }
+  replicas: [2]Stamped
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&operations), choices, data, stamped_step, stamped_eq, u32(7925))
+}
+
+// --- Bounded counter ---------------------------------------------------
+//
+// The merge is the pointwise maximum, a plain lattice. What the type adds
+// is a numeric invariant, and chapter 106 section 3.1 claims three things
+// about it: full-state merges always keep `value >= 0` (the queries never
+// report Invalid); an actor never overestimates its own rights; and
+// single-word deltas converge to the full-state join, though a replica
+// may pass through states the queries refuse when delivery is not causal.
+
+Rights: type = struct { w: [12]u64 }
+
+rights_zero: (): Rights = Rights { w: [u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0)] }
+
+rights_eq: (a: Rights, b: Rights): Bool {
+  same: Bool = true
+  i: u32 = u32(0)
+  while i < u32(12) {
+    a.w[i] != b.w[i] ? { same = false }
+    i = i + u32(1)
+  }
+  same
+}
+
+rights_join: (a: Rights, b: Rights): Rights {
+  out: Rights = a
+  source: Rights = b
+  merged: Bool = crdt.bcounter_merge(span(&out.w), view(&source.w)) ? | .Ok(n) => true | .Err(e) => false
+  assert(merged)
+  out
+}
+
+rights_le: (a: Rights, b: Rights): Bool {
+  left: Rights = a
+  right: Rights = b
+  crdt.vv_le(view(&left.w), view(&right.w)) ? | .Ok(ordered) => ordered | .Err(e) => false
+}
+
+// The numeric invariant: the value and every actor's local rights are
+// defined (a state that has consumed more than it created is refused).
+rights_sound: (s: Rights): Bool {
+  state: Rights = s
+  sound: Bool = crdt.bcounter_value(view(&state.w)) ? | .Ok(v) => true | .Err(e) => false
+  actor: u32 = u32(0)
+  while actor < u32(3) {
+    held: Bool = crdt.bcounter_local(view(&state.w), actor) ? | .Ok(v) => true | .Err(e) => false
+    sound = sound && held
+    actor = actor + u32(1)
+  }
+  sound
+}
+
+rights_local: (s: Rights, actor: u32): u64 {
+  state: Rights = s
+  crdt.bcounter_local(view(&state.w), actor) ? | .Ok(v) => v | .Err(e) => u64(0)
+}
+
+// kind 0 increments, 1 decrements, 2 transfers to actor (target + 1 + value
+// / 256) mod 3; the acting actor is `target`, the amount `value` mod 256.
+// A refused operation (insufficient rights) changes nothing. The result is
+// the word the mutation wrote, or 0.
+rights_step: (s: [*]Rights, c: TestCommand): u64 {
+  state: Rights = s[0]
+  amount: u64 = u64(c.value % u32(256))
+  result: Result[u64, crdt.Error] =
+    c.kind == u32(0) ? { crdt.bcounter_inc(span(&state.w), c.target, amount) } |
+    c.kind == u32(1) ? { crdt.bcounter_dec(span(&state.w), c.target, amount) } |
+    { crdt.bcounter_transfer(span(&state.w), c.target, (c.target + u32(1) + c.value / u32(256)) % u32(3), amount) }
+  word: u64 = result ? | .Ok(w) => w | .Err(e) => u64(0)
+  s[0] = state
+  word
+}
+
+// A single-word delta: index `target`, word `kind` << 32 | `value`.
+rights_delta: (s: [*]Rights, c: TestCommand): u64 {
+  state: Rights = s[0]
+  moved: Bool = crdt.gcounter_apply_delta(span(&state.w), c.target, (u64(c.kind) << u64(32)) | u64(c.value)) ? | .Ok(m) => m | .Err(e) => false
+  s[0] = state
+  moved ? u64(1) | u64(0)
+}
+
+PropertyBoundedCounterLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  // Three replicas; replica i is the only one that acts as actor i.
+  replicas: [3]Rights
+  replicas[0] = rights_zero()
+  replicas[1] = rights_zero()
+  replicas[2] = rights_zero()
+  log: [12]TestCommand
+  logged: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(0), u32(16))
+  step: u32 = u32(0)
+  while step < steps {
+    at: u32 = test_range(choices, data, u32(0), u32(2))
+    action: u32 = test_range(choices, data, u32(0), u32(3))
+    action <= u32(2) && logged < u32(12) ? {
+      cell: [1]Rights
+      cell[0] = replicas[at]
+      before: Rights = replicas[at]
+      command: TestCommand = TestCommand { kind: action, target: at, value: test_range(choices, data, u32(0), u32(511)) }
+      // Every operation keeps the invariant at the replica that makes it.
+      laws.law_preserves(span(&cell), command, rights_step, rights_sound, u32(7931))
+      replicas[at] = cell[0]
+      // The delta of the mutation is the one word it changed.
+      index: u32 = u32(0)
+      changed: u32 = u32(0)
+      while index < u32(12) {
+        before.w[index] != cell[0].w[index] ? {
+          log[logged] = TestCommand { kind: u32_trunc_u64(cell[0].w[index] >> u64(32)), target: index, value: u32_trunc_u64(cell[0].w[index] & u64(4294967295)) }
+          changed = changed + u32(1)
+        }
+        index = index + u32(1)
+      }
+      test_check(changed <= u32(1), u32(7932))
+      changed == u32(1) ? { logged = logged + u32(1) }
+      action != u32(0) && changed == u32(1) ? { testing_classify(u32(793)) }
+    }
+    action == u32(3) ? {
+      replicas[at] = rights_join(replicas[at], replicas[test_range(choices, data, u32(0), u32(2))])
+      // Full-state merges always keep the invariant.
+      test_check(rights_sound(replicas[at]), u32(7933))
+    }
+    step = step + u32(1)
+  }
+  a: Rights = replicas[0]
+  b: Rights = replicas[1]
+  c: Rights = replicas[2]
+  laws.law_join_semilattice(a, b, c, rights_join, rights_eq, u32(7934))
+  laws.law_bounded_join(rights_zero(), a, rights_join, rights_eq, u32(7935))
+  laws.law_join_order(a, b, c, rights_join, rights_le, rights_eq, u32(7936))
+  everything: Rights = rights_join(a, rights_join(b, c))
+  test_check(rights_sound(rights_join(a, b)) && rights_sound(everything), u32(7937))
+  // An actor never overestimates its own rights: what replica i believes
+  // actor i holds is at most what actor i holds once everything is known.
+  actor: u32 = u32(0)
+  while actor < u32(3) {
+    test_check(rights_local(replicas[actor], actor) <= rights_local(everything, actor), u32(7938))
+    actor = actor + u32(1)
+  }
+  // Every mutation is an inflation, accepted or refused.
+  mover: u32 = test_range(choices, data, u32(0), u32(2))
+  state: [1]Rights
+  state[0] = replicas[mover]
+  laws.law_inflationary(span(&state), TestCommand { kind: test_range(choices, data, u32(0), u32(2)), target: mover, value: test_range(choices, data, u32(0), u32(511)) }, rights_step, rights_join, rights_eq, u32(7939))
+  // Single-word deltas, in any order and any number of times, end at the
+  // join of the full states — the end state, whatever the queries would
+  // have said along the way.
+  fresh: [2]Rights
+  fresh[0] = rights_zero()
+  fresh[1] = rights_zero()
+  laws.law_converges(span(&fresh), view(&log)[u32(0):logged], choices, data, rights_delta, rights_eq, u32(7940))
+  test_check(rights_eq(fresh[1], everything), u32(7941))
+  // In the order they were produced the deltas are causal, and then every
+  // intermediate state is one the queries accept.
+  causal: [1]Rights
+  causal[0] = rights_zero()
+  i: u32 = u32(0)
+  while i < logged {
+    laws.law_preserves(span(&causal), log[i], rights_delta, rights_sound, u32(7942))
+    i = i + u32(1)
+  }
+}

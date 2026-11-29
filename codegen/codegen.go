@@ -5,7 +5,6 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -59,6 +58,7 @@ type CodeGenerator struct {
 	constantContext bool
 	// inlineHelpers names the functions emitted as forced-inline helpers
 	// (OAK_INLINE): private, leaf, loop-free, and short.
+	entryFunction   string // Oak function called by the process entry wrapper
 	inlineHelpers   map[string]bool
 	asmFunctions    []*asm.Function
 	nativeAsm       bool // asm units go to a companion object, not inline __asm__
@@ -95,10 +95,13 @@ type CodeGenerator struct {
 	// (codegen/sequence.go); seqTypeofFallbacks counts those whose type had
 	// no C spelling; noSequence disables the pass inside a parenthesized
 	// block expression, where no statement position exists.
+	capturedPlaces     map[*ast.Identifier]bool
 	seqCounter         int
 	seqTypeofFallbacks int
 	noSequence         bool
 	quantifierCounter  int
+	breakTarget        *sourceLoopBreak
+	breakBarrier       int
 	// globalTypes classifies top-level bindings (static globals) the same
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
@@ -127,6 +130,10 @@ type CodeGenerator struct {
 	// tailLoopFunction is set while emitting a loop-lowered self-tail-recursive
 	// function: its tail self-call emits parameter rebinding plus continue.
 	tailLoopFunction *ast.FunctionStatement
+	// returnsVoid is set while emitting the body of a function that returns
+	// nothing: a guarded match arm there ends in `return;`, since its body
+	// returns no value to stop at (emitMatchReturn).
+	returnsVoid bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
 	// frame. trampolineMember maps a member to its group key; tailGroup maps
@@ -175,10 +182,17 @@ type CodeGenerator struct {
 	// protocolTables records which protocols' transition tables (or
 	// shift rows) have been emitted, so the three step functions share one.
 	protocolTables map[string]bool
+	// matchAliases maps the name an expression-position catch-all arm
+	// binds to the scrutinee it stands for (emitInlineArmBody).
+	matchAliases map[string]*matchAlias
 	// lineDirectives enables #line directives before every function and
 	// statement (docs/spec/90-backend.md section 10), so C diagnostics and
 	// debuggers attribute generated code to the Oak source line.
 	lineDirectives bool
+	// absoluteLinePaths spells every #line file as an absolute path, for
+	// debug information: a debugger resolves a relative name against the
+	// directory the build ran in, not the package's (SetAbsoluteLinePaths).
+	absoluteLinePaths bool
 	// emittingBodies is set once function definitions begin: a type that
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
@@ -215,6 +229,7 @@ const (
 func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 	return &CodeGenerator{
 		packageName:      packageName,
+		entryFunction:    "main",
 		sourceFile:       "unknown.oak", // Default, can be set via SetSourceFile
 		types:            make(map[string]bool),
 		typeChecker:      tc,
@@ -225,6 +240,9 @@ func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 		fieldAccessors:   make(map[string]*ast.FieldAccessorExpression),
 	}
 }
+
+// SetEntryFunction selects the checked Oak function called by C main.
+func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name }
 
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
@@ -240,6 +258,7 @@ func (cg *CodeGenerator) SetSourceText(text string) {
 // Generate generates C code from an Oak program
 func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChecker) (string, error) {
 	if tc != nil {
+		cg.typeChecker = tc
 		cg.refinementName = tc.RefinementApplicationName
 	}
 	cg.output.Reset()
@@ -429,13 +448,16 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	return output, nil
 }
 
-// emitEntryPoint emits the real C entry point when the program defines a
-// top-level main: pure delegation to oak_main, nothing else. Programs
-// without main stay library-style.
+// emitEntryPoint emits the process wrapper for the selected Oak function.
+// Without an explicit selection, a program with no main stays library-style.
 func (cg *CodeGenerator) emitEntryPoint() {
-	mainFn, ok := cg.programFunctions["main"]
+	mainFn, ok := cg.programFunctions[cg.entryFunction]
 	if !ok || mainFn == nil || mainFn.Receiver != nil || len(mainFn.Parameters) != 0 {
 		return
+	}
+	entry := cg.cFunctionName(cg.entryFunction)
+	if mainFn.ExternSymbol != "" && typechecker.ValidCSymbol(mainFn.ExternSymbol) {
+		entry = mainFn.ExternSymbol
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
 	if cg.usesHostArgs {
@@ -457,10 +479,10 @@ func (cg *CodeGenerator) emitEntryPoint() {
 		cg.write("  oak_cpu_init();\n")
 	}
 	if returnType == "void" {
-		cg.write(fmt.Sprintf("  %s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  %s();", entry) + "\n")
 		cg.write("  return 0;" + "\n")
 	} else {
-		cg.write(fmt.Sprintf("  return (int)%s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  return (int)%s();", entry) + "\n")
 	}
 	cg.write("}" + "\n")
 }
@@ -597,47 +619,72 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 	}
 }
 
-// emitStringLiterals emits static arrays for all string literals
+// emitStringLiterals emits one static array per interned string literal
+// (docs/spec/90-backend.md section 8b): the bytes the scanner decoded
+// (docs/spec/10-syntax.md section 2a), each spelled as a decimal constant
+// the way a text_literal array is, then the NUL that c.String and c.cstr
+// hand to C (docs/spec/92-ffi.md section 2.5.3). The bound is written out,
+// so the array holds the `.len` bytes every use of it states, and the
+// terminator, whatever a C compiler makes of the initializer.
+//
+// The bytes are never spelled inside a C string literal, where the C lexer
+// reads them: `??!` is a trigraph in the ISO dialects before C23, so
+// "what??!" was an array of six bytes under a length of seven, and "\x01"
+// before "2" was once the single byte 0x12.
 func (cg *CodeGenerator) emitStringLiterals() {
 	if len(cg.stringLiterals) == 0 {
 		return
 	}
 	cg.write("/* String literals */\n")
 	for i, str := range cg.stringLiterals {
-		// Escape the string for C
-		escaped := cg.escapeCString(str)
-		cg.write(fmt.Sprintf("static const u8 str_lit_%d[] = \"%s\";\n", i, escaped))
+		var elements strings.Builder
+		for j := 0; j < len(str); j++ {
+			fmt.Fprintf(&elements, "%d, ", str[j])
+		}
+		cg.write(fmt.Sprintf("static const u8 str_lit_%d[%d] = { %s0 };\n", i, len(str)+1, elements.String()))
 	}
 	cg.write("\n")
 }
 
-// escapeCString escapes a string for use in a C string literal
-// Operates on bytes to preserve UTF-8 encoding correctly
-func (cg *CodeGenerator) escapeCString(s string) string {
-	var result strings.Builder
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		switch b {
+// sourceNameLiteral spells a source file's name as a C string literal,
+// quotes included: the argument a trap helper prints and the file of a
+// #line directive (docs/spec/90-backend.md section 8b). Each byte stands
+// for itself, except the ones that cannot: `"` and `\` are escaped, so is
+// every `?`, which leaves no `??` to begin a trigraph, and the control
+// characters C has a name for are written by it.
+//
+// That is Go's %q with every `?` escaped and with the bytes %q wrote as \x,
+// \u or \U escapes left as they are. A hexadecimal escape has no length
+// limit in C, so %q's \x01 before "b" was the byte 0x1b, and clang 23
+// rejects every numeric escape in the file name of a #line directive.
+func sourceNameLiteral(name string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for i := 0; i < len(name); i++ {
+		switch b := name[i]; b {
+		case '"', '\\', '?':
+			out.WriteByte('\\')
+			out.WriteByte(b)
+		case '\a':
+			out.WriteString(`\a`)
+		case '\b':
+			out.WriteString(`\b`)
+		case '\f':
+			out.WriteString(`\f`)
 		case '\n':
-			result.WriteString("\\n")
+			out.WriteString(`\n`)
 		case '\r':
-			result.WriteString("\\r")
+			out.WriteString(`\r`)
 		case '\t':
-			result.WriteString("\\t")
-		case '\\':
-			result.WriteString("\\\\")
-		case '"':
-			result.WriteString("\\\"")
+			out.WriteString(`\t`)
+		case '\v':
+			out.WriteString(`\v`)
 		default:
-			if b < 32 || b > 126 {
-				// Non-printable or non-ASCII byte – preserve exact UTF-8 byte value
-				result.WriteString(fmt.Sprintf("\\x%02x", b))
-			} else {
-				result.WriteByte(b)
-			}
+			out.WriteByte(b)
 		}
 	}
-	return result.String()
+	out.WriteByte('"')
+	return out.String()
 }
 
 // emitHeader emits the standard header with includes and type aliases
@@ -804,8 +851,8 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Use EndToken if available, otherwise fall back to last variant
 	if adt.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(adt.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else if len(adt.Variants) > 0 {
 		// Fallback: use last variant
@@ -813,19 +860,19 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		if lastVariant.Literal != nil {
 			if recordLit, ok := lastVariant.Literal.(*ast.RecordLiteral); ok {
 				endLoc := cg.getSourceLocation(recordLit.EndToken)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			} else {
 				endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			}
 		} else {
 			endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-			loc.EndLine = endLoc.Line
-			loc.EndCol = endLoc.Column
+			loc.EndLine = endLoc.EndLine
+			loc.EndCol = endLoc.EndCol
 			loc.ByteEnd = endLoc.ByteEnd
 		}
 	}
@@ -889,7 +936,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Check if any variant has a payload
 	hasPayload := false
 	for _, variant := range adt.Variants {
-		if variant.Payload != nil {
+		if variant.Payload != nil && !unitVariantPayload(variant) {
 			hasPayload = true
 			break
 		}
@@ -907,7 +954,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.write("  union {\n")
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
-			if variant.Payload != nil {
+			if variant.Payload != nil && !unitVariantPayload(variant) {
 				// Parse payload type
 				payloadType := cg.parsePayloadType(variant.Payload)
 				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, variant.Name.Value))
@@ -1049,6 +1096,13 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	cg.write("}\n\n")
 }
 
+// An explicitly declared unit argument must be evaluated, but contributes
+// no bytes to the variant representation.
+func unitVariantPayload(variant *ast.ADTVariant) bool {
+	id, ok := variant.Payload.(*ast.Identifier)
+	return ok && id.Value == "()"
+}
+
 // emitADTConstructor emits a constructor function for an ADT variant
 func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVariant, zeroInit bool) {
 	variantName := variant.Name.Value
@@ -1063,6 +1117,14 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 		Identifier: fmt.Sprintf("%s::%s", typeName, variantName),
 	}
 	cg.emitSourceLocationComment(metadata)
+
+	if unitVariantPayload(variant) {
+		// Unit-producing C calls have type void. A comma expression runs
+		// the argument once and constructs the tag-only value.
+		cg.write(fmt.Sprintf("#define %s(oak__unit_arg) ((void)(oak__unit_arg), (%s){ .tag = %s_tag_%s })\n\n",
+			funcName, typeName, typeName, variantName))
+		return
+	}
 
 	// C style: space inside parentheses
 	cg.write(fmt.Sprintf("static inline %s %s( ", typeName, funcName))
@@ -1092,15 +1154,9 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	cg.write("\n")
 }
 
-// emitFunction emits C code for a function or method
-func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) {
-	// Extern bindings have no Oak body; their foreign declaration was
-	// emitted with the prototypes (docs/spec/92-ffi.md section 2.3).
-	// Asm-backed declarations have their body emitted as an assembly
-	// block beside the prototypes (docs/spec/94-assembler.md).
-	if fn.ExternSymbol != "" || fn.Body == nil {
-		return
-	}
+// beginNativeFallback opens the conditional for a body supplied by assembly
+// on the selected architecture. The caller closes it after that definition.
+func (cg *CodeGenerator) beginNativeFallback(fn *ast.FunctionStatement) bool {
 	if fn.AsmBacked || fn.NativeBacked {
 		// The Oak fallback body realizes the signature where the asm unit
 		// (or the natively lowered body) does not apply: another
@@ -1115,6 +1171,29 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 			cond = vectorEntryCondition(arch) // the fallback body serves where the entry's types do not
 		}
 		cg.write(fmt.Sprintf("#if !(%s) || defined(OAK_PORTABLE_INTRINSICS)\n", cond))
+		return true
+	}
+
+	return false
+}
+
+// emitFunction emits C code for a function or method
+func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) {
+	// Extern bindings have no Oak body; their foreign declaration was
+	// emitted with the prototypes (docs/spec/92-ffi.md section 2.3).
+	// Asm-backed declarations have their body emitted as an assembly
+	// block beside the prototypes (docs/spec/94-assembler.md).
+	if fn.ExternSymbol != "" || fn.Body == nil {
+		return
+	}
+	if key, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
+		if !cg.trampolineEmitted[key] {
+			cg.trampolineEmitted[key] = true
+			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
+		}
+		return
+	}
+	if cg.beginNativeFallback(fn) {
 		defer cg.write("#endif\n")
 	}
 
@@ -1151,16 +1230,6 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cFuncName = cg.cMethodName(typeName, method)
 	}
 
-	// Trampoline-group members are emitted once, together, as one engine
-	// plus per-member wrappers.
-	if key, isMember := cg.trampolineMember[funcName]; isMember {
-		if !cg.trampolineEmitted[key] {
-			cg.trampolineEmitted[key] = true
-			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
-		}
-		return
-	}
-
 	// A dispatched function (docs/spec/93-simd.md section 6) is emitted as
 	// its meaning — the body, under a private name — followed by the
 	// public wrapper that selects a realization or calls the meaning.
@@ -1180,8 +1249,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Use EndToken if available
 	if fn.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(fn.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: estimate from body (shouldn't happen if parser is correct)
@@ -1255,6 +1324,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitProtocolLoweringBody(fn)
 		cg.indentLevel--
 		cg.write("}\n")
+		cg.endLineMapping()
 		cg.write("\n")
 		return
 	}
@@ -1269,7 +1339,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	}
 
 	// Emit function body (can be expression or block)
+	savedVoid := cg.returnsVoid
+	cg.returnsVoid = returnType == "void"
 	cg.emitFunctionBody(fn.Body, tc)
+	cg.returnsVoid = savedVoid
 
 	if lowered {
 		cg.write("  }\n")
@@ -1278,45 +1351,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 
 	cg.indentLevel--
 	cg.write("}\n")
+	cg.endLineMapping()
 	cg.write("\n")
-}
-
-// boolMatchBranches recognizes a Bool condition match: two arms whose
-// patterns are the true/false literals (a trailing wildcard covers the
-// remaining case). Returns the branch bodies.
-func boolMatchBranches(match *ast.MatchExpression) (trueBody, falseBody ast.Expression, ok bool) {
-	if match.Scrutinee == nil || len(match.Arms) != 2 {
-		return nil, nil, false
-	}
-	for i, arm := range match.Arms {
-		switch pattern := arm.Pattern.(type) {
-		case *ast.LiteralPattern:
-			boolLit, isBool := pattern.Value.(*ast.Boolean)
-			if !isBool {
-				return nil, nil, false
-			}
-			if boolLit.Value {
-				trueBody = arm.Body
-			} else {
-				falseBody = arm.Body
-			}
-		case *ast.WildcardPattern:
-			if i != 1 {
-				return nil, nil, false
-			}
-			if trueBody == nil {
-				trueBody = arm.Body
-			} else {
-				falseBody = arm.Body
-			}
-		default:
-			return nil, nil, false
-		}
-	}
-	if trueBody == nil || falseBody == nil {
-		return nil, nil, false
-	}
-	return trueBody, falseBody, true
 }
 
 // emitBoolMatchReturn emits a Bool condition match in return position as C
@@ -1344,11 +1380,10 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			cg.write("  if ( ")
-			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(" == ")
-			cg.emitExpressionFragment(pattern.Value, tc)
+			cg.emitLiteralPatternTest(match.Scrutinee, pattern.Value, tc)
 			cg.output.WriteString(" ) {\n")
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.endVoidArm()
 			cg.write("  }\n")
 			continue
 		case *ast.VariantPattern:
@@ -1371,7 +1406,9 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			variantName := pattern.Variant.Value
 			cg.write("  if ( ")
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s ) {\n", cName, variantName))
+			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
+			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				payloadType := "OAK_UNKNOWN_PAYLOAD"
@@ -1381,23 +1418,223 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.endVoidArm()
 			restorePayload()
 			cg.write("  }\n")
 			continue
 		}
-		// Wildcard: unconditional; later arms are unreachable by
-		// exhaustiveness analysis.
+		// Wildcard or catch-all binding: unconditional; later arms are
+		// unreachable by exhaustiveness analysis.
+		if catchAllName(arm.Pattern) != "" {
+			cg.write("  {\n")
+			restore := cg.emitCatchAllBinding(arm.Pattern, match.Scrutinee, tc)
+			cg.emitMatchArmReturn(arm.Body, tc)
+			restore()
+			cg.write("  }\n")
+			return
+		}
 		cg.emitMatchArmReturn(arm.Body, tc)
 		return
 	}
 	// Exhaustiveness is checked upstream; if control ever falls through the
 	// guards, that impossibility is a fail-stop, never undefined behavior.
 	cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+}
+
+// endVoidArm ends a guarded arm of a match in return position inside a
+// function that returns nothing. A value arm returns its value; a unit
+// arm's statements fall through, which ran the arms after the matching one
+// (a wildcard's body as well) and then reached the unreachable trap.
+func (cg *CodeGenerator) endVoidArm() {
+	if cg.returnsVoid {
+		cg.write("    return;\n")
+	}
+}
+
+// emitPayloadLiteralGuard adds a variant arm's payload test to its tag
+// guard: `.Some(true)` matches only a Some whose payload is true. A payload
+// that is a binding or a wildcard tests nothing more; any other nested
+// pattern is an error, since guarding on the tag alone took the arm for
+// every payload.
+func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
+	path := ".payload." + pattern.Variant.Value
+	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, path, tc) {
+		cg.refuseNestedPayload(arm, pattern)
+	}
+}
+
+// emitPayloadGuardAt adds a variant pattern's payload tests to the guard,
+// with scrutinee+path spelling the payload: a literal is compared there, and
+// a nested variant tests its own tag and then its payload, recursively
+// (`.Some(.Some(true))` tests both tags and the Bool). Testing the outer tag
+// alone ran the arm for every inner value. It reports false, emitting
+// nothing more, for a payload the guard cannot express: a binding under a
+// nested variant.
+func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, path string, tc *typechecker.TypeChecker) bool {
+	switch payload := pattern.Payload.(type) {
+	case nil, *ast.BindingPattern, *ast.WildcardPattern:
+		return true
+	case *ast.LiteralPattern:
+		cg.output.WriteString(" && ")
+		cg.emitLiteralPatternTestWith(func() {
+			cg.emitExpressionFragment(scrutinee, tc)
+			cg.output.WriteString(path)
+		}, payload.Value, tc)
+		return true
+	case *ast.VariantPattern:
+		inner := cg.variantPayloadCType(adt, pattern.Variant.Value)
+		innerADT := cg.adtByCType(inner)
+		if inner == "" || innerADT == nil {
+			return false
+		}
+		if binding, binds := payload.Payload.(*ast.BindingPattern); binds && binding.Name != nil && binding.Name.Value != "_" {
+			return false
+		}
+		cg.output.WriteString(" && ")
+		cg.emitExpressionFragment(scrutinee, tc)
+		cg.output.WriteString(fmt.Sprintf("%s.tag == %s_tag_%s", path, inner, payload.Variant.Value))
+		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+payload.Variant.Value, tc)
+	}
+	return false
+}
+
+// emitLiteralPatternTest tests a value against a pattern literal: a string
+// by its contents (the string equality the checker recorded), anything else
+// with ==, which compared two string structs before.
+func (cg *CodeGenerator) emitLiteralPatternTest(value ast.Expression, literal ast.Expression, tc *typechecker.TypeChecker) {
+	cg.emitLiteralPatternTestWith(func() { cg.emitExpressionFragment(value, tc) }, literal, tc)
+}
+
+// emitLiteralPatternTestWith is emitLiteralPatternTest with the tested
+// value written by emitValue (a payload path under a scrutinee).
+func (cg *CodeGenerator) emitLiteralPatternTestWith(emitValue func(), literal ast.Expression, tc *typechecker.TypeChecker) {
+	if _, isString := literal.(*ast.StringLiteral); isString {
+		cg.output.WriteString("oak_eq_string( ")
+		emitValue()
+		cg.output.WriteString(", ")
+		cg.emitExpressionFragment(literal, tc)
+		cg.output.WriteString(" )")
+		return
+	}
+	emitValue()
+	cg.output.WriteString(" == ")
+	cg.emitExpressionFragment(literal, tc)
+}
+
+// adtByCType finds the sum type declaration spelled as a C type name.
+func (cg *CodeGenerator) adtByCType(cType string) *ast.ADTType {
+	for name, adt := range cg.adtTypes {
+		if cg.cTypeName(name) == cType {
+			return adt
+		}
+	}
+	return nil
+}
+
+// payloadFree reports a nested variant pattern's payload that binds and
+// tests nothing.
+func payloadFree(pattern ast.Pattern) bool {
+	switch p := pattern.(type) {
+	case nil, *ast.WildcardPattern:
+		return true
+	case *ast.BindingPattern:
+		return p.Name == nil || p.Name.Value == "_"
+	}
+	return false
+}
+
+// variantPayloadCType is the C type of a variant's payload, "" when the
+// variant has none or the declaration is unknown.
+func (cg *CodeGenerator) variantPayloadCType(adt *ast.ADTType, variant string) string {
+	if adt == nil {
+		return ""
+	}
+	for _, v := range adt.Variants {
+		if v.Name != nil && v.Name.Value == variant && v.Payload != nil {
+			return cg.parsePayloadType(v.Payload)
+		}
+	}
+	return ""
+}
+
+// refuseNestedPayload reports a payload pattern the C backend does not
+// lower: a binding or a test under a nested variant.
+func (cg *CodeGenerator) refuseNestedPayload(arm *ast.MatchArm, pattern *ast.VariantPattern) {
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the pattern %s nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", arm.Token.Line, arm.Token.Column, pattern.String()))
+}
+
+// catchAllName is the name a catch-all arm binds (`| other => ...`), or ""
+// for a wildcard and for `_`, which binds nothing.
+func catchAllName(pattern ast.Pattern) string {
+	if binding, ok := pattern.(*ast.BindingPattern); ok && binding.Name != nil && binding.Name.Value != "_" {
+		return binding.Name.Value
+	}
+	return ""
+}
+
+// emitCatchAllBinding declares the name a catch-all arm binds: a copy of
+// the scrutinee, of the checker's recorded type, visible to the arm body
+// alone (docs/spec/30-adts-patterns.md). It returns the restore function
+// for the local-type table. Before this, the arm read an undeclared C
+// identifier.
+func (cg *CodeGenerator) emitCatchAllBinding(pattern ast.Pattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) func() {
+	name := catchAllName(pattern)
+	if name == "" {
+		return func() {}
+	}
+	if ident, isIdent := scrutinee.(*ast.Identifier); isIdent && ident.Value == name {
+		// `k ? 0 => 2 | k => k + 1`: the name already holds the scrutinee's
+		// value. Declaring it again would read the new, uninitialized C
+		// local (`i32 k = k;`).
+		return func() {}
+	}
+	cType, container := cg.checkedCType(scrutinee, tc)
+	if known := cg.localContainerOf(scrutinee); known.kind != containerUnknown {
+		container = known
+	}
+	cg.write(fmt.Sprintf("    %s %s = ", cType, cIdent(name)))
+	cg.emitExpressionFragment(scrutinee, tc)
+	cg.output.WriteString(";\n")
+	if cg.localTypes == nil {
+		cg.localTypes = make(map[string]localContainer)
+	}
+	previous, existed := cg.localTypes[name]
+	cg.localTypes[name] = container
+	return func() {
+		if existed {
+			cg.localTypes[name] = previous
+		} else {
+			delete(cg.localTypes, name)
+		}
+	}
+}
+
+// checkedCType is an expression's C type from the checker's recorded type,
+// with its local-container class; __typeof__ when the type has no C
+// spelling, as for sequenced temporaries (sequenceTemporary).
+func (cg *CodeGenerator) checkedCType(expr ast.Expression, tc *typechecker.TypeChecker) (string, localContainer) {
+	var checked typechecker.Type
+	if tc != nil {
+		if tok, positioned := ast.ExpressionToken(expr); positioned {
+			checked, _ = tc.ExpressionTypeAt(tok)
+		}
+		if checked == nil && tc.Env() != nil {
+			checked = tc.Env().CheckedExpressionType(expr)
+		}
+	}
+	if typeExpr, ok := checkedTypeExpression(checked); ok {
+		return cg.parseTypeExpression(typeExpr), cg.classifyContainer(typeExpr)
+	}
+	return fmt.Sprintf("__typeof__( %s )", cg.fragmentText(expr, tc)), localContainer{kind: containerUnknown}
 }
 
 // Keep simple value arms in their existing expression form. A compound arm
@@ -1432,19 +1669,8 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	if !resolved || cg.adtTypes[mangled] == nil {
 		return match
 	}
-	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
-		shadows := false
-		for _, arm := range match.Arms {
-			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
-				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
-					shadows = true
-					break
-				}
-			}
-		}
-		if !shadows {
-			return match
-		}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok && !match.BindsPayload(id.Value) {
+		return match
 	}
 	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
 	cg.scrutineeCounter++
@@ -1465,21 +1691,25 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 // emitMatchReturn with bodies in statement position. Produced by the
 // lowering hoist for value matches and by statement-position ADT matches.
 func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *typechecker.TypeChecker) {
-	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
-		sequenced := *match
-		sequenced.Scrutinee = scrutinee
-		match = &sequenced
-	}
-	emitBody := func(body ast.Expression) {
+	cg.emitMatchBranches(match, tc, func(body ast.Expression) {
 		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
 			cg.emitBlockStatement(block.Block, tc, false)
 		} else {
 			cg.emitStatementExpression(body, tc)
 		}
+	})
+}
+
+// emitMatchBranches selects one arm and supplies its lexical payload bindings.
+func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression)) {
+	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
+		sequenced := *match
+		sequenced.Scrutinee = scrutinee
+		match = &sequenced
 	}
 	// Nested statement matches can reach codegen without IfStatement lowering.
 	// Evaluate a Boolean condition once, before either arm can mutate its inputs.
-	if trueBody, falseBody, isBool := boolMatchBranches(match); isBool {
+	if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
 		cg.write("  if ( ")
 		cg.emitCondition(match.Scrutinee, tc)
 		cg.output.WriteString(" ) {\n")
@@ -1492,6 +1722,11 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 		cg.indentLevel--
 		cg.write("  }\n")
 		return
+	}
+	if cg.captureMatchScrutinee(match) {
+		prepared := *match
+		prepared.Scrutinee = cg.hoist(match.Scrutinee, match.Scrutinee, tc)
+		match = &prepared
 	}
 	match = cg.prepareADTMatch(match, tc)
 	guarded := false
@@ -1507,9 +1742,7 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			emitGuard()
-			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(" == ")
-			cg.emitExpressionFragment(pattern.Value, tc)
+			cg.emitLiteralPatternTest(match.Scrutinee, pattern.Value, tc)
 			cg.output.WriteString(" ) {\n")
 			cg.indentLevel++
 			emitBody(arm.Body)
@@ -1531,7 +1764,9 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 			variantName := pattern.Variant.Value
 			emitGuard()
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s ) {\n", cName, variantName))
+			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
+			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				payloadType := "OAK_UNKNOWN_PAYLOAD"
@@ -1541,9 +1776,13 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.indentLevel++
 			emitBody(arm.Body)
@@ -1552,13 +1791,21 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 			cg.write("  }\n")
 			continue
 		}
-		// A fallback executes only when no preceding arm matched.
+		// A fallback executes only when no preceding arm matched. A
+		// catch-all that names the scrutinee declares it in its own block.
+		block := guarded || catchAllName(arm.Pattern) != ""
 		if guarded {
 			cg.write("  else {\n")
+		} else if block {
+			cg.write("  {\n")
+		}
+		restore := cg.emitCatchAllBinding(arm.Pattern, match.Scrutinee, tc)
+		if block {
 			cg.indentLevel++
 		}
 		emitBody(arm.Body)
-		if guarded {
+		restore()
+		if block {
 			cg.indentLevel--
 			cg.write("  }\n")
 		}
@@ -1632,7 +1879,24 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 		}
 	}
-	walkTypePositions(program, emit)
+	walkTypePositions(program, emit, func(call *ast.InvocationExpression) {
+		// A scalar cast can be an operand with no result type annotation.
+		// Place its result descriptor before a function first names it.
+		if cg.typeChecker == nil {
+			return
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if !ok || id.Value != "view_as" && id.Value != "span_as" {
+			return
+		}
+		if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+			if id.Value == "view_as" {
+				cg.emitViewType(cg.scalarCastElement(cast))
+			} else {
+				cg.emitSpanType(cg.scalarCastElement(cast))
+			}
+		}
+	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
 		if !isFunction {
@@ -1758,8 +2022,8 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 	return table
 }
 
-// localContainerOf resolves an expression's container classification; only
-// identifiers are classified — everything else fails closed.
+// localContainerOf resolves the container represented by an expression.
+// Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 	if call, ok := expr.(*ast.InvocationExpression); ok {
 		if id, ok := call.Function.(*ast.Identifier); ok {
@@ -1768,12 +2032,32 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
+			case "subslice":
+				if call.CheckedBinding == ast.CallIntrinsic && len(call.Arguments) == 3 {
+					// subslice returns its receiver's view or span type, including
+					// when the descriptor flows directly to len or another access.
+					info := cg.localContainerOf(call.Arguments[0])
+					if info.kind == containerView || info.kind == containerSpan {
+						return info
+					}
+					return localContainer{kind: containerUnknown}
+				}
+			case "view_as", "span_as":
+				if cg.typeChecker != nil {
+					if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+						kind := containerView
+						if id.Value == "span_as" {
+							kind = containerSpan
+						}
+						return localContainer{kind: kind, element: cg.scalarCastElement(cast)}
+					}
+				}
 			}
 		}
 		// An inline borrow construction (`view(&x)`, `span(&x)`) classifies as
 		// the view or span of x's element type, so slicing or measuring it in
 		// expression position lowers through the same checked helpers a named
-		// view uses (F20: the `core_slice` macro cannot take a compound literal).
+		// view uses.
 		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
 			if prefix, ok := call.Arguments[0].(*ast.PrefixExpression); ok && prefix.Operator == "&" {
 				inner := cg.localContainerOf(prefix.Right)
@@ -1786,13 +2070,17 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				}
 			}
 		}
-		if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "core_slice" && len(call.Arguments) == 3 {
+		if isCoreSlice(call) {
 			info := cg.localContainerOf(call.Arguments[0])
-			if info.kind == containerView || info.kind == containerSpan {
+			switch info.kind {
+			case containerOwnedArray:
+				return localContainer{kind: containerView, element: info.element, elementType: info.elementType}
+			case containerView, containerSpan:
 				return info
 			}
+			return localContainer{kind: containerUnknown}
 		}
-		if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "core_index" && len(call.Arguments) == 2 {
+		if isCoreIndex(call) {
 			return cg.localContainerOf(&ast.IndexExpression{Left: call.Arguments[0], Index: call.Arguments[1]})
 		}
 		// A call to a program function classifies by its declared return
@@ -1896,6 +2184,18 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 		// never returned by value from a helper: a 400 KiB state record
 		// behind a span is one live instance, not a copy per read (the OS
 		// pilot's R1; docs/spec/50-borrowing.md section 8e).
+		if _, named := seq.(*ast.Identifier); !named {
+			// A view or span that is not a name (`pick(v)[i].x`) is
+			// evaluated once, into a checked element pointer. Spelled for
+			// the base and again for the length, the check and the read
+			// saw two different views (docs/spec/10-syntax.md section 3d).
+			cg.output.WriteString("(*" + cg.elementAtHelper(info) + "( ")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(", (u64)( ")
+			cg.emitExpressionFragment(index, tc)
+			cg.output.WriteString(" ) ))")
+			return
+		}
 		cg.output.WriteString("( ")
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(" ).base[ oak_lv_idx( (u64)( ")
@@ -1920,18 +2220,15 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 		cg.output.WriteString(" ) )")
 	case containerOwnedArray:
 		if strings.HasPrefix(info.element, "oak_") {
-			// An aggregate element — a row of a [N][M]T grid, a record —
-			// is selected in place behind the checked index: the ternary
-			// of oak_index would yield an rvalue and copy the whole
-			// element on every read (the OS pilot's R11: a 16 KiB row per
-			// table access). oak_lv_idx checks and returns the index.
+			// Keep the aggregate element in place. oak_lv_idx checks the
+			// index before a subsequent indexing operation or field read.
 			cg.emitExpressionFragment(seq, tc)
 			cg.output.WriteString(fmt.Sprintf(".v[ oak_lv_idx( (u64)( "))
 			cg.emitExpressionFragment(index, tc)
 			cg.output.WriteString(fmt.Sprintf(" ), %d ) ]", info.length))
 			return
 		}
-		cg.output.WriteString("oak_index( ")
+		cg.output.WriteString("oak_0index( ")
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
 		cg.emitExpressionFragment(index, tc)
@@ -1983,7 +2280,14 @@ func (cg *CodeGenerator) emitLen(call *ast.InvocationExpression, tc *typechecker
 	info := cg.localContainerOf(seq)
 	switch info.kind {
 	case containerOwnedArray:
-		cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		if _, local := seq.(*ast.Identifier); local {
+			cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		} else {
+			// The result is static, but the operand may call, mutate or trap.
+			cg.output.WriteString("((void)(")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(fmt.Sprintf("), %d)", info.length))
+		}
 	case containerView, containerSpan, containerString, containerBuffer:
 		cg.output.WriteString("((u32)( ")
 		cg.emitExpressionFragment(seq, tc)
@@ -2162,7 +2466,7 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 	}
 	for name, fn := range functions {
 		if fn.Receiver != nil || fn.ExternSymbol != "" || fn.AsmBacked || fn.NativeBacked || fn.Body == nil ||
-			fn.Exported || len(fn.TypeParams) > 0 || name == "main" || valueUses[name] {
+			fn.Exported || len(fn.TypeParams) > 0 || name == cg.entryFunction || valueUses[name] {
 			continue
 		}
 		if fn.EndToken.Line <= 0 || fn.EndToken.Line-fn.Token.Line > inlineHelperLines {
@@ -2534,7 +2838,7 @@ var runtimeBuiltins = map[string]string{
 // them; the helper reads only v.len bytes and fails closed.
 func (cg *CodeGenerator) emitUtf8Helper(program *ast.Program) {
 	viewType := cg.emitViewType("u8")
-	cg.write("/* core_slice: view construction as a brace initializer (declaration\n   position); field order matches the view/span structs {base, len} */\n#define core_slice(arr, lo, hi) { (arr) + (lo), (u32)((hi) - (lo)) }\n\n/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
+	cg.write("/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
 	if programDefinesFunction(program, "utf8__valid") {
 		cg.write("/* is_valid_utf8: lowered to the standard library's vector validator utf8.valid\n   (stdlib/utf8.oak), which Oak.Utf8Blocks.program_valid proves decides Oak.Utf8Validity.Valid */\n")
 		cg.write(fmt.Sprintf("Bool %s( %s bytes );\n", cg.cFunctionName("utf8__valid"), viewType))
@@ -2671,19 +2975,38 @@ func (cg *CodeGenerator) emitHostBoundary() {
 	// binds it with c.extern (stdlib/host.oak), and emitExternPrototype
 	// defers to this declaration so the two never disagree on the
 	// signature. Hosted builds define it — weak, so a harness may still
-	// supply its own — over the C library: fd 2 is stderr, anything else
-	// stdout, flushed per call so a trap that follows loses nothing.
+	// supply its own — over write(2) on the descriptor the caller names
+	// (docs/spec/90-backend.md §2a): the result is what the host took, the
+	// whole count, fewer for a short write, or negative when the write
+	// failed, so a caller is never told that bytes went which did not.
+	// Nothing is buffered, so a trap that follows loses nothing. EINTR is
+	// retried, as in the read shim. A value that is no descriptor is
+	// refused rather than narrowed onto one. What a C stream still holds
+	// for descriptor 1 or 2 is flushed first, so output a program prints
+	// through C keeps its place, and a failed flush is a failed write. One
+	// call takes at most 1 GiB: Darwin refuses a write over INT_MAX and a
+	// 32-bit ssize_t cannot report a larger count, so more is a short
+	// write. write is declared under Oak's own identifier, bound to the
+	// symbol by an asm label (docs/spec/92-ffi.md §2.11), not by including
+	// <unistd.h>: a program may bind write, read or close itself with the
+	// prototype it asserts (§2.3), and a second declaration would conflict.
+	// ptrdiff_t is ssize_t's width on every hosted target.
 	// Pay-for-use: a program that never imports `host` gets exactly the
 	// freestanding block it always got, and no hosted definition.
 	if cg.usesHostWrite {
 		cg.write("/* host boundary (docs/spec/90-backend.md section 2a): the one write hook */\n")
 		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+		cg.write("#include <errno.h>\n")
 		cg.write("#include <stdio.h>\n")
+		cg.write("#define OAK_HOST_LABEL__(x) #x\n#define OAK_HOST_LABEL_(x) OAK_HOST_LABEL__(x)\n#define OAK_HOST_LABEL(name) OAK_HOST_LABEL_(__USER_LABEL_PREFIX__) name\n")
+		cg.write("extern ptrdiff_t oak_host_libc_write(int fd, const void *buf, size_t len) __asm__(OAK_HOST_LABEL(\"write\"));\n")
 		cg.write("int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len) __attribute__((weak));\n")
 		cg.write("int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len) {\n")
-		cg.write("  FILE *out = fd == 2 ? stderr : stdout;\n")
-		cg.write("  size_t n = fwrite(buf, 1, len, out);\n")
-		cg.write("  fflush(out);\n")
+		cg.write("  if (fd < 0 || fd > 2147483647) { return -1; }\n")
+		cg.write("  if ((fd == 1 && fflush(stdout) != 0) || (fd == 2 && fflush(stderr) != 0)) { return -1; }\n")
+		cg.write("  if (len > (size_t)1073741824) { len = (size_t)1073741824; }\n")
+		cg.write("  ptrdiff_t n;\n")
+		cg.write("  do { n = oak_host_libc_write((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
 		cg.write("  return (int64_t)n;\n")
 		cg.write("}\n")
 		cg.write("static inline int64_t oak_host_write_call(int64_t fd, const uint8_t *buf, size_t len) { return oak_host_write(fd, buf, len); }\n")
@@ -2735,6 +3058,9 @@ func (cg *CodeGenerator) emitHostReads() {
 		cg.write("#include <errno.h>\n#include <unistd.h>\n")
 		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) __attribute__((weak));\n")
 		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) {\n")
+		// As in the write hook: a value that is no descriptor is refused
+		// rather than narrowed onto one.
+		cg.write("  if (fd < 0 || fd > 2147483647) { return -1; }\n")
 		cg.write("  ssize_t n;\n")
 		cg.write("  do { n = read((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
 		cg.write("  return (int64_t)n;\n")
@@ -2848,6 +3174,30 @@ func (cg *CodeGenerator) emitNativeClocks() {
 // build calls the kernel's weak hooks, and fails without them. Each map
 // returns NULL on failure, which oak_host_pages_ok reports to Oak, which
 // cannot compare foreign pointers.
+//
+// The WASI shim refuses what it cannot map rather than leave the answer to
+// its allocator, because the allocators zig ships do not answer a length
+// near the top of the address space cleanly. The one in zig 0.16's libc
+// adds the alignment to the length without a check: from 4 GiB - 64 KiB up
+// the sum wraps and posix_memalign reports success for two pages. emmalloc,
+// in zig 0.15's wasi-libc, compares a pointer sum that wraps and reports
+// success for whatever free region it tried, and where it grows the heap
+// instead it passes sbrk an increment that is negative once it reaches
+// 2 GiB, on which wasi-libc's sbrk aborts. Zeroing the length that was
+// asked for then runs off linear memory, or the module traps inside libc.
+//
+// So the shim asks for no more than PTRDIFF_MAX less three pages: what an
+// allocator takes from the host for a block is the length, the alignment
+// and its own bookkeeping, rounded up to whole pages, and that has to stay
+// an increment sbrk can express. And it writes to a block only when the
+// block is 64 KiB-aligned and ends inside linear memory; one that does not
+// goes back to the allocator, which in both cases above keeps consistent
+// books for the small block it really made. Both checks compare before
+// they add, in size_t, so no sum is formed that could wrap and none is
+// left for the C compiler to reason away: len against a constant; and the
+// block's pages, len / 65536 rounded up, against the pages linear memory
+// holds from the block's first, a difference the comparison before it
+// keeps from wrapping.
 func (cg *CodeGenerator) emitPages() {
 	if !cg.usesPages {
 		return
@@ -2859,7 +3209,10 @@ func (cg *CodeGenerator) emitPages() {
 	cg.write("void *oak_host_pages_map(size_t len) __attribute__((weak));\n")
 	cg.write("void *oak_host_pages_map(size_t len) {\n")
 	cg.write("  void *p = 0;\n")
-	cg.write("  if (len == 0 || posix_memalign(&p, 65536, len) != 0) { return 0; }\n")
+	cg.write("  if (len == 0 || len > (size_t)PTRDIFF_MAX - 3 * 65536) { return 0; }\n")
+	cg.write("  if (posix_memalign(&p, 65536, len) != 0 || p == 0) { return 0; }\n")
+	cg.write("  size_t at = (size_t)(uintptr_t)p, pages = __builtin_wasm_memory_size(0);\n")
+	cg.write("  if (at % 65536 != 0 || at / 65536 > pages || len / 65536 + (len % 65536 != 0) > pages - at / 65536) { free(p); return 0; }\n")
 	cg.write("  memset(p, 0, len);\n")
 	cg.write("  return p;\n")
 	cg.write("}\n")
@@ -3017,6 +3370,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	// Wrappers preserve each member's public identity.
 	for _, member := range members {
 		fn := cg.programFunctions[member]
+		guarded := cg.beginNativeFallback(fn)
 		cg.write(fmt.Sprintf("%s %s( ", returnType, cg.cFunctionName(member)))
 		for i, param := range fn.Parameters {
 			if i > 0 {
@@ -3031,6 +3385,9 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		}
 		cg.write(" );\n")
 		cg.write("}\n\n")
+		if guarded {
+			cg.write("#endif\n")
+		}
 	}
 }
 
@@ -3040,21 +3397,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 // same frame.
 func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, stateTag string, tc *typechecker.TypeChecker) {
 	cg.write("  {\n")
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
-		cg.output.WriteString(";\n")
-	}
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cIdent(param.Name.Value), i))
-	}
+	cg.emitTailArguments(cg.tailGroupParams, call.Arguments, tc)
 	cg.write(fmt.Sprintf("    __oak_state = %s;\n", stateTag))
 	cg.write("    continue;\n")
 	cg.write("  }\n")
@@ -3064,25 +3407,30 @@ func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, s
 // arguments are evaluated into temporaries first so parameter rebinding is
 // order-independent, then the loop continues in the same frame.
 func (cg *CodeGenerator) emitTailLoopContinue(call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
-	fn := cg.tailLoopFunction
 	cg.write("  {\n")
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	cg.emitTailArguments(cg.tailLoopFunction.Parameters, call.Arguments, tc)
+	cg.write("    continue;\n")
+	cg.write("  }\n")
+}
+
+// Stage all actual arguments before rebinding any parameter. The declaration
+// is the same as the formal's, including the name inside a C function pointer.
+func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args []ast.Expression, tc *typechecker.TypeChecker) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
+		name := fmt.Sprintf("__oak_tail_%d", i)
+		cg.write("    " + cg.cParameter(param.Type, name) + " = ")
+		cg.emitExpressionFragment(args[i], tc)
 		cg.output.WriteString(";\n")
 	}
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
 		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cIdent(param.Name.Value), i))
 	}
-	cg.write("    continue;\n")
-	cg.write("  }\n")
 }
 
 // emitFunctionBody emits the body of a function (expression or block)
@@ -3094,7 +3442,27 @@ func (cg *CodeGenerator) emitFunctionBody(body ast.Expression, tc *typechecker.T
 		cg.emitBlockStatement(block.Block, tc, true)
 		return
 	}
+	// An expression body is the return statement's line, not the line
+	// after the signature's directive.
+	cg.emitLineDirective(lineToken(body))
 	cg.emitExpression(body, tc)
+}
+
+// lineToken is the token whose line an expression starts on, for #line
+// directives: tokenOf's shapes and the literals. A zero token has no line,
+// and emitLineDirective writes nothing for it.
+func lineToken(expr ast.Expression) token.Token {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return e.Token
+	case *ast.FloatLiteral:
+		return e.Token
+	case *ast.StringLiteral:
+		return e.Token
+	case *ast.Boolean:
+		return e.Token
+	}
+	return tokenOf(expr)
 }
 
 // emitExpression emits C code for an expression (as a return statement)
@@ -3102,7 +3470,11 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// Left-to-right sequencing (codegen/sequence.go): a match keeps its
 	// arms in return position, so only its scrutinee is sequenced here.
 	if match, isMatch := expr.(*ast.MatchExpression); isMatch {
-		if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
+		scrutinee := cg.sequence(match.Scrutinee, tc)
+		if cg.captureMatchScrutinee(match) {
+			scrutinee = cg.hoist(scrutinee, match.Scrutinee, tc)
+		}
+		if scrutinee != match.Scrutinee {
 			sequenced := *match
 			sequenced.Scrutinee = scrutinee
 			expr = &sequenced
@@ -3138,7 +3510,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// loop/trampoline continues). The surface is one match form; the
 	// lowering is what a C author would write (docs/spec/10-syntax.md §3a).
 	if match, ok := expr.(*ast.MatchExpression); ok {
-		if trueBody, falseBody, isBool := boolMatchBranches(match); isBool {
+		if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
 			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc)
 			return
 		}
@@ -3159,9 +3531,51 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			}
 		}
 	}
+	// Any other match on a non-identifier scrutinee hoists it into a
+	// temporary, so the scrutinee is evaluated exactly once
+	// (docs/spec/30-adts-patterns.md): the ternary chain re-evaluated a
+	// call per arm, running its effects again and testing later arms
+	// against later results. The guarded form then also declares a
+	// catch-all binding (`| other => ...`). A Bool condition match was
+	// handled above and evaluates its condition once.
+	if match, ok := expr.(*ast.MatchExpression); ok {
+		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
+			tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
+			cg.scrutineeCounter++
+			cType, container := cg.checkedCType(match.Scrutinee, tc)
+			cg.write(fmt.Sprintf("  %s %s = ", cType, cIdent(tmp)))
+			cg.emitExpressionFragment(match.Scrutinee, tc)
+			cg.output.WriteString(";\n")
+			if cg.localTypes == nil {
+				cg.localTypes = map[string]localContainer{}
+			}
+			cg.localTypes[tmp] = container
+			hoisted := &ast.MatchExpression{
+				BaseNode:  match.BaseNode,
+				Token:     match.Token, // same position: resolution carries over
+				Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
+				Arms:      match.Arms,
+			}
+			if discipline.LowerableMatchShape(hoisted) {
+				cg.emitMatchReturn(hoisted, tc)
+				return
+			}
+			expr = hoisted
+		}
+	}
 	cg.write("  return ")
 	cg.emitExpressionFragment(expr, tc)
 	cg.write(";\n")
+}
+
+// hasCatchAllBinding reports a match with an arm that binds its scrutinee.
+func hasCatchAllBinding(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if catchAllName(arm.Pattern) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // emitStatementExpression emits C code for an expression used as a statement
@@ -3240,6 +3654,16 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 		cg.output.WriteString(" )")
 		return
 	}
+	// An operator over literal-only operands takes its type from context
+	// and wraps in it (docs/spec/25-type-inference.md section 3a): `255 + 1`
+	// beside a u8 is 0. C would compute it in int (256, and a signed
+	// overflow for `2147483647 + 1`), so it is folded here, as the
+	// interpreter evaluates it, to a constant of the recorded type, which
+	// stays a C constant expression.
+	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+		cg.output.WriteString(folded)
+		return
+	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
 	// and friends): the checker recorded the result width. Constant contexts
 	// and literal-only operands keep the plain operator so C integer constant
@@ -3284,7 +3708,9 @@ func (cg *CodeGenerator) emitCondition(expr ast.Expression, tc *typechecker.Type
 func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		if e.Wide {
+		if e.CheckedU128 {
+			cg.output.WriteString(fmt.Sprintf("((u128)%dULL)", e.Magnitude()))
+		} else if e.Wide {
 			cg.output.WriteString(fmt.Sprintf("%dULL", e.Magnitude()))
 		} else {
 			cg.output.WriteString(fmt.Sprintf("%d", e.Value))
@@ -3309,6 +3735,17 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("oak_Bool_False")
 		}
 	case *ast.Identifier:
+		// The name an expression-position catch-all binds reads its
+		// scrutinee (emitInlineArmBody). The scrutinee's own names belong
+		// to the enclosing scope, so the alias steps aside while it emits.
+		if alias, aliased := cg.matchAliases[e.Value]; aliased {
+			cg.restoreMatchAlias(e.Value, alias.outer)
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(alias.value, tc)
+			cg.output.WriteString(" )")
+			cg.matchAliases[e.Value] = alias
+			return
+		}
 		// A program function named as a value (passed to a higher-order
 		// function, stored in a function-typed binding) is its C symbol. A
 		// local of the same name — scope is per package, so an imported
@@ -3345,8 +3782,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist.
+		// unary ^ does not exist. C promotes a u8 or u16 operand to int
+		// before complementing, so `~x` is negative and widens to
+		// 2^64 - 1: the result is narrowed back to the operand's type,
+		// where Oak's complement is total (the checker recorded it).
 		if operator == "^" {
+			width, known := "", false
+			if tc != nil {
+				width, known = tc.ArithmeticType(e.Token)
+			}
+			if known && (width == "u8" || width == "u16") {
+				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
+				cg.emitExpressionFragment(e.Right, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
 			operator = "~"
 		}
 		cg.output.WriteString(operator)
@@ -3454,6 +3904,31 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(")")
 		}
 	case *ast.InvocationExpression:
+		if isCoreIndex(e) {
+			cg.emitCoreIndex(e, tc)
+			return
+		}
+		if isCoreSlice(e) {
+			if !cg.emitBorrowedSlice(e, tc) {
+				cg.output.WriteString("OAK_UNSUPPORTED_SLICE_SOURCE")
+			}
+			return
+		}
+		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
+			// An ADT method call (docs/spec/90-backend.md): a direct call to
+			// the method's C function with the receiver as the first
+			// argument. No dispatch, no thunk, no allocation.
+			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
+			cg.output.WriteString(cg.cMethodName(typeName, method))
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(access.Left, tc)
+			for _, arg := range e.Arguments {
+				cg.output.WriteString(", ")
+				cg.emitExpressionFragment(arg, tc)
+			}
+			cg.output.WriteString(" )")
+			return
+		}
 		// A custody transition (docs/spec/92-ffi.md section 2.8.5) hands the
 		// buffer over as pointer and count and yields the same buffer under
 		// its new type: the foreign call is sequenced before the copy.
@@ -3562,20 +4037,13 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				cg.emitExpressionFragment(e.Arguments[0], tc)
 				cg.output.WriteString(", ")
 				cg.emitExpressionFragment(e.Arguments[1], tc)
-				cg.output.WriteString(fmt.Sprintf(", %q, %d )", cg.tokenSourceFile(ident.Token), ident.Token.Line))
+				cg.output.WriteString(fmt.Sprintf(", %s, %d )", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 				return
 			}
 			if cg.emitStringViewCall(e, tc) {
 				return
 			}
-			if ident.Value == "core_slice" && len(e.Arguments) == 3 && cg.emitBorrowedSlice(e, tc) {
-				return
-			}
-			if ident.Value == "core_index" && len(e.Arguments) == 2 {
-				cg.emitCoreIndex(e, tc)
-				return
-			}
-			if (ident.Value == "len" || ident.Value == "core_len") && len(e.Arguments) == 1 {
+			if ident.Value == "len" && len(e.Arguments) == 1 {
 				cg.emitLen(e, tc)
 				return
 			}
@@ -3584,26 +4052,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				return
 			}
 			if (ident.Value == "view_as" || ident.Value == "span_as") && len(e.Arguments) == 1 {
-				// view_as[U](v) / span_as[U](s) (docs/spec/50-borrowing.md
-				// section 8d): the same storage as a view of U with the
-				// record's scalar count times as many elements; the
-				// checker proved the record's layout contiguous U.
-				reinterpretation, known := tc.ReinterpretationAt(e.Token)
-				if !known {
-					cg.output.WriteString("OAK_UNSUPPORTED_REINTERPRET")
-					return
-				}
-				factor := reinterpretation.Factor
-				element := cg.parseTypeExpression(&ast.Identifier{Value: reinterpretation.Element})
-				if ident.Value == "view_as" {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (const %s *)( ", cg.emitViewType(element), element))
-				} else {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitSpanType(element), element))
-				}
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(" ).base, (u32)(( ")
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(fmt.Sprintf(" ).len * %du) }", factor))
+				cg.emitScalarCast(ident.Value, e, tc)
 				return
 			}
 			if ident.Value == "subslice" && len(e.Arguments) == 3 {
@@ -3648,21 +4097,6 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if cg.emitLayoutBuiltin(ident, e, tc) {
 				return
 			}
-		}
-		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
-			// An ADT method call (docs/spec/90-backend.md): a direct call to
-			// the method's C function with the receiver as the first
-			// argument. No dispatch, no thunk, no allocation.
-			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
-			cg.output.WriteString(cg.cMethodName(typeName, method))
-			cg.output.WriteString("( ")
-			cg.emitExpressionFragment(access.Left, tc)
-			for _, arg := range e.Arguments {
-				cg.output.WriteString(", ")
-				cg.emitExpressionFragment(arg, tc)
-			}
-			cg.output.WriteString(" )")
-			return
 		}
 		if signature, isSend := typechecker.MessageSendCallee(e.Function); isSend {
 			// An Objective-C message send (docs/spec/92-ffi.md section
@@ -3729,7 +4163,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		}
 		// assert carries its source position so a trap can be attributed.
 		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
-			cg.output.WriteString(fmt.Sprintf(", %q, %d", cg.tokenSourceFile(ident.Token), ident.Token.Line))
+			cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 		}
 		cg.output.WriteString(" )")
 	case *ast.BlockExpression:
@@ -3822,6 +4256,8 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 	cg.write(";\n")
 	cg.write("\n")
 	cg.write("  switch ( scrutinee.tag ) {\n")
+	cg.breakBarrier++
+	defer func() { cg.breakBarrier-- }()
 	cg.indentLevel++
 
 	for _, arm := range expr.Arms {
@@ -3838,7 +4274,11 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					payloadName := cIdent(bindingPattern.Name.Value)
 					// Try to determine payload type from ADT definition
 					payloadType := cg.inferPayloadType(adtDef, variantName, tc)
-					cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					if payloadType == "void" {
+						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
+					} else {
+						cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
 					cg.write("      /* payload extraction */\n")
@@ -3910,9 +4350,23 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	}
 
 	if isADT {
-		// ADT match - emit switch inline (simplified)
-		cg.output.WriteString("/* match expression */")
-	} else if trueBody, falseBody, isBool := boolMatchBranches(expr); isBool {
+		// A sum-type match needs tag guards and payload bindings, which a
+		// C expression cannot hold. The lowering moves value matches into
+		// statements and return position takes the guarded form, so one
+		// reaching here has a shape nothing lowers yet, such as a nested
+		// payload pattern. It used to emit a placeholder comment the C
+		// compiler then rejected without naming the Oak source.
+		// A match in value position inside a larger expression is moved
+		// into statement form by the sequencing pass (codegen/sequence.go),
+		// so what is left here is either a nested payload pattern or a
+		// position with no statement to hoist to.
+		if nestedPayloadPattern(expr) {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		} else {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type is the value of an expression the C backend has no statement position for; bind the match to a local on its own line first", expr.Token.Line, expr.Token.Column))
+		}
+		cg.output.WriteString("0")
+	} else if trueBody, falseBody, isBool := expr.BoolBranches(); isBool {
 		// Bool condition match: a plain C ternary, condition evaluated once.
 		cg.output.WriteString("( ")
 		cg.emitExpressionFragment(expr.Scrutinee, tc)
@@ -3923,28 +4377,112 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	} else {
 		// Scalar match - a guarded ternary chain; the final arm is the
 		// unconditional else (exhaustiveness is checked upstream, so a
-		// match reaching codegen always has a last arm to fall to).
+		// match reaching codegen always has a last arm to fall to). The
+		// chain reads the scrutinee once per arm, so a scrutinee that makes
+		// an effectful call cannot take this form: the lowering hoists such
+		// a match out of declarations and assignments, and one deeper in an
+		// expression is an error rather than a call run once per arm.
+		if cg.summarize(expr.Scrutinee, tc).effectful {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match's scrutinee calls a function and sits inside a larger expression, where C would call it once per arm; bind the scrutinee or the match to a local first", expr.Token.Line, expr.Token.Column))
+			cg.output.WriteString("0")
+			cg.output.WriteString(" )")
+			return
+		}
 		for i, arm := range expr.Arms {
 			last := i == len(expr.Arms)-1
 			if last {
-				cg.emitExpressionFragment(arm.Body, tc)
+				cg.emitInlineArmBody(expr, arm, tc)
 				break
 			}
 			cg.output.WriteString("( ")
 			if literalPattern, ok := arm.Pattern.(*ast.LiteralPattern); ok {
-				cg.emitExpressionFragment(expr.Scrutinee, tc)
-				cg.output.WriteString(" == ")
-				cg.emitExpressionFragment(literalPattern.Value, tc)
+				cg.emitLiteralPatternTest(expr.Scrutinee, literalPattern.Value, tc)
 			} else {
 				cg.output.WriteString("1") // wildcard
 			}
 			cg.output.WriteString(" ) ? ")
-			cg.emitExpressionFragment(arm.Body, tc)
+			cg.emitInlineArmBody(expr, arm, tc)
 			cg.output.WriteString(" : ")
 		}
 	}
 
 	cg.output.WriteString(" )")
+}
+
+// nestedPayloadPattern reports a sum-type match with a pattern nested inside
+// a payload (`.Some(.Ok(v))`): anything but a binding, a wildcard or a
+// literal there.
+func nestedPayloadPattern(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
+			switch variant.Payload.(type) {
+			case nil, *ast.BindingPattern, *ast.WildcardPattern, *ast.LiteralPattern:
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// emitInlineArmBody emits an arm of an expression-position match. A C
+// expression cannot declare the name a catch-all binds, so each read of the
+// name reads the scrutinee again. That is exact when the scrutinee calls
+// nothing effectful and the arm cannot change what the scrutinee reads
+// (inlineBindingExact). Anything else is an error that names the fix,
+// never C with an undeclared identifier.
+func (cg *CodeGenerator) emitInlineArmBody(match *ast.MatchExpression, arm *ast.MatchArm, tc *typechecker.TypeChecker) {
+	name := catchAllName(arm.Pattern)
+	if name == "" {
+		cg.emitExpressionFragment(arm.Body, tc)
+		return
+	}
+	if !cg.inlineBindingExact(match.Scrutinee, arm.Body, tc) {
+		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the catch-all arm `%s => ...` is inside a larger expression, where C cannot declare `%s`, and its scrutinee could change before `%s` is read; bind the match to a local on its own line first", arm.Token.Line, arm.Token.Column, name, name, name))
+		cg.output.WriteString("0")
+		return
+	}
+	if cg.matchAliases == nil {
+		cg.matchAliases = map[string]*matchAlias{}
+	}
+	outer := cg.matchAliases[name]
+	cg.matchAliases[name] = &matchAlias{value: match.Scrutinee, outer: outer}
+	cg.emitExpressionFragment(arm.Body, tc)
+	cg.restoreMatchAlias(name, outer)
+}
+
+// matchAlias is the scrutinee an expression-position catch-all's name
+// stands for, and the binding of the same name it shadows.
+type matchAlias struct {
+	value ast.Expression
+	outer *matchAlias
+}
+
+func (cg *CodeGenerator) restoreMatchAlias(name string, alias *matchAlias) {
+	if alias == nil {
+		delete(cg.matchAliases, name)
+	} else {
+		cg.matchAliases[name] = alias
+	}
+}
+
+// inlineBindingExact reports whether reading the scrutinee again at each
+// use of the binding is the binding's value: the scrutinee makes no
+// effectful call (it would run again), no call in the arm writes a root the
+// scrutinee reads, and no effectful call in the arm runs while the
+// scrutinee reads a global (codegen/sequence.go summarize).
+func (cg *CodeGenerator) inlineBindingExact(scrutinee, body ast.Expression, tc *typechecker.TypeChecker) bool {
+	read := cg.summarize(scrutinee, tc)
+	if read.effectful {
+		return false
+	}
+	arm := cg.summarize(body, tc)
+	for root := range read.reads {
+		if arm.writes[root] {
+			return false
+		}
+	}
+	return !(read.global && arm.effectful)
 }
 
 // Helper functions for name mangling and type parsing
@@ -4089,6 +4627,36 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	return "void"
 }
 
+// elementAtHelper names the checked element-pointer helper of a view or
+// span of records, defining it on first use: the container is read once,
+// and the element stays in place behind the pointer (a field read or
+// write goes through it, never a copy of the record).
+func (cg *CodeGenerator) elementAtHelper(info localContainer) string {
+	// The pointer's target is qualified as the container's base is: a view's
+	// element is read-only (readOnlyElementType), a span's is writable.
+	kind, target := "view", readOnlyElementType(info.element)
+	if info.kind == containerSpan {
+		kind, target = "span", info.element
+	}
+	name := fmt.Sprintf("oak_%s_at_%s", kind, elementIdent(info.element))
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s *%s(oak_%s_%s value, u64 i) {
+  if (i >= (u64)value.len) { __builtin_trap(); }
+  return &value.base[i];
+}
+
+`, target, name, kind, elementIdent(info.element))
+	return name
+}
+
+// A view makes its elements read-only. For a pointer-valued element, const
+// qualifies the pointer stored in the array, so indexing preserves its type.
+func readOnlyElementType(element string) string {
+	if strings.HasSuffix(element, "*") {
+		return element + " const"
+	}
+	return "const " + element
+}
+
 // emitViewType emits a view type struct and returns the type name
 func (cg *CodeGenerator) emitViewType(elementType string) string {
 	viewTypeName := fmt.Sprintf("oak_view_%s", elementIdent(elementType))
@@ -4102,7 +4670,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// Emit view struct (read-only slice)
 	cg.write(fmt.Sprintf("typedef struct %s {\n", viewTypeName))
 	cg.indentLevel++
-	cg.write(fmt.Sprintf("  const %s* base;\n", elementType))
+	cg.write(fmt.Sprintf("  %s* base;\n", readOnlyElementType(elementType)))
 	cg.write("  u32       len;\n")
 	cg.indentLevel--
 	cg.write(fmt.Sprintf("} %s;\n", viewTypeName))
@@ -4275,6 +4843,12 @@ func (cg *CodeGenerator) SetLineDirectives(enabled bool) {
 	cg.lineDirectives = enabled
 }
 
+// SetAbsoluteLinePaths spells #line files as absolute paths, for debug
+// information (docs/spec/90-backend.md section 10).
+func (cg *CodeGenerator) SetAbsoluteLinePaths(enabled bool) {
+	cg.absoluteLinePaths = enabled
+}
+
 // emitLineDirective writes `#line N "file"` for a token of the compiled
 // source, when directives are enabled. Spliced standard-library syntax
 // (SemanticContext "std") is not from that file and is left unattributed;
@@ -4283,7 +4857,35 @@ func (cg *CodeGenerator) emitLineDirective(tok token.Token) {
 	if !cg.lineDirectives || tok.Line <= 0 || tok.SemanticContext == "std" {
 		return
 	}
-	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.tokenSourceFile(tok))))
+	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, sourceNameLiteral(cg.lineFile(tok))))
+}
+
+// endLineMapping hands the lines after a function back to generated code:
+// without it the C that follows (export wrappers, the C entry point) would
+// count on from the function's last Oak line. The file "<autogenerated>"
+// names code with no Oak source, as Go's DWARF does.
+func (cg *CodeGenerator) endLineMapping() {
+	if cg.lineDirectives {
+		cg.output.WriteString("#line 1 \"<autogenerated>\"\n")
+	}
+}
+
+// lineFile is a #line directive's file: tokenSourceFile's spelling, or with
+// absolute paths on, the module loader's absolute stamp, else the source
+// name resolved against the working directory.
+func (cg *CodeGenerator) lineFile(tok token.Token) string {
+	file := cg.tokenSourceFile(tok)
+	if !cg.absoluteLinePaths {
+		return file
+	}
+	context := tok.SemanticContext
+	if hash := strings.LastIndex(context, "#"); hash >= 0 && filepath.IsAbs(context[hash+1:]) {
+		return context[hash+1:]
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		return abs
+	}
+	return file
 }
 
 // tokenSourceFile is the file a token came from, for assertion traps and
@@ -4331,52 +4933,37 @@ func statementToken(stmt ast.Statement) token.Token {
 	return token.Token{}
 }
 
-// getSourceLocation extracts source location from a token
+// Scanner columns are already one-based UTF-16 in the token's own file.
+// For older hand-built tokens without an end position, the root source
+// text can supply the range when both byte offsets refer to that file.
 func (cg *CodeGenerator) getSourceLocation(tok token.Token) SourceLocation {
+	file := cg.tokenSourceFile(tok)
+	line, column := tok.Line, tok.Column
+	endLine, endColumn := tok.EndLine, tok.EndColumn
+	if endLine <= 0 || endColumn <= 0 {
+		endLine, endColumn = line, column
+		if file == cg.sourceFile && cg.sourceText != "" && tok.ByteStart >= 0 && tok.ByteEnd > tok.ByteStart {
+			if cg.sourceIndex == nil {
+				cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
+			}
+			start := cg.sourceIndex.Position(tok.ByteStart, line)
+			end := cg.sourceIndex.Position(tok.ByteEnd, endLine)
+			line, column = start.Line+1, start.Character+1
+			endLine, endColumn = end.Line+1, end.Character+1
+		}
+	}
 	return SourceLocation{
-		File:      cg.sourceFile,
-		Line:      tok.Line,
-		Column:    tok.Column,
-		EndLine:   tok.Line, // Default: same as start
-		EndCol:    tok.Column,
-		ByteStart: tok.ByteStart,
-		ByteEnd:   tok.ByteEnd,
-		Package:   cg.packageName,
+		File: file, Line: line, Column: column, EndLine: endLine, EndCol: endColumn,
+		ByteStart: tok.ByteStart, ByteEnd: tok.ByteEnd, Package: cg.packageName,
 	}
 }
 
-// formatSourceRange formats a source location as LSP-style range (file:startLine:startCol-endLine:endCol)
-// Uses UTF-16 code units for character offsets (LSP standard)
+// Source-range comments use zero-based UTF-16 positions, as in LSP.
 func (cg *CodeGenerator) formatSourceRange(loc SourceLocation) string {
-	// Convert UTF-8 positions (1-based) to UTF-16 positions (0-based for LSP)
-	var startPos, endPos lsp.Position
-
-	if cg.sourceText != "" && loc.ByteStart >= 0 && loc.ByteEnd >= 0 {
-		// Use actual byte offsets from tokens for accurate conversion
-		if cg.sourceIndex == nil {
-			cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
-		}
-		startPos = cg.sourceIndex.Position(loc.ByteStart, loc.Line)
-		endPos = cg.sourceIndex.Position(loc.ByteEnd, loc.EndLine)
-	} else {
-		// Fallback: use column directly (assumes 1:1 mapping, which is true for ASCII)
-		// This is less accurate but works when source text isn't available
-		startPos = lsp.Position{
-			Line:      loc.Line - 1,   // Convert to zero-based
-			Character: loc.Column - 1, // Convert to zero-based
-		}
-		endPos = lsp.Position{
-			Line:      loc.EndLine - 1, // Convert to zero-based
-			Character: loc.EndCol - 1,  // Convert to zero-based
-		}
+	if loc.Line == loc.EndLine && loc.Column == loc.EndCol {
+		return fmt.Sprintf("%s:%d:%d", loc.File, loc.Line-1, loc.Column-1)
 	}
-
-	if startPos.Line == endPos.Line && startPos.Character == endPos.Character {
-		// Single position
-		return fmt.Sprintf("%s:%d:%d", loc.File, startPos.Line, startPos.Character)
-	}
-	// Range
-	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, startPos.Line, startPos.Character, endPos.Line, endPos.Character)
+	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, loc.Line-1, loc.Column-1, loc.EndLine-1, loc.EndCol-1)
 }
 
 // emitBlockStatement emits a block statement
@@ -4430,9 +5017,15 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 	case *ast.AssignmentStatement:
 		cg.emitAssignmentStatement(s, tc)
 	case *ast.BreakStatement:
-		// Statement-position conditionals lower to if/else and loops to
-		// while, so C's break leaves exactly the Oak loop.
-		cg.write("  break;\n")
+		if target := cg.breakTarget; target != nil && cg.breakBarrier > target.barrier {
+			if target.label == "" {
+				target.label = fmt.Sprintf("oak__break_%d", cg.seqCounter)
+				cg.seqCounter++
+			}
+			cg.write(fmt.Sprintf("  goto %s;\n", target.label))
+		} else {
+			cg.write("  break;\n")
+		}
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
 			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
@@ -4490,6 +5083,10 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if cg.capturedPlaces[e] {
+			cg.output.WriteString("(*" + e.Value + ")")
+			return
+		}
 		cg.output.WriteString(cIdent(e.Value))
 	case *ast.IndexExpression:
 		if e.Dot {
@@ -4530,7 +5127,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 	case *ast.InvocationExpression:
 		// A lowered core_index over a known container re-emits as a checked
 		// lvalue access.
-		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "core_index" && len(e.Arguments) == 2 {
+		if isCoreIndex(e) {
 			// The lowered element index carries the source position the
 			// checker keyed its proof by (typechecker/extents.go).
 			cg.emitLvaluePath(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, tc)
@@ -4767,19 +5364,40 @@ func (cg *CodeGenerator) emitAssignmentStatement(stmt *ast.AssignmentStatement, 
 	cg.write(";\n")
 }
 
+// A generated loop or switch can intercept a C break belonging to an
+// enclosing Oak while. Such breaks jump to the end of their source loop.
+type sourceLoopBreak struct {
+	barrier int
+	label   string
+}
+
 // emitWhileStatement emits a while loop
 func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typechecker.TypeChecker) {
+	target := sourceLoopBreak{barrier: cg.breakBarrier}
+	emitBody := func() {
+		outer := cg.breakTarget
+		cg.breakTarget = &target
+		cg.emitBlockStatement(stmt.Body, tc, false)
+		cg.breakTarget = outer
+	}
+	defer func() {
+		if target.label != "" {
+			cg.write(fmt.Sprintf("%s: ;\n", target.label))
+		}
+	}()
 	if cg.needsSequencing(stmt.Condition, tc) {
 		// The condition's operands are sequenced on every iteration: the
 		// temporaries live inside the loop, ahead of the exit test
 		// (codegen/sequence.go).
 		cg.write("  for ( ;; ) {\n")
 		cg.indentLevel++
+		cg.breakBarrier++
 		condition := cg.sequence(stmt.Condition, tc)
 		cg.write("  if ( !( ")
 		cg.emitExpressionFragment(condition, tc)
+		cg.breakBarrier--
 		cg.output.WriteString(" ) ) { break; }\n")
-		cg.emitBlockStatement(stmt.Body, tc, false)
+		emitBody()
 		cg.indentLevel--
 		cg.write("  }\n")
 		return
@@ -4789,8 +5407,7 @@ func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typech
 	cg.write(" ) {\n")
 	cg.indentLevel++
 
-	// Emit body (while body is always a BlockStatement)
-	cg.emitBlockStatement(stmt.Body, tc, false)
+	emitBody()
 
 	cg.indentLevel--
 	cg.write("  }\n")
@@ -4874,12 +5491,14 @@ func (cg *CodeGenerator) emitArrayInitializer(expr *ast.ArrayLiteral, tc *typech
 
 // emitRecordLiteral emits a record literal
 func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechecker.TypeChecker) {
-	// C99 designated initializers in declaration order (deterministic
-	// output; layout-significant order is the struct's own).
+	// A named record needs a C99 compound literal when used as an
+	// expression, including when Oak inferred its name from context.
+	name := expr.CheckedTypeName
 	if expr.TypeName != nil {
-		// Typed construction is a compound literal usable in any
-		// expression position: ((oak_Point){ .x = ..., .y = ... }).
-		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(expr.TypeName.Value)))
+		name = expr.TypeName.Value
+	}
+	if name != "" {
+		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(name)))
 	}
 	cg.output.WriteString("{ ")
 	first := true
@@ -4892,7 +5511,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		first = false
 	}
 	cg.output.WriteString(" }")
-	if expr.TypeName != nil {
+	if name != "" {
 		cg.output.WriteString(")")
 	}
 }
@@ -5020,8 +5639,8 @@ func (cg *CodeGenerator) emitRecordType(typeName string, recordLit *ast.RecordLi
 	// Use EndToken if available
 	if recordLit.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(recordLit.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: use start position

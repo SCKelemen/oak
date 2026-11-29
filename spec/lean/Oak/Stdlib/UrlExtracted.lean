@@ -142,9 +142,19 @@ def url_scan_class.loop1 (src : Array UInt8) (end_ : UInt32) (class_ : UInt32) (
     if ((decide (i < end_)) && (code == (0 : UInt32))) then do
       let unit : UInt8 := (src.getD i.toNat (0 : UInt8))
       let (i, code) ← (if (unit == (37 : UInt8)) then (do
-          let r1 ← url_is_hex (src.getD (i + (1 : UInt32)).toNat (0 : UInt8)) fuel
-          let r2 ← url_is_hex (src.getD (i + (2 : UInt32)).toNat (0 : UInt8)) fuel
-          let (i, code) ← (if (((decide ((i + (2 : UInt32)) < end_)) && r1) && r2) then (do
+          let r1 ← (
+            if (decide ((i + (2 : UInt32)) < end_)) then (do
+              let r2 ← url_is_hex (src.getD (i + (1 : UInt32)).toNat (0 : UInt8)) fuel
+              pure r2)
+            else (do
+              pure false))
+          let r3 ← (
+            if r1 then (do
+              let r4 ← url_is_hex (src.getD (i + (2 : UInt32)).toNat (0 : UInt8)) fuel
+              pure r4)
+            else (do
+              pure false))
+          let (i, code) ← (if r3 then (do
               let i := (i + (3 : UInt32))
               pure (i, code))
             else (do
@@ -152,9 +162,9 @@ def url_scan_class.loop1 (src : Array UInt8) (end_ : UInt32) (class_ : UInt32) (
               pure (i, code)))
           pure (i, code))
         else (do
-          let r3 ← url_is_unreserved unit fuel
-          let r4 ← url_is_sub_delim unit fuel
-          let allowed : Bool := (((((r3 || r4) || ((unit == (58 : UInt8)) && (class_ != (4 : UInt32)))) || ((unit == (64 : UInt8)) && (decide (class_ <= (2 : UInt32))))) || ((unit == (47 : UInt8)) && (decide (class_ <= (2 : UInt32))))) || ((unit == (63 : UInt8)) && (class_ == (2 : UInt32))))
+          let r5 ← url_is_unreserved unit fuel
+          let r6 ← url_is_sub_delim unit fuel
+          let allowed : Bool := (((((r5 || r6) || ((unit == (58 : UInt8)) && (class_ != (4 : UInt32)))) || ((unit == (64 : UInt8)) && (decide (class_ <= (2 : UInt32))))) || ((unit == (47 : UInt8)) && (decide (class_ <= (2 : UInt32))))) || ((unit == (63 : UInt8)) && (class_ == (2 : UInt32))))
           let (i, code) ← (if allowed then (do
               let i := (i + (1 : UInt32))
               pure (i, code))
@@ -219,11 +229,152 @@ def url_first_segment_has_colon (src : Array UInt8) (start : UInt32) (end_ : UIn
   let (i, found) ← url_first_segment_has_colon.loop1 src end_ i found fuel
   pure found
 
+def url_dec_octet_ok (octet : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let n : UInt32 := (octet.size.toUInt32)
+  let r1 ← (
+    if ((n == (0 : UInt32)) || (decide (n > (3 : UInt32)))) then (do
+      pure false)
+    else (do
+      let a : UInt8 := (octet.getD 0 (0 : UInt8))
+      let r2 ← url_is_digit a fuel
+      let r3 ← (
+        if (!r2) then (do
+          pure false)
+        else (do
+          let r4 ← (
+            if (n == (1 : UInt32)) then (do
+              pure true)
+            else (do
+              let r5 ← url_is_digit (octet.getD 1 (0 : UInt8)) fuel
+              let r6 ← (
+                if ((a == (48 : UInt8)) || (!r5)) then (do
+                  pure false)
+                else (do
+                  let r7 ← (
+                    if (n == (2 : UInt32)) then (do
+                      pure true)
+                    else (do
+                      let b : UInt8 := (octet.getD 1 (0 : UInt8))
+                      let c : UInt8 := (octet.getD 2 (0 : UInt8))
+                      let r8 ← url_is_digit c fuel
+                      pure (r8 && ((a == (49 : UInt8)) || ((a == (50 : UInt8)) && ((decide (b < (53 : UInt8))) || ((b == (53 : UInt8)) && (decide (c <= (53 : UInt8))))))))))
+                  pure r7))
+              pure r6))
+          pure r4))
+      pure r3))
+  pure r1
+
+def url_ipv4_tail_ok.loop2 (src : Array UInt8) (end_ : UInt32) (at_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (at_ < end_)) && ((src.getD at_.toNat (0 : UInt8)) != (46 : UInt8))) then do
+      let at_ := (at_ + (1 : UInt32))
+      url_ipv4_tail_ok.loop2 src end_ at_ fuel
+    else pure at_
+
+def url_ipv4_tail_ok.loop1 (src : Array UInt8) (end_ : UInt32) (at_ : UInt32) (count : UInt32) (valid : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (valid && (decide (count < (4 : UInt32)))) then do
+      let begin : UInt32 := at_
+      let at_ ← url_ipv4_tail_ok.loop2 src end_ at_ fuel
+      let r1 ← url_dec_octet_ok (src.extract begin.toNat at_.toNat) fuel
+      let valid := r1
+      let count := (count + (1 : UInt32))
+      let (at_, valid) ← (if (decide (count < (4 : UInt32))) then (do
+          let valid := (valid && (decide (at_ < end_)))
+          let at_ ← (if valid then (do
+              let at_ := (at_ + (1 : UInt32))
+              pure at_)
+            else (do
+              pure at_))
+          pure (at_, valid))
+        else (do
+          pure (at_, valid)))
+      url_ipv4_tail_ok.loop1 src end_ at_ count valid fuel
+    else pure (at_, count, valid)
+
+def url_ipv4_tail_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
+  let at_ : UInt32 := start
+  let count : UInt32 := (0 : UInt32)
+  let valid : Bool := true
+  let (at_, count, valid) ← url_ipv4_tail_ok.loop1 src end_ at_ count valid fuel
+  pure (valid && (at_ == end_))
+
+def url_ipv6_ok.loop2 (src : Array UInt8) (end_ : UInt32) (at_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← (
+      if (decide (at_ < end_)) then (do
+        let r3 ← url_is_hex (src.getD at_.toNat (0 : UInt8)) fuel
+        pure r3)
+      else (do
+        pure false))
+    if r2 then do
+      let at_ := (at_ + (1 : UInt32))
+      url_ipv6_ok.loop2 src end_ at_ fuel
+    else pure at_
+
+def url_ipv6_ok.loop1 (src : Array UInt8) (end_ : UInt32) (compressed : Bool) (at_ : UInt32) (groups : UInt32) (valid : Bool) : Nat → Option (Bool × UInt32 × UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((valid && (decide (at_ < end_))) && (decide (groups < (8 : UInt32)))) then do
+      let begin : UInt32 := at_
+      let at_ ← url_ipv6_ok.loop2 src end_ at_ fuel
+      let (compressed, at_, groups, valid) ← (if ((decide (at_ < end_)) && ((src.getD at_.toNat (0 : UInt8)) == (46 : UInt8))) then (do
+          let r4 ← url_ipv4_tail_ok src begin end_ fuel
+          let valid := r4
+          let groups := (groups + (2 : UInt32))
+          let at_ := end_
+          pure (compressed, at_, groups, valid))
+        else (do
+          let valid := ((decide (at_ > begin)) && (decide ((at_ - begin) <= (4 : UInt32))))
+          let groups := (groups + (1 : UInt32))
+          let (compressed, at_, valid) ← (if (valid && (decide (at_ < end_))) then (do
+              let (compressed, at_, valid) ← (if ((src.getD at_.toNat (0 : UInt8)) != (58 : UInt8)) then (do
+                  let valid := false
+                  pure (compressed, at_, valid))
+                else (do
+                  let at_ := (at_ + (1 : UInt32))
+                  let (compressed, at_, valid) ← (if ((decide (at_ < end_)) && ((src.getD at_.toNat (0 : UInt8)) == (58 : UInt8))) then (do
+                      let valid := (!compressed)
+                      let compressed := true
+                      let at_ := (at_ + (1 : UInt32))
+                      pure (compressed, at_, valid))
+                    else (do
+                      let valid := (decide (at_ < end_))
+                      pure (compressed, at_, valid)))
+                  pure (compressed, at_, valid)))
+              pure (compressed, at_, valid))
+            else (do
+              pure (compressed, at_, valid)))
+          pure (compressed, at_, groups, valid)))
+      url_ipv6_ok.loop1 src end_ compressed at_ groups valid fuel
+    else pure (compressed, at_, groups, valid)
+
+def url_ipv6_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if ((decide (start >= end_)) || (decide ((end_ - start) > (45 : UInt32)))) then (do
+      pure false)
+    else (do
+      let compressed : Bool := (((decide ((end_ - start) >= (2 : UInt32))) && ((src.getD start.toNat (0 : UInt8)) == (58 : UInt8))) && ((src.getD (start + (1 : UInt32)).toNat (0 : UInt8)) == (58 : UInt8)))
+      let at_ : UInt32 := (if compressed then (start + (2 : UInt32)) else start)
+      let groups : UInt32 := (0 : UInt32)
+      let valid : Bool := true
+      let (compressed, at_, groups, valid) ← url_ipv6_ok.loop1 src end_ compressed at_ groups valid fuel
+      pure ((valid && (at_ == end_)) && (if compressed then (decide (groups < (8 : UInt32))) else (groups == (8 : UInt32))))))
+  pure r1
+
 def url_ip_literal_ok.loop1 (src : Array UInt8) (end_ : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r3 ← url_is_hex (src.getD i.toNat (0 : UInt8)) fuel
-    if ((decide (i < end_)) && r3) then do
+    let r3 ← (
+      if (decide (i < end_)) then (do
+        let r4 ← url_is_hex (src.getD i.toNat (0 : UInt8)) fuel
+        pure r4)
+      else (do
+        pure false))
+    if r3 then do
       let i := (i + (1 : UInt32))
       url_ip_literal_ok.loop1 src end_ i fuel
     else pure i
@@ -231,26 +382,17 @@ def url_ip_literal_ok.loop1 (src : Array UInt8) (end_ : UInt32) (i : UInt32) : N
 def url_ip_literal_ok.loop2 (src : Array UInt8) (end_ : UInt32) (j : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r5 ← url_is_unreserved (src.getD j.toNat (0 : UInt8)) fuel
-    let r6 ← url_is_sub_delim (src.getD j.toNat (0 : UInt8)) fuel
-    if ((decide (j < end_)) && ((r5 || r6) || ((src.getD j.toNat (0 : UInt8)) == (58 : UInt8)))) then do
+    let r6 ← (
+      if (decide (j < end_)) then (do
+        let r7 ← url_is_unreserved (src.getD j.toNat (0 : UInt8)) fuel
+        let r8 ← url_is_sub_delim (src.getD j.toNat (0 : UInt8)) fuel
+        pure ((r7 || r8) || ((src.getD j.toNat (0 : UInt8)) == (58 : UInt8))))
+      else (do
+        pure false))
+    if r6 then do
       let j := (j + (1 : UInt32))
       url_ip_literal_ok.loop2 src end_ j fuel
     else pure j
-
-def url_ip_literal_ok.loop3 (src : Array UInt8) (end_ : UInt32) (k : UInt32) (colons : UInt32) : Nat → Option (UInt32 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    let r7 ← url_is_hex (src.getD k.toNat (0 : UInt8)) fuel
-    if ((decide (k < end_)) && ((r7 || ((src.getD k.toNat (0 : UInt8)) == (58 : UInt8))) || ((src.getD k.toNat (0 : UInt8)) == (46 : UInt8)))) then do
-      let colons ← (if ((src.getD k.toNat (0 : UInt8)) == (58 : UInt8)) then (do
-          let colons := (colons + (1 : UInt32))
-          pure colons)
-        else (do
-          pure colons))
-      let k := (k + (1 : UInt32))
-      url_ip_literal_ok.loop3 src end_ k colons fuel
-    else pure (k, colons)
 
 def url_ip_literal_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← (
@@ -261,19 +403,17 @@ def url_ip_literal_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel
         if (((src.getD start.toNat (0 : UInt8)) == (118 : UInt8)) || ((src.getD start.toNat (0 : UInt8)) == (86 : UInt8))) then (do
           let i : UInt32 := (start + (1 : UInt32))
           let i ← url_ip_literal_ok.loop1 src end_ i fuel
-          let r4 ← (
-            if (((decide (i > (start + (1 : UInt32)))) && (decide ((i + (1 : UInt32)) < end_))) && ((src.getD i.toNat (0 : UInt8)) == (46 : UInt8))) then (do
+          let r5 ← (
+            if (((decide (i > (start + (1 : UInt32)))) && (decide ((end_ - i) >= (2 : UInt32)))) && ((src.getD i.toNat (0 : UInt8)) == (46 : UInt8))) then (do
               let j : UInt32 := (i + (1 : UInt32))
               let j ← url_ip_literal_ok.loop2 src end_ j fuel
               pure (j == end_))
             else (do
               pure false))
-          pure r4)
+          pure r5)
         else (do
-          let k : UInt32 := start
-          let colons : UInt32 := (0 : UInt32)
-          let (k, colons) ← url_ip_literal_ok.loop3 src end_ k colons fuel
-          pure ((k == end_) && (decide (colons >= (2 : UInt32))))))
+          let r9 ← url_ipv6_ok src start end_ fuel
+          pure r9))
       pure r2))
   pure r1
 
@@ -473,16 +613,21 @@ def url_parse (src : Array UInt8) (fuel : Nat) : Option (Result_Url_UrlError) :=
   let fragment_code : UInt32 := r20
   let worst : UInt32 := (if (decide (path_code > query_code)) then path_code else query_code)
   let code : UInt32 := (if (decide (fragment_code > worst)) then fragment_code else worst)
-  let r22 ← url_first_segment_has_colon src authority_end path_end fuel
-  let noscheme_colon : Bool := (((!has_scheme) && (!has_authority)) && r22)
-  let r23 ← (
-    if has_authority then (do
-      let r24 ← url_parse_authority src authority_start authority_end fuel
-      pure r24)
+  let r22 ← (
+    if ((!has_scheme) && (!has_authority)) then (do
+      let r23 ← url_first_segment_has_colon src authority_end path_end fuel
+      pure r23)
     else (do
-      let r25 ← url_empty  fuel
-      pure (Result_Url_UrlError.Ok r25)))
-  let authority : Result_Url_UrlError := r23
+      pure false))
+  let noscheme_colon : Bool := r22
+  let r24 ← (
+    if has_authority then (do
+      let r25 ← url_parse_authority src authority_start authority_end fuel
+      pure r25)
+    else (do
+      let r26 ← url_empty  fuel
+      pure (Result_Url_UrlError.Ok r26)))
+  let authority : Result_Url_UrlError := r24
   pure (match authority with | (.Err reason) => (Result_Url_UrlError.Err reason) | (.Ok parts) => (if (code == (2 : UInt32)) then (Result_Url_UrlError.Err UrlError.InvalidPercentEncoding) else (if ((code != (0 : UInt32)) || noscheme_colon) then (Result_Url_UrlError.Err UrlError.InvalidCharacter) else (Result_Url_UrlError.Ok ({ scheme := scheme, userinfo := parts.userinfo, host := parts.host, port := parts.port, path := path, query := query, fragment := fragment, has_authority := has_authority } : Url)))))
 
 def url_port_number.loop1 (src : Array UInt8) (parsed : Url) (value : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
@@ -515,8 +660,13 @@ def url_in (first : Array UInt8) (second : Array UInt8) (i : UInt32) (fuel : Nat
   pure (if (decide (i < (first.size.toUInt32))) then (first.getD i.toNat (0 : UInt8)) else (second.getD (i - (first.size.toUInt32)).toNat (0 : UInt8)))
 
 def url_in_is (first : Array UInt8) (second : Array UInt8) (i : UInt32) (n : UInt32) (unit : UInt8) (fuel : Nat) : Option (Bool) := do
-  let r1 ← url_in first second i fuel
-  pure ((decide (i < n)) && (r1 == unit))
+  let r1 ← (
+    if (decide (i < n)) then (do
+      let r2 ← url_in first second i fuel
+      pure (r2 == unit))
+    else (do
+      pure false))
+  pure r1
 
 def url_drop_segment.loop1 (dst : Array UInt8) (out_start : UInt32) (cut : UInt32) : Nat → Option (UInt32)
   | 0 => none
@@ -534,10 +684,15 @@ def url_drop_segment (dst : Array UInt8) (out_start : UInt32) (out : UInt32) (fu
 def url_remove_dots_into.loop2 (dst : Array UInt8) (first : Array UInt8) (second : Array UInt8) (n : UInt32) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r11 ← url_in_is first second at_ n (47 : UInt8) fuel
-    if ((decide (at_ < n)) && (!r11)) then do
-      let r12 ← url_in first second at_ fuel
-      let dst := dst.setIfInBounds out.toNat r12
+    let r11 ← (
+      if (decide (at_ < n)) then (do
+        let r12 ← url_in_is first second at_ n (47 : UInt8) fuel
+        pure (!r12))
+      else (do
+        pure false))
+    if r11 then do
+      let r13 ← url_in first second at_ fuel
+      let dst := dst.setIfInBounds out.toNat r13
       let out := (out + (1 : UInt32))
       let at_ := (at_ + (1 : UInt32))
       url_remove_dots_into.loop2 dst first second n at_ out fuel
@@ -767,7 +922,7 @@ def url_resolve_checked (dst : Array UInt8) (base : Array UInt8) (reference : Ar
 
 def url_resolve (dst : Array UInt8) (base : Array UInt8) (reference : Array UInt8) (fuel : Nat) : Option (Result_u32_UrlError × Array UInt8) := do
   let (r1, dst) ← (
-    if (decide ((dst.size.toUInt32) < (((base.size.toUInt32) + (reference.size.toUInt32)) + (1 : UInt32)))) then (do
+    if (decide (((dst.size.toUInt32).toUInt64) < ((((base.size.toUInt32).toUInt64) + (1 : UInt64)) + ((reference.size.toUInt32).toUInt64)))) then (do
       pure ((Result_u32_UrlError.Err UrlError.DestinationTooSmall), dst))
     else (do
       let (r2, dst) ← url_resolve_checked dst base reference fuel

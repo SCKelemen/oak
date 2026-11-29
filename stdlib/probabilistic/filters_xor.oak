@@ -1,0 +1,249 @@
+// Xor filters. Composed into package probabilistic/filters by source.go.
+//
+// Graf and Lemire, "Xor Filters: Faster and Smaller Than Bloom and Cuckoo
+// Filters", ACM JEA 25 (2020). A static filter built once from a set of
+// distinct keys: three blocks of `block` fingerprint cells, and a key is
+// present when the xor of one cell from each block equals the key's
+// fingerprint (section 2, algorithm 1). Queries read three cells and take
+// no branch. `xor8_*` stores 8-bit fingerprints in a `[]u8` (expected
+// false-positive rate 2^-8, 9.84 bits per key at 1.23 n + 32 cells);
+// `xor16_*` stores 16-bit fingerprints in a `[]u16` (2^-16, 19.7 bits per
+// key). The rates are stated and measured, not proved.
+//
+// Construction (section 3, algorithms 2-4) peels the 3-partite hypergraph
+// of keys over caller-supplied scratch words; nothing is allocated. It can
+// fail: with probability a few percent for an unlucky seed (the paper's
+// algorithm 2 loops over seeds), and always when the key set holds a
+// duplicate. A failed build returns `.ConstructionFailed` and leaves the
+// fingerprint storage untouched; the scratch is clobbered either way.
+// `xor8_build_retry` and `xor16_build_retry` make the reseeding loop
+// explicit and return the configuration that succeeded.
+//
+// The build is certifying: after solving it re-checks every key against
+// the solution, still in scratch, and only then copies the fingerprints
+// out. A build that returns `.Ok` therefore contains every key it was
+// given, whatever the peeling did; this is the property proved over the
+// Lean extraction.
+
+pub Xor: type = struct { block: u32, seed: u64 }
+
+// 3 * block cells must fit a u32 length.
+pub XOR_MAX_BLOCK: u32 = 0x55555555
+
+pub xor_valid: (cfg: Xor): Bool = cfg.block > u32(0) && cfg.block <= XOR_MAX_BLOCK
+
+// xor_cells: the fingerprint storage length the configuration needs.
+pub xor_cells: (cfg: Xor): u32 = cfg.block * u32(3)
+
+// xor_scratch_words: the scratch length a build over `keys` keys needs:
+// three arrays of xor_cells words (key-hash xors, counts, the peeling
+// queue) and a stack of two words per key.
+pub xor_scratch_words: (cfg: Xor, keys: u32): u64 = u64(cfg.block) * u64(9) + u64(keys) * u64(2)
+
+// xor_sized: 32 + 1.23 n cells in three equal blocks (section 3.2).
+pub xor_sized: (keys: u32, seed: u64): Result[Xor, Error] {
+  cells: u64 = u64(32) + (u64(keys) * u64(123) + u64(99)) / u64(100)
+  block: u64 = (cells + u64(2)) / u64(3)
+  block > u64(XOR_MAX_BLOCK) ? { .Err(.InvalidConfig) } | { .Ok(Xor { block: u32_trunc_u64(block), seed: seed }) }
+}
+
+// xor_next_seed: the next seed of a retry sequence (a SplitMix64 step).
+pub xor_next_seed: (seed: u64): u64 = mix64(seed + u64(0x9E3779B97F4A7C15))
+
+// The three cell indices of a mixed hash, one per block (section 3.1): three
+// 32-bit windows of the hash, each reduced by multiply-shift.
+pub xor_index0: (cfg: Xor, h: u64): u32 = reduce32(u32_trunc_u64(h), cfg.block)
+pub xor_index1: (cfg: Xor, h: u64): u32 = reduce32(u32_trunc_u64((h << u64(21)) | (h >> u64(43))), cfg.block) + cfg.block
+pub xor_index2: (cfg: Xor, h: u64): u32 = reduce32(u32_trunc_u64((h << u64(42)) | (h >> u64(22))), cfg.block) + cfg.block + cfg.block
+
+// xor_fingerprint: the key's fingerprint before truncation to 8 or 16 bits.
+pub xor_fingerprint: (h: u64): u64 = h ^ (h >> u64(32))
+
+pub xor8_contains: (storage: []u8, cfg: Xor, hash: u64): Result[Bool, Error] {
+  !xor_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < xor_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    .Ok((storage[xor_index0(cfg, h)] ^ storage[xor_index1(cfg, h)] ^ storage[xor_index2(cfg, h)]) == u8_trunc_u64(xor_fingerprint(h) & u64(255)))
+  }
+}
+
+pub xor16_contains: (storage: []u16, cfg: Xor, hash: u64): Result[Bool, Error] {
+  !xor_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < xor_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    .Ok((storage[xor_index0(cfg, h)] ^ storage[xor_index1(cfg, h)] ^ storage[xor_index2(cfg, h)]) == u16_trunc_u64(xor_fingerprint(h) & u64(65535)))
+  }
+}
+
+// xor_tally adds (or, a second time, removes) one key from the three cells
+// it maps to: xor its hash into the cell's accumulator and adjust the count.
+xor_tally: (scratch: [*]u64, cells: u32, at: u32, h: u64, delta: u64): () {
+  scratch[at] = scratch[at] ^ h
+  scratch[cells + at] = scratch[cells + at] + delta
+}
+
+// xor_solve runs the construction in scratch and leaves the 64-bit solution
+// in scratch[0 .. cells): for every key, the xor of its three cells is its
+// untruncated fingerprint. True only when that was re-checked for every
+// key. The caller has validated the configuration and the scratch length.
+//
+// Scratch layout, c = cells, n = len(keys):
+//   [0, c)        xor of the mixed hashes of the keys mapped to each cell;
+//                 all zero once every key is peeled, then the solution
+//   [c, 2c)       how many unpeeled keys map to each cell
+//   [2c, 3c)      queue of cells whose count reached one
+//   [3c, 3c+2n)   stack of (mixed hash, cell) in peeling order
+xor_solve: (scratch: [*]u64, cfg: Xor, keys: []u64): Bool {
+  cells: u32 = xor_cells(cfg)
+  n: u32 = len(keys)
+  queue: u32 = cells + cells
+  stack: u32 = queue + cells
+  i: u32 = u32(0)
+  while i < queue {
+    scratch[i] = u64(0)
+    i = i + u32(1)
+  }
+  // Algorithm 3, lines 1-6: tally every key into its three cells.
+  i = u32(0)
+  while i < n {
+    h: u64 = mix64(keys[i] ^ cfg.seed)
+    xor_tally(scratch, cells, xor_index0(cfg, h), h, u64(1))
+    xor_tally(scratch, cells, xor_index1(cfg, h), h, u64(1))
+    xor_tally(scratch, cells, xor_index2(cfg, h), h, u64(1))
+    i = i + u32(1)
+  }
+  // Lines 7-10: every cell holding exactly one key starts in the queue.
+  tail: u32 = u32(0)
+  i = u32(0)
+  while i < cells {
+    scratch[cells + i] == u64(1) ? {
+      scratch[queue + tail] = u64(i)
+      tail = tail + u32(1)
+    }
+    i = i + u32(1)
+  }
+  // Lines 11-22: peel. A cell's count only falls, so it reaches one at most
+  // once and the queue never holds more than `cells` entries; the guard on
+  // `tail` keeps every store in range regardless.
+  head: u32 = u32(0)
+  depth: u32 = u32(0)
+  while head < tail {
+    at: u32 = u32_trunc_u64(scratch[queue + head])
+    head = head + u32(1)
+    scratch[cells + at] == u64(1) && depth < n ? {
+      h: u64 = scratch[at]
+      scratch[stack + depth + depth] = h
+      scratch[stack + depth + depth + u32(1)] = u64(at)
+      depth = depth + u32(1)
+      j: u32 = u32(0)
+      while j < u32(3) {
+        cell: u32 = j == u32(0) ? xor_index0(cfg, h) | j == u32(1) ? xor_index1(cfg, h) | xor_index2(cfg, h)
+        xor_tally(scratch, cells, cell, h, u64(0xFFFFFFFFFFFFFFFF))
+        scratch[cells + cell] == u64(1) && tail < cells ? {
+          scratch[queue + tail] = u64(cell)
+          tail = tail + u32(1)
+        }
+        j = j + u32(1)
+      }
+    }
+  }
+  depth != n ? { false } | {
+    // Algorithm 4: assign in reverse peeling order. The key's own cell is
+    // still zero here, so xoring all three cells is the paper's assignment.
+    i = u32(0)
+    while i < cells {
+      scratch[i] = u64(0)
+      i = i + u32(1)
+    }
+    while depth > u32(0) {
+      depth = depth - u32(1)
+      h: u64 = scratch[stack + depth + depth]
+      at: u32 = u32_trunc_u64(scratch[stack + depth + depth + u32(1)])
+      at < cells ? {
+        scratch[at] = xor_fingerprint(h) ^ scratch[xor_index0(cfg, h)] ^ scratch[xor_index1(cfg, h)] ^ scratch[xor_index2(cfg, h)]
+      }
+    }
+    xor_verify(scratch, cfg, keys)
+  }
+}
+
+// xor_verify: every key's three solution cells xor to its fingerprint.
+xor_verify: (solution: [*]u64, cfg: Xor, keys: []u64): Bool {
+  good: Bool = true
+  i: u32 = u32(0)
+  while i < len(keys) && good {
+    h: u64 = mix64(keys[i] ^ cfg.seed)
+    good = (solution[xor_index0(cfg, h)] ^ solution[xor_index1(cfg, h)] ^ solution[xor_index2(cfg, h)]) == xor_fingerprint(h)
+    i = i + u32(1)
+  }
+  good
+}
+
+// xor_ready: the checks shared by the builds, as an error code (0 = ready).
+xor_ready: (cells_available: u32, cfg: Xor, keys: []u64, scratch_available: u32): u32 =
+  !xor_valid(cfg) ? u32(1) |
+  cells_available < xor_cells(cfg) ? u32(2) |
+  u64(scratch_available) < xor_scratch_words(cfg, len(keys)) ? u32(6) | u32(0)
+
+// xor8_build fills `storage` so that every key in `keys` (64-bit hashes,
+// pairwise distinct) is contained. `.Ok(n)`: built over n keys.
+// `.ConstructionFailed`: this seed did not peel (or the keys are not
+// distinct); storage unchanged, retry with another seed.
+pub xor8_build: (storage: [*]u8, cfg: Xor, keys: []u64, scratch: [*]u64): Result[u32, Error] {
+  ready: u32 = xor_ready(len(storage), cfg, keys, len(scratch))
+  ready == u32(1) ? { .Err(.InvalidConfig) } | ready == u32(2) ? { .Err(.StorageTooSmall) } | ready == u32(6) ? { .Err(.ScratchTooSmall) } |
+  !xor_solve(scratch, cfg, keys) ? { .Err(.ConstructionFailed) } | {
+    cells: u32 = xor_cells(cfg)
+    i: u32 = u32(0)
+    while i < cells {
+      storage[i] = u8_trunc_u64(scratch[i] & u64(255))
+      i = i + u32(1)
+    }
+    .Ok(len(keys))
+  }
+}
+
+pub xor16_build: (storage: [*]u16, cfg: Xor, keys: []u64, scratch: [*]u64): Result[u32, Error] {
+  ready: u32 = xor_ready(len(storage), cfg, keys, len(scratch))
+  ready == u32(1) ? { .Err(.InvalidConfig) } | ready == u32(2) ? { .Err(.StorageTooSmall) } | ready == u32(6) ? { .Err(.ScratchTooSmall) } |
+  !xor_solve(scratch, cfg, keys) ? { .Err(.ConstructionFailed) } | {
+    cells: u32 = xor_cells(cfg)
+    i: u32 = u32(0)
+    while i < cells {
+      storage[i] = u16_trunc_u64(scratch[i] & u64(65535))
+      i = i + u32(1)
+    }
+    .Ok(len(keys))
+  }
+}
+
+// xor8_build_retry tries `attempts` seeds, starting at cfg.seed and
+// stepping with xor_next_seed, and returns the configuration (with the
+// seed that worked) to query with. `.ConstructionFailed` after the last
+// attempt leaves storage unchanged; with distinct keys each attempt fails
+// independently with small probability, so a handful of attempts suffice.
+pub xor8_build_retry: (storage: [*]u8, cfg: Xor, keys: []u64, scratch: [*]u64, attempts: u32): Result[Xor, Error] {
+  trial: Xor = cfg
+  outcome: Result[u32, Error] = .Err(.ConstructionFailed)
+  left: u32 = attempts
+  searching: Bool = true
+  while left > u32(0) && searching {
+    outcome = xor8_build(storage, trial, keys, scratch)
+    searching = count_failure(outcome) == u32(7)
+    left = left - u32(1)
+    searching ? { trial = Xor { block: trial.block, seed: xor_next_seed(trial.seed) } }
+  }
+  outcome ? | .Ok(n) => .Ok(trial) | .Err(e) => .Err(e)
+}
+
+pub xor16_build_retry: (storage: [*]u16, cfg: Xor, keys: []u64, scratch: [*]u64, attempts: u32): Result[Xor, Error] {
+  trial: Xor = cfg
+  outcome: Result[u32, Error] = .Err(.ConstructionFailed)
+  left: u32 = attempts
+  searching: Bool = true
+  while left > u32(0) && searching {
+    outcome = xor16_build(storage, trial, keys, scratch)
+    searching = count_failure(outcome) == u32(7)
+    left = left - u32(1)
+    searching ? { trial = Xor { block: trial.block, seed: xor_next_seed(trial.seed) } }
+  }
+  outcome ? | .Ok(n) => .Ok(trial) | .Err(e) => .Err(e)
+}

@@ -85,9 +85,12 @@ func obligationSource(theorem string, decl *ast.ProtocolDeclaration) string {
 	}
 	fmt.Fprintf(&out, "%s%s: theorem () { %s(%s_initial(), %s_initial_data()) }\n", theorem, BaseSuffix, theorem, prefix, prefix)
 	fmt.Fprintf(&out, "%s%s: theorem (s: %sState, d: %sData, step: %sStep) {\n", theorem, StepSuffix, name, name, name)
-	fmt.Fprintf(&out, "  buf: [1]%sData = [1]%sData{ d }\n", name, name)
-	fmt.Fprintf(&out, "  !(%s(s, d) && %s_legal(s, d, step)) || %s(%s_next(s, span(&buf), step), buf[0])\n", theorem, prefix, theorem, prefix)
-	out.WriteString("}\n")
+	// Only a legal transition from an invariant state needs a successor.
+	// Its writable data copy is private to that branch.
+	fmt.Fprintf(&out, "  (%s(s, d) && %s_legal(s, d, step)) ? {\n", theorem, prefix)
+	fmt.Fprintf(&out, "    buf: [1]%sData = [1]%sData{ d }\n", name, name)
+	fmt.Fprintf(&out, "    %s(%s_next(s, span(&buf), step), buf[0])\n", theorem, prefix)
+	out.WriteString("  } | true\n}\n")
 	return out.String()
 }
 
@@ -114,12 +117,19 @@ func ProtocolObligations(tree *compiler.SyntaxTree) error {
 	if errs := p.Errors(); len(errs) != 0 {
 		return fmt.Errorf("prove: protocol obligations: %s", strings.Join(errs, "; "))
 	}
-	tree.Root.Statements = append(tree.Root.Statements, program.Statements...)
-	return nil
+	for _, stmt := range program.Statements {
+		fn := stmt.(*ast.FunctionStatement)
+		owner, ok := IsObligation(fn.Name.Value)
+		if !ok || candidates[owner] == nil {
+			return fmt.Errorf("prove: missing owner for generated invariant obligation %s", fn.Name.Value)
+		}
+		fn.ProtocolProof = &ast.ProtocolProofOrigin{Invariant: owner}
+	}
+	return appendGeneratedTheorems(tree, program.Statements)
 }
 
-// IsObligation reports whether a theorem name is a generated obligation,
-// and the invariant it belongs to.
+// IsObligation splits the conventional spelling of an invariant obligation.
+// Only the generator sets the declaration’s ProtocolProof origin.
 func IsObligation(name string) (string, bool) {
 	for _, suffix := range []string{BaseSuffix, StepSuffix} {
 		if strings.HasSuffix(name, suffix) {

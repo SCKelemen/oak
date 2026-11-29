@@ -12,7 +12,7 @@ import (
 // assignment that decides the result — a false body under `forall`, a
 // true one under `exists`. An error in the body is the quantifier's error.
 func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Environment) object.Object {
-	domains := make([][]object.Object, len(node.Binders))
+	domains := make([]binderDomain, len(node.Binders))
 	for i, binder := range node.Binders {
 		values, err := quantifierDomain(binder.Type, env)
 		if err != nil {
@@ -29,7 +29,7 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 	walk = func(i int) object.Object {
 		if i == len(node.Binders) {
 			result := evalBlockStatement(node.Body.Block, scope)
-			if isError(result) {
+			if isAbrupt(result) {
 				return result
 			}
 			truth, isBool := result.(*object.Boolean)
@@ -42,13 +42,12 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 			return nil
 		}
 		name := node.Binders[i].Name.Value
-		for _, value := range domains[i] {
-			scope.Set(name, value)
-			if decided := walk(i + 1); decided != nil {
-				return decided
+		return domains[i].each(func(value object.Object) object.Object {
+			if !scope.AssignAt(0, i, name, value) {
+				scope.Set(name, value)
 			}
-		}
-		return nil
+			return walk(i + 1)
+		})
 	}
 	if decided := walk(0); decided != nil {
 		return decided
@@ -56,44 +55,88 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 	return nativeBoolToBooleanObject(node.Universal)
 }
 
-// quantifierDomain lists a binder type's values: Bool, the 8- and 16-bit
-// integers (byte included), and a payload-free sum type's variants. The
-// type checker has refused every other type; an unchecked program gets
-// the error here.
-func quantifierDomain(typeExpr ast.Expression, env *object.Environment) ([]object.Object, *object.Error) {
+// Numeric domain values are immutable and may escape a body through an
+// assignment to an enclosing binding. Pages give each value a stable
+// address and permit an inner binder to reuse it on subsequent traversals.
+const domainPageSize = 64
+
+type binderDomain struct {
+	size     int
+	first    int64
+	bools    bool
+	variants []object.Object
+	pages    []*[domainPageSize]object.Integer
+}
+
+func (d *binderDomain) each(visit func(object.Object) object.Object) object.Object {
+	if d.bools {
+		if decided := visit(FALSE); decided != nil {
+			return decided
+		}
+		return visit(TRUE)
+	}
+	if d.variants != nil {
+		for _, value := range d.variants {
+			if decided := visit(value); decided != nil {
+				return decided
+			}
+		}
+		return nil
+	}
+	for start := 0; start < d.size; start += domainPageSize {
+		page := start / domainPageSize
+		if page == len(d.pages) {
+			values := new([domainPageSize]object.Integer)
+			first := d.first + int64(start)
+			for j := range values {
+				values[j].Value = first + int64(j)
+			}
+			d.pages = append(d.pages, values)
+		}
+		values := d.pages[page]
+		for j := range min(domainPageSize, d.size-start) {
+			if decided := visit(&values[j]); decided != nil {
+				return decided
+			}
+		}
+	}
+	return nil
+}
+
+// Domain declarations are validated before any assignment is visited.
+// Scalar values are materialized only as far as the enumeration reaches.
+func quantifierDomain(typeExpr ast.Expression, env *object.Environment) (binderDomain, *object.Error) {
 	ident, isIdent := typeExpr.(*ast.Identifier)
 	if !isIdent {
-		return nil, newError("quantifier over %s: not a finite domain", typeExpr.String())
+		return binderDomain{}, newError("quantifier over %s: not a finite domain", typeExpr.String())
 	}
-	var lo, hi int64
 	switch ident.Value {
 	case "Bool":
-		return []object.Object{FALSE, TRUE}, nil
+		return binderDomain{size: 2, bools: true}, nil
 	case "u8", "byte":
-		lo, hi = 0, 255
+		return binderDomain{size: 256}, nil
 	case "i8":
-		lo, hi = -128, 127
+		return binderDomain{first: -128, size: 256}, nil
 	case "u16":
-		lo, hi = 0, 65535
+		return binderDomain{size: 65536}, nil
 	case "i16":
-		lo, hi = -32768, 32767
-	default:
-		adt, isADT := env.GetADTType(ident.Value)
-		if !isADT {
-			return nil, newError("quantifier over %s: not a finite domain", ident.Value)
-		}
-		values := make([]object.Object, 0, len(adt.Variants))
-		for _, variant := range adt.Variants {
-			if variant.Payload != "" {
-				return nil, newError("quantifier over %s: variant %s carries a payload", ident.Value, variant.Name)
-			}
-			values = append(values, &object.ADTValue{TypeName: ident.Value, Variant: variant.Name})
-		}
-		return values, nil
+		return binderDomain{first: -32768, size: 65536}, nil
 	}
-	values := make([]object.Object, 0, hi-lo+1)
-	for v := lo; v <= hi; v++ {
-		values = append(values, &object.Integer{Value: v})
+	adt, ok := env.GetADTType(ident.Value)
+	if !ok {
+		return binderDomain{}, newError("quantifier over %s: not a finite domain", ident.Value)
 	}
-	return values, nil
+	values := make([]object.Object, 0, len(adt.Variants))
+	for _, variant := range adt.Variants {
+		value := &object.ADTValue{TypeName: ident.Value, Variant: variant.Name}
+		switch variant.Payload {
+		case "":
+		case "()":
+			value.Value = NULL
+		default:
+			return binderDomain{}, newError("quantifier over %s: variant %s carries a payload", ident.Value, variant.Name)
+		}
+		values = append(values, value)
+	}
+	return binderDomain{size: len(values), variants: values}, nil
 }

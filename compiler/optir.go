@@ -878,7 +878,7 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 		arg := call.Arguments[0]
 		typ, _, _ := lowerer.checkedAggregateType(arg)
 		array, owned := typ.(*typechecker.ArrayType)
-		if _, local := arg.(*ast.Identifier); local && owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
+		if owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
 			if _, err := lowerer.lowerValue(arg, region); err != nil {
 				return optir.Value{}, err
 			}

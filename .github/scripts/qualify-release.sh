@@ -24,6 +24,30 @@ tar -C "$work" -xzf "$name.tar.gz"
 oak="$work/$name/oak"
 test "$("$oak" --version)" = "oak version $version"
 
+# The archive carries the notices of the third-party code in its binaries.
+# THIRD-PARTY-NOTICES.txt lists each binary, and names the Go that built the
+# extracted compiler and every module it records, each with its license files.
+notices="$work/$name/THIRD-PARTY-NOTICES.txt"
+test -s "$notices"
+test -s "$work/$name/UNICODE-LICENSE.txt"
+for file in oak "oak-libs/${host%-*}/${host#*-}/liboaknet.a" solver.wasm; do
+    test -f "$work/$name/$file"
+    grep -Fqx "$file" "$notices"
+done
+toolchain=$(go version "$oak" | awk '{ print $NF }')
+grep -Fqx "Go runtime and standard library $toolchain" "$notices"
+test -s "$work/$name/licenses/go@$toolchain/LICENSE"
+go version -m "$oak" | awk '$1 == "dep" { print $2, $3 }' > "$work/modules"
+test -s "$work/modules"
+while read -r module version; do
+    if ! grep -Fqx "$module $version" "$notices" ||
+        test -z "$(find "$work/$name/licenses/$module@$version" -type f -size +0)"; then
+        echo "the archive lacks the notices of $module $version" >&2
+        exit 1
+    fi
+done < "$work/modules"
+echo "the archive carries the notices of $(wc -l < "$work/modules" | tr -d ' ') compiler modules and $toolchain"
+
 mkdir "$work/app"
 cd "$work/app"
 cp "$root/examples/stdlib_ring.oak" "$root/examples/verification_quantum.oak" \
@@ -58,3 +82,38 @@ cp -R "$root/cmd/oakcurl" .
 "$oak" prove --solver oak verification_quantum.oak > proof.log
 cat proof.log
 grep -Fx 'oak prove: 9 decided' proof.log
+
+cp "$root/prove/testdata/solver-backends.oak" .
+"$oak" prove --solver wasm --cross go solver-backends.oak > wasi-proof.log
+cat wasi-proof.log
+grep -F 'the Go lowering and decider agree' wasi-proof.log
+grep -Fx 'oak prove: 1 decided' wasi-proof.log
+
+# Exchange a real Checkpoint record across the native executable and WASI
+# reactor built by this archive. The application workflow covers the complete
+# failure-injection, upgrade and performance suite.
+mkdir -p "$work/checkpoint/store"
+cd "$work/checkpoint"
+OAK="$oak" sh "$root/examples/checkpoint/build.sh" native "$PWD/checkpoint"
+OAK="$oak" sh "$root/examples/checkpoint/build.sh" wasi-reactor "$PWD/checkpoint-reactor.wasm"
+cp "$root/examples/checkpoint/checkpoint.mjs" .
+printf 'offset=417\000verified\n' > input
+(cd store && ../checkpoint put < ../input)
+node --no-warnings --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { openCheckpoint } from "./checkpoint.mjs";
+
+const store = openCheckpoint("store");
+try {
+  assert.deepEqual(Buffer.from(store.get()), readFileSync("input"));
+  const updated = Buffer.from([0xff, 0, 42, 10]);
+  store.put(updated);
+  writeFileSync("expected", updated);
+} finally {
+  store.close();
+}
+JS
+(cd store && ../checkpoint get) > actual
+cmp expected actual
+echo "Checkpoint exchanged binary records between native ARM64 and the WASI reactor"

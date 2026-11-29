@@ -1,0 +1,183 @@
+// Ready-made algebraic properties (import("testing/laws"),
+// docs/spec/111-test-properties.md sections 2 and 3), run with
+// `oak test examples/testing/laws`. Every instance here satisfies its
+// law; testrunner/laws_example_test.go breaks each one in a single place
+// and requires the law to name the clause that broke.
+//
+// Invariant ids: 70xx algebra, 71xx lattices, 72xx case analysis,
+// 73xx recognizers.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+
+eq_u64: (a: u64, b: u64): Bool = a == b
+le_u64: (a: u64, b: u64): Bool = a <= b
+max_u64: (a: u64, b: u64): u64 = a < b ? b | a
+min_u64: (a: u64, b: u64): u64 = b < a ? b | a
+union: (a: u64, b: u64): u64 = (a | b)
+intersection: (a: u64, b: u64): u64 = (a & b)
+subset: (a: u64, b: u64): Bool = (a & b) == a
+add_wrapping: (a: u64, b: u64): u64 = a + b
+// The midpoint rounded down, without overflow: commutative, not associative.
+midpoint: (a: u64, b: u64): u64 = (a & b) + ((a ^ b) >> u64(1))
+mul_wrapping: (a: u64, b: u64): u64 = a * b
+clamp_100: (x: u64): u64 = x > u64(100) ? u64(100) | x
+flip: (x: u64): u64 = x ^ u64(18446744073709551615)
+same_parity: (a: u64, b: u64): Bool = (a & u64(1)) == (b & u64(1))
+divides_or_equal: (a: u64, b: u64): Bool = a == b || (a != u64(0) && b % a == u64(0))
+zigzag: (x: u64): u64 = (x << u64(1)) ^ (u64(0) - (x >> u64(63)))
+unzigzag: (x: u64): u64 = (x >> u64(1)) ^ (u64(0) - (x & u64(1)))
+
+// A last-writer-wins stamp: the later time wins, and equal times are
+// broken by the value, so the merge is commutative on every input.
+Stamp: type = struct { time: u32, value: u32 }
+stamp_eq: (a: Stamp, b: Stamp): Bool = a.time == b.time && a.value == b.value
+stamp_merge: (a: Stamp, b: Stamp): Stamp = a.time < b.time || (a.time == b.time && a.value < b.value) ? b | a
+
+draw: (choices: [*]TestChoices, data: []u8): u64 =
+  u64(test_u32(choices, data)) | (u64(test_u32(choices, data)) << u64(32))
+
+// One line per law.
+PropertyAlgebra: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: u64 = draw(choices, data)
+  b: u64 = draw(choices, data)
+  c: u64 = draw(choices, data)
+  laws.law_idempotent_by(a, clamp_100, eq_u64, u32(7001))
+  laws.law_involution(a, flip, eq_u64, u32(7002))
+  laws.law_round_trip_by(a, zigzag, unzigzag, eq_u64, u32(7003))
+  laws.law_commutative_by(a, b, midpoint, eq_u64, u32(7004))
+  laws.law_associative_by(a, b, c, add_wrapping, eq_u64, u32(7005))
+  laws.law_identity(u64(0), a, add_wrapping, eq_u64, u32(7006))
+  laws.law_absorbing(u64(0), a, mul_wrapping, eq_u64, u32(7007))
+  laws.law_distributive(a, b, c, mul_wrapping, add_wrapping, eq_u64, u32(7008))
+  laws.law_monotone_by(a, b, clamp_100, le_u64, le_u64, u32(7009))
+  laws.law_deterministic(a, clamp_100, eq_u64, u32(7010))
+  laws.law_equivalence(a, b, c, same_parity, u32(7011))
+  laws.law_partial_order(a, b, c, divides_or_equal, eq_u64, u32(7012))
+  laws.law_total_order(a, b, c, le_u64, eq_u64, u32(7013))
+  laws.law_connex(a, b, le_u64, u32(7014))
+}
+
+// Lattices: max and min on integers, union and intersection on bit sets.
+PropertyLattices: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: u64 = draw(choices, data)
+  b: u64 = draw(choices, data)
+  c: u64 = draw(choices, data)
+  top: u64 = u64(18446744073709551615)
+  laws.law_join_semilattice(a, b, c, max_u64, eq_u64, u32(7101))
+  laws.law_meet_semilattice(a, b, c, min_u64, eq_u64, u32(7102))
+  laws.law_join_order(a, b, c, max_u64, le_u64, eq_u64, u32(7103))
+  laws.law_meet_order(a, b, c, min_u64, le_u64, eq_u64, u32(7104))
+  laws.law_bounded_join(u64(0), a, max_u64, eq_u64, u32(7105))
+  laws.law_bounded_meet(top, a, min_u64, eq_u64, u32(7106))
+  laws.law_lattice(a, b, c, max_u64, min_u64, eq_u64, u32(7107))
+  laws.law_distributive_lattice(a, b, c, max_u64, min_u64, eq_u64, u32(7108))
+  laws.law_bounded_lattice(u64(0), top, a, max_u64, min_u64, eq_u64, u32(7109))
+  laws.law_lattice(a, b, c, union, intersection, eq_u64, u32(7110))
+  laws.law_join_order(a, b, c, union, subset, eq_u64, u32(7111))
+  laws.law_meet_order(a, b, c, intersection, subset, eq_u64, u32(7112))
+  laws.law_bounded_lattice(u64(0), top, a, union, intersection, eq_u64, u32(7113))
+  laws.law_distributive_lattice(a, b, c, union, intersection, eq_u64, u32(7114))
+  laws.law_semilattice(a, b, c, union, eq_u64, u32(7115))
+  s: Stamp = Stamp { time: u32_trunc_u64(a & u64(3)), value: u32_trunc_u64(a >> u64(8)) & u32(3) }
+  t: Stamp = Stamp { time: u32_trunc_u64(b & u64(3)), value: u32_trunc_u64(b >> u64(8)) & u32(3) }
+  u: Stamp = Stamp { time: u32_trunc_u64(c & u64(3)), value: u32_trunc_u64(c >> u64(8)) & u32(3) }
+  laws.law_join_semilattice(s, t, u, stamp_merge, stamp_eq, u32(7116))
+}
+
+// Case analysis. Three bands partition the bytes; the guards are plain
+// predicates the type checker cannot see through.
+band: (k: u32, x: u8): Bool {
+  k == u32(0) ? { x < u8(10) } |
+  k == u32(1) ? { x >= u8(10) && x < u8(100) } |
+  { x >= u8(100) }
+}
+
+grade: (x: u8): u32 = x < u8(10) ? u32(0) | (x < u8(100) ? u32(1) | u32(2))
+
+byte_at: (i: u32): u8 = u8_trunc_u32(i)
+
+// Sampled: one generated input a case.
+PropertyBandsPartition: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  x: u8 = test_byte(choices, data)
+  laws.law_exhaustive(x, band, u32(3), u32(7201))
+  laws.law_exclusive(x, band, u32(3), u32(7202))
+  laws.law_partition(x, band, u32(3), u32(7203), u32(7204))
+  laws.law_classifies(x, grade, u32(3), u32(7250), u32(7205))
+}
+
+// Enumerated: the whole domain, so the partition is established rather
+// than sampled, and every class is shown to be reachable.
+TestBandsPartitionEveryByte: (): () {
+  laws.law_exhaustive_all(byte_at, u32(256), band, u32(3), u32(7211))
+  laws.law_exclusive_all(byte_at, u32(256), band, u32(3), u32(7212))
+  laws.law_partition_all(byte_at, u32(256), band, u32(3), u32(7213), u32(7214))
+  laws.law_classifies_all(byte_at, u32(256), grade, u32(3), u32(7215), u32(7216))
+}
+
+// A door: closed 0, open 1, locked 2; events open 0, close 1, lock 2,
+// unlock 3. Five guarded transitions. door_legal says which events a
+// state accepts; the machine must have exactly one transition for each.
+door_legal: (state: u32, event: u32): Bool {
+  state == u32(0) ? { event == u32(0) || event == u32(2) } |
+  state == u32(1) ? { event == u32(1) } |
+  { event == u32(3) }
+}
+
+door_enabled: (state: u32, event: u32, transition: u32): Bool {
+  transition == u32(0) ? { state == u32(0) && event == u32(0) } |
+  transition == u32(1) ? { state == u32(1) && event == u32(1) } |
+  transition == u32(2) ? { state == u32(0) && event == u32(2) } |
+  { state == u32(2) && event == u32(3) }
+}
+
+TestDoorIsTotalAndDeterministic: (): () {
+  state: u32 = u32(0)
+  while state < u32(3) {
+    event: u32 = u32(0)
+    while event < u32(4) {
+      door_legal(state, event) ? {
+        laws.law_machine_total(state, event, door_enabled, u32(4), u32(7221))
+        laws.law_machine_deterministic(state, event, door_enabled, u32(4), u32(7222))
+      }
+      event = event + u32(1)
+    }
+    state = state + u32(1)
+  }
+}
+
+// A recognizer against its specification: the bit trick decides "is a
+// power of two" exactly as the loop does.
+power_of_two_fast: (x: u64): Bool = x != u64(0) && (x & (x - u64(1))) == u64(0)
+
+power_of_two_reference: (x: u64): Bool {
+  found: Bool = false
+  bit: u32 = u32(0)
+  while bit < u32(64) {
+    x == (u64(1) << u64(bit)) ? { found = true }
+    bit = bit + u32(1)
+  }
+  found
+}
+
+always: (x: u64): Bool = true
+
+PropertyRecognizerDecides: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  // Small values and single bits, where the two could differ.
+  x: u64 = test_bool(choices, data) ? u64(test_range(choices, data, u32(0), u32(16))) | (u64(1) << u64(test_range(choices, data, u32(0), u32(63))))
+  laws.law_sound(x, power_of_two_fast, power_of_two_reference, u32(7301))
+  laws.law_complete(x, power_of_two_fast, power_of_two_reference, u32(7302))
+  laws.law_decides(x, power_of_two_fast, power_of_two_reference, u32(7303), u32(7304))
+  // Completeness from a generator of known-valid values.
+  laws.law_complete(u64(1) << u64(test_range(choices, data, u32(0), u32(63))), power_of_two_fast, always, u32(7305))
+}

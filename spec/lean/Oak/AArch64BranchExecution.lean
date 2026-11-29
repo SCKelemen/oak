@@ -62,20 +62,30 @@ def normalizedLow (kind : Kind) (low : BitVec 5) : BitVec 5 :=
 
 theorem encoded_top (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     encode kind low imm &&& 0xff000000#32 = kind.row.value := by
-  cases kind <;>
-    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64, operand] <;> bv_decide
+  have fields := (encode_fields kind low imm).1
+  cases kind <;> try exact fields
+  calc
+    _ = (encode .bcond low imm &&& 0xff000010#32) &&& 0xff000000#32 := by
+      rw [BitVec.and_assoc]
+      rfl
+    _ = _ := by rw [show encode .bcond low imm &&& 0xff000010#32 = _ from fields]; rfl
+
 
 theorem encoded_bcond_tag (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     (encode kind low imm &&& 0xff000010#32 == 0x54000000#32) =
       (match kind with | .bcond => true | _ => false) := by
   cases kind <;>
-    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64, operand] <;> bv_decide
+    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64, operand] <;> bv_decide (config := { timeout := 120 })
 
 theorem encoded_low (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     (encode kind low imm).extractLsb' 0 5 = normalizedLow kind low := by
-  cases kind <;>
-    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64,
-      operand, normalizedLow] <;> bv_decide
+  apply BitVec.eq_of_getLsbD_eq_iff.mpr
+  intro i hi
+  have bound : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 := by omega
+  rcases bound with rfl | rfl | rfl | rfl | rfl <;> cases kind <;>
+    simp +decide [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64,
+      operand, normalizedLow, BitVec.zeroExtend]
+
 
 theorem decode_encode (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     decodeBranch (encode kind low imm) = some ⟨kind, normalizedLow kind low, imm⟩ := by

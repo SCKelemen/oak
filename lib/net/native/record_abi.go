@@ -10,7 +10,6 @@ import (
 	"unsafe"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 //export oak_rpctest_http
@@ -92,6 +91,11 @@ func oak_rpctest_http_status(id C.int64_t) C.int64_t {
 
 //export oak_rpctest_response_header
 func oak_rpctest_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, dst unsafe.Pointer, n C.size_t) C.int64_t {
+	return oak_rpctest_response_header_at(id, k, kn, 0, dst, n)
+}
+
+//export oak_rpctest_response_header_at
+func oak_rpctest_response_header_at(id C.int64_t, k unsafe.Pointer, kn C.size_t, index C.uint32_t, dst unsafe.Pointer, n C.size_t) C.int64_t {
 	f, ok := recordings.get(int64(id))
 	if !ok {
 		return result(0, expired)
@@ -101,14 +105,8 @@ func oak_rpctest_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, ds
 	if f.http == nil || !f.completed() {
 		return result(0, expired)
 	}
-	values := f.http.Result().Header.Values(textAt(k, kn))
-	if len(values) == 0 {
-		return result(0, status.Error(codes.NotFound, "header absent"))
-	}
-	if len(values[0]) > int(n) {
-		return result(0, tooLarge)
-	}
-	return result(int64(copy(bytesAt(dst, n), values[0])), nil)
+	size, err := copyHTTPHeader(f.http.Result().Header, textAt(k, kn), uint32(index), bytesAt(dst, n))
+	return result(int64(size), err)
 }
 
 //export oak_rpctest_close

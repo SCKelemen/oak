@@ -76,6 +76,28 @@ func fillU32(count int, seed uint64) []uint32 {
 	return out
 }
 
+func fillU64(count int, seed uint64) []uint64 {
+	s := splitMix{seed}
+	out := make([]uint64, count)
+	for i := range out {
+		out[i] = s.next()
+	}
+	return out
+}
+
+func fillPerm(count int, seed uint64) []uint32 {
+	s := splitMix{seed}
+	out := make([]uint32, count)
+	for i := range out {
+		out[i] = uint32(i)
+	}
+	for i := count; i > 1; i-- {
+		j := int(s.next() % uint64(i))
+		out[i-1], out[j] = out[j], out[i-1]
+	}
+	return out
+}
+
 func fillVarints(count int, seed uint64) []uint64 {
 	s := splitMix{seed}
 	out := make([]uint64, count)
@@ -199,4 +221,18 @@ func fillInstants(count int, seed uint64) []int64 {
 		out[i] = nanos
 	}
 	return out
+}
+
+func ipv6URL(i int) string {
+	group := uint64(i & 0xffff)
+	switch i % 4 {
+	case 0:
+		return "http://[2001:db8::" + strconv.FormatUint(group, 16) + "]:80/p"
+	case 1:
+		return "https://[::ffff:192.0.2." + strconv.FormatUint(group&255, 10) + "]/q"
+	case 2:
+		return "http://[0:1:2:3:4:5:6:" + strconv.FormatUint(group, 16) + "]/"
+	default:
+		return "https://[2001::db8::" + strconv.FormatUint(group, 16) + "]/"
+	}
 }

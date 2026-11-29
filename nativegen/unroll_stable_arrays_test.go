@@ -238,9 +238,10 @@ func TestUnrollSmallStageCacheSeparatesStrategies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fn, functions, _, tc := checkedFillFunction(t, stableUnrollArraySource, "f")
 			before := cloneNode(fn.Body)
+			var session CompileSession
 			var fullBody, smallBody ast.Expression
 			for _, small := range []bool{smallFirst, !smallFirst, smallFirst, !smallFirst} {
-				stages := rewriteStages(fn, functions, nil, tc, false, false, false, false, false, false, false, false, false, !small, small, false)
+				stages := session.rewriteStages(fn, functions, nil, tc, false, false, false, false, false, false, false, false, false, !small, small, false)
 				if len(stages) != 2 {
 					t.Fatalf("small=%v: want unrolled and source stages, got %d", small, len(stages))
 				}
@@ -310,7 +311,7 @@ func TestUnrollSmallBudgetIsSharedAcrossTheBody(t *testing.T) {
 
 func TestUnrollSmallRefusalKeepsOriginalPlacement(t *testing.T) {
 	fn, functions, _, tc := checkedFillFunction(t, strings.Replace(stableUnrollArraySource, "u32(8) {", "seed {", 1), "f")
-	stages := rewriteStages(fn, functions, nil, tc, false, false, false, false, false, false, false, false, false, false, true, false)
+	stages := computeStages(fn, functions, nil, tc, false, false, false, false, false, false, false, false, false, false, true, false)
 	if len(stages) != 1 || stages[0].body != fn.Body || stages[0].scalarEligibilityReference != nil {
 		t.Fatal("refused small rewrite changed placement or fallback syntax")
 	}

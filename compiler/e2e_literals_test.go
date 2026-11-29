@@ -177,6 +177,7 @@ main: (): u32 {
   first: u32 = words_find(bytes, u32(0))
   second: u32 = words_find(bytes, first + u32(1))
   which: u32 = words_which(bytes, u32(190))
+  past: u32 = words_which(bytes, u32(4294967295))
   m: WordsMatch = words_match(bytes, u32(50))
   none: WordsMatch = words_match(bytes, u32(195))
   // streaming through the module's own kernel and through the declaration,
@@ -187,7 +188,7 @@ main: (): u32 {
   fed = fed + lits.feed(span(&chunk), subslice(bytes, u32(192), u32(8)), view(&patterns), view(&starts), u32(3), view(&tables))
   wc: [1]LiteralsCarry = [words_carry()]
   fedw: u32 = words_feed(span(&wc), subslice(bytes, u32(0), u32(11))) + words_feed(span(&wc), subslice(bytes, u32(11), u32(189)))
-  runtime == u32(3) && declared == u32(3) && first == u32(10) && second == u32(100) && which == u32(2) && m.at == u32(100) && m.which == u32(0) && none.at == u32(200) && none.which == u32(3) && fed == u32(3) && fedw == u32(3) ? u32(42) | u32(1)
+  runtime == u32(3) && declared == u32(3) && first == u32(10) && second == u32(100) && which == u32(2) && past == u32(3) && m.at == u32(100) && m.which == u32(0) && none.at == u32(200) && none.which == u32(3) && fed == u32(3) && fedw == u32(3) ? u32(42) | u32(1)
 }
 `
 

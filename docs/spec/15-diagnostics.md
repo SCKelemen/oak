@@ -100,6 +100,22 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 
+A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
+and the package loader return the parser's diagnostics, each with its code,
+its range and the file it was found in, as a `DiagnosticError` of phase
+`syntax`; no stage reduces one to its message. So every command that compiles
+source (`oak build`, `vet`, `run`, `test`, `prove`) prints
+`error[<code>]: <path>:<line>:<column>: <message>`, for a single file and
+for a package directory. `<path>` is the path the source was given under for
+a single file and the file's absolute path in a package build, as for any
+other diagnostic of that build; `oak test` names the assembled source of a
+package without clauses (`110-testing.md`). An error from a parser site that
+has no specific code yet carries the fallback `OAK-P0000` and the same
+position. `compiler/syntax_codes_test.go` asserts the codes, positions and
+files on each route and `syntax_diagnostics_cli_test.go` the output of each
+command; each core syntax code also has a public-pipeline case in
+`compiler/testdata/diagnostics`.
+
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`
@@ -202,6 +218,25 @@ this operation requires N = M, but Oak cannot prove that relationship
 An expanded "explain" view may expose internal normalized propositions for
 compiler engineers and advanced users, but ordinary diagnostics lead with
 source-level semantics.
+
+A message that names two types says that they differ, so it never gives two
+different types one spelling. Two different types can be spelled alike: an
+instance of a generic record is spelled by its symbol (`Box[u8]` is
+`Box_u8`), and a type position that writes that symbol where nothing
+declares the name is another type. A type checker message that names such a
+pair follows each spelling with what tells it apart:
+
+```text
+argument 1: expected Box_u8 (a type name with no declaration), got Box_u8 (the instance Box[u8])
+```
+
+Where the name sits inside the type, the note names it
+(`[2]Box_u8 (Box_u8 is the instance Box[u8])`). Where nothing nameable
+tells the two apart, as with two type parameters called `T`, the message
+still says that they are different types
+(`T (type 1 of the 2 spelled this way)`). Types are told apart by the
+checker's identity judgment, never by comparing their spellings, and a
+message whose types are spelled apart is unchanged.
 
 ## 5. Inference diagnostics
 
@@ -412,6 +447,19 @@ All human-facing source locations should be able to project to:
 A renderer must not estimate a range from byte length when exact source spans are
 available.
 
+The parser never drops source text. A statement or an expression it cannot
+finish is a syntax error at the token where it stopped, never an absent
+node: `return ,` is `OAK-P1002` at the comma, not a block that lacks the
+`return` and builds as a different program. A source the parser accepts
+without a diagnostic is therefore whole in its tree: every statement is
+there, and no node lacks a child its grammar requires. Each production
+reports its own failure; a statement that parses to nothing without an
+error is reported by the statement list that holds it (`OAK-P1001`), and
+`;`, the empty statement, is the one statement without a node. A tree built
+beside a diagnostic is partial, but a tool can still walk and print it: a
+node whose required child did not parse is left out, not kept without the
+child (`parser/dropped_input_test.go`, and `FuzzParse` on arbitrary input).
+
 The parser owns the position of every syntax error. A token that cannot
 begin a statement — an extra `}` after a function body, a stray `)` — is
 reported at that token by the parser (`unexpected '}': no block is open
@@ -421,6 +469,13 @@ inconsistency (§13), never the first report of a syntax mistake. Found
 when an unbalanced brace in a standard-library module surfaced only as
 that positionless message in the lowering stage
 (`parser/unbalanced_brace_test.go`).
+
+Every syntax error names a place in its source. A token the grammar
+requires beyond the end of the input is reported at the end of the input,
+whatever the token source answers with there: no diagnostic names a line 0
+(`parser/truncated_input_test.go`; `compiler/syntax_codes_test.go` cuts every
+accepted-syntax case at every character and checks each error of each
+prefix).
 
 ## 11. Determinism
 
@@ -463,6 +518,49 @@ Internal failures use the internal diagnostic category and should identify:
 
 The compiler must not disguise an internal invariant failure as a type error or
 encourage the programmer to rewrite valid source to avoid it.
+
+### 13.1 A compiler panic (`OAK-I0001`)
+
+An invariant the compiler does not check shows up as a panic in its
+implementation. No command shows that panic as the implementation's stack
+trace, and none exits on it with the status of a usage error. Every command
+reports it the same way (`internal/ice`, `internal/cliapp`):
+
+- **One line** on standard error, the diagnostic `OAK-I0001` of the internal
+  category:
+
+  ```text
+  error[OAK-I0001]: internal compiler error in <phase>: <what failed> (oak <version>, <os>/<arch>); this is a bug in the compiler, not in your program: please report it at https://github.com/SCKelemen/oak/issues with the command and the source that produced it (OAK_BACKTRACE=1 prints the Go stack)
+  ```
+
+  `<what failed>` is the value of the panic on one line, `<version>` is what
+  `oak version` prints, and the platform is the host's.
+- **The phase** is the stage the compiler had most recently entered: module
+  loading, parsing, elaboration (the rewrites between parsing and checking),
+  inlining, type checking, optimization, native lowering, borrow checking,
+  discipline and effect analysis, lowering, code generation, linking, C
+  compilation, running tests, or theorem proving. Before the first of them
+  and between them it is the command driver, the command's own code.
+- **Exit status 70** (`115-tooling.md` §1), whatever the command. `oak
+  prove` and `oak test` exit 2 when a package does not compile; an internal
+  error says nothing about the package, so it is not that status.
+- **The Go stack only on request.** With `OAK_BACKTRACE` set to anything but
+  the empty string or `0`, the stack of the goroutine that panicked follows
+  the line (`115-tooling.md` §3).
+- **Cleanup.** The command unwinds before it reports, so the temporary
+  directories it created are removed, as on any other failure.
+- **Goroutines.** A panic on a goroutine a command starts (a prover
+  worker, a variable order racing in the verifier, an optimizer analysis,
+  a test case worker) continues on the goroutine that waits for it and is
+  reported the same way.
+- **The language server** keeps serving. A panic while it analyzes a package
+  is an `OAK-I0001` diagnostic on an open document of that package; a
+  request that panics is answered with a JSON-RPC internal error
+  (`-32603`); either way the line goes to the server's log.
+
+`OAK-I0000` remains the fallback for an invariant failure that a phase
+detects and reports as a diagnostic. The boundary is in the commands: a
+program that calls the compiler's packages directly sees their panics.
 
 ## 14. Design test
 

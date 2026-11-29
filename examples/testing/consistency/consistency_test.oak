@@ -1,0 +1,725 @@
+// Consistency-model and isolation checkers (import("testing/consistency"),
+// docs/spec/111-test-properties.md sections 5 to 7), run with
+// `oak test examples/testing/consistency`.
+//
+// Three kinds of evidence, in this order:
+//   - the classic anomalies, each as a small hand-written history, with
+//     the verdict every checker must give on it and the witness it names;
+//   - a differential property: on random small histories every order
+//     checker must agree with a brute-force oracle that enumerates every
+//     order of every subset and applies the definition directly, and
+//     every observation checker, causal included, with its definition
+//     decided by an independent method;
+//   - implication properties: the documented hierarchy holds on random
+//     histories (linearizable implies sequential implies serializable;
+//     causal implies each session guarantee).
+//
+// Invariant ids: 81xx anomalies, 82xx differential, 83xx implications.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+import("testing/consistency")
+
+BUDGET: u32 = 200000
+
+// ---------------------------------------------------------------------
+// Models. A register: kind 0 writes arg; kind 1 reads, returning ret.
+// ---------------------------------------------------------------------
+
+W: u32 = 0
+R: u32 = 1
+
+register: (state: u64, op: simulation.Op): Option[u64] {
+  op.kind == W ? { .Some(op.arg) } | {
+    op.done == simulation.PENDING || op.ret == state ? { .Some(state) } | { .None }
+  }
+}
+
+// A two-account store for transactions: the state packs x in the low
+// word and y in the high word. Each operation is one whole transaction.
+//   SET  arg = (key << 32) | value    blind write
+//   INC  arg = key                    read the key, write it plus one;
+//                                     ret is the value read
+//   ZERO arg = key                    read both accounts, set the key to
+//                                     zero; ret is the snapshot read
+//   SNAP                              read both accounts; ret is the state
+SET: u32 = 0
+INC: u32 = 1
+ZERO: u32 = 2
+SNAP: u32 = 3
+
+account: (state: u64, key: u64): u64 = key == u64(0) ? state & u64(4294967295) | state >> u64(32)
+
+account_set: (state: u64, key: u64, value: u64): u64 =
+  key == u64(0) ? { (state & u64(18446744069414584320)) | (value & u64(4294967295)) } |
+  { (state & u64(4294967295)) | ((value & u64(4294967295)) << u64(32)) }
+
+bank: (state: u64, op: simulation.Op): Option[u64] {
+  free: Bool = op.done == simulation.PENDING
+  op.kind == SET ? { .Some(account_set(state, op.arg >> u64(32), op.arg & u64(4294967295))) } |
+  op.kind == INC ? {
+    free || op.ret == account(state, op.arg) ? { .Some(account_set(state, op.arg, account(state, op.arg) + u64(1))) } | { .None }
+  } |
+  op.kind == ZERO ? {
+    free || op.ret == state ? { .Some(account_set(state, op.arg, u64(0))) } | { .None }
+  } | {
+    free || op.ret == state ? { .Some(state) } | { .None }
+  }
+}
+
+// One operation, invoked and answered with nothing in between.
+call: (h: [*]simulation.History, thread: u32, kind: u32, arg: u64, ret: u64): u32 {
+  op: u32 = simulation.invoke(h, thread, kind, arg)
+  simulation.respond(h, op, ret)
+  op
+}
+
+expect: (v: consistency.Verdict, result: u32, id: u32): () {
+  test_check_eq_u32(v.result, result, id)
+}
+
+// ---------------------------------------------------------------------
+// The anomalies.
+// ---------------------------------------------------------------------
+
+// Stale read: a write of 1 completes, then another thread reads the old
+// value. Real time is violated and nothing else: not linearizable, but
+// sequentially consistent and serializable (order the read first).
+TestStaleRead: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  call(h, u32(0), W, u64(1), u64(0))
+  stale: u32 = call(h, u32(1), R, u64(0), u64(0))
+  lin: consistency.Verdict = consistency.linearizable(h, u64(0), register, span(&memo), BUDGET)
+  expect(lin, consistency.VIOLATION, u32(8101))
+  test_check_eq_u32(lin.op, stale, u32(8102))
+  test_check_eq_u32(lin.reason, consistency.LINEARIZABLE, u32(8103))
+  expect(consistency.strict_serializable(h, u64(0), register, span(&memo), BUDGET), consistency.VIOLATION, u32(8104))
+  expect(consistency.sequential(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8105))
+  expect(consistency.serializable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8106))
+}
+
+// A thread that does not see its own write: sequential consistency is
+// violated (and so is linearizability), yet the two operations are still
+// serializable, since serializability orders transactions freely.
+TestOwnWriteLost: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  call(h, u32(0), W, u64(1), u64(0))
+  lost: u32 = call(h, u32(0), R, u64(0), u64(0))
+  seq: consistency.Verdict = consistency.sequential(h, u64(0), register, span(&memo), BUDGET)
+  expect(seq, consistency.VIOLATION, u32(8110))
+  test_check_eq_u32(seq.op, lost, u32(8111))
+  expect(consistency.linearizable(h, u64(0), register, span(&memo), BUDGET), consistency.VIOLATION, u32(8112))
+  expect(consistency.serializable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8113))
+}
+
+// Concurrent operations may take effect in either order, and an
+// operation that never responded may have taken effect or not.
+TestConcurrentAndPending: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  // w(1) and r overlap: the read may return 0 or 1.
+  w: u32 = simulation.invoke(h, u32(0), W, u64(1))
+  r: u32 = simulation.invoke(h, u32(1), R, u64(0))
+  simulation.respond(h, w, u64(0))
+  simulation.respond(h, r, u64(0))
+  expect(consistency.linearizable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8120))
+  // A write of 2 that never responds, then a read of 2: the pending
+  // write took effect.
+  simulation.invoke(h, u32(2), W, u64(2))
+  call(h, u32(1), R, u64(0), u64(2))
+  expect(consistency.linearizable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8121))
+  // Reading 1 after that has no explanation: w(1) responded before the
+  // write of 2 was invoked, and a read of 2 has completed since.
+  late: u32 = call(h, u32(1), R, u64(0), u64(1))
+  lin: consistency.Verdict = consistency.linearizable(h, u64(0), register, span(&memo), BUDGET)
+  expect(lin, consistency.VIOLATION, u32(8122))
+  test_check_eq_u32(lin.op, late, u32(8123))
+  // A pending write that is never observed is simply left out.
+  simulation.history_init(h)
+  simulation.invoke(h, u32(0), W, u64(5))
+  call(h, u32(1), R, u64(0), u64(0))
+  call(h, u32(1), R, u64(0), u64(0))
+  expect(consistency.linearizable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8124))
+}
+
+// Lost update: two increments both read 0. No serial order explains it.
+TestLostUpdate: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  a: u32 = simulation.invoke(h, u32(0), INC, u64(0))
+  b: u32 = simulation.invoke(h, u32(1), INC, u64(0))
+  simulation.respond(h, a, u64(0))
+  simulation.respond(h, b, u64(0))
+  ser: consistency.Verdict = consistency.serializable(h, u64(0), bank, span(&memo), BUDGET)
+  expect(ser, consistency.VIOLATION, u32(8130))
+  test_check_eq_u32(ser.reason, consistency.SERIALIZABLE, u32(8131))
+  expect(consistency.strict_serializable(h, u64(0), bank, span(&memo), BUDGET), consistency.VIOLATION, u32(8132))
+  // The repaired history: the second increment read 1.
+  simulation.history_init(h)
+  a = simulation.invoke(h, u32(0), INC, u64(0))
+  b = simulation.invoke(h, u32(1), INC, u64(0))
+  simulation.respond(h, a, u64(0))
+  simulation.respond(h, b, u64(1))
+  expect(consistency.serializable(h, u64(0), bank, span(&memo), BUDGET), consistency.HOLDS, u32(8133))
+  expect(consistency.strict_serializable(h, u64(0), bank, span(&memo), BUDGET), consistency.HOLDS, u32(8134))
+}
+
+// Write skew: both accounts hold 1; each transaction reads both and
+// zeroes its own. Each saw the snapshot (1, 1), which no serial order
+// allows the second to see. (Snapshot isolation admits this history.)
+TestWriteSkew: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  both: u64 = u64(4294967297)
+  a: u32 = simulation.invoke(h, u32(0), ZERO, u64(0))
+  b: u32 = simulation.invoke(h, u32(1), ZERO, u64(1))
+  simulation.respond(h, a, both)
+  simulation.respond(h, b, both)
+  expect(consistency.serializable(h, both, bank, span(&memo), BUDGET), consistency.VIOLATION, u32(8140))
+}
+
+// Dirty read: a snapshot returns a value no transaction of the history
+// wrote (its writer aborted, so it is not in the history).
+TestDirtyRead: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  call(h, u32(0), SET, u64(5), u64(0))
+  dirty: u32 = call(h, u32(1), SNAP, u64(0), u64(9))
+  ser: consistency.Verdict = consistency.serializable(h, u64(0), bank, span(&memo), BUDGET)
+  expect(ser, consistency.VIOLATION, u32(8150))
+  test_check_eq_u32(ser.op, dirty, u32(8151))
+}
+
+// Serializable but not strict: a snapshot that responds before a write
+// is invoked cannot have seen it.
+TestSerializableNotStrict: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  early: u32 = call(h, u32(0), SNAP, u64(0), u64(7))
+  call(h, u32(1), SET, u64(7), u64(0))
+  expect(consistency.serializable(h, u64(0), bank, span(&memo), BUDGET), consistency.HOLDS, u32(8160))
+  strict: consistency.Verdict = consistency.strict_serializable(h, u64(0), bank, span(&memo), BUDGET)
+  expect(strict, consistency.VIOLATION, u32(8161))
+  test_check_eq_u32(strict.op, early, u32(8162))
+  test_check_eq_u32(strict.reason, consistency.STRICT_SERIALIZABLE, u32(8163))
+}
+
+// An exhausted budget is UNKNOWN, never a pass and never a violation,
+// and `holds` is false for it.
+TestBudgetIsUnknown: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  memo: [512]u64
+  i: u32 = u32(0)
+  while i < u32(10) {
+    call(h, i % u32(3), W, u64(i), u64(0))
+    i = i + u32(1)
+  }
+  v: consistency.Verdict = consistency.linearizable(h, u64(0), register, span(&memo), u32(3))
+  expect(v, consistency.UNKNOWN, u32(8170))
+  test_check_eq_u32(v.reason, consistency.BUDGET, u32(8171))
+  test_check(!consistency.holds(v), u32(8172))
+  expect(consistency.linearizable(h, u64(0), register, span(&memo), BUDGET), consistency.HOLDS, u32(8173))
+  // No memo at all changes no verdict.
+  none: [0]u64
+  expect(consistency.linearizable(h, u64(0), register, span(&none), BUDGET), consistency.HOLDS, u32(8174))
+}
+
+// The set-observation workload: sessions add uniquely numbered writes
+// and read the set of writes they observe.
+add: (h: [*]simulation.History, session: u32, id: u64): u32 = call(h, session, consistency.ADD, id, u64(0))
+read: (h: [*]simulation.History, session: u32, seen: u64): u32 = call(h, session, consistency.READ, u64(0), seen)
+
+// Every guarantee holds on a history where each read sees everything
+// written so far.
+TestObservationsHold: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  add(h, u32(0), u64(0))
+  read(h, u32(1), u64(1))
+  add(h, u32(1), u64(1))
+  read(h, u32(0), u64(3))
+  read(h, u32(2), u64(3))
+  expect(consistency.reads_justified(h), consistency.HOLDS, u32(8180))
+  expect(consistency.read_your_writes(h), consistency.HOLDS, u32(8181))
+  expect(consistency.monotonic_reads(h), consistency.HOLDS, u32(8182))
+  expect(consistency.monotonic_writes(h), consistency.HOLDS, u32(8183))
+  expect(consistency.writes_follow_reads(h), consistency.HOLDS, u32(8184))
+  expect(consistency.consistent_prefix(h), consistency.HOLDS, u32(8185))
+  expect(consistency.causal(h), consistency.HOLDS, u32(8186))
+}
+
+// A session does not see its own write.
+TestReadYourWrites: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  mine: u32 = add(h, u32(0), u64(0))
+  blind: u32 = read(h, u32(0), u64(0))
+  v: consistency.Verdict = consistency.read_your_writes(h)
+  expect(v, consistency.VIOLATION, u32(8190))
+  test_check(v.op == blind && v.other == mine, u32(8191))
+  expect(consistency.monotonic_reads(h), consistency.HOLDS, u32(8192))
+  expect(consistency.consistent_prefix(h), consistency.HOLDS, u32(8193))
+  expect(consistency.causal(h), consistency.VIOLATION, u32(8194))
+}
+
+// Non-monotonic read: a session's second read has lost a write its
+// first read saw (it moved to a replica that is behind).
+TestNonMonotonicRead: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  w: u32 = add(h, u32(0), u64(0))
+  read(h, u32(1), u64(1))
+  back: u32 = read(h, u32(1), u64(0))
+  v: consistency.Verdict = consistency.monotonic_reads(h)
+  expect(v, consistency.VIOLATION, u32(8200))
+  test_check(v.op == back && v.other == w, u32(8201))
+  expect(consistency.read_your_writes(h), consistency.HOLDS, u32(8202))
+  expect(consistency.consistent_prefix(h), consistency.HOLDS, u32(8203))
+  expect(consistency.causal(h), consistency.VIOLATION, u32(8204))
+}
+
+// Monotonic writes: a reader sees a session's second write without its
+// first.
+TestMonotonicWrites: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  first: u32 = add(h, u32(0), u64(0))
+  add(h, u32(0), u64(1))
+  partial: u32 = read(h, u32(1), u64(2))
+  v: consistency.Verdict = consistency.monotonic_writes(h)
+  expect(v, consistency.VIOLATION, u32(8210))
+  test_check(v.op == partial && v.other == first, u32(8211))
+  expect(consistency.writes_follow_reads(h), consistency.HOLDS, u32(8212))
+  expect(consistency.causal(h), consistency.VIOLATION, u32(8213))
+}
+
+// Causality violation: the reply is seen without the message it answers.
+// Session 1 read write 0 and then issued write 1; session 2 sees write 1
+// alone. Writes-follow-reads and causal consistency are violated; no
+// single session's own view is.
+TestCausalityViolation: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  message: u32 = add(h, u32(0), u64(0))
+  read(h, u32(1), u64(1))
+  add(h, u32(1), u64(1))
+  orphan: u32 = read(h, u32(2), u64(2))
+  v: consistency.Verdict = consistency.causal(h)
+  expect(v, consistency.VIOLATION, u32(8220))
+  test_check(v.op == orphan && v.other == message, u32(8221))
+  expect(consistency.writes_follow_reads(h), consistency.VIOLATION, u32(8222))
+  expect(consistency.read_your_writes(h), consistency.HOLDS, u32(8223))
+  expect(consistency.monotonic_reads(h), consistency.HOLDS, u32(8224))
+  expect(consistency.monotonic_writes(h), consistency.HOLDS, u32(8225))
+}
+
+// Gap in the prefix: two reads each see a write the other lacks, so no
+// single write order has both as prefixes. Every session guarantee holds.
+TestPrefixGap: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  add(h, u32(0), u64(0))
+  add(h, u32(1), u64(1))
+  left: u32 = read(h, u32(2), u64(1))
+  right: u32 = read(h, u32(3), u64(2))
+  v: consistency.Verdict = consistency.consistent_prefix(h)
+  expect(v, consistency.VIOLATION, u32(8230))
+  test_check(v.op == right && v.other == left, u32(8231))
+  expect(consistency.causal(h), consistency.HOLDS, u32(8232))
+}
+
+// A read of a write that was never issued, and of one issued only after
+// the read responded.
+TestUnjustifiedReads: (): () {
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  simulation.history_init(h)
+  phantom: u32 = read(h, u32(0), u64(4))
+  v: consistency.Verdict = consistency.reads_justified(h)
+  expect(v, consistency.VIOLATION, u32(8240))
+  test_check(v.op == phantom && v.other == consistency.NONE, u32(8241))
+  simulation.history_init(h)
+  early: u32 = read(h, u32(0), u64(1))
+  future: u32 = add(h, u32(1), u64(0))
+  v = consistency.reads_justified(h)
+  expect(v, consistency.VIOLATION, u32(8242))
+  test_check(v.op == early && v.other == future, u32(8243))
+  // A history outside the workload is UNKNOWN, not a verdict.
+  add(h, u32(2), u64(0))
+  expect(consistency.causal(h), consistency.UNKNOWN, u32(8244))
+  // A write id out of range, recorded out of order from another log: still
+  // UNKNOWN, never a trap.
+  simulation.history_init(h)
+  add(h, u32(0), u64(1))
+  simulation.history_add(h, simulation.Op { thread: u32(0), kind: consistency.ADD, arg: u64(99), ret: u64(0), call: u64(0), done: u64(1) })
+  wild: consistency.Verdict = consistency.monotonic_writes(h)
+  expect(wild, consistency.UNKNOWN, u32(8245))
+  test_check_eq_u32(wild.reason, consistency.MALFORMED, u32(8246))
+}
+
+// ---------------------------------------------------------------------
+// The differential property.
+// ---------------------------------------------------------------------
+
+// A random history of at most `limit` register operations by three
+// threads over values 0..2, with overlaps and operations left pending.
+random_history: (h: [*]simulation.History, choices: [*]TestChoices, data: []u8, limit: u32, observations: Bool): () {
+  simulation.history_init(h)
+  open: [3]u32 = [consistency.NONE, consistency.NONE, consistency.NONE]
+  next_id: u64 = u64(0)
+  events: u32 = test_range(choices, data, u32(0), limit * u32(2))
+  e: u32 = u32(0)
+  while e < events {
+    thread: u32 = test_range(choices, data, u32(0), u32(2))
+    open[thread] == consistency.NONE ? {
+      h[0].count < limit ? {
+        observations ? {
+          test_bool(choices, data) && next_id < u64(6) ? {
+            open[thread] = simulation.invoke(h, thread, consistency.ADD, next_id)
+            next_id = next_id + u64(1)
+          } | {
+            open[thread] = simulation.invoke(h, thread, consistency.READ, u64(0))
+          }
+        } | {
+          open[thread] = simulation.invoke(h, thread, test_range(choices, data, u32(0), u32(1)), u64(test_range(choices, data, u32(0), u32(2))))
+        }
+      }
+    } | {
+      // Respond, or (one time in four) leave the operation pending and
+      // retire the thread's slot to a fresh operation later.
+      test_range(choices, data, u32(0), u32(3)) != u32(3) ? {
+        ret: u64 = observations ? u64(test_range(choices, data, u32(0), u32(63))) | u64(test_range(choices, data, u32(0), u32(2)))
+        simulation.respond(h, open[thread], ret)
+        open[thread] = consistency.NONE
+      }
+    }
+    e = e + u32(1)
+  }
+}
+
+// precedes: must a be ordered before b under `order`? The definition,
+// written without reference to the checker.
+precedes: (h: [*]simulation.History, order: u32, a: u32, b: u32): Bool {
+  x: simulation.Op = h[0].ops[a]
+  y: simulation.Op = h[0].ops[b]
+  order == consistency.REAL_TIME ? { x.done != simulation.PENDING && x.done < y.call } |
+  order == consistency.PER_THREAD ? { x.done != simulation.PENDING && x.thread == y.thread && x.call < y.call } |
+  { false }
+}
+
+// valid_order: seq[0 .. length) is a witness by the definition — every
+// completed operation appears, no operation stands before one that must
+// precede it, and the register accepts the sequence.
+valid_order: (h: [*]simulation.History, order: u32, seq: [*]u32, length: u32): Bool {
+  ok: Bool = true
+  used: u64 = u64(0)
+  state: u64 = u64(0)
+  p: u32 = u32(0)
+  while p < length {
+    used = used | (u64(1) << u64(seq[p]))
+    q: u32 = u32(0)
+    while q < p {
+      precedes(h, order, seq[p], seq[q]) ? { ok = false }
+      q = q + u32(1)
+    }
+    register(state, h[0].ops[seq[p]]) ? | .Some(next) => { state = next } | .None => { ok = false }
+    p = p + u32(1)
+  }
+  i: u32 = u32(0)
+  while i < h[0].count {
+    h[0].ops[i].done != simulation.PENDING && ((used >> u64(i)) & u64(1)) == u64(0) ? { ok = false }
+    i = i + u32(1)
+  }
+  ok
+}
+
+// exists_order: brute force over every arrangement of every subset, by
+// an explicit stack (seq is the arrangement, next[d] the next candidate
+// at depth d).
+exists_order: (h: [*]simulation.History, order: u32, seq: [*]u32): Bool {
+  n: u32 = h[0].count
+  next: [9]u32
+  next[0] = u32(0)
+  depth: u32 = u32(0)
+  used: u64 = u64(0)
+  found: Bool = valid_order(h, order, seq, u32(0))
+  finished: Bool = false
+  while !found && !finished {
+    i: u32 = next[depth]
+    while i < n && ((used >> u64(i)) & u64(1)) == u64(1) { i = i + u32(1) }
+    i < n ? {
+      next[depth] = i + u32(1)
+      seq[depth] = i
+      used = used | (u64(1) << u64(i))
+      depth = depth + u32(1)
+      next[depth] = u32(0)
+      found = valid_order(h, order, seq, depth)
+    } | {
+      depth == u32(0) ? { finished = true } | {
+        depth = depth - u32(1)
+        used = used ^ (u64(1) << u64(seq[depth]))
+      }
+    }
+  }
+  found
+}
+
+agree: (h: [*]simulation.History, order: u32, v: consistency.Verdict, id: u32): () {
+  seq: [8]u32
+  expected: Bool = exists_order(h, order, span(&seq))
+  test_check(v.result != consistency.UNKNOWN, id)
+  test_check_eq_bool(v.result == consistency.HOLDS, expected, id + u32(1))
+}
+
+PropertyOrderCheckersAgreeWithBruteForce: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  random_history(h, choices, data, u32(6), false)
+  memo: [256]u64
+  lin: consistency.Verdict = consistency.linearizable(h, u64(0), register, span(&memo), BUDGET)
+  seq: consistency.Verdict = consistency.sequential(h, u64(0), register, span(&memo), BUDGET)
+  ser: consistency.Verdict = consistency.serializable(h, u64(0), register, span(&memo), BUDGET)
+  agree(h, consistency.REAL_TIME, lin, u32(8250))
+  agree(h, consistency.PER_THREAD, seq, u32(8252))
+  agree(h, consistency.UNORDERED, ser, u32(8254))
+  // The library's own linearizability checker gives the same answer.
+  ls: [1]simulation.Linearizer
+  theirs: u32 = simulation.linearizable(h, span(&ls), u64(0), register, BUDGET)
+  test_check_eq_u32(lin.result, theirs, u32(8256))
+  // Memoization changes no verdict.
+  none: [0]u64
+  test_check_eq_u32(consistency.linearizable(h, u64(0), register, span(&none), BUDGET).result, lin.result, u32(8257))
+  test_check_eq_u32(consistency.serializable(h, u64(0), register, span(&none), BUDGET).result, ser.result, u32(8258))
+  // The hierarchy.
+  lin.result == consistency.HOLDS ? { test_check_eq_u32(seq.result, consistency.HOLDS, u32(8300)) }
+  seq.result == consistency.HOLDS ? { test_check_eq_u32(ser.result, consistency.HOLDS, u32(8301)) }
+  // The real-time witness is the earliest violating response: the
+  // history cut just before it holds, and cut at it does not.
+  lin.result == consistency.VIOLATION ? {
+    at: u64 = h[0].ops[lin.op].done
+    test_check(at != simulation.PENDING, u32(8259))
+    cut: [1]simulation.History
+    simulation.history_init(span(&cut))
+    with: [1]simulation.History
+    simulation.history_init(span(&with))
+    i: u32 = u32(0)
+    while i < h[0].count {
+      op: simulation.Op = h[0].ops[i]
+      op.call < at ? {
+        kept: simulation.Op = op
+        op.done >= at ? { kept.done = simulation.PENDING }
+        cut[0].ops[cut[0].count] = kept
+        cut[0].count = cut[0].count + u32(1)
+      }
+      op.call <= at ? {
+        kept: simulation.Op = op
+        op.done > at ? { kept.done = simulation.PENDING }
+        with[0].ops[with[0].count] = kept
+        with[0].count = with[0].count + u32(1)
+      }
+      i = i + u32(1)
+    }
+    order: [8]u32
+    test_check(exists_order(span(&cut), consistency.REAL_TIME, span(&order)), u32(8260))
+    test_check(!exists_order(span(&with), consistency.REAL_TIME, span(&order)), u32(8261))
+  }
+  testing_classify(lin.result)
+  testing_classify(u32(10) + seq.result)
+  testing_classify(u32(20) + ser.result)
+}
+
+// The observation checkers against definitions written as plain
+// quantifiers over triples of operations, and the documented
+// implications among them.
+bit_of: (h: [*]simulation.History, write: u32): u64 = u64(1) << h[0].ops[write].arg
+
+is_read: (h: [*]simulation.History, i: u32): Bool = h[0].ops[i].kind == consistency.READ && h[0].ops[i].done != simulation.PENDING
+
+is_write: (h: [*]simulation.History, i: u32): Bool = h[0].ops[i].kind == consistency.ADD
+
+earlier: (h: [*]simulation.History, a: u32, b: u32): Bool =
+  h[0].ops[a].thread == h[0].ops[b].thread && h[0].ops[a].call < h[0].ops[b].call && h[0].ops[a].done != simulation.PENDING
+
+// Causal consistency of visibility, decided from its definition by a
+// method that shares nothing with the checker: the direct dependencies
+// are written into an eight by eight matrix (write x is a dependency of
+// write y when y's session completed x, or read x, before issuing y),
+// reachability is computed by relaxing the matrix until every chain of up
+// to eight steps is covered, and the two conditions are then read off as
+// plain quantifiers — no write reaches itself, and no read lacks a write
+// that its session's past contains or that reaches a write it must have.
+// The checker instead folds dependency bit masks to a fixpoint. Write ids
+// are below 8 here.
+causal_by_definition: (h: [*]simulation.History): Bool {
+  n: u32 = h[0].count
+  reach: [64]Bool
+  i: u32 = u32(0)
+  while i < u32(64) {
+    reach[i] = false
+    i = i + u32(1)
+  }
+  y: u32 = u32(0)
+  while y < n {
+    is_write(h, y) ? {
+      target: u32 = u32_trunc_u64(h[0].ops[y].arg)
+      a: u32 = u32(0)
+      while a < n {
+        earlier(h, a, y) ? {
+          is_write(h, a) ? { reach[u32_trunc_u64(h[0].ops[a].arg) * u32(8) + target] = true }
+          is_read(h, a) ? {
+            x: u32 = u32(0)
+            while x < u32(8) {
+              ((h[0].ops[a].ret >> u64(x)) & u64(1)) == u64(1) ? { reach[x * u32(8) + target] = true }
+              x = x + u32(1)
+            }
+          }
+        }
+        a = a + u32(1)
+      }
+    }
+    y = y + u32(1)
+  }
+  round: u32 = u32(0)
+  while round < u32(8) {
+    x: u32 = u32(0)
+    while x < u32(8) {
+      z: u32 = u32(0)
+      while z < u32(8) {
+        w: u32 = u32(0)
+        while w < u32(8) {
+          reach[x * u32(8) + z] && reach[z * u32(8) + w] ? { reach[x * u32(8) + w] = true }
+          w = w + u32(1)
+        }
+        z = z + u32(1)
+      }
+      x = x + u32(1)
+    }
+    round = round + u32(1)
+  }
+  causal: Bool = true
+  i = u32(0)
+  while i < u32(8) {
+    reach[i * u32(8) + i] ? { causal = false }
+    i = i + u32(1)
+  }
+  r: u32 = u32(0)
+  while r < n {
+    is_read(h, r) ? {
+      seen: u64 = h[0].ops[r].ret
+      // must[x]: write x is in the read's set or in its session's past.
+      must: [8]Bool
+      x: u32 = u32(0)
+      while x < u32(8) {
+        must[x] = ((seen >> u64(x)) & u64(1)) == u64(1)
+        x = x + u32(1)
+      }
+      a: u32 = u32(0)
+      while a < n {
+        earlier(h, a, r) ? {
+          is_write(h, a) ? { must[u32_trunc_u64(h[0].ops[a].arg)] = true }
+          is_read(h, a) ? {
+            x = u32(0)
+            while x < u32(8) {
+              ((h[0].ops[a].ret >> u64(x)) & u64(1)) == u64(1) ? { must[x] = true }
+              x = x + u32(1)
+            }
+          }
+        }
+        a = a + u32(1)
+      }
+      x = u32(0)
+      while x < u32(8) {
+        ((seen >> u64(x)) & u64(1)) == u64(0) ? {
+          must[x] ? { causal = false }
+          w: u32 = u32(0)
+          while w < u32(8) {
+            must[w] && reach[x * u32(8) + w] ? { causal = false }
+            w = w + u32(1)
+          }
+        }
+        x = x + u32(1)
+      }
+    }
+    r = r + u32(1)
+  }
+  causal
+}
+
+PropertyObservationCheckersAgreeWithDefinitions: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hs: [1]simulation.History
+  h: [*]simulation.History = span(&hs)
+  random_history(h, choices, data, u32(10), true)
+  n: u32 = h[0].count
+  ryw: Bool = true
+  mr: Bool = true
+  mw: Bool = true
+  wfr: Bool = true
+  prefix: Bool = true
+  r: u32 = u32(0)
+  while r < n {
+    is_read(h, r) ? {
+      seen: u64 = h[0].ops[r].ret
+      a: u32 = u32(0)
+      while a < n {
+        is_write(h, a) && earlier(h, a, r) && (seen & bit_of(h, a)) == u64(0) ? { ryw = false }
+        is_read(h, a) && earlier(h, a, r) && (h[0].ops[a].ret & seen) != h[0].ops[a].ret ? { mr = false }
+        is_read(h, a) && (h[0].ops[a].ret & seen) != seen && (h[0].ops[a].ret & seen) != h[0].ops[a].ret ? { prefix = false }
+        is_write(h, a) && (seen & bit_of(h, a)) != u64(0) ? {
+          b: u32 = u32(0)
+          while b < n {
+            is_write(h, b) && earlier(h, b, a) && (seen & bit_of(h, b)) == u64(0) ? { mw = false }
+            is_read(h, b) && earlier(h, b, a) && (h[0].ops[b].ret & seen) != h[0].ops[b].ret ? { wfr = false }
+            b = b + u32(1)
+          }
+        }
+        a = a + u32(1)
+      }
+    }
+    r = r + u32(1)
+  }
+  test_check_eq_bool(consistency.holds(consistency.read_your_writes(h)), ryw, u32(8270))
+  test_check_eq_bool(consistency.holds(consistency.monotonic_reads(h)), mr, u32(8271))
+  test_check_eq_bool(consistency.holds(consistency.monotonic_writes(h)), mw, u32(8272))
+  test_check_eq_bool(consistency.holds(consistency.writes_follow_reads(h)), wfr, u32(8273))
+  test_check_eq_bool(consistency.holds(consistency.consistent_prefix(h)), prefix, u32(8274))
+  causal: consistency.Verdict = consistency.causal(h)
+  test_check(causal.result != consistency.UNKNOWN, u32(8275))
+  test_check_eq_bool(consistency.holds(causal), causal_by_definition(h), u32(8277))
+  // Causal implies all four session guarantees; a history that keeps
+  // none of them out of trouble is not causal.
+  consistency.holds(causal) ? { test_check(ryw && mr && mw && wfr, u32(8310)) }
+  // A violation's witness is a completed read of the history.
+  causal.result == consistency.VIOLATION && causal.reason == consistency.CAUSAL ? { test_check(is_read(h, causal.op), u32(8276)) }
+  testing_classify(u32(30) + causal.result)
+  ryw && mr && mw && wfr ? { testing_classify(u32(40)) }
+}
