@@ -5,8 +5,9 @@
 // produced and consumed through an 800-digit decimal held in caller storage
 // and shifted by powers of two, the algorithm Go's strconv uses on its slow
 // path, so the output agrees byte for byte with `strconv.FormatFloat` and the
-// parsed value with `strconv.ParseFloat` (round-half-even on the exact
-// decimal value, subnormals and the range ends included). Nothing allocates
+// parsed value with `strconv.ParseFloat` wherever that is correctly rounded
+// (round-half-even on the exact decimal value, subnormals and the range ends
+// included; the parsing contract names where it is not). Nothing allocates
 // and no floating-point arithmetic is used to convert, so results are the
 // same on every backend.
 //
@@ -19,6 +20,14 @@
 // is `InvalidSyntax`. A finite spelling whose magnitude exceeds the largest
 // finite value is `OutOfRange` (`float_parse_saturating` returns the signed
 // infinity instead); underflow rounds to zero or a subnormal without error.
+// The value is exact however long the text is: the decimal keeps the first
+// 800 significant digits and whether a later one is nonzero, and the decimal
+// point is placed by every digit read and by the whole exponent. Go's
+// `strconv.ParseFloat` (as of Go 1.27.1) is not exact there: its slow path
+// places the point by the digits it kept, so an integer part of more than
+// 800 digits can lose its magnitude, and it stops reading an exponent at
+// 10000, so one of six or more digits is taken for its first five. On such
+// text this package returns the correctly rounded value where Go does not.
 //
 // Shortest output follows Go's `'g'` with precision -1: the exponent form is
 // used when the decimal exponent is below -4 or at least 6 (`1e+06`,
@@ -58,6 +67,14 @@ DEC_DIGITS: u32 = 800
 DP_BIAS: i32 = 65536
 MAX_SHIFT: u32 = 27
 META_SIZE: u32 = 5
+
+// DP_LIMIT bounds the decimal point position that parsing records. Nothing is
+// lost: dec_float_bits reads every position above 310 as overflow and every
+// position below -330 as zero. DEC_EXP_LIMIT (2^40) is where parsing stops
+// accumulating exponent digits: a text has fewer than 2^32 digits to move
+// the point back with, so an exponent that large decides the result alone.
+DP_LIMIT: i64 = 65535
+DEC_EXP_LIMIT: u64 = 1099511627776
 
 dec_init: (meta: [*]u32): () {
   meta[0] = u32(0)
@@ -615,10 +632,27 @@ float_special: (src: []u8): u32 {
   inf3 || inf8 ? { neg ? u32(2) | u32(1) } | is_nan ? { u32(3) } | { u32(0) }
 }
 
+// dec_point: the decimal point position of a parsed number, the dp of
+// 0.d0 d1 ... x 10^dp with d0 the first significant digit. `whole` counts the
+// significant digits read ahead of the point and `zeros` the zeros between
+// the point and the first significant digit (at most one of the two is
+// nonzero); the exponent moves the point `e` places, down when `eneg`. The
+// sum is exact (both counts are below 2^32 and e is below 2^44) and is then
+// clamped to DP_LIMIT either way.
+dec_point: (whole: u32, zeros: u32, e: u64, eneg: Bool): i32 {
+  point: i64 = i64_bits_u64(u64(whole)) - i64_bits_u64(u64(zeros))
+  moved: i64 = eneg ? point - i64_bits_u64(e) | point + i64_bits_u64(e)
+  low: i64 = i64(0) - DP_LIMIT
+  i32_trunc_i64(moved > DP_LIMIT ? DP_LIMIT | moved < low ? low | moved)
+}
+
 // dec_set reads a decimal number (sign, digits, optional fraction, optional
-// exponent) into the decimal; false when the text is not exactly that.
-// Digits beyond the array only set the truncation flag; an exponent is
-// saturated at 10000, far outside the representable range either way.
+// exponent) into the decimal; false when the text is not exactly that. The
+// array keeps the first DEC_DIGITS significant digits and a later nonzero
+// digit sets the truncation flag, but the decimal point is placed by every
+// digit read, kept or not, and by the whole exponent (dec_point), so the
+// magnitude is exact however long the integer part, the run of zeros after
+// the point, or the exponent is.
 dec_set: (digits: [*]u8, meta: [*]u32, src: []u8): Bool {
   n: u32 = len(src)
   i: u32 = u32(0)
@@ -628,41 +662,41 @@ dec_set: (digits: [*]u8, meta: [*]u32, src: []u8): Bool {
   sawdigits: Bool = false
   bad: Bool = false
   nd: u32 = u32(0)
-  dp: i32 = i32(0)
+  whole: u32 = u32(0)
+  zeros: u32 = u32(0)
   scanning: Bool = true
   while scanning && i < n {
     c: u8 = src[i]
     c == u8(46) ? {
       sawdot ? { bad = true; scanning = false } | {
         sawdot = true
-        dp = i32_bits_u32(nd)
         i = i + u32(1)
       }
     } | c >= u8(48) && c <= u8(57) ? {
       sawdigits = true
-      c == u8(48) && nd == u32(0) ? { dp = dp - i32(1) } |
-      nd < DEC_DIGITS ? { digits[nd] = c; nd = nd + u32(1) } |
-      c != u8(48) ? { meta[3] = u32(1) }
+      c == u8(48) && nd == u32(0) ? {
+        sawdot ? { zeros = zeros + u32(1) }
+      } | {
+        !sawdot ? { whole = whole + u32(1) }
+        nd < DEC_DIGITS ? { digits[nd] = c; nd = nd + u32(1) } | c != u8(48) ? { meta[3] = u32(1) }
+      }
       i = i + u32(1)
     } | { scanning = false }
   }
-  !sawdot ? { dp = i32_bits_u32(nd) }
+  eneg: Bool = false
+  e: u64 = u64(0)
   !bad && sawdigits && i < n && (src[i] == u8(101) || src[i] == u8(69)) ? {
     i = i + u32(1)
-    esign: i32 = i32(1)
-    i < n && src[i] == u8(43) ? { i = i + u32(1) }
-    i < n && src[i] == u8(45) ? { i = i + u32(1); esign = i32(-1) }
+    i < n && src[i] == u8(43) ? { i = i + u32(1) } | i < n && src[i] == u8(45) ? { i = i + u32(1); eneg = true }
     i >= n || src[i] < u8(48) || src[i] > u8(57) ? { bad = true } | {
-      e: i32 = i32(0)
       while i < n && src[i] >= u8(48) && src[i] <= u8(57) {
-        e < i32(10000) ? { e = e * i32(10) + i32_bits_u32(u32(src[i]) - u32(48)) }
+        e < DEC_EXP_LIMIT ? { e = e * u64(10) + u64(src[i]) - u64(48) }
         i = i + u32(1)
       }
-      dp = dp + e * esign
     }
   }
   meta[0] = nd
-  dec_set_dp(meta, dp)
+  dec_set_dp(meta, dec_point(whole, zeros, e, eneg))
   !bad && sawdigits && i == n
 }
 
