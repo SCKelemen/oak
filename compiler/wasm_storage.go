@@ -11,6 +11,8 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
+const maxWasmViewElements = 1<<32 - 1
+
 type linearField struct {
 	name   string
 	offset int
@@ -201,7 +203,12 @@ func (l *optIRLowerer) linearPlace(idx *ast.IndexExpression, r *optir.Region) (o
 		}
 		return fail(refuseOptIR(idx.Token, "unsupported linear-memory field"))
 	}
-	ix, err := l.arrayIndex(idx, r)
+	maxLength := uint64(maxWasmViewElements)
+	obj := base.shape.object
+	if obj != nil && obj.elem != nil {
+		maxLength = uint64(obj.count)
+	}
+	ix, err := l.arrayIndex(idx, r, maxLength)
 	if err != nil {
 		return fail(err)
 	}
@@ -209,7 +216,7 @@ func (l *optIRLowerer) linearPlace(idx *ast.IndexExpression, r *optir.Region) (o
 	var length optir.Value
 	if elem != nil {
 		length = base.leaves[1]
-	} else if obj := base.shape.object; obj != nil && obj.elem != nil {
+	} else if obj != nil && obj.elem != nil {
 		elem = obj.elem
 		length = l.wordConstant(r, idx.Token, obj.count)
 	} else {

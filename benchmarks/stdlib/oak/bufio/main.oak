@@ -1,0 +1,17 @@
+package main
+
+import("bufio")
+
+pub scan: (src: []u8): u64 {
+  at: u32 = 0
+  sum: u64 = 0
+  while at < len(src) {
+    bufio.split_line(src[at:len(src)], true) ? | .Token(line) => {
+      sum = sum * u64(31) + u64(line.end)
+      at = at + line.advance
+    } | _ => { return u64(0) }
+  }
+  sum
+}
+
+main: (): i32 = 0

@@ -131,6 +131,7 @@ var packagePlacements = map[string]placement{
 
 	// Text and data: encoded text, Unicode, codecs and data formats, pure
 	// time values.
+	"bufio":     {layerText, freestanding},
 	"unicode":   {layerText, freestanding},
 	"strings":   {layerText, freestanding},
 	"grapheme":  {layerText, freestanding},

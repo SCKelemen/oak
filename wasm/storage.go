@@ -273,35 +273,30 @@ func (f *function) storageOp(b *binary, op optir.Operation, functions map[string
 	return nil
 }
 
+type vectorSignature struct {
+	code   byte
+	result optir.Type
+	args   []optir.Type
+}
+
+var byteVectorInstructions = map[string]vectorSignature{
+	"load_u8x16":  {0, "v128", []optir.Type{"u32", "u32", "u32"}},
+	"store_u8x16": {11, "()", []optir.Type{"u32", "u32", "u32", "v128"}},
+	"tbl_u8x16":   {14, "v128", []optir.Type{"v128", "v128"}},
+	"splat_u8x16": {15, "v128", []optir.Type{"u8"}},
+	"and_u8x16":   {78, "v128", []optir.Type{"v128", "v128"}},
+	"or_u8x16":    {80, "v128", []optir.Type{"v128", "v128"}},
+	"any_u8x16":   {83, "Bool", []optir.Type{"v128"}},
+	"shr_u8x16":   {109, "v128", []optir.Type{"v128", "u32"}},
+}
+
 func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*function) error {
 	if len(op.Attributes) != 1 {
 		return fmt.Errorf("missing vector operation")
 	}
 	name := op.Attributes[0].Value
-	type vecSig struct {
-		code   byte
-		result optir.Type
-		args   []optir.Type
-	}
-	sig := vecSig{}
-	switch name {
-	case "load_u8x16":
-		sig = vecSig{0, "v128", []optir.Type{"u32", "u32", "u32"}}
-	case "store_u8x16":
-		sig = vecSig{11, "()", []optir.Type{"u32", "u32", "u32", "v128"}}
-	case "tbl_u8x16":
-		sig = vecSig{14, "v128", []optir.Type{"v128", "v128"}}
-	case "splat_u8x16":
-		sig = vecSig{15, "v128", []optir.Type{"u8"}}
-	case "and_u8x16":
-		sig = vecSig{78, "v128", []optir.Type{"v128", "v128"}}
-	case "or_u8x16":
-		sig = vecSig{80, "v128", []optir.Type{"v128", "v128"}}
-	case "any_u8x16":
-		sig = vecSig{83, "Bool", []optir.Type{"v128"}}
-	case "shr_u8x16":
-		sig = vecSig{109, "v128", []optir.Type{"v128", "u32"}}
-	default:
+	sig, ok := byteVectorInstructions[name]
+	if !ok {
 		return fmt.Errorf("unsupported vector operation %s", name)
 	}
 	if !f.signature(op, sig.result, sig.args...) {

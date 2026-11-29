@@ -33,7 +33,7 @@ func cmpLiteral[T cmpMachineInt](name string, value, lowest T) string {
 	return fmt.Sprintf("%s(%d)", name, value)
 }
 
-// cmpBoundaryChecks emits one function asserting compare, minimum, maximum,
+// cmpBoundaryChecks emits one function asserting compare, min, max,
 // and clamp over every pair (and every triple of the clamp subset) of a
 // type's boundary values against Go's results.
 func cmpBoundaryChecks[T cmpMachineInt](src *strings.Builder, name string, lowest T, values, clampValues []T) {
@@ -42,7 +42,7 @@ func cmpBoundaryChecks[T cmpMachineInt](src *strings.Builder, name string, lowes
 	for _, a := range values {
 		for _, b := range values {
 			fmt.Fprintf(src, "  assert(code(cmp.compare(%s, %s)) == u32(%d))\n", lit(a), lit(b), cmpOrderingCode(cmp.Compare(a, b)))
-			fmt.Fprintf(src, "  assert(cmp.minimum(%s, %s) == %s && cmp.maximum(%s, %s) == %s)\n", lit(a), lit(b), lit(min(a, b)), lit(a), lit(b), lit(max(a, b)))
+			fmt.Fprintf(src, "  assert(cmp.min(%s, %s) == %s && cmp.max(%s, %s) == %s)\n", lit(a), lit(b), lit(min(a, b)), lit(a), lit(b), lit(max(a, b)))
 		}
 	}
 	for _, x := range clampValues {
@@ -55,7 +55,7 @@ func cmpBoundaryChecks[T cmpMachineInt](src *strings.Builder, name string, lowes
 	src.WriteString("}\n\n")
 }
 
-// cmpExhaustive8 folds compare, minimum, maximum, and clamp over every pair
+// cmpExhaustive8 folds compare, min, max, and clamp over every pair
 // of an 8-bit type (clamp against five upper bounds) into one checksum.
 func cmpExhaustive8[T ~uint8 | ~int8](highs [5]T) uint32 {
 	var sum uint32
@@ -376,12 +376,12 @@ check_ordering: (): () {
       assert(code(order) == code(cmp.compare(a, b)))
       assert(code(order) == code(cmp.reverse(cmp.compare(y, x))))
       assert(cmp.is_equal(order) == (x == y) && cmp.is_less(order) == (x < y) && cmp.is_greater(order) == (x > y))
-      assert(cmp.minimum(x, y) == cmp.minimum(y, x) && cmp.maximum(x, y) == cmp.maximum(y, x))
-      assert(cmp.minimum(x, y) <= cmp.maximum(x, y))
-      assert(cmp.maximum(x, cmp.minimum(x, y)) == x && cmp.minimum(x, cmp.maximum(x, y)) == x)
+      assert(cmp.min(x, y) == cmp.min(y, x) && cmp.max(x, y) == cmp.max(y, x))
+      assert(cmp.min(x, y) <= cmp.max(x, y))
+      assert(cmp.max(x, cmp.min(x, y)) == x && cmp.min(x, cmp.max(x, y)) == x)
       unsigned_sum = unsigned_sum * u32(31) + code(order)
-      unsigned_sum = unsigned_sum * u32(31) + u32(cmp.minimum(x, y))
-      unsigned_sum = unsigned_sum * u32(31) + u32(cmp.maximum(x, y))
+      unsigned_sum = unsigned_sum * u32(31) + u32(cmp.min(x, y))
+      unsigned_sum = unsigned_sum * u32(31) + u32(cmp.max(x, y))
       unsigned_sum = unsigned_sum * u32(31) + u32(cmp.clamp(x, y, u8(%d)))
       unsigned_sum = unsigned_sum * u32(31) + u32(cmp.clamp(x, y, u8(%d)))
       unsigned_sum = unsigned_sum * u32(31) + u32(cmp.clamp(x, y, u8(%d)))
@@ -393,12 +393,12 @@ check_ordering: (): () {
       signed: Ordering = cmp.compare(s, t)
       assert(code(signed) == code(cmp.reverse(cmp.compare(t, s))))
       assert(cmp.is_equal(signed) == (s == t) && cmp.is_less(signed) == (s < t) && cmp.is_greater(signed) == (s > t))
-      assert(cmp.minimum(s, t) == cmp.minimum(t, s) && cmp.maximum(s, t) == cmp.maximum(t, s))
-      assert(cmp.minimum(s, t) <= cmp.maximum(s, t))
-      assert(cmp.maximum(s, cmp.minimum(s, t)) == s && cmp.minimum(s, cmp.maximum(s, t)) == s)
+      assert(cmp.min(s, t) == cmp.min(t, s) && cmp.max(s, t) == cmp.max(t, s))
+      assert(cmp.min(s, t) <= cmp.max(s, t))
+      assert(cmp.max(s, cmp.min(s, t)) == s && cmp.min(s, cmp.max(s, t)) == s)
       signed_sum = signed_sum * u32(31) + code(signed)
-      signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.minimum(s, t)))
-      signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.maximum(s, t)))
+      signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.min(s, t)))
+      signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.max(s, t)))
       signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.clamp(s, t, %s)))
       signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.clamp(s, t, %s)))
       signed_sum = signed_sum * u32(31) + u32(u8_bits_i8(cmp.clamp(s, t, %s)))
@@ -442,7 +442,7 @@ check_wide_and_intrinsics: (): () {
   top: u128 = u128(18446744073709551615) * u128(18446744073709551615)
   word: u128 = u128(18446744073709551615)
   assert(cmp.is_greater(cmp.compare(top, word)) && cmp.is_less(cmp.compare(word, top)) && cmp.is_equal(cmp.compare(top, top)))
-  assert(cmp.minimum(top, word) == word && cmp.maximum(top, word) == top && cmp.clamp(top, u128(0), word) == word)
+  assert(cmp.min(top, word) == word && cmp.max(top, word) == top && cmp.clamp(top, u128(0), word) == word)
   negative_zero: f64 = -0.0
   zero: f64 = 0.0
   assert(u64_bits_f64(min(zero, negative_zero)) == u64_bits_f64(negative_zero))
@@ -581,8 +581,8 @@ main: (): i32 {
 func TestE2EStdlibCmpRejectsFloatOperands(t *testing.T) {
 	for _, call := range []string{
 		"cmp.is_less(cmp.compare(x, y))",
-		"cmp.minimum(x, y) == x",
-		"cmp.maximum(x, y) == x",
+		"cmp.min(x, y) == x",
+		"cmp.max(x, y) == x",
 		"cmp.clamp(x, y, y) == x",
 	} {
 		for _, width := range []string{"f32", "f64"} {

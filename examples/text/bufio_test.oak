@@ -1,0 +1,87 @@
+package main
+
+import(testing)
+import("bufio")
+import("bytes")
+
+token_is: (result: bufio.Split, end: u32, advance: u32): Bool =
+  result ? | .Token(line) => line.end == end && line.advance == advance | _ => false
+
+TestBufioLines: (): () {
+  src: []u8 = str_bytes("first\r\n\nlast")
+  first: bufio.Split = bufio.split_line(src, false)
+  first ? | .Token(line) => {
+    test_check(bytes.equal(src[u32(0):line.end], str_bytes("first")), u32(420))
+    rest: []u8 = src[line.advance:len(src)]
+    test_check(token_is(bufio.split_line(rest, true), u32(0), u32(1)), u32(421))
+  } | _ => { test_check(false, u32(420)) }
+  test_check(token_is(bufio.split_line(str_bytes("last"), true), u32(4), u32(4)), u32(422))
+  test_check(token_is(bufio.split_line(str_bytes("\r"), true), u32(0), u32(1)), u32(423))
+  test_check(token_is(bufio.split_line(str_bytes("\r\r\n"), true), u32(1), u32(3)), u32(424))
+  ended: Bool = bufio.split_line(str_bytes(""), true) ? | .End => true | _ => false
+  test_check(ended, u32(425))
+  pending: bufio.Split = bufio.split_line(str_bytes("abc\r"), false)
+  pending ? | .NeedMore(cursor) => {
+    test_check(token_is(bufio.resume_line(str_bytes("abc\r\n"), cursor, false), u32(3), u32(5)), u32(426))
+    test_check(token_is(bufio.resume_line(str_bytes("\nx"), cursor, true), u32(0), u32(1)), u32(427))
+  } | _ => { test_check(false, u32(426)) }
+}
+
+TestBufioLongLine: (): () {
+  data: [65537]u8
+  data[65535] = u8(13)
+  data[65536] = u8(10)
+  src: []u8 = view(&data)
+  bufio.split_line(src[u32(0):u32(65536)], false) ? | .NeedMore(cursor) => {
+    test_check(token_is(bufio.resume_line(src, cursor, true), u32(65535), u32(65537)), u32(430))
+  } | _ => { test_check(false, u32(430)) }
+}
+
+PropertyBufioLineBounds: (src: []u8): () {
+  at: u32 = 0
+  while at < len(src) && src[at] != u8(10) { at = at + u32(1) }
+  end: u32 = at > u32(0) && src[at-u32(1)] == u8(13) ? at-u32(1) | at
+  result: bufio.Split = bufio.split_line(src, true)
+  at < len(src) ? { test_check(token_is(result, end, at+u32(1)), u32(431)) } |
+  len(src) > u32(0) ? { test_check(token_is(result, end, at), u32(432)) } | {
+    empty: Bool = result ? | .End => true | _ => false
+    test_check(empty, u32(433))
+  }
+}
+
+// Deliver short reads and an empty non-EOF poll between reads. Compare every
+// token with splitting the complete input, including its consumed delimiter.
+chunked_lines: (src: []u8, schedule: []u8): Bool {
+  start: u32 = 0
+  available: u32 = 0
+  step: u32 = 0
+  result: bufio.Split = bufio.split_line(src[u32(0):u32(0)], false)
+  while true {
+    current: bufio.Split = result
+    current ? | .NeedMore(cursor) => {
+      pending: []u8 = src[start:available]
+      still_waiting: Bool = bufio.resume_line(pending, cursor, false) ? | .NeedMore(c) => true | _ => false
+      !still_waiting ? { return false }
+      width: u32 = len(schedule) == u32(0) ? u32(1) | u32(1) + u32(schedule[step % len(schedule)]) % u32(16)
+      n: u32 = width < len(src) - available ? width | len(src) - available
+      available = available + n
+      step = step + u32(1)
+      result = bufio.resume_line(src[start:available], cursor, available == len(src))
+    } | .Token(line) => {
+      whole: bufio.Split = bufio.split_line(src[start:len(src)], true)
+      line.advance == u32(0) || line.advance > available - start || !token_is(whole, line.end, line.advance) ? { return false }
+      start = start + line.advance
+      result = bufio.split_line(src[start:available], available == len(src))
+    } | .End => { return start == len(src) }
+  }
+  false
+}
+
+SimBufioShortReads: (tape: []u8): () {
+  src: []u8 = str_bytes("\n\r\nfirst\r\nsecond\rthird\n0123456789012345678901234567890123456789\r")
+  test_check(chunked_lines(src, tape), u32(428))
+}
+
+FuzzBufioLines: (data: []u8): () {
+  test_check(chunked_lines(data, data), u32(429))
+}
