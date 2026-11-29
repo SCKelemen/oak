@@ -974,12 +974,7 @@ func runOakClausesWithin(problem asm.Problem, budget int) (OakClauseRun, error) 
 	if err != nil {
 		return OakClauseRun{}, err
 	}
-	clauseWords := uint32(problem.Terms)*6144 + 65536
-	words := append([]uint32{uint32(len(problem.Words)), uint32(asm.NodeBudget), clauseWords, uint32(budget)}, problem.Words...)
-	encoded := make([]byte, 4*len(words))
-	for i, w := range words {
-		binary.LittleEndian.PutUint32(encoded[4*i:], w)
-	}
+	encoded := encodeOakClauseProblem(problem, budget)
 	recordFile, err := os.CreateTemp("", "oak-record-")
 	if err != nil {
 		return OakClauseRun{}, err
@@ -995,6 +990,20 @@ func runOakClausesWithin(problem asm.Problem, budget int) (OakClauseRun, error) 
 	if err != nil {
 		return OakClauseRun{}, fmt.Errorf("oak clause engine: %v", err)
 	}
+	return parseOakClauseOutput(out, recordPath)
+}
+
+func encodeOakClauseProblem(problem asm.Problem, budget int) []byte {
+	clauseWords := uint32(problem.Terms)*6144 + 65536
+	words := append([]uint32{uint32(len(problem.Words)), uint32(asm.NodeBudget), clauseWords, uint32(budget)}, problem.Words...)
+	encoded := make([]byte, 4*len(words))
+	for i, w := range words {
+		binary.LittleEndian.PutUint32(encoded[4*i:], w)
+	}
+	return encoded
+}
+
+func parseOakClauseOutput(out []byte, recordPath string) (OakClauseRun, error) {
 	result := OakClauseRun{Inputs: map[int]uint32{}}
 	var formula, rest strings.Builder
 	scanner := bufio.NewScanner(bytes.NewReader(out))

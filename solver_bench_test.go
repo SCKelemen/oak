@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
 )
 
@@ -139,6 +140,85 @@ func BenchmarkOakSAT(b *testing.B) {
 		}
 	}
 	benchmarkSAT(b, solver, false)
+}
+
+// Measure the prebuilt Oak clause engine through the production protocol.
+// Check a reference record with both checkers and require identical stdout
+// and certificate bytes on every timed run.
+func BenchmarkOakClauseEngine(b *testing.B) {
+	solver := os.Getenv("OAK_SAT_BENCH_BINARY")
+	if solver == "" {
+		var err error
+		solver, err = oakSolverBinary()
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ file, theorem string }{
+		{"layout", "align_up_minimal_8"},
+		{"lattice", "is_subtype_complete"},
+		{"lattice", "is_subtype_sound"},
+		{"extents", "subtraction_under_bounds"},
+		{"extents", "offset_under_bound"},
+	} {
+		b.Run(tc.theorem, func(b *testing.B) {
+			path := filepath.Join("spec", "oak", tc.file+".oak")
+			source, err := os.ReadFile(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			model, err := compiler.New().WithSource(path, string(source)).SemanticModel().Get()
+			if err != nil {
+				b.Fatal(err)
+			}
+			problem, reason, err := prove.ProblemFor(model, tc.theorem, "interleaved", asm.NodeBudget)
+			if err != nil || reason != "" {
+				b.Fatalf("problem lowering: %v %s", err, reason)
+			}
+			input := encodeOakClauseProblem(problem, OakSATBudget)
+			record := filepath.Join(b.TempDir(), "proof")
+			run := func() ([]byte, time.Duration) {
+				cmd := exec.CommandContext(b.Context(), solver)
+				cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+record)
+				cmd.Stdin = bytes.NewReader(input)
+				out, err := cmd.Output()
+				if err != nil {
+					b.Fatal(err)
+				}
+				return out, cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+			}
+			wantOut, _ := run()
+			ref, err := parseOakClauseOutput(wantOut, record)
+			if err != nil || !ref.Outcome.Unsatisfiable || !ref.Checked || ref.OakCheck.Status != 0 {
+				b.Fatalf("Oak certificate check: %v, verdict %+v", err, ref.OakCheck)
+			}
+			checked, err := prove.CheckLRATWordsAgainst(ref.Formula, ref.Record)
+			if err != nil || checked.Additions != ref.OakCheck.Additions || checked.Deletions != ref.OakCheck.Deletions {
+				b.Fatalf("independent certificate check: %v, counts %+v", err, checked)
+			}
+			wantRecord, err := os.ReadFile(record)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var cpu time.Duration
+			for b.Loop() {
+				b.StopTimer()
+				if err := os.Truncate(record, 0); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				out, elapsed := run()
+				b.StopTimer()
+				cpu += elapsed
+				got, err := os.ReadFile(record)
+				if err != nil || !bytes.Equal(got, wantRecord) || !bytes.Equal(out, wantOut) {
+					b.Fatalf("solver output or record changed: %v", err)
+				}
+				b.StartTimer()
+			}
+			b.ReportMetric(float64(cpu.Nanoseconds())/float64(b.N), "solver-cpu-ns/op")
+		})
+	}
 }
 
 func BenchmarkCaDiCaLSAT(b *testing.B) {
