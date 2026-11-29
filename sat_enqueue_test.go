@@ -12,10 +12,10 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 )
 
-// The propagation root includes sat_enqueue, sat_lit_true, sat_state and sat_set.
+// Propagation and both record writers share SatLayout, sat_state and sat_set.
 func TestOakSATPropagationExtraction(t *testing.T) {
 	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate"}).Get()
+		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate", "sat_record_word", "sat_record_words"}).Get()
 	if err != nil {
 		t.Fatal(err)
 	}

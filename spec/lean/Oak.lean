@@ -366,6 +366,7 @@ import Oak.ClauseAgreement
 import Oak.SATModel
 import Oak.SATModelSoundness
 import Oak.SATEnqueue
+import Oak.SATRecordCopy
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists

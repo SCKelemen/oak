@@ -56,6 +56,12 @@ def ST_QHEAD : UInt32 := (4 : UInt32)
 
 def ST_LEVEL : UInt32 := (5 : UInt32)
 
+def ST_RECORD_USED : UInt32 := (26 : UInt32)
+
+def ST_RECORD_ON : UInt32 := (27 : UInt32)
+
+def ST_RECORD_OVERFLOW : UInt32 := (30 : UInt32)
+
 def ST_WATCH_VISITS : UInt32 := (36 : UInt32)
 
 def ST_BLOCK_HITS : UInt32 := (37 : UInt32)
@@ -190,5 +196,43 @@ def sat_propagate (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (UI
   let (r9, mem) ← sat_set l mem ST_WATCH_VISITS visits fuel
   let (r10, mem) ← sat_set l mem ST_BLOCK_HITS hits fuel
   pure (conflict, mem)
+
+def sat_record_word (l : SatLayout) (mem : Array UInt32) (w : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_RECORD_USED fuel
+  let used : UInt32 := r1
+  let mem ← (if (decide (used < l.record_cap)) then (do
+      let mem := mem.setIfInBounds (l.record_at + used).toNat w
+      let (r2, mem) ← sat_set l mem ST_RECORD_USED (used + (1 : UInt32)) fuel
+      pure mem)
+    else (do
+      let (r3, mem) ← sat_set l mem ST_RECORD_ON (0 : UInt32) fuel
+      let (r4, mem) ← sat_set l mem ST_RECORD_OVERFLOW (1 : UInt32) fuel
+      pure mem))
+  pure ((), mem)
+
+def sat_record_words.loop1 (l : SatLayout) (mem : Array UInt32) (source : UInt32) (used : UInt32) (take : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < take)) then do
+      let mem := mem.setIfInBounds ((l.record_at + used) + j).toNat (mem.getD (source + j).toNat (0 : UInt32))
+      let j := (j + (1 : UInt32))
+      sat_record_words.loop1 l mem source used take j fuel
+    else pure (mem, j)
+
+def sat_record_words (l : SatLayout) (mem : Array UInt32) (source : UInt32) (count : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_RECORD_USED fuel
+  let used : UInt32 := r1
+  let room : UInt32 := (if (decide (used < l.record_cap)) then (l.record_cap - used) else (0 : UInt32))
+  let take : UInt32 := (if (decide (count < room)) then count else room)
+  let j : UInt32 := (0 : UInt32)
+  let (mem, j) ← sat_record_words.loop1 l mem source used take j fuel
+  let (r2, mem) ← sat_set l mem ST_RECORD_USED (used + take) fuel
+  let mem ← (if (decide (take < count)) then (do
+      let (r3, mem) ← sat_set l mem ST_RECORD_ON (0 : UInt32) fuel
+      let (r4, mem) ← sat_set l mem ST_RECORD_OVERFLOW (1 : UInt32) fuel
+      pure mem)
+    else (do
+      pure mem))
+  pure ((), mem)
 
 end Oak.SATPropagation
