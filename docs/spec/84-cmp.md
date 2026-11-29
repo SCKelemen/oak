@@ -211,8 +211,8 @@ integer and pattern-level operations; `total_f32`, `total_f64`, and
 `compare[u128]` requires a C compiler with a 128-bit integer, as `u128`
 itself does.
 
-Through the C backend at `-O2` on AArch64, each operation is straight-line
-and branch-free, and consuming an `Ordering` immediately after producing it
+Through the C backend with clang at `-O2` on AArch64, each operation is
+straight-line and branch-free, and consuming an `Ordering` immediately after producing it
 leaves no `Ordering` value behind:
 
 | Source | Instructions |
@@ -224,6 +224,10 @@ leaves no `Ordering` value behind:
 | `cmp.clamp(x, low, high)` | `cmp; csel; cmp; csel` |
 | `cmp.compare(a, b) ?` with three constant arms | `cmp; csel; csel`, after loading the constants |
 | `cmp.is_less(cmp.total_f64(a, b))` | two `fmov; eor; cmp; csel` keys, then `cmp; cset` |
+
+`compiler/e2e_stdlib_cmp_codegen_test.go` holds the shape: on an AArch64 host
+with clang, each row must contain a conditional select or set and no branch
+or call. Other compilers and targets are not measured.
 
 A target-specific realization must return the same values for every input.
 None is needed for the present operations.
