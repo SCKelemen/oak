@@ -19,12 +19,8 @@ terminates at the first high byte or the view end. The error offset is the
 view length for every ASCII suffix and every start at or past the end.
 Both public scans have the specified empty-input results.
 
-What is not proved here: the composition, that `utf8_sequence_width` is
-nonzero exactly on the well-formed sequences of `Oak.Utf8Validity.Seq` for
-all four-byte inputs, and that `first_error_at` and `count` therefore accept
-exactly the valid streams.
-The vector validator has that theorem (`Oak.Utf8Blocks.program_valid`); the
-scalar scans are held to it by differential tests, not by proof.
+The full kernel theorem is `sequence_width_spec` in `Utf8SequenceLaws.lean`.
+It compares the returned width with `Oak.Utf8Validity.Seq` on every byte window.
 -/
 
 set_option maxRecDepth 65536
