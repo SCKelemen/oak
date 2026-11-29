@@ -638,7 +638,7 @@ func (lo *oakLowering) spanAssignment(s *ast.IndexAssignmentStatement) (name str
 // (the store is dominated by a length guard); the verifier records which
 // element takes which value.
 func (lo *oakLowering) assignSpanElement(name string, contract spanContract, s *ast.IndexAssignmentStatement) (string, bool) {
-	index, reason, ok := lo.lower(s.Target.Index, 32)
+	index, reason, ok := lo.rawElementIndex(s.Target.Index)
 	if !ok {
 		return reason, false
 	}
@@ -646,6 +646,7 @@ func (lo *oakLowering) assignSpanElement(name string, contract spanContract, s *
 	if !ok {
 		return reason, false
 	}
+	index = lo.narrowElementIndex(index)
 	root := lo.spanRoot(name)
 	if lo.concrete != nil || lo.trapDomainTracked {
 		// Past the span's own length: Oak traps on this input (noted by

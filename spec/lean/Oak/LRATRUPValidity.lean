@@ -8,6 +8,40 @@ validity from acceptance; it is not a precondition on the incoming target.
 
 namespace Oak.LRATRUP
 
+/-- A tautological target still requires every supplied hint to name a live clause. -/
+theorem settled_hints_live (fuel : Nat) (words : Array UInt32) (at_ n : UInt32)
+    (starts lengths : Array UInt32) (alive : Array UInt8) (store trail : Array UInt32)
+    (assign : Array UInt8) (max_id used h : UInt32)
+    (assign' : Array UInt8) (trail' : Array UInt32) (q' : Bool) (used' h' : UInt32)
+    (run : lrat_rup.loop2 words at_ n starts lengths alive store assign trail max_id
+      LRAT_ACCEPTED true used h fuel = some (assign', trail', LRAT_ACCEPTED, q', used', h')) :
+    ∀ j : UInt32, h ≤ j → j < n →
+      let id := words.getD (at_ + j).toNat 0
+      id ≤ max_id ∧ 0 < id ∧ alive.getD id.toNat 0 ≠ 0 := by
+  induction fuel generalizing h with
+  | zero => simp [lrat_rup.loop2] at run
+  | succ fuel ih =>
+    intro j lower upper
+    have enter : h < n := UInt32.lt_iff_toNat_lt.mpr (Nat.lt_of_le_of_lt (UInt32.le_iff_toNat_le.mp lower) (UInt32.lt_iff_toNat_lt.mp upper))
+    generalize hid : words.getD (at_ + h).toNat 0 = id at *
+    by_cases live : id ≤ max_id ∧ 0 < id ∧ alive.getD id.toNat 0 ≠ 0
+    · have valid : ((decide (id ≤ max_id) && decide (id > 0)) && (alive.getD id.toNat 0 != 0)) = true := by
+        simpa [and_assoc] using live
+      simp only [lrat_rup.loop2, enter, decide_true, beq_self_eq_true, Bool.and_self,
+        ite_true, hid, valid, bind, Option.bind, Option.pure_def] at run
+      by_cases first : j = h
+      · simpa only [first, hid] using live
+      · apply ih (h + 1) run j _ upper
+        rw [UInt32.le_iff_toNat_le, counter_succ h n enter]
+        have := UInt32.le_iff_toNat_le.mp lower
+        have unequal : j.toNat ≠ h.toNat := fun eq => first (UInt32.toNat_inj.mp eq)
+        omega
+    · have invalid : ((decide (id ≤ max_id) && decide (id > 0)) && (alive.getD id.toNat 0 != 0)) = false := by
+        simpa [and_assoc] using live
+      simp only [lrat_rup.loop2, enter, decide_true, beq_self_eq_true, Bool.and_self,
+        ite_true, hid, invalid, Bool.false_eq_true, ite_false, bind, Option.bind, Option.pure_def] at run
+      cases fuel <;> simp [lrat_rup.loop2, LRAT_NOT_LIVE, LRAT_ACCEPTED] at run
+
 theorem target_valid (fuel : Nat) (words : Array UInt32)
     (target_at target_n variables : UInt32) (assign : Array UInt8) (trail : Array UInt32)
     (status : UInt32) (settled : Bool) (used i : UInt32)

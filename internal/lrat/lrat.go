@@ -43,30 +43,37 @@ func ParseDIMACS(text string) (int, []Clause, error) {
 	variables, declared := 0, -1
 	var clauses []Clause
 	var current Clause
-	for lineNumber, line := range strings.Split(text, "\n") {
-		words := strings.Fields(line)
-		if len(words) == 0 || words[0] == "c" {
-			continue
-		}
-		if words[0] == "p" {
-			if declared >= 0 || len(words) != 4 || words[1] != "cnf" {
-				return 0, nil, fmt.Errorf("line %d: malformed DIMACS header", lineNumber+1)
+	lineNumber := 0
+lines:
+	for line := range strings.SplitSeq(text, "\n") {
+		lineNumber++
+		first := true
+		for word := range strings.FieldsSeq(line) {
+			if first {
+				first = false
+				switch word {
+				case "c":
+					continue lines
+				case "p":
+					words := strings.Fields(line)
+					if declared >= 0 || len(words) != 4 || words[1] != "cnf" {
+						return 0, nil, fmt.Errorf("line %d: malformed DIMACS header", lineNumber)
+					}
+					n, err1 := strconv.Atoi(words[2])
+					m, err2 := strconv.Atoi(words[3])
+					if err1 != nil || err2 != nil || n < 0 || m < 0 {
+						return 0, nil, fmt.Errorf("line %d: malformed DIMACS header", lineNumber)
+					}
+					variables, declared = n, m
+					continue lines
+				}
+				if declared < 0 {
+					return 0, nil, fmt.Errorf("line %d: clauses before the header", lineNumber)
+				}
 			}
-			n, err1 := strconv.Atoi(words[2])
-			m, err2 := strconv.Atoi(words[3])
-			if err1 != nil || err2 != nil || n < 0 || m < 0 {
-				return 0, nil, fmt.Errorf("line %d: malformed DIMACS header", lineNumber+1)
-			}
-			variables, declared = n, m
-			continue
-		}
-		if declared < 0 {
-			return 0, nil, fmt.Errorf("line %d: clauses before the header", lineNumber+1)
-		}
-		for _, word := range words {
 			lit, err := strconv.Atoi(word)
 			if err != nil {
-				return 0, nil, fmt.Errorf("line %d: %q is not a literal", lineNumber+1, word)
+				return 0, nil, fmt.Errorf("line %d: %q is not a literal", lineNumber, word)
 			}
 			if lit == 0 {
 				clauses = append(clauses, current)
@@ -74,7 +81,7 @@ func ParseDIMACS(text string) (int, []Clause, error) {
 				continue
 			}
 			if !validLiteral(lit, variables) {
-				return 0, nil, fmt.Errorf("line %d: literal %d names no declared variable", lineNumber+1, lit)
+				return 0, nil, fmt.Errorf("line %d: literal %d names no declared variable", lineNumber, lit)
 			}
 			current = append(current, lit)
 		}
@@ -288,6 +295,13 @@ func rup(db *database, clause Clause, hints []int64, assigned *assignment) error
 	assigned.next()
 	for _, lit := range clause {
 		if assigned.holds(lit) {
+			// The target is tautological. Its hints need no propagation,
+			// but every reference must still name a live RUP clause.
+			for _, id := range hints {
+				if _, alive := db.get(uint64(id)); id <= 0 || !alive {
+					return fmt.Errorf("hint %d is not a live RUP hint", id)
+				}
+			}
 			return nil
 		}
 		assigned.set(-lit)
@@ -344,17 +358,20 @@ func Check(formula, certificate string) (Result, error) {
 	domain := newLiteralDomain(uint64(variables), literalEvidence)
 	db := &database{clauses: make([]Clause, 1, len(clauses)+1), alive: make([]bool, 1, len(clauses)+1)}
 	empty := false
-	for i, source := range clauses {
-		clause := make(Clause, len(source))
-		for j, lit := range source {
-			decoded, ok := domain.text(lit)
-			if !ok {
-				return result, fmt.Errorf("literal %d names no declared variable", lit)
+	for i, clause := range clauses {
+		// ParseDIMACS owns these slices and has validated their literals.
+		// Only a sparse domain needs to rewrite them to compact indices.
+		if domain.compact != nil {
+			for j, lit := range clause {
+				decoded, ok := domain.text(lit)
+				if !ok {
+					return result, fmt.Errorf("literal %d names no declared variable", lit)
+				}
+				clause[j] = decoded
 			}
-			clause[j] = decoded
 		}
 		db.put(uint64(i+1), clause)
-		if len(source) == 0 {
+		if len(clause) == 0 {
 			empty = true
 		}
 	}
