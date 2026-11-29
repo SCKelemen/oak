@@ -148,3 +148,101 @@ pinned Wasmtime binding.
 python -m pip install wasmtime==51.0.0
 python benchmarks/solver/wasmtime_gate.py build/solver.wasm build/solver-fixtures
 ```
+
+## Root assignments in conflict analysis
+
+Conflict analysis now records whether the initial clause, resolution, or
+minimization marked a level-zero assignment. If none did, the backward closure
+has no seed and the forward pass has no root hint to emit. The solver proceeds
+directly to the first non-root assignment. Lean checks both properties in
+`Oak.SolverLaws`. The executable regression exercises an independent root
+chain and a chain required by the proof, with both the Oak and Go LRAT checkers.
+
+| Workload on Apple M5 Max | ARM64 lowering | Before (CPU ms) | After (CPU ms) | Median paired CPU change |
+| --- | --- | ---: | ---: | ---: |
+| 8 pigeons, 7 holes, 4,096 additional fixed variables | Hosted C | 107.06 | 58.33 | −45.7% |
+| Same formula | Oak native conflict analysis and propagation | 145.63 | 71.29 | −50.2% |
+| 8 pigeons, 7 holes, no additional fixed variables | Oak native conflict analysis and propagation | 45.33 | 43.50 | −0.3% |
+| `is_subtype_complete` from `spec/oak/lattice.oak` | Oak native conflict analysis and propagation | 27.99 | 27.24 | −2.7% |
+| `is_subtype_sound` from the same file | Oak native conflict analysis and propagation | 36.48 | 36.13 | −2.9% |
+| `subtraction_under_bounds` from `spec/oak/extents.oak` | Oak native conflict analysis and propagation | 132.23 | 131.81 | −0.1% |
+
+Before and after columns are separate medians. The last column compares the
+two runs within each alternating pair on a shared host. There were 12 pairs
+for hosted C and 16 for Oak native. Each prebuilt solver produced identical
+output on every timed input. The 4,096-root workload improved in all pairs.
+The two subtype obligations improved in 15 and 14 of their 16 pairs.
+
+A separate run used the production clause-engine protocol for the two subtype
+obligations. Each prebuilt solver lowered the expression to clauses in Oak,
+searched, checked its binary LRAT record in Oak, and wrote the record. Across
+32 alternating pairs, `is_subtype_complete` took 40.46 → 38.80 ms median CPU
+(3.2% lower within pairs), and `is_subtype_sound` took 44.92 → 43.90 ms (2.1%
+lower). For every run, both stdout and the binary certificate matched a result
+independently validated against the original clauses. The Oak and Go checkers
+agreed on all 6,747 and 7,714 proof additions, respectively.
+[Inputs, output hashes and paired timings for all three comparisons](root-hints-arm64-2026-11-29.json).
+
+## Clause-engine runtime on specification obligations
+
+The clause engine now initializes the unique table used to intern gates. At the
+normal 2,000,000-node budget this saves writing 64 MiB of diagram-operation
+cache per process. Diagram mode still clears both tables on entry. During
+conflict analysis the solver keeps the variables it resolved at the current
+level and replays their reasons in trail order. Lower-level replay begins at
+the earliest decision level touched by minimization.
+
+On an Apple M5 Max, the following runs started a fresh, prebuilt ARM64 process
+to lower each theorem's expression to clauses, solve it, check the binary LRAT
+record in Oak, and write it. Oak's native backend compiled conflict analysis
+and propagation. The hosted C backend compiled clause initialization and the
+LRAT checker. Each of the five workloads used less CPU in all 32 alternating
+pairs. The independent Go checker accepted each reference record, and every
+timed run reproduced its stdout and certificate byte for byte.
+
+| Specification obligation | Before, median CPU ms | After, median CPU ms | Median change within pairs |
+| --- | ---: | ---: | ---: |
+| Alignment minimality | 11.97 | 7.09 | −38.7% |
+| Subtype completeness | 43.29 | 36.70 | −14.2% |
+| Subtype soundness | 50.04 | 42.87 | −13.2% |
+| Subtraction under bounds | 151.91 | 135.98 | −10.8% |
+| Offset under bound | 130.53 | 117.07 | −10.5% |
+
+Peak resident memory for subtype completeness fell from 93.77 to 29.81 MiB
+over eight separate pairs. The hosted C build also improved on all five
+obligations, with median paired CPU reductions of 10.0–39.9%. Timing just the
+LRAT checker in a reused workspace showed 7.5% and 10.2% less CPU on the two
+subtype records. Standalone SAT inputs bypass clause initialization and their
+changes were smaller. [Paired samples, memory measurements and hashes](clause-engine-arm64-2026-11-29.json).
+
+Run the benchmark from the repository root. Set `OAK_SAT_BENCH_BINARY` to a
+prebuilt solver to compare different revisions. The default builds the hosted
+solver before timing. The `solver-cpu-ns/op` column measures the child process.
+
+```sh
+go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
+```
+
+### Gate table growth on ARM64
+
+The clause engine starts with at most 8,192 active hash slots and doubles
+the table at half occupancy. The node budget still determines the reservation.
+On the Apple M5 Max, all five proof records were byte-identical across builds.
+The table below gives the median percentage change within 26 alternating CPU
+pairs at the same four-function native selection used above.
+
+| Proof | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: |
+| Alignment minimality | 16.2% | 26/26 |
+| Subtype completeness | 2.8% | 21/26 |
+| Subtype soundness | 2.6% | 22/26 |
+| Subtraction under bounds | 0.4% | 14/26 |
+| Offset under bound | 1.3% | 19/26 |
+
+Over eight separate pairs, median peak RSS fell from 29.75 to 13.80 MiB on
+subtype completeness, from 18.48 to 2.50 MiB on alignment and from 24.21
+to 8.25 MiB on subtraction. The arithmetic timing differences were small on
+this shared host. Lowering generated inputs with 4,000 to 68,000 XOR gates
+took 23–30% less CPU, including runs that grew the table several times.
+Use the clause benchmark above to repeat the specification workload.
+[Raw CPU pairs, peak RSS, inputs and binary hashes](gate-table-arm64-2026-11-29.json).

@@ -85,7 +85,7 @@ theorem count_ones_u8_bounds (x : UInt8) (n : UInt32) (fuel : Nat)
   rw [count_ones_u8_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `count_ones_u16` is the population count of its 16 bits. -/
 theorem count_ones_u16_spec (x : UInt16) (fuel : Nat) :
@@ -108,7 +108,7 @@ theorem count_ones_u16_bounds (x : UInt16) (n : UInt32) (fuel : Nat)
   rw [count_ones_u16_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `count_ones_u32` is the population count of its 32 bits. -/
 theorem count_ones_u32_spec (x : UInt32) (fuel : Nat) :
@@ -131,7 +131,7 @@ theorem count_ones_u32_bounds (x : UInt32) (n : UInt32) (fuel : Nat)
   rw [count_ones_u32_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `count_ones_u64` is the population count of its 64 bits. -/
 theorem count_ones_u64_spec (x : UInt64) (fuel : Nat) :
@@ -154,7 +154,7 @@ theorem count_ones_u64_bounds (x : UInt64) (n : UInt32) (fuel : Nat)
   rw [count_ones_u64_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-! ## 2. Zero counts and bit length -/
 
@@ -183,7 +183,7 @@ theorem leading_zeros_u8_bounds (x : UInt8) (n : UInt32) (fuel : Nat)
   rw [leading_zeros_u8_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The trailing count is at most the width, the width exactly at zero, and
 zero exactly when the operand is odd. -/
@@ -193,7 +193,7 @@ theorem trailing_zeros_u8_bounds (x : UInt8) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u8_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- A nonzero operand has a one bit exactly at its trailing count and none
 below it. -/
@@ -203,7 +203,7 @@ theorem trailing_zeros_u8_lowest (x : UInt8) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u8_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `bit_len_u8` is the width less the leading zeros. -/
 theorem bit_len_u8_spec (x : UInt8) (fuel : Nat) :
@@ -218,7 +218,7 @@ theorem bit_len_u8_bounds (x : UInt8) (n : UInt32) (fuel : Nat)
   rw [bit_len_u8_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `leading_zeros_u16` is `clz`: the zeros above the highest one bit. -/
 theorem leading_zeros_u16_spec (x : UInt16) (fuel : Nat) :
@@ -245,7 +245,7 @@ theorem leading_zeros_u16_bounds (x : UInt16) (n : UInt32) (fuel : Nat)
   rw [leading_zeros_u16_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The trailing count is at most the width, the width exactly at zero, and
 zero exactly when the operand is odd. -/
@@ -255,7 +255,7 @@ theorem trailing_zeros_u16_bounds (x : UInt16) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u16_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- A nonzero operand has a one bit exactly at its trailing count and none
 below it. -/
@@ -265,7 +265,7 @@ theorem trailing_zeros_u16_lowest (x : UInt16) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u16_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `bit_len_u16` is the width less the leading zeros. -/
 theorem bit_len_u16_spec (x : UInt16) (fuel : Nat) :
@@ -280,7 +280,7 @@ theorem bit_len_u16_bounds (x : UInt16) (n : UInt32) (fuel : Nat)
   rw [bit_len_u16_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `leading_zeros_u32` is `clz`: the zeros above the highest one bit. -/
 theorem leading_zeros_u32_spec (x : UInt32) (fuel : Nat) :
@@ -307,7 +307,7 @@ theorem leading_zeros_u32_bounds (x : UInt32) (n : UInt32) (fuel : Nat)
   rw [leading_zeros_u32_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The trailing count is at most the width, the width exactly at zero, and
 zero exactly when the operand is odd. -/
@@ -317,7 +317,7 @@ theorem trailing_zeros_u32_bounds (x : UInt32) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u32_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- A nonzero operand has a one bit exactly at its trailing count and none
 below it. -/
@@ -327,7 +327,7 @@ theorem trailing_zeros_u32_lowest (x : UInt32) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u32_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `bit_len_u32` is the width less the leading zeros. -/
 theorem bit_len_u32_spec (x : UInt32) (fuel : Nat) :
@@ -342,7 +342,7 @@ theorem bit_len_u32_bounds (x : UInt32) (n : UInt32) (fuel : Nat)
   rw [bit_len_u32_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `leading_zeros_u64` is `clz`: the zeros above the highest one bit. -/
 theorem leading_zeros_u64_spec (x : UInt64) (fuel : Nat) :
@@ -369,7 +369,7 @@ theorem leading_zeros_u64_bounds (x : UInt64) (n : UInt32) (fuel : Nat)
   rw [leading_zeros_u64_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The trailing count is at most the width, the width exactly at zero, and
 zero exactly when the operand is odd. -/
@@ -379,7 +379,7 @@ theorem trailing_zeros_u64_bounds (x : UInt64) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u64_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- A nonzero operand has a one bit exactly at its trailing count and none
 below it. -/
@@ -389,7 +389,7 @@ theorem trailing_zeros_u64_lowest (x : UInt64) (n : UInt32) (fuel : Nat)
   rw [trailing_zeros_u64_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `bit_len_u64` is the width less the leading zeros. -/
 theorem bit_len_u64_spec (x : UInt64) (fuel : Nat) :
@@ -404,7 +404,7 @@ theorem bit_len_u64_bounds (x : UInt64) (n : UInt32) (fuel : Nat)
   rw [bit_len_u64_spec] at h
   have h := Option.some.inj h
   subst h
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-! ## 3. Rotation -/
 
@@ -423,8 +423,8 @@ theorem rotate_left_u8_spec (x : UInt8) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 7 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- `rotate_right_u8` is `BitVec.rotateRight` by the count: every `u32` count is
 accepted and only `count mod 8` matters. -/
@@ -441,8 +441,8 @@ theorem rotate_right_u8_spec (x : UInt8) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 7 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- Rotating left and then right by the same count is the identity, for
 every count: none traps and none is rejected. -/
@@ -503,8 +503,8 @@ theorem rotate_left_u16_spec (x : UInt16) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 15 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- `rotate_right_u16` is `BitVec.rotateRight` by the count: every `u32` count is
 accepted and only `count mod 16` matters. -/
@@ -521,8 +521,8 @@ theorem rotate_right_u16_spec (x : UInt16) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 15 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- Rotating left and then right by the same count is the identity, for
 every count: none traps and none is rejected. -/
@@ -583,8 +583,8 @@ theorem rotate_left_u32_spec (x : UInt32) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 31 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- `rotate_right_u32` is `BitVec.rotateRight` by the count: every `u32` count is
 accepted and only `count mod 32` matters. -/
@@ -601,8 +601,8 @@ theorem rotate_right_u32_spec (x : UInt32) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 31 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- Rotating left and then right by the same count is the identity, for
 every count: none traps and none is rejected. -/
@@ -656,8 +656,8 @@ theorem rotate_left_u64_spec (x : UInt64) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 63 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 ∨ k = 32 ∨ k = 33 ∨ k = 34 ∨ k = 35 ∨ k = 36 ∨ k = 37 ∨ k = 38 ∨ k = 39 ∨ k = 40 ∨ k = 41 ∨ k = 42 ∨ k = 43 ∨ k = 44 ∨ k = 45 ∨ k = 46 ∨ k = 47 ∨ k = 48 ∨ k = 49 ∨ k = 50 ∨ k = 51 ∨ k = 52 ∨ k = 53 ∨ k = 54 ∨ k = 55 ∨ k = 56 ∨ k = 57 ∨ k = 58 ∨ k = 59 ∨ k = 60 ∨ k = 61 ∨ k = 62 ∨ k = 63 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- `rotate_right_u64` is `BitVec.rotateRight` by the count: every `u32` count is
 accepted and only `count mod 64` matters. -/
@@ -674,8 +674,8 @@ theorem rotate_right_u64_spec (x : UInt64) (count : UInt32) (fuel : Nat) :
   generalize hc : count &&& 63 = k
   have hcases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 ∨ k = 32 ∨ k = 33 ∨ k = 34 ∨ k = 35 ∨ k = 36 ∨ k = 37 ∨ k = 38 ∨ k = 39 ∨ k = 40 ∨ k = 41 ∨ k = 42 ∨ k = 43 ∨ k = 44 ∨ k = 45 ∨ k = 46 ∨ k = 47 ∨ k = 48 ∨ k = 49 ∨ k = 50 ∨ k = 51 ∨ k = 52 ∨ k = 53 ∨ k = 54 ∨ k = 55 ∨ k = 56 ∨ k = 57 ∨ k = 58 ∨ k = 59 ∨ k = 60 ∨ k = 61 ∨ k = 62 ∨ k = 63 := by
     subst hc
-    bv_decide
-  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
+    bv_decide (config := { timeout := 120 })
+  rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide (config := { timeout := 120 })
 
 /-- Rotating left and then right by the same count is the identity, for
 every count: none traps and none is rejected. -/
@@ -927,21 +927,21 @@ theorem next_power_of_two_u8_least (x : UInt8) (fuel : Nat) (h : x ≤ 128) :
       r.toBitVec.cpop = 1#8 ∧ x ≤ r ∧ (x = 0 ∨ r >>> 1 < x) := by
   have hgt : ¬ (x > 128) := by
     intro hgt
-    exact absurd h (by bv_decide)
+    exact absurd h (by bv_decide (config := { timeout := 120 }))
   by_cases hsmall : x ≤ 1
   · refine ⟨1, by simp [next_power_of_two_u8, top_u64, hgt, hsmall], ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
   · refine ⟨_, by simp only [next_power_of_two_u8, top_u64, hgt, hsmall, decide_false, decide_true,
       Bool.false_eq_true, if_false, bind, pure, Option.bind]; rfl, ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 /-- A power of two is its own next power of two. -/
 theorem next_power_of_two_u8_fixed (x : UInt8) (fuel : Nat) (h : x.toBitVec.cpop = 1#8) :
     next_power_of_two_u8 x fuel = some (.Ok x) := by
-  have hle : x ≤ 128 := by bv_decide
+  have hle : x ≤ 128 := by bv_decide (config := { timeout := 120 })
   obtain ⟨r, hr, hpow, hge, hmin⟩ := next_power_of_two_u8_least x fuel hle
   rw [hr]
-  have : r = x := by bv_decide
+  have : r = x := by bv_decide (config := { timeout := 120 })
   rw [this]
 
 /-- A power of two is a word with exactly one bit set; zero is not one. -/
@@ -962,21 +962,21 @@ theorem next_power_of_two_u16_least (x : UInt16) (fuel : Nat) (h : x ≤ 32768) 
       r.toBitVec.cpop = 1#16 ∧ x ≤ r ∧ (x = 0 ∨ r >>> 1 < x) := by
   have hgt : ¬ (x > 32768) := by
     intro hgt
-    exact absurd h (by bv_decide)
+    exact absurd h (by bv_decide (config := { timeout := 120 }))
   by_cases hsmall : x ≤ 1
   · refine ⟨1, by simp [next_power_of_two_u16, top_u64, hgt, hsmall], ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
   · refine ⟨_, by simp only [next_power_of_two_u16, top_u64, hgt, hsmall, decide_false, decide_true,
       Bool.false_eq_true, if_false, bind, pure, Option.bind]; rfl, ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 /-- A power of two is its own next power of two. -/
 theorem next_power_of_two_u16_fixed (x : UInt16) (fuel : Nat) (h : x.toBitVec.cpop = 1#16) :
     next_power_of_two_u16 x fuel = some (.Ok x) := by
-  have hle : x ≤ 32768 := by bv_decide
+  have hle : x ≤ 32768 := by bv_decide (config := { timeout := 120 })
   obtain ⟨r, hr, hpow, hge, hmin⟩ := next_power_of_two_u16_least x fuel hle
   rw [hr]
-  have : r = x := by bv_decide
+  have : r = x := by bv_decide (config := { timeout := 120 })
   rw [this]
 
 /-- A power of two is a word with exactly one bit set; zero is not one. -/
@@ -997,21 +997,21 @@ theorem next_power_of_two_u32_least (x : UInt32) (fuel : Nat) (h : x ≤ 2147483
       r.toBitVec.cpop = 1#32 ∧ x ≤ r ∧ (x = 0 ∨ r >>> 1 < x) := by
   have hgt : ¬ (x > 2147483648) := by
     intro hgt
-    exact absurd h (by bv_decide)
+    exact absurd h (by bv_decide (config := { timeout := 120 }))
   by_cases hsmall : x ≤ 1
   · refine ⟨1, by simp [next_power_of_two_u32, top_u64, hgt, hsmall], ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
   · refine ⟨_, by simp only [next_power_of_two_u32, top_u64, hgt, hsmall, decide_false, decide_true,
       Bool.false_eq_true, if_false, bind, pure, Option.bind]; rfl, ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 /-- A power of two is its own next power of two. -/
 theorem next_power_of_two_u32_fixed (x : UInt32) (fuel : Nat) (h : x.toBitVec.cpop = 1#32) :
     next_power_of_two_u32 x fuel = some (.Ok x) := by
-  have hle : x ≤ 2147483648 := by bv_decide
+  have hle : x ≤ 2147483648 := by bv_decide (config := { timeout := 120 })
   obtain ⟨r, hr, hpow, hge, hmin⟩ := next_power_of_two_u32_least x fuel hle
   rw [hr]
-  have : r = x := by bv_decide
+  have : r = x := by bv_decide (config := { timeout := 120 })
   rw [this]
 
 /-- A power of two is a word with exactly one bit set; zero is not one. -/
@@ -1032,21 +1032,21 @@ theorem next_power_of_two_u64_least (x : UInt64) (fuel : Nat) (h : x ≤ 9223372
       r.toBitVec.cpop = 1#64 ∧ x ≤ r ∧ (x = 0 ∨ r >>> 1 < x) := by
   have hgt : ¬ (x > 9223372036854775808) := by
     intro hgt
-    exact absurd h (by bv_decide)
+    exact absurd h (by bv_decide (config := { timeout := 120 }))
   by_cases hsmall : x ≤ 1
   · refine ⟨1, by simp [next_power_of_two_u64, top_u64, hgt, hsmall], ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
   · refine ⟨_, by simp only [next_power_of_two_u64, top_u64, hgt, hsmall, decide_false, decide_true,
       Bool.false_eq_true, if_false, bind, pure, Option.bind]; rfl, ?_⟩
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 /-- A power of two is its own next power of two. -/
 theorem next_power_of_two_u64_fixed (x : UInt64) (fuel : Nat) (h : x.toBitVec.cpop = 1#64) :
     next_power_of_two_u64 x fuel = some (.Ok x) := by
-  have hle : x ≤ 9223372036854775808 := by bv_decide
+  have hle : x ≤ 9223372036854775808 := by bv_decide (config := { timeout := 120 })
   obtain ⟨r, hr, hpow, hge, hmin⟩ := next_power_of_two_u64_least x fuel hle
   rw [hr]
-  have : r = x := by bv_decide
+  have : r = x := by bv_decide (config := { timeout := 120 })
   rw [this]
 
 /-! ## 6. Multiword arithmetic

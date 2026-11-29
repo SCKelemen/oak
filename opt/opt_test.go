@@ -579,3 +579,64 @@ func TestSearchValidationsSpanShapes(t *testing.T) {
 		t.Errorf("report:\n%s", report.String())
 	}
 }
+
+func TestSearchRequireProvenRefusesUnprovedTransform(t *testing.T) {
+	// With RequireProven set, neither an ungated transform judged Trusted nor
+	// a transform judged Witnessed may replace the plain identity lowering.
+	for _, tc := range []struct {
+		name      string
+		transform Transform
+		verdicts  map[string]Outcome
+		want      Outcome
+	}{
+		{
+			name:      "ungated trusted",
+			transform: &toggle{name: "b", phase: PhaseCanonical, fires: true},
+			verdicts:  map[string]Outcome{"b": Trusted, "": Trusted},
+			want:      Trusted,
+		},
+		{
+			name:      "ungated witnessed",
+			transform: &toggle{name: "b", phase: PhaseCanonical, fires: true},
+			verdicts:  map[string]Outcome{"b": Witnessed, "": Witnessed},
+			want:      Witnessed,
+		},
+		{
+			name:      "gated witnessed over trusted identity",
+			transform: &gatedToggle{toggle{name: "a", phase: PhaseMachine, fires: true}},
+			verdicts:  map[string]Outcome{"a": Witnessed, "": Trusted},
+			want:      Trusted,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := &Report{}
+			s := newSearch(report, tc.transform)
+			s.RequireProven = true
+			d := &fakeDriver{
+				metrics:  map[string]Metrics{tc.transform.Name(): {Instructions: 5}},
+				verdicts: tc.verdicts,
+			}
+			sel, err := s.Run("f", Identity(config{}), NewFacts(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !sel.Candidate.IsIdentity() || sel.Verdict.Outcome != tc.want {
+				t.Fatalf("selected %s (%s), want identity (%s)\n%s", sel.Candidate.Name(), sel.Verdict.Outcome, tc.want, report.String())
+			}
+		})
+	}
+	// When a transformed candidate proves, RequireProven selects it.
+	s := newSearch(nil, &toggle{name: "b", phase: PhaseCanonical, fires: true})
+	s.RequireProven = true
+	d := &fakeDriver{
+		metrics:  map[string]Metrics{"b": {Instructions: 5}},
+		verdicts: map[string]Outcome{"b": Proven, "": Proven},
+	}
+	sel, err := s.Run("f", Identity(config{}), NewFacts(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.Candidate.Name() != "b" || sel.Verdict.Outcome != Proven {
+		t.Fatalf("selected %s (%s), want b (proven)", sel.Candidate.Name(), sel.Verdict.Outcome)
+	}
+}

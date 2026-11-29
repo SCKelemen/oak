@@ -26,7 +26,7 @@ func (r *reader) instruction(tailCalls, memory bool) Instruction {
 	switch i.Opcode {
 	case 0x02, 0x03, 0x04:
 		i.Immediate = int64(r.byte())
-		if i.Immediate != 0x40 && i.Immediate != 0x7f && i.Immediate != 0x7e {
+		if i.Immediate != 0x40 && i.Immediate != 0x7f && i.Immediate != 0x7e && !(r.storage && i.Immediate == 0x7b) {
 			r.fail("unsupported block type")
 		}
 	case 0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22:
@@ -40,6 +40,40 @@ func (r *reader) instruction(tailCalls, memory bool) Instruction {
 	case 0x3f:
 		if !memory || r.byte() != 0 {
 			r.fail("invalid memory.size")
+		}
+	case 0x28, 0x29, 0x2c, 0x2e, 0x2f, 0x36, 0x37, 0x3a, 0x3b:
+		if !r.storage || r.u32() != 0 || r.u32() != 0 {
+			r.fail("invalid scalar memory instruction")
+		}
+	case 0xfc, 0xfd:
+		if !r.storage {
+			r.fail("storage opcode outside of storage profile")
+			break
+		}
+		i.Immediate = int64(r.u32())
+		if i.Opcode == 0xfc {
+			switch i.Immediate {
+			case 10:
+				if r.byte() != 0 || r.byte() != 0 {
+					r.fail("invalid memory.copy indices")
+				}
+			case 11:
+				if r.byte() != 0 {
+					r.fail("invalid memory.fill index")
+				}
+			default:
+				r.fail("unsupported bulk memory opcode")
+			}
+		} else {
+			switch i.Immediate {
+			case 0, 11:
+				if r.u32() != 0 || r.u32() != 0 {
+					r.fail("invalid vector memory operand")
+				}
+			case 14, 15, 78, 80, 83, 109:
+			default:
+				r.fail("unsupported vector opcode")
+			}
 		}
 	case 0x2d:
 		if !memory || r.u32() != 0 || r.u32() != 0 {

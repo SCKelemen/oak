@@ -5949,7 +5949,11 @@ do (`20-types.md`), the float operations round once per lane as the
 scalar operators do — so the blocked map is the element-wise map for any
 function of the elements (`Oak.Map.blocked_eq`, `block_eq`); nothing
 reassociates, no fact of the body is required, and the remainder loop is
-the source loop itself. The lowering sees the rewritten body and the
+the source loop itself. An in-place map may also use `while i < n`
+after `n: u32 = len(a)` or `n := len(a)` in the same block. Only a
+constant declaration of the induction variable may separate the bound
+from the loop. The recognized loop body updates the index and span
+elements, preserving the captured extent. The lowering sees the rewritten body and the
 verifier proves the assembly against it: the two loops coupled
 inductively and the span memory of `dst` compared after them (§9 "Span
 memories through loops", "Loops that never ran keep the entry memory",
@@ -7574,7 +7578,11 @@ frame array (`elementRegion`, `deriveTableRegion`), a store through it
 is refused, a symbol the program does not declare is refused. A view of
 a table (`view(&T)`) is a span whose base is the table's address and
 whose length is its element count; `span(&T)` is refused, the table
-being read-only. The verifier reads a table as the span its Oak name
+being read-only. With `--native --emit-c`, the inline assembly addresses the C array
+itself. The generator retains arrays referenced by a table-address
+instruction even when compiled C has no use for them. On AArch64 it
+spells the page and low-offset relocations for the platform assembler.
+The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
 both kinds of global (`allNative`). Measured constants (§10b of

@@ -80,15 +80,16 @@ bytes on are looked up through the group's three table pairs
 (`simd.tbl_u8x16` on each nibble, ANDed), and the AND of the three
 lookups is the block's candidate mask for that group — bit `b` of lane
 `i` set when every one of the three bytes at `off + i` could begin a
-literal of the group's bucket `b`. Every group's four masks are ORed
-before any is examined, so a clean step is twelve loads, twenty-four
-lookups per group, and one test; a step with candidates classifies again
-out of line and each flagged lane is compared against its group's
-bucket's literals with an explicit bound `pos + len <= len(bytes)`. A
-set of one group runs a loop with the tables hoisted out of the scan,
-the shape measured at the ceiling; the group loop sits inside the scan
-loop so the classification inlines and the step stays call-free. The
-last sixty-five bytes or fewer are tried literal by literal.
+literal of the group's bucket `b`. The scanner combines the four masks from each group.
+A clean 64-byte step costs twelve loads, twenty-four lookups per group,
+and one test. With up to sixteen literals, the scanner loads the tables
+once, and a positive step passes its four masks directly to
+verification. For larger sets, a positive step recomputes each group's
+masks and verifies the flagged lanes against that group's literals.
+In the remaining sixty-five bytes or fewer, a single literal is compared
+directly. For larger sets the scanner tests the same tables one position
+at a time. A group must admit all three prefix bytes in a common bucket
+before the scanner compares complete literals.
 
 ## 3. The standard library module
 
@@ -115,7 +116,9 @@ predicate holds (`bit_loEntry`, `bit_hiEntry`), the AND of masks has bit
 `b` set exactly when each operand has (`bit_and`), and so the kernel's
 test `(cand & bucket_bit(j)) != 0` on the stored masks is exactly
 `Oak.Teddy.cand` (`bit_candMask`), with soundness restated on the masks
-(`sound_mask`). `spec/lean/Oak/TeddyCount.lean` models the stepping: a
+(`sound_mask`). The theorem `tail_possible_of_occurs` establishes that a match
+has three bytes left to read and its group has a nonzero mask.
+`spec/lean/Oak/TeddyCount.lean` models the stepping: a
 block's verified count is the occurrence count at each of its sixteen
 positions (`block_eq_total`, from `exact`), a step is four blocks, and
 `k` steps plus the tail over `[64 k, n)` are the occurrences over `[0, n)`
@@ -126,11 +129,25 @@ of two adjacent chunks count what one feed of their union counts
 (`countEndsIn_split`), a chunk holding the whole input counts exactly the
 occurrences (`endsIn_whole`), and an occurrence ending in a chunk starts
 within `longest - 1` bytes before it (`start_in_carry`), which is why a
-carry of that many bytes joined with the chunk holds it whole. Not
-modeled: that `feed`'s loop over the carried positions computes
-`countEndsIn`; the differential tests (`compiler/e2e_literals_test.go`,
-compiled and interpreted against a scalar reference, chunked feeds
-against the whole count) cover it.
+carry of that many bytes joined with the chunk holds it whole.
+For a declared set, the compiler also computes the carry length and a
+256-byte table of adjacent literal bytes. The first byte of the new chunk
+selects a row. The low three bits of the last carried byte select a bit
+in that row. A clear bit skips the entire crossing search.
+`boundary_mask_of_crossing` proves that every crossing occurrence sets
+the tested bit. Collisions can only trigger extra comparisons. The
+runtime `feed` takes the same search and carry-update paths with the
+length computed from its offsets. An empty set retains zero bytes.
+For each literal the kernel checks only overlaps from
+`max(1, length - chunkLength)` through `min(saved, length - 1)`.
+`crossing_overlap` proves these bounds select every start in the carry
+whose literal could end in this chunk. A first-byte comparison filters
+those starts before the remaining bytes are compared across the two
+views. On ARM64 the native verifier proves all three crossing-search
+loops and both loops that copy the returned carry. The full `feed`
+composition still has a trusted verdict. Differential tests compare the
+executable kernel with an independent occurrence count for each chunk,
+including empty chunks, overlapping literals, and a 64-byte literal.
 
 The theorems are per group: each group is a `LitSet` of at most sixteen
 literals with its own tables, and a literal is verified against its own

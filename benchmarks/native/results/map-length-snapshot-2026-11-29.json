@@ -1,0 +1,104 @@
+{
+  "host": "Apple M5 Max, macOS 26.6, Darwin/arm64 25.6.0, shared host",
+  "go": "go1.27.1",
+  "baseline": "b118d5b07dbcd14824d8c7f2e76b6908ea22e3fd",
+  "vectorization": "1b478f8c2899eb2ba43aecaaab383310c11d6e9a",
+  "candidate": "5a18b1a1b7effef907435d94a4e8b57e3f1433c2",
+  "source": "benchmarks/native/map_length_snapshot.oak",
+  "object_sha256": {
+    "baseline": "c607b5e2aff37301dd197c49bda02500d8b2f8a49ef8b931b613b88fc9ef8b01",
+    "vectorization": "6d7fc26751ccfeed7b236164a5fdbd12c1ca311a393ab2e279a2c086d8a0526e",
+    "candidate": "6d7fc26751ccfeed7b236164a5fdbd12c1ca311a393ab2e279a2c086d8a0526e"
+  },
+  "object_provenance": "EmitNative for the workload on Darwin ARM64. The lexical correction preserved the complete vectorized object. Both entry points are native. main has the same 612 bytes and calls bump_local. The worker verdict is proven at both revisions, and main is trusted at both.",
+  "whole_program": {
+    "unit": "wall ms/process",
+    "method": "Each oak build --native --verify-fresh executable ran once to warm up, then in twelve alternating before/after pairs. Timing includes process startup and final assertions for all 257 words. One million maps per process. Every exit was 42 with no output. The candidate ran first in odd-numbered measured pairs.",
+    "before": [
+      115.01275,
+      131.911125,
+      137.904875,
+      172.529,
+      128.728042,
+      133.811542,
+      138.492625,
+      135.4085,
+      128.643375,
+      117.502334,
+      117.244917,
+      147.852167
+    ],
+    "after": [
+      26.103042,
+      36.270833,
+      29.606583,
+      26.538292,
+      122.05275,
+      25.772334,
+      26.540167,
+      26.045833,
+      27.987833,
+      31.878792,
+      35.565458,
+      28.69925
+    ],
+    "median_before": 132.861334,
+    "median_after": 28.343542,
+    "median_paired_speedup": 4.627158
+  },
+  "worker": {
+    "body_bytes_before": 44,
+    "body_bytes_after": 184,
+    "method": "Separately loaded native worker, 18 paired samples with library order reversed in the second process. Nine samples per process alternate call order. Deterministic scalar output and guard bytes matched.",
+    "unit": "ns/call",
+    "three_word_inputs": {
+      "calls_per_sample": 262144,
+      "before": [
+        1.16094,
+        1.16062,
+        1.16078,
+        1.1673,
+        1.17763,
+        1.26139,
+        1.2552,
+        1.25536,
+        1.28365,
+        1.24804,
+        1.24629,
+        1.18065,
+        1.22023,
+        1.18065,
+        1.24629,
+        1.22324,
+        1.18081,
+        1.21848
+      ],
+      "after": [
+        1.62601,
+        1.62522,
+        1.62506,
+        1.67545,
+        1.62538,
+        1.75762,
+        1.57658,
+        1.50665,
+        1.50665,
+        1.65288,
+        1.6915,
+        1.69468,
+        1.65287,
+        1.69357,
+        1.72917,
+        1.87016,
+        1.58914,
+        1.63555
+      ],
+      "median_before": 1.219355,
+      "median_after": 1.64421
+    },
+    "4099_word_inputs": {
+      "median_before": 1104.818425,
+      "median_after": 264.479225
+    }
+  }
+}

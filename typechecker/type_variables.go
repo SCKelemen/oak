@@ -1,5 +1,19 @@
 package typechecker
 
+// typeVariableConstructor identifies the pointer-backed constructors traversed
+// by inference. Unknown Type implementations can be non-comparable and remain
+// opaque, including when traversals use interface values as graph keys.
+func typeVariableConstructor(typ Type) bool {
+	switch typ.(type) {
+	case *TypeVar, *RecordType, *FunctionType, *ArrayType, *GenericType,
+		*UnionType, *IntersectionType, *NarrowedADTVariantType,
+		*BufferType, *AtomicType, *CFnType:
+		return true
+	default:
+		return false
+	}
+}
+
 // walkTypeVariables visits each binder in a type graph once. Returning true
 // from visit stops the walk. All type-variable-bearing constructors must be
 // represented here and in Substitution.Apply. Nominal declarations (including
@@ -7,6 +21,17 @@ package typechecker
 // The visited set is local to this walk; it must never cache mutable inference
 // state across substitutions or monomorphic transactions.
 func walkTypeVariables(root Type, visit func(*TypeVar) bool) bool {
+	return walkTypeVariableGraph(root, visit, nil)
+}
+
+func walkTypeVariableGraph(root Type, visit func(*TypeVar) bool, shared *bool) bool {
+	noteRepeated := func(typ Type) {
+		if shared != nil {
+			if _, binder := typ.(*TypeVar); !binder {
+				*shared = true
+			}
+		}
+	}
 	// Keep ordinary small signatures allocation-free apart from the caller's
 	// result. The bounded linear identity set spills to a map for larger
 	// graphs; the bound is fixed, so traversal remains linear in graph size.
@@ -27,17 +52,12 @@ func walkTypeVariables(root Type, visit func(*TypeVar) bool) bool {
 		last := len(pending) - 1
 		current := pending[last]
 		pending = pending[:last]
-		// Only known pointer-backed constructors enter the map. Unknown
-		// implementations may be non-comparable; they remain opaque.
-		switch current.(type) {
-		case *TypeVar, *RecordType, *FunctionType, *ArrayType, *GenericType,
-			*UnionType, *IntersectionType, *NarrowedADTVariantType,
-			*BufferType, *AtomicType, *CFnType:
-		default:
+		if !typeVariableConstructor(current) {
 			continue
 		}
 		if seen != nil {
 			if seen[current] {
+				noteRepeated(current)
 				continue
 			}
 			seen[current] = true
@@ -50,6 +70,7 @@ func walkTypeVariables(root Type, visit func(*TypeVar) bool) bool {
 				}
 			}
 			if duplicate {
+				noteRepeated(current)
 				continue
 			}
 			if smallCount < len(smallSeen) {
@@ -119,13 +140,13 @@ func walkTypeVariables(root Type, visit func(*TypeVar) bool) bool {
 	return false
 }
 
-func (sub Substitution) applyTypeList(types []Type) []Type {
+func (a *substitutionApplication) applyTypeList(types []Type) []Type {
 	if types == nil {
 		return nil
 	}
 	out := make([]Type, len(types))
 	for i, typ := range types {
-		out[i] = sub.Apply(typ)
+		out[i] = a.apply(typ)
 	}
 	return out
 }

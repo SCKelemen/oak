@@ -174,7 +174,10 @@ STATE_CREATED: u32 = 6
 STATE_SCHEDULED: u32 = 7
 STATE_FUEL: u32 = 8
 STATE_PAUSED: u32 = 9
+// Diagram mode stores its stack pointer here. Clause mode has no diagram
+// stack and uses the same word for its current gate-table mask.
 STATE_SP: u32 = 10
+STATE_CNF_MASK: u32 = 10
 STATE_RESULT: u32 = 11
 STATE_CURSOR: u32 = 12
 STATE_RECORDED: u32 = 13
@@ -330,9 +333,16 @@ clear_table_words: (table: [*]u32): () {
   }
 }
 
-// solver_init clears the tables and places the terminal.
-solver_init: (l: Layout, mem: [*]u32): () {
-  clear_table_words(subslice(mem, l.unique_at, l.stack_at - l.unique_at))
+// Diagram operations use the unique table and the adjacent operation cache.
+solver_init: (l: Layout, mem: [*]u32): () = solver_init_mode(l, mem, false)
+
+// Both engines intern nodes in the unique table. Clause mode routes Boolean
+// operations to Tseitin gates, so only diagram mode reads the operation cache.
+solver_init_mode: (l: Layout, mem: [*]u32, clauses: Bool): () {
+  words: u32 = clauses && l.umask >= CNF_INITIAL_SLOTS ? { CNF_INITIAL_SLOTS } | {
+    (clauses ? { l.cache_at } | { l.stack_at }) - l.unique_at
+  }
+  clear_table_words(subslice(mem, l.unique_at, words))
   i: u32 = 0
   while i < l.select_cap {
     mem[l.selects_at + i * SELECT_SLOT_WORDS + u32(1)] = u32(0)
@@ -344,7 +354,7 @@ solver_init: (l: Layout, mem: [*]u32): () {
   mem[l.state_at + STATE_COUNT] = u32(1)
   mem[l.state_at + STATE_EXCEEDED] = u32(0)
   mem[l.state_at + STATE_SELECTS] = u32(0)
-  mem[l.state_at + STATE_MODE] = u32(0)
+  mem[l.state_at + STATE_MODE] = clauses ? { u32(1) } | { u32(0) }
   mem[l.state_at + STATE_CLAUSES_USED] = u32(0)
   mem[l.state_at + STATE_CLAUSE_COUNT] = u32(0)
   mem[l.state_at + STATE_CREATED] = u32(0)
@@ -353,6 +363,9 @@ solver_init: (l: Layout, mem: [*]u32): () {
     mem[l.state_at + i] = u32(0)
     i = i + u32(1)
   }
+  clauses && l.umask >= CNF_INITIAL_SLOTS ? {
+    mem[l.state_at + STATE_CNF_MASK] = CNF_INITIAL_SLOTS - u32(1)
+  } | { }
 }
 
 node_count: (l: Layout, mem: [*]u32): u32 = mem[l.state_at + STATE_COUNT]

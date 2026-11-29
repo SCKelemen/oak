@@ -1,0 +1,38 @@
+package main
+
+import("bufio")
+import("stream")
+
+pub scan: (src: []u8): u64 {
+  at: u32 = 0
+  sum: u64 = 0
+  while at < len(src) {
+    bufio.split_line(src[at:len(src)], true) ? | .Token(line) => {
+      sum = sum * u64(31) + u64(line.end)
+      at = at + line.advance
+    } | _ => { return u64(0) }
+  }
+  sum
+}
+
+refill: (pos: [*]u32, src: []u8, dst: [*]u8, at: u32): stream.Transfer =
+  stream.read(pos, src, dst[at:len(dst)])
+
+pub buffered: (src: []u8): u64 {
+  reader: [1]bufio.LineReader[8192]
+  position: [1]u32
+  sum: u64 = 0
+  while true {
+    bufio.poll_line(span(&reader)) ? | .Fill(at) => {
+      transfer: stream.Transfer = refill(span(&position), src, span(&reader[0].data), at)
+      bufio.supply(span(&reader), transfer)
+    } | .Line(result) => {
+      result ? | .Token(r) => { sum = sum * u64(31) + u64(r.end - r.start) }
+               | .End => { return sum }
+               | _ => { return u64(0) }
+    }
+  }
+  sum
+}
+
+main: (): i32 = 0

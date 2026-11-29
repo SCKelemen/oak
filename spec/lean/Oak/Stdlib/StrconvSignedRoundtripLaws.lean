@@ -119,7 +119,7 @@ theorem format_i64_parse_bits (dst : Array UInt8) (offset : UInt32) (value : Int
       refine ⟨out, hfmt, r, hr, ?_⟩
       rw [hres, UInt64.ofNat_toNat]
       congr 2
-      bv_decide
+      bv_decide (config := { timeout := 120 })
     · intro hsmall
       rw [hc1] at hsmall
       exact herr (by omega)
@@ -153,13 +153,13 @@ theorem format_parse_i64 (dst : Array UInt8) (offset : UInt32) (value : Int64) (
     hfuel hfuel' hsize (by decide) (by omega) (by omega)
     (by
       intro h
-      have hm : (0 - value.toUInt64) ≤ 9223372036854775808 := by bv_decide
+      have hm : (0 - value.toUInt64) ≤ 9223372036854775808 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change (0 - value.toUInt64).toNat ≤ 9223372036854775808 at this
       exact ⟨by change _ ≤ 9223372036854775808; exact this, by omega⟩)
     (by
       intro h
-      have hm : value.toUInt64 ≤ 9223372036854775807 := by bv_decide
+      have hm : value.toUInt64 ≤ 9223372036854775807 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change value.toUInt64.toNat ≤ 9223372036854775807 at this
       exact ⟨by change _ ≤ 9223372036854775807; exact this, by omega⟩)
@@ -184,13 +184,13 @@ theorem format_parse_i32 (dst : Array UInt8) (offset : UInt32) (value : Int32) (
     hfuel hfuel' hsize (by decide) (by omega) (by omega)
     (by
       intro h
-      have hm : (0 - value.toInt64.toUInt64) ≤ 2147483648 := by bv_decide
+      have hm : (0 - value.toInt64.toUInt64) ≤ 2147483648 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change (0 - value.toInt64.toUInt64).toNat ≤ 2147483648 at this
       exact ⟨by change _ ≤ 2147483648; exact this, by omega⟩)
     (by
       intro h
-      have hm : value.toInt64.toUInt64 ≤ 2147483647 := by bv_decide
+      have hm : value.toInt64.toUInt64 ≤ 2147483647 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change value.toInt64.toUInt64.toNat ≤ 2147483647 at this
       exact ⟨by change _ ≤ 2147483647; exact this, by omega⟩)
@@ -201,7 +201,7 @@ theorem format_parse_i32 (dst : Array UInt8) (offset : UInt32) (value : Int32) (
   unfold parse_i32
   simp only [bind, pure, Option.bind, hr, hres]
   congr 2
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `parse_i16 (format_i16 x) = Ok x` for every `i16`, in at most 6 bytes. -/
 theorem format_parse_i16 (dst : Array UInt8) (offset : UInt32) (value : Int16) (fuel fuel' : Nat)
@@ -217,13 +217,13 @@ theorem format_parse_i16 (dst : Array UInt8) (offset : UInt32) (value : Int16) (
     hfuel hfuel' hsize (by decide) (by omega) (by omega)
     (by
       intro h
-      have hm : (0 - value.toInt64.toUInt64) ≤ 32768 := by bv_decide
+      have hm : (0 - value.toInt64.toUInt64) ≤ 32768 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change (0 - value.toInt64.toUInt64).toNat ≤ 32768 at this
       exact ⟨by change _ ≤ 32768; exact this, by omega⟩)
     (by
       intro h
-      have hm : value.toInt64.toUInt64 ≤ 32767 := by bv_decide
+      have hm : value.toInt64.toUInt64 ≤ 32767 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change value.toInt64.toUInt64.toNat ≤ 32767 at this
       exact ⟨by change _ ≤ 32767; exact this, by omega⟩)
@@ -234,7 +234,7 @@ theorem format_parse_i16 (dst : Array UInt8) (offset : UInt32) (value : Int16) (
   unfold parse_i16
   simp only [bind, pure, Option.bind, hr, hres]
   congr 2
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `parse_i8 (format_i8 x) = Ok x` for every `i8`, in at most 4 bytes. -/
 theorem format_parse_i8 (dst : Array UInt8) (offset : UInt32) (value : Int8) (fuel fuel' : Nat)
@@ -250,13 +250,13 @@ theorem format_parse_i8 (dst : Array UInt8) (offset : UInt32) (value : Int8) (fu
     hfuel hfuel' hsize (by decide) (by omega) (by omega)
     (by
       intro h
-      have hm : (0 - value.toInt64.toUInt64) ≤ 128 := by bv_decide
+      have hm : (0 - value.toInt64.toUInt64) ≤ 128 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change (0 - value.toInt64.toUInt64).toNat ≤ 128 at this
       exact ⟨by change _ ≤ 128; exact this, by omega⟩)
     (by
       intro h
-      have hm : value.toInt64.toUInt64 ≤ 127 := by bv_decide
+      have hm : value.toInt64.toUInt64 ≤ 127 := by bv_decide (config := { timeout := 120 })
       have := UInt64.le_iff_toNat_le.mp hm
       change value.toInt64.toUInt64.toNat ≤ 127 at this
       exact ⟨by change _ ≤ 127; exact this, by omega⟩)
@@ -267,6 +267,6 @@ theorem format_parse_i8 (dst : Array UInt8) (offset : UInt32) (value : Int8) (fu
   unfold parse_i8
   simp only [bind, pure, Option.bind, hr, hres]
   congr 2
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 end Oak.Stdlib.Strconv

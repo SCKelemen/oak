@@ -116,12 +116,16 @@ type captureTypes struct {
 // identifier index, `[*]T` with `*` — and plain-data record and sum types
 // (plain).
 func (ct captureTypes) spelling(typeExpr ast.Expression) (string, bool) {
+	return ct.spellingWith(typeExpr, map[string]bool{})
+}
+
+func (ct captureTypes) spellingWith(typeExpr ast.Expression, visiting map[string]bool) (string, bool) {
 	switch t := typeExpr.(type) {
 	case *ast.Identifier:
 		if closureScalarTypes[t.Value] || t.Value == "string" {
 			return t.Value, true
 		}
-		if ct.plain(t.Value, map[string]bool{}) {
+		if ct.plain(t.Value, visiting) {
 			return t.Value, true
 		}
 	case *ast.IndexExpression:
@@ -147,14 +151,14 @@ func (ct captureTypes) spelling(typeExpr ast.Expression) (string, bool) {
 				case *ast.IntegerLiteral:
 					spelled += "," + a.String()
 				default:
-					argSpelling, argOK := ct.spelling(arg)
+					argSpelling, argOK := ct.spellingWith(arg, visiting)
 					if !argOK {
 						return "", false
 					}
 					spelled += "," + argSpelling
 				}
 			}
-			if ct.plainGeneric(head, len(args)) {
+			if ct.plainGeneric(head, len(args), visiting) {
 				return spelled, true
 			}
 		}
@@ -193,18 +197,23 @@ func instantiationChain(expr *ast.IndexExpression) (head string, args []ast.Expr
 // plainGeneric reports whether the named generic ADT of the given arity is
 // plain data once its type parameters are taken as plain — the arguments
 // were checked by the caller.
-func (ct captureTypes) plainGeneric(name string, arity int) bool {
+func (ct captureTypes) plainGeneric(name string, arity int, visiting map[string]bool) bool {
+	if visiting[name] {
+		return true
+	}
 	decl := ct.adts[name]
 	if decl == nil || len(decl.TypeParams) != arity {
 		return false
 	}
+	visiting[name] = true
+	defer delete(visiting, name)
 	params := map[string]bool{}
 	for _, tp := range decl.TypeParams {
 		if tp != nil && tp.Name != nil {
 			params[tp.Name.Value] = true
 		}
 	}
-	return ct.plainBody(decl, map[string]bool{}, params)
+	return ct.plainBody(decl, visiting, params)
 }
 
 // plain reports whether the named top-level type is plain data: a
@@ -240,7 +249,7 @@ func (ct captureTypes) plainBody(decl *ast.ADTType, visiting map[string]bool, pa
 			}
 			return ct.plain(ident.Value, visiting)
 		}
-		_, ok := ct.spelling(typeExpr)
+		_, ok := ct.spellingWith(typeExpr, visiting)
 		return ok
 	}
 	for _, variant := range decl.Variants {
@@ -402,10 +411,8 @@ func removeStatement(node ast.Node, target ast.Statement) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
@@ -435,10 +442,8 @@ func walkStatements(node ast.Node, visit func(ast.Statement)) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
@@ -799,10 +804,8 @@ func walkPatterns(node ast.Node, visit func(string)) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {

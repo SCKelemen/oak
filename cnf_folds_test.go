@@ -102,7 +102,11 @@ case: (mux: Bool, op: u32, c: u32, t: u32, e: u32): () {
  while i < len(mem) { mem[i] = u32(1000) + i; i = i + u32(1) }
  l: Layout = layout_for_clauses(u32(16),u32(1),u32(128))
  assert(l.total <= len(mem))
- solver_init(l,span(&mem))
+ solver_init_mode(l,span(&mem),true)
+ assert(mem[l.state_at + STATE_MODE] == u32(1))
+ i = l.unique_at
+ while i < l.cache_at { assert(mem[i] == u32(0)); i = i + u32(1) }
+ while i < l.stack_at { assert(mem[i] == u32(1000) + i); i = i + u32(1) }
  assert(cnf_variable(l,span(&mem),u32(0)) == u32(2))
  assert(cnf_variable(l,span(&mem),u32(1)) == u32(4))
  assert(cnf_variable(l,span(&mem),u32(2)) == u32(6))
@@ -152,6 +156,10 @@ case: (mux: Bool, op: u32, c: u32, t: u32, e: u32): () {
  assert(mem[l.state_at + STATE_CLAUSE_COUNT] == count)
  assert(mem[l.state_at + STATE_COUNT] == nodes)
  assert(!exceeded(l,span(&mem)))
+ solver_init(l,span(&mem))
+ assert(mem[l.state_at + STATE_MODE] == u32(0))
+ i = l.unique_at
+ while i < l.stack_at { assert(mem[i] == u32(0)); i = i + u32(1) }
 }
 main: (): i32 {
 `)

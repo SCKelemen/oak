@@ -46,6 +46,12 @@ jobs:
         run: go test ./serialize -run TestGoldenCorpusMatches -count=1
       - name: Test runtime string views
         run: go test ./compiler -run '(TestE2EStringViews|TestStringViews)' -count=1
+      - name: Check buffered lines against Go and replay chunked reads
+        run: |
+          go test ./compiler -run '^TestE2EStdlibBufio' -count=1
+          go run . test --run '^(Test|Property)Bufio' --seed 42 examples/text
+          go run . test --sim '^SimBufio(ShortReads|ReaderRefills)$' --seed 42 --runs 500 examples/text
+          go run . test --fuzz '^FuzzBufio(Lines|Reader)$' --seed 42 --runs 1000 examples/text
       - name: Test strings
         run: go test ./compiler -run 'TestE2EStdlibText' -count=1
       - name: Test strconv
@@ -53,7 +59,9 @@ jobs:
       - name: Test deque and ID pool
         run: go test ./compiler -run 'TestE2EStdlib(Deque|IdPool|Serenity)' -count=1
       - name: Test bits
-        run: go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBitsArm64InstructionSelection' -count=1
+        run: |
+          go test ./codegen ./stdlib -run 'TestBitsRealization' -count=1
+          go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBits' -count=1
       - name: Test sort, varint, and random
         run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
       - name: Test uuid
