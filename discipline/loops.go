@@ -233,9 +233,7 @@ func forEachWhileInFunction(program *ast.Program, visit func(*ast.WhileStatement
 			}
 		case *ast.FunctionStatement:
 			enclosing := function
-			if s.Name != nil {
-				function = s.Name.Value
-			}
+			function = s.BindingName()
 			walkExpr(s.Body)
 			function = enclosing
 		case *ast.ExpressionStatement:

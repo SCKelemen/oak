@@ -147,6 +147,9 @@ type Compilation struct {
 	// a driver adds declarations the program did not write, such as the
 	// prover's protocol obligations (docs/spec/125-verification.md §2a).
 	syntaxRewrites []func(*SyntaxTree) error
+	// entry is the entry code a stage or a driver says the output carries
+	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+	entry entryCode
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -199,6 +202,9 @@ type SyntaxTree struct {
 	// (OAK-C0101) so a header's exact bytes are visible without reading
 	// the emitted C.
 	CodecLayouts []CodecLayout
+
+	// Keep semantic diagnostics from source inspection separate from parse errors.
+	returnSourceDiagnostics []*diagnostic.Diagnostic
 }
 
 // SemanticModel owns type information for a syntax tree.
@@ -427,11 +433,11 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
-		root := p.ParseProgram()
+		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
 		if errors := p.Errors(); len(errors) != 0 {
 			return nil, phaseError("parse", errors)
 		}
-		return &SyntaxTree{Source: text, File: file, Root: root}, nil
+		return &SyntaxTree{Source: text, File: file, Root: root, returnSourceDiagnostics: original}, nil
 	})
 }
 
@@ -458,7 +464,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				return nil, err
 			}
 		}
-		if err := comp.gate("source", nativeABISuffixDiagnostics(tree.Root), tree.Modules); err != nil {
+		issues := tree.returnSourceDiagnostics
+		if len(issues) == 0 {
+			issues = reservedIdentifierDiagnostics(tree.Root, "", false)
+		}
+		if err := comp.gate("source", issues, tree.Modules); err != nil {
 			return nil, err
 		}
 		publicSource := tree.Root
@@ -500,6 +510,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 		if err := lowerLibrarySugar(tree); err != nil {
+			return nil, err
+		}
+		// A qualified import binds only its alias (docs/spec/83-modules.md
+		// section 3.2): a type position naming an imported package's type
+		// without the qualifier names nothing (compiler/unqualified.go).
+		if err := comp.gate("modules", unqualifiedTypeDiagnostics(tree), tree.Modules); err != nil {
 			return nil, err
 		}
 		if err := lowerQualifiedVariants(tree.Root); err != nil {
@@ -551,6 +567,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The spliced bootstrap library is stamped `std` (compiler/stdlib.go)
 			// and is a package of its own for scoping purposes.
 			tc.AddPackagePaths("std")
+			// A protocol's states and facts may index a type as phantom
+			// markers (typechecker/unknown_types.go).
+			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -563,7 +582,16 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 		tc := newTypeChecker()
 		checkTypes(tc, tree.Root)
+		// An unbound name that an imported package exports is restated with
+		// the qualified spelling (OAK-M0117, compiler/unqualified.go).
+		explainUnqualifiedNames(tree, tc.Diagnostics())
 		if err := comp.gate("typecheck", tc.Diagnostics(), tree.Modules); err != nil {
+			return nil, err
+		}
+		// A build that links an executable needs an entry point its entry
+		// code can serve; reported here, before any backend runs
+		// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+		if err := comp.checkEntryPoint(tree, publicRoot, tc); err != nil {
 			return nil, err
 		}
 		// Generic specialization happens during the first checked pass. Cheap
@@ -906,6 +934,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	comp.options.EntryReachable = true // an executable: main is the entry point
+	comp.entry = entryOakStart         // called by the Oak linker's start code, not a C wrapper
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64

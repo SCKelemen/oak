@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	statusFeatureCount = 191
-	statusFeatureStateFNV64 = uint64(0x4362abe0ab29ad9c)
+	statusFeatureCount = 193
+	statusFeatureStateFNV64 = uint64(0x21185b8a6c6a100c)
 )
 
 func TestStatusFeatureInventoryIsClosed(t *testing.T) {
