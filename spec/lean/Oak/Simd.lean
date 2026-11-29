@@ -50,6 +50,25 @@ def load (laneCount off : Nat) (buf : List Nat) : Vec :=
 def store (off : Nat) (buf : List Nat) (v : Vec) : List Nat :=
   buf.take off ++ (v ++ buf.drop (off + v.length))
 
+/-- The executable byte-vector carrier for the Lean extractor. -/
+abbrev Bytes16 := Vector UInt8 16
+
+namespace Bytes16
+
+def load (src : Array UInt8) (at_ : UInt32) : Bytes16 :=
+  Vector.ofFn fun lane => src.getD (at_.toNat + lane.val) 0
+
+def splat (x : UInt8) : Bytes16 := Vector.replicate 16 x
+
+def eqMask (a b : Bytes16) : Bytes16 :=
+  Vector.zipWith (fun x y => if x = y then 255 else 0) a b
+
+def orMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· ||| ·) a b
+
+def any (v : Bytes16) : Bool := Vector.any v (· != 0)
+
+end Bytes16
+
 /-- **Splat is constant**: every lane is the operand. -/
 theorem splat_lanes {laneCount x : Nat} {lane : Nat}
     (h : lane ∈ splat laneCount x) : lane = x :=

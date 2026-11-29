@@ -30,9 +30,27 @@ clear_word: (src: []u8, at: u32): Bool {
   } | { false }
 }
 
-skip_words: (src: []u8, start: u32): u32 {
+// Four independent 16-byte loads share one test for the presence of LF.
+clear_block: (src: []u8, at: u32): Bool {
+  len(src) >= u32(64) && at <= len(src) - u32(64) ? {
+    lf: simd.U8x16 = simd.splat_u8x16(u8(10))
+    a: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at), lf)
+    b: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(16)), lf)
+    c: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(32)), lf)
+    d: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(48)), lf)
+    !simd.any_u8x16(simd.or_u8x16(simd.or_u8x16(a, b), simd.or_u8x16(c, d)))
+  } | { false }
+}
+
+skip_blocks: (src: []u8, start: u32): u32 {
   at: u32 = start
-  while clear_word(src, at) { at = at + u32(8) }
+  while clear_block(src, at) { at = at + u32(64) }
+  at
+}
+
+skip_words: (src: []u8, start: u32, limit: u32): u32 {
+  at: u32 = start
+  while at < limit && clear_word(src, at) { at = at + u32(8) }
   at
 }
 
@@ -52,7 +70,13 @@ finish_scan: (src: []u8, start: u32, at_eof: Bool): Split {
 // NeedMore skips the prefix already searched. Bytes may move in memory.
 pub resume_line: (src: []u8, cursor: Cursor, at_eof: Bool): Split {
   start: u32 = cursor.searched <= len(src) ? cursor.searched | u32(0)
-  finish_scan(src, skip_words(src, start), at_eof)
+  n: u32 = len(src)
+  // Most short lines finish in the first four words. For a longer line,
+  // skip whole 64-byte blocks and locate LF in the first candidate block.
+  stop: u32 = n - start >= u32(32) ? start + u32(32) | n
+  first: u32 = skip_words(src, start, stop)
+  at: u32 = first == stop && stop < n ? skip_words(src, skip_blocks(src, stop), n) | first
+  finish_scan(src, at, at_eof)
 }
 
 // For a token, read src[0:line.end] and drop line.advance bytes before the next split.

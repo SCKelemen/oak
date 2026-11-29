@@ -1,5 +1,25 @@
 # Standard library benchmark results
 
+## Buffered line splitting, 2026-11-29
+
+Median nanoseconds per line on an Apple M5 Max, macOS 26.6, Apple clang 21
+at `-O2`, and Go 1.27.3. Each traversal scans approximately 4 MiB of
+resident data and checksums the payload lengths. The earlier and optimized
+Oak binaries used the same C harness. Each ran 36 samples across four
+processes, interleaved with the Go reference. The libc column includes
+samples from both Oak binaries. [Samples and build identifiers](bufio-2026-11-29-m5max.json)
+
+| Record widths | Earlier Oak | Optimized Oak | Go ScanLines | libc memchr |
+| --- | ---: | ---: | ---: | ---: |
+| 32 bytes | 6.72 | 6.50 | 8.16 | 3.37 |
+| 4096 bytes | 244.63 | 65.43 | 85.35 | 122.07 |
+| Mixed, 1–4097 bytes | 32.46 | 14.35 | 18.47 | 21.37 |
+
+The first 32 bytes use the existing word search. On longer lines four
+16-byte comparisons share one branch per 64 bytes. The mixed corpus varies
+alignment and includes empty lines. Run the current scanner and both
+references with `python3 benchmarks/stdlib/run.py --only bufio/ --samples 36 --output /tmp/bufio.json`.
+
 ## Bits builtin forms, 2026-11-29
 
 The C backend's builtin forms of the `bits` package
