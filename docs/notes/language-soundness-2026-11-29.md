@@ -293,3 +293,18 @@ of 11 interleaved physical runs the median fell from 3.967 to 3.613 ns/mask
 and from 3.533 to 3.240 ns/mask. All 256 results and effect traces matched.
 The measured driver was C in the mixed ARM64 build. The linked driver
 shrank from 472 to 420 bytes and made no helper calls in this fixture.
+
+Call liveness now follows receiver, index, value order. A native
+receiver failure occurs before a calling subscript mutates shared memory.
+The physical successful control increments the same counter exactly once.
+The existing slot-bound and nested-loop elision checks still demand the
+original number of redundant checks removed. The stage-two replica exercises
+the resulting register lifetimes through a calling index.
+
+Two profile limits were also reproduced on the clean specification branch.
+Loading a measured global needs the C startup path. The Darwin fixture now
+checks refusal from the all-native linker and runs the same system-linked
+image with defaults (40), valid overrides (84), and an invalid override
+that aborts before main. The verifier still lacks the guarded induction
+summary for the SIMD search helper `literal_at`. The assertions in
+`TestE2ENativeLiteralsVerdicts` also fail on the baseline at `8027e22e`.
