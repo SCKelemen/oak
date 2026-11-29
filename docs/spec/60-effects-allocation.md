@@ -52,7 +52,9 @@ Rules, checked after specialization over the concrete call graph
   inherits the generic declaration’s `effects` and `forbids` clauses. Builtins and width
   conversions carry none.
 - Every call is resolved or unknown. A callee that names a top-level
-  function is that function. A callee that names a function value is a call
+  function is that function, and `recv.name(...)` that the checker resolved
+  to a method (`10-syntax.md` §13) is a call to that method, whatever the
+  receiver is named. A callee that names a function value is a call
   through the value, whatever binds it: a parameter, a local with or without
   a type annotation (`f := g`), a package-level binding, a pattern binder
   (`.Has(f) => f(x)`), the parameter of a function literal, or a function
@@ -69,11 +71,23 @@ Rules, checked after specialization over the concrete call graph
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).
 - Facts are never guessed. An extern (`c.extern`) or asm-backed declaration
-  without an `effects` clause has unknown effects, and so do a call through
-  a function value whose type has no row and a call to a method, whatever
-  its receiver is named; a `forbids` that reaches any of them is rejected
-  (`OAK-E0103`). `effects { }` on an extern asserts it performs none, on the
-  author's authority.
+  without an `effects` clause has unknown effects, and so does a call
+  through a function value whose type has no row; a `forbids` that reaches
+  either is rejected (`OAK-E0103`). `effects { }` on an extern asserts it
+  performs none, on the author's authority.
+- A method is a function of the call graph. Its clauses are checked like any
+  function's, its effects reach its callers, and a path names it
+  `Type::name`:
+  `hot forbids Os.Syscall, which sys performs: hot -> Dev::emit -> sys`.
+- A generic function is checked as its specializations, for an inferred or
+  a written type argument, an extensible-record parameter and a constrained
+  type parameter alike. Each specialization has its own copy of the
+  clauses, so its diagnostic names it and is reported at the clause of the
+  declaration:
+  `main.oak:5:32: ghot_u32 forbids Os.Syscall, which sys performs: ghot_u32 -> sys`.
+  A generic function nothing instantiates is not compiled and has no
+  specialization to check; the names in its clauses are checked all the same
+  (§2c).
 - Clauses have no runtime representation and no effect on layout or ABI.
 
 Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate` and

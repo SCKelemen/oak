@@ -512,13 +512,19 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // kinds fail closed — a construct the walk does not cover is a diagnosed
 // non-instantiation, never a silently unsubstituted body.
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
+	// The effect clauses are the declaration's, so every instantiation
+	// declares and forbids what the generic function does
+	// (docs/spec/60-effects-allocation.md section 2). Each gets its own
+	// copy: an instantiation's tokens are stamped with its name, and a
+	// clause shared between instantiations ends up stamped for the last one
+	// only, which loses the file of a diagnostic reported at the clause.
 	specialized := &ast.FunctionStatement{
 		Token:           template.Token,
 		EndToken:        template.EndToken,
 		Name:            &ast.Identifier{Token: template.Name.Token, Value: mangled},
-		Effects:         template.Effects,
+		Effects:         cloneEffectNames(template.Effects),
 		EffectsDeclared: template.EffectsDeclared,
-		Forbids:         template.Forbids,
+		Forbids:         cloneEffectNames(template.Forbids),
 	}
 	for _, param := range template.Parameters {
 		if param.Name != nil {
@@ -545,6 +551,20 @@ func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]
 	}
 	specialized.Body = body
 	return specialized, true
+}
+
+// cloneEffectNames copies an effect clause for one instantiation. A clause
+// that is absent stays absent (nil), which an empty one is not.
+func cloneEffectNames(names []*ast.EffectName) []*ast.EffectName {
+	if names == nil {
+		return nil
+	}
+	clones := make([]*ast.EffectName, len(names))
+	for i, name := range names {
+		clone := *name
+		clones[i] = &clone
+	}
+	return clones
 }
 
 func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast.Statement, bool) {

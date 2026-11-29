@@ -257,9 +257,10 @@ main: (): i32 = hot()
 	}
 }
 
-// A method call fails closed whatever its receiver is called: `c` is also
-// the name of the foreign library, whose members carry no effect.
-func TestForbidsFailsClosedOnAMethodOfAReceiverNamedLikeALibrary(t *testing.T) {
+// A method call is a call to the method whatever its receiver is called:
+// `c` is also the name of the foreign library, whose members carry no
+// effect, and a receiver of that name was read as the library.
+func TestForbidsSeesAMethodOfAReceiverNamedLikeALibrary(t *testing.T) {
 	for _, receiver := range []string{"c", "simd", "arm64", "d"} {
 		t.Run(receiver, func(t *testing.T) {
 			src := `sys: (ch: i32): i32 effects { Os.Syscall } = ch
@@ -268,9 +269,9 @@ fn (d: Dev) emit(ch: i32): i32 = sys(ch)
 hot: (` + receiver + `: Dev): i32 forbids { Os.Syscall } = ` + receiver + `.emit(i32(33))
 main: (): i32 = hot(Dev.Uart)
 `
-			msg := checkError(t, "method_"+receiver, src, CodeEffectUnknown)
-			if !strings.Contains(msg, "a call to the method Dev::emit (hot)") {
-				t.Fatalf("the method is not named: %s", msg)
+			msg := checkError(t, "method_"+receiver, src, CodeEffectForbidden)
+			if !strings.Contains(msg, "hot forbids Os.Syscall, which sys performs: hot -> Dev::emit -> sys") {
+				t.Fatalf("the path through the method is not named: %s", msg)
 			}
 		})
 	}

@@ -197,20 +197,10 @@ func applySteadyEntries(program *ast.Program, steady map[string]string) map[stri
 // (readEffectNames); no later phase adds one, so without it the row checks
 // have nothing to judge.
 func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
-	functions := map[string]*ast.FunctionStatement{}
-	var order []string
+	functions, order := effectFunctions(program)
 	anyForbids := false
-	for _, stmt := range program.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil || fn.Receiver != nil {
-			continue
-		}
-		if _, seen := functions[fn.Name.Value]; seen {
-			continue
-		}
-		functions[fn.Name.Value] = fn
-		order = append(order, fn.Name.Value)
-		if len(fn.Forbids) > 0 {
+	for _, name := range order {
+		if len(functions[name].Forbids) > 0 {
 			anyForbids = true
 		}
 	}
@@ -275,6 +265,32 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 		diags = append(diags, checkEffectRows(program, functions, order, facts, globals, tc)...)
 	}
 	return diags
+}
+
+// effectFunctions lists the functions the analysis judges, in program
+// order, each under the name a call to it resolves to: a function under its
+// name, and a method under the checker's `Type::method` identity
+// (typechecker.CallableBindingName), which is what a resolved method call
+// records. A method is a function of the call graph like any other
+// (docs/spec/60-effects-allocation.md section 2); the review found methods
+// left out, so a clause on one checked nothing
+// (effects-discipline-memory F3).
+func effectFunctions(program *ast.Program) (map[string]*ast.FunctionStatement, []string) {
+	functions := map[string]*ast.FunctionStatement{}
+	var order []string
+	for _, stmt := range program.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Name == nil {
+			continue
+		}
+		name := typechecker.CallableBindingName(fn)
+		if _, seen := functions[name]; seen || name == "" {
+			continue
+		}
+		functions[name] = fn
+		order = append(order, name)
+	}
+	return functions, order
 }
 
 // recordFieldSyntax maps each declared record (by its internal name) to
@@ -384,11 +400,17 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
 				// The parameters an argument enters: those of the function
-				// called by name, or of a literal called where it is
-				// written.
+				// or method called by name, or of a literal called where it
+				// is written. A method's receiver is not an argument.
 				var parameters []*ast.FunctionParameter
 				callee := ""
 				switch function := v.Function.(type) {
+				case *ast.IndexExpression:
+					target := functions[v.ResolvedMethod]
+					if v.ResolvedMethod == "" || target == nil {
+						return
+					}
+					parameters, callee = target.Parameters, v.ResolvedMethod
 				case *ast.Identifier:
 					target := functions[function.Value]
 					if _, local := own.localRows[function]; local || target == nil {
@@ -788,11 +810,16 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 			return
 		}
 		if inv.ResolvedMethod != "" {
-			// The checker resolved recv.name(...) to a method. This comes
-			// before the library names below: a receiver may be called c,
-			// and its method was read as a member of the library, with no
-			// effect.
-			f.unknownSites = append(f.unknownSites, "a call to the method "+inv.ResolvedMethod)
+			// The checker resolved recv.name(...) to a method, which is a
+			// callee like a function. This comes before the library names
+			// below: a receiver may be called c, and its method was read
+			// as a member of the library, with no effect.
+			if _, known := functions[inv.ResolvedMethod]; !known {
+				f.unknownSites = append(f.unknownSites, "a call to the method "+inv.ResolvedMethod)
+			} else if !seen[inv.ResolvedMethod] {
+				seen[inv.ResolvedMethod] = true
+				f.callees = append(f.callees, inv.ResolvedMethod)
+			}
 			return
 		}
 		switch callee := inv.Function.(type) {
