@@ -1521,14 +1521,18 @@ uint8_t *buf, size_t len)`, as a pointer and a length for that call
 (`92-ffi.md` §2.5), and returns how many bytes the host took;
 `host_write_all` retries short writes and reports whether every byte went;
 `host_stdout()`/`host_stderr()` are the two descriptors a host is expected
-to tell apart. Hosted builds define the hook over the C library (weak, so a
-harness may still supply its own), a freestanding build takes the kernel's
-or firmware's definition, and a build with neither writes nothing and
-reports zero — the binding goes through a null-checked shim, never the
-weak address itself. Text formatting stays in caller storage (`float`,
-`strings`); this package is the one place a program admits it writes to
-the host. `compiler/e2e_host_test.go` runs it hosted and cross-compiles it
-for a Cortex-M4 with no libc symbol.
+to tell apart. Hosted builds define the hook as `write(2)` on the descriptor
+the caller names (weak, so a harness may still supply its own): nothing is
+buffered, the count is what the host took, and a write the host refuses is
+a negative count, so `host_write_all` is false when a byte did not go. A
+freestanding build takes the kernel's or firmware's definition, and a build
+with neither writes nothing and reports zero — the binding goes through a
+null-checked shim, never the weak address itself. Text formatting stays in
+caller storage (`float`, `strings`); this package is the one place a
+program admits it writes to the host. `compiler/e2e_host_test.go` runs it
+hosted and cross-compiles it for a Cortex-M4 with no libc symbol;
+`host_capabilities_cli_test.go` (`TestHostWriteReportsFailure`) closes and
+fills standard output and writes to descriptor 4.
 
 ## Host capabilities: process inputs, streams and entropy
 
@@ -1589,8 +1593,9 @@ host error, 0 without reading when the tail is full — compact first) and
 drains its live bytes to one (`streamnative_drain`, possibly short;
 `streamnative_drain_all` retries), declaring `Host.Read` and `Host.Write`.
 Reads use the generated `oak_host_read` shim, read(2) with EINTR retried
-behind a weak hook; writes use the host boundary's write hook. A
-freestanding build reads through the firmware's hook or sees end of input.
+behind a weak hook; writes use the host boundary's write hook, write(2) on
+the same terms, so a failed drain is a negative count. A freestanding
+build reads through the firmware's hook or sees end of input.
 The code between parses and formats bytes in the buffers, sans-I/O.
 
 ### `streamsim`: simulated streams (`import("streamsim")`)

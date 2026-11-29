@@ -2,12 +2,12 @@
 // stdlib/README.md). A program that has something to say — a log line, a
 // test verdict, the digits of a result — says it through host_write, and
 // the same program prints on the host and over a UART on firmware: hosted
-// builds define the hook over the C library (fd 2 is stderr, anything else
-// stdout), a freestanding build takes the kernel's or firmware's
-// definition, and a build with neither writes nothing and reports zero
-// bytes. Importing this package is the one place a program admits it
-// writes to the host; code that formats text into caller-owned storage
-// (`float`, `strings`) never sees it.
+// builds define the hook as write(2) on the descriptor named (unbuffered;
+// a write the host refuses is a negative count), a freestanding build
+// takes the kernel's or firmware's definition, and a build with neither
+// writes nothing and reports zero bytes. Importing this package is the one
+// place a program admits it writes to the host; code that formats text
+// into caller-owned storage (`float`, `strings`) never sees it.
 //
 //   int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len);
 //

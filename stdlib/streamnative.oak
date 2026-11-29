@@ -11,9 +11,9 @@
 //
 // Reads go through the code generator's oak_host_read shim, read(2) with
 // EINTR retried behind a weak hook a harness may replace; writes go through
-// oak_host_write, the host boundary's write hook (docs/spec/90-backend.md
-// §2a). A freestanding build reads through the firmware's hook, when it
-// defines one, and otherwise sees the end of the input.
+// oak_host_write, the host boundary's write hook, write(2) on the same
+// terms (docs/spec/90-backend.md §2a). A freestanding build reads through
+// the firmware's hook, when it defines one, and otherwise sees end of input.
 package streamnative
 
 import("buffer")

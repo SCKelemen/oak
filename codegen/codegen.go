@@ -2687,19 +2687,38 @@ func (cg *CodeGenerator) emitHostBoundary() {
 	// binds it with c.extern (stdlib/host.oak), and emitExternPrototype
 	// defers to this declaration so the two never disagree on the
 	// signature. Hosted builds define it — weak, so a harness may still
-	// supply its own — over the C library: fd 2 is stderr, anything else
-	// stdout, flushed per call so a trap that follows loses nothing.
+	// supply its own — over write(2) on the descriptor the caller names
+	// (docs/spec/90-backend.md §2a): the result is what the host took, the
+	// whole count, fewer for a short write, or negative when the write
+	// failed, so a caller is never told that bytes went which did not.
+	// Nothing is buffered, so a trap that follows loses nothing. EINTR is
+	// retried, as in the read shim. A value that is no descriptor is
+	// refused rather than narrowed onto one. What a C stream still holds
+	// for descriptor 1 or 2 is flushed first, so output a program prints
+	// through C keeps its place, and a failed flush is a failed write. One
+	// call takes at most 1 GiB: Darwin refuses a write over INT_MAX and a
+	// 32-bit ssize_t cannot report a larger count, so more is a short
+	// write. write is declared under Oak's own identifier, bound to the
+	// symbol by an asm label (docs/spec/92-ffi.md §2.11), not by including
+	// <unistd.h>: a program may bind write, read or close itself with the
+	// prototype it asserts (§2.3), and a second declaration would conflict.
+	// ptrdiff_t is ssize_t's width on every hosted target.
 	// Pay-for-use: a program that never imports `host` gets exactly the
 	// freestanding block it always got, and no hosted definition.
 	if cg.usesHostWrite {
 		cg.write("/* host boundary (docs/spec/90-backend.md section 2a): the one write hook */\n")
 		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+		cg.write("#include <errno.h>\n")
 		cg.write("#include <stdio.h>\n")
+		cg.write("#define OAK_HOST_LABEL__(x) #x\n#define OAK_HOST_LABEL_(x) OAK_HOST_LABEL__(x)\n#define OAK_HOST_LABEL(name) OAK_HOST_LABEL_(__USER_LABEL_PREFIX__) name\n")
+		cg.write("extern ptrdiff_t oak_host_libc_write(int fd, const void *buf, size_t len) __asm__(OAK_HOST_LABEL(\"write\"));\n")
 		cg.write("int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len) __attribute__((weak));\n")
 		cg.write("int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len) {\n")
-		cg.write("  FILE *out = fd == 2 ? stderr : stdout;\n")
-		cg.write("  size_t n = fwrite(buf, 1, len, out);\n")
-		cg.write("  fflush(out);\n")
+		cg.write("  if (fd < 0 || fd > 2147483647) { return -1; }\n")
+		cg.write("  if ((fd == 1 && fflush(stdout) != 0) || (fd == 2 && fflush(stderr) != 0)) { return -1; }\n")
+		cg.write("  if (len > (size_t)1073741824) { len = (size_t)1073741824; }\n")
+		cg.write("  ptrdiff_t n;\n")
+		cg.write("  do { n = oak_host_libc_write((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
 		cg.write("  return (int64_t)n;\n")
 		cg.write("}\n")
 		cg.write("static inline int64_t oak_host_write_call(int64_t fd, const uint8_t *buf, size_t len) { return oak_host_write(fd, buf, len); }\n")
@@ -2751,6 +2770,9 @@ func (cg *CodeGenerator) emitHostReads() {
 		cg.write("#include <errno.h>\n#include <unistd.h>\n")
 		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) __attribute__((weak));\n")
 		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) {\n")
+		// As in the write hook: a value that is no descriptor is refused
+		// rather than narrowed onto one.
+		cg.write("  if (fd < 0 || fd > 2147483647) { return -1; }\n")
 		cg.write("  ssize_t n;\n")
 		cg.write("  do { n = read((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
 		cg.write("  return (int64_t)n;\n")
