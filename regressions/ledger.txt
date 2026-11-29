@@ -10,7 +10,7 @@
 # with a new case for a finding that is still open, never to excuse a lane
 # that used to pass. README.md has the details.
 #
-# Last full run: `specification` @ 87d00fdf, darwin/arm64, Apple clang 21.
+# Last full run: `specification` @ b68dfef8, darwin/arm64, Apple clang 21.
 
 adt-patterns-records/f01-nested-literal-payload-declaration              build     adt-patterns-records F1; prove-engine F5  #833
 adt-patterns-records/f01-nested-literal-payload-declaration              sanitize  adt-patterns-records F1; prove-engine F5  #833
