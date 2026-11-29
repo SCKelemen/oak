@@ -336,6 +336,7 @@ import Oak.Lanes
 import Oak.ReadOnlyBorrow
 import Oak.Inlining
 import Oak.SpanForward
+import Oak.OperandSequencing
 import Oak.ConstantConditions
 import Oak.BoundaryCopies
 import Oak.PairCopies

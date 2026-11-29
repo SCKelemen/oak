@@ -95,6 +95,7 @@ type CodeGenerator struct {
 	// (codegen/sequence.go); seqTypeofFallbacks counts those whose type had
 	// no C spelling; noSequence disables the pass inside a parenthesized
 	// block expression, where no statement position exists.
+	capturedPlaces     map[*ast.Identifier]bool
 	seqCounter         int
 	seqTypeofFallbacks int
 	noSequence         bool
@@ -4490,6 +4491,10 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if cg.capturedPlaces[e] {
+			cg.output.WriteString("(*" + e.Value + ")")
+			return
+		}
 		cg.output.WriteString(cIdent(e.Value))
 	case *ast.IndexExpression:
 		if e.Dot {

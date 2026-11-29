@@ -144,3 +144,36 @@ combine: (v: Big, b: u64): u64 { sum := v.a + b; sum = sum ^ u64(0); sum }
 		})
 	}
 }
+
+func TestAtomicStoreCapturesIndexedCell(t *testing.T) {
+	const prelude = `next: (cursor: [*]u32): u32 {
+  old := cursor[0]
+  cursor[0] = old + 1
+  old
+}
+`
+	for _, test := range []struct{ name, body string }{
+		{"cell", `cells: [2]Atomic[u32]
+  cursor: [1]u32
+  atomic_store_relaxed(cells[next(span(&cursor))], u32(40) + next(span(&cursor)))
+  atomic_load_relaxed(cells[0]) + cursor[0] - 1`},
+		{"field", `pool: [2]Slot
+  cursor: [1]u32
+  atomic_store_relaxed(pool[next(span(&cursor))].cell, u32(40) + next(span(&cursor)))
+  atomic_load_relaxed(pool[0].cell) + cursor[0] - 1`},
+		{"nested", `pool: [2]Pair
+  cursor: [1]u32
+  atomic_store_relaxed(pool[next(span(&cursor))].cells[next(span(&cursor))], u32(38) + next(span(&cursor)))
+  atomic_load_relaxed(pool[0].cells[1]) + cursor[0] - 1`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := prelude + "Slot: type = struct { cell: Atomic[u32] }\nPair: type = struct { cells: [2]Atomic[u32] }\nmain: (): u32 {\n  " + test.body + "\n}"
+			if result := interpretChecked(t, src); result != 42 {
+				t.Fatalf("interpreter result %d, want 42", result)
+			}
+			if result, abnormal := buildAndRun(t, "indexed_cell", src); abnormal || result != 42 {
+				t.Fatalf("compiled result %d, abnormal %v, want 42", result, abnormal)
+			}
+		})
+	}
+}
