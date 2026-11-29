@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Reverse byte search, 2026-11-29
+
+Each benchmark searches approximately 4 MiB of resident records for a
+varying byte. A repeating four-record cycle puts the target at the end, in
+the middle, at the beginning, or leaves it absent. The odd widths vary the
+starting alignment. Each backend checksums the returned position.
+
+| Record width | Oak `bytes.find_last` | Go `bytes.LastIndexByte` | Scalar C loop |
+| --- | ---: | ---: | ---: |
+| 17 bytes | 2.12 ns | 5.21 ns | 3.81 ns |
+| 1,025 bytes | 19.55 ns | 242.72 ns | 259.53 ns |
+
+Timings are median nanoseconds per lookup over 31 runs on a shared Apple M5
+Max with Apple Clang 21 at `-O2` and Go 1.27.3. The C reference walks one
+byte at a time. All three implementations produced the same checksum.
+[Raw samples, checksums and build revision](bytes-find-last-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bytes/ --samples 31 --output /tmp/bytes.json`.
+
 ## Protobuf repeated byte fields, 2026-11-29
 
 Each traversal reads 262,144 matching elements in a resident 1,179,648-byte
