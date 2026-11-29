@@ -435,8 +435,13 @@ def utf8_pkg_step (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt
     if (decide ((src.size.toUInt32) >= (4 : UInt32))) then (do
       let r2 ← (
         if (decide (at_ < ((src.size.toUInt32) - (4 : UInt32)))) then (do
-          let r3 ← utf8_sequence_width ((src.getD at_.toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) fuel
-          pure (at_ + r3))
+          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+          let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let r3 ← utf8_sequence_width lead second third fourth fuel
+          let width : UInt32 := r3
+          pure (at_ + width))
         else (do
           let r4 ← utf8_pkg_step_tail src at_ fuel
           pure r4))
