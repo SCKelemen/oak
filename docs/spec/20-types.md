@@ -903,6 +903,27 @@ holds and the program traps otherwise, the same trap as a failed
 `assert`. Nothing else produces a refined value, so a binding of a refined
 type carries `pred` as a fact wherever it is in scope.
 
+Two rules keep that sentence true of every expression. An operator reads a
+refined operand at its base and yields a base value: `s + s`, `s % n`,
+`s | m`, `s << k`, `-t` and `^s` have the base type whatever refinements
+their operands carry, a literal peer is typed at the base (`s + 9` is a
+`u16` sum, `s < 8` an ordinary comparison), and an untyped array literal
+whose elements disagree (`[s, n]`) has base elements. The result returns to
+the refinement only through the construction: `t: Slot = s + s` is refused
+(`OAK-T1101`) and `t: Slot = Slot(s + s)` is checked, so a generic body
+that returns `a + b` as `T` does not instantiate at a refinement (§11.2).
+An integer literal written where a refined type is expected — a
+declaration, an assignment, an argument, a record field, an array element,
+a sum payload, a returned value — is checked at compile time and never at
+run time: it is admitted exactly when the static discharge below proves
+`pred` of it, as it would for the construction `Name(literal)`.
+`s: Slot = 5` is legal and costs nothing; `s: Slot = 14` is refused
+(`OAK-T0603`), as is a literal whose predicate the discharge does not
+decide, for which `Name(v)` remains the spelling that checks at run time.
+A negated literal (`-5` where a refinement of `i16` is expected) is one
+literal, and an argument is an assignment to its parameter: `at(p, 13)`
+with a `Slot` parameter is the same error.
+
 That fact is the point (`50-borrowing.md`, extent facts): a parameter or a
 binding of a refined type contributes `pred` with `value` read as the
 binding to the extent facts, so `TABLE[i]` with `i: Slot` and an

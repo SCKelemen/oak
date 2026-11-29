@@ -1846,6 +1846,10 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.literalFits(e, primType.Name) {
+					// Where a refined type is expected the literal must
+					// also satisfy the predicate, decided here
+					// (docs/spec/20-types.md section 12).
+					tc.checkRefinedLiteral(e, e, false, primType)
 					return primType
 				}
 				if tc.isNumericType(primType) {
@@ -1974,6 +1978,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral {
 			if prim, ok := expected.(*PrimitiveType); ok && tc.isNumericType(prim) {
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
+					tc.checkRefinedLiteral(expr, lit, true, prim)
 					return prim
 				}
 				tc.addCodedError(expr, CodeLiteralRange, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
@@ -1984,13 +1989,18 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 	var operandExpected Type
 	if prim, ok := expected.(*PrimitiveType); ok && (tc.isNumericType(prim) || IsFloatName(prim.Name)) {
 		// Negation keeps a signed type and complement keeps an unsigned type, so
-		// the operand shares the expected type in both well-typed cases.
-		operandExpected = prim
+		// the operand shares the expected type in both well-typed cases. An
+		// expected refinement is read at its base: the operator's result is
+		// a base value (docs/spec/20-types.md section 12).
+		operandExpected = unrefined(prim)
 	}
 	rightType := tc.checkExpression(expr.Right, operandExpected)
 	if rightType == nil {
 		return nil
 	}
+	// A refined operand is read at its base, so `-t` and `^s` are base
+	// values (docs/spec/20-types.md section 12).
+	rightType = unrefined(rightType)
 	if ContainsAtomicStorage(rightType) {
 		tc.addError(expr.Right, "Atomic[T] cannot be used with prefix operators; load the cell explicitly")
 		return nil
@@ -2047,14 +2057,18 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		expr.Operator == "<<" || expr.Operator == ">>"
 	arithmetic := expr.Operator == "+" || expr.Operator == "-" || expr.Operator == "*" ||
 		expr.Operator == "/" || expr.Operator == "%"
+	// An operator reads a refined operand at its base and yields a base
+	// value (docs/spec/20-types.md section 12): neither an expected
+	// refinement nor a refined peer types a literal operand, so `s + 9` with
+	// s: Slot is a u16 sum and `s + s` is not a Slot.
 	var operandExpected Type
 	if (arithmetic || bitwise) && expected != nil && (tc.isNumericType(expected) || tc.isFloatType(expected)) {
-		operandExpected = expected
+		operandExpected = unrefined(expected)
 	}
 	comparison := expr.Operator == "==" || expr.Operator == "!="
 	peerContext := func(typ Type) Type {
 		if typ != nil && (tc.isNumericType(typ) || tc.isFloatType(typ)) {
-			return typ
+			return unrefined(typ)
 		}
 		// A bare variant compared with a typed peer (`s == .Established`)
 		// takes the peer's ADT: a state name several typestates of one
@@ -2099,6 +2113,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 	if leftType == nil || rightType == nil {
 		return nil
 	}
+	leftType, rightType = unrefined(leftType), unrefined(rightType)
 	if ContainsAtomicStorage(leftType) || ContainsAtomicStorage(rightType) {
 		tc.addError(expr, "Atomic[T] cells cannot participate in ordinary operators; use explicit atomic_load_*/store_*/fetch_add_* operations")
 		return nil
@@ -2242,6 +2257,10 @@ func IsLiteralOnlyExpression(expr ast.Expression) bool {
 // Implements widening conversions: u8 -> u16 -> u32 -> u64, i8 -> i16 -> i32 -> i64
 // No implicit conversion between signed and unsigned
 func (tc *TypeChecker) promoteNumericTypes(node ast.Node, left, right Type) Type {
+	// The common type is a base type: a refined operand contributes its
+	// width and never its predicate (docs/spec/20-types.md section 12), so
+	// neither `[s, n]` nor `s + n` with s: Slot and n: u16 is a Slot.
+	left, right = unrefined(left), unrefined(right)
 	leftPrim, leftOk := left.(*PrimitiveType)
 	rightPrim, rightOk := right.(*PrimitiveType)
 
