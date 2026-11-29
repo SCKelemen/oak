@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/semir"
@@ -282,23 +283,28 @@ func (t *RecordType) String() string {
 	if t.Name != "" && t.Struct {
 		return t.Name
 	}
-	// Canonical form: struct{ field1: Type1, field2: Type2, ... }
-	var out string
-	out += "struct{"
-	first := true
-	for _, name := range t.orderedFieldNames() {
-		typ := t.Fields[name]
-		if !first {
-			out += ", "
+	// Canonical form: struct{ field1: Type1, field2: Type2, ... }, in
+	// declaration order (sorted when unknown), so the text is the same on
+	// every run: it appears in diagnostics and keys recursion guards.
+	if len(t.Fields) == 0 {
+		return "struct{}"
+	}
+	var out strings.Builder
+	out.WriteString("struct{ ")
+	for i, name := range t.orderedFieldNames() {
+		if i > 0 {
+			out.WriteString(", ")
 		}
-		out += fmt.Sprintf(" %s: %s", name, typ.String())
-		first = false
+		out.WriteString(name)
+		out.WriteString(": ")
+		if typ := t.Fields[name]; typ != nil {
+			out.WriteString(typ.String())
+		} else {
+			out.WriteString("?")
+		}
 	}
-	if len(t.Fields) > 0 {
-		out += " "
-	}
-	out += "}"
-	return out
+	out.WriteString(" }")
+	return out.String()
 }
 
 func (t *RecordType) Equals(other Type) bool {
@@ -571,7 +577,13 @@ type TypeChecker struct {
 	// recordDecls keeps each declared record's literal, for the layout
 	// facts the checker reads without computing a layout: a declared
 	// struct(align: N) and per-field align (borrowAlignment).
-	recordDecls  map[string]*ast.RecordLiteral
+	recordDecls map[string]*ast.RecordLiteral
+	// unresolvedTypeNames are the type-position identifiers the type
+	// fallback read as undeclared sum types (unknown_types.go).
+	unresolvedTypeNames []*ast.Identifier
+	// typeMarkers are protocol states and facts a type position may name
+	// without a type declaration (DeclareTypeMarkers).
+	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
 	intSize      int // Platform size for int/uint (default: 64)
 	ptrSize      int // Platform size for ptr/uptr (default: 64)
@@ -656,6 +668,7 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
+	nextReturnKey   int
 	// shiftWidths records the operand width of each shift expression
 	// (position-keyed), consumed by the backend's checked-shift emission.
 	shiftWidths map[tokenKey]int
@@ -1053,6 +1066,8 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// Refinements specialized on demand while checking join the program
 	// (typechecker/refinement_templates.go).
 	tc.appendLateRefinementInstances(program)
+	// Names a type position used without any declaration (unknown_types.go).
+	tc.reportUnknownTypeNames(program)
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -1662,16 +1677,7 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 // authority analysis, and finalization. Imported receiver type names have
 // already been qualified by the package loader.
 func CallableBindingName(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil {
-		return ""
-	}
-	if fn.Receiver == nil {
-		return fn.Name.Value
-	}
-	if fn.Receiver.Type == nil {
-		return ""
-	}
-	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+	return fn.BindingName()
 }
 
 // Diagnose ambiguous callables before templates, signatures, or flow facts
@@ -1897,6 +1903,14 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	case *ast.SliceExpression:
 		return tc.checkSliceExpression(e)
 	case *ast.BlockExpression:
+		// A generated continuation can yield a different type from the
+		// operand whose location it borrows, or from another wrapper there.
+		// Give the expression its own context, retaining the block's source
+		// token (including its package or specialization) on every recheck.
+		if e.ReturnContinuation && tc.env.CheckedExpressionType(e) == nil {
+			tc.nextReturnKey++
+			e.Token.SemanticContext = e.Block.Token.SemanticContext + "|return:" + strconv.Itoa(tc.nextReturnKey)
+		}
 		return tc.checkBlockExpressionContext(e.Block, statementPosition, expected)
 	case *ast.ArrayLiteral:
 		return tc.checkArrayLiteral(e, expected)
@@ -5566,7 +5580,8 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 	}
 	// Check that all fields have valid type annotations
 	fieldNames := make(map[string]bool)
-	for fieldName, fieldExpr := range recordLit.Fields {
+	for _, fieldName := range recordLit.FieldNames() {
+		fieldExpr := recordLit.Fields[fieldName]
 		// Check for duplicate field names
 		if fieldNames[fieldName] {
 			// Use the record literal as the node if available, otherwise nil
@@ -6403,7 +6418,11 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6487,7 +6506,8 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			// In a type annotation, fieldExpr should be a type expression
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
@@ -6593,7 +6613,11 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6674,7 +6698,8 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			fieldType := tc.parseTypeExpressionNonIntersection(fieldExpr)
 			if fieldType == nil {
 				return nil
@@ -7100,7 +7125,8 @@ func (tc *TypeChecker) flattenRecordComposition(expr ast.Expression, fields *map
 	// Base case: either a record literal or a type name
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		// Parse record literal fields
-		for fieldName, fieldExpr := range recordLit.Fields {
+		for _, fieldName := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[fieldName]
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
 				if node, ok := fieldExpr.(ast.Node); ok {

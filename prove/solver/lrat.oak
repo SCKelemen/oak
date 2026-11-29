@@ -125,10 +125,11 @@ lrat_rup: (words: []u32, target_at: u32, target_n: u32, hints_at: u32, hints_n: 
     i = i + u32(1)
   }
   h: u32 = 0
-  while h < hints_n && status == LRAT_ACCEPTED && !settled {
+  while h < hints_n && status == LRAT_ACCEPTED {
     id: u32 = words[hints_at + h]
     live: Bool = id <= max_id && id > u32(0) && alive[id] != u8(0)
-    live ? {
+    // Even a tautological target must name live hints. It needs no propagation.
+    live ? { settled ? { } | {
       start: u32 = starts[id]
       count: u32 = lengths[id]
       remaining: u32 = 0
@@ -158,7 +159,7 @@ lrat_rup: (words: []u32, target_at: u32, target_n: u32, hints_at: u32, hints_n: 
           } | { status = LRAT_NOT_UNIT }
         }
       } | { }
-    } | { status = LRAT_NOT_LIVE }
+    } } | { status = LRAT_NOT_LIVE }
     h = h + u32(1)
   }
   status == LRAT_ACCEPTED && !settled ? { status = LRAT_NO_CONFLICT } | { }

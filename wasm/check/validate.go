@@ -13,18 +13,20 @@ import (
 )
 
 const (
-	Profile          = "oak.wasm.scalar.v2"
-	Validator        = "oak.wasm.check.v2"
-	CoreSpecRevision = "779957d81feca2ec6a372c40a9130e28ef390645"
-	MaxModuleBytes   = 1 << 20
-	maxFunctions     = 128
-	maxParameters    = 64
-	maxResults       = 16    // scalar v2 multi-value results (flattened aggregates)
-	maxLocals        = 16449 // SSA locals, parameters and dispatcher PC
-	maxTotalLocals   = 65536
-	maxInstructions  = 262144
-	maxControlDepth  = 128
-	maxStack         = 16384
+	Profile           = "oak.wasm.scalar.v2"
+	Validator         = "oak.wasm.check.v2"
+	TailCallProfile   = "oak.wasm.scalar.v3"
+	TailCallValidator = "oak.wasm.check.v3"
+	CoreSpecRevision  = "779957d81feca2ec6a372c40a9130e28ef390645"
+	MaxModuleBytes    = 1 << 20
+	maxFunctions      = 128
+	maxParameters     = 64
+	maxResults        = 16    // scalar v2 multi-value results (flattened aggregates)
+	maxLocals         = 16449 // SSA locals, parameters and dispatcher PC
+	maxTotalLocals    = 65536
+	maxInstructions   = 262144
+	maxControlDepth   = 128
+	maxStack          = 16384
 )
 
 type ValueType string
@@ -62,6 +64,20 @@ type signature struct {
 // The profile is deliberately narrower than Core Wasm: unsupported sections
 // and instructions fail closed, even where a general Wasm engine accepts them.
 func Validate(data []byte) (Report, error) {
+	return ValidateProfile(data, Profile)
+}
+
+// ValidateProfile checks the declared dialect. Legacy callers of Validate
+// retain the v2 instruction set, including its refusal of return_call.
+func ValidateProfile(data []byte, profile string) (Report, error) {
+	validator := Validator
+	switch profile {
+	case TailCallProfile:
+		validator = TailCallValidator
+	case Profile:
+	default:
+		return Report{}, fmt.Errorf("wasm check: unknown profile %q", profile)
+	}
 	if len(data) > MaxModuleBytes {
 		return Report{}, fmt.Errorf("wasm check: module exceeds 1 MiB")
 	}
@@ -71,7 +87,7 @@ func Validate(data []byte) (Report, error) {
 		r.fail("invalid Wasm magic/version")
 	}
 	var types, functions []signature
-	out := Report{Profile: Profile, Validator: Validator, Specification: CoreSpecRevision, Exports: []Export{}}
+	out := Report{Profile: profile, Validator: validator, Specification: CoreSpecRevision, Exports: []Export{}}
 	totalLocals := 0
 	// Require each section exactly once, in order, with exact length coverage.
 	// No custom sections, imports, start, memory or other ambient authority.
@@ -144,7 +160,7 @@ func Validate(data []byte) (Report, error) {
 			}
 			for i := 0; i < n && s.err == nil; i++ {
 				body := s.sub(s.u32())
-				if err := validateBody(&body, functions[i], functions, &totalLocals, &out.Instructions); err != nil {
+				if err := validateBody(&body, functions[i], functions, &totalLocals, &out.Instructions, profile == TailCallProfile); err != nil {
 					return Report{}, fmt.Errorf("wasm check: function %d: %w", i, err)
 				}
 			}

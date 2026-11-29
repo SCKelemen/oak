@@ -260,6 +260,20 @@ func (g *CallGraph) Components() [][]string {
 	return components
 }
 
+// MutualGroups indexes the multi-function components by member. An entry
+// shares the component's sorted list with the other members.
+func (g *CallGraph) MutualGroups() map[string][]string {
+	groups := make(map[string][]string, len(g.Nodes))
+	for _, component := range g.Components() {
+		if len(component) > 1 {
+			for _, name := range component {
+				groups[name] = component
+			}
+		}
+	}
+	return groups
+}
+
 // Recursive reports the functions in a cycle of the graph.
 func (g *CallGraph) Recursive() map[string]bool {
 	out := map[string]bool{}

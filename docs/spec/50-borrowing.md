@@ -441,6 +441,19 @@ descriptor stored in `T` through both boxes. An array of views inside a
 generic payload still needs a destination lifetime. A separate tracked
 view in the same record cannot satisfy that obligation.
 
+Sealing an imported sum as an abstract type hides its constructors. Its
+checked payloads still determine whether it stores a borrow, so sealing
+cannot remove a lifetime obligation.
+
+For borrow presence, a generic payload can store a descriptor of its own
+or one supplied by an argument. If a combination of arguments introduces
+a borrow, at least one of those arguments does so on its own.
+`Oak.BorrowSources.solve_exact` proves this finite-graph decision agrees
+with a finite unfolding under the full argument binding. The Go checker
+uses this rule to examine at most one all-owned binding and one binding
+per parameter in each nominal definition. The executable Go–Lean bridge
+compares the two implementations on mutually recursive type definitions.
+
 The current checker represents each borrow by a finite field path. It
 declines recursive shapes with unbounded borrowed paths and stops after
 65,536 visits in a single path enumeration. An incomplete enumeration

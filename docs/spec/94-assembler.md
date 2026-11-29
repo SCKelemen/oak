@@ -2704,7 +2704,18 @@ element access is bounds-checked (out of range traps, as the C backend's
 index-fact rule admits the access rather than trusting it. A self-call in
 result position lowers to a loop: the arguments into the parameter slots,
 then a jump to the header after the prologue — constant stack depth, as
-the discipline requires. The verifier now drops a path that ends in `brk`
+the discipline requires. The AArch64 backend also emits a direct sibling jump
+for a result-position call to another member of a recursive group when its
+arguments fit in up to eight integer registers and its integer or Boolean
+result matches the caller's. The caller evaluates arguments in order, restores
+its frame and transfers control with `b`. A member whose only calls are such
+jumps can keep the incoming register homes and omit the frame. Both the system
+linker and the Oak linker accept the jump relocation. When the discipline
+requires constant stack and a recursive call still needs a new frame, the
+mixed native build uses the portable C trampoline. Native translation
+verification of these recursive transfers remains open.
+
+The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:
 a failed bounds check, division by zero, an overflowing shift), so the
 guarded element load `at: (v: []u32, i: u32) -> u32 = v[i]` is proven and
@@ -7515,7 +7526,11 @@ whose length is its element count; `span(&T)` is refused, the table
 being read-only. The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
-both kinds of global (`allNative`). On the stdlib-bearing program the
+both kinds of global (`allNative`). Measured constants (§10b of
+`60-effects-allocation.md`) use writable storage initialized from the
+host and range-checked before `main`. The system-linked mixed build supplies
+this startup hook through the C backend. The Oak linker currently refuses
+a program declaring a measured constant. On the stdlib-bearing program the
 tables lowered every body that indexed a global on both lanes with no
 checker refusal, and `oak build --link oak` moved from refusing the first
 global to naming the bodies still with the C backend (36 on AArch64, 120

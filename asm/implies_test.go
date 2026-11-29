@@ -5,6 +5,32 @@ import (
 	"testing"
 )
 
+func TestImplicationWithUnreachablePremise(t *testing.T) {
+	x, y := paramTerm("x", 4), paramTerm("y", 4)
+	less := cmpTerm("lo", x, y)
+	impossible := binaryTerm("and", less, cmpTerm("lo", y, x))
+	product := binaryTerm("mul", paramTerm("a", 32), paramTerm("b", 32))
+	zero := constTerm(0, 32)
+	names := []string{"x", "y", "a", "b"}
+	widths := map[string]int{"x": 4, "y": 4, "a": 32, "b": 32}
+	bl := newBlaster(names, widths).withBudget(256)
+	if holds, decided := impliesEqualUnder(bl, impossible, product, zero, 32); !holds || !decided {
+		t.Fatalf("unreachable premise: holds %v, decided %v", holds, decided)
+	}
+	if _, visited := bl.memo[product]; visited {
+		t.Fatal("expanded the product under an unreachable premise")
+	}
+	// A feasible premise still requires the equality. An exhausted diagram
+	// cannot establish unreachability even if an operation returned a zero edge.
+	one := constTerm(1, 32)
+	if holds, decided := impliesEqualUnder(newBlaster(names, widths), less, one, zero, 32); holds || !decided {
+		t.Fatalf("reachable counterexample: holds %v, decided %v", holds, decided)
+	}
+	if _, decided := impliesEqualUnder(newBlaster(names, widths).withBudget(2), less, one, zero, 32); decided {
+		t.Fatal("decided an implication with an unfinished premise")
+	}
+}
+
 // The premise `p < 16` bounds p to four bits for the decision; `q <= 255`
 // to eight; a bound by another parameter narrows nothing.
 func TestNarrowByPremise(t *testing.T) {

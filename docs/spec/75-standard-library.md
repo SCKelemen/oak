@@ -179,10 +179,12 @@ boundaries and dependency direction are normative.
 | Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, portable `math` | core |
 | Storage and algorithms | `buffer`, array lists, rings, deques, heaps, bitsets, intrusive structures, slabs, arenas, `sort`, deterministic hashes | pure foundation and caller-provided storage |
 | Text and data | `strings`, `unicode`, normalization, graphemes, `encoding`, `json`, `url`, `path`, `uuid`, pure calendar/time values | pure foundation and storage algorithms |
-| Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
+| Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, `sync` (locks and waits as step machines over atomics), portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
+
+| Parallel and machine-portable | `reduce`, `shape`, `tensor`, `strided` (strided views; the stride model `tensor` shares), `canon` (the lane, tile and split rules of the canonical order, with measured constants), `kernels` (the canonical matvec, row sum and layer norm as kernel declarations), concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
 | Service contracts | I/O, files, networking, clocks, entropy, processes, object storage | lower layers plus explicit capabilities/effects |
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
-| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults | public contracts; production packages never depend on test runners |
+| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults; the `testing/*` family (`property`, `differential`, `simulation`, `emulation`, `hypothesis`, `fuzz`, `stress`; `110-testing.md`, "The testing packages") | public contracts; production packages never depend on test runners |
 
 Dependencies point downward. A cycle indicates a missing lower-level concept or
 an overly broad package. In particular:
@@ -195,6 +197,14 @@ an overly broad package. In particular:
 - portable algorithms do not expose a target ABI in their public signatures;
 - replicated data types (`crdt`, [106-crdt.md](106-crdt.md)) depend on
   `causal_frontier` alone: no clock, transport, allocator, or identity.
+
+`probabilistic/filters` (approximate-membership filters over caller storage:
+Bloom, blocked and counting Bloom, cuckoo, quotient, and xor) sits in the
+storage-and-algorithms layer and depends on the core only. Its mixer is
+ordinary hashing in the sense above: the stated false-positive rates assume
+uniformly distributed key hashes and make no claim against chosen keys, so
+untrusted keys are hashed with a keyed function first
+([`stdlib/README.md`](../../stdlib/README.md)).
 
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives
@@ -309,6 +319,42 @@ No single `List` type stands for all four. APIs state whether values are copied,
 moved, borrowed, or retained and which mutations invalidate positions, views,
 handles, or iterators. Zeroed bytes are not assumed to initialize an arbitrary
 `T`.
+
+### 9.1 Intrusive structures are the default (owner policy, 2026-11-29)
+
+For linked and ordered structures the library's default is the intrusive
+form (`import("intrusive")`): the caller owns the element array, the links
+live in caller-owned hook arrays beside it, and the container owns nothing.
+Containers that own a dense array of copied elements remain available
+where they measure better; they are not the default.
+
+The preference follows from the rules above rather than adding one. Storage
+is the caller's, so there is nothing to allocate and no capacity of the
+container's own: an insertion cannot fail with "full". Lifetimes are the
+element array's and explicit. An element is linked, never copied, so a
+handle (its index) stays valid for as long as the element exists and
+removal by handle is O(1) with no search. One element can be in several
+structures at once through one hook array per membership. Every link is a
+bounds-checked index, so misuse cannot reach memory outside the hook array.
+
+The decision rule, with the measurements behind it
+(`benchmarks/stdlib/RESULTS.md`, "Intrusive containers"; Apple M4 Max,
+minima under load): use the intrusive form when elements are erased or
+moved by handle, are in more than one structure, or are larger than a few
+words. Use a dense form when elements are small, membership is single,
+and the workload is scans or lookups with no erase by handle:
+
+- a static sorted span with binary search answered a lookup in 10.8 ns
+  against 17.3 ns for the red-black tree at 1,000 keys, and 3 to 11 times
+  faster at 100,000 and 1,000,000;
+- a plain binary heap of keys popped in 79.8 ns against 152.4 ns for the
+  addressable heap, whose position array pays only for erase and re-key;
+- a FIFO of small copyable values is a ring.
+
+Where the intrusive form is the intended tool it measured ahead: list push
+and pop 1.99 ns against 15.43 ns for the prelude's embedded-hook list,
+erase by handle 19.3 against 57.4 ns, and hooks in a parallel array walked
+3.3 to 6.2 times faster than hooks embedded in the element record.
 
 ## 10. Composition without an abstraction tower
 
@@ -459,6 +505,16 @@ are separate types or packages with an explicit memory model, participant roles,
 and progress guarantee such as blocking, lock-free, wait-free, or bounded retry.
 Index links alone do not establish liveness, membership, ABA safety, or safe
 reclamation.
+
+Blocking is a service, not a property of a lock. `sync` (`stdlib/README.md`,
+"Synchronization") states every waiting operation as a step machine over the
+primitive's atomic state — non-blocking, allocation-free, portable to a
+freestanding target — and leaves parking to a realization: `syncnative`
+drives the machines on operating-system threads through a host shim and is
+the only package that declares `Thread.Block`; `syncsim` drives the same
+machines under the deterministic scheduler. Its progress guarantee is
+stated, not implied: the try operations are lock-free, the blocking ones
+are neither fair nor bounded, and the reader-writer mutex prefers writers.
 
 Ordinary algorithms remain sequential. Parallel execution is requested through
 an explicit API or order block whose laws permit its grouping and ordering. The
