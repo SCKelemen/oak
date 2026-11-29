@@ -681,7 +681,10 @@ the compiler compiles, up to the extractor and the compiler being correct:
   continuation bit — and `nbytes_groups` identifies the length; the decoder's
   rejection of a zero final group after a continuation byte (`80 00` is
   over-long, `zero_padding_rejected`), added when the first version of this
-  proof found the gap, is what makes the last group nonzero.
+  proof found the gap, is what makes the last group nonzero. The two ZigZag
+  inverse laws extend the round trip and canonicity to every `Int64`.
+  `signed_round_trip` also identifies the exact size and cursor.
+  `signed_short_atomic` covers insufficient capacity at any offset.
 - `Oak/Stdlib/SortLaws.lean`: `sort_insertion_spec` — the extracted
   insertion sort returns a permutation (`Array.Perm`) of its input that is
   sorted (`SortedPrefix`), for every array below the `u32` index range and

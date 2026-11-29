@@ -82,7 +82,12 @@ jobs:
           go test ./codegen ./stdlib -run 'TestBitsRealization' -count=1
           go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBits' -count=1
       - name: Test sort, varint, and random
-        run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
+          go run . prove spec/oak/stdlib_varint
+          go run . test --run '^(Test|Property)SignedVarint' --seed 42 --runs 300 examples/varint
+          go run . test --sim '^SimSignedVarintStream$' --seed 42 --runs 500 examples/varint
+          go run . test --sanitize --fuzz '^FuzzSignedVarintWire$' --seed 42 --runs 1000 examples/varint
       - name: Test uuid
         run: |
           go test ./compiler -run 'TestE2EStdlibUuid' -count=1

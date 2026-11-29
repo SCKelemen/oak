@@ -1707,19 +1707,28 @@ sorted (heapsort was 1.2×, 21×, and 22×).
 
 ## Variable-length integers
 
-`varint_encode(dst, offset, value)` writes unsigned LEB128 (one to ten bytes,
-`varint_size(value)`), `varint_decode(src, offset)` reads it back as a
-`VarintValue { value, next }` and rejects truncated forms, over-long forms,
-and zero-padded spellings (`80 00` is not `0`), so every value has exactly
-one accepted encoding, the one `varint_encode` writes — proved on the Lean
-extraction (`Oak/Stdlib/VarintLaws.lean`, `round_trip` and `canonical`);
-`zigzag_encode`/`zigzag_decode` map
-signed to unsigned so small magnitudes stay short, and
-`varint_encode_signed`/`varint_decode_signed` compose the two. Errors are the
-closed `VarintError`; a failed write leaves the destination unchanged.
-`varint_ok`/`varint_value` and `varint_signed_ok`/`varint_signed_value` unwrap
-decode results (zero on error) and `varint_written` unwraps an encode result,
-for callers that have already checked the input.
+`varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned
+storage and returns the byte count. Use `varint_size(value)` to reserve the
+exact space. The signed counterparts are `varint_size_signed(value)`,
+`varint_encode_signed`, and `varint_decode_signed`. They use ZigZag, so
+values from −64 through 63 take one byte. Both encodings take at most ten
+bytes. For direct conversion between `i64` and its unsigned wire value, use
+`zigzag_encode` and `zigzag_decode`. A short destination produces
+`DestinationTooSmall` before any write.
+
+On success, each decoder returns the value and the absolute offset `next`.
+For a stream, retain the current offset on `Truncated` and retry when more
+bytes arrive. `Overlong` is final. It covers redundant final zero groups
+and a tenth byte above one, including a tenth continuation at end of input.
+`varint_ok` and `varint_signed_ok` check decode results.
+`varint_value`, `varint_signed_value`, and `varint_written` extract the
+result or return zero-valued output on error.
+
+Run `oak test --sim SignedVarint --seed 42 examples/varint` for a reader
+that consumes adjacent signed values arriving in chunks. The same package
+has capacity properties and a wire fuzzer. The Lean extraction proves exact
+signed sizing, round trips, and byte-for-byte canonical encodings at offset
+zero, plus failure atomicity at every offset.
 
 ## Deterministic random numbers
 
