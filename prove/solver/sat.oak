@@ -572,13 +572,13 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
       next: u32 = mem[l.watch_next_at + node]
       visits = visits + u32(1)
       other: u32 = mem[l.watch_block_at + node]
-      other_value: u32 = mem[l.assign_at + other / u32(2)]
+      other_value: u32 = mem[l.assign_at + (other >> u32(1))]
       moved: Bool = false
       other_value == sat_lit_true(other) ? {
         hits = hits + u32(1)
       } | {
-        c: u32 = node / u32(2)
-        k: u32 = node % u32(2)
+        c: u32 = (node >> u32(1))
+        k: u32 = (node & u32(1))
         start: u32 = mem[l.starts_at + c]
         n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
@@ -591,7 +591,7 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }
         while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
-          value: u32 = mem[l.assign_at + candidate / u32(2)]
+          value: u32 = mem[l.assign_at + (candidate >> u32(1))]
           wanted: u32 = sat_lit_true(candidate)
           value == u32(0) || value == wanted ? {
             mem[l.store_at + start + j] = falsified
