@@ -52,6 +52,8 @@ def SAT_NONE : UInt32 := (4294967295 : UInt32)
 
 def ST_CLAUSES : UInt32 := (0 : UInt32)
 
+def ST_STORE_USED : UInt32 := (1 : UInt32)
+
 def ST_TRAIL_LEN : UInt32 := (3 : UInt32)
 
 def ST_QHEAD : UInt32 := (4 : UInt32)
@@ -59,6 +61,8 @@ def ST_QHEAD : UInt32 := (4 : UInt32)
 def ST_LEVEL : UInt32 := (5 : UInt32)
 
 def ST_INITIAL : UInt32 := (17 : UInt32)
+
+def ST_DELETED : UInt32 := (20 : UInt32)
 
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
@@ -467,6 +471,50 @@ def sat_reduce_marks (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option 
       pure (mem, c, dropped))
     else (do
       pure (mem, c, dropped)))
+  pure ((), mem)
+
+def sat_compact_clauses_pass.loop2 (l : SatLayout) (mem : Array UInt32) (used : UInt32) (start : UInt32) (length : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < length)) then do
+      let mem := mem.setIfInBounds ((l.store_at + used) + j).toNat (mem.getD ((l.store_at + start) + j).toNat (0 : UInt32))
+      let j := (j + (1 : UInt32))
+      sat_compact_clauses_pass.loop2 l mem used start length j fuel
+    else pure (mem, j)
+
+def sat_compact_clauses_pass.loop1 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (kept : UInt32) (used : UInt32) (c : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let (mem, kept, used) ← (if ((mem.getD (l.lock_at + c).toNat (0 : UInt32)) != (2 : UInt32)) then (do
+          let start : UInt32 := (mem.getD (l.starts_at + c).toNat (0 : UInt32))
+          let length : UInt32 := (mem.getD (l.lengths_at + c).toNat (0 : UInt32))
+          let j : UInt32 := (0 : UInt32)
+          let (mem, j) ← sat_compact_clauses_pass.loop2 l mem used start length j fuel
+          let mem := mem.setIfInBounds (l.starts_at + kept).toNat used
+          let mem := mem.setIfInBounds (l.lengths_at + kept).toNat length
+          let mem := mem.setIfInBounds (l.ids_at + kept).toNat (mem.getD (l.ids_at + c).toNat (0 : UInt32))
+          let mem := mem.setIfInBounds (l.cact_at + kept).toNat ((mem.getD (l.cact_at + c).toNat (0 : UInt32)) / (2 : UInt32))
+          let mem := mem.setIfInBounds (l.remap_at + c).toNat kept
+          let used := (used + length)
+          let kept := (kept + (1 : UInt32))
+          pure (mem, kept, used))
+        else (do
+          let mem := mem.setIfInBounds (l.remap_at + c).toNat SAT_NONE
+          pure (mem, kept, used)))
+      let c := (c + (1 : UInt32))
+      sat_compact_clauses_pass.loop1 l mem clauses kept used c fuel
+    else pure (mem, kept, used, c)
+
+def sat_compact_clauses_pass (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let kept : UInt32 := (0 : UInt32)
+  let used : UInt32 := (0 : UInt32)
+  let c : UInt32 := (0 : UInt32)
+  let (mem, kept, used, c) ← sat_compact_clauses_pass.loop1 l mem clauses kept used c fuel
+  let (r1, mem) ← sat_set l mem ST_CLAUSES kept fuel
+  let (r2, mem) ← sat_set l mem ST_STORE_USED used fuel
+  let (r3, mem) ← sat_state l mem ST_DELETED fuel
+  let (r4, mem) ← sat_set l mem ST_DELETED (r3 + (clauses - kept)) fuel
   pure ((), mem)
 
 end Oak.SATPropagation
