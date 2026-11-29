@@ -94,6 +94,9 @@ var regexSource string
 //go:embed net.oak
 var netSource string
 
+//go:embed net/mail.oak
+var netMailSource string
+
 //go:embed net/http.oak
 var httpSource string
 
@@ -196,6 +199,30 @@ var tensorSource string
 //
 //go:embed shape.oak
 var shapeSource string
+
+// strided is a library package only (import("strided")): the strided view
+// algebra, rank 1 through 4, as plain values (named strided because view
+// is a builtin);
+// lifted from the ml tensor compiler (ml RFC 0006 item 1).
+//
+//go:embed strided.oak
+var stridedSource string
+
+// canon is a library package only (import("canon")): the canonical
+// order's rules (lane counts, tiling, split-K) with their measured
+// constants, and canonical_sum over reduce.lanes; lifted from the ml
+// tensor compiler (ml RFC 0006 item 3).
+//
+//go:embed canon.oak
+var canonSource string
+
+// kernels is a library package only (import("kernels")): the canonical
+// matvec, the wide row sum and the layer norm as kernel declarations, the
+// specification faster kernels are checked against; lifted from the ml
+// tensor compiler (ml RFC 0006 item 2).
+//
+//go:embed kernels.oak
+var kernelsSource string
 
 // grapheme: UAX #29 extended grapheme cluster segmentation over UTF-8 views
 // (stdlib/README.md); a library package and part of the flat prelude.
@@ -372,6 +399,29 @@ var pagesnativeSource string
 //
 //go:embed slab.oak
 var slabSource string
+
+// intrusive is a library package only (import("intrusive")): index-linked
+// intrusive lists, ordered trees, a chained hash set, an addressable heap
+// and a timer wheel over caller-owned hook arrays (stdlib/README.md,
+// "Intrusive containers"); the legacy prelude's slist_*/dlist_* stay as
+// they are.
+//
+//go:embed intrusive.oak
+var intrusiveBaseSource string
+
+//go:embed intrusive_list.oak
+var intrusiveListSource string
+
+//go:embed intrusive_tree.oak
+var intrusiveTreeSource string
+
+//go:embed intrusive_hash.oak
+var intrusiveHashSource string
+
+//go:embed intrusive_bulk.oak
+var intrusiveBulkSource string
+
+var intrusiveSource = intrusiveBaseSource + "\n" + intrusiveListSource + "\n" + intrusiveTreeSource + "\n" + intrusiveHashSource + "\n" + intrusiveBulkSource
 
 // rings is a library package only (import("rings")): SPSC and MPSC rings
 // over caller-owned storage as consumers of the memory model
@@ -737,6 +787,7 @@ var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
 	"net":                  netSource,
+	"net/mail":             netMailSource,
 	"net/http":             httpSource,
 	"net/grpc":             grpcSource,
 	"net/tcp":              tcpSource,
@@ -777,6 +828,9 @@ var Packages = map[string]string{
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
 	"shape":           shapeSource,
+	"strided":         stridedSource,
+	"canon":           canonSource,
+	"kernels":         kernelsSource,
 	"grapheme":        graphemeSource,
 	"normalize":       normalizeSource,
 	"float":           floatSource,
@@ -809,8 +863,10 @@ var Packages = map[string]string{
 	"sync":            syncSource,
 	"syncnative":      syncnativeSource,
 	"syncsim":         syncsimSource,
-	"objc":            objcSource,
-	"crdt":            crdtSource,
+
+	"intrusive": intrusiveSource,
+	"objc":      objcSource,
+	"crdt":      crdtSource,
 
 	"probabilistic/filters": probabilisticFiltersSource,
 

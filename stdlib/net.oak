@@ -24,6 +24,37 @@ pub parse_ip: (text: string): Result[IP, status.Code] {
 }
 pub is_ipv4: (ip: IP): Bool = ip.version == u32(4)
 pub is_ipv6: (ip: IP): Bool = ip.version == u32(6)
+
+// The range tests follow net/netip on mapped IPv4 addresses. IP.version
+// still records the family in which the literal was written.
+has_ipv4_bits: (ip: IP): Bool =
+  is_ipv4(ip) || (is_ipv6(ip) && ip.a == u32(0) && ip.b == u32(0) && ip.c_word == u32(65535))
+
+pub is_loopback: (ip: IP): Bool =
+  has_ipv4_bits(ip) ? { ip.d >> u32(24) == u32(127) } |
+  { is_ipv6(ip) && ip.a == u32(0) && ip.b == u32(0) && ip.c_word == u32(0) && ip.d == u32(1) }
+
+// RFC 1918 private IPv4 and RFC 4193 unique-local IPv6.
+pub is_private: (ip: IP): Bool =
+  has_ipv4_bits(ip) ? {
+    ip.d >> u32(24) == u32(10) || ip.d >> u32(20) == u32(0xac1) || ip.d >> u32(16) == u32(0xc0a8)
+  } | { is_ipv6(ip) && ip.a >> u32(25) == u32(0x7e) }
+
+pub is_link_local_unicast: (ip: IP): Bool =
+  has_ipv4_bits(ip) ? { ip.d >> u32(16) == u32(0xa9fe) } |
+  { is_ipv6(ip) && ip.a >> u32(22) == u32(0x3fa) }
+
+// In IPv6 multicast the scope is the low nibble of the second octet.
+pub is_link_local_multicast: (ip: IP): Bool =
+  has_ipv4_bits(ip) ? { ip.d >> u32(8) == u32(0xe00000) } |
+  { is_ipv6(ip) && (ip.a & u32(0xff0f0000)) == u32(0xff020000) }
+
+pub is_interface_local_multicast: (ip: IP): Bool =
+  is_ipv6(ip) && (ip.a & u32(0xff0f0000)) == u32(0xff010000)
+
+pub is_unspecified: (ip: IP): Bool =
+  (is_ipv4(ip) || is_ipv6(ip)) && (ip.a | ip.b | ip.c_word | ip.d) == u32(0)
+
 pub format_ip: (ip: IP, dst: [*]u8): Result[u32, status.Code] {
   value: [1]IP = [ip]
   src: []IP = view(&value)
