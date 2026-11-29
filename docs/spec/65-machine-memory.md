@@ -345,7 +345,7 @@ is one instruction on that base, or the exclusive loop:
 | `atomic_load_relaxed` / `_acquire` / `_seq_cst` | `ldr` / `ldar` / `ldar` (`b`/`h` for one- and two-byte carriers) |
 | `atomic_store_relaxed` / `_release` / `_seq_cst` | `str` / `stlr` / `stlr` |
 | `atomic_fence_acquire` / `_release` / `_acq_rel` / `_seq_cst` | `dmb ishld` / `dmb ish` / `dmb ish` / `dmb ish` |
-| `atomic_fetch_add_*`, `atomic_exchange_*` | `ldxr`\|`ldaxr` (acquire when the order acquires) … `stxr`\|`stlxr` (release when it releases), `cbnz` on the status |
+| `atomic_fetch_add_*`, `_sub_*`, `_and_*`, `_or_*`, `_xor_*`, `atomic_exchange_*` | `ldxr`\|`ldaxr` (acquire when the order acquires), the fetch's `add`\|`sub`\|`and`\|`orr`\|`eor` … `stxr`\|`stlxr` (release when it releases), `cbnz` on the status |
 | `atomic_compare_exchange_<s>_<f>` | the same loop around `cmp`/`b.ne`; the load takes the acquire form when either order acquires, the store the release form when the success order releases |
 
 Every order maps to a form at least as strong as it asks (the CAS load is
