@@ -1535,6 +1535,21 @@ type EffectName struct {
 func (e *EffectName) TokenLiteral() string { return e.Token.Literal }
 func (e *EffectName) String() string       { return e.Namespace + "." + e.Name }
 
+// BindingName identifies a top-level function or receiver method in the
+// checked call graph. The loader has already qualified imported names.
+func (fn *FunctionStatement) BindingName() string {
+	if fn == nil || fn.Name == nil {
+		return ""
+	}
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
+		return ""
+	}
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
+
 func (fs *FunctionStatement) statementNode()       {}
 func (fs *FunctionStatement) TokenLiteral() string { return fs.Token.Literal }
 func (fs *FunctionStatement) String() string {

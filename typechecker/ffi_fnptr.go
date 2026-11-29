@@ -77,7 +77,7 @@ func CFnTypeExpression(expr ast.Expression) (*ast.FunctionTypeExpression, bool) 
 // ForeignFunctionAtCall recognizes `c.fn_at(p)` for the backends and the
 // borrow checker.
 func ForeignFunctionAtCall(call *ast.InvocationExpression) bool {
-	if call == nil {
+	if call == nil || call.ResolvedMethod != "" {
 		return false
 	}
 	library, member, isLibrary := libraryAccess(call.Function)

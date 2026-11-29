@@ -120,25 +120,30 @@ func applySteadyEntries(program *ast.Program, steady map[string]string) map[stri
 	return found
 }
 
+// Use the same receiver-qualified identity as type checking and code emission.
+func effectFunctions(program *ast.Program) (map[string]*ast.FunctionStatement, []string) {
+	functions := map[string]*ast.FunctionStatement{}
+	var order []string
+	for _, stmt := range program.Statements {
+		fn, _ := stmt.(*ast.FunctionStatement)
+		name := fn.BindingName()
+		if name != "" && functions[name] == nil {
+			functions[name] = fn
+			order = append(order, name)
+		}
+	}
+	return functions, order
+}
+
 // analyzeEffects checks every forbids clause in the program. `steady` names
 // the entry points whose Memory.Allocate clause the manifest implied; their
 // findings carry the steady-state diagnostic and spelling.
 func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
-	functions := map[string]*ast.FunctionStatement{}
-	var order []string
 	anyForbids := false
 	for _, stmt := range program.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil || fn.Receiver != nil {
-			continue
-		}
-		if _, seen := functions[fn.Name.Value]; seen {
-			continue
-		}
-		functions[fn.Name.Value] = fn
-		order = append(order, fn.Name.Value)
-		if len(fn.Forbids) > 0 {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.Forbids) > 0 {
 			anyForbids = true
+			break
 		}
 	}
 	anyRows := false
@@ -150,6 +155,7 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 	if !anyForbids && !anyRows {
 		return nil
 	}
+	functions, order := effectFunctions(program)
 	facts := map[string]*effectFacts{}
 	for _, name := range order {
 		facts[name] = collectEffectFacts(functions[name], functions, tc)
@@ -270,6 +276,18 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 	return ""
 }
 
+// A uniform free call has already been rewritten to an identifier. A
+// receiver method keeps its dot syntax and its resolved declaration key.
+func effectCallee(call *ast.InvocationExpression) string {
+	if call.ResolvedMethod != "" {
+		return call.ResolvedMethod
+	}
+	if id, ok := call.Function.(*ast.Identifier); ok {
+		return id.Value
+	}
+	return ""
+}
+
 // checkEffectRows validates the function values supplied to rowed parameters,
 // locals, and fields at initialization and on reassignment.
 func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionStatement, order []string, facts map[string]*effectFacts, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
@@ -316,11 +334,8 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 		walkNodes(fn.Body, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
-				callee, ok := v.Function.(*ast.Identifier)
-				if !ok {
-					return
-				}
-				target := functions[callee.Value]
+				callee := effectCallee(v)
+				target := functions[callee]
 				if target == nil {
 					return
 				}
@@ -329,7 +344,7 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 						continue
 					}
 					if row, rowed := rowOf(param.Type); rowed {
-						check(v.Arguments[i], v.Arguments[i], row, fmt.Sprintf("parameter %s of %s", param.Name.Value, callee.Value))
+						check(v.Arguments[i], v.Arguments[i], row, fmt.Sprintf("parameter %s of %s", param.Name.Value, callee))
 					}
 				}
 			case *ast.VariableDeclaration:
@@ -516,7 +531,7 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 		if fn.AsmBacked || (fn.ExternSymbol == "" && fn.Body == nil) {
 			kind = "an asm-backed declaration"
 		}
-		f.unknownSites = append(f.unknownSites, kind+" "+fn.Name.Value)
+		f.unknownSites = append(f.unknownSites, kind+" "+fn.BindingName())
 	}
 	if fn.Body == nil {
 		return f
@@ -636,28 +651,33 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") {
 			return
 		}
-		switch callee := inv.Function.(type) {
-		case *ast.Identifier:
-			if row, local := f.localRows[callee]; local {
-				if row != nil {
-					for key := range row {
-						if _, have := f.carried[key]; !have {
-							f.carried[key] = callee.Value
-						}
-					}
-					return
+		if id, ok := inv.Function.(*ast.Identifier); ok {
+			if row, local := f.localRows[id]; local {
+				if row == nil {
+					f.unknownSites = append(f.unknownSites, "a call through the function value "+id.Value)
 				}
-				f.unknownSites = append(f.unknownSites, "a call through the function value "+callee.Value)
+				for key := range row {
+					if _, have := f.carried[key]; !have {
+						f.carried[key] = id.Value
+					}
+				}
 				return
 			}
-			if _, known := functions[callee.Value]; known && !seen[callee.Value] {
-				seen[callee.Value] = true
-				f.callees = append(f.callees, callee.Value)
+		}
+		if name := effectCallee(inv); name != "" {
+			if functions[name] != nil {
+				if !seen[name] {
+					seen[name] = true
+					f.callees = append(f.callees, name)
+				}
+			} else if inv.ResolvedMethod != "" {
+				f.unknownSites = append(f.unknownSites, "the method "+name)
 			}
-			// Builtins and conversions (assert, span, u32, ...) carry no effect.
+			// Plain builtins and conversions (assert, span, u32, ...) carry no effect.
+			return
+		}
+		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
-			// c.UInt32(x) and friends are conversions; anything else spelled
-			// as a member call is a value the analysis cannot follow.
 			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
 				return
 			}
