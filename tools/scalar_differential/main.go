@@ -82,14 +82,23 @@ func linkAndRun(dir, file string, data []byte) error {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
 	bin := filepath.Join(dir, "run-"+file)
-	output, err := exec.CommandContext(ctx, "clang", "-std=c99", "-O1", path, filepath.Join(dir, "driver.c"), "-o", bin).CombinedOutput()
+	linkCtx, cancelLink := context.WithTimeout(context.Background(), 3*time.Minute)
+	output, err := exec.CommandContext(linkCtx, "clang", "-std=c99", "-O1", path, filepath.Join(dir, "driver.c"), "-o", bin).CombinedOutput()
+	linkTimeout := linkCtx.Err()
+	cancelLink()
+	if linkTimeout != nil {
+		return fmt.Errorf("link %s: %w", file, linkTimeout)
+	}
 	if err != nil {
 		return fmt.Errorf("link: %w: %.2000s", err, output)
 	}
-	output, err = exec.CommandContext(ctx, bin).CombinedOutput()
+	runCtx, cancelRun := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelRun()
+	output, err = exec.CommandContext(runCtx, bin).CombinedOutput()
+	if runCtx.Err() != nil {
+		return fmt.Errorf("run %s: %w", file, runCtx.Err())
+	}
 	if err != nil {
 		return fmt.Errorf("run: %w: %.2000s", err, output)
 	}

@@ -188,7 +188,7 @@ def main():
             carrier = make_batch(folder, seed, args.profile == "narrow")
             try:
                 run = subprocess.run([driver, str(carrier), folder], text=True, capture_output=True,
-                                     timeout=300, check=True)
+                                     timeout=600, check=True)
                 info = json.loads(run.stdout)
             except (subprocess.SubprocessError, ValueError) as exc:
                 info = {"error": str(exc), "stderr": str(getattr(exc, "stderr", ""))[-4000:]}
