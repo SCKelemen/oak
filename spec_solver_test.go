@@ -47,7 +47,11 @@ func TestOakSolverAgrees(t *testing.T) {
 // problem and the Go decider's replay must build the same diagram. Both
 // blasters spell a comparison's eq bit by bit from the most significant
 // bit down (asm/blast.go condition, prove/solver/bdd.oak bit_equality);
-// when the twins drifted, every row here was a disagreement.
+// when the twins drifted, every row here was a disagreement. The word
+// level now settles cursor_in_range by the remainder's bound before any
+// diagram, so cursor_small, a bit of the same remainder that bound does
+// not reach, is the second problem the Oak solver decides; replace it the
+// same way if the word level ever takes it.
 const theoremConstantsLaws = `
 GAP: u32 = 4
 CATALOG: u32 = 5
@@ -59,6 +63,8 @@ step: (c: u32, n: u32): u32 = n == u32(0) ? u32(0) | (c + u32(1)) % n
 inset_fits: theorem (side: u32) { inset_len(side, GAP) <= side }
 
 cursor_in_range: theorem (c: u32) { step(c, CATALOG) < CATALOG }
+
+cursor_small: theorem (c: u32) { (step(c, CATALOG) & u32(8)) == u32(0) }
 
 main: (): i32 = 0
 `
