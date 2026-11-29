@@ -51,7 +51,7 @@ func generate(ctx context.Context, includes []string, files []string) (map[strin
 				messages[m.Input().FullName()] = m.Input()
 				messages[m.Output().FullName()] = m.Output()
 			}
-			if err := emitFields(&code, messages); err != nil {
+			if err := emitFields(&code, file.Package(), messages); err != nil {
 				return nil, err
 			}
 			names := map[string]bool{}
@@ -94,14 +94,45 @@ var scalarTypes = map[protoreflect.Kind]struct{ oak, fieldKind string }{
 	protoreflect.FloatKind: {"f32", "Fixed32"}, protoreflect.DoubleKind: {"f64", "Fixed64"},
 }
 
+// Keep the enum number in a one-word nominal type so that new values survive
+// decoding and aliases have the same representation. Imported enums include
+// their package path; local enums only need the enclosing message names.
+func emitEnum(code *strings.Builder, pkg protoreflect.FullName, enum protoreflect.EnumDescriptor, symbols map[string]protoreflect.FullName) (string, error) {
+	path := string(enum.FullName())
+	if pkg == enum.ParentFile().Package() {
+		path = strings.TrimPrefix(path, string(pkg)+".")
+	}
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '.' || r == '_' })
+	typ := "Enum" + strings.Join(parts, "_")
+	if previous, ok := symbols[typ]; ok {
+		if previous == enum.FullName() {
+			return typ, nil
+		}
+		return "", fmt.Errorf("Oak enum name %s collides for %s and %s", typ, previous, enum.FullName())
+	}
+	symbols[typ] = enum.FullName()
+	fmt.Fprintf(code, "\n// %s\npub %s: type = struct { number: i32 }\n", enum.FullName(), typ)
+	for i := 0; i < enum.Values().Len(); i++ {
+		v := enum.Values().Get(i)
+		name := typ + "_" + strings.ToUpper(oakName(string(v.Name())))
+		if previous, ok := symbols[name]; ok {
+			return "", fmt.Errorf("Oak enum name %s collides for %s and %s", name, previous, v.FullName())
+		}
+		symbols[name] = v.FullName()
+		fmt.Fprintf(code, "pub %s: %s = %s { number: %d }\n", name, typ, typ, v.Number())
+	}
+	return typ, nil
+}
+
 // Generate accessors for implicit-presence scalars and proto3 optional scalars.
-func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protoreflect.MessageDescriptor) error {
+func emitFields(code *strings.Builder, pkg protoreflect.FullName, messages map[protoreflect.FullName]protoreflect.MessageDescriptor) error {
 	var order []string
 	for name := range messages {
 		order = append(order, string(name))
 	}
 	sort.Strings(order)
-	var fields strings.Builder
+	var enums, fields strings.Builder
+	enumSymbols := map[string]protoreflect.FullName{}
 	names := map[string]bool{}
 	for _, fullName := range order {
 		msg := messages[protoreflect.FullName(fullName)]
@@ -115,6 +146,17 @@ func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protor
 			var typ, write, read, resultType, fieldKind string
 			field := fmt.Sprintf("u32(%d)", f.Number())
 			switch f.Kind() {
+			case protoreflect.EnumKind:
+				if f.Syntax() != protoreflect.Proto3 || f.Enum().IsClosed() {
+					continue
+				}
+				enumType, err := emitEnum(&enums, pkg, f.Enum(), enumSymbols)
+				if err != nil {
+					return err
+				}
+				typ, resultType, fieldKind = enumType, enumType, "Varint"
+				write = fmt.Sprintf("protobuf.put_int32(dst, offset, %s, value.number)", field)
+				read = fmt.Sprintf("{\n  number: i32 = try protobuf.get_int32(src, %s)\n  .Ok(%s { number: number })\n}", field, typ)
 			case protoreflect.StringKind, protoreflect.BytesKind:
 				typ, resultType, fieldKind = "[]u8", "protobuf.Window", "Bytes"
 				value, get := "value", "get_bytes"
@@ -158,6 +200,7 @@ func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protor
 	}
 	if fields.Len() > 0 {
 		code.WriteString("import(\"protobuf\")\n")
+		code.WriteString(enums.String())
 		code.WriteString(fields.String())
 	}
 	return nil

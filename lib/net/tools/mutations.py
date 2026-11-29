@@ -1,6 +1,7 @@
 """Seed production faults and require the corresponding test assertion to fire."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,9 +16,9 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def check(command, *, cwd, failure=None):
+def check(command, *, cwd, failure=None, env=None):
     run = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, timeout=120)
+                         stderr=subprocess.STDOUT, timeout=120, env=env)
     if failure is None and run.returncode == 0:
         return
     if failure and run.returncode == 1 and failure in run.stdout:
@@ -110,6 +111,10 @@ def main():
 
         native = ROOT / "native"
         native_mutations = [
+            ("cmd/oak-rpc-gen/main.go", "TestGeneratedEnumFieldsMatchGo", [
+                ("protobuf.put_int32(dst, offset, %s, value.number)",
+                 "protobuf.put_sint32(dst, offset, %s, value.number)", ""),
+            ]),
             ("address.go", "TestNetLookup", [
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
@@ -161,17 +166,18 @@ def main():
                 ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
                  "if w.err == unix.EAGAIN || w.err == unix.EINTR {\n\t\t_ = s.SetReadDeadline(time.Now().Add(time.Second))", "/expire"),
             ]))
+        go_env = {**os.environ, "OAK": str(Path(args.oak).resolve())}
         for filename, test, changes in native_mutations:
             original = native / filename
             source = original.read_text()
-            mutant = scratch / filename
+            mutant = scratch / original.name
             overlay = scratch / "overlay.json"
             overlay.write_text(json.dumps({"Replace": {str(original): str(mutant)}}))
             go = ["go", "test", "-count=1", "-run", "^" + test + "$"]
-            check(go, cwd=native)
+            check(go, cwd=original.parent, env=go_env)
             for old, new, case in changes:
                 mutant.write_text(replace_once(source, old, new))
-                check(go + ["-overlay", str(overlay)], cwd=native,
+                check(go + ["-overlay", str(overlay)], cwd=original.parent, env=go_env,
                       failure="--- FAIL: " + test + case)
                 print(f"killed Go mutant at {old}")
 

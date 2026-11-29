@@ -72,15 +72,19 @@ func TestGeneratedOptionalFieldsMatchGo(t *testing.T) {
 func TestPresenceAccessorScope(t *testing.T) {
 	dir := t.TempDir()
 	schemas := map[string]string{
-		"old.proto": `syntax="proto2"; message Old { optional int32 legacy=1 [default=42]; }`,
+		"old.proto": `syntax="proto2"; enum Closed { LEGACY=5; }
+			message Old { optional int32 legacy=1 [default=42]; optional Closed state=2; }`,
 		"scope.proto": `syntax="proto3"; import "old.proto";
+			enum Mode { IDLE=0; }
 			message M {
 				int32 implicit=1;
 				optional int32 tracked=2;
-				oneof choice { int32 alternate=3; }
+				oneof choice { int32 alternate=3; Mode state=7; }
 				repeated int32 list=4;
 				map<string, int32> table=5;
 				optional Old nested=6;
+				repeated Mode modes=8;
+				map<string, Mode> lookup=9;
 			}
 			service Scope { rpc Check(M) returns (Old); }`,
 	}
@@ -94,6 +98,9 @@ func TestPresenceAccessorScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := packages[filepath.Join("svc_scope", "service.oak")]
+	if strings.Contains(code, "pub Enum") {
+		t.Fatalf("generated an enum for an unsupported field:\n%s", code)
+	}
 	if !strings.Contains(code, "pub has_m_tracked:") || strings.Count(code, "pub has_") != 1 {
 		t.Fatalf("unexpected presence accessors:\n%s", code)
 	}

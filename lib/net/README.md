@@ -66,7 +66,7 @@ bindings. Network errors use `net/status.Code`.
 
 Run the generator from `lib/net/native`. Each service gets an importable
 package under the output directory. Multiple `-I` flags supply additional
-schema import roots. `make -C lib/net generate` regenerates the example.
+schema import roots. `make -C lib/net generate` regenerates the Echo and Health examples.
 
 ```sh
 go run ./cmd/oak-rpc-gen -I /path/to/app/proto -out /path/to/app/gen echo.proto
@@ -99,6 +99,23 @@ a window into the input. The caller retains its storage. A missing scalar gets
 its proto3 default, and duplicate singular fields use the last matching
 occurrence.
 
+Singular proto3 enum fields get a distinct Oak type with an `i32` member
+named `number`. Compare values directly with the generated names. Aliases
+with the same number compare equal. A reader can forward an unknown value
+to a newer peer by passing it straight to the generated writer.
+
+```oak
+serving: (reply: []u8): Result[Bool, protobuf.Error] {
+  state: health.EnumHealthCheckResponse_ServingStatus = try health.get_healthcheckresponse_status(reply)
+  .Ok(state == health.EnumHealthCheckResponse_ServingStatus_SERVING)
+}
+```
+
+Here `health` is the import alias for the generated `svc_health` package.
+Enum types belong to the generated service package. Use `.number` when
+moving a value between independently generated packages.
+[Health bindings](../../examples/networking/svc_health/service.oak) · [Protobuf enum semantics](https://protobuf.dev/programming-guides/enum/)
+
 Declaring one of these fields `optional` adds a `has_` accessor. For example,
 `svc_echo.has_message_sequence(src)` returns `.Ok(false)` for an omitted
 sequence and `.Ok(true)` after `put_message_sequence(dst, offset, u32(0))`.
@@ -109,7 +126,7 @@ and its returned `next` offset.
 [Echo schema](../../examples/networking/echo.proto) · [Protobuf field presence](https://protobuf.dev/programming-guides/field_presence/)
 
 Service methods also accept externally serialized protobuf messages. Applications
-using maps, repeated fields, oneofs, enum fields, or nested messages
+using maps, repeated fields, oneofs, closed enums, or nested messages
 supply their own message codecs. The Oak field reader
 handles wire types 0, 1, 2, and 5 and reports deprecated groups as unsupported.
 [Generated example](../../examples/networking/svc_echo/service.oak) · [Protobuf wire format](https://protobuf.dev/programming-guides/encoding/)
@@ -120,6 +137,9 @@ and `protobuf.get_sint32(src, field)` use the same interface as their
 before any bytes are written. From the repository root, replay updates across
 concatenated messages with `oak test --sim SignedFieldMerge --seed 42 examples/protobuf`.
 For optional fields, replay fragmented input with `oak test --sim PresenceChunks --seed 42 examples/protobuf`.
+Run `oak test --run '^TestHealthEnum$' examples/networking` to exercise a
+generated gRPC health client with an in-memory peer that returns both known
+and future status values. [Application test](../../examples/networking/health_test.oak)
 
 ## Test your application
 

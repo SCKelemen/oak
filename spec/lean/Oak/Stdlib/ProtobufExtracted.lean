@@ -8,6 +8,12 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.Protobuf
 
+inductive varint__VarintError where
+  | Truncated
+  | Overlong
+  | DestinationTooSmall
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive protobuf__Error where
   | Malformed
   | UnsupportedWireType
@@ -34,6 +40,16 @@ instance : Inhabited protobuf__Word := ⟨{ bits := (0 : UInt64), next := (0 : U
 inductive Result_protobuf__Field_protobuf__Error where
   | Ok (payload : protobuf__Field)
   | Err (payload : protobuf__Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u32_protobuf__Error where
+  | Ok (payload : UInt32)
+  | Err (payload : protobuf__Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u32_varint__VarintError where
+  | Ok (payload : UInt32)
+  | Err (payload : varint__VarintError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
 def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
@@ -105,5 +121,75 @@ def protobuf__read (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (
           pure r6))
       pure r4))
   pure r3
+
+def varint__varint_usize.loop1 (n : UInt32) (rest : UInt64) : Nat → Option (UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (rest != (0 : UInt64)) then do
+      let n := (n + (1 : UInt32))
+      let rest := (rest >>> (7 : UInt64))
+      varint__varint_usize.loop1 n rest fuel
+    else pure (n, rest)
+
+def varint__varint_usize (value : UInt64) (fuel : Nat) : Option (UInt32) := do
+  let n : UInt32 := (1 : UInt32)
+  let rest : UInt64 := (value >>> (7 : UInt64))
+  let (n, rest) ← varint__varint_usize.loop1 n rest fuel
+  pure n
+
+def varint__varint_uencode.loop1 (dst : Array UInt8) (offset : UInt32) (n : UInt32) (rest : UInt64) (i : UInt32) : Nat → Option (Array UInt8 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < n)) then do
+      let unit : UInt8 := ((rest &&& (127 : UInt64)).toUInt8)
+      let rest := (rest >>> (7 : UInt64))
+      let dst := dst.setIfInBounds (offset + i).toNat (if (rest != (0 : UInt64)) then (unit ||| (128 : UInt8)) else unit)
+      let i := (i + (1 : UInt32))
+      varint__varint_uencode.loop1 dst offset n rest i fuel
+    else pure (dst, rest, i)
+
+def varint__varint_uencode (dst : Array UInt8) (offset : UInt32) (value : UInt64) (fuel : Nat) : Option (Result_u32_varint__VarintError × Array UInt8) := do
+  let r1 ← varint__varint_usize value fuel
+  let n : UInt32 := r1
+  let r2 ← bytes__range_ufits (dst.size.toUInt32) offset n fuel
+  let (r3, dst) ← (
+    if (!r2) then (do
+      pure ((Result_u32_varint__VarintError.Err varint__VarintError.DestinationTooSmall), dst))
+    else (do
+      let rest : UInt64 := value
+      let i : UInt32 := (0 : UInt32)
+      let (dst, rest, i) ← varint__varint_uencode.loop1 dst offset n rest i fuel
+      pure ((Result_u32_varint__VarintError.Ok n), dst)))
+  pure (r3, dst)
+
+def protobuf__put_uuint (dst : Array UInt8) (offset : UInt32) (number : UInt32) (value : UInt64) (fuel : Nat) : Option (Result_u32_protobuf__Error × Array UInt8) := do
+  let tag : UInt64 := ((number.toUInt64) <<< (3 : UInt64))
+  let r1 ← varint__varint_usize tag fuel
+  let header : UInt32 := r1
+  let r2 ← varint__varint_usize value fuel
+  let width : UInt32 := (header + r2)
+  let r3 ← protobuf__valid_unumber number fuel
+  let (r4, dst) ← (
+    if (!r3) then (do
+      pure ((Result_u32_protobuf__Error.Err protobuf__Error.Malformed), dst))
+    else (do
+      let r5 ← bytes__range_ufits (dst.size.toUInt32) offset width fuel
+      let (r6, dst) ← (
+        if (!r5) then (do
+          pure ((Result_u32_protobuf__Error.Err protobuf__Error.NoSpace), dst))
+        else (do
+          let (r7, dst) ← varint__varint_uencode dst offset tag fuel
+          let (r8, dst) ← varint__varint_uencode dst (offset + header) value fuel
+          pure ((Result_u32_protobuf__Error.Ok (offset + width)), dst)))
+      pure (r6, dst)))
+  pure (r4, dst)
+
+def protobuf__put_uint64 (dst : Array UInt8) (offset : UInt32) (number : UInt32) (value : Int64) (fuel : Nat) : Option (Result_u32_protobuf__Error × Array UInt8) := do
+  let (r1, dst) ← protobuf__put_uuint dst offset number (value.toUInt64) fuel
+  pure (r1, dst)
+
+def protobuf__put_uint32 (dst : Array UInt8) (offset : UInt32) (number : UInt32) (value : Int32) (fuel : Nat) : Option (Result_u32_protobuf__Error × Array UInt8) := do
+  let (r1, dst) ← protobuf__put_uint64 dst offset number (value.toInt64) fuel
+  pure (r1, dst)
 
 end Oak.Stdlib.Protobuf

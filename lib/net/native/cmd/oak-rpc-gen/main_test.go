@@ -8,13 +8,13 @@ import (
 	"testing"
 )
 
-func TestEchoBindingsMatchSchema(t *testing.T) {
+func TestExampleBindingsMatchSchemas(t *testing.T) {
 	dir := filepath.Join("..", "..", "..", "..", "..", "examples", "networking")
-	out, err := generate(context.Background(), []string{dir}, []string{"echo.proto"})
+	out, err := generate(context.Background(), []string{dir}, []string{"echo.proto", "health.proto"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 1 {
+	if len(out) != 2 {
 		t.Fatalf("generated %d packages", len(out))
 	}
 	for path, text := range out {
@@ -23,7 +23,7 @@ func TestEchoBindingsMatchSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(example) != text {
-			t.Fatal("regenerate the checked-in echo bindings")
+			t.Fatalf("regenerate %s with make -C lib/net generate", path)
 		}
 	}
 }

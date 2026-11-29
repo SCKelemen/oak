@@ -1,4 +1,5 @@
 import Oak.Stdlib.ProtobufExtracted
+import Oak.Stdlib.VarintLaws
 import Std.Tactic.BVDecide
 
 namespace Oak.Stdlib.Protobuf
@@ -111,5 +112,39 @@ theorem read_advances (src : Array UInt8) (offset : UInt32) (fuel : Nat)
                 exact fixed_end_bounds offset tag.next src.size.toUInt32 width bounds.1 bounds.2 fits
               · cases h
             · simp at h
+
+/-- Open enums use int32. At any offset, their field writer has the same
+result and buffer as a varint writer given the sign-extended wire word. -/
+theorem int32_writer_sign_extends (dst : Array UInt8) (offset field : UInt32)
+    (v : Int32) (fuel : Nat) :
+    protobuf__put_uint32 dst offset field v fuel =
+      protobuf__put_uuint dst offset field v.toInt64.toUInt64 fuel := by
+  unfold protobuf__put_uint32 protobuf__put_uint64
+  cases protobuf__put_uuint dst offset field v.toInt64.toUInt64 fuel <;> rfl
+
+-- The package loader qualifies the varint callee in the Protobuf extraction.
+-- Relate it to the standalone extraction to reuse its byte-count theorem.
+private theorem imported_size_loop (fuel : Nat) (n : UInt32) (rest : UInt64) :
+    varint__varint_usize.loop1 n rest fuel = Varint.varint_size.loop1 n rest fuel := by
+  induction fuel generalizing n rest with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [varint__varint_usize.loop1, Varint.varint_size.loop1, ih]
+
+/-- All negative enum numbers, declared or unknown, need exactly ten payload bytes. -/
+theorem negative_enum_payload_size (v : Int32) (hv : v < 0) (fuel : Nat) (hf : 10 ≤ fuel) :
+    varint__varint_usize v.toInt64.toUInt64 fuel = some 10 := by
+  let word := v.toInt64.toUInt64
+  have high : (0x8000000000000000 : UInt64) ≤ word := by dsimp [word]; bv_decide
+  have lower := UInt64.le_iff_toNat_le.mp high
+  change 9223372036854775808 ≤ word.toNat at lower
+  have long : 9 < Varint.nbytes word.toNat := by
+    apply (Varint.div_pow_ne_zero_iff _ 9 (by decide)).mp
+    rw [Varint.pow128_9]
+    omega
+  have upper := Varint.nbytes_le_ten _ (UInt64.toNat_lt word)
+  have size : Varint.nbytes word.toNat = 10 := by omega
+  have hs := Varint.varint_size_spec word fuel (by omega)
+  simpa [Varint.varint_size, varint__varint_usize, imported_size_loop, word, size] using hs
 
 end Oak.Stdlib.Protobuf
