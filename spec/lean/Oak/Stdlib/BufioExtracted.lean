@@ -2,6 +2,8 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+import Oak.Simd
+
 set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option maxRecDepth 65536
@@ -48,18 +50,50 @@ def clear_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (Bool) :
       pure false))
   pure r1
 
-def skip_words.loop1 (src : Array UInt8) (at_ : UInt32) : Nat → Option (UInt32)
+def clear_block (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if ((decide ((src.size.toUInt32) >= (64 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (64 : UInt32))))) then (do
+      let lf : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat (10 : UInt8))
+      let a : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src at_) lf)
+      let b : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (at_ + (16 : UInt32))) lf)
+      let c : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (at_ + (32 : UInt32))) lf)
+      let d : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (at_ + (48 : UInt32))) lf)
+      pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.orMask (Oak.Simd.Bytes16.orMask a b) (Oak.Simd.Bytes16.orMask c d)))))
+    else (do
+      pure false))
+  pure r1
+
+def skip_blocks.loop1 (src : Array UInt8) (at_ : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r1 ← clear_word src at_ fuel
+    let r1 ← clear_block src at_ fuel
     if r1 then do
-      let at_ := (at_ + (8 : UInt32))
-      skip_words.loop1 src at_ fuel
+      let at_ := (at_ + (64 : UInt32))
+      skip_blocks.loop1 src at_ fuel
     else pure at_
 
-def skip_words (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
+def skip_blocks (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
   let at_ : UInt32 := start
-  let at_ ← skip_words.loop1 src at_ fuel
+  let at_ ← skip_blocks.loop1 src at_ fuel
+  pure at_
+
+def skip_words.loop1 (src : Array UInt8) (limit : UInt32) (at_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide (at_ < limit)) then (do
+        let r2 ← clear_word src at_ fuel
+        pure r2)
+      else (do
+        pure false))
+    if r1 then do
+      let at_ := (at_ + (8 : UInt32))
+      skip_words.loop1 src limit at_ fuel
+    else pure at_
+
+def skip_words (src : Array UInt8) (start : UInt32) (limit : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let at_ : UInt32 := start
+  let at_ ← skip_words.loop1 src limit at_ fuel
   pure at_
 
 def find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
@@ -102,9 +136,20 @@ def finish_scan (src : Array UInt8) (start : UInt32) (at_eof : Bool) (fuel : Nat
 
 def resume_line (src : Array UInt8) (cursor : Cursor) (at_eof : Bool) (fuel : Nat) : Option (Split) := do
   let start : UInt32 := (if (decide (cursor.searched <= (src.size.toUInt32))) then cursor.searched else (0 : UInt32))
-  let r1 ← skip_words src start fuel
-  let r2 ← finish_scan src r1 at_eof fuel
-  pure r2
+  let n : UInt32 := (src.size.toUInt32)
+  let stop : UInt32 := (if (decide ((n - start) >= (32 : UInt32))) then (start + (32 : UInt32)) else n)
+  let r1 ← skip_words src start stop fuel
+  let first : UInt32 := r1
+  let r2 ← (
+    if ((first == stop) && (decide (stop < n))) then (do
+      let r3 ← skip_blocks src stop fuel
+      let r4 ← skip_words src r3 n fuel
+      pure r4)
+    else (do
+      pure first))
+  let at_ : UInt32 := r2
+  let r5 ← finish_scan src at_ at_eof fuel
+  pure r5
 
 def split_line (src : Array UInt8) (at_eof : Bool) (fuel : Nat) : Option (Split) := do
   let r1 ← resume_line src ({ searched := (0 : UInt32) } : Cursor) at_eof fuel

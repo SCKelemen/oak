@@ -191,6 +191,62 @@ func TestWasmDirectLiteralGroups(t *testing.T) {
 	}
 }
 
+// Build runtime tables for arbitrary binary literals, including the last
+// bucket of a group and a partial final group. Put the input at the end of
+// memory so reading past a short tail traps immediately.
+func TestWasmDirectLiteralBinaryTails(t *testing.T) {
+	runStorageModule(t, `package main
+Seed: literals = { "abc" }
+`, `
+const bytes=new Uint8Array(e.memory.buffer), view=new DataView(bytes.buffer);
+const data=base, starts=base+2048, tables=base+4096;
+for(const total of [0,1,8,16,17,33,256]) {
+  const pats=[];
+  let end=0;
+  for(let j=0;j<total;j++) {
+    const p=[(j*71)&255, 255-(j&15), (j^128)&255];
+    if(j%2) p.push(0);
+    pats.push(p);
+    view.setUint32(starts+j*4,end,true);
+    bytes.set(p,data+end);
+    end+=p.length;
+  }
+  view.setUint32(starts+total*4,end,true);
+  const groups=Math.ceil(total/16), args=[data,end,starts,total+1,total,tables,groups*96];
+  e.literals_teddy_build(...args);
+  function check(n, at) {
+    const hits=[];
+    for(let i=0;i<n;i++) for(const p of pats) {
+      if(i+p.length<=n && p.every((x,k)=>bytes[at+i+k]===x)) hits.push(i);
+    }
+    if(e.literals_teddy_count(at,n,...args)!==hits.length) throw Error("binary tail count "+[total,n]);
+    for(const start of [0,1,4,5,63,n,0xffffffff]) {
+      const first=hits.find(i=>i>=start) ?? n;
+      if(e.literals_teddy_find_from(at,n,start,...args)!==first) throw Error("binary tail find "+[total,n,start]);
+    }
+  }
+  for(const n of [0,1,2,3,4,15,16,17,63,64,65,66,67,128,129,130]) {
+    const at=bytes.length-n;
+    bytes.fill(0xcc,at);
+    check(n,at);
+    for(const j of new Set([0,7,15,16,total-1])) {
+      if(j<0 || j>=total) continue;
+      const p=pats[j];
+      if(n<p.length) continue;
+      bytes.fill(0xcc,at);
+      bytes.set(p,at+n-p.length);
+      if(n>=p.length+7) bytes.set(p,at+4);
+      check(n,at);
+      if(p.length===4) {
+        bytes[at+n-1]^=255;
+        check(n,at);
+      }
+    }
+  }
+}
+`)
+}
+
 func TestWasmStorageValuesAndBounds(t *testing.T) {
 	const source = `Pair: type = struct { value: u32 }
 make: (x: u32): Pair = Pair { value: x }

@@ -227,6 +227,22 @@ theorem replayed_skip_unmarked_prefix (marked : Literal → Bool) (root rest : T
       have hu := unmarked u r List.mem_cons_self
       simpa [replayed, hu] using ih tailUnmarked
 
+/-- Prepending the marked reasons encountered from newest to oldest emits
+the same sequence as replaying the current level in trail order. -/
+theorem replayed_reverse_walk (marked : Literal → Bool) (trail : Trail) (later : Replay) :
+    trail.reverse.foldl (fun acc (u, reason) =>
+      match reason with
+      | some r => if marked u then (u, r) :: acc else acc
+      | none => acc) later = replayed marked trail ++ later := by
+  induction trail with
+  | nil => rfl
+  | cons entry tail ih =>
+    obtain ⟨u, reason⟩ := entry
+    cases reason with
+    | none => simpa [List.reverse_cons, List.foldl_append, replayed] using ih
+    | some r =>
+      cases h : marked u <;> simp [List.reverse_cons, List.foldl_append, replayed, h, ih]
+
 /-- The frontier the marks describe: every literal of a replayed reason
 other than the implied one is kept (in the learned clause, seen mark 1)
 or is the negation of a marked implied literal (seen marks 2 and 3),

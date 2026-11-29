@@ -120,21 +120,6 @@ private def anyLF (s : Array UInt8) (i : UInt32) : Bool :=
   (s.getD (i+4).toNat 0 == 10) || (s.getD (i+5).toNat 0 == 10) ||
   (s.getD (i+6).toNat 0 == 10) || (s.getD (i+7).toNat 0 == 10)
 
-private theorem word_step (s : Array UInt8) (i : UInt32) (f : Nat) :
-    skip_words.loop1 s i (f+1) =
-      (if 8 ≤ s.size.toUInt32 ∧ i ≤ s.size.toUInt32 - 8 ∧ anyLF s i = false
-       then skip_words.loop1 s (i+8) f else some i) := by
-  rw [skip_words.loop1]
-  by_cases room : 8 ≤ s.size.toUInt32 ∧ i ≤ s.size.toUInt32 - 8
-  · have hw : clear_word s i f = some (!anyLF s i) := by
-      unfold clear_word
-      simp only [room.1, room.2, decide_true, Bool.true_and, if_true, word_lf]
-      rfl
-    rw [hw]; cases h : anyLF s i <;> simp [room.1, room.2]
-  · simp [clear_word, room, bind, Option.bind]
-    intro h8 space _
-    exact (room ⟨h8, space⟩).elim
-
 private theorem clear_lane (s : Array UInt8) (i : UInt32) (off : Nat) (small : off < 8)
     (fits : i.toNat + 8 < 2^32) (clear : anyLF s i = false) : s.getD (i.toNat + off) 0 ≠ 10 := by
   simp only [anyLF, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at clear
@@ -145,37 +130,102 @@ private theorem clear_lane (s : Array UInt8) (i : UInt32) (off : Nat) (small : o
   obtain ⟨⟨⟨⟨⟨⟨⟨h0,h1⟩,h2⟩,h3⟩,h4⟩,h5⟩,h6⟩,h7⟩ := clear
   rcases indexes with h|h|h|h|h|h|h|h <;> subst off <;> assumption
 
-private theorem skip_loop_bounds (s : Array UInt8) (k : Nat) (fits : s.size < 2^32)
-    (stop : k = s.size ∨ s.getD k 0 = 10)
+private theorem room_nat (n w : Nat) (i : UInt32) (hn : n < 2^32) (hw : w < 2^32)
+    (h : w.toUInt32 ≤ n.toUInt32) (space : i ≤ n.toUInt32 - w.toUInt32) :
+    i.toNat + w ≤ n := by
+  change i.toNat ≤ (n.toUInt32 - w.toUInt32).toNat at space
+  rw [UInt32.toNat_sub_of_le _ _ h, u32_nat _ hn, u32_nat _ hw] at space
+  change w.toUInt32.toNat ≤ n.toUInt32.toNat at h
+  rw [u32_nat _ hw, u32_nat _ hn] at h
+  omega
+
+/-- A successful block test covers 64 in-bounds bytes, each different from LF. -/
+theorem clear_block_lanes (s : Array UInt8) (i : UInt32) (f : Nat) (fits : s.size < 2^32)
+    (clear : clear_block s i f = some true) :
+    i.toNat + 64 ≤ s.size ∧ ∀ off < 64, s.getD (i.toNat + off) 0 ≠ 10 := by
+  unfold clear_block at clear
+  by_cases room : 64 ≤ s.size.toUInt32 ∧ i ≤ s.size.toUInt32 - 64
+  · have bound := room_nat s.size 64 i fits (by decide) room.1 room.2
+    refine ⟨bound, ?_⟩
+    simp [room.1, room.2, Simd.Bytes16.any, Vector.any_eq_false] at clear
+    intro off h
+    have lanes := clear (off % 16) (Nat.mod_lt _ (by decide))
+    have nowrap (n : Nat) (hn : n < 64) : (i.toNat + n) % (2^32) = i.toNat + n :=
+      Nat.mod_eq_of_lt (by omega)
+    simp (disch := decide) [Simd.Bytes16.orMask, Simd.Bytes16.eqMask, Simd.Bytes16.load,
+      Simd.Bytes16.splat, UInt32.toNat_add, nowrap] at lanes
+    have offsets : off = off % 16 ∨ off = 16 + off % 16 ∨ off = 32 + off % 16 ∨
+        off = 48 + off % 16 := by omega
+    rw [Array.getD_eq_getD_getElem?]
+    rcases offsets with eq | eq | eq | eq
+    · exact (show i.toNat + off % 16 = i.toNat + off by omega) ▸ lanes.1.1
+    · exact (show i.toNat + 16 + off % 16 = i.toNat + off by omega) ▸ lanes.1.2
+    · exact (show i.toNat + 32 + off % 16 = i.toNat + off by omega) ▸ lanes.2.1
+    · exact (show i.toNat + 48 + off % 16 = i.toNat + off by omega) ▸ lanes.2.2
+  · simp [room] at clear
+
+-- Both loops either stop or skip an entire delimiter-free interval.
+private theorem skip_bounds (s : Array UInt8) (k w : Nat) (fits : s.size < 2^32)
+    (hw : 0 < w) (stop : k = s.size ∨ s.getD k 0 = 10)
+    (run : UInt32 → Nat → Option UInt32)
+    (step : ∀ i f, run i (f+1) = some i ∨
+      (run i (f+1) = run (i+w.toUInt32) f ∧ i.toNat+w ≤ s.size ∧
+        ∀ off < w, s.getD (i.toNat+off) 0 ≠ 10))
     (i : UInt32) (hi : i.toNat ≤ k) (fuel : Nat) (budget : k-i.toNat < fuel) :
-    ∃ j, skip_words.loop1 s i fuel = some j ∧ i.toNat ≤ j.toNat ∧ j.toNat ≤ k := by
+    ∃ j, run i fuel = some j ∧ i.toNat ≤ j.toNat ∧ j.toNat ≤ k := by
   induction fuel generalizing i with
   | zero => omega
   | succ f ih =>
-    rw [word_step]
-    split
-    · rename_i advance
-      obtain ⟨h8, space, clear⟩ := advance
-      have hw : i.toNat + 8 ≤ s.size := by
-        change i.toNat ≤ (s.size.toUInt32 - 8).toNat at space
-        rw [UInt32.toNat_sub_of_le _ _ h8, u32_nat _ fits] at space
-        change i.toNat ≤ s.size - 8 at space
-        change 8 ≤ s.size.toUInt32.toNat at h8
-        rw [u32_nat _ fits] at h8
-        omega
-      have canSkip : i.toNat + 8 ≤ k := by
-        rcases stop with h | hit
+    rcases step i f with done | ⟨next, room, clear⟩
+    · exact ⟨i, done, by omega, hi⟩
+    · have before : i.toNat + w ≤ k := by
+        rcases stop with he | hit
         · omega
-        · by_cases h : k-i.toNat < 8
-          · have missed := clear_lane s i (k-i.toNat) h (by omega) clear
-            rw [Nat.add_sub_of_le hi] at missed
-            exact (missed hit).elim
-          · omega
-      have step : (i+8).toNat = i.toNat+8 := by
-        rw [UInt32.toNat_add, show (8 : UInt32).toNat = 8 by decide, Nat.mod_eq_of_lt (by omega)]
-      obtain ⟨j, run, lo, high⟩ := ih (i+8) (by omega) (by omega)
-      exact ⟨j, run, by omega, high⟩
-    · exact ⟨i, rfl, by omega, hi⟩
+        · by_cases enough : i.toNat + w ≤ k
+          · exact enough
+          have missed := clear (k-i.toNat) (by omega)
+          rw [Nat.add_sub_of_le hi] at missed
+          exact (missed hit).elim
+      have advance : (i+w.toUInt32).toNat = i.toNat+w := by
+        rw [UInt32.toNat_add, u32_nat w (by omega), Nat.mod_eq_of_lt (by omega)]
+      obtain ⟨j, run', lo, high⟩ := ih (i+w.toUInt32) (by omega) (by omega)
+      exact ⟨j, next.trans run', by omega, high⟩
+
+private theorem word_bounds (s : Array UInt8) (k : Nat) (fits : s.size < 2^32)
+    (stop : k = s.size ∨ s.getD k 0 = 10) (i limit : UInt32) (hi : i.toNat ≤ k)
+    (fuel : Nat) (budget : k-i.toNat < fuel) :
+    ∃ j, skip_words s i limit fuel = some j ∧ i.toNat ≤ j.toNat ∧ j.toNat ≤ k := by
+  apply skip_bounds s k 8 fits (by decide) stop (skip_words.loop1 s limit) _ i hi fuel budget
+  intro pos f
+  by_cases active : pos < limit
+  · by_cases room : 8 ≤ s.size.toUInt32 ∧ pos ≤ s.size.toUInt32 - 8
+    · have bound := room_nat s.size 8 pos fits (by decide) room.1 room.2
+      have test : clear_word s pos f = some (!anyLF s pos) := by
+        simp only [clear_word, room.1, room.2, decide_true, Bool.true_and, if_true, word_lf]
+        rfl
+      cases h : anyLF s pos with
+      | true => left; simp [skip_words.loop1, active, test, h]
+      | false =>
+        right
+        exact ⟨by simp [skip_words.loop1, active, test, h], bound,
+          fun off hoff => clear_lane s pos off hoff (by omega) h⟩
+    · left; simp [skip_words.loop1, active, clear_word, room]
+  · left; simp [skip_words.loop1, active]
+
+private theorem block_bounds (s : Array UInt8) (k : Nat) (fits : s.size < 2^32)
+    (stop : k = s.size ∨ s.getD k 0 = 10) (i : UInt32) (hi : i.toNat ≤ k)
+    (fuel : Nat) (budget : k-i.toNat < fuel) :
+    ∃ j, skip_blocks s i fuel = some j ∧ i.toNat ≤ j.toNat ∧ j.toNat ≤ k := by
+  apply skip_bounds s k 64 fits (by decide) stop (skip_blocks.loop1 s) _ i hi fuel budget
+  intro pos f
+  cases test : clear_block s pos f with
+  | none =>
+    unfold clear_block at test
+    split at test <;> simp_all
+  | some yes =>
+    cases yes with
+    | false => left; simp [skip_blocks.loop1, test]
+    | true => exact Or.inr ⟨by simp [skip_blocks.loop1, test], clear_block_lanes s pos f fits test⟩
 
 /-- All complete words before the scalar search are LF-free. The optimized
 public operation returns the same token at every valid resume position. -/
@@ -190,10 +240,19 @@ theorem resume_at (s : Array UInt8) (start k fuel : Nat) (eof : Bool)
   have st := u32_nat start (by omega)
   have sn := u32_nat s.size fits
   have range : start.toUInt32 ≤ s.size.toUInt32 := by change start.toUInt32.toNat ≤ s.size.toUInt32.toNat; omega
-  obtain ⟨j, run, lo, hi⟩ := skip_loop_bounds s k fits stop start.toUInt32 (by omega) fuel (by omega)
-  have skipped : skip_words s start.toUInt32 fuel = some j := by simp [skip_words, run]
-  have result := finish_at s j.toNat k fuel eof fits hi hk (fun i hj h => pre i (by omega) h) stop (by omega)
-  simpa [resume_line, range, skipped] using result
+  let limit := if s.size.toUInt32 - start.toUInt32 ≥ 32 then start.toUInt32 + 32 else s.size.toUInt32
+  obtain ⟨first, probe, lo, hi⟩ := word_bounds s k fits stop start.toUInt32 limit (by omega) fuel (by omega)
+  have finish (j : UInt32) (lo : start ≤ j.toNat) (hi : j.toNat ≤ k) :=
+    finish_at s j.toNat k fuel eof fits hi hk (fun i hj h => pre i (by omega) h) stop (by omega)
+  simp only [resume_line, range, decide_true, if_true, decide_eq_true_eq]
+  rw [show (if s.size.toUInt32 - start.toUInt32 ≥ 32 then start.toUInt32 + 32 else s.size.toUInt32) = limit from rfl]
+  rw [probe]
+  by_cases wide : first = limit ∧ limit < s.size.toUInt32
+  · rw [wide.1] at lo hi
+    obtain ⟨b, blocks, bl, bh⟩ := block_bounds s k fits stop limit hi fuel (by omega)
+    obtain ⟨j, words, jl, jh⟩ := word_bounds s k fits stop b s.size.toUInt32 bh fuel (by omega)
+    simpa [wide.1, wide.2, blocks, words] using finish j (by omega) jh
+  · simpa [wide] using finish first (by omega) hi
 
 /-- A split read after any retained LF-free prefix agrees with a fresh scan. -/
 theorem resume_eq_split (s : Array UInt8) (start k fuel : Nat) (eof : Bool)

@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -107,9 +108,14 @@ func (cg *CodeGenerator) matchBytePack(expr *ast.InfixExpression, tc *typechecke
 		if !ok || add.Operator != "+" {
 			return bytePack{}, false
 		}
+		if tc != nil {
+			if addWidth, hasWidth := tc.ArithmeticType(add.Token); hasWidth && addWidth != "u32" && addWidth != "u64" {
+				return bytePack{}, false
+			}
+		}
 		if lane == 0 {
 			k, isConst := bytePackLiteral(add.Right, "u32")
-			if !isConst || k < 0 {
+			if !isConst || k < 0 || k > math.MaxUint32-int64(lanes-1) {
 				return bytePack{}, false
 			}
 			base = k

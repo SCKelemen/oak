@@ -6,27 +6,41 @@ import (
 )
 
 func init() {
-	var input [2][]byte
-	var cases [2]*workload
+	formats := [...]struct {
+		name   string
+		widths []int
+	}{
+		{"bufio/short", []int{32}},
+		{"bufio/long", []int{4096}},
+		{"bufio/mixed", []int{1, 15, 31, 32, 33, 63, 64, 65, 95, 96, 97, 255, 1025, 4097}},
+	}
+	var inputs [len(formats)][]byte
+	var cases [len(formats)]*workload
 	setup := func(scale float64) {
-		for i, width := range [...]int{32, 4096} {
-			count := scaled(scale, 4194304/width)
-			data := bytes.Repeat([]byte{'x'}, count*width)
-			for row := range count {
-				end := (row + 1) * width
-				data[end-1] = '\n'
-				if row%2 == 1 {
-					data[end-2] = '\r'
+		for j, tc := range formats {
+			cycle := 0
+			for _, width := range tc.widths {
+				cycle += width
+			}
+			repeats := scaled(scale, 4194304/cycle)
+			input := bytes.Repeat([]byte{'x'}, repeats*cycle)
+			end := 0
+			for i := range repeats * len(tc.widths) {
+				width := tc.widths[i%len(tc.widths)]
+				end += width
+				input[end-1] = '\n'
+				if i%2 == 1 && width > 1 {
+					input[end-2] = '\r'
 				}
 			}
-			input[i] = data
-			cases[i].items, cases[i].bytes = uint64(count), uint64(len(data))
+			inputs[j] = input
+			cases[j].items, cases[j].bytes = uint64(repeats*len(tc.widths)), uint64(len(input))
 		}
 	}
-	for i, name := range [...]string{"bufio/short", "bufio/long"} {
-		cases[i] = register(name, "go", setup, func() uint64 {
+	for j, tc := range formats {
+		cases[j] = register(tc.name, "go", setup, func() uint64 {
 			var sum uint64
-			for rest := input[i]; len(rest) > 0; {
+			for rest := inputs[j]; len(rest) > 0; {
 				n, token, _ := bufio.ScanLines(rest, true)
 				sum = sum*31 + uint64(len(token))
 				rest = rest[n:]

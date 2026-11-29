@@ -3,6 +3,9 @@ package compiler
 import (
 	"bufio"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -41,12 +44,18 @@ func TestE2EStdlibBufioScanLines(t *testing.T) {
 			want = append(want, lineOutcomes(t, long[start:end])...)
 		}
 	}
+	// Put LF in every lane of a 64-byte block after at least one clear block.
+	// Vary the view start, final tail length, EOF flag and every refill point.
+	wide, widths, wideOutcomes := wideLineCorpus(t)
+	writeBytes(&fixture, "wide", wide)
+	writeBytes(&fixture, "widths", widths)
+	want = append(want, wideOutcomes...)
 	program := fmt.Sprintf(`package main
 import("bufio")
 
 expected: [%d]u32 = [%s]
 encoded: (s: bufio.Split): u32 =
-  s ? | .Token(line) => line.end * u32(128) + line.advance | .NeedMore(c) => u32(4294967294) | .End => u32(4294967295)
+  s ? | .Token(line) => line.end * u32(256) + line.advance | .NeedMore(c) => u32(4294967294) | .End => u32(4294967295)
 
 check: (src: []u8, eof: Bool, want: u32): Bool {
   encoded(bufio.split_line(src, eof)) != want ? { return false }
@@ -97,6 +106,19 @@ main: (): i32 {
     }
     start = start + u32(1)
   }
+  start = u32(0)
+  while start < u32(64) {
+    i: u32 = 0
+    while i < len(widths) {
+      width: u32 = u32(widths[i])
+      end: u32 = width == u32(0) ? len(wide) | start + width
+      part: []u8 = wide[start:end]
+      !check(part, false, expected[at]) || !check(part, true, expected[at + u32(1)]) ? { return i32(1) }
+      at = at + u32(2)
+      i = i + u32(1)
+    }
+    start = start + u32(1)
+  }
   42
 }
 `, len(want), strings.Join(want, ","), fixture.String())
@@ -116,10 +138,16 @@ main: (): i32 {
 	if code, abnormal := buildPackageAndRun(t, comp); abnormal || code != 42 {
 		t.Fatalf("compiled scanner exited (%d, abnormal=%v)", code, abnormal)
 	}
+	t.Run("portable", func(t *testing.T) {
+		if _, code, abnormal := buildAndRunFrom(t, "bufio_portable", comp, "-DOAK_PORTABLE_INTRINSICS"); abnormal || code != 42 {
+			t.Fatalf("portable scanner exited (%d, abnormal=%v)", code, abnormal)
+		}
+	})
 	// Run the same corpus with seeded defects. Each replacement must compile
 	// and return the oracle mismatch code. A build failure or a trap fails the test.
 	for _, defect := range []struct{ name, old, replacement string }{
 		{"last_lane", "0x8080808080808080", "0x0080808080808080"},
+		{"omit_vector", "simd.or_u8x16(c, d)", "simd.or_u8x16(c, c)"},
 		{"strip_cr", "== u8(13)", "== u8(12)"},
 		{"premature_eof", "!at_eof ?", "false ?"},
 	} {
@@ -140,6 +168,78 @@ main: (): i32 {
 	}
 }
 
+func wideLineCorpus(t *testing.T) (wide, widths []byte, want []string) {
+	t.Helper()
+	wide = make([]byte, 255)
+	for i := range wide {
+		wide[i] = 0x8a
+	}
+	wide[159], wide[160], wide[224] = '\r', '\n', '\n'
+	widths = []byte{31, 32, 33, 95, 96, 97, 158, 159, 160, 161, 162, 192, 0}
+	for start := range 64 {
+		for _, width := range widths {
+			end := start + int(width)
+			if width == 0 {
+				end = len(wide)
+			}
+			want = append(want, lineOutcomes(t, wide[start:end])...)
+		}
+	}
+	return wide, widths, want
+}
+
+// Execute the extracted scanner against the same unaligned windows used by
+// the compiled test. Fuel exhaustion is distinct from every valid outcome.
+func TestLeanStdlibBufioFaithful(t *testing.T) {
+	lake := findLake()
+	if lake == "" {
+		t.Skip("lake is needed to execute the extracted scanner")
+	}
+	root := filepath.Join("..", "spec", "lean")
+	build := exec.Command(lake, "build", "Oak.Stdlib.BufioExtracted")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("lake build: %v\n%s", err, out)
+	}
+	wide, widths, want := wideLineCorpus(t)
+	driver := fmt.Sprintf(`import Oak.Stdlib.BufioExtracted
+open Oak.Stdlib.Bufio
+
+def main : IO Unit := do
+  let data := %s
+  let widths := %s
+  for start in [:64] do
+    for width in widths do
+      let last := if width = 0 then data.size else start + width.toNat
+      let src := data.extract start last
+      for eof in [false, true] do
+        match split_line src eof 300 with
+        | some (.Token l) => IO.println (l.end_.toNat * 256 + l.advance.toNat)
+        | some (.NeedMore _) => IO.println "4294967294"
+        | some .End => IO.println "4294967295"
+        | none => throw (IO.userError "exhausted fuel")
+`, leanU8Array(wide), leanU8Array(widths))
+	file := filepath.Join(t.TempDir(), "bufio.lean")
+	if err := os.WriteFile(file, []byte(driver), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(lake, "env", "lean", "--run", file)
+	run.Dir = root
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run extracted scanner: %v\n%s", err, out)
+	}
+	rows := strings.Fields(string(out))
+	if len(rows) != len(want) {
+		t.Fatalf("extracted scanner produced %d rows, want %d", len(rows), len(want))
+	}
+	for i, expected := range want {
+		if rows[i] != expected {
+			t.Fatalf("row %d: extracted scanner returned %s, want %s", i, rows[i], expected)
+		}
+	}
+}
+
 func lineOutcomes(t *testing.T, data []byte) []string {
 	t.Helper()
 	var want []string
@@ -148,8 +248,8 @@ func lineOutcomes(t *testing.T, data []byte) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Every window is at most 96 bytes, so seven bits encode advance.
-		value := uint32(len(token)*128 + advance)
+		// Every window is at most 255 bytes, so eight bits encode advance.
+		value := uint32(len(token)*256 + advance)
 		if token == nil {
 			value = ^uint32(0) - 1 // NeedMore
 			if eof {
