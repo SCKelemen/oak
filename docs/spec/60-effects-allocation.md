@@ -247,7 +247,7 @@ order. A parameter list after a name is rejected where it is written, for a
 class that has instances and for one that has none:
 
 ```text
-error[OAK-P0000]: main.oak:1:48: an effect clause names a class and never an instance: write Memory.MMIOWrite, which covers every instance of the class (docs/spec/60-effects-allocation.md section 2c)
+error[OAK-P1001]: main.oak:1:48: an effect clause names a class and never an instance: write Memory.MMIOWrite, which covers every instance of the class (docs/spec/60-effects-allocation.md section 2c)
 ```
 
 Naming one instance in a clause stays direction (§2). Several parameters

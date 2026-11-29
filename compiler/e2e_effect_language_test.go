@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -194,6 +195,9 @@ func TestEffectClauseNamesAClassNotAnInstance(t *testing.T) {
 				t.Fatalf("want one diagnostic, got %d: %v", len(rejected.Diagnostics), err)
 			}
 			d := rejected.Diagnostics[0]
+			if d.Code != parser.CodeUnexpectedToken {
+				t.Errorf("code = %s, want %s: %s", d.Code, parser.CodeUnexpectedToken, d.PlainText())
+			}
 			if line, column := d.Range.Start.Line+1, d.Range.Start.Character+1; line != 1 || column != tt.column {
 				t.Errorf("reported at %d:%d, want 1:%d (the bracket): %s", line, column, tt.column, d.PlainText())
 			}
