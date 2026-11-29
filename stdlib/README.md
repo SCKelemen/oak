@@ -849,23 +849,164 @@ to replay the dotted-tail checks. [RFC 3986 §3.2.2](https://datatracker.ietf.or
 
 `stdlib/uuid.oak` (`import("uuid")`, also in the flat prelude) makes and
 reads RFC 9562 values in caller storage: a UUID is sixteen bytes of a span or
-view. `uuid_v4(state, dst)` draws 122 random bits from a `random` generator
-and stamps version 4 and the RFC variant; `uuid_v7(unix_millis, state, dst)`
-writes the 48-bit millisecond timestamp big-endian, version 7, 74 random
-bits, and the variant, so version 7 values sort by time under
-`uuid_compare` (bytewise). `uuid_nil`/`uuid_max` write the two constants,
-`uuid_version`/`uuid_variant`/`uuid_v7_millis` read the fields as `Option`
-(None unless the view is sixteen bytes and, for the timestamp, version 7).
-`uuid_format(dst, src, upper)` writes the 8-4-4-4-12 form (`UUID_TEXT_SIZE`
-bytes, lowercase unless asked) and `uuid_parse(dst, src)` accepts exactly
-that form in either case, validating the whole input before the first store;
-braces, the URN prefix, and the 32-digit form are rejected. Errors are the
-closed `UuidError = InvalidLength | InvalidCharacter | DestinationTooSmall |
-TimestampOutOfRange` with `uuid_ok`, `uuid_written`, `uuid_failure`
-unwrappers. The `random` generator is xoshiro256** and not cryptographic, so
-a version 4 value from this package identifies things but must not serve as
-a secret or a capability token; version 3 and 5 (MD5/SHA-1) are absent
-because the `hash` package carries neither digest.
+view, text goes into a caller-owned span, and nothing allocates. Every
+length and range check precedes the first store, so a failed call leaves the
+destination and every generator state unchanged. Errors are the closed
+`UuidError = InvalidLength | InvalidCharacter | DestinationTooSmall |
+TimestampOutOfRange | CounterOverflow | RandomUnavailable` with `uuid_ok`,
+`uuid_written`, `uuid_failure` unwrappers.
+
+| Version | Entry point | Inputs | Notes |
+| --- | --- | --- | --- |
+| 1 | `uuid_v1(ticks, clock_seq, node, dst)` | 60-bit count of 100 ns since 1582-10-15, 14-bit clock sequence, six node bytes | RFC 9562 §5.1; the caller owns uniqueness of the triple |
+| 3 | `uuid_v3(namespace, name, dst)` | sixteen namespace bytes, any name | §5.3, MD5; deterministic |
+| 4 | `uuid_v4(state, dst)`, `uuid_v4_batch(state, dst)`, `uuid_v4_from_bytes(rand, dst)` | a `random.Xoshiro`, or sixteen random bytes | §5.4, 122 random bits |
+| 5 | `uuid_v5(namespace, name, dst)` | sixteen namespace bytes, any name | §5.5, SHA-1; deterministic |
+| 6 | `uuid_v6(ticks, clock_seq, node, dst)` | as version 1 | §5.6; version 1 reordered so values sort by time |
+| 7 | `uuid_v7(unix_millis, state, dst)`, `uuid_v7_from_bytes(unix_millis, rand, dst)` | 48-bit Unix milliseconds; a generator or ten random bytes | §5.7, 74 random bits; sorts by millisecond |
+| 7, monotonic | `uuid_v7_monotonic(gen, unix_millis, state, dst)`, `uuid_v7_monotonic_batch(gen, unix_millis, state, dst)`, `uuid_v7_monotonic_from_bytes(gen, unix_millis, rand, dst)` | a `UuidV7State` record, the clock, a generator or ten random bytes | §6.2 method 1; strictly increasing per generator |
+| 8 | `uuid_v8(custom, dst)` | sixteen bytes | §5.8; version and variant overwritten, 122 bits kept |
+| nil, max | `uuid_nil(dst)`, `uuid_max(dst)` | — | §5.9, §5.10 |
+
+**The monotonic generator** (`UuidV7State { millis, counter }`, initially
+`uuid_v7_state()`) lays a value out as timestamp 48 bits, version, counter
+high 12 bits, variant, counter low 30 bits, 32 random bits, so the order of
+(timestamp, counter) is the bytewise order. A clock reading past the last
+timestamp adopts it and seeds the 42-bit counter with 41 random bits (the
+top bit is the rollover guard). Any other reading — the same millisecond, or
+a clock that was set back — keeps the last timestamp and increments the
+counter, so the generator never goes backward and its values never repeat;
+a full counter carries into the timestamp, which then runs a millisecond
+ahead of the clock. The only refusals are a destination under sixteen
+bytes, a clock reading that does not fit in 48 bits (`TimestampOutOfRange`),
+and `CounterOverflow` when the timestamp is 2^48 − 1 with an exhausted
+counter and no clock advance (or the record holds a timestamp no generator
+produced). The record is plain data: persist it and restore it to keep the
+order across restarts.
+
+**Batches.** `uuid_v4_batch` and `uuid_v7_monotonic_batch` fill a buffer of
+N values (16·N bytes, else `InvalidLength`) with the bytes N single calls
+would write, the monotonic one at a single clock reading. They read the
+generator and the monotonic record once and write them back once, which
+measures about 1.5 times faster per value than the single calls
+(`benchmarks/stdlib/RESULTS.md`, "UUID, 2026-11-29"). A monotonic batch is
+all or nothing: where single calls would produce a prefix and then hit
+`CounterOverflow`, the batch refuses and writes nothing. Formatting and
+parsing have no scalar batch form because a loop over the single call
+measured the same or faster.
+
+**Which values are unpredictable.** The package reads no entropy; the caller
+picks the source.
+
+- `uuid_v4`, `uuid_v7`, `uuid_v7_monotonic` and the batches draw from
+  xoshiro256**, which is not a cryptographic generator: a few outputs reveal
+  its state and with it every other value. Use them for identifiers, never
+  for a secret, a session identifier, or a capability or reset token.
+- The `_from_bytes` forms are as unpredictable as the bytes they are given.
+  `stdlib/uuidsecure.oak` (`import("uuidsecure")`) feeds them from a
+  `crypto/drbg` generator: `uuidsecure_v4(state, dst)`,
+  `uuidsecure_v7(unix_millis, state, dst)`,
+  `uuidsecure_v7_monotonic(gen, unix_millis, state, dst)`, each returning
+  `RandomUnavailable` and writing nothing when the generator is not
+  instantiated or must be reseeded. The platform layer seeds the generator
+  once (`entropynative_drbg`); a test or a simulation seeds it from the tape
+  (`entropysim_drbg`), so the same code is unpredictable in production and
+  reproducible under test. `crypto/drbg` is experimental
+  ([CRYPTO.md](CRYPTO.md)); no constant-time or erasure claim is made.
+- A version 7 value discloses its creation time, and two values of one
+  monotonic generator disclose how many were made between them: only the
+  random bits (74, or in the monotonic layout the 32-bit tail and each
+  millisecond's 41-bit counter start) are unpredictable even from a
+  cryptographic source. Versions 1, 6 and 8 carry no secrecy.
+- Versions 3 and 5 are functions of the namespace and the name over MD5 and
+  SHA-1, neither of which is collision resistant; the digests are private to
+  the package and exist only for these two versions. Where collisions
+  matter, hash with `hash.sha256` and pass the first sixteen bytes to
+  `uuid_v8` (RFC 9562 Appendix B.2). `uuid_namespace_dns`, `_url`, `_oid`,
+  `_x500` write the namespaces of §6.6.
+- A UUID is an identifier. RFC 9562 §8 advises against using one as a
+  bearer credential; use a dedicated random token compared with
+  `crypto/subtle`.
+
+**Reading.** `uuid_version`, `uuid_variant` (0 NCS, 1 RFC, 2 Microsoft, 3
+reserved), `uuid_v7_millis` and `uuid_gregorian_ticks` (versions 1 and 6;
+subtract `UUID_GREGORIAN_UNIX_TICKS` and divide by 10,000 for Unix
+milliseconds) return `Option`, None for a view that is not sixteen bytes or
+a version without the field. `uuid_is_nil`, `uuid_is_max`, `uuid_equal` and
+`uuid_compare` (bytewise −1, 0, 1: time order for versions 6 and 7,
+generation order for one monotonic generator) are total.
+
+**Text.** `uuid_format(dst, src, upper)` writes the 8-4-4-4-12 form
+(`UUID_TEXT_SIZE` = 36 bytes, lowercase unless asked) and `uuid_parse(dst,
+src)` accepts exactly that form in either case: no braces, no URN prefix, no
+32-digit form. `uuid_parse_any(dst, src)` is the one lenient parser, for
+text other libraries produce: by length it takes the hyphenated form (36,
+exactly `uuid_parse`), thirty-two digits, `urn:uuid:` before the hyphenated
+form (45; the prefix in either case, RFC 8141 §2) or the hyphenated form in
+braces (38, both required), and nothing else. There are no formatters for
+those three: the digits alone are `encoding.hex_encode`, and a prefix or
+braces are the caller's bytes around `uuid_format`. Format and parse are
+straight-line: two reads of a 16-byte or 256-byte table per byte at
+constant positions (272 bytes of tables in all, so they stay in L1; a 64 KiB
+pair table was not tried), the digit flags and hyphen positions folded into
+one test, and no store before it.
+
+`stdlib/uuidsimd.oak` (`import("uuidsimd")`) has one function,
+`uuidsimd_format(dst, src, upper)`: the hyphenated text of every value in a
+buffer (16·N bytes in, 36·N out) over the portable 128-bit vectors of
+`docs/spec/93-simd.md`. It writes the bytes `uuid_format` writes and
+measures about four times faster per value on AArch64 (2.1 ns against
+8.5 ns), which is why it exists; it is outside the Lean extraction, so its
+evidence is a differential test under both the NEON and the portable
+lowering and a property test, not a proof. Use `uuid_format` unless
+formatting is a measured cost. A vector parser built from the same
+vocabulary was within 15% of `uuid_parse` and was not kept.
+
+**Memory.** A value is 16 bytes, eight to a 128-byte cache line on Apple
+silicon (four to a 64-byte line); batches and the vector formatter walk
+their buffers front to back once. `UuidV7State` is two 64-bit words (16
+bytes, pinned by a `_Static_assert` in `benchmarks/stdlib/bridge_uuid.c`)
+and `random.Xoshiro` four (32 bytes), so one generator's whole state is 48
+bytes and fits a line.
+
+**Concurrency.** Nothing in these packages is shared or synchronized.
+
+- Readers, `uuid_format`, `uuid_parse`, `uuid_parse_any`,
+  `uuidsimd_format`, `uuid_compare`, `uuid_equal`, and the constructors that
+  take all their inputs as arguments (versions 1, 3, 5, 6, 8, the
+  `_from_bytes` forms of 4 and 7, nil, max, the namespaces) are functions of
+  their arguments: safe from any number of threads, each writing its own
+  destination (Oak's borrowing already makes a destination span exclusive).
+- `uuid_v4`, `uuid_v4_batch` and `uuid_v7` advance the `random.Xoshiro`
+  they are given: one writer per generator.
+- The monotonic entry points advance a `UuidV7State` and, except the
+  `_from_bytes` form, a generator: one writer per record. `uuidsecure`
+  likewise for its `drbg.Drbg`.
+
+For monotonic values on several threads, give each thread its own
+`UuidV7State` and its own generator, seeded independently. The guarantee is
+then per generator: each thread's values are strictly increasing, values
+of different threads are ordered by millisecond only, and uniqueness across
+threads rests on the random bits. Two generators can only collide inside
+one millisecond, on the same 42-bit counter value and the same 32-bit tail;
+with independent seeds and n values in a millisecond across all generators
+that is on the order of n²/2⁷⁴. A single generator shared by several
+threads must be guarded by the caller's lock (the record and the generator
+are plain data). A lock-free shared generator, timestamp and counter in one
+atomic word advanced by compare-exchange, is not provided: it needs its own
+layout (the 48-bit timestamp leaves 16 bits of counter in a 64-bit word)
+and its own stress and model checking, and has not been built.
+
+Evidence, per layer (`VERIFICATION.md` has the row): Go end-to-end tests
+compare a compiled program with the RFC 9562 Appendix A and B vectors and
+with a Go implementation written from the RFC
+(`compiler/e2e_stdlib_uuid_test.go`, `e2e_stdlib_uuid_diff_test.go`); Oak
+properties in `examples/testing/uuid_test.oak` and
+`examples/uuidsecure/`; laws about the extraction in
+`spec/lean/Oak/Stdlib/UuidLaws.lean`, among them that successive values of
+a monotonic generator are strictly increasing for every state, clock
+reading and draw (`uuid_v7_monotonic_increasing`, `run_increasing`).
+
 ## Paths and glob patterns
 
 `stdlib/path.oak` (`import("path")`, also in the flat prelude) is Go's `path`

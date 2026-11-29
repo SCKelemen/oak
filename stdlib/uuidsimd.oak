@@ -1,0 +1,99 @@
+// UUID text formatting over Oak's portable 128-bit vectors
+// (docs/spec/93-simd.md): one entry point, `uuidsimd_format`, that writes
+// the 8-4-4-4-12 form of every sixteen-byte value in a buffer. It exists
+// because it measures about four times faster than `uuid.uuid_format` on
+// AArch64, where the vectors lower to NEON (benchmarks/stdlib/RESULTS.md);
+// `uuid.uuid_format` stays the definition, and this package is tested to
+// produce the same bytes. Prefer `uuid.uuid_format` unless formatting is a
+// measured cost: its laws are proved on the extraction, and this package is
+// outside the extraction (the vector library is not in its subset), so the
+// evidence here is the differential test and the property test only. On a
+// target whose vectors lower to loops it is correct but need not be faster.
+//
+// Parsing has no vector form: a version built from the same vocabulary
+// measured within 15% of `uuid.uuid_parse` and was not kept.
+//
+// The kernel, per value, three times (text positions 0..15, 16..31 and
+// 20..35; the last overlaps the second so no store runs past the text): a
+// byte shuffle spreads the source bytes to the lanes that spell them, the
+// lanes of high digits keep the high nibble and the others the low one, a
+// second shuffle through the sixteen digit characters turns nibbles into
+// text, and the hyphen lanes, forced out of the table's range so they read
+// zero, are filled with '-'.
+//
+// https://datatracker.ietf.org/doc/html/rfc9562#section-4
+package uuidsimd
+
+import("uuid")
+
+HEX_LOWER: [16]u8 = [16]u8{ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 }
+HEX_UPPER: [16]u8 = [16]u8{ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70 }
+
+// Per chunk: the source byte each lane spells (255 for a hyphen lane), the
+// mask that keeps a high-digit lane's shifted nibble, the mask that keeps a
+// low-digit lane's nibble, the out-of-range marker of the hyphen lanes, and
+// the hyphens themselves.
+SOURCE_A: [16]u8 = [16]u8{ 0, 0, 1, 1, 2, 2, 3, 3, 255, 4, 4, 5, 5, 255, 6, 6 }
+HIGH_A: [16]u8 = [16]u8{ 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 0, 255, 0, 0, 255, 0 }
+LOW_A: [16]u8 = [16]u8{ 0, 15, 0, 15, 0, 15, 0, 15, 0, 0, 15, 0, 15, 0, 0, 15 }
+OUTSIDE_A: [16]u8 = [16]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 128, 0, 0 }
+HYPHEN_A: [16]u8 = [16]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 45, 0, 0, 0, 0, 45, 0, 0 }
+SOURCE_B: [16]u8 = [16]u8{ 7, 7, 255, 8, 8, 9, 9, 255, 10, 10, 11, 11, 12, 12, 13, 13 }
+HIGH_B: [16]u8 = [16]u8{ 255, 0, 0, 255, 0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0 }
+LOW_B: [16]u8 = [16]u8{ 0, 15, 0, 0, 15, 0, 15, 0, 0, 15, 0, 15, 0, 15, 0, 15 }
+OUTSIDE_B: [16]u8 = [16]u8{ 0, 0, 128, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0 }
+HYPHEN_B: [16]u8 = [16]u8{ 0, 0, 45, 0, 0, 0, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0 }
+SOURCE_C: [16]u8 = [16]u8{ 8, 9, 9, 255, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15 }
+HIGH_C: [16]u8 = [16]u8{ 0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0 }
+LOW_C: [16]u8 = [16]u8{ 15, 0, 15, 0, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15 }
+OUTSIDE_C: [16]u8 = [16]u8{ 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+HYPHEN_C: [16]u8 = [16]u8{ 0, 0, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+
+// Sixteen characters of the text of `value`.
+chunk: (value: simd.U8x16, digits: simd.U8x16, source: simd.U8x16, high: simd.U8x16, low: simd.U8x16, outside: simd.U8x16, hyphen: simd.U8x16): simd.U8x16 {
+  spread: simd.U8x16 = simd.tbl_u8x16(value, source)
+  nibbles: simd.U8x16 = simd.or_u8x16(simd.or_u8x16(simd.and_u8x16(simd.shr_u8x16(spread, u32(4)), high), simd.and_u8x16(spread, low)), outside)
+  simd.or_u8x16(simd.tbl_u8x16(digits, nibbles), hyphen)
+}
+
+// uuidsimd_format: len(src) / 16 values as that many 36-character
+// hyphenated texts back to back (no separators), lowercase unless `upper`:
+// the bytes `uuid.uuid_format` writes for each value. `src` must be a
+// multiple of sixteen bytes (else InvalidLength) and `dst` must hold 36
+// bytes per value (else DestinationTooSmall); a refused call writes
+// nothing. Returns the bytes written.
+pub uuidsimd_format: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, uuid.UuidError] {
+  count: u32 = len(src) / u32(16)
+  len(src) % u32(16) != u32(0) ? { .Err(.InvalidLength) } |
+  len(dst) / u32(36) < count ? { .Err(.DestinationTooSmall) } | {
+    digits: simd.U8x16 = upper ? { simd.load_u8x16(view(&HEX_UPPER), u32(0)) } | { simd.load_u8x16(view(&HEX_LOWER), u32(0)) }
+    source_a: simd.U8x16 = simd.load_u8x16(view(&SOURCE_A), u32(0))
+    high_a: simd.U8x16 = simd.load_u8x16(view(&HIGH_A), u32(0))
+    low_a: simd.U8x16 = simd.load_u8x16(view(&LOW_A), u32(0))
+    outside_a: simd.U8x16 = simd.load_u8x16(view(&OUTSIDE_A), u32(0))
+    hyphen_a: simd.U8x16 = simd.load_u8x16(view(&HYPHEN_A), u32(0))
+    source_b: simd.U8x16 = simd.load_u8x16(view(&SOURCE_B), u32(0))
+    high_b: simd.U8x16 = simd.load_u8x16(view(&HIGH_B), u32(0))
+    low_b: simd.U8x16 = simd.load_u8x16(view(&LOW_B), u32(0))
+    outside_b: simd.U8x16 = simd.load_u8x16(view(&OUTSIDE_B), u32(0))
+    hyphen_b: simd.U8x16 = simd.load_u8x16(view(&HYPHEN_B), u32(0))
+    source_c: simd.U8x16 = simd.load_u8x16(view(&SOURCE_C), u32(0))
+    high_c: simd.U8x16 = simd.load_u8x16(view(&HIGH_C), u32(0))
+    low_c: simd.U8x16 = simd.load_u8x16(view(&LOW_C), u32(0))
+    outside_c: simd.U8x16 = simd.load_u8x16(view(&OUTSIDE_C), u32(0))
+    hyphen_c: simd.U8x16 = simd.load_u8x16(view(&HYPHEN_C), u32(0))
+    i: u32 = u32(0)
+    o: u32 = u32(0)
+    // The guard proves every load and store in range; the checks above
+    // make it hold for every value, so the loop ends at the last one.
+    while len(src) >= u32(16) && i <= len(src) - u32(16) && len(dst) >= u32(36) && o <= len(dst) - u32(36) {
+      value: simd.U8x16 = simd.load_u8x16(src, i)
+      simd.store_u8x16(dst, o, chunk(value, digits, source_a, high_a, low_a, outside_a, hyphen_a))
+      simd.store_u8x16(dst, o + u32(16), chunk(value, digits, source_b, high_b, low_b, outside_b, hyphen_b))
+      simd.store_u8x16(dst, o + u32(20), chunk(value, digits, source_c, high_c, low_c, outside_c, hyphen_c))
+      i = i + u32(16)
+      o = o + u32(36)
+    }
+    .Ok(count * u32(36))
+  }
+}

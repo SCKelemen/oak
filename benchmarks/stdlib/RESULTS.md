@@ -288,6 +288,110 @@ arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
 
+## UUID, 2026-11-29
+
+`uuid_format` and `uuid_parse` were rewritten as straight-line code: two
+table reads per byte at constant positions, the stores and loads under a
+literal length guard (`len(dst) >= u32(36) && len(src) >= u32(16)`) that
+the checker turns into extent facts, so the generated C indexes
+`( dst ).base[ k ]` without a bounds test. The parser used to scan all 36
+characters with an early-exit loop and a per-position hyphen test, then
+decode in a second loop that re-read the table; it now forms the sixteen
+byte values once, folds their invalid-digit flags and the four hyphen
+positions into one test, and stores only after it. The generators build
+two 64-bit words and store them through one sixteen-byte guarded block
+instead of byte loops with variable shifts. Four workloads were added
+(`uuid/format`, `uuid/parse`, `uuid/v4`, `uuid/v7_monotonic`); the Go twins
+of format and parse follow `github.com/google/uuid` (`encoding/hex` per
+group, a 256-entry value table).
+
+Same machine and toolchain as the baseline (Apple M4 Max, macOS 26.3.1,
+Apple clang 21.0.0 `-O2`, Go 1.27.1), but **not a quiet machine**: other
+build and test jobs held the load average between 20 and 380 for the whole
+session, and the five-sample medians of a scale-1 run swung by a factor of
+two from run to run. Two sets of numbers are therefore recorded, and
+neither is a baseline to compare against the tables above.
+
+Harness, Oak against Go. "Before" is the old package under the new
+workloads: scale 1, five samples, medians, taken while the load average was
+between 20 and 30 (the five samples of every workload lay within 4% of
+their median). "After" is the minimum of 60 samples at scale 0.2 (200,000
+values) taken at a load average above 100; the minimum of 21 samples at
+scale 1 agreed with it to within 5% for Oak and 7% for Go. The absolute
+times of the two rows are not
+comparable (the Go twins did not change and read 25–35% slower in the
+second); the ratio is the figure to read. Every time includes the FNV-1a
+checksum of the output, about 1 ns per byte, which is most of each number.
+
+| Workload | Oak ns/item before | Go before | Oak / Go before | Oak ns/item after | Go after | Oak / Go after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| uuid/format | 49.93 | 48.42 | 1.03× | 59.78 | 62.03 | 0.96× |
+| uuid/parse | 49.19 | 27.71 | 1.78× | 31.93 | 36.99 | 0.86× |
+| uuid/v4 | 21.11 | 22.17 | 0.95× | 26.91 | 29.45 | 0.91× |
+| uuid/v7_format | 51.88 | 57.81 | 0.90× | 64.98 | 78.56 | 0.83× |
+| uuid/v7_monotonic | — | — | — | 28.11 | 29.33 | 0.96× |
+
+A second run of the same 60 samples a minute later read 0.85×, 0.95×,
+1.00×, 0.83× and 1.04× in the same order (Oak 55.45, 35.02, 29.51, 64.99,
+30.82 ns/item), so the run-to-run spread under this load is about ±10%:
+only the parse change (1.78× to 0.86–0.95×) is far outside it, and
+`uuid/v4` and `uuid/v7_monotonic` are level with Go.
+
+Oak alone, without the checksum: the old and the new generated C linked
+into one timing loop each and run alternately twelve times (1,000,000
+values per run, median of nine runs inside each, minimum over the twelve),
+at a load average near 160. Raw per-call cost, so the checksum does not
+dilute it:
+
+| Operation | before ns/item | after ns/item |
+| --- | ---: | ---: |
+| `uuid_format` | 17.73 | 9.97 |
+| `uuid_parse` | 48.01 | 9.72 |
+| `uuid_v4` | 6.86 | 4.57 |
+| `uuid_v7` + `uuid_format` | 22.01 | 14.45 |
+| `uuid_v7_monotonic` | — | 6.36 |
+
+An earlier alternation at a load average near 20, before the generators
+were changed, read `uuid_format` 13.6 → 8.3 and `uuid_parse` 37.3 → 8.2.
+The timing loop is not part of the harness and is not committed.
+These loops include the benchmark wrapper's slice construction and the
+`Result` returned by value on every call. A rerun on a quiet machine should
+replace this section.
+
+### Batches, vectors, and a C ceiling (same day)
+
+Three more workloads and a plain C implementation of each operation in the
+bridge (`c_plain`, checksum-checked against Oak by the runner). Same loaded
+machine (load average 240–260), 60 samples at scale 0.2; the columns are
+the **minimum** over the 60, because the medians of this run were not
+usable (Go's format median was five times its minimum). Checksum included.
+
+| Workload | Oak ns/item | C plain | Go | Oak / C | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| uuid/format | 59.78 | 61.08 | 64.89 | 0.98× | 0.92× |
+| uuid/format_simd | 52.34 | 61.08 | 60.18 | 0.86× | 0.87× |
+| uuid/parse | 31.73 | 33.94 | 37.00 | 0.93× | 0.86× |
+| uuid/v4 | 24.96 | 23.37 | 27.38 | 1.07× | 0.91× |
+| uuid/v4_batch | 23.28 | 23.34 | 27.30 | 1.00× | 0.85× |
+| uuid/v7_monotonic | 26.05 | 23.34 | 27.31 | 1.12× | 0.95× |
+| uuid/v7_monotonic_batch | 24.05 | 25.20 | 27.35 | 0.95× | 0.88× |
+| uuid/v7_format | 64.42 | — | 78.59 | — | 0.82× |
+
+The single-value generators are 7–12% behind the C loop, which keeps the
+generator in registers; the batch forms close that gap, which is what they
+are for. Per call without the checksum (the alternating timing loop
+described above, minimum of six runs, one million values):
+
+| Operation | single call ns/item | batch or vector ns/item | kept |
+| --- | ---: | ---: | --- |
+| version 4 | 4.58 | 2.80 (`uuid_v4_batch`) | yes, 1.6× |
+| monotonic version 7, eight per millisecond | 5.40 | 3.62 (`uuid_v7_monotonic_batch`) | yes, 1.5× |
+| format | 8.41–9.95 | 1.98–2.57 (`uuidsimd_format`) | yes, about 4× |
+| format, scalar batch loop inside the package | 9.10 | 9.93 | no: not faster |
+| parse, scalar batch with validation before the first store | 10.91 | 21.46 | no: two passes, slower |
+| parse over the vectors, validate-all then decode | 10.44–10.89 | 10.91–11.13 | no: not faster |
+| parse over the vectors, one pass | 10.46 | 8.80–9.37 | no: within 15%, and it would store before validating a batch |
+
 ## Hot spots, in the order they are worth pursuing
 
 1. **CRC-32C 20× and SHA-256 7.3× slower.** The portable tables are in;
