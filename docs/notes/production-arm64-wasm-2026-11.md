@@ -50,13 +50,13 @@ CPU time for each operation with the previous executable.
 [Application measurements](../../benchmarks/checkpoint/README.md) ·
 [Archive qualification](../RELEASING.md)
 
-On the 88-program syntax corpus at `fbd61336`, the hosted WASI lane
+Across 88 syntax fixtures, golden programs and examples at `fbd61336`, the hosted WASI lane
 produced 86 numeric results, one refusal and one timeout. The direct Core
 Wasm lane produced 48 numeric results, 39 refusals and one trap. Every
 comparable numeric result agreed with the C reference.
 [Lane runner](../../tools/lanes)
 
-The default self-hosted solver passed agreement checks on both hosts. A solver built with nine functions selected for native ARM64 lowering also passed all 17 files in the shell agreement corpus on macOS and Debian. The checks cover the Go reference results, compiled witnesses and Lean projection. On this selection, computing the shared program fingerprint once reduced mean cold-build CPU time by 33.5% on macOS and 10.9% in the four-vCPU Linux VM. Each mean covers two builds per revision. [Compiler measurements](../../benchmarks/native/README.md#compiling-the-native-solver) and [solver runtime measurements](../../benchmarks/solver/README.md).
+The default self-hosted solver passed agreement checks on both hosts. At `ce9d2a9a`, a solver built with nine functions selected for native ARM64 lowering also passed all 17 files in the shell agreement corpus on macOS and Debian. The checks cover the Go reference results, compiled witnesses and Lean projection. On this selection, computing the shared program fingerprint once reduced mean cold-build CPU time by 33.5% on macOS and 10.9% in the four-vCPU Linux VM. Each mean covers two builds per revision. [Compiler measurements](../../benchmarks/native/README.md#compiling-the-native-solver) and [solver runtime measurements](../../benchmarks/solver/README.md).
 
 The unrestricted native solver build remains open. At `cec84a40`, 31 of
 32 cold verifier shards passed on macOS ARM64. Shard 26 reached the local
@@ -83,7 +83,7 @@ checked in [Lean](../../spec/lean/Oak/IndexBounds.lean).
 | # | Workstream | First deliverable | Gates | State |
 | --- | --- | --- | --- | --- |
 | P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the nine-function native solver runs on push, and the unrestricted solver has a dedicated nightly and manual workflow | G1, G3 | All four host compiler test groups completed locally on both ARM64 targets. On darwin/arm64 the escalated-budget replica proof peaked at 14.6 GB and swapped the 7 GB runner past the two-hour package timeout until the BDD engine's memory was bounded (#827), and the tampered-image check falls back to `codesign` where the host does not enforce signatures (#825) |
-| P1 | Release engineering | Qualify both ARM64 archives on a tag, draft the notes and publish the first 0.x release | G4, G5 | Both archives and their checksums passed the [hosted release rehearsal](https://github.com/SCKelemen/oak/actions/runs/46201614182) at `9b5b5502`. Both extracted archives passed local qualification at `ce9d2a9a`, including the bundled WASI solver and a native/WASI record exchange. The first tagged release is pending. |
+| P1 | Release engineering | Qualify both ARM64 archives on a tag, draft the notes and publish the first 0.x release | G4, G5 | Both archives and their checksums passed the [hosted release rehearsal](https://github.com/SCKelemen/oak/actions/runs/46201614182) at `9b5b5502`. Both extracted archives passed local qualification at `65de20dc`, including the bundled WASI solver and a native/WASI record exchange. The first tagged release is pending. |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Support arrays, spans and strings | G2 | Fixed arrays of 1–64 scalar leaves support dynamic reads and writes with full-width bounds checks. Immutable scalar tables can be indexed directly, with constant indices folded. Spans, strings and general linear memory remain open. |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: process inputs, byte streams and entropy follow one deterministic pattern — portable value, native edge, simulated realization, freestanding hook ([host capabilities](host-capabilities-2026-11.md)); clocks build on WASI; memory comes from `pagesnative` at the edge, with failure plans in arenas |
@@ -101,15 +101,14 @@ as linear memory lands.
 
 ## Application and solver qualification
 
-At `ce9d2a9a`, the macOS and Linux ARM64 release archives each built and
+At `65de20dc`, the macOS and Linux ARM64 release archives each built and
 installed Checkpoint. All 36 combinations of native, Node and Wasmtime writers
 and readers recovered the expected 4 KiB payload across the two hosts.
 The rehearsal exercised interrupted writes, concurrent replacement, recovery,
 upgrade and rollback. With 100 paired samples per operation, candidate/previous
-median CPU ratios for put and get were 0.99 and 1.00 on macOS and 0.78 and
-0.74 on Linux, within the 1.40 limit. The local rehearsal allowed 180 seconds
-per concurrent child. Native, Node and Wasmtime on each host also passed
-32 concurrent operations with the workflow's 30-second deadline per child.
+median CPU ratios for put and get were 1.02 and 1.02 on macOS and 0.82 and 0.78 on Linux,
+within the 1.40 limit. Native, Node and Wasmtime on each host passed 32
+concurrent operations with the workflow's 30-second deadline per child.
 A warm verified read consumed 53,874 Wasmtime 51 fuel on both hosts, down from
 81,906 before the portable CRC-32C change. The regression limit is 70,000.
 [Application benchmarks](../../benchmarks/checkpoint/README.md)
