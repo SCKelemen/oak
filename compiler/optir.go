@@ -147,6 +147,15 @@ func (planner *optIRCallEffectPlanner) lower(function *ast.FunctionStatement) (o
 	if err := optir.VerifyCFGCheckedFacts(cfg, facts); err != nil {
 		return optIRCheckedProjection{}, fmt.Errorf("compiler: OptIR checked facts for %s failed after projection: %w", name, err)
 	}
+	// A wasm32 view names a runtime range, outside the native backend's
+	// checked region summaries. Keep its calls opaque in the raw projection.
+	for _, block := range cfg.Blocks {
+		for _, op := range block.Operations {
+			if optir.IsLinearMemoryOp(op.Code) {
+				return optIRCheckedProjection{}, refuseOptIR(function.Token, "linear-memory view has no static region summary")
+			}
+		}
+	}
 	summary, err := optir.DeriveCheckedMemoryCallSummary(cfg, memory)
 	if err != nil {
 		return optIRCheckedProjection{}, fmt.Errorf("compiler: OptIR call-effect summary for %s: %w", name, err)
@@ -165,17 +174,26 @@ func (planner *optIRCallEffectPlanner) lower(function *ast.FunctionStatement) (o
 // The old mixed-memory guard remains in that lowering, so this fallback cannot
 // authorize a memory transform.
 func (planner *optIRCallEffectPlanner) lowerRoot(function *ast.FunctionStatement) (optIRCheckedProjection, error) {
-	checked, strictErr := planner.lower(function)
-	if strictErr == nil {
-		return checked, nil
-	}
-	var unsupported *optIRUnsupported
-	if !errors.As(strictErr, &unsupported) {
-		return optIRCheckedProjection{}, strictErr
+	// Storage modules only consume the raw projection. Trying to summarize
+	// their transitive runtime memory ranges first repeats the same lowering.
+	var strictErr error
+	if !planner.profile.linearStorage {
+		var checked optIRCheckedProjection
+		checked, strictErr = planner.lower(function)
+		if strictErr == nil {
+			return checked, nil
+		}
+		var unsupported *optIRUnsupported
+		if !errors.As(strictErr, &unsupported) {
+			return optIRCheckedProjection{}, strictErr
+		}
 	}
 	structured, facts, memory, err := lowerCheckedOptIRFunctionWithCalls(function, planner.tc, planner.globals, nil, planner.profile)
 	if err != nil {
-		return optIRCheckedProjection{}, strictErr
+		if strictErr != nil {
+			return optIRCheckedProjection{}, strictErr
+		}
+		return optIRCheckedProjection{}, err
 	}
 	cfg, err := projectCheckedOptIRFunction(structured, memory)
 	if err != nil {
@@ -870,14 +888,34 @@ func (lowerer *optIRLowerer) lowerShortCircuit(expression *ast.InfixExpression, 
 }
 
 func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultType optir.Type, region *optir.Region) (optir.Value, error) {
+	if lowerer.profile.linearStorage {
+		if v, handled, err := lowerer.linearSIMD(call, region); handled {
+			if err != nil {
+				return optir.Value{}, err
+			}
+			return v.leaves[0], nil
+		}
+	}
 	callee, named := call.Function.(*ast.Identifier)
 	if !named || call.ResolvedMethod != "" {
 		return optir.Value{}, refuseOptIR(call.Token, "indirect and method calls are outside the first OptIR subset")
+	}
+	if lowerer.profile.linearStorage {
+		if value, handled, err := lowerer.linearScalarCall(call, region); handled {
+			return value, err
+		}
 	}
 	if lowerer.profile.aggregates && callee.Value == "len" && !lowerer.profile.declared[callee.Value] && len(call.Arguments) == 1 {
 		arg := call.Arguments[0]
 		typ, _, _ := lowerer.checkedAggregateType(arg)
 		array, owned := typ.(*typechecker.ArrayType)
+		if owned && array.IsSlice && !array.IsSpan && array.ElementType.String() == "u8" && resultType == "u32" {
+			value, err := lowerer.lowerValue(arg, region)
+			if err != nil {
+				return optir.Value{}, err
+			}
+			return value.leaves[1], nil
+		}
 		if owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
 			if _, err := lowerer.lowerValue(arg, region); err != nil {
 				return optir.Value{}, err
@@ -943,11 +981,14 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 // profile an argument of record or sum type contributes its flattened leaves.
 func (lowerer *optIRLowerer) lowerCallOperands(call *ast.InvocationExpression, region *optir.Region) ([]optir.ValueID, error) {
 	operands := make([]optir.ValueID, 0, len(call.Arguments))
-	for _, argument := range call.Arguments {
+	for i, argument := range call.Arguments {
 		if lowerer.profile.aggregates {
 			value, err := lowerer.lowerValue(argument, region)
 			if err != nil {
 				return nil, err
+			}
+			if i+1 < len(call.Arguments) && value.shape.object != nil {
+				value = lowerer.snapshotObject(region, call.Token, value)
 			}
 			for _, leaf := range value.leaves {
 				operands = append(operands, leaf.ID)

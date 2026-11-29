@@ -35,6 +35,7 @@ func TestCandidateArtifactPipelineHasExplicitGates(t *testing.T) {
 		[]*Candidate{candidate},
 		map[*Candidate]candidateArtifactKeys{candidate: nodes},
 		func(*Candidate) bool { return false },
+		false,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +220,7 @@ func TestCandidateArtifactSelectionRequiresVerdict(t *testing.T) {
 		[]*Candidate{candidate},
 		map[*Candidate]candidateArtifactKeys{candidate: nodes},
 		func(*Candidate) bool { return false },
+		false,
 	)
 	if err == nil || !strings.Contains(err.Error(), "lacks verdict") {
 		t.Fatalf("selection without verdict error = %v", err)
@@ -252,6 +254,7 @@ func TestCandidateArtifactWeakGatedChoiceRequiresUngatedFallback(t *testing.T) {
 		[]*Candidate{candidate},
 		map[*Candidate]candidateArtifactKeys{candidate: nodes},
 		func(*Candidate) bool { return true },
+		false,
 	)
 	if err == nil || !strings.Contains(err.Error(), "no admitted, costed, and validated ungated fallback") {
 		t.Fatalf("gated selection error = %v", err)

@@ -21,8 +21,7 @@ import (
 // code; a type the profile cannot represent refuses where a signature or an
 // expression needs it. A top-level binding is static storage initialized
 // before any code runs (docs/spec/60-effects-allocation.md section 10a). The
-// import-free module has no linear memory, global section, load-time
-// initializer or measurement hook, so it admits a binding only when that
+// module admits only compile-time initialization, so it admits a binding when that
 // storage needs no code: a binding whose initializer would run at load
 // (OAK-T0501, which the C backend also rejects) or that is placed in a linker
 // section refuses the whole module. Among admitted bindings, only one that no
@@ -36,7 +35,13 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 	for _, constant := range tc.TargetConstants() {
 		targetConstants[constant.Name] = true
 	}
-	mutated := codegen.MutatedGlobals(root)
+	var mutated map[string]bool
+	profile.linearStorage = needsLinearStorage(model)
+	if profile.linearStorage {
+		mutated = codegen.VariableGlobalValues(root)
+	} else {
+		mutated = codegen.MutatedGlobals(root)
+	}
 	var functions []*ast.FunctionStatement
 	// Globals with constant initializers so far, in declaration order: the
 	// checker's own judgment (typechecker.checkGlobalInitializer) reads only
@@ -48,6 +53,10 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 			functions = append(functions, declaration)
 			if declaration.Name != nil {
 				profile.declared[declaration.Name.Value] = true
+			}
+		case *ast.PackageStatement:
+			if len(declaration.TypeParams) != 0 {
+				return optIRProfile{}, nil, fmt.Errorf("wasm: requires an instantiated package")
 			}
 		case *ast.ADTType, *ast.TagDeclaration:
 			// No code: uses of the declared type are checked where they occur.
@@ -91,7 +100,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 		if mutated[name] || !typechecker.IsConstantInitializerIn(decl.Value, scalarNames) {
 			return
 		}
-		if table := wasmConstantTable(tc, decl, value); table != nil {
+		if table := wasmConstantTable(tc, decl, value, profile.linearStorage); table != nil {
 			profile.tables[name] = table
 			delete(profile.globals, name)
 		}
@@ -101,10 +110,10 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 
 // wasmConstantTable accepts the same bounded owned arrays as the SSA
 // profile. Every element must have its declared scalar representation.
-func wasmConstantTable(tc *typechecker.TypeChecker, decl *ast.VariableDeclaration, value object.Object) []optIRConstant {
+func wasmConstantTable(tc *typechecker.TypeChecker, decl *ast.VariableDeclaration, value object.Object, linear bool) []optIRConstant {
 	array, ok := tc.Env().CheckedDeclarationType(decl).(*typechecker.ArrayType)
 	elements, evaluated := value.(*object.Array)
-	if !ok || !evaluated || array.IsSlice || array.IsSpan || array.Length < 1 || array.Length > optIRMaxLeaves || int64(len(elements.Elements)) != array.Length {
+	if !ok || !evaluated || array.IsSlice || array.IsSpan || array.Length < 1 || (array.Length > optIRMaxLeaves && !linear) || array.Length > 262144 || int64(len(elements.Elements)) != array.Length {
 		return nil
 	}
 	typ, scalar := checkedOptIRType(tc, array.ElementType)

@@ -112,4 +112,18 @@ theorem sound_mask (s : LitSet L) (t : List UInt8) (p : Nat) (i : Fin L)
     (h : occursAt (s.lit i) t p) : bit (candMask s t p) (s.bkt i) = true :=
   (bit_candMask s t p (s.bkt i)).2 (sound s t p i h)
 
+/-- An occurrence survives both scalar tail checks. Three input bytes
+remain and the group containing the literal has a nonzero candidate mask. -/
+theorem tail_possible_of_occurs (s : LitSet L) (t : List UInt8) (p : Nat) (i : Fin L)
+    (h : occursAt (s.lit i) t p) : p + 3 ≤ t.length ∧ candMask s t p ≠ 0 := by
+  constructor
+  · have len := congrArg List.length h
+    simp only [List.length_take, List.length_drop] at len
+    have := s.long i
+    omega
+  · intro hz
+    have set := sound_mask s t p i h
+    rw [hz, bit_zero] at set
+    contradiction
+
 end Oak.Teddy.Masks

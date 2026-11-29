@@ -26,7 +26,7 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 		return "", fmt.Errorf("compiler: native materialization has configuration %T, expected nativegen.Lane", candidate.Config)
 	}
 	digest := sha256.New()
-	writeNativeMaterializationPart(digest, "oak.native.materialization.v47")
+	writeNativeMaterializationPart(digest, "oak.native.materialization.v48")
 	writeNativeLane(digest, lane)
 	if d.source == nil {
 		writeNativeMaterializationPart(digest, "source:nil")
@@ -81,6 +81,7 @@ func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
 		{"no-reductions", lane.NoReductions},
 		{"hoist-invariants", lane.HoistInvariants},
 		{"soft-float", lane.SoftFloat},
+		{"no-simd", lane.NoSIMD},
 		{"elide-proven", lane.ElideProven},
 		{"reuse-flags", lane.ReuseFlags},
 		{"rotate-loops", lane.RotateLoops},

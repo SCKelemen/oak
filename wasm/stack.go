@@ -32,7 +32,11 @@ func (f *function) planStackExpressions() {
 			if len(operation.Results) == 1 {
 				definitions[operation.Results[0].ID] = stackDefinition{block: block.ID, operation: operation}
 			}
-			use(block.ID, operation.Code, operation.Operands...)
+			consumer := operation.Code
+			if pureVectorOp(operation) {
+				consumer = "simd.expression"
+			}
+			use(block.ID, consumer, operation.Operands...)
 		}
 		switch terminator := block.Terminator; terminator.Kind {
 		case optir.TerminatorReturn:
@@ -55,7 +59,7 @@ func (f *function) planStackExpressions() {
 			valueUses[0].consumer == optir.OpIntDiv || valueUses[0].consumer == optir.OpIntRem ||
 			// Shift guards and saturation read their operands more than once.
 			valueUses[0].consumer == optir.OpIntShl || valueUses[0].consumer == optir.OpIntShr ||
-			valueUses[0].consumer == optir.OpIntSaturate {
+			valueUses[0].consumer == optir.OpIntSaturate || optir.IsLinearMemoryOp(valueUses[0].consumer) || optir.IsLinearMemoryOp(operation.Code) && !pureVectorOp(operation) {
 			continue
 		}
 		f.stackDefinitions[id] = operation

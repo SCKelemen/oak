@@ -66,6 +66,7 @@ SatLayout: type = struct {
   remap_at: u32,
   lock_at: u32,
   cact_at: u32,
+  // Elimination marks before search, then a stack of resolved variables.
   touched_at: u32,
   occ_count_at: u32,
   occ_start_at: u32,
@@ -121,6 +122,7 @@ ST_WATCH_VISITS: u32 = 36
 ST_BLOCK_HITS: u32 = 37
 // Input clauses with four or more literals have multiple replacement watches.
 ST_WIDE_INPUT: u32 = 38
+ST_ROOT_HINT_NEEDED: u32 = 39
 ST_WORDS: u32 = 40
 
 // sat_layout sizes the arena for a variable count, a clause capacity
@@ -729,7 +731,10 @@ sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, pa
           mem[l.learnt_at + k] = q
           sat_set(l, mem, ST_LEARNT_LEN, k + u32(1))
         }
-      } | { mem[l.seen_at + v] = u32(2) }
+      } | {
+        mem[l.seen_at + v] = u32(2)
+        sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))
+      }
     } | { }
     j = j + u32(1)
   }
@@ -780,8 +785,13 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   current: u32 = sat_state(l, mem, ST_LEVEL)
   sat_set(l, mem, ST_LEARNT_LEN, current == u32(0) ? { u32(0) } | { u32(1) })
   sat_bump_clause(l, mem, conflict)
+  sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(0))
   path: u32 = sat_mark_clause(l, mem, conflict, skip, current, u32(0))
   index: u32 = sat_state(l, mem, ST_TRAIL_LEN)
+  // Resolution visits the current level backwards. Save each resolved
+  // variable once so its reason can be replayed in forward order. The
+  // elimination scratch has one slot per variable and is free during search.
+  resolved: u32 = u32(0)
   done: Bool = current == u32(0)
   while !done && index > u32(0) {
     index = index - u32(1)
@@ -795,6 +805,8 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
         done = true
       } | {
         reason: u32 = mem[l.reason_at + v]
+        mem[l.touched_at + resolved] = v
+        resolved = resolved + u32(1)
         mem[l.seen_at + v] = u32(3)
         sat_bump_clause(l, mem, reason)
         path = sat_mark_clause(l, mem, reason, p, current, path)
@@ -806,6 +818,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   // goes; its reason joins the replay.
   n: u32 = sat_state(l, mem, ST_LEARNT_LEN)
   keep: u32 = n > u32(0) ? { u32(1) } | { u32(0) }
+  replay_level: u32 = current
   k: u32 = 1
   while k < n {
     q: u32 = mem[l.learnt_at + k]
@@ -826,13 +839,18 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
       }
     } | { }
     removable ? {
+      lv: u32 = mem[l.level_at + v]
+      lv < replay_level ? { replay_level = lv }
       mem[l.seen_at + v] = u32(3)
       start: u32 = mem[l.starts_at + reason]
       length: u32 = mem[l.lengths_at + reason]
       j: u32 = 0
       while j < length {
         w: u32 = mem[l.store_at + start + j] / u32(2)
-        mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? { mem[l.seen_at + w] = u32(2) } | { }
+        mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? {
+          mem[l.seen_at + w] = u32(2)
+          sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))
+        } | { }
         j = j + u32(1)
       }
     } | {
@@ -848,7 +866,9 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   // then emit their reasons forward.
   trail_len: u32 = sat_state(l, mem, ST_TRAIL_LEN)
   lim0: u32 = current == u32(0) ? { trail_len } | { mem[l.lim_at] }
-  i: u32 = lim0
+  // With no marked root, its closure is empty and neither pass emits a hint.
+  root_end: u32 = sat_state(l, mem, ST_ROOT_HINT_NEEDED) != u32(0) ? { lim0 } | { u32(0) }
+  i: u32 = root_end
   while i > u32(0) {
     i = i - u32(1)
     v: u32 = mem[l.trail_at + i] / u32(2)
@@ -868,7 +888,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   }
   hints: u32 = 0
   i = u32(0)
-  while i < lim0 {
+  while i < root_end {
     v: u32 = mem[l.trail_at + i] / u32(2)
     mem[l.seen_at + v] == u32(2) ? {
       reason: u32 = mem[l.reason_at + v]
@@ -880,9 +900,11 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
     } | { }
     i = i + u32(1)
   }
-  // The replayed reasons in trail order, then the conflict clause.
-  i = lim0
-  while i < trail_len {
+  // Only minimization marks earlier levels for replay. Their reasons come
+  // before the current-level reasons and the closing conflict clause.
+  lower_end: u32 = current > u32(0) ? { mem[l.lim_at + current - u32(1)] } | { trail_len }
+  i = replay_level < current ? { mem[l.lim_at + replay_level - u32(1)] } | { lower_end }
+  while i < lower_end {
     v: u32 = mem[l.trail_at + i] / u32(2)
     mem[l.seen_at + v] == u32(3) ? {
       reason: u32 = mem[l.reason_at + v]
@@ -893,6 +915,15 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
       mem[l.seen_at + v] = u32(0)
     } | { }
     i = i + u32(1)
+  }
+  while resolved > u32(0) {
+    resolved = resolved - u32(1)
+    v: u32 = mem[l.touched_at + resolved]
+    hints < l.hints_cap ? {
+      mem[l.hints_at + hints] = mem[l.ids_at + mem[l.reason_at + v]]
+      hints = hints + u32(1)
+    }
+    mem[l.seen_at + v] = u32(0)
   }
   hints < l.hints_cap ? {
     mem[l.hints_at + hints] = mem[l.ids_at + conflict]

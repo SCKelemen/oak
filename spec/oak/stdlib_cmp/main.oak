@@ -43,20 +43,20 @@ predicates_partition: theorem (a: i8, b: i8) {
   (cmp.is_less(o) || cmp.is_equal(o) || cmp.is_greater(o)) && !(cmp.is_less(o) && cmp.is_equal(o)) && !(cmp.is_less(o) && cmp.is_greater(o)) && !(cmp.is_equal(o) && cmp.is_greater(o)) && cmp.is_less_or_equal(o) == !cmp.is_greater(o) && cmp.is_greater_or_equal(o) == !cmp.is_less(o) && cmp.is_not_equal(o) == !cmp.is_equal(o)
 }
 
-// minimum, maximum, and clamp.
-minimum_commutative_u64: theorem (a: u64, b: u64) { cmp.minimum(a, b) == cmp.minimum(b, a) }
-minimum_commutative_i64: theorem (a: i64, b: i64) { cmp.minimum(a, b) == cmp.minimum(b, a) }
-maximum_commutative_u64: theorem (a: u64, b: u64) { cmp.maximum(a, b) == cmp.maximum(b, a) }
-maximum_commutative_i64: theorem (a: i64, b: i64) { cmp.maximum(a, b) == cmp.maximum(b, a) }
-minimum_idempotent: theorem (a: i64) { cmp.minimum(a, a) == a && cmp.maximum(a, a) == a }
-minimum_associative_u32: theorem (a: u32, b: u32, c: u32) { cmp.minimum(cmp.minimum(a, b), c) == cmp.minimum(a, cmp.minimum(b, c)) }
-maximum_associative_i32: theorem (a: i32, b: i32, c: i32) { cmp.maximum(cmp.maximum(a, b), c) == cmp.maximum(a, cmp.maximum(b, c)) }
-minimum_below_maximum_u64: theorem (a: u64, b: u64) { cmp.minimum(a, b) <= cmp.maximum(a, b) }
-minimum_below_maximum_i64: theorem (a: i64, b: i64) { cmp.minimum(a, b) <= cmp.maximum(a, b) }
-minimum_is_operand_below_both: theorem (a: i64, b: i64) { (cmp.minimum(a, b) == a || cmp.minimum(a, b) == b) && cmp.minimum(a, b) <= a && cmp.minimum(a, b) <= b }
-maximum_is_operand_above_both: theorem (a: u64, b: u64) { (cmp.maximum(a, b) == a || cmp.maximum(a, b) == b) && cmp.maximum(a, b) >= a && cmp.maximum(a, b) >= b }
-absorption: theorem (a: i32, b: i32) { cmp.maximum(a, cmp.minimum(a, b)) == a && cmp.minimum(a, cmp.maximum(a, b)) == a }
-clamp_is_minimum_of_maximum: theorem (x: i32, low: i32, high: i32) { cmp.clamp(x, low, high) == cmp.minimum(cmp.maximum(x, low), high) }
+// min, max, and clamp.
+min_commutative_u64: theorem (a: u64, b: u64) { cmp.min(a, b) == cmp.min(b, a) }
+min_commutative_i64: theorem (a: i64, b: i64) { cmp.min(a, b) == cmp.min(b, a) }
+max_commutative_u64: theorem (a: u64, b: u64) { cmp.max(a, b) == cmp.max(b, a) }
+max_commutative_i64: theorem (a: i64, b: i64) { cmp.max(a, b) == cmp.max(b, a) }
+min_idempotent: theorem (a: i64) { cmp.min(a, a) == a && cmp.max(a, a) == a }
+min_associative_u32: theorem (a: u32, b: u32, c: u32) { cmp.min(cmp.min(a, b), c) == cmp.min(a, cmp.min(b, c)) }
+max_associative_i32: theorem (a: i32, b: i32, c: i32) { cmp.max(cmp.max(a, b), c) == cmp.max(a, cmp.max(b, c)) }
+min_below_max_u64: theorem (a: u64, b: u64) { cmp.min(a, b) <= cmp.max(a, b) }
+min_below_max_i64: theorem (a: i64, b: i64) { cmp.min(a, b) <= cmp.max(a, b) }
+min_is_operand_below_both: theorem (a: i64, b: i64) { (cmp.min(a, b) == a || cmp.min(a, b) == b) && cmp.min(a, b) <= a && cmp.min(a, b) <= b }
+max_is_operand_above_both: theorem (a: u64, b: u64) { (cmp.max(a, b) == a || cmp.max(a, b) == b) && cmp.max(a, b) >= a && cmp.max(a, b) >= b }
+absorption: theorem (a: i32, b: i32) { cmp.max(a, cmp.min(a, b)) == a && cmp.min(a, cmp.max(a, b)) == a }
+clamp_is_min_of_max: theorem (x: i32, low: i32, high: i32) { cmp.clamp(x, low, high) == cmp.min(cmp.max(x, low), high) }
 clamp_in_range_u32: theorem (x: u32, low: u32, high: u32) { low > high || (low <= cmp.clamp(x, low, high) && cmp.clamp(x, low, high) <= high) }
 clamp_in_range_i64: theorem (x: i64, low: i64, high: i64) { low > high || (low <= cmp.clamp(x, low, high) && cmp.clamp(x, low, high) <= high) }
 clamp_fixes_range: theorem (x: i64, low: i64, high: i64) { !(low <= x && x <= high) || cmp.clamp(x, low, high) == x }

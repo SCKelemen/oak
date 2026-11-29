@@ -45,6 +45,9 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	if !strings.Contains(joined, "asm unit verify_first_neon_abi: proven") || strings.Contains(joined, "verify_first_neon_abi: proven equal to its Oak body at the bit level — 3 nested data-dependent loops coupled inductively (l↔r17, found↔r16, j↔r14, found↔r16, k↔k, same↔same), 0 concrete inputs") {
 		t.Errorf("verify_first must be proven with witnesses (vector lanes and long spans); diagnostics:\n%s", joined)
 	}
+	if !strings.Contains(joined, "asm unit tail_possible: proven equal to its Oak body") {
+		t.Errorf("the scalar tail filter must be proven; diagnostics:\n%s", joined)
+	}
 	if !strings.Contains(joined, "asm unit longest: proven") {
 		t.Errorf("longest must be proven; diagnostics:\n%s", joined)
 	}
@@ -69,6 +72,7 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	// Oak variable is, and a wrong pairing is refuted by a valuation
 	// settled through the premise's exit facts (docs/spec/94-assembler.md
 	// §8, "count and find_from").
+	// The scalar tail also checks the candidate tables in a loop over groups.
 	for _, fn := range []string{"count", "find_from"} {
 		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 32 nested data-dependent loops coupled inductively") {
 			t.Errorf("%s must be proven by coupling its thirty-two loops; diagnostics:\n%s", fn, joined)

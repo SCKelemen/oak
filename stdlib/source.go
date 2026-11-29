@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // baseSource is the opt-in bootstrap module loaded by import(std).
@@ -78,6 +79,9 @@ var stringsSource string
 
 //go:embed unicode.oak
 var unicodeSource string
+
+//go:embed bufio.oak
+var bufioSource string
 
 //go:embed json.oak
 var jsonSource string
@@ -613,48 +617,122 @@ var NativeShims = map[string]NativeShim{
 // imports a library package.
 var Prelude = baseSource
 
-// Source is the legacy flat prelude of `import(std)`: the core plus every
-// library package flattened — package clauses and imports dropped, qualified
-// cross-references de-qualified — in dependency order. Library sources are
-// written once as real packages (docs/spec/83-modules.md section 9); the
-// flat spelling is derived here so the two views cannot drift.
-var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
-	flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
-	flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
-	flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
+// FlatSource returns the legacy flat prelude of `import(std)`: the core plus
+// every library package flattened — package clauses and imports dropped,
+// qualified cross-references de-qualified — in dependency order. Library
+// sources are written once as real packages (docs/spec/83-modules.md section
+// 9); the flat spelling is derived lazily on first use so commands that never
+// load `import(std)` pay no regex or allocation cost at process startup.
+func FlatSource() string {
+	flatSourceOnce.Do(func() {
+		flatSourceValue = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
+			flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
+			flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
+			flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
+	})
+	return flatSourceValue
+}
 
 var (
-	clauseLine = regexp.MustCompile(`(?m)^package [a-z0-9_]+\n`)
-	importLine = regexp.MustCompile(`(?m)^import\("[a-z0-9_]+"\)\n`)
-	// A package qualifier is only a qualifier when nothing precedes it: after
-	// a `.` it is a field named like a package (the `Url` record's `path`), so
-	// the leading context is kept and only the qualifier is dropped.
-	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
-	bitsetFlatName    = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
-	endianFlatName    = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
-	bufferFlatType    = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
-	bufferFlatFunc    = regexp.MustCompile(`\b(check|live_len|tail_space|append|peek|peek_into|consume|read_into|compact|reset|finish)\b`)
-	arrayListFlatType = regexp.MustCompile(`\b(Cursor|Error)\b`)
-	arrayListFlatFunc = regexp.MustCompile(`\b(check|push|get|set|pop|insert|remove|swap_remove|clear)\b`)
-	// A qualified reference to the utf8 leaf from another package's text.
-	utf8Qualified = regexp.MustCompile(`(^|[^.\w])utf8\.([A-Za-z_]\w*)`)
-	// The types and functions utf8_scalar.oak declares at top level, read from
-	// the text itself so a new declaration cannot be missed.
-	utf8ScalarDecl     = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_]\w*): (?:type =|\()`)
-	utf8ScalarFlatName = func() *regexp.Regexp {
-		var names []string
-		for _, match := range utf8ScalarDecl.FindAllStringSubmatch(utf8ScalarSource, -1) {
-			names = append(names, regexp.QuoteMeta(match[1]))
-		}
-		return regexp.MustCompile(`\b(` + strings.Join(names, "|") + `)\b`)
-	}()
-	// Every top-level declaration of strconv, public or private: a function,
-	// a constant, a table, or a type, optionally generic.
-	strconvDeclaration = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[A-Za-z, ]*\])?: `)
-	strconvQualified   = regexp.MustCompile(`\bstrconv\.([A-Za-z_][A-Za-z0-9_]*)`)
-	strconvFlatName    = strconvFlatNames(strconvSource)
+	flatSourceOnce  sync.Once
+	flatSourceValue string
+
+	flattenOnce        sync.Once
+	clauseLine         *regexp.Regexp
+	importLine         *regexp.Regexp
+	qualification      *regexp.Regexp
+	bytesFlatName      *regexp.Regexp
+	bitsetFlatName     *regexp.Regexp
+	endianFlatName     *regexp.Regexp
+	bufferFlatType     *regexp.Regexp
+	bufferFlatFunc     *regexp.Regexp
+	arrayListFlatType  *regexp.Regexp
+	arrayListFlatFunc  *regexp.Regexp
+	utf8Qualified      *regexp.Regexp
+	utf8ScalarDecl     *regexp.Regexp
+	utf8ScalarFlatName *regexp.Regexp
+	strconvDeclaration *regexp.Regexp
+	strconvQualified   *regexp.Regexp
+	strconvFlatName    *regexp.Regexp
+	legacyReplacer     *strings.Replacer
 )
+
+func initFlatteners() {
+	flattenOnce.Do(func() {
+		clauseLine = regexp.MustCompile(`(?m)^package [a-z0-9_]+\n`)
+		importLine = regexp.MustCompile(`(?m)^import\("[a-z0-9_]+"\)\n`)
+		// A package qualifier is only a qualifier when nothing precedes it: after
+		// a `.` it is a field named like a package (the `Url` record's `path`), so
+		// the leading context is kept and only the qualifier is dropped.
+		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
+		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
+		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
+		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
+		bufferFlatFunc = regexp.MustCompile(`\b(check|live_len|tail_space|append|peek|peek_into|consume|read_into|compact|reset|finish)\b`)
+		arrayListFlatType = regexp.MustCompile(`\b(Cursor|Error)\b`)
+		arrayListFlatFunc = regexp.MustCompile(`\b(check|push|get|set|pop|insert|remove|swap_remove|clear)\b`)
+		// A qualified reference to the utf8 leaf from another package's text.
+		utf8Qualified = regexp.MustCompile(`(^|[^.\w])utf8\.([A-Za-z_]\w*)`)
+		// The types and functions utf8_scalar.oak declares at top level, read from
+		// the text itself so a new declaration cannot be missed.
+		utf8ScalarDecl = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_]\w*): (?:type =|\()`)
+		var utf8Names []string
+		for _, match := range utf8ScalarDecl.FindAllStringSubmatch(utf8ScalarSource, -1) {
+			utf8Names = append(utf8Names, regexp.QuoteMeta(match[1]))
+		}
+		utf8ScalarFlatName = regexp.MustCompile(`\b(` + strings.Join(utf8Names, "|") + `)\b`)
+		// Every top-level declaration of strconv, public or private: a function,
+		// a constant, a table, or a type, optionally generic.
+		strconvDeclaration = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[A-Za-z, ]*\])?: `)
+		strconvQualified = regexp.MustCompile(`\bstrconv\.([A-Za-z_][A-Za-z0-9_]*)`)
+		strconvFlatName = strconvFlatNames(strconvSource)
+		legacyReplacer = strings.NewReplacer(
+			"bytes.RangeError", "ByteRangeError",
+			"bytes.range_fits", "bytes_range_fits",
+			"bytes.copy_into", "bytes_copy_into",
+			"bytes.equal", "bytes_equal",
+			"bytes.find", "bytes_find",
+			"bytes.fill", "bytes_fill",
+			"bytes.copy_at", "bytes_copy_at",
+			"bytes.move_within", "bytes_move_within",
+			"bytes.order", "bytes_order",
+			"bytes.compare", "bytes_compare",
+			"bitset.Error", "BitSetError",
+			"bitset.storage_bytes", "bitset_storage_bytes",
+			"bitset.contains", "bitset_contains",
+			"bitset.set", "bitset_set",
+			"bitset.count_ones", "bitset_count",
+			"endian.Error", "EndianError",
+			"endian.read_u16_le", "bytes_read_u16_le",
+			"endian.write_u16_le", "bytes_write_u16_le",
+			"endian.read_u16_be", "bytes_read_u16_be",
+			"endian.write_u16_be", "bytes_write_u16_be",
+			"endian.read_u32_le", "bytes_read_u32_le",
+			"endian.write_u32_le", "bytes_write_u32_le",
+			"endian.read_u32_be", "bytes_read_u32_be",
+			"endian.write_u32_be", "bytes_write_u32_be",
+			"endian.read_u64_le", "bytes_read_u64_le",
+			"endian.write_u64_le", "bytes_write_u64_le",
+			"endian.read_u64_be", "bytes_read_u64_be",
+			"endian.write_u64_be", "bytes_write_u64_be",
+			"buffer.Cursor", "ByteBufferCursor",
+			"buffer.Error", "BufferError",
+			"buffer.live_len", "buffer_len",
+			"buffer.tail_space", "buffer_tail_space",
+			"buffer.append", "buffer_append",
+			"buffer.peek_into", "buffer_peek_into",
+			"buffer.peek", "buffer_peek",
+			"buffer.consume", "buffer_consume",
+			"buffer.read_into", "buffer_read_into",
+			"buffer.compact", "buffer_compact",
+			"buffer.reset", "buffer_reset",
+			"buffer.Builder", "ByteBuilder",
+			"buffer.builder", "byte_builder",
+			"buffer.finish", "finish_bytes",
+		)
+	})
+}
 
 // utf8FlatName is the flat spelling of one utf8 member. The natural
 // `utf8_<name>` spellings (utf8_count, utf8_first_error, ...) have belonged
@@ -672,6 +750,7 @@ func utf8FlatName(member string) string {
 // imports, unqualified references. Library identifiers are unique across
 // files (they were one namespace), so de-qualification is unambiguous.
 func flatten(text string) string {
+	initFlatteners()
 	text = clauseLine.ReplaceAllString(text, "")
 	text = importLine.ReplaceAllString(text, "")
 	text = utf8Qualified.ReplaceAllStringFunc(text, func(reference string) string {
@@ -694,55 +773,13 @@ func flattenUtf8() string {
 // import(std). Generic flattening keeps the short names for extraction and
 // other internal package composition.
 func flattenLegacy(text string) string {
+	initFlatteners()
 	// Qualified foundation packages deliberately use short Go-shaped names.
 	// Preserve the older collision-resistant spellings only in import(std).
 	text = strconvQualified.ReplaceAllStringFunc(text, func(name string) string {
 		return strconvFlat(strings.TrimPrefix(name, "strconv."))
 	})
-	text = strings.NewReplacer(
-		"bytes.RangeError", "ByteRangeError",
-		"bytes.range_fits", "bytes_range_fits",
-		"bytes.copy_into", "bytes_copy_into",
-		"bytes.equal", "bytes_equal",
-		"bytes.find", "bytes_find",
-		"bytes.fill", "bytes_fill",
-		"bytes.copy_at", "bytes_copy_at",
-		"bytes.move_within", "bytes_move_within",
-		"bytes.order", "bytes_order",
-		"bytes.compare", "bytes_compare",
-		"bitset.Error", "BitSetError",
-		"bitset.storage_bytes", "bitset_storage_bytes",
-		"bitset.contains", "bitset_contains",
-		"bitset.set", "bitset_set",
-		"bitset.count_ones", "bitset_count",
-		"endian.Error", "EndianError",
-		"endian.read_u16_le", "bytes_read_u16_le",
-		"endian.write_u16_le", "bytes_write_u16_le",
-		"endian.read_u16_be", "bytes_read_u16_be",
-		"endian.write_u16_be", "bytes_write_u16_be",
-		"endian.read_u32_le", "bytes_read_u32_le",
-		"endian.write_u32_le", "bytes_write_u32_le",
-		"endian.read_u32_be", "bytes_read_u32_be",
-		"endian.write_u32_be", "bytes_write_u32_be",
-		"endian.read_u64_le", "bytes_read_u64_le",
-		"endian.write_u64_le", "bytes_write_u64_le",
-		"endian.read_u64_be", "bytes_read_u64_be",
-		"endian.write_u64_be", "bytes_write_u64_be",
-		"buffer.Cursor", "ByteBufferCursor",
-		"buffer.Error", "BufferError",
-		"buffer.live_len", "buffer_len",
-		"buffer.tail_space", "buffer_tail_space",
-		"buffer.append", "buffer_append",
-		"buffer.peek_into", "buffer_peek_into",
-		"buffer.peek", "buffer_peek",
-		"buffer.consume", "buffer_consume",
-		"buffer.read_into", "buffer_read_into",
-		"buffer.compact", "buffer_compact",
-		"buffer.reset", "buffer_reset",
-		"buffer.Builder", "ByteBuilder",
-		"buffer.builder", "byte_builder",
-		"buffer.finish", "finish_bytes",
-	).Replace(text)
+	text = legacyReplacer.Replace(text)
 	return flatten(text)
 }
 
@@ -970,6 +1007,7 @@ var Packages = map[string]string{
 	"net/http/httptest":    httpTestSource,
 	"net/grpc/grpctest":    grpcTestSource,
 
+	"bufio":           bufioSource,
 	"bytes":           bytesSource,
 	"cmp":             cmpSource,
 	"bitset":          bitsetSource,

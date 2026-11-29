@@ -3448,7 +3448,7 @@ func (g *rvGenerator) convertFloat(r int, source, target scalar, op string) (int
 		}
 		g.normalize(out, target)
 	case "trunc":
-		low, lowInclusive, high := floatIntegerBounds(target)
+		low, lowInclusive, high := floatIntegerBounds(source, target)
 		bound, err := g.alloc(source)
 		if err != nil {
 			return 0, err

@@ -15,7 +15,7 @@ import (
 func lawsExample(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{"oak.mod", "oak-trace.json", "algebra_test.oak", "crdt_test.oak", "crdt_dots_test.oak", "crdt_sets_test.oak", "crdt_seq_test.oak", "ledger.oak", "ledger_test.oak", "store.oak", "store_test.oak"} {
+	for _, name := range []string{"oak.mod", "oak-trace.json", "algebra_test.oak", "crdt_test.oak", "crdt_dots_test.oak", "crdt_ormap_test.oak", "crdt_sets_test.oak", "crdt_seq_test.oak", "ledger.oak", "ledger_test.oak", "store.oak", "store_test.oak"} {
 		data, err := os.ReadFile(filepath.Join("..", "examples", "testing", "laws", name))
 		if err != nil {
 			t.Fatal(err)
@@ -49,6 +49,7 @@ func TestLawsExample(t *testing.T) {
 		"PropertyEnableWinsFlagLaws", "PropertyDisableWinsFlagLaws",
 		"PropertyGSetLaws", "PropertyTwoPSetLaws", "PropertyLwwSetLaws", "PropertyBoundedCounterLaws",
 		"PropertySequenceLaws",
+		"PropertyOrMapRegisterLaws", "PropertyOrMapSetLaws", "PropertyOrMapCounterLaws", "TestOrMapRemovalInFlight",
 	} {
 		if !seen[name] {
 			t.Fatalf("missing %s in %+v", name, results)
@@ -324,6 +325,14 @@ func TestLawsCatchReplicatedTypeMutations(t *testing.T) {
 			original: "dots_seen(a, b.entries[i].dot) && !dots_holds(a, b.entries[i].key, b.entries[i].dot) ? { below = false }",
 			mutant:   "false ? { below = false }",
 			run:      "^PropertyAddWinsSetLaws$", failures: []string{"invariant:7804", "invariant:7805"}},
+		{name: "a map key removal delivered without its removed entries", file: "crdt_ormap_test.oak",
+			original: "msg: Msg { has_live: delta.has_live, live: delta.live, dead_count: delta.dead, dead: dead } }",
+			mutant:   "msg: Msg { has_live: delta.has_live, live: delta.live, dead_count: operation == u32(1) ? u32(0) | delta.dead, dead: dead } }",
+			run:      "^PropertyOrMapRegisterLaws$", failures: []string{"invariant:8007", "invariant:8008"}},
+		{name: "a counter-valued map read from one entry", file: "crdt_ormap_test.oak",
+			original: "(state.entries[i].key >> u64(32)) == u64(k) ? { sum = sum + (state.entries[i].key & u64(4294967295)) }",
+			mutant:   "(state.entries[i].key >> u64(32)) == u64(k) ? { sum = (state.entries[i].key & u64(4294967295)) }",
+			run:      "^PropertyOrMapCounterLaws$", failures: []string{"invariant:8052"}},
 		{name: "a set order read backward", file: "crdt_sets_test.oak",
 			original: "a.items[i].add <= b.items[j].add && a.items[i].rm <= b.items[j].rm ? { covered = true }",
 			mutant:   "a.items[i].add >= b.items[j].add && a.items[i].rm >= b.items[j].rm ? { covered = true }",

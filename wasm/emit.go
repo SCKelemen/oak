@@ -16,6 +16,8 @@ import (
 
 const Profile = check.Profile
 const TailCallProfile = check.TailCallProfile
+const MemoryProfile = check.MemoryProfile
+const StorageProfile = check.StorageProfile
 
 // Export retains Oak types: Wasm's i32 alone cannot distinguish Bool/u32/i32.
 // Aggregate parameters and results arrive flattened to their scalar leaves
@@ -59,15 +61,18 @@ type candidateInput struct {
 }
 
 type function struct {
-	cfg        optir.CFG
-	structured *optir.Function
-	entry      optir.Block
-	index      uint32
-	locals     map[optir.ValueID]uint32
-	types      map[optir.ValueID]optir.Type
-	localTypes []byte
-	blocks     map[optir.BlockID]int
-	tailCalls  map[optir.ValueID]bool
+	cfg          optir.CFG
+	structured   *optir.Function
+	entry        optir.Block
+	slots        map[optir.ValueID]int
+	vectorLeaf   []vectorInstruction
+	inlineBudget *int
+	index        uint32
+	locals       map[optir.ValueID]uint32
+	types        map[optir.ValueID]optir.Type
+	localTypes   []byte
+	blocks       map[optir.BlockID]int
+	tailCalls    map[optir.ValueID]bool
 
 	stackDefinitions map[optir.ValueID]optir.Operation
 	stackActive      map[optir.ValueID]bool
@@ -76,6 +81,8 @@ type function struct {
 
 func valueType(t optir.Type) (byte, error) {
 	switch t {
+	case "v128":
+		return 0x7b, nil
 	case "u8", "u16", "u32", "i8", "i16", "i32", "Bool", "()":
 		return 0x7f, nil
 	case "u64", "i64":
@@ -125,7 +132,7 @@ func EncodeCandidate(cfgs []optir.CFG) (Module, error) {
 	for i, cfg := range cfgs {
 		inputs[i] = candidateInput{cfg: cfg}
 	}
-	return encodeCandidateInputs(inputs)
+	return encodeCandidateInputs(inputs, false)
 }
 
 // EncodeStructuredCandidate is untrusted materialization for exact checked
@@ -158,10 +165,10 @@ func EncodeStructuredCandidate(inputs []FunctionInput) (Module, error) {
 		}
 		prepared[i] = candidateInput{cfg: cfg, structured: &structured}
 	}
-	return encodeCandidateInputs(prepared)
+	return encodeCandidateInputs(prepared, true)
 }
 
-func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
+func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error) {
 	if len(inputs) == 0 || len(inputs) > 128 {
 		return Module{}, fmt.Errorf("wasm: need 1..128 functions")
 	}
@@ -170,6 +177,7 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	functions := make([]*function, 0, len(ordered))
 	byName := map[string]*function{}
 	total := 0
+	memory, storage := false, false
 	for _, input := range ordered {
 		cfg := input.cfg
 		if cfg.Name == "" || len(cfg.Name) > 256 || !utf8.ValidString(cfg.Name) || byName[cfg.Name] != nil {
@@ -186,13 +194,19 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 			f.blocks[b.ID] = i
 			total += len(b.Operations) + len(b.Parameters)
 			for _, op := range b.Operations {
+				if optir.IsLinearMemoryOp(op.Code) {
+					memory = true
+					if op.Code != optir.OpViewRead8 && (op.Code != optir.OpViewCheck || len(op.Attributes) != 0) {
+						storage = true
+					}
+				}
 				// Only a call to a flattened multi-value callee has several results.
 				results := len(op.Results) == 1 || (op.Code == optir.OpCall && len(op.Results) > 1 && len(op.Results) <= maxResults)
 				if !results || len(op.Operands) > 64 || len(op.Attributes) > 1 {
 					return Module{}, fmt.Errorf("wasm: unsupported operation shape %s", op.Code)
 				}
 				for _, a := range op.Attributes {
-					if len(a.Value) > 256 {
+					if len(a.Value) > 256 && op.Code != optir.OpLinearData {
 						return Module{}, fmt.Errorf("wasm: oversized operation attribute")
 					}
 				}
@@ -215,6 +229,9 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		define := func(v optir.Value) error {
 			if _, exists := f.locals[v.ID]; exists {
 				return nil
+			}
+			if v.Type == "v128" {
+				storage = true
 			}
 			t, err := valueType(v.Type)
 			if err != nil {
@@ -250,14 +267,67 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		functions = append(functions, f)
 		byName[cfg.Name] = f
 	}
+	var layout storagePlan
+	if storage {
+		var err error
+		layout, err = planStorage(functions)
+		if err != nil {
+			return Module{}, err
+		}
+		memory = true
+	}
+	remainingInline := maxVectorInlineInstructions
+	if storage && inline {
+		for _, f := range functions {
+			f.vectorLeaf = f.vectorExpression()
+			f.inlineBudget = &remainingInline
+		}
+	}
+	// Wrappers share the implementation's type index. Internal calls continue
+	// to target the implementation and can use compiler-owned storage.
+	wrappers := map[uint32]uint32{}
+	var wrapperDecls, wrapperCode binary
+	if layout.end > 0 {
+		for _, f := range functions {
+			if body := f.storageEntry(layout.end); body != nil {
+				wrappers[f.index] = uint32(len(functions) + len(wrappers))
+				wrapperDecls.u(uint64(f.index))
+				wrapperCode.u(uint64(len(body)))
+				wrapperCode = append(wrapperCode, body...)
+			}
+		}
+	}
 	var types, decls, exports, code binary
 	types.u(uint64(len(functions)))
-	decls.u(uint64(len(functions)))
-	exports.u(uint64(len(functions)))
-	code.u(uint64(len(functions)))
+	decls.u(uint64(len(functions) + len(wrappers)))
+	exportCount := len(functions)
+	if memory {
+		exportCount++
+	}
+	if layout.active {
+		exportCount++
+	}
+	exports.u(uint64(exportCount))
+	code.u(uint64(len(functions) + len(wrappers)))
 	out := Module{Profile: Profile}
 	if planTailCalls(functions) {
 		out.Profile = TailCallProfile
+	}
+	if memory {
+		if byName["memory"] != nil {
+			return Module{}, fmt.Errorf("wasm: function name memory conflicts with the linear memory export")
+		}
+		out.Profile = MemoryProfile
+		exports.name("memory")
+		exports.op(2, 0)
+		if layout.active {
+			if byName["__heap_base"] != nil {
+				return Module{}, fmt.Errorf("reserved linear-memory export __heap_base")
+			}
+			out.Profile = StorageProfile
+			exports.name("__heap_base")
+			exports.op(3, 0)
+		}
 	}
 	for _, f := range functions {
 		types.op(0x60)
@@ -283,7 +353,11 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		decls.u(uint64(f.index))
 		exports.name(f.cfg.Name)
 		exports.op(0)
-		exports.u(uint64(f.index))
+		index := f.index
+		if entry, ok := wrappers[index]; ok {
+			index = entry
+		}
+		exports.u(uint64(index))
 		body, err := f.body(byName)
 		if err != nil {
 			return Module{}, fmt.Errorf("wasm: %s: %w", f.cfg.Name, err)
@@ -294,9 +368,31 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	}
 	b := binary{0, 0x61, 0x73, 0x6d, 1, 0, 0, 0}
 	b.section(1, types)
-	b.section(3, decls)
+	b.section(3, append(decls, wrapperDecls...))
+	if layout.active {
+		mem := binary{1, 0}
+		mem.u(uint64(layout.end/65536 + 1))
+		b.section(5, mem)
+		globals := binary{1, 0x7f, 0}
+		globals.i32(int32(layout.end))
+		globals.op(0x0b)
+		b.section(6, globals)
+	} else if memory {
+		b.section(5, binary{1, 0, 1})
+	} // one unshared memory, initially 64 KiB
 	b.section(7, exports)
-	b.section(10, code)
+	b.section(10, append(code, wrapperCode...))
+	if layout.active {
+		data := binary{1, 0, 0x41, 0, 0x0b}
+		data.u(uint64(len(layout.data)))
+		data = append(data, layout.data...)
+		b.section(11, data)
+	}
+	// Expansion introduces neither locals nor control frames. Keep an
+	// unexpanded module available near byte or instruction admission limits.
+	if remainingInline < maxVectorInlineInstructions && (len(b) > check.MaxModuleBytes || len(code)+len(wrapperCode) > check.MaxInstructions) {
+		return encodeCandidateInputs(inputs, false)
+	}
 	out.Bytes = []byte(b)
 	return out, nil
 }
@@ -305,7 +401,7 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 // Never trust a stored ByteValidation report after mutation. Carrier matching
 // cannot distinguish Bool/u32/i32, or prove that a named function implements Oak.
 func (m Module) ValidateBytes() (check.Report, error) {
-	if (m.Profile != Profile && m.Profile != TailCallProfile) || m.TranslationVerified {
+	if (m.Profile != Profile && m.Profile != TailCallProfile && m.Profile != MemoryProfile && m.Profile != StorageProfile) || m.TranslationVerified {
 		return check.Report{}, fmt.Errorf("wasm: unsupported profile or translation-verification claim")
 	}
 	report, err := check.ValidateProfile(m.Bytes, m.Profile)
@@ -317,6 +413,8 @@ func (m Module) ValidateBytes() (check.Report, error) {
 	}
 	carrier := func(t optir.Type) check.ValueType {
 		switch t {
+		case "v128":
+			return check.V128
 		case "Bool", "u8", "u16", "u32", "i8", "i16", "i32":
 			return check.I32
 		case "u64", "i64":
@@ -608,8 +706,21 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 	if op.MemoryAccessID != "" {
 		return fmt.Errorf("memory is outside %s", Profile)
 	}
+	if optir.IsLinearMemoryOp(op.Code) && op.Code != optir.OpViewCheck && op.Code != optir.OpViewRead8 {
+		if err := f.storageOp(b, op, functions); err != nil {
+			return err
+		}
+		if store {
+			b.local(0x21, f.locals[op.Results[0].ID])
+		}
+		return nil
+	}
 	switch op.Code {
-	case optir.OpIntDiv, optir.OpIntRem, optir.OpAssert, optir.OpIntShl, optir.OpIntShr:
+	case optir.OpViewRead8:
+		if !slices.Equal(op.Effects, []optir.Effect{optir.EffectReadMemory, optir.EffectTrap}) {
+			return fmt.Errorf("malformed effects on %s", op.Code)
+		}
+	case optir.OpIntDiv, optir.OpIntRem, optir.OpAssert, optir.OpIntShl, optir.OpIntShr, optir.OpViewCheck:
 		if len(op.Effects) != 1 || op.Effects[0] != optir.EffectTrap {
 			return fmt.Errorf("%s requires exactly the trap effect in %s", op.Code, Profile)
 		}
@@ -622,10 +733,14 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 	}
 	r := op.Results[0]
 	wide := r.Type == "u64" || r.Type == "i64"
-	if len(op.Attributes) != 0 && op.Code != optir.OpConstInt && op.Code != optir.OpConstBool && op.Code != optir.OpCall {
+	if len(op.Attributes) != 0 && op.Code != optir.OpViewCheck && op.Code != optir.OpConstInt && op.Code != optir.OpConstBool && op.Code != optir.OpCall {
 		return fmt.Errorf("unexpected attributes on %s", op.Code)
 	}
 	switch op.Code {
+	case optir.OpViewCheck, optir.OpViewRead8:
+		if err := f.byteViewOperation(b, op, functions); err != nil {
+			return err
+		}
 	case optir.OpConstUnit:
 		b.i32(0)
 	case optir.OpConstBool:
@@ -719,6 +834,11 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 			if f.types[id] != callee.entry.Parameters[i].Type {
 				return fmt.Errorf("callee argument type mismatch")
 			}
+		}
+		if f.emitVectorCall(b, op, callee) {
+			break
+		}
+		for _, id := range op.Operands {
 			if err := f.emitValue(b, id, functions); err != nil {
 				return err
 			}

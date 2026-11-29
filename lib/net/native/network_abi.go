@@ -225,6 +225,19 @@ func oak_udp_receive_payload(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.ui
 	return result(s.receive(bytesAt(p, n), nil, uint32(ms)))
 }
 
+//export oak_udp_batch
+func oak_udp_batch(id C.int64_t, writing C.uint32_t, p unsafe.Pointer, n C.size_t, width C.uint32_t, sizes unsafe.Pointer, count C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	if count > maxUDPBatch {
+		return result(0, invalid)
+	}
+	done, err := s.batch(writing != 0, bytesAt(p, n), uint32(width), unsafe.Slice((*uint32)(sizes), int(count)), uint32(ms))
+	return result(int64(done), err)
+}
+
 //export oak_udp_send_addr_port
 func oak_udp_send_addr_port(id C.int64_t, peer unsafe.Pointer, count C.size_t, zone unsafe.Pointer, zn C.size_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
 	s, ok := udpSockets.get(int64(id))

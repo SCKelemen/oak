@@ -195,6 +195,15 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 	}
 	if drv.Object {
 		flags = append(flags, "-c")
+		if tgt.OS != target.OSDarwin {
+			flags = append(flags, "-ffunction-sections", "-fdata-sections")
+		}
+	} else {
+		if tgt.OS == target.OSDarwin {
+			flags = append(flags, "-Wl,-dead_strip")
+		} else {
+			flags = append(flags, "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
+		}
 	}
 	enterCCompile()
 	key := ""

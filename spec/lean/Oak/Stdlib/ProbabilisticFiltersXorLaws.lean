@@ -381,7 +381,7 @@ private theorem xor8_copy_loop (scratch : Array UInt64) (cells : UInt32) (fuel :
 private theorem trunc8_xor (a b c : UInt64) :
     (a &&& 255).toUInt8 ^^^ (b &&& 255).toUInt8 ^^^ (c &&& 255).toUInt8 =
       ((a ^^^ b ^^^ c) &&& 255).toUInt8 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `xor8_contains` on a valid configuration and a large enough storage is
 the three-cell comparison, for every fuel. -/
@@ -625,7 +625,7 @@ private theorem xor16_copy_loop (scratch : Array UInt64) (cells : UInt32) (fuel 
 private theorem trunc16_xor (a b c : UInt64) :
     (a &&& 65535).toUInt16 ^^^ (b &&& 65535).toUInt16 ^^^ (c &&& 65535).toUInt16 =
       ((a ^^^ b ^^^ c) &&& 65535).toUInt16 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `xor16_contains` on a valid configuration and a large enough storage is
 the three-cell comparison, for every fuel. -/

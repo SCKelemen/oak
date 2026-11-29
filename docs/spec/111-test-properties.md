@@ -318,8 +318,8 @@ observed if they do not — something true had not yet arrived
 
 **The standard library's replicated types** are the first customers
 (`examples/testing/laws/crdt_test.oak`, `crdt_dots_test.oak`,
-`crdt_sets_test.oak`, `crdt_seq_test.oak`). Every type of
-`105-causal-frontier.md` and `106-crdt.md` except the observed-remove map is
+`crdt_ormap_test.oak`, `crdt_sets_test.oak`, `crdt_seq_test.oak`). Every type of
+`105-causal-frontier.md` and `106-crdt.md` is
 held to the same statement: its merge is a join semilattice; the empty state
 is the bottom; the merge is the least upper bound in the type's own order,
 written from that order's definition and not from the merge; every mutator
@@ -336,6 +336,7 @@ the join of the full states.
 | LWW-element set | count and `[8]LwwElem` (200) | both timestamps pointwise | adds and removes in any order |
 | Bounded counter | `[12]u64` (96) | `vv_le` | single-word deltas in any order |
 | Add-wins and remove-wins sets, multi-value register, both flags | counts, `[16]Dotted`, `[3]u64`, `[16]u64` (408) | the dot store order: contexts included, and no removal undone | deltas in any order, equal to the join |
+| Observed-remove map: register-valued, set-valued, counter-valued | the dot store's wrapper (408); two map keys, three embedded values | the dot store order | deltas of every mutator and of the key removal in any order, equal to the join |
 | Sequence | count, `[12]SeqNode`, `[3]u64` (512) | node sets included, deleted bits ordered | deltas under causal delivery and under delivery with retries, equal to the join |
 
 **Wrappers.** The package's types are spans over caller storage, and the
@@ -369,6 +370,37 @@ claim is checked instead:
   chapter and not contradicted here; it is not asserted.
 - *2P-Set*. "A removed element never returns" is monotonicity of "removed"
   on the lattice (`law_monotone_by`), and absence in every state above.
+- *Observed-remove map* (section 6). The map is the dot store under a
+  packed key, so the lattice statement is the dot store's and holds for
+  all three value kinds, with the key removal among the mutators. Checked
+  in addition, because the chapter claims them: a key is present exactly
+  when its range is not empty and the ranges partition the store; a
+  counter-valued key reads the sum of its range; and "at most one entry
+  per actor" under a register-valued or counter-valued key. **That last
+  claim failed as the chapter states it** (register-valued at case 3,728,
+  counter-valued at case 227, seed 1), and reduces to three mutations and
+  two deliveries: an actor updates a key, removes the key, and updates it
+  again; another replica receives the two updates' deltas and not yet the
+  removal's. A key removal consumes no dot, so the second update's delta
+  does not cover the first entry — only the removal's delta does — and
+  until that arrives the lagging replica holds two entries of the one
+  actor under the key. A counter-valued key there reads the sum of both
+  (an increment of 5, a removal and an increment of 2 read 7, then 2 once
+  the removal arrives). The state is admitted by the chapter: deltas "may
+  be delivered in any order" (section 7). Convergence is unaffected — the
+  replica equals the join as soon as the removal is delivered, by delta or
+  by a full-state merge — but the bound is the one section 11 sizes a
+  store by, so a store sized to it can refuse a delta with `Full` in that
+  window, and the over-read is visible to a reader of the counter. The
+  same history breaks "at most one entry per actor per element" for the
+  add-wins set (add, remove, add; found by the same check added to its
+  property, case 6,994), where membership is not affected. The bound
+  holds, and is what the target checks, in the join of the replicas and at
+  each replica for its own actor: wherever every event of the actor has
+  been observed. `TestOrMapRemovalInFlight` is the reduced history,
+  asserted as it behaves today. Whether the chapter's bound is restated
+  for causally delivered deltas or the removal is made to leave a mark is
+  open; neither the chapter nor the package is changed here.
 - *Sequence* (section 6.1). States are a lattice, but a delta whose parent
   has not arrived is refused, so `law_converges` — any order, no retry — is
   not a property the type has. Checked instead: in the order they were
@@ -378,7 +410,8 @@ claim is checked instead:
   replica has deleted. Which interleavings Fugue avoids is a property of the
   document order and outside what a lattice law states.
 
-No property failed on any of these types (5,000 cases a target).
+Apart from the map's per-actor bound, no property failed on any of these
+types (5,000 cases a target).
 
 **What this adds to the package's own tests, and what it misses.** The
 package is tested against Go models of the textbook semantics, state by
@@ -392,7 +425,8 @@ wrapper exists. They miss everything that is not lattice structure: what a
 set contains after an add and a concurrent remove (the laws hold equally for
 a set that got add-wins and remove-wins backward), the sequence's order,
 capacity and error paths, forged states, states larger than the wrappers,
-the incremental index, and the observed-remove map. The model tests remain
+the incremental index, and for the observed-remove map which update wins
+against a concurrent key removal. The model tests remain
 the evidence for semantics.
 
 Where Lean already proves a law (`Oak.CausalFrontier`: join idempotent,
@@ -765,11 +799,6 @@ Limits of this version, each a decision someone may want to revisit:
   "Deterministic event simulation"), so histories of code that synchronizes
   with atomics come from real threads through `history_add`, not from the
   simulator.
-- **Generic laws spell out their failure** instead of sharing a helper, and
-  no law calls another, because the bootstrap compiler cannot specialize a
-  library package's generic function at two types once its body refers to
-  another member of the package. The codes are literals with a comment
-  naming them.
 
 ## References
 
@@ -811,7 +840,7 @@ simulation (crash points drawn from the seed; liveness as its own class).
 - `examples/testing/laws/` — `algebra_test.oak` (sections 3.1 to 3.5),
   `ledger.oak` and `ledger_test.oak` (4.1, 4.3), `store.oak` and
   `store_test.oak` (4.2), `crdt_test.oak`, `crdt_dots_test.oak`,
-  `crdt_sets_test.oak` and `crdt_seq_test.oak` (4.3, the standard library's
+  `crdt_ormap_test.oak`, `crdt_sets_test.oak` and `crdt_seq_test.oak` (4.3, the standard library's
   types), `oak-trace.json`.
 - `examples/testing/consistency/consistency_test.oak` — anomalies,
   brute-force and definitional differentials, implications;

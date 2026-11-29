@@ -477,10 +477,76 @@ func bitsModule(t *testing.T, boundaries bool, exhaustive []int, iterations int)
 	return New().WithPackageDir(root)
 }
 
+// bitsBuiltinForms are the two C forms of the package
+// (docs/spec/74-bits.md section 3): the compiler builtins where the target
+// has the instruction, and the Oak bodies everywhere
+// (-DOAK_PORTABLE_INTRINSICS). Every compiled check runs both.
+var bitsBuiltinForms = []struct {
+	name  string
+	flags []string
+}{
+	{"builtin", nil},
+	{"portable", []string{"-DOAK_PORTABLE_INTRINSICS"}},
+}
+
+// bitsCompilers are the C compilers the package is exercised with: the
+// system `cc` and, where installed, an upstream LLVM clang (Homebrew's
+// keg-only one, or the path in OAK_TEST_LLVM_CLANG). No gcc that targets
+// the host is assumed; TestStdlibBitsGccRiscv64 compiles with a
+// cross gcc where one is on PATH.
+func bitsCompilers(t *testing.T) []string {
+	t.Helper()
+	var compilers []string
+	if cc, err := exec.LookPath("cc"); err == nil {
+		compilers = append(compilers, cc)
+	}
+	for _, candidate := range []string{os.Getenv("OAK_TEST_LLVM_CLANG"), "/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"} {
+		if candidate == "" {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			compilers = append(compilers, candidate)
+			break
+		}
+	}
+	if len(compilers) == 0 {
+		t.Skip("no C compiler")
+	}
+	return compilers
+}
+
+// bitsBuildAndRun compiles emitted C with the named compiler and flags and
+// returns the program's exit code.
+func bitsBuildAndRun(t *testing.T, compiler, code string, flags ...string) int {
+	t.Helper()
+	dir := t.TempDir()
+	source, binary := filepath.Join(dir, "bits.c"), filepath.Join(dir, "bits")
+	if err := os.WriteFile(source, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"-std=c99", "-ffp-contract=off"}, flags...)
+	args = append(args, "-o", binary, source, "-lm")
+	if out, err := exec.Command(compiler, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v failed: %v\n%s", compiler, flags, err, out)
+	}
+	out, err := exec.Command(binary).CombinedOutput()
+	if err == nil {
+		return 0
+	}
+	exit, exited := err.(*exec.ExitError)
+	if !exited || exit.ExitCode() < 0 {
+		t.Fatalf("%s %v: the program did not exit normally: %v\n%s", compiler, flags, err, out)
+	}
+	if exit.ExitCode() != 42 {
+		t.Logf("%s %v output:\n%s", compiler, flags, out)
+	}
+	return exit.ExitCode()
+}
+
 // Boundaries, every u8 operand, and a short random stream, through the
-// interpreter and through the C backend at -O1 (the build default, where
-// the bodies stay shift-and-mask sequences) and -O2 (where the C compiler
-// selects the count, reverse, and rotate instructions).
+// interpreter and through the C backend at -O0, -O1 (the build default),
+// and -O2, in both C forms: the builtins and the Oak bodies compute what
+// math/bits does.
 func TestE2EStdlibBitsPackage(t *testing.T) {
 	comp := bitsModule(t, true, []int{8}, 24)
 	output, err := comp.EmitC().Get()
@@ -517,20 +583,67 @@ func TestE2EStdlibBitsPackage(t *testing.T) {
 		t.Fatalf("interpreter returned %s", result.Inspect())
 	}
 
-	for _, level := range []string{"-O0", "-O1", "-O2"} {
-		if _, code, abnormal := buildAndRunFrom(t, "bits_package", comp, level); abnormal || code != 42 {
-			t.Fatalf("compiled bits package at %s exited (%d, abnormal=%v)", level, code, abnormal)
+	// The 21 operations with a proved builtin form carry it beside the Oak
+	// body, behind gates emitted once (codegen/bits_realization.go).
+	if got := strings.Count(output, "\n#if defined(OAK_BITS_"); got != 21 {
+		t.Fatalf("emitted C has %d builtin forms, want 21", got)
+	}
+	if got := strings.Count(output, "/* bits realizations:"); got != 1 {
+		t.Fatalf("emitted C has %d gate blocks, want 1", got)
+	}
+
+	for _, compiler := range bitsCompilers(t) {
+		for _, form := range bitsBuiltinForms {
+			for _, level := range []string{"-O0", "-O1", "-O2"} {
+				if code := bitsBuildAndRun(t, compiler, output, append([]string{level}, form.flags...)...); code != 42 {
+					t.Fatalf("%s: %s bits package at %s exited %d", compiler, form.name, level, code)
+				}
+			}
 		}
 	}
 }
 
 // Every u8 and u16 operand at every rotation count, and a long random
-// stream, compiled. The checksums are the Go reference's.
+// stream, compiled with each compiler at each level in both C forms. The
+// checksums are the Go reference's.
 func TestE2EStdlibBitsPackageExhaustive(t *testing.T) {
-	comp := bitsModule(t, false, []int{8, 16}, 20000)
-	for _, level := range []string{"-O1", "-O2"} {
-		if _, code, abnormal := buildAndRunFrom(t, "bits_exhaustive", comp, level); abnormal || code != 42 {
-			t.Fatalf("exhaustive bits program at %s exited (%d, abnormal=%v)", level, code, abnormal)
+	code, err := bitsModule(t, false, []int{8, 16}, 20000).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation failed: %v", err)
+	}
+	for _, compiler := range bitsCompilers(t) {
+		for _, form := range bitsBuiltinForms {
+			for _, level := range []string{"-O0", "-O1", "-O2"} {
+				if exit := bitsBuildAndRun(t, compiler, code, append([]string{level}, form.flags...)...); exit != 42 {
+					t.Fatalf("%s: %s exhaustive bits program at %s exited %d", compiler, form.name, level, exit)
+				}
+			}
+		}
+	}
+}
+
+// The same program under AddressSanitizer and UndefinedBehaviorSanitizer,
+// whose `builtin` check reports a count-zeros builtin evaluated at zero:
+// the builtin forms never reach their undefined case on any u8 or u16
+// operand or on the random stream, which includes zero at every width.
+func TestE2EStdlibBitsPackageSanitized(t *testing.T) {
+	code, err := bitsModule(t, true, []int{8, 16}, 20000).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation failed: %v", err)
+	}
+	compiler := bitsCompilers(t)[0]
+	flags := []string{"-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"}
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "probe.c")
+	if err := os.WriteFile(probe, []byte("int main(void) { return 0; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(compiler, append(append([]string{}, flags...), "-o", filepath.Join(dir, "probe"), probe)...).CombinedOutput(); err != nil {
+		t.Skipf("%s cannot build with the sanitizers: %v\n%s", compiler, err, out)
+	}
+	for _, form := range bitsBuiltinForms {
+		if exit := bitsBuildAndRun(t, compiler, code, append(append([]string{}, flags...), form.flags...)...); exit != 42 {
+			t.Fatalf("%s: sanitized %s bits program exited %d", compiler, form.name, exit)
 		}
 	}
 }
@@ -647,21 +760,124 @@ func TestE2EStdlibBitsPackageNative(t *testing.T) {
 	}
 }
 
+// bitsRuntimeCalls matches a reference to the C compiler's runtime library
+// for a count, a byte swap, or a 128-bit product: what a builtin becomes on
+// a target without the instruction, and what a freestanding link lacks.
+var bitsRuntimeCalls = regexp.MustCompile(`__(clz|ctz|popcount|bswap)[sdt]i2|__multi3|__umodti3|__udivti3`)
+
+// bitsAssembly compiles emitted C to assembly with the given driver and
+// flags. ok is false when the driver cannot build for that target at all.
+func bitsAssembly(t *testing.T, compiler, code string, flags ...string) (assembly string, ok bool) {
+	t.Helper()
+	dir := t.TempDir()
+	source, out := filepath.Join(dir, "bits.c"), filepath.Join(dir, "bits.s")
+	if err := os.WriteFile(source, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := append(append([]string{}, flags...), "-ffreestanding", "-DOAK_FREESTANDING", "-std=c99", "-S", "-o", out, source)
+	if combined, err := exec.Command(compiler, args...).CombinedOutput(); err != nil {
+		t.Logf("%s %v: %v\n%s", compiler, flags, err, combined)
+		return "", false
+	}
+	text, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text), true
+}
+
 // The package builds freestanding for 32-bit Arm: Cortex-M4 (Armv7E-M) and
 // Cortex-M0+ (Armv6-M, no CLZ, no long multiply), neither of which has a
 // 128-bit integer. No libc header or allocator is involved; the 64-bit
-// arithmetic is the C compiler's.
+// arithmetic is the C compiler's. A builtin form is selected only where it
+// is an instruction. On the M4, clang selects CLZ for the zero counts at
+// every level and references no runtime count routine. On the M0+ a
+// count-zeros builtin would be a call into the compiler's runtime library
+// (`__clzsi2`), so the gate is off and the Oak bodies are compiled: at -O0
+// and -O1 the build has no such call. (At -Os and -O2 clang itself
+// recognizes the Oak body as a leading-zero count and calls `__clzsi2`
+// from the Arm runtime the 64-bit multiply already needs; that is the C
+// optimizer's choice about the portable body, with or without the builtin
+// forms, and is not pinned.)
 func TestE2EStdlibBitsPackageFreestanding32(t *testing.T) {
 	code, err := bitsModule(t, true, []int{8}, 24).EmitC().Get()
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	for _, cpu := range []struct{ triple, cpu string }{
-		{"thumbv7em-none-eabi", "cortex-m4"},
-		{"thumbv6m-none-eabi", "cortex-m0plus"},
+	for _, cpu := range []struct {
+		triple, cpu string
+		clz         bool
+	}{
+		{"thumbv7em-none-eabi", "cortex-m4", true},
+		{"thumbv6m-none-eabi", "cortex-m0plus", false},
 	} {
 		if ok, out := crossCompile(t, cpu.triple, cpu.cpu, code); !ok {
 			t.Fatalf("%s build failed:\n%s", cpu.cpu, out)
+		}
+		levels := []string{"-O0", "-O1"}
+		if cpu.clz {
+			levels = append(levels, "-Os", "-O2")
+		}
+		for _, level := range levels {
+			assembly, ok := bitsAssembly(t, "clang", code, "--target="+cpu.triple, "-mcpu="+cpu.cpu, "-mthumb", level)
+			if !ok {
+				t.Fatalf("%s %s: no assembly", cpu.cpu, level)
+			}
+			if call := bitsRuntimeCalls.FindString(assembly); call != "" {
+				t.Errorf("%s %s: the bits program references the runtime routine %s", cpu.cpu, level, call)
+			}
+			zeros := bitsFunctions(assembly)["leading_uzeros_uu32"]
+			if got := bitsHasMnemonic(zeros, "clz"); got != cpu.clz {
+				t.Errorf("%s %s: leading_zeros_u32 selects clz = %v, want %v: %v", cpu.cpu, level, got, cpu.clz, zeros)
+			}
+		}
+	}
+}
+
+// GCC accepts the builtin forms and never leaves a runtime call: with a
+// RISC-V cross gcc on PATH, the package compiles for RV64GC — no Zbb, so
+// the count gates are off and the Oak bodies are compiled, while the
+// 64-bit product is `mulhu`, `mul` — and for RV64GC with Zbb, where the
+// counts are `cpop`, `clz`, and `ctz`. This is the only gcc the test can
+// assume; it compiles and inspects, it does not run.
+func TestStdlibBitsGccRiscv64(t *testing.T) {
+	gcc := ""
+	for _, name := range []string{"riscv64-elf-gcc", "riscv64-unknown-elf-gcc", "riscv64-linux-gnu-gcc"} {
+		if path, err := exec.LookPath(name); err == nil {
+			gcc = path
+			break
+		}
+	}
+	if gcc == "" {
+		t.Skip("no RISC-V gcc on PATH")
+	}
+	code, err := bitsModule(t, false, nil, 1).WithTarget(target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv64}).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation failed: %v", err)
+	}
+	for _, march := range []string{"rv64gc", "rv64gc_zbb"} {
+		for _, level := range []string{"-O0", "-O1", "-O2"} {
+			assembly, ok := bitsAssembly(t, gcc, code, "-march="+march, "-mabi=lp64d", level)
+			if !ok {
+				t.Fatalf("%s -march=%s %s failed", gcc, march, level)
+			}
+			if call := bitsRuntimeCalls.FindString(assembly); call != "" {
+				t.Errorf("-march=%s %s: the bits program references the runtime routine %s", march, level, call)
+			}
+			functions := bitsFunctions(assembly)
+			if product := functions["mul_uwide_uu64"]; !bitsHasMnemonic(product, "mulhu") {
+				t.Errorf("-march=%s %s: mul_wide_u64 has no mulhu: %v", march, level, product)
+			}
+			for function, mnemonic := range map[string]string{
+				"count_uones_uu64": "cpop", "count_uones_uu32": "cpopw",
+				"leading_uzeros_uu64": "clz", "leading_uzeros_uu32": "clzw",
+				"trailing_uzeros_uu64": "ctz", "trailing_uzeros_uu32": "ctzw",
+				"bit_ulen_uu64": "clz",
+			} {
+				if got, want := bitsHasMnemonic(functions[function], mnemonic), march == "rv64gc_zbb"; got != want {
+					t.Errorf("-march=%s %s: oak_bits__%s selects %s = %v, want %v: %v", march, level, function, mnemonic, got, want, functions[function])
+				}
+			}
 		}
 	}
 }
@@ -697,9 +913,11 @@ main: (): i32 {
 	}
 }
 
-// bitsArm64Functions splits clang's AArch64 assembly into the instruction
-// mnemonics of each bits function.
-func bitsArm64Functions(assembly string) map[string][]string {
+// bitsFunctions splits a compiler's assembly into the instruction mnemonics
+// of each bits function, keyed by the name after `oak_bits__`. An x86
+// prefix (`rep bsf` is how `tzcnt` is written for a baseline that may lack
+// it) is skipped, so the mnemonic is the instruction's.
+func bitsFunctions(assembly string) map[string][]string {
 	functions := map[string][]string{}
 	label := regexp.MustCompile(`^_?oak_bits__(\w+):`)
 	current := ""
@@ -709,67 +927,113 @@ func bitsArm64Functions(assembly string) map[string][]string {
 			continue
 		}
 		trimmed := strings.TrimSpace(line)
-		if current == "" || trimmed == "" || strings.HasPrefix(trimmed, ".") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//") || strings.HasSuffix(trimmed, ":") {
-			if strings.HasPrefix(trimmed, ".cfi_endproc") {
-				current = ""
-			}
+		if strings.HasPrefix(trimmed, ".cfi_endproc") || strings.HasPrefix(trimmed, ".size") {
+			current = ""
+		}
+		if current == "" || trimmed == "" || strings.HasPrefix(trimmed, ".") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasSuffix(trimmed, ":") {
 			continue
 		}
-		functions[current] = append(functions[current], strings.Fields(trimmed)[0])
+		fields := strings.Fields(trimmed)
+		if fields[0] == "rep" && len(fields) > 1 {
+			fields = fields[1:]
+		}
+		functions[current] = append(functions[current], fields[0])
 	}
 	return functions
 }
 
-// At -O2 clang selects the AArch64 instruction for each portable body: the
-// performance claim of docs/spec/74-bits.md section 3, pinned where a clang
-// that targets AArch64 is present. The equalities themselves are decided in
-// spec/oak/stdlib_bits. Instruction selection belongs to the C compiler, so
-// the pin holds only for the releases it was observed on (Apple clang 21,
-// LLVM 23); an older clang skips rather than fails.
+// bitsHasMnemonic reports whether a function body contains the instruction,
+// with or without a condition or width suffix after a dot.
+func bitsHasMnemonic(body []string, mnemonic string) bool {
+	for _, instruction := range body {
+		if instruction == mnemonic || strings.HasPrefix(instruction, mnemonic+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// bitsSelection is one pinned function: the instructions it must contain
+// and the most instructions it may be, the return included.
+type bitsSelection struct {
+	function string
+	mnemonic []string
+	limit    int
+}
+
+// bitsClangs are the clang drivers of bitsCompilers that are release 21 or
+// later: the releases the pins below were observed on (Apple clang 21,
+// LLVM 23). An older clang is left out rather than failed.
+func bitsClangs(t *testing.T) []string {
+	t.Helper()
+	var clangs []string
+	for _, compiler := range bitsCompilers(t) {
+		banner, err := exec.Command(compiler, "--version").Output()
+		if err != nil {
+			continue
+		}
+		version := regexp.MustCompile(`clang version (\d+)`).FindSubmatch(banner)
+		if version == nil {
+			continue
+		}
+		if major, err := strconv.Atoi(string(version[1])); err == nil && major >= 21 {
+			clangs = append(clangs, compiler)
+		}
+	}
+	if len(clangs) == 0 {
+		t.Skip("no clang of release 21 or later")
+	}
+	return clangs
+}
+
+// bitsCheckSelection holds each pinned function of the assembly to its
+// instructions and, when limited, its length.
+func bitsCheckSelection(t *testing.T, context, assembly string, pins []bitsSelection, limited bool) {
+	t.Helper()
+	functions := bitsFunctions(assembly)
+	for _, want := range pins {
+		body, ok := functions[want.function]
+		if !ok {
+			t.Errorf("%s: no assembly for oak_bits__%s", context, want.function)
+			continue
+		}
+		for _, mnemonic := range want.mnemonic {
+			if !bitsHasMnemonic(body, mnemonic) {
+				t.Errorf("%s: oak_bits__%s has no %s: %v", context, want.function, mnemonic, body)
+			}
+		}
+		if limited && len(body) > want.limit {
+			t.Errorf("%s: oak_bits__%s is %d instructions, want at most %d: %v", context, want.function, len(body), want.limit, body)
+		}
+	}
+}
+
+// The AArch64 instruction of each operation, pinned for every available
+// clang at -O1 — the `oak build` default — and at -O2
+// (docs/spec/74-bits.md section 3).
+//
+// The counts, the carry and borrow, and the 64-bit product are builtin
+// forms (codegen/bits_realization.go): the instruction is the builtin's
+// own lowering, so it is present at -O0 as well, where only its presence is
+// pinned (an unoptimized function also spills its operands). Reversal,
+// rotation, and the 32-bit product have no builtin form — GCC has no
+// bit-reverse or rotate builtin — and are the C compiler's recognition of
+// the Oak body, which both releases perform from -O1.
+//
+// Instruction selection belongs to the C compiler, so the pin holds for
+// the releases it was observed on (Apple clang 21, LLVM 23).
 func TestStdlibBitsArm64InstructionSelection(t *testing.T) {
-	clang, err := exec.LookPath("clang")
-	if err != nil {
-		t.Skip("no clang on PATH")
-	}
-	banner, err := exec.Command(clang, "--version").Output()
-	if err != nil {
-		t.Skipf("clang --version: %v", err)
-	}
-	version := regexp.MustCompile(`clang version (\d+)`).FindSubmatch(banner)
-	if version == nil {
-		t.Skipf("unrecognized clang banner: %s", banner)
-	}
-	if major, err := strconv.Atoi(string(version[1])); err != nil || major < 21 {
-		t.Skipf("clang %s predates the releases this selection was observed on", version[1])
-	}
 	code, err := bitsModule(t, false, nil, 1).WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchArm64}).EmitC().Get()
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	dir := t.TempDir()
-	source := filepath.Join(dir, "bits.c")
-	if err := os.WriteFile(source, []byte(code), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"--target=aarch64-none-elf", "-ffreestanding", "-DOAK_FREESTANDING", "-std=c99", "-O2", "-S", "-o", filepath.Join(dir, "bits.s"), source}
-	if out, err := exec.Command(clang, args...).CombinedOutput(); err != nil {
-		t.Skipf("clang cannot target aarch64: %v\n%s", err, out)
-	}
-	assembly, err := os.ReadFile(filepath.Join(dir, "bits.s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	functions := bitsArm64Functions(string(assembly))
-	// Each function is the named instructions and at most `limit` in all,
-	// the return included. The narrow widths allow one instruction for the
-	// zero extension an ABI may leave to the callee.
-	for _, want := range []struct {
-		function string
-		mnemonic []string
-		limit    int
-	}{
-		{"count_uones_uu32", []string{"cnt", "addv"}, 5},
-		{"count_uones_uu64", []string{"cnt", "addv"}, 5},
+	// The narrow widths allow one instruction for the zero extension an
+	// ABI may leave to the callee.
+	builtin := []bitsSelection{
+		{"count_uones_uu8", []string{"cnt"}, 6},
+		{"count_uones_uu16", []string{"cnt"}, 6},
+		{"count_uones_uu32", []string{"cnt"}, 5},
+		{"count_uones_uu64", []string{"cnt"}, 5},
 		{"leading_uzeros_uu8", []string{"clz"}, 4},
 		{"leading_uzeros_uu16", []string{"clz"}, 4},
 		{"leading_uzeros_uu32", []string{"clz"}, 2},
@@ -778,8 +1042,19 @@ func TestStdlibBitsArm64InstructionSelection(t *testing.T) {
 		{"trailing_uzeros_uu16", []string{"rbit", "clz"}, 5},
 		{"trailing_uzeros_uu32", []string{"rbit", "clz"}, 3},
 		{"trailing_uzeros_uu64", []string{"rbit", "clz"}, 3},
+		{"bit_ulen_uu8", []string{"clz"}, 5},
+		{"bit_ulen_uu16", []string{"clz"}, 5},
 		{"bit_ulen_uu32", []string{"clz"}, 4},
 		{"bit_ulen_uu64", []string{"clz"}, 4},
+		{"mul_uwide_uu64", []string{"umulh", "mul"}, 4},
+	}
+	// The carry chain is the overflow builtins; its flag-setting form
+	// (`adcs`, `sbcs`) needs the optimizer to fuse the two steps.
+	optimized := []bitsSelection{
+		{"add_ucarry_uu32", []string{"adcs"}, 8},
+		{"add_ucarry_uu64", []string{"adcs"}, 6},
+		{"sub_uborrow_uu32", []string{"sbcs"}, 8},
+		{"sub_uborrow_uu64", []string{"sbcs"}, 6},
 		{"reverse_ubits_uu8", []string{"rbit"}, 4},
 		{"reverse_ubits_uu16", []string{"rbit"}, 4},
 		{"reverse_ubits_uu32", []string{"rbit"}, 2},
@@ -791,28 +1066,113 @@ func TestStdlibBitsArm64InstructionSelection(t *testing.T) {
 		{"rotate_uright_uu32", []string{"ror"}, 2},
 		{"rotate_uleft_uu64", []string{"ror"}, 3},
 		{"rotate_uright_uu64", []string{"ror"}, 2},
-		{"add_ucarry_uu64", []string{"adcs"}, 6},
 		{"mul_uwide_uu32", []string{"umull"}, 3},
-	} {
-		body, ok := functions[want.function]
-		if !ok {
-			t.Errorf("no assembly for oak_bits__%s", want.function)
-			continue
+	}
+	checked := 0
+	for _, clang := range bitsClangs(t) {
+		for _, level := range []string{"-O0", "-O1", "-O2"} {
+			assembly, ok := bitsAssembly(t, clang, code, "--target=aarch64-none-elf", level)
+			if !ok {
+				t.Logf("%s cannot target aarch64", clang)
+				break
+			}
+			checked++
+			context := clang + " " + level
+			bitsCheckSelection(t, context, assembly, builtin, level != "-O0")
+			if level != "-O0" {
+				bitsCheckSelection(t, context, assembly, optimized, true)
+			}
+			if call := bitsRuntimeCalls.FindString(assembly); call != "" {
+				t.Errorf("%s: the bits program references the runtime routine %s", context, call)
+			}
 		}
-		for _, mnemonic := range want.mnemonic {
-			found := false
-			for _, instruction := range body {
-				if instruction == mnemonic || strings.HasPrefix(instruction, mnemonic+".") {
-					found = true
+		// With the Oak bodies alone, -O1 does not find the population count
+		// and no release finds a high multiply at -O0: the builtin forms are
+		// what the pins above rest on.
+		if assembly, ok := bitsAssembly(t, clang, code, "--target=aarch64-none-elf", "-O0", "-DOAK_PORTABLE_INTRINSICS"); ok {
+			functions := bitsFunctions(assembly)
+			for function, mnemonic := range map[string]string{"count_uones_uu64": "cnt", "leading_uzeros_uu64": "clz", "mul_uwide_uu64": "umulh"} {
+				if bitsHasMnemonic(functions[function], mnemonic) {
+					t.Errorf("%s -O0 -DOAK_PORTABLE_INTRINSICS: oak_bits__%s has %s; the portable form is not the Oak body", clang, function, mnemonic)
 				}
 			}
-			if !found {
-				t.Errorf("oak_bits__%s has no %s: %v", want.function, mnemonic, body)
+		}
+	}
+	if checked == 0 {
+		t.Skip("no clang targets aarch64")
+	}
+}
+
+// The x86-64 selection, cross-compiled where a clang can target it. Oak
+// passes no processor to the C compiler unless `--cpu` names one
+// (toolchain.cpuFlag), so the default is the x86-64 baseline, which has
+// `bsr`/`bsf`, `adc`/`sbb`, the widening `mul`, `bswap`, and the rotates
+// but no POPCNT: there `count_ones` is the Oak body (the gate tests
+// `__POPCNT__`), which clang compiles to its shift-and-mask sequence at
+// -O1. With POPCNT enabled (`-mpopcnt`, or `--cpu x86-64-v2` and later)
+// the builtin form is selected and is `popcnt`. x86 has no bit-reverse
+// instruction.
+func TestStdlibBitsX8664InstructionSelection(t *testing.T) {
+	code, err := bitsModule(t, false, nil, 1).WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchAmd64}).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation failed: %v", err)
+	}
+	baseline := []bitsSelection{
+		{"leading_uzeros_uu8", []string{"bsrl"}, 7},
+		{"leading_uzeros_uu16", []string{"bsrl"}, 7},
+		{"leading_uzeros_uu32", []string{"bsrl"}, 4},
+		{"leading_uzeros_uu64", []string{"bsrq"}, 4},
+		{"trailing_uzeros_uu8", []string{"bsfl"}, 3},
+		{"trailing_uzeros_uu16", []string{"bsfl"}, 3},
+		{"trailing_uzeros_uu32", []string{"bsfl"}, 3},
+		{"trailing_uzeros_uu64", []string{"bsfq"}, 3},
+		{"bit_ulen_uu32", []string{"bsrl"}, 5},
+		{"bit_ulen_uu64", []string{"bsrq"}, 6},
+		{"add_ucarry_uu32", []string{"adcl"}, 9},
+		{"add_ucarry_uu64", []string{"adcq"}, 8},
+		{"sub_uborrow_uu32", []string{"sbbl"}, 9},
+		{"sub_uborrow_uu64", []string{"sbbq"}, 8},
+		{"mul_uwide_uu64", []string{"mulq"}, 6},
+		{"reverse_ubytes_uu32", []string{"bswapl"}, 3},
+		{"reverse_ubytes_uu64", []string{"bswapq"}, 3},
+		{"rotate_uleft_uu32", []string{"roll"}, 4},
+		{"rotate_uright_uu32", []string{"rorl"}, 4},
+		{"rotate_uleft_uu64", []string{"rolq"}, 4},
+		{"rotate_uright_uu64", []string{"rorq"}, 4},
+	}
+	popcnt := []bitsSelection{
+		{"count_uones_uu8", []string{"popcntl"}, 2},
+		{"count_uones_uu16", []string{"popcntl"}, 2},
+		{"count_uones_uu32", []string{"popcntl"}, 2},
+		{"count_uones_uu64", []string{"popcntq"}, 2},
+	}
+	checked := 0
+	for _, clang := range bitsClangs(t) {
+		for _, level := range []string{"-O1", "-O2"} {
+			assembly, ok := bitsAssembly(t, clang, code, "--target=x86_64-unknown-linux-gnu", level)
+			if !ok {
+				t.Logf("%s cannot target x86-64", clang)
+				break
 			}
+			checked++
+			bitsCheckSelection(t, clang+" "+level, assembly, baseline, true)
+			if call := bitsRuntimeCalls.FindString(assembly); call != "" {
+				t.Errorf("%s %s: the bits program references the runtime routine %s", clang, level, call)
+			}
+			if level == "-O1" {
+				if body := bitsFunctions(assembly)["count_uones_uu64"]; bitsHasMnemonic(body, "popcntq") || len(body) < 10 {
+					t.Errorf("%s -O1: count_ones_u64 at the x86-64 baseline is %v, want the shift-and-mask body", clang, body)
+				}
+			}
+			featured, ok := bitsAssembly(t, clang, code, "--target=x86_64-unknown-linux-gnu", "-mpopcnt", level)
+			if !ok {
+				t.Fatalf("%s -mpopcnt %s failed", clang, level)
+			}
+			bitsCheckSelection(t, clang+" -mpopcnt "+level, featured, popcnt, true)
 		}
-		if len(body) > want.limit {
-			t.Errorf("oak_bits__%s is %d instructions, want at most %d: %v", want.function, len(body), want.limit, body)
-		}
+	}
+	if checked == 0 {
+		t.Skip("no clang targets x86-64")
 	}
 }
 

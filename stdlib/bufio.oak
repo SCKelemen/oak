@@ -1,0 +1,84 @@
+// Buffered line splitting over caller-owned bytes.
+package bufio
+
+import("bytes")
+
+pub Line: type = struct { end: u32, advance: u32 }
+pub(opaque) Cursor: type = struct { searched: u32 }
+pub Split: type = Token: Line | NeedMore: Cursor | End
+
+// Strip one CR immediately before LF or the end of input.
+line: (src: []u8, stop: u32, advance: u32): Split {
+  end: u32 = stop > u32(0) && src[stop - u32(1)] == u8(13) ? stop - u32(1) | stop
+  .Token(Line { end: end, advance: advance })
+}
+
+// A zero byte in word XOR eight LFs sets a high bit in this expression.
+has_lf: (word: u64): Bool {
+  x: u64 = word ^ u64(0x0a0a0a0a0a0a0a0a)
+  ((x - u64(0x0101010101010101)) & (x ^ u64(0xffffffffffffffff)) & u64(0x8080808080808080)) != u64(0)
+}
+
+clear_word: (src: []u8, at: u32): Bool {
+  len(src) >= u32(8) && at <= len(src) - u32(8) ? {
+    // The compiler recognizes this little-endian pack as one unaligned load.
+    word: u64 = (u64(src[at + u32(0)]) << u64(0)) | (u64(src[at + u32(1)]) << u64(8)) |
+      (u64(src[at + u32(2)]) << u64(16)) | (u64(src[at + u32(3)]) << u64(24)) |
+      (u64(src[at + u32(4)]) << u64(32)) | (u64(src[at + u32(5)]) << u64(40)) |
+      (u64(src[at + u32(6)]) << u64(48)) | (u64(src[at + u32(7)]) << u64(56))
+    !has_lf(word)
+  } | { false }
+}
+
+// Four independent 16-byte loads share one test for the presence of LF.
+clear_block: (src: []u8, at: u32): Bool {
+  len(src) >= u32(64) && at <= len(src) - u32(64) ? {
+    lf: simd.U8x16 = simd.splat_u8x16(u8(10))
+    a: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at), lf)
+    b: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(16)), lf)
+    c: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(32)), lf)
+    d: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(48)), lf)
+    !simd.any_u8x16(simd.or_u8x16(simd.or_u8x16(a, b), simd.or_u8x16(c, d)))
+  } | { false }
+}
+
+skip_blocks: (src: []u8, start: u32): u32 {
+  at: u32 = start
+  while clear_block(src, at) { at = at + u32(64) }
+  at
+}
+
+skip_words: (src: []u8, start: u32, limit: u32): u32 {
+  at: u32 = start
+  while at < limit && clear_word(src, at) { at = at + u32(8) }
+  at
+}
+
+finish_scan: (src: []u8, start: u32, at_eof: Bool): Split {
+  n: u32 = len(src)
+  hit: Option[u32] = bytes.find(src[start:n], u8(10))
+  hit ? | .Some(i) => {
+    stop: u32 = start + i
+    line(src, stop, stop + u32(1))
+  } | .None => {
+    !at_eof ? .NeedMore(Cursor { searched: n }) |
+    n == u32(0) ? .End | line(src, n, n)
+  }
+}
+
+// Retain the pending bytes when appending input. A cursor returned by
+// NeedMore skips the prefix already searched. Bytes may move in memory.
+pub resume_line: (src: []u8, cursor: Cursor, at_eof: Bool): Split {
+  start: u32 = cursor.searched <= len(src) ? cursor.searched | u32(0)
+  n: u32 = len(src)
+  // Most short lines finish in the first four words. For a longer line,
+  // skip whole 64-byte blocks and locate LF in the first candidate block.
+  stop: u32 = n - start >= u32(32) ? start + u32(32) | n
+  first: u32 = skip_words(src, start, stop)
+  at: u32 = first == stop && stop < n ? skip_words(src, skip_blocks(src, stop), n) | first
+  finish_scan(src, at, at_eof)
+}
+
+// For a token, read src[0:line.end] and drop line.advance bytes before the next split.
+pub split_line: (src: []u8, at_eof: Bool): Split =
+  resume_line(src, Cursor { searched: u32(0) }, at_eof)
