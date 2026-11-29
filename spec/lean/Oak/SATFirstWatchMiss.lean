@@ -49,7 +49,7 @@ structure Reached (l : SatLayout) (s : Queue.State) (circ : Bool) (ns : List UIn
   policy : w.width = 2 ∨ (2 ≤ w.cursor ∧ w.cursor < w.width)
   miss : w.value ≠ 1 + (w.other &&& 1)
 
-private theorem arrive {l s circ ns n w} (atNode : Reached l s circ ns n w) (fuel : Nat) :
+theorem arrive {l s circ ns n w} (atNode : Reached l s circ ns n w) (fuel : Nat) :
     n ≠ SAT_NONE ∧ Queue.watchList l circ s (fuel + ns.length) =
       sat_propagate.loop2 l s.mem SAT_NONE (s.visits + ns.length.toUInt32) (s.hits + ns.length.toUInt32)
         circ (Queue.literal l s ^^^ 1) (ns.getLastD SAT_NONE) n fuel := by
