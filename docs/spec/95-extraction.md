@@ -1120,8 +1120,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `dots_apply_delta_two_keys` and `dots_apply_delta_live_dead`, where
   `dots_apply_delta` and `dots_merge` differ on deltas outside that
   condition.
-  Not over the extraction: the delta-mutator law for the dot store, the
-  public wrappers of
+  `dots_assign_eq_apply_delta` and `dots_clear_eq_apply_delta` are the
+  delta-mutator law over the extraction: on a state in which a dot is
+  attached to one key, `dots_apply_delta` given the state the mutator
+  started from and the delta it returned leaves the same entries, vector
+  and cloud as the mutator.
+  Not over the extraction: the public wrappers of
   `dots_assign` and `dots_clear`, and the bounded counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 

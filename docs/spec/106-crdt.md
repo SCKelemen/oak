@@ -774,7 +774,19 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `dots_apply_delta_covered`). The storage past the returned counts is
    not described, and the case of `2^32 - 1` dead entries, where the
    32-bit count of needed cloud words could wrap, is outside the
-   theorem. The
+   theorem. **The delta-mutator law holds over the extraction** for
+   `dots_assign` and `dots_clear` (`dots_assign_eq_apply_delta`,
+   `dots_clear_eq_apply_delta`): under the hypotheses of
+   `dots_assign_refines` or `dots_clear_refines` with `record` set, a
+   state in which a dot is attached to one key (`DotsFunctional`, the
+   model's `Valid.functional`; `dots_valid` does not check it), a range
+   of fewer than `2^32 - 1` entries and fuel above the range, entry and
+   cloud lengths plus three, `dots_apply_delta` called on the state the
+   mutator started from, with the returned delta's live entry and the
+   entries the mutator recorded in `dead`, returns `Ok` and leaves the
+   same live entries, the same vector and the same cloud as the mutator.
+   The proof goes through the model (`assign_eq_join_delta`,
+   `clear_eq_join_delta`) and canonicity (`dotsOf_inj`). The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -833,10 +845,10 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
 Not proved: that the public wrappers of `dots_assign` and `dots_clear`
 (`awset_add`, `awset_remove`, `rwset_add`, `mvreg_write`, `ormap_put`,
 `ormap_remove` and the rest) pass them a range and a key that meet the
-hypotheses of `dots_assign_refines` and `dots_clear_refines`; the
-delta-mutator law over the extraction for the dot store (that applying
-the delta a mutator returns to the state it started from gives the
-mutator's result) and for the types built on it; `dots_apply_delta` on a
+hypotheses of `dots_assign_refines` and `dots_clear_refines`, and so the
+delta-mutator law for the types built on them (it is proved for
+`dots_assign` and `dots_clear` themselves); that the states a replica
+reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
 remove-wins set's key packing, range search
 and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
