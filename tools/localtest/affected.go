@@ -397,7 +397,8 @@ func isPathByte(b byte) bool {
 
 // stdlibLayout is read from stdlib/source.go: which embedded .oak files make
 // up each library package, and which files the flat prelude and the other
-// exported sources include.
+// exported sources include (exported variables and functions, followed
+// through the unexported variables and functions they name).
 type stdlibLayout struct {
 	packages map[string]map[string]bool // package name -> files
 	flat     map[string]bool            // files reachable outside Packages
@@ -416,6 +417,15 @@ func readStdlibLayout(root string) (*stdlibLayout, error) {
 	entries := map[string][]string{} // Packages key -> variables
 	var exported []string
 	for _, d := range file.Decls {
+		// A function is a node too: the flat prelude is assembled inside
+		// FlatSource, which calls unexported helpers that name sources.
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+			uses[fn.Name.Name] = identifiers(fn.Body)
+			if fn.Name.IsExported() {
+				exported = append(exported, fn.Name.Name)
+			}
+			continue
+		}
 		gen, ok := d.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
 			continue
@@ -487,7 +497,7 @@ func readStdlibLayout(root string) (*stdlibLayout, error) {
 	return layout, nil
 }
 
-func identifiers(e ast.Expr) []string {
+func identifiers(e ast.Node) []string {
 	var names []string
 	ast.Inspect(e, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
