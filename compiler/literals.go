@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -185,9 +186,9 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 		write("%s: [%d]u8 = [", name, len(data))
 		for i, b := range data {
 			if i > 0 {
-				write(", ")
+				src.WriteString(", ")
 			}
-			write("u8(%d)", b)
+			src.WriteString(strconv.Itoa(int(b)))
 		}
 		write("]\n")
 	}
@@ -195,9 +196,9 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	write("%s_literal_starts: [%d]u32 = [", prefix, len(starts))
 	for i, s := range starts {
 		if i > 0 {
-			write(", ")
+			src.WriteString(", ")
 		}
-		write("u32(%d)", s)
+		src.WriteString(strconv.Itoa(s))
 	}
 	write("]\n")
 	writeBytes(prefix+"_literal_tables", tables)
