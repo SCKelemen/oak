@@ -172,6 +172,9 @@ func EmitWith(program *ast.Program, tc *typechecker.TypeChecker, namespace strin
 	if em.usesFloatOps {
 		out.WriteString("import Oak.FloatOps\n\n")
 	}
+	if em.usesByteSIMD {
+		out.WriteString("import Oak.Simd\n\n")
+	}
 	if em.usesUtf8 {
 		out.WriteString("import Oak.Utf8Exec\n\n")
 	}
@@ -343,7 +346,8 @@ type emitter struct {
 	usesFloatOps bool
 	// usesUtf8 records a call to is_valid_utf8, decided over the carrier by
 	// Oak.Utf8Exec.valid (docs/spec/95-extraction.md section 3).
-	usesUtf8 bool
+	usesUtf8     bool
+	usesByteSIMD bool
 
 	// Per-function state.
 	fnName  string
@@ -553,6 +557,9 @@ var primitiveLean = map[string]string{
 func (em *emitter) leanType(expr ast.Expression) (string, error) {
 	switch t := expr.(type) {
 	case *ast.Identifier:
+		if t.Value == "simd.U8x16" {
+			return leanByteVector, nil
+		}
 		if lean, ok := primitiveLean[t.Value]; ok {
 			return lean, nil
 		}
@@ -621,6 +628,10 @@ func strEncoding(t *ast.IndexExpression) (string, bool) {
 
 func (em *emitter) leanTypeOf(typ typechecker.Type) (string, error) {
 	switch t := typ.(type) {
+	case *typechecker.SimdType:
+		if t.Name == "U8x16" {
+			return leanByteVector, nil
+		}
 	case *typechecker.StringType:
 		if t.Encoding == "" || t.Encoding == "Utf8" {
 			return "Array UInt8", nil
@@ -2241,6 +2252,9 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 			return "", fmt.Errorf("method call %s is outside the extracted subset", call.Function.String())
 		}
 		return em.extractedCall(call.ResolvedMethod, em.defName(fn), functionParams(fn), append([]ast.Expression{access.Left}, call.Arguments...))
+	}
+	if op := em.env.CheckedSIMDOperation(call); op != "" {
+		return em.byteVectorCall(op, call)
 	}
 	callee, ok := call.Function.(*ast.Identifier)
 	if !ok {

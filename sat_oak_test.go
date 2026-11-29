@@ -178,6 +178,31 @@ func TestOakSATFixtures(t *testing.T) {
 	}
 }
 
+// The last root in the implication chain gates a pigeonhole clause. Removing
+// its unit or either implication makes the guarded problem satisfiable, so the
+// proof has to account for the entire chain. The other roots are independent.
+func TestOakSATRootHintPrefix(t *testing.T) {
+	for _, guarded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guarded=%t", guarded), func(t *testing.T) {
+			vars, clauses := pigeonhole(4)
+			unit := vars + 1
+			if guarded {
+				clauses[0] = append(clauses[0], -(unit + 2))
+			}
+			clauses = append(clauses, []int{unit}, []int{-unit, unit + 1}, []int{-(unit + 1), unit + 2})
+			for v := unit + 3; v < unit+64; v++ {
+				clauses = append(clauses, []int{v})
+			}
+			cnf := cnfOf(unit+63, clauses)
+			outcome, err := runOakSAT(cnf)
+			if err != nil || !outcome.Unsatisfiable {
+				t.Fatalf("want an UNSAT proof: %v", err)
+			}
+			checkBoth(t, t.Name(), cnf, outcome.Certificate)
+		})
+	}
+}
+
 // Probing runs before the search: a failed literal is learned as a unit
 // with its hints, and a literal implied by both polarities of a variable
 // through two recorded implications, deleted once the unit stands. The

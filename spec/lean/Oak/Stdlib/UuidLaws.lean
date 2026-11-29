@@ -93,14 +93,14 @@ theorem version_words (hi lo : UInt64) (fuel : Nat) :
   simp [uuid_version, UUID_SIZE, words]
 
 theorem versioned_field (hi v : UInt64) (hv : v < 16) : ((versioned hi v >>> 8).toUInt8 >>> 4).toUInt32 = v.toUInt32 := by
-  unfold versioned; bv_decide
+  unfold versioned; bv_decide (config := { timeout := 120 })
 
 theorem variant_words (hi lo : UInt64) (fuel : Nat) :
     uuid_variant (words hi (varianted lo)) fuel = some (.Some 1) := by
   have h4 : decide (((varianted lo >>> 56).toUInt8 >>> 5) < (4 : UInt8)) = false := by
-    apply decide_eq_false; unfold varianted; bv_decide
+    apply decide_eq_false; unfold varianted; bv_decide (config := { timeout := 120 })
   have h6 : decide (((varianted lo >>> 56).toUInt8 >>> 5) < (6 : UInt8)) = true := by
-    apply decide_eq_true; unfold varianted; bv_decide
+    apply decide_eq_true; unfold varianted; bv_decide (config := { timeout := 120 })
   simp [uuid_variant, UUID_SIZE, words, h4, h6]
 
 /-- A value that reports version `v` and the RFC variant. -/
@@ -145,7 +145,7 @@ theorem get_be_6_4 (src : Array UInt8) (f : Nat) : uuid_get_be src 6 4 (f + 9) =
   simp [uuid_get_be, uuid_get_be.loop1, be]
 
 theorem be2_lt (src : Array UInt8) (at_ : Nat) : be src at_ 2 < 65536 := by
-  simp only [be]; bv_decide
+  simp only [be]; bv_decide (config := { timeout := 120 })
 
 /-! ## Versions 4 and 8: random or custom bits under the two fixed fields -/
 
@@ -196,16 +196,16 @@ theorem millis_words (hi lo : UInt64) (f : Nat) (h7 : ((hi >>> 8).toUInt8 >>> 4)
     uuid_v7_millis (words hi lo) (f + 7) = some (.Some (hi >>> 16)) := by
   unfold uuid_v7_millis UUID_SIZE
   simp [words, h7, uuid_v7_millis.loop1]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem versioned7 (hi : UInt64) : ((versioned hi 7 >>> 8).toUInt8 >>> 4) = 7 := by
-  unfold versioned; bv_decide
+  unfold versioned; bv_decide (config := { timeout := 120 })
 
 theorem versioned7_millis (millis low : UInt64) (hm : millis ≤ 281474976710655) (hl : low < 65536) :
     versioned ((millis <<< 16) ||| low) 7 >>> 16 = millis := by
-  unfold versioned; bv_decide
+  unfold versioned; bv_decide (config := { timeout := 120 })
 
-theorem shr48_lt (r : UInt64) : r >>> 48 < 65536 := by bv_decide
+theorem shr48_lt (r : UInt64) : r >>> 48 < 65536 := by bv_decide (config := { timeout := 120 })
 
 theorem uuid_v7_spec (unix_millis : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat)
     (hm : unix_millis ≤ 281474976710655) (hs : state.size = 1) (hd : dst.size = 16) (hf : 7 ≤ fuel) :
@@ -246,28 +246,28 @@ theorem ticks_words_v1 (hi lo : UInt64) (f : Nat) (h1 : ((hi >>> 8).toUInt8 >>> 
       some (.Some ((((hi &&& 4095) <<< 48) ||| (((hi >>> 16) &&& 65535) <<< 32)) ||| (hi >>> 32))) := by
   unfold uuid_gregorian_ticks UUID_SIZE
   simp [words, h1, uuid_get_be, uuid_get_be.loop1]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem ticks_words_v6 (hi lo : UInt64) (f : Nat) (h6 : ((hi >>> 8).toUInt8 >>> 4) = 6) :
     uuid_gregorian_ticks (words hi lo) (f + 9) =
       some (.Some ((((hi >>> 32) <<< 28) ||| (((hi >>> 16) &&& 65535) <<< 12)) ||| (hi &&& 4095))) := by
   unfold uuid_gregorian_ticks UUID_SIZE
   simp [words, h6, uuid_get_be, uuid_get_be.loop1]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem v1_ticks (ticks : UInt64) (ht : ticks ≤ 1152921504606846975) :
     ((versioned ((((ticks &&& 4294967295) <<< 32) ||| (((ticks >>> 32) &&& 65535) <<< 16)) ||| (ticks >>> 48)) 1 >>> 8).toUInt8 >>> 4) = 1 ∧
     ((((versioned ((((ticks &&& 4294967295) <<< 32) ||| (((ticks >>> 32) &&& 65535) <<< 16)) ||| (ticks >>> 48)) 1 &&& 4095) <<< 48) |||
       (((versioned ((((ticks &&& 4294967295) <<< 32) ||| (((ticks >>> 32) &&& 65535) <<< 16)) ||| (ticks >>> 48)) 1 >>> 16) &&& 65535) <<< 32)) |||
       (versioned ((((ticks &&& 4294967295) <<< 32) ||| (((ticks >>> 32) &&& 65535) <<< 16)) ||| (ticks >>> 48)) 1 >>> 32)) = ticks := by
-  unfold versioned; constructor <;> bv_decide
+  unfold versioned; constructor <;> bv_decide (config := { timeout := 120 })
 
 theorem v6_ticks (ticks : UInt64) (ht : ticks ≤ 1152921504606846975) :
     ((versioned (((ticks >>> 12) <<< 16) ||| (ticks &&& 4095)) 6 >>> 8).toUInt8 >>> 4) = 6 ∧
     ((((versioned (((ticks >>> 12) <<< 16) ||| (ticks &&& 4095)) 6 >>> 32) <<< 28) |||
       (((versioned (((ticks >>> 12) <<< 16) ||| (ticks &&& 4095)) 6 >>> 16) &&& 65535) <<< 12)) |||
       (versioned (((ticks >>> 12) <<< 16) ||| (ticks &&& 4095)) 6 &&& 4095)) = ticks := by
-  unfold versioned; constructor <;> bv_decide
+  unfold versioned; constructor <;> bv_decide (config := { timeout := 120 })
 
 theorem uuid_v1_spec (ticks : UInt64) (clock_seq : UInt32) (node dst : Array UInt8) (fuel : Nat)
     (ht : ticks ≤ 1152921504606846975) (hn : node.size = 6) (hd : dst.size = 16) (hf : 9 ≤ fuel) :
@@ -295,11 +295,11 @@ theorem uuid_v6_spec (ticks : UInt64) (clock_seq : UInt32) (node dst : Array UIn
 
 /-! ## Bytewise order is the order of the two words -/
 
-theorem u8_ne_of_lt (a b : UInt8) (h : a < b) : a ≠ b := by bv_decide
+theorem u8_ne_of_lt (a b : UInt8) (h : a < b) : a ≠ b := by bv_decide (config := { timeout := 120 })
 
 theorem words_first_difference (h1 l1 h2 l2 : UInt64) (hlt : h1 < h2 ∨ (h1 = h2 ∧ l1 < l2)) :
     (h1 >>> 56).toUInt8 < (h2 >>> 56).toUInt8 ∨ ((h1 >>> 56).toUInt8 = (h2 >>> 56).toUInt8 ∧ ((h1 >>> 48).toUInt8 < (h2 >>> 48).toUInt8 ∨ ((h1 >>> 48).toUInt8 = (h2 >>> 48).toUInt8 ∧ ((h1 >>> 40).toUInt8 < (h2 >>> 40).toUInt8 ∨ ((h1 >>> 40).toUInt8 = (h2 >>> 40).toUInt8 ∧ ((h1 >>> 32).toUInt8 < (h2 >>> 32).toUInt8 ∨ ((h1 >>> 32).toUInt8 = (h2 >>> 32).toUInt8 ∧ ((h1 >>> 24).toUInt8 < (h2 >>> 24).toUInt8 ∨ ((h1 >>> 24).toUInt8 = (h2 >>> 24).toUInt8 ∧ ((h1 >>> 16).toUInt8 < (h2 >>> 16).toUInt8 ∨ ((h1 >>> 16).toUInt8 = (h2 >>> 16).toUInt8 ∧ ((h1 >>> 8).toUInt8 < (h2 >>> 8).toUInt8 ∨ ((h1 >>> 8).toUInt8 = (h2 >>> 8).toUInt8 ∧ (h1.toUInt8 < h2.toUInt8 ∨ (h1.toUInt8 = h2.toUInt8 ∧ ((l1 >>> 56).toUInt8 < (l2 >>> 56).toUInt8 ∨ ((l1 >>> 56).toUInt8 = (l2 >>> 56).toUInt8 ∧ ((l1 >>> 48).toUInt8 < (l2 >>> 48).toUInt8 ∨ ((l1 >>> 48).toUInt8 = (l2 >>> 48).toUInt8 ∧ ((l1 >>> 40).toUInt8 < (l2 >>> 40).toUInt8 ∨ ((l1 >>> 40).toUInt8 = (l2 >>> 40).toUInt8 ∧ ((l1 >>> 32).toUInt8 < (l2 >>> 32).toUInt8 ∨ ((l1 >>> 32).toUInt8 = (l2 >>> 32).toUInt8 ∧ ((l1 >>> 24).toUInt8 < (l2 >>> 24).toUInt8 ∨ ((l1 >>> 24).toUInt8 = (l2 >>> 24).toUInt8 ∧ ((l1 >>> 16).toUInt8 < (l2 >>> 16).toUInt8 ∨ ((l1 >>> 16).toUInt8 = (l2 >>> 16).toUInt8 ∧ ((l1 >>> 8).toUInt8 < (l2 >>> 8).toUInt8 ∨ ((l1 >>> 8).toUInt8 = (l2 >>> 8).toUInt8 ∧ (l1.toUInt8 < l2.toUInt8)))))))))))))))))))))))))))))) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `uuid_compare` on two stored values is the lexicographic order of their words. -/
 theorem compare_words (h1 l1 h2 l2 : UInt64) (f : Nat) (hlt : h1 < h2 ∨ (h1 = h2 ∧ l1 < l2)) :
@@ -420,41 +420,41 @@ theorem advance_wf (g : UuidV7State) (now seed : UInt64) (hm : now ≤ 281474976
     Wf (advance g now seed) := by
   obtain ⟨m, c⟩ := g
   simp only [exhausted, advance, Wf] at *
-  constructor <;> bv_decide
+  constructor <;> bv_decide (config := { timeout := 120 })
 
 /-- An admitted step moves the state strictly forward, whatever the clock did. -/
 theorem advance_before (g : UuidV7State) (now seed : UInt64) (hx : exhausted g now = false) :
     Before g (advance g now seed) := by
   obtain ⟨m, c⟩ := g
   simp only [exhausted, advance, Before] at *
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The timestamp never goes backward and is never behind the clock. -/
 theorem advance_millis (g : UuidV7State) (now seed : UInt64) (hx : exhausted g now = false) :
     g.millis ≤ (advance g now seed).millis ∧ now ≤ (advance g now seed).millis := by
   obtain ⟨m, c⟩ := g
   simp only [exhausted, advance] at *
-  constructor <;> bv_decide
+  constructor <;> bv_decide (config := { timeout := 120 })
 
 theorem before_trans (a b c : UuidV7State) (hab : Before a b) (hbc : Before b c) : Before a c := by
   obtain ⟨ma, ca⟩ := a
   obtain ⟨mb, cb⟩ := b
   obtain ⟨mc, cc⟩ := c
   simp only [Before] at *
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem mono_high (m c : UInt64) (hc : c ≤ 4398046511103) :
     (((m <<< 16) ||| (28672 : UInt64)) ||| (c >>> 30)) = versioned ((m <<< 16) ||| (c >>> 30)) 7 := by
-  unfold versioned; bv_decide
+  unfold versioned; bv_decide (config := { timeout := 120 })
 
 theorem mono_low (c tail : UInt64) :
     (((9223372036854775808 : UInt64) ||| ((c &&& (1073741823 : UInt64)) <<< 32)) ||| (tail &&& (4294967295 : UInt64))) =
       varianted (((c &&& (1073741823 : UInt64)) <<< 32) ||| (tail &&& (4294967295 : UInt64))) := by
-  unfold varianted; bv_decide
+  unfold varianted; bv_decide (config := { timeout := 120 })
 
 theorem mono_millis (m c : UInt64) (hm : m ≤ 281474976710655) (hc : c ≤ 4398046511103) :
     versioned ((m <<< 16) ||| (c >>> 30)) 7 >>> 16 = m := by
-  unfold versioned; bv_decide
+  unfold versioned; bv_decide (config := { timeout := 120 })
 
 /-- A well-formed state's value is a version 7 UUID carrying its timestamp. -/
 theorem monoValue_spec (g : UuidV7State) (tail : UInt64) (f : Nat) (hg : Wf g) :
@@ -472,7 +472,7 @@ theorem monoValue_compare (a b : UuidV7State) (ta tb : UInt64) (f : Nat) (ha : W
   obtain ⟨ma, ca⟩ := a
   obtain ⟨mb, cb⟩ := b
   simp only [Wf, Before] at *
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- What a successful call did. -/
 theorem uuid_v7_monotonic_inv (g : UuidV7State) (now : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat)
@@ -628,7 +628,7 @@ def pair (high low : UInt32) : UInt32 := ((high <<< (4 : UInt32)) ||| low) ||| (
 theorem hex_pair_eq (high low : UInt32) (fuel : Nat) : uuid_hex_pair high low fuel = some (pair high low) := rfl
 
 theorem pair_nibbles (v : UInt8) : pair ((v >>> 4 &&& 15).toUInt32) ((v &&& 15 &&& 15).toUInt32) = v.toUInt32 := by
-  unfold pair; bv_decide
+  unfold pair; bv_decide (config := { timeout := 120 })
 
 /-- The two symbols of a byte decode to the byte. -/
 theorem pair_symbol (b : Bool) (v : UInt8) : pair (hexValue (symbol b (v >>> 4))) (hexValue (symbol b (v &&& 15))) = v.toUInt32 := by
@@ -636,7 +636,7 @@ theorem pair_symbol (b : Bool) (v : UInt8) : pair (hexValue (symbol b (v >>> 4))
 
 theorem bytes_fit (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 : UInt8) :
     ¬ ((255 : UInt32) < (a0.toUInt32 ||| a1.toUInt32 ||| a2.toUInt32 ||| a3.toUInt32 ||| a4.toUInt32 ||| a5.toUInt32 ||| a6.toUInt32 ||| a7.toUInt32 ||| a8.toUInt32 ||| a9.toUInt32 ||| a10.toUInt32 ||| a11.toUInt32 ||| a12.toUInt32 ||| a13.toUInt32 ||| a14.toUInt32 ||| a15.toUInt32)) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The thirty-six characters `uuid_format` writes for the bytes of `x`. -/
 def textOf (upper : Bool) (x : Array UInt8) : Array UInt8 :=

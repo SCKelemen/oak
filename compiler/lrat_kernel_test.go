@@ -78,6 +78,10 @@ func TestLRATKernelRawWords(t *testing.T) {
 	add("suffix after conflict", record(1, []uint32{1, 1, 1, 0}, []uint32{0, 3, 0, 3, 1, 2, 1}, 2), -1)
 	add("dead hint", record(1, []uint32{1, 1, 1, 0}, []uint32{1, 2, 1, 1, 0, 3, 0, 2, 1, 2}, 2), -1)
 	add("duplicate unit literals", record(1, []uint32{2, 1, 1, 1, 0}, []uint32{0, 3, 0, 2, 1, 2}, 2), 0)
+	add("repeated candidate after false literal", record(2, []uint32{1, 1, 3, 0, 3, 3, 1, 2},
+		[]uint32{0, 4, 0, 3, 1, 2, 3}, 3), 0)
+	add("satisfied hint after repeated candidate", record(2, []uint32{1, 1, 3, 3, 3, 1},
+		[]uint32{0, 3, 0, 2, 1, 2}, 2), 8)
 	add("tautology", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 0}, 1), 0)
 	add("tautology with live hint", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 1, 1}, 1), 0)
 	add("tautology with absent hint", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 1, 2}, 1), -1)

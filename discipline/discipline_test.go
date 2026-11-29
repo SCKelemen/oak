@@ -152,6 +152,66 @@ func TestMutualTailRecursionWithMismatchedSignaturesRecordsObligation(t *testing
 	}
 }
 
+// A variadic parameter is a view of a stack array of the calling frame
+// (docs/spec/10-syntax.md §3): a loop that reuses the frame has nowhere to
+// keep it, so self tail recursion through a variadic function stays a call
+// and records the obligation, with the reason in a note.
+func TestVariadicSelfTailRecursionRecordsObligation(t *testing.T) {
+	for name, input := range map[string]string{
+		"no trailing argument": "fn count(n: u32, rest: ...u32) -> u32 { count(n) }",
+		"trailing arguments":   "fn count(n: u32, rest: ...u32) -> u32 { count(n, n, n) }",
+		"variadic only":        "fn count(rest: ...u32) -> u32 { count() }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := analyze(t, input)
+			if result.LoopLowered["count"] {
+				t.Fatal("a variadic function must not be marked loop-lowered")
+			}
+			if got := countCode(result, CodeTailRecursionObligation); got != 1 {
+				t.Fatalf("variadic self tail recursion produced %d %s records, want exactly 1: %#v",
+					got, CodeTailRecursionObligation, result.Diagnostics())
+			}
+			if got := countCode(result, CodeStackRecursion); got != 0 {
+				t.Fatalf("pure tail recursion must not be a stack-recursion error, got %d", got)
+			}
+			noted, helped := false, false
+			for _, d := range result.Diagnostics() {
+				for _, advice := range d.Advice {
+					if advice.Kind == diagnostic.AdviceNote && strings.Contains(advice.Message, "count takes a variadic parameter") {
+						noted = true
+					}
+					if advice.Kind == diagnostic.AdviceHelp && strings.Contains(advice.Message, "explicit loop") && !strings.Contains(advice.Message, "mutual tail-call lowering") {
+						helped = true
+					}
+				}
+			}
+			if !noted || !helped {
+				t.Fatalf("the obligation must say why the cycle is not lowered and what to write instead: %#v", result.Diagnostics())
+			}
+		})
+	}
+	// The same function without the variadic marker still lowers.
+	if result := analyze(t, "fn count(n: u32, rest: []u32) -> u32 { count(n, rest) }"); !result.LoopLowered["count"] || len(result.Diagnostics()) != 0 {
+		t.Fatalf("a view parameter must not change the lowering: lowered=%v %#v", result.LoopLowered["count"], result.Diagnostics())
+	}
+}
+
+// The same holds for a trampoline group: its engine would rebind the shared
+// variadic parameter in one frame.
+func TestVariadicMutualTailRecursionRecordsObligation(t *testing.T) {
+	result := analyze(t, "fn f(n: u32, rest: ...u32) -> u32 { g(n, n) }\nfn g(n: u32, rest: ...u32) -> u32 { f(n) }")
+	if len(result.TrampolineGroups) != 0 {
+		t.Fatalf("variadic functions must not form a trampoline group: %#v", result.TrampolineGroups)
+	}
+	if got := countCode(result, CodeTailRecursionObligation); got != 1 {
+		t.Fatalf("variadic tail cycle produced %d %s records, want exactly 1: %#v",
+			got, CodeTailRecursionObligation, result.Diagnostics())
+	}
+	if got := countCode(result, CodeStackRecursion); got != 0 {
+		t.Fatalf("pure tail cycle must not be a stack-recursion error, got %d", got)
+	}
+}
+
 // A self call whose arguments also self-call is not loop-lowerable: the inner
 // call consumes a frame.
 func TestSelfCallInArgumentIsStackRecursion(t *testing.T) {

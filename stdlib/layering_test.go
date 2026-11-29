@@ -170,6 +170,7 @@ var packagePlacements = map[string]placement{
 	// are contracts too, but they are port paths without a package
 	// (portPaths below).
 	"process": {layerService, freestanding},
+	"bufio":   {layerService, freestanding},
 	"stream":  {layerService, freestanding},
 	// sync is the pure step machine of the blocking primitives, over the
 	// atomic builtins; syncnative and syncsim park and wake for it.
@@ -586,7 +587,7 @@ func TestLayeringSharedFragmentsAreDeclared(t *testing.T) {
 				t.Errorf("shared fragment %s: package %s contains it = %v, recorded = %v", file, name, has, allowed[name])
 			}
 		}
-		if count := strings.Count(Source, marker); count != 1 {
+		if count := strings.Count(FlatSource(), marker); count != 1 {
 			t.Errorf("the flat prelude contains shared fragment %s %d times, want exactly once", file, count)
 		}
 	}

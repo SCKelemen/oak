@@ -183,6 +183,66 @@ def replayed (marked : Literal → Bool) : Trail → Replay
   | (u, some r) :: rest => if marked u then (u, r) :: replayed marked rest else replayed marked rest
   | (_, none) :: rest => replayed marked rest
 
+/-- The backward root-trail pass in conflict analysis. An antecedent names
+the assigned literal of a variable used in the reason. A marked implied
+literal brings its antecedents into the set for the rest of the walk. -/
+def closeRootMarks (antecedent : Nat → Literal → Bool) (seed : Literal → Bool) :
+    Trail → Literal → Bool
+  | [] => seed
+  | (u, reason) :: tail =>
+    let marked := closeRootMarks antecedent seed tail
+    match reason with
+    | none => marked
+    | some r => if marked u then fun v => marked v || antecedent r v else marked
+
+theorem closeRootMarks_unmarked (antecedent : Nat → Literal → Bool)
+    (marked : Literal → Bool) (root : Trail)
+    (unmarked : ∀ u r, (u, some r) ∈ root → marked u = false) :
+    closeRootMarks antecedent marked root = marked := by
+  induction root with
+  | nil => rfl
+  | cons entry tail ih =>
+    obtain ⟨u, reason⟩ := entry
+    have ht := ih (fun v r h => unmarked v r (List.mem_cons_of_mem _ h))
+    cases reason with
+    | none => exact ht
+    | some r =>
+      have hu := unmarked u r List.mem_cons_self
+      simp [closeRootMarks, ht, hu]
+
+/-- Skipping an unmarked root prefix preserves the entire replay, including
+the order of non-root hints. -/
+theorem replayed_skip_unmarked_prefix (marked : Literal → Bool) (root rest : Trail)
+    (unmarked : ∀ u r, (u, some r) ∈ root → marked u = false) :
+    replayed marked (root ++ rest) = replayed marked rest := by
+  induction root with
+  | nil => rfl
+  | cons entry tail ih =>
+    obtain ⟨u, reason⟩ := entry
+    have tailUnmarked : ∀ v r, (v, some r) ∈ tail → marked v = false :=
+      fun v r h => unmarked v r (List.mem_cons_of_mem _ h)
+    cases reason with
+    | none => exact ih tailUnmarked
+    | some r =>
+      have hu := unmarked u r List.mem_cons_self
+      simpa [replayed, hu] using ih tailUnmarked
+
+/-- Prepending the marked reasons encountered from newest to oldest emits
+the same sequence as replaying the current level in trail order. -/
+theorem replayed_reverse_walk (marked : Literal → Bool) (trail : Trail) (later : Replay) :
+    trail.reverse.foldl (fun acc (u, reason) =>
+      match reason with
+      | some r => if marked u then (u, r) :: acc else acc
+      | none => acc) later = replayed marked trail ++ later := by
+  induction trail with
+  | nil => rfl
+  | cons entry tail ih =>
+    obtain ⟨u, reason⟩ := entry
+    cases reason with
+    | none => simpa [List.reverse_cons, List.foldl_append, replayed] using ih
+    | some r =>
+      cases h : marked u <;> simp [List.reverse_cons, List.foldl_append, replayed, h, ih]
+
 /-- The frontier the marks describe: every literal of a replayed reason
 other than the implied one is kept (in the learned clause, seen mark 1)
 or is the negation of a marked implied literal (seen marks 2 and 3),

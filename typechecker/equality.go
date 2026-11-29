@@ -217,6 +217,21 @@ func (tc *TypeChecker) RecordFields(name string) ([]string, map[string]Type, boo
 	return record.Order, record.Fields, true
 }
 
+// HasNaturalStructLayout reports whether a named struct uses declaration order
+// and natural alignment throughout its own fields.
+func (tc *TypeChecker) HasNaturalStructLayout(name string) bool {
+	shape, ok := tc.recordDeclaration(name)
+	if !ok || shape.Layout != nil || shape.Token.TokenKind != token.STRUCT {
+		return false
+	}
+	for _, field := range shape.FieldOrder {
+		if field.Align != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // ScalarViewLayout gives the interpreter the checked physical field order
 // and the u32 extent multiplier for this view_as call.
 func (tc *TypeChecker) ScalarViewLayout(call *ast.InvocationExpression) ([]string, int64) {

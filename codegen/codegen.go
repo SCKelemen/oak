@@ -138,6 +138,9 @@ type CodeGenerator struct {
 	// nothing: a guarded match arm there ends in `return;`, since its body
 	// returns no value to stop at (emitMatchReturn).
 	returnsVoid bool
+	// bitsGatesEmitted records that the `bits` realization gates
+	// (codegen/bits_realization.go) precede the functions that test them.
+	bitsGatesEmitted bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
 	// frame. trampolineMember maps a member to its group key; tailGroup maps
@@ -273,6 +276,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.recordLayouts = make(map[string]semir.Representation)
 	cg.fieldAccessors = make(map[string]*ast.FieldAccessorExpression)
 	cg.globalErrors = nil
+	cg.bitsGatesEmitted = false
 
 	// Extract package name from program
 	for _, stmt := range program.Statements {
@@ -1197,6 +1201,15 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		}
 		return
 	}
+	// An operation of the standard library `bits` package with a proved
+	// builtin form (codegen/bits_realization.go): the family gates precede
+	// the first such definition, outside any lane condition, so every
+	// later definition sees them.
+	bitsBuiltin, hasBitsBuiltin := bitsRealizationFor(fn, func(name string) *ast.FunctionStatement { return cg.programFunctions[name] })
+	if hasBitsBuiltin && !cg.bitsGatesEmitted {
+		cg.bitsGatesEmitted = true
+		cg.writeRaw(bitsRealizationGates)
+	}
 	if cg.beginNativeFallback(fn) {
 		defer cg.write("#endif\n")
 	}
@@ -1333,6 +1346,12 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		return
 	}
 
+	// The builtin form where its gate holds, the Oak body otherwise
+	// (docs/spec/74-bits.md section 3).
+	if hasBitsBuiltin {
+		cg.emitBitsRealizationOpen(bitsBuiltin, returnType)
+	}
+
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.
@@ -1351,6 +1370,9 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if lowered {
 		cg.write("  }\n")
 		cg.tailLoopFunction = nil
+	}
+	if hasBitsBuiltin {
+		cg.emitBitsRealizationClose()
 	}
 
 	cg.indentLevel--
@@ -2445,7 +2467,9 @@ func (cg *CodeGenerator) emitAsmUnits() {
 		if _, isRealization := cg.realizationFeature[fn.Name]; isRealization {
 			fn.Inert = true
 		}
-		cg.write(asm.EmitC(fn, cg.cFunctionName(fn.Name), cg.AsmSymbol))
+		cg.write(asm.EmitCWithTables(fn, cg.cFunctionName(fn.Name), cg.AsmSymbol, func(symbol string) string {
+			return cg.globalSymbol(asm.TableName(symbol))
+		}))
 	}
 }
 

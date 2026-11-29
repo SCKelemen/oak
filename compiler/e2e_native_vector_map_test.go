@@ -31,8 +31,9 @@ add_k: (dst: [*]u32, a: []u32, k: u32) -> () {
 }
 
 bump: (v: [*]u32, k: u32) -> () {
+  n: u32 = len(v)
   i: u32 = u32(0)
-  while i < len(v) {
+  while i < n {
     v[i] = (v[i] ^ k) + u32(1)
     i = i + u32(1)
   }

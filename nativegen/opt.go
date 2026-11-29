@@ -333,7 +333,7 @@ func Transforms() []opt.Transform {
 			reqs:     []opt.Requirement{opt.Require(opt.Prop(FactAssociative), opt.ProvedKernel)},
 			arches:   arm64Only,
 			applied:  func(l Lane) bool { return l.VectorReductions },
-			eligible: func(l Lane) bool { return l.LoopRewrites.VectorReduction },
+			eligible: func(l Lane) bool { return !l.NoSIMD && l.LoopRewrites.VectorReduction },
 			apply:    func(l Lane) Lane { l.VectorReductions = true; return l },
 			fired:    Vectorized,
 		},
@@ -353,7 +353,7 @@ func Transforms() []opt.Transform {
 			name: TransformVectorMaps, phase: opt.PhaseLoop, proof: opt.LawLicensed,
 			arches:   arm64Only,
 			applied:  func(l Lane) bool { return l.VectorMaps },
-			eligible: func(l Lane) bool { return l.LoopRewrites.VectorMap },
+			eligible: func(l Lane) bool { return !l.NoSIMD && l.LoopRewrites.VectorMap },
 			apply:    func(l Lane) Lane { l.VectorMaps = true; return l },
 			fired:    VectorizedMaps,
 		},
@@ -364,7 +364,7 @@ func Transforms() []opt.Transform {
 			name: TransformUnrollMaps, phase: opt.PhaseLoop, proof: opt.LawLicensed,
 			arches:   arm64Only,
 			applied:  func(l Lane) bool { return l.UnrollVectorMaps },
-			eligible: func(l Lane) bool { return l.LoopRewrites.VectorMap },
+			eligible: func(l Lane) bool { return !l.NoSIMD && l.LoopRewrites.VectorMap },
 			apply:    func(l Lane) Lane { l.UnrollVectorMaps = true; return l },
 			fired:    UnrolledMaps,
 		},
@@ -375,10 +375,11 @@ func Transforms() []opt.Transform {
 			// in order, so no law of the element type and no fact of the
 			// body is required, and a float accumulator rounds as before.
 			name: TransformVectorLanes, phase: opt.PhaseLoop, proof: opt.LawLicensed,
-			arches:  arm64Only,
-			applied: func(l Lane) bool { return l.VectorLanes },
-			apply:   func(l Lane) Lane { l.VectorLanes = true; return l },
-			fired:   VectorizedLanes,
+			arches:   arm64Only,
+			applied:  func(l Lane) bool { return l.VectorLanes },
+			eligible: func(l Lane) bool { return !l.NoSIMD },
+			apply:    func(l Lane) Lane { l.VectorLanes = true; return l },
+			fired:    VectorizedLanes,
 		},
 		&laneTransform{
 			// Constant-trip unrolling (nativegen/unroll_constant.go): a loop
@@ -418,7 +419,7 @@ func Transforms() []opt.Transform {
 			name: TransformVectorFolds, phase: opt.PhaseLoop, proof: opt.LawLicensed,
 			arches:   arm64Only,
 			applied:  func(l Lane) bool { return l.VectorFolds },
-			eligible: func(l Lane) bool { return l.LoopRewrites.VectorFold },
+			eligible: func(l Lane) bool { return !l.NoSIMD && l.LoopRewrites.VectorFold },
 			apply:    func(l Lane) Lane { l.VectorFolds = true; return l },
 			fired:    VectorizedFolds,
 		},
@@ -430,7 +431,7 @@ func Transforms() []opt.Transform {
 			name: TransformUnrollFolds, phase: opt.PhaseLoop, proof: opt.LawLicensed,
 			arches:   arm64Only,
 			applied:  func(l Lane) bool { return l.UnrollVectorFolds },
-			eligible: func(l Lane) bool { return l.LoopRewrites.VectorFold },
+			eligible: func(l Lane) bool { return !l.NoSIMD && l.LoopRewrites.VectorFold },
 			apply:    func(l Lane) Lane { l.UnrollVectorFolds = true; return l },
 			fired:    UnrolledFolds,
 		},
@@ -463,10 +464,11 @@ func Transforms() []opt.Transform {
 			// call only when live after it, instead of sixteen-byte slots;
 			// the checker and the verifier decide.
 			name: TransformVectorHomes, phase: opt.PhaseMachine, proof: opt.Mechanical,
-			arches:  arm64Only,
-			applied: func(l Lane) bool { return l.VectorHomes },
-			apply:   func(l Lane) Lane { l.VectorHomes = true; return l },
-			fired:   func(fn *asm.Function) int { return VectorHomes(fn) + LeafVectorHomes(fn) },
+			arches:   arm64Only,
+			applied:  func(l Lane) bool { return l.VectorHomes },
+			eligible: func(l Lane) bool { return !l.NoSIMD },
+			apply:    func(l Lane) Lane { l.VectorHomes = true; return l },
+			fired:    func(fn *asm.Function) int { return VectorHomes(fn) + LeafVectorHomes(fn) },
 		},
 		&gatedTransform{laneTransform: laneTransform{
 			// Selected literal-index u32/u64 array elements live in
@@ -651,10 +653,11 @@ func Transforms() []opt.Transform {
 			// This is a new gated candidate, not more authority for the
 			// earlier load-only vecBlocksTransform.
 			name: TransformVectorAddresses, phase: opt.PhaseMachine, proof: opt.Mechanical,
-			arches:  arm64Only,
-			applied: func(l Lane) bool { return l.ShareVectorAddresses },
-			apply:   func(l Lane) Lane { l.ShareVectorAddresses = true; return l },
-			fired:   SharedVectorAddresses,
+			arches:   arm64Only,
+			applied:  func(l Lane) bool { return l.ShareVectorAddresses },
+			eligible: func(l Lane) bool { return !l.NoSIMD },
+			apply:    func(l Lane) Lane { l.ShareVectorAddresses = true; return l },
+			fired:    SharedVectorAddresses,
 		}},
 	}
 }
@@ -710,10 +713,11 @@ var vecBlocksTransform = &laneTransform{
 	// register for each — machine shape only, judged by the checker and
 	// the verifier.
 	name: TransformVecBlocks, phase: opt.PhaseMachine, proof: opt.Mechanical,
-	arches:  arm64Only,
-	applied: func(l Lane) bool { return l.VectorBlocks },
-	apply:   func(l Lane) Lane { l.VectorBlocks = true; return l },
-	fired:   FusedVectorBlocks,
+	arches:   arm64Only,
+	applied:  func(l Lane) bool { return l.VectorBlocks },
+	eligible: func(l Lane) bool { return !l.NoSIMD },
+	apply:    func(l Lane) Lane { l.VectorBlocks = true; return l },
+	fired:    FusedVectorBlocks,
 }
 
 // Registry is the lane's transform registry.

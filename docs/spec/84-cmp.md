@@ -34,8 +34,8 @@ pub is_not_equal: (o: Ordering): Bool
 
 // Machine integers of one type.
 pub compare[T]: (a: T, b: T): Ordering
-pub minimum[T]: (a: T, b: T): T
-pub maximum[T]: (a: T, b: T): T
+pub min[T]: (a: T, b: T): T
+pub max[T]: (a: T, b: T): T
 pub clamp[T]: (x: T, low: T, high: T): T
 
 // Floating point: the total order, by explicit name.
@@ -85,13 +85,13 @@ type's own: unsigned for `u8`..`u64` and `u128`, two's-complement signed for
 `i8`..`i64` (`20-types.md` section 11). Mixed signedness is rejected by the
 operand rule of `<`, as it is everywhere.
 
-`minimum(a, b)` and `maximum(a, b)` return the lesser and the greater operand.
+`min(a, b)` and `max(a, b)` return the lesser and the greater operand.
 Equal machine integers are indistinguishable, so there is no tie rule to
-state. Both are commutative, associative, and idempotent, `minimum <= maximum`,
-and each absorbs the other: `maximum(a, minimum(a, b)) == a` and
-`minimum(a, maximum(a, b)) == a`.
+state. Both are commutative, associative, and idempotent, `min <= max`,
+and each absorbs the other: `max(a, min(a, b)) == a` and
+`min(a, max(a, b)) == a`.
 
-`clamp(x, low, high)` is `minimum(maximum(x, low), high)` for every argument.
+`clamp(x, low, high)` is `min(max(x, low), high)` for every argument.
 When `low <= high` the result lies in `[low, high]` and an `x` already in range
 is returned unchanged. When `low > high` the bounds are inverted and the
 result is `high`; this is a defined value, not a trap, because the package is
@@ -125,12 +125,14 @@ any accepted call.
 
 ### 3.2 Names
 
-The package says `minimum` and `maximum`, not `min` and `max`. `min`, `max`,
+The integer extrema are `cmp.min` and `cmp.max`. The bare names `min`, `max`,
 and `abs` are the floating-point intrinsics of `20-types.md` section 11.3.5
 (IEEE 754-2019 `minimum`/`maximum`, NaN-propagating, `-0.0` below `+0.0`), and
-a program keeps using them beside this package. The two families do not
-overlap: the intrinsics accept only floats, and `cmp.minimum`/`cmp.maximum`
-accept only integers.
+a program keeps using them beside this package: `import("cmp")` binds only the
+name `cmp` (`83-modules.md` section 3.4), and `cmp` is not part of the flat
+`import(std)` view, so no bare `min` or `max` names a member of this package.
+The two families do not overlap: the intrinsics accept only floats, and
+`cmp.min`/`cmp.max` accept only integers.
 
 ## 4. Floating point
 
@@ -172,7 +174,7 @@ operand is NaN. `-0.0` and `+0.0` are `Some(Equal)`. `None` is ordinary
 absence (`75-standard-library.md` section 8): the operands are unordered, and
 nothing failed.
 
-There is no float `minimum`, `maximum`, or `clamp` in this package. The
+There is no float `min`, `max`, or `clamp` in this package. The
 intrinsics `min`, `max`, `min_num`, and `max_num` already fix the two IEEE
 policies for a NaN operand, and a caller wanting the total-order extremum
 selects by `total_*`.
@@ -220,7 +222,7 @@ leaves no `Ordering` value behind:
 | `cmp.compare(a, b)` | `cmp; mov; cinc; csel` |
 | `cmp.sign(cmp.compare(a, b))` | `cmp; cset; csinv` |
 | `cmp.is_less(cmp.compare(a, b))` | `cmp; cset` |
-| `cmp.minimum(a, b)`, `cmp.maximum(a, b)` | `cmp; csel` |
+| `cmp.min(a, b)`, `cmp.max(a, b)` | `cmp; csel` |
 | `cmp.clamp(x, low, high)` | `cmp; csel; cmp; csel` |
 | `cmp.compare(a, b) ?` with three constant arms | `cmp; csel; csel`, after loading the constants |
 | `cmp.is_less(cmp.total_f64(a, b))` | two `fmov; eor; cmp; csel` keys, then `cmp; cset` |
@@ -235,7 +237,7 @@ None is needed for the present operations.
 ## 8. Native backend
 
 The native backend lowers every function of the package and proves each
-lowering equal to its Oak body. `minimum`, `maximum`, and `clamp` lower to
+lowering equal to its Oak body. `min`, `max`, and `clamp` lower to
 `cmp; csel`. `compare` and the `Ordering` matches do not yet: the backend
 materializes the `Ordering` through a frame slot, selects its tag by
 conditional branches, and does not inline `compare` into a consuming match.
@@ -271,8 +273,8 @@ backend work, not a change to this contract.
   every fuel: `reverse` is an involution; `then` is associative with `Equal`
   as two-sided identity; for each of the eight integer types, `compare` is
   reflexive, `Equal` exactly at equality, `Less` exactly at `<`, the reverse
-  of the swapped comparison, antisymmetric, transitive, and total; `minimum`
-  and `maximum` are commutative, associative, idempotent, bounds that are
+  of the swapped comparison, antisymmetric, transitive, and total; `min`
+  and `max` are commutative, associative, idempotent, bounds that are
   operands, ordered, and mutually absorbing; `clamp` is the minimum of the
   maximum, lies in ordered bounds, fixes values in range, is idempotent, and
   returns `high` for inverted bounds. For the float total order over 32- and
@@ -281,6 +283,10 @@ backend work, not a change to this contract.
   antisymmetric, transitive, and total, and lifts these to `total_f32` and
   `total_f64` through `toBits`; for binary32 it proves agreement with the
   `Oak.FloatBits` model of totalOrder and refinement of IEEE `<`.
+  The integer and total-order theorems decided over bit vectors use
+  `bv_decide` and so rest on its native-evaluation axiom; the `Ordering`
+  algebra and the closed forms of `min` and `max` use only Lean's standard
+  axioms.
   `spec/oak/stdlib_cmp/main.oak` states 56 of these laws as Oak theorems over
   the library itself, decided for every operand by the compiler's decider,
   including the 64-bit float order, its agreement with the `total_order`

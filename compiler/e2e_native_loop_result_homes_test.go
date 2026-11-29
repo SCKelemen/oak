@@ -234,8 +234,14 @@ func TestE2ENativeLoopResultHomes(t *testing.T) {
 		}
 	}
 	verdict := model.NativeVerdicts["cached"]
-	if !selected || (verdict.Kind != asm.VerdictProven && verdict.Kind != asm.VerdictWitnessed) {
-		t.Fatalf("cached result-home candidate: selected=%v verdict=%s (%s)", selected, verdict.Kind, verdict.Message)
+	if verdict.Kind != asm.VerdictProven && verdict.Kind != asm.VerdictWitnessed {
+		t.Fatalf("cached verdict=%s (%s), want proven or witnessed", verdict.Kind, verdict.Message)
+	}
+	// Only a proven verdict authorizes shipping a transformed body
+	// (docs/spec/90-backend.md §16 rule 3); a witness-checked candidate must
+	// fall back to the plain lowering.
+	if verdict.Kind == asm.VerdictWitnessed && selected {
+		t.Fatalf("unproved loop-result-homes candidate shipped on %s (%s)", verdict.Kind, verdict.Message)
 	}
 	_, native, abnormal := buildAndRunFrom(t, "loop_result_homes", nativeComp)
 	_, viaC, abnormalC := buildAndRunFrom(t, "loop_result_homes_c", comp)

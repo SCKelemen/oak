@@ -31,7 +31,10 @@ Use `import("net")` for IP values, typed socket endpoints, CIDR prefixes, and na
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
 `net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
-[Build instructions and examples](../lib/net/README.md)
+The public Oak sources for these imports live here. For changes to sockets,
+TLS, or other host-backed operations, look in `lib/net/native`, where the Go
+implementation is built into `liboaknet.a`.
+[Oak network packages](net/) · [Native build and examples](../lib/net/README.md)
 
 ## Paths, URLs and patterns
 
@@ -632,6 +635,60 @@ last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) 
   | .Err(reason) => .Err(reason)
 ```
 
+## Buffered lines (`import("bufio")`)
+
+To read from a stream, declare a zero-initialized `[1]bufio.LineReader[8192]`
+and call `bufio.next_line(span(&reader), read)` in a loop. The named `read`
+function takes a writable byte span and returns a `stream.Transfer`. The
+reader uses the storage you provide. A token is a range into that storage.
+
+| Result | Caller action |
+| --- | --- |
+| `.Token(line)` | Bind `data: []u8 = view(&reader[0].data)` and use `data[line.start:line.end]` before advancing the reader. |
+| `.End` | Finish. Further calls return `.End` without reading the source. |
+| `.Stopped(t)` | Inspect the stream status and cause. Complete buffered lines have been returned. Calling again resumes the partial line. |
+| `.NeedSpace(n)` | The pending line fills all `n` bytes. Apply a line-length limit or move to a larger reader with `bufio.move_reader(span(&reader), span(&larger))` and continue there. |
+
+Choose a positive buffer capacity that includes the delimiter. A final line that exactly fills the
+buffer fits if its transfer also reports EOF. A source that reports EOF on
+a subsequent read needs one more byte of room.
+
+A program that owns its file descriptor, event loop or simulated source can
+drive refills itself. Call `bufio.poll_line(span(&reader))`. On `.Fill(at)`,
+read into the tail of `reader[0].data` starting at `at`, then call
+`bufio.supply(span(&reader), transfer)` once and poll again. On `.Line(r)`,
+handle `r` using the table above.
+[Read lines from stdin](../examples/text/readlines/main.oak) · [Drive a simulated source](../examples/text/bufio_reader_test.oak)
+
+For bytes already in memory, use `bufio.split_line(bytes, at_eof)`. It
+accepts arbitrary bytes, including NUL and invalid UTF-8. The caller
+owns the buffer and chooses how much of a pending line to retain. The splitter
+performs no allocation or copying.
+
+| Result | Caller action |
+| --- | --- |
+| `.Token(line)` | Read `bytes[0:line.end]`, consume `line.advance` bytes, then call `split_line` on the remainder. |
+| `.NeedMore(cursor)` | Retain the whole pending prefix, append new bytes, and call `bufio.resume_line(bytes, cursor, at_eof)`. The cursor skips the bytes already checked. |
+| `.End` | The final buffer is empty and all lines have been consumed. |
+
+LF ends a line. One CR immediately before LF or at the end of the final
+unterminated line is stripped. Adjacent LFs yield empty tokens. An LF at the
+end of input consumes the last line. Empty nonfinal reads leave a pending line
+open. A cursor stays valid when its retained prefix moves to a new allocation.
+Begin with `split_line` whenever you replace or discard that prefix.
+[Go ScanLines](https://pkg.go.dev/bufio#ScanLines)
+
+The compiled example splits a CRLF pair across reads and handles a line longer
+than 64 KiB. Run the generated short-read schedules or the fuzzer with a seed
+to reproduce a failure. [Oak tests](../examples/text/bufio_test.oak)
+
+```sh
+oak run examples/text/readlines < input.log
+oak test --run '^(Test|Property)Bufio' examples/text
+oak test --sim '^SimBufio' --seed 42 --runs 500 examples/text
+oak test --fuzz '^FuzzBufio' --seed 42 --runs 2000 examples/text
+```
+
 ## UTF-8 validation (`import("utf8")`)
 
 `utf8.valid(bytes: []u8): Bool` is the well-formedness predicate of Unicode
@@ -745,8 +802,8 @@ its operations; it depends on the core only and allocates nothing.
 | Function | Result |
 | --- | --- |
 | `cmp.compare(a, b)` | `Ordering` of two machine integers of one type; generic, instantiated per type |
-| `cmp.minimum(a, b)`, `cmp.maximum(a, b)` | The lesser and the greater machine integer |
-| `cmp.clamp(x, low, high)` | `minimum(maximum(x, low), high)`; total, and `high` when the bounds are inverted |
+| `cmp.min(a, b)`, `cmp.max(a, b)` | The lesser and the greater machine integer |
+| `cmp.clamp(x, low, high)` | `min(max(x, low), high)`; total, and `high` when the bounds are inverted |
 | `cmp.reverse(o)` | Exchanges `Less` and `Greater` |
 | `cmp.then(first, second)` | Lexicographic composition: `second` when `first` is `Equal` |
 | `cmp.sign(o)` | -1, 0, or 1 as `i32` |
@@ -768,9 +825,9 @@ newer: (a: Version, b: Version): Bool =
 The integer operations reject `f32` and `f64` operands at compile time: under
 `<` a NaN has no `Ordering`, so a float comparison names its order,
 `total_*` or `partial_*`. The float intrinsics `min`, `max`, and `abs` are
-unchanged beside the package, which is why its integer operations are spelled
-`minimum` and `maximum`. `cmp` is a qualified package only; it is not part of
-`import(std)`. The normative contract, emitted-instruction shapes, and proof
+unchanged beside the package: its integer `cmp.min` and `cmp.max` are reached
+only through the qualifier. `cmp` is a qualified package only; it is not part
+of `import(std)`. The normative contract, emitted-instruction shapes, and proof
 status are in `docs/spec/84-cmp.md`.
 
 ## Bounded bitsets (`import("bitset")`)

@@ -59,20 +59,19 @@ pub compare[T]: (a: T, b: T): Ordering {
   a < b ? .Less | (a == b ? .Equal | .Greater)
 }
 
-// Named minimum and maximum, not min and max: those are the float intrinsics
-// of docs/spec/20-types.md section 11.3.5 and stay available beside this
-// package.
-pub minimum[T]: (a: T, b: T): T {
+// A bare min or max is still the float intrinsic of docs/spec/20-types.md
+// section 11.3.5: a qualified import binds only the name cmp.
+pub min[T]: (a: T, b: T): T {
   zero: T = 0
   b < a ? b | a
 }
 
-pub maximum[T]: (a: T, b: T): T {
+pub max[T]: (a: T, b: T): T {
   zero: T = 0
   a < b ? b | a
 }
 
-// clamp(x, low, high) is minimum(maximum(x, low), high), total for every
+// clamp(x, low, high) is min(max(x, low), high), total for every
 // argument: when low <= high the result lies in [low, high], and when
 // low > high it is high.
 pub clamp[T]: (x: T, low: T, high: T): T {
