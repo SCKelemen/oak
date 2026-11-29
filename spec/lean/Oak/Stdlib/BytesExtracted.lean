@@ -152,9 +152,14 @@ def move_within.loop2 (storage : Array UInt8) (dst : UInt32) (src : UInt32) (cou
 
 def move_within (storage : Array UInt8) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt8) := do
   let r1 ← range_fits (storage.size.toUInt32) dst count fuel
-  let r2 ← range_fits (storage.size.toUInt32) src count fuel
-  let valid : Bool := (r1 && r2)
-  let (r3, storage) ← (
+  let r2 ← (
+    if r1 then (do
+      let r3 ← range_fits (storage.size.toUInt32) src count fuel
+      pure r3)
+    else (do
+      pure false))
+  let valid : Bool := r2
+  let (r4, storage) ← (
     if valid then (do
       let storage ← (if (decide (dst > src)) then (do
           let remaining : UInt32 := count
@@ -167,7 +172,7 @@ def move_within (storage : Array UInt8) (dst : UInt32) (src : UInt32) (count : U
       pure ((Result_u32_RangeError.Ok count), storage))
     else (do
       pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), storage)))
-  pure (r3, storage)
+  pure (r4, storage)
 
 def order.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none

@@ -155,18 +155,38 @@ def copy_begin (limit : UInt64) (fuel : Nat) : Option (Copy) := do
   pure ({ limit := limit, taken := (0 : UInt64), given := (0 : UInt64), lo := (0 : UInt32), hi := (0 : UInt32), source := Status.Ready, source_cause := (0 : Int32), sink := Status.Ready, sink_cause := (0 : Int32) } : Copy)
 
 def copy_writes (c : Copy) (fuel : Nat) : Option (Bool) := do
-  let r1 ← is_ready c.sink fuel
-  pure ((decide (c.lo < c.hi)) && r1)
+  let r1 ← (
+    if (decide (c.lo < c.hi)) then (do
+      let r2 ← is_ready c.sink fuel
+      pure r2)
+    else (do
+      pure false))
+  pure r1
 
 def copy_reads (c : Copy) (fuel : Nat) : Option (Bool) := do
-  let r1 ← is_ready c.sink fuel
-  let r2 ← is_ready c.source fuel
-  pure ((((c.lo == c.hi) && r1) && r2) && (decide (c.taken < c.limit)))
+  let r1 ← (
+    if (c.lo == c.hi) then (do
+      let r2 ← is_ready c.sink fuel
+      pure r2)
+    else (do
+      pure false))
+  let r3 ← (
+    if r1 then (do
+      let r4 ← is_ready c.source fuel
+      pure r4)
+    else (do
+      pure false))
+  pure (r3 && (decide (c.taken < c.limit)))
 
 def copy_active (c : Copy) (fuel : Nat) : Option (Bool) := do
   let r1 ← copy_writes c fuel
-  let r2 ← copy_reads c fuel
-  pure (r1 || r2)
+  let r2 ← (
+    if r1 then (do
+      pure true)
+    else (do
+      let r3 ← copy_reads c fuel
+      pure r3))
+  pure r2
 
 def copy_request (c : Copy) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
   let left : UInt64 := (c.limit - c.taken)

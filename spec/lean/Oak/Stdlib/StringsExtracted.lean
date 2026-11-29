@@ -1116,10 +1116,15 @@ def text_has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Op
 def text_find_from.loop1 (src : Array UInt8) (needle : Array UInt8) (found : Bool) (at_ : UInt32) : Nat → Option (Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r1 ← range_fits (src.size.toUInt32) at_ (needle.size.toUInt32) fuel
-    if ((!found) && r1) then do
-      let r2 ← text_match_at src needle at_ fuel
-      let found := r2
+    let r1 ← (
+      if (!found) then (do
+        let r2 ← range_fits (src.size.toUInt32) at_ (needle.size.toUInt32) fuel
+        pure r2)
+      else (do
+        pure false))
+    if r1 then do
+      let r3 ← text_match_at src needle at_ fuel
+      let found := r3
       let at_ ← (if (!found) then (do
           let at_ := (at_ + (1 : UInt32))
           pure at_)
