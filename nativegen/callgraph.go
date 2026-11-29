@@ -274,6 +274,31 @@ func (g *CallGraph) MutualGroups() map[string][]string {
 	return groups
 }
 
+// SiblingTargets includes the members of each recursive group and direct
+// entry wrappers whose entire result is a call to one member. A singleton
+// names an entry target, never a recursive component.
+func (g *CallGraph) SiblingTargets() map[string][]string {
+	targets := g.MutualGroups()
+	for name, node := range g.Nodes {
+		if len(targets[name]) != 0 {
+			continue
+		}
+		body := node.Fn.Body
+		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil && len(block.Block.Statements) == 1 {
+			body = block.Result()
+		}
+		call, ok := body.(*ast.InvocationExpression)
+		if !ok || call.ResolvedMethod != "" {
+			continue
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if ok && len(targets[id.Value]) > 1 {
+			targets[name] = []string{id.Value}
+		}
+	}
+	return targets
+}
+
 // Recursive reports the functions in a cycle of the graph.
 func (g *CallGraph) Recursive() map[string]bool {
 	out := map[string]bool{}

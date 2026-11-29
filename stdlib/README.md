@@ -26,7 +26,7 @@ declaration of the same ordering type.
 
 ## Networking
 
-Use `import("net")` for IP values, CIDR prefixes, host/port formatting, and name resolution,
+Use `import("net")` for IP values, typed socket endpoints, CIDR prefixes, and name resolution,
 `import("net/http")` for HTTP clients and servers, and
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
@@ -2300,6 +2300,53 @@ server agrees with it), through the discrete-event simulator with client
 crashes and restarts driving the source from `SimClock`, and as typed
 command histories. `testrunner/timesim_example_test.go` runs it under the
 Go suite; `.github/workflows/testing.yml` runs it with `oak test`.
+
+
+## `testing/laws`: ready-made test properties (`import("testing/laws")`)
+
+`stdlib/testing/laws.oak` (`docs/spec/111-test-properties.md` sections 3 and
+4). One generic `law_*` function per property, operands first, then the
+functions, then the invariant id; equality and order are arguments, so the
+laws apply to records as well as scalars. Functions and operations:
+`law_idempotent_by`, `law_involution`, `law_round_trip_by`,
+`law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
+`law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
+`law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
+Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
+`law_join_order`, `law_meet_order` (the induced order, the bound, the least or
+greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,
+`law_bounded_lattice`, `law_lattice` (with absorption),
+`law_distributive_lattice`. Case analysis: `law_exhaustive`, `law_exclusive`,
+`law_partition`, `law_classifies`, `law_machine_total`,
+`law_machine_deterministic`, and the whole-domain forms `law_exhaustive_all`,
+`law_exclusive_all`, `law_partition_all`, `law_classifies_all`. Recognizers:
+`law_sound`, `law_complete`, `law_decides`. Operations on a system under test
+(`step: ([*]S, C) -> u64`): `law_op_idempotent`, `law_op_commute`,
+`law_preserves`, `law_atomic`, `law_durable` with the crash point `Fuse`
+(`fuse_none`, `fuse_after`, `fuse_draw`, `fuse_step`), `law_converges`,
+`law_converges_exactly_once`, `law_inflationary`, `law_state_convergent`,
+`law_eventually_agree` (a liveness failure). A failure keeps the caller's id
+and records the trace event `laws.TRACE` with the law and clause codes.
+`examples/testing/laws` is the worked example, including `causal_frontier`
+and the `crdt` counters and registers held to the lattice and convergence
+laws; `testrunner/laws_example_test.go` breaks each instance in one place.
+
+## `testing/consistency`: consistency and isolation checkers (`import("testing/consistency")`)
+
+`stdlib/testing/consistency.oak` (`docs/spec/111-test-properties.md` sections
+5 to 8), over the `History` of `testing/simulation`. Order checkers against a
+sequential model `(u64, simulation.Op) -> Option[u64]`: `linearizable`,
+`sequential`, `serializable`, `strict_serializable`, and the general
+`check_order` — one memoized depth-first search whose precedence table is the
+only difference between them, with a caller-owned `[*]u64` memo and a step
+budget. Observation checkers over the set-observation workload (writes of
+kind `ADD` with unique ids, reads of kind `READ` returning the set observed):
+`reads_justified`, `read_your_writes`, `monotonic_reads`, `monotonic_writes`,
+`writes_follow_reads`, `consistent_prefix`, `causal`. Each returns a
+`Verdict { result, reason, op, other, steps }` whose result is `HOLDS`,
+`VIOLATION` or `UNKNOWN`; `check(v, id)` fails the test on anything but
+`HOLDS`, so an undecided history is never a pass. `examples/testing/consistency`
+has the classic anomalies and the differential properties.
 
 ## `timenative`: the operating system's clocks (`import("timenative")`)
 

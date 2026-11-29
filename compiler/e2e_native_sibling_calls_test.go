@@ -1,10 +1,14 @@
 package compiler
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/nativegen"
+	"github.com/SCKelemen/oak/target"
 )
 
 func TestE2ENativeSiblingTailCalls(t *testing.T) {
@@ -71,5 +75,41 @@ main(): i32 = i32_bits_u32(one(u32(1000001),u32(1),u32(2),u32(3),u32(4),u32(5),u
 	}
 	if _, code, abnormal := buildAndRunFrom(t, "stack_group", comp); abnormal || code != 42 {
 		t.Fatalf("exit=%d abnormal=%v", code, abnormal)
+	}
+}
+
+// The caller returning the cycle's result and both edges of the cycle must
+// survive verified-profile closure for each native executable format.
+func TestVerifiedScalarTailEntry(t *testing.T) {
+	source, err := os.ReadFile("testdata/syntax/functions/verified_tail_entry.exit42.oak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, osName := range []string{target.OSDarwin, target.OSLinux} {
+		t.Run(osName, func(t *testing.T) {
+			comp := New().WithTarget(target.Target{OS: osName, Arch: target.ArchArm64}).
+				WithSource("entry.oak", string(source)).WithVerifiedProfile()
+			model, err := comp.Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for member, peer := range map[string]string{"main": "right", "right": "left", "left": "right"} {
+				v := model.NativeVerdicts[member]
+				if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, []string{peer}) {
+					t.Fatalf("%s: got %+v, want a proof depending on %s", member, v, peer)
+				}
+			}
+			if _, err := comp.EmitExecutable().Get(); err != nil {
+				t.Fatal(err)
+			}
+			// The division may trap. The caller can still prove its entry
+			// transfer, but an unproven peer must hold the whole image back.
+			partial := strings.Replace(string(source), "= left(n, a, b)", "= left(n, a / b, b)", 1)
+			held := New().WithTarget(target.Target{OS: osName, Arch: target.ArchArm64}).
+				WithSource("partial.oak", partial).WithVerifiedProfile()
+			if _, err := held.EmitExecutable().Get(); err == nil || !strings.Contains(err.Error(), "main (via right)") {
+				t.Fatalf("expected the unproven peer to hold main back, got %v", err)
+			}
+		})
 	}
 }

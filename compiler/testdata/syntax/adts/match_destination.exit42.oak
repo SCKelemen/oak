@@ -1,0 +1,10 @@
+Choice: type = Value: i32 | Missing
+
+main: (): i32 {
+  item: Choice = .Value(i32(10))
+  n: i32 = item ? | .Value(n) => n | .Missing => i32(0)
+  n = item ? | .Value(n) => n + i32(1) | .Missing => i32(0)
+  m: i32 = true ? { m: i32 = i32(20); m } | i32(0)
+  k: i32 = item ? | .Value(v) => { item ? | .Value(k) => k + i32(1) | .Missing => v } | .Missing => i32(0)
+  n + m + k
+}
