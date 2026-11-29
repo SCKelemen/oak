@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Slash path splitting, 2026-11-29
+
+Median nanoseconds per `path_split` on an Apple M5 Max, across 31 runs with
+resident inputs. Oak and the C loop used Apple Clang 21 at `-O2`. The Go
+reference used Go 1.27.3. Each implementation checksummed the directory/file
+boundary for every path.
+
+| Input | Oak | Previous Oak loop | Go `path.Split` | Scalar C loop |
+| --- | ---: | ---: | ---: | ---: |
+| 65,536 short paths averaging 12.75 bytes | 2.35 ns | 2.52 ns | 2.86 ns | 1.91 ns |
+| 4,096 paths of 1,025 bytes | 19.78 ns | 243.41 ns | 241.76 ns | 203.86 ns |
+
+The long corpus puts a slash at the beginning, middle, or end, or leaves it
+absent, in equal proportions. The former scalar loop took 12.3 times as long
+as the new split on that corpus. Short-input timings varied across runs on the
+shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
+
 ## Reverse byte search, 2026-11-29
 
 Each benchmark searches approximately 4 MiB of resident records for a
