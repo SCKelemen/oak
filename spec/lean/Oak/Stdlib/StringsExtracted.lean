@@ -748,7 +748,16 @@ def utf8_to_utf32_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
   let r1 ← utf8_count src fuel
   pure r1
 
-def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (at_ < (src.size.toUInt32))) then do
+      let dst := dst.setIfInBounds at_.toNat ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+      let at_ := (at_ + (1 : UInt32))
+      utf8_to_utf32.loop1 dst src at_ fuel
+    else pure (dst, at_)
+
+def utf8_to_utf32.loop2 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
@@ -757,7 +766,7 @@ def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) 
       let dst := dst.setIfInBounds out.toNat item.value
       let out := (out + (1 : UInt32))
       let at_ := item.next
-      utf8_to_utf32.loop1 dst src at_ out fuel
+      utf8_to_utf32.loop2 dst src at_ out fuel
     else pure (dst, at_, out)
 
 def utf8_to_utf32 (dst : Array UInt32) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_TextError × Array UInt32) := do
@@ -774,10 +783,16 @@ def utf8_to_utf32 (dst : Array UInt32) (src : Array UInt8) (fuel : Nat) : Option
         if (decide (needed > (dst.size.toUInt32))) then (do
           pure ((Result_u32_TextError.Err TextError.DestinationTooSmall), dst))
         else (do
-          let at_ : UInt32 := (0 : UInt32)
-          let out : UInt32 := (0 : UInt32)
-          let (dst, at_, out) ← utf8_to_utf32.loop1 dst src at_ out fuel
-          pure ((Result_u32_TextError.Ok out), dst)))
+          let dst ← (if (needed == (src.size.toUInt32)) then (do
+              let at_ : UInt32 := (0 : UInt32)
+              let (dst, at_) ← utf8_to_utf32.loop1 dst src at_ fuel
+              pure dst)
+            else (do
+              let at_ : UInt32 := (0 : UInt32)
+              let out : UInt32 := (0 : UInt32)
+              let (dst, at_, out) ← utf8_to_utf32.loop2 dst src at_ out fuel
+              pure dst))
+          pure ((Result_u32_TextError.Ok needed), dst)))
       pure (r5, dst)))
   pure (r3, dst)
 

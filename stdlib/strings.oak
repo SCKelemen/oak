@@ -265,15 +265,24 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = utf8_validated_scalar(src, at)
-        dst[out] = item.value
-        out = out + u32(1)
-        at = item.next
+      // A validated UTF-8 view has one scalar per byte only for ASCII.
+      needed == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          dst[at] = u32(src[at])
+          at = at + u32(1)
+        }
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          dst[out] = item.value
+          out = out + u32(1)
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }

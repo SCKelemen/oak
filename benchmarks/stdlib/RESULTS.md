@@ -33,6 +33,12 @@ into all three writers. In a separate paired run, mixed UTF-16 unit conversion
 fell from 265 to 123 µs on macOS and measured 314 and 313 µs on Linux GCC.
 Direct Wasmtime fuel for this mixed conversion fell a further 0.6%.
 
+The UTF-32 writer also widens a validated all-ASCII view directly. Against the
+original revision, 128 KiB of ASCII took 299 to 10 µs on macOS and 155 to 38 µs
+on Linux. Wasmtime's deterministic fuel fell 69.5% for that conversion.
+All-emoji UTF-32 on Linux showed little change. Five additional paired trials
+ranged from 3% faster to 5% slower, with a median slowdown of about 2%.
+
 Reproduce the current ASCII and mixed workloads with the standard runner.
 Setup verifies every output code unit. The Go comparison validates UTF-8
 and encodes into a reusable destination of the same capacity.

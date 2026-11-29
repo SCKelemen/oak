@@ -301,5 +301,6 @@ inputs they write one unit or a surrogate pair per scalar.
 `Oak.Stdlib.Strings.utf8_to_utf16_write_spec` proves the full UTF-16 unit
 output and return count, including preservation of the destination suffix.
 `utf16_store_bytes_spec` proves the byte order and extent of each serialized
-unit. `utf8_to_utf32_write_spec` proves the complete UTF-32 output, count,
-and preserved suffix.
+unit. The UTF-32 converter widens bytes directly when the validated scalar
+count equals the byte length. `utf8_to_utf32_write_spec` proves its complete
+output, count, and preserved suffix on both conversion paths.
