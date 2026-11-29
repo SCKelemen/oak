@@ -1,0 +1,45 @@
+// A small system under test for the operation properties: a ledger of two
+// accounts whose commands carry a request id, so a retried command is
+// applied once.
+package main
+
+import(testing)
+
+// a and b are the balances, total is everything ever credited, and seen
+// is the set of request ids already applied.
+Ledger: type = struct { a: u32, b: u32, total: u32, seen: u64 }
+
+ledger_new: (): Ledger = Ledger { a: u32(0), b: u32(0), total: u32(0), seen: u64(0) }
+
+ledger_eq: (x: Ledger, y: Ledger): Bool = x.a == y.a && x.b == y.b && x.total == y.total && x.seen == y.seen
+
+// The application invariant: no balance exceeds what was credited, and
+// the balances add up to it.
+ledger_ok: (s: Ledger): Bool = s.a <= s.total && s.b <= s.total && s.a + s.b == s.total
+
+// A command is legal when its kind is known, its request id is below 64
+// and its amount below 256.
+ledger_legal: (c: TestCommand): Bool = c.kind <= u32(1) && c.target < u32(64) && c.value < u32(256)
+
+// Kind 0 credits `value` to account a; kind 1 transfers `value` from a to
+// b when a holds that much. `target` is the request id. The result is 1
+// when the request has been applied — now or by an earlier delivery — and
+// 0 when a transfer was refused for lack of funds.
+ledger_step: (s: [*]Ledger, c: TestCommand): u64 {
+  bit: u64 = u64(1) << u64(c.target)
+  (s[0].seen & bit) != u64(0) ? { u64(1) } | {
+    c.kind == u32(0) ? {
+      s[0].a = s[0].a + c.value
+      s[0].total = s[0].total + c.value
+      s[0].seen = s[0].seen | bit
+      u64(1)
+    } | {
+      s[0].a >= c.value ? {
+        s[0].a = s[0].a - c.value
+        s[0].b = s[0].b + c.value
+        s[0].seen = s[0].seen | bit
+        u64(1)
+      } | { u64(0) }
+    }
+  }
+}

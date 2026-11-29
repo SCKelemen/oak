@@ -1,0 +1,11 @@
+Slot: type = u16 where value < u16(4)
+Rec: type = struct { p: Slot, q: Slot }
+main: (): i32 {
+  recs: [1]Rec = [1]Rec{ Rec { p: 1, q: 2 } }
+  true ? {
+    rows: [*]Rec = span(&recs)
+    flat: [*]u16 = span_as[u16](rows)
+    flat[0] = 999
+  }
+  0
+}

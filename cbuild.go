@@ -87,7 +87,9 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	if err != nil {
 		return err
 	}
+	resume := phaseMark()
 	_, err = compileC(stdout, stderr, tgt, drv, code, object, inputs, binary)
+	resume()
 	return err
 }
 
@@ -194,6 +196,7 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 	if drv.Object {
 		flags = append(flags, "-c")
 	}
+	enterCCompile()
 	key := ""
 	// On macOS the debug map is a .dSYM bundle beside the executable,
 	// which the cache does not hold, so a debug build there compiles.
@@ -264,6 +267,7 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 // build-cache keys; "source" inputs are written into work first. On hosts
 // without frameworks a `framework` line is skipped with one note on notes.
 func linkArguments(tgt target.Target, inputs []compiler.LinkInput, work string, notes io.Writer) ([]string, string, error) {
+	enterLink()
 	inputs, err := compiler.ResolveSDKLinks(inputs, tgt)
 	if err != nil {
 		return nil, "", err

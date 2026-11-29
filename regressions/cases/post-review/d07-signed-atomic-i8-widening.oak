@@ -1,0 +1,20 @@
+// A signed atomic load widens by sign extension on the native lane: the
+// cell holds -16, so the load widened to i32 is -16 and the program exits
+// 42. Found after the review: `oak build --native` zero-extended the i8,
+// the program exited 7, and the validator reported the body proven.
+// finding: library-language-requests-2026-11 D7
+// roadmap: A15, B4
+// probe: language-asks/atomic-findings/native_signed_atomic_i8_widening.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+widen: (cells: [*]Atomic[i8]): i32 {
+  i32(atomic_load_relaxed(cells[0]))
+}
+
+main: (): i32 {
+  cells: [1]Atomic[i8]
+  atomic_store_relaxed(cells[0], -16)
+  widen(span(&cells)) == -16 ? 42 | 7
+}
