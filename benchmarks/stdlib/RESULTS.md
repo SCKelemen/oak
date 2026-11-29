@@ -1,5 +1,23 @@
 # Standard library benchmark results
 
+## Positioned memory transfers, 2026-11-29
+
+One operation reads a four-byte header and writes it into the record at the
+mirror position. The corpus holds 65,536 resident 61-byte records. The
+preflight checks every destination byte, including the 57 bytes around each
+header. Timings are median nanoseconds per read-and-write pair across 31
+runs on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+
+| Oak `read_at` and `write_at` | Go `bytes.Reader.ReadAt` and `copy` | Fixed-size C `memcpy` |
+| ---: | ---: | ---: |
+| 2.00 ns | 3.92 ns | 1.95 ns |
+
+The C reference knows the header fits at each offset. The Oak and Go callers
+check transfer success. All three returned the same checksum.
+[Raw samples and checksums](stream-positioned-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/positioned_headers --samples 31 --output /tmp/positioned.json`.
+
 ## Slash path splitting, 2026-11-29
 
 Median nanoseconds per `path_split` on an Apple M5 Max, across 31 runs with
