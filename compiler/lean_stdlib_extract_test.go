@@ -120,6 +120,7 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 `},
 	{name: "time", file: "TimeCalendarExtracted.lean", namespace: "Oak.Stdlib.Time", rootsFile: "time_calendar.oak", excludeRoots: []string{"offset_datetime_to_instant"}},
 	{name: "uuid", file: "UuidExtracted.lean", namespace: "Oak.Stdlib.Uuid", deps: []string{"random", "encoding"}},
+	{name: "probabilistic/filters", file: "ProbabilisticFiltersExtracted.lean", namespace: "Oak.Stdlib.ProbabilisticFilters"},
 	{name: "float", file: "FloatExtracted.lean", namespace: "Oak.Stdlib.Float"},
 	// Tensors as records over views (docs/spec/56-kernels.md section 8):
 	// the shape and stride arithmetic, transposition, and the row-major
@@ -136,6 +137,9 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "unicode", "strings"}},
 	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "unicode", "strings"}},
 	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "unicode", "strings"}},
+	// crdt: replicated data types over causal_frontier's version vectors;
+	// the laws are in Oak/Stdlib/Crdt*Laws.lean.
+	{name: "crdt", file: "CrdtExtracted.lean", namespace: "Oak.Stdlib.Crdt", deps: []string{"causal_frontier"}},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
@@ -146,6 +150,10 @@ sort_u32_lower_bound: (items: []u32, key: u32): u32 = sort_lower_bound[u32](item
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 `},
+	// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
+	// packages"). The packages keep their import(testing) line when
+	// flattened, so the extraction closes over the choice-tape draws.
+	{name: "testing/property", file: "TestingPropertyExtracted.lean", namespace: "Oak.Stdlib.TestingProperty", deps: []string{"sort"}, rootsFile: "testing/property.oak", excludeRoots: []string{"classify"}},
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.

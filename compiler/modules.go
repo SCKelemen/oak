@@ -106,11 +106,12 @@ const (
 	CodeGenericPackageArgument = "OAK-M0302"
 )
 
+var nativeEntrySuffixes = [...]string{asm.VectorEntrySuffix(asm.ArchArm64), asm.VectorEntrySuffix(asm.ArchRV64)}
+
 // reservedNativeABISuffix reports the backend-owned suffix whose spelling
 // would make a source identifier collide with a generated vector entry.
 func reservedNativeABISuffix(name string) string {
-	for _, arch := range []string{asm.ArchArm64, asm.ArchRV64} {
-		suffix := asm.VectorEntrySuffix(arch)
+	for _, suffix := range nativeEntrySuffixes {
 		if strings.HasSuffix(name, suffix) {
 			return suffix
 		}
@@ -118,27 +119,42 @@ func reservedNativeABISuffix(name string) string {
 	return ""
 }
 
-// nativeABISuffixDiagnostics applies the backend-owned suffix reservation to
-// every compilation shape, including the single-file path which does not run
-// module elaboration. Package builds normally reject these spellings earlier
-// in the loader; repeating the pure check here also protects syntax rewrites.
-func nativeABISuffixDiagnostics(root *ast.Program) []*diagnostic.Diagnostic {
-	if root == nil {
-		return nil
+// parseWithSourceNameChecks preserves diagnostics for source statements that a return
+// may discard. Ordinary files without candidate spellings need no extra walk.
+func parseWithSourceNameChecks(p *parser.Parser, text, path string, packageNames bool) (*ast.Program, []*diagnostic.Diagnostic) {
+	candidate := packageNames && strings.Contains(text, "__")
+	for _, suffix := range nativeEntrySuffixes {
+		candidate = candidate || strings.Contains(text, suffix)
 	}
+	if !candidate {
+		return p.ParseProgram(), nil
+	}
+	var original []*diagnostic.Diagnostic
+	root := p.ParseProgramBeforeReturnLowering(func(root *ast.Program) {
+		original = reservedIdentifierDiagnostics(root, path, packageNames)
+	})
+	return root, original
+}
+
+func reservedIdentifierDiagnostics(root *ast.Program, path string, packageNames bool) []*diagnostic.Diagnostic {
 	var diagnostics []*diagnostic.Diagnostic
 	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-		if label || strings.Contains(id.Value, ".") {
+		name := id.SourceSpelling()
+		if label || name == "" || strings.Contains(name, ".") {
 			return
 		}
-		if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
-			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(
-				id,
-				"compiler",
-				CodeReservedIdentifier,
-				fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", id.Value, suffix),
-			))
+		var title string
+		if packageNames && modules.Reserved(name) {
+			title = fmt.Sprintf("identifier %q contains the reserved sequence __", name)
+		} else if suffix := reservedNativeABISuffix(name); suffix != "" {
+			title = fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", name, suffix)
+		} else {
+			return
 		}
+		if path != "" {
+			title = path + ": " + title
+		}
+		diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(id, "compiler", CodeReservedIdentifier, title))
 	}}).walk(reflect.ValueOf(root), false)
 	return diagnostics
 }
@@ -237,6 +253,9 @@ type packageFile struct {
 	Text string
 	Root *ast.Program
 	File *source.File
+
+	// Violations observed before return lowering could erase the occurrence.
+	returnSourceDiagnostics []*diagnostic.Diagnostic
 }
 
 type importBinding struct {
@@ -826,14 +845,14 @@ func (l *moduleLoader) parseFile(path, text string) (*packageFile, bool) {
 	file := source.NewFile(l.nextFileID, path, text)
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
-	root := p.ParseProgram()
+	root, original := parseWithSourceNameChecks(p, text, path, true)
 	if errors := p.Errors(); len(errors) != 0 {
 		for _, message := range errors {
 			l.report("OAK-P0000", nil, "%s: %s", path, message)
 		}
 		return nil, false
 	}
-	return &packageFile{Path: path, Text: text, Root: root, File: file}, true
+	return &packageFile{Path: path, Text: text, Root: root, File: file, returnSourceDiagnostics: original}, true
 }
 
 // readSource reads a source file, preferring an overlay entry for its
@@ -1554,18 +1573,13 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 // elaborate renames a dependency's declarations and resolves the package's
 // qualified references. Dependencies are elaborated before importers.
 func (l *moduleLoader) elaborate(pkg *loadedPackage) {
-	// Reserved identifiers are checked before any renaming introduces __.
+	// Check source spellings before package elaboration mangles exported names.
 	for _, file := range pkg.Files {
-		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-			if label || strings.Contains(id.Value, ".") {
-				return
-			}
-			if modules.Reserved(id.Value) {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q contains the reserved sequence __", id.Value)
-			} else if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q ends in reserved native ABI suffix %q", id.Value, suffix)
-			}
-		}}).walk(reflect.ValueOf(file.Root), false)
+		issues := file.returnSourceDiagnostics
+		if len(issues) == 0 {
+			issues = reservedIdentifierDiagnostics(file.Root, file.Path, true)
+		}
+		l.diagnostics = append(l.diagnostics, issues...)
 	}
 	// Methods live with their receiver type (section 6.5).
 	for _, file := range pkg.Files {
