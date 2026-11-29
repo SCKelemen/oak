@@ -26,19 +26,21 @@ main: (): i32 {
   words[0] = u32(5)
   words[1] = u32(4)
   words[2] = u32(2)
-  words[3] = u32(1)
+  words[3] = u32(3)
+  words[4] = u32(0)
+  words[5] = u32(1)
   sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(0))
-  sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(3))
+  sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(5))
   sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(1))
-  words[0] == u32(1) && words[1] == u32(5) && words[2] == u32(2) && words[3] == u32(4) &&
-    words[9] == u32(1) && words[13] == u32(2) && words[12] == u32(4) ? 42 | 1
+  words[0] == u32(1) && words[1] == u32(5) && words[2] == u32(2) && words[5] == u32(4) &&
+    words[9] == u32(1) && words[13] == u32(2) && words[12] == u32(6) ? 42 | 1
 }
 `
 	checkNativeSATHeapSift(t, "sat_heap_up", layout+sift+main)
 }
 
-// Two maximal activities tie across the children. The smaller right child
-// moves first, then its lone left child moves. The next sift stops at its
+// Two of four children tie at maximal activity. The lower ID moves first,
+// then its only child moves. The next sift stops at its
 // starting position. Check a zero-size heap with unusable offsets as well.
 func TestNativeSATHeapDownProof(t *testing.T) {
 	requireArm64Host(t)
@@ -46,8 +48,8 @@ func TestNativeSATHeapDownProof(t *testing.T) {
 main: (): i32 {
   words: [24]u32
   words[0] = u32(5)
-  words[1] = u32(4)
-  words[2] = u32(1)
+  words[1] = u32(1)
+  words[2] = u32(4)
   words[3] = u32(3)
   words[4] = u32(0)
   words[5] = u32(2)
@@ -59,8 +61,8 @@ main: (): i32 {
   sat_heap_down(span(&words), u32(99), u32(99), u32(99), u32(0), u32(0))
   sat_heap_down(span(&words), u32(0), u32(8), u32(16), u32(6), u32(0))
   sat_heap_down(span(&words), u32(0), u32(8), u32(16), u32(6), u32(0))
-  words[0] == u32(1) && words[2] == u32(2) && words[5] == u32(5) &&
-    words[9] == u32(1) && words[10] == u32(3) && words[13] == u32(6) ? 42 | 1
+  words[0] == u32(1) && words[1] == u32(2) && words[5] == u32(5) &&
+    words[9] == u32(1) && words[10] == u32(2) && words[13] == u32(6) ? 42 | 1
 }
 `
 	checkNativeSATHeapSift(t, "sat_heap_down", source)

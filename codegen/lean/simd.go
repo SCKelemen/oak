@@ -15,17 +15,20 @@ var byteVectorOps = map[string]struct {
 	name   string
 	params []string
 }{
-	"load_u8x16":  {"load", []string{"Array UInt8", "UInt32"}},
-	"splat_u8x16": {"splat", []string{"UInt8"}},
-	"eq_u8x16":    {"eqMask", []string{leanByteVector, leanByteVector}},
-	"and_u8x16":   {"andMask", []string{leanByteVector, leanByteVector}},
-	"or_u8x16":    {"orMask", []string{leanByteVector, leanByteVector}},
-	"xor_u8x16":   {"xorMask", []string{leanByteVector, leanByteVector}},
-	"subs_u8x16":  {"subSat", []string{leanByteVector, leanByteVector}},
-	"tbl_u8x16":   {"tbl", []string{leanByteVector, leanByteVector}},
-	"shr_u8x16":   {"shr", []string{leanByteVector, "UInt32"}},
-	"prev_u8x16":  {"prev", []string{leanByteVector, leanByteVector, "UInt32"}},
-	"any_u8x16":   {"any", []string{leanByteVector}},
+	"load_u8x16":     {"Bytes16.load", []string{"Array UInt8", "UInt32"}},
+	"splat_u8x16":    {"Bytes16.splat", []string{"UInt8"}},
+	"eq_u8x16":       {"Bytes16.eqMask", []string{leanByteVector, leanByteVector}},
+	"and_u8x16":      {"Bytes16.andMask", []string{leanByteVector, leanByteVector}},
+	"or_u8x16":       {"Bytes16.orMask", []string{leanByteVector, leanByteVector}},
+	"xor_u8x16":      {"Bytes16.xorMask", []string{leanByteVector, leanByteVector}},
+	"subs_u8x16":     {"Bytes16.subSat", []string{leanByteVector, leanByteVector}},
+	"tbl_u8x16":      {"Bytes16.tbl", []string{leanByteVector, leanByteVector}},
+	"shr_u8x16":      {"Bytes16.shr", []string{leanByteVector, "UInt32"}},
+	"prev_u8x16":     {"Bytes16.prev", []string{leanByteVector, leanByteVector, "UInt32"}},
+	"movemask_u8x16": {"Bytes16.mask", []string{leanByteVector}},
+	"ctz_u32":        {"ctz32", []string{"UInt32"}},
+	"popcount_u32":   {"popcount32", []string{"UInt32"}},
+	"any_u8x16":      {"Bytes16.any", []string{leanByteVector}},
 }
 
 // These operations trap when their dynamic shift count is out of range.
@@ -62,7 +65,7 @@ func (em *emitter) byteVectorCall(op string, call *ast.InvocationExpression) (st
 		}
 		args = append(args, term)
 	}
-	term := "(Oak.Simd.Bytes16." + row.name + " " + strings.Join(args, " ") + ")"
+	term := "(Oak.Simd." + row.name + " " + strings.Join(args, " ") + ")"
 	if checkedByteShift(op) {
 		if em.hoisted == nil {
 			return "", fmt.Errorf("simd.%s in a position that cannot bind its result", op)

@@ -180,7 +180,13 @@ def ascii_end.loop2 (src : Array UInt8) (at_ : UInt32) : Nat → Option (UInt32)
 def ascii_end (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
   let at_ : UInt32 := start
   let at_ ← ascii_end.loop1 src at_ fuel
-  let at_ ← ascii_end.loop2 src at_ fuel
+  let at_ ← (if ((decide ((src.size.toUInt32) >= (16 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (16 : UInt32))))) then (do
+      let bits : UInt32 := (Oak.Simd.Bytes16.mask (Oak.Simd.Bytes16.load src at_))
+      let at_ := (at_ + (Oak.Simd.ctz32 bits))
+      pure at_)
+    else (do
+      let at_ ← ascii_end.loop2 src at_ fuel
+      pure at_))
   pure at_
 
 def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
@@ -386,20 +392,24 @@ def count.loop1 (src : Array UInt8) (at_ : UInt32) (total : UInt32) (well_formed
   | fuel + 1 => do
     if ((decide (at_ < (src.size.toUInt32))) && well_formed) then do
       let (at_, total, well_formed) ← (if (decide ((src.getD at_.toNat (0 : UInt8)) < (128 : UInt8))) then (do
-          let next : UInt32 := (at_ + (1 : UInt32))
-          let r1 ← (
-            if ((decide (next < (src.size.toUInt32))) && (decide ((src.getD next.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
-              let r2 ← ascii_end src at_ fuel
-              pure r2)
+          let end_ : UInt32 := (at_ + (1 : UInt32))
+          let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+              let end_ := (end_ + (1 : UInt32))
+              let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+                  let r1 ← ascii_end src at_ fuel
+                  let end_ := r1
+                  pure end_)
+                else (do
+                  pure end_))
+              pure end_)
             else (do
-              pure next))
-          let end_ : UInt32 := r1
+              pure end_))
           let total := (total + (end_ - at_))
           let at_ := end_
           pure (at_, total, well_formed))
         else (do
-          let r3 ← step src at_ fuel
-          let next : UInt32 := r3
+          let r2 ← step src at_ fuel
+          let next : UInt32 := r2
           let (at_, total, well_formed) ← (if (next == at_) then (do
               let well_formed := false
               pure (at_, total, well_formed))

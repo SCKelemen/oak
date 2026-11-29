@@ -168,6 +168,31 @@ private theorem assigned {v : UInt32} (active : v.toNat ≤ 2) (nonzero : v ≠ 
   have nz : v.toNat ≠ 0 := fun h => nonzero (UInt32.toNat_inj.mp h)
   exact (show v.toNat = 1 ∨ v.toNat = 2 by omega).imp UInt32.toNat_inj.mp UInt32.toNat_inj.mp
 
+/-- A true cached blocker witnesses the physical clause in every completion.
+Only its own opposite slot needs to hold a true literal; the unwatched suffix
+can contain unassigned variables or an available replacement. -/
+theorem blocker_satisfies {l : SatLayout} {m : Array UInt32} {f node : UInt32} {circ : Bool} {w : Watch}
+    (p : Physical l m node circ) (read : readWatch l m circ node = w) (r : Represented l m w f)
+    (wide : 2 ≤ w.width) (hit : w.value = 1 + (w.other &&& 1))
+    {a : RupCheck.Assignment} (ext : Extends l m a) : RupCheck.SatisfiesClause a (clauseAt l m w.clause) := by
+  have small : w.slot ≤ 1 := read ▸ UInt32.and_le_right
+  have inside : 1 - w.slot < w.width := by
+    apply UInt32.lt_iff_toNat_lt.mpr
+    rw [UInt32.toNat_sub_of_le _ _ small]
+    have := UInt32.le_iff_toNat_le.mp wide
+    change 2 ≤ w.width.toNat at this
+    change 1 - w.slot.toNat < w.width.toNat
+    omega
+  have valid := (r.active _ inside).1
+  rw [r.cached] at valid
+  have raw : w.value = value l m (SATEnqueue.varIndex w.other) := by
+    subst w; exact assignment_read p valid
+  have code := raw.symm.trans hit
+  have boolean : value l m (SATEnqueue.varIndex w.other) = 1 ∨ value l m (SATEnqueue.varIndex w.other) = 2 := by
+    rw [code, code_eq]; unfold SATEnqueue.assignedValue; split <;> simp
+  exact ⟨_, (mem_clauseAt p read r _).mpr ⟨_, inside, congrArg SATModel.literal r.cached⟩,
+    (assigned_iff ext valid boolean).mpr code⟩
+
 /-- The assigned word for the literal that triggered this watch disagrees
 with its polarity. This is the local premise supplied by a falsified trail literal. -/
 def AssignedFalse (l : SatLayout) (m : Array UInt32) (word : UInt32) : Prop :=

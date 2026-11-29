@@ -28,7 +28,7 @@ input, by induction over the fuel of each extracted loop.
   cloud dot `(0, 2)` it succeeds and leaves a state `dots_valid` refuses.
 
 Not here: the refinement of `dots_assign`, `dots_clear` and
-`dots_apply_delta` to the model.
+`dots_apply_delta` to the model (`CrdtDotsAssignRefinement.lean`).
 -/
 
 namespace Oak.Stdlib.Crdt.DotsMutatorRefinement

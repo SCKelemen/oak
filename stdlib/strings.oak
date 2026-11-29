@@ -36,9 +36,15 @@ pub utf32_width: (value: u32): u32 = u32(1)
 // read (UTF8_LEAD, utf8_sequence_width) is the leaf's stdlib/utf8_table.oak,
 // compiled into this package so it inlines into the loads below.
 
-utf8_value2: (first: u32, second: u32): u32 = ((first & u32(31)) << u32(6)) | (second & u32(63))
-utf8_value3: (first: u32, second: u32, third: u32): u32 = ((first & u32(15)) << u32(12)) | ((second & u32(63)) << u32(6)) | (third & u32(63))
-utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 = ((first & u32(7)) << u32(18)) | ((second & u32(63)) << u32(12)) | ((third & u32(63)) << u32(6)) | (fourth & u32(63))
+// Both callers have validated the lead and continuation prefixes. Weight the
+// whole bytes by powers of 64, then subtract the fixed prefix contribution.
+// For three bytes, for example, that bias is (0xe0 << 12) + (0x80 << 6) + 0x80.
+utf8_value2: (first: u32, second: u32): u32 =
+  (first << u32(6)) + second - u32(0x3080)
+utf8_value3: (first: u32, second: u32, third: u32): u32 =
+  (first << u32(12)) + (second << u32(6)) + third - u32(0xe2080)
+utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 =
+  (first << u32(18)) + (second << u32(12)) + (third << u32(6)) + fourth - u32(0x3c82080)
 
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.
@@ -194,12 +200,24 @@ pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
   | .Ok(count) => {
     total: u32 = count
     len(src) - count >= u32(3) ? {
-      // A valid four-byte sequence starts at least four bytes before the end.
-      limit: u32 = len(src) - u32(3)
-      at: u32 = 0
-      while at < limit {
-        total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
-        at = at + u32(1)
+      count == len(src) / u32(4) ? {
+        // Every scalar occupies four input bytes and needs a surrogate pair.
+        total = count + count
+      } | {
+        // A valid four-byte sequence starts at least four bytes before the end.
+        limit: u32 = len(src) - u32(3)
+        at: u32 = 0
+        // Saturating subtraction leaves the high bit set precisely for F0..FF.
+        while limit - at >= u32(16) {
+          block: simd.U8x16 = simd.load_u8x16(src, at)
+          wide: simd.U8x16 = simd.subs_u8x16(block, simd.splat_u8x16(u8(112)))
+          total = total + simd.popcount_u32(simd.movemask_u8x16(wide))
+          at = at + u32(16)
+        }
+        while at < limit {
+          total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
+          at = at + u32(1)
+        }
       }
     }
     .Ok(total)
@@ -259,15 +277,34 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = utf8_validated_scalar(src, at)
-        dst[out] = item.value
-        out = out + u32(1)
-        at = item.next
+      // A validated UTF-8 view has one scalar per byte only for ASCII.
+      needed == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          dst[at] = u32(src[at])
+          at = at + u32(1)
+        }
+      } | needed == len(src) / u32(4) ? {
+        // Each scalar uses at most four bytes. Equality here requires all four
+        // for every scalar, so the source offset follows from the output index.
+        out: u32 = 0
+        while out < needed {
+          at: u32 = out * u32(4)
+          dst[out] = utf8_value4(u32(src[at]), u32(src[at + u32(1)]),
+            u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+          out = out + u32(1)
+        }
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          dst[out] = item.value
+          out = out + u32(1)
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }
@@ -443,6 +480,10 @@ pub has_suffix: (src: string, suffix: string): Bool =
   bytes.has_suffix(str_bytes(src), str_bytes(suffix))
 pub match_at: (src: string, needle: string, offset: u32): Bool =
   bytes.match_at(str_bytes(src), str_bytes(needle), offset)
+
+// Lexicographic order of the UTF-8 bytes, using the validity carried by string.
+pub order: (left: string, right: string): Ordering =
+  bytes.order(str_bytes(left), str_bytes(right))
 
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }

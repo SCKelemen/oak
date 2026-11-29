@@ -25,12 +25,149 @@ Holding Linux fixed and changing only the compiler gave 34.5 µs with GCC
 and 8.5 µs with Zig 0.15.2's Clang on the optimized ASCII workload. On the
 mixed input the same builds took 272 and 303 µs respectively.
 
+A subsequent change to the shared UTF-8 decoder subtracts the contribution
+of the validated prefix bits after adding the shifted bytes. Apple Clang's
+`-Rpass=inline -Rpass-missed=inline` reports show that the helper's cost fell
+from 225 to 190 against a threshold of 225. At `-O2` the helper then inlines
+into all three writers. In a separate paired run, mixed UTF-16 unit conversion
+fell from 265 to 123 µs on macOS and measured 314 and 313 µs on Linux GCC.
+Direct Wasmtime fuel for this mixed conversion fell a further 0.6%.
+
+The UTF-32 writer also widens a validated all-ASCII view directly. Against the
+original revision, 128 KiB of ASCII took 299 to 10 µs on macOS and 155 to 38 µs
+on Linux. Wasmtime's deterministic fuel fell 69.5% for that conversion.
+All-emoji UTF-32 on Linux showed little change. Five additional paired trials
+ranged from 3% faster to 5% slower, with a median slowdown of about 2%.
+
 Reproduce the current ASCII and mixed workloads with the standard runner.
 Setup verifies every output code unit. The Go comparison validates UTF-8
 and encodes into a reusable destination of the same capacity.
 
 ```sh
 python3 benchmarks/stdlib/run.py --only strings/utf16 --samples 11 --output /tmp/oak-utf16.json
+```
+
+## Four-byte UTF-8 input on ARM64 and Wasm, 2026-11-29
+
+For valid UTF-8, a scalar count equal to the byte length divided by four
+implies that every scalar takes four bytes. The UTF-32 writer in
+`f28ed40f` uses fixed-width reads in this case. The UTF-16 sizer in
+`c3de0c60` doubles the count, saving a second scan for surrogate pairs.
+
+The table gives the reduction from `c3d59803` for 128 KiB of repeated
+🙂🚀🧭🌍. Each native trial alternated the two generated libraries in one
+process, with 32 conversions per batch, four warm-up pairs and 31 timed
+pairs. Each cell reports the median of three trials' median paired
+reductions in process CPU time. Both builds used `-O2` on an Apple M5 Max.
+Linux ran in an ARM64 container with the benchmark pinned to one virtual
+CPU. The Wasm column measures fuel consumed by one complete conversion in
+Wasmtime.
+
+| Output | macOS Clang 21 | Linux GCC 12 | Direct Wasm fuel |
+| --- | ---: | ---: | ---: |
+| UTF-16 units | 8.5% | 20.6% | 16.5% |
+| UTF-32 units | 9.5% | 55.6% | 22.5% |
+| UTF-16 big-endian bytes | 7.1% | 18.9% | 14.3% |
+
+Across the three trials, the Linux UTF-32 reduction ranged from 51% to 58%.
+For mixed ASCII, Greek, CJK and emoji text, median native time changes for
+the three outputs ranged from 1.0% faster to 1.7% slower across the two
+platforms. The mixed Wasm path used 14–16 additional fuel per conversion.
+ASCII fuel was identical. The three-export Wasm module grew from 6,581 to
+6,935 bytes.
+
+A separate comparison compiled the benchmark bridge and generated C into
+standalone executables, as the standard runner does. Across 11 paired
+invocations with alternating revision order, each process timed 66 calls.
+Discarding the first five calls and comparing the median elapsed time per
+invocation gave the following reductions on the same four-character corpus.
+
+| Standalone output | macOS Clang 21 | Linux GCC 12 |
+| --- | ---: | ---: |
+| UTF-16 units | 8.3% | 25.4% |
+| UTF-32 units | 8.2% | 45.1% |
+
+Mixed UTF-16 had the same median time on macOS and took 0.6% longer on
+Linux. ASCII UTF-16 had the same median time on macOS and took 0.5% less
+time on Linux.
+
+The standard runner verifies every output unit before measuring these workloads.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_supplementary --samples 11 --output /tmp/oak-wide-utf16.json
+python3 benchmarks/stdlib/run.py --only strings/utf32_supplementary --samples 11 --output /tmp/oak-wide-utf32.json
+```
+
+## Mixed UTF-8 to UTF-16 sizing on ARM64 and Wasm, 2026-11-29
+
+On mixed text the UTF-16 converter validates the source and counts its
+scalars, then scans for four-byte leads to size the destination. The second
+scan now checks 16 bytes at a time. Subtracting 112 from each unsigned byte
+with saturation leaves its high bit set exactly for values of 240 or above.
+Counting those bits adds one extra UTF-16 unit per supplementary scalar.
+
+The standard runner's 128 KiB `hello λ世🙂!` workload measured the following
+reductions in end-to-end time. Before and after used the same benchmark
+bridge and `-O2` flags. Each of three trials alternated 11 pairs of
+standalone executable invocations, taking the median of 61 conversions
+after five warm-up calls per invocation. Linux ran in an ARM64 container
+on the same Apple M5 Max as macOS, pinned to one virtual CPU.
+
+| Mixed UTF-16 units | Median time reduction | Range of three trials |
+| --- | ---: | ---: |
+| macOS, Apple Clang 21 | 2.2% | 0.0–4.4% |
+| Linux, GCC 12 | 12.7% | 11.9–13.7% |
+
+For the same input, direct Wasmtime fuel dropped from 30,679,321 to
+26,911,472 for UTF-16 units (12.3%) and from 35,078,527 to 31,310,678
+for big-endian UTF-16 bytes (10.7%). ASCII and all-supplementary fuel
+stayed identical. The module exporting the three converters grew by
+97 bytes to 7,032 bytes.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_mixed --samples 66 --output /tmp/oak-mixed-utf16.json
+```
+
+## ASCII runs in mixed UTF-8 on ARM64 and Wasm, 2026-11-29
+
+The scalar counter consumes one or two ASCII bytes inline. For longer
+runs it scans 16-byte blocks and uses the first set bit of the mixed
+block's lane mask to locate the first non-ASCII byte. UTF-16 conversion
+uses this counter to validate and size the input before writing.
+
+We compared against `bd1ccdcf` using the same 128 KiB inputs and standalone
+`-O2` benchmark bridge on an Apple M5 Max. Linux ran in an ARM64 container on
+the same machine. Each of three trials alternated the order of 11 pairs of
+process invocations. Each process warmed up for five conversions and timed
+61 more. The table shows the median reduction in elapsed time across trials,
+with the range in parentheses.
+
+| UTF-16 input | macOS, Apple Clang 21 | Linux, GCC 12 |
+| --- | ---: | ---: |
+| Repeated `aaλ` | 17.5% (17.4–22.4%) | 9.5% (8.5–10.9%) |
+| Repeated `hello λ世🙂!` | 6.7% (6.0–11.2%) | 5.0% (4.1–6.0%) |
+
+The ASCII control's median time changed by 0.0% on macOS and increased
+0.2% on Linux. All-supplementary text showed a 0.0% median change on macOS.
+On Linux the three trials ranged from 8.2% slower to 3.5% faster.
+
+For direct Wasm, Wasmtime fuel for UTF-16 units fell from 35,193,523 to
+30,999,276 for `aaλ` (11.9%) and from 26,911,472 to 25,707,277 for the
+mixed phrase (4.5%). The ASCII control used 47 additional fuel units per
+128 KiB conversion. All-supplementary fuel was identical. The module
+exporting the three converters grew by 186 bytes to 7,218 bytes.
+
+The single-export `bench_utf16` module was also timed in Wasmtime 51.0.0
+with fuel metering disabled. On the same M5 Max, the median CPU-time
+reduction for `aaλ` was 12.9% on macOS (11.9–14.1% across three trials)
+and 9.6% on Linux (4.5–11.2%). For the mixed phrase the medians were 0.1%
+and 1.7% respectively. Each trial alternated 17 pairs of 15 calls and
+included the Python-to-Wasm call overhead. The Linux process was pinned
+to one virtual CPU. Build and run commands are in the
+[benchmark README](README.md).
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_short_ascii_runs --samples 66 --output /tmp/oak-short-ascii.json
 ```
 
 ## Short stream copies on ARM64, 2026-11-29
@@ -2044,3 +2181,193 @@ a runtime length. The Go reference calls `slices.Equal` on the selected window.
 All four checksums agreed. The difference between the two Oak medians is
 specific to this run on a shared host. The span projection passes the
 original pointer and length. [Raw timings, compiler flags and checksums](slices-match-u32-2026-11-29-m5max.json)
+
+## Whole-view equality, 2026-11-29
+
+Each sample compares 32,768 pairs of separately stored `u32` views. The
+left length cycles from zero through 32. Every fifth pair has unequal lengths.
+The equal-length pairs include identical values and first- or last-element
+mismatches. Oak, C and Go produced the same checksum.
+
+| Whole-view comparison | Median ns per pair |
+| --- | ---: |
+| Oak `slices.equal(left, right)` | 5.89 |
+| Oak `slices.equal(view(span_arg), right)` | 6.01 |
+| Go `slices.Equal` | 7.27 |
+| C length check and runtime-length `memcmp` | 4.39 |
+
+The medians cover 31 samples on an Apple M5 Max with resident inputs and
+uncontrolled core placement. The Oak and C lanes used Apple Clang 21 at
+`-O2`. The Go lane used Go 1.27.3. [Raw timings and checksums](slices-equal-u32-2026-11-29-m5max.json)
+
+## Searching 32-bit elements, 2026-11-29
+
+Each sample searches 32,768 resident views with lengths cycling from zero
+through 40. Every row has its own key. Rows cycle through a miss, a front
+hit, a back hit, and a pair of hits. Each backend checksums the returned
+indices, so choosing the wrong duplicate changes the result.
+
+| Median ns per search | Oak | Oak with a u64 key and comparator | C scalar loop | Go |
+| --- | ---: | ---: | ---: | ---: |
+| First occurrence | 4.21 | 4.24 | 4.46 | 5.21 |
+| Last occurrence | 6.16 | 5.95 | 5.95 | 4.84 |
+
+Oak's forward search had the lowest median on these inputs. The Go reverse
+loop had the lowest median for last occurrence. Go used `slices.Index` in the
+forward direction. All four implementations agreed in both directions over
+31 samples on the Apple M5 Max. [Raw timings, toolchains, and checksums](slices-find-u32-2026-11-29-m5max.json)
+
+## Moving overlapping typed spans, 2026-11-29
+
+Each sample performs 32,768 moves of 1–128 `u32` elements in one 256-word
+buffer. Half of the moves shift the range by one element. The others shift it
+by 128 elements, giving disjoint ranges. Each group includes both directions.
+Every operation writes a new source value before the move and observes the
+last destination element afterward. Each sample also checksums the final buffer.
+
+| Build on Apple M5 Max | Oak ns/move | C `memmove` ns/move | Go `copy` ns/move |
+| --- | ---: | ---: | ---: |
+| Hosted, Apple Clang 21 at `-O2` | 14.71 | 14.37 | 11.16 |
+| Same flags plus `OAK_PORTABLE_INTRINSICS` | 34.42 | 12.51 | 11.51 |
+
+Medians cover 31 samples per build on a shared host. The hosted Oak path calls
+the compiler's overlap-safe move after validating the two ranges. The portable
+path executes the directional Oak loops. All six measurements produced the same
+checksum. [Hosted samples](slices-move-u32-hosted-2026-11-29-m5max.json) and
+[portable samples](slices-move-u32-portable-2026-11-29-m5max.json).
+
+## Copying between typed buffers, 2026-11-29
+
+Each timed batch copies 32,768 ranges of 1–128 `u32` elements between two
+resident 256-word buffers. The strict Oak call writes at an offset after
+checking capacity. The streaming call receives a destination window exactly
+as long as the source. Each transfer contributes its count and last element
+to the checksum, which also includes the final destination contents.
+
+| Operation | Median ns/copy | Middle 50% of samples, ns/copy |
+| --- | ---: | ---: |
+| Oak `slices.copy_at` | 12.21 | 11.78–12.56 |
+| Oak `slices.copy_prefix` | 11.78 | 11.46–13.12 |
+| C `memcpy` with destination bounds check | 12.02 | 11.35–12.19 |
+| Go `copy` | 11.98 | 10.96–13.33 |
+
+All four operations produced the same checksum across 31 samples each on a
+shared Apple M5 Max. Oak and C used Apple Clang 21 at `-O2`. Go used 1.27.3.
+The measured ranges fit in the destination on every call. [Raw samples and build metadata](slices-copy-u32-2026-11-29-m5max.json).
+
+## Filling typed spans, 2026-11-29
+
+Each sample fills 32,768 ranges of 1–128 `u32` elements in a resident
+256-word buffer. The fill value changes on each call. The checksum includes
+a word selected after every fill and the entire final buffer. All four
+implementations agreed on every sample.
+
+| Operation | Median ns/fill | Middle 50% of samples, ns/fill |
+| --- | ---: | ---: |
+| Oak `slices.fill_at` with a checked range | 17.36 | 17.21–17.70 |
+| Oak `slices.fill` on the requested span | 16.66 | 16.59–17.52 |
+| C loop with destination bounds check | 16.94 | 16.68–17.84 |
+| Go loop over a slice | 29.64 | 29.31–29.82 |
+
+Medians cover 31 samples per operation on a shared Apple M5 Max. At
+`-O2`, Apple Clang 21 vectorized both the generated Oak loop and the C
+reference. The main vector loop in Oak's generated assembly fills 16 words
+per iteration. Go 1.27.3 emitted one 32-bit store per loop iteration.
+These measurements cover successful short fills in resident storage.
+[Raw samples and build metadata](slices-fill-u32-2026-11-29-m5max.json).
+
+## Finding the first differing element, 2026-11-29
+
+Each sample compares 32,768 pairs of resident views of 0–32 `u32` elements.
+Every fifth pair differs in length. The other cases include agreement and
+differences at the first or last element. The checksum incorporates the
+index on each call, including the first missing element when one view ends.
+
+| Operation | Median ns/pair | Middle 50% of samples, ns/pair |
+| --- | ---: | ---: |
+| Oak `slices.first_mismatch` | 6.84 | 6.62–7.89 |
+| Oak `slices.first_mismatch_by` with an equality predicate | 6.38 | 6.26–6.65 |
+| C loop | 5.89 | 5.80–6.70 |
+| Go loop | 8.08 | 8.07–8.13 |
+
+All four checksums agreed across 31 samples each on a shared Apple M5 Max.
+Apple Clang 21 at `-O2` emitted the same ARM64 instructions for the two Oak
+benchmark entry points, including conversion of the optional index for the
+checksum. The existing `equal_view`, `equal_span`, `match_view`, and
+`match_span` entry points also emitted identical instructions before and
+after sharing the prefix scan. The Go reference used 1.27.3.
+[Raw samples and build metadata](slices-mismatch-u32-2026-11-29-m5max.json).
+
+## Ordering typed slices, 2026-11-29
+
+Each sample orders 32,768 pairs of resident views containing 0–32 `u32`
+elements. The pairs include proper prefixes, equal views, and differences
+at the first and last elements. Every comparison contributes its sign to a
+rolling checksum. All four implementations agreed across 31 samples each.
+
+| Operation | Median ns/pair | Middle 50% of samples, ns/pair |
+| --- | ---: | ---: |
+| Oak `slices.order` | 7.32 | 7.22–7.49 |
+| Oak `slices.order_by` with a numeric comparator | 7.54 | 7.45–7.71 |
+| C loop comparing unsigned words | 6.29 | 6.20–6.32 |
+| Go `slices.Compare` | 14.18 | 14.18–14.19 |
+
+On this shared Apple M5 Max, Apple Clang 21 at `-O2` inlined the explicit
+comparator into the Oak benchmark entry point. The Go reference used
+1.27.3. The measurements cover short keys in resident memory.
+[Raw samples and build metadata](slices-order-u32-2026-11-29-m5max.json).
+
+## Ordering validated UTF-8 strings, 2026-11-29
+
+Each sample compares 16,384 strings against one 15-byte or 257-byte key.
+Both operands contain multibyte UTF-8. The cases alternate among equal
+strings, a one-byte-shorter prefix, a first-byte difference, and a
+last-byte difference. Setup validates the strings before timing. All four
+implementations produced the same checksum on each corpus.
+
+| Implementation | 15-byte key, ns/pair | 257-byte key, ns/pair |
+| --- | ---: | ---: |
+| Oak `strings.order` | 7.39 (7.26–9.95) | 10.13 (10.07–10.25) |
+| Scalar Oak baseline | 7.32 (6.77–9.19) | 107.06 (106.69–107.76) |
+| C `memcmp` with length tie-break | 3.05 (2.81–3.36) | 6.53 (6.47–6.71) |
+| Go `strings.Compare` | 2.33 (2.33–2.54) | 8.24 (6.85–11.42) |
+
+Values are medians with the middle 50% of 31 samples in parentheses.
+On the shared Apple M5 Max, the 16-byte scan brought the long-key
+comparison down from 107.06 to 10.13 ns per pair. The short keys fit
+entirely in the scalar tail. Oak and C used Apple Clang 21 at `-O2`,
+and Go used 1.27.3. [Raw samples and build metadata](strings-order-2026-11-29-m5max.json).
+
+## Short byte and string comparisons, 2026-11-30
+
+On the Apple M5 Max, comparing validated strings against a 15-byte key
+took 69.2% less CPU time after specializing `bytes.order` for common lengths
+of 8 through 16 bytes. Apple Clang 21 at `-O2` compiled each bounded
+eight-byte read to one unaligned load and a byte reversal. The long scan
+computes the last valid block start once. The 257-byte workload used 12.9%
+less CPU time across the same pairs of revisions.
+
+| Key | Before, ns/pair | After, ns/pair | Median paired time reduction |
+| --- | ---: | ---: | ---: |
+| 15 bytes | 6.55 | 2.05 | 69.2% |
+| 257 bytes | 10.04 | 8.68 | 12.9% |
+
+Both revisions used the existing string ordering corpus. The generated
+libraries from `e72ea75a` and `968c84dc` ran in one process, alternating
+which revision ran first. After four warm-up pairs, each of 31 timed pairs
+ran 32 batches of 16,384 comparisons per revision. Each batch used the
+same mix of equal keys, proper prefixes, and early and late differences.
+[Paired CPU times and build identifiers](strings-order-paired-2026-11-30-m5max.json).
+
+The standard runner also measured Oak, C, and Go on the same inputs.
+These are median elapsed nanoseconds per comparison over 31 samples,
+with Go 1.27.3 and Apple Clang 21. [Raw samples and build metadata](strings-order-2026-11-30-m5max.json).
+
+| Key | Oak `strings.order` | C `memcmp` with length tie-break | Go `strings.Compare` |
+| --- | ---: | ---: | ---: |
+| 15 bytes | 1.40 | 2.14 | 1.51 |
+| 257 bytes | 8.12 | 5.31 | 5.74 |
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/order_ --samples 31 --output /tmp/oak-order.json
+```

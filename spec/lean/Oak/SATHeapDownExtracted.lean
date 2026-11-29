@@ -11,29 +11,36 @@ namespace Oak.SATHeapDownExtracted
 def sat_heap_rank (activity : UInt32) (variable_ : UInt32) (fuel : Nat) : Option (UInt64) := do
   pure (((activity.toUInt64) <<< (32 : UInt64)) ||| (((4294967295 : UInt32) - variable_).toUInt64))
 
+def sat_heap_down.loop2 (mem : Array UInt32) (heap_at : UInt32) (activity_at : UInt32) (best : UInt32) (best_rank : UInt64) (child : UInt32) (j : UInt32) (stop : UInt32) : Nat → Option (UInt32 × UInt64 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < stop)) then do
+      let sibling : UInt32 := (mem.getD (heap_at + j).toNat (0 : UInt32))
+      let r3 ← sat_heap_rank (mem.getD (activity_at + sibling).toNat (0 : UInt32)) sibling fuel
+      let rr : UInt64 := r3
+      let (best, best_rank, child) ← (if (decide (rr > best_rank)) then (do
+          let best := sibling
+          let best_rank := rr
+          let child := j
+          pure (best, best_rank, child))
+        else (do
+          pure (best, best_rank, child)))
+      let j := (j + (1 : UInt32))
+      sat_heap_down.loop2 mem heap_at activity_at best best_rank child j stop fuel
+    else pure (best, best_rank, child, j)
+
 def sat_heap_down.loop1 (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32) (activity_at : UInt32) (n : UInt32) (moving_rank : UInt64) (i : UInt32) (done : Bool) : Nat → Option (Array UInt32 × UInt32 × Bool)
   | 0 => none
   | fuel + 1 => do
-    if ((decide (i < (n / (2 : UInt32)))) && (!done)) then do
-      let child : UInt32 := ((i * (2 : UInt32)) + (1 : UInt32))
-      let right : UInt32 := (child + (1 : UInt32))
-      let best : UInt32 := (mem.getD (heap_at + child).toNat (0 : UInt32))
+    if ((decide (i < ((n + (2 : UInt32)) / (4 : UInt32)))) && (!done)) then do
+      let first : UInt32 := ((i * (4 : UInt32)) + (1 : UInt32))
+      let best : UInt32 := (mem.getD (heap_at + first).toNat (0 : UInt32))
       let r2 ← sat_heap_rank (mem.getD (activity_at + best).toNat (0 : UInt32)) best fuel
       let best_rank : UInt64 := r2
-      let (child, best, best_rank) ← (if (decide (right < n)) then (do
-          let sibling : UInt32 := (mem.getD (heap_at + right).toNat (0 : UInt32))
-          let r3 ← sat_heap_rank (mem.getD (activity_at + sibling).toNat (0 : UInt32)) sibling fuel
-          let sibling_rank : UInt64 := r3
-          let (child, best, best_rank) ← (if (decide (sibling_rank > best_rank)) then (do
-              let best := sibling
-              let best_rank := sibling_rank
-              let child := right
-              pure (child, best, best_rank))
-            else (do
-              pure (child, best, best_rank)))
-          pure (child, best, best_rank))
-        else (do
-          pure (child, best, best_rank)))
+      let child : UInt32 := first
+      let j : UInt32 := (first + (1 : UInt32))
+      let stop : UInt32 := (if (decide ((first + (4 : UInt32)) < n)) then (first + (4 : UInt32)) else n)
+      let (best, best_rank, child, j) ← sat_heap_down.loop2 mem heap_at activity_at best best_rank child j stop fuel
       let (mem, i, done) ← (if (decide (best_rank > moving_rank)) then (do
           let mem := mem.setIfInBounds (heap_at + i).toNat best
           let mem := mem.setIfInBounds (pos_at + best).toNat (i + (1 : UInt32))
@@ -46,7 +53,7 @@ def sat_heap_down.loop1 (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32
     else pure (mem, i, done)
 
 def sat_heap_down (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32) (activity_at : UInt32) (n : UInt32) (at_ : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
-  let mem ← (if (decide (at_ < (n / (2 : UInt32)))) then (do
+  let mem ← (if (decide (at_ < ((n + (2 : UInt32)) / (4 : UInt32)))) then (do
       let moving : UInt32 := (mem.getD (heap_at + at_).toNat (0 : UInt32))
       let r1 ← sat_heap_rank (mem.getD (activity_at + moving).toNat (0 : UInt32)) moving fuel
       let moving_rank : UInt64 := r1

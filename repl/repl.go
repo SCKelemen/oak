@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -14,6 +15,7 @@ import (
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 const PROMPT = "🌳> "
@@ -606,7 +608,7 @@ func Start(in io.Reader, out io.Writer) {
 			continue
 		}
 		if outcome.Value != nil && outcome.Value.Type() != object.NULL_OBJ {
-			io.WriteString(out, outcome.Value.Inspect())
+			io.WriteString(out, formatREPLValue(outcome.Value, outcome.Type, session.IntSize, session.PtrSize))
 			io.WriteString(out, "\n")
 		} else if outcome.Committed && outcome.Type != nil {
 			fmt.Fprintf(out, ": %s\n", modules.DemangleText(outcome.Type.String()))
@@ -672,4 +674,40 @@ func printParserErrors(out io.Writer, errors []string) {
 	for _, msg := range errors {
 		io.WriteString(out, "\t"+msg+"\n")
 	}
+}
+
+// formatREPLValue formats an evaluated value using its checked Oak type so
+// unsigned values (u8..u64, uint, uptr, byte, rune) render unsigned rather
+// than as signed two's-complement int64 storage (cli-dx 7).
+func formatREPLValue(val object.Object, typ typechecker.Type, intSize, ptrSize int) string {
+	iv, isInt := val.(*object.Integer)
+	if !isInt || typ == nil {
+		return val.Inspect()
+	}
+	prim, ok := typ.(*typechecker.PrimitiveType)
+	if !ok {
+		return val.Inspect()
+	}
+	bits := uint64(iv.Value)
+	switch prim.Name {
+	case "u8", "byte":
+		return strconv.FormatUint(bits&0xff, 10)
+	case "u16":
+		return strconv.FormatUint(bits&0xffff, 10)
+	case "u32", "rune":
+		return strconv.FormatUint(bits&0xffffffff, 10)
+	case "u64":
+		return strconv.FormatUint(bits, 10)
+	case "uint":
+		if intSize == 32 {
+			return strconv.FormatUint(bits&0xffffffff, 10)
+		}
+		return strconv.FormatUint(bits, 10)
+	case "uptr":
+		if ptrSize == 32 {
+			return strconv.FormatUint(bits&0xffffffff, 10)
+		}
+		return strconv.FormatUint(bits, 10)
+	}
+	return val.Inspect()
 }

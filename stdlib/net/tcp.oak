@@ -6,9 +6,9 @@ import("net/tls")
 
 pub(opaque) Listener: type = struct { id: i64 }
 
-native_tcp_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_listen")
-native_tcp_accept: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_accept")
-native_tcp_dial: (address: c.Ptr, address_len: c.Size, secure: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_dial")
+native_tcp_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_tcp_listen")
+native_tcp_accept: (id: c.Int64): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_tcp_accept")
+native_tcp_dial: (address: c.Ptr, address_len: c.Size, secure: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_tcp_dial")
 native_tcp_stop: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_stop")
 native_net_port: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_port")
 

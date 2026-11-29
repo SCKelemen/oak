@@ -444,6 +444,33 @@ private theorem loop {l m n} (r : Ready l m n) (fuel : Nat) (a : Array UInt32) (
 
 abbrev state (l : SatLayout) (a : Array UInt32) (i : Nat) := a.getD (l.state_at.toNat+i) 0
 
+/-- The preprocessing decision reads the physical status and pending clause slots
+    and leaves the complete arena intact. Clause index zero is a live index. -/
+theorem preprocessing_guard {l m} (p : Physical l m) (fuel : Nat) :
+    sat_preprocessing_open l m fuel =
+      some ((state l m 8 == SAT_RUNNING && state l m 2 == SAT_NONE), m) := by
+  have bound := p.noWrap
+  unfold heapCountAt at bound
+  have hs : (l.state_at + ST_STATUS).toNat = l.state_at.toNat + 8 := by
+    apply addAddr; change l.state_at.toNat + 8 < 2^32; omega
+  have hp : (l.state_at + ST_PENDING).toNat = l.state_at.toNat + 2 := by
+    apply addAddr; change l.state_at.toNat + 2 < 2^32; omega
+  simp [sat_preprocessing_open, sat_state, hs, hp, state]
+
+/-- Skipping a preprocessing pass or its final compaction preserves every
+    clause, certificate ID, and reason at its original address. The result is
+    independent of which pass was selected or how many clauses it marked. -/
+theorem pending_preserves_arena {l m} (p : Physical l m) (fuel : Nat)
+    (closed : state l m 8 ≠ SAT_RUNNING ∨ state l m 2 ≠ SAT_NONE)
+    (selected : Bool) (pass : Array UInt32 → Option (Unit × Array UInt32)) :
+    (do let (allow, arena) ← sat_preprocessing_open l m fuel
+        if selected && allow then pass arena else pure ((), arena)) = some ((), m) := by
+  rw [preprocessing_guard p]
+  have blocked : (state l m 8 == SAT_RUNNING && state l m 2 == SAT_NONE) = false := by
+    simpa only [Bool.and_eq_false_iff, beq_eq_false_iff_ne] using closed
+  rw [blocked]
+  simp
+
 private def publish (l : SatLayout) (a : Array UInt32) (n k u : UInt32) :=
   ((a.setIfInBounds (l.state_at.toNat+0) k).setIfInBounds (l.state_at.toNat+1) u).setIfInBounds
     (l.state_at.toNat+20) (state l a 20 + (n-k))

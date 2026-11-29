@@ -18,7 +18,7 @@ pub stream: (method: string): Result[Exchange, status.Code] {
 }
 pub enqueue: (call: Exchange, message: []u8): status.Code =
   status.from_native(i64(native_enqueue(c.Int64(call.id), c.span_of(message))))
-pub run: (call: Exchange, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code =
+pub run: (call: Exchange, handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }): status.Code =
   nettest.run(call.id, handler)
 pub close: (call: Exchange): () { nettest.close(call.id) }
 pub receive: (call: Exchange, dst: [*]u8): grpc.Received {
@@ -26,7 +26,7 @@ pub receive: (call: Exchange, dst: [*]u8): grpc.Received {
   n == i64(0) - i64(17) ? { .End } | n < i64(0) ? { .Failed(status.from_native(n)) } | { .Message(u32_trunc_u64(u64_bits_i64(n))) }
 }
 
-pub unary: (handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }, method: string, message: []u8, dst: [*]u8): Result[u32, status.Code] {
+pub unary: (handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }, method: string, message: []u8, dst: [*]u8): Result[u32, status.Code] {
   call: Exchange = try stream(method)
   queued: status.Code = enqueue(call, message)
   code: status.Code = status.number(queued) == u32(0) ? run(call, handler) | queued
