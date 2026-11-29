@@ -59,6 +59,25 @@ theorem apply_folded (l : Layout) (mem : Array UInt32) (op x y result : UInt32) 
 /-- Exclude the sentinel node, but permit both constants. -/
 def Valid (e : UInt32) : Prop := e < 4294967294
 
+/-- A literal mask bit keeps or clears an edge, and allocates no gate.
+This is the single-lane fold used by `and_constant` in the Oak blaster. -/
+theorem and_constant_lane (l : Layout) (mem : Array UInt32) (x : UInt32)
+    (valid : Valid x) (keep : Bool) (fuel : Nat) :
+    cnf_apply l mem OP_AND x (if keep then BDD_TRUE else BDD_FALSE) fuel =
+      some (if keep then x else BDD_FALSE, mem) := by
+  have live : x ≠ NONE := by
+    intro h
+    subst x
+    exact (by unfold Valid NONE; decide +kernel : ¬Valid NONE) valid
+  cases keep <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · apply apply_folded
+    · simp [terminal_case, OP_AND, BDD_FALSE]
+    · decide +kernel
+  · apply apply_folded
+    · by_cases h0 : x = 0 <;> by_cases h1 : x = 1 <;>
+        simp_all [terminal_case, OP_AND, BDD_FALSE, BDD_TRUE]
+    · exact live
+
 theorem regular_of_valid (e : UInt32) (h : Valid e) (h0 : e ≠ 0) (h1 : e ≠ 1) :
     Regular e := by
   constructor
