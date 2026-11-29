@@ -39,7 +39,9 @@ Import `"path"` for lexical operations on slash-separated paths and `"url"` for 
 
 Import `"regex"` to compile a pattern once and search multiple strings. `regex.matches(p, text)` searches for a match anywhere in the text. Anchor the expression with `^` and `$` for a whole-string match. `regex.find(p, text)` returns `.Missing` or `.Found(range)` with half-open UTF-8 byte offsets. An empty match has equal start and end offsets. Call `regex.close(p)` after the last use. Compiled expressions use the native SDK archive built by `make -C lib/net native`. [Go regexp syntax](https://pkg.go.dev/regexp/syntax)
 
-The executable Oak examples cover nested paths, malformed patterns, Unicode and closed handles. [Pattern tests](../examples/networking/pattern_test.oak)
+Run `make -C lib/net test-text` for the compiled reference comparisons, race checks, Oak properties, simulation and pattern fuzz campaign. Application tests can use the same choice-tape API. For example, `build/oak test --sim '^SimUrlNavigation$' --seed 42 --runs 100 examples/text` replays a client following relative links. Changing the seed explores other histories. The regex example uses real native handles and compares their behavior with two independent open/closed flags. [Navigation simulation](../examples/text/path_url_contract_test.oak) · [Regex properties](../examples/text/regex/regex_test.oak) · [Pattern fuzz test](../examples/networking/pattern_test.oak)
+
+Run `make -C lib/net formal` to check the extracted Lean laws and the finite TLA+ models. The verification ledger identifies the exact claims and remaining proof gaps for each package. [Verification ledger](VERIFICATION.md)
 
 ## Values and generic functions
 

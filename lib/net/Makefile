@@ -36,8 +36,15 @@ oakcurl: native cli
 generate:
 	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
 
-test: oakcurl fuzz-http fuzz-net
+.PHONY: test-text
+test-text: native cli
+	go test -C ../.. ./compiler -run '^TestE2E(OakLibrariesTextContracts|Stdlib(Path|Url).*)$$' -count=1
+	cd native && go test -race -run '^TestRegexCloseDuringLookup$$' -count=1
+	"$(OAK)" test --run '^Property(Path|Url|DotSegments)' --seed 42 --runs 100 ../../examples/testing
+	"$(OAK)" test --seed 42 --runs 100 ../../examples/text ../../examples/text/regex
 	"$(OAK)" test --fuzz '^FuzzTextPatterns$$' --seed 42 --runs 1000 ../../examples/networking
+
+test: oakcurl fuzz-http fuzz-net test-text
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
@@ -51,4 +58,4 @@ test: oakcurl fuzz-http fuzz-net
 formal:
 	go test -C ../.. ./compiler -run '^(TestLeanNetTextExtract|TestLeanStdlibExtract)$$/^(net|regex|path|url)$$' -count=1
 	cd ../../spec/lean && lake build Oak.Stdlib.NetTextLaws
-	python3 tools/check_dispatch.py
+	python3 tools/check_models.py
