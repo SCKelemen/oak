@@ -54,3 +54,27 @@ FuzzUrlIPv4Octet: (sample: []u8): () {
     test_check(url.url_failure(result) == url.url_error_code(.InvalidHost), u32(278))
   }
 }
+
+TestLocalURLReferences: (): () {
+  check_local_url("http://localhost:8080/", "localhost")
+  check_local_url("http://printer.local/status", "printer.local")
+  check_local_url("https://192.168.1.1/", "192.168.1.1")
+  check_local_url("http://[::1]:8000/", "[::1]")
+  check_local_url("http://[fd12:3456::1]/", "[fd12:3456::1]")
+  check_local_url("http://[fe80::1]/", "[fe80::1]")
+  check_local_url("file:///tmp/a%20b", "")
+  check_local_url("file://localhost/tmp/a", "localhost")
+  relative: url.Url = url.url_value(url.url_parse(str_bytes("user@localhost")))
+  test_check(url.url_is_relative(relative) && !relative.has_authority, u32(290))
+  bad: u32 = url.url_error_code(.InvalidHost)
+  test_check(url.url_failure(url.url_parse(str_bytes("http://[fe80::1%en0]/"))) == bad, u32(291))
+  test_check(url.url_failure(url.url_parse(str_bytes("http://[fe80::1%25en0]/"))) == bad, u32(292))
+}
+
+check_local_url: (uri: string, host: string): () {
+  src: []u8 = str_bytes(uri)
+  parsed: Result[url.Url, url.UrlError] = url.url_parse(src)
+  parts: url.Url = url.url_value(parsed)
+  test_check(url.url_ok(parsed) && parts.has_authority && parts.host.present &&
+    bytes.equal(src[parts.host.start:parts.host.end], str_bytes(host)), u32(293))
+}

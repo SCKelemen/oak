@@ -1,0 +1,288 @@
+// Property tests for the standard library's intrusive package
+// (stdlib/intrusive*.oak), run with `oak test examples/intrusive`. Library
+// packages resolve through the module loader, so this directory is a
+// module root (oak.mod).
+package main
+
+import("intrusive")
+import(testing)
+
+// Properties of package intrusive over operation sequences drawn from the
+// choice tape. Each property keeps its own model beside the container and
+// runs the container's validate function after every operation.
+
+// 7600 the list validates after every operation, 7601 it holds exactly the
+// model's elements in the model's order, 7602 the backward walk is the
+// reverse, 7603 an element's linked state is its membership.
+PropertyIntrusiveListMatchesSequence: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hooks: [13]intrusive.Link
+  model: [12]u32
+  count: u32 = u32(0)
+  links: [*]intrusive.Link = span(&hooks)
+  intrusive.links_init(links)
+  steps: u32 = test_range(choices, data, u32(0), u32(40))
+  k: u32 = u32(0)
+  while k < steps {
+    op: u32 = test_range(choices, data, u32(0), u32(4))
+    i: u32 = test_range(choices, data, u32(0), u32(11))
+    linked: Bool = intrusive.list_is_linked(links, i)
+    op == u32(0) && !linked ? {
+      intrusive.list_push_back(links, u32(12), i)
+      model[count] = i
+      count = count + u32(1)
+    }
+    op == u32(1) && !linked ? {
+      intrusive.list_push_front(links, u32(12), i)
+      j: u32 = count
+      while j > u32(0) {
+        model[j] = model[j - u32(1)]
+        j = j - u32(1)
+      }
+      model[0] = i
+      count = count + u32(1)
+    }
+    op == u32(2) && linked ? {
+      // Auto-unlink: the element leaves knowing only its own hook.
+      intrusive.list_unlink(links, i)
+      at: u32 = u32(0)
+      while model[at] != i {
+        at = at + u32(1)
+      }
+      while at + u32(1) < count {
+        model[at] = model[at + u32(1)]
+        at = at + u32(1)
+      }
+      count = count - u32(1)
+    }
+    op == u32(3) && count > u32(0) ? {
+      test_check(intrusive.list_pop_front(links, u32(12)) == model[0], u32(7601))
+      at: u32 = u32(0)
+      while at + u32(1) < count {
+        model[at] = model[at + u32(1)]
+        at = at + u32(1)
+      }
+      count = count - u32(1)
+    }
+    op == u32(4) ? {
+      intrusive.list_reverse(links, u32(12))
+      lo: u32 = u32(0)
+      while lo + u32(1) < count - lo {
+        other: u32 = model[count - u32(1) - lo]
+        model[count - u32(1) - lo] = model[lo]
+        model[lo] = other
+        lo = lo + u32(1)
+      }
+    }
+    test_check(intrusive.list_validate(links, u32(12)), u32(7600))
+    test_check(intrusive.list_size(links, u32(12)) == count, u32(7601))
+    x: u32 = intrusive.list_next(links, u32(12))
+    at: u32 = u32(0)
+    while x != u32(12) && at < count {
+      test_check(x == model[at], u32(7601))
+      test_check(intrusive.list_is_linked(links, x), u32(7603))
+      x = intrusive.list_next(links, x)
+      at = at + u32(1)
+    }
+    test_check(x == u32(12) && at == count, u32(7601))
+    x = intrusive.list_prev(links, u32(12))
+    at = count
+    while x != u32(12) && at > u32(0) {
+      at = at - u32(1)
+      test_check(x == model[at], u32(7602))
+      x = intrusive.list_prev(links, x)
+    }
+    test_check(x == u32(12) && at == u32(0), u32(7602))
+    k = k + u32(1)
+  }
+  count == u32(0) ? { testing_classify(u32(190)) } | { testing_classify(u32(191)) }
+}
+
+// 7610 the sorted list is sorted and validates, 7611 it is a permutation
+// (same length, every element once), 7612 the sort is stable.
+PropertyIntrusiveListSortStable: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hooks: [17]intrusive.Link
+  keys: [17]u64
+  seen: [16]Bool
+  links: [*]intrusive.Link = span(&hooks)
+  intrusive.links_init(links)
+  n: u32 = test_range(choices, data, u32(0), u32(16))
+  i: u32 = u32(0)
+  while i < n {
+    keys[i] = u64(test_range(choices, data, u32(0), u32(5)))
+    intrusive.list_push_back(links, u32(16), i)
+    i = i + u32(1)
+  }
+  intrusive.list_sort(links, view(&keys), u32(16))
+  test_check(intrusive.list_validate(links, u32(16)), u32(7610))
+  test_check(intrusive.list_is_sorted(links, view(&keys), u32(16)), u32(7610))
+  test_check(intrusive.list_size(links, u32(16)) == n, u32(7611))
+  x: u32 = intrusive.list_next(links, u32(16))
+  previous: u32 = u32(16)
+  while x != u32(16) {
+    test_check(!seen[x], u32(7611))
+    seen[x] = true
+    // Elements were pushed in index order, so among equal keys the
+    // indices must still ascend.
+    previous != u32(16) && keys[previous] == keys[x] ? { test_check(previous < x, u32(7612)) }
+    previous = x
+    x = intrusive.list_next(links, x)
+  }
+}
+
+// 7620 the red-black tree validates after every insert and erase, 7621 its
+// size is the model's, 7622 its height is at most 2 * log2(n + 1), 7623
+// lower_bound finds the first key not below the probe, 7624 an erased
+// hook is unlinked.
+PropertyIntrusiveRbTreeBalanced: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hooks: [25]intrusive.TreeNode
+  member: [24]Bool
+  nodes: [*]intrusive.TreeNode = span(&hooks)
+  intrusive.tree_init(nodes, u32(24))
+  i: u32 = u32(0)
+  while i < u32(24) {
+    intrusive.tree_node_init(nodes, i, u64(0))
+    i = i + u32(1)
+  }
+  count: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(0), u32(60))
+  k: u32 = u32(0)
+  while k < steps {
+    i = test_range(choices, data, u32(0), u32(23))
+    member[i] ? {
+      intrusive.rb_erase(nodes, u32(24), i)
+      member[i] = false
+      count = count - u32(1)
+      test_check(!intrusive.tree_is_linked(nodes, i), u32(7624))
+    } | {
+      intrusive.tree_node_init(nodes, i, u64(test_range(choices, data, u32(0), u32(30))))
+      intrusive.rb_insert_equal(nodes, u32(24), i)
+      member[i] = true
+      count = count + u32(1)
+    }
+    test_check(intrusive.rb_validate(nodes, u32(24)), u32(7620))
+    test_check(intrusive.tree_size(nodes, u32(24)) == count, u32(7621))
+    // 2 * floor(log2(count + 1)).
+    bound: u32 = u32(0)
+    m: u32 = count + u32(1)
+    while m > u32(1) {
+      bound = bound + u32(2)
+      m = m >> u32(1)
+    }
+    test_check(intrusive.tree_height(nodes, u32(24)) <= bound, u32(7622))
+    probe: u64 = u64(test_range(choices, data, u32(0), u32(31)))
+    found: u32 = intrusive.tree_lower_bound(nodes, u32(24), probe)
+    x: u32 = intrusive.tree_first(nodes, u32(24))
+    while x != intrusive.NIL && intrusive.tree_key(nodes, x) < probe {
+      x = intrusive.tree_next(nodes, u32(24), x)
+    }
+    test_check(found == x, u32(7623))
+    k = k + u32(1)
+  }
+  count < u32(8) ? { testing_classify(u32(192)) } | { testing_classify(u32(193)) }
+}
+
+// 7630 the heap validates after every operation, 7631 pop returns an
+// element whose key no remaining element is below, 7632 erase by handle
+// and re-keying keep exactly the model's members.
+PropertyIntrusiveHeapPopsMinimum: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  slot_data: [17]intrusive.HeapSlot
+  pos_data: [16]u32
+  key_of: [16]u64
+  slots: [*]intrusive.HeapSlot = span(&slot_data)
+  pos: [*]u32 = span(&pos_data)
+  intrusive.heap_init(slots)
+  steps: u32 = test_range(choices, data, u32(0), u32(60))
+  k: u32 = u32(0)
+  while k < steps {
+    op: u32 = test_range(choices, data, u32(0), u32(3))
+    i: u32 = test_range(choices, data, u32(0), u32(15))
+    key: u64 = u64(test_range(choices, data, u32(0), u32(20)))
+    inside: Bool = intrusive.heap_contains(pos, i)
+    op == u32(0) && !inside ? {
+      intrusive.heap_push(slots, pos, i, key)
+      key_of[i] = key
+    }
+    op == u32(1) && inside ? { intrusive.heap_erase(slots, pos, i) }
+    op == u32(2) && inside ? {
+      intrusive.heap_update(slots, pos, i, key)
+      key_of[i] = key
+    }
+    op == u32(3) && !intrusive.heap_is_empty(slots) ? {
+      top: u32 = intrusive.heap_pop(slots, pos)
+      j: u32 = u32(0)
+      while j < u32(16) {
+        intrusive.heap_contains(pos, j) ? { test_check(key_of[top] <= key_of[j], u32(7631)) }
+        j = j + u32(1)
+      }
+    }
+    test_check(intrusive.heap_validate(slots, pos), u32(7630))
+    j: u32 = u32(0)
+    while j < u32(16) {
+      intrusive.heap_contains(pos, j) ? { test_check(intrusive.heap_key(slots, pos, j) == key_of[j], u32(7632)) }
+      j = j + u32(1)
+    }
+    k = k + u32(1)
+  }
+}
+
+// 7640 the hash set validates after every operation, 7641 find returns a
+// member with the probed hash exactly when one exists, 7642 a rehash into
+// a larger bucket array keeps every member.
+PropertyIntrusiveHashFindsMembers: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  bucket_data: [4]u32
+  grown_data: [16]u32
+  hooks: [16]intrusive.HashNode
+  member: [16]Bool
+  buckets: [*]u32 = span(&bucket_data)
+  grown: [*]u32 = span(&grown_data)
+  nodes: [*]intrusive.HashNode = span(&hooks)
+  intrusive.hash_buckets_init(buckets)
+  intrusive.hash_buckets_init(grown)
+  steps: u32 = test_range(choices, data, u32(0), u32(50))
+  k: u32 = u32(0)
+  while k < steps {
+    i: u32 = test_range(choices, data, u32(0), u32(15))
+    member[i] ? {
+      intrusive.hash_erase(buckets, nodes, i)
+      member[i] = false
+    } | {
+      intrusive.hash_node_init(nodes, i, intrusive.hash_mix(u64(test_range(choices, data, u32(0), u32(9)))))
+      intrusive.hash_insert(buckets, nodes, i)
+      member[i] = true
+    }
+    test_check(intrusive.hash_validate(buckets, nodes), u32(7640))
+    probe: u64 = intrusive.hash_mix(u64(test_range(choices, data, u32(0), u32(10))))
+    expected: Bool = false
+    j: u32 = u32(0)
+    while j < u32(16) {
+      member[j] && intrusive.hash_of(nodes, j) == probe ? { expected = true }
+      j = j + u32(1)
+    }
+    found: u32 = intrusive.hash_find(buckets, nodes, probe)
+    test_check((found != intrusive.NIL) == expected, u32(7641))
+    found != intrusive.NIL ? { test_check(member[found] && intrusive.hash_of(nodes, found) == probe, u32(7641)) }
+    k = k + u32(1)
+  }
+  intrusive.hash_rehash_all(buckets, grown, nodes)
+  test_check(intrusive.hash_validate(grown, nodes) && intrusive.hash_count(buckets, nodes) == u32(0), u32(7642))
+  j: u32 = u32(0)
+  live: u32 = u32(0)
+  while j < u32(16) {
+    member[j] ? {
+      live = live + u32(1)
+      test_check(intrusive.hash_is_linked(nodes, j), u32(7642))
+    }
+    j = j + u32(1)
+  }
+  test_check(intrusive.hash_count(grown, nodes) == live, u32(7642))
+}

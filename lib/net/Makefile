@@ -12,7 +12,7 @@ fuzz-net: native cli
 
 bench-net: native cli
 	python3 ../../benchmarks/net/run.py "$(OAK)"
-	cd native && go test -run '^$$' -bench '^BenchmarkNetAddress$$' -benchmem -count=5
+	cd native && go test -run '^$$' -bench '^Benchmark(NetAddress|Mail)$$' -benchmem -count=5
 
 fuzz-http:
 	cd native && for target in FuzzHTTPGetPost FuzzHTTPPostLifetime FuzzHTTPUploadChunks FuzzHTTPResponseHead; do \
@@ -39,9 +39,10 @@ generate:
 .PHONY: test-text
 test-text: native cli
 	go test -C ../.. ./compiler -run '^TestE2E(OakLibrariesTextContracts|Stdlib(Path|Url).*)$$' -count=1
-	cd native && go test -race -run '^TestRegexCloseDuringLookup$$' -count=1
+	cd native && go test -race -run '^(TestRegexCloseDuringLookup|TestMail.*|TestNetLookup.*)$$' -count=1
+	cd native && go test -run '^$$' -fuzz '^FuzzMailParsing$$' -fuzztime=$(FUZZTIME) -fuzzminimizetime=2s -parallel=3
 	"$(OAK)" test --run '^Property(Path|Url|DotSegments)' --seed 42 --runs 100 ../../examples/testing
-	"$(OAK)" test --seed 42 --runs 100 ../../examples/text ../../examples/text/regex
+	"$(OAK)" test --seed 42 --runs 100 ../../examples/text ../../examples/text/regex ../../examples/text/mail
 	"$(OAK)" test --fuzz '^FuzzTextPatterns$$' --seed 42 --runs 1000 ../../examples/networking
 	"$(OAK)" test --fuzz '^FuzzUrlIPv4Octet$$' --seed 42 --runs 1000 --cover 270:1,271:1 ../../examples/text
 

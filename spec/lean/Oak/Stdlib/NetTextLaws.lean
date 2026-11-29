@@ -1,3 +1,4 @@
+import Std.Tactic.BVDecide
 import Oak.Stdlib.NetExtracted
 import Oak.Stdlib.PathGlobLaws
 import Oak.Stdlib.UrlIPLiteralLaws
@@ -20,6 +21,39 @@ theorem insufficient_capacity_preserves_destination (host port dst : Array UInt8
 
 example : net__join_uport #[58,58,49] 65535 (Array.replicate 12 255) 16 =
     some (.Ok 11, #[91,58,58,49,93,58,54,53,53,51,53,255]) := by decide
+
+/-- Every IPv4 word, including its IPv4-mapped IPv6 spelling, is classified
+against the inclusive network endpoints. Only native 0.0.0.0 is unspecified. -/
+theorem ipv4_scope_ranges (w : UInt32) (mapped : Bool) (fuel : Nat) :
+    let ip : net__IP := if mapped then ⟨6, 0, 0, 65535, w⟩ else ⟨4, 0, 0, 0, w⟩
+    net__is_uloopback ip fuel = some (decide (0x7f000000 ≤ w ∧ w ≤ 0x7fffffff)) ∧
+    net__is_uprivate ip fuel = some (decide ((0x0a000000 ≤ w ∧ w ≤ 0x0affffff) ∨
+      (0xac100000 ≤ w ∧ w ≤ 0xac1fffff) ∨ (0xc0a80000 ≤ w ∧ w ≤ 0xc0a8ffff))) ∧
+    net__is_ulink_ulocal_uunicast ip fuel = some (decide (0xa9fe0000 ≤ w ∧ w ≤ 0xa9feffff)) ∧
+    net__is_ulink_ulocal_umulticast ip fuel = some (decide (0xe0000000 ≤ w ∧ w ≤ 0xe00000ff)) ∧
+    net__is_uinterface_ulocal_umulticast ip fuel = some false ∧
+    net__is_uunspecified ip fuel = some (!mapped && (w == 0)) := by
+  cases mapped <;> simp [net__is_uloopback, net__is_uprivate, net__is_ulink_ulocal_uunicast,
+    net__is_ulink_ulocal_umulticast, net__is_uinterface_ulocal_umulticast, net__is_uunspecified,
+    net__has_uipv4_ubits, net__is_uipv4, net__is_uipv6] <;> bv_decide
+
+/-- Native IPv6 prefix and multicast scope checks, independent of the flag
+nibble and of the unused host bits. -/
+theorem ipv6_scope_ranges (a b c d : UInt32) (fuel : Nat)
+    (native : ¬(a = 0 ∧ b = 0 ∧ c = 65535)) :
+    let ip : net__IP := ⟨6, a, b, c, d⟩
+    net__is_uloopback ip fuel = some (decide (a = 0 ∧ b = 0 ∧ c = 0 ∧ d = 1)) ∧
+    net__is_uprivate ip fuel = some (decide (0xfc000000 ≤ a ∧ a ≤ 0xfdffffff)) ∧
+    net__is_ulink_ulocal_uunicast ip fuel = some (decide (0xfe800000 ≤ a ∧ a ≤ 0xfebfffff)) ∧
+    net__is_ulink_ulocal_umulticast ip fuel = some (decide (0xff000000 ≤ a ∧ ((a >>> 16) &&& 15) = 2)) ∧
+    net__is_uinterface_ulocal_umulticast ip fuel = some (decide (0xff000000 ≤ a ∧ ((a >>> 16) &&& 15) = 1)) ∧
+    net__is_uunspecified ip fuel = some (decide (a = 0 ∧ b = 0 ∧ c = 0 ∧ d = 0)) := by
+  have noMap : net__has_uipv4_ubits ⟨6, a, b, c, d⟩ fuel = some false := by
+    simp [net__has_uipv4_ubits, net__is_uipv4, net__is_uipv6]
+    bv_decide
+  simp [net__is_uloopback, net__is_uprivate, net__is_ulink_ulocal_uunicast,
+    net__is_ulink_ulocal_umulticast, net__is_uinterface_ulocal_umulticast, net__is_uunspecified,
+    noMap, net__is_uipv4, net__is_uipv6] <;> bv_decide
 
 end Oak.Stdlib.Net
 
