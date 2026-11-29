@@ -161,6 +161,10 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "add_one", "oak_add_one"},
 		{"main", "field_offset", "oak_field_offset"},
 		{"main", "layout_for", "oak_layout_for"},
+		{"main", "layout_models", "oak_layout_models"},
+		{"main", "volatile_zero", "oak_volatile_zero"},
+		{"main", "volatile_zero_all", "oak_volatile_zero_all"},
+		{"main", "volatile_read", "oak_volatile_read"},
 		{"main", "std__option_uor", "oak_std__option_uor"},
 		{"main", "__oak_spec__add__u8__", "oak___oak_spec__add__u8__"},
 		{"main", "0lit_0", "oak_0lit_0"},
@@ -200,6 +204,13 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "cpu_init", "oak_0_cpu_init"},
 		{"main", "host_write", "oak_0_host_write"},
 		{"main", "layout_off_Point_x", "oak_0_layout_off_Point_x"},
+		{"main", "layout_models_disagree_size_of_Ring", "oak_0_layout_models_disagree_size_of_Ring"},
+		{"main", "volatile_zero_bytes", "oak_0_volatile_zero_bytes"},
+		{"main", "volatile_zero_u8", "oak_0_volatile_zero_u8"},
+		{"main", "volatile_zero_0oak_Cell", "oak_0_volatile_zero_0oak_Cell"},
+		{"main", "view_at_oak_Point", "oak_0_view_at_oak_Point"},
+		{"main", "span_suffix_u8", "oak_0_span_suffix_u8"},
+		{"main", "view_0oak_slab_SlabSlot", "oak_0_view_0oak_slab_SlabSlot"},
 		{"main", "tramp_ping_pong", "oak_0_tramp_ping_pong"},
 		{"main", "const_CLOCK_MONOTONIC", "oak_0_const_CLOCK_MONOTONIC"},
 		{"main", "u8x16", "oak_0_u8x16"},
@@ -412,7 +423,7 @@ func TestElementFragmentsAreInjective(t *testing.T) {
 				}
 				// No function or type of a program is emitted under the
 				// name of a container or of one of its helpers.
-				for _, name := range []string{"view_" + got, "span_" + got, "arr_" + got + "_3", "view_index_" + got, "span_store_" + got, "span_subslice_" + got, "view_slice_" + got} {
+				for _, name := range []string{"view_" + got, "span_" + got, "arr_" + got + "_3", "view_index_" + got, "span_store_" + got, "span_subslice_" + got, "view_slice_" + got, "view_suffix_" + got, "span_at_" + got, "arr_slice_" + got, "volatile_zero_" + got} {
 					if !reservedSymbol(name) {
 						t.Errorf("a function %s would be emitted as oak_%s, which names a container of %q", name, name, element)
 					}

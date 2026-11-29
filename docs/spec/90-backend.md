@@ -681,11 +681,14 @@ them. The spellings the emitter may define are
   atomic carrier, or a type the emitter named, which begins with `oak_`
   (`view_u8`, `span_index_oak_Point`, `arr_void_ptr_3`), and the same
   behind zeros (`view_0oak_slab_SlabSlot`, see "Container names" below);
+- the erasers of `volatile_zero`: `volatile_zero_bytes`, and
+  `volatile_zero_` followed by an element type's spelling as above
+  (`volatile_zero_u8`);
 - the families named after a declaration or a C type name: `eq_oak_`,
   `refine_oak_`, `field_oak_`, `record_oak_`, `layout_size_`,
-  `layout_align_`, `layout_dense_`, `layout_off_`, `union_layout_`,
-  `static_assert_`, `tramp_`, `const_`, `extern_`, `atomic_lock_free_`,
-  `byte_pack_le_`;
+  `layout_align_`, `layout_dense_`, `layout_off_`,
+  `layout_models_disagree_`, `union_layout_`, `static_assert_`, `tramp_`,
+  `const_`, `extern_`, `atomic_lock_free_`, `byte_pack_le_`;
 - the host boundary: `host_`, `test_host_`, `time_native_`;
 - `id_<name>` where `<name>` is a value name that is escaped: the spelling
   that value takes;
@@ -713,7 +716,8 @@ with the same placement.
 
 **Container names.** A view, a span and an owned array are named after
 their element, and so are their helpers: `oak_view_<e>`, `oak_span_<e>`,
-`oak_arr_<e>_<n>`, `oak_view_index_<e>`, `oak_span_store_<e>` (§10). `<e>`
+`oak_arr_<e>_<n>`, `oak_view_index_<e>`, `oak_span_store_<e>`,
+`oak_volatile_zero_<e>` (§10). `<e>`
 is the element's C spelling made a fragment of an identifier: `*` becomes
 `ptr`, every other character outside the letters and digits becomes an
 underscore, and runs of underscores are collapsed and trimmed. `void *`

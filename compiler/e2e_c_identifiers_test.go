@@ -350,10 +350,18 @@ main: (): i32 {
     b: []Cell_ = view(&wide)
     got = b[1].value + b[1].more[2]
   }
-  // (7 + 20) * 2 + 3
-  i32_bits_u32(u32_trunc_u64(got * u64(2) + seen))
+  // Each array is erased through the span of its own element: the eraser
+  // is named after the element as the span is.
+  volatile_zero(span(&plain))
+  volatile_zero(span(&wide))
+  left: u64 = plain[1].value + wide[1].value + wide[1].more[2]
+  // (7 + 20) * 2 + 3 + 0
+  i32_bits_u32(u32_trunc_u64(got * u64(2) + seen + left))
 }
-`}},
+`}, emitted: []string{
+		"static inline void oak_volatile_zero_oak_Cell(oak_span_oak_Cell s) {",
+		"static inline void oak_volatile_zero_0oak_Cell(oak_span_0oak_Cell s) {",
+	}},
 	// c.Bool is C's _Bool, one byte; Bool is an enumeration. The array of
 	// one was declared with the other's elements.
 	{name: "C boolean beside Bool", want: 21, foreign: true, files: map[string]string{"main.oak": `package main

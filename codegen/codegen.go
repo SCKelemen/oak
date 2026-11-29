@@ -4127,7 +4127,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_SOURCE")
 					return
 				}
-				spanType := fmt.Sprintf("oak_span_%s", elementIdent(info.element))
+				spanType := fmt.Sprintf("oak_span_%s", cg.elementIdent(info.element))
 				if !cg.types[spanType] {
 					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_TYPE")
 					return
@@ -4144,7 +4144,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 }
 
 `
-				helper := fmt.Sprintf("oak_volatile_zero_%s", elementIdent(info.element))
+				helper := fmt.Sprintf("oak_volatile_zero_%s", cg.elementIdent(info.element))
 				cg.sliceHelpers[helper] = fmt.Sprintf(`static inline void %s(%s s) {
   oak_volatile_zero_bytes((void *)s.base, (size_t)s.len * sizeof(*s.base));
 }

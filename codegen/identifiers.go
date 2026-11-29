@@ -234,8 +234,9 @@ var emitterSymbols = names(`
 // emitter cannot produce (`eq_point`, `host` alone) stays the program's.
 var emitterFamilies = strings.Fields(`
 	atomic_lock_free_ byte_pack_le_ const_ eq_oak_ extern_ field_oak_ host_
-	layout_align_ layout_dense_ layout_off_ layout_size_ record_oak_
-	refine_oak_ static_assert_ test_host_ time_native_ tramp_ union_layout_`)
+	layout_align_ layout_dense_ layout_models_disagree_ layout_off_
+	layout_size_ record_oak_ refine_oak_ static_assert_ test_host_
+	time_native_ tramp_ union_layout_`)
 
 // arithmeticStems are the total-arithmetic helper families of the prelude
 // (oak_add_u8, oak_shl_u32, oak_pun_i16): a stem, an underscore, an
@@ -391,6 +392,16 @@ func reservedSymbol(name string) bool {
 		// another with the same fragment (elementIdent).
 		word, _, _ := strings.Cut(rest, "_")
 		return elementWords[strings.TrimLeft(word, "0")]
+	case "volatile":
+		// oak_volatile_zero_bytes, and the eraser of a span, which is
+		// named after its element as a container is:
+		// oak_volatile_zero_u8, oak_volatile_zero_0oak_Cell.
+		tail, isEraser := strings.CutPrefix(rest, "zero_")
+		if !isEraser {
+			return false
+		}
+		word, _, _ := strings.Cut(tail, "_")
+		return tail == "bytes" || elementWords[strings.TrimLeft(word, "0")]
 	case "assert":
 		// oak_assert_eq_u32, oak_assert_ne_Bool.
 		if operand, isEqual := strings.CutPrefix(rest, "eq_"); isEqual {

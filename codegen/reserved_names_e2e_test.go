@@ -126,6 +126,9 @@ zq_features: (): u32 {
   zq_data: [4]u8
   assert(zq_fill(span(&zq_data)) == u32(14))
   assert(zq_data[1] == u8(7))
+  zq_wiped: [2]u8 = [5, 6]
+  volatile_zero(span(&zq_wiped))
+  assert(zq_wiped[1] == u8(0))
   zq_text: string = "oak"
   assert(zq_text == "oak")
   assert(len(str_bytes(zq_text)) == u32(3))
@@ -734,7 +737,10 @@ var namePositions = []namePosition{
 		// Half the names are records and half sum types, which also define
 		// a tag enumeration, a constructor and a tag per variant under the
 		// name. The choice depends on the name alone, so a name is declared
-		// the same way whichever other names stand beside it.
+		// the same way whichever other names stand beside it. Each type is
+		// asked its size, which Oak answers and the generated C asserts
+		// under a typedef named after the type
+		// (oak_layout_models_disagree_size_of_<name>).
 		name: "type",
 		declare: func(name string, n int, _ map[string]bool) []string {
 			if len(name)%2 == 0 {
@@ -747,6 +753,7 @@ var namePositions = []namePosition{
 				return []string{
 					fmt.Sprintf("  zq_t%d: %s", n, name),
 					fmt.Sprintf("  zq_t%d.zq_v = %d", n, n),
+					fmt.Sprintf("  assert(size_of[%s]() == 4)", name),
 					fmt.Sprintf("  zq_total = zq_total + zq_t%d.zq_v", n),
 				}
 			}
@@ -755,6 +762,7 @@ var namePositions = []namePosition{
 				fmt.Sprintf("  zq_m%d: u32 = zq_t%d ?", n, n),
 				fmt.Sprintf("    | .ZqSome%d(zq_w) => zq_w", n),
 				fmt.Sprintf("    | .ZqNone%d => 0", n),
+				fmt.Sprintf("  assert(size_of[%s]() == 8)", name),
 				fmt.Sprintf("  zq_total = zq_total + zq_m%d", n),
 			}
 		},
