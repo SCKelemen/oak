@@ -1,5 +1,23 @@
 # Standard library benchmark results
 
+## Length-limited writes, 2026-11-29
+
+Each of 65,536 resident 64-byte records carries a quota from 0 to 64 bytes.
+Oak lends the permitted prefix to a memory sink. C and Go copy that prefix
+directly. Each backend verifies the entire destination before timing,
+including the untouched suffix of every record. The timed loop processes
+2,069,310 accepted bytes and checksums each transfer.
+
+| Median per record | Oak `stream.write_limited` | C `memcpy` | Go `copy` |
+| --- | ---: | ---: | ---: |
+| 31 runs on Apple M5 Max | 12.07 ns | 11.76 ns | 6.36 ns |
+
+Oak took 1.03 times the C reference time and 1.90 times the Go reference
+time for this memory sink. The benchmark used Apple Clang 21 at `-O2` and
+Go 1.27.3 on a shared machine. [Raw samples and checksums](stream-limited-writes-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/limited-writes.json`.
+
 ## Positioned memory transfers, 2026-11-29
 
 One operation reads a four-byte header and writes it into the record at the
