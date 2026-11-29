@@ -393,6 +393,12 @@ matching region, or letting it outlive the argument's owner are the
 existing rules applied to a borrow the checker already knows how to
 track.
 
+A result that is not bound is still a borrow. When the call is the value
+a match inspects (`parse(buf) ? | .Ok(f) => ...`, which is also what
+`f: Frame = try parse(buf)` lowers to, `10-syntax.md` §2d), the match
+holds the result until its last arm ends, exactly as a binding declared
+just before the match would (increment 7).
+
 ### Records carrying regions
 
 A record type may take a region parameter and use it in its view and span
@@ -554,10 +560,73 @@ they landed and the shape each admits.
    rules apply field by field; no new implementation-refinement proof is
    claimed for the field-path traversal.
 
+7. The value a match inspects (2026-11-29). A match evaluates its
+   scrutinee once (`30-adts-patterns.md` §5) and keeps the value until
+   its last arm ends. An arm's binder is a copy of the whole value or of
+   one payload, and a view or span in the copy still addresses the owner
+   the scrutinee borrowed. A scrutinee that is a binding, or a field of
+   one, is held by that binding for the binding's own block (increment
+   4). A scrutinee that is a temporary carrying borrows is held by the
+   match:
+
+   ```oak
+   parse(view(&data)) ? | .Ok(f) => {
+     data[1] = 99            // OAK-B0103: f.payload views data
+     u32(f.payload[0])
+   } | .Err(e) => u32(0)
+   ```
+
+   The temporary's borrows are taken as a declaration of the same value
+   would take them: a region-indexed call reborrows its region argument
+   path by path, a view or span expression borrows what it denotes, and a
+   record literal of the section 8b form borrows field by field. They are
+   live in every arm, whether or not the arm binds anything, and they end
+   with the match. While any arm runs, the owner cannot be written
+   (`OAK-B0103`) or spanned (`OAK-B0105`), no view can be taken beside a
+   span the value carries (`OAK-B0104`), and a span passed as the region
+   argument stays suspended (`OAK-B0107`). After the match the owner is
+   free again. A temporary of a type that carries no view or span holds
+   nothing: the arguments of the call that produced it were released when
+   it returned. A string temporary is outside this rule: the conversions
+   that give a string an owner are admitted only as the initializer of a
+   named binding (section 12), and that binding holds the loan.
+
+   `try` nests the rest of its block into the `Ok` arm (`10-syntax.md`
+   §2d), so `f: Frame = try parse(view(&data))` keeps `data` borrowed to
+   the end of that block, as the binding `f` would if it were declared
+   from the call directly. `_ = try parse(view(&data))` holds it as long:
+   the lifetime is lexical (section 4), not a liveness analysis.
+
+   A temporary whose borrows no rule traces is rejected at the scrutinee
+   with `OAK-B0109`: a conditional or a block that builds an aggregate
+   (`(c ? parse(a) | parse(b)) ? ...`), a variant literal, a field of a
+   call's result. Match a region-indexed call or a binding made from one,
+   or move the conditional outside the match. A conditional between views
+   or spans is traced as a declaration traces it (section 2), one loan
+   per alternative.
+
+   Every binder reborrows the part of the scrutinee it names, for its arm
+   only: a variant's payload (increment 4), the payload below nested
+   variants (`.Some(.Ok(f))` takes the paths under `$Some.$Ok`), and the
+   whole value for a catch-all (`| other => ...`). A binder's views can
+   therefore be sliced, bound, and passed on inside the arm, and a
+   writable path of the scrutinee is suspended while a binder that copies
+   it is live. Returned-borrow provenance is unchanged: only a direct
+   variant payload traces statically to its scrutinee.
+
+   The rejected forms, including the two programs of the review that
+   read a write through a read-only view, and the accepted ones executed
+   in emitted C and in the interpreter with equal results:
+   `compiler/scrutinee_borrow_test.go`, `borrowchecker/scrutinee_test.go`.
+   No Lean statement is claimed for this increment: it places the
+   existing reborrow (`Oak.Escape.reborrow_wf`) at a scope the checker
+   did not open before, and changes no decision procedure.
+
 What stays rejected: borrows in globals and statics, borrows in records
 without a region crossing a call, a returned borrow whose provenance the
-checker cannot establish, an ambiguous region source, mutable multiple-region
-records, and any borrow outliving its owner. Qualified
+checker cannot establish, a temporary carrying borrows that a match
+inspects and no rule traces, an ambiguous region source, mutable
+multiple-region records, and any borrow outliving its owner. Qualified
 package calls are elaborated to the declaration identity before region
 erasure. Ordinary imports preserve explicit and elided return contracts,
 including forwarding through another package; the module regression covers

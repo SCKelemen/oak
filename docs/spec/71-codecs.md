@@ -400,7 +400,9 @@ The derived reader and decoder carry the region: `__oak_json_decode_Frame`
 takes `View[u8, R]` and returns `Result[Frame[R], JsonDecodeError]`, so at
 the call the bound `Result` is a reborrow of the input's owner and the
 `.Ok(f)` binding in a match reborrows it for the arm; writing the input
-while either lives is `OAK-B0103`. Because the viewed bytes are handed back
+while either lives is `OAK-B0103`. A result that is matched directly or
+unwrapped with `try` is held the same way without a binding
+(`50-borrowing.md` §8c, increment 7). Because the viewed bytes are handed back
 without decoding, a borrowed record's decoder validates the whole input as
 UTF-8 on success as well as on failure, so a successful decode still
 establishes the input's encoding. Views are the sound zero-copy form for

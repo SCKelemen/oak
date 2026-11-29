@@ -631,34 +631,10 @@ func (bc *BorrowChecker) recomputeOwnerStatesFromActiveBorrows() {
 // checkVariableDeclaration checks variable declarations for borrow creation
 func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, env *typechecker.TypeEnvironment) {
 	varName := vd.Name.Value
-	// A local record holding views or spans is admitted when every borrow
-	// it carries is accounted for (borrowchecker/aggregate_storage.go); the
-	// binding then borrows those owners itself. Anything else fails closed.
 	declared := env.CheckedDeclarationType(vd)
-	boundRecord := bc.bindAggregateBorrows(varName, declared, vd.Value, env)
-	if !boundRecord {
-		// A region-indexed call binds its result through the call itself
-		// (borrowchecker/regions.go); anything else fails closed.
-		if _, _, _, isRegionCall := regionCallResult(vd.Value, env); !isRegionCall {
-			bc.checkAggregateType(vd.Name, declared, env, false)
-		}
-	}
-
-	// Check if the value expression creates a borrow (check before we register the variable)
-	before := len(bc.Diagnostics())
-	if vd.Value != nil && !boundRecord {
-		bc.checkExpression(vd.Value, env, varName)
-		// Projection and derived expressions must retain a multi-region
-		// record's selected owner even when there is no named aggregate.
-		if isDirectBorrowType(declared) && bc.multipleRegionExpression(vd.Value, env) {
-			if _, tracked := bc.activeBorrows[varName]; !tracked {
-				bc.bindMultipleRegionProjection(vd.Value, varName, env)
-			}
-		}
-	}
-	if array, ok := declared.(*typechecker.ArrayType); ok && (array.IsSlice || array.IsSpan) && !bc.hasErrorSince(before) {
-		bc.completeDirectBorrow(vd.Value, varName, array, vd.Name, env)
-	}
+	bc.bindInitializer(varName, declared, vd.Value, vd.Name, env, func() {
+		bc.checkAggregateType(vd.Name, declared, env, false)
+	})
 	if _, text := env.CheckedDeclarationType(vd).(*typechecker.StringType); text {
 		valueType := env.CheckedExpressionType(vd.Value)
 		_, stringValue := valueType.(*typechecker.StringType)
@@ -724,6 +700,42 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 		if typechecker.HoldsOwnedArray(declared) {
 			bc.ownerStates[varName] = Free
 		}
+	}
+}
+
+// bindInitializer gives name the loans its initializer carries. A
+// declaration and the temporary a match holds for its scrutinee
+// (borrowchecker/scrutinee.go) are bound by this one rule, so neither can
+// carry a borrow the other would have tracked.
+//
+// A local record holding views or spans is admitted when every borrow it
+// carries is accounted for (borrowchecker/aggregate_storage.go); the name
+// then borrows those owners itself. A region-indexed call binds its result
+// through the call (borrowchecker/regions.go). A view or span borrows what
+// its expression denotes. Any other value that carries borrows fails closed:
+// untraced reports it in the caller's terms.
+func (bc *BorrowChecker) bindInitializer(name string, declared typechecker.Type, value ast.Expression, origin ast.Node, env *typechecker.TypeEnvironment, untraced func()) {
+	boundRecord := bc.bindAggregateBorrows(name, declared, value, env)
+	if !boundRecord {
+		if _, _, _, isRegionCall := regionCallResult(value, env); !isRegionCall {
+			untraced()
+		}
+	}
+
+	// Check if the value expression creates a borrow (check before we register the variable)
+	before := len(bc.Diagnostics())
+	if value != nil && !boundRecord {
+		bc.checkExpression(value, env, name)
+		// Projection and derived expressions must retain a multi-region
+		// record's selected owner even when there is no named aggregate.
+		if isDirectBorrowType(declared) && bc.multipleRegionExpression(value, env) {
+			if _, tracked := bc.activeBorrows[name]; !tracked {
+				bc.bindMultipleRegionProjection(value, name, env)
+			}
+		}
+	}
+	if array, ok := declared.(*typechecker.ArrayType); ok && (array.IsSlice || array.IsSpan) && !bc.hasErrorSince(before) {
+		bc.completeDirectBorrow(value, name, array, origin, env)
 	}
 }
 
@@ -816,29 +828,31 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 	case *ast.QuantifierExpression:
 		bc.checkQuantifier(e, env)
 	case *ast.MatchExpression:
-		bc.checkExpression(e.Scrutinee, env)
-		scrutinee, _ := fieldPath(e.Scrutinee)
+		// The value a match inspects stays borrowed until its last arm
+		// ends: a binding holds its own loans, and a temporary's are held
+		// here (borrowchecker/scrutinee.go).
+		scrutinee, temporary := bc.holdScrutinee(e, env)
 		bc.checkCustodyChoices(len(e.Arms), func(i int) {
 			arm := e.Arms[i]
-			// A variant pattern's payload binding reborrows what the
-			// scrutinee carries under that variant, for the arm only
-			// (docs/spec/50-borrowing.md section 8c).
-			variant, ok := arm.Pattern.(*ast.VariantPattern)
-			if ok && scrutinee != "" && variant.Variant != nil {
-				if binding, isBinding := variant.Payload.(*ast.BindingPattern); isBinding && binding.Name != nil {
-					bc.currentBlockDepth++
-					hiddenPrefix := bc.bindPayload(scrutinee, variant.Variant.Value, binding.Name.Value, arm.Pattern)
-					bc.checkExpression(arm.Body, env)
-					bc.dropBorrowsInCurrentBlock()
-					if hiddenPrefix != "" {
-						bc.renameBorrows(func(name string) string { return strings.TrimPrefix(name, hiddenPrefix) })
-					}
-					bc.currentBlockDepth--
-					return
+			// A pattern's binder reborrows the part of the scrutinee it
+			// names, a variant's payload or the whole value, for the arm
+			// only (docs/spec/50-borrowing.md section 8c).
+			if part, binder := boundPart(arm.Pattern); binder != nil && scrutinee != "" {
+				bc.currentBlockDepth++
+				hiddenPrefix := bc.bindPayload(withPrefix(scrutinee, part), binder.Name.Value, arm.Pattern)
+				bc.checkExpression(arm.Body, env)
+				bc.dropBorrowsInCurrentBlock()
+				if hiddenPrefix != "" {
+					bc.renameBorrows(func(name string) string { return strings.TrimPrefix(name, hiddenPrefix) })
 				}
+				bc.currentBlockDepth--
+				return
 			}
 			bc.checkExpression(arm.Body, env)
 		})
+		if temporary {
+			bc.releaseScrutinee()
+		}
 		if targetVar != "" && literalStringResult(e) {
 			bc.createViewBorrowWithRegion("$literal-match:"+targetVar, targetVar, nil, e)
 		}
@@ -1022,13 +1036,13 @@ func (bc *BorrowChecker) checkSliceExpression(slice *ast.SliceExpression, env *t
 					if targetVar != "" {
 						// We need to find the owner - for now, treat as subslice of unknown source
 						// In a full implementation, we'd track the source borrow
-						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a view but owner is unknown", targetVar, ident.Value))
+						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a view but owner is unknown", borrowDisplayName(targetVar), ident.Value))
 					}
 					return
 				} else if arrType.IsSpan {
 					// This is a [*]T (span) - treat as existing borrow for subslice
 					if targetVar != "" {
-						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a span but owner is unknown", targetVar, ident.Value))
+						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a span but owner is unknown", borrowDisplayName(targetVar), ident.Value))
 					}
 					return
 				}
@@ -1780,14 +1794,14 @@ func (bc *BorrowChecker) checkIdentifierUse(node ast.Node, name string, env *typ
 		return
 	}
 	if info, isBorrow := bc.activeBorrows[name]; isBorrow && len(info.reborrows) > 0 {
-		title := fmt.Sprintf("writable span %q is suspended by reborrow %q", name, borrowDisplayName(info.reborrows[0]))
+		title := fmt.Sprintf("writable span %q is suspended by reborrow %q", name, bc.reborrowDisplayName(info.reborrows[0]))
 		if len(info.reborrows) > 1 {
 			title = fmt.Sprintf("writable span %q is suspended by %d live reborrows", name, len(info.reborrows))
 		}
 		d := bc.reportBorrow(node, CodeBorrowSuspended, title)
 		for _, childName := range info.reborrows {
 			if child, ok := bc.activeBorrows[childName]; ok {
-				childName = borrowDisplayName(childName)
+				childName = bc.reborrowDisplayName(childName)
 				bc.addBorrowContext(d, childName, child,
 					fmt.Sprintf("reborrow %q temporarily holds part of this writable authority", childName))
 			}
@@ -1880,7 +1894,7 @@ func (bc *BorrowChecker) createViewBorrowWithRegion(ownerName, borrowName string
 	state := bc.ownerStates[ownerName]
 	if !admitViewBorrow(state) {
 		d := bc.reportBorrow(origin, CodeViewConflictsWithSpan,
-			fmt.Sprintf("view %q cannot be created while %q has writable access", borrowName, ownerName))
+			fmt.Sprintf("view %q cannot be created while %q has writable access", borrowDisplayName(borrowName), ownerName))
 		if existingName, info, ok := bc.firstActiveBorrow(ownerName, BorrowSpan); ok {
 			bc.addBorrowContext(d, existingName, info,
 				fmt.Sprintf("writable span %q already has exclusive access", existingName))
@@ -1948,8 +1962,8 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 					existingRegion = conflict.region
 				}
 				d := bc.reportUnsafeAssumption(origin,
-					fmt.Sprintf("unsafe assumption: writable span %q is assumed disjoint from existing writable access to %q", borrowName, ownerName),
-					borrowName, region, conflictName, existingRegion)
+					fmt.Sprintf("unsafe assumption: writable span %q is assumed disjoint from existing writable access to %q", borrowDisplayName(borrowName), ownerName),
+					borrowDisplayName(borrowName), region, conflictName, existingRegion)
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(region)))
 				if conflictName != "" {
 					bc.addBorrowContext(d, conflictName, conflict,
@@ -1969,7 +1983,7 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 		}
 
 		d := bc.reportBorrow(origin, CodeSpanOverlap,
-			fmt.Sprintf("writable span %q may overlap existing writable access to %q", borrowName, ownerName))
+			fmt.Sprintf("writable span %q may overlap existing writable access to %q", borrowDisplayName(borrowName), ownerName))
 		d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(region)))
 		if conflictName != "" {
 			bc.addBorrowContext(d, conflictName, conflict,
@@ -1984,7 +1998,7 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 
 	if state == SharedRead {
 		d := bc.reportBorrow(origin, CodeSpanConflictsWithView,
-			fmt.Sprintf("writable span %q cannot be created while %q has read-only views", borrowName, ownerName))
+			fmt.Sprintf("writable span %q cannot be created while %q has read-only views", borrowDisplayName(borrowName), ownerName))
 		if existingName, info, ok := bc.firstActiveBorrow(ownerName, BorrowView); ok {
 			bc.addBorrowContext(d, existingName, info,
 				fmt.Sprintf("read-only view %q is still active", existingName))
@@ -2018,7 +2032,7 @@ func (bc *BorrowChecker) createSubslice(sourceBorrowName, subsliceName string) {
 func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName string, newRegion *Region, origin ast.Node) {
 	sourceInfo, exists := bc.activeBorrows[sourceBorrowName]
 	if !exists {
-		bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is not a borrow", subsliceName, sourceBorrowName))
+		bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is not a borrow", borrowDisplayName(subsliceName), sourceBorrowName))
 		return
 	}
 	if origin == nil {
@@ -2045,15 +2059,15 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 				// Oak.Unsafe: the unprovable sibling-disjointness obligation
 				// is admitted inside an unsafe boundary, not proven.
 				d := bc.reportUnsafeAssumption(origin,
-					fmt.Sprintf("unsafe assumption: writable reborrow %q is assumed disjoint from live reborrow %q of span %q", subsliceName, siblingName, sourceDisplay),
-					subsliceName, newRegion, siblingName, sibling.region)
+					fmt.Sprintf("unsafe assumption: writable reborrow %q is assumed disjoint from live reborrow %q of span %q", borrowDisplayName(subsliceName), siblingName, sourceDisplay),
+					borrowDisplayName(subsliceName), newRegion, siblingName, sibling.region)
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
 					fmt.Sprintf("reborrow %q is still live here", siblingName))
 				d.AddNote("Oak cannot prove the reborrowed regions are disjoint; this unsafe block takes responsibility for that fact")
 			} else {
 				d := bc.reportBorrow(origin, CodeReborrowOverlap,
-					fmt.Sprintf("writable reborrow %q may overlap live reborrow %q of span %q", subsliceName, siblingName, sourceDisplay))
+					fmt.Sprintf("writable reborrow %q may overlap live reborrow %q of span %q", borrowDisplayName(subsliceName), siblingName, sourceDisplay))
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
 					fmt.Sprintf("reborrow %q is still live here", siblingName))

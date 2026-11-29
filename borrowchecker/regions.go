@@ -1084,7 +1084,7 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 	}
 	sources, traced := bc.sourceBorrows(regionArg, env)
 	if !traced || len(sources) == 0 {
-		return fail(fmt.Sprintf("cannot bind %q: the region argument of %q is not a traceable borrow", targetVar, callee))
+		return fail(fmt.Sprintf("cannot bind %q: the region argument of %q is not a traceable borrow", borrowDisplayName(targetVar), callee))
 	}
 	derive := func(name string, kind borrowKind) bool {
 		count := 0
@@ -1137,12 +1137,12 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			kind = BorrowSpan
 		}
 		if !derive(targetVar, kind) {
-			return fail(fmt.Sprintf("cannot bind %q: the region argument of %q carries no %s", targetVar, callee, kindName(kind)))
+			return fail(fmt.Sprintf("cannot bind %q: the region argument of %q carries no %s", borrowDisplayName(targetVar), callee, kindName(kind)))
 		}
 	default:
 		fields, complete := borrowFieldsOf(ret, env)
 		if !complete {
-			return fail(fmt.Sprintf("cannot bind %q: the result of %q carries borrowed storage outside the view/span form", targetVar, callee))
+			return fail(fmt.Sprintf("cannot bind %q: the result of %q carries borrowed storage outside the view/span form", borrowDisplayName(targetVar), callee))
 		}
 		// Every read-only field of this single-region result can select
 		// the same set of read-only inputs. Their live protections have
@@ -1163,7 +1163,7 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 				continue
 			}
 			if !derive(name, field.kind) {
-				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", targetVar, field.path, kindName(field.kind), callee))
+				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", borrowDisplayName(targetVar), field.path, kindName(field.kind), callee))
 			}
 			if shareReads && field.kind == BorrowView {
 				shared = name
@@ -1201,12 +1201,13 @@ func (bc *BorrowChecker) renameBorrows(rename func(string) string) {
 	}
 }
 
-// bindPayload gives a match arm's payload binding the borrows the scrutinee
-// carries under that variant (`r.$Ok.value.data` becomes `item.value.data`),
-// as reborrows at the current block depth. A shadowed descriptor gets a
-// private name until the caller drops the arm's borrows and restores it.
-func (bc *BorrowChecker) bindPayload(scrutinee string, variant string, binding string, origin ast.Node) string {
-	prefix := scrutinee + ".$" + variant
+// bindPayload gives a match arm's binder the borrows the scrutinee carries
+// in the part the binder names: prefix is that part's path, `r.$Ok` for a
+// variant's payload (`r.$Ok.value.data` becomes `item.value.data`) and the
+// scrutinee itself for a catch-all (boundPart). They are reborrows at the
+// current block depth. A shadowed descriptor gets a private name until the
+// caller drops the arm's borrows and restores it.
+func (bc *BorrowChecker) bindPayload(prefix string, binding string, origin ast.Node) string {
 	sourcePrefix, bindingPrefix := prefix+".", binding+"."
 	belongsToBinding := func(name string) bool { return name == binding || strings.HasPrefix(name, bindingPrefix) }
 	var sources []string

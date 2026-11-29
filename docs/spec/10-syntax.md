@@ -136,7 +136,11 @@ wrote by hand — `stdlib/encoding.oak`'s eight
 (`compiler/try.go`): the rest of the block nests into the `Ok` arm, the
 `Err` arm re-raises the error unchanged under a binder no program spells.
 So it costs what a match costs, and the checker, the borrow checker, the
-interpreter, and both backends see one form.
+interpreter, and both backends see one form. Borrowing follows the same
+form: the operand's value is held until the `Ok` arm ends, which is the
+end of the block, so a payload that carries a view or span keeps its
+owner borrowed for the rest of the block, as the binding `x` would if it
+were declared from the call directly (`50-borrowing.md` §8c, increment 7).
 
 ```oak
 hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
