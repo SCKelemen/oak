@@ -591,3 +591,134 @@ func TestRunReportsTheSignalThatEndedTheProgram(t *testing.T) {
 		t.Errorf("oak run: want the one line %q, got:\n%s", line, log)
 	}
 }
+
+// awaitScratch waits until what the command has added to its temporary
+// directory satisfies ready.
+func (p *oakProcess) awaitScratch(what string, ready func(added []string) bool) {
+	p.t.Helper()
+	deadline := time.Now().Add(startLimit)
+	for !ready(p.leftBehind()) {
+		select {
+		case <-p.exited:
+			p.t.Fatalf("the command ended before %s; standard error:\n%s", what, p.stderr.String())
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the command did not get to where %s within %s", what, startLimit)
+		}
+	}
+}
+
+// quickCompiler writes a C compiler that finishes at once: it writes a few
+// bytes where -o says, which is all that a staged build asks of the
+// compiler before it delivers the output (docs/spec/115-tooling.md §3.1).
+func quickCompiler(t *testing.T) string {
+	t.Helper()
+	compiler := filepath.Join(t.TempDir(), "cc")
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=$2; fi\n  shift\ndone\nprintf 'compiled' > \"$out\"\n"
+	if err := os.WriteFile(compiler, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return compiler
+}
+
+// A signal can find a build in its own code while the staging directory
+// of the C compiler's output exists: after the compile, while the output
+// is delivered. Here the output is a FIFO that nobody reads, which holds
+// the command at that point for as long as the test likes. No function of
+// the command returns from there to remove the directory; it goes all the
+// same, and the command exits with the signal's status.
+func TestBuildRemovesItsStagingDirectoryOnASignal(t *testing.T) {
+	app := writeApp(t, "wait", waitingProgram)
+	compiler := quickCompiler(t)
+	for _, c := range interruptions {
+		t.Run(c.sig.String(), func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "out")
+			if err := syscall.Mkfifo(output, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command := startOak(t, t.TempDir(), []string{"OAK_CC=" + compiler, "OAKCACHE=off"}, "build", "-o", output, app)
+			// The compile is over when its own work directory is gone and
+			// the staging directory, alone, holds what the compiler wrote.
+			command.awaitScratch("the output was staged", func(added []string) bool {
+				if len(added) != 1 || !strings.HasPrefix(added[0], "oak-build-") {
+					return false
+				}
+				staged, err := os.Stat(filepath.Join(command.tmp, added[0], "out"))
+				return err == nil && staged.Size() > 0
+			})
+			command.signal(c.sig)
+			if status := command.status(); status != c.status {
+				t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+			}
+			command.nothingLeft()
+		})
+	}
+}
+
+// solverTheorem is a theorem the exhaustive rung leaves to the solver.
+const solverTheorem = "add_commutes: theorem (x: u32, y: u32) { x + y == y + x }\n"
+
+// isPrivateSolver reports whether the command has made the directory in
+// which it builds a solver for this run alone.
+func isPrivateSolver(added []string) bool {
+	for _, name := range added {
+		if strings.HasPrefix(name, "oak-solver-") {
+			return true
+		}
+	}
+	return false
+}
+
+// With the proof caches off `oak prove` builds its solver in a directory
+// of this run alone, and spends seconds compiling it in its own code. A
+// signal that finds it there removes the directory.
+func TestProveRemovesItsPrivateSolverOnASignal(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "law.oak")
+	if err := os.WriteFile(file, []byte(solverTheorem), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range interruptions {
+		t.Run(c.sig.String(), func(t *testing.T) {
+			command := startOak(t, t.TempDir(), []string{"OAKPROOFCACHE=off"}, "prove", file)
+			command.awaitScratch("it began to build a solver of its own", isPrivateSolver)
+			command.signal(c.sig)
+			if status := command.status(); status != c.status {
+				t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+			}
+			command.nothingLeft()
+		})
+	}
+}
+
+// The same when --timeout ends the command instead of a signal. The limit
+// is long enough for the command to have asked for its solver and far
+// shorter than compiling one takes; the theorems are ones no solver
+// finishes, so that the limit is what ends the command in any case.
+func TestProveRemovesItsPrivateSolverAtTheTimeLimit(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "hard.oak")
+	if err := os.WriteFile(file, []byte(hardTheorems), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := startOak(t, t.TempDir(), []string{"OAKPROOFCACHE=off"}, "prove", "--timeout", "6s", file)
+	built, started := false, time.Now()
+	for running := true; running; {
+		built = built || isPrivateSolver(command.leftBehind())
+		command.descendants()
+		select {
+		case <-command.exited:
+			running = false
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Since(started) > startLimit {
+			t.Fatalf("the command still runs %s after it started with a limit of 6s", startLimit)
+		}
+	}
+	if !built {
+		t.Log("the limit expired before the command asked for its solver: nothing was there to remove")
+	}
+	if status := command.status(); status != proveTimeoutStatus {
+		t.Errorf("exit status %d, want %d; standard error:\n%s", status, proveTimeoutStatus, command.stderr.String())
+	}
+	command.nothingLeft()
+}
