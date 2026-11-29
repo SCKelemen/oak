@@ -132,6 +132,21 @@ def utf8_pkg_first_error (src : Array UInt8) (fuel : Nat) : Option (UInt32) := d
   let r1 ← utf8_pkg_first_error_at src (0 : UInt32) fuel
   pure r1
 
+def utf8_pkg_locate_from.loop1 (bytes : Array UInt8) (off : UInt32) (n : UInt32) (start : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (((decide (start < off)) && (decide (start < n))) && (((bytes.getD start.toNat (0 : UInt8)) &&& (192 : UInt8)) == (128 : UInt8))) then do
+      let start := (start + (1 : UInt32))
+      utf8_pkg_locate_from.loop1 bytes off n start fuel
+    else pure start
+
+def utf8_pkg_locate_from (bytes : Array UInt8) (off : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let n : UInt32 := (bytes.size.toUInt32)
+  let start : UInt32 := (if (decide (off >= (3 : UInt32))) then (off - (3 : UInt32)) else (0 : UInt32))
+  let start ← utf8_pkg_locate_from.loop1 bytes off n start fuel
+  let r1 ← utf8_pkg_first_error_at bytes start fuel
+  pure r1
+
 def utf8_pkg_count.loop1 (src : Array UInt8) (at_ : UInt32) (total : UInt32) (well_formed : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
   | 0 => none
   | fuel + 1 => do

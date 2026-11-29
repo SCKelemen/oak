@@ -185,7 +185,7 @@ private theorem skip_ascii (src : Array UInt8) (a b : Nat) (order : a ≤ b) (fi
     exact skip_ascii src (a + 1) b (by omega) fits (fun i ai ib => ascii i (by omega) ib)
 termination_by b - a
 
-private theorem valid_append {xs ys : List Nat} (hx : Valid xs) (hy : Valid ys) :
+theorem valid_append {xs ys : List Nat} (hx : Valid xs) (hy : Valid ys) :
     Valid (xs ++ ys) := by
   induction hx with
   | nil => exact hy
