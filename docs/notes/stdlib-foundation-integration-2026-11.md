@@ -382,7 +382,67 @@ Verification on the merged tree (`go test ./...` was not rerun):
 | `lake build Oak` in `spec/lean` | 474 jobs, success. The first attempt (215 s, with the Go tests running, load average above 70) failed in `TimeDecimalLaws` and `TimePeriodSignLaws` with `The SAT solver timed out`; neither is touched by this work, and the immediate rerun built both |
 
 
-## 10. Not done
+## 10. Merge of `8027e22e`
+
+`origin/specification` advanced again, to `c071ae61` and then `8027e22e`, and
+both were merged (`c0f5ff19`, then a README-only merge). This range added
+standard-library packages from another line of work: `crdt`, `uuidsecure`,
+`uuidsimd`, `probabilistic/filters`, `sync` with `syncnative` and `syncsim`,
+seven `testing/*` packages, `strided`, `canon`, `kernels`, `intrusive` and
+`net/mail`, and chapter `106-crdt.md`.
+
+**No conflict of substance.** None of the new packages shares a name, a
+chapter number or a role with the six. Chapters 72, 73, 74, 84, 89 and 122
+are still used only here. `sync` is the blocking primitives (mutex, semaphore,
+reader-writer lock) written over the atomic builtins in their flat spelling;
+it does not import `atomic` and declares none of its names. The `testing/*`
+packages build on the testing module and touch none of the six. Export names
+now shared: `rest` (`stream`, `testing/fuzz`) and `begin` (`stream`,
+`testing/stress`), in addition to those of section 5.
+
+Conflicts, all registries, all resolved as unions: `stdlib/source.go`
+`Packages`; `leanStdlibPackages` (this branch's `deps` lists for `path`,
+`grapheme`, `normalize`, plus upstream's `crdt` and `intrusive` entries);
+`benchmarks/stdlib` (`run.py` `PACKAGES`, `README.md`, `RESULTS.md`,
+`runner.h`, `goref/corpus.go`); `.github/workflows/stdlib.yml`;
+`docs/spec/STATUS.md` (row by row); the STATUS hash; and `NetExtracted.lean`,
+which was regenerated, not merged.
+
+Reconciliation, all inside the merge commit `c0f5ff19`:
+
+- **Layer guard.** Nineteen upstream packages were unplaced. Placed from
+  their imports and bindings: `intrusive`, `probabilistic/filters` and `crdt`
+  (imports `causal_frontier`) in storage and algorithms; `uuidsecure`
+  (imports `crypto/drbg`, `uuid`) and `uuidsimd` in text and data; `strided`
+  (imported by `shape` and `tensor`), `canon` and `kernels` (import `reduce`)
+  in the parallel layer; `sync` as a freestanding service contract and a
+  second contract leaf, with `syncnative` (binds extern symbols) a target
+  realization and `syncsim` in verification; the seven `testing/*` packages
+  in verification; `net/mail` (binds extern symbols) a target realization.
+  No upward edge, no cycle, no `knownExceptions` entry.
+- **STATUS inventory.** Still 197 rows: upstream's 191 plus the six. Upstream
+  changed the state of existing rows, so the hash is now
+  `0xc7713d25e4c6ad2d`, again the test's own computed value.
+- **Extractions.** Only `NetExtracted.lean` differed from the generator.
+- **Custody.** `std.oak`, `bytes.oak`, `BytesExtracted.lean` and the contract
+  test are unchanged by this merge; the pins of `ba5b1fa6` stand.
+
+Verification at this tip (`go test ./...` was not rerun):
+
+| Command | Result |
+| --- | --- |
+| `go build ./...`; `go vet ./stdlib/... ./compiler/` | ok |
+| `go test ./stdlib/... ./modules/... ./semir/ ./evaluator/ ./typechecker/ ./codegen/lean -count=1 -timeout 60m` | ok |
+| `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws\|HostCapabilities' -count=1 -timeout 90m` | ok |
+| the targeted `./compiler` set of section 9, `-timeout 180m` | 1,400 s; one failure, `TestE2EDerivedJsonReaderDecodesScalarsInline`, which fails identically on plain `origin/specification` at `8027e22e`. Every test of the six packages, `TestE2EStdlibFoundationPackagesCompose`, every `Extract` test, the inventory and source-surface tests pass |
+| `OAK_REQUIRE_STATEFUL_COPY_LEAN=1 go test ./compiler -run 'TestLeanStatefulCopyProof\|TestStatefulCopy'`; `tools/stateful_copy_proof` unit tests | ok |
+| `lake build Oak` in `spec/lean` | 511 of 512 jobs build, including every module this work adds or regenerates. The root `Oak` module fails: `import Oak.Stdlib.IntrusiveTreeLaws failed, environment already contains 'Oak.Stdlib.Intrusive.Decided.perms._f' from Oak.Stdlib.IntrusiveListLaws`. Both modules are upstream's, byte-identical to `8027e22e`, and a file importing only those two fails the same way; `Oak.lean` with those two imports removed loads without error. 138 s, warm cache |
+
+The native compare-exchange regression is still present upstream at
+`8027e22e` (the reduced program of section 5 is still refused), so the local
+binding in `atomic.oak` stays.
+
+## 11. Not done
 
 - The benchmarks were not rerun on the combined tree.
 - The whole Go suite was run once, at `28922ab9` and before the later
