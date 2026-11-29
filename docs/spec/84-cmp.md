@@ -256,11 +256,9 @@ backend work, not a change to this contract.
   corpus; and, for 28 patterns per float width covering both zeros, subnormal
   and normal extremes, infinities, and quiet and signaling NaNs of both signs,
   a sign-magnitude statement of totalOrder, the `total_order` intrinsic, IEEE
-  comparison, and transitivity over every triple. The interpreter carries an
-  `f32` as a wider float and quiets a signaling NaN in doing so, so the
-  interpreted run carries every `f32` pattern except the four signaling NaNs
-  and orders those through `total_bits_u32`; the compiled run carries all
-  (`TestE2EStdlibCmpInterpreterQuietsSignalingF32` pins the divergence). The
+  comparison, and transitivity over every triple. The interpreted and the
+  compiled run carry every pattern, the signaling NaNs included
+  (`TestE2EStdlibCmpInterpreterKeepsSignalingF32`). The
   algebra is checked over all 3, 9, and 27 cases. Further tests fix the single nominal identity of
   `Ordering` across `derive.compare`, the flat prelude, `bytes`, and `cmp`;
   the compile-time rejection of float operands; and the absence of allocator

@@ -206,12 +206,6 @@ func cmpPatternChecks(t *testing.T, src *strings.Builder, patterns []uint64, wid
 `, len(sorted), bitsType, keyType)
 }
 
-// cmpSignaling32 reports a binary32 signaling NaN: exponent all ones, a
-// nonzero fraction, and the quiet bit clear.
-func cmpSignaling32(pattern uint64) bool {
-	return pattern&0x7F800000 == 0x7F800000 && pattern&0x007FFFFF != 0 && pattern&0x00400000 == 0
-}
-
 // cmpFloatChecks emits the float section for one width. The patterns are
 // written in ascending reference total order, so the expected outcome of
 // comparing elements i and j is the outcome of comparing i and j.
@@ -316,10 +310,10 @@ func cmpBytesChecks(t *testing.T, src *strings.Builder) {
 `, len(corpus))
 }
 
-// qualifiedCmpProgram generates the test program. carrySignaling32 selects
-// whether binary32 signaling NaNs are carried through f32 values; their
-// patterns are ordered through total_bits_u32 either way.
-func qualifiedCmpProgram(t *testing.T, carrySignaling32 bool) string {
+// qualifiedCmpProgram generates the test program. Every binary32 pattern,
+// the signaling NaNs included, is carried through f32 values and also
+// ordered through total_bits_u32.
+func qualifiedCmpProgram(t *testing.T) string {
 	t.Helper()
 	var src strings.Builder
 	src.WriteString(`package main
@@ -436,9 +430,6 @@ check_ordering: (): () {
 	cmpBoundaryChecks(&src, "i64", int64(math.MinInt64), []int64{math.MinInt64, math.MinInt64 + 1, math.MinInt32 - 1, -1, 0, 1, math.MaxInt32 + 1, math.MaxInt64 - 1, math.MaxInt64}, []int64{math.MinInt64, -1, 0, math.MaxInt64})
 
 	carried32 := cmpFloatPatterns32
-	if !carrySignaling32 {
-		carried32 = slices.DeleteFunc(slices.Clone(cmpFloatPatterns32), cmpSignaling32)
-	}
 	cmpFloatChecks(t, &src, cmpFloatPatterns64, true)
 	cmpFloatChecks(t, &src, carried32, false)
 	cmpPatternChecks(t, &src, cmpFloatPatterns64, true)
@@ -491,7 +482,7 @@ func cmpModule(t *testing.T, program string) string {
 }
 
 func TestE2EStdlibCmpPackage(t *testing.T) {
-	root := cmpModule(t, qualifiedCmpProgram(t, true))
+	root := cmpModule(t, qualifiedCmpProgram(t))
 	comp := New().WithPackageDir(root)
 	output, err := comp.EmitC().Get()
 	if err != nil {
@@ -505,13 +496,10 @@ func TestE2EStdlibCmpPackage(t *testing.T) {
 			t.Fatalf("qualified cmp package emitted forbidden %q", forbidden)
 		}
 	}
-	// The interpreter carries an f32 as a Go float64, and that widening
-	// quiets a signaling NaN, so f32_bits_u32 is not a bit cast there for
-	// those patterns (TestE2EStdlibCmpInterpreterQuietsSignalingF32 pins the
-	// divergence). The interpreted program therefore carries every f32
-	// pattern except the signaling NaNs; the compiled program carries all.
-	interpreted := cmpModule(t, qualifiedCmpProgram(t, false))
-	if got := interpretModule(t, interpreted); got != 42 {
+	// The interpreter keeps a signaling NaN's pattern through an f32
+	// (TestE2EStdlibCmpInterpreterKeepsSignalingF32), so the interpreted and
+	// the compiled program are the same text and carry every pattern.
+	if got := interpretModule(t, root); got != 42 {
 		t.Fatalf("interpreter returned %d, want 42", got)
 	}
 	code, abnormal := buildPackageAndRun(t, comp)
@@ -520,11 +508,9 @@ func TestE2EStdlibCmpPackage(t *testing.T) {
 	}
 }
 
-// A known interpreter divergence this package's tests must route around:
-// f32_bits_u32 of a signaling NaN pattern round-trips exactly in compiled
-// code and comes back quieted from the interpreter. When the interpreter is
-// fixed this test fails, and the carrySignaling32 split above should go.
-func TestE2EStdlibCmpInterpreterQuietsSignalingF32(t *testing.T) {
+// f32_bits_u32 of a signaling NaN pattern round-trips exactly, compiled and
+// interpreted: the total order over f32 values depends on it.
+func TestE2EStdlibCmpInterpreterKeepsSignalingF32(t *testing.T) {
 	program := `package main
 
 main: (): i32 {
@@ -536,8 +522,8 @@ main: (): i32 {
 	if abnormal || code != 42 {
 		t.Fatalf("compiled bit cast exited (%d, abnormal=%v), want the exact pattern", code, abnormal)
 	}
-	if got := interpretModule(t, cmpModule(t, program)); got != 7 {
-		t.Fatalf("interpreter returned %d; 42 means the bit cast is now exact and the f32 split in TestE2EStdlibCmpPackage can be removed", got)
+	if got := interpretModule(t, cmpModule(t, program)); got != 42 {
+		t.Fatalf("interpreter returned %d, want the exact pattern (7 is the quieted one)", got)
 	}
 }
 
