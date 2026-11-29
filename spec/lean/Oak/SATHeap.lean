@@ -664,4 +664,33 @@ theorem heldUp_insert_ordered (activity : Nat → Nat) (arity size : Nat) (s : S
     have := upParent_lt arity k positive
     omega
 
+/-- Following parent edges to the root bounds every live variable by that root. -/
+theorem HeapOrdered.root_dominates {activity : Nat → Nat} {arity size : Nat} {s : State}
+    (ordered : HeapOrdered activity arity size s) (k : Nat) (live : k < size) :
+    Dominates activity (s.heap 0) (s.heap k) := by
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    by_cases zero : k = 0
+    · subst k
+      exact dominates_refl _ _
+    · have positive : 0 < k := by omega
+      have parent := upParent_lt arity k positive
+      exact dominates_trans (ih _ parent (by omega)) (ordered k positive live)
+
+/-- Two nonempty ordered heaps over the same variables choose the same root.
+    Their arities, sizes, and physical slot orders may differ. -/
+theorem root_eq_of_same_members {activity : Nat → Nat} {d e n m : Nat} {s t : State}
+    (left : HeapOrdered activity d n s) (right : HeapOrdered activity e m t)
+    (nonempty : 0 < n)
+    (members : ∀ v, (∃ i, i < n ∧ s.heap i = v) ↔ (∃ j, j < m ∧ t.heap j = v)) :
+    s.heap 0 = t.heap 0 := by
+  obtain ⟨j, hj, ej⟩ := (members (s.heap 0)).mp ⟨0, nonempty, rfl⟩
+  obtain ⟨i, hi, ei⟩ := (members (t.heap 0)).mpr ⟨0, by omega, rfl⟩
+  have lr := left.root_dominates i hi
+  have rl := right.root_dominates j hj
+  rw [ei] at lr
+  rw [ej] at rl
+  simp [Dominates, satBefore] at lr rl
+  omega
+
 end Oak.SATHeap

@@ -72,7 +72,7 @@ run_cmd do
   for name in [``sift_agrees, ``sat_sift_agrees, ``heldUp_insert_ordered, ``heldUp_positions, ``parent_word, ``position_word,
       ``siftDown_agrees, ``sat_siftDown_agrees, ``swapDown_positions, ``heldDown_positions, ``children_word,
       ``packedRank_gt_iff, ``packedRank_satBefore, ``swapDown_repairs, ``heldDown_repairs,
-      ``swapDown_frame, ``heldDown_frame] do
+      ``swapDown_frame, ``heldDown_frame, ``HeapOrdered.root_dominates, ``root_eq_of_same_members] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
