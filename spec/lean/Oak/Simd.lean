@@ -354,6 +354,16 @@ def movemask (laneBits : Nat) : Vec → Nat
   | [] => 0
   | x :: rest => topBit laneBits x + 2 * movemask laneBits rest
 
+/-- Executable mask and scalar population count for extracted Oak programs. -/
+def Bytes16.mask (v : Bytes16) : UInt32 :=
+  (movemask 8 (v.toList.map UInt8.toNat)).toUInt32
+
+def popcountLow : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, x => x % 2 + popcountLow n (x / 2)
+
+def popcount32 (x : UInt32) : UInt32 := (popcountLow 32 x.toNat).toUInt32
+
 /-- **Bounded by the lane count**: a mask over `n` lanes is below `2^n`, so
 it fits the `u32` the operation returns for every v1 shape. -/
 theorem movemask_lt (laneBits : Nat) (v : Vec) : movemask laneBits v < 2 ^ v.length := by
@@ -363,6 +373,37 @@ theorem movemask_lt (laneBits : Nat) (v : Vec) : movemask laneBits v < 2 ^ v.len
     have h := topBit_le_one laneBits x
     simp only [movemask, List.length_cons, Nat.pow_succ]
     omega
+
+private theorem popcountLow_zero (n : Nat) : popcountLow n 0 = 0 := by
+  induction n <;> simp [popcountLow, *]
+
+/-- Counting the bits in a lane mask counts the lanes with their high bit set. -/
+theorem popcountLow_movemask (bits : Nat) (xs : Vec) (width : Nat) (fit : xs.length ≤ width) :
+    popcountLow width (movemask bits xs) = xs.countP (fun x => topBit bits x == 1) := by
+  induction xs generalizing width with
+  | nil => simp [movemask, popcountLow_zero]
+  | cons x xs ih =>
+    cases width with
+    | zero => simp at fit
+    | succ width =>
+      have high := topBit_le_one bits x
+      have rest := ih width (by simpa using fit)
+      simp only [movemask, popcountLow, List.countP_cons]
+      rw [show (topBit bits x + 2 * movemask bits xs) / 2 = movemask bits xs by omega, rest]
+      by_cases h : topBit bits x = 1
+      · simp [h, Nat.add_comm]
+      · have h0 : topBit bits x = 0 := by omega
+        simp [h0]
+
+theorem popcount32_mask (v : Bytes16) :
+    popcount32 (Bytes16.mask v) = (v.toList.countP (fun b => topBit 8 b.toNat == 1)).toUInt32 := by
+  have bound := movemask_lt 8 (v.toList.map UInt8.toNat)
+  simp only [List.length_map, Vector.length_toList] at bound
+  unfold popcount32 Bytes16.mask
+  rw [show (movemask 8 (v.toList.map UInt8.toNat)).toUInt32.toNat = _ from
+    Nat.mod_eq_of_lt (by change movemask 8 (v.toList.map UInt8.toNat) < 2^32; omega)]
+  rw [popcountLow_movemask _ _ _ (by simp)]
+  simp [List.countP_map, Function.comp_def]
 
 /-- **Bit zero is lane zero.** -/
 theorem movemask_bit_zero (laneBits x : Nat) (rest : Vec) :

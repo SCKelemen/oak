@@ -207,6 +207,13 @@ pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
         // A valid four-byte sequence starts at least four bytes before the end.
         limit: u32 = len(src) - u32(3)
         at: u32 = 0
+        // Saturating subtraction leaves the high bit set precisely for F0..FF.
+        while limit - at >= u32(16) {
+          block: simd.U8x16 = simd.load_u8x16(src, at)
+          wide: simd.U8x16 = simd.subs_u8x16(block, simd.splat_u8x16(u8(112)))
+          total = total + simd.popcount_u32(simd.movemask_u8x16(wide))
+          at = at + u32(16)
+        }
         while at < limit {
           total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
           at = at + u32(1)

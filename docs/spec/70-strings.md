@@ -291,7 +291,10 @@ functions and to the byte predicates.
 For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
 UTF-16 unit count and the byte-size overflow boundary. When the valid scalar
 count equals the byte length divided by four, each scalar needs a surrogate
-pair. Sizing then doubles the count and skips a second scan. `StringsValidatedScalarLaws`
+pair. Sizing then doubles the count and skips a second scan. When mixed
+text needs a second scan, each full 16-byte block contributes the population
+count of its four-byte lead mask. A scalar loop counts the remaining
+candidate bytes. `StringsValidatedScalarLaws`
 proves each read at a validated scalar boundary returns the Unicode value
 and the next offset. It also proves that a failed size or capacity check
 preserves the complete destination.
