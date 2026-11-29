@@ -60,7 +60,7 @@ cache.
 | `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU. |
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
-| `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). |
+| `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [--timeout d] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). `--timeout d` ends the command after the duration `d` with exit status 124 and no verdict. |
 | `oak doc [--package P] [dir] [name]` | `go doc` | The public declarations of the module's packages (or one package) with their canonical types, from the API snapshot; a name filters. |
 | `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
 | `oak list [--json] [--deps] [dir\|pattern]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. |
@@ -72,6 +72,36 @@ cache.
 | `oak version`, `oak --version` | `go version` | The module version, VCS revision and time, and Go version the Go toolchain recorded in the binary; `--version` prints `oak version <version>` alone. |
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
+
+**Signals.** `oak build`, `oak run`, `oak install` and `oak prove` start
+other programs: the target's C compiler, the program, the solver, an
+external SAT solver, Lean. None of them outlives the command. On SIGINT,
+SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
+signal to every program it started and kills what is still running half a
+second later, or at once when a second signal arrives; it removes its
+scratch files and directories; and it exits with 128 plus the signal's
+number, the status a shell reports for a command the signal killed: 130
+for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A signal the command was
+started ignoring (SIGHUP under `nohup`) stays ignored. A program oak runs
+on its own behalf gets a session of its own, so the signal reaches its
+whole process group (a compiler driver's subprocesses) and the terminal's
+signals and job control do not reach it. The program of `oak run` stays in
+oak's process group and keeps the terminal; oak passes the signal on to
+that program alone, and what the program started is the program's to end.
+When oak is killed in a way it cannot act on (SIGKILL), the programs it
+started are killed all the same, by a watchdog process (`oak
+--ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
+files stay. The watchdog starts once a program has run for a quarter of a
+second. `oak test` is outside this rule: its runner bounds every process
+it starts with a timeout (`110-testing.md`).
+
+**A program that a signal ended.** `oak run` then exits with 128 plus the
+signal's number, as a shell reports the program run directly: 133 where a
+failed runtime check ends it with SIGTRAP (arm64), 132 where the trap is
+SIGILL (x86-64). It names the signal in one line on standard error (`oak
+run: the program was terminated by SIGTRAP (trace/BPT trap): exit status
+133`), except for SIGINT and SIGPIPE, which a shell does not report
+either.
 
 ## 2. Module maintenance
 

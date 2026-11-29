@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -172,7 +173,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(work)
+	defer childproc.Scratch(work)()
 	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, stderr)
 	if err != nil {
 		return false, err
@@ -221,13 +222,13 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 			compileArgs := append(append([]string{}, flags...), "-o", cObject, cPath)
 			compile := exec.Command(drv.Path, compileArgs...)
 			compile.Stdout, compile.Stderr = stdout, stderr
-			if err := compile.Run(); err != nil {
+			if err := childproc.Run(compile); err != nil {
 				return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
 			merge.Stdout, merge.Stderr = stdout, stderr
-			if err := merge.Run(); err != nil {
+			if err := childproc.Run(merge); err != nil {
 				return false, fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
 			}
 			if key != "" {
@@ -243,7 +244,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	}
 	build := exec.Command(drv.Path, ccArgs...)
 	build.Stdout, build.Stderr = stdout, stderr
-	if err := build.Run(); err != nil {
+	if err := childproc.Run(build); err != nil {
 		return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 	}
 	if key != "" {

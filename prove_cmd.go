@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/prove"
 	oaktarget "github.com/SCKelemen/oak/target"
@@ -26,7 +28,17 @@ type proveOptions struct {
 	synthesize, candidates               string
 	check, witness, synthesisJSON        bool
 	cases, conflicts, synthesisRounds    int
+
+	// timeout is --timeout: the limit on the whole command's running
+	// time, zero for none.
+	timeout time.Duration
 }
+
+// proveTimeoutStatus is the exit status of `oak prove` when --timeout
+// expires before every theorem has a verdict
+// (docs/spec/125-verification.md section 4): the status timeout(1) gives
+// a command it had to stop, and none of the verdict statuses 0, 1 and 2.
+const proveTimeoutStatus = 124
 
 // newProveCommand returns `oak prove` (docs/spec/125-verification.md
 // section 4).
@@ -34,7 +46,7 @@ func newProveCommand() *clix.Command {
 	cmd := clix.NewCommand("prove")
 	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
 	cmd.Usage = "oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]"
-	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors."
+	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors, 124 when --timeout expires first."
 	var o proveOptions
 	var target string
 	fs := cmd.Flags
@@ -52,6 +64,10 @@ func newProveCommand() *clix.Command {
 	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
 	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
 	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
+	fs.DurationVar(clix.DurationVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "timeout", Usage: fmt.Sprintf("stop after this long, such as 30s or 5m, with exit status %d and no verdict for what is undecided; the solver and every other program the command started end with it (default: no limit)", proveTimeoutStatus)},
+		Value:       &o.timeout,
+	})
 	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
 	str(&o.solverModule, "solver-module", "", "solver.wasm for --solver wasm (default: beside the oak executable)")
 	str(&o.cnf, "cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
@@ -82,6 +98,22 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 	leanOut, check, leanBinary, cases, conflicts := &o.lean, &o.check, &o.leanBinary, &o.cases, &o.conflicts
 	solver, cnfDir, cross, witness := &o.solver, &o.cnf, &o.cross, &o.witness
 	synthesize, candidates, synthesisRounds, synthesisJSON := &o.synthesize, &o.candidates, &o.synthesisRounds, &o.synthesisJSON
+	if o.timeout < 0 {
+		fmt.Fprintf(stderr, "oak prove: invalid --timeout value %s; want a duration such as 30s\n", o.timeout)
+		return 2
+	}
+	if o.timeout > 0 {
+		// The limit ends the command where it stands, as a signal does
+		// (internal/childproc): whatever it is doing, the solver included,
+		// stops, and the process exits. No row is printed for a theorem
+		// left undecided, because a limit on the clock says nothing about
+		// a theorem (docs/spec/125-verification.md section 4).
+		limit := time.AfterFunc(o.timeout, func() {
+			fmt.Fprintf(stderr, "oak prove: no verdict within %s (--timeout)\n", o.timeout)
+			childproc.Exit(proveTimeoutStatus)
+		})
+		defer limit.Stop()
+	}
 	// Invalid selectors must not silently choose a different solver or
 	// disable comparison. Validate before reading source or producing output.
 	switch *solver {
@@ -325,7 +357,7 @@ func compiledWitnesses(comp compiler.Compilation, results []prove.Result, cases 
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer childproc.Scratch(dir)()
 	binary := filepath.Join(dir, "program")
 	host := oaktarget.Host()
 	skipped := prove.WitnessPlan{Skipped: map[string]string{}}
@@ -345,7 +377,7 @@ func compiledWitnesses(comp compiler.Compilation, results []prove.Result, cases 
 			run := exec.Command(binary)
 			run.Stdout, run.Stderr = stdout, stderr
 			status := 0
-			if err := run.Run(); err != nil {
+			if err := childproc.Run(run); err != nil {
 				failure, ok := err.(*exec.ExitError)
 				if !ok || failure.ExitCode() < 0 {
 					return "", err
@@ -484,14 +516,14 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		defer os.RemoveAll(dir)
+		defer childproc.Scratch(dir)()
 		run.Env = append(run.Env, "OAK_PROVE_WITNESS=1", "OAK_PROVE_COMPILER="+compilerPath,
 			"OAK_PROVE_WITNESS_SOURCE="+filepath.Join(dir, "witness.oak"), "OAK_PROVE_WITNESS_BINARY="+filepath.Join(dir, "witness"))
 	}
 	var out strings.Builder
 	run.Stdout = &out
 	run.Stderr = stderr
-	runErr := run.Run()
+	runErr := childproc.Run(run)
 	rows := out.String()
 	fmt.Fprint(stdout, rows)
 	code := 0
@@ -619,7 +651,7 @@ func snapshotLawSource(source []byte) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	cleanup := childproc.Scratch(dir)
 	path := filepath.Join(dir, "law.oak")
 	if err := os.WriteFile(path, source, 0o600); err != nil {
 		cleanup()

@@ -725,9 +725,11 @@ func TestProveVerificationExample(t *testing.T) {
 // TestMain lets the test binary stand in as the compiler: the prover
 // written in Oak spawns the executable that runs it for the compiled
 // witness (`oak build -o binary driver.oak`, prove/solver/witness.oak),
-// which under `go test` is this binary.
+// which under `go test` is this binary. The signal tests run it as `oak
+// build`, `oak run` and `oak prove`, processes of their own to signal
+// (child_signals_cli_test.go).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "build" {
+	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove") {
 		main()
 		return
 	}

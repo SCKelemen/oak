@@ -25,6 +25,7 @@ import (
 	"github.com/SCKelemen/clix/v2/ext/version"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cleancmd"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/doccmd"
@@ -80,6 +81,23 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	} {
 		root.AddCommand(cmd)
 	}
+	// build, run, install and prove start other programs (the C compiler,
+	// the program, the solver) and can be abandoned wherever they are: a
+	// signal ends them and everything they started
+	// (docs/spec/115-tooling.md section 1, "Signals"; internal/childproc).
+	// A signal that came before this point has canceled the context, and
+	// the command does not begin.
+	for _, name := range []string{"build", "run", "install", "prove"} {
+		cmd := root.ResolvePath([]string{name})
+		run := cmd.Run
+		cmd.Run = func(ctx *clix.Context) error {
+			defer childproc.HandleSignals()()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return run(ctx)
+		}
+	}
 
 	app := cliapp.New(root, opts...)
 	app.Description = root.Short
@@ -128,10 +146,19 @@ const exitCodesTopic = `oak exits with one of these statuses:
        line or from the flag's environment variable, unexpected or missing
        arguments. oak prove and oak test also exit 2 when the package does
        not compile.
+  124  oak prove --timeout expired before every theorem had a verdict.
+  129  The terminal went away (SIGHUP).
   130  Interrupted with Ctrl-C (SIGINT).
   143  Terminated by SIGTERM.
 
-oak run exits with the status of the program it ran.`
+On one of these signals oak build, oak run, oak install and oak prove end
+the programs they started (the C compiler, the program, the solver) and
+remove their temporary files before they exit.
+
+oak run exits with the status of the program it ran. When a signal ended
+the program, that is 128 plus the signal's number (133 for SIGTRAP, a
+failed runtime check on arm64), and oak run names the signal on standard
+error.`
 
 // compileFile is the original single-file mode: `oak file.oak` emits C
 // beside the source.

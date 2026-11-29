@@ -638,7 +638,7 @@ the checker and are the next `decided` rung.
 ## 4. `oak prove`
 
 ```text
-oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self|wasm] [--solver-module file] [--cnf dir] [--conflicts N] [dir|file.oak]
+oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self|wasm] [--solver-module file] [--cnf dir] [--conflicts N] [--timeout D] [dir|file.oak]
 ```
 
 type-checks the package (a directory through the module loader, or one
@@ -657,6 +657,14 @@ permitted axiom dependencies (§5). A missing report, an extra assumption,
 or an error in the statement leaves that row open. An error outside the
 statements and queries leaves every open row open.
 `--cases` bounds the exhaustive decider.
+`--timeout D` bounds the command's running time by the duration `D` (`30s`,
+`5m`). The limit decides nothing: when it expires the command stops where
+it stands, as on a signal (`115-tooling.md` §1, "Signals"), the solver and
+every other program it started end with it, one line on standard error
+says that there was no verdict within `D`, and the exit status is 124, the
+status `timeout(1)` gives a command it had to stop. No row is printed for
+a theorem the limit left undecided, and none becomes `open` because of
+it. The same holds for SIGINT and SIGTERM, with the statuses 130 and 143.
 
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
