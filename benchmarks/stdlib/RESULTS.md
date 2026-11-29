@@ -2193,3 +2193,22 @@ the compiler's overlap-safe move after validating the two ranges. The portable
 path executes the directional Oak loops. All six measurements produced the same
 checksum. [Hosted samples](slices-move-u32-hosted-2026-11-29-m5max.json) and
 [portable samples](slices-move-u32-portable-2026-11-29-m5max.json).
+
+## Copying between typed buffers, 2026-11-29
+
+Each timed batch copies 32,768 ranges of 1–128 `u32` elements between two
+resident 256-word buffers. The strict Oak call writes at an offset after
+checking capacity. The streaming call receives a destination window exactly
+as long as the source. Each transfer contributes its count and last element
+to the checksum, which also includes the final destination contents.
+
+| Operation | Median ns/copy | Middle 50% of samples, ns/copy |
+| --- | ---: | ---: |
+| Oak `slices.copy_at` | 12.21 | 11.78–12.56 |
+| Oak `slices.copy_prefix` | 11.78 | 11.46–13.12 |
+| C `memcpy` with destination bounds check | 12.02 | 11.35–12.19 |
+| Go `copy` | 11.98 | 10.96–13.33 |
+
+All four operations produced the same checksum across 31 samples each on a
+shared Apple M5 Max. Oak and C used Apple Clang 21 at `-O2`. Go used 1.27.3.
+The measured ranges fit in the destination on every call. [Raw samples and build metadata](slices-copy-u32-2026-11-29-m5max.json).
