@@ -1,5 +1,71 @@
 # Standard library benchmark results
 
+## Slash-path classification, 2026-11-29
+
+Each traversal classifies 65,536 resident names in a fixed order. The corpus
+mixes ordinary ASCII and Unicode components, dot and parent steps, empty
+components, and malformed UTF-8. A rolling checksum observes every verdict.
+Oak and Go agreed on both predicates. The C locality reference uses
+`memchr` to locate the separators and a counter for directory depth.
+The table shows median nanoseconds per name across 31 traversals on an
+Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+
+| Predicate | Oak | Go | C |
+| --- | ---: | ---: | ---: |
+| Lexical locality | 5.91 | 27.45 | 6.84 |
+| Filesystem-name syntax | 5.60 | 9.74 | — |
+
+These measurements cover short names in memory. The Go references are
+`filepath.IsLocal` on macOS and `io/fs.ValidPath`.
+[Raw samples, build revisions and checksums](path-names-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only path/ --samples 31 --output /tmp/path-names.json`.
+
+## In-memory stream writes, 2026-11-29
+
+Each runner appends about 4 MiB of resident data after a five-byte prefix.
+The last write exceeds the available space by three bytes. Before timing,
+each backend checks the whole destination, including the retained prefix.
+Timed calls accumulate the accepted count and last copied byte. The Oak
+runner also checks the returned status and cause. The table gives medians
+from 31 traversals on an Apple M5 Max with Apple Clang 21 at `-O2` and Go
+1.27.3. Units are nanoseconds per write.
+
+| Block | Oak `stream.write` | C bounded `memcpy` | Go `copy` |
+| --- | ---: | ---: | ---: |
+| 17 bytes | 3.28 | 2.42 | 2.52 |
+| 4,096 bytes | 91.80 | 110.35 | 112.14 |
+
+Before the change, Apple Clang already hoisted the destination bounds check
+outside the byte loop. The shared copy loop emits direct indexing even at
+the C source level. A separate 31-pair comparison alternated the old and
+new executables. The median new/old time ratio was 0.97 for 17-byte writes
+and 1.02 for 4,096-byte writes. The middle halves ranged from 0.94 to
+1.14 and from 0.94 to 1.44 respectively on this busy host. The timing
+effect of the change is within the variation across runs.
+[Raw samples, corpus checksums, build revisions and paired-run procedure](stream-write-2026-11-29-m5max.json)
+
+Reproduce the steady-state comparison at each recorded revision with
+`python3 benchmarks/stdlib/run.py --only stream/write --samples 31 --inspect /tmp/oak-write-c --output /tmp/oak-write.json`.
+
+## Length-limited reads, 2026-11-29
+
+Each implementation read 16,384 adjacent 257-byte frames from resident
+memory into a 64-byte buffer. Each frame required five successful reads
+and one EOF probe. The first and last byte of every read contributed to
+the checksum. All implementations agreed. The table gives median time
+across 31 traversals on an Apple M5 Max, macOS 26.6, Apple clang 21 at
+`-O2` and Go 1.27.3. Other jobs were running on the host.
+[Raw timings, checksum and build identifiers](stream-limited-2026-11-29-m5max.json)
+
+| Implementation | ns/frame |
+| --- | ---: |
+| Oak `stream.read_limited` over `stream.read` | 16.78 |
+| C bounded `memcpy` | 14.53 |
+| Go `io.LimitedReader` over `bytes.Reader` | 32.50 |
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_frames --samples 31 --output /tmp/limited.json`.
+
 ## Binary stream copy, 2026-11-29
 
 Oak, C and Go each copied the same cached 64 MiB regular file through a

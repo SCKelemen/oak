@@ -925,6 +925,9 @@ var simSchedSource string
 //go:embed testing/property.oak
 var testingPropertySource string
 
+//go:embed testing/iotest.oak
+var testingIOTestSource string
+
 //go:embed testing/differential.oak
 var testingDifferentialSource string
 
@@ -1088,6 +1091,7 @@ var Packages = map[string]string{
 	"probabilistic/filters": probabilisticFiltersSource,
 
 	"testing/property":     testingPropertySource,
+	"testing/iotest":       testingIOTestSource,
 	"testing/differential": testingDifferentialSource,
 	"testing/simulation":   testingSimulationSource,
 	"testing/emulation":    testingEmulationSource,

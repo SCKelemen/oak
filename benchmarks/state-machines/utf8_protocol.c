@@ -331,7 +331,7 @@ static inline u32 oak_cstr_len(const void *p) {
 
 static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_view_u8){ v.base + start, (u32)n };
+  return (oak_view_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 /* core_slice: view construction as a brace initializer (declaration
@@ -1668,7 +1668,7 @@ static inline void oak_span_store_oak_RingCursor(oak_span_oak_RingCursor v, u64 
 
 static inline oak_span_oak_RingCursor oak_span_subslice_oak_RingCursor(oak_span_oak_RingCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_RingCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_RingCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_u8 {
@@ -1688,7 +1688,7 @@ static inline void oak_span_store_u8(oak_span_u8 v, u64 i, u8 value) {
 
 static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_u8){ v.base + start, (u32)n };
+  return (oak_span_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_oak_ByteBufferCursor {
@@ -1708,7 +1708,7 @@ static inline void oak_span_store_oak_ByteBufferCursor(oak_span_oak_ByteBufferCu
 
 static inline oak_span_oak_ByteBufferCursor oak_span_subslice_oak_ByteBufferCursor(oak_span_oak_ByteBufferCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_ByteBufferCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_ByteBufferCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_oak_ArrayListCursor {
@@ -1728,7 +1728,7 @@ static inline void oak_span_store_oak_ArrayListCursor(oak_span_oak_ArrayListCurs
 
 static inline oak_span_oak_ArrayListCursor oak_span_subslice_oak_ArrayListCursor(oak_span_oak_ArrayListCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_ArrayListCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_ArrayListCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_oak_IntrusiveCursor {
@@ -1748,7 +1748,7 @@ static inline void oak_span_store_oak_IntrusiveCursor(oak_span_oak_IntrusiveCurs
 
 static inline oak_span_oak_IntrusiveCursor oak_span_subslice_oak_IntrusiveCursor(oak_span_oak_IntrusiveCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_IntrusiveCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_IntrusiveCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_oak_MinHeapCursor {
@@ -1768,7 +1768,7 @@ static inline void oak_span_store_oak_MinHeapCursor(oak_span_oak_MinHeapCursor v
 
 static inline oak_span_oak_MinHeapCursor oak_span_subslice_oak_MinHeapCursor(oak_span_oak_MinHeapCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_MinHeapCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_MinHeapCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_span_oak_DequeCursor {
@@ -1788,7 +1788,7 @@ static inline void oak_span_store_oak_DequeCursor(oak_span_oak_DequeCursor v, u6
 
 static inline oak_span_oak_DequeCursor oak_span_subslice_oak_DequeCursor(oak_span_oak_DequeCursor v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_oak_DequeCursor){ v.base + start, (u32)n };
+  return (oak_span_oak_DequeCursor){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_arr_u8_16 { u8 v[ 16 ]; } oak_arr_u8_16;

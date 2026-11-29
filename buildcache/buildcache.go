@@ -23,6 +23,8 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // ErrDisabled reports that the cache is turned off.
@@ -187,7 +189,9 @@ func Store(key, source string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	// Recorded as scratch: a command that a signal ends while the copy
+	// below is under way does not return from here (internal/childproc).
+	defer childproc.Scratch(work)()
 	staging := filepath.Join(work, "binary")
 	if err := Copy(source, staging); err != nil {
 		return err

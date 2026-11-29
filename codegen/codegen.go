@@ -4810,7 +4810,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// comparisons stay within u64 without adding).
 	cg.write(fmt.Sprintf("static inline %s oak_view_subslice_%s(%s v, u64 start, u64 n) {\n", viewTypeName, cg.elementIdent(elementType), viewTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
-	cg.write(fmt.Sprintf("  return (%s){ v.base + start, (u32)n };\n", viewTypeName))
+	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", viewTypeName))
 	cg.write("}\n\n")
 
 	return viewTypeName
@@ -4850,7 +4850,7 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 
 	cg.write(fmt.Sprintf("static inline %s oak_span_subslice_%s(%s v, u64 start, u64 n) {\n", spanTypeName, cg.elementIdent(elementType), spanTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
-	cg.write(fmt.Sprintf("  return (%s){ v.base + start, (u32)n };\n", spanTypeName))
+	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", spanTypeName))
 	cg.write("}\n\n")
 
 	return spanTypeName
