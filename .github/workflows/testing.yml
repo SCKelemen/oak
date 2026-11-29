@@ -4,6 +4,7 @@ on:
     - cron: '57 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [specification, codex/oak-testing-tools]
   pull_request:
     branches: [specification]

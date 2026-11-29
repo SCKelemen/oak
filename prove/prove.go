@@ -295,20 +295,28 @@ func prepare(env *object.Environment, tc *typechecker.TypeChecker, functions map
 			return p
 		}
 		size, reason := space.size(typ)
-		if reason != "" {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
-			return p
-		}
-		if size == 0 {
+		// An empty factor makes the Cartesian product empty even when a
+		// preceding parameter is too wide to enumerate.
+		if reason == "" && size == 0 {
+			p.open = nil
 			p.settled = &Result{Name: name, Status: Decided, Detail: "all 0 cases"}
 			return p
 		}
-		if size > int64(cases/p.total) {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
-			return p
+		if p.open != nil {
+			continue
 		}
-		p.total *= int(size)
-		types = append(types, typ)
+		switch {
+		case reason != "":
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
+		case size > int64(cases/p.total):
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
+		default:
+			p.total *= int(size)
+			types = append(types, typ)
+		}
+	}
+	if p.open != nil {
+		return p
 	}
 	for i, typ := range types {
 		values, reason := space.values(typ)
@@ -744,6 +752,12 @@ func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.F
 // is handed over as a guard so a construction in a body is a trap
 // obligation. reason is set when a predicate cannot be restated.
 func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, decls asm.Declarations) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, string) {
+	refinements := tc.Refinements()
+	if len(refinements) == 0 {
+		// With no refinement annotations, the original checked declarations
+		// already have the representation used by all read-only lowerings.
+		return theorem, functions, nil, ""
+	}
 	baseOf := func(typ ast.Expression) (ast.Expression, string, bool) {
 		ident, isIdent := typ.(*ast.Identifier)
 		if !isIdent {
@@ -795,7 +809,7 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		callees[name], _ = retype(fn)
 	}
 	guards := map[string]asm.Guard{}
-	for _, name := range tc.Refinements() {
+	for _, name := range refinements {
 		base, predicate, _ := tc.Refinement(name)
 		guards[name] = asm.Guard{Base: &ast.Identifier{Value: base}, Predicate: predicate}
 	}

@@ -85,3 +85,13 @@ func TestDeferOutsideBlockRejected(t *testing.T) {
 		t.Fatalf("defer outside a block must be rejected, got %v", p.Errors())
 	}
 }
+
+func TestDeferRequiresCallAssignmentOrDiscard(t *testing.T) {
+	for _, action := range []string{"return 3", "1 + 2", "true ? { 1 } | 2"} {
+		p := New(scanner.New("f: (): i32 { defer " + action + "; 3 }"))
+		p.ParseProgram()
+		if !strings.Contains(strings.Join(p.Errors(), " "), "defer takes a call") {
+			t.Errorf("%s: %v", action, p.Errors())
+		}
+	}
+}
