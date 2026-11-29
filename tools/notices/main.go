@@ -35,9 +35,15 @@
 // text is not in the repository yet is listed in pending and reported on
 // standard error.
 //
-// Usage, from the repository root (as .github/scripts/build-release.sh does):
+// Usage, from the repository root:
 //
-//	go run ./tools/notices <staged archive directory>
+//	go build -o notices ./tools/notices
+//	./notices <staged archive directory>
+//
+// .github/scripts/build-release.sh runs the built command rather than
+// `go run`, which puts the toolchain that runs it first on PATH. The command
+// asks the go command which toolchain builds each module, and must get the
+// answer the builds of the archive got.
 package main
 
 import (
@@ -114,7 +120,7 @@ var sunNotice = regexp.MustCompile(`(?i)copyright[^\n]*sun microsystems`)
 func main() {
 	root := flag.String("root", ".", "the Oak repository the archive was built from")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: go run ./tools/notices [--root dir] <staged archive directory>")
+		fmt.Fprintln(os.Stderr, "usage: notices [--root dir] <staged archive directory>")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -269,9 +275,12 @@ func redistributed(root string, held contents) ([]component, error) {
 	if err != nil {
 		return nil, err
 	}
-	toolchain, err := goToolchain(root, goVersion)
+	toolchain, err := goToolchain(root)
 	if err != nil {
 		return nil, err
+	}
+	if toolchain.version != goVersion {
+		return nil, fmt.Errorf("the compiler was built with %s, but the go command in %s is %s: generate the notices with the toolchain that built the release", goVersion, root, toolchain.version)
 	}
 	unicode, err := unicodeData(root)
 	if err != nil {
@@ -280,15 +289,21 @@ func redistributed(root string, held contents) ([]component, error) {
 	add("oak", toolchain, unicode)
 	add("oak", compiler...)
 
+	native := filepath.Join(root, filepath.FromSlash(netModule))
 	for _, lib := range held.libs {
-		// The archive is built by the same go command as the compiler, for
-		// the platform its directory names, with cgo (-buildmode=c-archive).
+		// The archive is built for the platform its directory names, with
+		// cgo (-buildmode=c-archive). Its module is not the compiler's, so
+		// the go command may select a different toolchain for it.
 		env := []string{"GOOS=" + lib.goos, "GOARCH=" + lib.goarch, "CGO_ENABLED=1"}
-		modules, err := linked(filepath.Join(root, filepath.FromSlash(netModule)), env, netTags, "")
+		modules, err := linked(native, env, netTags, "")
 		if err != nil {
 			return nil, err
 		}
 		networking, err := moduleComponents(modules)
+		if err != nil {
+			return nil, err
+		}
+		toolchain, err := goToolchain(native)
 		if err != nil {
 			return nil, err
 		}
@@ -495,23 +510,20 @@ func moduleComponents(modules []*module) ([]component, error) {
 }
 
 // goToolchain returns Go's runtime and standard library as a component, from
-// the toolchain of the go command, which must be the one that built the
-// compiler: its LICENSE is the text that covers the runtime in the binaries.
-// The golang.org/x packages vendored into the standard library carry the
-// same LICENSE and PATENTS.
-func goToolchain(root, built string) (component, error) {
-	out, err := goTool(root, nil, "env", "GOROOT", "GOVERSION")
+// the toolchain the go command selects in dir, which is the one that builds
+// the main package there: the LICENSE in its GOROOT covers the runtime it
+// links in. The golang.org/x packages vendored into the standard library
+// carry the same LICENSE and PATENTS.
+func goToolchain(dir string) (component, error) {
+	out, err := goTool(dir, nil, "env", "GOROOT", "GOVERSION")
 	if err != nil {
 		return component{}, err
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) != 2 {
-		return component{}, fmt.Errorf("go env GOROOT GOVERSION printed %q", out)
+		return component{}, fmt.Errorf("go env GOROOT GOVERSION (in %s) printed %q", dir, out)
 	}
 	goroot, version := strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
-	if version != built {
-		return component{}, fmt.Errorf("the compiler was built with %s, but the go command is %s: generate the notices with the toolchain that built the release", built, version)
-	}
 	files, err := noticeFiles(goroot, []string{goroot})
 	if err != nil {
 		return component{}, fmt.Errorf("Go %s: %v", version, err)

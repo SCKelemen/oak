@@ -86,8 +86,8 @@ the draft's assets.
 ## Third-party notices
 
 The binaries in an archive contain code from other projects, whose licenses
-ask that their notices accompany every copy. `build-release.sh` runs
-`go run ./tools/notices` on the staged archive, which adds:
+ask that their notices accompany every copy. `build-release.sh` builds
+`tools/notices` and runs it on the staged archive, which adds:
 
 - `THIRD-PARTY-NOTICES.txt`: which file contains which project, then each
   project's license and notice files in full;
@@ -100,7 +100,7 @@ written by hand:
 | --- | --- | --- |
 | `oak` | the Go modules the binary records (`go version -m oak`) | the module cache |
 | `oak-libs/<os>/<arch>/liboaknet.a` | the Go modules that provide a package to the archive's build in `lib/net/native` | the module cache |
-| both | the Go runtime and standard library | `$(go env GOROOT)` of the toolchain that built them |
+| both | the Go runtime and standard library | `$(go env GOROOT)` of the toolchain that builds each |
 | `oak` | the Unicode data behind the standard library's tables | `stdlib/UNICODE-LICENSE.txt`, which also stays at the top of the archive |
 | `solver.wasm` | the compiler runtime and WASI C library that Zig links in | the installation of the Zig that built it |
 

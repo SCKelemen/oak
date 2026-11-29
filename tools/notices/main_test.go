@@ -590,8 +590,17 @@ func expected(t *testing.T, root, oak string) []shipped {
 		add(graph, path, graph[path][0])
 	}
 
+	// Go itself, from the toolchain of each build. The networking module is
+	// not the compiler's, and the go command may select another Go for it.
 	goroot := strings.TrimSpace(goOutput(t, root, nil, "env", "GOROOT"))
 	want = append(want, shipped{header: "Go runtime and standard library " + goVersion, dir: "go@" + goVersion, from: goroot, licenses: []string{"LICENSE"}})
+	selected := strings.Split(strings.TrimSpace(goOutput(t, native, nil, "env", "GOROOT", "GOVERSION")), "\n")
+	if len(selected) != 2 {
+		t.Fatalf("go env GOROOT GOVERSION in %s: %q", netModule, selected)
+	}
+	if selected[1] != goVersion {
+		want = append(want, shipped{header: "Go runtime and standard library " + selected[1], dir: "go@" + selected[1], from: selected[0], licenses: []string{"LICENSE"}})
+	}
 
 	tests, err := filepath.Glob(filepath.Join(root, "stdlib", "testdata", "NormalizationTest-*.txt"))
 	if err != nil || len(tests) != 1 {
