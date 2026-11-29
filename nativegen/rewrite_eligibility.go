@@ -34,30 +34,22 @@ func AnalyzeLoopRewriteEligibility(fn *ast.FunctionStatement, functions map[stri
 	}
 
 	types := declaredScalarTypes(block.Block.Statements)
-	spans := map[string]span{}
-	for _, parameter := range fn.Parameters {
-		if parameter == nil || parameter.Name == nil || parameter.Variadic {
-			continue
-		}
-		if sp, ok := spanOf(parameter.Type); ok {
-			if !sp.atomic {
-				spans[parameter.Name.Value] = sp
-			}
-			continue
-		}
-		if _, declared := types[parameter.Name.Value]; !declared {
-			if scalar, ok := scalarOf(parameter.Type); ok && !scalar.isVec {
-				types[parameter.Name.Value] = parameter.Type
-			}
+	parameters := mapParameterScope(fn)
+	for name, typ := range parameters.scalars {
+		if _, declared := types[name]; !declared {
+			types[name] = typ
 		}
 	}
 
 	var found LoopRewriteEligibility
-	var visit func([]ast.Statement, lengthClasses)
-	visit = func(statements []ast.Statement, equal lengthClasses) {
+	var visit func([]ast.Statement, lengthClasses, mapScope)
+	visit = func(statements []ast.Statement, equal lengthClasses, scope mapScope) {
+		localScalars := false
 		var previous ast.Statement
-		for _, statement := range statements {
+		for index, statement := range statements {
 			switch current := statement.(type) {
+			case *ast.VariableDeclaration:
+				scope.declare(current, &localScalars)
 			case *ast.WhileStatement:
 				if reduction, ok := recognizeReduction(current, types, body); ok {
 					found.Reduction = true
@@ -65,35 +57,35 @@ func AnalyzeLoopRewriteEligibility(fn *ast.FunctionStatement, functions map[stri
 						found.VectorReduction = true
 					}
 				}
-				if _, ok := recognizeMap(current, previous, types, spans, equal, body, tc); ok {
+				if _, ok := recognizeMap(current, statements[:index], scope.scalars, scope.spans, scope.equal, body, tc); ok {
 					found.VectorMap = true
 				}
-				if _, ok := recognizeFold(current, previous, types, spans, equal, body); ok {
+				if _, ok := recognizeFold(current, previous, types, parameters.spans, equal, body); ok {
 					found.VectorFold = true
 				}
 				if _, ok := recognizeConstantLoop(current, previous, body); ok {
 					found.Constant = true
 				}
 				if current.Body != nil {
-					visit(current.Body.Statements, equal)
+					visit(current.Body.Statements, equal, scope)
 				}
 			case *ast.ExpressionStatement:
 				if inner, ok := current.Expression.(*ast.BlockExpression); ok && inner.Block != nil {
-					visit(inner.Block.Statements, equal)
+					visit(inner.Block.Statements, equal, scope)
 				}
 				if match, ok := current.Expression.(*ast.MatchExpression); ok {
 					for _, arm := range match.Arms {
 						if inner, ok := arm.Body.(*ast.BlockExpression); ok && inner.Block != nil {
-							visit(inner.Block.Statements, armFacts(match, arm, equal))
+							visit(inner.Block.Statements, armFacts(match, arm, equal), scope.arm(match, arm))
 						}
 					}
 				}
 			case *ast.BlockStatement:
-				visit(current.Statements, equal)
+				visit(current.Statements, equal, scope)
 			}
 			previous = statement
 		}
 	}
-	visit(block.Block.Statements, nil)
+	visit(block.Block.Statements, nil, parameters)
 	return found
 }
