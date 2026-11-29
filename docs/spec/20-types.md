@@ -680,9 +680,24 @@ the interpreter:
   (`is_finite`, `is_nan`).
 - **NaN payloads.** A NaN produced by an operation is a quiet NaN; the
   payload and sign of an operation's NaN result are unspecified. Programs
-  observing NaN payloads through `f32_bits_u32` see *some* quiet NaN.
-  Everything else about the bit pattern of every non-NaN result is
-  determined.
+  observing the NaN result of an operation through `u32_bits_f32` see
+  *some* quiet NaN. Everything else about the bit pattern of every non-NaN
+  result is determined.
+- **Copies keep the pattern.** What does not compute does not change a
+  value's bits. Binding, assignment, passing and returning, storing to and
+  loading from a field or an element, the `bits` conversions of §11.3.4 in
+  both directions, and the sign-bit operations `-x`, `abs`, and `copysign`
+  keep the whole pattern of a NaN: its sign (as the sign-bit operation
+  sets it), its quiet bit, and its payload. A signaling NaN stays
+  signaling through all of them, so `u32_bits_f32(f32_bits_u32(p)) == p`
+  for every `p`, likewise for every `bits` pair of every format, and a
+  constant initializer folds to the same pattern the running program
+  would compute. A conversion between formats — the widening
+  constructors and the `round` row — is an operation, not a copy: its NaN
+  result falls under the rule above. An implementation that carries a
+  narrow float in a wider one (an interpreter holding `f32` in binary64)
+  must not let its carrier's conversions stand in for a copy, because
+  they quiet a signaling NaN.
 
 Consequently, two Oak programs computing the same sequence of operations of
 §11.3.5 produce bit-identical results on every conforming implementation.
@@ -698,8 +713,15 @@ the 2^53 boundary, non-representable decimals), must agree bit for bit
 between an independent reference, the compiled C program, and the
 interpreter — on every host the continuous integration runs, which spans
 two architectures and two C compilers. A NaN result compares as a class,
-since its payload is unspecified. Any proposed backend, optimization, or
-host must pass this witness before it is called conforming.
+since its payload is unspecified. The copy rule has its own witness
+(`compiler/differential_float_nan_test.go`): quiet and signaling NaNs of
+both signs over several payloads, in `f32`, `f64`, and the storage
+formats, through every copy, reinterpretation, and sign-bit operation
+above, as a constant and as a run-time value, and through `total_order`
+and an ordering keyed on the bits, must come out bit for bit the same in
+a reference over the patterns, the compiled C program, the native lane,
+and the interpreter. Any proposed backend, optimization, or host must
+pass these witnesses before it is called conforming.
 
 #### 11.3.4 Conversions
 
@@ -711,7 +733,7 @@ every operation is total:
 | Op | Pairs | Semantics |
 | --- | --- | --- |
 | `round` | `f32_round_f64`, `f16_round_f32`, `bf16_round_f32`, `f8e4m3_round_f32`, `f8e5m2_round_f32`; `fN_round_iM` for every integer type `iM`/`uM` | round to nearest even; integers not exactly representable round like any other value (`f32_round_i32(16777217)` is `16777216.0`); the 8-bit formats overflow by their own rule (§11.3.1) |
-| `bits` | `f32_bits_u32`, `u32_bits_f32`, `f64_bits_u64`, `u64_bits_f64`, `f16_bits_u16`, `u16_bits_f16`, `bf16_bits_u16`, `u16_bits_bf16`, `f8e4m3_bits_u8`, `u8_bits_f8e4m3`, `f8e5m2_bits_u8`, `u8_bits_f8e5m2` | bit-pattern reinterpretation, total in both directions; every bit pattern is a valid float |
+| `bits` | `f32_bits_u32`, `u32_bits_f32`, `f64_bits_u64`, `u64_bits_f64`, `f16_bits_u16`, `u16_bits_f16`, `bf16_bits_u16`, `u16_bits_bf16`, `f8e4m3_bits_u8`, `u8_bits_f8e4m3`, `f8e5m2_bits_u8`, `u8_bits_f8e5m2` | bit-pattern reinterpretation, total in both directions; every bit pattern is a valid float, and a NaN keeps its quiet bit and payload (§11.3.3, copies keep the pattern) |
 | `trunc` | `iM_trunc_fN`, `uM_trunc_fN` | toward zero; **traps** when the truncated value is outside the target range or the source is NaN |
 | `saturating` | `iM_saturating_fN`, `uM_saturating_fN`; `f8e4m3_saturating_f32`, `f8e5m2_saturating_f32` | toward zero, clamped to the target range; NaN yields `0`. Into the 8-bit formats: nearest even, finite overflow clamped to the largest finite magnitude, NaN kept |
 | `checked` | `iM_checked_fN`, `uM_checked_fN` | `Result[target, Overflow]`; `Err(Overflow)` for out of range and for NaN |
