@@ -12,8 +12,8 @@ two-byte tail, then the decoder's padding strip, its validation scan (the
 `or` of every symbol value stays below 64 because each is), the canonical
 check on the last symbol's low bits, and the decoder's group loop (four
 symbols to three bytes) and tail. The 24-bit word identities that make a
-group round-trip are bit-vector facts (`bv_decide`); the symbol tables are
-read in the kernel (`decide +kernel`).
+group round-trip follow from equality of corresponding bits. The symbol tables
+are checked by kernel reduction (`decide +kernel`).
 -/
 
 namespace Oak.Stdlib.Encoding
@@ -72,27 +72,29 @@ def encSym (src symbols : Array UInt8) (k : Nat) : UInt8 :=
   symbols.getD (sixbit (encWord src (k / 4)) (k % 4)).toNat 0
 
 theorem encWord_lt (src : Array UInt8) (j : Nat) : (encWord src j).toNat < 2 ^ 24 := by
-  have h : ∀ a b c : UInt8, ((a.toUInt32 <<< 16) ||| (b.toUInt32 <<< 8) ||| c.toUInt32) < (16777216 : UInt32) := by
-    intro a b c; bv_decide
-  have := h (src.getD (3 * j) 0) (src.getD (3 * j + 1) 0) (src.getD (3 * j + 2) 0)
-  rw [UInt32.lt_iff_toNat_lt] at this
-  simpa [encWord] using this
+  unfold encWord
+  simp only [UInt32.toNat_or]
+  apply Nat.or_lt_two_pow
+  · apply Nat.or_lt_two_pow
+    · have h := (src.getD (3 * j) 0).toNat_lt
+      simp [Nat.shiftLeft_eq] at h ⊢
+      omega
+    · have h := (src.getD (3 * j + 1) 0).toNat_lt
+      simp [Nat.shiftLeft_eq] at h ⊢
+      omega
+  · have h := (src.getD (3 * j + 2) 0).toNat_lt
+    simp at h ⊢
+    omega
 
 theorem sixbit_lt (w : UInt32) (hw : w.toNat < 2 ^ 24) (t : Nat) : (sixbit w t).toNat < 64 := by
-  have hw' : w < (16777216 : UInt32) := by
-    rw [UInt32.lt_iff_toNat_lt]; simpa using hw
-  have h0 : w >>> 18 < (64 : UInt32) := by bv_decide
-  have h1 : (w >>> 12) &&& 63 < (64 : UInt32) := by bv_decide
-  have h2 : (w >>> 6) &&& 63 < (64 : UInt32) := by bv_decide
-  have h3 : w &&& 63 < (64 : UInt32) := by bv_decide
+  have mask (v : UInt32) : (v &&& 63).toNat < 64 := Nat.lt_succ_of_le Nat.and_le_right
   unfold sixbit
   split
-  · rw [UInt32.lt_iff_toNat_lt] at h0; simpa using h0
+  · simp [Nat.shiftRight_eq_div_pow] at hw ⊢
+    omega
   · split
-    · rw [UInt32.lt_iff_toNat_lt] at h1; simpa using h1
-    · split
-      · rw [UInt32.lt_iff_toNat_lt] at h2; simpa using h2
-      · rw [UInt32.lt_iff_toNat_lt] at h3; simpa using h3
+    · exact mask _
+    · split <;> exact mask _
 
 /-- Adding a small constant to a `UInt32` that stays in range. -/
 theorem uadd (i c : UInt32) (n : Nat) (hc : c.toNat = n) (h : i.toNat + n < 2 ^ 32) : (i + c).toNat = i.toNat + n := by
@@ -240,13 +242,13 @@ theorem tail_word1 (src : Array UInt8) (g : Nat) (h : src.size = 3 * g + 1) :
     (src.getD (3 * g) 0).toUInt32 <<< (16 : UInt32) = encWord src g := by
   unfold encWord
   rw [getD_past src (3 * g + 1) (by omega), getD_past src (3 * g + 2) (by omega)]
-  bv_decide
+  simp
 
 theorem tail_word2 (src : Array UInt8) (g : Nat) (h : src.size = 3 * g + 2) :
     ((src.getD (3 * g) 0).toUInt32 <<< (16 : UInt32)) ||| ((src.getD (3 * g + 1) 0).toUInt32 <<< (8 : UInt32)) = encWord src g := by
   unfold encWord
   rw [getD_past src (3 * g + 2) (by omega)]
-  bv_decide
+  simp
 
 /-- `base64_encode` into a destination that holds the encoding: the size is
 reported, the symbols are the six-bit fields of the source words in order,
@@ -450,29 +452,58 @@ theorem b64_encode_spec (src dst : Array UInt8) (url pad : Bool) (fuel : Nat)
 
 /-! ## The 24-bit word identities -/
 
+-- Each low-bit mask keeps exactly the positions below its width.
+private theorem maskBit6 (i : Nat) : (63#32).getLsbD i = decide (i < 6) :=
+  Nat.testBit_two_pow_sub_one 6 i
+private theorem maskBit4 (i : Nat) : (15#32).getLsbD i = decide (i < 4) :=
+  Nat.testBit_two_pow_sub_one 4 i
+private theorem maskBit2 (i : Nat) : (3#32).getLsbD i = decide (i < 2) :=
+  Nat.testBit_two_pow_sub_one 2 i
+
+-- The top shift copies every remaining bit. Keep the public 24-bit hypothesis
+-- for callers that pass it by name.
+set_option linter.unusedVariables false in
 theorem word_reassemble (w : UInt32) (hw : w < 16777216) :
     ((w >>> 18) <<< 18) ||| (((w >>> 12) &&& 63) <<< 12) ||| (((w >>> 6) &&& 63) <<< 6) ||| (w &&& 63) = w := by
-  bv_decide
+  apply UInt32.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp (disch := omega) [-BitVec.getLsbD_eq_getElem, maskBit6] <;> grind
 
 theorem bytes_of_word (a b c : UInt8) :
     let w : UInt32 := ((a.toUInt32 <<< 16) ||| (b.toUInt32 <<< 8)) ||| c.toUInt32
     (w >>> 16).toUInt8 = a ∧ (w >>> 8).toUInt8 = b ∧ w.toUInt8 = c := by
-  intro w
-  refine ⟨?_, ?_, ?_⟩ <;> bv_decide
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  all_goals
+    apply UInt8.toBitVec_inj.mp
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp (disch := omega) [-BitVec.getLsbD_eq_getElem] <;> grind
 
 theorem tail1_byte (a : UInt8) :
     let w : UInt32 := a.toUInt32 <<< 16
     ((((w >>> 18) <<< 18) ||| (((w >>> 12) &&& 63) <<< 12)) >>> 16).toUInt8 = a ∧
     (((w >>> 12) &&& 63) &&& 15) = 0 := by
-  intro w
-  refine ⟨?_, ?_⟩ <;> bv_decide
+  dsimp only
+  refine ⟨?_, ?_⟩
+  all_goals
+    first | apply UInt8.toBitVec_inj.mp | apply UInt32.toBitVec_inj.mp
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp (disch := omega) [-BitVec.getLsbD_eq_getElem, maskBit6, maskBit4] <;> grind
 
 theorem tail2_bytes (a b : UInt8) :
     let w : UInt32 := (a.toUInt32 <<< 16) ||| (b.toUInt32 <<< 8)
     let w3 : UInt32 := ((w >>> 18) <<< 18) ||| (((w >>> 12) &&& 63) <<< 12) ||| (((w >>> 6) &&& 63) <<< 6)
     (w3 >>> 16).toUInt8 = a ∧ (w3 >>> 8).toUInt8 = b ∧ (((w >>> 6) &&& 63) &&& 3) = 0 := by
-  intro w w3
-  refine ⟨?_, ?_, ?_⟩ <;> bv_decide
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  all_goals
+    first | apply UInt8.toBitVec_inj.mp | apply UInt32.toBitVec_inj.mp
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp (disch := omega) [-BitVec.getLsbD_eq_getElem, maskBit6, maskBit2] <;> grind
 
 /-! ## The encoded text, as the decoder sees it -/
 

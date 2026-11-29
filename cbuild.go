@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -92,11 +93,14 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	return err
 }
 
-// ccFlags are the fixed C compiler flags for executables: -ffp-contract=off
-// keeps floating-point semantics exactly as written (docs/spec/90-backend.md
-// section 7a); -lm links the C99 math library the float intrinsics lower to.
-// The optimization level is cOptLevel's (`--opt`, OAKOPT; default 1).
-var ccFlags = []string{"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality"}
+// ccFlags are the fixed C compiler flags for executables: the C lane's one
+// dialect, which decides what the C means and which `oak test` passes too
+// (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b), then the
+// build's own, which silences clang's warning about the parenthesized
+// comparisons the emitter writes. -lm links the C99 math library the float
+// intrinsics lower to. The optimization level is cOptLevel's (`--opt`,
+// OAKOPT; default 1).
+var ccFlags = append(toolchain.SemanticFlags(), "-Wno-parentheses-equality")
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3
 // (docs/spec/05-ergonomics-and-cost.md, "The mechanical backend"): the
@@ -156,7 +160,7 @@ func ccArgs() []string {
 	return args
 }
 
-// compileC turns emitted C (and an optional asm companion object) into the
+// compileStaged turns emitted C (and an optional asm companion object) into the
 // executable at binary — or, for a freestanding target, the relocatable
 // object — through the build cache: a hit copies the cached output, a miss
 // compiles with a fixed argument list and stores the result. The driver is
@@ -168,13 +172,14 @@ func ccArgs() []string {
 // frameworks as `-framework Name` for Darwin targets; their contents are
 // part of the cache identity, so a rebuilt library invalidates the cached
 // executable. The C compiler's own output goes to stdout and stderr. It
-// reports whether the output came from the cache.
-func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
+// reports whether the output came from the cache. binary is compileC's
+// staging file, never a path a user named (cbuild_staging.go).
+func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
 	work, err := os.MkdirTemp("", "oak-build-")
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(work)
+	defer childproc.Scratch(work)()
 	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, stderr)
 	if err != nil {
 		return false, err
@@ -224,13 +229,13 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 			compileArgs := append(append([]string{}, flags...), "-o", cObject, cPath)
 			compile := exec.Command(drv.Path, compileArgs...)
 			compile.Stdout, compile.Stderr = stdout, stderr
-			if err := compile.Run(); err != nil {
+			if err := childproc.Run(compile); err != nil {
 				return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
 			merge.Stdout, merge.Stderr = stdout, stderr
-			if err := merge.Run(); err != nil {
+			if err := childproc.Run(merge); err != nil {
 				return false, fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
 			}
 			if key != "" {
@@ -246,7 +251,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	}
 	build := exec.Command(drv.Path, ccArgs...)
 	build.Stdout, build.Stderr = stdout, stderr
-	if err := build.Run(); err != nil {
+	if err := childproc.Run(build); err != nil {
 		return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 	}
 	if key != "" {

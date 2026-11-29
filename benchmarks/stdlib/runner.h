@@ -84,6 +84,22 @@ static inline void bench_fill_u32(uint32_t *dst, size_t count, uint64_t seed) {
   for (size_t i = 0; i < count; ++i) dst[i] = (uint32_t)bench_next(&state);
 }
 
+/* Intrusive corpora: uniform u64 keys, and a uniform permutation of
+   0..count-1 by Fisher-Yates from the top. */
+static inline void bench_fill_u64(uint64_t *dst, size_t count, uint64_t seed) {
+  uint64_t state = seed;
+  for (size_t i = 0; i < count; ++i) dst[i] = bench_next(&state);
+}
+
+static inline void bench_fill_perm(uint32_t *dst, size_t count, uint64_t seed) {
+  uint64_t state = seed;
+  for (size_t i = 0; i < count; ++i) dst[i] = (uint32_t)i;
+  for (size_t i = count; i > 1; --i) {
+    size_t j = (size_t)(bench_next(&state) % i);
+    uint32_t t = dst[i - 1]; dst[i - 1] = dst[j]; dst[j] = t;
+  }
+}
+
 /* Varint corpus: a length 1..10 bytes chosen uniformly, then a value that
    needs at most that many LEB128 bytes (exactly ten when the length is ten). */
 static inline void bench_fill_varints(uint64_t *dst, size_t count, uint64_t seed) {
@@ -170,6 +186,17 @@ static inline void bench_fill_instants(int64_t *dst, size_t count, uint64_t seed
   for (size_t i = 0; i < count; ++i) {
     int64_t nanos = (int64_t)(bench_next(&state) >> 2) - (INT64_C(1) << 61);
     dst[i] = nanos == 0 ? 1 : nanos;
+  }
+}
+
+/* Compressed, IPv4-embedded, expanded, and invalid double compression. */
+static inline int bench_ipv6_url(char *dst, size_t capacity, size_t i) {
+  unsigned group = (unsigned)(i & 0xffff);
+  switch (i % 4) {
+    case 0: return snprintf(dst, capacity, "http://[2001:db8::%x]:80/p", group);
+    case 1: return snprintf(dst, capacity, "https://[::ffff:192.0.2.%u]/q", group & 255);
+    case 2: return snprintf(dst, capacity, "http://[0:1:2:3:4:5:6:%x]/", group);
+    default: return snprintf(dst, capacity, "https://[2001::db8::%x]/", group);
   }
 }
 

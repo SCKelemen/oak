@@ -588,8 +588,10 @@ func localDeclaration(text, name string, position lsp.Position) string {
 			}
 			if decl.Type != nil {
 				rendered = fmt.Sprintf("%s: %s", name, decl.Type.String())
-			} else {
+			} else if decl.Value != nil {
 				rendered = fmt.Sprintf("%s := %s", name, truncate(decl.Value.String(), 60))
+			} else {
+				rendered = name
 			}
 		})
 		if rendered != "" {
@@ -632,6 +634,11 @@ func declaredSignature(text, name string) string {
 			if d.Name != nil && d.Name.Value == name {
 				if d.Type != nil {
 					return fmt.Sprintf("%s: %s", name, d.Type.String())
+				}
+				if d.Value == nil {
+					// A declaration the parser kept without its value
+					// (`a := (x: u8)` while being typed).
+					return name
 				}
 				return fmt.Sprintf("%s := %s", name, truncate(d.Value.String(), 60))
 			}

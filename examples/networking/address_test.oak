@@ -115,3 +115,50 @@ FuzzEndpointJoin: (sample: []u8): () {
   test_check(!colon || (output[0] == u8(91) && output[cut + u32(1)] == u8(93)), u32(226))
   test_check(bytes.equal(h, subslice(output, start, cut)) && bytes.equal(p, subslice(output, separator + u32(1), length - cut)), u32(227))
 }
+
+local_round_trip: (literal: string, expected: string, ipv4: Bool): Result[Bool, status.Code] {
+  ip: net.IP = try net.parse_ip(literal)
+  output: [39]u8
+  n: u32 = try net.format_ip(ip, span(&output))
+  src: []u8 = view(&output)
+  .Ok(net.is_ipv4(ip) == ipv4 && bytes.equal(src[u32(0):n], str_bytes(expected)))
+}
+
+TestLocalAddresses: (): () {
+  check_local_literal("127.99.1.2", "127.99.1.2", true)
+  check_local_literal("10.255.255.255", "10.255.255.255", true)
+  check_local_literal("172.31.255.255", "172.31.255.255", true)
+  check_local_literal("192.168.1.1", "192.168.1.1", true)
+  check_local_literal("169.254.1.2", "169.254.1.2", true)
+  check_local_literal("0.0.0.0", "0.0.0.0", true)
+  check_local_literal("0:0:0:0:0:0:0:1", "::1", false)
+  check_local_literal("FC00::1", "fc00::1", false)
+  check_local_literal("fd12:3456::1", "fd12:3456::1", false)
+  check_local_literal("FE80::1", "fe80::1", false)
+  check_local_literal("ff02::1", "ff02::1", false)
+  check_local_literal("::", "::", false)
+  check_local_literal("::ffff:127.0.0.1", "::ffff:127.0.0.1", false)
+  scoped: Bool = scoped_endpoint() ? | .Ok(b) => b | .Err(e) => false
+  test_check(scoped, u32(2300))
+}
+
+check_local_literal: (literal: string, expected: string, ipv4: Bool): () {
+  ok: Bool = local_round_trip(literal, expected, ipv4) ? | .Ok(b) => b | .Err(e) => false
+  test_check(ok, u32(2301))
+}
+
+scoped_endpoint: (): Result[Bool, status.Code] {
+  buf: [32]u8
+  host: [24]u8
+  port: [5]u8
+  n: u32 = try net.join_port("fe80::1%en0", u32(8080), span(&buf))
+  src: []u8 = view(&buf)
+  used: []u8 = src[u32(0):n]
+  endpoint: string = str_from_utf8(used)
+  parts: net.HostPort = try net.split_host_port(endpoint, span(&host), span(&port))
+  h: []u8 = view(&host)
+  p: []u8 = view(&port)
+  .Ok(bytes.equal(src[u32(0):n], str_bytes("[fe80::1%en0]:8080")) &&
+    bytes.equal(h[u32(0):parts.host_size], str_bytes("fe80::1%en0")) &&
+    bytes.equal(p[u32(0):parts.port_size], str_bytes("8080")))
+}

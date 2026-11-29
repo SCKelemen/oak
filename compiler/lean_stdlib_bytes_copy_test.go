@@ -146,7 +146,7 @@ func TestE2EStdlibBytesCopyFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if evalErr, ok := result.(*object.Error); ok {
 			t.Fatalf("interpreter setup: %s", evalErr.Message)

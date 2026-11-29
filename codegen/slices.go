@@ -20,7 +20,11 @@ func (cg *CodeGenerator) emitBorrowedSlice(call *ast.InvocationExpression, tc *t
 	} else if info.kind != containerView {
 		return false
 	}
-	ctype := fmt.Sprintf("oak_%s_%s", kind, info.element)
+	// The view/span typedef is named by the mangled element (elementIdent),
+	// which differs from the element's own C name for a record of a library
+	// package (`oak_sync__Once` is the record, `oak_span_oak_sync_Once` its
+	// span).
+	ctype := fmt.Sprintf("oak_%s_%s", kind, elementIdent(info.element))
 	name := fmt.Sprintf("oak_%s_slice_%s", kind, elementIdent(info.element))
 	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s value, u64 low, u64 high) {
   if (low > high || high > (u64)value.len) { __builtin_trap(); }

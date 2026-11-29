@@ -197,11 +197,14 @@ int main(int argc, char **argv) {
 	if err != nil {
 		return nil, err
 	}
-	// -ffp-contract=off keeps floating-point semantics exactly as written
-	// (docs/spec/90-backend.md section 7a).
-	// OAK_CHECK_DISPATCH: a dispatched function compares its realization
-	// with its meaning (docs/spec/93-simd.md section 6.2).
-	flags := []string{"-std=c11", "-O1", "-g", "-ffp-contract=off", "-DOAK_CHECK_DISPATCH=1"}
+	// What the C means is the C lane's one dialect, the list `oak build`
+	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
+	// so a test exercises the program that ships. The harness's own flags
+	// follow it and change no meaning: the optimization level `oak build`
+	// defaults to, debug information, and OAK_CHECK_DISPATCH, under which a
+	// dispatched function compares its realization with its meaning
+	// (docs/spec/93-simd.md section 6.2).
+	flags := append(toolchain.SemanticFlags(), "-O1", "-g", "-DOAK_CHECK_DISPATCH=1")
 	versionArgs := []string{"--version"}
 	if pkg.Target.OS != "" && !pkg.Target.IsHost() {
 		// A foreign target compiles through the toolchain `oak build --target`
@@ -667,7 +670,10 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 		return result
 	}
 	result.signature = "harness:missing-result"
-	if status.err != nil {
+	// A timed-out case has no result because the watchdog killed it: the
+	// error left behind is the runner's own (a resident worker's closed
+	// pipe), not something the test wrote, and the outcome is "timeout".
+	if status.err != nil && !timedOut {
 		result.output += "\n" + status.err.Error()
 	}
 	return result
