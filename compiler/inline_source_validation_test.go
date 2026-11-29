@@ -4,7 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -84,6 +86,33 @@ main: (): i32 {
 			exit, abnormal := buildAndRun(t, "inline_binding", test.src)
 			if abnormal || int64(exit) != test.want {
 				t.Fatalf("executable returned (%d,%t), want %d", exit, abnormal, test.want)
+			}
+		})
+	}
+}
+
+func TestInlineOnlyRequestsSourceValidationForProposedSplices(t *testing.T) {
+	for _, test := range []struct {
+		name, source string
+		checks       int
+		unchanged    bool
+	}{
+		{"no proposal", "main: (): i32 = 42", 0, false},
+		{"intrinsic selected", "len: (s: []u8): u32 = 42\nread: (v: []u8): u32 = len(v)\nmain: (): i32 = 42", 1, true},
+		{"helper selected", disjointInlineSpans, 1, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			comp := New().WithSource("validation.oak", test.source)
+			tree, err := comp.Parse().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			checks := 0
+			factory := func() *typechecker.TypeChecker { return typechecker.New(object.NewEnvironment()) }
+			checkTypes := func(tc *typechecker.TypeChecker, root *ast.Program) { checks++; tc.CheckProgram(root) }
+			_, checked, err := comp.inlineCheckedCalls(tree, factory, checkTypes)
+			if err != nil || checks != test.checks || (checked.unchanged != nil) != test.unchanged {
+				t.Fatalf("source checks = %d, reusable model = %t, error = %v", checks, checked.unchanged != nil, err)
 			}
 		})
 	}

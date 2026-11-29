@@ -623,21 +623,27 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// Keep the pre-specialization syntax so caller facts can still reach
 		// the unmodified helper body during checked optimization.
 		var optimizations OptimizationReport
-		var sourceDiagnostics []*diagnostic.Diagnostic
+		var sourceCheck inlineSourceCheck
 		if comp.options.InlineHelpers {
-			optimizations, sourceDiagnostics, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
+			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
 			if err != nil {
 				return nil, err
 			}
 		}
-		tc := newTypeChecker()
-		checkTypes(tc, tree.Root)
-		// An unbound name that an imported package exports is restated with
-		// the qualified spelling (OAK-M0117, compiler/unqualified.go).
-		explainUnqualifiedNames(tree, tc.Diagnostics())
-		typeDiagnostics := additionalInlineDiagnostics(tc.Diagnostics(), sourceDiagnostics)
-		if err := comp.gate("typecheck", typeDiagnostics, tree.Modules); err != nil {
-			return nil, err
+		var tc *typechecker.TypeChecker
+		var typeDiagnostics []*diagnostic.Diagnostic
+		if sourceCheck.unchanged != nil {
+			tree.Root, tc = sourceCheck.unchanged.Tree.Root, sourceCheck.unchanged.TypeChecker
+		} else {
+			tc = newTypeChecker()
+			checkTypes(tc, tree.Root)
+			// An unbound name that an imported package exports is restated with
+			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
+			explainUnqualifiedNames(tree, tc.Diagnostics())
+			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
+			if err := comp.gate("typecheck", typeDiagnostics, tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 		// Generic specialization happens during the first checked pass. Cheap
 		// canonicalization can now use concrete bodies and authoritative Bool
@@ -649,6 +655,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if comp.options.InlineHelpers {
 			post := optimizeAfterSpecialization(tree.Root, tc)
 			if len(post.Remarks) != 0 {
+				// A canonical rewrite also requires fresh loan checking.
+				sourceCheck.unchanged = nil
 				candidate, ok := cloneSyntax(reflect.ValueOf(tree.Root)).Interface().(*ast.Program)
 				if !ok || candidate == nil {
 					return nil, fmt.Errorf("compiler: cannot clone the post-specialization optimization candidate")
@@ -674,7 +682,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// infix expression the checker resolved through a binding becomes
 		// the plain call it denotes, so the borrow checker, discipline,
 		// lowering, codegen, and the interpreter never see an operator.
-		rewriteOperatorCalls(tree.Root, tc)
+		if sourceCheck.unchanged == nil {
+			rewriteOperatorCalls(tree.Root, tc)
+		}
 		if err := tree.validateEntry(tc); err != nil {
 			return nil, err
 		}
@@ -706,14 +716,16 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			native.Verdicts[name] = verdict
 		}
 		model := &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
-		model.Diagnostics = append(model.Diagnostics, sourceDiagnostics...)
+		model.Diagnostics = append(model.Diagnostics, sourceCheck.diagnostics...)
 		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
 
-		borrowDiagnostics := additionalInlineDiagnostics(checkProgramLoans(tree.Root, tc), sourceDiagnostics)
-		model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
-		if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
-			return nil, err
+		if sourceCheck.unchanged == nil {
+			borrowDiagnostics := additionalInlineDiagnostics(checkProgramLoans(tree.Root, tc), sourceCheck.diagnostics)
+			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
+			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		if len(resourceProtocols) != 0 {

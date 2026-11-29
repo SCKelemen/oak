@@ -10,14 +10,21 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
+// An unchanged tree can serve as the semantic model when every proposed call
+// resolves to another binding. A successful splice releases that tree.
+type inlineSourceCheck struct {
+	diagnostics []*diagnostic.Diagnostic
+	unchanged   *SemanticModel
+}
+
 // inlineCheckedCalls lazily checks the unchanged source on the first proposed
 // expansion. Until allows accepts a call the inliner only prepares substitutions
 // in private bodies. This preserves call-scoped obligations, including arguments
 // that disappear from the expanded body, and avoids a second source check when
 // there is no substitution to make.
-func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *typechecker.TypeChecker, checkTypes func(*typechecker.TypeChecker, *ast.Program)) (OptimizationReport, []*diagnostic.Diagnostic, error) {
+func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *typechecker.TypeChecker, checkTypes func(*typechecker.TypeChecker, *ast.Program)) (OptimizationReport, inlineSourceCheck, error) {
 	var targets map[*ast.InvocationExpression]string
-	var diagnostics []*diagnostic.Diagnostic
+	var sourceCheck inlineSourceCheck
 	var sourceErr error
 
 	validate := func() error {
@@ -31,7 +38,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		if err := comp.gate("typecheck", tc.Diagnostics(), source.Modules); err != nil {
 			return err
 		}
-		diagnostics = append(diagnostics, tc.Diagnostics()...)
+		sourceCheck.diagnostics = append(sourceCheck.diagnostics, tc.Diagnostics()...)
 		// Operator calls must have their resolved names before their borrow
 		// effects are checked, just as in the ordinary semantic pipeline.
 		rewriteOperatorCalls(source.Root, tc)
@@ -39,7 +46,8 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		if err := comp.gate("borrowcheck", loans, source.Modules); err != nil {
 			return err
 		}
-		diagnostics = append(diagnostics, loans...)
+		sourceCheck.diagnostics = append(sourceCheck.diagnostics, loans...)
+		sourceCheck.unchanged = &SemanticModel{Tree: &source, TypeChecker: tc}
 		for node, copied := range copies {
 			call, isCall := node.(*ast.InvocationExpression)
 			if !isCall {
@@ -58,13 +66,14 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		if targets == nil {
 			sourceErr = validate()
 		}
-		if sourceErr != nil {
+		if sourceErr != nil || targets[call] != candidate {
 			return false
 		}
-		return targets[call] == candidate
+		sourceCheck.unchanged = nil
+		return true
 	}
 	report := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows)
-	return report, diagnostics, sourceErr
+	return report, sourceCheck, sourceErr
 }
 
 func checkProgramLoans(program *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
