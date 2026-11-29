@@ -474,7 +474,66 @@ Verification at this tip:
 | stateful-copy gate with `OAK_REQUIRE_STATEFUL_COPY_LEAN=1`; `tools/stateful_copy_proof` unit tests | ok |
 | `lake build Oak` in `spec/lean` | 515 jobs, success, after the `NetAddressByteLaws` adaptation (the first attempt, 143 s, failed only in that module) |
 
-## 12. Not done
+## 12. Merge of `190366df`
+
+Thirty more upstream commits were merged (`05e5efb6`). This is the base the
+pull request is opened against.
+
+**Interpreter atomic cells (program logic).** Upstream #863 rewrote
+`object.AtomicCell` and its use in `evaluator/memory.go`: the cell records
+its carrier, holds only carrier values, and `Load`, `Store`, `Exchange`,
+`FetchAdd` and `CompareExchange` fold every value into the carrier; cells in
+records and arrays are built by `evaluator/zero.go`. The atomic branch had
+its own version of the same thing (public `Bits`/`Signed` fields, `Wrap`, a
+`newAtomicCell` and a `zeroAtomicStorage`). Upstream's implementation was
+taken whole and the branch's was dropped. What remains of the branch in these
+two files is exactly what the four new builtin kinds need:
+
+- `object/memory.go`: one method, `FetchUpdate(next func(prior int64) int64)`,
+  the compare-and-swap loop of `FetchAdd` with the update supplied;
+- `evaluator/memory.go`: the `FetchSub`, `FetchAnd`, `FetchOr`, `FetchXor`
+  kinds added to the store/exchange/fetch-add case, each calling
+  `FetchUpdate`; fetch-add still calls upstream's `FetchAdd`.
+
+`docs/spec/65-machine-memory.md` section 8 is upstream's text with the fetch
+family named.
+
+Other reconciliation:
+
+- Layer guard: `testing/laws` and `testing/consistency` placed in
+  verification.
+- STATUS inventory: 199 rows (upstream's 193 plus six), hash
+  `0x2ba954c15372eb3a` from the test's output.
+- `NetExtracted.lean` regenerated; no other extraction drifted. Custody
+  digests unchanged.
+- #893 (bare use of an imported member is `OAK-M0117`):
+  `TestE2EStdlibPackagesQualifyTheirReferences` passes, and `oak vet` of the
+  `bits`, `cmp` and `strconv` benchmark packages and of
+  `spec/oak/stdlib_{bits,cmp,strconv}` reports no `OAK-M0117`.
+  `cmp.minimum`/`cmp.maximum` were not renamed.
+- #913 (the interpreter keeps signaling NaN patterns): the cmp branch's
+  tripwire `TestE2EStdlibCmpInterpreterQuietsSignalingF32` fired as designed.
+  It is now `...KeepsSignalingF32` and asserts the exact pattern; the
+  interpreted run of `TestE2EStdlibCmpPackage` carries every `f32` pattern,
+  the same program as the compiled run; `84-cmp.md` and `VERIFICATION.md`
+  say so.
+- The native compare-exchange regression is not fixed at `190366df`: without
+  the local binding the atomic native tests fail as before, and the reduced
+  builtins-only program is still refused on plain upstream. The binding in
+  `atomic.oak` stays.
+
+Verification at this tip:
+
+| Command | Result |
+| --- | --- |
+| `go build ./...`; `go vet ./stdlib/... ./compiler/ ./object ./evaluator ./benchmarks/...` | ok |
+| `go test ./stdlib/... ./modules/... ./semir/ ./evaluator/ ./typechecker/ ./codegen/lean ./object/ -count=1 -timeout 60m` | ok |
+| `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws\|HostCapabilities' -count=1 -timeout 90m` | ok |
+| the targeted `./compiler` set of section 9, `-timeout 180m` | 1,241 s; three failures. `TestE2EDerivedJsonReaderDecodesScalarsInline` fails identically on plain `origin/specification` at `190366df`. `TestE2EStdlibCmpInterpreterQuietsSignalingF32` was the tripwire above and is fixed. `TestE2ERingsThreaded` did not finish under load and passes when rerun alone |
+| stateful-copy gate with `OAK_REQUIRE_STATEFUL_COPY_LEAN=1`; `tools/stateful_copy_proof` unit tests | ok |
+| `lake build Oak` in `spec/lean` | 515 jobs, success, 105 s warm |
+
+## 13. Not done
 
 - The benchmarks were not rerun on the combined tree.
 - The whole Go suite was run once, at `28922ab9` and before the later
