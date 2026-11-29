@@ -7,7 +7,8 @@ hold before v1.0 is tagged, and the order of the work. It builds on the
 reuses unchanged, and on [STABILITY](../spec/STABILITY.md) (what will stay),
 [STATUS](../spec/STATUS.md) (what exists) and [RELEASING](../RELEASING.md).
 The review's findings by area are summarized in
-[v1-review-2026-11.md](v1-review-2026-11.md).
+[v1-review-2026-11.md](v1-review-2026-11.md), and its full reports are in
+[v1-review-2026-11/](v1-review-2026-11/README.md).
 
 Sizes: **S** is up to two days, **M** up to two weeks, **L** up to two
 months, **XL** more. A work item cites the review report and item it comes
