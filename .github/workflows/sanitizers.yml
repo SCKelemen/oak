@@ -95,3 +95,39 @@ jobs:
 
       - name: The regression corpus's sanitize lane
         run: go test ./regressions -run 'TestCorpus/.*/.*/sanitize' -count=1 -timeout 40m
+
+  # Nightly: every standard library end-to-end program built under
+  # AddressSanitizer, UndefinedBehaviorSanitizer and the elision audit
+  # (OAK_E2E_SANITIZE, compiler/e2e_test.go). A report or a check that
+  # fires where the plain build elided it fails the test. Clean on
+  # darwin/arm64 at 4759677c: 216 passes.
+  stdlib-sanitized:
+    name: Stdlib under sanitizers (${{ matrix.host }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux/arm64
+            runner: ubuntu-24.04-arm
+          - host: darwin/arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      OAK_E2E_SANITIZE: address,undefined,elision
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+
+      - name: Require an arm64 host
+        run: test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.host }}"
+
+      - name: Download modules
+        run: go mod download
+
+      - name: The standard library end-to-end programs, sanitized and audited
+        run: go test ./compiler -run 'TestE2EStdlib' -count=1 -timeout 170m

@@ -2930,9 +2930,9 @@ must still survive.
 
 ## `probabilistic/filters`: approximate-membership filters (`import("probabilistic/filters")`)
 
-`stdlib/probabilistic/filters.oak` and its five sibling files
+`stdlib/probabilistic/filters.oak` and its six sibling files
 (`filters_cuckoo.oak`, `filters_quotient.oak`, `filters_xor.oak`,
-`filters_fuse.oak`, `filters_batch.oak`, composed
+`filters_fuse.oak`, `filters_batch.oak`, `filters_concurrent.oak`, composed
 into one package as `time` is) are a library package only, qualified as
 `filters.member`, never part of the flat prelude. It is the successor of the
 flat `filters` package ([collection ports](COLLECTION_PORTS.md)), which stays
@@ -2990,9 +2990,32 @@ silicon has 128-byte lines, so there it is at most this many).
 Concurrency: any number of threads may query one filter while nothing
 mutates it; every mutation (`*_add`, `*_remove`, `*_reset`, `*_union`,
 `*_intersect`, a build) needs exclusive access to the storage, which is what
-a span already is under Oak's borrow rules. There is no atomic insert. To
-scale writers, partition keys by a few hash bits across independent filters
-with one writer each.
+a span already is under Oak's borrow rules. The exception is the shared
+Bloom and blocked Bloom filters below, which any number of threads may
+insert into and query at once. For the others, scale writers by
+partitioning keys by a few hash bits across independent filters with one
+writer each.
+
+**Concurrent Bloom filters.** `bloom_add_shared`, `bloom_contains_shared`,
+`blocked_add_shared` and `blocked_contains_shared` take the same
+configuration records over `[*]Atomic[u64]` storage and set and read
+exactly the bits of the plain functions, so a shared filter holds, word for
+word, what the plain filter of the same keys holds. An insert sets each bit
+with one unconditional atomic fetch-or at relaxed order; a caller whose
+keys are often already present asks `*_contains_shared` first. The guarantee: once an insert has returned, every query of
+that key that starts afterwards (ordered after it by a happens-before edge:
+the same thread, a join, a lock, a channel) answers present; there are no
+false negatives; a query concurrent with an insert of the same key may
+answer either way. Atomic words are a storage type of their own in Oak (a
+cell is never copied or converted), which is why these are separate
+functions over separate storage rather than a mode of the plain ones; there
+is no shared reset or union. The blocked filter's block stays 512 bits on
+every target: it is the storage format, and on a machine with 128-byte
+lines two neighbouring blocks share a line. The property is model-checked
+in `spec/tla/filters` and stress-tested on real threads, with a planted
+non-atomic or that both must catch; it is not machine-proved. Only the
+Bloom family has a shared form: counting, cuckoo and quotient mutations are
+not single-word monotone updates.
 
 | Filter | Configuration | Operations | Sizing | Expected false-positive rate |
 | --- | --- | --- | --- | --- |

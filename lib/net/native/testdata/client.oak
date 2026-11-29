@@ -6,6 +6,7 @@ import("net/grpc")
 import("net/status")
 import("net/tls")
 import("example.com/networking/svc_echo")
+health := import("example.com/networking/svc_health")
 
 asset_fields: (body: http.Body): Result[Bool, status.Code] {
   length: [4]u8
@@ -94,6 +95,18 @@ check_optional_sequence: (channel: grpc.Channel): Result[Bool, status.Code] {
   assert(svc_echo.has_message_sequence(message) ? | .Ok(v) => v | _ => false)
   .Ok(svc_echo.get_message_sequence(message) ? | .Ok(v) => v == u32(0) | _ => false)
 }
+health_status: (peer: grpc.Channel, service: string): Result[health.EnumHealthCheckResponse_ServingStatus, status.Code] {
+  request: [32]u8
+  reply: [16]u8
+  health.put_healthcheckrequest_service(span(&request), u32(0), service) ?
+    | .Err(e) => .Err(.InvalidArgument)
+    | .Ok(size) => {
+      n: u32 = try health.call_check(peer, view(&request)[u32(0):size], span(&reply), u32(4000))
+      health.get_healthcheckresponse_status(view(&reply)[u32(0):n]) ?
+        | .Ok(value) => .Ok(value)
+        | .Err(e) => .Err(.DataLoss)
+    }
+}
 check_rpc: (): Result[Bool, status.Code] {
   channel: grpc.Channel = try grpc.connect_tls("OAK_ADDR", "CERT_FILE")
   present: Bool = try check_optional_sequence(channel)
@@ -128,9 +141,10 @@ check_rpc: (): Result[Bool, status.Code] {
   grpc.close(default_channel)
   assert(untrusted)
   peer: grpc.Channel = try grpc.connect_plaintext("GO_ADDR")
-  count: u32 = try grpc.unary(peer, "/grpc.health.v1.Health/Check", str_bytes(""), span(&buf), u32(4000))
+  current: health.EnumHealthCheckResponse_ServingStatus = try health_status(peer, "")
+  future: health.EnumHealthCheckResponse_ServingStatus = try health_status(peer, "future")
   grpc.close(peer)
-  .Ok(end && count == u32(2) && buf[0] == u8(8) && buf[1] == u8(1))
+  .Ok(end && current == health.EnumHealthCheckResponse_ServingStatus_SERVING && future.number == i32(-37))
 }
 check: (): Result[Bool, status.Code] {
   a: Bool = try check_http(.Http11, .Tls12, u32(1), u32(12))

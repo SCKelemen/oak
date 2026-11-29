@@ -1,0 +1,43 @@
+package main
+
+import(testing)
+import("net/grpc")
+import("net/grpc/grpctest")
+import("net/status")
+import("protobuf")
+health := import("example.com/networking/svc_health")
+
+// Use the application's generated client against an in-memory health server.
+check_health_reply: (body: []u8, want: i32): Result[Bool, status.Code] {
+  channel: grpc.Channel = try grpctest.stub_unary("/grpc.health.v1.Health/Check", str_bytes(""), body, .Success)
+  reply: [16]u8
+  call: Result[u32, status.Code] = health.call_check(channel, str_bytes(""), span(&reply), u32(500))
+  grpc.close(channel)
+  size: u32 = try call
+  result: Result[health.EnumHealthCheckResponse_ServingStatus, protobuf.Error] =
+    health.get_healthcheckresponse_status(view(&reply)[u32(0):size])
+  .Ok(result ? | .Ok(value) => value.number == want | .Err(e) => false)
+}
+
+TestHealthEnum: (): () {
+  declared: Result[Bool, status.Code] = check_health_reply(str_bytes("\x08\x02"), health.EnumHealthCheckResponse_ServingStatus_NOT_SERVING.number)
+  future: Result[Bool, status.Code] = check_health_reply(str_bytes("\x08\x7b"), i32(123))
+  defaulted: Result[Bool, status.Code] = check_health_reply(str_bytes(""), health.EnumHealthCheckResponse_ServingStatus_UNKNOWN.number)
+  test_check(declared ? | .Ok(v) => v | _ => false, u32(7400))
+  test_check(future ? | .Ok(v) => v | _ => false, u32(7401))
+  test_check(defaulted ? | .Ok(v) => v | _ => false, u32(7402))
+}
+
+FuzzHealthEnumRoundTrip: (tape: []u8): () {
+  state: [1]TestChoices
+  n: i32 = i32_bits_u32(test_u32(span(&state), tape))
+  value: health.EnumHealthCheckResponse_ServingStatus = health.EnumHealthCheckResponse_ServingStatus { number: n }
+  buf: [11]u8
+  end: u32 = health.put_healthcheckresponse_status(span(&buf), u32(0), value) ? | .Ok(k) => k | _ => u32(0)
+  test_check(end >= u32(2) && (n >= i32(0) || end == u32(11)), u32(7403))
+  wire: []u8 = view(&buf)[u32(0):end]
+  word: Result[protobuf.Field, protobuf.Error] = protobuf.read(wire, u32(0))
+  test_check(word ? | .Ok(f) => f.number == u32(1) && f.wire == u32(0) && f.value == u64_bits_i64(i64(n)) | _ => false, u32(7404))
+  back: Result[health.EnumHealthCheckResponse_ServingStatus, protobuf.Error] = health.get_healthcheckresponse_status(wire)
+  test_check(back ? | .Ok(v) => v == value | _ => false, u32(7405))
+}

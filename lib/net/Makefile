@@ -41,7 +41,7 @@ oakcurl: native cli
 	"$(OAK)" build -o "$(dir $(abspath $(OAK)))oakcurl" ../../cmd/oakcurl
 
 generate:
-	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
+	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto health.proto
 
 .PHONY: test-text
 test-text: native cli
@@ -57,9 +57,10 @@ test: oakcurl fuzz-http fuzz-net test-text
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
-	"$(OAK)" test --fuzz '^Fuzz(WireFields|SignedFields|FixedFieldBits|PresenceText)$$' --seed 42 --runs 1000 ../../examples/protobuf
-	"$(OAK)" test --sim '^Sim(SignedFieldMerge|FixedFieldChunks|PresenceChunks)$$' --seed 42 --runs 500 ../../examples/protobuf
+	"$(OAK)" test --fuzz '^Fuzz(WireFields|SignedFields|FixedFieldBits|PresenceText|RepeatedWindows)$$' --seed 42 --runs 1000 ../../examples/protobuf
+	"$(OAK)" test --sim '^Sim(SignedFieldMerge|FixedFieldChunks|PresenceChunks|OpenEnumUpdates|RepeatedChunks)$$' --seed 42 --runs 500 ../../examples/protobuf
 	"$(OAK)" test --seed 42 --runs 100 ../../examples/networking
+	"$(OAK)" test --fuzz '^FuzzHealthEnumRoundTrip$$' --seed 42 --runs 1000 ../../examples/networking
 	"$(OAK)" test --seed 42 --runs 100 ../../cmd/oakcurl
 	python3 tools/mutations.py "$(OAK)"
 	cd native && OAK="$(OAK)" OAKCURL="$(dir $(abspath $(OAK)))oakcurl" go test -tags=integration -count=1 -v

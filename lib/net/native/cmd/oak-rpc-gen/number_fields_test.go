@@ -101,6 +101,8 @@ func appendNumericValues(t *testing.T, frame []byte, message protoreflect.Messag
 		field := fields.Get(index)
 		value := message.Get(field)
 		switch field.Kind() {
+		case protoreflect.EnumKind:
+			frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Enum()))
 		case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 			frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Int()))
 		case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
@@ -120,13 +122,8 @@ func appendNumericValues(t *testing.T, frame []byte, message protoreflect.Messag
 	return frame
 }
 
-func checkGeneratedFields(t *testing.T, fixtureName string, cases [][]byte, appendValues func(*testing.T, []byte, protoreflect.Message) []byte) {
+func writeFixtureBindings(t *testing.T, fixture string) string {
 	t.Helper()
-	oak := os.Getenv("OAK")
-	if oak == "" {
-		t.Skip("set OAK to exercise the generated code with the host compiler")
-	}
-	fixture := filepath.Join("testdata", fixtureName)
 	dir := t.TempDir()
 	files, err := generate(t.Context(), []string{fixture}, []string{"numbers.proto"})
 	if err != nil {
@@ -137,6 +134,20 @@ func checkGeneratedFields(t *testing.T, fixtureName string, cases [][]byte, appe
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "oak.mod"), []byte("module example.com/check\noak 0.1.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func checkGeneratedFields(t *testing.T, fixtureName string, cases [][]byte, appendValues func(*testing.T, []byte, protoreflect.Message) []byte) {
+	t.Helper()
+	oak := os.Getenv("OAK")
+	if oak == "" {
+		t.Skip("set OAK to exercise the generated code with the host compiler")
+	}
+	fixture := filepath.Join("testdata", fixtureName)
+	dir := writeFixtureBindings(t, fixture)
 	for _, path := range []string{filepath.Join("testdata", "frames.oak"), filepath.Join(fixture, "codec.oak")} {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -145,9 +156,6 @@ func checkGeneratedFields(t *testing.T, fixtureName string, cases [][]byte, appe
 		if err := os.WriteFile(filepath.Join(dir, filepath.Base(path)), data, 0600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "oak.mod"), []byte("module example.com/check\noak 0.1.0\n"), 0600); err != nil {
-		t.Fatal(err)
 	}
 	compiler := protocompile.Compiler{Resolver: &protocompile.SourceResolver{ImportPaths: []string{fixture}}}
 	desc, err := compiler.Compile(t.Context(), "numbers.proto")

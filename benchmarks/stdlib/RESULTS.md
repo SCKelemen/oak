@@ -1,5 +1,23 @@
 # Standard library benchmark results
 
+## Protobuf repeated byte fields, 2026-11-29
+
+Each traversal reads 262,144 matching elements in a resident 1,179,648-byte
+message. Half the elements are empty, half contain three bytes, and an
+unrelated varint precedes each pair. Both implementations checksum the
+ending offset of each match and the first byte of each nonempty payload.
+
+| Median of 31 traversals | ns per matching element | MB/s |
+| --- | ---: | ---: |
+| Oak `protobuf.next_bytes` | 5.58 | 806.9 |
+| Go wire scan using `encoding/binary.Uvarint` | 5.65 | 796.4 |
+
+Measured on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+The corpus exercises one-byte tags and lengths. Both checksums agreed.
+[Raw samples, checksums and build revision](protobuf-repeated-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only protobuf/next_bytes --samples 31 --output /tmp/repeated.json`.
+
 ## Protobuf fixed64 field writes, 2026-11-29
 
 Each run writes 262,144 unsigned 64-bit fields into an exactly sized,
@@ -1033,6 +1051,64 @@ high half of a 64 by 32 bit product; Oak's `u128` is outside the Lean
 extraction's subset). The 24,000,000-key query rows are not conclusive.
 No C transcription of the reference implementations was added to the
 bridge, and there is no Go twin for the fuse rows.
+
+## Concurrent Bloom filters, thread scaling, 2026-11-30
+
+`bloom_add_shared`, `bloom_contains_shared` and `blocked_add_shared`
+(`stdlib/probabilistic/filters_concurrent.oak`) on 1 to 12 threads, from
+`sh benchmarks/stdlib/concurrent_filters/run.sh`. Each thread works on its
+own 2,000,000 keys in one filter of 288,000,000 bits (36 MiB, 12 bits per
+key at twelve threads, 8 probes), beyond the cache. Apple M4 Max (12
+performance and 4 efficiency cores, 128-byte cache lines), Apple clang
+21.0.0 `-O2`, Go 1.27.1. Figures are million keys per second over all
+threads, the best of five samples.
+
+**The machine was under heavy unrelated load (load average 100 to 150 on
+16 cores) and the twelve threads compete with it, so read the shape of each
+row, not the absolute numbers; a rerun on an idle machine should replace
+them.** The Go twin (`[]atomic.Uint64` with `Or`) ends every workload with
+the same number of set bits as the Oak side.
+
+| Workload | 1 | 2 | 4 | 8 | 12 threads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Oak `bloom_add_shared`, new keys | 32.0 | 57.2 | 64.3 | 70.7 | 85.2 |
+| Oak, load-and-skip variant (not shipped), new keys | 25.0 | 42.7 | 38.4 | 57.3 | 62.8 |
+| Oak mixed: one insert, three queries per key | 9.0 | 15.5 | 25.1 | 33.9 | 32.7 |
+| Oak `blocked_add_shared`, new keys | 41.6 | 82.9 | 136.2 | 232.0 | 295.0 |
+| Oak plain `bloom_add` under one pthread mutex | 29.0 | 20.0 | 13.2 | 10.5 | 10.0 |
+| Oak plain `bloom_add`, one thread, no lock | 52.1 | | | | |
+| Oak `bloom_add_shared`, keys already present | 34.1 | 14.7 | 39.3 | 56.6 | 55.9 |
+| Oak, load-and-skip variant, keys already present | 51.2 | 103.6 | 185.5 | 356.0 | 382.4 |
+| Oak `bloom_contains_shared` then add if absent, keys already present | 33.5 | 79.3 | 153.1 | 299.9 | 406.1 |
+| Go `atomic.Uint64.Or`, new keys | 8.1 | 19.0 | 26.4 | 37.7 | 35.5 |
+| Go, load-and-skip variant, new keys | 8.0 | 19.4 | 35.3 | 51.2 | 58.3 |
+| Go mixed | 6.2 | 9.9 | 14.8 | 3.6 | 7.4 |
+| Go plain filter under `sync.Mutex` | 4.0 | 4.5 | 3.7 | 3.7 | 3.6 |
+
+What the shape says:
+
+- The shared classic filter gains with threads but far from linearly
+  (2.7x at twelve): every insert takes eight cache lines for writing, and
+  the workload is bound by memory, not by the atomics. The blocked filter
+  takes one block per insert and scales 7x at twelve threads; it is the
+  form to use for concurrent insertion.
+- A mutex around the plain filter gets slower with every thread added
+  (29 down to 10). The single-thread price of the atomic form against the
+  plain filter with no lock is about 1.6x (32 against 52).
+- Skipping the fetch-or when a load shows the bit set was the first design
+  and is not shipped. On new keys it is slower at every thread count in the
+  Oak runs (the load and its branch delay the write); it wins only when the
+  keys are already present (382 against 56 at twelve threads), and for that
+  workload a caller who asks `bloom_contains_shared` first gets the same
+  rate (406) with the unconditional insert. One form of insert, and the
+  query for duplicate-heavy streams. In the Go twin the skipping form was
+  faster on new keys at four threads and more; the Go rows are noisier
+  (the mixed row at eight threads is an outlier) and were not used for the
+  decision.
+- An earlier run of the same harness, when the shipped insert still had
+  the skip, gave the same ordering: unconditional 33 to 86 against skipping
+  24 to 50 on new keys, and 75 against 382 on present keys at twelve
+  threads.
 
 ## Hot spots, in the order they are worth pursuing
 

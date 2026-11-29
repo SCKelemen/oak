@@ -12,4 +12,22 @@ pub bench_put_fixed64: (dst: [*]u8, fields: []u32, values: []u64): u32 {
   }
   at
 }
+pub bench_next_bytes: (wire: []u8): u64 {
+  at: u32 = 0
+  checksum: u64 = 0
+  while true {
+    protobuf.next_bytes(wire, at, u32(1)) ?
+      | .Err(_) => { return u64(0) }
+      | .Ok(item) => {
+        item ?
+          | .None => { return checksum }
+          | .Some(f) => {
+            at = f.next
+            checksum = checksum + u64(at)
+            f.size > u32(0) ? { checksum = checksum + u64(wire[f.start]) }
+          }
+      }
+  }
+  checksum
+}
 main: (): i32 = 0

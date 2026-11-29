@@ -1,6 +1,6 @@
 import Std
 
-/-! The two representations of `sat_heap_up` in `prove/solver/sat.oak`.
+/-! The two representations of upward and downward sifting in `prove/solver/sat.oak`.
 Heap positions are zero-based and the inverse array records position plus one.
 The two functions here model the separate, in-bounds word regions of the SAT
 layout. Equality of a `State` includes every entry of both regions. -/
@@ -19,7 +19,7 @@ def swap (s : State) (i p : Nat) : State :=
   let y := s.heap p
   ⟨put (put s.heap i y) p x, put (put s.pos x (p+1)) y (i+1)⟩
 
-/-- Move the parent to the child slot and publish its new inverse position. -/
+/-- Move the neighboring entry to the hole and publish its new inverse position. -/
 def slide (s : State) (i p : Nat) : State :=
   let parent := s.heap p
   ⟨put s.heap i parent, put s.pos parent (i+1)⟩
@@ -128,6 +128,41 @@ theorem position_word (i : UInt32) (within : i.toNat + 1 < 2^32) :
 def satBefore (activity : Nat → Nat) (a b : Nat) : Bool :=
   decide (activity a > activity b ∨ (activity a = activity b ∧ a < b))
 
+/-- A single unsigned comparison can combine activity with the reversed variable ID. -/
+def packedRank (score id : UInt32) : UInt64 :=
+  (score.toUInt64 <<< 32) ||| ((0xffffffff : UInt32) - id).toUInt64
+
+private theorem packedRank_toNat (score id : UInt32) :
+    (packedRank score id).toNat = score.toNat * 2^32 + (0xffffffff - id.toNat) := by
+  have scoreBound : score.toNat < 2^32 := score.toNat_lt
+  have idBound : id.toNat < 2^32 := id.toNat_lt
+  have idLe : id ≤ (0xffffffff : UInt32) := UInt32.le_iff_toNat_le.mpr (by
+    change id.toNat ≤ 0xffffffff
+    omega)
+  rw [packedRank, UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64,
+    UInt32.toNat_toUInt64, UInt32.toNat_sub_of_le _ _ idLe]
+  change ((score.toNat <<< 32) % 2^64 ||| (0xffffffff - id.toNat)) = _
+  rw [Nat.mod_eq_of_lt (by rw [Nat.shiftLeft_eq]; omega),
+    ← Nat.shiftLeft_add_eq_or_of_lt (by omega), Nat.shiftLeft_eq]
+
+/-- For all four input words the rank compares exactly as the source's two comparisons. -/
+theorem packedRank_gt_iff (sa a sb b : UInt32) :
+    packedRank sa a > packedRank sb b ↔ sa > sb ∨ (sa = sb ∧ a < b) := by
+  change packedRank sb b < packedRank sa a ↔ sb < sa ∨ (sa = sb ∧ a < b)
+  rw [UInt64.lt_iff_toNat_lt, packedRank_toNat, packedRank_toNat,
+    UInt32.lt_iff_toNat_lt, UInt32.lt_iff_toNat_lt, ← UInt32.toNat_inj]
+  have aBound : a.toNat < 2^32 := a.toNat_lt
+  have bBound : b.toNat < 2^32 := b.toNat_lt
+  omega
+
+/-- Connect each packed machine comparison to the comparator in the sift proofs
+    when the activity lookup supplies the two score words. -/
+theorem packedRank_satBefore (activity : Nat → Nat) (sa a sb b : UInt32)
+    (ha : activity a.toNat = sa.toNat) (hb : activity b.toNat = sb.toNat) :
+    decide (packedRank sa a > packedRank sb b) = satBefore activity a.toNat b.toNat := by
+  simp only [packedRank_gt_iff, satBefore, ha, hb, UInt32.lt_iff_toNat_lt,
+    UInt32.toNat_inj]
+
 theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) :
     swapUp (satBefore activity) at_ s = heldUp (satBefore activity) at_ s :=
   sift_agrees _ (by intro v; simp [satBefore]) at_ s
@@ -168,5 +203,366 @@ theorem heldUp_positions (activity : Nat → Nat) (size at_ : Nat) (s : State)
     Positions size (heldUp (satBefore activity) at_ s) := by
   rw [← sat_sift_agrees]
   exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv
+
+/-- The source takes the left child unless the right child exists and outranks it. -/
+def bestChild (before : Nat → Nat → Bool) (size i : Nat) (s : State) : Nat :=
+  let left := 2*i + 1
+  let right := left + 1
+  if right < size ∧ before (s.heap right) (s.heap left) = true then right else left
+
+private theorem child_bounds (before : Nat → Nat → Bool) (size i : Nat) (s : State)
+    (internal : i < size / 2) :
+    i < bestChild before size i s ∧ bestChild before size i s < size := by
+  simp only [bestChild]
+  split <;> omega
+
+private theorem bestChild_fill (before : Nat → Nat → Bool) (size i held : Nat) (s : State) :
+    bestChild before size i (fill s i held) = bestChild before size i s := by
+  simp [bestChild, fill, put, show 2*i+1 ≠ i by omega, show 2*i+1+1 ≠ i by omega]
+
+/-- Reference downward sift, swapping the selected child with the parent. -/
+def swapDown (before : Nat → Nat → Bool) (size i : Nat) (s : State) : State :=
+  if _internal : i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) (s.heap i) then swapDown before size c (swap s i c) else s
+  else s
+termination_by size - i
+decreasing_by
+  have := child_bounds before size i s _internal
+  omega
+
+/-- Continue after a child has moved up, publishing the held entry at the final hole. -/
+def holeDown (before : Nat → Nat → Bool) (size held i : Nat) (s : State) : State :=
+  if _internal : i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) held then holeDown before size held c (slide s i c) else fill s i held
+  else fill s i held
+termination_by size - i
+decreasing_by
+  have := child_bounds before size i s _internal
+  omega
+
+/-- A leaf, empty heap or already-correct root incurs no stores. -/
+def heldDown (before : Nat → Nat → Bool) (size i : Nat) (s : State) : State :=
+  if i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) (s.heap i) then holeDown before size (s.heap i) c (slide s i c) else s
+  else s
+
+private theorem holeDown_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size held i : Nat) (s : State) :
+    swapDown before size i (fill s i held) = holeDown before size held i s := by
+  rw [swapDown, holeDown]
+  by_cases internal : i < size / 2
+  · simp only [dif_pos internal, bestChild_fill]
+    generalize hc : bestChild before size i s = c
+    have bounds := child_bounds before size i s internal
+    rw [hc] at bounds
+    have parent : (fill s i held).heap i = held := by simp [fill, put]
+    have child : (fill s i held).heap c = s.heap c := by simp [fill, put, Nat.ne_of_gt bounds.1]
+    simp only [parent, child]
+    split
+    next win =>
+      rw [swap_hole s i c held (Nat.ne_of_gt bounds.1) (winning_distinct strict win).symm,
+          holeDown_agrees before strict size held c (slide s i c)]
+    next => rfl
+  · simp [internal]
+termination_by size - i
+decreasing_by omega
+
+/-- Exact equality of both arrays, including inactive slots and absent variables.
+    Strictness is enough; a heap-order assumption is unnecessary for equivalence. -/
+theorem siftDown_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size i : Nat) (s : State) : swapDown before size i s = heldDown before size i s := by
+  rw [swapDown, heldDown]
+  by_cases internal : i < size / 2
+  · simp only [dif_pos internal, if_pos internal]
+    split
+    next win => rw [swap_first _ _ _ (winning_distinct strict win).symm, holeDown_agrees before strict]
+    next => rfl
+  · simp [internal]
+
+theorem sat_siftDown_agrees (activity : Nat → Nat) (size i : Nat) (s : State) :
+    swapDown (satBefore activity) size i s = heldDown (satBefore activity) size i s :=
+  siftDown_agrees _ (by intro v; simp [satBefore]) size i s
+
+/-- Every swap keeps the inverse array exact; inactive and empty calls are no-ops. -/
+theorem swapDown_positions (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size i : Nat) (s : State) (inv : Positions size s) :
+    Positions size (swapDown before size i s) := by
+  rw [swapDown]
+  split
+  next internal =>
+    generalize hc : bestChild before size i s = c
+    have bounds := child_bounds before size i s internal
+    rw [hc] at bounds
+    dsimp only
+    split
+    next win =>
+      exact swapDown_positions before strict size c _ (swap_positions size s inv i c
+        (by omega) bounds.2 (winning_distinct strict win).symm)
+    next => exact inv
+  next => exact inv
+termination_by size - i
+decreasing_by omega
+
+theorem heldDown_positions (activity : Nat → Nat) (size i : Nat) (s : State)
+    (inv : Positions size s) : Positions size (heldDown (satBefore activity) size i s) := by
+  rw [← sat_siftDown_agrees]
+  exact swapDown_positions _ (by intro v; simp [satBefore]) size i s inv
+
+/-- For a live iteration, both child computations fit the source's UInt32
+    arithmetic, including computing a missing right child's index for the test. -/
+theorem children_word (i size : UInt32) (internal : i.toNat < size.toNat / 2) :
+    (i*2+1).toNat = 2*i.toNat+1 ∧ (i*2+1+1).toNat = 2*i.toNat+2 := by
+  have limit := size.toNat_lt
+  have h0 : i.toNat * 2 < 2^32 := by omega
+  have h1 : i.toNat * 2 + 1 < 2^32 := by omega
+  have h2 : i.toNat * 2 + 1 + 1 < 2^32 := by omega
+  simp only [UInt32.toNat_add, UInt32.toNat_mul, UInt32.toNat_one, show (2 : UInt32).toNat = 2 by rfl,
+    Nat.mod_eq_of_lt h0, Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2]
+  omega
+
+
+/-- The edges of the zero-based binary heap. -/
+def Child (p c : Nat) : Prop := c = 2*p + 1 ∨ c = 2*p + 2
+
+private theorem child_gt {p c : Nat} (edge : Child p c) : p < c := by
+  rcases edge with h | h <;> omega
+
+private theorem parent_unique {p q c : Nat} (ep : Child p c) (eq : Child q c) : p = q := by
+  rcases ep with h | h <;> rcases eq with k | k <;> omega
+
+/-- Membership in the subtree rooted at `root`, including the root itself. -/
+inductive Below (root : Nat) : Nat → Prop
+  | root : Below root root
+  | step {p c} : Below root p → Child p c → Below root c
+
+private theorem below_le {r i : Nat} (h : Below r i) : r ≤ i := by
+  induction h with
+  | root => exact Nat.le_refl _
+  | step _ e ih => exact Nat.le_trans ih (Nat.le_of_lt (child_gt e))
+
+private theorem below_child {r p : Nat} (h : Below r p) (ne : p ≠ r) :
+    ∃ c, Child r c ∧ Below c p := by
+  induction h with
+  | root => contradiction
+  | @step p q hp edge ih =>
+    by_cases e : p = r
+    · subst p; exact ⟨q, edge, .root⟩
+    · obtain ⟨c, ec, hc⟩ := ih e
+      exact ⟨c, ec, .step hc edge⟩
+
+/-- Higher activity dominates lower activity, with lower IDs winning ties. -/
+def Dominates (activity : Nat → Nat) (a b : Nat) : Prop := satBefore activity b a = false
+
+private theorem dominates_refl (activity : Nat → Nat) (v : Nat) : Dominates activity v v := by
+  simp [Dominates, satBefore]
+
+private theorem dominates_trans {activity : Nat → Nat} {a b c : Nat}
+    (ab : Dominates activity a b) (bc : Dominates activity b c) : Dominates activity a c := by
+  simp [Dominates, satBefore] at *
+  omega
+
+private theorem dominates_of_win {activity : Nat → Nat} {a b : Nat}
+    (h : satBefore activity a b = true) : Dominates activity a b := by
+  simp [Dominates, satBefore] at *
+  omega
+
+private theorem best_is_child (before : Nat → Nat → Bool) (size i : Nat) (s : State) :
+    Child i (bestChild before size i s) := by
+  simp only [bestChild, Child]
+  split <;> omega
+
+private theorem best_dominates (activity : Nat → Nat) (size i : Nat) (s : State)
+    {k : Nat} (ek : Child i k) (lk : k < size) :
+    Dominates activity (s.heap (bestChild (satBefore activity) size i s)) (s.heap k) := by
+  simp only [bestChild]
+  split
+  next right =>
+    rcases ek with rfl | rfl
+    · exact dominates_of_win right.2
+    · exact dominates_refl _ _
+  next left =>
+    rcases ek with rfl | rfl
+    · exact dominates_refl _ _
+    · simpa [Dominates] using (show ¬ satBefore activity (s.heap (2*i+2)) (s.heap (2*i+1)) = true
+        from fun wins => left ⟨lk, wins⟩)
+
+private theorem swap_here (s : State) {i c : Nat} (ne : i ≠ c) :
+    (swap s i c).heap i = s.heap c := by simp [swap, put, ne]
+
+private theorem swap_there (s : State) (i c : Nat) : (swap s i c).heap c = s.heap i := by
+  simp [swap, put]
+
+private theorem swap_else (s : State) {i c k : Nat} (hi : k ≠ i) (hc : k ≠ c) :
+    (swap s i c).heap k = s.heap k := by simp [swap, put, hi, hc]
+
+def OrderedChildren (activity : Nat → Nat) (size : Nat) (s : State) (p : Nat) : Prop :=
+  ∀ c, Child p c → c < size → Dominates activity (s.heap p) (s.heap c)
+
+def OrderedSubtree (activity : Nat → Nat) (size : Nat) (s : State) (root : Nat) : Prop :=
+  ∀ p, Below root p → OrderedChildren activity size s p
+
+-- Away from the moving item all edges are ordered. When that item has a
+-- parent in the subtree, the parent also dominates the item's children, so
+-- any winning child can be promoted without breaking order above the hole.
+private structure SiftGap (activity : Nat → Nat) (size root i : Nat) (s : State) : Prop where
+  other : ∀ p, Below root p → p ≠ i → OrderedChildren activity size s p
+  above : ∀ p, Below root p → Child p i → ∀ c, Child i c → c < size →
+    Dominates activity (s.heap p) (s.heap c)
+
+private theorem move_gap {act : Nat → Nat} {n r i c : Nat} {s : State}
+    (hi : Below r i) (internal : i < n/2)
+    (best : c = bestChild (satBefore act) n i s)
+    (wins : satBefore act (s.heap c) (s.heap i) = true) (gap : SiftGap act n r i s) :
+    SiftGap act n r c (swap s i c) := by
+  have edge : Child i c := best ▸ best_is_child _ _ _ _
+  have lt := child_gt edge
+  have active : c < n := best ▸ (child_bounds _ _ _ _ internal).2
+  have hc : Below r c := .step hi edge
+  constructor
+  · intro p hp pc k ek live
+    by_cases pi : p = i
+    · subst p
+      rw [swap_here s (Nat.ne_of_lt lt)]
+      by_cases kc : k = c
+      · subst k; rw [swap_there]; exact dominates_of_win wins
+      · rw [swap_else s (Nat.ne_of_gt (child_gt ek)) kc, best]
+        exact best_dominates _ _ _ _ ek live
+    · rw [swap_else s pi pc]
+      have kc : k ≠ c := by
+        rintro rfl
+        exact pi (parent_unique ek edge)
+      by_cases ki : k = i
+      · subst k; rw [swap_here s (Nat.ne_of_lt lt)]
+        exact gap.above p hp ek c edge active
+      · rw [swap_else s ki kc]
+        exact gap.other p hp pi k ek live
+  · intro p _ ep k ek live
+    have hp := parent_unique ep edge
+    subst p
+    have ck := child_gt ek
+    have ki : k ≠ i := by omega
+    have kc : k ≠ c := Nat.ne_of_gt ck
+    simpa [swap_here s (Nat.ne_of_lt lt), swap_else s ki kc]
+      using gap.other c hc (Nat.ne_of_gt lt) k ek live
+
+private theorem close_gap {act : Nat → Nat} {n r i : Nat} {s : State}
+    (gap : SiftGap act n r i s) (atNode : OrderedChildren act n s i) : OrderedSubtree act n s r := by
+  intro p hp
+  by_cases e : p = i
+  · simpa [e] using atNode
+  · exact gap.other p hp e
+
+private theorem repair_gap (activity : Nat → Nat) (size root i : Nat) (s : State)
+    (inside : Below root i) (gap : SiftGap activity size root i s) :
+    OrderedSubtree activity size (swapDown (satBefore activity) size i s) root := by
+  rw [swapDown]
+  split
+  next internal =>
+    generalize best : bestChild (satBefore activity) size i s = c
+    have ec : Child i c := best ▸ best_is_child _ _ _ _
+    have bounds := child_bounds (satBefore activity) size i s internal
+    rw [best] at bounds
+    dsimp only
+    split
+    next wins =>
+      exact repair_gap activity size root c _ (.step inside ec)
+        (move_gap inside internal best.symm wins gap)
+    next stop =>
+      apply close_gap gap
+      intro k ek live
+      have top := best_dominates activity size i s ek live
+      rw [best] at top
+      exact dominates_trans (by simpa [Dominates] using stop) top
+  next leaf =>
+    apply close_gap gap
+    intro c ec live
+    rcases ec with eq | eq <;> omega
+termination_by size - i
+decreasing_by omega
+
+/-- Sifting repairs the root of two already ordered child subheaps.
+    No relation between the starting variable and either child is assumed. -/
+theorem swapDown_repairs (activity : Nat → Nat) (size root : Nat) (s : State)
+    (children : ∀ c, Child root c → c < size → OrderedSubtree activity size s c) :
+    OrderedSubtree activity size (swapDown (satBefore activity) size root s) root := by
+  apply repair_gap _ _ _ _ _ .root
+  constructor
+  · intro p hp notRoot k ek live
+    obtain ⟨c, ec, cp⟩ := below_child hp notRoot
+    have hcp := below_le cp
+    have hpk := child_gt ek
+    exact children c ec (by omega) p cp k ek live
+  · intro p hp back
+    have h := below_le hp
+    have lt := child_gt back
+    omega
+
+theorem heldDown_repairs (activity : Nat → Nat) (size root : Nat) (s : State)
+    (children : ∀ c, Child root c → c < size → OrderedSubtree activity size s c) :
+    OrderedSubtree activity size (heldDown (satBefore activity) size root s) root := by
+  rw [← sat_siftDown_agrees]
+  exact swapDown_repairs _ _ _ _ children
+
+
+/-- The exact path visited by the reference sift. The child is visited only
+    when it outranks the parent, in the state after their swap. -/
+inductive Visited (before : Nat → Nat → Bool) (size : Nat) : Nat → State → Nat → Prop
+  | here (i s) : Visited before size i s i
+  | descend {i s c k} (active : i < size/2) (chosen : c = bestChild before size i s)
+      (wins : before (s.heap c) (s.heap i) = true)
+      (rest : Visited before size c (swap s i c) k) : Visited before size i s k
+
+/-- Every off-path slot retains its variable; every variable absent from the
+    path retains its original inverse-map entry, even outside the live heap. -/
+theorem swapDown_frame (before : Nat → Nat → Bool) (size i : Nat) (s : State) (j v : Nat) :
+    (¬ Visited before size i s j → (swapDown before size i s).heap j = s.heap j) ∧
+    ((∀ k, Visited before size i s k → s.heap k ≠ v) →
+      (swapDown before size i s).pos v = s.pos v) := by
+  rw [swapDown]
+  split
+  next active =>
+    generalize best : bestChild before size i s = c
+    have bounds := child_bounds before size i s active
+    rw [best] at bounds
+    dsimp only
+    split
+    next wins =>
+      have follow := fun {k} (hk : Visited before size c (swap s i c) k) =>
+        Visited.descend active best.symm wins hk
+      have visitsC := follow (.here c (swap s i c))
+      have ih := swapDown_frame before size c (swap s i c) j v
+      constructor
+      · intro off
+        apply (ih.1 (fun hj => off (follow hj))).trans
+        have ji : j ≠ i := by rintro rfl; exact off (.here _ _)
+        have jc : j ≠ c := by rintro rfl; exact off visitsC
+        exact swap_else s ji jc
+      · intro off
+        have iv := off i (.here i s)
+        have cv := off c visitsC
+        rw [ih.2]
+        · simp [swap, put, Ne.symm iv, Ne.symm cv]
+        · intro k hk
+          by_cases ki : k = i
+          · subst k; rwa [swap_here _ (Nat.ne_of_lt bounds.1)]
+          by_cases kc : k = c
+          · subst k; rwa [swap_there]
+          · rw [swap_else _ ki kc]
+            exact off k (follow hk)
+    next => exact ⟨fun _ => rfl, fun _ => rfl⟩
+  next => exact ⟨fun _ => rfl, fun _ => rfl⟩
+termination_by size - i
+decreasing_by omega
+
+theorem heldDown_frame (activity : Nat → Nat) (size i : Nat) (s : State) (j v : Nat) :
+    (¬ Visited (satBefore activity) size i s j →
+      (heldDown (satBefore activity) size i s).heap j = s.heap j) ∧
+    ((∀ k, Visited (satBefore activity) size i s k → s.heap k ≠ v) →
+      (heldDown (satBefore activity) size i s).pos v = s.pos v) := by
+  rw [← sat_siftDown_agrees]
+  exact swapDown_frame _ _ _ _ _ _
 
 end Oak.SATHeap

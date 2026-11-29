@@ -288,17 +288,21 @@ type LoweredProgram struct {
 	Root  *ast.Program
 }
 
-// New returns a compilation with deterministic 64-bit defaults.
+// New returns a compilation targeting the host platform's data model
+// (LP64: 32-bit int, 64-bit pointer on 64-bit hosts; ILP32 on 32-bit;
+// docs/spec/90-backend.md §2a).
 func New() Compilation {
+	host := target.Host()
+	intBits, ptrBits := host.DataModel()
 	return Compilation{
 		source: SourceText{
 			Path: "main.oak",
 		},
 		options: Options{
 			PackageName: "main",
-			IntSize:     64,
-			PtrSize:     64,
-			Target:      target.Host(),
+			IntSize:     intBits,
+			PtrSize:     ptrBits,
+			Target:      host,
 		},
 	}
 }

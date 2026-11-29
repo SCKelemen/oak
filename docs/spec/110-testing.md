@@ -23,7 +23,7 @@ the program that ships. The harness's own flags change no meaning: `-O1`,
 `-g`, `-DOAK_CHECK_DISPATCH=1` (`93-simd.md` §6.2), and the sanitizers under
 `--sanitize`. A loop that does not terminate in the built program does not
 terminate under test either: the case exceeds `--timeout` and fails as a
-`timeout`.
+`timeout` ("Timeouts and starvation" below).
 
 All immediate `.oak` siblings participate in the compilation. Only top-level
 functions in `*_test.oak` register tests. Names have an ASCII identifier spelling
@@ -95,7 +95,8 @@ theorem named `TestX` or `PropertyX` rejects for its signature.
 ## Isolation, outcomes, and reporting
 
 Every normal runner case runs in a fresh native child process. Assertions and
-bounds traps cannot terminate the host runner. `--timeout` bounds each execution;
+bounds traps cannot terminate the host runner. `--timeout` bounds each execution
+in wall-clock time ("Timeouts and starvation" below);
 `--build-timeout` bounds C compilation.
 
 **Resident workers.** The fresh process is a fork, not an exec: the runner
@@ -108,9 +109,18 @@ rather than once per case. Process-bound native services can distinguish a
 fork from a fresh exec; use `--resident=false` when a test needs the latter.
 A harness that links the Go runtime (such as an Oak networking test)
 automatically uses fresh processes so its runtime threads start for each case.
-The worker relays the child's wait status and its
-bounded output; a timed-out case kills the worker's process group and the pool
-replaces the worker. `--resident=false` runs one process per case, as Windows
+The worker relays the child's wait status, its
+bounded output, and the processor time the child consumed (user plus system,
+in microseconds: the growth of `getrusage(RUSAGE_CHILDREN)` across reaping
+it). The runner sends nothing to a worker while its case runs, and the
+worker waits on its own stdin beside the child's output: at the case
+deadline the runner closes the worker's stdin, the worker kills its child
+with `SIGKILL`, reaps it, and replies as for any other case, so the runner
+learns how much processor time the killed case had used. A worker that has
+not replied `min(--timeout, 1 s)` after the deadline is killed with its whole
+process group (a worker that was itself not scheduled, or whose case left a
+descendant holding the output pipe). Either way the execution is timed out
+and the pool replaces the worker. `--resident=false` runs one process per case, as Windows
 and cross-built harnesses do. Measured on a trivial property: 62 cases a
 second per process, 1,080 a second resident
 (`testrunner.BenchmarkCampaign`, `BenchmarkCampaignPerProcess`). Native stdout/stderr and the control
@@ -136,7 +146,8 @@ through pipes, allowing at most 100 ms to drain them after process exit or
 cancellation. A resident child receives case bytes in memory from the
 worker protocol, has stdin connected to `/dev/null`, and writes stdout and
 stderr to the worker's capture pipe. Resident workers have their own
-process group so a timeout can kill the worker and its active child.
+process group so a timeout can kill the worker, its active child, and
+whatever the child started.
 
 The flag explicitly includes environment values, so its output should be
 reviewed before sharing. It is separate from `-v`, which includes successful
@@ -200,6 +211,142 @@ exit, or a signal (`exit:…`): the program died before saying either;
 from the signature (`testrunner.FailureClass`), so replay, shrinking, and
 artifacts are unchanged; the process exit code stays 1 for any failure and
 2 for harness and configuration errors.
+
+**Timeouts and starvation.** `--timeout` (default 2 s) is a wall-clock
+limit on one execution of one case. Wall-clock time passes whether or not
+the machine runs the case, so on a loaded machine a case that needs a
+fraction of a millisecond of processor time can reach the limit without
+having been scheduled. That is not a liveness failure of the code under
+test, and the runner separates it from one as follows.
+
+1. *Timed-out execution.* An execution that has not ended `--timeout`
+   after the runner started it is ended by the runner. Whatever the case
+   had flushed to its control report is kept (the trace prefix), and no
+   terminal line of the report is honored.
+2. *Processor time.* For a timed-out execution the runner takes the
+   processor time `c`, user plus system, of the case's process: in a
+   process of its own, the times the operating system reports for the
+   process the runner started and waited for; under a resident worker,
+   the child's time as the worker reports it (above). Descendants the case
+   started and did not reap are not included. `c` is *unknown* when a
+   resident worker did not reply within its grace period.
+3. *Classification.* Let the threshold `u` be `--timeout / 64`, and in a
+   sanitized build (`--sanitize`) at least 500 ms. If `c ≥ u`, the case was
+   running and
+   used up its budget: the outcome is `timeout`, at once. Otherwise — `c`
+   below the threshold (31.25 ms of the default 2 s), or
+   unknown — the execution is *suspected of starvation*. The threshold
+   sits between the two populations it separates: a case that was not
+   scheduled or that blocks has used a millisecond or less (process
+   start-up), while a spinning case measured on a 16-core machine at a
+   load average of 110 to 170 still received 135 to 330 ms in 2 s. Processor time cannot tell a case that was
+   not scheduled from one that blocks by its own doing (a deadlock, a
+   blocking read, a sleep): both use none. The classification therefore
+   never decides the verdict; it only selects the executions that are run
+   again.
+4. *Re-execution.* A suspected execution is executed again with the
+   identical test index, input bytes and test binary, under the same
+   `--timeout`, alone: the runner lets the executions already in flight
+   end and starts no other until the re-execution is over (`--workers`
+   notwithstanding). The re-execution is judged like a first execution. If
+   it ends before the limit, its outcome — pass, discard, or failure — is
+   the case's outcome, with the same consequences as if the first
+   execution had produced it (a failure is confirmed, minimized and saved
+   as usual). If it times out with `c ≥ u`, the outcome is
+   `timeout`. If it is suspected again, it is re-executed again, at most
+   `--timeout-retries` times in all (default 2; 0..16); after the last one
+   the outcome is `timeout`.
+5. *Record.* The result of a test counts its re-executions:
+   `timeout_retries` in the JSON result and `, N timeout retries` in the
+   summary line (`PASS pkg/Test (100 cases, 0 discarded, seed 1, 1 timeout
+   retries)`); both are absent when there were none. A reported timeout
+   carries `timeout_cpu_nanos`, the processor time of the last timed-out
+   execution when it is known, and the terminal report adds `timeout: <c>
+   of processor time in <limit>` — next to nothing for a case that blocks,
+   close to the limit for one that spins.
+
+*What cannot be masked.* An outcome other than `timeout` is reported for a
+timed-out case only when an execution of the same input by the same binary
+ran to its end within `--timeout`. A hang or livelock that is a function of
+the input — which is every hang in code that keeps the determinism
+discipline of this chapter — times out in every execution and is reported
+as `timeout`, after at most `1 + --timeout-retries` executions when it
+blocks and after one when it spins. *What can be:* a hang that does not
+occur on every execution of the same input (a data race, a dependence on
+the environment or on timing). Such a test passes with a nonzero
+`timeout_retries`, which is the signal to look at; `--timeout-retries 0`
+reports every timeout at once, as before this rule, and is the setting for
+hunting an intermittent hang. `--timeout` itself means what it did: no
+execution, first or repeated, is given more wall-clock time.
+
+*Scope.* The rule applies to every execution whose outcome the runner
+reports or acts on: unit, table-row, corpus and generated cases, command
+generators, the stability and final confirmations of minimization, and
+`--replay` (a replayed `timeout` artifact reproduces only if every
+execution times out). It does not apply to minimization candidates, which
+are executed once: a candidate that times out is rejected, which can only
+leave the failure less reduced. Simulation and fuzz targets are cases like
+any other. Nothing about inputs or identity changes: a re-execution draws
+nothing from the seed, consumes no attempt, and leaves choice tapes, the
+corpus, the artifact format and contents (signature `timeout`, the
+configured limit) and campaign state as they were; `timeout_retries`
+describes one invocation and is saved in neither. The harness source is
+part of the build fingerprint, so artifacts saved before the worker
+protocol carried processor time need a rebuild-and-rerun, as after any
+toolchain change.
+
+*Cost.* A reported timeout takes at most `(1 + --timeout-retries) ×
+(--timeout + grace)`, where the grace period is the resident worker's
+`min(--timeout, 1 s)` and 100 ms of pipe draining for a process of its own.
+
+*Platforms.* The processor time comes from the operating system's
+accounting for a reaped process (`wait4`/`getrusage` on Linux, macOS and
+the other Unix systems; the process times on Windows, where every case is
+a process of its own). Where a system reported no time, `c` would read as
+zero and every timeout would be suspected: slower to report, never
+different in verdict. Under an emulator (below) the process the runner
+started is the emulator, so `c` is the emulator's processor time,
+translation included: a spinning guest keeps the emulator spinning and a
+blocked or unscheduled one leaves it idle, so the classification holds,
+with the emulator's start-up cost counted against the same threshold.
+
+*Sanitized builds* (`--sanitize`, `115-tooling.md` §1a). The rule is the
+same; three things differ in the process it watches.
+
+- A sanitizer runtime uses processor time before the case's first
+  instruction, and a resident worker's fork inherits the runtime's state.
+  Measured on darwin/arm64 for a case that only blocks: 20 to 24 ms in a
+  fork of an AddressSanitizer worker and 50 to 70 ms in a process of its
+  own; 80 to 245 ms in a fork of a ThreadSanitizer worker and under 5 ms
+  in a process of its own; under 8 ms with UndefinedBehaviorSanitizer
+  alone; on Linux arm64 (gcc 14) at most 15 ms under each of address,
+  undefined, thread, leak and hwaddress. That can exceed a sixty-fourth even of the default sanitized
+  timeout (20 s: 312.5 ms), so a sanitized case that never ran would be
+  classified as having used its budget; hence the floor of 500 ms, twice
+  the largest start-up measured, which is the threshold for every
+  sanitized timeout up to 32 s. A spinning sanitized case that received
+  less than 500 ms — possible under a short explicit `--timeout` — is
+  executed again before it is reported: slower, the same verdict.
+- A sanitizer's report is the process's own output and exit status
+  (`exit:…`, class crash, the report in `output`), written before the
+  process ends by itself. Such an execution is not timed out and the rule
+  does not touch it; when its first execution was starved, the
+  re-execution produces the same report and the same signature.
+- Symbolizing a report starts symbolizer processes (`atos` on macOS) whose
+  processor time is not the case's, and takes seconds on a loaded machine;
+  that is why a sanitized case's default timeout is at least 20 s. A case
+  that reaches a shorter explicit limit while its report is being written
+  has used little processor time of its own, is executed again, and is
+  reported as `timeout` if the report does not finish then either
+  (observed: an AddressSanitizer report under `--timeout 5s` at a load
+  average above 300, five executions). The part of the report written by
+  then is kept in `output` when the worker or the process's pipe delivered
+  it. The remedy is a larger `--timeout`; the finding is not reported as
+  anything it is not.
+
+A resident worker's reply on the deadline carries the output the killed
+case had written, so a timed-out case reports its output in both isolation
+modes.
 Source-specific assertion diffs, subtests, cleanup callbacks, expected-trap
 annotations, and compile-fail registration are not yet part of this API.
 
@@ -244,13 +391,17 @@ Failure minimization deletes chunks and then reduces bytes. Every accepted
 candidate is smaller by length or lexicographic order and must reproduce the
 same failure signature. Both an execution budget and a time budget apply. One
 in-flight execution may extend the shrink deadline by at most its case timeout.
+A candidate is executed once; one that times out is rejected, starved or not.
 An initial repeat checks failure stability. Timeouts and harness failures are
 saved but not minimized. The result is budget-minimized, not globally minimal.
 Stability confirmation compares recorded traces too. A final execution confirms
 the minimized input and supplies its trace and output; it must match the last
 accepted reduction's trace. If it diverges, retain the original input/evidence
 and report instability. Initial/final confirmation executions are additional to
-the reduction budget and each uses the ordinary per-case watchdog.
+the reduction budget and each uses the ordinary per-case watchdog, including
+its re-execution of a starved confirmation ("Timeouts and starvation"), so
+that a machine that did not schedule the repeat does not turn a stable
+failure into a `non-reproducible` one.
 A generic signal signature cannot distinguish two unrelated traps with the same
 signal; stable invariant IDs are preferred for stateful properties.
 
@@ -263,7 +414,10 @@ then consumes their outcomes in attempt order: counts, discards, coverage, the
 failing attempt and its minimized input are identical for every worker count.
 Attempts prepared beyond the stopping point are executed but never counted.
 Each execution writes its own control report, so concurrent cases never share a
-file. Minimization and corpus replay remain sequential.
+file. Minimization and corpus replay remain sequential. The re-execution of a
+timed-out case suspected of starvation runs with no other execution beside it
+and consumes no attempt ("Timeouts and starvation"), so it changes neither the
+sequence nor the counts; campaign state does not record it.
 
 `--campaign dir` makes a campaign resumable. After every batch the runner writes
 `<dir>/<Test>-<package digest>.json` with the engine and build identity, seed,
@@ -465,7 +619,8 @@ contract. Queue operations are bounded linear scans. Empty dequeue rejects.
 Scenario code owns production state, independent models, allowed fault actions,
 and invariants. It also owns finite step budgets. The IRQ/timer pilot checks
 state transitions and a recovery suffix with explicit progress assumptions.
-The host additionally applies a watchdog to runaway test code.
+The host additionally applies a watchdog to runaway test code: the per-case
+`--timeout`, under the rule of "Timeouts and starvation".
 
 Packages containing any registered `Sim` test compile with `WithSimulation`.
 The compiler checks the complete imported syntax tree before specialization,
@@ -801,6 +956,9 @@ binary finds SVE and SVE2, so a dispatched function's realization is
 selected — and its claim checked (`93-simd.md` §6.2) — from a test on a
 host that lacks the feature. `testrunner/emulator_test.go` runs a
 `linux/riscv64` package under `qemu-riscv64` where one is installed.
+Every case is an emulator process of its own (no resident worker), and the
+processor time that classifies a timeout is the emulator's ("Timeouts and
+starvation").
 
 ## The testing packages
 

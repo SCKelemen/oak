@@ -62,7 +62,27 @@ static void teardown(void) {
   free(wire);
 }
 
+static void setup_repeated(double scale) {
+  size_t records = bench_scaled(scale, 131072);
+  wire_size = 9 * records;
+  wire = bench_alloc(wire_size);
+  for (size_t i = 0; i < records; ++i) {
+    uint8_t record[] = {16, 7, 10, 0, 10, 3, (uint8_t)i, (uint8_t)(i >> 8), (uint8_t)(i >> 16)};
+    memcpy(wire + 9 * i, record, sizeof record);
+  }
+  bench_workloads[1].items = 2 * records;
+  bench_workloads[1].bytes = wire_size;
+}
+
+static uint64_t run_repeated(int backend) {
+  (void)backend;
+  return oak_bench_next_bytes((oak_view_u8){wire, (u32)wire_size});
+}
+
+static void teardown_repeated(void) { free(wire); }
+
 BenchWorkload bench_workloads[] = {
   {"protobuf/put_fixed64", {"oak", "c_loop"}, 2, setup, run, teardown, 0, 0},
+  {"protobuf/next_bytes", {"oak"}, 1, setup_repeated, run_repeated, teardown_repeated, 0, 0},
 };
-const int bench_workload_count = 1;
+const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

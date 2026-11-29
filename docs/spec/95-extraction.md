@@ -1041,6 +1041,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
   faithfulness check for this extraction.
+  The concurrent forms (`bloom_add_shared` and its siblings) touch
+  `Atomic[u64]` cells and are excluded from the extraction; their probe
+  functions are extracted and `…ConcurrentLaws.lean` shows them equal to
+  `bloom_add`'s probe, and a hand model of the loop body equal to
+  `bloom_add`'s step. Their behavior between threads is model-checked
+  (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.

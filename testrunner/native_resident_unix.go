@@ -20,3 +20,11 @@ func killProcessGroup(cmd *exec.Cmd) {
 }
 
 func signalNumber(value int) syscall.Signal { return syscall.Signal(value) }
+
+// stopProcess suspends cmd's process (the starve test hook): a stopped
+// process consumes no processor time and still dies when it is killed.
+func stopProcess(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = cmd.Process.Signal(syscall.SIGSTOP)
+	}
+}

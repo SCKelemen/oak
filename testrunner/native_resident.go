@@ -98,28 +98,50 @@ func (p *nativeProgram) close() {
 	}
 }
 
+// residentRun is what one case's run through a worker produced. cpu is the
+// processor time the forked case consumed, as the worker measured it;
+// cpuKnown is false when the worker did not answer.
+type residentRun struct {
+	status   exitStatus
+	output   string
+	timedOut bool
+	cpu      time.Duration
+	cpuKnown bool
+}
+
+// deadlineGrace is how long a worker has, after the case deadline, to kill
+// its fork and report how the case ended before the runner kills the whole
+// process group. It is part of the deadline, not of the case's budget: no
+// outcome other than a timeout comes out of it.
+func deadlineGrace(timeout time.Duration) time.Duration {
+	return min(timeout, time.Second)
+}
+
 // runResident runs one case through a worker: the record on its stdin, the
-// wait status and the child's output in the reply. The case timeout kills
-// the worker's process group, so the reply fails and the case is a
-// timeout, exactly as a killed per-case process is.
-func (p *nativeProgram) runResident(index int, input []byte, reportPath string) (status exitStatus, output string, timedOut bool) {
-	status, output, timedOut, retry := p.runResidentOnce(index, input, reportPath)
+// wait status, the child's output and its processor time in the reply. At
+// the case timeout the runner closes the worker's stdin, on which the
+// worker kills its fork and still replies; a worker that does not answer
+// within deadlineGrace is killed with its process group. Either way the
+// case is a timeout, exactly as a killed per-case process is, and the
+// worker is not used again.
+func (p *nativeProgram) runResident(index int, input []byte, reportPath string, starve bool) residentRun {
+	ran, retry := p.runResidentOnce(index, input, reportPath, starve)
 	if retry {
 		// The pooled worker failed the exchange before the case ran (its
 		// pipes were gone: the process died between cases, or a kill
 		// reached it). A fresh worker runs the case once more; a second
 		// failure is the case's outcome.
-		status, output, timedOut, _ = p.runResidentOnce(index, input, reportPath)
+		ran, _ = p.runResidentOnce(index, input, reportPath, starve)
 	}
-	return status, output, timedOut
+	return ran
 }
 
 // runResidentOnce is one exchange with one worker; retry asks for the case
 // to be run again on a fresh worker.
-func (p *nativeProgram) runResidentOnce(index int, input []byte, reportPath string) (status exitStatus, output string, timedOut bool, retry bool) {
+func (p *nativeProgram) runResidentOnce(index int, input []byte, reportPath string, starve bool) (ran residentRun, retry bool) {
 	w, err := p.acquireWorker()
 	if err != nil {
-		return exitStatus{err: err}, "", false, false
+		return residentRun{status: exitStatus{err: err}}, false
 	}
 	record := make([]byte, 12, 12+len(reportPath)+len(input))
 	binary.LittleEndian.PutUint32(record[0:], uint32(index))
@@ -127,8 +149,28 @@ func (p *nativeProgram) runResidentOnce(index int, input []byte, reportPath stri
 	binary.LittleEndian.PutUint32(record[8:], uint32(len(input)))
 	record = append(append(record, reportPath...), input...)
 	p.traceCase("fork", w.launch, index, reportPath, len(input), w.cmd.Process.Pid)
-	watchdog := time.AfterFunc(p.timeout, w.kill)
-	var reply [16]byte
+	if starve {
+		// Stopped before it is handed the case, the worker never forks it.
+		stopProcess(w.cmd)
+	}
+	// The watchdog: at the deadline the worker is told to kill its fork
+	// (the end of its stdin), and after the grace period the group dies.
+	var deadline struct {
+		sync.Mutex
+		done, fired bool
+		reaper      *time.Timer
+	}
+	watchdog := time.AfterFunc(p.timeout, func() {
+		deadline.Lock()
+		defer deadline.Unlock()
+		if deadline.done {
+			return
+		}
+		deadline.fired = true
+		_ = w.stdin.Close()
+		deadline.reaper = time.AfterFunc(deadlineGrace(p.timeout), w.kill)
+	})
+	var reply [24]byte
 	var out []byte
 	if _, err = w.stdin.Write(record); err == nil {
 		if _, err = io.ReadFull(w.stdout, reply[:]); err == nil {
@@ -140,26 +182,39 @@ func (p *nativeProgram) runResidentOnce(index int, input []byte, reportPath stri
 			}
 		}
 	}
-	if !watchdog.Stop() {
-		// The watchdog fired: the worker and its fork are gone.
+	deadline.Lock()
+	deadline.done = true
+	fired, reaper := deadline.fired, deadline.reaper
+	deadline.Unlock()
+	watchdog.Stop()
+	if reaper != nil {
+		reaper.Stop()
+	}
+	cpu := time.Duration(binary.LittleEndian.Uint64(reply[16:])) * time.Microsecond
+	if fired {
+		// The deadline passed: the worker's fork is dead or about to be,
+		// and the worker has no stdin left to serve another case from.
 		p.discardWorker(w)
-		return exitStatus{err: err}, string(out), true, false
+		return residentRun{status: exitStatus{err: err}, output: string(out), timedOut: true, cpu: cpu, cpuKnown: err == nil}, false
 	}
 	if err != nil {
 		p.discardWorker(w)
 		// An exchange that produced no reply on a reused worker is the
 		// worker's failure, not the case's.
-		return exitStatus{err: err}, string(out), false, w.reused && len(out) == 0
+		return residentRun{status: exitStatus{err: err}, output: string(out)}, w.reused && len(out) == 0
 	}
 	p.releaseWorker(w)
 	flags := binary.LittleEndian.Uint32(reply[12:])
-	output = string(out)
+	output := string(out)
 	if flags&1 != 0 {
 		output += "\n[output truncated]"
 	}
+	ran = residentRun{output: output, cpu: cpu, cpuKnown: true}
 	value := int(binary.LittleEndian.Uint32(reply[4:]))
 	if binary.LittleEndian.Uint32(reply[0:]) == 1 {
-		return exitStatus{ran: true, signal: signalNumber(value), core: flags&2 != 0}, output, false, false
+		ran.status = exitStatus{ran: true, signal: signalNumber(value), core: flags&2 != 0}
+	} else {
+		ran.status = exitStatus{ran: true, exited: true, code: value}
 	}
-	return exitStatus{ran: true, exited: true, code: value}, output, false, false
+	return ran, false
 }

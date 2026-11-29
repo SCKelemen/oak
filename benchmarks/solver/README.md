@@ -419,3 +419,34 @@ SAT and certificate workers, and 85 with the entire solver compiled through C.
 All 2,775 timed processes reproduced the reference output and LRAT certificate
 byte for byte. Both the Oak and Go certificate checkers accepted the reference
 records. [CPU samples, build configuration and hashes](upward-sift-arm64-2026-11-29.json).
+
+### Downward decision-heap sift on ARM64
+
+The downward sift packs the activity and inverted variable ID into one unsigned
+64-bit rank. On equal activity the smaller ID still wins. The sift shifts the
+winning child into each vacant slot and writes the saved variable once. Oak's
+ARM64 backend proved the resulting 364-byte routine equivalent to the Oak loop,
+including every write to the heap arena. The prior routine occupied 672 bytes.
+
+The table gives median paired changes in solver CPU for complete proof requests
+on an Apple M5 Max.
+
+| Proof request | Mixed ARM64 | Hosted C |
+| --- | ---: | ---: |
+| Subtype completeness | −2.26% | −0.93% |
+| Subtype soundness | −2.54% | +0.18% |
+| Alignment minimality | −2.13% | −1.15% |
+| Subtraction under bounds | −6.32% | −1.21% |
+| Offset under bound | −4.29% | −0.84% |
+
+Each request ran in 88 native pairs and 82 hosted pairs. Nine SAT and record
+workers used Oak's native ARM64 backend in the mixed build. The remaining
+functions used hosted C. All 1,700 timed processes matched the reference
+result and LRAT certificate byte for byte. Both the Oak and Go checkers
+accepted all five certificates. [Samples, build settings and hashes](downward-sift-arm64-2026-11-29.json).
+
+On standalone SAT requests the mixed ARM64 build used 0.64–2.54% less CPU on
+the four pigeonhole proofs, 0.45% less on the satisfiable unit chain, and
+0.43% more on planted 3-SAT. Hosted C ranged from 0.50% less to 0.68% more
+across these controls. Both returned the same checked models and certificates
+across 1,520 timed processes. [SAT control samples and fixture hashes](downward-sift-arm64-2026-11-29.json).
