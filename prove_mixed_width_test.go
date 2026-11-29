@@ -73,3 +73,45 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// Each false law conflates 2^32 with zero by narrowing a match's result.
+// In sum_bad the wider width is itself the result of a promoted operation.
+func TestProveCompositeOperandPromotion(t *testing.T) {
+	const source = `cond_bad: theorem (gate: Bool, b: i64) {
+  b != i64(4294967296) || (gate ? b | b) == i32(0)
+}
+cond_good: theorem (gate: Bool, b: i64) {
+  b != i64(4294967296) || (gate ? b | b) != i32(0)
+}
+sum_bad: theorem (gate: Bool, a: i32, b: i64) {
+  a != i32(0) || b != i64(4294967296) || (gate ? a+b | a+b) == i32(0)
+}
+sum_good: theorem (gate: Bool, a: i32, b: i64) {
+  a != i32(0) || b != i64(4294967296) || (gate ? a+b | a+b) != i32(0)
+}
+block_bad: theorem (gate: Bool, b: i64) {
+  b != i64(4294967296) || (gate ? { local: i64 = b; local } | b) == i32(0)
+}
+block_good: theorem (gate: Bool, b: i64) {
+  b != i64(4294967296) || (gate ? { local: i64 = b; local } | b) != i32(0)
+}
+main: (): i32 = 0
+`
+	path := filepath.Join(t.TempDir(), "composites.oak")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"oak", "self"} {
+		t.Run(solver, func(t *testing.T) {
+			code, out := oak(t, "prove", "--solver", solver, "--cross", "go", path)
+			if code != 1 || strings.Contains(out, "disagrees") {
+				t.Fatalf("wrong exit or disagreement: %d\n%s", code, out)
+			}
+			for _, form := range []string{"cond", "sum", "block"} {
+				if !strings.Contains(out, "refuted   "+form+"_bad: counterexample") || !strings.Contains(out, "decided   "+form+"_good:") {
+					t.Errorf("wrong %s verdicts:\n%s", form, out)
+				}
+			}
+		})
+	}
+}

@@ -5535,6 +5535,7 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
+	checkedTypes      *typechecker.TypeEnvironment
 	spanReader        spanReader
 	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
 	inferredLocalSeen bool
@@ -10262,7 +10263,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		// signedness (docs/spec/20-types.md section 11.1). At the context
 		// width it never wrapped: a theorem false at x = 4294967295 was
 		// decided, and a certificate agreed.
-		if w, signed, scalar := lo.operandContract(e); scalar && w > 1 && w < width {
+		w, signed, scalar := lo.operandContract(e)
+		if !scalar && (typedComposite(e.Left) || typedComposite(e.Right)) {
+			return nil, "an arithmetic operand with unknown result width", false
+		}
+		if scalar && w > 1 && w < width {
 			narrow, reason, ok := lo.lower(e, w)
 			if !ok {
 				return nil, reason, false
@@ -10603,11 +10608,105 @@ func (lo *oakLowering) constantValue(name string, width int) (uint64, int, bool)
 	return value & mask(width), cw, true
 }
 
-// operandContract finds the width and signedness of a comparison from the
-// parameters it mentions (Oak's type checker has already made both sides
-// one type; the verifier only needs to read it off a parameter).
+// Context-dependent literals may take the width of their peer. A compound
+// expression without a known type cannot silently take a narrower peer's.
+func contextualScalar(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		return contextualScalar(e.Result())
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if !contextualScalar(arm.Body) {
+				return false
+			}
+		}
+		return len(e.Arms) > 0
+	default:
+		return typechecker.IsLiteralOnlyExpression(expr)
+	}
+}
+
+func typedComposite(expr ast.Expression) bool {
+	switch expr.(type) {
+	case *ast.BlockExpression, *ast.MatchExpression:
+		return !contextualScalar(expr)
+	}
+	return false
+}
+
+// checkedScalar gives the representation the checker chose for this exact
+// expression, including the result of a match with local pattern bindings.
+func (lo *oakLowering) checkedScalar(expr ast.Expression) (oakType, bool) {
+	switch typ := lo.checkedTypes.CheckedExpressionType(expr).(type) {
+	case *typechecker.PrimitiveType:
+		width, signed, ok := contractBits(&ast.Identifier{Value: typ.Name})
+		return oakType{kind: oakScalar, width: width, signed: signed, float: typ.Name == "f32" || typ.Name == "f64"}, ok
+	case *typechecker.BoolType:
+		return oakType{kind: oakScalar, width: 1}, true
+	}
+	return oakType{}, false
+}
+
+// valueContract reads a value's representation. A comparison expression
+// produces Bool even though its own two operands are compared more widely.
+func (lo *oakLowering) valueContract(expr ast.Expression) (int, bool, bool) {
+	if lo.checkedTypes != nil {
+		if typ, ok := lo.checkedScalar(expr); ok {
+			return typ.width, typ.signed, true
+		}
+	}
+	if infix, ok := expr.(*ast.InfixExpression); ok {
+		if _, compare := oakComparisons[infix.Operator]; compare || infix.Operator == "&&" || infix.Operator == "||" {
+			return 1, false, true
+		}
+	}
+	return lo.operandContract(expr)
+}
+
+// operandContract reads an operation's promoted operand type. Type
+// discovery inspects declarations and checker results without executing
+// the expressions in the operation.
 func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 	switch e := expr.(type) {
+	case *ast.Boolean, *ast.QuantifierExpression:
+		return 1, false, true
+	case *ast.BlockExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.signed, true
+		}
+		if result := e.Result(); result != nil {
+			return lo.blockTypeScope(e).valueContract(result)
+		}
+	case *ast.MatchExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.signed, true
+		}
+		// Raw assembler fixtures have no checker table. Read the common
+		// arm type only when each typed arm agrees and has no bindings.
+		var width int
+		var signed bool
+		for _, arm := range e.Arms {
+			switch pat := arm.Pattern.(type) {
+			case *ast.BindingPattern:
+				return 0, false, false
+			case *ast.VariantPattern:
+				if _, bound := pat.Payload.(*ast.BindingPattern); bound {
+					return 0, false, false
+				}
+			}
+			w, sign, known := lo.valueContract(arm.Body)
+			if !known {
+				if contextualScalar(arm.Body) {
+					continue
+				}
+				return 0, false, false
+			}
+			if width != 0 && (width != w || signed != sign) {
+				return 0, false, false
+			}
+			width, signed = w, sign
+		}
+		return width, signed, width != 0
 	case *ast.Identifier:
 		if local, isLocal := lo.locals[e.Value]; isLocal {
 			return local.width, local.signed, true
@@ -10644,14 +10743,20 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		// that width: `a < b` over i32 and i64 compares 64-bit values. The
 		// left operand's contract alone compared at 32 bits. A shift keeps
 		// its left operand's type; the count's width does not widen it.
-		lw, ls, lok := lo.operandContract(e.Left)
+		lw, ls, lok := lo.valueContract(e.Left)
+		if !lok && typedComposite(e.Left) {
+			return 0, false, false
+		}
 		if e.Operator == "<<" || e.Operator == ">>" {
 			if lok {
 				return lw, ls, true
 			}
-			return lo.operandContract(e.Right)
+			return lo.valueContract(e.Right)
 		}
-		rw, rs, rok := lo.operandContract(e.Right)
+		rw, rs, rok := lo.valueContract(e.Right)
+		if !rok && typedComposite(e.Right) {
+			return 0, false, false
+		}
 		switch {
 		case lok && rok && rw > lw:
 			return rw, rs, true
@@ -10666,7 +10771,7 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		if e.Operator == "!" {
 			return 1, false, true
 		}
-		return lo.operandContract(e.Right)
+		return lo.valueContract(e.Right)
 	case *ast.InvocationExpression:
 		if _, isLen := lo.spanLength(e); isLen {
 			return 32, false, true

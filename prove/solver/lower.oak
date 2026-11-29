@@ -1196,7 +1196,7 @@ contract_of: (lw: Lower, w: [*]u32, sx: []u32, node: u32): Contract {
       kind == SYN_INSTR ? { own = Contract { width: node_b(sx, n), signed: false, ok: true } } | {
       kind == SYN_LEN ? { own = Contract { width: u32(32), signed: false, ok: true } } | {
       (kind == SYN_BUILTIN || kind == SYN_QUANT) ? { own = Contract { width: u32(1), signed: false, ok: true } } | {
-      ((kind == SYN_FIELD || kind == SYN_INDEX || kind == SYN_MATCH) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
+      ((kind == SYN_FIELD || kind == SYN_INDEX || kind == SYN_COND || kind == SYN_MATCH || kind == SYN_BLOCK) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
       kind == SYN_INFIX ? {
         sp + u32(2) <= CONTRACT_STACK ? {
           shift: Bool = node_a(sx, n) == IOP_SHL || node_a(sx, n) == IOP_SHR
