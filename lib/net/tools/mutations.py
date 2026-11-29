@@ -36,8 +36,12 @@ def check_oak_mutations(oak, scratch, name, tests_path, test, changes):
     oak_file = dep / f"{name}.oak"
     oak_file.write_text(source)
     tests = (repo / tests_path).read_text()
-    (package / "subject_test.oak").write_text(replace_once(
-        tests, f'import("{name}")', f'{name} := import("{module}/subject")'))
+    imports = f'{name} := import("{module}/subject")'
+    if name == "net":
+        # The local copy calls the same IP parser as the SDK package.
+        imports += '\nsdk := import("net")'
+        tests += "\nSDKAddress: type = sdk.IP\n"
+    (package / "subject_test.oak").write_text(replace_once(tests, f'import("{name}")', imports))
     cli = [oak, "test", "--run", f"^{test}$", str(package)]
     check(cli, cwd=scratch)
     for old, new, assertion in changes:
@@ -65,11 +69,41 @@ def main():
             ("a == u8(48) || !url_is_digit(octet[1])", "!url_is_digit(octet[1])", "276"),
         ])
 
+        check_oak_mutations(args.oak, scratch, "net", "examples/networking/prefix_test.oak",
+                            "TestCidrPrefix", [
+            ("base.version != ip.version ? false", "base.version != ip.version ? true", "354"),
+            ("bits >= offset + u32(32) ? word", "bits >= offset + u32(32) ? u32(0)", "355"),
+            ("n > u32(1) && digits[0] == u8(48)", "n > u32(3) && digits[0] == u8(48)", "359"),
+        ])
+        check_oak_mutations(args.oak, scratch / "wire", "net", "examples/networking/ip_bytes_test.oak",
+                            "TestIPBytes", [
+            ("c_word: u32 = try ip_word(src, u32(8))", "c_word: u32 = try ip_word(src, u32(4))", "375"),
+            ("n > len(dst) ? { .Err(.ResourceExhausted) }", "false ? { .Err(.ResourceExhausted) }", "371"),
+        ])
+
+        check_oak_mutations(args.oak, scratch / "endpoint", "net", "examples/networking/addr_port_test.oak",
+                            "TestAddrPort", [
+            ("is_ipv6(ip) != bracket", "false", "385"),
+            ("at != len(src) || value > u32(65535)", "at != len(src)", "384"),
+            ("dst[at] = u8(37)", "dst[at] = u8(38)", "380"),
+        ])
+
         native = ROOT / "native"
         for filename, test, changes in [
             ("address.go", "TestNetLookup", [
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
+            ]),
+            ("address.go", "TestNetLookupLocalFamilies", [
+                ("a = a.Unmap()", 'a = a.WithZone("")', "/mapped_as_ipv4"),
+            ]),
+            ("udp.go", "TestUDPPeerDelivery", [
+                ("len(zone) > len(name)", "len(zone) >= len(name)", "/exact"),
+                ("len(data) > len(dst)", "false", "/short_data"),
+            ]),
+            ("mailto.go", "TestMailto", [
+                ("if i == at {", "if i != at {", ""),
+                ('if seen[key] {', 'if false {', ""),
             ]),
             ("transport.go", "TestUnaryCardinality", [
                 ("len(msg) > len(into)", "len(msg) >= len(into)", "/exact_fit"),

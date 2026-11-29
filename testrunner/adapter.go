@@ -123,12 +123,7 @@ func loadAdapter(path string) (*nativeAdapter, error) {
 }
 
 func packageCompilation(pkg Package, adapter *nativeAdapter) compiler.Compilation {
-	comp := compiler.New().WithSource(filepath.Join(pkg.Dir, "<oak-test-package>"), pkg.Source)
-	if pkg.Module {
-		// Module packages resolve imports through the enclosing oak.mod; the
-		// root package's *_test.oak files join it only in this test build.
-		comp = compiler.New().WithPackageDir(pkg.Dir).WithTestFiles(true)
-	}
+	comp := pkg.compilation()
 	// `oak test --profile strict` judges the test build under the strict
 	// profile (docs/spec/85-discipline.md section 1).
 	comp = comp.WithProfile(pkg.Profile)

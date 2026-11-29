@@ -477,7 +477,7 @@ func (lr *returnLowering) prepareReturnQuantifier(q *ast.QuantifierExpression) a
 	id := lr.nextValue
 	iter := &returnLowering{p: lr.p, returnType: lr.ident("Bool", q.Token), cellSuffix: fmt.Sprintf("_q%d", id)}
 	iter.loops(body)
-	iter.nest(body, nil)
+	iter.nest(body)
 	iter.declare(body)
 	name := fmt.Sprintf("return__quantifier_%d", id)
 	decl := &ast.VariableDeclaration{Token: q.Token, Name: lr.ident(name, q.Token), Type: lr.ident("Bool", q.Token), Value: q}

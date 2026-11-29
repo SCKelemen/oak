@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# TLC checks of the crdt replication protocols (docs/spec/106-crdt.md
+# section 10). Prints one table row per run: module, constants, what was
+# checked, result, distinct states, seconds.
+#
+#   spec/tla/crdt/check.sh           every run
+#   spec/tla/crdt/check.sh quick     the two-replica runs only (CI)
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_tlc
+mode=${1:-all}
+failures=0
+
+run() {
+  local module=$1 constants=$2 invariants=$3 properties=$4 result status
+  result=$(run_tlc "$here" "$module" "$constants" "$invariants" "$properties")
+  status=${result%% *}
+  printf '| %s | %s | %s %s | %s |\n' "$module" "$(printf '%s' "$constants" | tr ';' ',')" "$invariants" "$properties" "$(printf '%s' "$result" | awk '{print $1" | "$2" | "$3"s"}')"
+  [ "$status" = ok ] || failures=$((failures + 1))
+}
+
+ae_safety="NoInvention SEC TypeProperty"
+ae_live="Monotone Converges"
+echo "| Module | Constants | Checked | Result | Distinct states | Time |"
+echo "| --- | --- | --- | --- | --- | --- |"
+run AEGCounter "Replicas = {1, 2};MaxOps = 3" "$ae_safety" "$ae_live"
+run AEPNCounter "Replicas = {1, 2};MaxOps = 3" "$ae_safety" "$ae_live"
+run AEBCounter "Replicas = {1, 2};MaxOps = 3" "$ae_safety" "$ae_live"
+run AELww "Replicas = {1, 2};MaxOps = 3;Values = {1, 2}" "$ae_safety" "$ae_live"
+run AEOrSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "$ae_safety" "$ae_live"
+run AERwSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "$ae_safety" "$ae_live"
+run AEOrMap "Replicas = {1, 2};MaxOps = 3;Keys = {1};Values = {1, 2}" "$ae_safety" "$ae_live"
+run AEMvReg "Replicas = {1, 2};MaxOps = 3;Values = {1, 2}" "$ae_safety" "$ae_live"
+run AESeq "Replicas = {1, 2};MaxOps = 3" "$ae_safety NonInterleaving" "$ae_live"
+run CausalContext "Actors = {1, 2};MaxSeq = 4" "TypeOK Exact Disjoint" "CompactPreserves"
+run Hlc "Nodes = {1, 2};MaxPt = 3;Skew = 1;MaxEvents = 5" "TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane" "Increases"
+run DRGCounter "Replicas = {1, 2};MaxOps = 1" "NoInvention SEC TypeProperty AckSound" "Monotone Converges"
+if [ "$mode" != quick ]; then
+  run AEGCounter "Replicas = {1, 2, 3};MaxOps = 3" "$ae_safety" "$ae_live"
+  run AEPNCounter "Replicas = {1, 2, 3};MaxOps = 2" "$ae_safety" "$ae_live"
+  run AEBCounter "Replicas = {1, 2, 3};MaxOps = 2" "$ae_safety" "$ae_live"
+  run AEBCounter "Replicas = {1, 2, 3};MaxOps = 3" "$ae_safety" "Monotone"
+  run AELww "Replicas = {1, 2, 3};MaxOps = 2;Values = {1, 2}" "$ae_safety" "$ae_live"
+  run AEOrSet "Replicas = {1, 2, 3};MaxOps = 3;Elems = {1}" "$ae_safety" "$ae_live"
+  run AEOrSet "Replicas = {1, 2};MaxOps = 3;Elems = {1, 2}" "$ae_safety" "$ae_live"
+  run AERwSet "Replicas = {1, 2, 3};MaxOps = 2;Elems = {1}" "$ae_safety" "$ae_live"
+  run AERwSet "Replicas = {1, 2, 3};MaxOps = 3;Elems = {1}" "$ae_safety" "Monotone"
+  run AEOrMap "Replicas = {1, 2};MaxOps = 3;Keys = {1, 2};Values = {1}" "$ae_safety" "$ae_live"
+  run AEOrMap "Replicas = {1, 2, 3};MaxOps = 2;Keys = {1, 2};Values = {1}" "$ae_safety" "$ae_live"
+  run AEOrMap "Replicas = {1, 2, 3};MaxOps = 3;Keys = {1};Values = {1}" "$ae_safety" "Monotone"
+  run AEMvReg "Replicas = {1, 2, 3};MaxOps = 2;Values = {1, 2}" "$ae_safety" "$ae_live"
+  run AESeq "Replicas = {1, 2};MaxOps = 4" "$ae_safety NonInterleaving" "Monotone"
+  run AESeq "Replicas = {1, 2, 3};MaxOps = 2" "$ae_safety NonInterleaving" "$ae_live"
+  run AESeq "Replicas = {1, 2, 3};MaxOps = 3" "$ae_safety NonInterleaving" "Monotone"
+  run Hlc "Nodes = {1, 2, 3};MaxPt = 2;Skew = 1;MaxEvents = 4" "TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane" "Increases"
+  run DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" "Monotone"
+  run DROrSet "Replicas = {1, 2};MaxOps = 2;Elems = {1}" "NoInvention SEC TypeProperty AckSound" "Monotone"
+fi
+[ "$failures" -eq 0 ] || { echo "$failures TLC runs failed" >&2; exit 1; }

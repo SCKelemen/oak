@@ -1,0 +1,80 @@
+// Model-based stateful testing (docs/spec/110-testing.md, "Stateful
+// command properties", "The testing packages"; stdlib/README.md,
+// "testing/hypothesis"). A thin package: the runner already owns the hard
+// parts of Hypothesis's stateful side — a `Generate<Name>` companion emits a
+// concrete command history, the reducer deletes commands and lowers their
+// fields, and a candidate is kept only when the target reports the same
+// failure, so preconditions keep every shrunk history legal. What a test
+// still had to write by hand each time is the pair of loops around its
+// model; these are those loops, once (the rule-based state machine of
+// Hypothesis and of PropEr's proper_statem):
+//
+//   - `emit`: the body of the generator companion — propose a command,
+//     keep it when the model's precondition admits it, advance the model;
+//   - `check`: the body of the target — reject the history unless every
+//     command is legal in sequence (the whole history, before the
+//     implementation runs), then run the implementation beside the model
+//     and compare what each command returns.
+//
+// The model is a value (`M`: a scalar or a record of scalars), stepped by
+// pure functions; the implementation is the caller's storage. The rest of
+// Hypothesis's stateful and guided side is the runner's and has no library
+// surface: `test_assume` rejects an input and a run that exceeds
+// `--max-discards` fails (the health check); pinned examples are the
+// `.bin` and `.json` files under testdata/oak/<Test>/, run before generated
+// cases; `oak test --replay` reproduces a saved failure. Targeted search
+// (`target(score)`) is not provided: the runner has no feedback channel
+// from a case to the generator of the next.
+package hypothesis
+
+import(testing)
+
+// emit proposes up to `max` commands (and at most the runner's limit),
+// emitting each one the model admits. A proposal the model refuses is
+// skipped, so the tape's exhaustion value should propose a command that is
+// usually legal.
+pub emit[M]: (choices: [*]TestChoices, data: []u8, init: M, propose: ([*]TestChoices, []u8, M) -> TestCommand effects { }, legal: (M, TestCommand) -> Bool effects { }, next: (M, TestCommand) -> M effects { }, max: u32): () {
+  limit: u32 = max < testing_command_limit() ? max | testing_command_limit()
+  model: M = init
+  emitted: u32 = u32(0)
+  tries: u32 = u32(0)
+  while emitted < limit && tries < max * u32(2) {
+    command: TestCommand = propose(choices, data, model)
+    legal(model, command) ? {
+      testing_command(command)
+      model = next(model, command)
+      emitted = emitted + u32(1)
+    }
+    tries = tries + u32(1)
+  }
+}
+
+// check runs the command history in `data` against the implementation and
+// the model. `expect` is what the model says a command returns in a state,
+// `apply` runs it on the implementation and returns what it returned; the
+// first difference fails with `id`, reporting both values, after a trace
+// event with the command's index and kind.
+pub check[S, M]: (data: []u8, impl: [*]S, init: M, legal: (M, TestCommand) -> Bool effects { }, next: (M, TestCommand) -> M effects { }, expect: (M, TestCommand) -> u64 effects { }, apply: ([*]S, TestCommand) -> u64 effects { }, id: u32): () {
+  count: u32 = test_command_count(data)
+  model: M = init
+  i: u32 = u32(0)
+  while i < count {
+    command: TestCommand = test_command_at(data, i)
+    test_assume(legal(model, command))
+    model = next(model, command)
+    i = i + u32(1)
+  }
+  model = init
+  i = u32(0)
+  while i < count {
+    command: TestCommand = test_command_at(data, i)
+    want: u64 = expect(model, command)
+    got: u64 = apply(impl, command)
+    got != want ? {
+      testing_trace(id, u64(i), u64(command.kind))
+      testing_fail_values(id, got, want, u32(0))
+    }
+    model = next(model, command)
+    i = i + u32(1)
+  }
+}

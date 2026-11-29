@@ -289,6 +289,19 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 	return rl.FieldOrder
 }
 
+// FieldNames returns every field name: source order where it is known, then
+// any field present only in the Fields map, sorted. A pass that checks or
+// reports per field iterates these names rather than the map, so its
+// diagnostics, and which field fails first, never depend on Go's map
+// iteration order. Values are read from Fields, which rewrites keep current.
+func (rl *RecordLiteral) FieldNames() []string {
+	names := make([]string, 0, len(rl.Fields))
+	for name := range rl.FieldValues {
+		names = append(names, name)
+	}
+	return names
+}
+
 // FieldValues visits the current expressions in written order. Rewrites
 // may replace the lookup-map values while preserving field names and order.
 // Legacy map-only literals use a deterministic order.
@@ -980,6 +993,59 @@ func (ve *VariantExpression) String() string {
 	return out.String()
 }
 
+// BoolBranches recognizes a Bool condition match: two arms whose
+// patterns are the true/false literals (a trailing wildcard covers the
+// remaining case). Returns the branch bodies.
+func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok bool) {
+	if match == nil || match.Scrutinee == nil || len(match.Arms) != 2 {
+		return nil, nil, false
+	}
+	for i, arm := range match.Arms {
+		if arm == nil {
+			return nil, nil, false
+		}
+		switch pattern := arm.Pattern.(type) {
+		case *LiteralPattern:
+			boolLit, isBool := pattern.Value.(*Boolean)
+			if !isBool {
+				return nil, nil, false
+			}
+			if boolLit.Value {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		case *WildcardPattern:
+			if i != 1 {
+				return nil, nil, false
+			}
+			if trueBody == nil {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		default:
+			return nil, nil, false
+		}
+	}
+	if trueBody == nil || falseBody == nil {
+		return nil, nil, false
+	}
+	return trueBody, falseBody, true
+}
+
+// BindsPayload reports whether an arm introduces a payload with this name.
+func (match *MatchExpression) BindsPayload(name string) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*VariantPattern); ok {
+			if payload, ok := variant.Payload.(*BindingPattern); ok && payload.Name != nil && payload.Name.Value == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (me *MatchExpression) expressionNode()      {}
 func (me *MatchExpression) TokenLiteral() string { return me.Token.Literal }
 func (me *MatchExpression) String() string {
@@ -1534,6 +1600,21 @@ type EffectName struct {
 
 func (e *EffectName) TokenLiteral() string { return e.Token.Literal }
 func (e *EffectName) String() string       { return e.Namespace + "." + e.Name }
+
+// BindingName identifies a top-level function or receiver method in the
+// checked call graph. The loader has already qualified imported names.
+func (fn *FunctionStatement) BindingName() string {
+	if fn == nil || fn.Name == nil {
+		return ""
+	}
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
+		return ""
+	}
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
 
 func (fs *FunctionStatement) statementNode()       {}
 func (fs *FunctionStatement) TokenLiteral() string { return fs.Token.Literal }

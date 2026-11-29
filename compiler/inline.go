@@ -127,7 +127,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 				in.refinements[decl.Name.Value] = true
 			}
 		case *ast.VariableDeclaration:
-			if decl.Name != nil && decl.Type != nil {
+			if decl.Name != nil {
 				in.globalTypes[decl.Name.Value] = decl.Type
 			}
 		}
@@ -420,6 +420,112 @@ type callerScope struct {
 	types map[string]ast.Expression
 }
 
+// A final element store checks bounds after evaluating its value. Hoisting
+// a direct RHS helper past a local receiver and a local scalar index is safe
+// when evaluating the actuals cannot rebind either name. A callee cannot
+// access its caller's local bindings. A nested receiver could trap, and a
+// global index could be changed in the helper, so both keep their order.
+func (in *inliner) stableStoreOperands(s *ast.IndexAssignmentStatement, scope *callerScope) bool {
+	if s.Target.Dot {
+		return false
+	}
+	base, named := s.Target.Left.(*ast.Identifier)
+	if !named {
+		return false
+	}
+	if _, global := in.globalTypes[base.Value]; global || !scope.declared[base.Value] {
+		return false
+	}
+	switch index := s.Target.Index.(type) {
+	case *ast.IntegerLiteral:
+	case *ast.Identifier:
+		if _, global := in.globalTypes[index.Value]; global || !scope.declared[index.Value] {
+			return false
+		}
+	default:
+		return false
+	}
+	call, direct := s.Value.(*ast.InvocationExpression)
+	if !direct || in.candidateOf(call) == nil {
+		return false
+	}
+	for _, arg := range call.Arguments {
+		if ast.ExpressionMayWrite(arg, in.readOnlyArgumentCall, in.operators) {
+			return false
+		}
+	}
+	return true
+}
+
+// A read-only receiver can trap before an index helper runs. A total
+// integer expression changes no state and has no trap of its own, so its
+// result temporary can still be emitted before the store. Keeping that
+// typed temporary exposes its arithmetic bounds to both backends.
+func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
+	if target.Dot || ast.ExpressionMayWrite(target.Left, h.in.readOnlyArgumentCall, h.in.operators) {
+		return
+	}
+	call, ok := target.Index.(*ast.InvocationExpression)
+	if !ok {
+		return
+	}
+	cand := h.in.candidateOf(call)
+	if cand == nil || cand.mayWriteCaller || len(cand.body.Block.Statements) != 1 {
+		return
+	}
+	result, ok := cand.body.Block.Statements[0].(*ast.ExpressionStatement)
+	if !ok || !h.in.totalIntegerExpression(result.Expression) {
+		return
+	}
+	for i, arg := range call.Arguments {
+		if !storeIndexIntegerType(cand.fn.Parameters[i].Type) {
+			return
+		}
+		switch arg.(type) {
+		case *ast.Identifier, *ast.IntegerLiteral:
+		default:
+			return
+		}
+	}
+	index := hoister{in: h.in, scope: h.scope}
+	index.walkCall(&target.Index, call)
+	h.hoisted = append(h.hoisted, index.hoisted...)
+}
+
+func storeIndexIntegerType(expr ast.Expression) bool {
+	name, ok := expr.(*ast.Identifier)
+	if ok {
+		switch name.Value {
+		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+			return true
+		}
+	}
+	return false
+}
+
+func (in *inliner) totalIntegerExpression(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral:
+		return true
+	case *ast.InvocationExpression:
+		name, ok := e.Function.(*ast.Identifier)
+		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || in.functions[name.Value] != nil || !storeIndexIntegerType(name) {
+			return false
+		}
+		_, global := in.globalTypes[name.Value]
+		return !global && in.totalIntegerExpression(e.Arguments[0])
+	case *ast.InfixExpression:
+		if in.operators[e.Operator] {
+			return false
+		}
+		switch e.Operator {
+		case "+", "-", "*", "&", "|", "^":
+			return in.totalIntegerExpression(e.Left) && in.totalIntegerExpression(e.Right)
+		}
+	}
+	return false
+}
+
 // inlineBlock rewrites the statements of one block in place.
 func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 	if block == nil || block.DeferredFrom > 0 {
@@ -458,11 +564,14 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		// statement like one in the value, so neither backend keeps the
 		// call in the loop — then the value's, in evaluation order.
 		h := hoister{in: in, scope: scope}
-		if s.Target != nil {
+		if s.Target != nil && !in.stableStoreOperands(s, scope) {
 			var target ast.Expression = s.Target
 			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
 				s.Target = rewritten
+				if h.blocked {
+					h.totalStoreIndex(s.Target)
+				}
 			}
 		}
 		h.walk(&s.Value)

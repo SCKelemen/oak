@@ -108,6 +108,9 @@ func (tc *TypeChecker) registerAbstractTypes() {
 		underlying := tc.abstractTypes[fresh]
 		if def, isADT := tc.adtTypes[underlying]; isADT {
 			tc.adtTypes[fresh] = def
+			// Sealing changes which constructors the importer may name. The
+			// represented payloads still carry the same borrows as the source.
+			tc.adtPayloadTypes[fresh] = tc.adtPayloadTypes[underlying]
 			continue
 		}
 		if named, ok := tc.env.GetType(underlying); ok {

@@ -1,0 +1,189 @@
+// Cuckoo filter. Composed into package probabilistic/filters by source.go.
+//
+// Fan, Andersen, Kaminsky and Mitzenmacher, "Cuckoo Filter: Practically
+// Better Than Bloom", CoNEXT 2014. Buckets hold four 16-bit fingerprints
+// packed into one 64-bit word (section 5.1, "semi-sorting" is not used), so
+// a lookup reads two words and compares all four lanes at once with SWAR
+// arithmetic. Partial-key cuckoo hashing (section 3.1): the alternate
+// bucket is i xor hash(fingerprint), so an entry can be relocated knowing
+// only its fingerprint, and the map is an involution on bucket indices.
+// The bucket count is a power of two. A fingerprint is never zero; zero is
+// the empty lane.
+//
+// Storage is `buckets + 1` words: the buckets, then one stash word. When an
+// insertion runs out of kicks the fingerprint left homeless is kept in the
+// stash together with one of its two buckets (the victim cache of the
+// reference implementation, github.com/efficient/cuckoofilter), so no
+// inserted entry is ever dropped. While the stash is occupied the filter is
+// full: `cuckoo_add` returns `.Full` and changes nothing.
+//
+// Eviction is deterministic: the lane to evict comes from a linear
+// congruential sequence started at the key's mixed hash, so the same
+// operations under the same seed produce the same storage.
+//
+// Expected false-positive rate: at most 2 b / 2^f = 8 / 65535 for b = 4
+// lanes and f = 16 bits (section 5.1), about 1.2e-4 at any load; stated and
+// measured, not proved. Up to 95% of the lanes fill before the first stash
+// use with 500 kicks (section 5.1, table 2).
+//
+// `cuckoo_remove` requires that the key was added and not yet removed
+// (section 3.3): removing a key that only collides with a stored
+// fingerprint deletes some other key's entry. Adding one key more than
+// eight times fills both of its buckets.
+
+pub Cuckoo: type = struct { buckets: u32, kicks: u32, seed: u64 }
+
+pub CUCKOO_MAX_BUCKETS: u32 = 0x40000000
+pub CUCKOO_DEFAULT_KICKS: u32 = 500
+CUCKOO_LANES: u64 = 0x0001000100010001
+CUCKOO_HIGHS: u64 = 0x8000800080008000
+
+pub cuckoo_valid: (cfg: Cuckoo): Bool = cfg.buckets > u32(0) && cfg.buckets <= CUCKOO_MAX_BUCKETS && (cfg.buckets & (cfg.buckets - u32(1))) == u32(0) && cfg.kicks <= u32(65535)
+
+// cuckoo_words: the storage length the configuration needs.
+pub cuckoo_words: (cfg: Cuckoo): u32 = cfg.buckets + u32(1)
+
+// cuckoo_sized: the smallest power-of-two bucket count that holds `keys`
+// entries at 95% load (243/256), with the default kick budget.
+pub cuckoo_sized: (keys: u32, seed: u64): Result[Cuckoo, Error] {
+  buckets: u64 = u64(1)
+  while ((buckets * u64(4) * u64(243)) >> u64(8)) < u64(keys) {
+    buckets = buckets << u64(1)
+  }
+  buckets > u64(CUCKOO_MAX_BUCKETS) ? { .Err(.InvalidConfig) } | {
+    .Ok(Cuckoo { buckets: u32_trunc_u64(buckets), kicks: CUCKOO_DEFAULT_KICKS, seed: seed })
+  }
+}
+
+// cuckoo_fingerprint: sixteen bits of the mixed hash mapped onto 1..65535
+// by multiply-shift, so the result is never the empty lane.
+pub cuckoo_fingerprint: (h: u64): u64 = (((h & u64(65535)) * u64(65535)) >> u64(16)) + u64(1)
+
+// cuckoo_home: the first candidate bucket.
+pub cuckoo_home: (cfg: Cuckoo, h: u64): u32 = u32_trunc_u64(h >> u64(32)) & (cfg.buckets - u32(1))
+
+// cuckoo_alt: the other candidate bucket of a fingerprint held in `index`
+// (section 3.1, equation 1). cuckoo_alt(cuckoo_alt(i, f), f) == i for every
+// i below the bucket count.
+pub cuckoo_alt: (cfg: Cuckoo, index: u32, fp: u64): u32 = (index ^ u32_trunc_u64((fp * u64(0x5BD1E9955BD1E995)) >> u64(32))) & (cfg.buckets - u32(1))
+
+// cuckoo_match: nonzero exactly when one of the four lanes equals `fp`
+// (the classic zero-lane test on bucket xor fp-in-every-lane).
+pub cuckoo_match: (bucket: u64, fp: u64): u64 {
+  x: u64 = bucket ^ (fp * CUCKOO_LANES)
+  (x - CUCKOO_LANES) & (x ^ u64(0xFFFFFFFFFFFFFFFF)) & CUCKOO_HIGHS
+}
+
+// cuckoo_lane: the lowest lane of `bucket` equal to `fp` as a shift count
+// (0, 16, 32, 48), or 64 when there is none. An empty lane is fp == 0.
+pub cuckoo_lane: (bucket: u64, fp: u64): u64 =
+  (bucket & u64(65535)) == fp ? u64(0) |
+  ((bucket >> u64(16)) & u64(65535)) == fp ? u64(16) |
+  ((bucket >> u64(32)) & u64(65535)) == fp ? u64(32) |
+  (bucket >> u64(48)) == fp ? u64(48) | u64(64)
+
+// cuckoo_place stores `fp`, one of whose buckets is `index`: in that bucket,
+// else in the alternate, else by evicting up to `kicks` entries to their
+// alternates, else in the stash. The caller has checked that the stash is
+// empty, so the entry is always stored. True when it went into a bucket.
+cuckoo_place: (storage: [*]u64, cfg: Cuckoo, fp: u64, index: u32, chooser: u64): Bool {
+  first: u64 = storage[index]
+  lane: u64 = cuckoo_lane(first, u64(0))
+  lane < u64(64) ? {
+    storage[index] = first | (fp << lane)
+    true
+  } | {
+    at: u32 = cuckoo_alt(cfg, index, fp)
+    second: u64 = storage[at]
+    lane = cuckoo_lane(second, u64(0))
+    lane < u64(64) ? {
+      storage[at] = second | (fp << lane)
+      true
+    } | {
+      held: u64 = fp
+      e: u64 = chooser
+      n: u32 = u32(0)
+      placed: Bool = false
+      while n < cfg.kicks && !placed {
+        e = e * u64(6364136223846793005) + u64(1442695040888963407)
+        out: u64 = (e >> u64(62)) << u64(4)
+        bucket: u64 = storage[at]
+        evicted: u64 = (bucket >> out) & u64(65535)
+        storage[at] = (bucket ^ (evicted << out)) | (held << out)
+        held = evicted
+        at = cuckoo_alt(cfg, at, held)
+        next: u64 = storage[at]
+        free: u64 = cuckoo_lane(next, u64(0))
+        free < u64(64) ? {
+          storage[at] = next | (held << free)
+          placed = true
+        }
+        n = n + u32(1)
+      }
+      !placed ? { storage[cfg.buckets] = held | (u64(at) << u64(16)) }
+      placed
+    }
+  }
+}
+
+// cuckoo_add stores the key's fingerprint. `.Ok(true)`: stored in a bucket.
+// `.Ok(false)`: stored, but only by putting an evicted fingerprint in the
+// stash; the filter is now full. `.Full`: the stash is occupied and nothing
+// was changed.
+pub cuckoo_add: (storage: [*]u64, cfg: Cuckoo, hash: u64): Result[Bool, Error] {
+  !cuckoo_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cuckoo_words(cfg) ? { .Err(.StorageTooSmall) } |
+  storage[cfg.buckets] != u64(0) ? { .Err(.Full) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    .Ok(cuckoo_place(storage, cfg, cuckoo_fingerprint(h), cuckoo_home(cfg, h), h))
+  }
+}
+
+pub cuckoo_contains: (storage: []u64, cfg: Cuckoo, hash: u64): Result[Bool, Error] {
+  !cuckoo_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cuckoo_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    fp: u64 = cuckoo_fingerprint(h)
+    home: u32 = cuckoo_home(cfg, h)
+    other: u32 = cuckoo_alt(cfg, home, fp)
+    in_bucket: u64 = cuckoo_match(storage[home], fp) | cuckoo_match(storage[other], fp)
+    stash: u64 = storage[cfg.buckets]
+    stash_at: u32 = u32_trunc_u64(stash >> u64(16))
+    .Ok(in_bucket != u64(0) || ((stash & u64(65535)) == fp && (stash_at == home || stash_at == other)))
+  }
+}
+
+// cuckoo_remove deletes one copy of the key's fingerprint from its two
+// buckets or the stash, then moves a stashed fingerprint back into the
+// table if there is one. `.NotPresent` (nothing changed) when no copy is
+// stored. Precondition for correctness: the key was added.
+pub cuckoo_remove: (storage: [*]u64, cfg: Cuckoo, hash: u64): Result[Bool, Error] {
+  !cuckoo_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cuckoo_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    fp: u64 = cuckoo_fingerprint(h)
+    home: u32 = cuckoo_home(cfg, h)
+    other: u32 = cuckoo_alt(cfg, home, fp)
+    stash: u64 = storage[cfg.buckets]
+    stash_at: u32 = u32_trunc_u64(stash >> u64(16))
+    first: u64 = storage[home]
+    second: u64 = storage[other]
+    lane1: u64 = cuckoo_lane(first, fp)
+    lane2: u64 = cuckoo_lane(second, fp)
+    lane1 < u64(64) || lane2 < u64(64) ? {
+      lane1 < u64(64) ? { storage[home] = first ^ (fp << lane1) } | { storage[other] = second ^ (fp << lane2) }
+      stash != u64(0) ? {
+        storage[cfg.buckets] = u64(0)
+        cuckoo_place(storage, cfg, stash & u64(65535), stash_at, mix64(stash ^ cfg.seed))
+      }
+      .Ok(true)
+    } | (stash & u64(65535)) == fp && (stash_at == home || stash_at == other) ? {
+      storage[cfg.buckets] = u64(0)
+      .Ok(true)
+    } | { .Err(.NotPresent) }
+  }
+}
+
+pub cuckoo_reset: (storage: [*]u64, cfg: Cuckoo): Result[u32, Error] {
+  !cuckoo_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cuckoo_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    words_reset(storage, cuckoo_words(cfg))
+    .Ok(cuckoo_words(cfg))
+  }
+}
