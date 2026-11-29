@@ -1053,10 +1053,30 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `ctx_contains`), `causal_frontier_join_into`, `ctx_compact` and the
   counting passes `gset_union_count`, `lwwset_union_count`,
   `dots_join_count`. Four packing facts about dots are `bv_decide` facts
-  and carry its native-checker axioms. Not over the extraction: the
-  in-place mutators and `dots_apply_delta`, the validity checkers (the
-  theorems assume validity as propositions), and the bounded counter's
-  invariant (`CrdtBoundedLaws.lean`, a hand model).
+  and carry its native-checker axioms.
+  `Oak/Stdlib/CrdtMutatorRefinement.lean` adds, by the same method:
+  `gset_valid_spec`, `lwwset_valid_spec`, `dots_valid_spec` — for span
+  lengths below `2^32` and fuel above the lengths, the extracted validity
+  check returns `true` exactly when the validity proposition holds
+  (`GSetValid`, `LwwValid`, and `DotsChecked`: `DotsValid` with every
+  entry's dot observed), and `gset_merge_checked`, `lwwset_merge_checked`,
+  `dots_merge_checked` — the merge theorems with the check's result as
+  the hypothesis; `gset_add_spec` and `lwwset_touch_spec` (`lwwset_add`,
+  `lwwset_remove`) — on a valid set with fuel above its count, every
+  outcome of the mutator: unchanged or updated in place, `Err(.Full)` with
+  nothing written, or inserted in order, the live prefix being `gsetUnion`
+  or `lwwUnion` of the old set and the one-element delta, with
+  `gset_add_shape`, `lwwset_touch_shape`, `lwwset_touch_invalid` for the
+  refused calls; `gset_add_refines`, `lwwset_add_refines`,
+  `lwwset_remove_refines` — the result is the model's join with the
+  delta; `gset_add_eq_merge_delta`, `lwwset_touch_eq_merge_delta` — a
+  successful extracted merge of the old set with the delta leaves the
+  same live storage as the mutator. The loop proofs cover
+  `gset_lower_span`, `lwwset_lower_span`, `words_shift_up` (window and
+  write-back) and the shift loop of `lwwset_touch`. Not over the
+  extraction: `ctx_add`, `dots_assign`, `dots_clear` and
+  `dots_apply_delta`, and the bounded counter's invariant
+  (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
