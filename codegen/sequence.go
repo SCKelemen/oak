@@ -971,6 +971,8 @@ func checkedTypeExpression(typ typechecker.Type) (ast.Expression, bool) {
 	switch t := typ.(type) {
 	case *typechecker.PrimitiveType:
 		return &ast.Identifier{Value: t.Name}, true
+	case *typechecker.SimdType, *typechecker.CType:
+		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.AtomicType:
 		carrier, ok := checkedTypeExpression(t.Element)
 		if !ok {
