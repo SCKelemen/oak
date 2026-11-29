@@ -43,6 +43,7 @@ compiled twice: at `-O2`, the convention of this tree's benchmarks, and at
 | `sched/pick_c_ceiling` | one pick | the same bounded-preemption loop written directly in C over the same tape |
 | `sched/schedules_2x6_bound2` | one schedule | exhaustive enumeration of two six-step threads with at most two preemptions (62 schedules) |
 | `linearizable/N_ops` | one history | the checker on a linearizable counter history of N overlapping operations |
+| `keyed/60_ops_*` | one history | sixty register operations on six keys, fifty-four writes open at once, checked key by key (`linearizable_per_key`) and whole against the product model; the checksum is the search steps with the verdict above bit 40 |
 
 Process-isolated case throughput is the runner's and is measured by
 `go test ./testrunner -run '^$' -bench Campaign`.

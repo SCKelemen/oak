@@ -3486,8 +3486,10 @@ Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
 `net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
 `sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
 `explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
-`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
-`linearizable`, `check_linearizable`, `witness_valid`.
+`history_init`, `invoke`, `invoke_key`, `respond`, `respond_failed`,
+`history_add`, `settled`, `completed`; `Linearizer`, `linearizable`,
+`check_linearizable`, `linearizable_per_key`, `check_linearizable_per_key`,
+`witness_valid`.
 
 `testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
 `replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
@@ -3530,6 +3532,8 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
 | Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
 | double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
+| a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
@@ -3544,7 +3548,9 @@ depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
   draws keep their value.
 - Atomics cannot be intercepted, so schedule exploration runs step-machine
   transcriptions; the real code runs under `stress`.
-- A history holds 64 operations and a model state is one `u64`.
+- A history holds 64 operations, keyed or not, and a model state is one
+  `u64`. `linearizable_per_key` makes a keyed history cheap to decide; it
+  does not make the record larger.
 - The network's next-event scan is linear in the slots in use.
 - `law_*` and `check_agree` take pure functions over scalars and named
   types; laws over storage compute both sides and call `check_equal`.
