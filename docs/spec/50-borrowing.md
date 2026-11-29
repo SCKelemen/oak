@@ -431,6 +431,21 @@ well-formed whenever the argument's borrow was: the result is bound no
 deeper than the caller's scope and its owner is the argument's owner.
 Subslices carry the region-coordinate translation of section 7 unchanged.
 
+A region signature must account for every view or span that its parameter
+or result can store. Type arguments are resolved in the scope of each
+application. For example, a payload of type `Box[Box[T]]` carries the
+descriptor stored in `T` through both boxes. An array of views inside a
+generic payload still needs a destination lifetime. A separate tracked
+view in the same record cannot satisfy that obligation.
+
+The current checker represents each borrow by a finite field path. It
+declines recursive shapes with unbounded borrowed paths and stops after
+65,536 visits in a single path enumeration. An incomplete enumeration
+cannot authorize a region signature. `Oak.BorrowPathCoverage.paths_exact`
+establishes completeness for successful enumerations in the finite shape
+model. `paths_substitute` proves that looking up an argument in its
+application environment agrees with substituting it throughout the payload.
+
 ### Increments
 
 All the increments below are implemented; the list records the order

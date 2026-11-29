@@ -514,6 +514,7 @@ func (t *FunctionType) Equals(other Type) bool {
 
 // TypeChecker performs type checking on AST nodes
 type TypeChecker struct {
+	returnPlaces map[*TypeScheme]ast.Expression
 	// indexDecisionHook, when set (tests), observes every extent decision
 	// indexUnder makes: the live facts, the index, the container, its
 	// type, and the verdict — what typechecker/extents_refinement_test.go
@@ -3944,6 +3945,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	if stmt == nil || stmt.Target == nil {
 		return
 	}
+	stmt.Target.Left = tc.resolveReturnPlace(stmt.Target.Left)
 	seqType := tc.checkExpression(stmt.Target.Left)
 	if seqType == nil {
 		return
@@ -4364,6 +4366,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
+	expr.CheckedTypeName = ""
 	if expr.Extension != nil {
 		tc.addError(expr, "extensible record syntax is a type constraint, not a record value")
 		return nil
@@ -4509,6 +4512,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		if !valid {
 			return nil
 		}
+		expr.CheckedTypeName = expectedRecord.Name
 		return expectedRecord
 	}
 
@@ -4521,6 +4525,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	expr.Left = tc.resolveReturnPlace(expr.Left)
 	if expr.TypeForm == ast.IndexGenericType {
 		tc.addError(expr, "type application %s cannot be used as a value", expr)
 		return nil
@@ -4621,6 +4626,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 }
 
 func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
+	expr.Seq = tc.resolveReturnPlace(expr.Seq)
 	seqType := tc.checkExpression(expr.Seq)
 	if seqType == nil {
 		return nil
@@ -4863,7 +4869,18 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 	} else {
 		// Type inference from initializer (HM-style)
 		if stmt.Value != nil {
-			inferredType := tc.checkExpression(stmt.Value)
+			if stmt.ReturnPlace {
+				stmt.Value = tc.resolveReturnPlace(stmt.Value)
+			}
+			inferredType := tc.checkReturnOperandInitializer(stmt)
+			var originalPlace ast.Expression
+			if stmt.ReturnPlace && ownedReturnPlace(stmt.Value, inferredType) {
+				originalPlace = stmt.Value
+				stmt.Value = returnPlaceEvaluation(stmt.Token, originalPlace)
+				stmt.ReturnPlace = false
+				stmt.Type = &ast.Identifier{Token: stmt.Token, Value: "i32"}
+				inferredType = tc.checkExpression(stmt.Value, &PrimitiveType{Name: "i32"})
+			}
 			if inferredType != nil {
 				if accessor, unresolved := inferredType.(*FieldAccessorType); unresolved {
 					tc.addError(stmt.Value, "field accessor .%s needs an explicit function type or a contextual function argument", accessor.Field)
@@ -4879,6 +4896,12 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
+				if originalPlace != nil {
+					if tc.returnPlaces == nil {
+						tc.returnPlaces = make(map[*TypeScheme]ast.Expression)
+					}
+					tc.returnPlaces[scheme] = originalPlace
+				}
 			}
 		} else {
 			tc.addError(stmt.Name, "variable %s: no type annotation and no initializer", stmt.Name.Value)

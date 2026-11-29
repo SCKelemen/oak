@@ -5011,12 +5011,14 @@ func (cg *CodeGenerator) emitArrayInitializer(expr *ast.ArrayLiteral, tc *typech
 
 // emitRecordLiteral emits a record literal
 func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechecker.TypeChecker) {
-	// C99 designated initializers in declaration order (deterministic
-	// output; layout-significant order is the struct's own).
+	// A named record needs a C99 compound literal when used as an
+	// expression, including when Oak inferred its name from context.
+	name := expr.CheckedTypeName
 	if expr.TypeName != nil {
-		// Typed construction is a compound literal usable in any
-		// expression position: ((oak_Point){ .x = ..., .y = ... }).
-		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(expr.TypeName.Value)))
+		name = expr.TypeName.Value
+	}
+	if name != "" {
+		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(name)))
 	}
 	cg.output.WriteString("{ ")
 	first := true
@@ -5029,7 +5031,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		first = false
 	}
 	cg.output.WriteString(" }")
-	if expr.TypeName != nil {
+	if name != "" {
 		cg.output.WriteString(")")
 	}
 }
