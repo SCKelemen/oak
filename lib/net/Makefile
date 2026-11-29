@@ -37,6 +37,7 @@ generate:
 	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
 
 test: oakcurl fuzz-http fuzz-net
+	"$(OAK)" test --fuzz '^FuzzTextPatterns$$' --seed 42 --runs 1000 ../../examples/networking
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
@@ -45,3 +46,9 @@ test: oakcurl fuzz-http fuzz-net
 	"$(OAK)" test --seed 42 --runs 100 ../../cmd/oakcurl
 	python3 tools/mutations.py "$(OAK)"
 	cd native && OAK="$(OAK)" OAKCURL="$(dir $(abspath $(OAK)))oakcurl" go test -tags=integration -count=1 -v
+
+.PHONY: formal
+formal:
+	go test -C ../.. ./compiler -run '^(TestLeanNetTextExtract|TestLeanStdlibExtract)$$/^(net|regex|path|url)$$' -count=1
+	cd ../../spec/lean && lake build Oak.Stdlib.NetTextLaws
+	python3 tools/check_dispatch.py

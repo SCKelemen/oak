@@ -138,3 +138,19 @@ main: (): i32 {
 		}
 	}
 }
+
+func TestInlineCapturesGlobalBeforeHelperWritesIt(t *testing.T) {
+	const source = `
+counter: u32 = 5
+sum: (saved: u32): u32 {
+  counter = counter + 1
+  saved + counter
+}
+main: (): i32 = i32_bits_u32(sum(counter))
+`
+	comp := New().WithSource("global_arg.oak", source)
+	_, code, abnormal := buildAndRunFrom(t, "global_arg", comp)
+	if abnormal || code != 11 {
+		t.Fatalf("C helper argument: exit %d, abnormal %v, want 11", code, abnormal)
+	}
+}

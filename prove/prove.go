@@ -53,6 +53,8 @@ type Result struct {
 	// readings of a protocol differ, not that the program is wrong — and
 	// do not decide `oak prove`'s exit status.
 	Advisory bool
+	// Invariant rows quantify over reachable protocol states.
+	Invariant bool
 	// Detail says how the status was reached: the number of cases decided,
 	// the counterexample, or why the deciders do not apply.
 	Detail string
@@ -116,24 +118,19 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if len(theorems) == 0 && liveness == 0 {
 		return nil, nil
 	}
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if e, isErr := evaluated.(*object.Error); isErr {
-			return nil, fmt.Errorf("prove: loading the program in the interpreter: %s", e.Message)
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return nil, fmt.Errorf("prove: loading the program in the interpreter: %w", err)
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return nil, err
 	}
 	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
 	// Each theorem is prepared in order (its domains through the checker
 	// and the interpreter), then decided — the enumeration or the bit-level
 	// rung — on a worker per CPU, since deciding reads shared state only.
-	// A theorem body that assigns a global keeps the whole file sequential.
+	// A proof reads immutable globals. Access to unquantified package state fails closed.
 	preps := make([]prepared, len(theorems))
 	for i, theorem := range theorems {
 		preps[i] = prepare(env, model.TypeChecker, functions, decls, theorem, cases, deferred)
@@ -143,7 +140,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if workers > len(theorems) {
 		workers = len(theorems)
 	}
-	if workers < 2 || writesGlobals(theorems, functions) {
+	if workers < 2 {
 		for i := range preps {
 			results[i] = preps[i].run(model.TypeChecker, decls, functions)
 		}
@@ -167,9 +164,13 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	}
 	// A protocol's `eventually` entries are decided over its reachable
 	// states (prove/liveness.go), after the theorems.
-	results = summarizeInvariants(results)
-	results = summarizeExclusivity(results)
-	results = exploreInvariants(results, model, env, cases)
+	candidates := invariantCandidates(model.Tree)
+	results = summarizeInvariants(results, functions, candidates)
+	results = summarizeExclusivity(results, functions)
+	results = exploreInvariants(results, model, env, cases, candidates, functions)
+	for i := range results {
+		results[i].Invariant = candidates[results[i].Name] != nil
+	}
 	return append(results, protocolLiveness(model, env, cases)...), nil
 }
 
@@ -178,7 +179,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 // <state>`: decided when every pair is disjoint — the first-line and the
 // every-line reading coincide — and refuted with the first overlapping
 // pair's counterexample otherwise. An open pair leaves the row open.
-func summarizeExclusivity(results []Result) []Result {
+func summarizeExclusivity(results []Result, functions map[string]*ast.FunctionStatement) []Result {
 	type group struct {
 		row     Result
 		pairs   int
@@ -188,18 +189,14 @@ func summarizeExclusivity(results []Result) []Result {
 	var order []string
 	var kept []Result
 	for _, r := range results {
-		marker := strings.Index(r.Name, compiler.ExclusivityMarker)
-		if marker < 0 {
+		fn := functions[r.Name]
+		if fn == nil || fn.ProtocolProof == nil || fn.ProtocolProof.Protocol == "" {
 			kept = append(kept, r)
 			continue
 		}
-		fields := strings.Split(r.Name[marker+len(compiler.ExclusivityMarker):], "__")
-		if len(fields) != 5 {
-			kept = append(kept, r)
-			continue
-		}
-		protocol, step, from, first, second := fields[0], fields[1], fields[2], fields[3], fields[4]
-		key := fmt.Sprintf("%s: guards of %s from %s", protocol, step, from)
+		pair := fn.ProtocolProof
+		first, second := pair.First, pair.Second
+		key := fmt.Sprintf("%s: guards of %s from %s", pair.Protocol, pair.Step, pair.State)
 		g, seen := groups[key]
 		if !seen {
 			g = &group{row: Result{Name: key, Status: Decided, Advisory: true}}
@@ -209,10 +206,10 @@ func summarizeExclusivity(results []Result) []Result {
 		g.pairs++
 		switch {
 		case r.Status == Refuted && !g.settled:
-			g.row = Result{Name: key, Status: Refuted, Advisory: true, Detail: fmt.Sprintf("lines %s and %s can both fire (%s): Oak takes line %s, the model checker explores both — the readings differ there", first, second, r.Detail, first)}
+			g.row = Result{Name: key, Status: Refuted, Advisory: true, Detail: fmt.Sprintf("lines %d and %d can both fire (%s): Oak takes line %d, the model checker explores both — the readings differ there", first, second, r.Detail, first)}
 			g.settled = true
 		case r.Status != Decided && r.Status != Proved && r.Status != Refuted && !g.settled && g.row.Status != Refuted:
-			g.row = Result{Name: key, Status: r.Status, Advisory: true, Detail: fmt.Sprintf("exclusivity of lines %s and %s undecided: %s", first, second, r.Detail)}
+			g.row = Result{Name: key, Status: r.Status, Advisory: true, Detail: fmt.Sprintf("exclusivity of lines %d and %d undecided: %s", first, second, r.Detail)}
 		}
 	}
 	for _, key := range order {
@@ -229,15 +226,18 @@ func summarizeExclusivity(results []Result) []Result {
 // candidate into the candidate's own row: an invariant is a claim about
 // the reachable states, not every state, so the candidate is reported by
 // its base and step obligations rather than as a universal statement.
-func summarizeInvariants(results []Result) []Result {
-	byName := map[string]Result{}
+func summarizeInvariants(results []Result, functions map[string]*ast.FunctionStatement, candidates map[string]*ast.ProtocolDeclaration) []Result {
+	obligations := make(map[string]Result)
 	for _, r := range results {
-		byName[r.Name] = r
+		fn := functions[r.Name]
+		if fn != nil && fn.ProtocolProof != nil && fn.ProtocolProof.Invariant != "" {
+			obligations[r.Name] = r
+		}
 	}
 	for i, r := range results {
-		base, hasBase := byName[r.Name+BaseSuffix]
-		step, hasStep := byName[r.Name+StepSuffix]
-		if !hasBase || !hasStep {
+		base, hasBase := obligations[r.Name+BaseSuffix]
+		step, hasStep := obligations[r.Name+StepSuffix]
+		if candidates[r.Name] == nil || !hasBase || !hasStep {
 			continue
 		}
 		switch {
@@ -254,198 +254,6 @@ func summarizeInvariants(results []Result) []Result {
 		}
 	}
 	return results
-}
-
-// domainSize is the number of values valuesOf would materialize for a
-// type, computed before any of them is built so a wide record or sum is
-// refused against the cases bound rather than enumerated. A refinement
-// counts exactly the base values its constructor admits (one pass over an
-// 8- or 16-bit base), so `Replica: type = u8 where value < u8(2)` is two
-// values, not 256. The reason is valuesOf's.
-func domainSize(tc *typechecker.TypeChecker, env *object.Environment, typ typechecker.Type) (int64, string) {
-	switch t := typ.(type) {
-	case *typechecker.BoolType:
-		return 2, ""
-	case *typechecker.PrimitiveType:
-		var base int64
-		switch t.Name {
-		case "u8", "i8":
-			base = 256
-		case "u16", "i16":
-			base = 65536
-		default:
-			return 0, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
-		}
-		if t.Refinement == "" {
-			return base, ""
-		}
-		values, reason := valuesOf(tc, env, typ)
-		if reason != "" {
-			return 0, reason
-		}
-		return int64(len(values)), ""
-	case *typechecker.ADTType:
-		variants, ok := tc.ADTVariants(t.Name)
-		if !ok {
-			return 0, fmt.Sprintf("%s is generic or unknown", t.Name)
-		}
-		var total int64
-		for _, variant := range variants {
-			if variant.Payload != nil {
-				if _, isUnit := variant.Payload.(*typechecker.UnitType); !isUnit {
-					n, reason := domainSize(tc, env, variant.Payload)
-					if reason != "" {
-						return 0, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, reason)
-					}
-					total += n
-					continue
-				}
-			}
-			total++
-		}
-		return total, ""
-	case *typechecker.RecordType:
-		if t.Name == "" {
-			return 0, "an anonymous record shape is not enumerated"
-		}
-		order, fields, ok := tc.RecordFields(t.Name)
-		if !ok {
-			return 0, fmt.Sprintf("%s is not a declared record", t.Name)
-		}
-		total := int64(1)
-		for _, field := range order {
-			n, reason := domainSize(tc, env, fields[field])
-			if reason != "" {
-				return 0, fmt.Sprintf("field %s: %s", field, reason)
-			}
-			total *= n
-			if total > 1<<40 {
-				return total, ""
-			}
-		}
-		return total, ""
-	}
-	return 0, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
-}
-
-// domain is the finite set of values a parameter type ranges over.
-type domain struct {
-	name   string
-	values []object.Object
-}
-
-// domainOf enumerates a parameter's type, or says why it cannot: `Bool`,
-// the 8- and 16-bit integers, payload-free sum types, and declared records
-// of those (the product of the field domains) are finite; anything else is
-// stated for Lean.
-func domainOf(tc *typechecker.TypeChecker, env *object.Environment, param *ast.FunctionParameter) (domain, string) {
-	typ := tc.ParseTypeExpression(param.Type)
-	if typ == nil {
-		return domain{}, fmt.Sprintf("parameter %s: %s does not resolve to a type", param.Name.Value, param.Type.String())
-	}
-	values, reason := valuesOf(tc, env, typ)
-	if reason != "" {
-		return domain{}, fmt.Sprintf("parameter %s: %s", param.Name.Value, reason)
-	}
-	return domain{name: param.Name.Value, values: values}, ""
-}
-
-func valuesOf(tc *typechecker.TypeChecker, env *object.Environment, typ typechecker.Type) ([]object.Object, string) {
-	switch t := typ.(type) {
-	case *typechecker.BoolType:
-		return []object.Object{evaluator.Bool(false), evaluator.Bool(true)}, ""
-	case *typechecker.PrimitiveType:
-		var base []object.Object
-		switch t.Name {
-		case "u8":
-			base = integers(0, 255)
-		case "i8":
-			base = integers(-128, 127)
-		case "u16":
-			base = integers(0, 65535)
-		case "i16":
-			base = integers(-32768, 32767)
-		default:
-			return nil, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
-		}
-		if t.Refinement == "" {
-			return base, ""
-		}
-		// A refinement's values: the base values its construction accepts.
-		construct, found := env.Get(t.Refinement)
-		if !found {
-			return nil, fmt.Sprintf("refinement %s is not loaded", t.Refinement)
-		}
-		var values []object.Object
-		for _, v := range base {
-			if _, failed := evaluator.Apply(construct, []object.Object{v}).(*object.Error); !failed {
-				values = append(values, v)
-			}
-		}
-		return values, ""
-	case *typechecker.ADTType:
-		variants, ok := tc.ADTVariants(t.Name)
-		if !ok {
-			return nil, fmt.Sprintf("%s is generic or unknown", t.Name)
-		}
-		// Every variant, and for a variant with a payload every payload
-		// value: a protocol's steps with their scalar payloads enumerate.
-		var values []object.Object
-		for _, variant := range variants {
-			if variant.Payload != nil {
-				if _, isUnit := variant.Payload.(*typechecker.UnitType); !isUnit {
-					payloads, reason := valuesOf(tc, env, variant.Payload)
-					if reason != "" {
-						return nil, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, reason)
-					}
-					for _, payload := range payloads {
-						values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name, Value: payload})
-					}
-					continue
-				}
-			}
-			values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name})
-		}
-		return values, ""
-	case *typechecker.RecordType:
-		if t.Name == "" {
-			return nil, "an anonymous record shape is not enumerated"
-		}
-		order, fields, ok := tc.RecordFields(t.Name)
-		if !ok {
-			return nil, fmt.Sprintf("%s is not a declared record", t.Name)
-		}
-		// The product of the field domains, one record per tuple.
-		values := []object.Object{&object.Record{Fields: map[string]object.Object{}}}
-		for _, field := range order {
-			fieldValues, reason := valuesOf(tc, env, fields[field])
-			if reason != "" {
-				return nil, fmt.Sprintf("field %s: %s", field, reason)
-			}
-			var next []object.Object
-			for _, partial := range values {
-				for _, value := range fieldValues {
-					record := &object.Record{Fields: map[string]object.Object{}}
-					for k, v := range partial.(*object.Record).Fields {
-						record.Fields[k] = v
-					}
-					record.Fields[field] = value
-					next = append(next, record)
-				}
-			}
-			values = next
-		}
-		return values, ""
-	}
-	return nil, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
-}
-
-func integers(low, high int64) []object.Object {
-	values := make([]object.Object, 0, high-low+1)
-	for v := low; v <= high; v++ {
-		values = append(values, &object.Integer{Value: v})
-	}
-	return values
 }
 
 // decide runs the exhaustive decider on one theorem.
@@ -478,27 +286,37 @@ func prepare(env *object.Environment, tc *typechecker.TypeChecker, functions map
 		return p
 	}
 	p.fn = fn
+	space := newFiniteDomains(tc, env)
+	types := make([]typechecker.Type, 0, len(theorem.Parameters))
 	for _, param := range theorem.Parameters {
-		// Size before materializing: a payload record of two u8 fields is
-		// 65536 values, and the product of several is refused here rather
-		// than built.
-		if typ := tc.ParseTypeExpression(param.Type); typ != nil {
-			if size, reason := domainSize(tc, env, typ); reason == "" && int64(p.total)*size > int64(cases) {
-				p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
-				return p
-			}
-		}
-		d, reason := domainOf(tc, env, param)
-		if reason != "" {
-			p.open = &Result{Name: name, Status: Open, Detail: reason + "; stated for Lean"}
+		typ := tc.ParseTypeExpression(param.Type)
+		if typ == nil {
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s does not resolve to a type; stated for Lean", param.Name.Value, param.Type.String())}
 			return p
 		}
-		p.domains = append(p.domains, d)
-		p.total *= len(d.values)
-		if p.total > cases {
+		size, reason := space.size(typ)
+		if reason != "" {
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
+			return p
+		}
+		if size == 0 {
+			p.settled = &Result{Name: name, Status: Decided, Detail: "all 0 cases"}
+			return p
+		}
+		if size > int64(cases/p.total) {
 			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
 			return p
 		}
+		p.total *= int(size)
+		types = append(types, typ)
+	}
+	for i, typ := range types {
+		values, reason := space.values(typ)
+		if reason != "" {
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", theorem.Parameters[i].Name.Value, reason)}
+			return p
+		}
+		p.domains = append(p.domains, domain{name: theorem.Parameters[i].Name.Value, values: values})
 	}
 	p.heavy = loopHeavy(theorem, functions)
 	return p
@@ -544,75 +362,6 @@ func decide(env *object.Environment, tc *typechecker.TypeChecker, functions map[
 	return prepare(env, tc, functions, decls, theorem, cases, deferred).run(tc, decls, functions)
 }
 
-// writesGlobals reports whether any theorem, or a function its body names,
-// assigns to a name the function does not declare itself — a write to the
-// shared program state, which forbids deciding theorems in parallel. The
-// callee set is the same over-approximation loopHeavy uses (every function
-// whose name occurs in the text), and any identifier in an indexed
-// assignment's target counts as its base.
-func writesGlobals(theorems []*ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
-	checked := map[string]bool{}
-	var check func(fn *ast.FunctionStatement) bool
-	check = func(fn *ast.FunctionStatement) bool {
-		if fn == nil || fn.Name == nil || fn.Body == nil || checked[fn.Name.Value] {
-			return false
-		}
-		checked[fn.Name.Value] = true
-		locals := map[string]bool{}
-		for _, param := range fn.Parameters {
-			if param != nil && param.Name != nil {
-				locals[param.Name.Value] = true
-			}
-		}
-		if fn.Receiver != nil && fn.Receiver.Name != nil {
-			locals[fn.Receiver.Name.Value] = true
-		}
-		walkAST(fn.Body, func(n ast.Node) {
-			switch d := n.(type) {
-			case *ast.VariableDeclaration:
-				if d.Name != nil {
-					locals[d.Name.Value] = true
-				}
-			case *ast.BindingPattern:
-				if d.Name != nil {
-					locals[d.Name.Value] = true
-				}
-			}
-		})
-		writes := false
-		walkAST(fn.Body, func(n ast.Node) {
-			switch a := n.(type) {
-			case *ast.AssignmentStatement:
-				if a.Name != nil && !locals[a.Name.Value] {
-					writes = true
-				}
-			case *ast.IndexAssignmentStatement:
-				walkAST(a.Target, func(m ast.Node) {
-					if id, isIdent := m.(*ast.Identifier); isIdent && !locals[id.Value] {
-						writes = true
-					}
-				})
-			}
-		})
-		if writes {
-			return true
-		}
-		text := fn.Body.String()
-		for name, callee := range functions {
-			if !checked[name] && strings.Contains(text, name) && check(callee) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, theorem := range theorems {
-		if check(theorem) {
-			return true
-		}
-	}
-	return false
-}
-
 // walkAST visits every node under root in depth-first order, by reflection
 // over the node structs' exported fields (pointers, interfaces and slices
 // of nodes); tokens and trivia are not nodes and are skipped.
@@ -650,6 +399,11 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
 			walkValue(v.Index(i), visit)
+		}
+	case reflect.Map:
+		entries := v.MapRange()
+		for entries.Next() {
+			walkValue(entries.Value(), visit)
 		}
 	}
 }
@@ -726,7 +480,7 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 	if !deferred {
 		return blastOr(tc, decls, theorem, functions, open)
 	}
-	stated, callees, guards, reason := forDecider(tc, theorem, functions)
+	stated, callees, guards, reason := forDecider(tc, theorem, functions, decls)
 	if reason != "" {
 		return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + reason + ")"}
 	}
@@ -930,28 +684,23 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if cases <= 0 {
 		cases = DefaultCases
 	}
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if _, isErr := evaluated.(*object.Error); isErr {
-			return Result{}, false
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return Result{}, false
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	var theorem *ast.FunctionStatement
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-			if fn.Theorem && fn.Name.Value == name {
-				theorem = fn
-			}
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return Result{}, false
 	}
-	if theorem == nil {
+	theorem := functions[name]
+	if theorem == nil || !theorem.Theorem {
 		return Result{}, false
 	}
 	p := prepare(env, model.TypeChecker, functions, declarationsOf(model.Tree.Root, model.TypeChecker), theorem, cases, false)
-	if p.settled != nil || p.open != nil {
+	if p.settled != nil {
+		return *p.settled, p.settled.Status == Decided
+	}
+	if p.open != nil {
 		return Result{}, false
 	}
 	return enumerate(p.name, p.fn, p.domains, p.total), true
@@ -972,7 +721,7 @@ func GoSyntax(model *compiler.SemanticModel, name string) ([]uint32, bool) {
 // exhaustive decider does not reach, and keeps the given open result when
 // the decider does not apply either.
 func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, open Result) Result {
-	stated, callees, guards, reason := forDecider(tc, theorem, functions)
+	stated, callees, guards, reason := forDecider(tc, theorem, functions, decls)
 	if reason != "" {
 		return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + reason + ")"}
 	}
@@ -994,7 +743,13 @@ func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.F
 // parameter or return type of a callee is its base, and each refinement
 // is handed over as a guard so a construction in a body is a trap
 // obligation. reason is set when a predicate cannot be restated.
-func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, string) {
+func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, decls asm.Declarations) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, string) {
+	refinements := tc.Refinements()
+	if len(refinements) == 0 {
+		// With no refinement annotations, the original checked declarations
+		// already have the representation used by all read-only lowerings.
+		return theorem, functions, nil, ""
+	}
 	baseOf := func(typ ast.Expression) (ast.Expression, string, bool) {
 		ident, isIdent := typ.(*ast.Identifier)
 		if !isIdent {
@@ -1041,6 +796,15 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		}
 		return out, refined
 	}
+	callees := make(map[string]*ast.FunctionStatement, len(functions))
+	for name, fn := range functions {
+		callees[name], _ = retype(fn)
+	}
+	guards := map[string]asm.Guard{}
+	for _, name := range refinements {
+		base, predicate, _ := tc.Refinement(name)
+		guards[name] = asm.Guard{Base: &ast.Identifier{Value: base}, Predicate: predicate}
+	}
 	stated, refined := retype(theorem)
 	body := stated.Body
 	for i := len(refined) - 1; i >= 0; i-- {
@@ -1052,6 +816,12 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		if !ok {
 			return nil, nil, nil, fmt.Sprintf("the predicate of %s cannot be stated over %s", refined[i], param.Name.Value)
 		}
+		membership := *stated
+		membership.Parameters = []*ast.FunctionParameter{stated.Parameters[i]}
+		membership.Body = hypothesis
+		if !asm.TotalPredicate(&membership, callees, guards, decls) {
+			return nil, nil, nil, fmt.Sprintf("the bit-level decider cannot establish total membership for %s", refined[i])
+		}
 		body = underHypothesis(theorem.Token, hypothesis, body)
 	}
 	if body != stated.Body {
@@ -1060,15 +830,6 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 			stated = &clone
 		}
 		stated.Body = body
-	}
-	callees := make(map[string]*ast.FunctionStatement, len(functions))
-	for name, fn := range functions {
-		callees[name], _ = retype(fn)
-	}
-	guards := map[string]asm.Guard{}
-	for _, name := range tc.Refinements() {
-		base, predicate, _ := tc.Refinement(name)
-		guards[name] = asm.Guard{Base: &ast.Identifier{Value: base}, Predicate: predicate}
 	}
 	return stated, callees, guards, ""
 }
@@ -1100,24 +861,9 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 	return decls
 }
 
-// underHypothesis states `!hypothesis || body`. A block body keeps its
-// statements and takes the disjunction on its final expression, so the
-// decider still sees the locals before the claim.
+// The hypothesis short-circuits the entire body, including its local
+// initializers and assertions on values outside the parameter's domain.
 func underHypothesis(tok token.Token, hypothesis, body ast.Expression) ast.Expression {
-	if block, isBlock := body.(*ast.BlockExpression); isBlock && block.Block != nil && len(block.Block.Statements) > 0 {
-		last := len(block.Block.Statements) - 1
-		if final, isExpr := block.Block.Statements[last].(*ast.ExpressionStatement); isExpr {
-			statements := append([]ast.Statement(nil), block.Block.Statements...)
-			finalClone := *final
-			finalClone.Expression = underHypothesis(tok, hypothesis, final.Expression)
-			statements[last] = &finalClone
-			inner := *block.Block
-			inner.Statements = statements
-			outer := *block
-			outer.Block = &inner
-			return &outer
-		}
-	}
 	return &ast.InfixExpression{Token: tok, Operator: "||",
 		Left:  &ast.PrefixExpression{Token: tok, Operator: "!", Right: hypothesis},
 		Right: body}

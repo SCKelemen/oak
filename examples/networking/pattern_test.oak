@@ -1,0 +1,73 @@
+package main
+
+import(testing)
+import("glob")
+import("regex")
+
+TestPathGlob: (): () {
+  deep: Bool = glob.matches("src/**/*.oak", "src/net/http.oak") ? | .Ok(b) => b | .Err(e) => false
+  direct: Bool = glob.matches("src/*.oak", "src/net/http.oak") ? | .Ok(b) => b | .Err(e) => true
+  invalid: Bool = glob.matches("[", "x") ? | .Ok(b) => false | .Err(e) => true
+  tail_bad: Bool = glob.matches("missing/[", "other/x") ? | .Err(.BadPattern) => true | _ => false
+  short_bad: Bool = glob.matches("short/[", "short") ? | .Err(.BadPattern) => true | _ => false
+  test_check(deep && !direct && invalid && tail_bad && short_bad, u32(230))
+}
+regex_case: (pattern: regex.Pattern): Result[Bool, regex.Error] {
+  yes: Bool = try regex.matches(pattern, "xx café42!")
+  first: regex.Search = try regex.find(pattern, "xx café42!")
+  missing: regex.Search = try regex.find(pattern, "none")
+  range_ok: Bool = first ? | .Found(r) => r.start == u32(3) && r.end == u32(10) | .Missing => false
+  absent: Bool = missing ? | .Missing => true | .Found(r) => false
+  .Ok(yes && range_ok && absent)
+}
+TestCompiledRegex: (): () {
+  regex.compile("café[0-9]+") ? | .Err(e) => { test_check(false, u32(231)) } | .Ok(p) => {
+    ok: Bool = regex_case(p) ? | .Ok(b) => b | .Err(e) => false
+    regex.close(p)
+    stale: Bool = regex.matches(p, "") ? | .Err(.Closed) => true | _ => false
+    regex.close(p)
+    test_check(ok && stale, u32(232))
+  }
+  malformed: Bool = regex.compile("(") ? | .Err(.InvalidPattern) => true | _ => false
+  test_check(malformed, u32(233))
+  regex.compile("^") ? | .Err(e) => { test_check(false, u32(234)) } | .Ok(p) => {
+    found: regex.Search = regex.find(p, "") ? | .Ok(s) => s | .Err(e) => .Missing
+    ok: Bool = found ? | .Found(r) => r.start == u32(0) && r.end == u32(0) | .Missing => false
+    regex.close(p)
+    test_check(ok, u32(235))
+  }
+}
+
+digit_match_agrees: (result: regex.Search, first: u32, stop: u32, n: u32): Bool = result ?
+  | .Missing => first == n
+  | .Found(r) => first < n && r.start == first && r.end == stop
+
+// Compare the two matchers with a direct byte scan. Include NUL and slash.
+FuzzTextPatterns: (sample: []u8): () {
+  buf: [128]u8
+  n: u32 = len(sample) < u32(128) ? len(sample) | u32(128)
+  first: u32 = n
+  stop: u32 = n
+  slash: Bool = false
+  i: u32 = u32(0)
+  while i < n {
+    b: u8 = sample[i] & u8(127)
+    buf[i] = b
+    digit: Bool = b >= u8(48) && b <= u8(57)
+    first = first == n && digit ? i | first
+    stop = first < i && stop == n && !digit ? i | stop
+    slash = slash || b == u8(47)
+    i = i + u32(1)
+  }
+  storage: []u8 = view(&buf)
+  text_bytes: []u8 = subslice(storage, u32(0), n)
+  txt: string = str_from_utf8(text_bytes)
+  glob_ok: Bool = glob.matches("*", txt) ? | .Ok(b) => b == !slash | .Err(e) => false
+  test_check(glob_ok, u32(236))
+  regex.compile("[0-9]+") ? | .Err(e) => { test_check(false, u32(237)) } | .Ok(p) => {
+    matched: Bool = regex.matches(p, txt) ? | .Ok(b) => b == (first < n) | .Err(e) => false
+    found: Bool = regex.find(p, txt) ? | .Err(e) => false | .Ok(s) => digit_match_agrees(s, first, stop, n)
+    regex.close(p)
+    test_check(matched && found, u32(238))
+  }
+}

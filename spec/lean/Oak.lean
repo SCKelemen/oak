@@ -13,6 +13,7 @@ import Oak.BitwiseSource
 import Oak.BitwiseSourceParity
 import Oak.BitwiseSourceLowering
 import Oak.AArch64BitwiseFunction
+import Oak.AArch64ScalarLeaf
 import Oak.RiscVBitwiseFunction
 import Oak.MinimalELF
 import Oak.NativeBitwiseObject
@@ -21,6 +22,7 @@ import Oak.NativeBitwiseEnvelopeCorrectness
 import Oak.BitwiseSourceObjectParity
 import Oak.RiscVBitwiseELF
 import Oak.AArch64MinimalStartup
+import Oak.AArch64NestedCall
 import Oak.RiscVFramedBitwise
 import Oak.WasmControl
 import Oak.WasmCalls
@@ -43,6 +45,7 @@ import Oak.ObjectRelocation
 import Oak.RV64Relocation
 import Oak.Kernel
 import Oak.BufferCustody
+import Oak.BufferCustodyControl
 import Oak.AlignmentFact
 import Oak.AlignmentFactRefinement
 import Oak.MemoryOrder
@@ -92,6 +95,7 @@ import Oak.Reborrow
 import Oak.ReborrowRefinement
 import Oak.Escape
 import Oak.ReturnedMatchBorrow
+import Oak.RegionResultOrigins
 import Oak.Unsafe
 import Oak.Discipline
 import Oak.Utf8Validity
@@ -140,6 +144,8 @@ import Oak.RiscVSpanAlias
 import Oak.AssemblerSemantics
 import Oak.ArmASL
 import Oak.Extents
+import Oak.DeferredExit
+import Oak.ReturnValues
 import Oak.ExtentsRefinement
 import Oak.CheckerRefinement
 import Oak.CheckerMeetRefinement
@@ -166,6 +172,9 @@ import Oak.CheckedArithmeticRefinement
 import Oak.ConversionRefinement
 import Oak.LiteralFitRefinement
 import Oak.LoweringRefinement
+import Oak.ScalarElaboration
+import Oak.RefinementGuard
+import Oak.CallableNamespace
 import Oak.FloatLoweringRefinement
 import Oak.Semver
 import Oak.Loops
@@ -210,6 +219,7 @@ import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
+import Oak.Stdlib.NetTextLaws
 import Oak.Stdlib.PathExtracted
 import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
@@ -332,6 +342,7 @@ import Oak.Lanes
 import Oak.ReadOnlyBorrow
 import Oak.Inlining
 import Oak.SpanForward
+import Oak.OperandSequencing
 import Oak.ConstantConditions
 import Oak.BoundaryCopies
 import Oak.PairCopies
@@ -352,6 +363,7 @@ import Oak.LRATBoundSoundness
 import Oak.LRATBindingModel
 
 import Oak.CNFLiteral
+import Oak.WatchSelection
 
 import Oak.CNFEmission
 import Oak.CNFGates
@@ -364,6 +376,9 @@ import Oak.CNFRoots
 import Oak.CNFLayout
 import Oak.CNFAllocation
 import Oak.SolverAllocation
+import Oak.SolverDomain
+import Oak.WitnessEvidence
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary
+import Oak.QuantifierExecution

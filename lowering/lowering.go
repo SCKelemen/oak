@@ -134,7 +134,7 @@ func lowerVariableDeclaration(vd *ast.VariableDeclaration, tc *typechecker.TypeC
 			BaseNode:    vd.BaseNode,
 			Token:       vd.Token,
 			Name:        vd.Name,
-			Type:        vd.Type,
+			Type:        tc.LoweredDeclarationAnnotation(vd),
 			Value:       lowerExpression(vd.Value, tc),
 			Section:     vd.Section,
 			Measured:    vd.Measured,
@@ -346,7 +346,7 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		name = s.Name
 		match = candidate
 		lead = &ast.VariableDeclaration{
-			BaseNode: s.BaseNode, Token: s.Token, Name: s.Name, Type: s.Type, Section: s.Section, Measured: s.Measured, Threadgroup: s.Threadgroup,
+			BaseNode: s.BaseNode, Token: s.Token, Name: s.Name, Type: tc.LoweredDeclarationAnnotation(s), Section: s.Section, Measured: s.Measured, Threadgroup: s.Threadgroup,
 		}
 	case *ast.AssignmentStatement:
 		candidate, isMatch := s.Value.(*ast.MatchExpression)

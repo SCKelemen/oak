@@ -79,6 +79,13 @@ package-level declarations of all files share one package scope, exported or
 not, and imports are package-scoped (section 3.3). `*_test.oak` files belong to
 the package only when the build is a test build (`110-testing.md`).
 
+A package function has one declaration per name, including generic
+functions. Its parameter types and return type do not distinguish
+declarations. Each receiver type has its own method names. Two receiver
+types may both declare `score`, and an independent package function
+`score` may coexist with both. An unqualified call uses the package
+function. Section 6.5 and `10-syntax.md` §13 give the receiver lookup rule.
+
 ## 3. Imports
 
 ### 3.1 Import paths
