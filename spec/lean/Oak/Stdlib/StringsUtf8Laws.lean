@@ -77,6 +77,24 @@ theorem utf8_count_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 
   exact ⟨fun h => by simp [count_bridge, valid h, textCount],
          fun h => by simp [count_bridge, invalid h, textCount]⟩
 
+/-- A valid input needs one UTF-32 unit per scalar. The result fits in
+a word because the input length fits and every scalar uses at least one byte. -/
+theorem utf8_to_utf32_size_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
+    (enough : src.size + 1 < fuel) :
+    let xs := src.toList.map UInt8.toNat
+    (Valid xs → ∃ n : UInt32, utf8_to_utf32_size src fuel = some (.Ok n) ∧
+      n.toNat = Utf8.scalarStarts xs) ∧
+    (¬Valid xs → utf8_to_utf32_size src fuel = some (.Err .InvalidEncoding)) := by
+  obtain ⟨valid, invalid⟩ := utf8_count_spec src fuel sizeFits enough
+  have bound := Utf8.scalarStarts_le_length (src.toList.map UInt8.toNat)
+  simp only [List.length_map, Array.length_toList] at bound
+  constructor
+  · intro h
+    exact ⟨(Utf8.scalarStarts (src.toList.map UInt8.toNat)).toUInt32,
+      by simp [utf8_to_utf32_size, valid h], Nat.mod_eq_of_lt (by omega)⟩
+  · intro h
+    simp [utf8_to_utf32_size, invalid h]
+
 theorem utf8_validate_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
     (enough : src.size + 1 < fuel) :
     let xs := src.toList.map UInt8.toNat
