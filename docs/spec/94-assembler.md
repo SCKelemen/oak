@@ -7578,7 +7578,11 @@ frame array (`elementRegion`, `deriveTableRegion`), a store through it
 is refused, a symbol the program does not declare is refused. A view of
 a table (`view(&T)`) is a span whose base is the table's address and
 whose length is its element count; `span(&T)` is refused, the table
-being read-only. The verifier reads a table as the span its Oak name
+being read-only. With `--native --emit-c`, the inline assembly addresses the C array
+itself. The generator retains arrays referenced by a table-address
+instruction even when compiled C has no use for them. On AArch64 it
+spells the page and low-offset relocations for the platform assembler.
+The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
 both kinds of global (`allNative`). Measured constants (§10b of

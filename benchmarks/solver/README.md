@@ -182,3 +182,96 @@ lower). For every run, both stdout and the binary certificate matched a result
 independently validated against the original clauses. The Oak and Go checkers
 agreed on all 6,747 and 7,714 proof additions, respectively.
 [Inputs, output hashes and paired timings for all three comparisons](root-hints-arm64-2026-11-29.json).
+
+## Clause-engine runtime on specification obligations
+
+The clause engine now initializes the unique table used to intern gates. At the
+normal 2,000,000-node budget this saves writing 64 MiB of diagram-operation
+cache per process. Diagram mode still clears both tables on entry. During
+conflict analysis the solver keeps the variables it resolved at the current
+level and replays their reasons in trail order. Lower-level replay begins at
+the earliest decision level touched by minimization.
+
+On an Apple M5 Max, the following runs started a fresh, prebuilt ARM64 process
+to lower each theorem's expression to clauses, solve it, check the binary LRAT
+record in Oak, and write it. Oak's native backend compiled conflict analysis
+and propagation. The hosted C backend compiled clause initialization and the
+LRAT checker. Each of the five workloads used less CPU in all 32 alternating
+pairs. The independent Go checker accepted each reference record, and every
+timed run reproduced its stdout and certificate byte for byte.
+
+| Specification obligation | Before, median CPU ms | After, median CPU ms | Median change within pairs |
+| --- | ---: | ---: | ---: |
+| Alignment minimality | 11.97 | 7.09 | −38.7% |
+| Subtype completeness | 43.29 | 36.70 | −14.2% |
+| Subtype soundness | 50.04 | 42.87 | −13.2% |
+| Subtraction under bounds | 151.91 | 135.98 | −10.8% |
+| Offset under bound | 130.53 | 117.07 | −10.5% |
+
+Peak resident memory for subtype completeness fell from 93.77 to 29.81 MiB
+over eight separate pairs. The hosted C build also improved on all five
+obligations, with median paired CPU reductions of 10.0–39.9%. Timing just the
+LRAT checker in a reused workspace showed 7.5% and 10.2% less CPU on the two
+subtype records. Standalone SAT inputs bypass clause initialization and their
+changes were smaller. [Paired samples, memory measurements and hashes](clause-engine-arm64-2026-11-29.json).
+
+Run the benchmark from the repository root. Set `OAK_SAT_BENCH_BINARY` to a
+prebuilt solver to compare different revisions. The default builds the hosted
+solver before timing. The `solver-cpu-ns/op` column measures the child process.
+
+```sh
+go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
+```
+
+### Gate table growth on ARM64
+
+The clause engine starts with at most 8,192 active hash slots and doubles
+the table at half occupancy. The node budget still determines the reservation.
+On the Apple M5 Max, all five proof records were byte-identical across builds.
+The table below gives the median percentage change within 26 alternating CPU
+pairs at the same four-function native selection used above.
+
+| Proof | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: |
+| Alignment minimality | 16.2% | 26/26 |
+| Subtype completeness | 2.8% | 21/26 |
+| Subtype soundness | 2.6% | 22/26 |
+| Subtraction under bounds | 0.4% | 14/26 |
+| Offset under bound | 1.3% | 19/26 |
+
+Over eight separate pairs, median peak RSS fell from 29.75 to 13.80 MiB on
+subtype completeness, from 18.48 to 2.50 MiB on alignment and from 24.21
+to 8.25 MiB on subtraction. The arithmetic timing differences were small on
+this shared host. Lowering generated inputs with 4,000 to 68,000 XOR gates
+took 23–30% less CPU, including runs that grew the table several times.
+Use the clause benchmark above to repeat the specification workload.
+[Raw CPU pairs, peak RSS, inputs and binary hashes](gate-table-arm64-2026-11-29.json).
+
+### Variable-map validation and combined solver measurements
+
+Oak validates large maps of independent variable IDs with a 4 KiB bitmap
+for dense ranges and a hash table for wider ranges. The validator alone took
+2.2–3.4 microseconds on the five production inputs, down from 344–734
+microseconds. Standalone calls on small sparse maps took up to 14 nanoseconds
+longer in the recorded run. [Variable-map measurements](variable-map-admission-arm64-2026-11-29.json).
+
+The table compares revision `6d2c86d5` with the growing gate table, variable-map
+validator, streaming proof reader and ARM64 inliner changes together. The
+native backend compiled the four SAT workers listed above. The times are CPU
+for a complete proof request. The last two columns compare each request with
+its baseline in each of 66 alternating pairs on the same Apple M5 Max.
+
+| Specification proof | Before, median ms | After, median ms | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 6.86 | 5.20 | 23.6% | 66/66 |
+| Subtype completeness | 37.61 | 34.85 | 6.8% | 66/66 |
+| Subtype soundness | 43.19 | 40.18 | 7.3% | 66/66 |
+| Subtraction under bounds | 139.22 | 133.09 | 5.5% | 65/66 |
+| Offset under bound | 122.18 | 115.70 | 5.0% | 64/66 |
+
+Subtype completeness peak RSS went from 29.74 to 13.77 MiB. The default
+hosted C build was faster than the four-worker native build on each final
+workload by median CPU. The short SAT-only controls showed little or
+inconsistent change. Each timed proof reproduced the same stdout and
+independently checked certificate.
+[Two paired batches, backend comparison, SAT controls and memory samples](combined-proof-runtime-arm64-2026-11-29.json).

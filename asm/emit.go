@@ -45,6 +45,13 @@ func EmitCExtern(fn *Function, cSymbol string) string {
 // under the C symbol the Oak declaration's prototype uses. Non-AArch64
 // targets fail closed with #error: an asm unit is never silently stubbed.
 func EmitC(fn *Function, cSymbol string, symbolFor func(string) string) string {
+	return EmitCWithTables(fn, cSymbol, symbolFor, symbolFor)
+}
+
+// EmitCWithTables lets the C generator bind table-address instructions to
+// the C global that owns their storage. Branch and call targets continue
+// to use the ordinary symbol resolver.
+func EmitCWithTables(fn *Function, cSymbol string, symbolFor, tableSymbol func(string) string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "/* asm unit: %s */\n", fn.Name)
 	fmt.Fprintf(&b, "#if (%s) && !defined(OAK_PORTABLE_INTRINSICS)\n", archCondition(fn))
@@ -101,7 +108,11 @@ func EmitC(fn *Function, cSymbol string, symbolFor func(string) string) string {
 			}
 			fmt.Fprintf(&b, "  \"  .balign %d\\n\"\n", it.Bytes)
 		case Instruction:
-			fmt.Fprintf(&b, "  \"  %s\\n\"\n", renderInstruction(fn, it, symbolFor, numbers, defined))
+			resolve := symbolFor
+			if _, ok := fn.tableReference(it); ok {
+				resolve = tableSymbol
+			}
+			fmt.Fprintf(&b, "  \"  %s\\n\"\n", renderInstruction(fn, it, resolve, numbers, defined))
 		}
 		first = false
 	}
@@ -233,9 +244,52 @@ func (fn *Function) Spell(instr Instruction) string {
 	return instr.String()
 }
 
+// AddressedTables names the Oak arrays read by inline table-address
+// instructions. Function.Tables can also include unused tables.
+func AddressedTables(functions []*Function) map[string]bool {
+	names := map[string]bool{}
+	for _, fn := range functions {
+		if len(fn.Tables) == 0 {
+			continue
+		}
+		for _, item := range fn.Items {
+			instr, ok := item.(Instruction)
+			if !ok {
+				continue
+			}
+			if symbol, ok := fn.tableReference(instr); ok {
+				names[TableName(symbol)] = true
+			}
+		}
+	}
+	return names
+}
+
+// tableReference identifies instructions that address one of the checked
+// constant tables. RV64 also uses la for ordinary global addresses.
+func (fn *Function) tableReference(instr Instruction) (string, bool) {
+	if (instr.Mnemonic != "adrl" && instr.Mnemonic != "la") || len(instr.Operands) != 2 {
+		return "", false
+	}
+	sym, ok := instr.Operands[1].(Symbol)
+	if !ok {
+		return "", false
+	}
+	_, ok = fn.Tables[sym.Name]
+	return sym.Name, ok
+}
+
 func renderInstruction(fn *Function, instr Instruction, symbolFor func(string) string, numbers map[string]int, defined map[string]bool) string {
 	if fn.Arch == ArchRV64 {
 		return renderRV64Instruction(instr, symbolFor, numbers, defined)
+	}
+	if instr.Mnemonic == "adrl" && len(instr.Operands) == 2 {
+		reg, regOK := instr.Operands[0].(Register)
+		sym, symOK := instr.Operands[1].(Symbol)
+		if regOK && symOK {
+			name := symbolFor(sym.Name)
+			return fmt.Sprintf(`adrp %s, " OAK_ASM_PAGE(%s) "\n  add %s, %s, " OAK_ASM_PAGEOFF(%s) "`, reg.Text, name, reg.Text, reg.Text, name)
+		}
 	}
 	mnemonic := instr.Mnemonic
 	if mnemonic == "b." {

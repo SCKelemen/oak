@@ -143,6 +143,103 @@ fn fact( n: i32, acc: i32 ) -> i32 {
 	}
 }
 
+// The temporary a tail call stages an argument in is declared as the
+// parameter it rebinds is: a function-typed parameter is a C function
+// pointer, whose declarator carries the name inside it. The type name alone
+// spelled it `void`, which is not an object type.
+func TestTailCallTemporariesTakeTheParameterDeclarator(t *testing.T) {
+	loop := generateC(t, `
+sum_to: (f: (u32) -> u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc | sum_to(f, n - u32(1), acc + f(n))
+}
+`)
+	for _, wanted := range []string{
+		"while (1)",
+		"u32 (*__oak_tail_0)(u32) = f;",
+		"u32 __oak_tail_1 = ",
+		"f = __oak_tail_0;",
+	} {
+		if !strings.Contains(loop, wanted) {
+			t.Fatalf("self tail loop missing %q:\n%s", wanted, loop)
+		}
+	}
+	trampoline := generateC(t, `
+ping: (f: (u32) -> u32, g: (u32) -> u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc | pong(g, f, n - u32(1), f(acc))
+}
+pong: (f: (u32) -> u32, g: (u32) -> u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc | ping(g, f, n - u32(1), f(acc))
+}
+`)
+	for _, wanted := range []string{
+		"switch (__oak_state)",
+		"u32 (*__oak_tail_0)(u32) = g;",
+		"u32 (*__oak_tail_1)(u32) = f;",
+	} {
+		if !strings.Contains(trampoline, wanted) {
+			t.Fatalf("trampoline missing %q:\n%s", wanted, trampoline)
+		}
+	}
+	for name, output := range map[string]string{"self tail loop": loop, "trampoline": trampoline} {
+		if strings.Contains(output, "void __oak_tail_") {
+			t.Fatalf("%s declares a temporary of type void:\n%s", name, output)
+		}
+	}
+}
+
+// A variadic parameter is a view of a stack array of the calling frame
+// (docs/spec/10-syntax.md §3), so a tail call to a variadic function is not
+// lowered (docs/spec/85-discipline.md §2): it stays a call, which bundles
+// its trailing arguments as any call does. Lowered, the loop kept the
+// previous bundle when the call passed none, and assigned the first trailing
+// argument to the view when it passed some.
+func TestVariadicTailCallStaysACall(t *testing.T) {
+	self := generateC(t, `
+count: (n: u32, acc: u32, rest: ...u32): u32 {
+  n == u32(0) ? acc + len(rest) | count(n - u32(1), acc + len(rest))
+}
+spread: (n: u32, acc: u32, rest: ...u32): u32 {
+  n == u32(0) ? acc + len(rest) | spread(n - u32(1), acc + len(rest), n, n)
+}
+`)
+	for _, wanted := range []string{
+		"u32 oak_count( u32 n, u32 acc, oak_view_u32 rest ) {",
+		"return oak_count( ",
+		"(oak_view_u32){ 0, 0 } )",
+		"return oak_spread( ",
+		"(oak_view_u32){ (u32[]){ n, n }, 2 } )",
+	} {
+		if !strings.Contains(self, wanted) {
+			t.Fatalf("variadic self tail call missing %q:\n%s", wanted, self)
+		}
+	}
+	mutual := generateC(t, `
+even: (n: u32, acc: u32, rest: ...u32): u32 {
+  n == u32(0) ? acc + len(rest) | odd(n - u32(1), acc + len(rest), n)
+}
+odd: (n: u32, acc: u32, rest: ...u32): u32 {
+  n == u32(0) ? acc + len(rest) | even(n - u32(1), acc + len(rest))
+}
+`)
+	for _, wanted := range []string{
+		"u32 oak_even( u32 n, u32 acc, oak_view_u32 rest ) {",
+		"return oak_odd( ",
+		"(oak_view_u32){ (u32[]){ n }, 1 } )",
+		"return oak_even( ",
+	} {
+		if !strings.Contains(mutual, wanted) {
+			t.Fatalf("variadic mutual tail call missing %q:\n%s", wanted, mutual)
+		}
+	}
+	for name, output := range map[string]string{"self": self, "mutual": mutual} {
+		for _, unwanted := range []string{"while (1)", "__oak_tail_", "__oak_state"} {
+			if strings.Contains(output, unwanted) {
+				t.Fatalf("variadic %s tail call was lowered (%q):\n%s", name, unwanted, output)
+			}
+		}
+	}
+}
+
 // Variadic calls materialize a caller-owned stack array and pass a view:
 // explicit cost, no hidden allocation.
 func TestVariadicCallLowersToStackViewBundle(t *testing.T) {

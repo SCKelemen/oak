@@ -148,7 +148,9 @@ selection with `--trace-processes` and then with
 
 This is process isolation for trusted development tests, not a security sandbox.
 Tests may use the host permissions available to them. Sanitizers are opt-in via
-`--sanitize` and require a supporting C compiler/runtime.
+`--sanitize` (`address,undefined`) or `--sanitize=list`, and require a
+supporting C compiler and runtime. `115-tooling.md` §1a lists them, where each
+is available, and the timeout a sanitized case gets.
 
 `import(testing)` provides:
 
@@ -282,7 +284,8 @@ Failures are atomically saved in `testdata/oak/<TestName>/<digest>.json` with:
 - test name and kind;
 - native build fingerprint;
 - root seed and attempt;
-- maximum input size, execution timeout, and sanitizer mode;
+- maximum input size, execution timeout, and sanitizer mode (`sanitize`, and
+  `sanitizers` when the set is not the default `address,undefined`);
 - failure signature and concrete minimized input (JSON base64).
 - optional trace schema version, recorded semantic events and truncation flag.
 

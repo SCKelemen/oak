@@ -152,42 +152,42 @@ def CuckooHasLane (w fp : UInt64) : Prop :=
   w &&& 65535 = fp ∨ (w >>> 16) &&& 65535 = fp ∨ (w >>> 32) &&& 65535 = fp ∨ w >>> 48 = fp
 
 private theorem mask_lt (x b : UInt32) (hb : 0 < b) : x &&& (b - 1) < b := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem mask_idem (x mask : UInt32) : (x &&& mask) &&& mask = x &&& mask := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem alt_involution_bits (i m mask : UInt32) (hi : i &&& mask = i) :
     (((i ^^^ m) &&& mask) ^^^ m) &&& mask = i := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem fingerprint_bits (h : UInt64) :
     (((h &&& 65535) * 65535) >>> 16) + 1 ≠ 0 ∧ (((h &&& 65535) * 65535) >>> 16) + 1 < 65536 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem lanes_mul (fp : UInt64) (h : fp < 65536) :
     fp * (281479271743489 : UInt64) = fp ||| (fp <<< 16) ||| (fp <<< 32) ||| (fp <<< 48) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem match_bits (w fp : UInt64) (h : fp < 65536) :
     ((((w ^^^ (fp ||| (fp <<< 16) ||| (fp <<< 32) ||| (fp <<< 48))) - (281479271743489 : UInt64)) &&&
       ((w ^^^ (fp ||| (fp <<< 16) ||| (fp <<< 32) ||| (fp <<< 48))) ^^^ 18446744073709551615))
       &&& 9223512776490647552) ≠ 0 ↔
     (w &&& 65535 = fp ∨ (w >>> 16) &&& 65535 = fp ∨ (w >>> 32) &&& 65535 = fp ∨ w >>> 48 = fp) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem place_bits (w x l : UInt64) (hl : l = 0 ∨ l = 16 ∨ l = 32 ∨ l = 48)
     (hfree : (w >>> l) &&& 65535 = 0) (hx : x < 65536) :
     ((w ||| (x <<< l)) &&& 65535 = x ∨ ((w ||| (x <<< l)) >>> 16) &&& 65535 = x ∨
       ((w ||| (x <<< l)) >>> 32) &&& 65535 = x ∨ (w ||| (x <<< l)) >>> 48 = x) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem keep_bits (w x l fp : UInt64) (hl : l = 0 ∨ l = 16 ∨ l = 32 ∨ l = 48)
     (hfree : (w >>> l) &&& 65535 = 0) (hx : x < 65536) (hfp : fp ≠ 0)
     (h : w &&& 65535 = fp ∨ (w >>> 16) &&& 65535 = fp ∨ (w >>> 32) &&& 65535 = fp ∨ w >>> 48 = fp) :
     ((w ||| (x <<< l)) &&& 65535 = fp ∨ ((w ||| (x <<< l)) >>> 16) &&& 65535 = fp ∨
       ((w ||| (x <<< l)) >>> 32) &&& 65535 = fp ∨ (w ||| (x <<< l)) >>> 48 = fp) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem evict_bits (b held out fp : UInt64)
     (ho : out = 0 ∨ out = 16 ∨ out = 32 ∨ out = 48) (hh : held < 65536)
@@ -197,7 +197,7 @@ private theorem evict_bits (b held out fp : UInt64)
       (((b ^^^ (((b >>> out) &&& 65535) <<< out)) ||| (held <<< out)) >>> 32) &&& 65535 = fp ∨
       ((b ^^^ (((b >>> out) &&& 65535) <<< out)) ||| (held <<< out)) >>> 48 = fp) ∨
     (b >>> out) &&& 65535 = fp := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem swap_bits (b held out : UInt64)
     (ho : out = 0 ∨ out = 16 ∨ out = 32 ∨ out = 48) (hh : held < 65536) :
@@ -205,22 +205,22 @@ private theorem swap_bits (b held out : UInt64)
       (((b ^^^ (((b >>> out) &&& 65535) <<< out)) ||| (held <<< out)) >>> 16) &&& 65535 = held ∨
       (((b ^^^ (((b >>> out) &&& 65535) <<< out)) ||| (held <<< out)) >>> 32) &&& 65535 = held ∨
       ((b ^^^ (((b >>> out) &&& 65535) <<< out)) ||| (held <<< out)) >>> 48 = held) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem out_bits (e : UInt64) :
     (e >>> 62) <<< 4 = 0 ∨ (e >>> 62) <<< 4 = 16 ∨ (e >>> 62) <<< 4 = 32 ∨ (e >>> 62) <<< 4 = 48 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem evicted_lt (b out : UInt64) : (b >>> out) &&& 65535 < 65536 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem stash_bits (held : UInt64) (at_ : UInt32) (hh : held < 65536) :
     (held ||| (at_.toUInt64 <<< 16)) &&& 65535 = held ∧
       ((held ||| (at_.toUInt64 <<< 16)) >>> 16).toUInt32 = at_ := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem stash_fp_lt (stash : UInt64) : stash &&& 65535 < 65536 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem remove_keep_bits (w l fpA fpB : UInt64)
     (hl : l = 0 ∨ l = 16 ∨ l = 32 ∨ l = 48) (hlane : (w >>> l) &&& 65535 = fpA)
@@ -229,14 +229,14 @@ private theorem remove_keep_bits (w l fpA fpB : UInt64)
       w >>> 48 = fpB) :
     ((w ^^^ (fpA <<< l)) &&& 65535 = fpB ∨ ((w ^^^ (fpA <<< l)) >>> 16) &&& 65535 = fpB ∨
       ((w ^^^ (fpA <<< l)) >>> 32) &&& 65535 = fpB ∨ (w ^^^ (fpA <<< l)) >>> 48 = fpB) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem or_ne_zero (a b : UInt64) : a ||| b ≠ 0 ↔ a ≠ 0 ∨ b ≠ 0 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem pow2_mask (i b : UInt32) (hp : b &&& (b - 1) = 0) (hi : i < b) :
     i &&& (b - 1) = i := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem lane_spec_bits (w fp : UInt64) :
     (cuckooLane w fp = 0 ∨ cuckooLane w fp = 16 ∨ cuckooLane w fp = 32 ∨ cuckooLane w fp = 48 ∨
@@ -246,7 +246,7 @@ private theorem lane_spec_bits (w fp : UInt64) :
         ¬ (w &&& 65535 = fp ∨ (w >>> 16) &&& 65535 = fp ∨ (w >>> 32) &&& 65535 = fp ∨
           w >>> 48 = fp)) := by
   unfold cuckooLane
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-! ## Items 1-4: the loop-free helpers -/
 

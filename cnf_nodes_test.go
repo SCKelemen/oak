@@ -131,7 +131,57 @@ full_case: (start: u32, mode: u32): () {
  i = 0
  while i < len(mem) { assert(mem[i] == want[i]); i = i+u32(1) }
 }
+// Create each boundary node as a gate. Reusing it after growth must yield
+// its original edge without emitting any more clauses.
+boundary_gate: (l: Layout, mem: [*]u32, n: u32): u32 {
+  cnf_apply(l, mem, OP_AND, u32(2), u32(2) * (n - u32(1)))
+}
+growth_case: (l: Layout, mem: [*]u32, salt: u32): () {
+  solver_init_mode(l, mem, true)
+  assert(mem[l.state_at + STATE_CNF_MASK] == CNF_INITIAL_SLOTS - u32(1))
+  assert(mem[l.unique_at + CNF_INITIAL_SLOTS] != u32(0))
+  n: u32 = 1
+  while n < l.cap {
+    boundary: Bool = n == u32(4095) || n == u32(8191) || n == u32(16383)
+    edge: u32 = boundary ? { boundary_gate(l, mem, n) } | { cnf_variable(l, mem, n ^ salt) }
+    assert(edge == u32(2) * n && !exceeded(l, mem))
+    assert(mem[l.state_at + STATE_CREATED] == u32(1))
+    boundary ? {
+      assert(mem[l.state_at + STATE_CNF_MASK] == (n + u32(1)) * u32(4) - u32(1))
+      assert(boundary_gate(l, mem, n) == edge && mem[l.state_at + STATE_CREATED] == u32(0))
+    } | { }
+    n = n + u32(1)
+  }
+  // All keys are still reachable in the final table, even at the node limit.
+  n = u32(1)
+  while n < l.cap {
+    edge: u32 = (n == u32(4095) || n == u32(8191) || n == u32(16383)) ? {
+      boundary_gate(l, mem, n)
+    } | { cnf_variable(l, mem, n ^ salt) }
+    assert(edge == u32(2) * n && mem[l.state_at + STATE_CREATED] == u32(0))
+    n = n + u32(1)
+  }
+  assert(mem[l.state_at + STATE_CLAUSE_COUNT] == u32(9))
+  assert(mem[l.state_at + STATE_CLAUSES_USED] == u32(30))
+  assert(cnf_variable(l, mem, CNF_VAR_KEY - u32(1)) == BDD_FALSE && exceeded(l, mem))
+}
+growth: (): () {
+  l: Layout = layout_for_clauses(u32(16400), u32(0), u32(128))
+  raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
+  assert(raw != c.null())
+  unsafe {
+    arena: Buffer[u32] = c.own[u32](raw, l.total)
+    i: u32 = 0
+    while i < l.total { span(&arena)[i] = NONE; i = i + u32(1) }
+    growth_case(l, span(&arena), u32(0))
+    // Simulate a recycled arena. Entries past the small prefix are dirty.
+    span(&arena)[l.unique_at + CNF_INITIAL_SLOTS] = NONE
+    growth_case(l, span(&arena), u32(0x20000))
+    free(c.disown(arena))
+  }
+}
 main: (): i32 {
+ growth()
  start: u32 = 0
  while start < u32(8) {
   collisions: u32 = 0
@@ -204,7 +254,7 @@ example (l : Layout) (mem : Array UInt32) (key a b : UInt32)
 example : Oak.CNFGates.Regular ((2147483646 : UInt32) <<< (1 : UInt32)) := fresh_edge 2147483646 2147483647 (by decide) (by decide) (by decide)
 example : ¬ Oak.CNFGates.Regular ((2147483647 : UInt32) <<< (1 : UInt32)) := by unfold Oak.CNFGates.Regular; decide +kernel
 `)
-	names := []string{"stopped", "reuse", "collision", "fresh", "exhausted", "probes_execution", "production", "allocate_size", "allocate_frame", "allocate_readback", "fresh_index", "fresh_edge", "invalid_entry", "probe_exhausted", "loop_terminates", "production_terminates"}
+	names := []string{"stopped", "reuse", "collision", "fresh", "exhausted", "probes_execution", "production", "allocate_size", "allocate_frame", "allocate_readback", "fresh_index", "fresh_edge", "invalid_entry", "probe_exhausted", "loop_terminates", "production_terminates", "double_prefix", "reindex_same", "reindex_mismatch", "reindex_accepted"}
 	for _, name := range names {
 		fmt.Fprintf(&contract, "#print axioms Oak.CNFNodes.%s\n", name)
 	}

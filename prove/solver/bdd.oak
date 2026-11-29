@@ -174,7 +174,10 @@ STATE_CREATED: u32 = 6
 STATE_SCHEDULED: u32 = 7
 STATE_FUEL: u32 = 8
 STATE_PAUSED: u32 = 9
+// Diagram mode stores its stack pointer here. Clause mode has no diagram
+// stack and uses the same word for its current gate-table mask.
 STATE_SP: u32 = 10
+STATE_CNF_MASK: u32 = 10
 STATE_RESULT: u32 = 11
 STATE_CURSOR: u32 = 12
 STATE_RECORDED: u32 = 13
@@ -330,9 +333,16 @@ clear_table_words: (table: [*]u32): () {
   }
 }
 
-// solver_init clears the tables and places the terminal.
-solver_init: (l: Layout, mem: [*]u32): () {
-  clear_table_words(subslice(mem, l.unique_at, l.stack_at - l.unique_at))
+// Diagram operations use the unique table and the adjacent operation cache.
+solver_init: (l: Layout, mem: [*]u32): () = solver_init_mode(l, mem, false)
+
+// Both engines intern nodes in the unique table. Clause mode routes Boolean
+// operations to Tseitin gates, so only diagram mode reads the operation cache.
+solver_init_mode: (l: Layout, mem: [*]u32, clauses: Bool): () {
+  words: u32 = clauses && l.umask >= CNF_INITIAL_SLOTS ? { CNF_INITIAL_SLOTS } | {
+    (clauses ? { l.cache_at } | { l.stack_at }) - l.unique_at
+  }
+  clear_table_words(subslice(mem, l.unique_at, words))
   i: u32 = 0
   while i < l.select_cap {
     mem[l.selects_at + i * SELECT_SLOT_WORDS + u32(1)] = u32(0)
@@ -344,7 +354,7 @@ solver_init: (l: Layout, mem: [*]u32): () {
   mem[l.state_at + STATE_COUNT] = u32(1)
   mem[l.state_at + STATE_EXCEEDED] = u32(0)
   mem[l.state_at + STATE_SELECTS] = u32(0)
-  mem[l.state_at + STATE_MODE] = u32(0)
+  mem[l.state_at + STATE_MODE] = clauses ? { u32(1) } | { u32(0) }
   mem[l.state_at + STATE_CLAUSES_USED] = u32(0)
   mem[l.state_at + STATE_CLAUSE_COUNT] = u32(0)
   mem[l.state_at + STATE_CREATED] = u32(0)
@@ -353,6 +363,9 @@ solver_init: (l: Layout, mem: [*]u32): () {
     mem[l.state_at + i] = u32(0)
     i = i + u32(1)
   }
+  clauses && l.umask >= CNF_INITIAL_SLOTS ? {
+    mem[l.state_at + STATE_CNF_MASK] = CNF_INITIAL_SLOTS - u32(1)
+  } | { }
 }
 
 node_count: (l: Layout, mem: [*]u32): u32 = mem[l.state_at + STATE_COUNT]
@@ -1142,17 +1155,22 @@ leaf_variable: (p: []u32, leaf: u32, bit: u32): u32 = p[HEADER_WORDS + leaf * LE
 // slot's bits. IDs must not overlap CNF's tag bits. Inactive leaf bits are
 // ignored (producers normally fill them with NONE). Shape admission precedes
 // this helper, so all flattened map offsets have already been bounded.
-// A fixed table handles the usual case in one scan. Saturated tables split
-// the 30-bit ID range and retry, using at most 30 pending ranges: no heap
-// allocation, sparse-ID restriction, or limit on the number of input bits.
+// A 1024-word bitmap checks a 32768-ID window in one scan. Large maps
+// start with the low window and record the bounds of the remaining IDs.
+// Wider sparse ranges use the same scratch as a hash table. If it fills,
+// both halves are checked independently, retaining all IDs in an odd split.
+// Oak.ProblemVariableWindows proves the bitmap identity and split coverage.
 problem_variables_valid: (p: []u32): Bool {
   seen: [1024]u32
   pending_start: [30]u32
   pending_width: [30]u32
   leaf_words: u32 = problem_leaves(p) * u32(64)
   entries: u32 = leaf_words + problem_select_slots(p) * u32(64)
+  first_window: Bool = entries > u32(1024)
   start: u32 = 0
-  width: u32 = CNF_VAR_KEY
+  width: u32 = first_window ? { u32(32768) } | { CNF_VAR_KEY }
+  sparse_min: u32 = CNF_VAR_KEY
+  sparse_max: u32 = 0
   depth: u32 = 0
   done: Bool = false
   ok: Bool = true
@@ -1169,31 +1187,47 @@ problem_variables_valid: (p: []u32): Bool {
         v: u32 = i < leaf_words ? { leaf_variable(p, i / u32(64), i % u32(64)) } | { p[select_vars_at(p) + i - leaf_words] }
         v >= CNF_VAR_KEY ? { ok = false } | {
           (v >= start && v - start < width) ? {
-            key: u32 = v + u32(1)
-            slot: u32 = hash3(v, u32(0), u32(0)) & u32(1023)
-            probes: u32 = 0
-            while probes < u32(1024) && seen[slot] != u32(0) && seen[slot] != key {
-              slot = (slot + u32(1)) & u32(1023)
-              probes = probes + u32(1)
-            }
-            seen[slot] == key ? { ok = false } | {
-              used == u32(1024) ? { split = true } | {
-                seen[slot] = key
-                used = used + u32(1)
+            width <= u32(32768) ? {
+              offset: u32 = v - start
+              slot: u32 = offset / u32(32)
+              bit: u32 = u32(1) << (offset % u32(32))
+              prior: u32 = seen[slot]
+              ok = (prior & bit) == u32(0)
+              seen[slot] = prior | bit
+            } | used == u32(1024) ? { split = true } | {
+              key: u32 = v + u32(1)
+              slot: u32 = hash3(v, u32(0), u32(0)) & u32(1023)
+              // Fewer than 1024 distinct keys occupy the table, so a probe
+              // finds the key or an empty slot within one circuit.
+              while seen[slot] != u32(0) && seen[slot] != key {
+                slot = (slot + u32(1)) & u32(1023)
               }
+              ok = seen[slot] != key
+              seen[slot] = key
+              used = used + u32(1)
             }
-          } | { }
+          } | first_window ? {
+            v < sparse_min ? { sparse_min = v }
+            v > sparse_max ? { sparse_max = v }
+          }
         }
       } | { }
       i = i + u32(1)
     }
-    split ? {
-      // A one-ID range cannot contain 1025 distinct IDs. Keep refusal
-      // explicit even if this helper is changed independently later.
-      (width <= u32(1) || depth >= u32(30)) ? { ok = false } | {
-        width = width / u32(2)
-        pending_start[depth] = start + width
-        pending_width[depth] = width
+    first_window ? {
+      first_window = false
+      done = sparse_min == CNF_VAR_KEY
+      !done ? {
+        start = sparse_min
+        width = sparse_max - sparse_min + u32(1)
+      }
+    } | split ? {
+      // Only hash ranges wider than 32768 split; the root has width 2^30.
+      depth >= u32(30) ? { ok = false } | {
+        left: u32 = width / u32(2)
+        pending_start[depth] = start + left
+        pending_width[depth] = width - left
+        width = left
         depth = depth + u32(1)
       }
     } | {

@@ -51,6 +51,22 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	if !strings.Contains(joined, "asm unit longest: proven") {
 		t.Errorf("longest must be proven; diagnostics:\n%s", joined)
 	}
+	if !strings.Contains(joined, "asm unit joined_count: proven equal to its Oak body at the bit level — 2 nested data-dependent loops coupled inductively") {
+		t.Errorf("the crossing count must be proven for all overlaps and remaining bytes; diagnostics:\n%s", joined)
+	}
+	if !strings.Contains(joined, "asm unit crossings: proven equal to its Oak body at the bit level — 3 nested data-dependent loops coupled inductively") ||
+		!strings.Contains(joined, "asm unit boundary_possible: proven equal to its Oak body at the bit level") {
+		t.Errorf("the boundary filter and the crossing search over the whole set must be proven; diagnostics:\n%s", joined)
+	}
+	carryProven := false
+	for _, info := range infos {
+		if strings.Contains(info, "asm unit copy_suffix: proven equal to its Oak body at the bit level — 2 data-dependent loops coupled inductively") && strings.Contains(info, "(all 9 result chunks)") {
+			carryProven = true
+		}
+	}
+	if !carryProven {
+		t.Errorf("the verifier must prove both copy loops and the entire returned carry; diagnostics:\n%s", joined)
+	}
 	// classify takes ten vectors: the ninth and tenth arrive on the stack
 	// (the vector class of asm.LayoutArguments), and its straight-line body
 	// is proven on both halves; its callers, which pass thirteen vectors
