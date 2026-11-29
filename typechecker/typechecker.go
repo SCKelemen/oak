@@ -3197,8 +3197,6 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	return result
 }
 
-// checkReinterpretCast checks view_as[U](src: []T) and span_as[U](src: [*]T) calls
-// These functions reinterpret views/spans to different element types
 // reinterpretScalars are the element types a scalar view may have.
 var reinterpretScalars = map[string]bool{
 	"u8": true, "u16": true, "u32": true, "u64": true,
@@ -3206,14 +3204,10 @@ var reinterpretScalars = map[string]bool{
 	"f32": true, "f64": true,
 }
 
-// checkReinterpretCast types view_as[U](v) and span_as[U](s)
-// (docs/spec/50-borrowing.md section 8d): the source is a view (or span)
-// of a declared record whose fields are all U — scalars or fixed arrays of
-// U — so the record's natural layout is contiguous scalars and the result
-// is the same storage as a []U (or [*]U) of len(v) * K elements, K the
-// scalars per record. The call site is rewritten to the plain builtin name
-// (the callee shape the later phases dispatch on) and K is recorded for
-// the backend, position-keyed.
+// checkReinterpretCast checks the declared layout before reinterpreting a
+// record view or span as scalars (docs/spec/50-borrowing.md section 8d).
+// Density includes the stride between consecutive records. The declared
+// alignment or an explicit borrow alignment must support the target scalar.
 func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax ast.Expression, expr *ast.InvocationExpression) Type {
 	name := callee.Value
 	if len(expr.Arguments) != 1 {
@@ -3247,40 +3241,67 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(expr.Arguments[0], "%s reinterprets a view of records, got a view of %s", name, arr.ElementType)
 		return nil
 	}
-	count := int64(0)
-	for _, field := range record.Order {
-		switch ft := record.Fields[field].(type) {
-		case *PrimitiveType:
-			if ft.Name == prim.Name {
-				count++
-				continue
-			}
-		case *ArrayType:
-			if element, ok := ft.ElementType.(*PrimitiveType); ok && ft.Length > 0 && !ft.IsSlice && !ft.IsSpan && element.Name == prim.Name {
-				count += ft.Length
-				continue
-			}
+	shape, declared := tc.recordDeclaration(record.Name)
+	if !declared || len(shape.FieldOrder) == 0 {
+		tc.addError(expr.Arguments[0], "%s[%s] requires a declared record with fields", name, prim.Name)
+		return nil
+	}
+	scalar := semir.FieldRepresentations[prim.Name]
+	fields := make([]semir.RecordFieldRepresentation, 0, len(shape.FieldOrder))
+	for _, field := range shape.FieldOrder {
+		typ := record.Fields[field.Name]
+		elements := int64(1)
+		if array, ok := typ.(*ArrayType); ok && !array.IsSlice && !array.IsSpan && array.Length > 0 {
+			typ = array.ElementType
+			elements = array.Length
 		}
-		tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s, so the record's layout is contiguous %ss", name, prim.Name, field, record.Name, record.Fields[field], prim.Name, prim.Name, prim.Name)
+		if element, ok := typ.(*PrimitiveType); !ok || element.Name != prim.Name {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s", name, prim.Name, field.Name, record.Name, record.Fields[field.Name], prim.Name, prim.Name)
+			return nil
+		}
+		if elements > int64(^uint32(0)/scalar.Size) {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s exceeds the record layout size limit", name, prim.Name, field.Name, record.Name)
+			return nil
+		}
+		if field.Align != 0 && field.Align < scalar.Alignment {
+			tc.addError(expr.Arguments[0], "%s[%s]: alignment of field %s is below the scalar alignment %d", name, prim.Name, field.Name, scalar.Alignment)
+			return nil
+		}
+		fields = append(fields, semir.RecordFieldRepresentation{
+			Name: field.Name, Size: uint32(elements) * scalar.Size, Alignment: max(scalar.Alignment, field.Align),
+		})
+	}
+	spec := semir.RecordLayoutSpec{}
+	if shape.Layout != nil {
+		spec = semir.RecordLayoutSpec(*shape.Layout)
+	}
+	layout, err := semir.RecordLayoutWithSpec(fields, spec)
+	if err == nil {
+		err = semir.CheckNoPadding(layout)
+	}
+	if err != nil {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s requires contiguous scalar storage: %v", name, prim.Name, record.Name, err)
 		return nil
 	}
-	if count == 0 {
-		tc.addError(expr.Arguments[0], "%s[%s]: %s has no fields", name, prim.Name, record.Name)
+	if max(layout.Alignment, arr.Align) < scalar.Alignment {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s does not guarantee scalar alignment %d", name, prim.Name, record.Name, scalar.Alignment)
 		return nil
 	}
+	count := int64(layout.Size / scalar.Size)
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
 // Reinterpretation is what the backend needs of a view_as/span_as call:
-// the scalars per record and the scalar element type.
+// the nominal source record, target scalar and scalar count per record.
 type Reinterpretation struct {
 	Factor  int64
 	Element string
+	Record  string
 }
 
 // ReinterpretationAt reports the reinterpretation recorded for the

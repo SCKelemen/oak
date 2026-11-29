@@ -81,3 +81,40 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 	cg.output.WriteString(" ) ) }")
 	return true
 }
+
+// The checker has verified the record's stride, field offsets and alignment.
+// Pass the entire descriptor to a typed helper so its base and length come
+// from the same evaluation, including when computing the base has effects.
+// An enclosing packed field can lower the actual base alignment despite the
+// element type's natural alignment. Check it before converting the pointer.
+func (cg *CodeGenerator) emitScalarCast(kind string, call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
+	cast, known := tc.ReinterpretationAt(call.Token)
+	if !known {
+		cg.output.WriteString("OAK_UNSUPPORTED_REINTERPRET")
+		return
+	}
+	record := cg.cTypeName(cast.Record)
+	element := cast.Element
+	var source, result, pointer string
+	if kind == "view_as" {
+		source, result = cg.emitViewType(record), cg.emitViewType(element)
+		pointer = readOnlyElementType(element)
+	} else {
+		source, result = cg.emitSpanType(record), cg.emitSpanType(element)
+		pointer = element
+	}
+	name := "oak_0" + kind + "_" + elementIdent(record) + "_" + element
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s rows) {
+  if (rows.len > UINT32_MAX / %du) { __builtin_trap(); }
+  if ((uintptr_t)rows.base %% _Alignof(%s) != 0) {
+    if (rows.len != 0) { __builtin_trap(); }
+    return (%s){ NULL, 0 };
+  }
+  return (%s){ (%s *)rows.base, rows.len * %du };
+}
+
+`, result, name, source, cast.Factor, element, result, result, pointer, cast.Factor)
+	cg.output.WriteString(name + "( ")
+	cg.emitExpressionFragment(call.Arguments[0], tc)
+	cg.output.WriteString(" )")
+}

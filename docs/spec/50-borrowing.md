@@ -609,26 +609,40 @@ flat: []f32 = view_as[f32](view(&cache))          // 18 f32, the same storage
 ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no copy
 ```
 
-- **Rule.** The source is a view `[]R` of a declared record `R` whose
-  every field is `U` or a fixed array `[N]U`, `U` a fixed-width integer or
-  floating-point type; the result is `[]U` over the same storage with
-  `len(rows) * K` elements, `K` the scalars per record (fields in
-  declaration order, fixed arrays spliced). Any other field type, a
-  non-record element, a missing target (`view_as(v)`), or a target that is
-  not a scalar is a type error naming the field. `span_as[U](s)` is the
-  writable form over a span; the interpreter has no aliasing storage for
-  it and rejects it, so it is a native-backend form until it does.
+- **Rule.** The source is a view `[]R` of a declared record. Each
+  field must be a scalar of type `U` or a nonempty fixed array `[N]U`,
+  where `U` is a fixed-width integer or floating-point scalar supported
+  by the cast. In declaration order, the fields must occupy a contiguous
+  sequence of `K` scalars including across adjacent records. The checker
+  applies the record and field layout attributes and rejects interior or
+  tail padding. The record alignment or the source view's explicit
+  alignment must guarantee the natural alignment of `U`. For example,
+  two `u32` fields in `struct(align: 8)` are dense and aligned. Raising
+  that record to alignment 16 introduces eight bytes of tail padding.
+  A packed record of two `u32` fields needs an alignment guarantee of
+  at least four bytes.
+- **Length and evaluation.** The source expression runs once. The cast
+  yields a `[]U` over the same storage when `len(rows) * K` fits in a
+  `u32`. A larger length traps at the cast. A zero-length view stays
+  empty. A nonempty view with a misaligned base traps before any scalar
+  access. This can occur when an outer packed record embeds the source
+  array at an unaligned offset. The writable form `span_as[U](s)` applies
+  the same rules to a span `[*]R` and yields `[*]U`. The interpreter rejects this writable
+  form because it does not represent its aliased storage.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
   the same rules as `view(&owner)`: the owner cannot be written while it
   lives, and it ends with its block. Region records take it as any view
   (`tensor_strided`, `tensor_of`).
-- **Lowering.** `{ (const U *) rows.base, rows.len * K }`: a cast of the
-  base and a multiplication of the length, nothing else; the record's
-  layout assertions (`40-records.md`) are what make the cast exact. The
-  interpreter reads the fields of every record in declaration order into
-  the view; the extraction is `(rows.toList.flatMap (fun r => [r.f1] ++
-  r.f2.toList ++ …)).toArray` (`95-extraction.md`).
+- **Lowering.** The generated C passes the descriptor by value, checks
+  `rows.len <= UINT32_MAX / K` and the base alignment, casts the base to
+  the scalar pointer and multiplies its length by `K`. An empty descriptor
+  with an unaligned base uses a null scalar pointer. The layout assertions in
+  `40-records.md` check the chosen C layout. The interpreter reads the
+  fields in declaration order. The Lean extraction checks the maximum
+  source length before flattening the fields into an array. The interpreter
+  and the extraction represent arrays as values and model aligned storage
+  (`95-extraction.md`).
 
 This is the ml pilot's F6 — the `[q | k | v]` cache row as a record, `k`
 across positions as a column view of a field — with the stride arithmetic

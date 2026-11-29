@@ -40,7 +40,7 @@ func TestE2EScalarViewOfRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(emitted, "(oak_view_f32){ (const f32 *)( (oak_view_oak_Row){ cache.v, 3 } ).base, (u32)(( (oak_view_oak_Row){ cache.v, 3 } ).len * 6u) }") {
+	if !strings.Contains(emitted, "oak_0view_as_oak_Row_f32( (oak_view_oak_Row){ cache.v, 3 } )") {
 		t.Fatalf("the scalar view must be the source's storage with the record's scalar count:\n%s", emitted)
 	}
 }

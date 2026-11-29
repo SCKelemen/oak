@@ -555,9 +555,8 @@ func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 				return
 			}
 			if callee, ok := x.Function.(*ast.Identifier); ok {
-				// These constructors emit a failing Option bind. Its guard
-				// belongs to the arm that evaluates the construction.
-				if _, _, refined := em.tc.Refinement(callee.Value); refined || callee.Value == "str_from_utf8" {
+				// A failing Option bind must stay in the arm that evaluates it.
+				if _, _, refined := em.tc.Refinement(callee.Value); refined || callee.Value == "str_from_utf8" || callee.Value == "view_as" {
 					needs = true
 					return
 				}

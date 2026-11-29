@@ -1632,7 +1632,24 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 		}
 	}
-	walkTypePositions(program, emit)
+	walkTypePositions(program, emit, func(call *ast.InvocationExpression) {
+		// A scalar cast can be an operand with no result type annotation.
+		// Place its result descriptor before a function first names it.
+		if cg.typeChecker == nil {
+			return
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if !ok || id.Value != "view_as" && id.Value != "span_as" {
+			return
+		}
+		if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+			if id.Value == "view_as" {
+				cg.emitViewType(cast.Element)
+			} else {
+				cg.emitSpanType(cast.Element)
+			}
+		}
+	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
 		if !isFunction {
@@ -1768,6 +1785,16 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
+			case "view_as", "span_as":
+				if cg.typeChecker != nil {
+					if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+						kind := containerView
+						if id.Value == "span_as" {
+							kind = containerSpan
+						}
+						return localContainer{kind: kind, element: cast.Element}
+					}
+				}
 			}
 		}
 		// An inline borrow construction (`view(&x)`, `span(&x)`) classifies as
@@ -3659,26 +3686,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				return
 			}
 			if (ident.Value == "view_as" || ident.Value == "span_as") && len(e.Arguments) == 1 {
-				// view_as[U](v) / span_as[U](s) (docs/spec/50-borrowing.md
-				// section 8d): the same storage as a view of U with the
-				// record's scalar count times as many elements; the
-				// checker proved the record's layout contiguous U.
-				reinterpretation, known := tc.ReinterpretationAt(e.Token)
-				if !known {
-					cg.output.WriteString("OAK_UNSUPPORTED_REINTERPRET")
-					return
-				}
-				factor := reinterpretation.Factor
-				element := cg.parseTypeExpression(&ast.Identifier{Value: reinterpretation.Element})
-				if ident.Value == "view_as" {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitViewType(element), readOnlyElementType(element)))
-				} else {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitSpanType(element), element))
-				}
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(" ).base, (u32)(( ")
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(fmt.Sprintf(" ).len * %du) }", factor))
+				cg.emitScalarCast(ident.Value, e, tc)
 				return
 			}
 			if ident.Value == "subslice" && len(e.Arguments) == 3 {

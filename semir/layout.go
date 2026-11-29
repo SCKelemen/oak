@@ -133,10 +133,10 @@ func (e *PaddingError) Error() string {
 	return fmt.Sprintf("%d bytes of padding before field %q at offset %d", e.Bytes, e.Field, e.Offset)
 }
 
-// checkNoPadding verifies the density claim over a computed layout: each
+// CheckNoPadding verifies the density claim over a computed layout: each
 // field starts where the previous ended and the size is the sum of the
 // sizes (Oak.LayoutSpec.NoPadding). Sizes are uint32 and summed in uint64.
-func checkNoPadding(layout Representation) error {
+func CheckNoPadding(layout Representation) error {
 	cursor := uint64(0)
 	last := ""
 	for _, field := range layout.Fields {
@@ -180,7 +180,7 @@ func RecordLayoutWithSpec(fields []RecordFieldRepresentation, spec RecordLayoutS
 		if err != nil {
 			return Representation{}, err
 		}
-		if err := checkNoPadding(layout); err != nil {
+		if err := CheckNoPadding(layout); err != nil {
 			return Representation{}, err
 		}
 		return layout, nil

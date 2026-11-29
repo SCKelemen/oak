@@ -2316,6 +2316,14 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		if !isArray {
 			return "", fmt.Errorf("view_as has no recorded element type")
 		}
+		cast, known := em.tc.ReinterpretationAt(call.Token)
+		if !known || em.hoisted == nil {
+			return "", fmt.Errorf("view_as in a position that cannot check its result length")
+		}
+		rows := em.freshTemp()
+		*em.hoisted = append(*em.hoisted,
+			fmt.Sprintf("%slet %s := %s", em.indent, rows, base),
+			fmt.Sprintf("%slet () ← (if %s.size ≤ %d then pure () else none)", em.indent, rows, int64(^uint32(0))/cast.Factor))
 		parts := []string{fmt.Sprintf("([] : List %s)", element)}
 		for _, f := range literal.FieldOrder {
 			if _, fixed := f.Value.(*ast.IndexExpression); fixed {
@@ -2324,7 +2332,7 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 				parts = append(parts, fmt.Sprintf("[r.%s]", ident(f.Name)))
 			}
 		}
-		return fmt.Sprintf("((%s.toList.flatMap (fun r => %s)).toArray)", base, strings.Join(parts, " ++ ")), nil
+		return fmt.Sprintf("((%s.toList.flatMap (fun r => %s)).toArray)", rows, strings.Join(parts, " ++ ")), nil
 	case "span_as":
 		return "", fmt.Errorf("span_as is outside the extracted subset (a writable alias of a record's storage)")
 	case "subslice":
