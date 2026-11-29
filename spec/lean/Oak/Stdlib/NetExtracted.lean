@@ -66,6 +66,11 @@ inductive Result_net__Prefix_net_sstatus__Code where
   | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive Result_u16_net_sstatus__Code where
+  | Ok (payload : UInt16)
+  | Err (payload : net_sstatus__Code)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Result_u32_bytes__RangeError where
   | Ok (payload : UInt32)
   | Err (payload : bytes__RangeError)
@@ -293,6 +298,20 @@ def net__prefix_uoverlaps (a : net__Prefix) (b : net__Prefix) (fuel : Nat) : Opt
       pure r3))
   pure r1
 
+def bytes__find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
+      let i := (i + (1 : UInt32))
+      bytes__find.loop1 src needle n i fuel
+    else pure i
+
+def bytes__find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let i : UInt32 := (0 : UInt32)
+  let i ← bytes__find.loop1 src needle n i fuel
+  pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
+
 def bytes__copy_uat.loop1 (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -314,26 +333,11 @@ def bytes__copy_uat (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (f
       pure ((Result_u32_bytes__RangeError.Err bytes__RangeError.OutOfBounds), dst)))
   pure (r2, dst)
 
-def bytes__find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
-      let i := (i + (1 : UInt32))
-      bytes__find.loop1 src needle n i fuel
-    else pure i
-
-def bytes__find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
-  let n : UInt32 := (src.size.toUInt32)
-  let i : UInt32 := (0 : UInt32)
-  let i ← bytes__find.loop1 src needle n i fuel
-  pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
-
-def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
-  let r1 ← bytes__find host (58 : UInt8) fuel
-  let bracket : Bool := (match r1 with | (.Some index) => true | .None => false)
+def net__write_uhost_uport (host : Array UInt8) (port : Array UInt8) (bracket : Bool) (zone : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let extra : UInt32 := (if bracket then (3 : UInt32) else (1 : UInt32))
-  let size : UInt64 := ((((host.size.toUInt32).toUInt64) + ((port.size.toUInt32).toUInt64)) + (extra.toUInt64))
-  let (r2, dst) ← (
+  let zone_size : UInt64 := (if ((zone.size.toUInt32) == (0 : UInt32)) then (0 : UInt64) else ((1 : UInt64) + ((zone.size.toUInt32).toUInt64)))
+  let size : UInt64 := (((((host.size.toUInt32).toUInt64) + ((port.size.toUInt32).toUInt64)) + (extra.toUInt64)) + zone_size)
+  let (r1, dst) ← (
     if (decide (size > ((dst.size.toUInt32).toUInt64))) then (do
       pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.ResourceExhausted), dst))
     else (do
@@ -344,8 +348,15 @@ def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt
           pure (dst, at_))
         else (do
           pure (dst, at_)))
-      let (r3, dst) ← bytes__copy_uat dst at_ host fuel
+      let (r2, dst) ← bytes__copy_uat dst at_ host fuel
       let at_ := (at_ + (host.size.toUInt32))
+      let (dst, at_) ← (if (decide ((zone.size.toUInt32) > (0 : UInt32))) then (do
+          let dst := dst.setIfInBounds at_.toNat (37 : UInt8)
+          let (r3, dst) ← bytes__copy_uat dst (at_ + (1 : UInt32)) zone fuel
+          let at_ := ((at_ + (1 : UInt32)) + (zone.size.toUInt32))
+          pure (dst, at_))
+        else (do
+          pure (dst, at_)))
       let (dst, at_) ← (if bracket then (do
           let dst := dst.setIfInBounds at_.toNat (93 : UInt8)
           let at_ := (at_ + (1 : UInt32))
@@ -355,21 +366,34 @@ def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt
       let dst := dst.setIfInBounds at_.toNat (58 : UInt8)
       let (r4, dst) ← bytes__copy_uat dst (at_ + (1 : UInt32)) port fuel
       pure ((Result_u32_net_sstatus__Code.Ok (size.toUInt32)), dst)))
+  pure (r1, dst)
+
+def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
+  let r1 ← bytes__find host (58 : UInt8) fuel
+  let bracket : Bool := (match r1 with | (.Some index) => true | .None => false)
+  let (r2, dst) ← net__write_uhost_uport host port bracket (#[] : Array UInt8) dst fuel
   pure (r2, dst)
 
 def net__join_uhost_uport (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let (r1, dst) ← net__join_uparts host port dst fuel
   pure (r1, dst)
 
-def net__join_uport.loop1 (digits : Array UInt8) (start : UInt32) (value : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+def net__port_udigits.loop1 (digits : Array UInt8) (start : UInt32) (value : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (value >= (10 : UInt32))) then do
       let value := (value / (10 : UInt32))
       let start := (start - (1 : UInt32))
       let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
-      net__join_uport.loop1 digits start value fuel
+      net__port_udigits.loop1 digits start value fuel
     else pure (digits, start, value)
+
+def net__port_udigits (port : UInt16) (digits : Array UInt8) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let start : UInt32 := (4 : UInt32)
+  let value : UInt32 := (port.toUInt32)
+  let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
+  let (digits, start, value) ← net__port_udigits.loop1 digits start value fuel
+  pure (start, digits)
 
 def net__join_uport (host : Array UInt8) (port : UInt32) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let (r1, dst) ← (
@@ -377,13 +401,26 @@ def net__join_uport (host : Array UInt8) (port : UInt32) (dst : Array UInt8) (fu
       pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument), dst))
     else (do
       let digits : Array UInt8 := Array.replicate 5 (0 : UInt8)
-      let start : UInt32 := (4 : UInt32)
-      let value : UInt32 := port
-      let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
-      let (digits, start, value) ← net__join_uport.loop1 digits start value fuel
+      let (r2, digits) ← net__port_udigits (port.toUInt16) digits fuel
+      let start : UInt32 := r2
       let buf : Array UInt8 := digits
-      let (r2, dst) ← net__join_uparts host (buf.extract start.toNat (start.toNat + ((5 : UInt32) - start).toNat)) dst fuel
-      pure (r2, dst)))
+      let (r3, dst) ← net__join_uparts host (buf.extract start.toNat (start.toNat + ((5 : UInt32) - start).toNat)) dst fuel
+      pure (r3, dst)))
   pure (r1, dst)
+
+def net__decimal_uport.loop1 (src : Array UInt8) (at_ : UInt32) (value : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((((decide (at_ < (src.size.toUInt32))) && (decide (value <= (65535 : UInt32)))) && (decide ((src.getD at_.toNat (0 : UInt8)) >= (48 : UInt8)))) && (decide ((src.getD at_.toNat (0 : UInt8)) <= (57 : UInt8)))) then do
+      let value := ((value * (10 : UInt32)) + (((src.getD at_.toNat (0 : UInt8)) - (48 : UInt8)).toUInt32))
+      let at_ := (at_ + (1 : UInt32))
+      net__decimal_uport.loop1 src at_ value fuel
+    else pure (at_, value)
+
+def net__decimal_uport (src : Array UInt8) (fuel : Nat) : Option (Result_u16_net_sstatus__Code) := do
+  let at_ : UInt32 := (0 : UInt32)
+  let value : UInt32 := (0 : UInt32)
+  let (at_, value) ← net__decimal_uport.loop1 src at_ value fuel
+  pure (if (((at_ == (0 : UInt32)) || (at_ != (src.size.toUInt32))) || (decide (value > (65535 : UInt32)))) then (Result_u16_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument) else (Result_u16_net_sstatus__Code.Ok (value.toUInt16)))
 
 end Oak.Stdlib.Net

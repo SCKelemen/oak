@@ -145,6 +145,24 @@ func TestOakNetworking(t *testing.T) {
 		}
 		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))
 	})
+	t.Run("addr_port", func(t *testing.T) {
+		var cases strings.Builder
+		hosts := []string{"127.0.0.1", "0.0.0.0", "[::]", "[0:0:0:0:0:0:0:1]", "[::ffff:192.0.2.1]",
+			"[FE80::1%lo0]", "[fe80::1%a:%β]]", "[fe80::1%" + strings.Repeat("a", 256) + "]",
+			"localhost", "127.00.0.1", "[127.0.0.1]", "fe80::1", "[::1%]", ""}
+		for _, host := range hosts {
+			for _, port := range []string{"0", "65535", strings.Repeat("0", 64) + "42", "65536", "-1", "+1", "service", ""} {
+				raw := host + ":" + port
+				peer, err := netip.ParseAddrPort(raw)
+				if err != nil {
+					fmt.Fprintf(&cases, "  assert(rejected(%q))\n", raw)
+				} else {
+					fmt.Fprintf(&cases, "  assert(check(%q, %q, %q, u16(%d)))\n", raw, peer.String(), peer.Addr().Zone(), peer.Port())
+				}
+			}
+		}
+		run(t, build(t, "addrport", "// GO_ADDRPORT_CASES", cases.String()))
+	})
 	t.Run("cidr_prefix", func(t *testing.T) {
 		var cases strings.Builder
 		random := mathrand.New(mathrand.NewPCG(17, 42))
@@ -179,7 +197,16 @@ func TestOakNetworking(t *testing.T) {
 		run(t, build(t, "prefix", "// GO_CIDR_CASES", cases.String()))
 	})
 	t.Run("tcp_udp_quic", func(t *testing.T) {
-		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))
+		var extra string
+		probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+		if err == nil {
+			probe.Close()
+			extra = `v6: Bool = try check_udp("[::1]:0", "::1")
+  assert(v6)`
+		} else {
+			t.Logf("IPv6 loopback unavailable: %v", err)
+		}
+		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key, "// OPTIONAL_IPV6_DATAGRAMS", extra))
 	})
 	start := func(t *testing.T, bin string) (*exec.Cmd, string) {
 		t.Helper()
