@@ -790,3 +790,368 @@ What the numbers say.
 
 `reshape` is not in the chain: it is the one operation with a loop, and
 the C reference would need its own implementation of the regrouping walk.
+
+## Intrusive containers, 2026-11-29
+
+Workloads `intrusive/*` and `intrusive_layout/*` (the `intrusive` package,
+`stdlib/intrusive*.oak`), run with
+
+```sh
+python3 benchmarks/stdlib/run.py --output benchmarks/stdlib/intrusive-2026-11-29-m4max.json --samples 9 --only intrusive
+```
+
+Machine: Apple M4 Max (12 performance + 4 efficiency cores, 64 GB,
+128-byte cache lines, performance-core L1d 128 KiB, L2 16 MiB), macOS
+26.3.1, Apple clang 21.0.0 `-O2`, Go 1.27.1, scale 1.0, nine samples per
+backend. Raw data: [intrusive-2026-11-29-m4max.json](intrusive-2026-11-29-m4max.json).
+
+**Read these numbers with the load in mind.** The machine was running four
+other agents' builds, test suites and benchmarks for the whole run (load
+average between 70 and 270 on 16 cores). The table therefore reports the
+**minimum** of the nine samples beside the median, and ratios are of
+minima. Cache-resident rows (the `_1k` rows, list push/pop/splice) repeat
+to within a few percent. Rows whose data exceeds L2 (1M elements and
+above) moved by a factor of two to three between runs with the memory
+traffic of the other processes: the same operation, `tree_find` over the
+same 1M-element tree, has a minimum of 270 ns in `intrusive/rb_find_1m`
+and 782 ns in `intrusive_layout/search_1m`. Treat every 100k/1M figure as
+an upper bound and rerun on a quiet machine before quoting one.
+
+Size classes: 1k elements (24 KiB of tree hooks, fits L1; 1,000 rounds),
+100k (2.4 MiB, fits L2; 10 rounds), 1M (24 MiB of tree hooks, 16 MiB of
+hash hooks plus 4 MiB of buckets, exceeds L2; one round). An item is one
+operation (one push and pop, one insert, one find, one insert and erase
+pair for `insert_erase`, one splice, one timer event).
+
+Backends: `oak` is the package. `c_*` are pointer-linked references in
+the bridge compiled in the same translation unit: a `list_head`-style
+list, a red-black tree (the same bottom-up CLRS algorithm with a header
+node, in Linux's `rb_node` layout: color in the parent pointer, 24 bytes
+of links plus the key, 32-byte nodes; not a port of `lib/rbtree.c`), an
+`hlist`-style chained hash set, and an array binary heap with position
+back-references. `go` is the same index-linked structure written by hand
+in Go (the standard library has none), `go_container` is `container/list`,
+`go_map` the built-in map, and the heap rows' `go` is `container/heap`
+with an index back-reference. `oak_legacy` is the flat prelude's
+`dlist_*` and `min_heap_*`. In `intrusive_layout` the other backends are
+the variant under test and must return the same checksum as `oak`.
+
+| Workload | Backend | min ns/item | median ns/item | min / oak min |
+| --- | --- | ---: | ---: | ---: |
+| intrusive/hash_find | oak | 30.71 | 32.91 | 1.00 |
+| intrusive/hash_find | c_hlist | 31.16 | 33.80 | 1.01 |
+| intrusive/hash_find | go | 37.04 | 39.69 | 1.21 |
+| intrusive/hash_find | go_map | 30.68 | 32.36 | 1.00 |
+| intrusive/hash_find_100k | oak | 14.06 | 15.01 | 1.00 |
+| intrusive/hash_find_100k | c_hlist | 15.46 | 16.29 | 1.10 |
+| intrusive/hash_find_1k | oak | 1.50 | 1.54 | 1.00 |
+| intrusive/hash_find_1k | c_hlist | 1.41 | 1.51 | 0.94 |
+| intrusive/hash_insert | oak | 9.59 | 10.43 | 1.00 |
+| intrusive/hash_insert | c_hlist | 10.74 | 11.54 | 1.12 |
+| intrusive/hash_insert | go | 12.99 | 15.77 | 1.35 |
+| intrusive/hash_insert | go_map | 67.53 | 99.34 | 7.04 |
+| intrusive/hash_insert_erase | oak | 16.00 | 16.58 | 1.00 |
+| intrusive/hash_insert_erase | c_hlist | 15.92 | 16.58 | 1.00 |
+| intrusive/hash_insert_erase | go | 21.33 | 22.46 | 1.33 |
+| intrusive/hash_insert_erase | go_map | 192.16 | 252.77 | 12.01 |
+| intrusive/heap_decrease | oak | 153.18 | 170.54 | 1.00 |
+| intrusive/heap_decrease | c_heap | 153.93 | 185.85 | 1.00 |
+| intrusive/heap_decrease | go | 431.85 | 497.26 | 2.82 |
+| intrusive/heap_push_pop | oak | 143.91 | 160.78 | 1.00 |
+| intrusive/heap_push_pop | c_heap | 148.49 | 162.27 | 1.03 |
+| intrusive/heap_push_pop | go | 387.14 | 476.17 | 2.69 |
+| intrusive/heap_push_pop | oak_legacy | 145.51 | 168.41 | 1.01 |
+| intrusive/list_erase | oak | 19.31 | 22.16 | 1.00 |
+| intrusive/list_erase | c_list_head | 36.87 | 44.64 | 1.91 |
+| intrusive/list_erase | go | 19.53 | 24.55 | 1.01 |
+| intrusive/list_erase | go_container | 141.98 | 148.41 | 7.35 |
+| intrusive/list_erase | oak_legacy | 57.42 | 66.03 | 2.97 |
+| intrusive/list_push_pop | oak | 1.99 | 2.02 | 1.00 |
+| intrusive/list_push_pop | c_list_head | 3.10 | 3.47 | 1.56 |
+| intrusive/list_push_pop | go | 4.58 | 4.63 | 2.30 |
+| intrusive/list_push_pop | go_container | 22.02 | 29.25 | 11.07 |
+| intrusive/list_push_pop | oak_legacy | 15.43 | 15.58 | 7.76 |
+| intrusive/list_sort | oak | 200.83 | 216.29 | 1.00 |
+| intrusive/list_sort | go | 315.55 | 321.99 | 1.57 |
+| intrusive/list_splice | oak | 1.04 | 1.04 | 1.00 |
+| intrusive/list_splice | c_list_head | 0.71 | 0.72 | 0.68 |
+| intrusive/list_splice | go | 1.14 | 1.15 | 1.10 |
+| intrusive/rb_find_100k | oak | 112.29 | 125.55 | 1.00 |
+| intrusive/rb_find_100k | c_rbtree | 78.50 | 87.43 | 0.70 |
+| intrusive/rb_find_100k | go | 178.74 | 276.54 | 1.59 |
+| intrusive/rb_find_1k | oak | 18.91 | 19.12 | 1.00 |
+| intrusive/rb_find_1k | c_rbtree | 9.82 | 10.52 | 0.52 |
+| intrusive/rb_find_1k | go | 13.10 | 13.40 | 0.69 |
+| intrusive/rb_find_1m | oak | 269.88 | 288.33 | 1.00 |
+| intrusive/rb_find_1m | c_rbtree | 206.19 | 246.55 | 0.76 |
+| intrusive/rb_find_1m | go | 607.24 | 677.82 | 2.25 |
+| intrusive/rb_insert_100k | oak | 140.63 | 153.21 | 1.00 |
+| intrusive/rb_insert_100k | c_rbtree | 91.09 | 97.77 | 0.65 |
+| intrusive/rb_insert_100k | go | 170.67 | 283.37 | 1.21 |
+| intrusive/rb_insert_1k | oak | 29.83 | 31.10 | 1.00 |
+| intrusive/rb_insert_1k | c_rbtree | 14.64 | 15.88 | 0.49 |
+| intrusive/rb_insert_1k | go | 21.01 | 21.10 | 0.70 |
+| intrusive/rb_insert_1m | oak | 334.18 | 363.83 | 1.00 |
+| intrusive/rb_insert_1m | c_rbtree | 226.07 | 254.74 | 0.68 |
+| intrusive/rb_insert_1m | go | 374.62 | 412.87 | 1.12 |
+| intrusive/rb_insert_erase_100k | oak | 180.47 | 197.60 | 1.00 |
+| intrusive/rb_insert_erase_100k | c_rbtree | 122.24 | 136.03 | 0.68 |
+| intrusive/rb_insert_erase_100k | go | 228.10 | 286.66 | 1.26 |
+| intrusive/rb_insert_erase_1k | oak | 41.29 | 41.97 | 1.00 |
+| intrusive/rb_insert_erase_1k | c_rbtree | 23.18 | 23.42 | 0.56 |
+| intrusive/rb_insert_erase_1k | go | 32.78 | 33.99 | 0.79 |
+| intrusive/rb_insert_erase_1m | oak | 412.46 | 502.98 | 1.00 |
+| intrusive/rb_insert_erase_1m | c_rbtree | 295.43 | 333.57 | 0.72 |
+| intrusive/rb_insert_erase_1m | go | 496.56 | 697.31 | 1.20 |
+| intrusive/rb_scan_1k | oak | 7.03 | 8.55 | 1.00 |
+| intrusive/rb_scan_1k | c_rbtree | 3.13 | 3.77 | 0.44 |
+| intrusive/rb_scan_1k | go | 6.71 | 6.73 | 0.96 |
+| intrusive/rb_scan_1m | oak | 92.33 | 101.15 | 1.00 |
+| intrusive/rb_scan_1m | c_rbtree | 68.34 | 76.00 | 0.74 |
+| intrusive/rb_scan_1m | go | 78.90 | 99.06 | 0.85 |
+| intrusive/rb_sorted_find_1k | oak | 17.78 | 19.39 | 1.00 |
+| intrusive/rb_sorted_find_1k | c_rbtree | 9.82 | 10.70 | 0.55 |
+| intrusive/rb_sorted_find_1k | go | 13.15 | 13.37 | 0.74 |
+| intrusive/rb_sorted_find_1m | oak | 432.57 | 460.43 | 1.00 |
+| intrusive/rb_sorted_find_1m | c_rbtree | 399.10 | 434.28 | 0.92 |
+| intrusive/rb_sorted_find_1m | go | 575.08 | 602.94 | 1.33 |
+| intrusive/rb_sorted_insert_1k | oak | 65.85 | 72.53 | 1.00 |
+| intrusive/rb_sorted_insert_1k | c_rbtree | 35.30 | 39.04 | 0.54 |
+| intrusive/rb_sorted_insert_1k | go | 47.71 | 48.85 | 0.72 |
+| intrusive/rb_sorted_insert_1m | oak | 283.71 | 329.47 | 1.00 |
+| intrusive/rb_sorted_insert_1m | c_rbtree | 259.07 | 307.18 | 0.91 |
+| intrusive/rb_sorted_insert_1m | go | 186.63 | 194.57 | 0.66 |
+| intrusive_layout/hash_rehash_all | oak | 23.76 | 29.12 | 1.00 |
+| intrusive_layout/heap_fill | oak | 11.82 | 11.93 | 1.00 |
+| intrusive_layout/heap_fill | oak_heap_build | 8.06 | 8.34 | 0.68 |
+| intrusive_layout/heap_push_pop | oak | 152.41 | 230.94 | 1.00 |
+| intrusive_layout/heap_push_pop | c_heap_4ary | 120.48 | 140.71 | 0.79 |
+| intrusive_layout/heap_push_pop | c_plain_heap | 79.76 | 101.76 | 0.52 |
+| intrusive_layout/list_churn_p16 | oak | 4.00 | 4.26 | 1.00 |
+| intrusive_layout/list_churn_p16 | oak_embedded | 5.07 | 5.83 | 1.27 |
+| intrusive_layout/list_churn_p256 | oak | 3.66 | 3.79 | 1.00 |
+| intrusive_layout/list_churn_p256 | oak_embedded | 12.04 | 12.52 | 3.29 |
+| intrusive_layout/list_churn_p64 | oak | 3.71 | 3.98 | 1.00 |
+| intrusive_layout/list_churn_p64 | oak_embedded | 9.27 | 9.92 | 2.50 |
+| intrusive_layout/list_clear | oak | 0.58 | 0.64 | 1.00 |
+| intrusive_layout/list_clear | oak_clear_unlink | 1.36 | 1.45 | 2.34 |
+| intrusive_layout/list_traverse_p16 | oak | 24.45 | 31.82 | 1.00 |
+| intrusive_layout/list_traverse_p16 | oak_embedded | 80.58 | 91.41 | 3.30 |
+| intrusive_layout/list_traverse_p256 | oak | 21.66 | 28.65 | 1.00 |
+| intrusive_layout/list_traverse_p256 | oak_embedded | 117.47 | 118.59 | 5.42 |
+| intrusive_layout/list_traverse_p64 | oak | 18.00 | 31.01 | 1.00 |
+| intrusive_layout/list_traverse_p64 | oak_embedded | 111.44 | 115.42 | 6.19 |
+| intrusive_layout/list_traverse_read_p16 | oak | 51.91 | 60.93 | 1.00 |
+| intrusive_layout/list_traverse_read_p16 | oak_embedded | 85.01 | 91.79 | 1.64 |
+| intrusive_layout/list_traverse_read_p256 | oak | 41.46 | 59.27 | 1.00 |
+| intrusive_layout/list_traverse_read_p256 | oak_embedded | 116.19 | 119.83 | 2.80 |
+| intrusive_layout/list_traverse_read_p64 | oak | 44.42 | 61.49 | 1.00 |
+| intrusive_layout/list_traverse_read_p64 | oak_embedded | 107.69 | 111.13 | 2.42 |
+| intrusive_layout/rb_sorted_fill_1k | oak | 71.55 | 79.60 | 1.00 |
+| intrusive_layout/rb_sorted_fill_1k | oak_build_sorted | 7.91 | 8.03 | 0.11 |
+| intrusive_layout/rb_sorted_fill_1k | oak_insert_after | 27.76 | 31.35 | 0.39 |
+| intrusive_layout/rb_sorted_fill_1m | oak | 317.46 | 350.57 | 1.00 |
+| intrusive_layout/rb_sorted_fill_1m | oak_build_sorted | 7.72 | 8.48 | 0.02 |
+| intrusive_layout/rb_sorted_fill_1m | oak_insert_after | 114.80 | 130.57 | 0.36 |
+| intrusive_layout/search_100k | oak | 369.17 | 557.19 | 1.00 |
+| intrusive_layout/search_100k | oak_eytzinger | 148.46 | 236.11 | 0.40 |
+| intrusive_layout/search_100k | oak_sorted_span | 116.83 | 211.31 | 0.32 |
+| intrusive_layout/search_1k | oak | 17.32 | 18.93 | 1.00 |
+| intrusive_layout/search_1k | oak_eytzinger | 9.96 | 13.59 | 0.58 |
+| intrusive_layout/search_1k | oak_sorted_span | 10.79 | 43.19 | 0.62 |
+| intrusive_layout/search_1m | oak | 781.86 | 985.20 | 1.00 |
+| intrusive_layout/search_1m | oak_eytzinger | 100.76 | 475.60 | 0.13 |
+| intrusive_layout/search_1m | oak_sorted_span | 68.22 | 271.12 | 0.09 |
+| intrusive_layout/timer_churn | oak | 16.47 | 17.35 | 1.00 |
+| intrusive_layout/timer_churn | oak_heap | 37.45 | 38.96 | 2.27 |
+| intrusive_layout/tree_find_1k_p16 | oak | 15.53 | 16.38 | 1.00 |
+| intrusive_layout/tree_find_1k_p16 | c_embedded | 10.54 | 10.97 | 0.68 |
+| intrusive_layout/tree_find_1k_p16 | c_soa | 10.71 | 11.43 | 0.69 |
+| intrusive_layout/tree_find_1k_p256 | oak | 26.31 | 95.42 | 1.00 |
+| intrusive_layout/tree_find_1k_p256 | c_embedded | 44.92 | 93.66 | 1.71 |
+| intrusive_layout/tree_find_1k_p256 | c_soa | 40.50 | 79.52 | 1.54 |
+| intrusive_layout/tree_find_1k_p64 | oak | 15.20 | 15.53 | 1.00 |
+| intrusive_layout/tree_find_1k_p64 | c_embedded | 10.45 | 10.81 | 0.69 |
+| intrusive_layout/tree_find_1k_p64 | c_soa | 10.68 | 10.84 | 0.70 |
+| intrusive_layout/tree_find_1m_p16 | oak | 282.22 | 297.04 | 1.00 |
+| intrusive_layout/tree_find_1m_p16 | c_embedded | 265.53 | 302.45 | 0.94 |
+| intrusive_layout/tree_find_1m_p16 | c_soa | 230.11 | 260.41 | 0.82 |
+| intrusive_layout/tree_find_1m_p256 | oak | 1294.85 | 1987.14 | 1.00 |
+| intrusive_layout/tree_find_1m_p256 | c_embedded | 1383.48 | 2189.74 | 1.07 |
+| intrusive_layout/tree_find_1m_p256 | c_soa | 1346.29 | 1626.96 | 1.04 |
+| intrusive_layout/tree_find_1m_p64 | oak | 244.74 | 334.54 | 1.00 |
+| intrusive_layout/tree_find_1m_p64 | c_embedded | 305.13 | 360.25 | 1.25 |
+| intrusive_layout/tree_find_1m_p64 | c_soa | 219.51 | 292.90 | 0.90 |
+| intrusive_layout/tree_find_batch_100k | oak | 247.71 | 451.54 | 1.00 |
+| intrusive_layout/tree_find_batch_100k | oak_batch | 65.01 | 177.16 | 0.26 |
+| intrusive_layout/tree_find_batch_1k | oak | 19.42 | 35.41 | 1.00 |
+| intrusive_layout/tree_find_batch_1k | oak_batch | 20.52 | 48.76 | 1.06 |
+| intrusive_layout/tree_find_batch_1m | oak | 392.43 | 826.49 | 1.00 |
+| intrusive_layout/tree_find_batch_1m | oak_batch | 188.78 | 534.35 | 0.48 |
+| intrusive_layout/tree_scan_1m_p16 | oak | 87.89 | 96.33 | 1.00 |
+| intrusive_layout/tree_scan_1m_p16 | c_embedded | 88.26 | 104.73 | 1.00 |
+| intrusive_layout/tree_scan_1m_p16 | c_soa | 84.67 | 97.02 | 0.96 |
+| intrusive_layout/tree_scan_1m_p256 | oak | 261.43 | 428.93 | 1.00 |
+| intrusive_layout/tree_scan_1m_p256 | c_embedded | 261.16 | 418.52 | 1.00 |
+| intrusive_layout/tree_scan_1m_p256 | c_soa | 108.43 | 396.19 | 0.41 |
+| intrusive_layout/tree_scan_1m_p64 | oak | 99.82 | 104.90 | 1.00 |
+| intrusive_layout/tree_scan_1m_p64 | c_embedded | 119.27 | 123.46 | 1.19 |
+| intrusive_layout/tree_scan_1m_p64 | c_soa | 97.77 | 106.81 | 0.98 |
+
+### Variants measured and then removed
+
+The rows below were measured in the same run on 2026-11-29 from variants
+that were then removed from the package because they did not measure
+faster than the form that stayed: the AVL tree and the treap (against the
+red-black tree), `avl_build_sorted` / `avl_insert_after` (removed with
+the AVL tree), and `hash_find_batch` (against a loop of `hash_find`).
+They cannot be reproduced from the tree; the committed JSON is the raw
+record. The `oak` and `oak_open_addressing` backends of the
+`hash_find_batch_*` rows remain as `intrusive_layout/hash_find_open_*`.
+
+| Workload | Backend | min ns/item | median ns/item | min / oak min |
+| --- | --- | ---: | ---: | ---: |
+| intrusive/avl_find_100k | oak | 130.17 | 329.71 | 1.00 |
+| intrusive/avl_find_1k | oak | 17.16 | 17.79 | 1.00 |
+| intrusive/avl_find_1m | oak | 319.09 | 326.93 | 1.00 |
+| intrusive/avl_insert_100k | oak | 180.66 | 202.09 | 1.00 |
+| intrusive/avl_insert_1k | oak | 40.26 | 40.69 | 1.00 |
+| intrusive/avl_insert_1m | oak | 560.31 | 627.76 | 1.00 |
+| intrusive/avl_insert_erase_100k | oak | 234.76 | 264.69 | 1.00 |
+| intrusive/avl_insert_erase_1k | oak | 51.31 | 54.55 | 1.00 |
+| intrusive/avl_insert_erase_1m | oak | 538.28 | 605.04 | 1.00 |
+| intrusive/treap_find_100k | oak | 220.17 | 232.19 | 1.00 |
+| intrusive/treap_find_1k | oak | 26.18 | 26.50 | 1.00 |
+| intrusive/treap_find_1m | oak | 752.80 | 821.44 | 1.00 |
+| intrusive/treap_insert_100k | oak | 224.90 | 269.84 | 1.00 |
+| intrusive/treap_insert_1k | oak | 46.14 | 48.04 | 1.00 |
+| intrusive/treap_insert_1m | oak | 642.18 | 788.23 | 1.00 |
+| intrusive/treap_insert_erase_100k | oak | 250.16 | 271.18 | 1.00 |
+| intrusive/treap_insert_erase_1k | oak | 53.94 | 54.97 | 1.00 |
+| intrusive/treap_insert_erase_1m | oak | 721.97 | 817.71 | 1.00 |
+| intrusive_layout/avl_sorted_fill_1k | oak | 51.52 | 53.22 | 1.00 |
+| intrusive_layout/avl_sorted_fill_1k | oak_build_sorted | 7.22 | 7.92 | 0.14 |
+| intrusive_layout/avl_sorted_fill_1k | oak_insert_after | 23.14 | 24.13 | 0.45 |
+| intrusive_layout/avl_sorted_fill_1m | oak | 155.77 | 178.10 | 1.00 |
+| intrusive_layout/avl_sorted_fill_1m | oak_build_sorted | 8.44 | 9.06 | 0.05 |
+| intrusive_layout/avl_sorted_fill_1m | oak_insert_after | 47.31 | 60.49 | 0.30 |
+| intrusive_layout/hash_find_batch_100k | oak | 16.11 | 18.68 | 1.00 |
+| intrusive_layout/hash_find_batch_100k | oak_batch | 23.93 | 26.57 | 1.49 |
+| intrusive_layout/hash_find_batch_100k | oak_open_addressing | 23.25 | 27.69 | 1.44 |
+| intrusive_layout/hash_find_batch_4m | oak | 40.17 | 74.61 | 1.00 |
+| intrusive_layout/hash_find_batch_4m | oak_batch | 45.66 | 88.38 | 1.14 |
+| intrusive_layout/hash_find_batch_4m | oak_open_addressing | 65.32 | 142.29 | 1.63 |
+
+### What the numbers say
+
+Against the legacy prelude: list push/pop is 7.8x faster (1.99 against
+15.43 ns), erase by handle 3.0x (19.3 against 57.4 ns; the legacy hooks
+carry an owner word and re-check the cursor on every call), and the
+addressable heap matches `min_heap_*` on push/pop (143.9 against 145.5 ns)
+while also supporting erase and re-key by handle.
+
+Against C with pointers: lists and the hash set are level or ahead (8-byte
+hooks against 16; push/pop 1.99 against 3.10 ns, erase 19.3 against 36.9
+ns, hash find 30.7 against 31.2 ns at 1M) except `list_splice`, 1.04
+against 0.71 ns (the bounds checks). The heap is level (143.9 against
+148.5 ns). The trees are behind: 1.9x in L1 (find 18.9 against 9.8 ns,
+insert 29.8 against 14.6 ns), 1.4x at 100k and 1.3 to 1.5x at 1M, where
+the 24-byte hook's density does not make up for it on this machine. The
+causes, from the arm64 assembly and two experiments on the generated C:
+
+- An index link costs a multiply by the 24-byte hook size on the
+  pointer-chasing path (`mul`/`madd` in `tree_find`, `umaddl` in
+  `tree_link_equal`), computed twice per level in `tree_find` because the
+  key load and the child load are formed differently. Padding the hook to
+  32 bytes in the generated C (so the scale is a shift) made every 1k tree
+  row 15 to 25% faster (rb find 16.1 to 13.6 ns, insert 26.1 to 20.9 ns,
+  insert+erase 35.5 to 27.3 ns, avl insert 37.1 to 29.8 ns). Not applied:
+  it grows the hook by a third.
+- Bounds checks: one per level in the descents and one per distinct index
+  elsewhere (18 checks for 56 loads and stores in `rb_insert_fixup`).
+  Removing the trap from the generated C made the 1k tree rows 10 to 20%
+  faster (rb find 16.1 to 12.9 ns, insert 26.1 to 20.9 ns). The checks
+  that the container invariant makes redundant are listed below.
+- The descents are already branch-light: `tree_find`, `tree_link_equal`
+  and `tree_lower_bound` select the child with `csel`; `tree_lower_bound`
+  has no data-dependent branch in its loop. A flag-free `tree_find` loop
+  was tried in the Oak source and was not faster (17.5 and 19.1 ns against
+  16.1 and 15.4 ns in two alternating runs), so the source is unchanged.
+
+Against Go: the hand-written index-linked Go is faster in L1 for the tree
+(find 13.1 against 18.9 ns; Go's loop is branchy and the 1k rows repeat
+the same queries, which the predictor learns) and slower beyond it (find
+1M 607 against 270 ns); `container/list` is 7 to 11x slower than the
+package, `container/heap` 2.7x, and the built-in map is level on find at
+1M (30.7 ns each) but 7x slower to build and 12x on insert+erase.
+
+Red-black against AVL against treap: AVL is not faster than red-black on
+any insert or insert+erase row (1k insert 40.3 against 29.8 ns, 1M 560
+against 334 ns); on find it is 9% faster at 1k (17.2 against 18.9 ns) and
+slower in the two noisy large rows. The treap is slower than red-black on
+every row (find 1k 26.2 against 18.9 ns, insert 1k 46.1 against 29.8 ns).
+
+Layout (`intrusive_layout`): with the hooks in their own array, walking a
+randomly ordered 1M-element list touches 8 bytes per element; with the
+hook embedded in the record the same walk is 3.3x slower at 16 bytes of
+payload (80.6 against 24.5 ns), 6.2x at 64 and 5.4x at 256, and still 1.6
+to 2.8x slower when the walk reads a payload field. Erase-and-push churn
+is 1.3x, 2.5x and 3.3x slower embedded. For the tree the descent reads
+keys and links only, so the layout matters less: embedded records are
+level in L1, 15% slower at 1M with 16-byte payloads and 39% with 64
+(c_embedded against c_soa), and an in-order scan that reads the payload
+is level at 16 bytes and 22% slower embedded at 64. The 256-byte tree
+rows were dominated by noise (1.3 s setup of 280 MB under load) and
+support no conclusion.
+
+When an intrusive tree is the wrong choice: for a static key set a sorted
+span with binary search (`sort_lower_bound`) or an Eytzinger array beats
+`tree_find` at every size: 10.8 and 10.0 against 17.3 ns at 1k, and 3 to
+11x at 100k and 1M (noisy rows). A plain binary heap of keys with no
+back-references pops twice as fast as the addressable heap (79.8 against
+152.4 ns); the addressable heap earns its position array only when
+elements are erased or re-keyed by handle. Open addressing
+(`hash_table`) was slower than the chained set on find (23.3 against 16.1
+ns at 100k); it probes by `%` rather than a mask.
+
+Bulk against a fold of singles: `rb_build_sorted` / `avl_build_sorted`
+are 9x faster than n sorted inserts in L1 (7.9 against 71.6 ns, 7.2
+against 51.5 ns) and far more at 1M; `rb_insert_after` with the previous
+element as finger is 2.6x faster (27.8 against 71.6 ns at 1k);
+`heap_build` is 1.5x faster than n pushes (8.1 against 11.8 ns);
+`tree_find_batch` is not faster in L1 (20.5 against 19.4 ns) and 3.8x and
+2.1x faster at 100k and 1M (65 against 248 ns, 189 against 392 ns);
+`hash_find_batch` is slower than the loop at both sizes (23.9 against 16.1
+ns at 100k, 45.7 against 40.2 ns at 4M): a chain is one or two loads, the
+out-of-order core already overlaps consecutive lookups, and Oak has no
+prefetch primitive to do better. `list_clear` is O(1) (the 0.58 ns is the
+build); `list_clear_unlink` adds 0.8 ns per element. `hash_rehash_all`
+moves an element in 23.8 ns.
+
+A 4-ary addressable heap (C, same representation) was 21% faster on
+push/pop at 1M (120.5 against 152.4 ns). The hierarchical timer wheel is
+2.3x faster than the addressable heap on a timer workload (eight arms,
+four cancels and the expiries per tick over 131,072 timers: 16.5 against
+37.5 ns per event).
+
+Redundant bounds checks the compiler cannot see through (kept; listed as
+a language ask): in `list_insert_before` / `list_insert_after` the check
+on the neighbor read from `links[pos]`; in `list_unlink` / `list_erase`
+the checks on `node.prev` and `node.next`; in the tree descents the
+per-level check on the child index, and in the rotations, `tree_unlink`
+and the fixups the checks on every index loaded from a hook; in
+`hash_find` the check on `hash & (len - 1)` and on each chain link; in
+`heap_sift_up` the check on `pos[moved.node]`. All of them follow from
+"every stored link is below the array length", an invariant of the hook
+array that a refinement on the element type could carry.
+
+Hardware counters: the repository has no performance-counter harness, and
+on macOS cache-miss and branch-miss counts need Instruments or kperf with
+elevated privileges, so none were taken; the size-class rows stand in for
+them (red-black find 18.9 / 112 / 270 ns and hash find 1.5 / 14.1 / 30.7
+ns at 1k / 100k / 1M).
+
+Go twins exist for the list, red-black, hash and heap rows of
+`intrusive/`; the 1k/100k hash rows and all `intrusive_layout/` rows are
+Oak (and C) only. The AVL, treap and `hash_find_batch` figures quoted
+above come from the removed-variants table.

@@ -397,6 +397,29 @@ var pagesnativeSource string
 //go:embed slab.oak
 var slabSource string
 
+// intrusive is a library package only (import("intrusive")): index-linked
+// intrusive lists, ordered trees, a chained hash set, an addressable heap
+// and a timer wheel over caller-owned hook arrays (stdlib/README.md,
+// "Intrusive containers"); the legacy prelude's slist_*/dlist_* stay as
+// they are.
+//
+//go:embed intrusive.oak
+var intrusiveBaseSource string
+
+//go:embed intrusive_list.oak
+var intrusiveListSource string
+
+//go:embed intrusive_tree.oak
+var intrusiveTreeSource string
+
+//go:embed intrusive_hash.oak
+var intrusiveHashSource string
+
+//go:embed intrusive_bulk.oak
+var intrusiveBulkSource string
+
+var intrusiveSource = intrusiveBaseSource + "\n" + intrusiveListSource + "\n" + intrusiveTreeSource + "\n" + intrusiveHashSource + "\n" + intrusiveBulkSource
+
 // rings is a library package only (import("rings")): SPSC and MPSC rings
 // over caller-owned storage as consumers of the memory model
 // (docs/spec/65-machine-memory.md section 1; dbs ask 8).
@@ -836,6 +859,8 @@ var Packages = map[string]string{
 	"sync":            syncSource,
 	"syncnative":      syncnativeSource,
 	"syncsim":         syncsimSource,
+
+	"intrusive":       intrusiveSource,
 	"objc":            objcSource,
 	"crdt":            crdtSource,
 
