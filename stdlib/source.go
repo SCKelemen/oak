@@ -94,6 +94,9 @@ var regexSource string
 //go:embed net.oak
 var netSource string
 
+//go:embed net/mail.oak
+var netMailSource string
+
 //go:embed net/http.oak
 var httpSource string
 
@@ -761,6 +764,7 @@ var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
 	"net":                  netSource,
+	"net/mail":             netMailSource,
 	"net/http":             httpSource,
 	"net/grpc":             grpcSource,
 	"net/tcp":              tcpSource,

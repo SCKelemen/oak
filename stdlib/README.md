@@ -43,6 +43,39 @@ Run `make -C lib/net test-text` for the compiled reference comparisons, race che
 
 Run `make -C lib/net formal` to check the extracted Lean laws and the finite TLA+ models. The verification ledger identifies the exact claims and remaining proof gaps for each package. [Verification ledger](VERIFICATION.md)
 
+## Email addresses and mailto URIs
+
+Import `"net/mail"` for email syntax. `mail.parse_address(text, dst)` reads one
+mailbox. `mail.parse_address_list(text, rows, dst)` reads a recipient header
+and returns the number of mailboxes, including members of groups in input order.
+Each `mail.Address` has `name` and `address` byte ranges into `dst`. The
+display name is decoded and the mailbox follows Go's `Address.Address`
+representation, which removes quoting from the local part. Both destinations
+retain their contents on an invalid list or insufficient capacity. Plain
+comma-separated dot-atom addresses go directly into caller storage without
+heap allocation. Parsing groups, display names or quoted addresses uses
+temporary storage. [Go mail address syntax](https://pkg.go.dev/net/mail)
+
+```oak
+rows: [8]mail.Address
+text: [256]u8
+n: u32 = try mail.parse_address_list("Team: Jo <jo@localhost>, lee@example.org;", span(&rows), span(&text))
+```
+
+`mail.validate_mailto(uri)` returns the total number of recipients in the
+path and the To, Cc, and Bcc fields, counting repeated addresses. An empty
+`mailto:` is valid and has zero recipients. Escapes are decoded once, a plus
+sign stays literal, and body line breaks use `%0D%0A`. The validator accepts
+a fragment-free URI, rejects control bytes in ordinary header values, and
+checks for repeated singleton fields. It validates syntax without looking
+up DNS or contacting a mail server. The generic `url.url_parse` also accepts
+relative references such as `a@localhost`. Use `net/mail` when the input
+has to be an address or a mailto link. [RFC 6068](https://datatracker.ietf.org/doc/html/rfc6068) · [Runnable Oak tests](../examples/text/mail/mail_test.oak)
+
+Run `build/oak test --seed 42 --runs 100 examples/text/mail` to replay
+recipient edits with valid, malformed and oversized lists. The example keeps
+the last valid recipients in caller-owned buffers after a failed edit.
+
 ## Values and generic functions
 
 `Option[T]`, `Result[T,E]`, and `Overflow` have canonical declarations within a
