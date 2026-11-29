@@ -726,9 +726,9 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 	for i, param := range fn.Parameters {
 		if element, isBuffer := bufferElementSyntax(param.Type); isBuffer {
 			// The buffer crosses as pointer and element count.
-			cg.write(fmt.Sprintf("%s *%s, size_t %s_len", cg.parseTypeExpression(element), cIdent(param.Name.Value), cIdent(param.Name.Value)))
+			cg.write(fmt.Sprintf("%s *%s, size_t %s_len", cg.parseTypeExpression(element), cg.cVariable(param.Name.Value), cg.cVariable(param.Name.Value)))
 		} else {
-			cg.write(fmt.Sprintf("%s %s", cg.parseTypeExpression(param.Type), cIdent(param.Name.Value)))
+			cg.write(fmt.Sprintf("%s %s", cg.parseTypeExpression(param.Type), cg.cVariable(param.Name.Value)))
 		}
 		if i < len(fn.Parameters)-1 {
 			cg.write(", ")
