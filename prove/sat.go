@@ -9,10 +9,9 @@ package prove
 // verdict never does.
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,28 +85,75 @@ func RunSolver(solver string, cnf asm.CNF, timeout time.Duration) (SATOutcome, e
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	run := exec.CommandContext(ctx, solver, "--lrat", "--no-binary", cnfPath, proofPath)
-	var stdout bytes.Buffer
-	run.Stdout = &stdout
-	run.Stderr = &bytes.Buffer{}
+	// Redirect to a file so inherited pipe descriptors cannot hold Wait open,
+	// and untrusted output never grows an unbounded in-memory buffer.
+	outputPath := filepath.Join(dir, "solver.out")
+	output, err := os.Create(outputPath)
+	if err != nil {
+		return SATOutcome{}, err
+	}
+	run.Stdout = output
 	runErr := run.Run()
+	closeErr := output.Close()
 	if ctx.Err() != nil {
 		return SATOutcome{}, fmt.Errorf("the solver exceeded %s", timeout)
 	}
-	outcome, err := ParseSolverOutput(stdout.String(), false)
-	if err != nil {
-		if runErr != nil {
-			return SATOutcome{}, fmt.Errorf("%v (%v)", err, runErr)
+	exit := 0
+	if runErr != nil {
+		failure, ok := runErr.(*exec.ExitError)
+		if !ok || (failure.ExitCode() != 10 && failure.ExitCode() != 20) {
+			return SATOutcome{}, fmt.Errorf("the solver failed: %w", runErr)
 		}
+		exit = failure.ExitCode()
+	}
+	if closeErr != nil {
+		return SATOutcome{}, closeErr
+	}
+	stdout, err := readSolverFile(outputPath)
+	if err != nil {
 		return SATOutcome{}, err
 	}
+	outcome, err := ParseSolverOutput(string(stdout), false)
+	if err != nil {
+		return SATOutcome{}, err
+	}
+	if exit == 10 && !outcome.Satisfiable || exit == 20 && !outcome.Unsatisfiable {
+		return SATOutcome{}, fmt.Errorf("the solver's exit %d conflicts with its verdict", exit)
+	}
 	if outcome.Unsatisfiable {
-		proof, err := os.ReadFile(proofPath)
+		proof, err := readSolverFile(proofPath)
 		if err != nil {
-			return SATOutcome{}, fmt.Errorf("the solver wrote no certificate: %v", err)
+			return SATOutcome{}, fmt.Errorf("reading the solver's certificate: %w", err)
 		}
 		outcome.Certificate = string(proof)
 	}
 	return outcome, nil
+}
+
+// Copy one bounded, completed regular file. Check the length again at EOF so
+// a changing output cannot be silently truncated into an admissible prefix.
+func readSolverFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > lratLimit {
+		return nil, fmt.Errorf("the solver's output is not a regular file within %d bytes", lratLimit)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data := make([]byte, int(info.Size()))
+	if _, err := io.ReadFull(file, data); err != nil {
+		return nil, err
+	}
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+		return nil, fmt.Errorf("the solver's output changed while reading")
+	}
+	return data, nil
 }
 
 // ParseSolverOutput reads a solver's text: the `s` verdict line, `v` model
@@ -118,42 +164,69 @@ func ParseSolverOutput(text string, inline bool) (SATOutcome, error) {
 	if len(text) > lratLimit {
 		return SATOutcome{}, fmt.Errorf("the solver's output exceeds %d bytes", lratLimit)
 	}
-	outcome := SATOutcome{}
+	var outcome SATOutcome
 	var certificate strings.Builder
-	unknown := ""
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	scanner.Buffer(make([]byte, 0, 1<<16), 1<<26)
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "s SATISFIABLE"):
-			outcome.Satisfiable = true
-		case strings.HasPrefix(line, "s UNSATISFIABLE"):
-			outcome.Unsatisfiable = true
-		case strings.HasPrefix(line, "s UNKNOWN"):
-			unknown = strings.TrimSpace(line)
-		case strings.HasPrefix(line, "v "):
-			for _, word := range strings.Fields(line[2:]) {
+	modelSeen, modelEnded := false, false
+	for raw := range strings.Lines(text) {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 's':
+			fields := strings.Fields(line)
+			if fields[0] != "s" {
+				continue
+			}
+			if outcome.Satisfiable || outcome.Unsatisfiable {
+				return SATOutcome{}, fmt.Errorf("the solver gave multiple verdicts")
+			}
+			if len(fields) >= 2 && fields[1] == "UNKNOWN" {
+				return SATOutcome{}, fmt.Errorf("the solver gave up (%s)", line)
+			}
+			if len(fields) != 2 || fields[1] != "SATISFIABLE" && fields[1] != "UNSATISFIABLE" {
+				return SATOutcome{}, fmt.Errorf("unrecognized solver verdict %q", line)
+			}
+			outcome.Satisfiable = fields[1] == "SATISFIABLE"
+			outcome.Unsatisfiable = !outcome.Satisfiable
+		case 'v':
+			if len(line) > 1 && line[1] != ' ' && line[1] != '	' {
+				continue
+			}
+			modelSeen = true
+			for word := range strings.FieldsSeq(line[1:]) {
 				lit, err := strconv.Atoi(word)
-				if err != nil {
-					return SATOutcome{}, fmt.Errorf("the solver's model line is not integers: %q", word)
+				if err != nil || modelEnded {
+					return SATOutcome{}, fmt.Errorf("invalid literal in solver model: %q", word)
 				}
-				if lit != 0 {
+				if lit == 0 {
+					modelEnded = true
+				} else {
 					outcome.Model = append(outcome.Model, lit)
 				}
 			}
-		case inline && len(line) > 0 && line[0] >= '0' && line[0] <= '9':
-			certificate.WriteString(line)
-			certificate.WriteByte('\n')
+		default:
+			if inline && line[0] >= '0' && line[0] <= '9' {
+				if modelEnded {
+					return SATOutcome{}, fmt.Errorf("unexpected proof data after the solver's complete model")
+				}
+				certificate.WriteString(line)
+				certificate.WriteByte('\n')
+			}
 		}
 	}
-	if outcome.Satisfiable == outcome.Unsatisfiable {
-		if unknown != "" {
-			return SATOutcome{}, fmt.Errorf("the solver gave up (%s)", unknown)
-		}
+	if !outcome.Satisfiable && !outcome.Unsatisfiable {
 		return SATOutcome{}, fmt.Errorf("the solver gave no verdict")
 	}
-	if inline && outcome.Unsatisfiable {
+	if outcome.Satisfiable && !modelEnded {
+		return SATOutcome{}, fmt.Errorf("the solver's SAT verdict requires a terminated model")
+	}
+	if outcome.Unsatisfiable && modelSeen {
+		return SATOutcome{}, fmt.Errorf("the solver gave a model with its UNSAT verdict")
+	}
+	// CDCL can emit learned clauses before its final SAT model. Only an
+	// UNSAT verdict consumes the accumulated LRAT derivation.
+	if outcome.Unsatisfiable {
 		outcome.Certificate = certificate.String()
 	}
 	return outcome, nil
@@ -164,26 +237,46 @@ func ParseSolverOutput(text string, inline bool) (SATOutcome, error) {
 // read as false. It is the confirmation the rung requires before a model
 // counts as a counterexample.
 func ModelSatisfies(formula string, model []int) (bool, error) {
-	_, clauses, err := ParseDIMACS(formula)
+	variables, clauses, err := ParseDIMACS(formula)
 	if err != nil {
 		return false, err
 	}
-	value := map[int]bool{}
+	// Complete solver models use contiguous indices. Keep sparse DIMACS
+	// declarations proportional to the evidence actually supplied.
+	var dense []int8
+	var sparse map[int]int8
+	if variables <= len(model) && variables < int(^uint(0)>>1) {
+		dense = make([]int8, variables+1)
+	} else {
+		sparse = make(map[int]int8, len(model))
+	}
+	value := func(v int) int8 {
+		if dense != nil {
+			return dense[v]
+		}
+		return sparse[v]
+	}
 	for _, lit := range model {
-		if lit > 0 {
-			value[lit] = true
-		} else if lit < 0 {
-			value[-lit] = false
+		if lit == 0 || lit > variables || lit < -variables {
+			return false, fmt.Errorf("model literal %d names no declared variable", lit)
+		}
+		v, sign := lit, int8(1)
+		if lit < 0 {
+			v, sign = -lit, -1
+		}
+		if previous := value(v); previous != 0 && previous != sign {
+			return false, fmt.Errorf("model assigns variable %d both truth values", v)
+		}
+		if dense != nil {
+			dense[v] = sign
+		} else {
+			sparse[v] = sign
 		}
 	}
 	for _, clause := range clauses {
 		satisfied := false
 		for _, lit := range clause {
-			v := value[lit]
-			if lit < 0 {
-				v = !value[-lit]
-			}
-			if v {
+			if lit > 0 && value(lit) > 0 || lit < 0 && value(-lit) <= 0 {
 				satisfied = true
 				break
 			}
