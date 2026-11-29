@@ -10217,7 +10217,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if !fixed {
 			length = -1
 		}
-		if g.callsProgramFunction(s.Value) || ast.AggregateStoreNeedsOrderedCheck(s.Value, s.Target.Index, length) {
+		if g.callsProgramFunction(s.Value) || ast.AggregateStoreNeedsOrderedCheck(s.Value, s.Target.Index, length, g.speculable) {
 			if _, plain := fieldPath(s.Target.Left); !plain || !g.refreshableArray(s.Target, s.Value) {
 				return unsupported("a record-valued store whose receiver or final index must precede an observable RHS")
 			}

@@ -268,3 +268,52 @@ main: (): i32 {
 		t.Fatalf("expected RHS assertion before final bounds check, got %v %q", err, out)
 	}
 }
+
+// The verifier's trap-domain representation cannot distinguish these two
+// trap orders. An ordinary build must route this explicit unit to Oak.
+func TestHandwrittenRecordStoreTrapOrderUsesOak(t *testing.T) {
+	requireArm64Host(t)
+	const source = `
+Word: type = struct { v: u32 }
+pub update: (dst: [*]Word, slot: u32, n: u32): () {
+  dst[slot] = n > 0 ? { assert(false); Word { v: n } } | Word { v: 0 }
+}
+main: (): i32 {
+  words: [1]Word
+  update(span(&words), 7, 1)
+  42
+}
+`
+	const unit = `update: (dst: [*]Word, slot: u32, n: u32) -> () = {
+  bind x0, w1 = dst
+  bind w2 = slot
+  bind w3 = n
+  clobber x9
+  cmp w2, w1
+  b.hs bounds
+  cmp w3, #0
+  b.ne assertion
+  add x9, x0, w2, uxtw #2
+  str wzr, [x9]
+  ret
+bounds:
+  brk #1
+assertion:
+  brk #1
+}
+`
+	var notes []string
+	comp := New().WithSource("word.oak", source).WithAsmUnit("word.arm64.oakasm", unit).
+		WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) { notes = append(notes, d.Message) })
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(model.AsmFunctions) != 0 || !strings.Contains(strings.Join(notes, "\n"), "using its Oak body for a record-valued store") {
+		t.Fatalf("expected Oak body for update, got %d machine functions, diagnostics %v", len(model.AsmFunctions), notes)
+	}
+	out, err := exec.Command(buildE2EBinary(t, "word", comp)).CombinedOutput()
+	if _, trapped := err.(*exec.ExitError); !trapped || !strings.Contains(string(out), "assertion failed") {
+		t.Fatalf("expected RHS assertion before final bounds check, got %v %q", err, out)
+	}
+}

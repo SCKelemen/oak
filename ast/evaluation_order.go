@@ -26,38 +26,54 @@ func ExpressionMayWrite(expr Expression, readOnlyCall func(*InvocationExpression
 // AggregateStoreNeedsOrderedCheck reports whether evaluating an aggregate
 // RHS after the final check could change observable behavior. A literal
 // within a fixed extent is already in bounds. A negative extent denotes a
-// dynamic bound, as on a span parameter.
-func AggregateStoreNeedsOrderedCheck(value, index Expression, length int64) bool {
+// dynamic bound. integerOp recognizes an operation on built-in integers in
+// the caller's source scope, so a same-spelled overload is never assumed total.
+func AggregateStoreNeedsOrderedCheck(value, index Expression, length int64, integerOp func(Expression) bool) bool {
 	if literal, ok := index.(*IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < length {
 		return false
 	}
-	return !totalAggregateStoreValue(value)
-}
-
-func totalAggregateStoreValue(expr Expression) bool {
-	switch e := expr.(type) {
-	case *Identifier, *IntegerLiteral, *FloatLiteral, *StringLiteral, *Boolean:
-		return true
-	case *IndexExpression:
-		return e.Dot && totalAggregateStoreValue(e.Left)
-	case *RecordLiteral:
-		for _, field := range e.Fields {
-			if !totalAggregateStoreValue(field) {
+	var total func(Expression) bool
+	total = func(expr Expression) bool {
+		switch e := expr.(type) {
+		case *Identifier, *IntegerLiteral, *FloatLiteral, *StringLiteral, *Boolean:
+			return true
+		case *InfixExpression:
+			switch e.Operator {
+			case "+", "-", "*", "&", "|", "^":
+				return integerOp != nil && total(e.Left) && total(e.Right) && integerOp(e)
+			}
+		case *InvocationExpression:
+			if id, ok := e.Function.(*Identifier); ok && len(e.Arguments) == 1 {
+				switch id.Value {
+				case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+					return integerOp != nil && total(e.Arguments[0]) && integerOp(e)
+				}
+			}
+		case *IndexExpression:
+			return e.Dot && total(e.Left)
+		case *RecordLiteral:
+			if e.Extension != nil {
 				return false
 			}
-		}
-		return true
-	case *ArrayLiteral:
-		for _, element := range e.Elements {
-			if !totalAggregateStoreValue(element) {
-				return false
+			for _, field := range e.Fields {
+				if !total(field) {
+					return false
+				}
 			}
+			return true
+		case *ArrayLiteral:
+			for _, element := range e.Elements {
+				if !total(element) {
+					return false
+				}
+			}
+			return true
+		case *VariantExpression:
+			return e.Payload == nil || total(e.Payload)
 		}
-		return true
-	case *VariantExpression:
-		return e.Payload == nil || totalAggregateStoreValue(e.Payload)
+		return false
 	}
-	return false
+	return !total(value)
 }
 
 type argumentOperations struct {
