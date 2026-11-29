@@ -1,4 +1,5 @@
 import Oak.RupCheck
+import Oak.SATHeap
 
 /-!
 # The solver's laws
