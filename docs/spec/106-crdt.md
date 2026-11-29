@@ -575,15 +575,61 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    merge; the max and min registers; the hybrid logical clock; and the
    failure frames of `gset_merge`, `lwwset_merge`, `dots_merge`,
    `bcounter_inc`, `bcounter_dec` and `bcounter_transfer`.
+   **The sorted merges refine their models**
+   (`CrdtMergeRefinement.lean`), for every input, by induction over the
+   fuel of each extracted loop. `gset_merge_spec`, `lwwset_merge_spec` and
+   `dots_merge_spec` state what the extracted merge returns as an
+   equation: `Ok` with the result at the front of the destination exactly
+   when it fits (for the dot store: the entry join fits the destination
+   and the union of the two clouds fits the destination cloud), and
+   `Err(.Full)` with the destinations untouched otherwise. The results
+   are list functions that follow the loops (`gsetUnion`, `lwwUnion`, and
+   `dotsJoinState`: the entry join `dotsJoin`, the pointwise maximum of
+   the vectors, and the cloud union compacted by `compactL`), and each is
+   the join of its model through an abstraction of the layout:
+   `gsetUnion_refines` (`setLattice`), `lwwUnion_refines`
+   (`lwwSetLattice`), `dotsJoinState_refines` (`DotStore.join`: an entry
+   is kept when both sides hold it or when the other side's context does
+   not contain its dot; the contexts are united). `gset_merge_refines`,
+   `lwwset_merge_refines` and `dots_merge_refines` combine the two: valid
+   sources and enough capacity give `Ok`, a valid result, and the model's
+   join. The join of valid layouts is valid, and valid layouts are
+   canonical (`gsetOf_inj`, `lwwOf_inj`, `dotsOf_inj`), so the model's
+   lattice laws hold for the extracted code: the merges are commutative,
+   associative and idempotent on valid states
+   (`gset_merge_comm`/`_assoc`/`_idem`, `lwwset_merge_comm`/`_assoc`/`_idem`,
+   `dots_merge_comm`/`_assoc`/`_idem`), and `gsetMergeLattice`,
+   `lwwMergeLattice` and `dotsMergeLattice` are `Semilattice`s on valid
+   states, so `Semilattice.converges` applies to what the extracted merges
+   compute. The hypotheses, in full: every span length is below `2^32`;
+   the fuel exceeds the two source lengths (for the dot store: the sum of
+   the entry, cloud and vector lengths, plus one); the sources are valid —
+   G-Set words strictly increasing; LWW records strictly increasing by key
+   with no record of two zero timestamps; dot-store entries strictly
+   increasing by key then dot, clouds strictly increasing, at most 65536
+   actors, sequence numbers within `DOT_SEQ_MAX`, a compact context — and
+   for the dot store the three vectors have one length. The refinement
+   to the model's join needs less than validity (sorted entries and
+   clouds); canonicity needs all of it. Validity is stated as Lean
+   propositions that say what `gset_valid`, `lwwset_valid` and
+   `dots_valid` check; the extracted checkers are not related to them by
+   a theorem, and the proposition for the dot store leaves out the one
+   check no law needs (every entry's dot is in the context). The
+   associativity statements take the intermediate state as a span holding
+   the live prefix of the first merge. This covers the merge of the
+   add-wins set, the remove-wins set, the multi-value register, the flags
+   and the observed-remove map, which is `dots_merge`.
 3. **Hand models**: the G-Set, 2P-Set and LWW-Element-Set lattices; the
    canonical sorted and compact layouts; the dot store with add-wins,
    removal of observed dots only, the multi-value register's maximal
    antichain, and the delta laws. The two-pointer loops of
-   `gset_merge`, `lwwset_merge`, `dots_merge`, the context compaction and
-   `dots_apply_delta` are related to these models by the differential
-   tests (compiled package against the Go model of these definitions) and
-   the faithfulness test (extraction against compiled package), not by a
-   theorem. The remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
+   `gset_merge`, `lwwset_merge` and `dots_merge` and the context
+   compaction inside `dots_merge` are related to these models by the
+   theorems of item 2. The in-place mutators and `dots_apply_delta` are
+   related to them by the differential tests (compiled package against
+   the Go model of these definitions) and the faithfulness test
+   (extraction against compiled package), not by a theorem. The
+   remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
    so equal the join with their delta (`rwAdd_eq_join_delta`,
@@ -638,8 +684,11 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of the sorted merge loops and of the in-place
-mutators to the models; the remove-wins set's key packing, range search
+Not proved: the refinement of the in-place mutators (`gset_add`,
+`lwwset_add`, `lwwset_remove`, `dots_assign`, `dots_clear`, `ctx_add`) and
+of `dots_apply_delta` to the models; that the extracted `gset_valid`,
+`lwwset_valid` and `dots_valid` decide the validity propositions the merge
+theorems assume; the remove-wins set's key packing, range search
 and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation

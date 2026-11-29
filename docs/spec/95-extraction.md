@@ -1027,10 +1027,34 @@ the compiler compiles, up to the extractor and the compiler being correct:
   destination unchanged, for every input and fuel), with
   `bcounter_inc_failure_frame`, `bcounter_dec_failure_frame` and
   `bcounter_transfer_failure_frame` for the bounded counter
-  (`CrdtBoundedLaws.lean`). The package's sorted merge loops, the dot store
-  and the bounded counter's invariant are proved as hand models
-  (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
-  over the extraction.
+  (`CrdtBoundedLaws.lean`). `Oak/Stdlib/CrdtMergeRefinement.lean` relates
+  the package's sorted merges to the hand models of `CrdtSetLaws.lean` and
+  `CrdtDotsLaws.lean`, by induction over the fuel of each extracted loop:
+  `gset_merge_spec`, `lwwset_merge_spec`, `dots_merge_spec` — for span
+  lengths below `2^32` and fuel above the source lengths (and, for the dot
+  store, three vectors of one length and strictly increasing source
+  clouds), the extracted merge returns `Ok` with a list function of its
+  sources (`gsetUnion`, `lwwUnion`, `dotsJoinState`) stored at the front
+  of the destination exactly when it fits, `Err(.Full)` and the
+  destination unchanged otherwise; `gsetUnion_refines`,
+  `lwwUnion_refines`, `dotsJoinState_refines` — that function is the
+  model's join (`setLattice`, `lwwSetLattice`, `DotStore.join`);
+  `gset_merge_refines`, `lwwset_merge_refines`, `dots_merge_refines` —
+  the two combined, with a valid result; `gsetOf_inj`, `lwwOf_inj`,
+  `dotsOf_inj` — valid layouts are canonical; and from these
+  `gset_merge_comm`/`_assoc`/`_idem`, `lwwset_merge_comm`/`_assoc`/`_idem`,
+  `dots_merge_comm`/`_assoc`/`_idem` and the `Semilattice`s
+  `gsetMergeLattice`, `lwwMergeLattice`, `dotsMergeLattice` on valid
+  states: the extracted merges are commutative, associative and
+  idempotent, so `Semilattice.converges` holds for what they compute. The
+  loop proofs cover the binary search of `gset_contains` (inside
+  `ctx_contains`), `causal_frontier_join_into`, `ctx_compact` and the
+  counting passes `gset_union_count`, `lwwset_union_count`,
+  `dots_join_count`. Four packing facts about dots are `bv_decide` facts
+  and carry its native-checker axioms. Not over the extraction: the
+  in-place mutators and `dots_apply_delta`, the validity checkers (the
+  theorems assume validity as propositions), and the bounded counter's
+  invariant (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
