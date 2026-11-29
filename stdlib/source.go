@@ -231,6 +231,12 @@ var uuidsecureSource string
 //go:embed uuidsimd.oak
 var uuidsimdSource string
 
+// uuidshared is a library package only (import("uuidshared")): a monotonic
+// version 7 generator in one atomic word, shared by threads without a lock.
+//
+//go:embed uuidshared.oak
+var uuidsharedSource string
+
 // path: slash-separated paths and glob patterns with Go's path semantics
 // (stdlib/README.md); a library package and part of the flat prelude.
 //
@@ -1042,6 +1048,7 @@ var Packages = map[string]string{
 	"uuid":            uuidSource,
 	"uuidsecure":      uuidsecureSource,
 	"uuidsimd":        uuidsimdSource,
+	"uuidshared":      uuidsharedSource,
 	"path":            pathSource,
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,

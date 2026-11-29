@@ -204,6 +204,9 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 `},
 	{name: "time", file: "TimeCalendarExtracted.lean", namespace: "Oak.Stdlib.Time", rootsFile: "time_calendar.oak", excludeRoots: []string{"offset_datetime_to_instant"}},
 	{name: "uuid", file: "UuidExtracted.lean", namespace: "Oak.Stdlib.Uuid", deps: []string{"random", "encoding"}},
+	// The word arithmetic of the shared generator; the entry point is an
+	// atomic compare-exchange loop, outside the subset.
+	{name: "uuidshared", file: "UuidSharedExtracted.lean", namespace: "Oak.Stdlib.UuidShared", deps: []string{"random", "encoding", "uuid"}, rootsFile: "uuidshared.oak", excludeRoots: []string{"uuidshared_v7"}},
 	// The four `_shared` functions read and write Atomic[u64] cells, which the
 	// extraction fails closed on; their probe functions shared_word and
 	// shared_bit are pure and extracted.
