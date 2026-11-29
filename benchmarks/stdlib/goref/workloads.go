@@ -527,11 +527,35 @@ func (c utf16Corpus) convert() uint64 {
 	return uint64(len(out))<<32 | uint64(out[len(out)-1])
 }
 
-var asciiUTF16, mixedUTF16 utf16Corpus
+var asciiUTF16, mixedUTF16, supplementaryUTF16 utf16Corpus
+var supplementaryRunes []rune
+
+func supplementaryUTF32() uint64 {
+	text := supplementaryUTF16.text
+	if !utf8.ValidString(text) {
+		panic("invalid benchmark input")
+	}
+	n := 0
+	for _, r := range text {
+		supplementaryRunes[n] = r
+		n++
+	}
+	if n != len(supplementaryRunes) {
+		panic("incorrect UTF-32 length")
+	}
+	return uint64(n)<<32 | uint64(supplementaryRunes[n-1])
+}
 
 func stringsSetup(scale float64) {
 	asciiUTF16 = newUTF16Corpus(scale, "A")
 	mixedUTF16 = newUTF16Corpus(scale, "hello λ世🙂!")
+	supplementaryUTF16 = newUTF16Corpus(scale, "🙂🚀🧭🌍")
+	want := []rune(supplementaryUTF16.text)
+	supplementaryRunes = make([]rune, len(want))
+	supplementaryUTF32()
+	if !slices.Equal(supplementaryRunes, want) {
+		panic("incorrect UTF-32 output")
+	}
 	matchRows = make([]string, scaled(scale, 16384))
 	row := []byte(strings.Repeat("é", 512))
 	for i := range matchRows {
@@ -557,6 +581,8 @@ func stringsSetup(scale float64) {
 			w.items, w.bytes = uint64(len(asciiUTF16.text)), uint64(len(asciiUTF16.text))
 		case "strings/utf16_mixed":
 			w.items, w.bytes = uint64(len(mixedUTF16.text)), uint64(len(mixedUTF16.text))
+		case "strings/utf16_supplementary", "strings/utf32_supplementary":
+			w.items, w.bytes = uint64(len(supplementaryUTF16.text)), uint64(len(supplementaryUTF16.text))
 		case "strings/match_ends":
 			w.items, w.bytes = uint64(len(matchRows)), uint64(len(matchRows)*len(endPattern))
 		case "strings/utf8_validate", "strings/utf8_scan":
@@ -823,6 +849,8 @@ func init() {
 	register("strings/match_ends", "go", stringsSetup, matchEnds)
 	register("strings/utf16_ascii", "go", stringsSetup, func() uint64 { return asciiUTF16.convert() })
 	register("strings/utf16_mixed", "go", stringsSetup, func() uint64 { return mixedUTF16.convert() })
+	register("strings/utf16_supplementary", "go", stringsSetup, func() uint64 { return supplementaryUTF16.convert() })
+	register("strings/utf32_supplementary", "go", stringsSetup, supplementaryUTF32)
 	register("strings/utf8_validate", "go", stringsSetup, utf8Validate)
 	register("strings/utf8_scan", "go", stringsSetup, utf8Scan)
 	register("strings/parse_u64", "go", stringsSetup, parseU64)
