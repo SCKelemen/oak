@@ -1,0 +1,179 @@
+// The standard library face of Oak's atomics (docs/spec/89-atomic.md).
+//
+// The cell type and the primitive operations are the language's, not this
+// package's: `Atomic[T]` is storage identity (docs/spec/65-machine-memory.md
+// section 1) and a cell operand is a storage path — `counter`,
+// `cursor[0].tail`, `seqs[i]` — which no Oak function can receive, because
+// a cell is never copied, passed, or returned. A wrapper function around a
+// load or a store would therefore have to take a span and an index, pay a
+// bounds check the builtin does not, and lose every cell that is a record
+// field. So this package does not wrap the primitives. It names them:
+//
+//   import("atomic")
+//   atomic.load_acquire(cursor[0].tail)       // is atomic_load_acquire(...)
+//   atomic.fetch_or_relaxed(flags[i], mask)   // is atomic_fetch_or_relaxed(...)
+//
+// `atomic.<operation>_<order>` is resolved by the module loader to the
+// builtin `atomic_<operation>_<order>` before type checking; the qualified
+// call and the flat call are one program, so the namespace costs nothing in
+// any backend. The complete operation and order matrix is chapter 89
+// section 3.
+//
+// What the package declares are the read-modify-write operations that have
+// no single primitive on every target and are therefore compositions:
+// fetch-max and fetch-min, as strong compare-exchange loops over a cell
+// borrowed through a span (the one way a cell crosses a call). They are
+// lock-free, not wait-free: an attempt fails only because another thread's
+// write to the same cell succeeded. The index is checked like any span
+// index; an index outside the span traps and nothing is written.
+//
+// Every operation returns the value the cell held immediately before the
+// operation took effect, as the fetch builtins do.
+//
+// Orders. The `_relaxed` forms synchronize nothing and skip the write when
+// the cell already holds the result (a high-water mark that is not moving
+// costs one load and no cache-line ownership). The `_acq_rel` and `_seq_cst`
+// forms always complete a compare-exchange at that order, writing the
+// result even when it equals the prior value, so every call is a
+// read-modify-write in the cell's modification order and a member of its
+// release sequence (docs/spec/67-memory-ordering.md section 2), exactly as
+// a primitive fetch-max would be. The first read in those forms is only the
+// loop's guess at the cell's value; the compare-exchange is the operation.
+package atomic
+
+umax32: (a: u32, b: u32): u32 = a < b ? b | a
+umin32: (a: u32, b: u32): u32 = b < a ? b | a
+umax64: (a: u64, b: u64): u64 = a < b ? b | a
+umin64: (a: u64, b: u64): u64 = b < a ? b | a
+
+pub fetch_max_u32_relaxed: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = seen >= value
+  while !done {
+    prior: u32 = atomic_compare_exchange_relaxed_relaxed(cells[index], seen, value)
+    done = prior == seen || prior >= value
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_max_u32_acq_rel: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax32(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_max_u32_seq_cst: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umax32(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u32_relaxed: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = seen <= value
+  while !done {
+    prior: u32 = atomic_compare_exchange_relaxed_relaxed(cells[index], seen, value)
+    done = prior == seen || prior <= value
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u32_acq_rel: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umin32(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u32_seq_cst: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+  seen: u32 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umin32(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_max_u64_relaxed: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = seen >= value
+  while !done {
+    prior: u64 = atomic_compare_exchange_relaxed_relaxed(cells[index], seen, value)
+    done = prior == seen || prior >= value
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_max_u64_acq_rel: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax64(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_max_u64_seq_cst: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umax64(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u64_relaxed: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = seen <= value
+  while !done {
+    prior: u64 = atomic_compare_exchange_relaxed_relaxed(cells[index], seen, value)
+    done = prior == seen || prior <= value
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u64_acq_rel: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umin64(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}
+
+pub fetch_min_u64_seq_cst: (cells: [*]Atomic[u64], index: u32, value: u64): u64 {
+  seen: u64 = atomic_load_relaxed(cells[index])
+  done: Bool = false
+  while !done {
+    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umin64(seen, value))
+    done = prior == seen
+    seen = prior
+  }
+  seen
+}

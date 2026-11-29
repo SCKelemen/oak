@@ -100,6 +100,15 @@ var leanStdlibPackages = []struct {
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	{name: "bitset", file: "BitsetExtracted.lean", namespace: "Oak.Stdlib.Bitset"},
 	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian", deps: []string{"bytes"}},
+	// atomic: the pure step functions of fetch-max and fetch-min. The twelve
+	// compositions themselves are compare-exchange loops over cells, and the
+	// extraction fails closed on atomics (docs/spec/89-atomic.md section 8).
+	{name: "atomic", file: "AtomicExtracted.lean", namespace: "Oak.Stdlib.Atomic", rootsFile: "atomic.oak", excludeRoots: []string{
+		"fetch_max_u32_relaxed", "fetch_max_u32_acq_rel", "fetch_max_u32_seq_cst",
+		"fetch_min_u32_relaxed", "fetch_min_u32_acq_rel", "fetch_min_u32_seq_cst",
+		"fetch_max_u64_relaxed", "fetch_max_u64_acq_rel", "fetch_max_u64_seq_cst",
+		"fetch_min_u64_relaxed", "fetch_min_u64_acq_rel", "fetch_min_u64_seq_cst",
+	}},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},

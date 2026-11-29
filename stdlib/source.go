@@ -365,6 +365,14 @@ var ringsSource string
 //go:embed arena.oak
 var arenaSource string
 
+// atomic is a library package only (import("atomic")): the qualified
+// namespace of the atomic builtins (BuiltinNamespaces) and the fetch-max and
+// fetch-min compositions over span-borrowed cells
+// (docs/spec/89-atomic.md). It depends on nothing but the language.
+//
+//go:embed atomic.oak
+var atomicSource string
+
 // iosim and ionative are the two realizations of the IO port
 // (docs/spec/120-io.md): completion rings over SimDisk for simulation,
 // and over host bindings (stdlib/native/oak_io_host.c) for the operating
@@ -670,7 +678,19 @@ var Packages = map[string]string{
 	"pagesnative":     pagesnativeSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
+	"atomic":          atomicSource,
 	"objc":            objcSource,
+}
+
+// BuiltinNamespaces maps a standard library package to the prefix of the
+// language builtins its qualified spelling names: with `import("atomic")`,
+// `atomic.load_acquire(cell)` is the builtin `atomic_load_acquire(cell)`
+// (docs/spec/89-atomic.md section 3). The module loader substitutes the
+// builtin's identifier for the qualified reference, only for a name the
+// builtin catalogue (semir.LookupAtomicBuiltin) recognizes and the package
+// does not itself declare; nothing is wrapped and nothing is emitted.
+var BuiltinNamespaces = map[string]string{
+	"atomic": "atomic_",
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real
