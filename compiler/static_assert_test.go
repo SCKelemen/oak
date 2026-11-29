@@ -1003,24 +1003,10 @@ main: (): i32 {
 }
 
 // The same for a template over a type: `size_of[T]()` at u8 and at u64, and
-// at two instances of a generic record. Such a template could not be
-// instantiated twice while the checker counted a layout builtin as a value
-// the body captures ("cannot reuse authority at incompatible type"), nor at
-// an instance of a generic record at all ("expected Box_u8, got Box_u8");
-// on a checker that still refuses the program for either reason there is
-// nothing to decide twice, and the test says so instead of failing.
+// at two instances of a generic record. A layout builtin and a claim
+// capture nothing, so such a template is instantiated at each type
+// (docs/spec/40-records.md section 6b).
 func TestStaticAssertInATypeTemplateIsDecidedPerInstantiation(t *testing.T) {
-	skipWithoutSecondInstantiation := func(t *testing.T, err error) {
-		t.Helper()
-		if err == nil {
-			return
-		}
-		for _, refusal := range []string{"cannot reuse authority at incompatible type", "expected Box_u8, got Box_u8"} {
-			if strings.Contains(err.Error(), refusal) {
-				t.Skip("this checker does not instantiate a template that asks a layout question at these types: " + refusal)
-			}
-		}
-	}
 	const scalars = `
 f1[T]: (x: T): u32 = size_of[T]()
 main: (): i32 {
@@ -1058,7 +1044,6 @@ main: (): i32 {
 	} {
 		t.Run(name, func(t *testing.T) {
 			emitted, err := New().WithSource("template.oak", c.src).EmitC().Get()
-			skipWithoutSecondInstantiation(t, err)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1088,7 +1073,6 @@ main: (): i32 {
 				"EmitC": func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
 			} {
 				err := emit(New().WithSource("claim.oak", c.src))
-				skipWithoutSecondInstantiation(t, err)
 				diagnostics := staticAssertRejection(t, err)
 				if len(diagnostics) != 1 || diagnostics[0].Title != c.want {
 					t.Fatalf("%s: want the one diagnostic %q, got %v", emitter, c.want, err)
