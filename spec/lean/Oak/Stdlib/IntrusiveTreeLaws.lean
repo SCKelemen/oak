@@ -234,6 +234,7 @@ theorem rb_try_erase_not_linked {nodes : Array TreeNode} (hsz : nodes.size < 429
 /-! ## Decided on the extraction: every order of up to five elements -/
 
 namespace Decided
+namespace TreeCases
 
 def fuel : Nat := 100000
 
@@ -322,6 +323,10 @@ def checkBuild (K : Kind) (keyOf : UInt32 → UInt64) (n : Nat) : Bool :=
     let a ← inorderOf built 15
     let b ← inorderOf folded 15
     pure (ok && a == b && a == range32 n)).getD false
+
+end TreeCases
+
+open TreeCases
 
 theorem rb_insert_erase_all_orders_distinct :
     (List.range 6).all (checkAll rbKind distinct) = true := by native_decide
