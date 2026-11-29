@@ -586,7 +586,9 @@ a `Bool` block. `forall` is the conjunction
 of the body over every assignment of the binders, `exists` the
 disjunction. Every binder type must be finite and small enough to
 enumerate: `Bool`, `u8`, `i8`, `u16`, `i16`, or a sum type whose variants
-carry no payload (at most 65536 values per binder); a refined integer is
+carry no data (at most 65536 values per binder). A constructor declared
+with an explicit `()` argument contributes one value with that argument
+set to unit; a refined integer is
 stated by its base with the refinement in the body, and anything else is
 a type error naming the binder.
 

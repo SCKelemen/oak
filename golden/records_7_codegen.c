@@ -492,7 +492,7 @@ typedef char oak_layout_off_Pair_tag[ (offsetof(oak_Pair, tag) == 8u) ? 1 : -1 ]
 OAK_INLINE oak_Point oak_shift( oak_Point p, i32 dx );
 i32 oak_main( void );
 
-// @source: unknown.oak:11:0-11:62
+// @source: unknown.oak:11:0-11:63
 // @package: main
 // @kind: function
 // @identifier: shift
@@ -501,7 +501,7 @@ OAK_INLINE oak_Point oak_shift( oak_Point p, i32 dx ) {
     return ((oak_Point){ .x = oak_add_i32( p.x, dx ), .y = p.y })  ;
 }
 
-// @source: unknown.oak:13:0-17:0
+// @source: unknown.oak:13:0-17:1
 // @package: main
 // @kind: function
 // @identifier: main

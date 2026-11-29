@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"math/bits"
 	"math/rand/v2"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -507,7 +508,50 @@ func parseRFC3339() uint64 {
 	return acc
 }
 
+// Parse the same URI, validate its bracketed address, and hash the same
+// host and path lengths as the Oak public parser. The corpus excludes zones.
+func parseIPv6URLs(urls []string) uint64 {
+	checksum := uint64(fnvOffset)
+	for _, text := range urls {
+		size := 0
+		if u, err := url.Parse(text); err == nil {
+			host := u.Hostname()
+			if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+				size = 1 + len(host) + 2 + len(u.Path) // host range includes brackets
+			}
+		}
+		checksum = (checksum ^ uint64(size)) * fnvPrime
+	}
+	return checksum
+}
+
 func init() {
+	var urls []string
+	var parseURLs *workload
+	parseURLs = register("url/parse_ipv6", "go", func(scale float64) {
+		urls = make([]string, scaled(scale, 1<<16))
+		parseURLs.items, parseURLs.bytes = uint64(len(urls)), 0
+		for i := range urls {
+			urls[i] = ipv6URL(i)
+			parseURLs.bytes += uint64(len(urls[i]))
+		}
+	}, func() uint64 { return parseIPv6URLs(urls) })
+
+	var bitsetData []byte
+	var count *workload
+	count = register("bitset/count", "go", func(scale float64) {
+		bitsetData = fillBytes(scaled(scale, 1<<20), 42)
+		bitsetData[len(bitsetData)-1] |= 0xe0
+		count.bytes = uint64(len(bitsetData))
+		count.items = count.bytes*8 - 3
+	}, func() uint64 {
+		last := len(bitsetData) - 1
+		total := bits.OnesCount8(bitsetData[last] & 0x1f)
+		for _, b := range bitsetData[:last] {
+			total += bits.OnesCount8(b)
+		}
+		return uint64(total)
+	})
 	register("sort/random", "go", sortSetup, func() uint64 { return sortRun(sortRandom) })
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })

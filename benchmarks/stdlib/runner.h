@@ -178,4 +178,15 @@ static inline void bench_fill_instants(int64_t *dst, size_t count, uint64_t seed
   }
 }
 
+/* Compressed, IPv4-embedded, expanded, and invalid double compression. */
+static inline int bench_ipv6_url(char *dst, size_t capacity, size_t i) {
+  unsigned group = (unsigned)(i & 0xffff);
+  switch (i % 4) {
+    case 0: return snprintf(dst, capacity, "http://[2001:db8::%x]:80/p", group);
+    case 1: return snprintf(dst, capacity, "https://[::ffff:192.0.2.%u]/q", group & 255);
+    case 2: return snprintf(dst, capacity, "http://[0:1:2:3:4:5:6:%x]/", group);
+    default: return snprintf(dst, capacity, "https://[2001::db8::%x]/", group);
+  }
+}
+
 #endif

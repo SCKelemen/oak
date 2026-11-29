@@ -1,5 +1,7 @@
 // Bootstrap standard library. Every allocation is supplied by the caller.
 pub Option[T]: type = Some: T | None
+// Both public spellings resolve to the same nominal type in the core prelude.
+pub Optional[T]: type = Option[T]
 pub Result[T, E]: type = Ok: T | Err: E
 // The one three-way comparison outcome (docs/spec/84-cmp.md). Its operations
 // live in the qualified cmp package.

@@ -340,7 +340,7 @@ func TestStatefulCopyCallerMemoryFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if failure, ok := result.(*object.Error); ok {
 			t.Fatal(failure.Message)

@@ -37,6 +37,8 @@ of Oak's median time to Go's.
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
 | `bits/count_ones`, `bits/zeros`, `bits/reverse`, `bits/rotate`, `bits/carry`, `bits/mul_wide` | `bits.count_ones_u64`; `leading_zeros`/`trailing_zeros`/`bit_len`; `reverse_bits`/`reverse_bytes`; `rotate_left_u64`/`rotate_right_u32`; `add_carry`/`sub_borrow`; `mul_wide_u64` (the last four as dependent chains) | `math/bits` | compiler builtins (`__builtin_popcountll`, `clzll`, `ctzll`, `bswap64`, overflow builtins, `unsigned __int128`) | 4,000,000 u64 of mixed bit lengths |
+| `url/parse_ipv6` | `url_parse` with IPv6 validation | `net/url.Parse` + `netip.ParseAddr` | — | 65,536 references, one quarter each compressed, IPv4-embedded, expanded, and invalid double compression |
+| `bitset/count` | `bitset.count_ones` | `math/bits.OnesCount8` | — | 1 MiB of bytes with three high padding bits set in the final byte |
 | `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
 | `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
 | `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |
@@ -83,8 +85,7 @@ definitions, and the package name to `PACKAGES` in `run.py`. Corpus
 generators must be added to both `runner.h` and `goref/corpus.go`.
 Planned once the packages land on `specification`: `float` (shortest
 formatting and correctly rounded parsing against `strconv`), `path`
-(clean and match against Go's `path`), `url` (parse and resolve against
-`net/url`), `grapheme` (segmentation against `x/text`).
+(clean and match against Go's `path`), URL reference resolution against `net/url`, `grapheme` (segmentation against `x/text`).
 
 See [RESULTS.md](RESULTS.md) for the recorded baselines.
 The per-package status table `stdlib/VERIFICATION.md` carries the latest

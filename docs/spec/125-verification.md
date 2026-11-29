@@ -618,7 +618,11 @@ the last parameter fastest), the row reading `all N cases; enumerated in
 Oak` with the Go interpreter's enumeration as the cross-check. The finite
 rung admits a refined value when its predicate evaluates to true. A predicate
 evaluation error leaves membership undecided. A universal theorem over an
-empty domain holds in zero cases. The Oak solver bounds every aggregate
+empty domain holds in zero cases. An empty parameter or record field makes
+the whole product empty, including when an earlier factor exceeds the case
+budget. The standalone source parser currently declines a type declaration
+with a `where` predicate (reason 378). The checked frontend retains the
+predicate for enumeration and bit-level lowering. The Oak solver bounds every aggregate
 cardinality by its unsigned 32-bit case budget and decodes record fields in
 mixed radix. `Oak.SolverDomain` proves the sum and product checks extracted
 from the solver and the arithmetic used to split a record rank. Package state
@@ -845,6 +849,14 @@ laws. Exhaustive small-word evaluation, word-boundary cases, and ARM64/RV64
 verifier fixtures check the Go implementation; the laws are not a formal
 refinement of that implementation. This optimization does not change the
 standalone Oak lowering or the certificate acceptance rules.
+
+When the right operand of `&&` or `||` depends on a symbolic guard,
+a called function can update its own locals and run counted loops with
+concrete iteration bounds. A trap in the call is an obligation only for
+inputs that reach it. The source solver declines a guarded write through
+a borrowed span, including a span forwarded by another function.
+The Go verifier also requires each loop test to fold before taking
+the next iteration under a symbolic guard.
 
 The bit-level rung is decided by the solver written in Oak
 (`prove/solver/bdd.oak`, §7) by default: a theorem the exhaustive decider

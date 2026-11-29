@@ -131,9 +131,10 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	// and the interpreter), then decided — the enumeration or the bit-level
 	// rung — on a worker per CPU, since deciding reads shared state only.
 	// A proof reads immutable globals. Access to unquantified package state fails closed.
+	space := newFiniteDomains(model.TypeChecker, env)
 	preps := make([]prepared, len(theorems))
 	for i, theorem := range theorems {
-		preps[i] = prepare(env, model.TypeChecker, functions, decls, theorem, cases, deferred)
+		preps[i] = prepare(space, functions, theorem, cases, deferred)
 	}
 	results := make([]Result, len(theorems))
 	workers := runtime.GOMAXPROCS(0)
@@ -257,7 +258,7 @@ func summarizeInvariants(results []Result, functions map[string]*ast.FunctionSta
 }
 
 // decide runs the exhaustive decider on one theorem.
-// A prepared theorem is decide's first half: what is computed through the
+// Preparing a theorem computes its domains through the
 // checker and the interpreter's loaded program before the case enumeration
 // or the bit-level rung. Preparation runs in declaration order; run, which
 // reads shared state only, runs on a worker (TheoremsWith).
@@ -273,42 +274,49 @@ type prepared struct {
 	heavy    bool
 }
 
-func prepare(env *object.Environment, tc *typechecker.TypeChecker, functions map[string]*ast.FunctionStatement, decls asm.Declarations, theorem *ast.FunctionStatement, cases int, deferred bool) prepared {
+func prepare(space *finiteDomains, functions map[string]*ast.FunctionStatement, theorem *ast.FunctionStatement, cases int, deferred bool) prepared {
 	name := theorem.Name.Value
 	// A protocol obligation's row is folded into its invariant's before the
 	// deferred verdicts land (exploreInvariants), so it stays with the Go
 	// decider.
 	deferred = deferred && !strings.Contains(name, "__")
 	p := prepared{theorem: theorem, name: name, deferred: deferred, total: 1}
-	fn, found := env.Get(name)
+	fn, found := space.env.Get(name)
 	if !found {
 		p.settled = &Result{Name: name, Status: Open, Detail: "the interpreter did not load the theorem"}
 		return p
 	}
 	p.fn = fn
-	space := newFiniteDomains(tc, env)
 	types := make([]typechecker.Type, 0, len(theorem.Parameters))
 	for _, param := range theorem.Parameters {
-		typ := tc.ParseTypeExpression(param.Type)
+		typ := space.tc.ParseTypeExpression(param.Type)
 		if typ == nil {
 			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s does not resolve to a type; stated for Lean", param.Name.Value, param.Type.String())}
 			return p
 		}
 		size, reason := space.size(typ)
-		if reason != "" {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
-			return p
-		}
-		if size == 0 {
+		// An empty factor makes the Cartesian product empty even when a
+		// preceding parameter is too wide to enumerate.
+		if reason == "" && size == 0 {
+			p.open = nil
 			p.settled = &Result{Name: name, Status: Decided, Detail: "all 0 cases"}
 			return p
 		}
-		if size > int64(cases/p.total) {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
-			return p
+		if p.open != nil {
+			continue
 		}
-		p.total *= int(size)
-		types = append(types, typ)
+		switch {
+		case reason != "":
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
+		case size > int64(cases/p.total):
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
+		default:
+			p.total *= int(size)
+			types = append(types, typ)
+		}
+	}
+	if p.open != nil {
+		return p
 	}
 	for i, typ := range types {
 		values, reason := space.values(typ)
@@ -322,7 +330,7 @@ func prepare(env *object.Environment, tc *typechecker.TypeChecker, functions map
 	return p
 }
 
-// run is decide's second half: the bit-level rung when the domain was
+// run applies the bit-level rung when the domain was
 // refused or the body loops, otherwise the enumeration.
 func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, functions map[string]*ast.FunctionStatement) Result {
 	if p.settled != nil {
@@ -355,11 +363,6 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		}
 	}
 	return enumerate(p.name, p.fn, p.domains, p.total)
-}
-
-// decide settles one theorem: prepare, then run.
-func decide(env *object.Environment, tc *typechecker.TypeChecker, functions map[string]*ast.FunctionStatement, decls asm.Declarations, theorem *ast.FunctionStatement, cases int, deferred bool) Result {
-	return prepare(env, tc, functions, decls, theorem, cases, deferred).run(tc, decls, functions)
 }
 
 // walkAST visits every node under root in depth-first order, by reflection
@@ -696,7 +699,7 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if theorem == nil || !theorem.Theorem {
 		return Result{}, false
 	}
-	p := prepare(env, model.TypeChecker, functions, declarationsOf(model.Tree.Root, model.TypeChecker), theorem, cases, false)
+	p := prepare(newFiniteDomains(model.TypeChecker, env), functions, theorem, cases, false)
 	if p.settled != nil {
 		return *p.settled, p.settled.Status == Decided
 	}
@@ -744,6 +747,12 @@ func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.F
 // is handed over as a guard so a construction in a body is a trap
 // obligation. reason is set when a predicate cannot be restated.
 func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, decls asm.Declarations) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, string) {
+	refinements := tc.Refinements()
+	if len(refinements) == 0 {
+		// With no refinement annotations, the original checked declarations
+		// already have the representation used by all read-only lowerings.
+		return theorem, functions, nil, ""
+	}
 	baseOf := func(typ ast.Expression) (ast.Expression, string, bool) {
 		ident, isIdent := typ.(*ast.Identifier)
 		if !isIdent {
@@ -795,7 +804,7 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		callees[name], _ = retype(fn)
 	}
 	guards := map[string]asm.Guard{}
-	for _, name := range tc.Refinements() {
+	for _, name := range refinements {
 		base, predicate, _ := tc.Refinement(name)
 		guards[name] = asm.Guard{Base: &ast.Identifier{Value: base}, Predicate: predicate}
 	}

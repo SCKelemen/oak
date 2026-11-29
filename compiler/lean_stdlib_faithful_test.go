@@ -309,6 +309,8 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 		"http://a/b/c/d;p?q", "g:h", "//g", "?y", "#s", "../g", "mailto:John.Doe@example.com",
 		"urn:example:animal:ferret:nose", "http://[2001:db8::7]/c=GB?objectClass?one",
 		"ht tp://bad", "http://host:8x/", "%G1", "http://host/[",
+		"//[::]", "//[1:2:3:4:5:6:192.0.2.1]:80", "//[::ffff:255.0.10.99]",
+		"//[VA.future:addr]", "//[1::2::3]", "//[1:2:3]", "//[::ffff:256.0.10.99]", "//[::ffff:01.2.3.4]",
 	}
 	c.pathInputs = []string{
 		"", ".", "/", "a/b/c", "a//b", "a/./b", "a/../b", "/../a", "abc/../..", "/a/b/../../..", "abc/def/..", ".//..//a",

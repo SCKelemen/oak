@@ -93,6 +93,10 @@ with a fresh parse of the package. The extraction differs only in the added
 `Ordering`, `index_range_fits`, `order` and `order.loop1`, and in `compare`
 and `range_fits`, which are now forwards.
 
+The prelude at `7302ac35` added the `Optional[T]` alias and the `Ordering`
+type. The copy operation uses the existing `Result[T, E]` declaration.
+The interpreter fixtures use the checked arithmetic widths and variant declarations.
+
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
 dependency hashes, real module resolution, the production monomorphic
 instantiation, the caller's live value and direct call, and the resolved callee

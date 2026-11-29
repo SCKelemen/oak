@@ -1233,9 +1233,19 @@ def text_slice_range (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel 
     if (!(Oak.Utf8Exec.valid src)) then (do
       pure (Result_TextRange_TextError.Err TextError.InvalidEncoding))
     else (do
-      let r2 ← text_is_boundary src start fuel
-      let r3 ← text_is_boundary src end_ fuel
-      pure (if (((decide (start > end_)) || (!r2)) || (!r3)) then (Result_TextRange_TextError.Err TextError.OutOfBounds) else (Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)))))
+      let r2 ← (
+        if (decide (start > end_)) then (do
+          pure true)
+        else (do
+          let r3 ← text_is_boundary src start fuel
+          pure (!r3)))
+      let r4 ← (
+        if r2 then (do
+          pure true)
+        else (do
+          let r5 ← text_is_boundary src end_ fuel
+          pure (!r5)))
+      pure (if r4 then (Result_TextRange_TextError.Err TextError.OutOfBounds) else (Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)))))
   pure r1
 
 def text_trim_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (TextRange) := do
@@ -1322,20 +1332,25 @@ def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separa
         if ((separator.size.toUInt32) == (0 : UInt32)) then (do
           pure ((Result_TextRange_TextError.Err TextError.EmptySeparator), cursor))
         else (do
-          let r3 ← text_is_boundary src (cursor.getD 0 (default : TextSplitCursor)).next fuel
-          let (r4, cursor) ← (
-            if ((decide ((cursor.getD 0 (default : TextSplitCursor)).next > (src.size.toUInt32))) || (!r3)) then (do
+          let r3 ← (
+            if (decide ((cursor.getD 0 (default : TextSplitCursor)).next > (src.size.toUInt32))) then (do
+              pure true)
+            else (do
+              let r4 ← text_is_boundary src (cursor.getD 0 (default : TextSplitCursor)).next fuel
+              pure (!r4)))
+          let (r5, cursor) ← (
+            if r3 then (do
               pure ((Result_TextRange_TextError.Err TextError.OutOfBounds), cursor))
             else (do
-              let (r5, cursor) ← (
+              let (r6, cursor) ← (
                 if (cursor.getD 0 (default : TextSplitCursor)).done then (do
                   pure ((Result_TextRange_TextError.Err TextError.Empty), cursor))
                 else (do
                   let start : UInt32 := (cursor.getD 0 (default : TextSplitCursor)).next
-                  let r6 ← text_find_from src separator start fuel
-                  let found : Option_u32 := r6
-                  let r7 ← option_or_u32 found (src.size.toUInt32) fuel
-                  let end_ : UInt32 := r7
+                  let r7 ← text_find_from src separator start fuel
+                  let found : Option_u32 := r7
+                  let r8 ← option_or_u32 found (src.size.toUInt32) fuel
+                  let end_ : UInt32 := r8
                   let cursor ← (if (end_ == (src.size.toUInt32)) then (do
                       let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with done := true }
                       pure cursor)
@@ -1343,8 +1358,8 @@ def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separa
                       let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with next := (end_ + (separator.size.toUInt32)) }
                       pure cursor))
                   pure ((Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)), cursor)))
-              pure (r5, cursor)))
-          pure (r4, cursor)))
+              pure (r6, cursor)))
+          pure (r5, cursor)))
       pure (r2, cursor)))
   pure (r1, cursor)
 
@@ -1408,9 +1423,19 @@ def text_join.loop1 (src : Array UInt8) (parts : Array TextRange) (separator : A
   | fuel + 1 => do
     if (decide (i < (parts.size.toUInt32))) then do
       let part : TextRange := (parts.getD i.toNat (default : TextRange))
-      let r2 ← text_is_boundary src part.start fuel
-      let r3 ← text_is_boundary src part.end_ fuel
-      let fits : Bool := (((decide (part.start <= part.end_)) && r2) && r3)
+      let r2 ← (
+        if (decide (part.start <= part.end_)) then (do
+          let r3 ← text_is_boundary src part.start fuel
+          pure r3)
+        else (do
+          pure false))
+      let r4 ← (
+        if r2 then (do
+          let r5 ← text_is_boundary src part.end_ fuel
+          pure r5)
+        else (do
+          pure false))
+      let fits : Bool := r4
       let (total, valid) ← (if (!fits) then (do
           let valid := false
           pure (total, valid))
@@ -1480,15 +1505,15 @@ def text_join (dst : Array UInt8) (src : Array UInt8) (parts : Array TextRange) 
       let valid : Bool := true
       let i : UInt32 := (0 : UInt32)
       let (total, valid, i) ← text_join.loop1 src parts separator total valid i fuel
-      let (r4, dst, i) ← (
+      let (r6, dst, i) ← (
         if (!valid) then (do
           pure ((Result_u32_TextError.Err TextError.OutOfBounds), dst, i))
         else (do
-          let (r5, dst, i) ← (
+          let (r7, dst, i) ← (
             if (decide (total > (4294967295 : UInt64))) then (do
               pure ((Result_u32_TextError.Err TextError.SizeOverflow), dst, i))
             else (do
-              let (r6, dst, i) ← (
+              let (r8, dst, i) ← (
                 if (decide (total > ((dst.size.toUInt32).toUInt64))) then (do
                   pure ((Result_u32_TextError.Err TextError.DestinationTooSmall), dst, i))
                 else (do
@@ -1496,9 +1521,9 @@ def text_join (dst : Array UInt8) (src : Array UInt8) (parts : Array TextRange) 
                   let i := (0 : UInt32)
                   let (dst, i, out) ← text_join.loop2 dst src parts separator i out fuel
                   pure ((Result_u32_TextError.Ok out), dst, i)))
-              pure (r6, dst, i)))
-          pure (r5, dst, i)))
-      pure (r4, dst)))
+              pure (r8, dst, i)))
+          pure (r7, dst, i)))
+      pure (r6, dst)))
   pure (r1, dst)
 
 def text_ascii_case.loop1 (dst : Array UInt8) (src : Array UInt8) (upper : Bool) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
@@ -1652,14 +1677,19 @@ def text_case_mapping (src : Array UInt8) (item : TextScalar) (preceded : Bool) 
           let r4 ← unicode_fold item.value fuel
           pure r4)
         else (do
-          let r5 ← text_followed_by_cased src item.next fuel
-          let r6 ← (
-            if (((item.value == (931 : UInt32)) && preceded) && (!r5)) then (do
+          let r5 ← (
+            if ((item.value == (931 : UInt32)) && preceded) then (do
+              let r6 ← text_followed_by_cased src item.next fuel
+              pure (!r6))
+            else (do
+              pure false))
+          let r7 ← (
+            if r5 then (do
               pure ({ count := (1 : UInt32), first := (962 : UInt32), second := (0 : UInt32), third := (0 : UInt32) } : UnicodeMapping))
             else (do
-              let r7 ← unicode_lower item.value fuel
-              pure r7))
-          pure r6))
+              let r8 ← unicode_lower item.value fuel
+              pure r8))
+          pure r7))
       pure r3))
   pure r1
 

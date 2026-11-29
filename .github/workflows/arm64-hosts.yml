@@ -9,6 +9,7 @@ on:
   schedule:
     - cron: '3 3 * * *'
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [ main, master, specification ]
   pull_request:
     branches: [ main, master, specification ]

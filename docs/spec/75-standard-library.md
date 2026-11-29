@@ -147,19 +147,24 @@ returns a named domain outcome rather than discarding one fact to fit
 `Result`. Anonymous tuple conventions must not become a second multiple-return
 mechanism.
 
-`Ordering` is declared in the core, and `84-cmp.md` specifies it together with
-the qualified `cmp` package of operations over it. `derive.compare`,
-`bytes.order`, and `cmp` produce and consume that one type.
+The bootstrap prelude exports the specified `Ordering`, and `84-cmp.md`
+specifies it together with the qualified `cmp` package of operations over it.
+`derive.compare`, `bytes.order`, and `cmp` produce and consume that one type.
+A package importing `std` that previously declared `Ordering` can remove its
+local declaration.
 
-The current bootstrap implementation spells `Optional[T]` as `Option[T]` and
-also exports byte and collection operations unqualified. That is implementation
+The prelude accepts `Optional[T]` and the earlier `Option[T]` spelling.
+They use one nominal declaration, including its constructor tags and generated
+C representation. Existing functions can take one spelling and return the
+other. New APIs use `Optional[T]`.
+
+The bootstrap prelude also exports byte and collection operations unqualified. That is implementation
 history, not the v1 boundary. Byte sequences, bounded bitsets, fixed-width
 byte-order conversion, contiguous byte queues/builders, and bounded array lists
 now have qualified `bytes`, `bitset`, `endian`, `buffer`, and `array_list`
 packages specified by `76-bytes.md` through `81-array-list.md`, with flat
 spellings derived only for compatibility.
-Migrating
-the canonical type name, removing those spellings, and cutting the remaining
+Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 

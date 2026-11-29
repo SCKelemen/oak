@@ -476,7 +476,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
 OAK_INLINE i32 oak_scale( i32 a, i32 b );
 i32 oak_main( void );
 
-// @source: unknown.oak:1:0-4:0
+// @source: unknown.oak:1:0-4:1
 // @package: main
 // @kind: function
 // @identifier: scale
@@ -486,7 +486,7 @@ OAK_INLINE i32 oak_scale( i32 a, i32 b ) {
     return oak_add_i32( doubled, b )  ;
 }
 
-// @source: unknown.oak:6:0-9:0
+// @source: unknown.oak:6:0-9:1
 // @package: main
 // @kind: function
 // @identifier: main

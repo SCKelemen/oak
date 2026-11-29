@@ -71,7 +71,8 @@ and memory-model rules. These operations make no constant-time or
 secret-independent access-pattern claim.
 
 The package is admitted to the freestanding profile for hosted macOS/Linux,
-Oak OS, and STM32-class systems. A word-at-a-time, SIMD, or target-specific
+Oak OS, and STM32-class systems. The portable implementation counts complete
+bytes in one pass and masks the final partial byte. A word-at-a-time, SIMD, or target-specific
 `count_ones` may replace the scalar reference loop only when it preserves the
 logical-length and spare-bit rules and its equivalence is checked against the
 same laws.
@@ -92,10 +93,13 @@ same laws.
   checked Oak source and held by the extraction drift test.
 - **Proved:** `spec/lean/Oak/Stdlib/BitsetLaws.lean` proves the zero and maximum
   storage sizes, capacity-first rejection for reads, writes, and counting,
-  byte-for-byte preservation on both write failures, and zero-domain counting.
+  byte-for-byte preservation on both write failures, and exact counting for
+  every logical length. `count_exact` compares the extracted result with
+  independent bit tests over the logical domain. `logicalOnes_le` bounds the
+  result by the input bit count, including at the maximum `u32` length.
 - **Refined:** not yet; the project-wide extractor/compiler boundary remains as
   recorded in `95-extraction.md` and `126-verification-chain.md`.
 
 Universal success-path theorems for read-after-set, preservation of every other
-bit, exact logical counting, and extraction-versus-C faithfulness remain open.
+bit, and extraction-versus-C faithfulness remain open.
 Those are the prerequisites for a supported word/SIMD counting realization.

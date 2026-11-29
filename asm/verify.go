@@ -5608,9 +5608,10 @@ type oakLowering struct {
 	// arch is the lane an asm unit's Oak body is lowered against ("" for
 	// the theorem decider): the RV64 lane's quotients are its own
 	// operations (asm/floats_ops.go rv.udiv, rv.sdiv).
-	arch           string
-	quantifiers    int   // quantifier binders minted (lowerQuantifier)
-	quantifierTrap *bool // points to the active body’s potential ordered trap
+	arch               string
+	quantifiers        int   // quantifier binders minted (lowerQuantifier)
+	quantifierTrap     *bool // points to the active body’s potential ordered trap
+	conditionalOperand bool  // a nonconstant short-circuit guard controls this operand
 	// resultChunk: for a record result of two register chunks, the chunk
 	// this lowering's resultTerm packs (Verify runs one chunk at a time).
 	resultChunk int
@@ -8125,8 +8126,11 @@ func (lo *oakLowering) lowerBlock(block *ast.BlockStatement, width int) (*term, 
 // assignLocal executes `x = e`: a scalar local at its width, an aggregate
 // local by copy.
 func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+	local, isLocal := lo.locals[s.Name.Value]
+	// Local scalars and owned aggregates are copied by snapshotLocals.
+	joinedLocal := isLocal && !lo.localSpans[s.Name.Value] && (local.agg == nil || !local.agg.hasSpan())
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedLocal) {
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if lo.localSpans[s.Name.Value] {
 		// A whole assignment to a large owned array declared as a span
@@ -8139,7 +8143,6 @@ func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
 		}
 		return lo.writeLocalSpanWhole(s.Name.Value, typ, value)
 	}
-	local, isLocal := lo.locals[s.Name.Value]
 	if isLocal && local.agg != nil && local.agg.hasSpan() {
 		// The result record with span-backed fields: the value's elements
 		// through the fields' logs, its other leaves under the path.
@@ -8192,11 +8195,36 @@ func (lo *oakLowering) localSpanValue(name string) *oakValue {
 	return out
 }
 
-// assignIndexed executes `p.f = e` / `arr[k] = e` / `pool[k].f = e` over
-// aggregate locals.
+// joinedLocalPlace recognizes fields and constant-index elements stored entirely
+// in a snapshotted local. Span-backed memory has a separate write log.
+func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
+	if target == nil {
+		return false
+	}
+	var root ast.Expression = target
+	for {
+		field, ok := root.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !field.Dot {
+			if _, fixed := lo.constantIndexValue(field.Index); !fixed {
+				return false
+			}
+		}
+		root = field.Left
+	}
+	id, ok := root.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	local, ok := lo.locals[id.Value]
+	return ok && !lo.localSpans[id.Value] && local.agg != nil && !local.agg.hasSpan()
+}
+
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
 		return lo.assignSpanElement(name, contract, s)
@@ -8247,7 +8275,7 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 // constant before every iteration.
 func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
 	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	form, has, reason := lo.breakForm(loop)
 	if reason != "" {
@@ -8959,8 +8987,8 @@ func (lo *oakLowering) inlineCall(callee *ast.FunctionStatement, call *ast.Invoc
 // their values do not reach the result, which the extern alone decides.
 // An extern outside the gate leaves the body trusted, as before.
 func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.InvocationExpression, width int) (*term, string, bool) {
-	if lo.quantifierTrap != nil {
-		return nil, "an external call in a quantifier body", false
+	if lo.quantifierTrap != nil || lo.conditionalOperand {
+		return nil, "an external call under a quantifier or short-circuit guard", false
 	}
 	name := callee.Name.Value
 	if !callee.EffectsDeclared {
@@ -10408,11 +10436,27 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 		if infix.Operator == "||" {
 			guard = notTerm(left)
 		}
+		if guard.kind == termConst && guard.value&1 == 0 {
+			return left, "", true
+		}
+		// Capture the skipped values of locals when either path is possible.
+		// Stores with no symbolic state join must remain open on that path.
+		conditional := guard.kind != termConst
+		var skipped map[string]localSnapshot
+		if conditional && len(lo.locals) != 0 && ast.ExpressionMayWrite(infix.Right, func(*ast.InvocationExpression) bool { return false }, nil) {
+			skipped = lo.snapshotLocals()
+		}
+		prior := lo.conditionalOperand
+		lo.conditionalOperand = prior || conditional
 		restore := lo.underPath(guard)
 		right, reason, okR := lo.lowerCondition(infix.Right)
 		restore()
+		lo.conditionalOperand = prior
 		if !okR {
 			return nil, reason, false
+		}
+		if skipped != nil {
+			lo.mergeLocals(notTerm(guard), skipped)
 		}
 		op := "and"
 		if infix.Operator == "||" {
@@ -11787,8 +11831,14 @@ func compareSmallConditional(code string, value, constant *term) (*term, bool) {
 // truncation is the same node every time and its canonical form is found
 // in done rather than recomputed through the term's shared subgraph.
 type canonicalTable struct {
-	done map[*term]*term
-	bit  map[*term]*term
+	done  map[*term]*term
+	bit   map[*term]*term
+	masks map[canonicalMask]map[*term]*term
+}
+
+type canonicalMask struct {
+	value                              uint64
+	inputWidth, maskWidth, resultWidth int
 }
 
 func newCanonicalTable() *canonicalTable {
@@ -11803,6 +11853,47 @@ func (m *canonicalTable) bitOf(t *term) *term {
 	b := truncate(t, 1)
 	m.bit[t] = b
 	return b
+}
+
+// maskConditional distributes a low mask over shared conditional arms. A
+// single table serves the whole normalization, including separately allocated
+// masks with the same value and widths. Applying that mask twice is idempotent.
+func (m *canonicalTable) maskConditional(value, maskTerm *term, resultWidth int) *term {
+	key := canonicalMask{value: maskTerm.value, inputWidth: value.width, maskWidth: maskTerm.width, resultWidth: resultWidth}
+	if m.masks == nil {
+		m.masks = make(map[canonicalMask]map[*term]*term)
+	}
+	arms := m.masks[key]
+	if arms == nil {
+		arms = make(map[*term]*term)
+		m.masks[key] = arms
+	}
+	var visit func(*term) *term
+	visit = func(x *term) *term {
+		if masked, ok := arms[x]; ok {
+			return masked
+		}
+		var masked *term
+		switch {
+		case x.kind == termIte:
+			left, right := visit(x.left), visit(x.right)
+			if x.width == resultWidth && left == x.left && right == x.right {
+				masked = x
+			} else {
+				masked = iteTerm(x.cond, left, right)
+			}
+		case maskTerm.value == mask(value.width) && value.width < resultWidth:
+			masked = zeroExtend(adaptWidth(x, value.width), resultWidth)
+		case maskTerm.value == mask(resultWidth):
+			masked = adaptWidth(x, resultWidth)
+		default:
+			masked = adaptWidth(binaryTerm("and", adaptWidth(x, resultWidth), maskTerm), resultWidth)
+		}
+		arms[x] = masked
+		arms[masked] = masked
+		return masked
+	}
+	return visit(value)
 }
 
 func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term {
@@ -11841,38 +11932,7 @@ func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term 
 			if out == nil && t.op == "and" && right.kind == termConst && isLowMask(right.value) {
 				switch {
 				case left.kind == termIte:
-					// A mask over a conditional is a conditional of masked
-					// arms (pushMask's rule): the two sides' arms then meet
-					// arm for arm where one side masks the whole.
-					// The arms are canonical already (children first); the
-					// mask is applied to each without re-entering the
-					// canonicalizer, a nested conditional arm by arm.
-					// Memoized over the arms: the conditional is a DAG whose
-					// arms share subterms (a merge of many paths), and the
-					// walk must visit each once.
-					arms := map[*term]*term{}
-					var arm func(x *term) *term
-					arm = func(x *term) *term {
-						if done, seen := arms[x]; seen {
-							return done
-						}
-						var masked *term
-						if x.kind == termIte {
-							masked = iteTerm(x.cond, arm(x.left), arm(x.right))
-						} else {
-							switch {
-							case right.value == mask(left.width) && left.width < t.width:
-								masked = zeroExtend(adaptWidth(x, left.width), t.width)
-							case right.value == mask(t.width):
-								masked = adaptWidth(x, t.width)
-							default:
-								masked = adaptWidth(binaryTerm("and", adaptWidth(x, t.width), right), t.width)
-							}
-						}
-						arms[x] = masked
-						return masked
-					}
-					out = iteTerm(left.cond, arm(left.left), arm(left.right))
+					out = memo.maskConditional(left, right, t.width)
 				case right.value == mask(t.width) && left.width > t.width:
 					// A full mask at the term's width over a wider operand is
 					// its truncation, which folds a zero-extension away; a
@@ -12130,10 +12190,12 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		}
 		inputs = thinned
 	}
+	checked := false
 	for _, env := range inputs {
 		if !lowering.inDomain(env) || (domain != nil && domain.eval(env)&1 == 0) {
 			continue
 		}
+		checked = true
 		got := evaluator.evaluate(asmTerm, env)
 		want := evaluator.evaluate(oakTerm, env)
 		if got != want {
@@ -12237,6 +12299,9 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	}
 	if abstractCalls {
 		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (abstract call applications remain undecided) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
+	}
+	if !checked {
+		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (the bit-level decision exceeded its node budget, no completed witness in the input domain) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
 	return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on every witness input (evidence, not proof: the bit-level decision exceeded its node budget)", fn.Name)}
 }

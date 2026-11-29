@@ -1,0 +1,87 @@
+package main
+
+import(testing)
+import("bytes")
+import("glob")
+import("path")
+import("url")
+
+TestTextShortWrites: (): () {
+  guard: [4]u8 = [u8(91), u8(92), u8(93), u8(94)]
+  // Inputs plus a separator require three bytes, including for the invalid base.
+  true ? {
+    all: [*]u8 = span(&guard)
+    dst: [*]u8 = all[u32(1):u32(3)]
+    join_failed: Bool = path.path_join(dst, str_bytes("a"), str_bytes("b")) ?
+      | .Err(.DestinationTooSmall) => true | _ => false
+    test_check(join_failed, u32(250))
+  }
+  test_check(bytes.equal(view(&guard), str_bytes("[\\]^")), u32(251))
+  true ? {
+    all: [*]u8 = span(&guard)
+    dst: [*]u8 = all[u32(1):u32(3)]
+    resolve_failed: Bool = url.url_resolve(dst, str_bytes("x"), str_bytes("y")) ?
+      | .Err(.DestinationTooSmall) => true | _ => false
+    test_check(resolve_failed, u32(252))
+  }
+  test_check(bytes.equal(view(&guard), str_bytes("[\\]^")), u32(253))
+}
+
+check_resolution_error: (base: string, ref: string, want: url.UrlError): () {
+  guard: [4]u8 = [u8(11), u8(12), u8(13), u8(14)]
+  result: Result[u32, url.UrlError] = url.url_resolve(span(&guard), str_bytes(base), str_bytes(ref))
+  test_check(url.url_write_failure(result) == url.url_error_code(want), u32(259))
+  test_check(guard[0] == u8(11) && guard[1] == u8(12) && guard[2] == u8(13) && guard[3] == u8(14), u32(260))
+}
+
+TestUrlResolveErrorsPreserveBuffer: (): () {
+  check_resolution_error("%", "", .InvalidPercentEncoding)
+  check_resolution_error("r", "", .InvalidScheme)
+  check_resolution_error("x:", "%", .InvalidPercentEncoding)
+}
+
+// A client follows relative directory links. A depth counter independently
+// models its location. The choice tape selects a child, parent, root or stay.
+SimUrlNavigation: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  current: [64]u8
+  next: [64]u8
+  host: u32 = test_range(choices, data, u32(0), u32(2))
+  origin_text: string = host == u32(0) ? "https://h/" |
+    host == u32(1) ? "https://[2001:db8::1]/" | "https://[::ffff:192.0.2.1]/"
+  origin: []u8 = str_bytes(origin_text)
+  testing_classify(u32(280) + host)
+  _ = bytes.copy_at(span(&current), u32(0), origin)
+  n: u32 = len(origin)
+  depth: u32 = u32(0)
+  step: u32 = u32(0)
+  while step < u32(16) {
+    cmd: u32 = test_range(choices, data, u32(0), u32(3))
+    true ? {
+      store: []u8 = view(&current)
+      base: []u8 = store[u32(0):n]
+      ref: string = cmd == u32(0) ? "x/" | cmd == u32(1) ? "../" | cmd == u32(2) ? "/" | "./"
+      result: Result[u32, url.UrlError] = url.url_resolve(span(&next), base, str_bytes(ref))
+      n = result ? | .Ok(written) => written | .Err(e) => u32(0)
+    }
+    depth = cmd == u32(0) ? depth + u32(1) | cmd == u32(1) && depth > u32(0) ? depth - u32(1) | cmd == u32(2) ? u32(0) | depth
+    test_check(n == len(origin) + u32(2) * depth, u32(254))
+    all: []u8 = view(&next)
+    resolved: []u8 = all[u32(0):n]
+    test_check(bytes.equal(resolved[u32(0):len(origin)], origin), u32(255))
+    i: u32 = len(origin)
+    while i < n {
+      test_check(resolved[i] == u8(120) && resolved[i + u32(1)] == u8(47), u32(256))
+      i = i + u32(2)
+    }
+    url.url_parse(resolved) ? | .Err(e) => { test_check(false, u32(257)) } | .Ok(parts) => {
+      path_bytes: []u8 = resolved[parts.path.start:parts.path.end]
+      p: string = str_from_utf8(path_bytes)
+      child: Bool = glob.matches("/**/x/", p) ? | .Ok(b) => b | .Err(e) => false
+      test_check(parts.path.start == len(origin) - u32(1) && parts.path.end == n && child == (depth > u32(0)), u32(258))
+    }
+    _ = bytes.copy_at(span(&current), u32(0), resolved)
+    step = step + u32(1)
+  }
+}

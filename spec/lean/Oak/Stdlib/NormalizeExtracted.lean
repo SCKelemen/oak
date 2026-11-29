@@ -762,8 +762,13 @@ def normalize_compare (src : Array UInt8) (compat : Bool) (compose : Bool) (fuel
   let result : Result_u32_NormalizeError := r1
   let unused := sink
   let r2 ← normalize_ok result fuel
-  let r3 ← normalize_written result fuel
-  pure (r2 && (r3 == (src.size.toUInt32)))
+  let r3 ← (
+    if r2 then (do
+      let r4 ← normalize_written result fuel
+      pure (r4 == (src.size.toUInt32)))
+    else (do
+      pure false))
+  pure r3
 
 def normalize_is_nfd (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← normalize_quick src NORMALIZE_NFD_NO (0 : UInt32) fuel
