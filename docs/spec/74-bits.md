@@ -1,8 +1,10 @@
 # Bit operations on fixed-width integers
 
 Status: normative. The qualified package and its portable definitions are
-stabilizing; a `umulh` realization of the 64-bit product on compilers that do
-not select it themselves is future work.
+stabilizing. The C backend realizes the counts, the carry and borrow, and
+the 64-bit product through compiler builtins proved equal to the
+definitions (section 3.1); the same selection in the native backend is
+future work.
 
 ## 1. Scope and API
 
@@ -128,55 +130,172 @@ value permutation and says nothing about how a value is stored (`endian`
 owns that).
 
 **The portable body is the definition.** It is what the interpreter runs,
-what the Lean extraction contains, and what `oak prove` sees. The bodies are
-also written in the shapes an optimizing C compiler recognizes, and the
-equality that recognition relies on is decided, not assumed:
-`spec/oak/stdlib_bits` proves each body equal to the AArch64 instruction
-function (`92-ffi.md` §3) it is selected as — `count_ones` to `CNT`,
-`leading_zeros` to `CLZ`, `trailing_zeros` to `CLZ` of `RBIT`,
-`reverse_bits` to `RBIT`, `reverse_bytes` to `REV` — for every operand. The
-package itself calls no instruction function and names no architecture.
-
-Measured on AArch64 (Apple clang 21, emitted C compiled at `-O2`; pinned by
-`TestStdlibBitsArm64InstructionSelection`):
-
-| Operation | Instructions selected at `-O2` |
-| --- | --- |
-| `count_ones` | `fmov`, `cnt`, `addv`, `fmov` (AArch64 has no scalar population count) |
-| `leading_zeros` | `clz` (`clz`, `sub` for `u8`/`u16`) |
-| `trailing_zeros` | `rbit`, `clz` (preceded by one `orr` for `u8`/`u16`) |
-| `bit_len` | `clz`, `mov`, `sub` |
-| `rotate_right_u32/u64` | `ror` |
-| `rotate_left_u32/u64` | `neg`, `ror` |
-| `rotate_*_u8/u16` | two shifts and an `orr` (there is no narrow rotate) |
-| `reverse_bits` | `rbit` (`rbit`, `lsr` for `u8`/`u16`) |
-| `reverse_bytes` | `rev16` / `rev` |
-| `add_carry_u64` | `adcs`, `cset` after materializing the incoming flag |
-| `sub_borrow_u64` | `subs`, `sub`, `ccmp`, `cset` |
-| `mul_wide_u32` | `umull` |
-| `mul_wide_u64` | Apple clang 21: four widening multiplies and `mul` (15 instructions). LLVM 23: `umulh`, `mul` |
-
-Three limits are recorded rather than hidden:
-
-- **`-O1`**, the build default (`oak build --opt`), does not run the pass
-  that recognizes the population count, so `count_ones` and the two zero
-  counts and `bit_len` built on it stay 13- to 19-instruction shift-and-mask
-  sequences there; reversal, rotation, carry, and `mul_wide_u32` are selected at
-  `-O1` as at `-O2`.
-- **`mul_wide_u64`** reaches `umulh` only on a C compiler that recognizes
-  the by-parts product (LLVM 23 does; Apple clang 21 does not). On the
-  older compiler a dependent chain of 64-bit products measured about twice
-  as slow as `umulh` (`benchmarks/stdlib/RESULTS.md`).
-- **The native backend** (`nativegen/`) lowers every body and proves each
-  emitted AArch64 unit equal to its Oak body, but performs no idiom
-  recognition: it emits the shift-and-mask sequence as written.
-
-A backend may replace a body with a target instruction only under
+what the Lean extraction contains, and what `oak prove` sees. The package
+itself calls no instruction function, no builtin, and names no
+architecture. A backend may replace a body only under
 `75-standard-library.md` §11 and §18: the same value for every operand,
-established by a machine-checked equality with the definition. The decided
-instruction equalities above are that fact for `CNT`, `CLZ`, `RBIT`, and
-`REV`; there is no `umulh` instruction function yet, so no such fact exists
-for the 64-bit product and no realization is admitted for it.
+established by a machine-checked equality with the definition.
+
+### 3.1 The C backend's builtin forms
+
+Whether a C compiler turns a shift-and-mask body into the processor's
+instruction is the optimizer's decision, and it was measured not to be
+reliable: the population count is not recognized at `-O1`, the `oak build`
+default, and the by-parts 64-bit product is recognized by LLVM 23 but not
+by Apple clang 21. For 21 operations the C backend therefore emits the
+compiler's builtin beside the Oak body and selects it by target
+(`codegen/bits_realization.go`):
+
+```c
+u32 oak_bits__leading_uzeros_uu8( u8 x ) {
+#if defined(OAK_BITS_COUNT_ZEROS)
+    return x == 0u ? 8u : (u32)__builtin_clz( (u32)x ) - 24u;
+#else
+    return oak_sub_u32( oak_bits__leading_uzeros_uu32( ((u32)( x )) ), 24 )  ;
+#endif
+}
+```
+
+| Operations | Builtin form | Gate: the builtin is an instruction of the target |
+| --- | --- | --- |
+| `count_ones_u8`..`u64` | `__builtin_popcount` / `ll` on the operand widened to `u32` | `OAK_BITS_COUNT_ONES`: AArch64 with NEON, x86 with POPCNT, RISC-V with Zbb |
+| `leading_zeros_*`, `trailing_zeros_*`, `bit_len_*` | `__builtin_clz` / `ctz` / `ll`, never evaluated at zero: a `x == 0u` selection supplies the width (or 0), and the narrow trailing count ORs in a sentinel bit at the operand's width | `OAK_BITS_COUNT_ZEROS`: AArch64, x86-64, RISC-V with Zbb, 32-bit Arm with CLZ under clang |
+| `add_carry_u32/u64`, `sub_borrow_u32/u64` | two `__builtin_add_overflow` / `sub` steps, the outgoing bit their disjunction | `OAK_BITS_CARRY`: every GNU-compatible compiler (the builtins are inline arithmetic) |
+| `mul_wide_u64` | `(unsigned __int128)a * b`, split into its two words | `OAK_BITS_MUL_WIDE`: `__int128` on AArch64, x86-64, and RV64 with M |
+
+Reversal, rotation, the powers of two, and `mul_wide_u32` have no builtin
+form: GCC has no bit-reverse or rotate builtin, and both clang releases
+select `rbit`, `rev`, `ror`, and `umull` from the Oak body at `-O1`.
+
+**The gates are about instructions, not availability.** A builtin the
+target cannot do in an instruction becomes a call into the compiler's
+runtime library (`__clzsi2`, `__popcountdi2`, `__multi3`), which is slower
+than the Oak body and absent from a minimal freestanding link. So
+Cortex-M0+ (no CLZ), baseline RV64 (no Zbb), baseline x86-64 population
+count (no POPCNT), and wasm32's product (`__SIZEOF_INT128__` is defined
+there, but the multiply is `__multi3`) all compile the Oak body. The gates
+also require `unsigned int` to be 32 bits and `unsigned long long` 64, the
+operand types the builtins are specified at. `-DOAK_PORTABLE_INTRINSICS`
+turns every gate off, so one emitted file is both forms and the tests run
+both.
+
+**Keyed to the checked source.** The substitution applies to the functions
+of the embedded `stdlib/bits.oak` loaded as package `bits`, identified by
+the context the module loader stamps on its tokens, which no user file can
+carry. A user package named `bits`, or the library source compiled under
+another path, keeps its Oak bodies.
+
+**Machine-checked.** `spec/lean/Oak/Stdlib/BitsRealization.lean` states the
+builtins' documented contract — the count of one bits; the count of leading
+or trailing zero bits, *undefined at zero*; the infinite-precision result
+wrapped, with a report of whether it fit; arithmetic modulo `2^128` —
+transliterates each of the 21 emitted bodies over it, with `none` for a
+builtin evaluated where it is undefined, and proves each equal to the
+extracted Oak definition for every operand (21 theorems, `*_eq`). Since the
+extracted definitions are total, each equality also says the undefined case
+is never reached. The count theorems go through `BitsLaws`' `*_spec`
+theorems and `bv_decide`; the carry, borrow, and product theorems are
+arithmetic over `Nat` and use only Lean's standard axioms (the product
+through `mul_wide_u64_exact`). `codegen/bits_realization_test.go` requires
+every emitted statement to be the C quoted in that module and every
+realized operation to have its theorem.
+
+The trust base of the substitution is therefore: the builtins' documented
+contract and the C compiler implementing it; the C typing the
+transliteration reads off (`unsigned int` is 32 bits, checked by the gate;
+`Bool` is the values 0 and 1; a `u8`/`u16` operand is explicitly cast to
+`u32`, so nothing is left to integer promotion); the extractor's
+correspondence between `stdlib/bits.oak` and `BitsExtracted.lean`
+(`95-extraction.md`); and `bv_decide`'s native-evaluation axiom for the
+count theorems. The emission of the surrounding function is not proved
+(section 4, Refined).
+
+The Oak theorems of `spec/oak/stdlib_bits` remain the same fact stated
+against the AArch64 instruction functions (`92-ffi.md` §3): each body
+equals `CNT`, `CLZ`, `CLZ` of `RBIT`, `RBIT`, or `REV` for every operand.
+
+### 3.2 What is selected
+
+AArch64, emitted C, by function (instruction counts include the return;
+pinned by `TestStdlibBitsArm64InstructionSelection` for Apple clang 21 and
+LLVM 23, which agree except where noted):
+
+| Operation | `-O1` (the default) and `-O2` | `-O0` |
+| --- | --- | --- |
+| `count_ones` | `fmov`, `cnt`, `addv`, `fmov` (AArch64 has no scalar population count; one `and` first for `u8`/`u16`) | `cnt`, `uaddlv` among the spills |
+| `leading_zeros` | `clz` (`and`, `clz`, `sub` for `u8`/`u16`) | `clz` behind the zero test |
+| `trailing_zeros` | `rbit`, `clz` (`mov`, `bfxil` first for `u8`/`u16`) | `rbit`, `clz` |
+| `bit_len` | `mov`, `clz`, `sub` | `clz` behind the zero test |
+| `add_carry_u64` | `cmp`, `cset`, `cmp`, `adcs`, `cset` | `adds` and `cset` per step, `orr` |
+| `sub_borrow_u64` | `cmp`, `cset`, `cmp`, `sbcs`, `cset` | `subs` and `cset` per step, `orr` |
+| `mul_wide_u64` | `mul`, `umulh`, `mov` | `umulh` and three `mul` |
+| `mul_wide_u32` | `umull`, `ror` | the Oak body, unoptimized |
+| `reverse_bits` | `rbit` (`rbit`, `lsr` for `u8`/`u16`) | the Oak body, unoptimized |
+| `reverse_bytes` | `rev16` / `rev` | the Oak body, unoptimized |
+| `rotate_right_u32/u64` | `ror` | the Oak body, unoptimized |
+| `rotate_left_u32/u64` | `neg`, `ror` | the Oak body, unoptimized |
+| `rotate_*_u8/u16` | two shifts and an `orr` (there is no narrow rotate) | the Oak body, unoptimized |
+
+Before the builtin forms, at `-O1` the four counting families were 13- to
+19-instruction shift-and-mask sequences, `sub_borrow_u64` was `subs`,
+`sub`, `ccmp`, `cset` with no `sbcs`, and `mul_wide_u64` on Apple clang 21
+was 15 instructions with four widening multiplies at every level.
+
+Other targets (`TestStdlibBitsX8664InstructionSelection`,
+`TestE2EStdlibBitsPackageFreestanding32`, `TestStdlibBitsGccRiscv64`):
+
+| Target | Selected |
+| --- | --- |
+| x86-64 baseline (Oak passes no `-march` unless `--cpu` names a processor) | `bsr`, `bsf`, `adc`, `sbb`, the widening `mul`, `bswap`, `rol`/`ror`; `count_ones` is the Oak body (no POPCNT at the baseline), which clang leaves as shift-and-mask at `-O1` and x86 has no bit-reverse instruction |
+| x86-64 with POPCNT enabled in the C compiler (`-mpopcnt`, or a processor that has it) | additionally `popcnt` |
+| Cortex-M4 (clang) | `clz` at every level (`rbit`, `clz` for the trailing count) |
+| Cortex-M0+ | the Oak bodies (no CLZ); the carry chain is the overflow builtins |
+| RV64GC (gcc 16) | the Oak bodies for the counts; `mulhu`, `mul` for the product; no runtime-library call |
+| RV64GC with Zbb (gcc 16) | `cpop`, `clz`, `ctz`, `mulhu` |
+
+Limits, recorded rather than hidden:
+
+- **The remaining recognition.** Reversal, rotation, and `mul_wide_u32`
+  still depend on the C compiler recognizing the Oak body. Both pinned
+  releases do so from `-O1`; at `-O0` they are the unoptimized body.
+- **The optimizer still acts on the Oak body where a gate is off.** On
+  Cortex-M0+ at `-Os` and `-O2`, clang recognizes the Oak `leading_zeros`
+  body as a leading-zero count and calls `__clzsi2` from the Arm runtime
+  the 64-bit multiply already links. That choice is the C compiler's, with
+  or without the builtin forms.
+- **GCC** is exercised only as the RV64 cross compiler, compile-only; no
+  gcc that targets the host was available, so no gcc-built program was run.
+- **Loop shape is not instruction selection.** At `-O1` clang neither
+  vectorizes nor reassociates for parallelism, so a loop that accumulates
+  three counts per word runs as a dependent chain whatever computes the
+  counts (`benchmarks/stdlib/RESULTS.md`, `bits/zeros`); the same loop over
+  the C builtins measures the same.
+- **The native backend** (`nativegen/`) lowers every Oak body and proves
+  each emitted AArch64 unit equal to it, and performs no idiom
+  recognition. Where a body is natively lowered the C definition, builtin
+  form included, is compiled only off that lane. For the native lane to
+  match the table above it has to select `cnt`/`addv`, `clz`, `rbit`+`clz`,
+  `rbit`, and `rev` — licensed by the decided equalities of
+  `spec/oak/stdlib_bits` — and `umulh`, `adcs`, and `sbcs`, for which no
+  instruction function exists yet: an `arm64.umulh` (and carry-flag)
+  semantics with an equality to `mul_wide_u64` (a 64-bit multiplier is
+  not a reasonable SAT problem, so that equality is `mul_wide_u64_exact`'s
+  arithmetic, not a decided one), or its own per-unit proof against the
+  Oak body. Nothing in the C realization changes the Oak bodies the native
+  lane consumes.
+- **Core Wasm** has `i32.popcnt`, `i32.clz`, and `i32.ctz`; no realization
+  selects them, and a C-to-Wasm build compiles the Oak bodies (the gates
+  name no Wasm target).
+
+Compiler-known integer intrinsics in the language — one set of
+`count_ones`/`leading_zeros`/high-multiply builtins that every backend
+implements — were considered and not added: the bodies would then call
+them, so the interpreter, the Lean extraction, the Oak prover, the native
+lane, and Core Wasm would each need the new operations before the package
+compiled anywhere, and the definition would move from Oak source that all
+of them already read into five implementations to be kept equal. Keeping
+the body as the definition and proving one backend's substitution against
+it changes nothing any other realization consumes.
 
 ## 4. Evidence and remaining work
 

@@ -694,6 +694,33 @@ a nine-symbol machine, the emitted form steps in 1.0 ns against the
 branch tree's 3.7–4.0 and 2.8 for a `switch` on the tag choosing a
 per-step class table (`benchmarks/state-machines/` workload E).
 
+## 14a. Library operations with builtin forms
+
+The standard library `bits` package (`74-bits.md`) is ordinary Oak source,
+and its bodies are its definitions. For 21 of its operations the C backend
+emits the compiler builtin beside the Oak body, under a preprocessor gate
+that holds where the builtin is an instruction of the target
+(`codegen/bits_realization.go`): `__builtin_popcount`, `__builtin_clz` and
+`__builtin_ctz` behind a zero test, the overflow builtins for carry and
+borrow, and an `unsigned __int128` product for `mul_wide_u64`. The
+instruction then does not depend on the C optimizer recognizing a
+shift-and-mask sequence, which `-O1` — the default — does not do for the
+population count.
+
+Unlike the protocol tables of §14, nothing marks these functions in the
+syntax tree: the substitution is keyed to the embedded library source (the
+context the module loader stamps on `<stdlib>/bits.oak`), so a user
+package of the same name keeps its bodies. It is admitted under
+`75-standard-library.md` §11 and §18 because each builtin form is
+transliterated and proved equal to the extracted Oak definition for every
+operand in `spec/lean/Oak/Stdlib/BitsRealization.lean`, with the emitted
+text pinned to the transliteration by `codegen/bits_realization_test.go`
+— the arrangement of the checked-arithmetic helpers (`20-types.md`
+§11.1a). `-DOAK_PORTABLE_INTRINSICS` selects the Oak bodies. A gate is
+off wherever the builtin would be a runtime-library call (`__clzsi2` on
+Cortex-M0+, `__popcountdi2` on RV64 without Zbb, `__multi3` on wasm32),
+so the builtin forms add nothing to the list of §2a.
+
 ## 15. Evaluation order
 
 `10-syntax.md` §3d fixes left-to-right evaluation within an expression;
