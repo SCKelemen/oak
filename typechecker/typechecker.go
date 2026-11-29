@@ -563,7 +563,7 @@ type TypeChecker struct {
 	reinterpretFactors map[tokenKey]Reinterpretation
 	// packedBorrows are the borrows of owned arrays inside packed records
 	// (position-keyed), for the layout model to decide (packed_borrows.go).
-	packedBorrows map[tokenKey]PackedBorrow
+	packedBorrows map[tokenKey][]PackedBorrow
 	// custodyInitializer is the custody transition call currently checked
 	// as a Buffer declaration's initializer, the one position such a call
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).

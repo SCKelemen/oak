@@ -24,6 +24,7 @@ package typechecker
 // (layout_builtins.go).
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
@@ -59,15 +60,14 @@ type PackedBorrowStep struct {
 }
 
 // notePackedBorrow records the borrow of the owned array at place when the
-// place goes through a packed record, and forgets an earlier record of the
-// same place otherwise, so the last check of an expression is the one that
-// counts.
+// place goes through a packed record. A record is only ever added: a place
+// checked again says the same thing, and two places that share a position
+// (code a lowering generated from one token) are both kept.
 func (tc *TypeChecker) notePackedBorrow(form string, place ast.Expression, array *ArrayType) {
 	tok, positioned := ast.ExpressionToken(place)
 	if !positioned {
 		return
 	}
-	key := positionKey(tok)
 	// The steps of the place from the borrowed array outward. The walk ends
 	// at storage that is aligned for its type: a binding, or an element of
 	// a view or span.
@@ -91,17 +91,22 @@ func (tc *TypeChecker) notePackedBorrow(form string, place ast.Expression, array
 		cursor = access.Left
 	}
 	if outermost < 0 {
-		delete(tc.packedBorrows, key)
 		return
 	}
 	path := make([]PackedBorrowStep, 0, outermost+1)
 	for i := outermost; i >= 0; i-- {
 		path = append(path, steps[i])
 	}
-	if tc.packedBorrows == nil {
-		tc.packedBorrows = make(map[tokenKey]PackedBorrow)
+	key := positionKey(tok)
+	for _, recorded := range tc.packedBorrows[key] {
+		if recorded.Form == form && slices.Equal(recorded.Path, path) {
+			return
+		}
 	}
-	tc.packedBorrows[key] = PackedBorrow{Place: place, Form: form, Array: array, Path: path}
+	if tc.packedBorrows == nil {
+		tc.packedBorrows = make(map[tokenKey][]PackedBorrow)
+	}
+	tc.packedBorrows[key] = append(tc.packedBorrows[key], PackedBorrow{Place: place, Form: form, Array: array, Path: path})
 }
 
 // packedBorrowStep reads one access of a checked place as a step: a field
@@ -148,9 +153,9 @@ func (tc *TypeChecker) PackedBorrows() []PackedBorrow {
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool { return tokenKeyLess(keys[i], keys[j]) })
-	borrows := make([]PackedBorrow, 0, len(keys))
+	var borrows []PackedBorrow
 	for _, key := range keys {
-		borrows = append(borrows, tc.packedBorrows[key])
+		borrows = append(borrows, tc.packedBorrows[key]...)
 	}
 	return borrows
 }
