@@ -1,0 +1,5 @@
+Slot: type = u16 where value < u16(8)
+main: (): i32 {
+  s: Slot = 14
+  0
+}

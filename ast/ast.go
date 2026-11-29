@@ -993,6 +993,59 @@ func (ve *VariantExpression) String() string {
 	return out.String()
 }
 
+// BoolBranches recognizes a Bool condition match: two arms whose
+// patterns are the true/false literals (a trailing wildcard covers the
+// remaining case). Returns the branch bodies.
+func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok bool) {
+	if match == nil || match.Scrutinee == nil || len(match.Arms) != 2 {
+		return nil, nil, false
+	}
+	for i, arm := range match.Arms {
+		if arm == nil {
+			return nil, nil, false
+		}
+		switch pattern := arm.Pattern.(type) {
+		case *LiteralPattern:
+			boolLit, isBool := pattern.Value.(*Boolean)
+			if !isBool {
+				return nil, nil, false
+			}
+			if boolLit.Value {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		case *WildcardPattern:
+			if i != 1 {
+				return nil, nil, false
+			}
+			if trueBody == nil {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		default:
+			return nil, nil, false
+		}
+	}
+	if trueBody == nil || falseBody == nil {
+		return nil, nil, false
+	}
+	return trueBody, falseBody, true
+}
+
+// BindsPayload reports whether an arm introduces a payload with this name.
+func (match *MatchExpression) BindsPayload(name string) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*VariantPattern); ok {
+			if payload, ok := variant.Payload.(*BindingPattern); ok && payload.Name != nil && payload.Name.Value == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (me *MatchExpression) expressionNode()      {}
 func (me *MatchExpression) TokenLiteral() string { return me.Token.Literal }
 func (me *MatchExpression) String() string {

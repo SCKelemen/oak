@@ -775,14 +775,31 @@ var testingStressSource string
 
 var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulationSchedSource + "\n" + testingSimulationHistorySource
 
+// testing/laws is a library package only (import("testing/laws")):
+// ready-made test properties — algebraic and lattice laws, case analysis,
+// recognizers against a reference, and the laws of state-changing
+// operations (docs/spec/111-test-properties.md).
+//
+//go:embed testing/laws.oak
+var testingLawsSource string
+
+// testing/consistency is a library package only
+// (import("testing/consistency")): consistency-model and isolation
+// checkers over the histories of testing/simulation
+// (docs/spec/111-test-properties.md sections 5 to 8).
+//
+//go:embed testing/consistency.oak
+var testingConsistencySource string
+
 // TestingSource is the opt-in import(testing) module. Its reporting boundary
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
 
-// Packages are the standard library files importable as qualified package
-// views (docs/spec/83-modules.md section 9): `import("strings")` exposes the
-// declarations of strings.oak as `strings.member`. The views share the flat
-// bootstrap prelude, which the loader splices in alongside them.
+// Packages are the standard library files importable as qualified packages
+// (docs/spec/83-modules.md section 9): `import("strings")` exposes the
+// exported declarations of strings.oak as `strings.member` and binds nothing
+// else in the importer. The packages build on the core prelude (Prelude),
+// which the loader splices in alongside them.
 var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
@@ -866,7 +883,11 @@ var Packages = map[string]string{
 
 	"intrusive": intrusiveSource,
 	"objc":      objcSource,
-	"crdt":      crdtSource,
+
+	// Ready-made test properties (docs/spec/111-test-properties.md).
+	"testing/laws":        testingLawsSource,
+	"testing/consistency": testingConsistencySource,
+	"crdt":                crdtSource,
 
 	"probabilistic/filters": probabilisticFiltersSource,
 
@@ -889,10 +910,27 @@ type CompatibilityName struct {
 }
 
 // CompatibilityNames are the flat spellings compiler-generated library sugar
-// may still use while the bootstrap prelude is being split into packages.
+// uses for members of packages whose own names are short: derived codecs
+// call bytes.range_fits as bytes_range_fits, and the fluent builder forms
+// `b.append_bytes(...)` and `b.append_byte(...)` name buffer's members. Only
+// compiler-generated syntax resolves through this table (compiler/stdlib.go);
+// a program never reaches a package member by a flat spelling.
 var CompatibilityNames = map[string][]CompatibilityName{
 	"bytes": {{Name: "bytes_range_fits", Member: "range_fits"}},
+	"buffer": {
+		{Name: "append_bytes", Member: "append_bytes"},
+		{Name: "append_byte", Member: "append_byte"},
+	},
 }
+
+// SugarPackages are the library packages whose exported members
+// compiler-generated sugar names by their own spelling: derived JSON codecs
+// (json), and typed text literals, derived formatting and the fluent text
+// builder (strings). Their member names carry the package's prefix
+// (`json_token`, `text_builder`), so the flat spelling the generators emit
+// is the member name. Members of every other package are reached only
+// through CompatibilityNames.
+var SugarPackages = []string{"json", "strings"}
 
 // Flatten derives the prelude spelling of one library package's text: no
 // package clause, no imports, qualified cross-references de-qualified. The

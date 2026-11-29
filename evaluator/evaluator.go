@@ -1002,6 +1002,9 @@ func valuesEqual(left, right object.Object) bool {
 	case *object.U128:
 		r, ok := right.(*object.U128)
 		return ok && l.Equal(r)
+	case *object.Float:
+		r, ok := right.(*object.Float)
+		return ok && l.Value == r.Value
 	case *object.String:
 		r, ok := right.(*object.String)
 		return ok && l.Value == r.Value
@@ -1299,6 +1302,14 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 		Name:     adt.Name.Value,
 		Variants: []*object.ADTVariantDef{},
 	}
+	// A generic sum keeps its parameter names, so the zero value of an
+	// instantiation can bind a payload that is a parameter
+	// (evaluator/zero.go).
+	for _, param := range adt.TypeParams {
+		if param != nil && param.Name != nil {
+			adtType.TypeParams = append(adtType.TypeParams, param.Name.Value)
+		}
+	}
 
 	for _, variant := range adt.Variants {
 		variantDef := &object.ADTVariantDef{
@@ -1319,10 +1330,9 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 				// Don't evaluate the field expressions as values - they're type annotations
 				// Just store a marker that this is a record type
 				variantDef.Literal = &object.Record{Fields: make(map[string]object.Object)}
-				// Retain the field structure for zero-value construction of
-				// storage-identity records (evaluator/memory.go); generic
-				// records keep their parameter names for instantiation
-				// (evaluator/zero.go).
+				// Retain the field structure for zero-value construction;
+				// generic records keep their parameter names for
+				// instantiation (evaluator/zero.go).
 				env.SetRecordDecl(adt.Name.Value, recordLit)
 				if len(adt.TypeParams) > 0 {
 					params := make([]string, 0, len(adt.TypeParams))
@@ -1480,20 +1490,15 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		if vd.Value != nil {
 			return newError("Atomic[T] cells are zero-initialized in v1; initialize with atomic_store_*")
 		}
-		cell := &object.AtomicCell{}
+		cell := newAtomicCell(vd.Type)
 		env.Set(vd.Name.Value, cell)
 		return cell
 	}
-	// Atomic-bearing storage declarations (records with cell fields, arrays
-	// of cells) construct their zero value with shared cell objects, so
-	// storage paths resolve to identities.
+	// Value-less typed declarations are zero-initialized storage, as in
+	// the backend (evaluator/zero.go). Atomic-bearing storage (records with
+	// cell fields, arrays of cells) is built by the same routine, one cell
+	// object per cell, so storage paths resolve to identities.
 	if vd.Value == nil && vd.Type != nil {
-		if zero, isStorage := zeroAtomicStorage(vd.Type, env); isStorage {
-			env.Set(vd.Name.Value, zero)
-			return zero
-		}
-		// Value-less typed declarations are zero-initialized storage, as in
-		// the backend (evaluator/zero.go).
 		if zero, known := zeroValue(vd.Type, env); known {
 			env.Set(vd.Name.Value, zero)
 			return zero

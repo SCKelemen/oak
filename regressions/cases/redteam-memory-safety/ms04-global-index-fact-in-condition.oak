@@ -1,0 +1,22 @@
+// A bound on a global index dies at a call inside the condition that
+// established it: `bump` runs after `CURSOR < 4` and moves CURSOR to 6, so
+// a[CURSOR] traps. The review found the fact kept and the access unchecked.
+// finding: redteam-memory-safety MS-4; effects-discipline-memory F1
+// roadmap: A5
+// probe: redteam-memory-safety/p/h04.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+CURSOR: u32 = 0
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+bump: (): u32 {
+  CURSOR = u32(6) + spin(u32(2))
+  u32(0)
+}
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  CURSOR < u32(4) && bump() == u32(0) ? i32(a[CURSOR]) | 0
+}

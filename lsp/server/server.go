@@ -104,7 +104,7 @@ func Serve(in io.Reader, out, log io.Writer) error {
 		if message.Method == "exit" {
 			return nil
 		}
-		if exit := s.dispatch(message.ID, message.Method, message.Params); exit {
+		if exit := s.handle(message.ID, message.Method, message.Params); exit {
 			return nil
 		}
 	}
@@ -376,7 +376,7 @@ func (s *Server) analyze(dir string) {
 		}
 	}
 	s.mu.Unlock()
-	model, err := compiler.New().WithPackageDir(dir).WithOverlay(overlay).SemanticModel().Get()
+	model, err := s.checkPackage(dir, overlay)
 	s.mu.Lock()
 	s.models[dir] = &analysis{model: model, err: err}
 	if model != nil {
@@ -394,7 +394,7 @@ func (s *Server) analyze(dir string) {
 	} else if err != nil && len(open) != 0 {
 		// A failure without diagnostics (a manifest problem, an unreadable
 		// dependency): attach it to the first open document.
-		all = append(all, &diagnostic.Diagnostic{File: open[0], Severity: diagnostic.SeverityError, Code: "OAK-LSP", Message: err.Error()})
+		all = append(all, failureDiagnostic(open[0], err))
 	}
 	sort.Strings(open)
 	for _, path := range open {

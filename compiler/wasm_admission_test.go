@@ -864,3 +864,42 @@ func TestWasmConstantTableLiteralIndex(t *testing.T) {
 		t.Fatalf("constant-index table read emitted %x, direct literal emitted %x", folded.Bytes, literal.Bytes)
 	}
 }
+
+func TestWasmRecursiveTailCalls(t *testing.T) {
+	const source = `Pair: type = struct { a: u32, b: u32 }
+sum_to: (n: u64, acc: u64): u64 = n == u64(0) ? acc | sum_to(n - u64(1), acc + n)
+even: (n: u32): Bool = n == u32(0) ? true | odd(n - u32(1))
+odd: (n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
+rotate: (n: u32, a: u32, b: u32): Pair = n == u32(0) ? Pair { a: a, b: b } | rotate(n - u32(1), b, a)
+countdown: (n: u32): () { n > u32(0) ? { countdown(n - u32(1)) } }
+trap_arg: (n: u32, step: u32): u32 = n == u32(0) ? n | trap_arg(n - u32(1), u32(1) / step)
+after: (n: u32): u32 {
+  r: u32 = sum32(n)
+  assert(n != u32(9))
+  r
+}
+sum32: (n: u32): u32 = n == u32(0) ? n | sum32(n - u32(1))
+main: (): i32 = 0`
+	module, err := New().WithSource("tail.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.TailCallProfile || module.ByteValidation == nil || module.TranslationVerified {
+		t.Fatalf("unexpected tail-call admission: %+v", module.ByteValidation)
+	}
+	runWasmCases(t, wasmtest.Require(t), module, []wasmCase{
+		{"sum_to", []string{"10000000", "0"}, "50000005000000"},
+		{"even", []string{"4000000"}, "true"},
+		{"odd", []string{"4000000"}, "false"},
+		{"rotate", []string{"1000001", "11", "22"}, "22,11"},
+		{"countdown", []string{"1000000"}, "()"},
+		{"trap_arg", []string{"0", "0"}, "0"},
+		{"trap_arg", []string{"3", "0"}, "trap"},
+		{"after", []string{"100000"}, "0"},
+		{"after", []string{"9"}, "trap"},
+	})
+	module.Profile = wasm.Profile
+	if _, err := module.ValidateBytes(); err == nil {
+		t.Fatal("v2 manifest accepted a v3 tail call")
+	}
+}

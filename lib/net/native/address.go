@@ -39,20 +39,26 @@ func parseIP(host string) (ipValue, error) {
 	return encodeIP(a), nil
 }
 
-func (ip ipValue) format(dst []byte) (int, error) {
-	var a netip.Addr
+func (ip ipValue) addr() netip.Addr {
 	switch ip[0] {
 	case 4:
 		var b [4]byte
 		binary.BigEndian.PutUint32(b[:], ip[4])
-		a = netip.AddrFrom4(b)
+		return netip.AddrFrom4(b)
 	case 6:
 		var b [16]byte
 		for i, word := range ip[1:] {
 			binary.BigEndian.PutUint32(b[i*4:], word)
 		}
-		a = netip.AddrFrom16(b)
+		return netip.AddrFrom16(b)
 	default:
+		return netip.Addr{}
+	}
+}
+
+func (ip ipValue) format(dst []byte) (int, error) {
+	a := ip.addr()
+	if !a.IsValid() {
 		return 0, invalid
 	}
 	var storage [39]byte // longest unscoped IPv6 presentation

@@ -12,6 +12,10 @@ inductive bytes__RangeError where
   | OutOfBounds
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive endian__Error where
+  | BufferTooSmall
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive net_sstatus__Code where
   | Success
   | Cancelled
@@ -41,9 +45,30 @@ structure net__IP where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited net__IP := ⟨{ version := (0 : UInt32), a := (0 : UInt32), b := (0 : UInt32), c_word := (0 : UInt32), d := (0 : UInt32) }⟩
 
+structure net__Prefix where
+  address : net__IP
+  bits : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited net__Prefix := ⟨{ address := (default : net__IP), bits := (0 : UInt32) }⟩
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_net__IP_net_sstatus__Code where
+  | Ok (payload : net__IP)
+  | Err (payload : net_sstatus__Code)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_net__Prefix_net_sstatus__Code where
+  | Ok (payload : net__Prefix)
+  | Err (payload : net_sstatus__Code)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u16_net_sstatus__Code where
+  | Ok (payload : UInt16)
+  | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
 
 inductive Result_u32_bytes__RangeError where
@@ -51,16 +76,118 @@ inductive Result_u32_bytes__RangeError where
   | Err (payload : bytes__RangeError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive Result_u32_endian__Error where
+  | Ok (payload : UInt32)
+  | Err (payload : endian__Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Result_u32_net_sstatus__Code where
   | Ok (payload : UInt32)
   | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
+
+def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def endian__read_uu32_ube (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u32_endian__Error) := do
+  let r1 ← bytes__range_ufits (src.size.toUInt32) offset (4 : UInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let value : UInt32 := (0 : UInt32)
+      let value := (value ||| (((src.getD (offset + (0 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (24 : UInt32)))
+      let value := (value ||| (((src.getD (offset + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (16 : UInt32)))
+      let value := (value ||| (((src.getD (offset + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (8 : UInt32)))
+      let value := (value ||| (((src.getD (offset + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (0 : UInt32)))
+      pure (Result_u32_endian__Error.Ok value))
+    else (do
+      pure (Result_u32_endian__Error.Err endian__Error.BufferTooSmall)))
+  pure r2
+
+def net__ip_uword (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u32_net_sstatus__Code) := do
+  let r1 ← endian__read_uu32_ube src offset fuel
+  pure (match r1 with | (.Ok w) => (Result_u32_net_sstatus__Code.Ok w) | (.Err e) => (Result_u32_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument))
+
+def net__ip_ufrom_ubytes (src : Array UInt8) (fuel : Nat) : Option (Result_net__IP_net_sstatus__Code) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let r1 ← (
+    if (n == (4 : UInt32)) then (do
+      let r2 ← net__ip_uword src (0 : UInt32) fuel
+      pure (match r2 with | (.Err oak_try_err_1) => (Result_net__IP_net_sstatus__Code.Err oak_try_err_1) | (.Ok d) => (Result_net__IP_net_sstatus__Code.Ok ({ version := (4 : UInt32), a := (0 : UInt32), b := (0 : UInt32), c_word := (0 : UInt32), d := d } : net__IP))))
+    else (do
+      let r3 ← (
+        if (n == (16 : UInt32)) then (do
+          let r4 ← net__ip_uword src (0 : UInt32) fuel
+          let r5 ← (match r4 with
+            | (.Err oak_try_err_5) => (do
+              pure (Result_net__IP_net_sstatus__Code.Err oak_try_err_5))
+            | (.Ok a) => (do
+              let r6 ← net__ip_uword src (4 : UInt32) fuel
+              let r7 ← (match r6 with
+                | (.Err oak_try_err_4) => (do
+                  pure (Result_net__IP_net_sstatus__Code.Err oak_try_err_4))
+                | (.Ok b) => (do
+                  let r8 ← net__ip_uword src (8 : UInt32) fuel
+                  let r9 ← (match r8 with
+                    | (.Err oak_try_err_3) => (do
+                      pure (Result_net__IP_net_sstatus__Code.Err oak_try_err_3))
+                    | (.Ok c_word) => (do
+                      let r10 ← net__ip_uword src (12 : UInt32) fuel
+                      pure (match r10 with | (.Err oak_try_err_2) => (Result_net__IP_net_sstatus__Code.Err oak_try_err_2) | (.Ok d) => (Result_net__IP_net_sstatus__Code.Ok ({ version := (6 : UInt32), a := a, b := b, c_word := c_word, d := d } : net__IP)))))
+                  pure r9))
+              pure r7))
+          pure r5)
+        else (do
+          pure (Result_net__IP_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument)))
+      pure r3))
+  pure r1
+
+def endian__write_uu32_ube (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_endian__Error × Array UInt8) := do
+  let r1 ← bytes__range_ufits (dst.size.toUInt32) offset (4 : UInt32) fuel
+  let (r2, dst) ← (
+    if r1 then (do
+      let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (24 : UInt32)).toUInt8)
+      let dst := dst.setIfInBounds (offset + (1 : UInt32)).toNat ((value >>> (16 : UInt32)).toUInt8)
+      let dst := dst.setIfInBounds (offset + (2 : UInt32)).toNat ((value >>> (8 : UInt32)).toUInt8)
+      let dst := dst.setIfInBounds (offset + (3 : UInt32)).toNat ((value >>> (0 : UInt32)).toUInt8)
+      pure ((Result_u32_endian__Error.Ok (4 : UInt32)), dst))
+    else (do
+      pure ((Result_u32_endian__Error.Err endian__Error.BufferTooSmall), dst)))
+  pure (r2, dst)
 
 def net__is_uipv4 (ip : net__IP) (fuel : Nat) : Option (Bool) := do
   pure (ip.version == (4 : UInt32))
 
 def net__is_uipv6 (ip : net__IP) (fuel : Nat) : Option (Bool) := do
   pure (ip.version == (6 : UInt32))
+
+def net__ip_uto_ubytes (ip : net__IP) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
+  let r1 ← net__is_uipv4 ip fuel
+  let r2 ← (
+    if r1 then (do
+      pure (4 : UInt32))
+    else (do
+      let r3 ← net__is_uipv6 ip fuel
+      pure (if r3 then (16 : UInt32) else (0 : UInt32))))
+  let n : UInt32 := r2
+  let (r4, dst) ← (
+    if (n == (0 : UInt32)) then (do
+      pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument), dst))
+    else (do
+      let (r5, dst) ← (
+        if (decide (n > (dst.size.toUInt32))) then (do
+          pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.ResourceExhausted), dst))
+        else (do
+          let dst ← (if (n == (16 : UInt32)) then (do
+              let (r6, dst) ← endian__write_uu32_ube dst (0 : UInt32) ip.a fuel
+              let (r7, dst) ← endian__write_uu32_ube dst (4 : UInt32) ip.b fuel
+              let (r8, dst) ← endian__write_uu32_ube dst (8 : UInt32) ip.c_word fuel
+              pure dst)
+            else (do
+              pure dst))
+          let (r9, dst) ← endian__write_uu32_ube dst (n - (4 : UInt32)) ip.d fuel
+          pure ((Result_u32_net_sstatus__Code.Ok n), dst)))
+      pure (r5, dst)))
+  pure (r4, dst)
 
 def net__has_uipv4_ubits (ip : net__IP) (fuel : Nat) : Option (Bool) := do
   let r1 ← net__is_uipv4 ip fuel
@@ -116,8 +243,74 @@ def net__is_uunspecified (ip : net__IP) (fuel : Nat) : Option (Bool) := do
   let r2 ← net__is_uipv6 ip fuel
   pure ((r1 || r2) && ((((ip.a ||| ip.b) ||| ip.c_word) ||| ip.d) == (0 : UInt32)))
 
-def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+def net__prefix_uvalid (p : net__Prefix) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__is_uipv4 p.address fuel
+  let r2 ← net__is_uipv6 p.address fuel
+  pure ((r1 && (decide (p.bits <= (32 : UInt32)))) || (r2 && (decide (p.bits <= (128 : UInt32)))))
+
+def net__prefix_ufrom (ip : net__IP) (bits : UInt32) (fuel : Nat) : Option (Result_net__Prefix_net_sstatus__Code) := do
+  let p : net__Prefix := ({ address := ip, bits := bits } : net__Prefix)
+  let r1 ← net__prefix_uvalid p fuel
+  pure (if r1 then (Result_net__Prefix_net_sstatus__Code.Ok p) else (Result_net__Prefix_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument))
+
+def net__prefix_uword (word : UInt32) (bits : UInt32) (offset : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (decide (bits <= offset)) then (0 : UInt32) else (if (decide (bits >= (offset + (32 : UInt32)))) then word else (word &&& ((4294967295 : UInt32) <<< ((offset + (32 : UInt32)) - bits)))))
+
+def net__prefix_umasked (p : net__Prefix) (fuel : Nat) : Option (net__Prefix) := do
+  let ip : net__IP := p.address
+  let r1 ← net__is_uipv4 ip fuel
+  let width : UInt32 := (if r1 then ((96 : UInt32) + p.bits) else p.bits)
+  let r2 ← net__prefix_uword ip.a width (0 : UInt32) fuel
+  let r3 ← net__prefix_uword ip.b width (32 : UInt32) fuel
+  let r4 ← net__prefix_uword ip.c_word width (64 : UInt32) fuel
+  let r5 ← net__prefix_uword ip.d width (96 : UInt32) fuel
+  let masked : net__IP := ({ version := ip.version, a := r2, b := r3, c_word := r4, d := r5 } : net__IP)
+  pure ({ address := masked, bits := p.bits } : net__Prefix)
+
+def net__prefix_ucontains (p : net__Prefix) (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let base : net__IP := p.address
+  let r1 ← (
+    if (base.version != ip.version) then (do
+      pure false)
+    else (do
+      let r2 ← net__is_uipv4 ip fuel
+      let r3 ← (
+        if r2 then (do
+          let r4 ← net__prefix_uword (base.d ^^^ ip.d) p.bits (0 : UInt32) fuel
+          pure (r4 == (0 : UInt32)))
+        else (do
+          let r5 ← net__is_uipv6 ip fuel
+          let r6 ← net__prefix_uword (base.a ^^^ ip.a) p.bits (0 : UInt32) fuel
+          let r7 ← net__prefix_uword (base.b ^^^ ip.b) p.bits (32 : UInt32) fuel
+          let r8 ← net__prefix_uword (base.c_word ^^^ ip.c_word) p.bits (64 : UInt32) fuel
+          let r9 ← net__prefix_uword (base.d ^^^ ip.d) p.bits (96 : UInt32) fuel
+          pure ((((r5 && (r6 == (0 : UInt32))) && (r7 == (0 : UInt32))) && (r8 == (0 : UInt32))) && (r9 == (0 : UInt32)))))
+      pure r3))
+  pure r1
+
+def net__prefix_uoverlaps (a : net__Prefix) (b : net__Prefix) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide (a.bits <= b.bits)) then (do
+      let r2 ← net__prefix_ucontains a b.address fuel
+      pure r2)
+    else (do
+      let r3 ← net__prefix_ucontains b a.address fuel
+      pure r3))
+  pure r1
+
+def bytes__find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
+      let i := (i + (1 : UInt32))
+      bytes__find.loop1 src needle n i fuel
+    else pure i
+
+def bytes__find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let i : UInt32 := (0 : UInt32)
+  let i ← bytes__find.loop1 src needle n i fuel
+  pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
 
 def bytes__copy_uat.loop1 (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
@@ -140,26 +333,11 @@ def bytes__copy_uat (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (f
       pure ((Result_u32_bytes__RangeError.Err bytes__RangeError.OutOfBounds), dst)))
   pure (r2, dst)
 
-def bytes__find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
-      let i := (i + (1 : UInt32))
-      bytes__find.loop1 src needle n i fuel
-    else pure i
-
-def bytes__find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
-  let n : UInt32 := (src.size.toUInt32)
-  let i : UInt32 := (0 : UInt32)
-  let i ← bytes__find.loop1 src needle n i fuel
-  pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
-
-def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
-  let r1 ← bytes__find host (58 : UInt8) fuel
-  let bracket : Bool := (match r1 with | (.Some index) => true | .None => false)
+def net__write_uhost_uport (host : Array UInt8) (port : Array UInt8) (bracket : Bool) (zone : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let extra : UInt32 := (if bracket then (3 : UInt32) else (1 : UInt32))
-  let size : UInt64 := ((((host.size.toUInt32).toUInt64) + ((port.size.toUInt32).toUInt64)) + (extra.toUInt64))
-  let (r2, dst) ← (
+  let zone_size : UInt64 := (if ((zone.size.toUInt32) == (0 : UInt32)) then (0 : UInt64) else ((1 : UInt64) + ((zone.size.toUInt32).toUInt64)))
+  let size : UInt64 := (((((host.size.toUInt32).toUInt64) + ((port.size.toUInt32).toUInt64)) + (extra.toUInt64)) + zone_size)
+  let (r1, dst) ← (
     if (decide (size > ((dst.size.toUInt32).toUInt64))) then (do
       pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.ResourceExhausted), dst))
     else (do
@@ -170,8 +348,15 @@ def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt
           pure (dst, at_))
         else (do
           pure (dst, at_)))
-      let (r3, dst) ← bytes__copy_uat dst at_ host fuel
+      let (r2, dst) ← bytes__copy_uat dst at_ host fuel
       let at_ := (at_ + (host.size.toUInt32))
+      let (dst, at_) ← (if (decide ((zone.size.toUInt32) > (0 : UInt32))) then (do
+          let dst := dst.setIfInBounds at_.toNat (37 : UInt8)
+          let (r3, dst) ← bytes__copy_uat dst (at_ + (1 : UInt32)) zone fuel
+          let at_ := ((at_ + (1 : UInt32)) + (zone.size.toUInt32))
+          pure (dst, at_))
+        else (do
+          pure (dst, at_)))
       let (dst, at_) ← (if bracket then (do
           let dst := dst.setIfInBounds at_.toNat (93 : UInt8)
           let at_ := (at_ + (1 : UInt32))
@@ -181,21 +366,34 @@ def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt
       let dst := dst.setIfInBounds at_.toNat (58 : UInt8)
       let (r4, dst) ← bytes__copy_uat dst (at_ + (1 : UInt32)) port fuel
       pure ((Result_u32_net_sstatus__Code.Ok (size.toUInt32)), dst)))
+  pure (r1, dst)
+
+def net__join_uparts (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
+  let r1 ← bytes__find host (58 : UInt8) fuel
+  let bracket : Bool := (match r1 with | (.Some index) => true | .None => false)
+  let (r2, dst) ← net__write_uhost_uport host port bracket (#[] : Array UInt8) dst fuel
   pure (r2, dst)
 
 def net__join_uhost_uport (host : Array UInt8) (port : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let (r1, dst) ← net__join_uparts host port dst fuel
   pure (r1, dst)
 
-def net__join_uport.loop1 (digits : Array UInt8) (start : UInt32) (value : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+def net__port_udigits.loop1 (digits : Array UInt8) (start : UInt32) (value : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (value >= (10 : UInt32))) then do
       let value := (value / (10 : UInt32))
       let start := (start - (1 : UInt32))
       let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
-      net__join_uport.loop1 digits start value fuel
+      net__port_udigits.loop1 digits start value fuel
     else pure (digits, start, value)
+
+def net__port_udigits (port : UInt16) (digits : Array UInt8) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let start : UInt32 := (4 : UInt32)
+  let value : UInt32 := (port.toUInt32)
+  let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
+  let (digits, start, value) ← net__port_udigits.loop1 digits start value fuel
+  pure (start, digits)
 
 def net__join_uport (host : Array UInt8) (port : UInt32) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_net_sstatus__Code × Array UInt8) := do
   let (r1, dst) ← (
@@ -203,13 +401,26 @@ def net__join_uport (host : Array UInt8) (port : UInt32) (dst : Array UInt8) (fu
       pure ((Result_u32_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument), dst))
     else (do
       let digits : Array UInt8 := Array.replicate 5 (0 : UInt8)
-      let start : UInt32 := (4 : UInt32)
-      let value : UInt32 := port
-      let digits := digits.setIfInBounds start.toNat (((48 : UInt32) + (value % (10 : UInt32))).toUInt8)
-      let (digits, start, value) ← net__join_uport.loop1 digits start value fuel
+      let (r2, digits) ← net__port_udigits (port.toUInt16) digits fuel
+      let start : UInt32 := r2
       let buf : Array UInt8 := digits
-      let (r2, dst) ← net__join_uparts host (buf.extract start.toNat (start.toNat + ((5 : UInt32) - start).toNat)) dst fuel
-      pure (r2, dst)))
+      let (r3, dst) ← net__join_uparts host (buf.extract start.toNat (start.toNat + ((5 : UInt32) - start).toNat)) dst fuel
+      pure (r3, dst)))
   pure (r1, dst)
+
+def net__decimal_uport.loop1 (src : Array UInt8) (at_ : UInt32) (value : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((((decide (at_ < (src.size.toUInt32))) && (decide (value <= (65535 : UInt32)))) && (decide ((src.getD at_.toNat (0 : UInt8)) >= (48 : UInt8)))) && (decide ((src.getD at_.toNat (0 : UInt8)) <= (57 : UInt8)))) then do
+      let value := ((value * (10 : UInt32)) + (((src.getD at_.toNat (0 : UInt8)) - (48 : UInt8)).toUInt32))
+      let at_ := (at_ + (1 : UInt32))
+      net__decimal_uport.loop1 src at_ value fuel
+    else pure (at_, value)
+
+def net__decimal_uport (src : Array UInt8) (fuel : Nat) : Option (Result_u16_net_sstatus__Code) := do
+  let at_ : UInt32 := (0 : UInt32)
+  let value : UInt32 := (0 : UInt32)
+  let (at_, value) ← net__decimal_uport.loop1 src at_ value fuel
+  pure (if (((at_ == (0 : UInt32)) || (at_ != (src.size.toUInt32))) || (decide (value > (65535 : UInt32)))) then (Result_u16_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument) else (Result_u16_net_sstatus__Code.Ok (value.toUInt16)))
 
 end Oak.Stdlib.Net
