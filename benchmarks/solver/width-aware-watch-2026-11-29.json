@@ -1,0 +1,174 @@
+{
+  "host": "Darwin ARM64, Apple M5 Max",
+  "input": "sat_oak_test.go pigeonhole, in the standard Oak SAT input frame",
+  "warmups": 1,
+  "timed_pairs": 8,
+  "order": "alternate which process runs first",
+  "cpu": "child process user plus system CPU time",
+  "circular_revision": "1f111415",
+  "adaptive_revision": "b19d2d57",
+  "results": [
+    {
+      "pigeons": 7,
+      "holes": 6,
+      "dimacs_sha256": "025c015d04a706c3f6c2156a9513958ba8ef62a6fbf613109d6efd0c858fbe02",
+      "stdout_sha256": "f453ece00420b669f7d1a970291be9b47580c791a18fe5f0ad324a07faa2ad0e",
+      "checked_lrat_additions": 1327,
+      "checked_lrat_deletions": 683,
+      "samples": {
+        "circular": {
+          "cpu_ms": [
+            5.663,
+            6.005,
+            6.781,
+            6.348,
+            6.53,
+            5.609,
+            6.621,
+            5.685
+          ],
+          "wall_ms": [
+            4548.772,
+            4550.118,
+            4550.904,
+            4549.493,
+            14.83,
+            13.519,
+            14.374,
+            13.561
+          ]
+        },
+        "adaptive": {
+          "cpu_ms": [
+            6.699,
+            6.309,
+            5.606,
+            5.785,
+            6.211,
+            6.571,
+            6.766,
+            6.22
+          ],
+          "wall_ms": [
+            4548.475,
+            4550.776,
+            4548.417,
+            192.667,
+            17.78,
+            18.198,
+            16.98,
+            13.787
+          ]
+        }
+      }
+    },
+    {
+      "pigeons": 8,
+      "holes": 7,
+      "dimacs_sha256": "9d3cf44ea2c5ff0475e8ace839471cd56afbe7f08c421d4a9539c0e32ac8cc1e",
+      "stdout_sha256": "1cd8c604c05f5ef927469a0fca9a53a26561281ed6a6cc5fac7771ac45f6430a",
+      "checked_lrat_additions": 10714,
+      "checked_lrat_deletions": 8949,
+      "samples": {
+        "circular": {
+          "cpu_ms": [
+            44.262,
+            41.302,
+            45.346,
+            47.804,
+            45.021,
+            42.385,
+            40.557,
+            40.481
+          ],
+          "wall_ms": [
+            55.02,
+            51.45,
+            57.394,
+            58.419,
+            188.461,
+            4562.957,
+            4547.657,
+            4549.794
+          ]
+        },
+        "adaptive": {
+          "cpu_ms": [
+            41.541,
+            42.52,
+            46.032,
+            42.151,
+            45.387,
+            45.472,
+            40.403,
+            41.928
+          ],
+          "wall_ms": [
+            51.11,
+            56.29,
+            60.319,
+            4868.697,
+            446.025,
+            4554.147,
+            4594.467,
+            4550.691
+          ]
+        }
+      }
+    },
+    {
+      "pigeons": 9,
+      "holes": 8,
+      "dimacs_sha256": "026f8b7061585ae8f0c983bb57c72935426775f31f4a04c03035c9af8377c052",
+      "stdout_sha256": "2aa68c78929efc6c063f3936ea7f8bbc5991fd721590856d857c7de923a5be48",
+      "checked_lrat_additions": 89976,
+      "checked_lrat_deletions": 80473,
+      "samples": {
+        "circular": {
+          "cpu_ms": [
+            782.476,
+            805.277,
+            798.127,
+            792.719,
+            793.52,
+            810.285,
+            797.57,
+            817.613
+          ],
+          "wall_ms": [
+            5656.146,
+            5834.32,
+            5795.57,
+            5824.033,
+            5809.288,
+            5906.991,
+            5833.746,
+            6087.534
+          ]
+        },
+        "adaptive": {
+          "cpu_ms": [
+            776.195,
+            784.667,
+            792.057,
+            782.205,
+            778.279,
+            801.6,
+            793.182,
+            807.171
+          ],
+          "wall_ms": [
+            5558.778,
+            5699.166,
+            5711.363,
+            5700.965,
+            5705.452,
+            5910.183,
+            5808.96,
+            6035.424
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+import(std)
+
+Version: type = struct { major: u32, minor: u32 }
+version_cmp: (a: Version, b: Version): Ordering = derive.compare
+
+main: (): i32 {
+  first: Version = Version { major: 1, minor: 7 }
+  next: Version = Version { major: 1, minor: 8 }
+  lower: Bool = version_cmp(first, next) ? | .Less => true | .Equal => false | .Greater => false
+  same: Bool = version_cmp(next, next) ? | .Less => false | .Equal => true | .Greater => false
+  higher: Bool = version_cmp(next, first) ? | .Less => false | .Equal => false | .Greater => true
+  lower && same && higher ? { 42 } | { 0 }
+}

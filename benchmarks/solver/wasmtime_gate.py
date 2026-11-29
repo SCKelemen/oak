@@ -85,7 +85,7 @@ def main():
         frame.write_bytes(struct.pack(f"<{len(words)}I", *words))
         metrics = measure(
             engine, linker, module, frame, b"0 0 1 0 0\n", ["solver", "bdd"],
-            500_000, 24 << 20, env=[("OAK_SOLVER_VARIANT", "0")],
+            250_000, 24 << 20, env=[("OAK_SOLVER_VARIANT", "0")],
         )
         print(json.dumps({"case": "serialized-constant-true", **metrics}), flush=True)
 
