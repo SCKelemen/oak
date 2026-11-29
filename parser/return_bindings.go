@@ -84,7 +84,7 @@ func (lr *returnLowering) protectReturnBindings(body *ast.BlockStatement) {
 			continue
 		}
 		lr.nextValue++
-		name := fmt.Sprintf("return__binding_%d", lr.nextValue)
+		name := lr.p.freshReturnName(fmt.Sprintf("return__binding_%d", lr.nextValue))
 		lr.dynamicNames[name] = true
 		for _, id := range b.uses {
 			id.Value = name

@@ -290,8 +290,8 @@ one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
 (the cell needs a type; a guard clause does not). Type errors surface
 through the ordinary checker on the lowered form. The names
-`return__value` and `return__done` are the lowering's; a program that
-declares them itself collides with it.
+The lowering chooses fresh names for its temporaries. Parameters, locals
+and globals may use the spellings shown above.
 
 ## 3. Functions
 

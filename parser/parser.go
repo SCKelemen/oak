@@ -18,6 +18,7 @@ type Parser struct {
 	pendingReturns        []pendingReturnBody
 	globalReturnValues    map[string]bool
 	staticReturnFunctions map[string]bool
+	returnSourceNames     map[string]bool
 	functionDepth         int
 	sawReturn             bool // Avoid scanning return-free files for nested function exits.
 	source                token.LookaheadSource
@@ -202,6 +203,12 @@ func (p *Parser) nextToken() {
 			p.addCodedErrorAtToken(&p.peekToken, CodeMalformedToken, illegalTokenMessage(p.peekToken))
 			p.peekToken = p.source.NextToken()
 		}
+	}
+	if p.currentToken.TokenKind == token.IDENT && strings.HasPrefix(p.currentToken.Literal, "return__") {
+		if p.returnSourceNames == nil {
+			p.returnSourceNames = make(map[string]bool)
+		}
+		p.returnSourceNames[p.currentToken.Literal] = true
 	}
 }
 

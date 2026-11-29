@@ -481,10 +481,21 @@ func (lr *returnLowering) checkValue(ret *ast.ReturnStatement) bool {
 	return true
 }
 
+// Generated return names end in a letter or a digit. Appending underscores
+// until the spelling is free keeps different generated names distinct even
+// when a source parameter, local or global already uses the preferred name.
+func (p *Parser) freshReturnName(name string) string {
+	for p.returnSourceNames[name] {
+		name += "_"
+	}
+	return name
+}
+
 func (lr *returnLowering) ident(name string, tok token.Token) *ast.Identifier {
 	if name == returnCell || name == returnFlag {
 		name += lr.cellSuffix
 	}
+	name = lr.p.freshReturnName(name)
 	return &ast.Identifier{Token: token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column}, Value: name}
 }
 
