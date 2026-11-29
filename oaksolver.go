@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/buildcache"
@@ -313,9 +312,7 @@ func oakSolverCCReport(driver string) (string, error) {
 	if report, ok := oakSolverCCReports.Load(question); ok {
 		return report.(string), nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, driver, "--version").Output()
+	out, err := exec.Command(driver, "--version").Output()
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", driver, err)
 	}
