@@ -24,7 +24,7 @@ func evalConversionCall(name string, args []ast.Expression, env *object.Environm
 			return newError("%s takes exactly one argument", name), true
 		}
 		operandObject := Eval(args[0], env)
-		if isError(operandObject) {
+		if isAbrupt(operandObject) {
 			return operandObject, true
 		}
 		return evalFloatConversion(name, target, op, source, operandObject, env), true
@@ -36,7 +36,7 @@ func evalConversionCall(name string, args []ast.Expression, env *object.Environm
 		return newError("%s takes exactly one argument", name), true
 	}
 	operandObject := Eval(args[0], env)
-	if isError(operandObject) {
+	if isAbrupt(operandObject) {
 		return operandObject, true
 	}
 	if wide, isWide := operandObject.(*object.U128); isWide || source == "u128" {
@@ -113,7 +113,7 @@ func evalCheckedConversion(name, target string, args []ast.Expression, env *obje
 		return newError("%s requires declared Result[T, E] and Overflow types (docs/spec/20-types.md)", name)
 	}
 	operandObject := Eval(args[0], env)
-	if isError(operandObject) {
+	if isAbrupt(operandObject) {
 		return operandObject
 	}
 	targetBits := uint(typechecker.PrimitiveBits(target))

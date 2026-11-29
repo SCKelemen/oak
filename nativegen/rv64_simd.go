@@ -643,11 +643,15 @@ func (g *rvGenerator) rvSimdStore(member string, shape scalar, operand, index, v
 	if sp.elem.name != shape.laneName() {
 		return 0, unsupported("simd.%s over a span of %s", member, sp.elem.name)
 	}
+	idx, err := g.rvVecIndex(index)
+	if err != nil {
+		return 0, err
+	}
 	v, err := g.expr(value, &shape)
 	if err != nil {
 		return 0, err
 	}
-	address, err := g.rvVecGuardedAddress(sp, index, shape)
+	address, err := g.rvVecAddressAt(sp, idx, shape)
 	if err != nil {
 		return 0, err
 	}
@@ -667,6 +671,14 @@ func (g *rvGenerator) rvSimdStore(member string, shape scalar, operand, index, v
 // lanes deep (Oak.RiscV.slack_access_in_bounds). The index register is
 // spent: it holds the address.
 func (g *rvGenerator) rvVecGuardedAddress(sp span, index ast.Expression, shape scalar) (int, error) {
+	r, err := g.rvVecIndex(index)
+	if err != nil {
+		return 0, err
+	}
+	return g.rvVecAddressAt(sp, r, shape)
+}
+
+func (g *rvGenerator) rvVecIndex(index ast.Expression) (int, error) {
 	idxType, err := g.typeOf(index, nil)
 	if err != nil {
 		return 0, err
@@ -683,6 +695,11 @@ func (g *rvGenerator) rvVecGuardedAddress(sp span, index ast.Expression, shape s
 		g.emit("slli", R, R, imm(32))
 		g.emit("srli", R, R, imm(32))
 	}
+	return r, nil
+}
+
+func (g *rvGenerator) rvVecAddressAt(sp span, r int, shape scalar) (int, error) {
+	R := rvReg(r)
 	k, err := g.alloc(scalars["u64"])
 	if err != nil {
 		return 0, err

@@ -356,3 +356,9 @@ answer set in caller-owned storage. Zig's address formatting accepts an
 output writer. Oak's formatting functions accept a writable span. Elm's
 `Result` informed the explicit error cases applications can exercise by
 substituting a resolver function. [Rust ToSocketAddrs](https://doc.rust-lang.org/std/net/trait.ToSocketAddrs.html) · [Standard ML NetHostDB](https://smlfamily.github.io/Basis/net-host-db.html) · [OCaml Unix](https://github.com/ocaml/ocaml/blob/trunk/otherlibs/unix/unix.mli) · [Zig 0.14.1 net](https://github.com/ziglang/zig/blob/0.14.1/lib/std/net.zig) · [Elm Result](https://guide.elm-lang.org/error_handling/result.html)
+
+## Checking endpoint and request guarantees
+
+Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the request handoff used by the HTTP and gRPC server. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
+
+The model covers one request with a reader and two competing terminal operations. It checks that accepted operations retain their borrow through acknowledgement, at most one terminal operation finishes, and shutdown drains callers when accepted operations finish and enabled goroutines run. Two deliberately broken handoffs must produce counterexamples. The native `TestDispatchAcknowledgesAcceptedOperationDuringShutdown` exercises the corresponding cancellation and listener-stop orderings against the dispatcher.

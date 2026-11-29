@@ -139,8 +139,9 @@ fill: (pages: [*]u64): () {
   }
 }
 `, "fill")
+	var session CompileSession
 	stages := func(bound uint64) []rewriteStage {
-		return rewriteStages(
+		return session.rewriteStages(
 			fn, functions,
 			map[string]asm.Constant{"entries": {Type: "u32", Value: bound}},
 			tc,

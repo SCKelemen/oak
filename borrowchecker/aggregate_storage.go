@@ -1,8 +1,6 @@
 package borrowchecker
 
 import (
-	"strings"
-
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -34,138 +32,109 @@ func (bc *BorrowChecker) checkAggregateType(origin ast.Node, typ typechecker.Typ
 	d.AddHelp("keep the borrow in a direct view/span binding, or store owned data or offsets into caller-owned storage")
 }
 
-// aggregateBorrow is one borrow a record binding carries: the field path
-// that holds it and the borrow it reproduces.
-type aggregateBorrow struct {
-	path   string
-	owner  string
-	kind   borrowKind
-	region *Region
-	origin ast.Node
+// A fieldInit evaluates a field in source order. A direct descriptor gets
+// its destination path during evaluation. Copying a tracked record also
+// reproduces each of its read-only field descriptors at the new path.
+type fieldInit struct {
+	path, source string
+	value        ast.Expression
+	field        bool
 }
 
-// bindAggregateBorrows admits a local record binding whose type carries
-// views or spans (docs/spec/50-borrowing.md, "Borrows inside aggregates"):
-// the value must be a record literal whose borrow-carrying fields are each
-// view(&owner) or span(&owner) of an owner in scope, a tracked read-only
-// view binding (a local view or a view parameter), or a nested record
-// literal of the same shape — or a binding already admitted this way, whose
-// borrows the copy reproduces. The binding then borrows every such owner
-// under a per-field name (binding.field), so owner exclusivity and lexical
-// scope apply exactly as for a direct view or span binding, and every escape
-// rule keeps the record itself in place: it is not returned, stored,
-// reassigned, or passed to a function, and its borrow fields are not
-// reassigned (OAK-B0109 in each case). Reports false when the value's
-// borrows cannot be accounted for; the caller then fails closed.
+// Resolve the entire initializer before changing loan state. On success
+// execute it once. A later field then sees exactly the loans established by
+// the preceding fields, including across nested record literals.
 func (bc *BorrowChecker) bindAggregateBorrows(name string, declared typechecker.Type, value ast.Expression, env *typechecker.TypeEnvironment) bool {
-	if value == nil || declared == nil {
+	if _, record := declared.(*typechecker.RecordType); !record || !env.ContainsBorrowStorage(declared) {
 		return false
 	}
-	if _, isRecord := declared.(*typechecker.RecordType); !isRecord || !env.ContainsBorrowStorage(declared) {
+	var steps []fieldInit
+	if !bc.collectFieldInits(&steps, name, declared, value, false, env) {
 		return false
 	}
-	var borrows []aggregateBorrow
-	if !bc.collectAggregateBorrows(name, value, env, &borrows) {
-		return false
-	}
-	for _, borrow := range borrows {
-		if borrow.kind == BorrowSpan {
-			bc.createSpanBorrowWithRegion(borrow.owner, borrow.path, borrow.region, borrow.origin)
-		} else {
-			bc.createViewBorrowWithRegion(borrow.owner, borrow.path, borrow.region, borrow.origin)
+	for _, step := range steps {
+		switch {
+		case step.source != "":
+			loan := bc.activeBorrows[step.source]
+			bc.createSubsliceWithRegion(step.source, step.path, loan.region, step.value)
+		case step.field && step.path == "":
+			bc.checkRecordField(step.value, env)
+		default:
+			bc.checkExpression(step.value, env, step.path)
 		}
 	}
 	return true
 }
 
-// collectAggregateBorrows gathers the borrows a record value carries under
-// the given path prefix; false when one cannot be accounted for.
-func (bc *BorrowChecker) collectAggregateBorrows(path string, value ast.Expression, env *typechecker.TypeEnvironment, borrows *[]aggregateBorrow) bool {
-	switch v := value.(type) {
-	case *ast.RecordLiteral:
-		for _, field := range v.FieldOrder {
-			fieldType := env.CheckedExpressionType(field.Value)
-			if fieldType == nil || !env.ContainsBorrowStorage(fieldType) {
-				continue
-			}
-			// Only view and span fields (and nested records of them) are
-			// admitted; a string or any other borrow-carrying type keeps
-			// its own storage rules and fails closed here.
-			switch ft := fieldType.(type) {
-			case *typechecker.ArrayType:
-				if !ft.IsSlice && !ft.IsSpan {
-					return false
-				}
-			case *typechecker.RecordType:
-			default:
+func (bc *BorrowChecker) collectFieldInits(steps *[]fieldInit, path string, typ typechecker.Type, value ast.Expression, field bool, env *typechecker.TypeEnvironment) bool {
+	switch t := typ.(type) {
+	case *typechecker.ArrayType:
+		if !t.IsSlice && !t.IsSpan {
+			return false
+		}
+		switch e := value.(type) {
+		case *ast.InvocationExpression:
+			callee, ok := e.Function.(*ast.Identifier)
+			if !ok || (callee.Value != "view" && callee.Value != "span") ||
+				len(e.Arguments) != 1 || bc.extractOwnerName(e.Arguments[0]) == "" {
 				return false
 			}
-			fieldPath := path + "." + field.Name
-			switch fv := field.Value.(type) {
-			case *ast.InvocationExpression:
-				callee, isIdent := fv.Function.(*ast.Identifier)
-				if !isIdent || (callee.Value != "view" && callee.Value != "span") || len(fv.Arguments) != 1 {
+		case *ast.Identifier:
+			loan, ok := bc.activeBorrows[e.Value]
+			if !ok || loan.kind != BorrowView {
+				return false
+			}
+		default:
+			return false
+		}
+		*steps = append(*steps, fieldInit{path: path, value: value})
+		return true
+	case *typechecker.RecordType:
+		switch e := value.(type) {
+		case *ast.RecordLiteral:
+			if len(e.FieldOrder) != len(e.Fields) {
+				return false
+			}
+			for _, f := range e.FieldOrder {
+				ft := t.Fields[f.Name]
+				if ft == nil {
 					return false
 				}
-				owner := bc.extractOwnerName(fv.Arguments[0])
-				if owner == "" {
-					return false
-				}
-				kind := BorrowView
-				if callee.Value == "span" {
-					kind = BorrowSpan
-				}
-				*borrows = append(*borrows, aggregateBorrow{path: fieldPath, owner: owner, kind: kind, region: bc.wholeOwnerRegion(owner, env), origin: fv})
-			case *ast.Identifier:
-				// A tracked read-only view (a local binding or a view
-				// parameter) may be shared; a span binding would be a second
-				// exclusive path and is not admitted here. A record binding
-				// whose borrows are tracked contributes them under the field.
-				info, tracked := bc.activeBorrows[fv.Value]
-				if !tracked {
-					names := bc.aggregateBorrowNames(fv.Value)
-					if len(names) == 0 {
+				if env.ContainsBorrowStorage(ft) {
+					if !bc.collectFieldInits(steps, path+"."+f.Name, ft, f.Value, true, env) {
 						return false
 					}
-					for _, name := range names {
-						nested := bc.activeBorrows[name]
-						if nested.kind != BorrowView {
-							return false
-						}
-						*borrows = append(*borrows, aggregateBorrow{path: fieldPath + name[len(fv.Value):], owner: nested.owner, kind: BorrowView, region: nested.region, origin: fv})
-					}
-					continue
+				} else {
+					*steps = append(*steps, fieldInit{value: f.Value, field: true})
 				}
-				if info.kind != BorrowView {
-					return false
-				}
-				*borrows = append(*borrows, aggregateBorrow{path: fieldPath, owner: info.owner, kind: BorrowView, region: info.region, origin: fv})
-			case *ast.RecordLiteral:
-				if !bc.collectAggregateBorrows(fieldPath, fv, env, borrows) {
-					return false
-				}
-			default:
+			}
+			return true
+		case *ast.Identifier:
+			names := bc.aggregateBorrowNames(e.Value)
+			if len(names) == 0 {
 				return false
 			}
-		}
-		return true
-	case *ast.Identifier:
-		// A copy of an admitted record binding reproduces its borrows.
-		found := false
-		prefix := v.Value + "."
-		for borrowName, info := range bc.activeBorrows {
-			if !strings.HasPrefix(borrowName, prefix) {
-				continue
+			*steps = append(*steps, fieldInit{value: e, field: field})
+			for _, source := range names {
+				if bc.activeBorrows[source].kind != BorrowView {
+					return false
+				}
+				*steps = append(*steps, fieldInit{path: path + source[len(e.Value):], source: source, value: e})
 			}
-			if info.kind != BorrowView {
-				return false
-			}
-			*borrows = append(*borrows, aggregateBorrow{path: path + borrowName[len(v.Value):], owner: info.owner, kind: BorrowView, region: info.region, origin: v})
-			found = true
+			return true
 		}
-		return found
 	}
 	return false
+}
+
+// A Buffer binding used as a record field transfers custody. Its source
+// must be free to move at that point in the initializer.
+func (bc *BorrowChecker) checkRecordField(value ast.Expression, env *typechecker.TypeEnvironment) {
+	if ident, ok := value.(*ast.Identifier); ok && bc.bufferOwners[ident.Value] && bc.quantifierScalars[ident.Value] == 0 {
+		bc.consumeBuffer(ident.Value, value, "move into a record")
+		return
+	}
+	bc.checkExpression(value, env)
 }
 
 // wholeOwnerRegion is the region of a whole owned array, when its static
