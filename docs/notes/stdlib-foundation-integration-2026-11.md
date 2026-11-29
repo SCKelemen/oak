@@ -305,11 +305,88 @@ A workable order for separate pull requests is the merge order used here:
 layering, cmp, bits, strconv, atomic, io-contract. The reconciliation commits
 of section 4 then fold into the branch that makes each one necessary.
 
-## 9. Not done
+## 9. Merge of `ec3344fe`
+
+`origin/specification` advanced 37 commits from `28922ab9` to `ec3344fe` and
+was merged again (`304dbb09`). This section supersedes sections 5 to 7 where
+they describe upstream regressions: upstream has since fixed the interpreter
+variant inference, the `// @source:` attribution, and the other failures
+listed there.
+
+Upstream added no package and no specification chapter in that range, so
+chapters 72, 73, 74, 84, 89 and 122 and the layer-guard table needed nothing.
+It did add two declarations to the core prelude: the alias
+`Optional[T] = Option[T]` and `Ordering`.
+
+Conflicts:
+
+| File | Resolution |
+| --- | --- |
+| `stdlib/std.oak` | Upstream inserted `pub Optional[T]: type = Option[T]` (with its comment) after `Option` and `pub Ordering: type = Less \| Equal \| Greater` after `Result`. The cmp branch had inserted the same `Ordering` line at the same place under a two-line comment. The declaration lines are identical, so the conflict was only the comment: the result is upstream's `Optional` alias, then `Result`, then cmp's comment and the single `Ordering` declaration, then `Overflow`, with layering's `index_range_fits` below `option_or` as before. `Ordering` is declared once. |
+| `docs/spec/75-standard-library.md` | One paragraph stating both facts: the prelude exports `Ordering`, `84-cmp.md` specifies it with `cmp`, and a package that declared its own can drop it; then upstream's `Optional`/`Option` paragraph. |
+| `docs/spec/STATUS.md`, `stdlib/VERIFICATION.md` | Row by row against the common ancestor: upstream's updated `bitset` row; this branch's `bytes` and `endian` rows and its new rows. |
+| `benchmarks/stdlib/run.py`, `README.md` | Union: upstream's `bitset` and `url` workloads with `bits`, `strconv` and `cmp`. |
+| `host_capabilities_cli_test.go` | The stream branch's extra property name in the list, with upstream's stricter `PASS <path> (` check. |
+| stateful-copy contract test, `check.py`, 2026-10 note | Upstream re-pinned `std.oak` for its own prelude change; re-pinned again for the combined text (below). Both rationales are kept in the note. |
+
+Regenerated, with `OAK_LEAN_EXTRACT_UPDATE=1 go test ./compiler -run
+'TestLeanStdlibExtract$|TestLeanNetTextExtract'` (`43425bab`):
+`BytesExtracted.lean`, `StreamExtracted.lean` and `StringsExtracted.lean`.
+Upstream's extractor now sequences a short-circuit `&&` or `||` whose right
+operand performs a call. `bytes.range_fits` is a call to `index_range_fits`
+since the layering change, so `move_within`'s guard is now extracted in the
+sequenced form, as are `stream.copy_writes`, `copy_reads` and `copy_active`.
+`BytesLaws`, `StreamLaws` and `NetTextLaws` build against the new text without
+changes.
+
+Custody (`ba5b1fa6`): `std.oak` `145906e9...`, `bytes.oak` unchanged at
+`fdb840a7...`, `BytesExtracted.lean` `d9d95331...`, contract test
+`ef676edd...`. `copy_into`, `CopyError` and `Result[T, E]` are textually
+identical to `da15f551`; the extracted `copy_into`, `copy_into.loop1`,
+`CopyError` and `Result_u32_CopyError` are identical. Relative to the previous
+pin the extraction changed only in `move_within`.
+
+STATUS inventory: unchanged at 197 rows and `0x5eb78275148c146a`; upstream
+edited row text only.
+
+`TestJsonCodecLowering`: upstream commit `58ac92bc` fixed the source
+attribution, the exact comparison passes again, and the loosening of
+`d0c9391b` was reverted (`540ba7a1`). The file is identical to upstream's.
+
+Two further changes this merge required:
+
+- **Interpreter harness.** Upstream's fix for variant inference has test
+  harnesses call `env.SetCheckedTypes(model.TypeChecker)` in place of
+  `env.SetArithmeticWidths(...)`. The four new package tests that run the
+  interpreter (`utf8`, `bits`, `strconv`, `atomic`) still used the old call,
+  and `TestE2EStdlibStrconvPackageParse/interpreter` failed with `cannot infer
+  unique type for variant: .Empty`. All four now use the new call.
+- **`atomic.oak`.** The native lowering regression of section 5 is still
+  present at `ec3344fe`: the reduced program there, builtins only, is still
+  refused. The eight `acq_rel` and `seq_cst` compositions now bind the desired
+  value to a local (`next: u32 = umax32(seen, value)`) before the
+  compare-exchange, which the native backend accepts. The meaning is
+  unchanged, `AtomicExtracted.lean` is unchanged (the compositions are not
+  extracted), and every atomic test passes. The upstream defect remains and
+  should be fixed there; the local can then go.
+
+Verification on the merged tree (`go test ./...` was not rerun):
+
+| Command | Result |
+| --- | --- |
+| `go build ./...`; `go vet ./stdlib/... ./compiler/ ./benchmarks/... .` | ok |
+| `go test ./stdlib/... ./modules/... ./semir/ ./evaluator/ ./typechecker/ ./codegen/lean -count=1 -timeout 60m` | ok |
+| `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws\|HostCapabilities' -count=1 -timeout 90m` | ok, including the `stdlib_bits` and `stdlib_strconv` laws |
+| `go test ./compiler -run 'TestE2EStdlib(Utf8\|Cmp\|Bits\|Strconv\|Atomic\|Stream\|FoundationPackagesCompose\|Bytes\|Endian\|Text\|Bitset\|Varint\|Normalize\|Grapheme)\|TestStdlibBitsArm64InstructionSelection\|TestLeanStdlibBitsFaithful\|Extract\|StatefulCopy\|TestStatusFeatureInventoryIsClosed\|SourceSurface\|TestJsonCodecLowering\|TestE2EAtomic\|TestE2ERings\|Stream\|TestE2EIoPort\|TestE2EModules\|Derive' -count=1 -timeout 180m` | one failure after the two changes above: `TestE2EDerivedJsonReaderDecodesScalarsInline` (`emitted C lacks "oak_byte_pack_le_u64_proven( src, at )"`), which fails identically on plain `origin/specification` at `ec3344fe`. Before those changes the run (865 s) also failed the two atomic native tests and the strconv interpreter subtest; each was rerun and passes |
+| `OAK_REQUIRE_STATEFUL_COPY_LEAN=1 go test ./compiler -run 'TestLeanStatefulCopyProof\|TestStatefulCopy'` and the `tools/stateful_copy_proof` unit tests | ok; fresh kernel proof, 33 theorems, 5 frozen bindings |
+| `lake build Oak` in `spec/lean` | 474 jobs, success. The first attempt (215 s, with the Go tests running, load average above 70) failed in `TimeDecimalLaws` and `TimePeriodSignLaws` with `The SAT solver timed out`; neither is touched by this work, and the immediate rerun built both |
+
+
+## 10. Not done
 
 - The benchmarks were not rerun on the combined tree.
-- The whole Go suite was run once, before the last two repairs, and not
-  again.
-- The upstream regressions of sections 5 and 7 were not fixed, and neither
-  was the `// @source:` misattribution of section 4.
+- The whole Go suite was run once, at `28922ab9` and before the later
+  repairs, and not again after the merge of `ec3344fe`.
+- The upstream native compare-exchange regression was worked around in
+  `atomic.oak`, not fixed.
 - A cold `lake build` was not measured; both builds reused a seeded cache.
