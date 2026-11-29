@@ -310,18 +310,18 @@ func AtomicEffect(op AtomicOperation, order MemoryOrder) (Effect, error) {
 	if !LegalAtomicOrder(op, order) {
 		return Effect{}, fmt.Errorf("illegal atomic memory order %q for %q", order, op)
 	}
-	name := ""
+	var class EffectClass
 	switch op {
 	case AtomicLoad:
-		name = "AtomicLoad"
+		class = effectMemoryAtomicLoad
 	case AtomicStore:
-		name = "AtomicStore"
+		class = effectMemoryAtomicStore
 	case AtomicRMW:
-		name = "AtomicRMW"
+		class = effectMemoryAtomicRMW
 	case AtomicFence:
-		name = "AtomicFence"
+		class = effectMemoryAtomicFence
 	}
-	return Effect{Namespace: "Memory", Name: name, Parameters: []string{string(order)}}, nil
+	return class.Effect(string(order)), nil
 }
 
 // AtomicCompareExchangeEffect retains both orders as semantic data so later
@@ -330,11 +330,7 @@ func AtomicCompareExchangeEffect(success, failure MemoryOrder) (Effect, error) {
 	if !LegalCompareExchangeOrders(success, failure) {
 		return Effect{}, fmt.Errorf("illegal compare-exchange orders success=%q failure=%q", success, failure)
 	}
-	return Effect{
-		Namespace:  "Memory",
-		Name:       "AtomicCompareExchange",
-		Parameters: []string{string(success), string(failure)},
-	}, nil
+	return effectMemoryAtomicCompareExchange.Effect(string(success), string(failure)), nil
 }
 
 // AtomicCarrierAllowed is deliberately narrow for the first executable
@@ -375,9 +371,9 @@ const (
 func VolatileEffect(op VolatileOperation) (Effect, error) {
 	switch op {
 	case VolatileRead:
-		return Effect{Namespace: "Memory", Name: "VolatileRead"}, nil
+		return effectMemoryVolatileRead.Effect(), nil
 	case VolatileWrite:
-		return Effect{Namespace: "Memory", Name: "VolatileWrite"}, nil
+		return effectMemoryVolatileWrite.Effect(), nil
 	default:
 		return Effect{}, fmt.Errorf("unknown volatile operation %q", op)
 	}
