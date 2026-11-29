@@ -5,8 +5,8 @@ import Oak.Stdlib.StreamExtracted
 
 `StreamExtracted.lean` is generated from `stdlib/stream.oak`. These theorems
 are about the extracted array-value semantics of the contract's pure parts:
-the progress machine behind `read_full` and `write_all`, the limited reader
-window and accounting rules, the copy machine,
+the progress machine behind `read_full` and `write_all`, the limited read and write
+windows and accounting rules, the copy machine,
 the in-memory reader and writer, and `read_full` and `write_all` each bound
 to two named operations. The extractor and compiler correspondence
 described by `docs/spec/95-extraction.md` remains trusted; these are not
@@ -263,7 +263,7 @@ theorem bounded_request_min (left : UInt64) (capacity : UInt32) (fuel : Nat) :
   · have le : capacity.toNat ≤ left.toNat := by simpa [UInt64.lt_iff_toNat_lt] using h
     exact ⟨capacity, by simp [bounded_request, h], (Nat.min_eq_right le).symm⟩
 
-/-- Every source outcome debits exactly the confirmed count. A spurious
+/-- Every callback outcome debits exactly the confirmed count. A spurious
 overcount leaves the budget intact. A zero-progress Ready reply stalls. -/
 theorem finish_limited_exact (left : UInt64) (n : UInt32) (raw : Transfer) (fuel : Nat) :
     let t : Transfer := if raw.count > n then ⟨0, .Failed, 0⟩ else raw
@@ -275,7 +275,7 @@ theorem finish_limited_exact (left : UInt64) (n : UInt32) (raw : Transfer) (fuel
   · by_cases z : raw.count = 0 <;> cases hs : raw.status <;>
       simp [finish_limited, copy_checked_eq, h, z, hs, is_ready, stalled]
 
-/-- The subtraction used to account for a read is exact in natural numbers. -/
+/-- The subtraction used to account for a limited transfer is exact in natural numbers. -/
 theorem limited_budget_conserved (left : UInt64) (capacity : UInt32) (raw : Transfer) (fuel : Nat) :
     ∃ n t rest, bounded_request left capacity fuel = some n ∧
       finish_limited #[left] n raw fuel = some (t, #[rest]) ∧
@@ -311,6 +311,40 @@ theorem limited_empty_or_exhausted (left : UInt64) (dst : Array UInt8) (fuel : N
       exact Nat.pos_of_ne_zero (fun h => nonempty (UInt32.toNat_inj.mp h))
     simp [drive_read_limited_filled, oak_apply__read_ulimited__from__drive_ufills,
       nonempty, bounded_request, pos, ended]
+
+/-- An accepting sink receives the entire bounded prefix. The caller retains
+exactly the unused budget, even when the original quota exceeds a u32. -/
+theorem write_limited_accepted (left : UInt64) (src : Array UInt8) (fuel : Nat)
+    (small : src.size < 2 ^ 32) :
+    ∃ t rest, drive_write_limited_accepted #[left] src fuel = some (t, #[rest]) ∧
+      t.count.toNat = min left.toNat src.size ∧
+      t.count.toNat + rest.toNat = left.toNat ∧
+      t.status = (if src.size ≠ 0 ∧ left = 0 then .End else .Ready) ∧ t.cause = 0 := by
+  have cap := toUInt32_toNat_of_lt _ small
+  by_cases empty : src.size = 0
+  · exact ⟨⟨0, .Ready, 0⟩, left, by simp [drive_write_limited_accepted,
+      oak_apply__write_ulimited__into__drive_uaccepts, empty, ready], by simp [empty]⟩
+  have nz : src.size.toUInt32 ≠ 0 := fun h => empty (by simpa [h] using cap.symm)
+  obtain ⟨n, req, hn⟩ := bounded_request_min left src.size.toUInt32 fuel
+  rw [cap] at hn
+  by_cases z : left = 0
+  · subst left
+    have zero : n = 0 := UInt32.toNat_inj.mp (by simpa using hn)
+    subst n
+    exact ⟨⟨0, .End, 0⟩, 0, by simp [drive_write_limited_accepted,
+      oak_apply__write_ulimited__into__drive_uaccepts, req, nz, ended], by simp [empty]⟩
+  have pos : left.toNat ≠ 0 := fun h => z (UInt64.toNat_inj.mp h)
+  have nn : n ≠ 0 := by intro h; rw [h] at hn; simp at hn; omega
+  have fits : n.toNat ≤ src.size := hn ▸ Nat.min_le_right _ _
+  have le : n.toUInt64 ≤ left := by
+    change n.toUInt64.toNat ≤ left.toNat
+    simpa [hn] using Nat.min_le_left left.toNat src.size
+  refine ⟨⟨n, .Ready, 0⟩, left - n.toUInt64, ?_, hn, ?_, by simp [z], rfl⟩
+  · simp [drive_write_limited_accepted, oak_apply__write_ulimited__into__drive_uaccepts,
+      req, nz, nn, drive_accepts, Nat.min_eq_left fits, ready, finish_limited_exact]
+  · change n.toNat + (left - n.toUInt64).toNat = left.toNat
+    rw [UInt64.toNat_sub_of_le _ _ le, UInt32.toNat_toUInt64]
+    omega
 
 /-- The next read never asks for more than the scratch holds nor for more
 than the limit leaves: `taken` cannot pass `limit`. -/

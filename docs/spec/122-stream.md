@@ -2,8 +2,8 @@
 
 Status: normative for the `stream` package; a first increment, marked
 direction in `STABILITY.md`. The package, its in-memory realization, the
-progress and copy machines, `read_limited`, `read_full`, `write_all`, `copy`, and the
-transfer-returning operations of `streamnative` and `streamsim` are
+progress and copy machines, `read_limited`, `write_limited`, `read_full`,
+`write_all`, `copy`, and the transfer-returning operations of `streamnative` and `streamsim` are
 implemented. A port in the sense of `120-io.md` is proposed in §8.
 
 ## 1. Position
@@ -175,6 +175,27 @@ A full transfer, including an empty request at any offset, returns
 of the backing storage a nonempty request returns `End(0)`. These rules
 apply to every `u64` offset. An end reported at one position permits a
 subsequent access at any other position. Both operations return cause zero.
+
+### 3.3 Writing a length-delimited region
+
+```oak
+pub write_limited: (remaining: [*]u64, into: ([]u8) -> Transfer, src: []u8): Transfer
+```
+
+Initialize the one-element counter to the frame length and keep it across
+calls. An empty input returns `Ready(0)`. A nonempty input with zero budget
+returns `End(0)`. Both cases bypass the sink. Any other call lends the sink
+exactly the first `min(remaining[0], len(src))` bytes in one callback.
+
+The adapter subtracts the accepted count and preserves the sink's status
+and cause, including a stop on the last byte. A sink that accepts the whole
+offered prefix can return `Ready` even when the original input was longer.
+Advance by the returned count before retrying or starting the next frame.
+
+On a nonempty offer, `Ready(0)` becomes `Stalled(0)`. A count larger than
+the offer returns `Failed(0)` with cause zero. Both leave the budget intact.
+The adapter takes constant time and space in addition to the sink's work,
+borrows the input directly, and retains no buffer.
 
 ## 4. Bounded helpers
 
@@ -534,6 +555,11 @@ no dynamic dispatch from a static constraint):
   budget for all callback results. The extracted filling source also leaves
   the destination unchanged on empty and exhausted reads. Native tests use
   Go's limited reader and CRC-32C as the oracle for consecutive frames.
+- **Limited writer.** `write_limited_accepted` proves the exact count,
+  status, cause and remaining budget for an accepting sink. The reader
+  and writer share `finish_limited_exact` for arbitrary callback results.
+  Native frame output is compared byte for byte with Go's `io.CopyN`.
+  [Replayable writer tests](../../examples/io/framecrc/tests/limited_writer_test.oak)
 - **Copy driver.** `copy_resume_endpoints` proves retry preserves the held
   interval and the other endpoint's outcome. `copy_checked_eq`,
   `copy_rejects_read_overcount`, and `copy_rejects_write_overcount` prove

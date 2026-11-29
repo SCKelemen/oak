@@ -2862,6 +2862,24 @@ printf '\000\000\000\011123456789' | oak run examples/io/framecrc
 oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
 ```
 
+Use `stream.write_limited` when an encoder shares a sink across frames.
+For example, if the sink accepts both bytes of the first frame below, it
+sees `AB`, the transfer reports `Ready(2)`, and the counter reaches zero.
+The caller can pass the remaining `xyz` to the next frame.
+
+```oak
+remaining: [1]u64 = [2]
+input: []u8 = str_bytes("ABxyz")
+t: stream.Transfer = stream.write_limited(span(&remaining), write_stdout, input)
+```
+
+A sink can return `Blocked` or `Failed` after accepting bytes. Use
+`t.count` to advance your input and pass the same counter on retry.
+To test an encoder, pass a `testing/iotest.write` callback with a schedule
+of short writes and a caller-owned capture buffer. The example checks the
+captured bytes across a blocked write, a retry and a second frame.
+[Scripted writer example and generated tests](../examples/io/framecrc/tests/limited_writer_test.oak)
+
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
 has signature `([]u8) -> stream.Transfer`.

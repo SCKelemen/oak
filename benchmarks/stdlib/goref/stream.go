@@ -76,6 +76,41 @@ func init() {
 		}
 		return sum
 	})
+
+	var limited *workload
+	var src, dst []byte
+	var checked bool
+	limited = register("stream/limited_writes", "go", func(scale float64) {
+		frames := scaled(scale, 65536)
+		src = fillBytes(frames*64, 42)
+		dst = bytes.Repeat([]byte{0xa5}, len(src))
+		limited.items, limited.bytes = uint64(frames), 0
+		for at := 0; at < len(src); at += 64 {
+			limited.bytes += uint64(src[at] % 65)
+		}
+		checked = false
+	}, func() uint64 {
+		var sum uint64
+		for at := 0; at < len(src); at += 64 {
+			n := copy(dst[at:at+int(src[at]%65)], src[at:at+64])
+			sum = sum*31 + uint64(n) + uint64(dst[at])
+		}
+		if !checked {
+			for at := 0; at < len(dst); at += 64 {
+				n := int(src[at] % 65)
+				if !bytes.Equal(dst[at:at+n], src[at:at+n]) {
+					panic("limited write prefix")
+				}
+				for _, b := range dst[at+n : at+64] {
+					if b != 0xa5 {
+						panic("limited write suffix")
+					}
+				}
+			}
+			checked = true
+		}
+		return sum
+	})
 }
 
 type writeBench struct {
