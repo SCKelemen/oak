@@ -18,7 +18,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     int burst = 1;
-    int connected = argc == 3 && strcmp(argv[1], "--connected") == 0;
+    int connected_burst = argc == 3 && strcmp(argv[1], "--connected-burst") == 0;
+    int connected = connected_burst || (argc == 3 && strcmp(argv[1], "--connected") == 0);
     if (argc == 2 && strcmp(argv[1], "--burst") == 0) {
         burst = 16;
     } else if (argc == 2 || connected) {
@@ -42,10 +43,15 @@ int main(int argc, char **argv) {
     }
     if (connected) {
         if (connect(fd, (struct sockaddr *)&target, sizeof(target)) < 0) return 1;
-        for (int i = 0; i < 20000; i++) {
-            char data[5];
-            if (send(fd, "ping", 4, 0) != 4 || recv(fd, data, sizeof(data), 0) != 4 ||
-                memcmp(data, "ping", 4) != 0) return 1;
+        burst = connected_burst ? 16 : 1;
+        for (int i = 0; i < 20000; i += burst) {
+            for (int j = 0; j < burst; j++) {
+                if (send(fd, "ping", 4, 0) != 4) return 1;
+            }
+            for (int j = 0; j < burst; j++) {
+                char data[5];
+                if (recv(fd, data, sizeof(data), 0) != 4 || memcmp(data, "ping", 4) != 0) return 1;
+            }
         }
         return close(fd) != 0;
     }

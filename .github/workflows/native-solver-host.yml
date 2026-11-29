@@ -103,7 +103,7 @@ jobs:
           CACHE_HIT: ${{ steps.shard-cache.outputs.cache-hit }}
         run: |
           ready=false
-          if [[ "$CACHE_HIT" == true ]] && compgen -G "$RUNNER_TEMP/shard/oak-verify-cache/*.verdict" >/dev/null; then
+          if [[ "$CACHE_HIT" == true ]] && compgen -G "$RUNNER_TEMP/shard/verdict/*.verdict" >/dev/null; then
             ready=true
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"

@@ -58,6 +58,7 @@ type CodeGenerator struct {
 	constantContext bool
 	// inlineHelpers names the functions emitted as forced-inline helpers
 	// (OAK_INLINE): private, leaf, loop-free, and short.
+	entryFunction   string // Oak function called by the process entry wrapper
 	inlineHelpers   map[string]bool
 	asmFunctions    []*asm.Function
 	nativeAsm       bool // asm units go to a companion object, not inline __asm__
@@ -239,6 +240,7 @@ const (
 func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 	return &CodeGenerator{
 		packageName:      packageName,
+		entryFunction:    "main",
 		sourceFile:       "unknown.oak", // Default, can be set via SetSourceFile
 		types:            make(map[string]bool),
 		typeChecker:      tc,
@@ -249,6 +251,9 @@ func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 		fieldAccessors:   make(map[string]*ast.FieldAccessorExpression),
 	}
 }
+
+// SetEntryFunction selects the checked Oak function called by C main.
+func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name }
 
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
@@ -455,13 +460,16 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	return output, nil
 }
 
-// emitEntryPoint emits the real C entry point when the program defines a
-// top-level main: pure delegation to oak_main, nothing else. Programs
-// without main stay library-style.
+// emitEntryPoint emits the process wrapper for the selected Oak function.
+// Without an explicit selection, a program with no main stays library-style.
 func (cg *CodeGenerator) emitEntryPoint() {
-	mainFn, ok := cg.programFunctions["main"]
+	mainFn, ok := cg.programFunctions[cg.entryFunction]
 	if !ok || mainFn == nil || mainFn.Receiver != nil || len(mainFn.Parameters) != 0 {
 		return
+	}
+	entry := cg.cFunctionName(cg.entryFunction)
+	if mainFn.ExternSymbol != "" && typechecker.ValidCSymbol(mainFn.ExternSymbol) {
+		entry = mainFn.ExternSymbol
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
 	if cg.usesHostArgs {
@@ -483,10 +491,10 @@ func (cg *CodeGenerator) emitEntryPoint() {
 		cg.write("  oak_cpu_init();\n")
 	}
 	if returnType == "void" {
-		cg.write(fmt.Sprintf("  %s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  %s();", entry) + "\n")
 		cg.write("  return 0;" + "\n")
 	} else {
-		cg.write(fmt.Sprintf("  return (int)%s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  return (int)%s();", entry) + "\n")
 	}
 	cg.write("}" + "\n")
 }
@@ -1888,7 +1896,24 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 		}
 	}
-	walkTypePositions(program, emit)
+	walkTypePositions(program, emit, func(call *ast.InvocationExpression) {
+		// A scalar cast can be an operand with no result type annotation.
+		// Place its result descriptor before a function first names it.
+		if cg.typeChecker == nil {
+			return
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if !ok || id.Value != "view_as" && id.Value != "span_as" {
+			return
+		}
+		if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+			if id.Value == "view_as" {
+				cg.emitViewType(cg.scalarCastElement(cast))
+			} else {
+				cg.emitSpanType(cg.scalarCastElement(cast))
+			}
+		}
+	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
 		if !isFunction {
@@ -2014,8 +2039,8 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 	return table
 }
 
-// localContainerOf resolves an expression's container classification; only
-// identifiers are classified — everything else fails closed.
+// localContainerOf resolves the container represented by an expression.
+// Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 	if call, ok := expr.(*ast.InvocationExpression); ok {
 		if id, ok := call.Function.(*ast.Identifier); ok {
@@ -2024,12 +2049,32 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
+			case "subslice":
+				if call.CheckedBinding == ast.CallIntrinsic && len(call.Arguments) == 3 {
+					// subslice returns its receiver's view or span type, including
+					// when the descriptor flows directly to len or another access.
+					info := cg.localContainerOf(call.Arguments[0])
+					if info.kind == containerView || info.kind == containerSpan {
+						return info
+					}
+					return localContainer{kind: containerUnknown}
+				}
+			case "view_as", "span_as":
+				if cg.typeChecker != nil {
+					if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
+						kind := containerView
+						if id.Value == "span_as" {
+							kind = containerSpan
+						}
+						return localContainer{kind: kind, element: cg.scalarCastElement(cast)}
+					}
+				}
 			}
 		}
 		// An inline borrow construction (`view(&x)`, `span(&x)`) classifies as
 		// the view or span of x's element type, so slicing or measuring it in
 		// expression position lowers through the same checked helpers a named
-		// view uses (F20: the `core_slice` macro cannot take a compound literal).
+		// view uses.
 		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
 			if prefix, ok := call.Arguments[0].(*ast.PrefixExpression); ok && prefix.Operator == "&" {
 				inner := cg.localContainerOf(prefix.Right)
@@ -2042,13 +2087,17 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				}
 			}
 		}
-		if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "core_slice" && len(call.Arguments) == 3 {
+		if isCoreSlice(call) {
 			info := cg.localContainerOf(call.Arguments[0])
-			if info.kind == containerView || info.kind == containerSpan {
+			switch info.kind {
+			case containerOwnedArray:
+				return localContainer{kind: containerView, element: info.element, elementType: info.elementType}
+			case containerView, containerSpan:
 				return info
 			}
+			return localContainer{kind: containerUnknown}
 		}
-		if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "core_index" && len(call.Arguments) == 2 {
+		if isCoreIndex(call) {
 			return cg.localContainerOf(&ast.IndexExpression{Left: call.Arguments[0], Index: call.Arguments[1]})
 		}
 		// A call to a program function classifies by its declared return
@@ -2202,18 +2251,15 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 		cg.output.WriteString(" ) )")
 	case containerOwnedArray:
 		if strings.HasPrefix(info.element, "oak_") {
-			// An aggregate element — a row of a [N][M]T grid, a record —
-			// is selected in place behind the checked index: the ternary
-			// of oak_index would yield an rvalue and copy the whole
-			// element on every read (the OS pilot's R11: a 16 KiB row per
-			// table access). oak_lv_idx checks and returns the index.
+			// Keep the aggregate element in place. oak_lv_idx checks the
+			// index before a subsequent indexing operation or field read.
 			cg.emitExpressionFragment(seq, tc)
 			cg.output.WriteString(fmt.Sprintf(".v[ oak_lv_idx( (u64)( "))
 			cg.emitExpressionFragment(index, tc)
 			cg.output.WriteString(fmt.Sprintf(" ), %d ) ]", info.length))
 			return
 		}
-		cg.output.WriteString("oak_index( ")
+		cg.output.WriteString("oak_0index( ")
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
 		cg.emitExpressionFragment(index, tc)
@@ -2451,7 +2497,7 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 	}
 	for name, fn := range functions {
 		if fn.Receiver != nil || fn.ExternSymbol != "" || fn.AsmBacked || fn.NativeBacked || fn.Body == nil ||
-			fn.Exported || len(fn.TypeParams) > 0 || name == "main" || valueUses[name] {
+			fn.Exported || len(fn.TypeParams) > 0 || name == cg.entryFunction || valueUses[name] {
 			continue
 		}
 		if fn.EndToken.Line <= 0 || fn.EndToken.Line-fn.Token.Line > inlineHelperLines {
@@ -2823,7 +2869,7 @@ var runtimeBuiltins = map[string]string{
 // them; the helper reads only v.len bytes and fails closed.
 func (cg *CodeGenerator) emitUtf8Helper(program *ast.Program) {
 	viewType := cg.emitViewType("u8")
-	cg.write("/* core_slice: view construction as a brace initializer (declaration\n   position); field order matches the view/span structs {base, len} */\n#define core_slice(arr, lo, hi) { (arr) + (lo), (u32)((hi) - (lo)) }\n\n/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
+	cg.write("/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
 	if programDefinesFunction(program, "utf8__valid") {
 		cg.write("/* is_valid_utf8: lowered to the standard library's vector validator utf8.valid\n   (stdlib/utf8.oak), which Oak.Utf8Blocks.program_valid proves decides Oak.Utf8Validity.Valid */\n")
 		cg.write(fmt.Sprintf("Bool %s( %s bytes );\n", cg.cFunctionName("utf8__valid"), viewType))
@@ -3382,21 +3428,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 // same frame.
 func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, stateTag string, tc *typechecker.TypeChecker) {
 	cg.write("  {\n")
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
-		cg.output.WriteString(";\n")
-	}
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
-	}
+	cg.emitTailArguments(cg.tailGroupParams, call.Arguments, tc)
 	cg.write(fmt.Sprintf("    __oak_state = %s;\n", stateTag))
 	cg.write("    continue;\n")
 	cg.write("  }\n")
@@ -3406,25 +3438,30 @@ func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, s
 // arguments are evaluated into temporaries first so parameter rebinding is
 // order-independent, then the loop continues in the same frame.
 func (cg *CodeGenerator) emitTailLoopContinue(call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
-	fn := cg.tailLoopFunction
 	cg.write("  {\n")
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	cg.emitTailArguments(cg.tailLoopFunction.Parameters, call.Arguments, tc)
+	cg.write("    continue;\n")
+	cg.write("  }\n")
+}
+
+// Stage all actual arguments before rebinding any parameter. The declaration
+// is the same as the formal's, including the name inside a C function pointer.
+func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args []ast.Expression, tc *typechecker.TypeChecker) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
+		name := fmt.Sprintf("__oak_tail_%d", i)
+		cg.write("    " + cg.cParameter(param.Type, name) + " = ")
+		cg.emitExpressionFragment(args[i], tc)
 		cg.output.WriteString(";\n")
 	}
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
 		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
 	}
-	cg.write("    continue;\n")
-	cg.write("  }\n")
 }
 
 // emitFunctionBody emits the body of a function (expression or block)
@@ -3702,7 +3739,9 @@ func (cg *CodeGenerator) emitCondition(expr ast.Expression, tc *typechecker.Type
 func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		if e.Wide {
+		if e.CheckedU128 {
+			cg.output.WriteString(fmt.Sprintf("((u128)%dULL)", e.Magnitude()))
+		} else if e.Wide {
 			cg.output.WriteString(fmt.Sprintf("%dULL", e.Magnitude()))
 		} else {
 			cg.output.WriteString(fmt.Sprintf("%d", e.Value))
@@ -3896,6 +3935,16 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(")")
 		}
 	case *ast.InvocationExpression:
+		if isCoreIndex(e) {
+			cg.emitCoreIndex(e, tc)
+			return
+		}
+		if isCoreSlice(e) {
+			if !cg.emitBorrowedSlice(e, tc) {
+				cg.output.WriteString("OAK_UNSUPPORTED_SLICE_SOURCE")
+			}
+			return
+		}
 		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
 			// An ADT method call (docs/spec/90-backend.md): a direct call to
 			// the method's C function with the receiver as the first
@@ -4025,14 +4074,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if cg.emitStringViewCall(e, tc) {
 				return
 			}
-			if ident.Value == "core_slice" && len(e.Arguments) == 3 && cg.emitBorrowedSlice(e, tc) {
-				return
-			}
-			if ident.Value == "core_index" && len(e.Arguments) == 2 {
-				cg.emitCoreIndex(e, tc)
-				return
-			}
-			if (ident.Value == "len" || ident.Value == "core_len") && len(e.Arguments) == 1 {
+			if ident.Value == "len" && len(e.Arguments) == 1 {
 				cg.emitLen(e, tc)
 				return
 			}
@@ -4041,26 +4083,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				return
 			}
 			if (ident.Value == "view_as" || ident.Value == "span_as") && len(e.Arguments) == 1 {
-				// view_as[U](v) / span_as[U](s) (docs/spec/50-borrowing.md
-				// section 8d): the same storage as a view of U with the
-				// record's scalar count times as many elements; the
-				// checker proved the record's layout contiguous U.
-				reinterpretation, known := tc.ReinterpretationAt(e.Token)
-				if !known {
-					cg.output.WriteString("OAK_UNSUPPORTED_REINTERPRET")
-					return
-				}
-				factor := reinterpretation.Factor
-				element := cg.parseTypeExpression(&ast.Identifier{Value: reinterpretation.Element})
-				if ident.Value == "view_as" {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitViewType(element), readOnlyElementType(element)))
-				} else {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitSpanType(element), element))
-				}
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(" ).base, (u32)(( ")
-				cg.emitExpressionFragment(e.Arguments[0], tc)
-				cg.output.WriteString(fmt.Sprintf(" ).len * %du) }", factor))
+				cg.emitScalarCast(ident.Value, e, tc)
 				return
 			}
 			if ident.Value == "subslice" && len(e.Arguments) == 3 {
@@ -5134,7 +5157,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 	case *ast.InvocationExpression:
 		// A lowered core_index over a known container re-emits as a checked
 		// lvalue access.
-		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "core_index" && len(e.Arguments) == 2 {
+		if isCoreIndex(e) {
 			// The lowered element index carries the source position the
 			// checker keyed its proof by (typechecker/extents.go).
 			cg.emitLvaluePath(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, tc)

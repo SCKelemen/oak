@@ -1,11 +1,12 @@
 # 106 — Replicated data types
 
 Status: specified, implemented (`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`,
-`stdlib/crdt_seq.oak`),
+`stdlib/crdt_seq.oak`, `stdlib/crdt_codec.oak`),
 tested against independent models, and proved in part: the counters,
 registers and clocks over the Lean extraction of the Oak source, the sorted
 sets, the dot store and the sequence's state as hand-written models. Section 9 says exactly which
-is which.
+is which; section 14 specifies the canonical binary encoding and says the
+same for it.
 
 ## 1. Purpose
 
@@ -345,7 +346,8 @@ state, it is never merged or shipped, and equal node arrays have equal
 indexes. Runs of consecutive elements are not merged into one record in
 memory: where a run is split would depend on the editing history, and
 equal states would no longer be equal bytes. Run-length coding belongs in
-a wire format, as a function of the id-sorted array.
+a wire format, as a function of the id-sorted array (section 14 is that
+format; its first version does not run-length code).
 
 **The state is closed.** Every node's parent and right origin are
 present. Local operations and merges keep it so. For deltas the decision
@@ -417,7 +419,8 @@ Fugue's non-interleaving was found (section 13, rows 12 to 14).
 
 **Not provided** (follow-ups): an order-statistic tree over a slab with
 `u32` links, for positions and inserts in `O(log n)`; the FugueMax order;
-a run-length wire format; tombstone reclamation under causal stability;
+run-length coding in the encoding (section 14.6); tombstone reclamation
+under causal stability;
 rich-text marks; a move operation; a JSON document type.
 
 ## 7. Deltas
@@ -528,6 +531,9 @@ deletes, deltas refused before their origins, and every error path with a
 comparison of the whole state before and after. `PropertyCrdtSeq`
 (`examples/crdt`) checks the merge laws, the two delivery routes and the
 index on tape-built states.
+
+The tests and proofs of the canonical encoding are listed with it, in
+section 14.7.
 
 Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
 
@@ -799,8 +805,11 @@ The sequence pays 32 bytes of metadata per 8-byte element (the id, the
 parent, the right origin and the flags), 4:1, for every element ever
 inserted: a document that was typed and then deleted still holds all of
 its nodes. That is the price of keeping one fixed-size record per element
-in canonical order with no reclamation; a run-length wire format and
-tombstone reclamation are the two follow-ups that address it (section
+in canonical order with no reclamation; the encoding (section 14: about
+one byte of structure per node of typed text, about three per node
+inserted at a random position of a 2,500-node document) addresses it at
+rest and on the wire, and tombstone
+reclamation is the follow-up that would address it in memory (section
 6.1). The index adds 16 bytes per node of capacity and is derived: it can
 be dropped and rebuilt.
 
@@ -882,3 +891,338 @@ the sequence type is implemented (section 6.1) as plain Fugue over dense
 arrays, with the slab, the order-statistic index, FugueMax and tombstone
 reclamation of Decision 4 left as follow-ups.
 
+## 14. Canonical binary encoding
+
+`stdlib/crdt_codec.oak` gives every state type one byte encoding, for
+storage and for full-state transport. The sync handshake, a frontier
+protocol and delta framing are not part of it.
+
+### 14.1 Contract
+
+1. **Canonical.** The bytes are a function of the abstract state. Replicas
+   that hold equal states produce equal bytes, whatever operations, merges
+   and delta deliveries led there, so encodings can be compared, hashed and
+   deduplicated. For the counters, the registers, the sorted sets and the
+   dot store the in-memory layout is already canonical (section 2) and the
+   encoding is its direct image. For the sequence the encoding is defined
+   on the nodes in increasing id order and names nodes by their position in
+   that order; it does not mention where a node is stored, so it stays the
+   same if the node storage stops being sorted (the canonical state is then
+   the id-ordered traversal, which is all the encoder reads).
+2. **Total, validating decode.** A decoder accepts exactly the byte strings
+   an encoder produces: `decode(encode(s)) = s` for every valid state and
+   `encode(decode(b)) = b` for every accepted `b`. It checks everything
+   before its first store — the version and type bytes, every integer,
+   every count against the input, order, ranges, references, and that no
+   byte follows — and never traps, on any input. A decoded state satisfies
+   the type's `*_valid` function, so the caller need not run it. The bytes
+   are untrusted input: see section 8 for what validity does and does not
+   mean (a well-formed state can still be a lie).
+3. **Compact.** One format, no options, no compression.
+
+### 14.2 API
+
+| Type | Size | Encode | Decode |
+| --- | --- | --- | --- |
+| G-Counter, version vector | `gcounter_encoded_size(state): u64` | `gcounter_encode(dst, state)` | `gcounter_decode(state, src)` |
+| PN-Counter | `pncounter_encoded_size(state)` | `pncounter_encode(dst, state)` | `pncounter_decode(state, src)` |
+| Bounded counter | `bcounter_encoded_size(state)` | `bcounter_encode(dst, state)` | `bcounter_decode(state, src)` |
+| LWW register | `lww_encoded_size(state): u64` | `lww_encode(dst, state)` | `lww_decode(src): Result[Lww, Error]` |
+| Max or min register, a clock | `reg_encoded_size(value): u64` | `reg_encode(dst, value)` | `reg_decode(src): Result[u64, Error]` |
+| G-Set (a 2P-Set is two) | `gset_encoded_size(items)` | `gset_encode(dst, items)` | `gset_decode(items, src)` |
+| LWW-Element-Set | `lwwset_encoded_size(items)` | `lwwset_encode(dst, items)` | `lwwset_decode(items, src)` |
+| Dot store (add-wins and remove-wins sets, multi-value register, flags, observed-remove map) | `dots_encoded_size(entries, vv, cloud)` | `dots_encode(dst, entries, vv, cloud)` | `dots_decode(entries, vv, cloud, src): Result[DotSize, Error]` |
+| Sequence | `seq_encoded_size(nodes, vv)` | `seq_encode(dst, nodes, vv)` | `seq_decode(nodes, vv, src)` |
+
+`dst` is `[*]u8`, `src` is `[]u8`; states are passed to the size and encode
+functions as views of their live prefixes and to the decoders as spans of
+storage. Where no type is shown a size is `Result[u64, Error]`, an encode
+and a decode `Result[u32, Error]`: the bytes written, and the word or
+record count decoded (the sorted types' new live length).
+
+- `*_encoded_size` is the exact length, in `u64`. It is `Err(.Invalid)`
+  when the state is not valid (`gset_valid`, `lwwset_valid`, `dots_valid`,
+  `seq_valid`), `Err(.ShapeMismatch)` for a PN-Counter of odd length or a
+  bounded counter whose length is not `n*n + n`.
+- `*_encode` writes at `dst[0]`. Errors as the size function, then
+  `Err(.Full)` when `dst` is shorter than the encoding. The encoder never
+  writes bytes a decoder would refuse.
+- `*_decode` reads all of `src`. `Err(.Invalid)` when `src` is not an
+  encoding of this type — a property of the bytes alone, decided first —
+  then `Err(.ShapeMismatch)` when it encodes a state for another replica
+  count than the vector offered (another word count, for the counters),
+  then `Err(.Full)` when the records or the cloud do not fit the storage.
+  The sequence's index is not written; rebuild it with `seq_index`.
+- A call that returns an error has written nothing.
+
+A 2P-Set is two G-Sets (section 5) and is encoded as the two of them. The
+index of a sequence is derived and is not encoded.
+
+### 14.3 Conventions
+
+- **Header.** Every encoding starts with two bytes: the format version,
+  `01`, and the type: `01` G-Counter, `02` PN-Counter, `03` bounded
+  counter, `04` LWW register, `05` single-word register, `06` G-Set, `07`
+  LWW-Element-Set, `08` dot store, `09` sequence. A decoder refuses any
+  other version and any type but its own.
+- **Integer.** An unsigned LEB128 `u64`, as package `varint` and Protocol
+  Buffers write it (protobuf.dev/programming-guides/encoding, "Base 128
+  Varints"): seven bits per byte, least significant group first, the high
+  bit set on every byte but the last; one to ten bytes. Only the minimal
+  form is an integer: a decoder refuses an integer that ends in a zero
+  group after a continuation byte (`80 00`), one of more than ten bytes,
+  and a tenth byte above `01`.
+- **Word.** A `u64` in eight bytes, least significant first. Used only for
+  the context of a dot store.
+- **Gaps.** A strictly increasing run `x0 < x1 < …` is written as the
+  integers `x0, x1 - x0 - 1, x2 - x1 - 1, …`. Every list of integers is
+  the gaps of exactly one strictly increasing run, unless a sum would pass
+  `2^64 - 1`, which a decoder refuses.
+
+Below, `[a b …]` are the fields of one encoding in order; an unmarked field
+is an integer.
+
+### 14.4 Layouts
+
+**Counters** (`01`, `02`, `03`): `[version type n word0 … word(n-1)]`,
+with `n` the array length: the replica count of a G-Counter, twice it for
+a PN-Counter (increments, then decrements), `r*r + r` for a bounded
+counter of `r` actors (the rights matrix, row-major, then the consumed
+vector). A decoder refuses an odd `n` under type `02` and an `n` that is
+no `r*r + r` under type `03`. A G-Counter of three actors holding 5, 300
+and 0:
+
+```
+01 01 03 05 AC 02 00
+```
+
+**LWW register** (`04`): `[version type ts actor value]`. The register
+(ts 7, actor 2, value 300) is `01 04 07 02 AC 02`. **Single-word
+register** (`05`): `[version type value]`.
+
+**G-Set** (`06`): `[version type count gaps…]`. The set {1, 2, 9, 1000}:
+
+```
+01 06 04 01 00 06 DE 07        1, then the gaps 0, 6 and 990
+```
+
+**LWW-Element-Set** (`07`): `[version type count]`, then per element, in
+increasing key order, `[key-gap add rm]`: the key as a gap, the two
+timestamps whole. A decoder refuses an element whose timestamps are both
+zero.
+
+**Dot store** (`08`):
+
+```
+[version type n cloud-count entry-count]
+n words            the vector
+cloud-count words  the cloud dots, increasing (actor in the high 16 bits)
+per entry:         [key-delta actor seq]
+```
+
+`key-delta` is the key minus the previous entry's key (the key itself for
+the first entry); `actor` and `seq` are the entry's dot. A decoder refuses:
+`n` above 65536; a vector word above `2^48 - 1`; a cloud that is not
+strictly increasing, names an actor at or above `n`, or holds a dot at or
+below its actor's vector word plus one (covered or adjacent: the context
+would not be compact); an entry whose key sum passes `2^64 - 1`, whose
+actor is at or above `n`, whose `seq` is 0 or above `2^48 - 1`, whose dot
+is neither covered by the vector nor listed in the cloud, or which is not
+above its predecessor in (key, dot) order.
+
+The vector and the cloud are fixed-width where everything else is an
+integer because the decoder must find an entry's dot in the context before
+it has stored anything, and entries are sorted by key, not by actor. With
+eight-byte words it reads `vector[actor]` in place and binary-searches the
+cloud in place, in the source bytes, with no scratch. It costs up to seven
+bytes per actor; the entries, which dominate, stay variable-length.
+
+An add-wins set of two actors that holds 7 under the dots (0, 1) and
+(1, 3) and 9 under (1, 2), with the vector (1, 3) and an empty cloud:
+
+```
+01 08 02 00 03                    n = 2, no cloud, 3 entries
+01 00 00 00 00 00 00 00           vector[0] = 1
+03 00 00 00 00 00 00 00           vector[1] = 3
+07 00 01                          key 7, dot (0, 1)
+00 01 03                          key 7, dot (1, 3)
+02 01 02                          key 9, dot (1, 2)
+```
+
+**Sequence** (`09`). The rank of a node is its position among the nodes
+in increasing id order, from 0.
+
+```
+[version type n count]
+for each actor 0 … n-1, in order:
+  [vector-word block-count]
+  per node of the actor, in increasing sequence number:
+    [link gap? origin? value]
+```
+
+- `link` is `16 * ref(parent) + 8 * O + 4 * G + flags`. `flags` is the
+  node's: bit 0 set for a right child, bit 1 for a deleted node. `G` is 1
+  when the `gap` field follows, `O` when the `origin` field follows.
+- `gap` is written when the node's sequence number is not one above the
+  previous node's of the same actor (above 0, for the actor's first node):
+  it is the difference minus two. So an actor whose nodes are all present,
+  1, 2, 3, …, writes no gap at all.
+- `origin` is written when the node is a right child that has a right
+  origin: it is `ref(right origin) - 1`. A left child's right origin is its
+  parent (section 6.1) and is never written.
+- `ref(x)`, for the node of rank `i`, is 0 when there is no `x` (the root
+  as a parent, no right origin), `2d - 1` when `x` is the node of rank
+  `i - d`, and `2d` when it is the node of rank `i + d`, `d >= 1`.
+
+Ids are not written: the actor is the block and the sequence number the
+running sum, so the ids are increasing by construction. A decoder refuses:
+`n` above 65536 or `count` above `2^31 - 1`; a vector word above
+`2^48 - 1`; blocks whose sizes do not sum to `count`; a sequence number
+above its actor's vector word; a written gap or origin of `2^64 - 1`; a
+parent or right origin whose rank is outside the nodes, or is a later
+node of the same actor (a rank above the node's own inside its block); a
+left child of the root; an origin under a left child; a right origin
+equal to the parent. Those are the rules of `seq_valid`. As there, the
+tree is not walked: a forged encoding whose parent links form a cycle
+decodes, and `seq_index` refuses the state (`Invalid`).
+
+Naming a parent by rank rather than by id is what lets the decoder check
+"the parent is present" as a range comparison on one integer, before
+anything is stored and without a table of ids; it is also shorter. The
+price is on the encoder, which finds each parent's rank by a binary
+search over the id-sorted nodes (skipped when the parent is the previous
+node, as it is in typed text).
+
+"ab" typed by actor 0, "X" then inserted between them by actor 1, and "a"
+deleted, with the vector (2, 1):
+
+```
+01 09 02 03          two actors, three nodes
+02 02                actor 0: vector word 2, two nodes
+03 61                a: child of the root, right child, deleted; value 97
+11 62                b: right child of the node one rank before; value 98
+01 01                actor 1: vector word 1, one node
+10 58                X: left child of the node one rank before; value 88
+```
+
+Typed text is the link byte `11` and the value for every node after the
+first of its run.
+
+### 14.5 Decoding
+
+A decoder makes two passes over `src`. The scan reads the whole input and
+decides; it has no access to the destination. Only when it accepts, and
+the destination has the right shape and room, does the fill run, which
+re-reads the same bytes and stores. The sequence's fill stores each node
+with its parent and right origin as ranks, then replaces the ranks by the
+ids at those ranks once every id is stored. Both passes are linear in the
+input; the dot store's scan adds a binary search of the cloud for an entry
+whose dot the vector does not cover.
+
+Every loop of the scan is bounded by the input length, not by a count read
+from it: an integer costs at least one byte, so a declared count larger
+than the remaining input fails when the input runs out, and the two
+fixed-width columns of a dot store are checked against the input length,
+in 64-bit arithmetic, before the first word is read. No count is used to
+size anything.
+
+### 14.6 Size and speed
+
+Measured with the benchmark harness (`benchmarks/stdlib`, the
+`crdt/encode_*` and `crdt/decode_*` rows; `RESULTS.md` has the conditions
+— a loaded machine, minimum of nine samples). Encode includes the
+validity check and the size pass; decode includes the scan.
+
+| State | In memory | Encoded | Encode | Decode |
+| --- | ---: | ---: | ---: | ---: |
+| G-Set, 100,000 elements 1 to 4 apart | 8 bytes/element | 1.00 | 2.2 ns/element | 2.4 |
+| Add-wins set, 100,000 entries with keys 1 to 16 apart, six actors | 16 bytes/entry | 4.01 | 6.0 ns/entry | 11.1 |
+| Sequence, 100,000 nodes typed in runs of 64 by two actors | 40 bytes/node | 3.88 (1.03 structure, 2.85 value) | 19.8 ns/node | 17.2 |
+| Sequence, 1,000 nodes typed and then 2,000 random edits: 2,531 nodes, 469 deleted | 40 bytes/node | 8.51 (2.27 structure, 6.23 value: the edits' values are 63-bit) | 73.5 ns/node | 28.7 |
+
+The encoder's cost on the edited document is its binary searches: a
+parent or right origin that is not the previous node is looked up by id,
+once in `seq_valid`, once in the size pass and once in the write pass.
+
+What was tried and measured for the sequence, the one type with structure
+to compress:
+
+- The two "follows" bits. A first version wrote `gap` and `origin` for
+  every node, two bytes more on each node of typed text: 3.03 structure
+  bytes per node (everything but the value) on the typed document, where
+  there are now 1.03, and the document is 3.88 bytes per node against 40
+  in memory. Adopted: two bits in an integer that is written anyway.
+- Run-length coding of the link column (the columnar encoding of
+  `docs/notes/crdt-research-2026-11.md`, section 3). Counted on the same
+  corpora, not built: the typed document's 100,000 links form 3,126 runs,
+  so it would save about 0.95 bytes per node there, a quarter of the
+  encoding; the edited document's 2,531 links form 1,926 runs, so it would
+  save nearly nothing. Not adopted: it needs a column layout with one
+  cursor per column in the validating scan and a rule that runs are
+  maximal (or equal states stop being equal bytes), for a gain on one
+  shape of document. It is the first candidate for a version `02`.
+- Values are plain integers. A `u64` that holds a character is one to
+  three bytes; one that holds a hash is nine or ten. The package does not
+  know which.
+
+### 14.7 Verification
+
+Tests. `compiler/e2e_stdlib_crdt_codec_test.go`
+(`TestE2EStdlibCrdtCodec`, compiled and interpreted) compares the package
+with a Go codec written from this section, in both directions, on states
+taken from the models' traces (dot stores with clouds, sequences with
+tombstones and concurrent siblings) and on boundary values: Oak must
+produce Go's bytes; decode Go's bytes into the state; report `Full` and
+`ShapeMismatch` for storage one too short and for another replica count;
+agree with the Go decoder's verdict on mutated encodings (bit flips,
+truncations, extensions, replaced, inserted and deleted bytes, and
+encodings with exactly one integer changed) and on the bytes of states
+that are not valid; refuse to encode exactly the states the Go rules call
+invalid; and after every accepted decode re-encode to the input, after
+every refusal leave the destination untouched. The Go decoder is not a
+transcription: it materializes whatever the bytes spell and accepts when
+that state is valid and encodes back to the input.
+`TestE2EStdlibCrdtCodecMutations` checks that definition on its own;
+`TestE2EStdlibCrdtCodecLimits` the replica-count limit, on encodings of
+65536 and 65537 actors. `examples/crdt/codec_test.oak` holds the vectors
+of this section (`TestCrdtCodecVectors`), properties on tape-built states
+(`PropertyCrdtCodecCounters`, `…Sets`, `…Dots`, `…Seq`: states reached by
+other operation orders, other merge orders, and deltas delivered late,
+twice and out of order encode to the same bytes and decode back), and one
+`Fuzz` target per decoder (`FuzzCrdtDecodeGCounter`, `…PNCounter`,
+`…BCounter`, `…Registers`, `…GSet`, `…LwwSet`, `…Dots`, `…Seq`):
+arbitrary bytes, alone and under the type's header, never trap, a refusal
+writes nothing, and an accepted input is a valid state that encodes back
+to the input. `TestLeanCrdtFaithful` runs every decoder and encoder in the
+Lean extraction and in the compiled package on 208 generated inputs and
+compares the output. The benchmark's Go twin (`goref/crdt_codec.go`) is a
+third implementation whose bytes must equal Oak's on every run.
+
+Proofs (`spec/lean/Oak/Stdlib/CrdtCodecLaws.lean`). Over the extraction
+of the Oak source: a decoder or an encoder that reports an error returns
+every destination unchanged, for every input and every fuel
+(`words_decode_failure_frame` and the three counter decoders,
+`gset_decode_failure_frame`, `lwwset_decode_failure_frame`,
+`dots_decode_failure_frame`, `seq_decode_failure_frame`, and the
+`*_encode_failure_frame` theorems, which also name the errors). On a
+hand-written model in which bytes are naturals below 256 and integers are
+unbounded: LEB128 and its minimal-form reader are inverse in both
+directions (`unleb_leb`, `leb_unleb`: one accepted spelling per value);
+the word vectors, the registers and the G-Set decode what they encode and
+encode back what they accept (`decodeWords_encodeWords`,
+`encodeWords_decodeWords`, `decodeFixed_encodeFixed`,
+`encodeFixed_decodeFixed`, `decodeSet_encodeSet`, `encodeSet_decodeSet`);
+gaps and strictly increasing lists are in bijection (`ungaps_gaps`,
+`gaps_ungaps`, `asc_ungaps`); and two strictly sorted lists with the same
+members have the same G-Set bytes (`encodeSet_canonical`).
+
+Not proved: that the Oak loops compute the model's functions (the scan,
+fill, size and put loops are related to it by the tests above, not by a
+theorem); anything about the 64-bit width in the model (the ten-byte
+limit, the gap that would pass `2^64 - 1`); the round trip and canonicity
+of the LWW-Element-Set, the dot store and the sequence, which have no
+model here; that a decoded state satisfies `*_valid` (tested on every
+accepted decode, compiled and under the fuzz targets); that a decoder
+never traps (tested, and fuzzed; the success paths read `src` and write
+the destination through bounds-checked accesses, so a missed check would
+be a trap, not undefined behavior).

@@ -97,7 +97,7 @@ func TestE2EDerivedJsonReaderDecodesScalarsInline(t *testing.T) {
 		"OAK_INLINE u32 oak_json_skip_space(",
 		"OAK_INLINE oak_JsonIntegerScan oak_json_digits_at(",
 		// The digit words of an indexed element load through proven packs.
-		"oak_byte_pack_le_u64_proven( src, (u64)( base ) + 8u )",
+		"oak_byte_pack_le_u64_proven( src, oak_add_u32( base, ((u32)( 8 )) ) )",
 		"oak_json_key_decode( src, key, (oak_span_u8){ storage.v, 64 } )",
 		"oak_json_key_decoded_equal( decoded, key",
 	} {

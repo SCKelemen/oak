@@ -428,6 +428,9 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 			return
 		}
 		cg.output.WriteString(fmt.Sprintf("((%s)(%d))", typeName, v.Value))
+	case *object.U128:
+		// Both words are integer constant expressions at file scope.
+		cg.output.WriteString(fmt.Sprintf("((((u128)%dULL) << 64) | %dULL)", v.Hi, v.Lo))
 	case *object.Float:
 		switch {
 		case v.Bits == 8 || v.Bits == 16:

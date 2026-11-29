@@ -255,17 +255,17 @@ var scalarNames = names(`f32 f64 f16 bf16 f8e4m3 f8e5m2 Bool string`)
 // elementWords are the words the spelling of an element type can begin
 // with in the name of a container type or of one of its helpers:
 // oak_view_u8, oak_span_oak_Point, oak_arr_void_ptr_3, oak_view_Atomic_u32,
-// oak_span_index_u8, oak_view_at_oak_Point, oak_arr_slice_u8. An element is
-// a scalar, a C type of the FFI (mangledElement turns `const char *` into
-// const_char_ptr), an atomic carrier, or a type the emitter named, which
-// starts with oak_; the five helper words come before the element. init
-// adds scalarNames and the vector types. `view_sum` and `span_fill` begin
-// with none of them.
+// oak_span_index_u8, oak_view_at_oak_Point, oak_view_suffix_u8,
+// oak_arr_slice_u8. An element is a scalar, a C type of the FFI
+// (mangledElement turns `const char *` into const_char_ptr), an atomic
+// carrier, or a type the emitter named, which starts with oak_; the six
+// helper words come before the element. init adds scalarNames and the
+// vector types. `view_sum` and `span_fill` begin with none of them.
 var elementWords = names(`
 	char short long signed unsigned float double void const size
 	int8 int16 int32 int64 uint8 uint16 uint32 uint64
 	Atomic oak
-	index subslice slice store at`)
+	index subslice slice suffix store at`)
 
 // bindableFamilies are the emitter families an extern binding may name:
 // the host boundary's shims and the test host's recorder exist to be bound

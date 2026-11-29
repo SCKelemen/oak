@@ -47,7 +47,7 @@ main: (): i32 {
 	}
 	// pad's five accesses are proven: no checked owned-array read or store
 	// remains anywhere but main's, which index a record it just declared.
-	if got := strings.Count(output, "oak_index( "); got != 0 {
+	if got := strings.Count(output, "oak_0index( "); got != 0 {
 		t.Fatalf("expected no checked owned-array reads, found %d:\n%s", got, output)
 	}
 	if got := strings.Count(output, "oak_store( "); got != 0 {
@@ -87,7 +87,7 @@ main: (): i32 = 0
 	if got := strings.Count(output, "oak_store( "); got != 1 {
 		t.Fatalf("expected the reset store to stay checked, found %d:\n%s", got, output)
 	}
-	if got := strings.Count(output, "oak_index( "); got != 1 {
+	if got := strings.Count(output, "oak_0index( "); got != 1 {
 		t.Fatalf("expected the unbounded read to stay checked, found %d:\n%s", got, output)
 	}
 }

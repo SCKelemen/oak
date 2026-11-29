@@ -383,7 +383,8 @@ loop is.
 
 The Go evaluator keeps one persistent cell per Oak atomic cell
 (`object.AtomicCell`, over a `sync/atomic.Int64`). It executes
-load/store/exchange/fetch-add and sequential strong-CAS value semantics.
+load/store/exchange, the fetch family (add, subtract, and, or, xor) and
+sequential strong-CAS value semantics.
 
 The cell records its carrier: the `T` of the `Atomic[T]` in the declaration
 that creates it — a named cell's annotation, an array's element type, a record

@@ -128,7 +128,7 @@ func (s *udpSocket) receive(dst []byte, source *udpSource, ms uint32) (int64, er
 	}
 	s.readWait.beforeRead(until)
 	if source == nil {
-		n, err := s.Read(s.scratch[:need])
+		n, err := s.readPayload(s.scratch[:need], until)
 		if err != nil {
 			return 0, networkError(err)
 		}

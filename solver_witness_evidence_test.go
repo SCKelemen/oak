@@ -60,8 +60,8 @@ func TestSelfHostedWitnessEvidence(t *testing.T) {
 		compiler string
 		exit     int
 	}{
-		{"multiple failures", 260, `sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$4" > "$4.test.oak"
-exec "$(dirname "$0")/real-oak" build -o "$3" "$4.test.oak"`, 1},
+		{"multiple failures", 260, `sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$6" > "$6.test.oak"
+exec "$(dirname "$0")/real-oak" build -o "$3" --entry "$5" "$6.test.oak"`, 1},
 		{"signaled child", 2, `printf '%s\n' '#!/bin/sh' 'kill -TERM $$' > "$3"
 chmod +x "$3"`, 2},
 		{"unassigned exit code", 2, `printf '%s\n' '#!/bin/sh' 'exit 17' > "$3"
@@ -99,5 +99,35 @@ chmod +x "$3"`, 2},
 				t.Fatalf("invalid witness attested to %d rows:\n%s", count, out)
 			}
 		})
+	}
+}
+
+func TestWitnessDriverUsesSourceParameterNames(t *testing.T) {
+	const src = `witness_failing: theorem (flag: Bool) = flag || !flag
+other: theorem (witness_k0: Bool) = !witness_k0 || witness_k0
+main: (): i32 = 0
+`
+	path := filepath.Join(t.TempDir(), "names.oak")
+	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"go", "self"} {
+		code, out := oak(t, "prove", "--solver", solver, "--witness", path)
+		if code != 0 || strings.Count(out, "witnessed in the compiled program") != 2 {
+			t.Errorf("%s exit %d: %s", solver, code, out)
+		}
+	}
+}
+
+func TestWitnessReturnsBeforeLaterTrappingValuation(t *testing.T) {
+	const src = `bad: theorem (flag: Bool) = flag ? { assert(false); true } | false
+main: (): i32 = 0`
+	rows := []prove.Result{{Name: "bad", Status: prove.Decided, Detail: "all 2 cases"}}
+	comp := compiler.New().WithSource("short.oak", src)
+	if _, err := compiledWitnesses(comp, rows, 2, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Status != prove.Refuted {
+		t.Fatalf("the first valuation is false: %+v", rows)
 	}
 }

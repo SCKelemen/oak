@@ -99,7 +99,7 @@ main: (): i32 {
 			t.Fatalf("missing %q:\n%s", want, emitted)
 		}
 	}
-	if strings.Contains(emitted, "oak_index( TABLE") {
+	if strings.Contains(emitted, "oak_0index( TABLE") {
 		t.Fatalf("the table loop must not stay checked:\n%s", emitted)
 	}
 }

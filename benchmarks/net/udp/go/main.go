@@ -25,7 +25,7 @@ func echo(conn *net.UDPConn) error {
 }
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--connected" {
+	if len(os.Args) == 3 && (os.Args[1] == "--connected" || os.Args[1] == "--connected-burst") {
 		peer := netip.MustParseAddrPort(os.Args[2])
 		conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(peer))
 		if err != nil {
@@ -33,18 +33,26 @@ func main() {
 		}
 		defer conn.Close()
 		var buf [5]byte
-		for range 20_000 {
-			if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
-				panic(err)
+		burst := 1
+		if os.Args[1] == "--connected-burst" {
+			burst = 16
+		}
+		for i := 0; i < 20_000; i += burst {
+			for range burst {
+				if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+					panic(err)
+				}
+				if n, err := conn.Write([]byte("ping")); err != nil || n != 4 {
+					panic("send failed")
+				}
 			}
-			if n, err := conn.Write([]byte("ping")); err != nil || n != 4 {
-				panic("send failed")
-			}
-			if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-				panic(err)
-			}
-			if n, err := conn.Read(buf[:]); err != nil || n != 4 || string(buf[:n]) != "ping" {
-				panic("unexpected UDP response")
+			for range burst {
+				if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					panic(err)
+				}
+				if n, err := conn.Read(buf[:]); err != nil || n != 4 || string(buf[:n]) != "ping" {
+					panic("unexpected UDP response")
+				}
 			}
 		}
 		return

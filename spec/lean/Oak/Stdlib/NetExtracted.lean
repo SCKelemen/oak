@@ -86,11 +86,11 @@ inductive Result_u32_net_sstatus__Code where
   | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
 
-def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def endian__read_uu32_ube (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u32_endian__Error) := do
-  let r1 ← bytes__range_ufits (src.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (4 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt32 := (0 : UInt32)
@@ -142,7 +142,7 @@ def net__ip_ufrom_ubytes (src : Array UInt8) (fuel : Nat) : Option (Result_net__
   pure r1
 
 def endian__write_uu32_ube (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_endian__Error × Array UInt8) := do
-  let r1 ← bytes__range_ufits (dst.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (4 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (24 : UInt32)).toUInt8)
@@ -311,6 +311,10 @@ def bytes__find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Opti
   let i : UInt32 := (0 : UInt32)
   let i ← bytes__find.loop1 src needle n i fuel
   pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
+
+def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← index_range_fits length offset width fuel
+  pure r1
 
 def bytes__copy_uat.loop1 (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none

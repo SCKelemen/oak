@@ -29,15 +29,15 @@ main: (): i32 {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"oak_index( g.v[ oak_lv_idx( (u64)( i ), 3 ) ].v, 4, (u64)( j ) )",
+		"oak_0index( g.v[ oak_lv_idx( (u64)( i ), 3 ) ].v, 4, (u64)( j ) )",
 		"rows.v[ oak_lv_idx( (u64)( i ), 3 ) ].tag",
-		"oak_index( rows.v[ oak_lv_idx( (u64)( i ), 3 ) ].cells.v, 4, (u64)( j ) )",
+		"oak_0index( rows.v[ oak_lv_idx( (u64)( i ), 3 ) ].cells.v, 4, (u64)( j ) )",
 	} {
 		if !strings.Contains(emitted, want) {
 			t.Errorf("expected the element selected in place:\n%s\nin:\n%s", want, emitted)
 		}
 	}
-	for _, copied := range []string{"oak_index( g.v,", "oak_index( rows.v,"} {
+	for _, copied := range []string{"oak_0index( g.v,", "oak_0index( rows.v,"} {
 		if strings.Contains(emitted, copied) {
 			t.Errorf("an aggregate element is copied out of the checked index: %q", copied)
 		}
@@ -95,8 +95,8 @@ main: (): i32 {
 			t.Errorf("expected the masked index proven:\n%s\nin:\n%s", want, emitted)
 		}
 	}
-	if got := strings.Count(emitted, "oak_index( table.v, 512,"); got != 2 {
-		t.Errorf("expected exactly the two near misses checked, found %d oak_index sites:\n%s", got, emitted)
+	if got := strings.Count(emitted, "oak_0index( table.v, 512,"); got != 2 {
+		t.Errorf("expected exactly the two near misses checked, found %d oak_0index sites:\n%s", got, emitted)
 	}
 	if code, abnormal := buildAndRun(t, "os_round2_walk", src); abnormal || code != 42 {
 		t.Fatalf("expected exit 42, got %d (abnormal %v)", code, abnormal)
