@@ -1726,6 +1726,18 @@ func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *ty
 		return
 	}
 
+	// span_as[U](span(&owner)) transfers the inline whole-owner loan to
+	// the result. Scalar offsets use a different unit from record offsets.
+	if inner, ok := call.Arguments[0].(*ast.InvocationExpression); ok {
+		if callee, named := inner.Function.(*ast.Identifier); named && callee.Value == "span" && len(inner.Arguments) == 1 {
+			bc.checkSpanCall(inner, env, targetVar)
+			if loan, tracked := bc.activeBorrows[targetVar]; tracked {
+				loan.region = nil
+				bc.activeBorrows[targetVar] = loan
+			}
+			return
+		}
+	}
 	// The argument should be an existing span ([*]T)
 	// span_as reinterprets the span but doesn't create a new borrow from the owner
 	if ident, ok := call.Arguments[0].(*ast.Identifier); ok {

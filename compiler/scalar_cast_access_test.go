@@ -92,3 +92,21 @@ main: (): i32 {
 		t.Fatalf("exit=(%d,%t), want 42", code, abnormal)
 	}
 }
+
+func TestScalarSpanInlineOwner(t *testing.T) {
+	const row = "Row: type = struct { a: u8, b: u8 }\n"
+	const makeRows = "rows: [1]Row = [Row { a: 10, b: 20 }]\n"
+	const flat = "flat: [*]u8 = span_as[u8](span(&rows))\n"
+	src := row + "main: (): i32 {\n" + makeRows + "{\n" + flat + "flat[1] = 32\n}\ni32(rows[0].a + rows[0].b)\n}"
+	code, abnormal := buildAndRun(t, "inline_scalar_span", src)
+	if abnormal || code != 42 {
+		t.Fatalf("compiled exit = (%d,%t), want 42", code, abnormal)
+	}
+	for _, conflict := range []string{"rows[0].a = 1", "again: [*]u8 = span_as[u8](span(&rows))"} {
+		bad := row + "main: (): i32 {\n" + makeRows + flat + conflict + "\n i32(flat[1])\n}"
+		_, err := New().WithSource("alias.oak", bad).Check().Get()
+		if err == nil || !strings.Contains(err.Error(), "borrowcheck failed") {
+			t.Fatalf("expected conflicting loan for %q, got %v", conflict, err)
+		}
+	}
+}

@@ -633,7 +633,9 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   empty. A nonempty view with a misaligned base traps before any scalar
   access. This can occur when an outer packed record embeds the source
   array at an unaligned offset. The writable form `span_as[U](s)` applies
-  the same rules to a span `[*]R` and yields `[*]U`. The interpreter rejects this writable
+  the same rules to a span `[*]R` and yields `[*]U`. A direct
+  `span_as[U](span(&owner))` holds the exclusive loan of `owner` until
+  the scalar span leaves scope. The interpreter rejects this writable
   form because it does not represent its aliased storage.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
