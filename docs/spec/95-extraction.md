@@ -67,7 +67,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `while c { body }` | `def f.loopN (reads...) : Nat → Option (writes...)` with `0 => none`, recursing on the fuel |
 | a function that calls itself | `def f (params) : Nat → Option R` with `\| 0 => none \| fuel + 1 => do ...`, the recursive call passing the fuel that remains; mutual recursion stays outside the subset |
 | `g(args)` | `let (r, spans...) ← g args fuel`, hoisted before the statement; the span owners are rebound — and such a rebinding inside a loop body or a conditional arm is a write of that loop or arm, so the owner is in the tuple the helper returns (oak #186). A **record parameter holding a span field** (`MutTensor2`, written through `t.data[i] = v`) is threaded the same way: the callee returns the record with its array updated and the caller rebinds the record variable, so a store inside `tensor_set` reaches `tensor_matmul`'s caller |
-| `s: [*]T = items[a:b]`, `s: [*]T = span(&buf)` (a writable window) | `let s := items.extract a b` plus `let s_lo : Nat := a`; after every statement that rebinds `s` (a store, a call), the window is written back — `let items := (items.extract 0 s_lo) ++ s ++ (items.extract (s_lo + s.size) items.size)`, or `let buf := s` for a whole span — transitively through nested windows, and the owner joins the enclosing write sets, because in Oak the window aliases the owner's storage |
+| `s: [*]T = items[a:b]`, `s: [*]T = subslice(items, a, n)`, `s: [*]T = span(&buf)`, `s: [*]T = other` (a writable window; the annotation may be inferred) | `let s := items.extract a b` plus `let s_lo : Nat := a`; after every statement that rebinds `s` (a store, a call), the window is written back — `let items := (items.extract 0 s_lo) ++ s ++ (items.extract (s_lo + s.size) items.size)`, or `let buf := s` for a whole span or a span variable — innermost window first through nested windows, and the owner joins the enclosing write sets, because in Oak the window aliases the owner's storage. Section 3a lists every aliasing shape and whether it is modeled or refused |
 | `assert(c)` | `let () ← if c then pure () else none` |
 | `name: theorem (params) { e }` | the `def` of the function it is, then `theorem name_holds (params) (fuel : Nat) : name params fuel = some true` with the automatic script of `125-verification.md` §5; the module imports `Std.Tactic.BVDecide` when it states one |
 | `E: type = A \| B: T` | `inductive E where \| A \| B (payload : T)` deriving `Repr, Inhabited, BEq, DecidableEq` |
@@ -89,7 +89,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `views[id].shape[d] = v`, nested field/element stores | rebuild the target path from its leaf to the named owner: update `shape` with `setIfInBounds`, replace the record's field, then store the record back into `views`. Other fields and elements are preserved; loops, branches, span windows and package state thread the owner as for a direct store |
 | `is_valid_utf8(v)` | `Oak.Utf8Exec.valid v` — the same Table 3-7 decision procedure over the carrier (section 3), imported only when used |
 | `^x` | `~~~x`, the complement over the operand's width |
-| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` — the window as the array it views (section 3 on the clamp) |
+| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` — the window as the array it views (section 3 on the clamp); bound to a writable span it is a window written back like a slice (the row above), and passed directly as a writable argument it is refused (section 3a) |
 | `f32`, `f64` | `Float32`, `Float` — the host's binary32 and binary64 (section 3) |
 | `1.5`, `0x1p-126` (a float literal) | `Float.ofBits (0x3FF8000000000000 : UInt64)`: the checker's own rounding of the text to its width (`typechecker.FloatLiteralValue`, correct from the exact value), spelled by bit pattern so Lean parses no decimal |
 | `a + b`, `a * b`, `a / b`, `-x`, `a < b`, `a == b` on floats | the same operators on `Float`/`Float32`: one IEEE rounding each, `-x` the sign flip (`0 - x` would lose the sign of zero), comparisons and equality as IEEE (`NaN == NaN` is false) |
@@ -119,12 +119,15 @@ assume. A model of trapping as `none` would make every expression monadic;
 the choice here keeps expressions pure and the proofs tractable.
 
 **Windows and records are values, made to agree.** A writable span is
-an `Array` value, so a window of an owner (`items[a:b]`, `span(&buf)`)
-would be a copy where Oak has an alias; the extraction restores the
-agreement by writing every rebound window back into its owner after the
-statement that rebound it (section 2), which is exactly the owner's state
-the compiled program has, because the borrow checker forbids touching the
-owner while the window is live. A record's default is its zero record with
+an `Array` value, so a window of an owner (`items[a:b]`,
+`subslice(items, a, n)`, `span(&buf)`, a span variable) would be a copy
+where Oak has an alias; the extraction restores the agreement by writing
+every rebound window back into its owner after the statement — or the
+loop condition, result expression, or arm result — that rebound it
+(section 2), which is exactly the owner's state the compiled program has,
+because the borrow checker forbids touching the owner while the window is
+live. A writable borrow whose owner the extraction cannot name is refused,
+never copied (section 3a). A record's default is its zero record with
 every fixed array field at its declared length; with Lean's derived
 `Inhabited` the fields would be empty arrays and every element store into
 an uninitialized record would be dropped as out of range — SHA-256 hashed
@@ -132,6 +135,68 @@ an empty block until this was made explicit. Both were found by the
 faithfulness check of section 5, not by the drift test. The same explicit
 record default initializes global records and arrays of records, so a
 zero-initialized arena retains the declared lengths of every array field.
+
+### 3a. Writable aliases: what is modeled, what is refused
+
+A model in which a store is dropped is worse than no model: a theorem that
+a destination is unchanged would hold of the extraction and be false of the
+program. So the rule for storage a function writes without it being
+syntactically its own parameter is closed: every writable borrow the
+function binds either has a **tracked owner**, and its writes reach that
+owner in the model exactly as they do in the program, or the function is
+**outside the subset** and extraction stops with an error naming the
+function and the binding. No shape is extracted as an untracked copy.
+`compiler/lean_alias_differential_test.go` holds the rows of both tables
+to this, comparing the extraction's result and the final contents of the
+written buffer with the compiled program and the interpreter; the rows it
+cannot run (an inferred span binding, which the C lane does not yet
+compile, and a span payload pattern) are held by
+`codegen/lean/alias_test.go`.
+
+Modeled (the write reaches the owner):
+
+| Shape | Model |
+| --- | --- |
+| `s: [*]T = owner[a:b]`, open ends included | a window at `a`, written back by splice |
+| `s: [*]T = subslice(owner, a, n)` | a window at `a`, written back by splice; `a` is read once, at the declaration |
+| `s: [*]T = span(&owner)`, `owner` a local array or package state | the whole owner, written back by assignment |
+| `s: [*]T = other`, `other` a span variable | the whole of `other`, written back by assignment |
+| the same four with the type inferred (`s := subslice(owner, a, n)`) | as annotated; the checked type decides that the binding is a span |
+| a window of a window, to any depth, in any mix of the forms above | each write-back is followed by its owner's, innermost first |
+| sibling windows of one span, live together | each is spliced into its own range; the borrow checker has proved the ranges disjoint (`50-borrowing.md` section 7) |
+| a window declared or written inside a loop, a conditional arm, or a match arm | the window's owner joins the write set of the loop helper or arm |
+| one window name declared in sibling blocks over different owners | every owner the name is declared over joins the enclosing write set |
+| a span, a window, or `span(&owner)` passed to a callee that writes, through any number of calls | the callee returns the array and the caller rebinds the argument's owner |
+| such a call in a loop condition, a function's result expression, or a value-position arm | the write-back follows the call there as it does after a statement, and a loop's condition writes are writes of the loop |
+| a record **parameter** holding a span field, stored through `t.data[i] = v` or passed on whole | the callee returns the record and the caller rebinds it |
+| a span captured by a function literal the closure pass lifts | the capture is a span parameter of the lifted function and its callee's clone |
+| a method with span parameters after its receiver | as any function; the receiver is parameter 0 |
+| a generic template instantiated over a span's element type | the checker's specialization, as any function |
+
+Refused, with the function and the binding named:
+
+| Shape | Why it is not modeled |
+| --- | --- |
+| a span bound from a call (`p: [*]T = pick(dst)`, the region-indexed returns of `50-borrowing.md` section 8c) | the window's start is the callee's and is not part of its result |
+| a span chosen by a conditional or match | the owner depends on the path taken |
+| a span bound from a record field or any other expression (`subslice(h.data, a, n)`, `r.data`) | the owner is not a variable |
+| a **local** record holding a span (`t: MutTensor2 = tensor_mut_of(span(&buf), ...)`) | its stores would stay in the record; a function that takes such a record as a parameter is modeled, and so is the function that builds and returns one |
+| a window, slice, or field passed directly as a writable argument (`fill(subslice(dst, a, n), v)`, `fill(dst[a:b], v)`, `fill(h.data, v)`) | the argument names no owner to rebind; bind the window to a local first |
+| a match pattern that binds a span payload | the payload's owner is not tracked |
+| assignment to a span variable | a borrow keeps the owner it was declared with |
+| one owner passed as two writable arguments | the two results would compete for one owner |
+| a window whose start calls a function | the start is rendered twice |
+| a window `s` in a function that declares `s_lo` itself | the name is the window's start |
+| `span(&record.field)`, `span(&items[i].field)`, `span_as` | the owner is a path, not a variable |
+
+The borrow checker rejects the remaining shapes before extraction, and the
+differential test pins that it still does: reading or writing an owner
+while a window of it is live, overlapping windows, sibling `subslice`
+windows (their ranges are not folded), rebinding a span, one owner as a
+view and a span of the same call, and one span as two writable arguments.
+The first of these is what makes a copy an adequate model of an alias at
+all: between a window's write and its write-back nothing can observe the
+owner.
 
 **Floats are the host's.** `f32` and `f64` extract to Lean's `Float32` and
 `Float`, whose operations are the compiled runtime's binary32 and binary64
@@ -325,12 +390,38 @@ parameter, a computed function argument, or reassignment of a bound function
 parameter fails closed; this does not introduce general function values into
 the Lean model. Everything else — strings in encodings other than
 UTF-8, generic templates
-themselves, mutual recursion, extern functions, closures, the storage
+themselves, mutual recursion, extern functions, function literals the
+closure pass does not lift, the writable aliases section 3a refuses, the storage
 float formats and the intrinsics named in section 3, the `checked`
 float rows, SIMD, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
 error naming the construct. Nothing is approximated. Assignment to a
 global is inside the subset: the global is package state, threaded
 through the functions that touch it (section 3).
+
+### 4a. Names
+
+An Oak identifier is its own Lean identifier, with two exceptions. A Lean
+keyword, or a name the translation uses itself, takes a trailing
+underscore (`end` is `end_`, `meta` is `meta_`). A name Lean cannot read
+as one identifier is escaped under the prefix `oak_name__` by the module
+mangling (`modules.Escape`: `_` becomes `_u`, any other character outside
+`[A-Za-z0-9]` its escape), the rule the function-argument specializations
+`oak_apply__...` already use. The closure pass names a lifted literal
+`0clos_lit_N` and the clone of its callee `0clos_N_callee`
+(`60-effects-allocation.md` section 11), leading with a digit so that no
+source name can equal them; they extract as `oak_name__0clos_ulit_uN` and
+`oak_name__0clos_uN_ucallee`, with `.loopK` helpers below them. The names
+are a function of the source alone, so a committed extraction does not
+churn. A captureless literal is a function value with no name to bind and
+stays outside the subset; a named function in its place extracts.
+
+Rendering is checked to be injective where it matters. Two declarations of
+one module that would share a Lean name (`end` beside `end_`), and two
+names declared in one function that would (a local `end` beside a local
+`end_`), are refused rather than merged. The names the translation
+generates inside a function avoid the function's own: a hoisted call
+result is the next `rN` the function does not declare, and a window whose
+start name `s_lo` the function declares is refused.
 
 A function named as a `dispatch` realization (`93-simd.md` §6) is not
 part of the meaning — the dispatched function's body is — so a body-less
@@ -373,7 +464,14 @@ operations in the same order with `fma` computed exactly, which is the
 premise of section 3. The drift test
 says the committed text is current; this says the text means what the
 compiled code does. It skips without a Lean toolchain and runs in the
-Formal Verification workflow after the Lean build. It is what oak #186
+Formal Verification workflow after the Lean build. For the buffers a
+function writes it compares the prefix the result reports (and the whole
+array for the sorts and SHA-256), not the destination beyond it; the
+whole-destination comparison is `TestLeanStdlibBytesCopyCorrespondence`
+for `bytes` and `TestLeanAliasDifferential` for the aliasing shapes of
+section 3a, each of which requires the extraction's result and every byte
+of the written buffer to equal the compiled program's and the
+interpreter's, or the extractor to refuse the program. It is what oak #186
 needed: three faithfulness gaps (spans rebound through calls, windows never
 written back, zero records with empty array fields) each passed the drift
 test and each fails this one.
