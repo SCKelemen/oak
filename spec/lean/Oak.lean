@@ -220,6 +220,7 @@ import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BitsLaws
+import Oak.Stdlib.BitsRealization
 import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
