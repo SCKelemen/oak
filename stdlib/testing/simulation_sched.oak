@@ -1,0 +1,261 @@
+// Schedule exploration for logical threads (part of package simulation;
+// docs/spec/110-testing.md, "Schedule exploration").
+//
+// The code under test is written as step machines: each logical thread has
+// a program counter in the test's own state, one step is one atomic action
+// (a load, a store, a compare-and-swap, a lock attempt), and the test's
+// loop asks the scheduler which thread steps next, passing the set of
+// threads that are enabled (a thread waiting on a condition is not). The
+// interleaving is therefore chosen at every yield point, a failing
+// interleaving replays from its tape, and it shrinks to fewer preemptions.
+// Three ways to choose:
+//
+//   - bounded preemption (`sched_init`, `sched_pick`): the running thread
+//     keeps running until it blocks or finishes, except that the tape may
+//     preempt it one step in four while the preemption budget lasts.
+//     Most concurrency bugs need two or three preemptions (Musuvathi and
+//     Qadeer, "Iterative Context Bounding for Systematic Testing of
+//     Multithreaded Programs", PLDI 2007), so a small budget explores the
+//     schedules that matter; a zero tape preempts nowhere.
+//   - PCT (`sched_init_pct`, `sched_pick`): random thread priorities and
+//     d - 1 priority change points over k steps; the highest-priority
+//     enabled thread always runs. A bug of depth d among n threads is found
+//     in one run with probability at least 1 / (n * k^(d-1)) (Burckhardt,
+//     Kothari, Musuvathi and Nagarakatte, "A Randomized Scheduler with
+//     Probabilistic Guarantees of Finding Bugs", ASPLOS 2010, Theorem 1).
+//   - exhaustive (`Explore`, `sched_pick_all`): every schedule within the
+//     preemption budget, depth first, for configurations small enough to
+//     enumerate; `explore_choose` enumerates any other bounded choice the
+//     same way.
+//
+// Interleavings are sequentially consistent: this explores schedules, not
+// weak-memory reorderings (docs/spec/66-memory-model.md has those).
+
+pub NO_THREAD: u32 = 64
+pub UNBOUNDED: u32 = 4294967295
+
+// `current` is the thread that ran last, `preemptions` the budget left,
+// `used` the preemptions taken, `steps` the picks made.
+pub Sched: type = struct {
+  threads: u32
+  current: u32
+  preemptions: u32
+  used: u32
+  steps: u32
+  depth: u32
+  priority: [64]u8
+  change: [8]u32
+}
+
+// sched_init: `threads` logical threads (1 .. 64), at most `preemptions`
+// preemptions (UNBOUNDED for a free random walk).
+pub sched_init: (sched: [*]Sched, threads: u32, preemptions: u32): () {
+  assert(len(sched) == u32(1) && threads > u32(0) && threads <= u32(64))
+  sched[0].threads = threads
+  sched[0].current = NO_THREAD
+  sched[0].preemptions = preemptions
+  sched[0].used = u32(0)
+  sched[0].steps = u32(0)
+  sched[0].depth = u32(0)
+}
+
+// sched_init_pct: PCT for bugs of depth `depth` (1 .. 9) in runs of about
+// `steps` steps. Thread priorities are a tape-drawn permutation of depth ..
+// depth + threads - 1 and the depth - 1 change points are drawn from 1 ..
+// steps; the thread running at change point i drops to priority depth - i.
+pub sched_init_pct: (sched: [*]Sched, choices: [*]TestChoices, data: []u8, threads: u32, depth: u32, steps: u32): () {
+  assert(depth >= u32(1) && depth <= u32(9) && steps >= u32(1))
+  sched_init(sched, threads, u32(0))
+  sched[0].depth = depth
+  i: u32 = u32(0)
+  while i < threads {
+    sched[0].priority[i] = u8_trunc_u32(depth + threads - u32(1) - i)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i + u32(1) < threads {
+    j: u32 = test_range(choices, data, i, threads - u32(1))
+    held: u8 = sched[0].priority[i]
+    sched[0].priority[i] = sched[0].priority[j]
+    sched[0].priority[j] = held
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i + u32(1) < depth {
+    sched[0].change[i] = test_range(choices, data, u32(1), steps)
+    i = i + u32(1)
+  }
+}
+
+enabled_count: (threads: u32, runnable: u64): u32 {
+  n: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < threads {
+    ((runnable >> u64(i)) & u64(1)) != u64(0) ? { n = n + u32(1) }
+    i = i + u32(1)
+  }
+  n
+}
+
+// The k-th enabled thread, skipping `skip` (NO_THREAD skips none).
+nth_enabled: (threads: u32, runnable: u64, k: u32, skip: u32): u32 {
+  seen: u32 = u32(0)
+  found: u32 = NO_THREAD
+  i: u32 = u32(0)
+  while i < threads && found == NO_THREAD {
+    i != skip && ((runnable >> u64(i)) & u64(1)) != u64(0) ? {
+      seen == k ? { found = i }
+      seen = seen + u32(1)
+    }
+    i = i + u32(1)
+  }
+  found
+}
+
+highest_priority: (sched: [*]Sched, runnable: u64): u32 {
+  best: u32 = NO_THREAD
+  i: u32 = u32(0)
+  while i < sched[0].threads {
+    ((runnable >> u64(i)) & u64(1)) != u64(0) && (best == NO_THREAD || sched[0].priority[i] > sched[0].priority[best]) ? { best = i }
+    i = i + u32(1)
+  }
+  best
+}
+
+// Commit a choice among the options at this point: option 0 keeps the
+// running thread when it is enabled, the others preempt it.
+commit: (sched: [*]Sched, runnable: u64, option: u32): u32 {
+  current: u32 = sched[0].current
+  running: Bool = current < sched[0].threads && ((runnable >> u64(current)) & u64(1)) != u64(0)
+  chosen: u32 = current
+  running ? {
+    option > u32(0) ? {
+      chosen = nth_enabled(sched[0].threads, runnable, option - u32(1), current)
+      sched[0].used = sched[0].used + u32(1)
+      sched[0].preemptions != UNBOUNDED ? { sched[0].preemptions = sched[0].preemptions - u32(1) }
+    }
+  } | { chosen = nth_enabled(sched[0].threads, runnable, option, NO_THREAD) }
+  sched[0].current = chosen
+  sched[0].steps = sched[0].steps + u32(1)
+  chosen
+}
+
+// The number of options at this point: 1 + the other enabled threads while
+// the running thread is enabled and budget remains, 1 when it is enabled
+// and the budget is spent, every enabled thread when it is not.
+options: (sched: [*]Sched, runnable: u64): u32 {
+  current: u32 = sched[0].current
+  count: u32 = enabled_count(sched[0].threads, runnable)
+  running: Bool = current < sched[0].threads && ((runnable >> u64(current)) & u64(1)) != u64(0)
+  running ? (sched[0].preemptions > u32(0) ? count | u32(1)) | count
+}
+
+// sched_pick: the thread that steps next, from the tape; NO_THREAD when
+// `runnable` (bit i set when thread i is enabled) is empty — every thread
+// finished, or the threads that remain wait on each other: a deadlock, or a
+// lost wakeup, which the test reports.
+pub sched_pick: (sched: [*]Sched, choices: [*]TestChoices, data: []u8, runnable: u64): u32 {
+  assert(len(sched) == u32(1))
+  threads: u32 = sched[0].threads
+  live: u64 = threads == u32(64) ? runnable | runnable & ((u64(1) << u64(threads)) - u64(1))
+  live == u64(0) ? { NO_THREAD } | {
+    sched[0].depth > u32(0) ? {
+      sched[0].steps = sched[0].steps + u32(1)
+      chosen: u32 = highest_priority(sched, live)
+      i: u32 = u32(0)
+      while i + u32(1) < sched[0].depth {
+        sched[0].change[i] == sched[0].steps ? {
+          sched[0].priority[chosen] = u8_trunc_u32(sched[0].depth - u32(1) - i)
+          chosen = highest_priority(sched, live)
+        }
+        i = i + u32(1)
+      }
+      chosen != sched[0].current && sched[0].current < threads && ((live >> u64(sched[0].current)) & u64(1)) != u64(0) ? { sched[0].used = sched[0].used + u32(1) }
+      sched[0].current = chosen
+      chosen
+    } | {
+      // The common case first: the running thread is enabled and the tape
+      // does not preempt it — one byte, no scan of the thread set.
+      current: u32 = sched[0].current
+      running: Bool = current < threads && ((live >> u64(current)) & u64(1)) != u64(0)
+      option: u32 = u32(0)
+      running ? {
+        sched[0].preemptions > u32(0) && test_byte(choices, data) >= u8(192) ? {
+          others: u32 = enabled_count(threads, live) - u32(1)
+          others > u32(0) ? { option = u32(1) + test_range(choices, data, u32(0), others - u32(1)) }
+        }
+      } | {
+        n: u32 = enabled_count(threads, live)
+        n > u32(1) ? { option = test_range(choices, data, u32(0), n - u32(1)) }
+      }
+      commit(sched, live, option)
+    }
+  }
+}
+
+// Exhaustive enumeration of bounded choices, depth first: the odometer of
+// the choices made in one run. `explore_choose(ex, n)` returns each of 0 ..
+// n - 1 across successive runs; `explore_next` moves to the next run and is
+// false when every combination has been visited. A run that makes more than
+// 256 choices sets `truncated`: the enumeration is then not exhaustive, and
+// a test must say so rather than pass (check it).
+pub Explore: type = struct {
+  depth: u32
+  pos: u32
+  runs: u32
+  truncated: Bool
+  choice: [256]u8
+  width: [256]u8
+}
+
+pub explore_init: (ex: [*]Explore): () {
+  assert(len(ex) == u32(1))
+  ex[0].depth = u32(0)
+  ex[0].pos = u32(0)
+  ex[0].runs = u32(0)
+  ex[0].truncated = false
+}
+
+pub explore_choose: (ex: [*]Explore, n: u32): u32 {
+  assert(n >= u32(1) && n <= u32(255))
+  n == u32(1) ? { u32(0) } | {
+    pos: u32 = ex[0].pos
+    pos >= u32(256) ? {
+      ex[0].truncated = true
+      u32(0)
+    } | {
+      pos >= ex[0].depth ? {
+        ex[0].choice[pos] = u8(0)
+        ex[0].width[pos] = u8_trunc_u32(n)
+        ex[0].depth = pos + u32(1)
+      }
+      // The run is a function of its earlier choices: the same prefix
+      // reaches the same choice point.
+      assert(u32(ex[0].width[pos]) == n)
+      ex[0].pos = pos + u32(1)
+      u32(ex[0].choice[pos])
+    }
+  }
+}
+
+pub explore_next: (ex: [*]Explore): Bool {
+  ex[0].runs = ex[0].runs + u32(1)
+  ex[0].pos = u32(0)
+  while ex[0].depth > u32(0) && ex[0].choice[ex[0].depth - u32(1)] + u8(1) == ex[0].width[ex[0].depth - u32(1)] {
+    ex[0].depth = ex[0].depth - u32(1)
+  }
+  ex[0].depth > u32(0) ? {
+    ex[0].choice[ex[0].depth - u32(1)] = ex[0].choice[ex[0].depth - u32(1)] + u8(1)
+    true
+  } | { false }
+}
+
+// sched_pick_all: `sched_pick` with the choice taken from the enumeration,
+// so the runs of an `Explore` visit every schedule within the preemption
+// budget exactly once.
+pub sched_pick_all: (sched: [*]Sched, ex: [*]Explore, runnable: u64): u32 {
+  assert(len(sched) == u32(1) && sched[0].depth == u32(0))
+  threads: u32 = sched[0].threads
+  live: u64 = threads == u32(64) ? runnable | runnable & ((u64(1) << u64(threads)) - u64(1))
+  live == u64(0) ? { NO_THREAD } | { commit(sched, live, explore_choose(ex, options(sched, live))) }
+}

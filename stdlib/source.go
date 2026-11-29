@@ -603,6 +603,22 @@ var simStorageSource string
 //go:embed sim_sched.oak
 var simSchedSource string
 
+// VENDORED from the unlanded branch sam/stdlib-testing (snapshot of
+// 2026-11-29 11:01 CET): the testing/simulation package — simulated
+// network, schedule exploration, and concurrent histories with the
+// linearizability checker. Drop this block when that branch lands.
+//
+//go:embed testing/simulation.oak
+var testingSimulationNetSource string
+
+//go:embed testing/simulation_sched.oak
+var testingSimulationSchedSource string
+
+//go:embed testing/simulation_history.oak
+var testingSimulationHistorySource string
+
+var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulationSchedSource + "\n" + testingSimulationHistorySource
+
 // TestingSource is the opt-in import(testing) module. Its reporting boundary
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
@@ -627,62 +643,63 @@ var Packages = map[string]string{
 	"net/http/httptest":    httpTestSource,
 	"net/grpc/grpctest":    grpcTestSource,
 
-	"bytes":           bytesSource,
-	"bitset":          bitsetSource,
-	"endian":          endianSource,
-	"buffer":          bufferSource,
-	"array_list":      arrayListSource,
-	"iosim":           iosimSource,
-	"ionative":        ionativeSource,
-	"objsim":          objsimSource,
-	"strings":         stringsSource,
-	"unicode":         unicodeSource,
-	"json":            jsonSource,
-	"utf8":            utf8Source,
-	"literals":        literalsSource,
-	"wide":            wideSource,
-	"filters":         filtersSource,
-	"hash_table":      hashTableSource,
-	"bitset_algebra":  bitsetAlgebraSource,
-	"sort":            sortSource,
-	"varint":          varintSource,
-	"protobuf":        protobufSource,
-	"random":          randomSource,
-	"uuid":            uuidSource,
-	"path":            pathSource,
-	"reduce":          reduceSource,
-	"tensor":          tensorSource,
-	"shape":           shapeSource,
-	"grapheme":        graphemeSource,
-	"normalize":       normalizeSource,
-	"float":           floatSource,
-	"causal_frontier": causalFrontierSource,
-	"encoding":        encodingSource,
-	"url":             urlSource,
-	"math":            mathSource,
-	"hash":            hashSource,
-	"crypto/subtle":   cryptoSubtleSource,
-	"crypto/hmac":     cryptoHMACSource,
-	"crypto/hkdf":     cryptoHKDFSource,
-	"mx":              mxSource,
-	"time":            timeSource,
-	"timesim":         timesimSource,
-	"timenative":      timenativeSource,
-	"timehost":        timehostSource,
-	"arena":           arenaSource,
-	"host":            hostSource,
-	"process":         processSource,
-	"processnative":   processnativeSource,
-	"processsim":      processsimSource,
-	"streamnative":    streamnativeSource,
-	"streamsim":       streamsimSource,
-	"crypto/drbg":     cryptoDRBGSource,
-	"entropynative":   entropynativeSource,
-	"entropysim":      entropysimSource,
-	"pagesnative":     pagesnativeSource,
-	"slab":            slabSource,
-	"rings":           ringsSource,
-	"objc":            objcSource,
+	"bytes":              bytesSource,
+	"bitset":             bitsetSource,
+	"endian":             endianSource,
+	"buffer":             bufferSource,
+	"array_list":         arrayListSource,
+	"iosim":              iosimSource,
+	"ionative":           ionativeSource,
+	"objsim":             objsimSource,
+	"strings":            stringsSource,
+	"unicode":            unicodeSource,
+	"json":               jsonSource,
+	"utf8":               utf8Source,
+	"literals":           literalsSource,
+	"wide":               wideSource,
+	"filters":            filtersSource,
+	"hash_table":         hashTableSource,
+	"bitset_algebra":     bitsetAlgebraSource,
+	"sort":               sortSource,
+	"varint":             varintSource,
+	"protobuf":           protobufSource,
+	"random":             randomSource,
+	"uuid":               uuidSource,
+	"path":               pathSource,
+	"reduce":             reduceSource,
+	"tensor":             tensorSource,
+	"shape":              shapeSource,
+	"grapheme":           graphemeSource,
+	"normalize":          normalizeSource,
+	"float":              floatSource,
+	"causal_frontier":    causalFrontierSource,
+	"encoding":           encodingSource,
+	"url":                urlSource,
+	"math":               mathSource,
+	"hash":               hashSource,
+	"crypto/subtle":      cryptoSubtleSource,
+	"crypto/hmac":        cryptoHMACSource,
+	"crypto/hkdf":        cryptoHKDFSource,
+	"mx":                 mxSource,
+	"time":               timeSource,
+	"timesim":            timesimSource,
+	"testing/simulation": testingSimulationSource,
+	"timenative":         timenativeSource,
+	"timehost":           timehostSource,
+	"arena":              arenaSource,
+	"host":               hostSource,
+	"process":            processSource,
+	"processnative":      processnativeSource,
+	"processsim":         processsimSource,
+	"streamnative":       streamnativeSource,
+	"streamsim":          streamsimSource,
+	"crypto/drbg":        cryptoDRBGSource,
+	"entropynative":      entropynativeSource,
+	"entropysim":         entropysimSource,
+	"pagesnative":        pagesnativeSource,
+	"slab":               slabSource,
+	"rings":              ringsSource,
+	"objc":               objcSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real
