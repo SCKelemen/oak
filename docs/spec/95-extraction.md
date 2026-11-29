@@ -779,6 +779,29 @@ the compiler compiles, up to the extractor and the compiler being correct:
   — a successful draw is below a non-zero bound; `random_range_mem` — a
   successful draw lies in `[low, high]`, including the full-range case.
 
+- `Oak/Stdlib/CrdtCounterLaws.lean`, `CrdtRegisterLaws.lean`,
+  `CrdtLaws.lean` (the `crdt` package, [106-crdt.md](106-crdt.md)):
+  `vv_merge_spec` — the extracted merge loop of version vectors, G-Counters
+  and PN-Counters returns the pointwise maximum `vvJoin`, by induction over
+  the loop, and `vvJoin_refines` — read as frontiers it is
+  `Oak.CausalFrontier.join`; `vvJoin_comm`, `vvJoin_assoc`, `vvJoin_idem`;
+  `gcounter_inc_spec` (checked, adds exactly the amount, stores nothing on
+  error), `vv_sum_spec` (the saturating sum of the words),
+  `gcounter_apply_delta_spec` (the delta is merged as a state),
+  `pnDiff_toInt` (the clamped difference); `lwwLess_total`,
+  `lwwJoin_comm`, `lwwJoin_assoc`, `lwwJoin_idem`, `lww_apply_max` (the
+  register holds the maximum of the total order, tie-break included);
+  `hlc_now_increases`, `hlc_recv_dominates`, `hlc_recv_total`; and
+  `gset_merge_failure_frame`, `lwwset_merge_failure_frame`,
+  `dots_merge_failure_frame` (a merge that reports an error returns its
+  destination unchanged, for every input and fuel), with
+  `bcounter_inc_failure_frame`, `bcounter_dec_failure_frame` and
+  `bcounter_transfer_failure_frame` for the bounded counter
+  (`CrdtBoundedLaws.lean`). The package's sorted merge loops, the dot store
+  and the bounded counter's invariant are proved as hand models
+  (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
+  over the extraction.
+
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.
 
