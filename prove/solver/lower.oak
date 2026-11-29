@@ -1542,42 +1542,56 @@ step_access: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, wid
 // (continuation bytes still due), lo and hi (the next continuation's
 // range: E0 A0-BF, ED 80-9F, F0 90-BF, F4 80-8F, else 80-BF), ok.
 utf8_valid: (lw: Lower, w: [*]u32, b: [*]u32, block: u32, n: u32): u32 {
-  need: u32 = t_const(lw, w, b, u32(0), u32(8))
-  lo: u32 = t_const(lw, w, b, u32(128), u32(8))
-  hi: u32 = t_const(lw, w, b, u32(191), u32(8))
-  ok: u32 = t_const(lw, w, b, u32(1), u32(1))
-  zero8: u32 = t_const(lw, w, b, u32(0), u32(8))
-  one8: u32 = t_const(lw, w, b, u32(1), u32(8))
-  two8: u32 = t_const(lw, w, b, u32(2), u32(8))
-  three8: u32 = t_const(lw, w, b, u32(3), u32(8))
-  i: u32 = 0
-  while i < n {
-    bv: u32 = t_adapt(lw, w, b, leaf_at(lw, w, block, i), u32(8))
-    lead: u32 = t_cmp(lw, w, b, CC_EQ, need, zero8)
-    ascii: u32 = t_cmp(lw, w, b, CC_LO, bv, t_const(lw, w, b, u32(128), u32(8)))
-    two: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(194), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(223), u32(8))))
-    e0: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(224), u32(8)))
-    ed: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(237), u32(8)))
-    three_lo: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(225), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(236), u32(8))))
-    three_hi: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(238), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(239), u32(8))))
-    f0: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(240), u32(8)))
-    f4: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(244), u32(8)))
-    four: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(241), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(243), u32(8))))
-    any3: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, e0, ed), t_orbit(lw, w, b, three_lo, three_hi))
-    any4: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, f0, f4), four)
-    lead_ok: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, ascii, two), t_orbit(lw, w, b, any3, any4))
-    cont_ok: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, lo), t_cmp(lw, w, b, CC_LS, bv, hi))
-    lead_need: u32 = t_ite(lw, w, b, two, one8, t_ite(lw, w, b, any3, two8, t_ite(lw, w, b, any4, three8, zero8)))
-    cont_need: u32 = t_binary(lw, w, b, BOP_SUB, need, one8)
-    lead_lo: u32 = t_ite(lw, w, b, e0, t_const(lw, w, b, u32(160), u32(8)), t_ite(lw, w, b, f0, t_const(lw, w, b, u32(144), u32(8)), t_const(lw, w, b, u32(128), u32(8))))
-    lead_hi: u32 = t_ite(lw, w, b, ed, t_const(lw, w, b, u32(159), u32(8)), t_ite(lw, w, b, f4, t_const(lw, w, b, u32(143), u32(8)), t_const(lw, w, b, u32(191), u32(8))))
-    ok = t_andbit(lw, w, b, ok, t_ite(lw, w, b, lead, lead_ok, cont_ok))
-    need = t_ite(lw, w, b, lead, lead_need, cont_need)
-    lo = t_ite(lw, w, b, lead, lead_lo, t_const(lw, w, b, u32(128), u32(8)))
-    hi = t_ite(lw, w, b, lead, lead_hi, t_const(lw, w, b, u32(191), u32(8)))
-    i = i + u32(1)
+  n == u32(0) ? { t_const(lw, w, b, u32(1), u32(1)) } | {
+    ok: u32 = t_const(lw, w, b, u32(1), u32(1))
+    zero8: u32 = t_const(lw, w, b, u32(0), u32(8))
+    one8: u32 = t_const(lw, w, b, u32(1), u32(8))
+    two8: u32 = t_const(lw, w, b, u32(2), u32(8))
+    three8: u32 = t_const(lw, w, b, u32(3), u32(8))
+    cont_min: u32 = t_const(lw, w, b, u32(128), u32(8))
+    cont_max: u32 = t_const(lw, w, b, u32(191), u32(8))
+    need: u32 = zero8
+    lo: u32 = cont_min
+    hi: u32 = cont_max
+    two_min: u32 = t_const(lw, w, b, u32(194), u32(8))
+    two_max: u32 = t_const(lw, w, b, u32(223), u32(8))
+    e0_byte: u32 = t_const(lw, w, b, u32(224), u32(8))
+    ed_byte: u32 = t_const(lw, w, b, u32(237), u32(8))
+    ef_byte: u32 = t_const(lw, w, b, u32(239), u32(8))
+    f0_byte: u32 = t_const(lw, w, b, u32(240), u32(8))
+    f4_byte: u32 = t_const(lw, w, b, u32(244), u32(8))
+    second_e0_min: u32 = t_const(lw, w, b, u32(160), u32(8))
+    second_f0_min: u32 = t_const(lw, w, b, u32(144), u32(8))
+    second_ed_max: u32 = t_const(lw, w, b, u32(159), u32(8))
+    second_f4_max: u32 = t_const(lw, w, b, u32(143), u32(8))
+    i: u32 = 0
+    while i < n {
+      bv: u32 = t_adapt(lw, w, b, leaf_at(lw, w, block, i), u32(8))
+      lead: u32 = t_cmp(lw, w, b, CC_EQ, need, zero8)
+      ascii: u32 = t_cmp(lw, w, b, CC_LO, bv, cont_min)
+      two: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, two_min), t_cmp(lw, w, b, CC_LS, bv, two_max))
+      e0: u32 = t_cmp(lw, w, b, CC_EQ, bv, e0_byte)
+      ed: u32 = t_cmp(lw, w, b, CC_EQ, bv, ed_byte)
+      // E0–EF and F0–F4 are contiguous lead classes. Only their
+      // first continuation limits distinguish the exceptional leads.
+      any3: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, e0_byte), t_cmp(lw, w, b, CC_LS, bv, ef_byte))
+      f0: u32 = t_cmp(lw, w, b, CC_EQ, bv, f0_byte)
+      f4: u32 = t_cmp(lw, w, b, CC_EQ, bv, f4_byte)
+      any4: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, f0_byte), t_cmp(lw, w, b, CC_LS, bv, f4_byte))
+      lead_ok: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, ascii, two), t_orbit(lw, w, b, any3, any4))
+      cont_ok: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, lo), t_cmp(lw, w, b, CC_LS, bv, hi))
+      lead_need: u32 = t_ite(lw, w, b, two, one8, t_ite(lw, w, b, any3, two8, t_ite(lw, w, b, any4, three8, zero8)))
+      cont_need: u32 = t_binary(lw, w, b, BOP_SUB, need, one8)
+      lead_lo: u32 = t_ite(lw, w, b, e0, second_e0_min, t_ite(lw, w, b, f0, second_f0_min, cont_min))
+      lead_hi: u32 = t_ite(lw, w, b, ed, second_ed_max, t_ite(lw, w, b, f4, second_f4_max, cont_max))
+      ok = t_andbit(lw, w, b, ok, t_ite(lw, w, b, lead, lead_ok, cont_ok))
+      need = t_ite(lw, w, b, lead, lead_need, cont_need)
+      lo = t_ite(lw, w, b, lead, lead_lo, cont_min)
+      hi = t_ite(lw, w, b, lead, lead_hi, cont_max)
+      i = i + u32(1)
+    }
+    t_andbit(lw, w, b, ok, t_cmp(lw, w, b, CC_EQ, need, zero8))
   }
-  t_andbit(lw, w, b, ok, t_cmp(lw, w, b, CC_EQ, need, zero8))
 }
 
 // step_view_ops advances `len` and the byte builtin in scalar position:

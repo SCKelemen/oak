@@ -65,6 +65,15 @@ def main(bundle, native, report):
             golden = bytes.fromhex("4f414b3109000000839206e3") + b"123456789"
             check.assertEqual(path.read_bytes(), golden)
             snapshot = handle.get()
+            second_dir = Path(root, "second")
+            second_dir.mkdir()
+            with Checkpoint(second_dir) as second:
+                with check.assertRaises(CheckpointError) as missing:
+                    second.get()
+                check.assertEqual(missing.exception.status, 3)
+                second.put(b"second store")
+                check.assertEqual(handle.get(), snapshot)
+                check.assertEqual(second.get(), b"second store")
             for n in (0, 1, 55, 56, 57, 4096):
                 data = bytes([237]) * n
                 handle.put(bytearray(data))
