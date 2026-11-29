@@ -14,7 +14,7 @@ func TestExplicitInitializerRejectsBeforeCompilation(t *testing.T) {
 		t.Run(src, func(t *testing.T) {
 			comp := New().WithSource("missing_initializer.oak", src)
 			for name, err := range map[string]error{"Parse": comp.Parse().Err(), "Check": comp.Check().Err(), "EmitC": comp.EmitC().Err(), "EmitLean": comp.EmitLean("InitializerTest").Err(), "EmitWasm": comp.EmitWasm().Err()} {
-				if err == nil || !strings.Contains(err.Error(), "parse failed") || !strings.Contains(err.Error(), "expected value expression after =") {
+				if !rejectedAtSyntax(err) || !strings.Contains(err.Error(), "expected value expression after =") {
 					t.Errorf("%s must refuse at parsing: %v", name, err)
 				}
 			}

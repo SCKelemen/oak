@@ -85,7 +85,6 @@ var statementHelperWitnesses = map[string]string{
 	"parseOrderBlock":                           "parallel/order.parse.oak",
 	"parsePackageStatement":                     "packages/package.parse.oak",
 	"parsePubDeclaration":                       "modules/pub.exit42.oak",
-	"parseREPLCommand":                          "repl/exit.parse.oak",
 	"parseReturnStatement":                      "control/return.exit42.oak",
 	"parseShortVariableDeclaration":             "declarations/inferred_or.exit42.oak",
 	"parseSelectiveImport":                      "modules/selective_import.parse.oak",

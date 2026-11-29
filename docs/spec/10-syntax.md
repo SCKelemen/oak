@@ -28,6 +28,13 @@ for compatibility with older source. Function types use `->`.
 
 `Type::Case` is legacy syntax and not canonical.
 
+A `:` never begins a statement. The REPL's directives (`:help`,
+`:typeof(x)`; `83-modules.md` §10) are input to the REPL, not Oak source.
+Only the REPL's parser reads one, and only at the top level of an input,
+never inside a block. In a source file a `:` where a statement would begin
+is a syntax error at the colon (`OAK-P1003`, `15-diagnostics.md` §2), worded
+like any other token that cannot begin a statement.
+
 ## 2. Declarations
 
 Explicitly typed declaration:
@@ -139,7 +146,11 @@ wrote by hand — `stdlib/encoding.oak`'s eight
 (`compiler/try.go`): the rest of the block nests into the `Ok` arm, the
 `Err` arm re-raises the error unchanged under a binder no program spells.
 So it costs what a match costs, and the checker, the borrow checker, the
-interpreter, and both backends see one form.
+interpreter, and both backends see one form. Borrowing follows the same
+form: the operand's value is held until the `Ok` arm ends, which is the
+end of the block, so a payload that carries a view or span keeps its
+owner borrowed for the rest of the block, as the binding `x` would if it
+were declared from the call directly (`50-borrowing.md` §8c, increment 7).
 
 ```oak
 hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
@@ -975,7 +986,10 @@ Resolution of `recv.f(args)`, in order:
    `recv`'s type is declared by an imported package, an **exported**
    function `f` of that package, as if written `alias.f(recv, args)`.
    Unexported functions of other packages are not reachable: the `pub`
-   boundary is the same as for a qualified call.
+   boundary is the same as for a qualified call. An instance of a generic
+   type (`Box[u8]`, `Maybe[u8]`) is declared by the package that declares
+   the generic type, and `f` may be a generic function
+   (`get[T]: (b: Box[T]): T`).
 4. Nothing found is an error naming `f` and the receiver's type.
 
 The rewritten call is then checked exactly as `f(recv, args...)`: arity,

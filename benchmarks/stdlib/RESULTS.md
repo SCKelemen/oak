@@ -404,6 +404,72 @@ arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
 
+### crdt canonical encoding, 2026-11-29
+
+The encoding of `stdlib/crdt_codec.oak` (`docs/spec/106-crdt.md` section
+14) on the same machine and toolchain, scale 1, 9 samples, load average
+near 67 from unrelated jobs while it ran. The table gives the **minimum**
+over the samples of each side; the medians the driver printed were up to
+five times the minimum for single rows (`decode_seq_typed_100k`: 85.6
+ns against 17.2). Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/encode --samples 9 --output results/crdt-encode.json`
+and the same with `crdt/decode`.
+
+| Workload | Encoded bytes/element | In memory | Oak ns/element | Go ns/element | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `crdt/encode_gset_100k` | 1.00 | 8 | 2.18 | 2.17 | 1.00× |
+| `crdt/decode_gset_100k` | 1.00 | 8 | 2.37 | 3.93 | 0.60× |
+| `crdt/encode_orset_100k` | 4.01 | 16 | 5.99 | 6.97 | 0.86× |
+| `crdt/decode_orset_100k` | 4.01 | 16 | 11.10 | 14.98 | 0.74× |
+| `crdt/encode_seq_typed_100k` | 3.88 | 40 | 19.83 | 18.83 | 1.05× |
+| `crdt/decode_seq_typed_100k` | 3.88 | 40 | 17.18 | 15.36 | 1.12× |
+| `crdt/encode_seq_edited_1k` | 8.51 | 40 | 73.46 | 79.74 | 0.92× |
+| `crdt/decode_seq_edited_1k` | 8.51 | 40 | 28.72 | 30.48 | 0.94× |
+
+An element is a set element, a dot-store entry or a sequence node. Encode
+is the whole call: the validity check (`gset_valid`, `dots_valid`,
+`seq_valid`), the size pass and the write. Decode is the validating scan
+and the fill. The Go side (`goref/crdt_codec.go`) is the same algorithms
+over slices with `encoding/binary`, not an independent design; it is a
+third implementation of the format (after the package and the test's Go
+codec) and its bytes equal Oak's on every run, by the checksum.
+
+What the bytes are:
+
+- **G-Set**: the keys are 1 to 4 apart, so every gap is one byte. A set of
+  random 64-bit keys would be nine to ten bytes per element.
+- **Dot store**: per entry a key delta (1 byte here), the dot's actor (1)
+  and its sequence number (2 for most: each of six actors issued about
+  16,700). The eight-byte vector words are 64 bytes in 401,011.
+- **Typed sequence**: 1.03 bytes of structure per node (the link; the
+  nodes at the 1,563 run boundaries name a parent far away in id order
+  and take three) and 2.85 of value (the values are 1,000 to
+  101,000). Text with one-byte values would be about 2 bytes per
+  character.
+- **Edited sequence**: 2.27 bytes of structure per node (links 1.89,
+  right origins 0.38) and 6.23 of value: the benchmark's edits carry
+  63-bit values, which are nine bytes each.
+
+What the times say:
+
+- Decoding is two passes over the bytes and costs 2.4 ns per one-byte
+  element, 11 ns per three-integer entry, 17 to 29 ns per node.
+- Encoding a sequence is the slow row. Typed text is 20 ns per node for
+  three passes over 40-byte records. The edited document is 73 ns per
+  node because a parent or a right origin that is not the previous node
+  is found by binary search, in `seq_valid`, in the size pass and in the
+  write pass; folding the validity check into the size pass would remove
+  one of the three and was not done, to keep `seq_valid` the one
+  statement of validity.
+
+Counted on these corpora, not built: run-length coding of the link column
+would save 0.95 bytes per node on the typed document (100,000 links in
+3,126 runs) and next to nothing on the edited one (2,531 links in 1,926
+runs).
+
+Not measured: the automerge-perf trace (as for the sequence above), states
+with large clouds, and encodings above a few megabytes.
+
 ## UUID, 2026-11-29
 
 `uuid_format` and `uuid_parse` were rewritten as straight-line code: two

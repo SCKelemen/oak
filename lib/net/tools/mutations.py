@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +90,7 @@ def main():
         ])
 
         native = ROOT / "native"
-        for filename, test, changes in [
+        native_mutations = [
             ("address.go", "TestNetLookup", [
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
@@ -127,7 +128,15 @@ def main():
             ("http_reply.go", "TestHTTPHeaderValues", [
                 ("value := values[index]", "value := values[0]", ""),
             ]),
-        ]:
+        ]
+        if sys.platform.startswith("linux"):
+            native_mutations.append(("udp_wait_linux.go", "TestUDPConnectedReadHandoff", [
+                ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
+                 "if w.err == unix.EINTR {", "/deliver"),
+                ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
+                 "if w.err == unix.EAGAIN || w.err == unix.EINTR {\n\t\t_ = s.SetReadDeadline(time.Now().Add(time.Second))", "/expire"),
+            ]))
+        for filename, test, changes in native_mutations:
             original = native / filename
             source = original.read_text()
             mutant = scratch / filename

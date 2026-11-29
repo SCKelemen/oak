@@ -13,18 +13,26 @@ func (bc *BorrowChecker) checkAggregateStorage(value ast.Expression, env *typech
 	bc.checkAggregateType(value, typ, env, element)
 }
 
-func (bc *BorrowChecker) checkAggregateType(origin ast.Node, typ typechecker.Type, env *typechecker.TypeEnvironment, element bool) {
+// aggregateCarriesBorrows reports whether a value of the type holds a view
+// or span that the direct borrow machinery does not follow: anything with
+// borrowed storage except, outside an element position, a string or a view
+// or span of borrow-free elements.
+func aggregateCarriesBorrows(typ typechecker.Type, env *typechecker.TypeEnvironment, element bool) bool {
 	if !element {
 		if _, ok := typ.(*typechecker.StringType); ok {
-			return
+			return false
 		}
 		if array, ok := typ.(*typechecker.ArrayType); ok && (array.IsSlice || array.IsSpan) {
 			if !env.ContainsBorrowStorage(array.ElementType) {
-				return
+				return false
 			}
 		}
 	}
-	if !env.ContainsBorrowStorage(typ) {
+	return env.ContainsBorrowStorage(typ)
+}
+
+func (bc *BorrowChecker) checkAggregateType(origin ast.Node, typ typechecker.Type, env *typechecker.TypeEnvironment, element bool) {
+	if !aggregateCarriesBorrows(typ, env, element) {
 		return
 	}
 	d := bc.reportBorrow(origin, CodeBorrowEscape, "cannot store borrowed access in an aggregate without a proven destination lifetime")

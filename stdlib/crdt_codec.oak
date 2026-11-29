@@ -1,0 +1,875 @@
+// The canonical binary encoding of package crdt's states. Composed into the
+// package by source.go; see crdt.oak for the package contract and
+// docs/spec/106-crdt.md section 14 for the format, byte by byte.
+//
+// One format per state type, no options. Three properties, in this order:
+//
+// Canonical. The bytes are a function of the abstract state: replicas that
+// hold equal states produce equal bytes whatever their histories, and the
+// encoding never mentions where a record sits in memory. Sorted records are
+// written in their sort order, and a record that names another (a sequence
+// node's parent) names it by its position in that order.
+//
+// Total, validating decode. A `*_decode` accepts exactly the byte strings
+// some `*_encode` produces. Everything is checked before the first store:
+// the version and type bytes, every integer (truncated, over-long and
+// non-minimal forms are refused), every count, order, range and reference,
+// and that no byte follows the encoding. A decode never traps, on any input.
+// So decode(encode(s)) = s, encode(decode(b)) = b, and a decoded state
+// passes the type's `*_valid` function without the caller running it.
+//
+// Compact. Integers are unsigned LEB128 (package varint: Protocol Buffers
+// encoding, https://protobuf.dev/programming-guides/encoding/#varints, with
+// the one minimal form per value). A strictly increasing run is written as
+// gaps: the first element, then each difference from its predecessor minus
+// one, so that every gap is a legal one.
+//
+// Shapes. `*_encoded_size` is the exact length. `*_encode(dst, state…)`
+// writes at dst[0] and returns the length: Err(.Invalid) when the state is
+// not one the package's operations produce (the type's `*_valid` function;
+// Err(.ShapeMismatch) for a counter array of a length its type does not
+// have), Err(.Full) when `dst` is too short. `*_decode(state…, src)` reads the
+// whole of `src`: Err(.Invalid) when `src` is not an encoding of this type
+// (a property of the bytes alone), then Err(.ShapeMismatch) when it is one
+// for another replica count, then Err(.Full) when the destination is too
+// short. A call that returns an error has written nothing.
+//
+// Readers below pass a position `at` into `src`. Position 0 is the failed
+// reader: every real read is at 2 or later, after the header, and a read at
+// 0 fails again, so a walk checks for failure once, at its end.
+
+ENC_VERSION: u32 = 1
+ENC_GCOUNTER: u32 = 1
+ENC_PNCOUNTER: u32 = 2
+ENC_BCOUNTER: u32 = 3
+ENC_LWW: u32 = 4
+ENC_REG: u32 = 5
+ENC_GSET: u32 = 6
+ENC_LWWSET: u32 = 7
+ENC_DOTS: u32 = 8
+ENC_SEQ: u32 = 9
+ENC_HEAD: u32 = 2
+U32_MAX_U64: u64 = 4294967295
+
+// enc_open: the position after the header (version, type), or 0 when `src`
+// does not start with the header of type `tag`.
+enc_open: (src: []u8, tag: u32): u32 {
+  len(src) >= ENC_HEAD && u32(src[0]) == ENC_VERSION && u32(src[1]) == tag ? ENC_HEAD | u32(0)
+}
+
+// enc_get reads one canonical LEB128 u64 at `at`: the value and the position
+// after it, or position 0 when `at` is 0 or the integer is truncated or not
+// in its minimal form (varint.varint_decode). One byte is the common case.
+enc_get: (src: []u8, at: u32): varint.VarintValue {
+  at == u32(0) || at >= len(src) ? { varint.VarintValue { value: u64(0), next: u32(0) } } | {
+    lead: u32 = u32(src[at])
+    lead < u32(128) ? { varint.VarintValue { value: u64(lead), next: at + u32(1) } } | {
+      varint.varint_decode(src, at) ?
+        | .Ok(item) => item
+        | .Err(reason) => varint.VarintValue { value: u64(0), next: u32(0) }
+    }
+  }
+}
+
+// enc_put writes one LEB128 u64 at `at` and returns the position after it.
+// The caller has checked the whole encoding against len(dst).
+enc_put: (dst: [*]u8, at: u32, value: u64): u32 {
+  rest: u64 = value
+  i: u32 = at
+  while rest >= u64(128) {
+    dst[i] = u8_trunc_u64((rest & u64(127)) | u64(128))
+    rest = rest >> u64(7)
+    i = i + u32(1)
+  }
+  dst[i] = u8_trunc_u64(rest)
+  i + u32(1)
+}
+
+enc_size: (value: u64): u64 = u64(varint.varint_size(value))
+
+// enc_open_put writes the header and returns the position after it.
+enc_open_put: (dst: [*]u8, tag: u32): u32 {
+  dst[0] = u8_trunc_u32(ENC_VERSION)
+  dst[1] = u8_trunc_u32(tag)
+  ENC_HEAD
+}
+
+// enc_word reads the u64 stored little-endian in the eight bytes at `at`,
+// which the caller has checked lie inside `src`; enc_put_word writes one.
+enc_word: (src: []u8, at: u32): u64 {
+  value: u64 = 0
+  i: u32 = u32(8)
+  while i > u32(0) {
+    i = i - u32(1)
+    value = (value << u64(8)) | u64(u32(src[at + i]))
+  }
+  value
+}
+
+enc_put_word: (dst: [*]u8, at: u32, value: u64): u32 {
+  rest: u64 = value
+  i: u32 = 0
+  while i < u32(8) {
+    dst[at + i] = u8_trunc_u64(rest & u64(255))
+    rest = rest >> u64(8)
+    i = i + u32(1)
+  }
+  at + u32(8)
+}
+
+// ---------------------------------------------------------------------------
+// Word vectors: the G-Counter (and any version vector), the PN-Counter and
+// the bounded counter. The in-memory array is already canonical, so the
+// encoding is its direct image:
+//   version, type, n, word[0] … word[n-1]
+// with n the array length (the replica count for a G-Counter, twice it for a
+// PN-Counter, n*n + n for a bounded counter).
+// ---------------------------------------------------------------------------
+
+words_size: (state: []u64): u64 {
+  size: u64 = u64(ENC_HEAD) + enc_size(u64(len(state)))
+  i: u32 = 0
+  while i < len(state) {
+    size = size + enc_size(state[i])
+    i = i + u32(1)
+  }
+  size
+}
+
+words_put: (dst: [*]u8, tag: u32, state: []u64): u32 {
+  at: u32 = enc_put(dst, enc_open_put(dst, tag), u64(len(state)))
+  i: u32 = 0
+  while i < len(state) {
+    at = enc_put(dst, at, state[i])
+    i = i + u32(1)
+  }
+  at
+}
+
+words_encode: (dst: [*]u8, tag: u32, state: []u64): Result[u32, Error] {
+  words_size(state) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(words_put(dst, tag, state)) }
+}
+
+// words_shaped: `n` words are an array of the type `tag`.
+words_shaped: (tag: u32, n: u32): Bool {
+  tag == ENC_PNCOUNTER ? { n % u32(2) == u32(0) } | {
+    tag == ENC_BCOUNTER ? {
+      bcounter_shape(n) ?
+        | .Ok(actors) => true
+        | .Err(e) => false
+    } | { true }
+  }
+}
+
+// words_scan: the word count of the encoding `src`, or Err(.Invalid) when
+// `src` is not exactly one encoding of type `tag`. Writes nothing.
+words_scan: (src: []u8, tag: u32): Result[u32, Error] {
+  head: varint.VarintValue = enc_get(src, enc_open(src, tag))
+  at: u32 = head.next
+  i: u64 = 0
+  while at != u32(0) && i < head.value {
+    at = enc_get(src, at).next
+    i = i + u64(1)
+  }
+  at != u32(0) && at == len(src) && head.value <= U32_MAX_U64 && words_shaped(tag, u32_trunc_u64(head.value)) ? { .Ok(u32_trunc_u64(head.value)) } | { .Err(.Invalid) }
+}
+
+// words_fill stores the words of an encoding words_scan accepted with
+// len(state) words.
+words_fill: (state: [*]u64, src: []u8): () {
+  at: u32 = enc_get(src, ENC_HEAD).next
+  i: u32 = 0
+  while i < len(state) {
+    item: varint.VarintValue = enc_get(src, at)
+    state[i] = item.value
+    at = item.next
+    i = i + u32(1)
+  }
+}
+
+words_decode: (state: [*]u64, src: []u8, tag: u32): Result[u32, Error] {
+  words_scan(src, tag) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => n != len(state) ? { .Err(.ShapeMismatch) } | {
+      words_fill(state, src)
+      .Ok(n)
+    }
+}
+
+// gcounter_encoded_size, gcounter_encode, gcounter_decode: a G-Counter, or
+// any version vector. Decoding returns the word count; Err(.ShapeMismatch)
+// when the encoding holds another number of words than `state`.
+pub gcounter_encoded_size: (state: []u64): u64 = words_size(state)
+
+pub gcounter_encode: (dst: [*]u8, state: []u64): Result[u32, Error] = words_encode(dst, ENC_GCOUNTER, state)
+
+pub gcounter_decode: (state: [*]u64, src: []u8): Result[u32, Error] = words_decode(state, src, ENC_GCOUNTER)
+
+// The PN-Counter: Err(.ShapeMismatch) for an array of odd length; an
+// encoding of an odd number of words is Err(.Invalid).
+pub pncounter_encoded_size: (state: []u64): Result[u64, Error] {
+  words_shaped(ENC_PNCOUNTER, len(state)) ? { .Ok(words_size(state)) } | { .Err(.ShapeMismatch) }
+}
+
+pub pncounter_encode: (dst: [*]u8, state: []u64): Result[u32, Error] {
+  words_shaped(ENC_PNCOUNTER, len(state)) ? { words_encode(dst, ENC_PNCOUNTER, state) } | { .Err(.ShapeMismatch) }
+}
+
+pub pncounter_decode: (state: [*]u64, src: []u8): Result[u32, Error] = words_decode(state, src, ENC_PNCOUNTER)
+
+// The bounded counter: Err(.ShapeMismatch) for an array whose length is not
+// n*n + n; an encoding of such a number of words is Err(.Invalid).
+pub bcounter_encoded_size: (state: []u64): Result[u64, Error] {
+  words_shaped(ENC_BCOUNTER, len(state)) ? { .Ok(words_size(state)) } | { .Err(.ShapeMismatch) }
+}
+
+pub bcounter_encode: (dst: [*]u8, state: []u64): Result[u32, Error] {
+  words_shaped(ENC_BCOUNTER, len(state)) ? { words_encode(dst, ENC_BCOUNTER, state) } | { .Err(.ShapeMismatch) }
+}
+
+pub bcounter_decode: (state: [*]u64, src: []u8): Result[u32, Error] = words_decode(state, src, ENC_BCOUNTER)
+
+// ---------------------------------------------------------------------------
+// Registers. An LWW register is its three fields; a max or min register (or
+// a hybrid logical clock) is one word:
+//   version, type, ts, actor, value          lww_*
+//   version, type, value                     reg_*
+// ---------------------------------------------------------------------------
+
+pub lww_encoded_size: (state: Lww): u64 = u64(ENC_HEAD) + enc_size(state.ts) + enc_size(state.actor) + enc_size(state.value)
+
+pub lww_encode: (dst: [*]u8, state: Lww): Result[u32, Error] {
+  lww_encoded_size(state) > u64(len(dst)) ? { .Err(.Full) } | {
+    at: u32 = enc_put(dst, enc_open_put(dst, ENC_LWW), state.ts)
+    at = enc_put(dst, at, state.actor)
+    .Ok(enc_put(dst, at, state.value))
+  }
+}
+
+pub lww_decode: (src: []u8): Result[Lww, Error] {
+  ts: varint.VarintValue = enc_get(src, enc_open(src, ENC_LWW))
+  actor: varint.VarintValue = enc_get(src, ts.next)
+  value: varint.VarintValue = enc_get(src, actor.next)
+  value.next != u32(0) && value.next == len(src) ? { .Ok(Lww { ts: ts.value, actor: actor.value, value: value.value }) } | { .Err(.Invalid) }
+}
+
+pub reg_encoded_size: (value: u64): u64 = u64(ENC_HEAD) + enc_size(value)
+
+pub reg_encode: (dst: [*]u8, value: u64): Result[u32, Error] {
+  reg_encoded_size(value) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(enc_put(dst, enc_open_put(dst, ENC_REG), value)) }
+}
+
+pub reg_decode: (src: []u8): Result[u64, Error] {
+  value: varint.VarintValue = enc_get(src, enc_open(src, ENC_REG))
+  value.next != u32(0) && value.next == len(src) ? { .Ok(value.value) } | { .Err(.Invalid) }
+}
+
+// ---------------------------------------------------------------------------
+// G-Set. The sorted array is canonical; the encoding is its image in gaps:
+//   version, type, count, item[0], item[1] - item[0] - 1, …
+// A 2P-Set is two G-Sets (its added and its removed set) and is encoded as
+// the two of them.
+// ---------------------------------------------------------------------------
+
+gset_size: (items: []u64): u64 {
+  size: u64 = u64(ENC_HEAD) + enc_size(u64(len(items)))
+  i: u32 = 0
+  while i < len(items) {
+    size = size + enc_size(i == u32(0) ? items[i] | items[i] - items[i - u32(1)] - u64(1))
+    i = i + u32(1)
+  }
+  size
+}
+
+gset_put: (dst: [*]u8, items: []u64): u32 {
+  at: u32 = enc_put(dst, enc_open_put(dst, ENC_GSET), u64(len(items)))
+  i: u32 = 0
+  while i < len(items) {
+    at = enc_put(dst, at, i == u32(0) ? items[i] | items[i] - items[i - u32(1)] - u64(1))
+    i = i + u32(1)
+  }
+  at
+}
+
+// gset_encoded_size: Err(.Invalid) unless gset_valid(items).
+pub gset_encoded_size: (items: []u64): Result[u64, Error] {
+  gset_valid(items) ? { .Ok(gset_size(items)) } | { .Err(.Invalid) }
+}
+
+pub gset_encode: (dst: [*]u8, items: []u64): Result[u32, Error] {
+  !gset_valid(items) ? { .Err(.Invalid) } | {
+    gset_size(items) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(gset_put(dst, items)) }
+  }
+}
+
+// gap_fits: `prev + gap + 1`, the element after `prev`, does not pass
+// 2^64 - 1.
+gap_fits: (prev: u64, gap: u64): Bool = prev != U64_MAX && gap <= U64_MAX - prev - u64(1)
+
+// gset_scan: the element count of the encoding `src`, or Err(.Invalid).
+// Each element costs at least one byte, so the count is below 2^32.
+gset_scan: (src: []u8): Result[u32, Error] {
+  head: varint.VarintValue = enc_get(src, enc_open(src, ENC_GSET))
+  at: u32 = head.next
+  ok: Bool = true
+  prev: u64 = 0
+  i: u64 = 0
+  while ok && at != u32(0) && i < head.value {
+    item: varint.VarintValue = enc_get(src, at)
+    ok = i == u64(0) || gap_fits(prev, item.value)
+    prev = i == u64(0) ? item.value | prev + item.value + u64(1)
+    at = item.next
+    i = i + u64(1)
+  }
+  ok && at != u32(0) && at == len(src) ? { .Ok(u32_trunc_u64(head.value)) } | { .Err(.Invalid) }
+}
+
+gset_fill: (items: [*]u64, src: []u8, count: u32): () {
+  at: u32 = enc_get(src, ENC_HEAD).next
+  prev: u64 = 0
+  i: u32 = 0
+  while i < count {
+    item: varint.VarintValue = enc_get(src, at)
+    prev = i == u32(0) ? item.value | prev + item.value + u64(1)
+    items[i] = prev
+    at = item.next
+    i = i + u32(1)
+  }
+}
+
+// gset_decode writes the set to items[0:count] and returns count.
+pub gset_decode: (items: [*]u64, src: []u8): Result[u32, Error] {
+  gset_scan(src) ?
+    | .Err(e) => .Err(e)
+    | .Ok(count) => count > len(items) ? { .Err(.Full) } | {
+      gset_fill(items, src, count)
+      .Ok(count)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LWW-Element-Set: the sorted records, keys in gaps, both timestamps whole:
+//   version, type, count, then per element: key gap, add, rm
+// ---------------------------------------------------------------------------
+
+lwwset_size: (items: []LwwElem): u64 {
+  size: u64 = u64(ENC_HEAD) + enc_size(u64(len(items)))
+  i: u32 = 0
+  while i < len(items) {
+    size = size + enc_size(i == u32(0) ? items[i].key | items[i].key - items[i - u32(1)].key - u64(1)) + enc_size(items[i].add) + enc_size(items[i].rm)
+    i = i + u32(1)
+  }
+  size
+}
+
+lwwset_put: (dst: [*]u8, items: []LwwElem): u32 {
+  at: u32 = enc_put(dst, enc_open_put(dst, ENC_LWWSET), u64(len(items)))
+  i: u32 = 0
+  while i < len(items) {
+    at = enc_put(dst, at, i == u32(0) ? items[i].key | items[i].key - items[i - u32(1)].key - u64(1))
+    at = enc_put(dst, at, items[i].add)
+    at = enc_put(dst, at, items[i].rm)
+    i = i + u32(1)
+  }
+  at
+}
+
+// lwwset_encoded_size: Err(.Invalid) unless lwwset_valid(items).
+pub lwwset_encoded_size: (items: []LwwElem): Result[u64, Error] {
+  lwwset_valid(items) ? { .Ok(lwwset_size(items)) } | { .Err(.Invalid) }
+}
+
+pub lwwset_encode: (dst: [*]u8, items: []LwwElem): Result[u32, Error] {
+  !lwwset_valid(items) ? { .Err(.Invalid) } | {
+    lwwset_size(items) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(lwwset_put(dst, items)) }
+  }
+}
+
+// lwwset_scan: the element count of the encoding `src`, or Err(.Invalid):
+// as gset_scan, and no element with both timestamps zero.
+lwwset_scan: (src: []u8): Result[u32, Error] {
+  head: varint.VarintValue = enc_get(src, enc_open(src, ENC_LWWSET))
+  at: u32 = head.next
+  ok: Bool = true
+  prev: u64 = 0
+  i: u64 = 0
+  while ok && at != u32(0) && i < head.value {
+    key: varint.VarintValue = enc_get(src, at)
+    add: varint.VarintValue = enc_get(src, key.next)
+    rm: varint.VarintValue = enc_get(src, add.next)
+    ok = (i == u64(0) || gap_fits(prev, key.value)) && (add.value != u64(0) || rm.value != u64(0))
+    prev = i == u64(0) ? key.value | prev + key.value + u64(1)
+    at = rm.next
+    i = i + u64(1)
+  }
+  ok && at != u32(0) && at == len(src) ? { .Ok(u32_trunc_u64(head.value)) } | { .Err(.Invalid) }
+}
+
+lwwset_fill: (items: [*]LwwElem, src: []u8, count: u32): () {
+  at: u32 = enc_get(src, ENC_HEAD).next
+  prev: u64 = 0
+  i: u32 = 0
+  while i < count {
+    key: varint.VarintValue = enc_get(src, at)
+    add: varint.VarintValue = enc_get(src, key.next)
+    rm: varint.VarintValue = enc_get(src, add.next)
+    prev = i == u32(0) ? key.value | prev + key.value + u64(1)
+    items[i] = LwwElem { key: prev, add: add.value, rm: rm.value }
+    at = rm.next
+    i = i + u32(1)
+  }
+}
+
+// lwwset_decode writes the set to items[0:count] and returns count.
+pub lwwset_decode: (items: [*]LwwElem, src: []u8): Result[u32, Error] {
+  lwwset_scan(src) ?
+    | .Err(e) => .Err(e)
+    | .Ok(count) => count > len(items) ? { .Err(.Full) } | {
+      lwwset_fill(items, src, count)
+      .Ok(count)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The dot store: the add-wins and remove-wins sets, the multi-value
+// register, the flags and the observed-remove map. The sorted entries and
+// the compact context are canonical, and the encoding is their image:
+//   version, type, n, cloud count, entry count
+//   vector: n words, each eight bytes little-endian
+//   cloud:  cloud count dots, each eight bytes little-endian, increasing
+//   then per entry: key - previous key, the dot's actor, the dot's seq
+// The vector and the cloud are fixed-width so that the decoder can read any
+// word of them in place: an entry's dot must be in the context, and the
+// entries are sorted by key, not by actor. The check runs over the source
+// bytes, before anything is stored, with no scratch.
+// ---------------------------------------------------------------------------
+
+DOTS_WORD: u32 = 8
+
+dots_size: (entries: []Dotted, vv: []u64, cloud: []u64): u64 {
+  size: u64 = u64(ENC_HEAD) + enc_size(u64(len(vv))) + enc_size(u64(len(cloud))) + enc_size(u64(len(entries)))
+  size = size + u64(DOTS_WORD) * (u64(len(vv)) + u64(len(cloud)))
+  i: u32 = 0
+  while i < len(entries) {
+    size = size + enc_size(i == u32(0) ? entries[i].key | entries[i].key - entries[i - u32(1)].key)
+    size = size + enc_size(u64(dot_actor(entries[i].dot))) + enc_size(dot_seq(entries[i].dot))
+    i = i + u32(1)
+  }
+  size
+}
+
+dots_put: (dst: [*]u8, entries: []Dotted, vv: []u64, cloud: []u64): u32 {
+  at: u32 = enc_put(dst, enc_open_put(dst, ENC_DOTS), u64(len(vv)))
+  at = enc_put(dst, at, u64(len(cloud)))
+  at = enc_put(dst, at, u64(len(entries)))
+  i: u32 = 0
+  while i < len(vv) {
+    at = enc_put_word(dst, at, vv[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(cloud) {
+    at = enc_put_word(dst, at, cloud[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(entries) {
+    at = enc_put(dst, at, i == u32(0) ? entries[i].key | entries[i].key - entries[i - u32(1)].key)
+    at = enc_put(dst, at, u64(dot_actor(entries[i].dot)))
+    at = enc_put(dst, at, dot_seq(entries[i].dot))
+    i = i + u32(1)
+  }
+  at
+}
+
+// dots_encoded_size: Err(.Invalid) unless dots_valid(entries, vv, cloud).
+pub dots_encoded_size: (entries: []Dotted, vv: []u64, cloud: []u64): Result[u64, Error] {
+  dots_valid(entries, vv, cloud) ? { .Ok(dots_size(entries, vv, cloud)) } | { .Err(.Invalid) }
+}
+
+// dots_encode writes the state (entries, vv, cloud): the live prefixes, as
+// views.
+pub dots_encode: (dst: [*]u8, entries: []Dotted, vv: []u64, cloud: []u64): Result[u32, Error] {
+  !dots_valid(entries, vv, cloud) ? { .Err(.Invalid) } | {
+    dots_size(entries, vv, cloud) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(dots_put(dst, entries, vv, cloud)) }
+  }
+}
+
+// DotsHead: the three counts of an encoded dot store and the position of
+// its vector (0: the header did not read).
+DotsHead: type = struct { actors: u32, cloud: u32, count: u32, at: u32 }
+
+// dots_head reads the counts and checks that the two fixed-width columns
+// lie inside `src`. The sum is taken in u64 after each count is bounded by
+// the input length, so it cannot wrap.
+dots_head: (src: []u8): DotsHead {
+  actors: varint.VarintValue = enc_get(src, enc_open(src, ENC_DOTS))
+  cloud: varint.VarintValue = enc_get(src, actors.next)
+  count: varint.VarintValue = enc_get(src, cloud.next)
+  bounded: Bool = count.next != u32(0) && actors.value <= u64(DOT_ACTOR_LIMIT) && cloud.value <= u64(len(src)) && count.value <= u64(len(src))
+  columns: u64 = bounded ? u64(DOTS_WORD) * (actors.value + cloud.value) | u64(0)
+  bounded && columns <= u64(len(src) - count.next) ? {
+    DotsHead { actors: u32_trunc_u64(actors.value), cloud: u32_trunc_u64(cloud.value), count: u32_trunc_u64(count.value), at: count.next }
+  } | {
+    DotsHead { actors: u32(0), cloud: u32(0), count: u32(0), at: u32(0) }
+  }
+}
+
+// dots_seen is ctx_contains over the encoded context: the dot, whose actor
+// is below head.actors, is covered by the vector or listed in the cloud.
+dots_seen: (src: []u8, head: DotsHead, dot: u64): Bool {
+  dot_seq(dot) <= enc_word(src, head.at + DOTS_WORD * dot_actor(dot)) ? { true } | {
+    base: u32 = head.at + DOTS_WORD * head.actors
+    lo: u32 = 0
+    hi: u32 = head.cloud
+    while lo < hi {
+      mid: u32 = lo + (hi - lo) / u32(2)
+      enc_word(src, base + DOTS_WORD * mid) < dot ? { lo = mid + u32(1) } | { hi = mid }
+    }
+    lo < head.cloud && enc_word(src, base + DOTS_WORD * lo) == dot
+  }
+}
+
+// dots_scan: the header of the encoding `src`, or Err(.Invalid). The checks
+// are those of dots_valid, made on the bytes: vector words within 48 bits;
+// the cloud strictly increasing, its actors in range, no dot covered by or
+// adjacent to the vector; every entry a real dot of an actor in range,
+// inside the context, the entries strictly increasing by (key, dot).
+dots_scan: (src: []u8): Result[DotsHead, Error] {
+  head: DotsHead = dots_head(src)
+  head.at == u32(0) ? { .Err(.Invalid) } | {
+    base: u32 = head.at + DOTS_WORD * head.actors
+    ok: Bool = true
+    i: u32 = 0
+    while ok && i < head.actors {
+      ok = enc_word(src, head.at + DOTS_WORD * i) <= DOT_SEQ_MAX
+      i = i + u32(1)
+    }
+    below: u64 = 0
+    i = u32(0)
+    while ok && i < head.cloud {
+      d: u64 = enc_word(src, base + DOTS_WORD * i)
+      ok = dot_actor(d) < head.actors && (i == u32(0) || below < d)
+      ok = ok && dot_seq(d) > enc_word(src, head.at + DOTS_WORD * dot_actor(d)) + u64(1)
+      below = d
+      i = i + u32(1)
+    }
+    at: u32 = base + DOTS_WORD * head.cloud
+    key: u64 = 0
+    last: u64 = 0
+    i = u32(0)
+    while ok && at != u32(0) && i < head.count {
+      delta: varint.VarintValue = enc_get(src, at)
+      actor: varint.VarintValue = enc_get(src, delta.next)
+      seq: varint.VarintValue = enc_get(src, actor.next)
+      at = seq.next
+      ok = delta.value <= U64_MAX - key && actor.value < u64(head.actors) && seq.value != u64(0) && seq.value <= DOT_SEQ_MAX
+      ok ? {
+        dot: u64 = dot_pack(u32_trunc_u64(actor.value), seq.value)
+        ok = (i == u32(0) || delta.value != u64(0) || last < dot) && dots_seen(src, head, dot)
+        key = key + delta.value
+        last = dot
+      }
+      i = i + u32(1)
+    }
+    ok && at == len(src) ? { .Ok(head) } | { .Err(.Invalid) }
+  }
+}
+
+// dots_fill stores an encoding dots_scan accepted into storage that holds it.
+dots_fill: (entries: [*]Dotted, vv: [*]u64, cloud: [*]u64, src: []u8, head: DotsHead): () {
+  base: u32 = head.at + DOTS_WORD * head.actors
+  i: u32 = 0
+  while i < head.actors {
+    vv[i] = enc_word(src, head.at + DOTS_WORD * i)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < head.cloud {
+    cloud[i] = enc_word(src, base + DOTS_WORD * i)
+    i = i + u32(1)
+  }
+  at: u32 = base + DOTS_WORD * head.cloud
+  key: u64 = 0
+  i = u32(0)
+  while i < head.count {
+    delta: varint.VarintValue = enc_get(src, at)
+    actor: varint.VarintValue = enc_get(src, delta.next)
+    seq: varint.VarintValue = enc_get(src, actor.next)
+    key = key + delta.value
+    entries[i] = Dotted { key: key, dot: dot_pack(u32_trunc_u64(actor.value), seq.value) }
+    at = seq.next
+    i = i + u32(1)
+  }
+}
+
+// dots_decode writes the entries to entries[0:count], the vector to `vv`
+// and the cloud to cloud[0:cloud count], and returns the two counts.
+// Err(.ShapeMismatch) when the encoding is for another replica count than
+// len(vv); Err(.Full) when the entries or the cloud do not fit.
+pub dots_decode: (entries: [*]Dotted, vv: [*]u64, cloud: [*]u64, src: []u8): Result[DotSize, Error] {
+  dots_scan(src) ?
+    | .Err(e) => .Err(e)
+    | .Ok(head) => head.actors != len(vv) ? { .Err(.ShapeMismatch) } | {
+      head.count > len(entries) || head.cloud > len(cloud) ? { .Err(.Full) } | {
+        dots_fill(entries, vv, cloud, src, head)
+        .Ok(DotSize { count: head.count, cloud: head.cloud })
+      }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sequence. The canonical state is the nodes in increasing id order with
+// the vector; the encoding is defined on that order and on nothing else, so
+// it does not change if the nodes are stored in another order in memory.
+// The rank of a node is its position in the id order, from 0.
+//   version, type, n, count
+//   then for each actor 0 … n-1, in order:
+//     the actor's vector word, the number of its nodes,
+//     then per node, in increasing sequence number:
+//       link      16 * ref(parent) + 8 * [origin follows] + 4 * [gap follows]
+//                 + flags (bit 0 right child, bit 1 deleted)
+//       gap       when the sequence number is not the previous one of the
+//                 actor plus one (the previous is 0 at first): the
+//                 difference minus two
+//       origin    when the node is a right child with a right origin:
+//                 ref(right origin) minus one
+//       value
+// ref(x) for a node of rank i: 0 when x is absent (the root as a parent, no
+// right origin); 2d - 1 when x is the node of rank i - d; 2d when x is the
+// node of rank i + d (d >= 1). A left child's right origin is its parent
+// and is not written.
+//
+// Ids are not written: the actor is the block and the sequence number the
+// running sum, so ids are strictly increasing by construction. A parent or
+// right origin is a rank, so that "the node is present" is a range check on
+// one integer, made before anything is stored. The rules of seq_valid that
+// compare a node with its parent or right origin (created earlier when by
+// the same actor) are range checks too: a higher rank is another actor's
+// exactly when it is past the end of this block. The two "follows" bits
+// keep the common node short: in typed text each node is the right child of
+// the one before it, with the next sequence number and no right origin,
+// which is the single link byte 17 and the value.
+// ---------------------------------------------------------------------------
+
+SEQ_ENC_GAP: u64 = 4
+SEQ_ENC_ORIGIN: u64 = 8
+
+// seq_ref: ref(id) for the node at rank i of a valid state.
+seq_ref: (nodes: []SeqNode, i: u32, id: u64): u64 {
+  id == u64(0) ? { u64(0) } | {
+    r: u32 = i != u32(0) && nodes[i - u32(1)].id == id ? i - u32(1) | seq_find(nodes, id)
+    r < i ? u64(i - r) * u64(2) - u64(1) | u64(r - i) * u64(2)
+  }
+}
+
+// seq_has_origin: the node's right origin is written.
+seq_has_origin: (node: SeqNode): Bool = seq_is_right(node) && node.right != u64(0)
+
+// seq_link: the link of the node at rank i, whose sequence number is `skip`
+// past the one after its predecessor's.
+seq_link: (nodes: []SeqNode, i: u32, skip: u64): u64 {
+  seq_ref(nodes, i, nodes[i].parent) * u64(16) + (seq_has_origin(nodes[i]) ? SEQ_ENC_ORIGIN | u64(0)) + (skip != u64(0) ? SEQ_ENC_GAP | u64(0)) + (nodes[i].flags & SEQ_FLAGS)
+}
+
+// seq_block_end: the end of the run of nodes of `actor` that starts at `from`.
+seq_block_end: (nodes: []SeqNode, from: u32, actor: u32): u32 {
+  end: u32 = from
+  while end < len(nodes) && dot_actor(nodes[end].id) == actor {
+    end = end + u32(1)
+  }
+  end
+}
+
+// seq_size and seq_put walk a state seq_valid accepted.
+seq_size: (nodes: []SeqNode, vv: []u64): u64 {
+  size: u64 = u64(ENC_HEAD) + enc_size(u64(len(vv))) + enc_size(u64(len(nodes)))
+  i: u32 = 0
+  actor: u32 = 0
+  while actor < len(vv) {
+    end: u32 = seq_block_end(nodes, i, actor)
+    size = size + enc_size(vv[actor]) + enc_size(u64(end - i))
+    prev: u64 = 0
+    while i < end {
+      seq: u64 = dot_seq(nodes[i].id)
+      skip: u64 = seq - prev - u64(1)
+      size = size + enc_size(seq_link(nodes, i, skip)) + enc_size(nodes[i].value)
+      skip != u64(0) ? { size = size + enc_size(skip - u64(1)) }
+      seq_has_origin(nodes[i]) ? { size = size + enc_size(seq_ref(nodes, i, nodes[i].right) - u64(1)) }
+      prev = seq
+      i = i + u32(1)
+    }
+    actor = actor + u32(1)
+  }
+  size
+}
+
+seq_put: (dst: [*]u8, nodes: []SeqNode, vv: []u64): u32 {
+  at: u32 = enc_put(dst, enc_open_put(dst, ENC_SEQ), u64(len(vv)))
+  at = enc_put(dst, at, u64(len(nodes)))
+  i: u32 = 0
+  actor: u32 = 0
+  while actor < len(vv) {
+    end: u32 = seq_block_end(nodes, i, actor)
+    at = enc_put(dst, at, vv[actor])
+    at = enc_put(dst, at, u64(end - i))
+    prev: u64 = 0
+    while i < end {
+      seq: u64 = dot_seq(nodes[i].id)
+      skip: u64 = seq - prev - u64(1)
+      at = enc_put(dst, at, seq_link(nodes, i, skip))
+      skip != u64(0) ? { at = enc_put(dst, at, skip - u64(1)) }
+      seq_has_origin(nodes[i]) ? { at = enc_put(dst, at, seq_ref(nodes, i, nodes[i].right) - u64(1)) }
+      at = enc_put(dst, at, nodes[i].value)
+      prev = seq
+      i = i + u32(1)
+    }
+    actor = actor + u32(1)
+  }
+  at
+}
+
+// seq_encoded_size: Err(.Invalid) unless seq_valid(nodes, vv).
+pub seq_encoded_size: (nodes: []SeqNode, vv: []u64): Result[u64, Error] {
+  seq_valid(nodes, vv) ? { .Ok(seq_size(nodes, vv)) } | { .Err(.Invalid) }
+}
+
+// seq_encode writes the state (nodes, vv). The index is derived and is not
+// part of it.
+pub seq_encode: (dst: [*]u8, nodes: []SeqNode, vv: []u64): Result[u32, Error] {
+  !seq_valid(nodes, vv) ? { .Err(.Invalid) } | {
+    seq_size(nodes, vv) > u64(len(dst)) ? { .Err(.Full) } | { .Ok(seq_put(dst, nodes, vv)) }
+  }
+}
+
+// SeqHead: the replica count and the node count of an encoded sequence.
+SeqHead: type = struct { actors: u32, count: u32 }
+
+// SeqRow: one node as it is encoded. `skip` and `origin` are the decoded
+// fields (0 when absent), `origin` being ref(right origin); `next` is the
+// position after the row, 0 when it did not read or a field does not fit
+// its width.
+SeqRow: type = struct { link: u64, skip: u64, origin: u64, value: u64, next: u32 }
+
+// seq_row reads the row at `at`. A written gap or origin is at most
+// 2^64 - 2, so that the field it stands for does not wrap.
+seq_row: (src: []u8, at: u32): SeqRow {
+  link: varint.VarintValue = enc_get(src, at)
+  gap: varint.VarintValue = (link.value & SEQ_ENC_GAP) != u64(0) ? enc_get(src, link.next) | varint.VarintValue { value: u64(0), next: link.next }
+  origin: varint.VarintValue = (link.value & SEQ_ENC_ORIGIN) != u64(0) ? enc_get(src, gap.next) | varint.VarintValue { value: u64(0), next: gap.next }
+  value: varint.VarintValue = enc_get(src, origin.next)
+  fits: Bool = gap.value != U64_MAX && origin.value != U64_MAX
+  skip: u64 = (link.value & SEQ_ENC_GAP) != u64(0) ? gap.value + u64(1) | u64(0)
+  code: u64 = (link.value & SEQ_ENC_ORIGIN) != u64(0) ? origin.value + u64(1) | u64(0)
+  SeqRow { link: link.value, skip: skip, origin: code, value: value.value, next: fits ? value.next | u32(0) }
+}
+
+// seq_ref_ok: `code` is 0 or names a node other than the one at `rank` that
+// a node of this block may name: any earlier rank, or a rank at or past
+// `end`, the end of the block, and below `total`. rank < end <= total.
+seq_ref_ok: (code: u64, rank: u64, end: u64, total: u64): Bool {
+  code == u64(0) ? { true } | {
+    d: u64 = code / u64(2)
+    (code & u64(1)) != u64(0) ? { d < rank } | { d >= end - rank && d < total - rank }
+  }
+}
+
+// seq_scan: the header of the encoding `src`, or Err(.Invalid). The checks
+// are those of seq_valid, made on the bytes: at most 65536 actors and
+// 2^31 - 1 nodes; vector words within 48 bits; the block sizes summing to
+// the node count; every sequence number at least 1 and at most its actor's
+// vector word; every parent and right origin present, not the node itself,
+// and of an earlier sequence number when of the same actor; a child of the
+// root a right child; a right origin written only for a right child, and
+// then another node than its parent.
+seq_scan: (src: []u8): Result[SeqHead, Error] {
+  actors: varint.VarintValue = enc_get(src, enc_open(src, ENC_SEQ))
+  total: varint.VarintValue = enc_get(src, actors.next)
+  at: u32 = total.next
+  ok: Bool = actors.value <= u64(DOT_ACTOR_LIMIT) && total.value <= u64(SEQ_SLOT)
+  rank: u64 = 0
+  actor: u64 = 0
+  while ok && at != u32(0) && actor < actors.value {
+    word: varint.VarintValue = enc_get(src, at)
+    block: varint.VarintValue = enc_get(src, word.next)
+    at = block.next
+    ok = word.value <= DOT_SEQ_MAX && block.value <= total.value - rank
+    end: u64 = rank + block.value
+    seq: u64 = 0
+    while ok && at != u32(0) && rank < end {
+      row: SeqRow = seq_row(src, at)
+      at = row.next
+      parent: u64 = row.link >> u64(4)
+      // seq <= word here, so the room does not wrap; the node's sequence
+      // number is seq + 1 + skip.
+      room: u64 = word.value - seq
+      ok = row.skip < room && seq_ref_ok(parent, rank, end, total.value)
+      ok = ok && ((row.link & SEQ_RIGHT) != u64(0) ? (row.origin == u64(0) || (row.origin != parent && seq_ref_ok(row.origin, rank, end, total.value))) | (parent != u64(0) && row.origin == u64(0)))
+      seq = seq + row.skip + u64(1)
+      rank = rank + u64(1)
+    }
+    actor = actor + u64(1)
+  }
+  ok && at != u32(0) && at == len(src) && rank == total.value ? {
+    .Ok(SeqHead { actors: u32_trunc_u64(actors.value), count: u32_trunc_u64(total.value) })
+  } | { .Err(.Invalid) }
+}
+
+// seq_unref: one more than the rank ref `code` names from `rank`, or 0.
+seq_unref: (code: u64, rank: u32): u64 {
+  code == u64(0) ? { u64(0) } | {
+    (code & u64(1)) != u64(0) ? u64(rank) - code / u64(2) | u64(rank) + code / u64(2) + u64(1)
+  }
+}
+
+// seq_fill stores an encoding seq_scan accepted into storage that holds it.
+// The first pass stores every node with its parent and right origin as
+// ranks plus one; the second replaces them by the ids at those ranks, which
+// are all stored by then.
+seq_fill: (nodes: [*]SeqNode, vv: [*]u64, src: []u8, head: SeqHead): () {
+  at: u32 = enc_get(src, enc_get(src, ENC_HEAD).next).next
+  rank: u32 = 0
+  actor: u32 = 0
+  while actor < head.actors {
+    word: varint.VarintValue = enc_get(src, at)
+    block: varint.VarintValue = enc_get(src, word.next)
+    at = block.next
+    vv[actor] = word.value
+    end: u32 = rank + u32_trunc_u64(block.value)
+    seq: u64 = 0
+    while rank < end {
+      row: SeqRow = seq_row(src, at)
+      at = row.next
+      seq = seq + row.skip + u64(1)
+      parent: u64 = seq_unref(row.link >> u64(4), rank)
+      nodes[rank] = SeqNode { id: dot_pack(actor, seq), parent: parent, right: (row.link & SEQ_RIGHT) != u64(0) ? seq_unref(row.origin, rank) | parent, value: row.value, flags: (row.link & SEQ_FLAGS) }
+      rank = rank + u32(1)
+    }
+    actor = actor + u32(1)
+  }
+  i: u32 = 0
+  while i < head.count {
+    parent: u64 = nodes[i].parent
+    right: u64 = nodes[i].right
+    nodes[i].parent = parent == u64(0) ? u64(0) | nodes[u32_trunc_u64(parent - u64(1))].id
+    nodes[i].right = right == u64(0) ? u64(0) | nodes[u32_trunc_u64(right - u64(1))].id
+    i = i + u32(1)
+  }
+}
+
+// seq_decode writes the nodes to nodes[0:count] and the vector to `vv`, and
+// returns count. The index is not written: rebuild it with seq_index, which
+// also refuses a forged state whose parent links form a cycle (seq_valid,
+// and so this decoder, does not walk the tree). Err(.ShapeMismatch) when
+// the encoding is for another replica count than len(vv); Err(.Full) when
+// the nodes do not fit.
+pub seq_decode: (nodes: [*]SeqNode, vv: [*]u64, src: []u8): Result[u32, Error] {
+  seq_scan(src) ?
+    | .Err(e) => .Err(e)
+    | .Ok(head) => head.actors != len(vv) ? { .Err(.ShapeMismatch) } | {
+      head.count > len(nodes) ? { .Err(.Full) } | {
+        seq_fill(nodes, vv, src, head)
+        .Ok(head.count)
+      }
+    }
+}

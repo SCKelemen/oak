@@ -443,9 +443,13 @@ benchmarks time one million Oak endpoint joins and compare compiled Oak with
 Go on CIDR membership. `bench-udp` compares Oak and Go on 20,000 four-byte
 UDP exchanges per sample and includes a C reference on POSIX. It measures individual sends
 and receives on one socket, 16-packet bursts, and requests to a separate Go
-echo server using both addressed and connected sockets. Each sample includes process
-startup. The clients rotate order over five timed samples. The native benchmarks
-report Go heap allocations per exchange. `fuzz-net` also varies UDP payloads and
+echo server using both addressed and connected sockets. A connected burst sends
+16 datagrams before reading the replies. Each sample includes process
+startup. The clients rotate order over five timed samples. On Linux the runner
+also reports client CPU time and voluntary context switches per exchange. To
+repeat a run on two available CPUs, use `taskset -c 2,3 make -C lib/net bench-udp`
+with CPU numbers from your machine. The native benchmarks report Go heap
+allocations per exchange. `fuzz-net` also varies UDP payloads and
 receive capacities and checks the next datagram after each read.
 
 ## API influences
@@ -483,11 +487,19 @@ The model covers one request with a reader and two competing terminal operations
 
 The UDP model has two readers and two writers sharing a socket. TLC checks
 exclusive access in each direction and verifies that an active operation keeps
-its deadline when a queued caller expires and when a readiness check ends. On Darwin the reader uses the socket's queued datagram
+its deadline through the optional kernel wait, the fallback read, and expiry
+of a queued caller. Four negative controls exercise these invariants. On Darwin the reader uses the socket's queued datagram
 count to drain a burst. When the queue is empty and at least a millisecond
 remains, it can wait up to one millisecond in the kernel before continuing
 through Go's network poller. The Go tests cover the remaining time budget,
 late arrival, an idle socket closing, and queued empty and oversized packets.
 [Darwin socket options](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/socket.h) · [Darwin receive tests](native/udp_wait_darwin_test.go) · [UDP deadline model](formal/UDPDeadlines.tla) · [Native UDP tests](native/udp_test.go)
+
+On Linux, `udp.receive` on a dialed socket first tries a nonblocking read.
+A queued packet completes immediately. If the read would block and at least a
+millisecond remains, the calling thread requests a one-millisecond kernel
+wait, then resumes the ordinary socket read
+with the original deadline. The Linux tests exercise close, expiry and late
+delivery at that handoff. [Go descriptor access](https://pkg.go.dev/syscall#RawConn) · [Linux receive tests](native/udp_wait_linux_test.go)
 
 The regex model starts with one compiled pattern and permits a second compilation, repeated closes and two readers. Each lookup retains the identity it observed, and each reader eventually finishes under weak fairness. The native race test pauses readers after the registry lookup, closes the original handle, and checks the retained expressions and subsequent public ABI calls. The mutation suite checks that deleting the close operation or returning the wrong match offset fails these tests. [Handle model](formal/RegexHandles.tla) · [Native simulation](native/regex_test.go)
