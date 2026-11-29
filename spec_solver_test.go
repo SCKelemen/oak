@@ -223,3 +223,45 @@ above_limit: theorem (b: u8) { four(u8(244), u8(144), b, u8(128)) }`
 		}
 	}
 }
+
+func TestOakSolverGuardedCallFrames(t *testing.T) {
+	file := filepath.Join("prove", "testdata", "guarded-call-frames.oak")
+	source, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{"guarded_local", 0}, {"wrong_local", 1},
+		{"skipped_trap", 0}, {"reached_trap", 4},
+		{"guarded_alias", 3}, {"nested_guard", 3}, {"owner_write", 0},
+	}
+	var theorems []oakTheorem
+	for _, tc := range cases {
+		theorems = append(theorems, oakTheorem{Name: tc.name})
+	}
+	verdicts, err := runOakSolver(theorems, [][]byte{source}, 0, 16000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		if got := verdicts[i]; got.Status != tc.status || (tc.status != 3 && !got.Lowered) {
+			t.Errorf("%s: got %+v, want source-lowered status %d", tc.name, got, tc.status)
+		}
+	}
+	code, output := oak(t, "prove", "--solver", "go", "--cases", "1", file)
+	if code != 1 {
+		t.Fatalf("expected refuted rows to exit 1, got %d:\n%s", code, output)
+	}
+	for _, row := range []string{
+		"decided   guarded_local:", "refuted   wrong_local:",
+		"decided   skipped_trap:", "refuted   reached_trap: the body traps",
+		"refuted   guarded_alias:", "refuted   nested_guard:", "decided   owner_write:",
+	} {
+		if !strings.Contains(output, row) {
+			t.Errorf("missing %q in Go proof results:\n%s", row, output)
+		}
+	}
+}
