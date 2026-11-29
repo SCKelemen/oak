@@ -9,8 +9,21 @@ Coverage: [target matrix](../targets.md).
 `core/wasm32` emits one import-free Core Wasm module directly from checked
 structured OptIR bound to its canonical CFG projection. The target uses 32-bit
 pointer/data-model metadata. The scalar profiles use no linear memory. The memory profiles below add checked views, storage, and byte SIMD. The target has no C fallback, host imports, start
-function, WASI ABI or Component Model output. All admitted functions are exported
-by their checked names; exports are not a stable public component ABI.
+function, WASI ABI or Component Model output. By default the module exports every checked function by name.
+Use `--wasm-exports` with a comma-separated list of checked function names to
+choose the host API. For example, a package can expose `valid_text` over
+`strings.utf8_validate` with this command.
+
+```sh
+oak build --target core/wasm32 --wasm-exports valid_text -o text.wasm ./text
+```
+
+The compiler checks the whole source program and its top-level declarations.
+It lowers the named functions and follows calls in their checked OptIR, including
+implicit calls to the UTF-8 validator. Callees outside the export list are private.
+The function limit applies to that entire call graph. The corresponding compiler
+API is `comp.WithWasmExports("valid_text").EmitWasm()`. Memory profiles retain
+their standard memory exports and entry guards.
 
 `oak build --target core/wasm32 -o program.wasm program.oak` writes binary bytes.
 Without `-o`, the single-package output is `out.wasm`. `Compilation.EmitWasm()`

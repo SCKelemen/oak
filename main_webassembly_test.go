@@ -22,6 +22,20 @@ func TestBuildWasm(t *testing.T) {
 	if report, err := check.Validate(bytes); err != nil || report.Profile != "oak.wasm.scalar.v2" {
 		t.Fatal("CLI wrote invalid Wasm bytes", err)
 	}
+	if code := oakCLI(os.Stdout, os.Stderr, "build", "--target", "core/wasm32", "--wasm-exports", "quot", "-o", output, filepath.Join(root, "main.oak")); code != 0 {
+		t.Fatalf("selected export: exit=%d", code)
+	}
+	selected, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := check.Validate(selected)
+	if err != nil || len(report.Exports) != 1 || report.Exports[0].Name != "quot" || report.Functions != 1 {
+		t.Fatal("unexpected CLI export selection", report, err)
+	}
+	if code := oakCLI(os.Stdout, os.Stderr, "build", "--target", "linux/arm64", "--wasm-exports", "quot", filepath.Join(root, "main.oak")); code != 2 {
+		t.Fatalf("non-Wasm target with --wasm-exports: exit=%d", code)
+	}
 	for _, args := range [][]string{{"--verified"}, {"--native"}, {"--emit-c"}, {"--cpu", "m4"}, {"--asm", "native"}, {"--opt", "3"}, {"--link", "oak"}} {
 		badOutput := filepath.Join(root, "refused.wasm")
 		all := append([]string{"--target", "core/wasm32", "-o", badOutput}, args...)

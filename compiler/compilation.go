@@ -133,6 +133,7 @@ type Options struct {
 // modified copies so callers can cheaply derive configurations without hidden
 // mutation between compiler phases.
 type Compilation struct {
+	wasmExports        []string
 	source             SourceText
 	options            Options
 	resourceProtocols  []typechecker.ResourceProtocolDeclaration
