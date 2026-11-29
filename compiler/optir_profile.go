@@ -392,8 +392,8 @@ func assignedOuterNamesDeep(block *ast.BlockStatement, environment map[string]op
 			if node.Target == nil {
 				return true
 			}
-			if root, _, ok := optIRFieldPath(node.Target); ok {
-				assignedPrefix(root)
+			if root, _ := optIRStorePath(node.Target); root != nil {
+				assignedPrefix(root.Value)
 			}
 		}
 		return true
