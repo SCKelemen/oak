@@ -122,7 +122,7 @@ jobs:
       - name: Build and run WASI modules through the CLI
         env:
           OAK_REQUIRE_WASI_TESTS: '1'
-        run: go test -v . ./target ./toolchain ./internal/wasmtest -run '^(TestBuildWASIModules|TestBuildWASIDefaultName|TestRunWASIModule|TestProcessInputsCapturedAtTheEdge|TestStreamEdgesPipeThroughAPureCore|TestEntropySeedsAGeneratorAtTheEdge|TestPagesMappedAtTheEdge|TestSimulatedHostCapabilities|TestHostCapabilitiesArePayForUse|TestDRBGMatchesNISTAndAnIndependentImplementation|TestNativeClockOnEveryHostedTarget|TestWASITarget|TestWASIToolchain|TestRunFileArguments)$' -count=1
+        run: go test -v . ./target ./toolchain ./internal/wasmtest -run '^(TestBuildWASIModules|TestBuildWASIDefaultName|TestRunWASIModule|TestProcessInputsCapturedAtTheEdge|TestStreamEdgesPipeThroughAPureCore|TestHostWriteReportsFailure|TestEntropySeedsAGeneratorAtTheEdge|TestPagesMappedAtTheEdge|TestSimulatedHostCapabilities|TestHostCapabilitiesArePayForUse|TestDRBGMatchesNISTAndAnIndependentImplementation|TestNativeClockOnEveryHostedTarget|TestWASITarget|TestWASIToolchain|TestRunFileArguments)$' -count=1
       - name: Agree with the C lane on the corpus
         env:
           OAK_WASM_TEST_ENGINE: node
