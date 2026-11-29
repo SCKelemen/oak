@@ -80,13 +80,13 @@ deno run --allow-read --allow-write=/tmp --allow-net=127.0.0.1 --allow-run playg
 The engine tests need a working Node or Deno. The browser smoke test needs the
 built assets and Chrome/Chromium; it uses a disposable profile and loopback
 server to test execution, compile-only, cold/warm reuse, UTF-16 diagnostic
-navigation, corrupt reports, stale asynchronous hashing, infinite-loop
-cancellation and invalid-source cleanup. Session unit tests use fake workers
+navigation, byte-vector execution, corrupt reports, stale asynchronous hashing,
+infinite-loop cancellation and invalid-source cleanup. Session unit tests use fake workers
 and clocks to exercise stale IDs, cancellation, timeouts and recycling without
 timing races; they also run with `deno test --allow-read` in place of Node.
-CI requires engine execution, session unit tests and browser builds; smoke CI is
-still planned. The initial Go compiler module is approximately 39 MiB
-uncompressed on the development build: deployment size is not optimized yet.
+The Wasm CI job builds the local compiler, then runs the browser smoke test
+with Deno 2.9.6 and the Ubuntu runner’s Chrome installation. The uncompressed
+Go compiler module measured 44 MiB in the November 2026 development build.
 
 `OAK_WASM_TEST_ENGINE=node|deno` explicitly selects the executable on `PATH`.
 It skips only the redundant `--version` discovery probe, not any Wasm test or
@@ -97,11 +97,6 @@ retaining bounded process diagnostics on failure. CI explicitly selects its
 installed Node. The scalar and byte-validator execution deadlines remain 20
 and 30 seconds; output-pipe cleanup has a separate one-second bound. This
 selection concerns test infrastructure, not Oak target selection or proof status.
-
-The session increment's nine JavaScript tests and Go diagnostic/isolation tests
-pass. Its expanded Chrome smoke test still needs a post-fix rerun: the first
-attempt stalled at startup, and local sandbox policy blocked rerunning after
-the timer-receiver fix. No cold/warm speedup is claimed without that measurement.
 
 See the [design and roadmap](../docs/notes/wasm-wasi-browser-2026-09.md) and
 [target maturity matrix](../docs/targets.md).

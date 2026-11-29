@@ -669,6 +669,16 @@ status `timeout(1)` gives a command it had to stop. No row is printed for
 a theorem the limit left undecided, and none becomes `open` because of
 it. The same holds for SIGINT and SIGTERM, with the statuses 130 and 143.
 
+The package is checked and its theorems are evaluated under the data model
+of the host target (`90-backend.md` §2a): the one `oak build` uses when it
+names no target, and the one the compiled witness is built for. An integer
+with no type from its context is an `int` (`25-type-inference.md` §3a). In
+the exhaustive rung its arithmetic wraps at that target's `int` width, and
+a binding inferred from it holds an `int` of that width: after
+`x := 2147483647`, `x + 1 > x` is `refuted`, as it is false in the built
+program. The bit-level rungs take fixed-width scalars only, so a body with
+such an integer stays with the exhaustive rung or is `open`.
+
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
 reconciliation. The host type-checks the package, runs compiled witnesses
@@ -1229,7 +1239,7 @@ The decider models an `f32` or `f64` as its bit pattern (`asm/floats_lowering.go
 
 | Library law (`Oak.Stdlib.*Laws`) | Oak theorem (`spec/oak/stdlib_*/`) | Rung |
 | --- | --- | --- |
-| `VarintLaws` | `roundtrip_u16` (encode then decode is the identity, in `varint_size` bytes), `size_u16`, `zigzag_small`, `zigzag_roundtrip_i64`, `zigzag_roundtrip_u64` | first three by enumeration, both 64-bit inverses at the bit level |
+| `VarintLaws` | `roundtrip_u16` (encode then decode is the identity, in `varint_size` bytes), `size_u16`, `zigzag_small`, `zigzag_roundtrip_i64`, `zigzag_roundtrip_u64`, `zigzag_roundtrip_i32`, `zigzag_roundtrip_u32` | first three by enumeration, both directions at both widths at the bit level |
 | `EncodingLaws`, `Base64Laws` | `hex_roundtrip` (both alphabets), `base64_roundtrip_two` (padded), `base64_url_roundtrip_one` | decided, exhaustively |
 | `SortLaws`, `PdqsortLaws` | `pair_sorted_and_permuted`, `pair_search_finds` | decided, all 65536 pairs |
 | — (`Oak.Rings` is a hand model of the claims and the publication order; it does not state the admission test) | the ring capacity bound of `65-machine-memory.md` §1: `occupied_slot_is_refused` (the two admission tests of `rings.oak`, transcribed, refuse a claimed or published slot one round on, at every position, for every capacity from two to 2^31) and `one_slot_is_admitted` (with one slot they admit it: why the bound is two); `mpsc_full_ring_refuses_push`, `mpmc_full_ring_refuses_push`, `mpsc_full_ring_refuses_publish`, `mpmc_full_ring_refuses_publish` (the library's two-slot rings refuse a third item and keep the two they hold, from 256 start positions on both sides of the counters' wrap); `spsc_one_slot_holds_one_item` (the SPSC ring, which has no sequence cells, at one slot) | the first two decided at the bit level; the other five decided, all 65536 cases each |

@@ -53,18 +53,22 @@ type Module struct {
 type FunctionInput struct {
 	Structured optir.Function
 	CFG        optir.CFG
+	Internal   bool // called within the module, omitted from its host exports
 }
 
 type candidateInput struct {
+	internal   bool
 	cfg        optir.CFG
 	structured *optir.Function
 }
 
 type function struct {
+	internal     bool
 	cfg          optir.CFG
 	structured   *optir.Function
 	entry        optir.Block
-	slots        map[optir.ValueID]int
+	slots        map[optir.ValueID]storageSlot
+	simdCounts   map[optir.ValueID]byte // literal shift/window counts in [0,16]
 	vectorLeaf   []vectorInstruction
 	inlineBudget *int
 	index        uint32
@@ -163,7 +167,7 @@ func EncodeStructuredCandidate(inputs []FunctionInput) (Module, error) {
 		if !equal {
 			return Module{}, fmt.Errorf("wasm: structured function %s disagrees with its exact CFG projection", structured.Name)
 		}
-		prepared[i] = candidateInput{cfg: cfg, structured: &structured}
+		prepared[i] = candidateInput{cfg: cfg, structured: &structured, internal: input.Internal}
 	}
 	return encodeCandidateInputs(prepared, true)
 }
@@ -186,7 +190,7 @@ func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error)
 		if len(cfg.Blocks) == 0 || len(cfg.Blocks) > maxCFGBlocks || len(cfg.Results) == 0 || len(cfg.Results) > maxResults {
 			return Module{}, fmt.Errorf("wasm: %s needs 1..%d blocks and 1..%d results", cfg.Name, maxCFGBlocks, maxResults)
 		}
-		f := &function{cfg: cfg, structured: input.structured, index: uint32(len(functions)), locals: map[optir.ValueID]uint32{}, types: map[optir.ValueID]optir.Type{}, blocks: map[optir.BlockID]int{}}
+		f := &function{cfg: cfg, structured: input.structured, internal: input.internal, index: uint32(len(functions)), locals: map[optir.ValueID]uint32{}, types: map[optir.ValueID]optir.Type{}, blocks: map[optir.BlockID]int{}}
 		for i, b := range cfg.Blocks {
 			if b.ID == cfg.Entry {
 				f.entry = b
@@ -287,8 +291,13 @@ func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error)
 	// to target the implementation and can use compiler-owned storage.
 	wrappers := map[uint32]uint32{}
 	var wrapperDecls, wrapperCode binary
-	if layout.end > 0 {
-		for _, f := range functions {
+	exportCount := 0
+	for _, f := range functions {
+		if f.internal {
+			continue
+		}
+		exportCount++
+		if layout.end > 0 {
 			if body := f.storageEntry(layout.end); body != nil {
 				wrappers[f.index] = uint32(len(functions) + len(wrappers))
 				wrapperDecls.u(uint64(f.index))
@@ -300,7 +309,6 @@ func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error)
 	var types, decls, exports, code binary
 	types.u(uint64(len(functions)))
 	decls.u(uint64(len(functions) + len(wrappers)))
-	exportCount := len(functions)
 	if memory {
 		exportCount++
 	}
@@ -314,14 +322,14 @@ func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error)
 		out.Profile = TailCallProfile
 	}
 	if memory {
-		if byName["memory"] != nil {
+		if f := byName["memory"]; f != nil && !f.internal {
 			return Module{}, fmt.Errorf("wasm: function name memory conflicts with the linear memory export")
 		}
 		out.Profile = MemoryProfile
 		exports.name("memory")
 		exports.op(2, 0)
 		if layout.active {
-			if byName["__heap_base"] != nil {
+			if f := byName["__heap_base"]; f != nil && !f.internal {
 				return Module{}, fmt.Errorf("reserved linear-memory export __heap_base")
 			}
 			out.Profile = StorageProfile
@@ -351,20 +359,22 @@ func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error)
 			}
 		}
 		decls.u(uint64(f.index))
-		exports.name(f.cfg.Name)
-		exports.op(0)
-		index := f.index
-		if entry, ok := wrappers[index]; ok {
-			index = entry
+		if !f.internal {
+			exports.name(f.cfg.Name)
+			exports.op(0)
+			index := f.index
+			if entry, ok := wrappers[index]; ok {
+				index = entry
+			}
+			exports.u(uint64(index))
+			out.Exports = append(out.Exports, e)
 		}
-		exports.u(uint64(index))
 		body, err := f.body(byName)
 		if err != nil {
 			return Module{}, fmt.Errorf("wasm: %s: %w", f.cfg.Name, err)
 		}
 		code.u(uint64(len(body)))
 		code = append(code, body...)
-		out.Exports = append(out.Exports, e)
 	}
 	b := binary{0, 0x61, 0x73, 0x6d, 1, 0, 0, 0}
 	b.section(1, types)

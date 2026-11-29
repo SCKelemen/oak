@@ -10,6 +10,8 @@ typedef struct {
 
 static PathName *names;
 static size_t count;
+static uint8_t *long_names;
+enum { long_width = 1025 };
 
 static void setup(double scale) {
   const char *suffixes[] = {"/src/main.oak", "/目录/é", "/../other",
@@ -70,10 +72,59 @@ static uint64_t fs_run(int backend) {
   return sum;
 }
 
+static uint32_t c_split_position(oak_view_u8 name) {
+  uint32_t n = name.len;
+  while (n && name.base[n - 1] != '/') --n;
+  return n;
+}
+
+typedef uint32_t (*SplitPosition)(oak_view_u8);
+
+static inline uint64_t split_names(SplitPosition position, int use_long) {
+  uint64_t sum = 0;
+  for (size_t i = 0; i < count; ++i) {
+    oak_view_u8 name = use_long
+      ? (oak_view_u8){long_names + i * long_width, long_width}
+      : (oak_view_u8){(const uint8_t *)names[i].text, names[i].size};
+    sum = sum * 31 + position(name);
+  }
+  return sum;
+}
+
+static inline uint64_t split_run(int backend, int use_long) {
+  switch (backend) {
+    case 0: return split_names(oak_split_position, use_long);
+    case 1: return split_names(oak_scalar_split_position, use_long);
+    default: return split_names(c_split_position, use_long);
+  }
+}
+
+static uint64_t split_short(int backend) { return split_run(backend, 0); }
+static uint64_t split_long(int backend) { return split_run(backend, 1); }
+
+static void setup_long(double scale) {
+  count = bench_scaled(scale, 4096);
+  long_names = bench_alloc(count * long_width);
+  memset(long_names, 'a', count * long_width);
+  for (size_t i = 0; i < count; ++i) {
+    uint8_t *name = long_names + i * long_width;
+    switch (i % 4) {
+      case 0: name[0] = '/'; break;
+      case 1: name[long_width / 2] = '/'; break;
+      case 2: name[long_width - 1] = '/'; break;
+    }
+  }
+  bench_workloads[3].items = count;
+  bench_workloads[3].bytes = count * long_width;
+}
+
+static void teardown_long(void) { free(long_names); }
 static void teardown(void) { free(names); }
 
 BenchWorkload bench_workloads[] = {
   {"path/is_local", {"oak", "c_memchr"}, 2, setup, local_run, teardown, 0, 0},
   {"path/valid_fs_name", {"oak"}, 1, setup, fs_run, teardown, 0, 0},
+  {"path/split_short", {"oak", "oak_scalar", "c_loop"}, 3, setup, split_short, teardown, 0, 0},
+  {"path/split_long", {"oak", "oak_scalar", "c_loop"}, 3, setup_long, split_long, teardown_long, 0, 0},
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

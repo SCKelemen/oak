@@ -82,9 +82,34 @@ pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer {
   n == len(src) ? ready(n) | ended(n)
 }
 
-// A read window fits both a u32 span and the remaining u64 byte limit.
+// Clamp a wide byte count or offset to the backing span before narrowing.
 bounded_request: (left: u64, capacity: u32): u32 =
   left < u64(capacity) ? u32_trunc_u64(left) | capacity
+
+// Read at a byte offset in caller-owned memory, independently of any reader.
+pub read_at: (src: []u8, dst: [*]u8, offset: u64): Transfer {
+  at: u32 = bounded_request(offset, len(src))
+  n: u32 = len(dst)
+  // An exact window keeps fixed-width reads visible to the native optimizer.
+  n <= len(src) - at ? {
+    return ready(copy_prefix(dst, src[at:at + n]))
+  }
+  position: [1]u32 = [at]
+  read(span(&position), src, dst)
+}
+
+// Write at a byte offset in fixed caller-owned storage. A short write
+// commits the prefix that fits and reports End with its count.
+pub write_at: (dst: [*]u8, src: []u8, offset: u64): Transfer {
+  at: u32 = bounded_request(offset, len(dst))
+  n: u32 = len(src)
+  n <= len(dst) - at ? {
+    window: [*]u8 = dst[at:at + n]
+    return ready(copy_prefix(window, src))
+  }
+  position: [1]u32 = [at]
+  write(span(&position), dst, src)
+}
 
 // A count outside the offered window confirms no bytes for that call.
 checked_count: (offered: u32, t: Transfer): Transfer =

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/modelcheck"
 	"io"
 	"os"
 	"regexp"
@@ -28,13 +30,25 @@ type Config struct {
 	// (OAKOS/OAKARCH, else the host). A foreign hosted target is built
 	// through its cross toolchain and every test is reported "built", not
 	// run; a freestanding target has no test harness and is refused.
-	Target, CPU                          string
-	target                               target.Target
-	Runs, MaxBytes, Shrink, MaxDiscards  int
+	Target, CPU                         string
+	target                              target.Target
+	Runs, MaxBytes, Shrink, MaxDiscards int
+	// Preemptions is a concurrent test's preemption bound: how many times
+	// a schedule may switch away from a thread that could continue
+	// (package modelcheck).
+	Preemptions                          int
 	Seed                                 uint64
 	Timeout, BuildTimeout, ShrinkTimeout time.Duration
-	Run, Fuzz, Sim, Replay               string
-	JSON, List, Verbose, Sanitize        bool
+	// TimeoutRetries is how many times an execution that reached Timeout
+	// having consumed almost no processor time is executed again, alone,
+	// before the timeout is reported (docs/spec/110-testing.md, "Timeouts
+	// and starvation"); 0 reports every timeout at once.
+	TimeoutRetries int
+	// starve and observe are test hooks (nativeProgram.starve, observe).
+	starve                        func(index int) bool
+	observe                       func(out outcome)
+	Run, Fuzz, Sim, Replay        string
+	JSON, List, Verbose, Sanitize bool
 	// Sanitizers is --sanitize's set (docs/spec/115-tooling.md section
 	// 1a); Sanitize with an empty set means toolchain.DefaultSanitizers.
 	Sanitizers     toolchain.Sanitizers
@@ -55,7 +69,7 @@ type Config struct {
 }
 
 func Defaults() Config {
-	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true}
+	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Preemptions: 2, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
 }
 
 type Result struct {
@@ -81,6 +95,16 @@ type Result struct {
 	Discards int    `json:"discards"`
 	Seed     uint64 `json:"seed"`
 	Failure  string `json:"failure,omitempty"`
+	// TimeoutRetries counts the re-executions the runner performed for this
+	// test because an execution reached the case timeout having consumed
+	// almost no processor time (docs/spec/110-testing.md, "Timeouts and
+	// starvation"). A passing test with a nonzero count ran on a machine
+	// that did not schedule one of its cases in time, or has a case that
+	// blocks only sometimes. TimeoutCPUNanos is, for a reported timeout,
+	// the processor time the timed-out execution had consumed; absent when
+	// the runner could not measure it.
+	TimeoutRetries  int    `json:"timeout_retries,omitempty"`
+	TimeoutCPUNanos *int64 `json:"timeout_cpu_nanos,omitempty"`
 	// Class names what kind of failure this is (110-testing.md, "Failure
 	// classes"): "correctness" for a violated invariant, "liveness" for a
 	// failed liveness check or a timeout, "crash" for a trap or signal,
@@ -106,6 +130,14 @@ type Result struct {
 func (r *Result) setTrace(trace []TraceEvent, truncated bool) {
 	r.Trace, r.TraceTruncated = trace, truncated
 	r.TraceText = r.schema.describeAll(trace)
+}
+
+// setTimeout records the processor time of a timed-out execution.
+func (r *Result) setTimeout(out outcome) {
+	if out.timedOut && out.cpuKnown {
+		nanos := int64(out.cpu)
+		r.TimeoutCPUNanos = &nanos
+	}
 }
 
 // setValues carries a value-reporting failure's two operands into the result
@@ -136,7 +168,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
-	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
+	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
 		fmt.Fprintln(stderr, "invalid test configuration")
 		return 2
 	}
@@ -329,13 +361,28 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 					launches = fmt.Sprintf(", %d launches on %s", result.Launches, result.Device)
 				}
 			}
-			fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches)
+			retried := ""
+			if result.TimeoutRetries > 0 {
+				retried = fmt.Sprintf(", %d timeout retries", result.TimeoutRetries)
+			}
+			if result.Kind == "concurrent" {
+				schedules := "schedules"
+				if result.Cases == 1 {
+					schedules = "schedule"
+				}
+				fmt.Fprintf(stdout, "%s %s/%s (%d %s, %d threads, preemption bound %d)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, schedules, result.Threads, cfg.Preemptions)
+			} else {
+				fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches, retried)
+			}
 			if result.Failure != "" {
 				if result.Class != "" {
 					fmt.Fprintln(stdout, "  "+result.Class+": "+result.Failure)
 				} else {
 					fmt.Fprintln(stdout, "  "+result.Failure)
 				}
+			}
+			if result.TimeoutCPUNanos != nil {
+				fmt.Fprintf(stdout, "  timeout: %s of processor time in %s\n", time.Duration(*result.TimeoutCPUNanos), cfg.Timeout)
 			}
 			if result.Artifact != "" {
 				adapterFlag := ""
@@ -396,6 +443,34 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		if len(pkg.Tests) == 0 {
 			continue
 		}
+		// Concurrent tests run on the checked interpreter; the rest in the
+		// native harness, which a package of concurrent tests alone does
+		// not build.
+		var concurrent, compiled []Test
+		for _, test := range pkg.Tests {
+			if test.Kind == "concurrent" {
+				concurrent = append(concurrent, test)
+			} else {
+				compiled = append(compiled, test)
+			}
+		}
+		if len(concurrent) != 0 {
+			model, modelErr := semanticModel(pkg)
+			for _, test := range concurrent {
+				result := runConcurrent(pkg, test, model, modelErr, cfg)
+				if result.Status == "error" {
+					code = 2
+				}
+				if result.Status != "pass" && code == 0 {
+					code = 1
+				}
+				emit(result)
+			}
+		}
+		if len(compiled) == 0 {
+			continue
+		}
+		pkg.Tests = compiled
 		native, err := buildNative(pkg, cfg)
 		if err != nil {
 			emit(Result{Package: pkg.Dir, Status: "error", Failure: err.Error(), Seed: cfg.Seed})
@@ -432,7 +507,9 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 					break
 				}
 			}
+			retried := native.retried.Load()
 			result := runTest(pkg, test, index, native, cfg, cover, replay)
+			result.TimeoutRetries = int(native.retried.Load() - retried)
 			if result.Status == "error" {
 				code = 2
 			}
@@ -505,6 +582,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		result.Output = out.output
 		result.setTrace(out.trace, out.traceTruncated)
 		result.setValues(out)
+		result.setTimeout(out)
 		if format != "" {
 			result.Commands = decodeCommands(replay.Input)
 		}
@@ -596,6 +674,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		result.Failure = out.signature
 		result.Class = FailureClass(out.signature)
 		result.Output = out.output
+		result.setTimeout(out)
 		best := input
 		// Timeouts and infrastructure failures are not stable shrink predicates.
 		if test.Kind != "unit" && test.Kind != "launch" && test.Kind != "table" && cfg.Shrink > 0 && out.signature != "timeout" && !strings.HasPrefix(out.signature, "harness:") {
@@ -610,7 +689,10 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 					minimize = MinimizeCommands
 				}
 				best = minimize(ctx, input, cfg.Shrink, func(candidate []byte) bool {
-					r := native.run(index, candidate)
+					// A candidate is executed once: one that times out is
+					// rejected whatever the reason, which can only leave
+					// the failure less reduced.
+					r := native.runOnce(index, candidate)
 					matches := r.status == "fail" && r.signature == out.signature
 					if matches {
 						bestOutcome = r
@@ -853,3 +935,97 @@ func sanitizerRecord(set toolchain.Sanitizers) string {
 	}
 	return set.String()
 }
+
+// semanticModel is the checked program of a package's test build, which
+// its concurrent tests run on.
+func semanticModel(pkg Package) (*compiler.SemanticModel, error) {
+	comp, err := pkg.Compilation()
+	if err != nil {
+		return nil, err
+	}
+	return comp.SemanticModel().Get()
+}
+
+// runConcurrent explores a concurrent test's interleavings on the checked
+// interpreter (package modelcheck; docs/spec/110-testing.md, "Concurrent
+// tests"): every schedule within the preemption bound, each execution
+// checked for data races, the threads' assertions and the check clause.
+func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelErr error, cfg Config) Result {
+	result := Result{Test: test, Package: pkg.Dir, Seed: cfg.Seed}
+	if modelErr != nil {
+		result.Status, result.Failure = "error", modelErr.Error()
+		return result
+	}
+	setup, threads, check := compiler.ConcurrentFunctions(test.Name, test.Threads)
+	bound := cfg.Preemptions
+	if bound == 0 {
+		bound = -1 // no preemption; modelcheck reads zero as its default
+	}
+	opts := modelcheck.Options{Threads: threads, PreemptionBound: bound}
+	if test.Setup {
+		opts.Setup = setup
+	}
+	if test.Check {
+		opts.Check = check
+	}
+	report, err := modelcheck.Explore(model, opts)
+	if err != nil {
+		result.Status, result.Failure = "error", err.Error()
+		return result
+	}
+	result.Cases = report.Executions
+	if report.Failure != nil {
+		result.Status = "fail"
+		text := demangleConcurrent(report.Failure.Error(), test)
+		if !pkg.Module {
+			text = sourcePositions(text, pkg.Source)
+		}
+		result.Failure = strings.ReplaceAll(text, "\n", "\n  ")
+		return result
+	}
+	result.Status = "pass"
+	if !report.Complete {
+		result.Output = fmt.Sprintf("  stopped after %d schedules, the bound on schedules; not every schedule within the preemption bound was explored", report.Executions)
+	}
+	return result
+}
+
+// demangleConcurrent spells the functions a concurrent test became by the
+// clause they came from.
+func demangleConcurrent(text string, test Test) string {
+	setup, threads, check := compiler.ConcurrentFunctions(test.Name, test.Threads)
+	replacements := []string{setup, "setup", check, "check"}
+	for i, thread := range threads {
+		replacements = append(replacements, thread, fmt.Sprintf("thread %d", i))
+	}
+	return strings.NewReplacer(replacements...).Replace(text)
+}
+
+// sourcePositions spells the positions of a bootstrap package's report in
+// its files: Load assembles the package by concatenation, each file after a
+// `// oak test source: NAME` line, so a line of the assembled source is a
+// line of the file the last such marker names.
+func sourcePositions(text, source string) string {
+	type start struct {
+		line int
+		file string
+	}
+	var starts []start
+	for i, line := range strings.Split(source, "\n") {
+		if name, ok := strings.CutPrefix(line, "// oak test source: "); ok {
+			starts = append(starts, start{line: i + 1, file: name})
+		}
+	}
+	return assembledPosition.ReplaceAllStringFunc(text, func(match string) string {
+		parts := assembledPosition.FindStringSubmatch(match)
+		line, _ := strconv.Atoi(parts[1])
+		for i := len(starts) - 1; i >= 0; i-- {
+			if starts[i].line < line {
+				return fmt.Sprintf("at %s:%d:%s", starts[i].file, line-starts[i].line, parts[2])
+			}
+		}
+		return match
+	})
+}
+
+var assembledPosition = regexp.MustCompile(`at (\d+):(\d+)`)

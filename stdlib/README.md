@@ -811,6 +811,7 @@ optimization level, and what is proved.
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
+| `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
 | `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |
@@ -1713,7 +1714,8 @@ exact space. The signed counterparts are `varint_size_signed(value)`,
 `varint_encode_signed`, and `varint_decode_signed`. They use ZigZag, so
 values from −64 through 63 take one byte. Both encodings take at most ten
 bytes. For direct conversion between `i64` and its unsigned wire value, use
-`zigzag_encode` and `zigzag_decode`. A short destination produces
+`zigzag_encode` and `zigzag_decode`. The corresponding 32-bit conversions
+are `zigzag_encode_i32` and `zigzag_decode_i32`. A short destination produces
 `DestinationTooSmall` before any write.
 
 On success, each decoder returns the value and the absolute offset `next`.
@@ -1920,12 +1922,43 @@ of different threads are ordered by millisecond only, and uniqueness across
 threads rests on the random bits. Two generators can only collide inside
 one millisecond, on the same 42-bit counter value and the same 32-bit tail;
 with independent seeds and n values in a millisecond across all generators
-that is on the order of n²/2⁷⁴. A single generator shared by several
-threads must be guarded by the caller's lock (the record and the generator
-are plain data). A lock-free shared generator, timestamp and counter in one
-atomic word advanced by compare-exchange, is not provided: it needs its own
-layout (the 48-bit timestamp leaves 16 bits of counter in a 64-bit word)
-and its own stress and model checking, and has not been built.
+that is on the order of n²/2⁷⁴. A `uuid_v7_monotonic` generator shared by
+several threads must be guarded by the caller's lock (the record and the
+generator are plain data).
+
+For one totally ordered stream drawn by many threads without a lock,
+`stdlib/uuidshared.oak` (`import("uuidshared")`) has
+`uuidshared_v7(cells, index, unix_millis, rand, dst)`. The generator is one
+`Atomic[u64]` cell that starts at zero, `timestamp << 16 | counter`,
+advanced by a compare-exchange loop; a value is timestamp 48 bits, version,
+counter high 12 bits, variant, counter low 4 bits, and 58 random bits taken
+from the caller's `rand` word (the calling thread's own source, never
+shared). For all calls on one cell:
+
+- no two return the same value (they differ in the first 70 bits);
+- the values are strictly increasing in the order the compare-exchanges
+  succeed, which agrees with each thread's own order and with any
+  happens-before order between calls;
+- a clock that stalls or goes backward never produces a smaller value, and
+  a value's timestamp is never behind the reading it was made from;
+- it is lock-free, not wait-free.
+
+The 16-bit counter gives 65,536 values per millisecond (65 million a
+second); past that it carries into the timestamp, so the generator borrows
+from the next millisecond rather than refusing, as RFC 9562 §6.2 allows.
+The only refusals are a short destination, a clock reading past 48 bits,
+and `CounterOverflow` at the last word of the format. It is a separate
+package because `uuid` is in the flat prelude and the Lean extraction,
+which carry no atomics. Evidence: a TLA+ model checked by TLC with the
+plain-store defect refuted (`spec/tla/uuid`); a pthread stress test with
+that defect planted and a ThreadSanitizer run
+(`compiler/e2e_stdlib_uuidshared_test.go`); a Go model on one thread,
+compiled and interpreted; Lean laws for the word arithmetic and the value
+layout (`UuidSharedLaws.lean`: the successor is strictly greater, the
+timestamp never decreases, word order is `uuid_compare` order). The
+concurrent guarantees are model-checked and tested, not proved. It does not
+scale with threads (one cache line; about 70 M values/s at 8 to 12 threads
+against 290 M/s on one, on a loaded machine); a generator per thread does.
 
 Evidence, per layer (`VERIFICATION.md` has the row): Go end-to-end tests
 compare a compiled program with the RFC 9562 Appendix A and B vectors and
@@ -1972,6 +2005,11 @@ Only slash separates elements on every host. Backslash, colon and NUL are
 ordinary bytes under these lexical rules. Filesystem access, symlink
 resolution, and host filename rules are separate operations.
 [Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
+
+For `a/b//`, `path_split` returns directory `a/b//` and an empty file,
+while `path_base` selects `b`. Both return offsets into the supplied bytes
+and allocate no storage. Lean proves both ranges for every input length
+that fits an Oak view. [Split and base proofs](../spec/lean/Oak/Stdlib/PathGlobLaws.lean)
 
 To replay generated path walks, run
 `oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
@@ -2785,6 +2823,24 @@ loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `write_all`, a function literal can capture local state and specialize to
 a direct call.
 
+For a header or an indexed record in memory, use `read_at(src, dst, offset)`
+and `write_at(dst, src, offset)`. Each accepts a `u64` byte offset, leaves
+the sequential cursor alone, and returns the number of bytes transferred.
+With `import("endian")`, a writer can backfill a frame length.
+
+```oak
+frame: [8]u8
+cursor: [1]u32 = [4]
+body: stream.Transfer = stream.write(span(&cursor), span(&frame), str_bytes("data"))
+length_be: [4]u8
+_ = endian.write_u32_be(span(&length_be), u32(0), body.count)
+patch: stream.Transfer = stream.write_at(span(&frame), view(&length_be), u64(0))
+```
+
+To exercise overlapping patches, short reads and large offsets, run
+`oak test --sim '^SimStreamPositioned$' --seed 42 --runs 500 examples/io/streamcopy/tests`.
+[Runnable positioned-transfer tests](../examples/io/streamcopy/tests/positioned_test.oak)
+
 Use `stream.read_limited` to read one length-prefixed message from a
 connection. Set `remaining[0]` to its length and reuse the counter with each
 read. The source sees at most that many bytes across all calls. A nonempty
@@ -2929,9 +2985,9 @@ must still survive.
 
 ## `probabilistic/filters`: approximate-membership filters (`import("probabilistic/filters")`)
 
-`stdlib/probabilistic/filters.oak` and its five sibling files
+`stdlib/probabilistic/filters.oak` and its six sibling files
 (`filters_cuckoo.oak`, `filters_quotient.oak`, `filters_xor.oak`,
-`filters_fuse.oak`, `filters_batch.oak`, composed
+`filters_fuse.oak`, `filters_batch.oak`, `filters_concurrent.oak`, composed
 into one package as `time` is) are a library package only, qualified as
 `filters.member`, never part of the flat prelude. It is the successor of the
 flat `filters` package ([collection ports](COLLECTION_PORTS.md)), which stays
@@ -2989,9 +3045,32 @@ silicon has 128-byte lines, so there it is at most this many).
 Concurrency: any number of threads may query one filter while nothing
 mutates it; every mutation (`*_add`, `*_remove`, `*_reset`, `*_union`,
 `*_intersect`, a build) needs exclusive access to the storage, which is what
-a span already is under Oak's borrow rules. There is no atomic insert. To
-scale writers, partition keys by a few hash bits across independent filters
-with one writer each.
+a span already is under Oak's borrow rules. The exception is the shared
+Bloom and blocked Bloom filters below, which any number of threads may
+insert into and query at once. For the others, scale writers by
+partitioning keys by a few hash bits across independent filters with one
+writer each.
+
+**Concurrent Bloom filters.** `bloom_add_shared`, `bloom_contains_shared`,
+`blocked_add_shared` and `blocked_contains_shared` take the same
+configuration records over `[*]Atomic[u64]` storage and set and read
+exactly the bits of the plain functions, so a shared filter holds, word for
+word, what the plain filter of the same keys holds. An insert sets each bit
+with one unconditional atomic fetch-or at relaxed order; a caller whose
+keys are often already present asks `*_contains_shared` first. The guarantee: once an insert has returned, every query of
+that key that starts afterwards (ordered after it by a happens-before edge:
+the same thread, a join, a lock, a channel) answers present; there are no
+false negatives; a query concurrent with an insert of the same key may
+answer either way. Atomic words are a storage type of their own in Oak (a
+cell is never copied or converted), which is why these are separate
+functions over separate storage rather than a mode of the plain ones; there
+is no shared reset or union. The blocked filter's block stays 512 bits on
+every target: it is the storage format, and on a machine with 128-byte
+lines two neighbouring blocks share a line. The property is model-checked
+in `spec/tla/filters` and stress-tested on real threads, with a planted
+non-atomic or that both must catch; it is not machine-proved. Only the
+Bloom family has a shared form: counting, cuckoo and quotient mutations are
+not single-word monotone updates.
 
 | Filter | Configuration | Operations | Sizing | Expected false-positive rate |
 | --- | --- | --- | --- | --- |
@@ -3486,8 +3565,10 @@ Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
 `net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
 `sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
 `explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
-`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
-`linearizable`, `check_linearizable`, `witness_valid`.
+`history_init`, `invoke`, `invoke_key`, `respond`, `respond_failed`,
+`history_add`, `settled`, `completed`; `Linearizer`, `linearizable`,
+`check_linearizable`, `linearizable_per_key`, `check_linearizable_per_key`,
+`witness_valid`.
 
 `testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
 `replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
@@ -3530,6 +3611,8 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
 | Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
 | double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
+| a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
@@ -3544,7 +3627,9 @@ depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
   draws keep their value.
 - Atomics cannot be intercepted, so schedule exploration runs step-machine
   transcriptions; the real code runs under `stress`.
-- A history holds 64 operations and a model state is one `u64`.
+- A history holds 64 operations, keyed or not, and a model state is one
+  `u64`. `linearizable_per_key` makes a keyed history cheap to decide; it
+  does not make the record larger.
 - The network's next-event scan is linear in the slots in use.
 - `law_*` and `check_agree` take pure functions over scalars and named
   types; laws over storage compute both sides and call `check_equal`.

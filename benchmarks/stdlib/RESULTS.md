@@ -1,5 +1,98 @@
 # Standard library benchmark results
 
+## Positioned memory transfers, 2026-11-29
+
+One operation reads a four-byte header and writes it into the record at the
+mirror position. The corpus holds 65,536 resident 61-byte records. The
+preflight checks every destination byte, including the 57 bytes around each
+header. Timings are median nanoseconds per read-and-write pair across 31
+runs on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+
+| Oak `read_at` and `write_at` | Go `bytes.Reader.ReadAt` and `copy` | Fixed-size C `memcpy` |
+| ---: | ---: | ---: |
+| 2.00 ns | 3.92 ns | 1.95 ns |
+
+The C reference knows the header fits at each offset. The Oak and Go callers
+check transfer success. All three returned the same checksum.
+[Raw samples and checksums](stream-positioned-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/positioned_headers --samples 31 --output /tmp/positioned.json`.
+
+## Slash path splitting, 2026-11-29
+
+Median nanoseconds per `path_split` on an Apple M5 Max, across 31 runs with
+resident inputs. Oak and the C loop used Apple Clang 21 at `-O2`. The Go
+reference used Go 1.27.3. Each implementation checksummed the directory/file
+boundary for every path.
+
+| Input | Oak | Previous Oak loop | Go `path.Split` | Scalar C loop |
+| --- | ---: | ---: | ---: | ---: |
+| 65,536 short paths averaging 12.75 bytes | 2.35 ns | 2.52 ns | 2.86 ns | 1.91 ns |
+| 4,096 paths of 1,025 bytes | 19.78 ns | 243.41 ns | 241.76 ns | 203.86 ns |
+
+The long corpus puts a slash at the beginning, middle, or end, or leaves it
+absent, in equal proportions. The former scalar loop took 12.3 times as long
+as the new split on that corpus. Short-input timings varied across runs on the
+shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
+
+## Reverse byte search, 2026-11-29
+
+Each benchmark searches approximately 4 MiB of resident records for a
+varying byte. A repeating four-record cycle puts the target at the end, in
+the middle, at the beginning, or leaves it absent. The odd widths vary the
+starting alignment. Each backend checksums the returned position.
+
+| Record width | Oak `bytes.find_last` | Go `bytes.LastIndexByte` | Scalar C loop |
+| --- | ---: | ---: | ---: |
+| 17 bytes | 2.12 ns | 5.21 ns | 3.81 ns |
+| 1,025 bytes | 19.55 ns | 242.72 ns | 259.53 ns |
+
+Timings are median nanoseconds per lookup over 31 runs on a shared Apple M5
+Max with Apple Clang 21 at `-O2` and Go 1.27.3. The C reference walks one
+byte at a time. All three implementations produced the same checksum.
+[Raw samples, checksums and build revision](bytes-find-last-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bytes/ --samples 31 --output /tmp/bytes.json`.
+
+## Protobuf repeated byte fields, 2026-11-29
+
+Each traversal reads 262,144 matching elements in a resident 1,179,648-byte
+message. Half the elements are empty, half contain three bytes, and an
+unrelated varint precedes each pair. Both implementations checksum the
+ending offset of each match and the first byte of each nonempty payload.
+
+| Median of 31 traversals | ns per matching element | MB/s |
+| --- | ---: | ---: |
+| Oak `protobuf.next_bytes` | 5.58 | 806.9 |
+| Go wire scan using `encoding/binary.Uvarint` | 5.65 | 796.4 |
+
+Measured on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+The corpus exercises one-byte tags and lengths. Both checksums agreed.
+[Raw samples, checksums and build revision](protobuf-repeated-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only protobuf/next_bytes --samples 31 --output /tmp/repeated.json`.
+
+## Protobuf fixed64 field writes, 2026-11-29
+
+Each run writes 262,144 unsigned 64-bit fields into an exactly sized,
+reusable byte buffer. The field numbers cycle through all five tag widths.
+Oak uses `protobuf.put_fixed64`, the Go reference uses `encoding/binary`,
+and the C reference writes bounded little-endian fields. All three validate
+the field number and available space and checksum the same 2,883,582 output
+bytes. The checksum pass is included in each timing.
+
+| Median ns/field, 31 runs | Oak | C | Go |
+| --- | ---: | ---: | ---: |
+| Wire encode and checksum | 17.88 | 16.04 | 16.89 |
+
+Measured on an Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3
+on a shared host. This workload covers field serialization in memory.
+[Raw samples, checksums and build revision](protobuf-fixed64-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only protobuf/put_fixed64 --samples 31 --output /tmp/fixed64.json`.
+
 ## Signed and unsigned varint decoding, 2026-11-29
 
 Each traversal decodes one million adjacent canonical varints (5,491,476
@@ -1014,6 +1107,97 @@ high half of a 64 by 32 bit product; Oak's `u128` is outside the Lean
 extraction's subset). The 24,000,000-key query rows are not conclusive.
 No C transcription of the reference implementations was added to the
 bridge, and there is no Go twin for the fuse rows.
+
+## Concurrent Bloom filters, thread scaling, 2026-11-30
+
+`bloom_add_shared`, `bloom_contains_shared` and `blocked_add_shared`
+(`stdlib/probabilistic/filters_concurrent.oak`) on 1 to 12 threads, from
+`sh benchmarks/stdlib/concurrent_filters/run.sh`. Each thread works on its
+own 2,000,000 keys in one filter of 288,000,000 bits (36 MiB, 12 bits per
+key at twelve threads, 8 probes), beyond the cache. Apple M4 Max (12
+performance and 4 efficiency cores, 128-byte cache lines), Apple clang
+21.0.0 `-O2`, Go 1.27.1. Figures are million keys per second over all
+threads, the best of five samples.
+
+**The machine was under heavy unrelated load (load average 100 to 150 on
+16 cores) and the twelve threads compete with it, so read the shape of each
+row, not the absolute numbers; a rerun on an idle machine should replace
+them.** The Go twin (`[]atomic.Uint64` with `Or`) ends every workload with
+the same number of set bits as the Oak side.
+
+| Workload | 1 | 2 | 4 | 8 | 12 threads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Oak `bloom_add_shared`, new keys | 32.0 | 57.2 | 64.3 | 70.7 | 85.2 |
+| Oak, load-and-skip variant (not shipped), new keys | 25.0 | 42.7 | 38.4 | 57.3 | 62.8 |
+| Oak mixed: one insert, three queries per key | 9.0 | 15.5 | 25.1 | 33.9 | 32.7 |
+| Oak `blocked_add_shared`, new keys | 41.6 | 82.9 | 136.2 | 232.0 | 295.0 |
+| Oak plain `bloom_add` under one pthread mutex | 29.0 | 20.0 | 13.2 | 10.5 | 10.0 |
+| Oak plain `bloom_add`, one thread, no lock | 52.1 | | | | |
+| Oak `bloom_add_shared`, keys already present | 34.1 | 14.7 | 39.3 | 56.6 | 55.9 |
+| Oak, load-and-skip variant, keys already present | 51.2 | 103.6 | 185.5 | 356.0 | 382.4 |
+| Oak `bloom_contains_shared` then add if absent, keys already present | 33.5 | 79.3 | 153.1 | 299.9 | 406.1 |
+| Go `atomic.Uint64.Or`, new keys | 8.1 | 19.0 | 26.4 | 37.7 | 35.5 |
+| Go, load-and-skip variant, new keys | 8.0 | 19.4 | 35.3 | 51.2 | 58.3 |
+| Go mixed | 6.2 | 9.9 | 14.8 | 3.6 | 7.4 |
+| Go plain filter under `sync.Mutex` | 4.0 | 4.5 | 3.7 | 3.7 | 3.6 |
+
+What the shape says:
+
+- The shared classic filter gains with threads but far from linearly
+  (2.7x at twelve): every insert takes eight cache lines for writing, and
+  the workload is bound by memory, not by the atomics. The blocked filter
+  takes one block per insert and scales 7x at twelve threads; it is the
+  form to use for concurrent insertion.
+- A mutex around the plain filter gets slower with every thread added
+  (29 down to 10). The single-thread price of the atomic form against the
+  plain filter with no lock is about 1.6x (32 against 52).
+- Skipping the fetch-or when a load shows the bit set was the first design
+  and is not shipped. On new keys it is slower at every thread count in the
+  Oak runs (the load and its branch delay the write); it wins only when the
+  keys are already present (382 against 56 at twelve threads), and for that
+  workload a caller who asks `bloom_contains_shared` first gets the same
+  rate (406) with the unconditional insert. One form of insert, and the
+  query for duplicate-heavy streams. In the Go twin the skipping form was
+  faster on new keys at four threads and more; the Go rows are noisier
+  (the mixed row at eight threads is an outlier) and were not used for the
+  decision.
+- An earlier run of the same harness, when the shipped insert still had
+  the skip, gave the same ordering: unconditional 33 to 86 against skipping
+  24 to 50 on new keys, and 75 against 382 on present keys at twelve
+  threads.
+
+## Shared version 7 generator, thread scaling
+
+`sh benchmarks/stdlib/uuid_shared/run.sh` (Apple M4 Max, 12 performance and
+4 efficiency cores, Apple clang `-O2`): values per second over all threads,
+best of five samples of 2,000,000 values per thread at a fixed clock
+reading. **The machine was heavily loaded** (load average about 350 from
+other jobs), so read the shape, not the absolute rates.
+
+| Threads | `shared_v7` Oak | `mutex_v7_monotonic` Oak | `owned_v7_monotonic` Oak | `shared_v7` Go | mutex Go | owned Go |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 288 M/s | 184 M/s | 185 M/s | 131 M/s | 111 M/s | 136 M/s |
+| 2 | 235 M/s | 157 M/s | 322 M/s | 110 M/s | 45 M/s | 242 M/s |
+| 4 | 85 M/s | 103 M/s | 697 M/s | 69 M/s | 27 M/s | 185 M/s |
+| 8 | 72 M/s | 63 M/s | 1,162 M/s | 48 M/s | 17 M/s | 287 M/s |
+| 12 | 69 M/s | 63 M/s | 1,309 M/s | 49 M/s | 15 M/s | 330 M/s |
+
+- One shared word does not scale, and is not meant to: every value is one
+  successful compare-exchange on the same cache line, so total throughput
+  falls from about 290 M/s on one thread to about 70 M/s on eight or
+  twelve. It stays above the 65.5 M/s at which the 16-bit counter starts
+  borrowing from the next millisecond.
+- Uncontended, the shared generator is faster than `uuid_v7_monotonic`
+  (288 against 184 M/s) because it draws one random word, not two, and has
+  no record to load and store.
+- Against one generator under a mutex it is ahead at 1, 2, 8 and 12
+  threads and behind at 4 in this run (85 against 103 M/s); under this load
+  that difference is not established either way. What the shared form buys
+  over the mutex is that no thread ever waits on a descheduled lock holder,
+  not a higher rate.
+- A generator per thread scales with the cores (about 7 times at 12
+  threads). When per-thread order is enough, that is the one to use; the
+  shared generator is for one totally ordered stream of identifiers.
 
 ## Hot spots, in the order they are worth pursuing
 

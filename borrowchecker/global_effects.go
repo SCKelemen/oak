@@ -42,7 +42,24 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		bc.globalAccesses[name] = accesses
 		calls[name] = callees
 		var walk func(ast.Node)
-		var masked map[string]int
+		// masked counts the bindings in scope that hide a global owner of
+		// the same name: a parameter, a receiver, a local from its
+		// declaration to the end of its block, a match arm's binding, a
+		// quantifier's binder. The root package forbids such shadowing,
+		// but a function of another package may name a parameter after a
+		// root global (`storage` in stdlib/rings.oak), and that parameter
+		// is not the global.
+		masked := make(map[string]int)
+		hide := func(names ...string) func() {
+			for _, name := range names {
+				masked[name]++
+			}
+			return func() {
+				for _, name := range names {
+					masked[name]--
+				}
+			}
+		}
 		mark := func(expr ast.Expression) {
 			for {
 				switch value := expr.(type) {
@@ -76,8 +93,16 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				if value == nil {
 					return
 				}
+				var declared []string
 				for _, stmt := range value.Statements {
 					walk(stmt)
+					if decl, local := stmt.(*ast.VariableDeclaration); local && decl.Name != nil {
+						masked[decl.Name.Value]++
+						declared = append(declared, decl.Name.Value)
+					}
+				}
+				for _, name := range declared {
+					masked[name]--
 				}
 			case *ast.ExpressionStatement:
 				walk(value.Expression)
@@ -138,9 +163,6 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 			case *ast.VariantExpression:
 				walk(value.Payload)
 			case *ast.QuantifierExpression:
-				if masked == nil {
-					masked = make(map[string]int)
-				}
 				for _, binder := range value.Binders {
 					masked[binder.Name.Value]++
 				}
@@ -151,7 +173,9 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 			case *ast.MatchExpression:
 				walk(value.Scrutinee)
 				for _, arm := range value.Arms {
+					unhide := hide(armBindingNames(arm.Pattern)...)
 					walk(arm.Body)
+					unhide()
 				}
 			case *ast.WhileStatement:
 				walk(value.Condition)
@@ -165,11 +189,22 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 			case *ast.UnsafeBlock:
 				walk(value.Body)
 			case *ast.FunctionStatement:
+				unhide := hide(parameterNames(value)...)
 				walk(value.Body)
+				unhide()
 			case *ast.FunctionLiteral:
+				var names []string
+				for _, argument := range value.Arguments {
+					if argument != nil {
+						names = append(names, argument.Value)
+					}
+				}
+				unhide := hide(names...)
 				walk(value.Body)
+				unhide()
 			}
 		}
+		hide(parameterNames(fn)...)
 		walk(fn.Body)
 		if fn.ExternSymbol != "" {
 			callees["$external"] = true
@@ -342,4 +377,32 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	for _, owner := range names {
 		bc.checkIdentifierUse(call, owner, env, effects[owner])
 	}
+}
+
+// parameterNames are the names a function binds for its body: its
+// parameters and its receiver.
+func parameterNames(fn *ast.FunctionStatement) []string {
+	var names []string
+	if fn.Receiver != nil && fn.Receiver.Name != nil {
+		names = append(names, fn.Receiver.Name.Value)
+	}
+	for _, parameter := range fn.Parameters {
+		if parameter != nil && parameter.Name != nil {
+			names = append(names, parameter.Name.Value)
+		}
+	}
+	return names
+}
+
+// armBindingNames are the names a match arm's pattern binds for its body.
+func armBindingNames(pattern ast.Pattern) []string {
+	switch p := pattern.(type) {
+	case *ast.BindingPattern:
+		if p.Name != nil {
+			return []string{p.Name.Value}
+		}
+	case *ast.VariantPattern:
+		return armBindingNames(p.Payload)
+	}
+	return nil
 }

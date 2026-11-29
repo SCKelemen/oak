@@ -51,3 +51,19 @@ func TestRecordFieldValues(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralByteChecksConstructorBinding(t *testing.T) {
+	arg := &IntegerLiteral{Value: 255}
+	call := &InvocationExpression{Function: &Identifier{Value: "u8"}, Arguments: []Expression{arg}}
+	for _, binding := range []CallBinding{CallUnresolved, CallValue, CallPackageBinding, CallIntrinsic} {
+		call.CheckedBinding = binding
+		got, ok := LiteralByte(call)
+		if ok != (binding == CallIntrinsic) || ok && got != 255 {
+			t.Fatalf("binding %d gave (%d, %v)", binding, got, ok)
+		}
+	}
+	arg.Value = 256
+	if _, ok := LiteralByte(call); ok {
+		t.Fatal("accepted an out-of-range constructor operand")
+	}
+}

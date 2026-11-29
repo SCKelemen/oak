@@ -1,11 +1,62 @@
 package compiler
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
 )
+
+func TestE2EVerifiedFixedFrameSubslice(t *testing.T) {
+	requireArm64Host(t)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an ARM64 executable format supported by the Oak linker")
+	}
+	const source = `package main
+read: (v: []u32, i: u32): u32 = v[i]
+get: (i: u32): u32 {
+  bytes: [65]u32
+  bytes[61] = u32(41)
+  whole: []u32 = view(&bytes)
+  outer: []u32 = subslice(whole, u32(58), u32(6))
+  inner: []u32 = subslice(outer, u32(1), u32(3))
+  read(inner, i)
+}
+update: (i: u32): u32 {
+  bytes: [65]u32
+  bytes[61] = u32(41)
+  whole: [*]u32 = span(&bytes)
+  part: [*]u32 = subslice(whole, u32(59), u32(3))
+  part[i] = part[i] + u32(1)
+  part[i]
+}
+`
+	for _, test := range []struct {
+		expr string
+		want int
+		trap bool
+	}{
+		{"get(u32(2))", 41, false}, {"update(u32(2))", 42, false},
+		{"get(u32(3))", 0, true}, {"update(u32(3))", 0, true},
+	} {
+		t.Run(test.expr, func(t *testing.T) {
+			image, err := New().WithSource("slice.oak", source+"main: (): u32 = "+test.expr+"\n").WithVerifiedProfile().EmitExecutable().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "slice")
+			if err := os.WriteFile(path, image, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, code, abnormal := runE2EBinary(t, path); abnormal != test.trap || !abnormal && code != test.want {
+				t.Fatalf("exit %d, abnormal %t, want %d, trap %t", code, abnormal, test.want, test.trap)
+			}
+		})
+	}
+}
 
 // subslice and local spans through the native backend
 // (docs/spec/94-assembler.md §9, ninth increment): `subslice(v, start, n)`

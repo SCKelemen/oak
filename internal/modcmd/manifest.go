@@ -77,7 +77,7 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 				fmt.Fprintf(stderr, "oak mod edit: %v\n", err)
 				return 1
 			}
-			lines = setDirective(lines, "require", e.a, fmt.Sprintf("require %s %s", e.a, e.b))
+			lines = setRequireDirective(lines, e.a, e.b)
 		case "droprequire":
 			lines = dropDirective(lines, "require", e.a)
 			lines = dropDirective(lines, "replace", e.a)
@@ -102,6 +102,22 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 	}
 	fmt.Fprintf(stdout, "rewrote %s\n", manifestPath)
 	return 0
+}
+
+// setRequireDirective updates or appends `require path version`, preserving
+// an existing pinned URL and digest when the version is unchanged.
+func setRequireDirective(lines []string, path, version string) []string {
+	for i, existing := range lines {
+		fields := strings.Fields(existing)
+		if len(fields) >= 3 && fields[0] == "require" && fields[1] == path {
+			if fields[2] == version && len(fields) == 5 {
+				return lines
+			}
+			lines[i] = fmt.Sprintf("require %s %s", path, version)
+			return lines
+		}
+	}
+	return append(lines, fmt.Sprintf("require %s %s", path, version))
 }
 
 // setDirective replaces the line `directive key ...` (or the only

@@ -41,8 +41,12 @@ type Options struct {
 	PackageName string
 	// EntryFunction is the optional zero-argument i32 process entry.
 	EntryFunction string
-	IntSize       int
-	PtrSize       int
+	// IntSize and PtrSize are the widths of the machine-sized types (`int`
+	// and `uint`, `ptr` and `uptr`): the data model of Target
+	// (docs/spec/90-backend.md §2a), which New and WithTarget set with it.
+	// Only WithPlatformSizes sets them apart from the target.
+	IntSize int
+	PtrSize int
 	// Profile selects the discipline profile (docs/spec/85-discipline.md):
 	// "default" gates on error-severity diagnostics only; "strict" promotes
 	// every warning (recorded unsafe assumptions, tail-recursion
@@ -70,8 +74,9 @@ type Options struct {
 	// text the C toolchain assembles (docs/spec/94-assembler.md §9).
 	NativeAsm bool
 	// Target is the platform the build is for (package target): it selects
-	// the assembler lane whose units apply, the companion object's format,
-	// and whether the native body backend (AArch64) runs. Default: the host.
+	// the data model (IntSize, PtrSize), the assembler lane whose units
+	// apply, the companion object's format, and whether the native body
+	// backend (AArch64) runs. Default: the host.
 	Target target.Target
 	// CPU is the processor the build is for (`--cpu`, `OAKCPU`): the asm
 	// lane reads its extensions — an rv64 unit that uses the vector file
@@ -133,6 +138,7 @@ type Options struct {
 // modified copies so callers can cheaply derive configurations without hidden
 // mutation between compiler phases.
 type Compilation struct {
+	wasmExports        []string
 	source             SourceText
 	options            Options
 	resourceProtocols  []typechecker.ResourceProtocolDeclaration
@@ -288,17 +294,21 @@ type LoweredProgram struct {
 	Root  *ast.Program
 }
 
-// New returns a compilation with deterministic 64-bit defaults.
+// New returns a compilation targeting the host platform's data model
+// (LP64: 32-bit int, 64-bit pointer on 64-bit hosts; ILP32 on 32-bit;
+// docs/spec/90-backend.md §2a).
 func New() Compilation {
+	host := target.Host()
+	intBits, ptrBits := host.DataModel()
 	return Compilation{
 		source: SourceText{
 			Path: "main.oak",
 		},
 		options: Options{
 			PackageName: "main",
-			IntSize:     64,
-			PtrSize:     64,
-			Target:      target.Host(),
+			IntSize:     intBits,
+			PtrSize:     ptrBits,
+			Target:      host,
 		},
 	}
 }
@@ -428,9 +438,12 @@ func (comp Compilation) WithPackageName(packageName string) Compilation {
 	return comp
 }
 
-// WithPlatformSizes returns a compilation configured for machine-sized integer
-// and pointer widths. The type checker remains the authority for validating
-// supported widths.
+// WithPlatformSizes returns a compilation whose machine-sized integer and
+// pointer widths are the given ones instead of its target's: the REPL's
+// `:intsize` and `:ptrsize`. Nothing that is built, proved, or documented
+// calls it, since those widths are the target's (WithTarget); a later
+// WithTarget replaces them. The type checker remains the authority for
+// validating supported widths.
 func (comp Compilation) WithPlatformSizes(intSize, ptrSize int) Compilation {
 	comp.options.IntSize = intSize
 	comp.options.PtrSize = ptrSize
@@ -565,6 +578,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerLiterals(tree); err != nil {
 			return nil, err
 		}
+		// Concurrent tests (compiler/concurrent.go) become one function per
+		// setup, thread and check block.
+		lowerConcurrent(tree)
 		// Declared layout claims (compiler/layout_claims.go): a record that
 		// says struct(no_padding) is measured now, so the diagnostic names
 		// the padded field instead of the backend failing closed.

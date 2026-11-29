@@ -68,7 +68,7 @@ pub log_reset: (logs: [*]ThreadLog, thread: u32, seed: u64): () {
 pub begin: (logs: [*]ThreadLog, thread: u32, kind: u32, arg: u64, now: u64): u32 {
   index: u32 = logs[thread].count
   assert(index < u32(16))
-  logs[thread].ops[index] = simulation.Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: now, done: simulation.PENDING }
+  logs[thread].ops[index] = simulation.Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: now, done: simulation.PENDING, key: u64(0), outcome: simulation.OK }
   logs[thread].count = index + u32(1)
   index
 }

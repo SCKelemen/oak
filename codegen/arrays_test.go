@@ -19,13 +19,14 @@ func TestArrayWrapperNameMangling(t *testing.T) {
 		{"u8x16", 2, "oak_arr_u8x16_2"},
 		{"u8", 0, "oak_arr_u8_0"},
 	}
+	cg := New("main", nil)
 	for _, c := range cases {
-		if got := arrayWrapperName(c.element, c.length); got != c.want {
+		if got := cg.arrayWrapperName(c.element, c.length); got != c.want {
 			t.Errorf("arrayWrapperName(%q, %d) = %q, want %q", c.element, c.length, got, c.want)
 		}
 	}
 	// The length suffix keeps u8 x 16 and u8_16 x 1 apart.
-	if arrayWrapperName("u8", 16) == arrayWrapperName("u8_16", 1) {
+	if cg.arrayWrapperName("u8", 16) == cg.arrayWrapperName("u8_16", 1) {
 		t.Fatalf("distinct shapes share a wrapper name")
 	}
 }

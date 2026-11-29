@@ -717,6 +717,115 @@ theorem write_spec (at_ : UInt32) (dst src : Array UInt8) (fuel : Nat)
         · rw [Nat.add_sub_of_le (by omega)]
         · rw [Array.getElem?_eq_none (by omega)]
 
+-- Relate the checked full-transfer window to ordinary offset arithmetic.
+private theorem positioned_window (offset : UInt64) (capacity width fuel : Nat)
+    (hc : capacity < 2^32) (hw : width < 2^32) :
+    ∃ a, bounded_request offset capacity.toUInt32 fuel = some a ∧
+      a.toNat = min offset.toNat capacity ∧
+      (width.toUInt32 ≤ capacity.toUInt32 - a ↔ width ≤ capacity - offset.toNat) ∧
+      (width ≤ capacity - offset.toNat → (a + width.toUInt32).toNat = a.toNat + width) := by
+  obtain ⟨a, clamp, ha⟩ := bounded_request_min offset capacity.toUInt32 fuel
+  have cap := toUInt32_toNat_of_lt _ hc
+  have w := toUInt32_toNat_of_lt _ hw
+  rw [cap] at ha
+  have valid : a ≤ capacity.toUInt32 := UInt32.le_iff_toNat_le.mpr (by omega)
+  refine ⟨a, clamp, ha, ?_, ?_⟩
+  · rw [UInt32.le_iff_toNat_le, UInt32.toNat_sub_of_le _ _ valid, cap, w]
+    omega
+  · intro fits
+    rw [UInt32.toNat_add, w, Nat.mod_eq_of_lt (by omega)]
+
+/-- Positioned reads report the exact available prefix for every u64 offset.
+All bytes after the transferred prefix retain their original values. -/
+theorem read_at_spec (offset : UInt64) (src dst : Array UInt8) (fuel : Nat)
+    (hs : src.size < 2^32) (hd : dst.size < 2^32)
+    (enough : min dst.size (src.size - offset.toNat) < fuel) :
+    ∃ t out, read_at src dst offset fuel = some (t, out) ∧
+      t.count.toNat = min dst.size (src.size - offset.toNat) ∧
+      t.status = (if dst.size ≤ src.size - offset.toNat then Status.Ready else Status.End) ∧
+      t.cause = 0 ∧ out.size = dst.size ∧ ∀ k, out.getD k 0 =
+        if k < t.count.toNat then src.getD (offset.toNat + k) 0 else dst.getD k 0 := by
+  obtain ⟨a, clamp, ha, guard, stop⟩ := positioned_window offset src.size dst.size fuel hs hd
+  have left : src.size - a.toNat = src.size - offset.toNat := by omega
+  by_cases fits : dst.size ≤ src.size - offset.toNat
+  · have endFits : a.toNat + dst.size ≤ src.size := by omega
+    let window := src.extract a.toNat (a.toNat + dst.size)
+    have width : window.size = dst.size := by simp only [window, Array.size_extract]; omega
+    obtain ⟨n, out, run, hn, size, bytes⟩ := copy_prefix_spec dst window fuel hd (by omega) (by omega)
+    refine ⟨⟨n, .Ready, 0⟩, out, ?_, by change n.toNat = _; omega, by simp [fits], rfl, size, fun k => ?_⟩
+    · dsimp only [window] at run
+      simp only [read_at, clamp, bind, Option.bind, pure, Pure.pure, decide_eq_true (guard.mpr fits),
+        if_true, stop fits, run, ready]
+    · rw [bytes]
+      by_cases hk : k < n.toNat
+      · have same : a.toNat = offset.toNat := by omega
+        have get : window.getD k 0 = src.getD (a.toNat + k) 0 := by
+          simp only [window, Array.getD_eq_getD_getElem?, Array.getElem?_extract,
+            Nat.min_eq_left endFits, if_pos (show k < a.toNat + dst.size - a.toNat by omega)]
+        simp [hk, get, same]
+      · simp [hk]
+  · obtain ⟨t, pos, out, run, hn, status, cause, _, _, size, bytes⟩ :=
+      read_spec a src dst fuel hs hd (by omega) (by rwa [left])
+    rw [left] at hn status
+    refine ⟨t, out, by simp [read_at, clamp, guard, fits, run], hn, status, cause, size, fun k => ?_⟩
+    rw [bytes]
+    split <;> rename_i hk
+    · rw [show a.toNat = offset.toNat by omega]
+    · rfl
+
+/-- Positioned writes commit only the intersection of the offered bytes with
+the fixed destination, even when the offset exceeds the u32 address range. -/
+theorem write_at_spec (offset : UInt64) (dst src : Array UInt8) (fuel : Nat)
+    (hs : src.size < 2^32) (hd : dst.size < 2^32)
+    (enough : min src.size (dst.size - offset.toNat) < fuel) :
+    ∃ t out, write_at dst src offset fuel = some (t, out) ∧
+      t.count.toNat = min src.size (dst.size - offset.toNat) ∧
+      t.status = (if src.size ≤ dst.size - offset.toNat then Status.Ready else Status.End) ∧
+      t.cause = 0 ∧ out.size = dst.size ∧ ∀ k, out.getD k 0 =
+        if offset.toNat ≤ k ∧ k < offset.toNat + t.count.toNat
+        then src.getD (k - offset.toNat) 0 else dst.getD k 0 := by
+  obtain ⟨a, clamp, ha, guard, stop⟩ := positioned_window offset dst.size src.size fuel hd hs
+  have left : dst.size - a.toNat = dst.size - offset.toNat := by omega
+  by_cases fits : src.size ≤ dst.size - offset.toNat
+  · have endFits : a.toNat + src.size ≤ dst.size := by omega
+    let window := dst.extract a.toNat (a.toNat + src.size)
+    have width : window.size = src.size := by simp only [window, Array.size_extract]; omega
+    obtain ⟨n, block, run, hn, hb, bytes⟩ := copy_prefix_spec window src fuel (by omega) hs (by omega)
+    let pre := dst.extract 0 a.toNat
+    let tail := dst.extract (a.toNat + block.size) dst.size
+    have hp : pre.size = a.toNat := by simp only [pre, Array.size_extract]; omega
+    have total : (pre ++ block).size = a.toNat + n.toNat := by rw [Array.size_append]; omega
+    refine ⟨⟨n, .Ready, 0⟩, pre ++ block ++ tail, ?_, by change n.toNat = _; omega, by simp [fits], rfl, ?_, fun k => ?_⟩
+    · dsimp only [window] at run
+      simp only [write_at, clamp, bind, Option.bind, pure, Pure.pure, decide_eq_true (guard.mpr fits),
+        if_true, stop fits, run, ready, pre, tail]
+    · simp only [Array.size_append, tail, Array.size_extract, hp]; omega
+    · change (pre ++ block ++ tail).getD k 0 = if offset.toNat ≤ k ∧ k < offset.toNat + n.toNat then _ else _
+      by_cases before : k < a.toNat
+      · rw [if_neg (by omega)]
+        simp only [Array.getD_eq_getD_getElem?, Array.getElem?_append_left (show k < (pre ++ block).size by omega),
+          Array.getElem?_append_left (show k < pre.size by omega), pre, Array.getElem?_extract,
+          Nat.min_eq_left (show a.toNat ≤ dst.size by omega), Nat.sub_zero, if_pos before, Nat.zero_add]
+      · by_cases inside : k < (pre ++ block).size
+        · have same : a.toNat = offset.toNat := by omega
+          rw [if_pos (by omega), Array.getD_eq_getD_getElem?, Array.getElem?_append_left inside,
+            Array.getElem?_append_right (by omega), ← Array.getD_eq_getD_getElem?, bytes,
+            if_pos (by omega), hp, same]
+        · rw [if_neg (by omega), Array.getD_eq_getD_getElem?, Array.getElem?_append_right (by omega)]
+          simp only [tail, Array.getElem?_extract, Nat.min_self, total]
+          split
+          · rw [show a.toNat + block.size + (k - (a.toNat + n.toNat)) = k by omega]
+            rw [Array.getD_eq_getD_getElem?]
+          · rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none (by omega)]
+  · obtain ⟨t, pos, out, run, hn, status, cause, _, _, size, bytes⟩ :=
+      write_spec a dst src fuel hs hd (by omega) (by rwa [left])
+    rw [left] at hn status
+    refine ⟨t, out, by simp [write_at, clamp, guard, fits, run], hn, status, cause, size, fun k => ?_⟩
+    rw [bytes]
+    by_cases inRange : offset.toNat ≤ dst.size
+    · rw [show a.toNat = offset.toNat by omega]
+    · rw [if_neg (by omega), if_neg (by omega)]
+
 /-! ## `read_full` against a source that makes no progress -/
 
 /-- Termination under an adversarial source: against a source that reports

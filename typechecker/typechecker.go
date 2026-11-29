@@ -13,6 +13,7 @@ import (
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -586,8 +587,8 @@ type TypeChecker struct {
 	// without a type declaration (DeclareTypeMarkers).
 	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
-	intSize      int // Platform size for int/uint (default: 64)
-	ptrSize      int // Platform size for ptr/uptr (default: 64)
+	intSize      int // Width of int/uint: the target's data model (New: the host's)
+	ptrSize      int // Width of ptr/uptr: the target's data model (New: the host's)
 	// checkedExterns marks extern bindings already validated, so the
 	// predeclare pass and the statement pass never double-report.
 	checkedExterns map[*ast.FunctionStatement]bool
@@ -808,8 +809,12 @@ func (e *TypeEnvironment) SetType(name string, typ Type) {
 	}
 }
 
+// New returns a checker for the host target's data model, the one a build
+// that names no target uses (docs/spec/90-backend.md §2a): a checker made
+// without sizes gives the machine-sized types the widths a build gives them.
 func New(env *object.Environment) *TypeChecker {
-	return NewWithPlatformSizes(env, 64, 64) // Default to 64-bit
+	intBits, ptrBits := target.Host().DataModel()
+	return NewWithPlatformSizes(env, intBits, ptrBits)
 }
 
 func NewWithPlatformSizes(env *object.Environment, intSize, ptrSize int) *TypeChecker {
@@ -1468,6 +1473,9 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.operatorCalls = make(map[tokenKey]string)
 	}
 	tc.operatorCalls[positionKey(expr.Token)] = callee
+	if len(tc.globalIndexNames) > 0 {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return fnType.ReturnType
 }
 
@@ -3313,6 +3321,9 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		tc.custodyInitializer = nil
 	}
+	if len(tc.globalIndexNames) > 0 && tc.isProgramCall(expr) {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return result
 }
 
@@ -4133,6 +4144,9 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		}
 	}
 
+	if len(tc.globalIndexNames) > 0 {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return fnType.ReturnType
 }
 
@@ -4930,6 +4944,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 		}
 	}()
+	defer tc.recordInferredIntBinding(stmt)
 	beforeDeclaration := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {

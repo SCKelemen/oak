@@ -182,6 +182,15 @@ func invariantEntryTests(items []Item, labels map[string]int, end, exitLabel, he
 	return start
 }
 
+// These integer tests update NZCV and leave every operand register intact.
+func integerFlagsOnly(mnemonic string) bool {
+	switch mnemonic {
+	case "cmp", "cmn", "tst", "ccmp", "ccmn":
+		return true
+	}
+	return false
+}
+
 // writesRegisterIn reports whether an instruction in items [from, to]
 // writes general register reg: a destination, a pair load's second, a
 // writeback base, or a call's caller-saved clobber.
@@ -200,7 +209,7 @@ func writesRegisterIn(items []Item, from, to, reg int) bool {
 		if mem, isMem := instr.Operands[len(instr.Operands)-1].(Memory); isMem && mem.Mode != MemOffset && mem.Base.Num == reg {
 			return true
 		}
-		if instr.Mnemonic == "cmp" || instr.Mnemonic == "cmn" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
+		if integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
 			continue
 		}
 		n := 1
@@ -1176,7 +1185,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for at := shape.header + 1; at < shape.bodyEnd; at++ {
 		instr, isInstr := x.items[at].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
 			continue
 		}
 		if instr.Mnemonic == "bl" || instr.Mnemonic == "call" {
@@ -1223,7 +1232,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for i := shape.bodyStart; i < shape.bodyEnd; i++ {
 		instr, isInstr := x.items[i].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
 			continue // no register written: compares, branches, stores
 		}
 		dest, isReg := instr.Operands[0].(Register)
@@ -2610,7 +2619,7 @@ func (x *pathExecutor) callCarriedResults(shape loopShape, resultRegs []int) map
 		}
 		reads := instr.Operands
 		writes := false
-		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
+		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
 			reads = instr.Operands[1:]
 			writes = true
 		}

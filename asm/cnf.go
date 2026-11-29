@@ -265,8 +265,9 @@ func ExportCNF(sig *ast.FunctionStatement, functions map[string]*ast.FunctionSta
 	if undecided != nil {
 		return CNF{}, undecided.Message, false
 	}
-	out, reason, ok := exportTermCNF("oak prove: "+sig.Name.Value, lowered.names, lowered.widths, lowered.claim, lowered.traps)
-	out.lowered = lowered
+	simplified := simplifyLowered(lowered)
+	out, reason, ok := exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
+	out.lowered = simplified
 	return out, reason, ok
 }
 

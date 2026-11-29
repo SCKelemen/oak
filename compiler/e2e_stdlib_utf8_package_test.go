@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,6 +13,7 @@ import (
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 )
 
 // The utf8 leaf's scalar operations (docs/spec/72-utf8.md) against Go's
@@ -269,5 +272,48 @@ main: (): i32 {
 	code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root))
 	if abnormal || code != 42 {
 		t.Fatalf("flat and qualified utf8 exited (%d, abnormal=%v)", code, abnormal)
+	}
+}
+
+// A full ASCII block, a three-byte scalar, and a truncated sequence exercise
+// both scanning paths. Every reachable body must link under --verified.
+func TestE2EStdlibUtf8CountVerifiedARM64(t *testing.T) {
+	const src = `package main
+import("utf8")
+
+DATA: [21]u8 = [21]u8{
+  65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+  0xE2, 0x82, 0xAC, 0x62, 0x63
+}
+BAD: [2]u8 = [2]u8{0xE2, 0x82}
+count_bytes: (src: []u8): u32 = utf8.count(src) ?
+  | .Ok(n) => n
+  | .Err(reason) => u32(4294967295)
+main: (): i32 {
+  good: []u8 = view(&DATA)
+  bad: []u8 = view(&BAD)
+  counts: Bool = count_bytes(good) == u32(19) && count_bytes(bad) == u32(4294967295)
+  offsets: Bool = utf8.first_error_at(good, u32(0)) == len(good) && utf8.first_error_at(good, u32(17)) == u32(17) && utf8.first_error_at(bad, u32(0)) == u32(0)
+  counts && offsets ? i32(0) | i32(1)
+}
+`
+	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
+	host := target.Host()
+	tgt := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+	if host == darwinArm64 {
+		tgt = host
+	}
+	image, err := New().WithPackageDir(root).WithTarget(tgt).WithVerifiedProfile().EmitExecutable().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tgt == host {
+		program := filepath.Join(t.TempDir(), "count")
+		if err := os.WriteFile(program, image, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if _, code, abnormal := runE2EBinary(t, program); code != 0 || abnormal {
+			t.Fatalf("verified UTF-8 count: exit %d, abnormal %t", code, abnormal)
+		}
 	}
 }

@@ -627,8 +627,6 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
 // An indexed max heap, with smallest variable id breaking activity ties.
 // Positions are one-based; zero means absent. Assigned variables can stay
 // until popped, and backtracking reinserts only those already removed.
-sat_heap_before: (l: SatLayout, mem: [*]u32, a: u32, b: u32): Bool = mem[l.activity_at + a] > mem[l.activity_at + b] || (mem[l.activity_at + a] == mem[l.activity_at + b] && a < b)
-
 sat_heap_swap: (l: SatLayout, mem: [*]u32, a: u32, b: u32): () {
   x: u32 = mem[l.heap_at + a]
   y: u32 = mem[l.heap_at + b]
@@ -638,29 +636,66 @@ sat_heap_swap: (l: SatLayout, mem: [*]u32, a: u32, b: u32): () {
   mem[l.heap_pos_at + y] = a + u32(1)
 }
 
-sat_heap_up: (l: SatLayout, mem: [*]u32, at: u32): () {
-  i: u32 = at
-  done: Bool = false
-  while i > u32(0) && !done {
-    p: u32 = (i - u32(1)) / u32(2)
-    sat_heap_before(l, mem, mem[l.heap_at + i], mem[l.heap_at + p]) ? {
-      sat_heap_swap(l, mem, i, p)
-      i = p
-    } | { done = true }
+// The sift needs only these three arena offsets. Shift parents down, then
+// write the moving variable and its inverse position at the end of the path.
+sat_heap_up: (mem: [*]u32, heap_at: u32, pos_at: u32, activity_at: u32, at: u32): () {
+  at > u32(0) ? {
+    moving: u32 = mem[heap_at + at]
+    i: u32 = at
+    done: Bool = false
+    while i > u32(0) && !done {
+      p: u32 = (i - u32(1)) / u32(2)
+      parent: u32 = mem[heap_at + p]
+      moving_activity: u32 = mem[activity_at + moving]
+      parent_activity: u32 = mem[activity_at + parent]
+      moving_activity > parent_activity || (moving_activity == parent_activity && moving < parent) ? {
+        mem[heap_at + i] = parent
+        mem[pos_at + parent] = i + u32(1)
+        i = p
+      } | { done = true }
+    }
+    i != at ? {
+      mem[heap_at + i] = moving
+      mem[pos_at + moving] = i + u32(1)
+    }
   }
 }
 
-sat_heap_down: (l: SatLayout, mem: [*]u32, at: u32): () {
-  n: u32 = sat_state(l, mem, ST_HEAP_LEN)
-  i: u32 = at
-  done: Bool = false
-  while i < n / u32(2) && !done {
-    child: u32 = i * u32(2) + u32(1)
-    (child + u32(1) < n && sat_heap_before(l, mem, mem[l.heap_at + child + u32(1)], mem[l.heap_at + child])) ? { child = child + u32(1) } | { }
-    sat_heap_before(l, mem, mem[l.heap_at + child], mem[l.heap_at + i]) ? {
-      sat_heap_swap(l, mem, i, child)
-      i = child
-    } | { done = true }
+// Put the activity above the inverted ID so one unsigned comparison orders
+// both children, including a tie at the maximum activity.
+sat_heap_rank: (activity: u32, variable: u32): u64 = (u64(activity) << u64(32)) | u64(u32(4294967295) - variable)
+
+// Move the better child into each hole and publish the saved variable once.
+sat_heap_down: (mem: [*]u32, heap_at: u32, pos_at: u32, activity_at: u32, n: u32, at: u32): () {
+  at < n / u32(2) ? {
+    moving: u32 = mem[heap_at + at]
+    moving_rank: u64 = sat_heap_rank(mem[activity_at + moving], moving)
+    i: u32 = at
+    done: Bool = false
+    while i < n / u32(2) && !done {
+      child: u32 = i * u32(2) + u32(1)
+      right: u32 = child + u32(1)
+      best: u32 = mem[heap_at + child]
+      best_rank: u64 = sat_heap_rank(mem[activity_at + best], best)
+      right < n ? {
+        sibling: u32 = mem[heap_at + right]
+        sibling_rank: u64 = sat_heap_rank(mem[activity_at + sibling], sibling)
+        sibling_rank > best_rank ? {
+          best = sibling
+          best_rank = sibling_rank
+          child = right
+        }
+      }
+      best_rank > moving_rank ? {
+        mem[heap_at + i] = best
+        mem[pos_at + best] = i + u32(1)
+        i = child
+      } | { done = true }
+    }
+    i != at ? {
+      mem[heap_at + i] = moving
+      mem[pos_at + moving] = i + u32(1)
+    }
   }
 }
 
@@ -670,7 +705,7 @@ sat_heap_insert: (l: SatLayout, mem: [*]u32, v: u32): () {
     mem[l.heap_at + n] = v
     mem[l.heap_pos_at + v] = n + u32(1)
     sat_set(l, mem, ST_HEAP_LEN, n + u32(1))
-    sat_heap_up(l, mem, n)
+    sat_heap_up(mem, l.heap_at, l.heap_pos_at, l.activity_at, n)
   } | { }
 }
 
@@ -681,7 +716,7 @@ sat_heap_pop: (l: SatLayout, mem: [*]u32): u32 {
     sat_heap_swap(l, mem, u32(0), n - u32(1))
     mem[l.heap_pos_at + v] = u32(0)
     sat_set(l, mem, ST_HEAP_LEN, n - u32(1))
-    sat_heap_down(l, mem, u32(0))
+    sat_heap_down(mem, l.heap_at, l.heap_pos_at, l.activity_at, n - u32(1), u32(0))
     v
   }
 }
@@ -702,11 +737,11 @@ sat_bump: (l: SatLayout, mem: [*]u32, v: u32): () {
     n: u32 = sat_state(l, mem, ST_HEAP_LEN) / u32(2)
     while n > u32(0) {
       n = n - u32(1)
-      sat_heap_down(l, mem, n)
+      sat_heap_down(mem, l.heap_at, l.heap_pos_at, l.activity_at, sat_state(l, mem, ST_HEAP_LEN), n)
     }
   } | {
     pos: u32 = mem[l.heap_pos_at + v]
-    pos > u32(0) ? { sat_heap_up(l, mem, pos - u32(1)) } | { }
+    pos > u32(0) ? { sat_heap_up(mem, l.heap_at, l.heap_pos_at, l.activity_at, pos - u32(1)) } | { }
   }
 }
 
@@ -869,11 +904,19 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   lim0: u32 = current == u32(0) ? { trail_len } | { mem[l.lim_at] }
   // With no marked root, its closure is empty and neither pass emits a hint.
   root_end: u32 = sat_state(l, mem, ST_ROOT_HINT_NEEDED) != u32(0) ? { lim0 } | { u32(0) }
+  // A reason can add only earlier trail entries to the closure. Keep each
+  // marked root in the far end of the hints arena when the walk reaches it;
+  // the last one stored is the first in trail order. There are at most vars
+  // roots in a trail and hints_cap is 2 * (vars + 1) + 4, so their suffix is
+  // disjoint from the prefix receiving their reason IDs (Oak.SolverLaws).
+  first_root: u32 = l.hints_cap
   i: u32 = root_end
   while i > u32(0) {
     i = i - u32(1)
     v: u32 = mem[l.trail_at + i] >> u32(1)
     mem[l.seen_at + v] == u32(2) ? {
+      first_root = first_root - u32(1)
+      mem[l.hints_at + first_root] = v
       reason: u32 = mem[l.reason_at + v]
       reason != SAT_NONE ? {
         start: u32 = mem[l.starts_at + reason]
@@ -888,17 +931,15 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
     } | { }
   }
   hints: u32 = 0
-  i = u32(0)
-  while i < root_end {
-    v: u32 = mem[l.trail_at + i] >> u32(1)
-    mem[l.seen_at + v] == u32(2) ? {
-      reason: u32 = mem[l.reason_at + v]
-      reason != SAT_NONE && hints < l.hints_cap ? {
-        mem[l.hints_at + hints] = mem[l.ids_at + reason]
-        hints = hints + u32(1)
-      } | { }
-      mem[l.seen_at + v] = u32(0)
+  i = first_root
+  while i < l.hints_cap {
+    v: u32 = mem[l.hints_at + i]
+    reason: u32 = mem[l.reason_at + v]
+    reason != SAT_NONE && hints < l.hints_cap ? {
+      mem[l.hints_at + hints] = mem[l.ids_at + reason]
+      hints = hints + u32(1)
     } | { }
+    mem[l.seen_at + v] = u32(0)
     i = i + u32(1)
   }
   // Only minimization marks earlier levels for replay. Their reasons come

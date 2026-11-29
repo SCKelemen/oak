@@ -18,26 +18,3 @@
 # Last full run: 2026-11-29, `specification` @ 7401ebad, darwin/arm64,
 # Apple clang 21.
 
-
-borrowing-ownership/f03-region-elision-through-function-value            frontend  borrowing-ownership F3
-
-c-backend/11-user-function-named-like-helper                             build     c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-helper                             sanitize  c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-macro                              build     c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-macro                              sanitize  c-backend F11; compiler-pipeline F4
-c-backend/11-user-global-named-like-libc                                 build     c-backend F11
-c-backend/11-user-global-named-like-libc                                 sanitize  c-backend F11
-
-
-diagnostics/f02-inline-unit-helper-assignment                            build     diagnostics F2
-diagnostics/f02-inline-unit-helper-assignment                            sanitize  diagnostics F2
-
-
-
-
-
-
-
-
-
-type-system/f03-int-width-theorem                                        prove     type-system F3; language-design-freeze F5

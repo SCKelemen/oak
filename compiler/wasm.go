@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/SCKelemen/oak/internal/ice"
@@ -13,16 +14,24 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v15 inlines bounded register-only byte-vector expressions.
-const wasmEncodeRevision = "oak.wasm.encode.v15/" + wasm.StorageProfile
+// v20 emits i8x16.eq in the storage profile.
+const wasmEncodeRevision = "oak.wasm.encode.v20/" + wasm.StorageProfile
 
-const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
+const wasmAdmissionRevision = "oak.wasm.manifest-admission.v3/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.
 type WasmEmission struct {
 	Module   wasm.Module    `json:"module"`
 	Pipeline EmissionReport `json:"pipeline"`
+}
+
+// WithWasmExports selects the checked functions visible to the host. Their
+// transitive callees are compiled as internal functions. Without a selection
+// EmitWasm exports every function in the checked program.
+func (comp Compilation) WithWasmExports(names ...string) Compilation {
+	comp.wasmExports = slices.Clone(names)
+	return comp
 }
 
 // EmitWasm emits the experimental core/wasm32 scalar profile. It deliberately
@@ -63,19 +72,66 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		}
 		planner := newOptIRCallEffectPlanner(model.Tree.Root, model.TypeChecker, nil)
 		planner.profile = profile
-		var inputs []wasm.FunctionInput
-		for _, fn := range functions {
-			if fn.Name == nil || fn.Body == nil || fn.ExternSymbol != "" || fn.AsmBacked || len(fn.TypeParams) != 0 || fn.Receiver != nil || len(fn.Dispatch) != 0 {
-				return WasmEmission{}, fmt.Errorf("wasm: requires concrete, non-extern, non-dispatched functions")
+		roots := comp.wasmExports
+		if len(roots) == 0 {
+			roots = make([]string, 0, len(functions))
+			for _, fn := range functions {
+				if fn.Name == nil {
+					return WasmEmission{}, fmt.Errorf("wasm: unnamed function")
+				}
+				roots = append(roots, fn.Name.Value)
 			}
-			checked, err := planner.lowerRoot(fn)
-			if err != nil {
-				return WasmEmission{}, fmt.Errorf("wasm: %s: %w", fn.Name.Value, err)
-			}
-			inputs = append(inputs, wasm.FunctionInput{Structured: checked.structured, CFG: checked.cfg})
+		}
+		inputs, err := lowerWasmFunctions(planner, roots)
+		if err != nil {
+			return WasmEmission{}, err
 		}
 		return emitStructuredWasmGraph(context.Background(), description, inputs)
 	})
+}
+
+// Follow calls in the checked projection, including calls introduced by
+// builtin lowering. Source-level names alone would miss those dependencies.
+func lowerWasmFunctions(planner *optIRCallEffectPlanner, roots []string) ([]wasm.FunctionInput, error) {
+	pending := slices.Clone(roots)
+	exported := make(map[string]bool, len(roots))
+	for _, name := range roots {
+		if planner.functions[name] == nil {
+			return nil, fmt.Errorf("wasm: unknown function export %q", name)
+		}
+		if exported[name] {
+			return nil, fmt.Errorf("wasm: duplicate function export %q", name)
+		}
+		exported[name] = true
+	}
+	var inputs []wasm.FunctionInput
+	for i := 0; i < len(pending); i++ {
+		if len(pending) > 128 {
+			return nil, fmt.Errorf("wasm: need 1..128 functions")
+		}
+		name := pending[i]
+		fn := planner.functions[name]
+		if fn == nil || fn.Body == nil || fn.ExternSymbol != "" || fn.AsmBacked || len(fn.TypeParams) != 0 || fn.Receiver != nil || len(fn.Dispatch) != 0 {
+			return nil, fmt.Errorf("wasm: %s requires concrete, non-extern, non-dispatched functions", name)
+		}
+		checked, err := planner.lowerRoot(fn)
+		if err != nil {
+			return nil, fmt.Errorf("wasm: %s: %w", name, err)
+		}
+		inputs = append(inputs, wasm.FunctionInput{Structured: checked.structured, CFG: checked.cfg, Internal: !exported[name]})
+		for _, block := range checked.cfg.Blocks {
+			for _, op := range block.Operations {
+				if op.Code == optir.OpCall {
+					callee := op.Attributes[0].Value // checked OpCall has one callee attribute
+					if _, seen := exported[callee]; !seen {
+						pending = append(pending, callee)
+						exported[callee] = false
+					}
+				}
+			}
+		}
+	}
+	return inputs, nil
 }
 
 // emitStructuredWasmGraph owns and keys both views of every checked function.
@@ -100,11 +156,15 @@ func emitStructuredWasmGraph(ctx context.Context, description target.Description
 		if err != nil {
 			return WasmEmission{}, err
 		}
-		owned[i] = wasm.FunctionInput{Structured: structured, CFG: cfg}
+		owned[i] = wasm.FunctionInput{Structured: structured, CFG: cfg, Internal: function.Internal}
 		structuredKey := opt.ArtifactKey{Kind: opt.ArtifactIR, Name: structured.Name + ".structured", Version: structuredFingerprint}
 		cfgKey := opt.ArtifactKey{Kind: opt.ArtifactIR, Name: cfg.Name + ".cfg", Version: cfgFingerprint}
+		visibility := "exported"
+		if function.Internal {
+			visibility = "internal"
+		}
 		inputs[i] = opt.ArtifactKey{Kind: opt.ArtifactChecked, Name: cfg.Name,
-			Version: opt.DeriveArtifactVersion("oak.wasm.checked-function.v1", structuredKey, cfgKey)}
+			Version: opt.DeriveArtifactVersion("oak.wasm.checked-function.v2/"+visibility, structuredKey, cfgKey)}
 	}
 	sort.Slice(owned, func(i, j int) bool { return owned[i].CFG.Name < owned[j].CFG.Name })
 	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Name < inputs[j].Name })
@@ -116,12 +176,49 @@ func emitStructuredWasmGraph(ctx context.Context, description target.Description
 		materialize: func(_ context.Context, _ target.Description, input []wasm.FunctionInput) (wasm.Module, error) {
 			return wasm.EncodeStructuredCandidate(input)
 		},
-		admit: admitWasmCandidate,
+		admit: func(ctx context.Context, d target.Description, candidate wasm.Module) (wasm.Module, error) {
+			if err := checkWasmExportSelection(owned, candidate.Exports); err != nil {
+				return wasm.Module{}, err
+			}
+			return admitWasmCandidate(ctx, d, candidate)
+		},
 	})
 	if err != nil {
 		return WasmEmission{}, err
 	}
 	return WasmEmission{Module: module, Pipeline: report}, nil
+}
+
+// The byte validator compares actual exports with the encoder's manifest.
+// Also bind the names and Oak types to the selected checked functions.
+func checkWasmExportSelection(ordered []wasm.FunctionInput, exports []wasm.Export) error {
+	for _, input := range ordered {
+		if input.Internal {
+			continue
+		}
+		fn := input.Structured
+		if len(exports) == 0 || exports[0].Name != fn.Name {
+			return fmt.Errorf("wasm: missing or misplaced export %q", fn.Name)
+		}
+		e := exports[0]
+		results := e.Results
+		if e.Result != "" {
+			results = []optir.Type{e.Result}
+		}
+		if !slices.Equal(results, fn.Results) || len(e.Parameters) != len(fn.Parameters) {
+			return fmt.Errorf("wasm: export signature disagrees with checked function %s", fn.Name)
+		}
+		for i, p := range fn.Parameters {
+			if e.Parameters[i] != p.Type {
+				return fmt.Errorf("wasm: export parameter %d disagrees with checked function %s", i, fn.Name)
+			}
+		}
+		exports = exports[1:]
+	}
+	if len(exports) != 0 {
+		return fmt.Errorf("wasm: unexpected export %q", exports[0].Name)
+	}
+	return nil
 }
 
 // Raw-CFG compatibility and backend tests call this boundary. Production Wasm

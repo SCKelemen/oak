@@ -528,6 +528,23 @@ type ArrayLiteral struct {
 	Type     Expression // Optional: array type for typed literals like [4]u8{ ... }
 }
 
+// LiteralByte reads a byte literal or a checked intrinsic u8 constructor with
+// an in-range literal operand. Callers establish the checked element type.
+func LiteralByte(e Expression) (byte, bool) {
+	if call, ok := e.(*InvocationExpression); ok {
+		id, named := call.Function.(*Identifier)
+		if !named || id.Value != "u8" || call.CheckedBinding != CallIntrinsic || len(call.Arguments) != 1 {
+			return 0, false
+		}
+		e = call.Arguments[0]
+	}
+	b, ok := e.(*IntegerLiteral)
+	if !ok || b.Magnitude() > 255 {
+		return 0, false
+	}
+	return byte(b.Magnitude()), true
+}
+
 // PackedByteWord reads eight consecutive byte literals in little-endian order.
 // Callers must establish that the array's checked element type is u8.
 func (al *ArrayLiteral) PackedByteWord(i int) (uint64, bool) {
@@ -536,11 +553,11 @@ func (al *ArrayLiteral) PackedByteWord(i int) (uint64, bool) {
 	}
 	var word uint64
 	for lane, e := range al.Elements[i : i+8] {
-		b, ok := e.(*IntegerLiteral)
-		if !ok || b.Magnitude() > 255 {
+		b, ok := LiteralByte(e)
+		if !ok {
 			return 0, false
 		}
-		word |= b.Magnitude() << (8 * lane)
+		word |= uint64(b) << (8 * lane)
 	}
 	return word, true
 }
@@ -1049,6 +1066,15 @@ func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok
 			}
 		case *WildcardPattern:
 			if i != 1 {
+				return nil, nil, false
+			}
+			if trueBody == nil {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		case *BindingPattern:
+			if i != 1 || pattern.Name == nil || pattern.Name.Value != "_" {
 				return nil, nil, false
 			}
 			if trueBody == nil {
@@ -2012,6 +2038,45 @@ type ProtocolFact struct {
 	Token   token.Token
 	Name    *Identifier
 	Markers []*Identifier
+}
+
+// ConcurrentDeclaration is a concurrent test, `Name: concurrent { setup {
+// ... } thread { ... } thread { ... } check { ... } }`
+// (docs/spec/110-testing.md, "Concurrent tests"): thread bodies that
+// `oak test` runs under every schedule within a preemption bound
+// (package modelcheck). The compiler turns each block into a function of
+// its own before checking (compiler/concurrent.go), so every thread body
+// is checked, borrows included, as the function it runs as.
+type ConcurrentDeclaration struct {
+	BaseNode
+	Token    token.Token // the declaration name token
+	EndToken token.Token // closing brace
+	Name     *Identifier
+	Setup    *BlockStatement   // runs once before the threads; nil for none
+	Threads  []*BlockStatement // at least two
+	Check    *BlockStatement   // a Bool, true once every thread finished; nil for none
+}
+
+func (d *ConcurrentDeclaration) statementNode()       {}
+func (d *ConcurrentDeclaration) TokenLiteral() string { return d.Token.Literal }
+func (d *ConcurrentDeclaration) String() string {
+	var out bytes.Buffer
+	out.WriteString(d.Name.Value)
+	out.WriteString(": concurrent {")
+	if d.Setup != nil {
+		out.WriteString(" setup ")
+		out.WriteString(d.Setup.String())
+	}
+	for _, thread := range d.Threads {
+		out.WriteString(" thread ")
+		out.WriteString(thread.String())
+	}
+	if d.Check != nil {
+		out.WriteString(" check ")
+		out.WriteString(d.Check.String())
+	}
+	out.WriteString(" }")
+	return out.String()
 }
 
 // LiteralsDeclaration is `Name: literals = { "GET ", "POST " }`

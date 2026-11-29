@@ -216,6 +216,11 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 			help = fmt.Sprintf("write the iteration as an explicit loop, or give %s a fixed parameter list", name)
 			break
 		}
+		if fn := functions[name]; fn != nil && tailCallBorrowsFrame(fn, lowerableTailInvocations(fn.Body)) {
+			d.AddNote(fmt.Sprintf("%s passes a borrow of its own stack frame into a tail call, which a loop that reuses the frame would overwrite before the next iteration reads it, so the call stays a call", name))
+			help = fmt.Sprintf("pass caller-owned storage or values by copy instead of borrowing a local of %s into the tail call", name)
+			break
+		}
 	}
 	d.AddHelp(help)
 	r.diagnostics = append(r.diagnostics, d)
@@ -297,20 +302,23 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 			return false
 		}
 		// Every call to a group member must sit at a lowerable tail site.
-		lowerable := 0
+		var memberTailCalls []*ast.InvocationExpression
 		for _, inv := range lowerableTailInvocations(fn.Body) {
 			if ident, ok := inv.Function.(*ast.Identifier); ok && memberSet[ident.Value] {
-				lowerable++
+				memberTailCalls = append(memberTailCalls, inv)
 			}
 		}
-		if lowerable == 0 {
+		if len(memberTailCalls) == 0 {
+			return false
+		}
+		if tailCallBorrowsFrame(fn, memberTailCalls) {
 			return false
 		}
 		total := 0
 		for member := range memberSet {
 			total += countCalls(fn.Body, member)
 		}
-		if total != lowerable {
+		if total != len(memberTailCalls) {
 			return false
 		}
 	}
@@ -370,30 +378,473 @@ func selfTailLoop(fn *ast.FunctionStatement) bool {
 	name := fn.Name.Value
 	// Every self call must sit at a lowerable tail site, so the backend can
 	// replace each with parameter rebinding plus continue.
-	lowerable := 0
+	var selfTailCalls []*ast.InvocationExpression
 	for _, inv := range lowerableTailInvocations(fn.Body) {
 		if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-			lowerable++
+			selfTailCalls = append(selfTailCalls, inv)
 		}
 	}
-	return lowerable >= 1 && countCalls(fn.Body, name) == lowerable
+	if len(selfTailCalls) == 0 || countCalls(fn.Body, name) != len(selfTailCalls) {
+		return false
+	}
+	return !tailCallBorrowsFrame(fn, selfTailCalls)
+}
+
+// tailCallBorrowsFrame reports whether any tail call in fn passes a borrow
+// (view, span, slice, stack compound literal, or pointer) backed by storage in
+// fn's own stack frame. Reusing fn's frame in a loop would destroy or overwrite
+// that local storage before the next iteration reads it, turning a valid call
+// into stack-use-after-scope.
+func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.InvocationExpression) bool {
+	if fn == nil || fn.Body == nil || len(tailCalls) == 0 {
+		return false
+	}
+	frameVars := make(map[string]bool)
+	viewLocals := make(map[string]bool)
+	for _, p := range fn.Parameters {
+		if p != nil && p.Name != nil {
+			frameVars[p.Name.Value] = true
+			if isCallerBorrowedType(p.Type) {
+				viewLocals[p.Name.Value] = true
+			}
+		}
+	}
+	var collectDecls func(ast.Expression)
+	var collectStmtDecls func(ast.Statement)
+	var collectPatternDecls func(ast.Pattern)
+	collectPatternDecls = func(pat ast.Pattern) {
+		switch p := pat.(type) {
+		case *ast.BindingPattern:
+			if p.Name != nil && p.Name.Value != "_" {
+				frameVars[p.Name.Value] = true
+			}
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				collectPatternDecls(p.Payload)
+			}
+		}
+	}
+	collectDecls = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					collectStmtDecls(s)
+				}
+			}
+		case *ast.MatchExpression:
+			collectDecls(e.Scrutinee)
+			for _, arm := range e.Arms {
+				if arm != nil {
+					collectPatternDecls(arm.Pattern)
+					collectDecls(arm.Body)
+				}
+			}
+		case *ast.InvocationExpression:
+			collectDecls(e.Function)
+			for _, a := range e.Arguments {
+				collectDecls(a)
+			}
+		case *ast.InfixExpression:
+			collectDecls(e.Left)
+			collectDecls(e.Right)
+		case *ast.PrefixExpression:
+			collectDecls(e.Right)
+		case *ast.IndexExpression:
+			collectDecls(e.Left)
+			collectDecls(e.Index)
+		case *ast.SliceExpression:
+			collectDecls(e.Seq)
+			collectDecls(e.Low)
+			collectDecls(e.High)
+		case *ast.ArrayLiteral:
+			for _, el := range e.Elements {
+				collectDecls(el)
+			}
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				collectDecls(f.Value)
+			}
+		case *ast.VariantExpression:
+			collectDecls(e.Payload)
+		}
+	}
+	collectStmtDecls = func(stmt ast.Statement) {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				frameVars[s.Name.Value] = true
+				if isCallerBorrowedType(s.Type) {
+					viewLocals[s.Name.Value] = true
+				}
+			}
+			collectDecls(s.Value)
+		case *ast.AssignmentStatement:
+			collectDecls(s.Value)
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				collectDecls(s.Target.Left)
+				collectDecls(s.Target.Index)
+			}
+			collectDecls(s.Value)
+		case *ast.ExpressionStatement:
+			collectDecls(s.Expression)
+		case *ast.WhileStatement:
+			collectDecls(s.Condition)
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+		case *ast.IfStatement:
+			collectDecls(s.Condition)
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+			if s.Alternative != nil {
+				collectStmtDecls(s.Alternative)
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				collectStmtDecls(inner)
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+		}
+	}
+	collectDecls(fn.Body)
+
+	// Propagate inferred view/span bindings and frame-borrow taint to a fixed point.
+	tainted := make(map[string]bool)
+	var exprBorrows func(ast.Expression) bool
+	exprBorrows = func(expr ast.Expression) bool {
+		switch e := expr.(type) {
+		case nil:
+			return false
+		case *ast.Identifier:
+			return tainted[e.Value]
+		case *ast.PrefixExpression:
+			if e.Operator == "&" {
+				if root, ok := rootIdentOf(e.Right); ok && frameVars[root] {
+					return true
+				}
+			}
+			return exprBorrows(e.Right)
+		case *ast.SliceExpression:
+			if exprBorrows(e.Seq) {
+				return true
+			}
+			if id, ok := e.Seq.(*ast.Identifier); ok && viewLocals[id.Value] {
+				return false
+			}
+			if root, ok := rootIdentOf(e.Seq); ok && frameVars[root] {
+				return true
+			}
+			return false
+		case *ast.ArrayLiteral:
+			return isCallerBorrowedType(e.Type)
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok {
+				switch id.Value {
+				case "address_of":
+					if len(e.Arguments) > 0 {
+						if root, ok := rootIdentOf(e.Arguments[0]); ok && frameVars[root] {
+							return true
+						}
+					}
+					return false
+				case "core_slice":
+					if len(e.Arguments) > 0 {
+						seq := e.Arguments[0]
+						if exprBorrows(seq) {
+							return true
+						}
+						if sid, ok := seq.(*ast.Identifier); ok && viewLocals[sid.Value] {
+							return false
+						}
+						if root, ok := rootIdentOf(seq); ok && frameVars[root] {
+							return true
+						}
+					}
+					return false
+				}
+			}
+			for _, a := range e.Arguments {
+				if exprBorrows(a) {
+					return true
+				}
+			}
+			return false
+		case *ast.MatchExpression:
+			for _, arm := range e.Arms {
+				if arm != nil && exprBorrows(arm.Body) {
+					return true
+				}
+			}
+			return false
+		case *ast.BlockExpression:
+			if result := e.Result(); result != nil {
+				return exprBorrows(result)
+			}
+			return false
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				if exprBorrows(f.Value) {
+					return true
+				}
+			}
+			return false
+		case *ast.VariantExpression:
+			return exprBorrows(e.Payload)
+		}
+		return false
+	}
+
+	var exprIsView func(ast.Expression) bool
+	exprIsView = func(expr ast.Expression) bool {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return viewLocals[e.Value]
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok {
+				switch id.Value {
+				case "subslice", "view_as", "span_as", "core_slice":
+					return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
+				}
+			}
+		case *ast.SliceExpression:
+			return exprIsView(e.Seq)
+		case *ast.BlockExpression:
+			if result := e.Result(); result != nil {
+				return exprIsView(result)
+			}
+		}
+		return false
+	}
+
+	var scanStmt func(ast.Statement) bool
+	var scanExpr func(ast.Expression) bool
+	scanExpr = func(expr ast.Expression) bool {
+		changed := false
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					if scanStmt(s) {
+						changed = true
+					}
+				}
+			}
+		case *ast.MatchExpression:
+			if scanExpr(e.Scrutinee) {
+				changed = true
+			}
+			for _, arm := range e.Arms {
+				if arm != nil && scanExpr(arm.Body) {
+					changed = true
+				}
+			}
+		}
+		return changed
+	}
+	scanStmt = func(stmt ast.Statement) bool {
+		changed := false
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil && s.Value != nil {
+				if s.Type == nil && !viewLocals[s.Name.Value] && exprIsView(s.Value) {
+					viewLocals[s.Name.Value] = true
+					changed = true
+				}
+				if !isScalarTypeSyntax(s.Type) && !tainted[s.Name.Value] {
+					if exprBorrows(s.Value) || (isCallerBorrowedType(s.Type) && containsArrayLiteral(s.Value)) {
+						tainted[s.Name.Value] = true
+						changed = true
+					}
+				}
+			}
+			if scanExpr(s.Value) {
+				changed = true
+			}
+		case *ast.AssignmentStatement:
+			if s.Name != nil && s.Value != nil && !tainted[s.Name.Value] && (exprBorrows(s.Value) || (viewLocals[s.Name.Value] && containsArrayLiteral(s.Value))) {
+				tainted[s.Name.Value] = true
+				changed = true
+			}
+			if scanExpr(s.Value) {
+				changed = true
+			}
+		case *ast.ExpressionStatement:
+			if scanExpr(s.Expression) {
+				changed = true
+			}
+		case *ast.WhileStatement:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+		case *ast.IfStatement:
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+			if s.Alternative != nil && scanStmt(s.Alternative) {
+				changed = true
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				if scanStmt(inner) {
+					changed = true
+				}
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+		}
+		return changed
+	}
+	for scanExpr(fn.Body) {
+	}
+
+	for _, call := range tailCalls {
+		for i, arg := range call.Arguments {
+			if i >= len(fn.Parameters) || fn.Parameters[i] == nil {
+				break
+			}
+			paramType := fn.Parameters[i].Type
+			if isScalarTypeSyntax(paramType) {
+				continue
+			}
+			if exprBorrows(arg) {
+				return true
+			}
+			if isCallerBorrowedType(paramType) && containsArrayLiteral(arg) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isScalarTypeSyntax(expr ast.Expression) bool {
+	id, ok := expr.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	switch id.Value {
+	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
+		"f16", "f32", "f64", "bf16", "f8e4m3", "f8e5m2", "Bool", "byte", "rune", "()":
+		return true
+	}
+	return false
+}
+
+func isCallerBorrowedType(expr ast.Expression) bool {
+	idx, ok := expr.(*ast.IndexExpression)
+	if !ok {
+		return false
+	}
+	if marker, ok := idx.Index.(*ast.Identifier); ok && (marker.Value == "" || marker.Value == "*") {
+		return true
+	}
+	root := idx.Left
+	for {
+		nested, isIdx := root.(*ast.IndexExpression)
+		if !isIdx {
+			break
+		}
+		root = nested.Left
+	}
+	if id, ok := root.(*ast.Identifier); ok {
+		switch id.Value {
+		case "View", "Span", "Buffer":
+			return true
+		}
+	}
+	return false
+}
+
+func rootIdentOf(expr ast.Expression) (string, bool) {
+	for {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return e.Value, true
+		case *ast.IndexExpression:
+			expr = e.Left
+		case *ast.SliceExpression:
+			expr = e.Seq
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok && (id.Value == "core_index" || id.Value == "core_slice") && len(e.Arguments) > 0 {
+				expr = e.Arguments[0]
+				continue
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+}
+
+func containsArrayLiteral(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		return true
+	case *ast.BlockExpression:
+		if result := e.Result(); result != nil {
+			return containsArrayLiteral(result)
+		}
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if arm != nil && containsArrayLiteral(arm.Body) {
+				return true
+			}
+		}
+	case *ast.InvocationExpression:
+		if id, ok := e.Function.(*ast.Identifier); ok {
+			switch id.Value {
+			case "view", "span", "subslice", "view_as", "span_as", "core_slice":
+				if len(e.Arguments) > 0 {
+					return containsArrayLiteral(e.Arguments[0])
+				}
+			}
+		}
+	}
+	return false
 }
 
 // LowerableMatchShape reports whether the backend can lower this match to
 // guarded statements in return position: a Boolean conditional evaluates its
-// scrutinee once. For other patterns the scrutinee must be an identifier
-// (safe to re-evaluate per arm) and every arm pattern is a literal or the
-// wildcard. This is the single decision procedure shared by the analyzer
-// and the backend.
+// scrutinee once, and any other scrutinee is hoisted into a temporary when it
+// is not an identifier, so every arm pattern the C emitter guards lowers cleanly.
+// This is the single decision procedure shared by the analyzer and the backend.
 func LowerableMatchShape(m *ast.MatchExpression) bool {
-	if m == nil {
+	if m == nil || m.Scrutinee == nil || len(m.Arms) == 0 {
 		return false
 	}
-	if _, ok := m.Scrutinee.(*ast.Identifier); !ok {
-		_, _, conditional := m.BoolBranches()
-		return conditional
+	if _, _, conditional := m.BoolBranches(); conditional {
+		return true
 	}
 	for _, arm := range m.Arms {
+		if arm == nil {
+			return false
+		}
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern, *ast.WildcardPattern:
 		case *ast.BindingPattern:
@@ -405,8 +856,9 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 				return false
 			}
 		case *ast.VariantPattern:
-			// ADT arms lower when the payload pattern is absent or a plain
-			// binding; nested patterns fail closed.
+			// ADT arms lower when the payload pattern is absent, a plain
+			// binding, a wildcard/literal, or a guardable nested variant;
+			// nested bindings fail closed.
 			switch payload := pattern.Payload.(type) {
 			case nil:
 			case *ast.BindingPattern:
@@ -459,6 +911,9 @@ func lowerableTailInvocations(body ast.Expression) []*ast.InvocationExpression {
 		case *ast.InvocationExpression:
 			out = append(out, e)
 		case *ast.BlockExpression:
+			if e.Block != nil && e.Block.DeferredFrom > 0 {
+				return
+			}
 			if result := e.Result(); result != nil {
 				visit(result)
 			}
@@ -510,6 +965,12 @@ func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.Funct
 			}
 		case *ast.BlockExpression:
 			if e.Block == nil {
+				return
+			}
+			if e.Block.DeferredFrom > 0 {
+				for _, stmt := range e.Block.Statements {
+					walkStmt(stmt)
+				}
 				return
 			}
 			result := e.Result()
@@ -654,6 +1115,10 @@ func countCalls(expr ast.Expression, name string) int {
 			for _, field := range n.OrderedFields() {
 				walkExpr(field.Value)
 			}
+		case *ast.VariantExpression:
+			if n.Payload != nil {
+				walkExpr(n.Payload)
+			}
 		}
 	}
 	walkStmt = func(s ast.Statement) {
@@ -665,6 +1130,12 @@ func countCalls(expr ast.Expression, name string) int {
 				walkExpr(n.Value)
 			}
 		case *ast.AssignmentStatement:
+			walkExpr(n.Value)
+		case *ast.IndexAssignmentStatement:
+			if n.Target != nil {
+				walkExpr(n.Target.Left)
+				walkExpr(n.Target.Index)
+			}
 			walkExpr(n.Value)
 		case *ast.WhileStatement:
 			walkExpr(n.Condition)

@@ -21,6 +21,7 @@ import (
 
 // buildOptions are the flags of `oak build`.
 type buildOptions struct {
+	wasmExports                                            []string
 	output, header, lean, leanNamespace, leanFloats, metal string
 	profile, target, cpu, opt, asm, link, entry            string
 	emitC, metalCheck, lines, native, verifyFresh, debug   bool
@@ -39,6 +40,7 @@ func newBuildCommand() *clix.Command {
 	cmd.Usage = "oak build [flags] [dir|file.oak|pattern]..."
 	var o buildOptions
 	var packages []string
+	var wasmExports string
 	fs := cmd.Flags
 	str := func(value *string, name, short, usage string) {
 		fs.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: name, Short: short, Usage: usage}, Value: value})
@@ -46,6 +48,7 @@ func newBuildCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
+	str(&wasmExports, "wasm-exports", "", "comma-separated function names to export from core/wasm32")
 	str(&o.entry, "entry", "", "process entry: a top-level function of type (): i32 (default main)")
 	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
 	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
@@ -94,6 +97,12 @@ func newBuildCommand() *clix.Command {
 	boolean(&o.verified, "verified", "hold the build to the verified native profile: every body lowered natively with a proven verdict, none witnessed, trusted, or left to C; the refusal lists what holds the program back (implies --link oak; docs/spec/94-assembler.md section 9)")
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories, source files, or patterns (default .)", Value: &packages})
 	cmd.Run = func(ctx *clix.Context) error {
+		if fs.Changed("wasm-exports") {
+			o.wasmExports = strings.Split(wasmExports, ",")
+			for i, name := range o.wasmExports {
+				o.wasmExports[i] = strings.TrimSpace(name)
+			}
+		}
 		o.cpuGiven, o.optGiven = fs.Changed("cpu"), fs.Changed("opt")
 		return cliapp.Status(buildPackage(ctx.App.Out, ctx.App.Err, o, packages))
 	}
@@ -159,6 +168,10 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		return 2
 	}
 	if !tgt.CoreWasm() {
+		if len(o.wasmExports) != 0 {
+			fmt.Fprintln(stderr, "oak build: --wasm-exports requires --target core/wasm32")
+			return 2
+		}
 		if err := applyOptLevel(o.opt); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 2
@@ -214,7 +227,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt).WithEntryFunction(o.entry)
 	output := o.output
 	if tgt.CoreWasm() {
-		module, err := comp.EmitWasm().Get()
+		module, err := comp.WithWasmExports(o.wasmExports...).EmitWasm().Get()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1

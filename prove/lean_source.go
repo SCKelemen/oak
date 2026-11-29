@@ -7,6 +7,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // CheckProgramWithLean admits a checked projection as evidence about its Oak
@@ -94,8 +95,39 @@ func projectionRequiresTotality(root *ast.FunctionStatement, functions map[strin
 					reason = "an indirect or receiver call"
 					return
 				}
+				if fn != root && isFunctionParam(fn, id.Value) {
+					// Concrete callbacks bound to this parameter are already
+					// enqueued at the call sites of fn.
+					return
+				}
 				if callee := functions[id.Value]; callee != nil {
 					pending = append(pending, callee)
+					// Higher-order calls specialize named function arguments in
+					// codegen/lean/specialization.go; inspect every callback body
+					// too, and fail closed on any non-named callback argument.
+					if len(e.Arguments) != len(callee.Parameters) {
+						reason = "an indirect or receiver call"
+						return
+					}
+					for i, param := range callee.Parameters {
+						if _, isFunc := param.Type.(*ast.FunctionTypeExpression); !isFunc {
+							continue
+						}
+						argID, isIdent := e.Arguments[i].(*ast.Identifier)
+						if !isIdent {
+							reason = "an indirect or receiver call"
+							return
+						}
+						if fn != root && isFunctionParam(fn, argID.Value) {
+							continue
+						}
+						if argFn := functions[argID.Value]; argFn != nil {
+							pending = append(pending, argFn)
+						} else {
+							reason = "an indirect or receiver call"
+							return
+						}
+					}
 					return
 				}
 				switch {
@@ -103,9 +135,12 @@ func projectionRequiresTotality(root *ast.FunctionStatement, functions map[strin
 					reason = "a view window"
 				case strings.Contains(id.Value, "_trunc_f"):
 					reason = "a float-to-integer conversion"
+				case isKnownTotalLeanBuiltin(id.Value):
 				default:
 					if _, _, refined := model.TypeChecker.Refinement(id.Value); refined {
 						reason = "a refinement construction"
+					} else {
+						reason = "an indirect or receiver call"
 					}
 				}
 			}
@@ -115,4 +150,43 @@ func projectionRequiresTotality(root *ast.FunctionStatement, functions map[strin
 		}
 	}
 	return ""
+}
+
+func isFunctionParam(fn *ast.FunctionStatement, name string) bool {
+	if fn == nil {
+		return false
+	}
+	for _, p := range fn.Parameters {
+		if p != nil && p.Name != nil && p.Name.Value == name {
+			_, isFunc := p.Type.(*ast.FunctionTypeExpression)
+			return isFunc
+		}
+	}
+	return false
+}
+
+// isKnownTotalLeanBuiltin reports builtins whose Lean extraction in
+// codegen/lean/lean.go either cannot trap in Oak or models traps explicitly
+// via Option.none. Any call outside functions and this allowlist fails
+// closed in projectionRequiresTotality.
+func isKnownTotalLeanBuiltin(name string) bool {
+	switch name {
+	case "assert", "assert_eq", "assert_ne",
+		"str_bytes", "str_from_utf8", "len", "is_valid_utf8", "view_as", "view", "span",
+		"u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64":
+		return true
+	}
+	if typechecker.FloatIntrinsicName(name) {
+		return true
+	}
+	if _, op, source, ok := typechecker.ConversionParts(name); ok {
+		if op == "trunc" && (source == "f32" || source == "f64") {
+			return false
+		}
+		switch op {
+		case "trunc", "bits", "saturating", "checked", "round":
+			return true
+		}
+	}
+	return false
 }

@@ -2,6 +2,8 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+import Oak.Simd
+
 set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option maxRecDepth 65536
@@ -96,6 +98,29 @@ def find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32)
   let i : UInt32 := (0 : UInt32)
   let i ← find.loop1 src needle n i fuel
   pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
+
+def find_last.loop1 (src : Array UInt8) (end_ : UInt32) (target : (Vector UInt8 16)) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ >= (16 : UInt32))) && (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (end_ - (16 : UInt32))) target)))) then do
+      let end_ := (end_ - (16 : UInt32))
+      find_last.loop1 src end_ target fuel
+    else pure end_
+
+def find_last.loop2 (src : Array UInt8) (needle : UInt8) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ > (0 : UInt32))) && ((src.getD (end_ - (1 : UInt32)).toNat (0 : UInt8)) != needle)) then do
+      let end_ := (end_ - (1 : UInt32))
+      find_last.loop2 src needle end_ fuel
+    else pure end_
+
+def find_last (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let end_ : UInt32 := (src.size.toUInt32)
+  let target : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat needle)
+  let end_ ← find_last.loop1 src end_ target fuel
+  let end_ ← find_last.loop2 src needle end_ fuel
+  pure (if (end_ == (0 : UInt32)) then Option_u32.None else (Option_u32.Some (end_ - (1 : UInt32))))
 
 def fill.loop1 (dst : Array UInt8) (value : UInt8) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none

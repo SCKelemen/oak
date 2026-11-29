@@ -9,13 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/codegen/lean"
 	"github.com/SCKelemen/oak/compiler"
 )
 
-// The propagation root includes sat_enqueue, sat_lit_true, sat_state and sat_set.
+// Extract the production layout constructor alongside propagation, backtracking and the record writers.
 func TestOakSATPropagationExtraction(t *testing.T) {
-	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate"}).Get()
+	model, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The full deletion routine also prints through the host I/O boundary.
+	// Extract the checked binary trace, compaction and remap passes, and the reducer prefix at the call site.
+	tree := withReduceMarks(t, withReasonRemapPass(t, model.Tree.Root))
+	tree = withDeletionTrace(t, withClauseCompaction(t, tree))
+	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
+		"sat_propagate": true, "sat_record_word": true, "sat_record_words": true,
+		"sat_backtrack": true, "sat_layout": true, "sat_remap_reasons_pass": true, "sat_reduce_marks": true,
+		"sat_compact_clauses_pass": true, "sat_delete_binary_trace": true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

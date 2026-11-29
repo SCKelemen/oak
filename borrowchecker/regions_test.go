@@ -3,6 +3,8 @@ package borrowchecker
 import (
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/diagnostic"
 )
 
 // Region-indexed borrowed returns, increment 1 (docs/spec/50-borrowing.md
@@ -345,5 +347,203 @@ func TestRegionADTReturnOfLocalIsRejected(t *testing.T) {
 	bc := checkSource(t, src)
 	if got := countDiagnosticsWithCode(bc, string(CodeReturnedBorrowRegion)); got != 1 {
 		t.Fatalf("ADT payload of a local produced %d OAK-B0113, want 1: %s", got, diagText(bc))
+	}
+}
+
+func TestMultiSourceRegionCallPreservesAllOwners(t *testing.T) {
+	const prelude = "Pair[R]: type = struct { a: View[u8, R], b: View[u8, R] }\n" +
+		"second[R]: (p: Pair[R]): View[u8, R] = p.b\n"
+
+	evil := prelude + `evil: (buf: []u8): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  p: Pair = Pair { a: buf, b: view(&local) }
+  r: []u8 = second(p)
+  r
+}`
+	bc := checkTyped(t, evil)
+	if got := countDiagnosticsWithCode(bc, string(CodeReturnedBorrowRegion)); got != 1 {
+		t.Fatalf("multi-source local escape produced %d OAK-B0113, want 1: %s", got, diagText(bc))
+	}
+
+	safe := prelude + `safe: (buf: []u8): []u8 {
+  sub: []u8 = subslice(buf, u32(0), u32(1))
+  p: Pair = Pair { a: buf, b: sub }
+  r: []u8 = second(p)
+  r
+}`
+	bc = checkTyped(t, safe)
+	if len(bc.Diagnostics()) != 0 {
+		t.Fatalf("multi-source parameter return must be clean, got %s", diagText(bc))
+	}
+}
+
+func TestIndirectCallableCannotBorrowOrReturnThroughElision(t *testing.T) {
+	const ringPrelude = "Ring: type = struct { slots: [4]u8, n: u32 }\n" +
+		"run[R]: (s: Span[Ring, R], v: []u8): View[u8, R] = view(&s[0].slots)\n"
+	cases := []struct {
+		name string
+		src  string
+		code diagnostic.Code
+	}{
+		{
+			name: "function parameter returned directly (F3)",
+			src: ringPrelude + `
+launder: (v: []u8, g: ([*]Ring, []u8) -> []u8): []u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  g(span(&local), v)
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = launder(view(&data), run)
+  i32(r[0])
+}`,
+			code: CodeReturnedBorrowRegion,
+		},
+		{
+			name: "function parameter alone without caller",
+			src: `Ring: type = struct { slots: [4]u8, n: u32 }
+launder: (v: []u8, g: ([*]Ring, []u8) -> []u8): []u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  g(span(&local), v)
+}`,
+			code: CodeReturnedBorrowRegion,
+		},
+		{
+			name: "function parameter bound to local view",
+			src: `Ring: type = struct { slots: [4]u8, n: u32 }
+use_g: (v: []u8, g: ([*]Ring, []u8) -> []u8): u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  r: []u8 = g(span(&local), v)
+  local[0].slots[0] = 99
+  r[0]
+}`,
+			code: CodeBorrowEscape,
+		},
+		{
+			name: "function parameter as match scrutinee",
+			src: `Ring: type = struct { slots: [4]u8, n: u32 }
+use_g: (v: []u8, g: ([*]Ring, []u8) -> []u8): u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  g(span(&local), v) ? | r => { local[0].slots[0] = 99
+  r[0] }
+}`,
+			code: CodeBorrowEscape,
+		},
+		{
+			name: "function parameter as call argument",
+			src: `Ring: type = struct { slots: [4]u8, n: u32 }
+sink: (v: []u8, s: [*]Ring): u8 = v[0]
+use_g: (v: []u8, g: ([*]Ring, []u8) -> []u8): u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  sink(g(span(&local), v), span(&local))
+}`,
+			code: CodeBorrowEscape,
+		},
+		{
+			name: "local function variable initialized from elided function",
+			src: `id: (v: []u8): []u8 = v
+use_local: (v: []u8): []u8 {
+  g: ([]u8) -> []u8 = id
+  g(v)
+}`,
+			code: CodeReturnedBorrowRegion,
+		},
+		{
+			name: "match payload shadowing top-level elided function",
+			src: `Ring: type = struct { slots: [4]u8, n: u32 }
+Wrap: type = Fn: ([*]Ring, []u8) -> []u8
+id: (v: []u8): []u8 = v
+launder: (v: []u8, w: Wrap): []u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  w ? | .Fn(id) => id(span(&local), v)
+}`,
+			code: CodeReturnedBorrowRegion,
+		},
+		{
+			name: "region-polymorphic function used as value",
+			src: ringPrelude + `
+take: (g: ([*]Ring, []u8) -> []u8): u32 = u32(0)
+main: (): i32 {
+  i32_bits_u32(take(run))
+}`,
+			code: CodeReturnedBorrowRegion,
+		},
+		{
+			name: "region record passed through indirect function parameter",
+			src: `Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+launder: (hdr: []u8, g: ([]u8, Cursor) -> []u8): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  c: Cursor = Cursor { data: view(&local), pos: u32(0) }
+  g(hdr, c)
+}`,
+			code: CodeBorrowEscape,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := checkTyped(t, tc.src)
+			if got := countDiagnosticsWithCode(bc, string(tc.code)); got == 0 {
+				t.Fatalf("expected %s, got: %s", tc.code, diagText(bc))
+			}
+		})
+	}
+}
+
+func TestIndirectNonBorrowCallablesAndDirectRegionsStayAccepted(t *testing.T) {
+	cases := map[string]string{
+		"view to scalar callback": `
+sum_first: (v: []u8): u32 = len(v) == u32(0) ? u32(0) | u32(v[0])
+apply: (v: []u8, f: ([]u8) -> u32): u32 = f(v)
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  i32_bits_u32(apply(view(&data), sum_first))
+}`,
+		"span to unit callback": `
+zero_first: (s: [*]u8): () { len(s) > u32(0) ? { s[0] = u8(0) } | {} }
+mutate: (s: [*]u8, f: ([*]u8) -> ()): () { f(s) }
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  mutate(span(&data), zero_first)
+  i32(data[0])
+}`,
+		"scalar callback beside region return": `
+inc: (x: u8): u8 = x + u8(1)
+trim: (buf: []u8, f: (u8) -> u8): []u8 {
+  len(buf) == u32(0) ? buf | {
+    _ = f(buf[0])
+    subslice(buf, u32(0), u32(1))
+  }
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = trim(view(&data), inc)
+  i32(r[0])
+}`,
+		"direct call to region-polymorphic view from span": `
+Ring: type = struct { slots: [4]u8, n: u32 }
+run[R]: (s: Span[Ring, R], v: []u8): View[u8, R] = view(&s[0].slots)
+main: (): i32 {
+  rings: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = run(span(&rings), view(&data))
+  i32(r[0])
+}`,
+		"direct recursive elided region call": `
+shrink: (buf: []u8, n: u32): []u8 {
+  n == u32(0) || len(buf) == u32(0) ? buf | shrink(subslice(buf, u32(1), len(buf) - u32(1)), n - u32(1))
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = shrink(view(&data), u32(2))
+  i32(r[0])
+}`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			bc := checkTyped(t, src)
+			if len(bc.Diagnostics()) != 0 {
+				t.Fatalf("expected clean, got: %s", diagText(bc))
+			}
+		})
 	}
 }

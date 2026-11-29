@@ -34,7 +34,7 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 	for i, binder := range expr.Binders {
 		defer cg.bindMatchContainer(binder.Name.Value, binder.Type)()
 		cType := cg.parseTypeExpression(binder.Type)
-		name := cIdent(binder.Name.Value)
+		name := cg.cVariable(binder.Name.Value)
 		counter := fmt.Sprintf("_oak_q%d_%d", id, i)
 		if lo, hi, isRange := quantifierRange(binder.Type); isRange {
 			out.WriteString(fmt.Sprintf("for (int64_t %s = %d; %s <= %d && %s == %s; %s++) { %s %s = (%s)%s; ",

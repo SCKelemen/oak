@@ -17,7 +17,7 @@ it and never the reverse:
 
 | Realization | Package | Environment | Effects |
 | --- | --- | --- | --- |
-| In-memory | `stream` (`read`, `write`) | freestanding | none |
+| In-memory | `stream` (`read`, `write`, `read_at`, `write_at`) | freestanding | none |
 | Simulated | `streamsim` (`streamsim_read`, `streamsim_write`) | capability (the choice tape) | none |
 | Native | `streamnative` (`streamnative_read`, `streamnative_write`) | target | `Host.Read`, `Host.Write` |
 
@@ -27,9 +27,9 @@ package: no `stdlib/io.oak` exists and `io` is not a key of
 manifest's `replace io => iosim | ionative` (`83-modules.md` §4,
 `compiler/modules.go` `stdlibReplacement`), which loads the named
 realization's source under the path `io`; without the directive
-`import("io")` does not resolve. That port is completion rings over
-positioned file operations. `stream` is sequential bytes with no position,
-no file, and no ring, and it is imported by its own name.
+`import("io")` does not resolve. That port provides completion rings for
+positioned file operations. `stream` provides sequential transfers and direct access to caller-owned
+memory at a byte offset.
 
 The older cursor operations of the two edges (`streamnative_fill`,
 `streamnative_drain`, `streamsim_fill`, `streamsim_drain`) are unchanged.
@@ -81,7 +81,7 @@ Rules every realization satisfies:
    realization that has nothing to say reports `Stalled`; the machines of
    §4 rename an illegal `Ready` zero to `Stalled`, so zero progress always
    has a name and no retry loop spins.
-5. `End` is permanent for a read. The last bytes and the end may arrive in
+5. `End` is permanent for sequential reads from that source. The last bytes and the end may arrive in
    one transfer or in two; a consumer accepts both.
 6. `cause` is zero unless the status is `Failed`.
 
@@ -154,6 +154,27 @@ message waiting. An application may retry a stopped source by passing the
 same counter back. A callback can capture a local in-memory cursor or call
 a native reader. The adapter uses constant space and performs no payload copy.
 [Framed CRC-32C example](../../examples/io/framecrc/main.oak) · [Replayable tests](../../examples/io/framecrc/tests/limited_test.oak)
+
+### 3.2 Reading and patching memory by offset
+
+```oak
+pub read_at: (src: []u8, dst: [*]u8, offset: u64): Transfer
+pub write_at: (dst: [*]u8, src: []u8, offset: u64): Transfer
+```
+
+Offsets are relative to the start of the supplied view or span. Both
+operations use constant working storage and leave sequential cursors alone.
+A read copies into the start of `dst`. A write updates the existing bytes
+of `dst` starting at `offset`. The transferred length is the smaller of the
+request length and the number of bytes available from that offset. Each
+operation takes O(bytes transferred) time and touches only the reported
+destination range.
+
+A full transfer, including an empty request at any offset, returns
+`Ready(count)`. A short transfer returns `End(count)`. At or beyond the end
+of the backing storage a nonempty request returns `End(0)`. These rules
+apply to every `u64` offset. An end reported at one position permits a
+subsequent access at any other position. Both operations return cause zero.
 
 ## 4. Bounded helpers
 
@@ -504,6 +525,10 @@ no dynamic dispatch from a static constraint):
   the in-memory one (the machine laws are what bound them), the copy loop
   as a whole over arbitrary callbacks, anything about `streamsim` or
   `streamnative`, and substitution, which is tested.
+- **Positioned memory transfers.** `read_at_spec` and `write_at_spec` prove
+  the count, status, cause and all destination bytes for every unsigned
+  64-bit offset. Native conformance tests compare nonempty reads at
+  representable offsets with Go's memory reader. [Go `bytes.Reader.ReadAt`](https://go.dev/src/bytes/reader.go#L50)
 - **Limited reader.** Lean proves the exact window size, preservation of
   the source outcome on valid positive reads, and conservation of the byte
   budget for all callback results. The extracted filling source also leaves

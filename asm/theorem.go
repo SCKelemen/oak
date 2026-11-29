@@ -68,6 +68,19 @@ func (lowered *loweredTheorem) settled(root *term, env map[string]uint64, concre
 	return lowered.nans.settled(root, lowered.dependent, env)
 }
 
+// withRoots is the theorem over rewritten roots (asm/wordlevel.go
+// simplifyLowered): the same parameters and the same NaNs, with the terms
+// the fresh NaN parameters reach marked again, since a rewrite builds new
+// terms and a counterexample on them is settled for every NaN as on the
+// originals.
+func (lowered *loweredTheorem) withRoots(claim *term, traps []*term) *loweredTheorem {
+	rewritten := &loweredTheorem{claim: claim, traps: traps, names: lowered.names, widths: lowered.widths, nans: lowered.nans}
+	if lowered.nans != nil && lowered.nans.count > 0 {
+		rewritten.dependent = nanDependence(append([]*term{claim}, traps...))
+	}
+	return rewritten
+}
+
 // programNames are the parameters a witness assigns and a counterexample
 // names: the theorem's own, without the NaNs of its operations.
 func (lowered *loweredTheorem) programNames() []string {
@@ -320,13 +333,15 @@ func unsignedDivisionFacts(roots []*term) *term {
 	return truncate(facts, 1)
 }
 
-// decideLowered settles the lowered theorem: the witness inputs first, then
+// decideLowered settles the lowered theorem: the witness inputs first,
+// equality-hypothesis propagation and word-level normalization next, then
 // the diagrams under every variable order at once.
 func decideLowered(lowered *loweredTheorem) Decision {
-	t, traps, names := lowered.claim, lowered.traps, lowered.names
 	if refuted, isRefuted := lowered.witnessRefutation(); isRefuted {
 		return refuted
 	}
+	simplified := simplifyLowered(lowered)
+	t, traps, names := simplified.claim, simplified.traps, simplified.names
 	if holdsWordLevel(t) {
 		// The claim's sides reduce to one normal form (asm/wordlevel.go):
 		// it holds for every input, and the diagrams are left only the
@@ -335,12 +350,13 @@ func decideLowered(lowered *loweredTheorem) Decision {
 			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
 		}
 		t = constTerm(1, 1)
+		simplified = simplified.withRoots(t, traps)
 	}
 	// The variable orders run together over the same terms, and the first
 	// to decide within the node budget stops the others: a proof does not
 	// depend on the order, and a theorem that is small under some order is
 	// decided in that order's time rather than after the others' failures.
-	blasters := lowered.blasters()
+	blasters := simplified.blasters()
 	var stop atomic.Bool
 	type attempt struct {
 		decision Decision
@@ -359,7 +375,7 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
 			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			decision, exceeded := decideBlasted(bl, lowered, traps, t, names, evaluator)
+			decision, exceeded := decideBlasted(bl, simplified, traps, t, names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
 	}
@@ -493,12 +509,13 @@ func DecideWithOrder(sig *ast.FunctionStatement, functions map[string]*ast.Funct
 	if undecided != nil {
 		return *undecided
 	}
-	for _, bl := range lowered.blasters() {
+	simplified := simplifyLowered(lowered)
+	for _, bl := range simplified.blasters() {
 		if orderNames[bl.label] != order {
 			continue
 		}
-		evaluator := newTermEvaluator(append([]*term{lowered.claim}, lowered.traps...)...)
-		decision, exceeded := decideBlasted(bl, lowered, lowered.traps, lowered.claim, lowered.names, evaluator)
+		evaluator := newTermEvaluator(append([]*term{simplified.claim}, simplified.traps...)...)
+		decision, exceeded := decideBlasted(bl, simplified, simplified.traps, simplified.claim, simplified.names, evaluator)
 		if exceeded {
 			return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
 		}

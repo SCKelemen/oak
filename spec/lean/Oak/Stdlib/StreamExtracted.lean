@@ -120,6 +120,39 @@ def write (length : Array UInt32) (dst : Array UInt8) (src : Array UInt8) (fuel 
 def bounded_request (left : UInt64) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (decide (left < (capacity.toUInt64))) then (left.toUInt32) else capacity)
 
+def read_at (src : Array UInt8) (dst : Array UInt8) (offset : UInt64) (fuel : Nat) : Option (Transfer × Array UInt8) := do
+  let r1 ← bounded_request offset (src.size.toUInt32) fuel
+  let at_ : UInt32 := r1
+  let n : UInt32 := (dst.size.toUInt32)
+  let (r2, dst) ← (
+    if (decide (n <= ((src.size.toUInt32) - at_))) then (do
+      let (r3, dst) ← copy_prefix dst (src.extract at_.toNat (at_ + n).toNat) fuel
+      let r4 ← ready r3 fuel
+      pure (r4, dst))
+    else (do
+      let position : Array UInt32 := (#[at_] : Array UInt32)
+      let (r5, position, dst) ← read position src dst fuel
+      pure (r5, dst)))
+  pure (r2, dst)
+
+def write_at (dst : Array UInt8) (src : Array UInt8) (offset : UInt64) (fuel : Nat) : Option (Transfer × Array UInt8) := do
+  let r1 ← bounded_request offset (dst.size.toUInt32) fuel
+  let at_ : UInt32 := r1
+  let n : UInt32 := (src.size.toUInt32)
+  let (r2, dst) ← (
+    if (decide (n <= ((dst.size.toUInt32) - at_))) then (do
+      let window : Array UInt8 := (dst.extract at_.toNat (at_ + n).toNat)
+      let window_lo : Nat := at_.toNat
+      let (r3, window) ← copy_prefix window src fuel
+      let r4 ← ready r3 fuel
+      let dst := ((dst.extract 0 window_lo) ++ window ++ (dst.extract (window_lo + window.size) dst.size))
+      pure (r4, dst))
+    else (do
+      let position : Array UInt32 := (#[at_] : Array UInt32)
+      let (r5, position, dst) ← write position dst src fuel
+      pure (r5, dst)))
+  pure (r2, dst)
+
 def checked_count (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
   let r1 ← (
     if (decide (t.count > offered)) then (do

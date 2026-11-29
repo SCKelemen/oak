@@ -342,3 +342,80 @@ fn classify(code: u32, n: u32) -> u32 {
 		}
 	}
 }
+
+func TestTailLoopShadowedParameterUsesPointerAlias(t *testing.T) {
+	output := generateC(t, `
+Step: type = | Done | More: u32
+step: (n: u32): Step = n == u32(0) ? .Done | .More(n - u32(1))
+count: (n: u32, acc: u32): u32 = step(n) ?
+  | .Done => acc
+  | .More(n) => count(n, acc + u32(1))
+`)
+	for _, wanted := range []string{
+		"u32 *__oak_tail_param_0 = &n;",
+		"while (1)",
+		"*__oak_tail_param_0 = __oak_tail_0;",
+		"acc = __oak_tail_1;",
+		"continue;",
+	} {
+		if !strings.Contains(output, wanted) {
+			t.Fatalf("shadowed tail-loop output missing %q:\n%s", wanted, output)
+		}
+	}
+	if strings.Contains(output, "return oak_count") {
+		t.Fatalf("tail call must not remain recursive:\n%s", output)
+	}
+}
+
+func TestBracedTailCallInMatchArmLowersToContinue(t *testing.T) {
+	output := generateC(t, `
+count: (n: u32, acc: u32): u32 = n ?
+  | 0 => acc
+  | _ => { count(n - u32(1), acc + u32(1)) }
+`)
+	for _, wanted := range []string{"while (1)", "__oak_tail_0", "continue;"} {
+		if !strings.Contains(output, wanted) {
+			t.Fatalf("braced tail call missing %q:\n%s", wanted, output)
+		}
+	}
+	if strings.Count(output, "oak_count(") != 2 {
+		t.Fatalf("braced tail call stayed recursive (expected only prototype + definition):\n%s", output)
+	}
+}
+
+func TestVoidTailLoopExitsOnBaseCase(t *testing.T) {
+	output := generateC(t, `
+fill: (n: u32, out: [*]u32): () = n == u32(0) ? { out[0] = out[0] + u32(1) } | fill(n - u32(1), out)
+`)
+	if !strings.Contains(output, "while (1)") || !strings.Contains(output, "continue;") || !strings.Contains(output, "return;") {
+		t.Fatalf("void tail loop must emit loop, continue, and trailing return:\n%s", output)
+	}
+}
+
+func TestStringLiteralPatternsInternedWhenOnlyInPatterns(t *testing.T) {
+	output := generateC(t, `
+f: (s: string): i32 = s ? | "alpha" => 1 | "beta" => 2 | _ => 42
+main: (): i32 = f("gamma")
+`)
+	for _, wanted := range []string{
+		"static const u8 str_lit_0[6] =",
+		"static const u8 str_lit_1[5] =",
+		"static const u8 str_lit_2[6] =",
+		"oak_eq_string(",
+	} {
+		if !strings.Contains(output, wanted) {
+			t.Fatalf("pattern string literal missing %q:\n%s", wanted, output)
+		}
+	}
+}
+
+func TestShadowedADTPayloadAndCatchAllBindingUsesADTType(t *testing.T) {
+	output := generateC(t, `
+E: type = | Val: u32 | B | C
+helper: (e: E): u32 = e ? | .Val(v) => v | .B => u32(2) | .C => u32(42)
+idx: (e: E): u32 = e ? | .Val(e) => e | other => helper(other)
+`)
+	if !strings.Contains(output, "oak_E other = oak__scrutinee_0;") {
+		t.Fatalf("expected catch-all binding to declare oak_E:\n%s", output)
+	}
+}

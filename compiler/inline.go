@@ -203,11 +203,18 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 			collectDeclaredNames(reflect.ValueOf(fn), scope.declared)
 			collectDeclaredTypes(reflect.ValueOf(fn), scope.types)
 			in.inlineBlock(body.Block, scope)
-			if wrapped && (len(body.Block.Statements) != 1 || body.Block.Statements[0].(*ast.ExpressionStatement).Expression != fn.Body) {
-				// An expression body (`f: (...) = expr`) that received hoisted
-				// statements becomes the block it now is; one untouched stays as
-				// written.
-				fn.Body = body
+			if wrapped {
+				unchanged := len(body.Block.Statements) == 1
+				if unchanged {
+					only, isExpr := body.Block.Statements[0].(*ast.ExpressionStatement)
+					unchanged = isExpr && only.Expression == fn.Body
+				}
+				if !unchanged {
+					// An expression body (`f: (...) = expr`) that received hoisted
+					// statements or expanded into non-expression statements becomes
+					// the block it now is; one untouched stays as written.
+					fn.Body = body
+				}
 			}
 		}
 		if in.rewrites == before {
@@ -903,9 +910,11 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	bodyStmts := body.Block.Statements
 	var tail ast.Expression
-	if last, ok := bodyStmts[len(bodyStmts)-1].(*ast.ExpressionStatement); ok && !last.Discard {
-		tail = unwrapArms(last.Expression)
-		bodyStmts = bodyStmts[:len(bodyStmts)-1]
+	if len(bodyStmts) > 0 {
+		if last, ok := bodyStmts[len(bodyStmts)-1].(*ast.ExpressionStatement); ok && !last.Discard {
+			tail = unwrapArms(last.Expression)
+			bodyStmts = bodyStmts[:len(bodyStmts)-1]
+		}
 	}
 	stmts = append(stmts, bodyStmts...)
 	for name := range cand.declared {

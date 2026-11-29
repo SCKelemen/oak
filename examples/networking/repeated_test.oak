@@ -1,0 +1,55 @@
+package main
+
+import(testing)
+import("bytes")
+import("net/grpc")
+import("net/grpc/grpctest")
+import("net/status")
+import("protobuf")
+import("example.com/networking/svc_echo")
+
+encode_echo_request: (dst: [*]u8): Result[u32, protobuf.Error] {
+  at: u32 = try svc_echo.put_message_labels(dst, u32(0), "")
+  middle: u32 = try svc_echo.put_message_chunks(dst, at, str_bytes("\xff"))
+  svc_echo.put_message_labels(dst, middle, "oak")
+}
+
+check_echo_labels: (src: []u8): Result[Bool, protobuf.Error] {
+  offset: u32 = 0
+  count: u32 = 0
+  while true {
+    svc_echo.next_message_labels(src, offset) ?
+      | .Err(e) => { return .Err(e) }
+      | .Ok(item) => {
+        item ?
+          | .None => { return .Ok(count == u32(2)) }
+          | .Some(f) => {
+            label: []u8 = subslice(src, f.start, f.size)
+            expected: string = count == u32(0) ? "oak" | ""
+            !bytes.equal(label, str_bytes(expected)) ? { return .Ok(false) }
+            count = count + u32(1)
+            offset = f.next
+          }
+      }
+  }
+  .Ok(false)
+}
+
+call_echo_labels: (request: []u8): Result[Bool, status.Code] {
+  // The peer checks the exact request bytes and returns labels in a new order.
+  want: []u8 = str_bytes("\x1a\x00\x22\x01\xff\x1a\x03oak")
+  response: []u8 = str_bytes("\x1a\x03oak\x22\x01\xff\x1a\x00")
+  peer: grpc.Channel = try grpctest.stub_unary("/oak.echo.v1.Echo/Unary", want, response, .Success)
+  buf: [16]u8
+  result: Result[u32, status.Code] = svc_echo.call_unary(peer, request, span(&buf), u32(500))
+  grpc.close(peer)
+  n: u32 = try result
+  .Ok(check_echo_labels(view(&buf)[u32(0):n]) ? | .Ok(ok) => ok | _ => false)
+}
+
+TestRepeatedEcho: (): () {
+  request: [16]u8
+  size: u32 = encode_echo_request(span(&request)) ? | .Ok(n) => n | .Err(_) => u32(0)
+  reply: Result[Bool, status.Code] = call_echo_labels(view(&request)[u32(0):size])
+  test_check(reply ? | .Ok(ok) => ok | _ => false, u32(7430))
+}

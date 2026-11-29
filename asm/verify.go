@@ -1151,6 +1151,13 @@ func unsignedZeroComparison(code string, left, right *term) (uint64, bool) {
 }
 
 func cmpTerm(code string, left, right *term) *term {
+	// For EQ and NE, adding a constant sets Z exactly when subtracting
+	// its modular negation does. Keep both spellings of a loop guard in
+	// the same form (Oak.AssemblerSemantics.cmn_neg_eq_cmp_zero).
+	if right.kind == termConst && (code == "add:eq" || code == "add:ne") {
+		code = code[len("add:"):]
+		right = constTerm(-right.value, left.width)
+	}
 	// Unsigned zero is the least value at every width. Fold these before
 	// either operand is traversed: a loop bound can be a large conditional
 	// memory expression, while `0 <= bound` is still unconditionally true.
@@ -5689,6 +5696,7 @@ type oakLowering struct {
 	// spanOffset and spanLen: for a span parameter standing for a derived
 	// span (`subslice(v, start, n)` of the caller's span), the 32-bit index
 	// offset into the root and the length term (asm/derived_spans.go).
+	// Large owned arrays bind their declared element count in spanLen.
 	spanOffset map[string]*term
 	spanLen    map[string]*term
 	// views: the span or view locals over aggregate locals (asm/agg_views.go).
@@ -7851,6 +7859,18 @@ func (lo *oakLowering) declareTypedLocal(s *ast.VariableDeclaration) (string, bo
 		delete(lo.locals, name)
 		delete(lo.views, name)
 		lo.spans[name] = spanContract{elemWidth: typ.elem.width, signed: typ.elem.signed}
+		// Bind the source extent in the same scope as derived spans. A
+		// whole-array borrow or a call forwards it just like a subview's
+		// length, independent of frame padding or names in another call.
+		if uint64(typ.length) > mask(32) {
+			return "an owned array with an extent outside u32", false
+		}
+		if lo.spanOffset == nil {
+			lo.spanOffset, lo.spanLen = map[string]*term{}, map[string]*term{}
+		}
+		delete(lo.spanAlias, name)
+		delete(lo.spanOffset, name)
+		lo.spanLen[name] = constTerm(uint64(typ.length), 32)
 		if lo.tableLens == nil {
 			lo.tableLens = map[string]int64{}
 		}
@@ -11165,12 +11185,10 @@ func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBod
 	return nil, false
 }
 
-// witnessBound is the length a witness run checks a span index against:
-// a constant table's length, else the span's own length term (a derived
-// span's over its start and count; a parameter's `len(v)`, which the
-// witness environment binds).
+// witnessBound checks an index against the current span's extent. A root
+// table has its declared length and a caller-provided span has len(v).
 func (lo *oakLowering) witnessBound(name string) *term {
-	if length, isTable := lo.tableLens[name]; isTable {
+	if length, isTable := lo.tableLens[name]; isTable && lo.spanLen[name] == nil {
 		return constTerm(uint64(length), 32)
 	}
 	return lo.spanLenTerm(name, 32)

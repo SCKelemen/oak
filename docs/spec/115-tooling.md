@@ -39,7 +39,14 @@ command takes `file.oak`: a file whose only imports are `import(std)` and
 `import(testing)` compiles alone, and a file that imports a package by path
 (`import("host")`) compiles as a root package of that one file, its imports
 resolved through the module enclosing its directory and the standard
-library; sibling files are not part of it. `oak run [dir|file.oak]
+library; sibling files are not part of it. **The data model** of a
+command that checks, evaluates or documents a program is its target's
+(`90-backend.md` §2a): `int`, `uint`, `ptr`, and `uptr` have the widths of
+the target `--target` names where the command has the flag, and the
+host's otherwise. `oak vet`, `oak prove`, `oak doc`, `oak mod api`, `oak
+repl`, `oak lsp`, and the single-file mode therefore check what `oak
+build` builds for the host: they reject the literals it rejects, and a
+theorem is decided at the width the program runs with. `oak run [dir|file.oak]
 [arguments]` passes the arguments after the package or file to the
 program, and every argument after `--` unchanged, flags included (`oak run
 . -- -v input`). Every command exits 0

@@ -63,6 +63,8 @@ def splat (x : UInt8) : Bytes16 := Vector.replicate 16 x
 def eqMask (a b : Bytes16) : Bytes16 :=
   Vector.zipWith (fun x y => if x = y then 255 else 0) a b
 
+def andMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· &&& ·) a b
+
 def orMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· ||| ·) a b
 
 def any (v : Bytes16) : Bool := Vector.any v (· != 0)
@@ -90,7 +92,7 @@ theorem zipWith_length {f : Nat → Nat → Nat} {a b : Vec}
 theorem zipWith_lane (f : Nat → Nat → Nat) (a b : Vec) (i : Nat)
     (ha : i < a.length) (hb : i < b.length) :
     (List.zipWith f a b)[i]? = some (f a[i] b[i]) := by
-  simp [List.getElem?_zipWith, List.getElem?_eq_getElem, ha, hb]
+  simp [List.getElem?_zipWith, ha, hb]
 
 /-- Membership in a `zipWith` result names an index (helper for the
     reduction laws). -/
@@ -141,7 +143,7 @@ theorem any_eqMask_iff {laneBits : Nat} (hBits : 0 < laneBits)
   · intro h
     obtain ⟨lane, hmem, hlane⟩ := h
     obtain ⟨i, hia, hib, hget⟩ := mem_zipWith_index hmem
-    refine ⟨i, hia, hib, ?_⟩
+    refine ⟨i, hia, hLen ▸ hia, ?_⟩
     cases Nat.decEq a[i] b[i] with
     | isTrue hEq => exact hEq
     | isFalse hne =>
@@ -152,7 +154,7 @@ theorem any_eqMask_iff {laneBits : Nat} (hBits : 0 < laneBits)
     refine ⟨allOnes laneBits, ?_, ?_⟩
     · have hidx : (List.zipWith (fun x y => if x = y then allOnes laneBits else 0) a b)[i]? =
           some (if a[i] = b[i] then allOnes laneBits else 0) := by
-        simp [List.getElem?_zipWith, List.getElem?_eq_getElem, hia, hib]
+        simp [List.getElem?_zipWith, hia, hib]
       rw [hEq] at hidx
       simp at hidx
       exact List.mem_of_getElem? hidx
@@ -282,10 +284,34 @@ theorem prev_lane_from_cur (n : Nat) (prevBlock cur : Vec)
   congr 1
   omega
 
+/-- The immediate byte shuffle selects lane `16 - n + i` of the concatenation. -/
+theorem prev_wasm_shuffle_lane (p c : Vec) (hp : p.length = 16) (hc : c.length = 16)
+    (n i : Nat) (hn : n ≤ 16) (hi : i < 16) :
+    (prev n p c)[i]'(by rw [prev_length n p c hp hc hn]; omega) =
+      (p ++ c)[16 - n + i]'(by simp [hp, hc]; omega) := by
+  simp [prev]
+
+/-- Dynamic counts use two Wasm swizzles. A byte index wraps modulo 256 on
+subtraction and a swizzle yields zero at indices outside 0..15. -/
+theorem prev_wasm_swizzles_lane (p c : Vec) (hp : p.length = 16) (hc : c.length = 16)
+    (n i : Nat) (hn : n ≤ 16) (hi : i < 16) :
+    ((p[(256 + 16 + i - n) % 256]?).getD 0 ||| (c[(256 + i - n) % 256]?).getD 0) =
+      (prev n p c)[i]'(by rw [prev_length n p c hp hc hn]; omega) := by
+  have left : (256 + 16 + i - n) % 256 = 16 - n + i := by omega
+  rw [left]
+  by_cases h : i < n
+  · rw [prev_lane_from_prev n p c hp hc hn i h, List.getElem?_eq_getElem (by omega),
+        List.getElem?_eq_none (by omega)]
+    simp
+  · have right : (256 + i - n) % 256 = i - n := by omega
+    rw [right, prev_lane_from_cur n p c hp hc hn i (by omega) hi,
+        List.getElem?_eq_none (by omega), List.getElem?_eq_getElem (by omega)]
+    simp
+
 /-- `prev 0` is the current block and `prev 16` the previous one. -/
 theorem prev_zero (prevBlock cur : Vec) (hp : prevBlock.length = 16) (hc : cur.length = 16) :
     prev 0 prevBlock cur = cur := by
-  simp [prev, hp, hc]
+  simp [prev, hp]
   exact List.take_of_length_le (by omega)
 
 end Oak.Simd
@@ -476,7 +502,7 @@ theorem rvvMinMax_nan (isNaN : α → Bool) (minNum : α → α → α) (x y : �
   unfold rvvMinMax
   rcases h with hx | hy
   · by_cases hy' : isNaN y = true
-    · simp [hy', hy']
+    · simp [hy']
     · simp [hy', hx]
   · simp [hy]
 

@@ -94,12 +94,8 @@ func projectRegionPath(expr ast.Expression, path string) ast.Expression {
 
 // regionFieldArgument selects the exact argument path corresponding to a
 // returned field. Never substitute the whole argument for an unknown path.
-func regionFieldArgument(call *ast.InvocationExpression, path string, env *typechecker.TypeEnvironment) (ast.Expression, bool) {
-	id, ok := call.Function.(*ast.Identifier)
-	if !ok {
-		return nil, false
-	}
-	_, sig, ok := regionSignatureFor(id.Value, env)
+func (bc *BorrowChecker) regionFieldArgument(call *ast.InvocationExpression, path string, env *typechecker.TypeEnvironment) (ast.Expression, bool) {
+	_, _, sig, ok := bc.callRegionSignature(call, env)
 	if !ok || !sig.FieldSensitive {
 		return nil, false
 	}
@@ -175,17 +171,15 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 		}
 		return owners, true
 	case *ast.InvocationExpression:
-		if arg, ok := regionFieldArgument(e, path, env); ok {
+		if arg, ok := bc.regionFieldArgument(e, path, env); ok {
 			return recur(arg, "")
 		}
-		if id, ok := e.Function.(*ast.Identifier); ok {
-			if _, sig, has := regionSignatureFor(id.Value, env); has && sig.FieldSensitive {
-				return nil, false
-			}
+		if _, _, sig, has := bc.callRegionSignature(e, env); has && sig.FieldSensitive {
+			return nil, false
 		}
 		// Every borrowed result field of a single-region call is covered
 		// by that region's argument, even when selected through a match.
-		if _, arg, _, ok := regionCallResult(e, env); ok {
+		if _, arg, _, ok := bc.regionCallResult(e, env); ok {
 			return recur(arg, "")
 		}
 	}
@@ -220,13 +214,11 @@ func (bc *BorrowChecker) fieldSources(expr ast.Expression, path string, env *typ
 			return recur(e.Fields[field], rest)
 		}
 	case *ast.InvocationExpression:
-		if arg, ok := regionFieldArgument(e, path, env); ok {
+		if arg, ok := bc.regionFieldArgument(e, path, env); ok {
 			return recur(arg, "")
 		}
-		if id, ok := e.Function.(*ast.Identifier); ok {
-			if _, sig, has := regionSignatureFor(id.Value, env); has && sig.FieldSensitive {
-				return nil, false
-			}
+		if _, _, sig, has := bc.callRegionSignature(e, env); has && sig.FieldSensitive {
+			return nil, false
 		}
 	}
 	if path == "" {
@@ -275,10 +267,8 @@ func (bc *BorrowChecker) multipleRegionExpression(expr ast.Expression, env *type
 	case *ast.SliceExpression:
 		return bc.multipleRegionExpression(e.Seq, env)
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok {
-			if _, sig, has := regionSignatureFor(id.Value, env); has && sig.FieldSensitive {
-				return true
-			}
+		if _, _, sig, has := bc.callRegionSignature(e, env); has && sig.FieldSensitive {
+			return true
 		}
 		for _, arg := range e.Arguments {
 			if bc.multipleRegionExpression(arg, env) {

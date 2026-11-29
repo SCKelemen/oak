@@ -1,6 +1,7 @@
 """Seed production faults and require the corresponding test assertion to fire."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,9 +16,9 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def check(command, *, cwd, failure=None):
+def check(command, *, cwd, failure=None, env=None):
     run = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, timeout=120)
+                         stderr=subprocess.STDOUT, timeout=120, env=env)
     if failure is None and run.returncode == 0:
         return
     if failure and run.returncode == 1 and failure in run.stdout:
@@ -63,6 +64,31 @@ def main():
              "length.bits > u64(len(src))", "102"),
             ("octet <= u8(1)", "octet <= u8(2)", "108"),
         ])
+        check_oak_mutations(args.oak, scratch / "signed", "protobuf", "examples/protobuf/signed_test.oak",
+                            "TestSignedScalars", [
+            ("put_int64(dst, offset, number, i64(value))",
+             "put_uint(dst, offset, number, u64(u32_bits_i32(value)))", "7180"),
+            ("u64(varint.zigzag_encode_i32(value))", "u64(u32_bits_i32(value))", "7182"),
+            ("varint.zigzag_decode_i32(u32_trunc_u64(bits))",
+             "i32_trunc_i64(varint.zigzag_decode(bits))", "7184"),
+        ])
+        check_oak_mutations(args.oak, scratch / "fixed", "protobuf", "examples/protobuf/fixed_test.oak",
+                            "TestFixedScalarWire", [
+            ("endian.write_u32_le(dst, at, value)", "endian.write_u32_be(dst, at, value)", "7261"),
+            ("dst[u32(0):len(dst) - width]", "dst[u32(0):len(dst)]", "7262"),
+            ("last(src, number, u32(5), false)", "last(src, number, u32(1), false)", "7267"),
+        ])
+        check_oak_mutations(args.oak, scratch / "presence", "protobuf", "examples/protobuf/presence_test.oak",
+                            "TestFieldPresence", [
+            ("field.next != u32(0)", "field.size != u32(0)", "7291"),
+            ("last(src, number, wire, text_field)", "last(src, number, wire, false)", "7295"),
+        ])
+        check_oak_mutations(args.oak, scratch / "repeated", "protobuf", "examples/protobuf/repeated_test.oak",
+                            "TestRepeatedWindows", [
+            ("field.number == number && field.wire == u32(2)", "field.number == number", "7411"),
+            ("is_valid_utf8(subslice(src, field.start, field.size)) ? .Ok(item)",
+             "true ? .Ok(item)", "7413"),
+        ])
         check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
                             "TestUrlIPLiteral", [
             ("valid = !compressed", "valid = true", "274"),
@@ -91,6 +117,10 @@ def main():
 
         native = ROOT / "native"
         native_mutations = [
+            ("cmd/oak-rpc-gen/main.go", "TestGeneratedEnumFieldsMatchGo", [
+                ("protobuf.put_int32(dst, offset, %s, value.number)",
+                 "protobuf.put_sint32(dst, offset, %s, value.number)", ""),
+            ]),
             ("address.go", "TestNetLookup", [
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
@@ -142,17 +172,18 @@ def main():
                 ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
                  "if w.err == unix.EAGAIN || w.err == unix.EINTR {\n\t\t_ = s.SetReadDeadline(time.Now().Add(time.Second))", "/expire"),
             ]))
+        go_env = {**os.environ, "OAK": str(Path(args.oak).resolve())}
         for filename, test, changes in native_mutations:
             original = native / filename
             source = original.read_text()
-            mutant = scratch / filename
+            mutant = scratch / original.name
             overlay = scratch / "overlay.json"
             overlay.write_text(json.dumps({"Replace": {str(original): str(mutant)}}))
             go = ["go", "test", "-count=1", "-run", "^" + test + "$"]
-            check(go, cwd=native)
+            check(go, cwd=original.parent, env=go_env)
             for old, new, case in changes:
                 mutant.write_text(replace_once(source, old, new))
-                check(go + ["-overlay", str(overlay)], cwd=native,
+                check(go + ["-overlay", str(overlay)], cwd=original.parent, env=go_env,
                       failure="--- FAIL: " + test + case)
                 print(f"killed Go mutant at {old}")
 

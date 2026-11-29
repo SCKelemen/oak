@@ -1,7 +1,9 @@
 package compiler
 
 import (
+	"bytes"
 	"encoding/base64"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,9 +59,14 @@ if (sum(65536,1)!==77) throw Error("wrong limit after growth");
 	}
 }
 
-func runStorageModule(t *testing.T, source, script string) {
+func runStorageModule(t *testing.T, source, script string) wasm.Module {
 	t.Helper()
-	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	return runStorageCompilation(t, New().WithSource("scanner.oak", source), script)
+}
+
+func runStorageCompilation(t *testing.T, comp Compilation, script string) wasm.Module {
+	t.Helper()
+	module, err := comp.EmitWasm().Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +91,7 @@ function trap(f) {
 	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	return module
 }
 
 // Run the same full standard-library fixture as the native backend, then
@@ -321,14 +329,14 @@ if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
 }
 
 func TestWasmLocalByteArrayInitializer(t *testing.T) {
-	const source = `
+	source := `
 take: (s: [*]u8): u8 {
   value: u8 = s[0]
   s[0] = value + u8(1)
   value
 }
-make: (s: [*]u8): [19]u8 {
-  a: [19]u8 = [take(s), 0, 1, 32, 63, 127, 128, 254, 255, 255, 254, 253, 252, 3, 2, 1, 128, take(s), 61]
+make: (s: [*]u8, i: u32): [52]u8 {
+  a: [52]u8 = [` + strings.Repeat("u8(9), ", 32) + `take(s), 0, 1, 32, 63, 127, 128, 254, 255, 255, 254, 253, 252, 3, 2, 1, 128, s[i], take(s), 61]
   a
 }
 `
@@ -336,13 +344,88 @@ make: (s: [*]u8): [19]u8 {
 const mem=new Uint8Array(e.memory.buffer);
 mem[base]=19;
 for(const n of [19,21]) {
-  const addr=e.make(base,1);
-  const want=[n,0,1,32,63,127,128,254,255,255,254,253,252,3,2,1,128,n+1,61];
+  const addr=e.make(base,1,0);
+  const want=[...Array(32).fill(9),n,0,1,32,63,127,128,254,255,255,254,253,252,3,2,1,128,n+1,n+1,61];
   if(!want.every((v,i)=>mem[addr+i]===v) || mem[base]!==n+2) throw Error("byte initializer");
   mem.fill(0,addr,addr+want.length);
 }
-trap(()=>e.make(base,0));
+trap(()=>e.make(base,1,1));
+if(mem[base]!==24) throw Error("effect order before the trapping element");
+trap(()=>e.make(base,0,0));
 `)
+}
+
+func TestWasmByteArrayTemplates(t *testing.T) {
+	// Mix contextual literals and explicit byte constructors in two locals.
+	data := make([]byte, 97)
+	elements := make([]string, len(data))
+	for i := range elements {
+		data[i] = byte(91*i + 37)
+		elements[i] = strconv.Itoa(int(data[i]))
+		if i%2 == 0 {
+			elements[i] = "u8(" + elements[i] + ")"
+		}
+	}
+	const decl = "a: [97]u8 = [%s]"
+	source := fmt.Sprintf(`make: (i: u32, value: u8): [97]u8 {
+		`+decl+`
+		a[i] = value
+		a
+	}
+	original: (i: u32): u8 {
+		`+decl+`
+		v: []u8 = view(&a)
+		v[i]
+	}
+	zeroes: (): [41]u8 = [%s]
+	swap: (): u8 {
+		p: [2]u8 = [17,33]
+		p = [p[1], p[0]]
+		p[1]
+	}`, strings.Join(elements, ","), strings.Join(elements, ","), strings.Repeat("u8(0),", 40)+"0")
+	module := runStorageModule(t, source, `
+const mem = new Uint8Array(e.memory.buffer);
+const expected = i => (91*i + 37) & 255;
+for(const k of [0, 96, 48]) {
+  const at = e.make(k, 255);
+  for(let i = 0; i < 97; i++)
+    if(mem[at+i] !== (i === k ? 255 : expected(i))) throw Error("owned result at "+i);
+  mem.fill(0, at, at+97);
+  for(let i = 0; i < 97; i++)
+    if(e.original(i) !== expected(i)) throw Error("modified template at "+i);
+  const zero = e.zeroes();
+  if(!mem.subarray(zero, zero+41).every(x => x === 0)) throw Error("stale zero array");
+  mem.fill(255, zero, zero+41);
+}
+trap(() => e.make(97, 1));
+if(e.swap() !== 17) throw Error("assignment overwrote its own initializer");
+`)
+	if count := bytes.Count(module.Bytes, data); count != 1 {
+		t.Fatalf("module contains %d copies of the byte template, want one", count)
+	}
+}
+
+func TestWasmLargeLocalByteInitializer(t *testing.T) {
+	// Per-word stores for this array alone exceed the structured node limit.
+	const length = 32768
+	var source strings.Builder
+	fmt.Fprintf(&source, "at: (i: u32): u8 { a: [%d]u8 = [", length)
+	for i := range length {
+		if i > 0 {
+			source.WriteByte(',')
+		}
+		source.WriteString(strconv.Itoa((i*37 + i/256) & 255))
+	}
+	source.WriteString("]; v: []u8 = view(&a); v[i] }")
+	module := runStorageModule(t, source.String(), `
+for(let i = 0; i < 32768; i += 31)
+  if(e.at(i) !== ((i*37+(i>>>8)) & 255)) throw Error("byte at "+i);
+if(e.at(32767) !== ((32767*37+127) & 255)) throw Error("final byte");
+trap(() => e.at(32768));
+`)
+	if len(module.Bytes) > length+512 {
+		t.Fatalf("32 KiB table module is %d bytes, want at most %d", len(module.Bytes), length+512)
+	}
 }
 
 func TestWasmVectorCallPreservesEvaluation(t *testing.T) {
@@ -387,4 +470,34 @@ func TestWasmStorageRefusals(t *testing.T) {
 			t.Errorf("expected %q, got %v", test.want, err)
 		}
 	}
+}
+
+func TestWasmBytesFindLast(t *testing.T) {
+	const source = `package main
+import("bytes")
+pub last: (data: []u8, target: u8): u32 =
+  bytes.find_last(data, target) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub mask: (dst: [*]u8, src: []u8, target: u8): () =
+  simd.store_u8x16(dst, u32(0), simd.eq_u8x16(simd.load_u8x16(src, u32(0)), simd.splat_u8x16(target)))
+main: (): i32 = 0
+`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/reverse\n", "main.oak": source})
+	runStorageCompilation(t, New().WithPackageDir(dir), `
+const mem = new Uint8Array(e.memory.buffer);
+const src = mem.subarray(base + 33, base + 130);
+src.set(Array.from(src, (_, i) => (17 * i) % 31));
+for (let off = 0; off < 16; off++) {
+  for (let end = off; end <= src.length; end++) {
+    const part = src.subarray(off, end);
+    for (const needle of [0, 7, 30, 255]) {
+      if (e.last(src.byteOffset + off, part.length, needle) !== part.lastIndexOf(needle) + 1)
+        throw Error("reverse search at " + [off, end, needle]);
+    }
+  }
+}
+for (let i = 0; i < 16; i++) src[i] = i % 3 ? 0x80 : 0xff;
+e.mask(base, 16, src.byteOffset, 16, 255);
+for (let i = 0; i < 16; i++)
+  if (mem[base+i] !== (i % 3 ? 0 : 255)) throw Error("equality mask lane " + i);
+`)
 }
