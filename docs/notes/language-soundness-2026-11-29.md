@@ -86,3 +86,41 @@ The parser/type-checker fuzz target ran for 45 minutes and completed 9,288,133 e
 The first review merged into `specification` at `22df3437` in PR #835 after a 443-target Lean build. Three C match cases initially exceeded a shared compilation and execution deadline. Every captured binary returned 42 when compiled and run independently. The combined six-case test also passed after compilation and execution received independent deadlines.
 
 The full Go suite on an intermediate snapshot was retired after it reproduced the SAT budget failure and the match-test deadlines. Subsequent runs verified those fixes. Dedicated package, hardware, fuzz, race, proof and differential results above identify the checks performed.
+
+## Follow-up on region paths and proof assumptions
+
+At `5c64c5db` the checker rejected a region-preserving identity through
+20 record layers or two nested generic boxes. It also accepted a region
+signature whose visible view field hid a second, untrackable array of
+views in a generic payload. The compiler regressions check both identity
+functions, rejected local owners and the distinction between an array of
+bytes and an array of views.
+
+The field-path enumerator and Lean's finite shape model agree on 36
+instantiations. A separate reachability oracle exhausts 12,288 rooted
+three-record graphs, including cycles with outgoing paths to borrowed
+storage. The proofs cover path membership and type-argument substitution.
+The graph oracle exercises the Go checker's recursion and caching rules.
+
+| 128 possible owners | Before | After |
+| --- | ---: | ---: |
+| Returned view, median time | 300 µs | 171 µs |
+| Returned view, bytes per check | 459,010 | 276,697 |
+| Returned record, median time | 433 µs | 274 µs |
+| Returned record, bytes per check | 514,195 | 335,817 |
+
+The comparison used ten alternating pairs on the same Apple M5 Max,
+1,400 checks per sample and two Go scheduler threads. The inputs were
+parsed and typed before timing. The baseline is `5c64c5db`; earlier
+measurements in this report used different snapshots and host loads.
+
+```sh
+go test ./borrowchecker -run '^$' -bench '^BenchmarkRegionResultOrigins$/(view|record)/^128$' -benchtime=1400x -benchmem -cpu=2
+```
+
+The Base64 and temporal proof changes preserve the signatures of 59
+public declarations. Before the change, 29 depended on a total of 26
+distinct native-decision axioms. Their replacements use only standard
+Lean axioms, and ten declarations require no axioms. The two ISA modules
+that timed out during the earlier review also rebuilt successfully with
+their original sources.
