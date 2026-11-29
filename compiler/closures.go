@@ -19,8 +19,8 @@ import (
 // justified. This pass justifies the one shape whose storage is already
 // there: the literal is passed to a top-level Oak function whose parameter
 // only ever flows into calls, and every capture is a value the caller
-// holds — a scalar, a string, a view or span of a scalar, or a plain-data
-// record or sum type. Then the callee is specialized for the call site —
+// holds — a scalar, a string, a plain-data record or sum type, or a view
+// or span of a scalar or named plain type. Then the callee is specialized for the call site —
 // cloned with the function parameter removed and the captures appended as
 // by-value parameters, each call through the parameter replaced by a
 // direct call to the lifted literal — and the call site passes the
@@ -112,7 +112,7 @@ type captureTypes struct {
 
 // spelling reports whether a declared type may be captured by value and
 // returns its canonical spelling for comparing declarations: the scalars,
-// `string`, views `[]T` and spans `[*]T` of a scalar — the parser spells
+// `string`, views `[]T` and spans `[*]T` of a scalar or named plain type — the parser spells
 // `[]T` as an IndexExpression with the element on the left and an empty
 // identifier index, `[*]T` with `*` — and plain-data record and sum types
 // (plain).
@@ -132,13 +132,9 @@ func (ct captureTypes) spellingWith(typeExpr ast.Expression, visiting map[string
 	case *ast.IndexExpression:
 		element, isIdent := t.Left.(*ast.Identifier)
 		marker, isMarker := t.Index.(*ast.Identifier)
-		if !t.Dot && isIdent && isMarker && closureScalarTypes[element.Value] {
-			switch marker.Value {
-			case "":
-				return "[]" + element.Value, true
-			case "*":
-				return "[*]" + element.Value, true
-			}
+		if !t.Dot && isIdent && isMarker && (marker.Value == "" || marker.Value == "*") &&
+			(closureScalarTypes[element.Value] || ct.plain(element.Value, visiting)) {
+			return "[" + marker.Value + "]" + element.Value, true
 		}
 		// A generic instantiation (`Option[u32]`, `Result[u32, Overflow]`,
 		// `Ring[u8, 4]`) parses as a chain of index expressions with the
@@ -219,7 +215,8 @@ func (ct captureTypes) plainGeneric(name string, arity int, visiting map[string]
 
 // plain reports whether the named top-level type is plain data: a
 // non-generic struct, sum type or alias whose fields and payloads are
-// recursively scalars, strings, views or spans of scalars, or plain types.
+// recursively scalars, strings, plain types, or views or spans of those
+// permitted elements.
 // A Buffer field, a generic instantiation, a packed layout, an indexed
 // result, or anything the parser spelled otherwise makes the type opaque
 // to capture. A cycle through the type itself is plain (a sum type may

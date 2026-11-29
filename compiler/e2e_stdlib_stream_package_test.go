@@ -665,6 +665,12 @@ import(testing)
 
 code: (s: stream.Status): u32 = s ? | .Ready => u32(0) | .End => u32(1) | .Blocked => u32(2) | .Canceled => u32(3) | .Failed => u32(4) | .Stalled => u32(5)
 
+fill_script: (s: [*]streamsim.StreamSim, choices: [*]TestChoices, input: []u8, tape: []u8, faults: u32, dst: [*]u8): stream.Progress =
+  stream.read_full(fn(part: [*]u8): stream.Transfer = streamsim.streamsim_read(s, input, part, faults, choices, tape), dst)
+
+drain_script: (s: [*]streamsim.StreamSim, choices: [*]TestChoices, output: [*]u8, tape: []u8, faults: u32, src: []u8): stream.Progress =
+  stream.write_all(fn(part: []u8): stream.Transfer = streamsim.streamsim_write(s, output, part, faults, choices, tape), src)
+
 scenario: (seed: u32, totals: [*]u32): () {
   script: [40]u8
   tape: [96]u8
@@ -699,10 +705,7 @@ scenario: (seed: u32, totals: [*]u32): () {
     assert(rounds < u32(1000))
     rounds = rounds + u32(1)
     want: u32 = u32(40) - total < u32(16) ? u32(40) - total | u32(16)
-    p: stream.Progress = stream.begin(want)
-    while stream.pending(p) {
-      p = stream.advance(p, streamsim.streamsim_read(sim_in, view(&script), span(&got)[total + p.done:total + want], faults, choices, view(&tape)))
-    }
+    p: stream.Progress = fill_script(sim_in, choices, view(&script), view(&tape), faults, span(&got)[total:total + want])
     assert(streamsim.streamsim_captured(sim_in) == total + p.done)
     status: u32 = code(p.status)
     assert(status == u32(0) || status == u32(1) || status == u32(4))
@@ -724,10 +727,7 @@ scenario: (seed: u32, totals: [*]u32): () {
   while !full && sent < total {
     assert(rounds < u32(1000))
     rounds = rounds + u32(1)
-    q: stream.Progress = stream.begin(total - sent)
-    while stream.pending(q) {
-      q = stream.advance(q, streamsim.streamsim_write(sim_out, span(&capture), view(&got)[sent + q.done:total], faults, choices, view(&tape)))
-    }
+    q: stream.Progress = drain_script(sim_out, choices, span(&capture), view(&tape), faults, view(&got)[sent:total])
     assert(streamsim.streamsim_captured(sim_out) == sent + q.done)
     status: u32 = code(q.status)
     assert(status == u32(0) || status == u32(1) || status == u32(4))

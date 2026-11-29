@@ -264,6 +264,7 @@ import Oak.Stdlib.BitsRealization
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
+import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws

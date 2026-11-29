@@ -100,9 +100,8 @@ pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer
 A reader is a position in a byte view; a writer is a length in a byte
 span. Each is one `u32` the caller owns, held in a one-element span, zero
 at the start. The storage is named on every call, so no state holds a
-borrow. A one-element span of a scalar is also what a function literal may
-capture (`60-effects-allocation.md` §11), which is why the state is not a
-record.
+borrow. A callback can capture this scalar span or a span of named plain-data
+records such as `streamsim.StreamSim` (`60-effects-allocation.md` §11).
 
 - **Meaning.** `read` copies `n = min(len(dst), len(src) - position)` bytes
   of `src` from `position` into `dst[0:n]` and adds `n` to the position.
@@ -359,6 +358,13 @@ that reports it, which is host-boundary work (`90-backend.md` §2a) this
 chapter does not do. Neither
 realization returns `Blocked` or `Canceled` today.
 
+For a test that needs a stop on a particular call, `testing/iotest` accepts
+a caller-owned array of transfers. A test can script `Blocked`, `Canceled`,
+or an error together with a byte count, then check which bytes reached the
+consumer before retrying. Both this package and the tape-driven simulator
+can pass their local state to `read_full` and `write_all` through callbacks.
+[Scripted byte-stream tests](110-testing.md#scripted-byte-streams)
+
 ## 6. Substitution
 
 A consumer written against `Transfer` observes the same things from every
@@ -414,12 +420,6 @@ no dynamic dispatch from a static constraint):
 
 ## 8. Not provided, and proposed
 
-- **Record state for the in-memory realization.** A function literal
-  captures spans of scalars only, so `[*]Reader` could not be captured and
-  the helpers could not be specialized over it. Proposal: admit spans and
-  views of plain-data records as captures; the simulated realization's
-  `[*]StreamSim` and `[*]TestChoices` need the same before `read_full` can
-  be called over `streamsim` with a literal rather than the §4.1 loop.
 - **A named interface.** `Reader` and `Writer` as interface constraints
   need method requirements callable in a generic body, which the bootstrap
   checker does not support (`20-types.md` §8).

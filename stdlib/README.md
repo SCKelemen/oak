@@ -2813,6 +2813,21 @@ one roll in eight among the kinds the mask enables, counted in the
 a `stream.Transfer`, with the same draws and ledger; a full capture is
 `End` with the bytes that still fit.
 
+### Scripted stream tests (`import("testing/iotest")`)
+
+Give `iotest.read` or `iotest.write` a local `Script` and an array of
+`stream.Transfer` instructions. For example, `[stream.ready(u32(1)),
+stream.blocked(u32(2))]` makes a `read_full` of five available bytes
+stop after three. Retrying with the remaining destination delivers the
+last two. The state records byte position, instruction index and EOF.
+
+```sh
+oak test --run '^TestScriptedRetry$' examples/testing/iotest
+oak test --sim '^SimScriptedStreams$' --seed 42 --runs 500 examples/testing/iotest
+```
+
+[API and edge cases](../docs/spec/110-testing.md#scripted-byte-streams) · [Complete Oak test with local callbacks](../examples/testing/iotest/script_test.oak)
+
 ### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
 
 `stdlib/crypto/drbg.oak` is HMAC_DRBG over HMAC-SHA-256 (NIST SP 800-90A
@@ -3336,11 +3351,12 @@ not proved.
 
 `import(testing)` is the root: checks, the choice tape, typed commands, the
 event queue, the simulated disk, crashes and the fair scheduler
-(`docs/spec/110-testing.md`). Seven library packages build on it, each
-imported by quoted path beside it. Nothing existing moved or changed.
+(`docs/spec/110-testing.md`). Import the testing packages by quoted path. The scripted I/O endpoints
+can also run in an ordinary program.
 
 | Package | Reach for it when | Size |
 | --- | --- | --- |
+| `testing/iotest` | a reader or writer must stop at a specific call | two scripted endpoints with caller-owned state |
 | `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
 | `testing/differential` | two implementations must agree | eight comparison helpers |
 | `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |
