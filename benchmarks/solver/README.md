@@ -222,3 +222,27 @@ solver before timing. The `solver-cpu-ns/op` column measures the child process.
 ```sh
 go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
 ```
+
+### Gate table growth on ARM64
+
+The clause engine starts with at most 8,192 active hash slots and doubles
+the table at half occupancy. The node budget still determines the reservation.
+On the Apple M5 Max, all five proof records were byte-identical across builds.
+The table below gives the median percentage change within 26 alternating CPU
+pairs at the same four-function native selection used above.
+
+| Proof | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: |
+| Alignment minimality | 16.2% | 26/26 |
+| Subtype completeness | 2.8% | 21/26 |
+| Subtype soundness | 2.6% | 22/26 |
+| Subtraction under bounds | 0.4% | 14/26 |
+| Offset under bound | 1.3% | 19/26 |
+
+Over eight separate pairs, median peak RSS fell from 29.75 to 13.80 MiB on
+subtype completeness, from 18.48 to 2.50 MiB on alignment and from 24.21
+to 8.25 MiB on subtraction. The arithmetic timing differences were small on
+this shared host. Lowering generated inputs with 4,000 to 68,000 XOR gates
+took 23–30% less CPU, including runs that grew the table several times.
+Use the clause benchmark above to repeat the specification workload.
+[Raw CPU pairs, peak RSS, inputs and binary hashes](gate-table-arm64-2026-11-29.json).
