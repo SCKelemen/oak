@@ -22,11 +22,11 @@ func TestOakSATPropagationExtraction(t *testing.T) {
 	// The full deletion routine also prints through the host I/O boundary.
 	// Extract the checked binary trace, compaction and remap passes, and the reducer prefix at the call site.
 	tree := withReduceMarks(t, withReasonRemapPass(t, model.Tree.Root))
-	tree = withDeletionTrace(t, withClauseCompaction(t, tree))
+	tree = withWatchRebuild(t, withDeletionTrace(t, withClauseCompaction(t, tree)))
 	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
-		"sat_propagate": true, "sat_watch": true, "sat_record_word": true, "sat_record_words": true,
+		"sat_propagate": true, "sat_watch": true, "sat_add_learnt": true, "sat_read_clause": true, "sat_record_word": true, "sat_record_words": true,
 		"sat_backtrack": true, "sat_layout": true, "sat_remap_reasons_pass": true, "sat_reduce_marks": true,
-		"sat_compact_clauses_pass": true, "sat_delete_binary_trace": true, "sat_preprocessing_open": true,
+		"sat_rebuild_watches_pass": true, "sat_compact_clauses_pass": true, "sat_delete_binary_trace": true, "sat_preprocessing_open": true,
 	})
 	if err != nil {
 		t.Fatal(err)
