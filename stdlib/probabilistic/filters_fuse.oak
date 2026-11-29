@@ -1,0 +1,296 @@
+// Binary fuse filters. Composed into package probabilistic/filters by
+// source.go.
+//
+// Graf and Lemire, "Binary Fuse Filters: Fast and Smaller Than Xor
+// Filters", ACM JEA 27 (2022), 3-wise variant, after the reference
+// implementation FastFilter/xor_singleheader, `binaryfusefilter.h`. A static
+// filter built once from a set of distinct keys: the fingerprint array is
+// `segment_count + 2` segments of `segment_length` cells (a power of two),
+// a key maps to one cell in each of three consecutive segments 
+// (`binary_fuse8_hash_batch`), and it is present when the xor of the
+// three cells equals its fingerprint. Queries read three cells and take no
+// branch. `fuse8_*` stores 8-bit fingerprints in a `[]u8` (expected
+// false-positive rate 2^-8, about 9.0 bits per key for large sets);
+// `fuse16_*` stores 16-bit fingerprints in a `[]u16` (2^-16, about 18.0
+// bits per key). The rates are stated and measured, not proved.
+//
+// `fuse_sized` uses the reference's geometry
+// (`binary_fuse_calculate_segment_length`,
+// `binary_fuse_calculate_size_factor`, `binary_fuse8_allocate`) in integer
+// arithmetic: segment length 2^floor(log n / log 3.33 + 2.25), at most
+// 2^18, and n * max(1.125, 0.875 + 0.25 log(10^6) / log n) cells rounded up
+// to whole segments. The logarithm has sixteen fraction bits, so for about
+// one key count in 100,000 the result differs from the reference's
+// double-precision one: within a few keys above a segment-length boundary
+// it keeps the smaller length, and at a rounding tie it takes one segment
+// more. Either is a valid geometry. Key counts 0 and 1 get one segment
+// triple of length 4, as in the reference.
+//
+// Construction peels the 3-uniform hypergraph of keys over caller-supplied
+// scratch words (fuse_scratch_words: three arrays of fuse_cells words and
+// two words per key); nothing is allocated. The peeling queue and the
+// peeling stack are plain index arrays in the scratch. Construction can
+// fail: with small probability for an unlucky seed (more often for sets of
+// a few dozen keys), and always when the key set holds a duplicate. The
+// reference sorts out duplicates during construction; this package rejects
+// them instead: keys must be pairwise distinct. A failed build returns
+// `.ConstructionFailed` and leaves the fingerprint storage untouched; the
+// scratch is clobbered either way. `fuse8_build_retry` and
+// `fuse16_build_retry` make the reseeding loop explicit, bounded by
+// `attempts`, and return the configuration that succeeded.
+//
+// The build is certifying: after solving it re-checks every key against
+// the solution, still in scratch, and only then copies the fingerprints
+// out. A build that returns `.Ok` therefore contains every key it was
+// given, whatever the peeling did; this is the property proved over the
+// Lean extraction.
+
+pub Fuse: type = struct { segment_length: u32, segment_count: u32, seed: u64 }
+
+pub FUSE_MAX_SEGMENT: u32 = 262144
+
+pub FUSE_MAX_SEGMENTS: u32 = 16381
+
+// fuse_valid: a power-of-two segment length in 4..2^18 and 1..16381
+// segments, so (segment_count + 2) * segment_length cells fit a u32 (the
+// reference geometry never needs more segments than that for a u32 count).
+pub fuse_valid: (cfg: Fuse): Bool = cfg.segment_length >= u32(4) && cfg.segment_length <= FUSE_MAX_SEGMENT && (cfg.segment_length & (cfg.segment_length - u32(1))) == u32(0) && cfg.segment_count >= u32(1) && cfg.segment_count <= FUSE_MAX_SEGMENTS
+
+// fuse_cells: the fingerprint storage length the configuration needs.
+pub fuse_cells: (cfg: Fuse): u32 = (cfg.segment_count + u32(2)) * cfg.segment_length
+
+// fuse_scratch_words: the scratch length a build over `keys` keys needs:
+// three arrays of fuse_cells words (key-hash xors, counts, the peeling
+// queue) and a stack of two words per key.
+pub fuse_scratch_words: (cfg: Fuse, keys: u32): u64 = (u64(cfg.segment_count) + u64(2)) * u64(cfg.segment_length) * u64(3) + u64(keys) * u64(2)
+
+// fuse_sized: the reference geometry for `keys` keys.
+pub fuse_sized: (keys: u32, seed: u64): Result[Fuse, Error] {
+  l: u64 = u64(log2_q16(keys))
+  // floor(log2 n / log2 3.33 + 2.25) in Q16; 7454010993 / 2^32 is log2 3.33.
+  exponent: u64 = keys == u32(0) ? u64(2) | ((l << u64(32)) / u64(7454010993) + u64(147456)) >> u64(16)
+  length: u64 = exponent >= u64(18) ? u64(262144) | u64(1) << exponent
+  // n * max(1.125, 0.875 + 0.25 log2(10^6) / log2 n), rounded. The varying
+  // term is kept in Q32 (21401358791 / 2^32 is 0.25 log2(10^6)) and
+  // multiplied in two halves so the product stays within a u64.
+  ratio: u64 = keys <= u32(1) ? u64(0) | (u64(21401358791) << u64(16)) / l
+  n: u64 = u64(keys)
+  varying: u64 = n * u64(57344) + n * (ratio >> u64(16)) + ((n * (ratio & u64(65535))) >> u64(16))
+  floor_cells: u64 = n * u64(73728)
+  scaled: u64 = varying < floor_cells ? floor_cells | varying
+  capacity: u64 = keys <= u32(1) ? u64(0) | (scaled + u64(32768)) >> u64(16)
+  segments: u64 = (capacity + length - u64(1)) / length
+  count: u64 = segments <= u64(2) ? u64(1) | segments - u64(2)
+  count > u64(FUSE_MAX_SEGMENTS) ? { .Err(.InvalidConfig) } | {
+    .Ok(Fuse { segment_length: u32_trunc_u64(length), segment_count: u32_trunc_u64(count), seed: seed })
+  }
+}
+
+// fuse_next_seed: the next seed of a retry sequence (a SplitMix64 step).
+pub fuse_next_seed: (seed: u64): u64 = mix64(seed + u64(0x9E3779B97F4A7C15))
+
+// The three cell indices of a mixed hash (`binary_fuse8_hash_batch`): the
+// first is the high 64 bits of hash * (segment_count * segment_length),
+// computed exactly from two 32-bit halves, and the other two are one and
+// two segments further, each moved within its segment by xor with
+// segment-length bits of the hash. The three lie in three consecutive
+// segments, so they are distinct and below fuse_cells.
+pub fuse_index0: (cfg: Fuse, h: u64): u32 {
+  span_cells: u64 = u64(cfg.segment_count * cfg.segment_length)
+  u32_trunc_u64(((h >> u64(32)) * span_cells + (((h & u64(0xFFFFFFFF)) * span_cells) >> u64(32))) >> u64(32))
+}
+pub fuse_index1: (cfg: Fuse, h: u64): u32 = (fuse_index0(cfg, h) + cfg.segment_length) ^ (u32_trunc_u64(h >> u64(18)) & (cfg.segment_length - u32(1)))
+pub fuse_index2: (cfg: Fuse, h: u64): u32 = (fuse_index0(cfg, h) + cfg.segment_length + cfg.segment_length) ^ (u32_trunc_u64(h) & (cfg.segment_length - u32(1)))
+
+// fuse_fingerprint: the key's fingerprint before truncation to 8 or 16 bits.
+pub fuse_fingerprint: (h: u64): u64 = h ^ (h >> u64(32))
+
+pub fuse8_contains: (storage: []u8, cfg: Fuse, hash: u64): Result[Bool, Error] {
+  !fuse_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < fuse_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    .Ok((storage[fuse_index0(cfg, h)] ^ storage[fuse_index1(cfg, h)] ^ storage[fuse_index2(cfg, h)]) == u8_trunc_u64(fuse_fingerprint(h) & u64(255)))
+  }
+}
+
+pub fuse16_contains: (storage: []u16, cfg: Fuse, hash: u64): Result[Bool, Error] {
+  !fuse_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < fuse_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    .Ok((storage[fuse_index0(cfg, h)] ^ storage[fuse_index1(cfg, h)] ^ storage[fuse_index2(cfg, h)]) == u16_trunc_u64(fuse_fingerprint(h) & u64(65535)))
+  }
+}
+
+// fuse_tally adds (or, a second time, removes) one key from the three cells
+// it maps to: xor its hash into the cell's accumulator and adjust the count.
+fuse_tally: (scratch: [*]u64, cells: u32, at: u32, h: u64, delta: u64): () {
+  scratch[at] = scratch[at] ^ h
+  scratch[cells + at] = scratch[cells + at] + delta
+}
+
+// fuse_solve runs the construction in scratch and leaves the 64-bit solution
+// in scratch[0 .. cells): for every key, the xor of its three cells is its
+// untruncated fingerprint. True only when that was re-checked for every
+// key. The caller has validated the configuration and the scratch length.
+//
+// Scratch layout, c = cells, n = len(keys):
+//   [0, c)        fuse of the mixed hashes of the keys mapped to each cell;
+//                 all zero once every key is peeled, then the solution
+//   [c, 2c)       how many unpeeled keys map to each cell
+//   [2c, 3c)      queue of cells whose count reached one
+//   [3c, 3c+2n)   stack of (mixed hash, cell) in peeling order
+fuse_solve: (scratch: [*]u64, cfg: Fuse, keys: []u64): Bool {
+  cells: u32 = fuse_cells(cfg)
+  n: u32 = len(keys)
+  queue: u32 = cells + cells
+  stack: u32 = queue + cells
+  i: u32 = u32(0)
+  while i < queue {
+    scratch[i] = u64(0)
+    i = i + u32(1)
+  }
+  // Tally every key into its three cells.
+  i = u32(0)
+  while i < n {
+    h: u64 = mix64(keys[i] ^ cfg.seed)
+    fuse_tally(scratch, cells, fuse_index0(cfg, h), h, u64(1))
+    fuse_tally(scratch, cells, fuse_index1(cfg, h), h, u64(1))
+    fuse_tally(scratch, cells, fuse_index2(cfg, h), h, u64(1))
+    i = i + u32(1)
+  }
+  // Every cell holding exactly one key starts in the queue.
+  tail: u32 = u32(0)
+  i = u32(0)
+  while i < cells {
+    scratch[cells + i] == u64(1) ? {
+      scratch[queue + tail] = u64(i)
+      tail = tail + u32(1)
+    }
+    i = i + u32(1)
+  }
+  // Peel. A cell's count only falls, so it reaches one at most
+  // once and the queue never holds more than `cells` entries; the guard on
+  // `tail` keeps every store in range regardless.
+  head: u32 = u32(0)
+  depth: u32 = u32(0)
+  while head < tail {
+    at: u32 = u32_trunc_u64(scratch[queue + head])
+    head = head + u32(1)
+    scratch[cells + at] == u64(1) && depth < n ? {
+      h: u64 = scratch[at]
+      scratch[stack + depth + depth] = h
+      scratch[stack + depth + depth + u32(1)] = u64(at)
+      depth = depth + u32(1)
+      j: u32 = u32(0)
+      while j < u32(3) {
+        cell: u32 = j == u32(0) ? fuse_index0(cfg, h) | j == u32(1) ? fuse_index1(cfg, h) | fuse_index2(cfg, h)
+        fuse_tally(scratch, cells, cell, h, u64(0xFFFFFFFFFFFFFFFF))
+        scratch[cells + cell] == u64(1) && tail < cells ? {
+          scratch[queue + tail] = u64(cell)
+          tail = tail + u32(1)
+        }
+        j = j + u32(1)
+      }
+    }
+  }
+  depth != n ? { false } | {
+    // Assign in reverse peeling order. The key's own cell is still zero
+    // here, so the xor of all three cells with the fingerprint is the
+    // value that makes the key's equation hold.
+    i = u32(0)
+    while i < cells {
+      scratch[i] = u64(0)
+      i = i + u32(1)
+    }
+    while depth > u32(0) {
+      depth = depth - u32(1)
+      h: u64 = scratch[stack + depth + depth]
+      at: u32 = u32_trunc_u64(scratch[stack + depth + depth + u32(1)])
+      at < cells ? {
+        scratch[at] = fuse_fingerprint(h) ^ scratch[fuse_index0(cfg, h)] ^ scratch[fuse_index1(cfg, h)] ^ scratch[fuse_index2(cfg, h)]
+      }
+    }
+    fuse_verify(scratch, cfg, keys)
+  }
+}
+
+// fuse_verify: every key's three solution cells xor to its fingerprint.
+fuse_verify: (solution: [*]u64, cfg: Fuse, keys: []u64): Bool {
+  good: Bool = true
+  i: u32 = u32(0)
+  while i < len(keys) && good {
+    h: u64 = mix64(keys[i] ^ cfg.seed)
+    good = (solution[fuse_index0(cfg, h)] ^ solution[fuse_index1(cfg, h)] ^ solution[fuse_index2(cfg, h)]) == fuse_fingerprint(h)
+    i = i + u32(1)
+  }
+  good
+}
+
+// fuse_ready: the checks shared by the builds, as an error code (0 = ready).
+fuse_ready: (cells_available: u32, cfg: Fuse, keys: []u64, scratch_available: u32): u32 =
+  !fuse_valid(cfg) ? u32(1) |
+  cells_available < fuse_cells(cfg) ? u32(2) |
+  u64(scratch_available) < fuse_scratch_words(cfg, len(keys)) ? u32(6) | u32(0)
+
+// fuse8_build fills `storage` so that every key in `keys` (64-bit hashes,
+// pairwise distinct) is contained. `.Ok(n)`: built over n keys.
+// `.ConstructionFailed`: this seed did not peel (or the keys are not
+// distinct); storage unchanged, retry with another seed.
+pub fuse8_build: (storage: [*]u8, cfg: Fuse, keys: []u64, scratch: [*]u64): Result[u32, Error] {
+  ready: u32 = fuse_ready(len(storage), cfg, keys, len(scratch))
+  ready == u32(1) ? { .Err(.InvalidConfig) } | ready == u32(2) ? { .Err(.StorageTooSmall) } | ready == u32(6) ? { .Err(.ScratchTooSmall) } |
+  !fuse_solve(scratch, cfg, keys) ? { .Err(.ConstructionFailed) } | {
+    cells: u32 = fuse_cells(cfg)
+    i: u32 = u32(0)
+    while i < cells {
+      storage[i] = u8_trunc_u64(scratch[i] & u64(255))
+      i = i + u32(1)
+    }
+    .Ok(len(keys))
+  }
+}
+
+pub fuse16_build: (storage: [*]u16, cfg: Fuse, keys: []u64, scratch: [*]u64): Result[u32, Error] {
+  ready: u32 = fuse_ready(len(storage), cfg, keys, len(scratch))
+  ready == u32(1) ? { .Err(.InvalidConfig) } | ready == u32(2) ? { .Err(.StorageTooSmall) } | ready == u32(6) ? { .Err(.ScratchTooSmall) } |
+  !fuse_solve(scratch, cfg, keys) ? { .Err(.ConstructionFailed) } | {
+    cells: u32 = fuse_cells(cfg)
+    i: u32 = u32(0)
+    while i < cells {
+      storage[i] = u16_trunc_u64(scratch[i] & u64(65535))
+      i = i + u32(1)
+    }
+    .Ok(len(keys))
+  }
+}
+
+// fuse8_build_retry tries `attempts` seeds, starting at cfg.seed and
+// stepping with fuse_next_seed, and returns the configuration (with the
+// seed that worked) to query with. `.ConstructionFailed` after the last
+// attempt leaves storage unchanged; with distinct keys each attempt fails
+// independently with small probability, so a handful of attempts suffice.
+pub fuse8_build_retry: (storage: [*]u8, cfg: Fuse, keys: []u64, scratch: [*]u64, attempts: u32): Result[Fuse, Error] {
+  trial: Fuse = cfg
+  outcome: Result[u32, Error] = .Err(.ConstructionFailed)
+  left: u32 = attempts
+  searching: Bool = true
+  while left > u32(0) && searching {
+    outcome = fuse8_build(storage, trial, keys, scratch)
+    searching = count_failure(outcome) == u32(7)
+    left = left - u32(1)
+    searching ? { trial = Fuse { segment_length: trial.segment_length, segment_count: trial.segment_count, seed: fuse_next_seed(trial.seed) } }
+  }
+  outcome ? | .Ok(n) => .Ok(trial) | .Err(e) => .Err(e)
+}
+
+pub fuse16_build_retry: (storage: [*]u16, cfg: Fuse, keys: []u64, scratch: [*]u64, attempts: u32): Result[Fuse, Error] {
+  trial: Fuse = cfg
+  outcome: Result[u32, Error] = .Err(.ConstructionFailed)
+  left: u32 = attempts
+  searching: Bool = true
+  while left > u32(0) && searching {
+    outcome = fuse16_build(storage, trial, keys, scratch)
+    searching = count_failure(outcome) == u32(7)
+    left = left - u32(1)
+    searching ? { trial = Fuse { segment_length: trial.segment_length, segment_count: trial.segment_count, seed: fuse_next_seed(trial.seed) } }
+  }
+  outcome ? | .Ok(n) => .Ok(trial) | .Err(e) => .Err(e)
+}

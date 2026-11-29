@@ -81,11 +81,12 @@ Current enforcement:
   sites **compiles to a loop** in the C backend (parameter rebinding plus
   `continue` in a `while (1)` frame): accepted silently, genuinely
   constant-stack. Lowerable tail sites are the body result, block trailing
-  expressions, and the arms of result-position matches over an identifier
-  scrutinee with literal, wildcard, catch-all binding (`| m => f(m - 1)`,
-  the binding declared in its arm) and variant patterns — so terminating
-  recursion (base case + tail call) lowers, with base-case arms becoming
-  guarded returns.
+  expressions, both arms of a result-position Boolean conditional, and the
+  arms of result-position matches over an identifier scrutinee with
+  literal, wildcard, catch-all binding (`| m => f(m - 1)`, the binding
+  declared in its arm) and variant patterns — so terminating recursion
+  (base case + tail call) lowers, with base-case arms becoming guarded
+  returns.
 - Mutual tail recursion whose members share one signature (types and
   parameter names) and whose member calls all sit in result position
   **compiles to a trampoline**: one engine function with a state tag per
@@ -103,7 +104,7 @@ Current enforcement:
 Planned extensions: declared recursion depth bounds (a semantic fact that
 converts a stack cycle into a bounded obligation with a runtime check when
 not statically discharged), trampoline lowering for
-mismatched-signature groups, and lowering for binding/variant-pattern arms.
+mismatched-signature groups, and lowering for nested-pattern arms.
 
 ## 3. Bounded loops
 

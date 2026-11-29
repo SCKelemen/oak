@@ -67,3 +67,354 @@ PropertyUuidV7Order: (data: []u8): () {
   test_check(!uuid_equal(view(&fourth), view(&first)), u32(7213))
   millis < u64(4294967296) ? { testing_classify(u32(180)) } | { testing_classify(u32(181)) }
 }
+
+uuid_test_fill: (dst: [*]u8, choices: [*]TestChoices, data: []u8): () {
+  i: u32 = u32(0)
+  while i < len(dst) {
+    dst[i] = test_byte(choices, data)
+    i = i + u32(1)
+  }
+}
+
+uuid_test_copy: (dst: [*]u8, src: []u8): () {
+  i: u32 = u32(0)
+  while i < len(src) {
+    dst[i] = src[i]
+    i = i + u32(1)
+  }
+}
+
+uuid_test_all: (src: []u8, value: u8): Bool {
+  same: Bool = true
+  i: u32 = u32(0)
+  while i < len(src) {
+    same = same && src[i] == value
+    i = i + u32(1)
+  }
+  same
+}
+
+// The monotonic version 7 generator under a clock the tape drives forward,
+// backward and not at all, with the counter pushed to its limit and the
+// timestamp started near the end of its range.
+// 7220 every value is greater than the one before, 7221 version and variant
+// bits are set, 7222 the value carries the generator's timestamp, which
+// never decreases and is never behind the clock, 7223 a refusal leaves the
+// generator and the destination unchanged, 7224 a refusal happens only for
+// a clock reading past 48 bits or at the end of the range.
+PropertyUuidMonotonic: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  states: [1]Xoshiro
+  states[0] = random_seed(u64(test_u32(choices, data)))
+  state: [*]Xoshiro = span(&states)
+  gens: [1]UuidV7State
+  gens[0] = uuid_v7_state()
+  gen: [*]UuidV7State = span(&gens)
+  now: u64 = (u64(test_range(choices, data, u32(0), u32(65535))) << u64(32)) | u64(test_u32(choices, data))
+  test_range(choices, data, u32(0), u32(7)) == u32(0) ? { now = u64(281474976710655) - u64(test_range(choices, data, u32(0), u32(3))) }
+  prev: [16]u8
+  cur: [16]u8
+  rnd: [10]u8
+  made: u32 = u32(0)
+  refused: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(1), u32(24))
+  i: u32 = u32(0)
+  while i < steps {
+    move: u32 = test_range(choices, data, u32(0), u32(5))
+    amount: u64 = u64(test_range(choices, data, u32(1), u32(1000)))
+    move == u32(0) ? { now = now + amount }
+    move == u32(1) ? { now = now > amount ? { now - amount } | { u64(0) } }
+    target: u64 = u64(4398046511103) - (amount & u64(3))
+    move == u32(2) && target > gen[0].counter ? { gen[0].counter = target }
+    before: UuidV7State = gen[0]
+    r: Result[u32, UuidError] = .Err(.InvalidLength)
+    test_bool(choices, data) ? { r = uuid_v7_monotonic(gen, now, state, span(&cur)) } | {
+      uuid_test_fill(span(&rnd), choices, data)
+      r = uuid_v7_monotonic_from_bytes(gen, now, view(&rnd), span(&cur))
+    }
+    uuid_ok(r) ? {
+      test_check(made == u32(0) || uuid_compare(view(&prev), view(&cur)) == i32(0) - i32(1), u32(7220))
+      test_check(option_or[u32](uuid_version(view(&cur)), u32(99)) == u32(7) && option_or[u32](uuid_variant(view(&cur)), u32(99)) == u32(1), u32(7221))
+      stamp: u64 = option_or[u64](uuid_v7_millis(view(&cur)), u64(0))
+      test_check(stamp == gen[0].millis && stamp >= before.millis && stamp >= now, u32(7222))
+      test_check(now <= before.millis || stamp == now, u32(7222))
+      uuid_test_copy(span(&prev), view(&cur))
+      made = made + u32(1)
+    } | {
+      test_check(gen[0].millis == before.millis && gen[0].counter == before.counter, u32(7223))
+      test_check(made == u32(0) || uuid_equal(view(&prev), view(&cur)), u32(7223))
+      test_check(now > u64(281474976710655) ? { uuid_failure(r) == u32(4) } | { uuid_failure(r) == u32(5) && before.millis >= u64(281474976710655) && now <= before.millis }, u32(7224))
+      refused = refused + u32(1)
+    }
+    i = i + u32(1)
+  }
+  refused != u32(0) ? { testing_classify(u32(182)) }
+  made > u32(8) ? { testing_classify(u32(183)) }
+}
+
+// The four text forms uuid_parse_any reads. 7230 the hyphenated form is
+// thirty-six characters, 7231 every form parses back through
+// uuid_parse_any, 7232 the strict parser takes only the hyphenated form and
+// agrees with uuid_parse_any on it, 7234 a
+// damaged text either parses to a value that formats back to it (in one
+// case or the other) or leaves the destination unchanged, 7235 on any
+// 36-character text the strict and the lenient parser agree.
+PropertyUuidTextForms: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  value: [16]u8
+  uuid_test_fill(span(&value), choices, data)
+  upper: Bool = test_bool(choices, data)
+  canon: [36]u8
+  simple: [32]u8
+  urn: [45]u8
+  braced: [38]u8
+  test_check(uuid_written(uuid_format(span(&canon), view(&value), upper)) == UUID_TEXT_SIZE, u32(7230))
+  // The other forms are spelled from the hyphenated one: its digits alone,
+  // a prefix (in either case) before it, braces around it.
+  test_check(encoding_value(hex_encode(span(&simple), view(&value), upper)) == u32(32), u32(7230))
+  prefix: [9]u8 = [9]u8{ u8(117), u8(114), u8(110), u8(58), u8(117), u8(117), u8(105), u8(100), u8(58) }
+  shout: Bool = test_bool(choices, data)
+  k: u32 = u32(0)
+  while k < u32(9) {
+    urn[k] = shout && prefix[k] != u8(58) ? { prefix[k] - u8(32) } | { prefix[k] }
+    k = k + u32(1)
+  }
+  k = u32(0)
+  while k < u32(36) {
+    urn[u32(9) + k] = canon[k]
+    braced[u32(1) + k] = canon[k]
+    k = k + u32(1)
+  }
+  braced[0] = u8(123)
+  braced[37] = u8(125)
+  back: [16]u8
+  test_check(uuid_written(uuid_parse_any(span(&back), view(&canon))) == u32(16) && uuid_equal(view(&back), view(&value)), u32(7231))
+  test_check(uuid_written(uuid_parse_any(span(&back), view(&simple))) == u32(16) && uuid_equal(view(&back), view(&value)), u32(7231))
+  test_check(uuid_written(uuid_parse_any(span(&back), view(&urn))) == u32(16) && uuid_equal(view(&back), view(&value)), u32(7231))
+  test_check(uuid_written(uuid_parse_any(span(&back), view(&braced))) == u32(16) && uuid_equal(view(&back), view(&value)), u32(7231))
+  test_check(uuid_written(uuid_parse(span(&back), view(&canon))) == u32(16) && uuid_equal(view(&back), view(&value)), u32(7232))
+  test_check(uuid_failure(uuid_parse(span(&back), view(&simple))) == u32(1), u32(7232))
+  test_check(uuid_failure(uuid_parse(span(&back), view(&urn))) == u32(1), u32(7232))
+  test_check(uuid_failure(uuid_parse(span(&back), view(&braced))) == u32(1), u32(7232))
+  // Damage one position of one form.
+  work: [45]u8
+  form: u32 = test_range(choices, data, u32(0), u32(3))
+  n: u32 = u32(36)
+  form == u32(0) ? { uuid_test_copy(span(&work), view(&canon)) }
+  form == u32(1) ? { uuid_test_copy(span(&work), view(&simple))
+    n = u32(32) }
+  form == u32(2) ? { uuid_test_copy(span(&work), view(&urn))
+    n = u32(45) }
+  form == u32(3) ? { uuid_test_copy(span(&work), view(&braced))
+    n = u32(38) }
+  at: u32 = test_range(choices, data, u32(0), n - u32(1))
+  work[at] = test_byte(choices, data)
+  dst: [16]u8
+  again: [16]u8
+  i: u32 = u32(0)
+  while i < u32(16) {
+    dst[i] = u8(90)
+    again[i] = u8(90)
+    i = i + u32(1)
+  }
+  true ? {
+    whole: []u8 = view(&work)
+    text: []u8 = whole[u32(0):n]
+    r: Result[u32, UuidError] = uuid_parse_any(span(&dst), text)
+    uuid_ok(r) ? {
+      lower: [36]u8
+      capital: [36]u8
+      test_check(uuid_written(uuid_format(span(&lower), view(&dst), false)) == u32(36) && uuid_written(uuid_format(span(&capital), view(&dst), true)) == u32(36), u32(7234))
+      // Each character of the hyphenated part is the lowercase or the
+      // uppercase spelling of the parsed value.
+      skip: u32 = form == u32(2) ? u32(9) | form == u32(3) ? u32(1) | u32(0)
+      matches: Bool = true
+      j: u32 = u32(0)
+      m: u32 = u32(0)
+      while j < u32(36) {
+        form == u32(1) && (j == u32(8) || j == u32(13) || j == u32(18) || j == u32(23)) ? { j = j + u32(1) }
+        matches = matches && (text[skip + m] == lower[j] || text[skip + m] == capital[j])
+        j = j + u32(1)
+        m = m + u32(1)
+      }
+      test_check(matches, u32(7234))
+      testing_classify(u32(184))
+    } | {
+      test_check(uuid_test_all(view(&dst), u8(90)), u32(7234))
+      testing_classify(u32(185))
+    }
+    n == u32(36) ? {
+      strict: Result[u32, UuidError] = uuid_parse(span(&again), text)
+      test_check(uuid_ok(strict) == uuid_ok(r) && uuid_failure(strict) == uuid_failure(r) && uuid_equal(view(&again), view(&dst)), u32(7235))
+    }
+  }
+}
+
+// The other versions. 7240 a version 1 or 6 value reports its version, the
+// RFC variant and the ticks it was built from, 7242 version 6 values sort
+// by their ticks, 7243 version 8
+// and version 4 from bytes keep every bit outside the version and variant
+// fields, 7244 version 7 from bytes keeps the timestamp and the random
+// bits, 7245 nil and max are recognized and a stamped value is neither.
+PropertyUuidVersions: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  ticks: u64 = (u64(test_range(choices, data, u32(0), u32(268435455))) << u64(32)) | u64(test_u32(choices, data))
+  later: u64 = ticks + u64(test_range(choices, data, u32(1), u32(1000000)))
+  test_assume(later <= UUID_TICKS_MAX)
+  clock: u32 = test_u32(choices, data)
+  node: [6]u8
+  uuid_test_fill(span(&node), choices, data)
+  one: [16]u8
+  six: [16]u8
+  next: [16]u8
+  test_check(uuid_written(uuid_v1(ticks, clock, view(&node), span(&one))) == u32(16), u32(7240))
+  test_check(uuid_written(uuid_v6(ticks, clock, view(&node), span(&six))) == u32(16), u32(7240))
+  test_check(uuid_written(uuid_v6(later, clock, view(&node), span(&next))) == u32(16), u32(7240))
+  test_check(option_or[u32](uuid_version(view(&one)), u32(99)) == u32(1) && option_or[u32](uuid_variant(view(&one)), u32(99)) == u32(1), u32(7240))
+  test_check(option_or[u32](uuid_version(view(&six)), u32(99)) == u32(6) && option_or[u32](uuid_variant(view(&six)), u32(99)) == u32(1), u32(7240))
+  test_check(option_or[u64](uuid_gregorian_ticks(view(&one)), u64(0) - u64(1)) == ticks, u32(7240))
+  test_check(option_or[u64](uuid_gregorian_ticks(view(&six)), u64(0) - u64(1)) == ticks, u32(7240))
+  true ? {
+    a: []u8 = view(&one)
+    b: []u8 = view(&six)
+    test_check(bytes_equal(a[u32(8):u32(16)], b[u32(8):u32(16)]), u32(7240))
+  }
+  none: u64 = u64(0) - u64(1)
+  test_check(uuid_compare(view(&six), view(&next)) == i32(0) - i32(1), u32(7242))
+  ticks < UUID_GREGORIAN_UNIX_TICKS ? { testing_classify(u32(186)) } | { testing_classify(u32(187)) }
+  // Stamping keeps the caller's other bits.
+  custom: [16]u8
+  uuid_test_fill(span(&custom), choices, data)
+  eight: [16]u8
+  four: [16]u8
+  test_check(uuid_written(uuid_v8(view(&custom), span(&eight))) == u32(16) && uuid_written(uuid_v4_from_bytes(view(&custom), span(&four))) == u32(16), u32(7243))
+  test_check(option_or[u32](uuid_version(view(&eight)), u32(99)) == u32(8) && option_or[u32](uuid_variant(view(&eight)), u32(99)) == u32(1), u32(7243))
+  test_check(option_or[u32](uuid_version(view(&four)), u32(99)) == u32(4) && option_or[u32](uuid_variant(view(&four)), u32(99)) == u32(1), u32(7243))
+  kept: Bool = true
+  i: u32 = u32(0)
+  while i < u32(16) {
+    mask: u8 = i == u32(6) ? u8(15) | i == u32(8) ? u8(63) | u8(255)
+    kept = kept && (eight[i] & mask) == (custom[i] & mask) && (four[i] & mask) == (custom[i] & mask)
+    i = i + u32(1)
+  }
+  test_check(kept, u32(7243))
+  millis: u64 = (u64(test_range(choices, data, u32(0), u32(65535))) << u64(32)) | u64(test_u32(choices, data))
+  seven: [16]u8
+  true ? {
+    c: []u8 = view(&custom)
+    test_check(uuid_written(uuid_v7_from_bytes(millis, c[u32(0):u32(10)], span(&seven))) == u32(16), u32(7244))
+  }
+  test_check(option_or[u64](uuid_v7_millis(view(&seven)), none) == millis, u32(7244))
+  test_check(option_or[u32](uuid_version(view(&seven)), u32(99)) == u32(7) && option_or[u32](uuid_variant(view(&seven)), u32(99)) == u32(1), u32(7244))
+  carried: Bool = (seven[6] & u8(15)) == (custom[0] & u8(15)) && seven[7] == custom[1] && (seven[8] & u8(63)) == (custom[2] & u8(63))
+  i = u32(3)
+  while i < u32(10) {
+    carried = carried && seven[u32(6) + i] == custom[i]
+    i = i + u32(1)
+  }
+  test_check(carried, u32(7244))
+  zero: [16]u8
+  ones: [16]u8
+  test_check(uuid_written(uuid_nil(span(&zero))) == u32(16) && uuid_written(uuid_max(span(&ones))) == u32(16), u32(7245))
+  test_check(uuid_is_nil(view(&zero)) && !uuid_is_max(view(&zero)) && uuid_is_max(view(&ones)) && !uuid_is_nil(view(&ones)), u32(7245))
+  test_check(!uuid_is_nil(view(&eight)) && !uuid_is_max(view(&eight)) && !uuid_is_nil(view(&four)) && !uuid_is_max(view(&four)), u32(7245))
+}
+
+// Name-based values. 7250 the same namespace and name give the same value,
+// carrying version 5 (or 3) and the RFC variant, 7251 changing one byte of
+// the name, or of the namespace when the name is empty, changes the value.
+PropertyUuidNamed: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  namespace: [16]u8
+  name: [96]u8
+  uuid_test_fill(span(&namespace), choices, data)
+  uuid_test_fill(span(&name), choices, data)
+  n: u32 = test_range(choices, data, u32(0), u32(96))
+  five: [16]u8
+  again: [16]u8
+  three: [16]u8
+  other: [16]u8
+  true ? {
+    whole: []u8 = view(&name)
+    piece: []u8 = whole[u32(0):n]
+    test_check(uuid_written(uuid_v5(view(&namespace), piece, span(&five))) == u32(16) && uuid_written(uuid_v5(view(&namespace), piece, span(&again))) == u32(16), u32(7250))
+    test_check(uuid_written(uuid_v3(view(&namespace), piece, span(&three))) == u32(16) && uuid_written(uuid_v3(view(&namespace), piece, span(&other))) == u32(16), u32(7250))
+  }
+  test_check(uuid_equal(view(&five), view(&again)) && uuid_equal(view(&three), view(&other)), u32(7250))
+  test_check(option_or[u32](uuid_version(view(&five)), u32(99)) == u32(5) && option_or[u32](uuid_variant(view(&five)), u32(99)) == u32(1), u32(7250))
+  test_check(option_or[u32](uuid_version(view(&three)), u32(99)) == u32(3) && option_or[u32](uuid_variant(view(&three)), u32(99)) == u32(1), u32(7250))
+  flip: u8 = u8_trunc_u32(test_range(choices, data, u32(1), u32(255)))
+  n > u32(0) ? {
+    at: u32 = test_range(choices, data, u32(0), n - u32(1))
+    name[at] = name[at] ^ flip
+  } | { namespace[0] = namespace[0] ^ flip }
+  true ? {
+    whole: []u8 = view(&name)
+    piece: []u8 = whole[u32(0):n]
+    test_check(uuid_written(uuid_v5(view(&namespace), piece, span(&again))) == u32(16) && uuid_written(uuid_v3(view(&namespace), piece, span(&other))) == u32(16), u32(7251))
+  }
+  test_check(!uuid_equal(view(&five), view(&again)) && !uuid_equal(view(&three), view(&other)), u32(7251))
+  n > u32(39) ? { testing_classify(u32(194)) } | { testing_classify(u32(195)) }
+}
+
+// Batches. 7255 a version 4 batch is the bytes of that many single calls
+// from the same generator state and leaves the generator where they would,
+// 7256 the same for a monotonic batch at one clock reading, including the
+// generator's record, 7257 a length that is not a multiple of sixteen is
+// refused and nothing changes.
+PropertyUuidBatches: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  seed: u64 = u64(test_u32(choices, data))
+  count: u32 = test_range(choices, data, u32(0), u32(12))
+  now: u64 = (u64(test_range(choices, data, u32(0), u32(65535))) << u64(32)) | u64(test_u32(choices, data))
+  start: UuidV7State = UuidV7State { millis: now + u64(test_range(choices, data, u32(0), u32(2))) - u64(1), counter: u64(4398046511103) - u64(test_range(choices, data, u32(0), u32(20))) }
+  test_assume(now >= u64(1) && now < u64(281474976710000))
+  batch: [192]u8
+  single: [192]u8
+  one: [1]Xoshiro
+  two: [1]Xoshiro
+  one[0] = random_seed(seed)
+  two[0] = random_seed(seed)
+  true ? {
+    whole: [*]u8 = span(&batch)
+    test_check(uuid_written(uuid_v4_batch(span(&one), whole[u32(0):count * u32(16)])) == count * u32(16), u32(7255))
+  }
+  i: u32 = u32(0)
+  while i < count {
+    true ? {
+      whole: [*]u8 = span(&single)
+      test_check(uuid_written(uuid_v4(span(&two), whole[i * u32(16):i * u32(16) + u32(16)])) == u32(16), u32(7255))
+    }
+    i = i + u32(1)
+  }
+  test_check(bytes_equal(view(&batch), view(&single)) && random_next(span(&one)) == random_next(span(&two)), u32(7255))
+  ga: [1]UuidV7State
+  gb: [1]UuidV7State
+  ga[0] = start
+  gb[0] = start
+  true ? {
+    whole: [*]u8 = span(&batch)
+    test_check(uuid_written(uuid_v7_monotonic_batch(span(&ga), now, span(&one), whole[u32(0):count * u32(16)])) == count * u32(16), u32(7256))
+  }
+  i = u32(0)
+  while i < count {
+    true ? {
+      whole: [*]u8 = span(&single)
+      test_check(uuid_written(uuid_v7_monotonic(span(&gb), now, span(&two), whole[i * u32(16):i * u32(16) + u32(16)])) == u32(16), u32(7256))
+    }
+    i = i + u32(1)
+  }
+  test_check(bytes_equal(view(&batch), view(&single)) && ga[0].millis == gb[0].millis && ga[0].counter == gb[0].counter, u32(7256))
+  test_check(random_next(span(&one)) == random_next(span(&two)), u32(7256))
+  true ? {
+    whole: [*]u8 = span(&batch)
+    test_check(uuid_failure(uuid_v4_batch(span(&one), whole[u32(0):u32(17)])) == u32(1) && uuid_failure(uuid_v7_monotonic_batch(span(&ga), now, span(&one), whole[u32(0):u32(17)])) == u32(1), u32(7257))
+  }
+  test_check(bytes_equal(view(&batch), view(&single)) && ga[0].millis == gb[0].millis && ga[0].counter == gb[0].counter && random_next(span(&one)) == random_next(span(&two)), u32(7257))
+  start.counter + u64(count) > u64(4398046511103) ? { testing_classify(u32(196)) } | { testing_classify(u32(197)) }
+}

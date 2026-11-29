@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	production "github.com/SCKelemen/oak/internal/lrat"
 )
 
 type textCase struct {
@@ -22,6 +24,11 @@ func checkTextCorpus(t *testing.T, decoded []differentialCase) {
 			continue
 		}
 		cnf, proof := proofTexts(c)
+		// These decoded proofs use the common ID domain. The hand-written
+		// text adapter cases below also exercise its separate integer limits.
+		if _, err := production.Check(cnf, proof); (err == nil) != c.Expected {
+			t.Fatalf("%s: production acceptance differs from expected %t: %v", c.Name, c.Expected, err)
+		}
 		cases = append(cases, textCase{Name: c.Name, CNF: cnf, Proof: proof, Expected: c.Expected})
 	}
 	cnf := "p cnf 1 2\n1 0\n-1 0\n"

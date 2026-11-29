@@ -46,6 +46,47 @@ type Package struct {
 	// Schema decodes semantic trace events for people and tools; nil when the
 	// directory has no oak-trace.json.
 	Schema *TraceSchema
+	// TestFiles names the package's *_test.oak files, in name order.
+	TestFiles []string
+	// Theorems are the `theorem` declarations of the test files, by name
+	// (Kind "theorem"). `oak test` lists and counts them and runs none:
+	// `oak prove` discharges them (docs/spec/110-testing.md, "Theorems in
+	// test files").
+	Theorems []Test
+	// clauseErr is the package-clause rule the directory breaks, if any;
+	// tests are the parsed test files, which Discover registers tests from.
+	clauseErr error
+	tests     []testFile
+}
+
+// testFile is one *_test.oak file as Load parsed it.
+type testFile struct {
+	name string
+	tree *compiler.SyntaxTree
+}
+
+// Compilation is the package as `oak test` compiles it, before a run's own
+// configuration (profile, target, simulation bindings; packageCompilation):
+// a module package through the module loader with the root package's test
+// files, a bootstrap package as its concatenated source. `oak prove` checks
+// this same program, so a theorem in a test file is discharged with the
+// names the test build gives it (docs/spec/125-verification.md section 4.2).
+// A directory that breaks the package-clause rule has no test build.
+func (p Package) Compilation() (compiler.Compilation, error) {
+	if p.clauseErr != nil {
+		return compiler.Compilation{}, p.clauseErr
+	}
+	return p.compilation(), nil
+}
+
+// compilation is Compilation for a package Discover has accepted.
+func (p Package) compilation() compiler.Compilation {
+	if p.Module {
+		// Module packages resolve imports through the enclosing oak.mod; the
+		// root package's *_test.oak files join it only in this test build.
+		return compiler.New().WithPackageDir(p.Dir).WithTestFiles(true)
+	}
+	return compiler.New().WithSource(filepath.Join(p.Dir, "<oak-test-package>"), p.Source)
 }
 
 // symbol is the C name the generated translation unit gives a top-level
@@ -74,9 +115,79 @@ func packageClause(source string) string {
 
 var cIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
+// Load reads the package directory dir as `oak test` compiles it
+// (docs/spec/110-testing.md, "Entry points and discovery"): every immediate
+// .oak file, the *_test.oak files included. Files that open with a package
+// clause make a module package, which the compiler's loader assembles;
+// otherwise the files are concatenated in name order. Load parses the test
+// files and records the theorems they declare; Discover registers the
+// tests. `oak prove` loads a directory that has test files through it, so
+// both commands compile one program (Package.Compilation).
+func Load(dir string) (Package, error) {
+	pkg := Package{Dir: dir}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Package{}, err
+	}
+	var src strings.Builder
+	clauses := 0
+	files := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".oak") || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return Package{}, err
+		}
+		// A directory whose files open with package clauses is a module
+		// package: the compiler's loader assembles it, not concatenation.
+		files++
+		if name := packageClause(string(data)); name != "" {
+			if clauses != 0 && name != pkg.Name {
+				if pkg.clauseErr == nil {
+					pkg.clauseErr = fmt.Errorf("%s: package clause %q disagrees with %q", path, name, pkg.Name)
+				}
+			} else {
+				pkg.Name = name
+			}
+			pkg.Module = true
+			clauses++
+		}
+		// Newlines prevent final comments/layout blocks from eating the next file.
+		fmt.Fprintf(&src, "\n// oak test source: %s\n%s\n", entry.Name(), data)
+		if !strings.HasSuffix(entry.Name(), "_test.oak") {
+			continue
+		}
+		tree, err := compiler.New().WithSource(path, string(data)).Parse().Get()
+		if err != nil {
+			return Package{}, fmt.Errorf("%s: %w", path, err)
+		}
+		pkg.TestFiles = append(pkg.TestFiles, entry.Name())
+		pkg.tests = append(pkg.tests, testFile{name: entry.Name(), tree: tree})
+		for _, stmt := range tree.Root.Statements {
+			// A theorem is listed and counted, never run: `oak prove`
+			// discharges it (docs/spec/110-testing.md, "Theorems in test
+			// files").
+			if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Theorem && fn.Name != nil {
+				pkg.Theorems = append(pkg.Theorems, Test{Name: fn.Name.Value, File: entry.Name(), Line: fn.Token.Line, Kind: "theorem"})
+			}
+		}
+	}
+	if pkg.clauseErr == nil && clauses != 0 && clauses != files {
+		pkg.clauseErr = fmt.Errorf("%s: every file of a module package must begin with the same package clause", dir)
+	}
+	pkg.Source = src.String()
+	sort.SliceStable(pkg.Theorems, func(i, j int) bool { return pkg.Theorems[i].Name < pkg.Theorems[j].Name })
+	return pkg, nil
+}
+
 // Discover treats each directory as a bootstrap package. Only *_test.oak files
 // register tests; all sibling .oak files supply production code and helpers.
-// Recursive discovery excludes hidden directories, vendor and testdata.
+// Recursive discovery excludes hidden directories, vendor and testdata. A
+// package is returned when its test files register a test or declare a
+// theorem.
 func Discover(paths []string) ([]Package, error) {
 	if len(paths) == 0 {
 		paths = []string{"."}
@@ -131,50 +242,22 @@ func Discover(paths []string) ([]Package, error) {
 	sort.Strings(names)
 	var packages []Package
 	for _, dir := range names {
-		entries, err := os.ReadDir(dir)
+		pkg, err := Load(dir)
 		if err != nil {
 			return nil, err
 		}
-		var pkg Package
-		pkg.Dir = dir
 		schema, err := loadTraceSchema(dir)
 		if err != nil {
 			return nil, err
 		}
 		pkg.Schema = schema
+		if pkg.clauseErr != nil {
+			return nil, pkg.clauseErr
+		}
 		generators := map[string]*ast.FunctionStatement{}
-		var src strings.Builder
-		clauses := 0
-		files := 0
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".oak") || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			path := filepath.Join(dir, entry.Name())
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			// A directory whose files open with package clauses is a module
-			// package: the compiler's loader assembles it, not concatenation.
-			files++
-			if name := packageClause(string(data)); name != "" {
-				if clauses != 0 && name != pkg.Name {
-					return nil, fmt.Errorf("%s: package clause %q disagrees with %q", path, name, pkg.Name)
-				}
-				pkg.Name, pkg.Module = name, true
-				clauses++
-			}
-			// Newlines prevent final comments/layout blocks from eating the next file.
-			fmt.Fprintf(&src, "\n// oak test source: %s\n%s\n", entry.Name(), data)
-			if !strings.HasSuffix(entry.Name(), "_test.oak") {
-				continue
-			}
-			tree, err := compiler.New().WithSource(path, string(data)).Parse().Get()
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
-			}
-			for _, stmt := range tree.Root.Statements {
+		for _, file := range pkg.tests {
+			path := filepath.Join(dir, file.name)
+			for _, stmt := range file.tree.Root.Statements {
 				fn, ok := stmt.(*ast.FunctionStatement)
 				if !ok || fn.Name == nil {
 					continue
@@ -192,13 +275,9 @@ func Discover(paths []string) ([]Package, error) {
 				if err := validateTest(fn, kind); err != nil {
 					return nil, fmt.Errorf("%s:%d: %w", path, fn.Token.Line, err)
 				}
-				pkg.Tests = append(pkg.Tests, Test{Name: fn.Name.Value, File: entry.Name(), Line: fn.Token.Line, Kind: kind})
+				pkg.Tests = append(pkg.Tests, Test{Name: fn.Name.Value, File: file.name, Line: fn.Token.Line, Kind: kind})
 			}
 		}
-		if clauses != 0 && clauses != files {
-			return nil, fmt.Errorf("%s: every file of a module package must begin with the same package clause", dir)
-		}
-		pkg.Source = src.String()
 		sort.Slice(pkg.Tests, func(i, j int) bool { return pkg.Tests[i].Name < pkg.Tests[j].Name })
 		for i := 1; i < len(pkg.Tests); i++ {
 			if pkg.Tests[i-1].Name == pkg.Tests[i].Name {
@@ -227,7 +306,7 @@ func Discover(paths []string) ([]Package, error) {
 				pkg.Registry = append(pkg.Registry, Test{Name: test.Generator, Kind: "generator"})
 			}
 		}
-		if len(pkg.Tests) != 0 {
+		if len(pkg.Tests) != 0 || len(pkg.Theorems) != 0 {
 			packages = append(packages, pkg)
 		}
 	}

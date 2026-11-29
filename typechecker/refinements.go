@@ -24,6 +24,11 @@ import (
 // a base that is not a machine integer, a predicate that is not Bool.
 const CodeRefinementShape = "OAK-T0602"
 
+// CodeRefinementLiteral reports an integer literal written where a refined
+// type is expected whose predicate is not proven of the literal at compile
+// time (docs/spec/20-types.md section 12).
+const CodeRefinementLiteral = "OAK-T0603"
+
 type refinementInfo struct {
 	base      *PrimitiveType
 	predicate ast.Expression
@@ -94,14 +99,64 @@ func (tc *TypeChecker) checkRefinementConstruction(name string, call *ast.Invoca
 	// Static discharge: the facts in scope prove the predicate of the
 	// argument — by the index laws for a bound, by evaluation for a
 	// constant, by shape for divisibility (typechecker/discharge.go); the
-	// guard is then never emitted.
-	if tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name) {
-		if tc.refinementDischarged == nil {
-			tc.refinementDischarged = map[tokenKey]bool{}
-		}
-		tc.refinementDischarged[positionKey(call.Token)] = true
-	}
+	// guard is then never emitted, unless another construction at this
+	// position keeps its own (typechecker/extents.go recordRefinementDischarge).
+	tc.recordRefinementDischarge(call.Token, tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name))
 	return &PrimitiveType{Name: info.base.Name, Refinement: name}
+}
+
+// unrefined is the type an operator computes at: the base of a refined
+// type, and any other type unchanged. An operator reads a refined operand
+// at its base and yields a base value (docs/spec/20-types.md section 12),
+// so `s + s` with s: Slot is a u16 and returns to Slot only through the
+// checked construction.
+func unrefined(typ Type) Type {
+	if prim, isPrim := typ.(*PrimitiveType); isPrim && prim != nil && prim.Refinement != "" {
+		return &PrimitiveType{Name: prim.Name}
+	}
+	return typ
+}
+
+// checkRefinedLiteral decides an integer literal written where a refined
+// type is expected: a declaration, an assignment, an argument, a field, an
+// element, a payload, a return (docs/spec/20-types.md section 12). The
+// literal stands for the construction Name(literal) with its check made at
+// compile time, so it is admitted exactly when the static discharge proves
+// the predicate of it (typechecker/discharge.go) and refused otherwise: a
+// literal has no guard to fall back on. negated marks the operand of a
+// unary minus, which is one constant with its sign; the diagnostic points
+// at node. An expected type that is not refined admits every literal that
+// fits it.
+func (tc *TypeChecker) checkRefinedLiteral(node ast.Expression, literal *ast.IntegerLiteral, negated bool, expected *PrimitiveType) {
+	if expected.Refinement == "" {
+		return
+	}
+	constant, text := literal, literal.Token.Literal
+	if negated {
+		constant, text = &ast.IntegerLiteral{Token: literal.Token, Value: -literal.Value}, "-"+literal.Token.Literal
+	}
+	info, declared := tc.refinements[expected.Refinement]
+	if !declared {
+		tc.addTypeDiagnostic(node, CodeRefinementLiteral,
+			fmt.Sprintf("literal %s is not proven inside the refinement %s", text, expected.Refinement))
+		return
+	}
+	if tc.dischargePredicate(info.predicate, constant, info.base, info.base.Name) {
+		return
+	}
+	domain := fmt.Sprintf("%s holds the %s values where %s", expected.Refinement, info.base.Name, info.predicate.String())
+	if holds, decided := tc.foldPredicate(info.predicate, constant.Value, info.base.Name); decided && !holds {
+		d := tc.addTypeDiagnostic(node, CodeRefinementLiteral,
+			fmt.Sprintf("literal %s is outside the refinement %s", text, expected.Refinement))
+		d.AddNote(domain)
+		return
+	}
+	// The predicate is outside what the checker evaluates. The literal is
+	// refused rather than assumed, and the construction keeps its guard.
+	d := tc.addTypeDiagnostic(node, CodeRefinementLiteral,
+		fmt.Sprintf("literal %s is not proven inside the refinement %s", text, expected.Refinement))
+	d.AddNote(domain + "; a literal is admitted only when that is decided at compile time")
+	d.AddHelp(fmt.Sprintf("construct it with %s(%s), which checks the predicate at run time", expected.Refinement, text))
 }
 
 // predicateBound reads the exclusive upper bound a predicate puts on
@@ -125,6 +180,21 @@ func predicateBound(predicate ast.Expression) (int64, bool) {
 		}
 	}
 	return upperBoundOf(infix)
+}
+
+// predicateNonNegative reports a refinement predicate that bounds its
+// value below by zero: a conjunct `value >= K` (or its mirror forms) with
+// K at least 0, anywhere in an && chain.
+func predicateNonNegative(predicate ast.Expression) bool {
+	infix, isInfix := predicate.(*ast.InfixExpression)
+	if !isInfix {
+		return false
+	}
+	if infix.Operator == "&&" {
+		return predicateNonNegative(infix.Left) || predicateNonNegative(infix.Right)
+	}
+	low, ok := lowerBoundOf(infix)
+	return ok && low >= 0
 }
 
 // RefinementDischarged reports whether the construction at tok was proven
@@ -251,6 +321,14 @@ func (tc *TypeChecker) recordRefinedIndexProof(expr *ast.IndexExpression, arr *A
 	}
 	bound, ok := predicateBound(info.predicate)
 	if !ok || bound > arr.Length {
+		return
+	}
+	if info.base != nil && isSignedName(info.base.Name) && !predicateNonNegative(info.predicate) {
+		// An upper bound alone does not keep a signed value in range:
+		// `S: type = i32 where value < 4` admits S(-3), and TABLE[S(-3)]
+		// was emitted unchecked (review: redteam-memory-safety MS-5). The
+		// extent laws are stated over naturals, so the predicate must
+		// also bound the value below by zero.
 		return
 	}
 	name, _ := extentContainerPath(expr.Left)

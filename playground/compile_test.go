@@ -48,6 +48,18 @@ func TestCompileDivisionProfile(t *testing.T) {
 	}
 }
 
+func TestCompileRecursiveProfile(t *testing.T) {
+	r := Compile("down: (n: u32): u32 = n == u32(0) ? n | down(n - u32(1))\nmain: (): u32 = down(u32(100000))")
+	if r.Error != "" || !r.SourceChecked || r.Module == nil || r.Module.TranslationVerified {
+		t.Fatalf("tail call did not pass browser API: %+v", r)
+	}
+	report := r.Module.ByteValidation
+	if r.Module.Profile != wasm.TailCallProfile || report == nil || report.Profile != r.Module.Profile ||
+		report.Validator != check.TailCallValidator || report.SHA256 != r.ModuleSHA256 {
+		t.Fatalf("unexpected admission report: %+v", report)
+	}
+}
+
 func TestCompileDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ source, prefix string }{
 		{"main: (): i32 { 42 } }", "OAK-P"},

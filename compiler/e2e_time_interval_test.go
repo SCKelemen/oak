@@ -151,7 +151,7 @@ func interpretModule(t *testing.T, root string) int64 {
 		t.Fatalf("check failed: %v", err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
 		t.Fatalf("interpreter error evaluating program: %s", e.Message)
 	}

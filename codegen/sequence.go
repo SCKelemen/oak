@@ -139,13 +139,20 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 
 // unhoistable marks the argument shapes the call site expands itself
 // (boundary spans, C strings, argv, out parameters) and the expressions
-// with no value to hold: they are never moved into a temporary.
+// with no value to hold: they are never moved into a temporary. A name is
+// not one of them: a read of a global, or of a local an effectful sibling
+// may write, holds the value it had in source order, so it is copied out
+// before the call (`buf[cursor] = next_byte()` with next_byte advancing
+// cursor read cursor after the call and stored past the array).
 func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.FunctionLiteral, *ast.StringLiteral, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
 		return true
 	case *ast.BlockExpression:
 		return e.Result() == nil
+	case *ast.Identifier:
+		// A program function named as a value has no state to read.
+		return cg.programFunctions[e.Value] != nil && !cg.isLocalName(e.Value)
 	case *ast.InvocationExpression:
 		if _, ok := boundarySpanArgument(e); ok {
 			return true
@@ -159,7 +166,7 @@ func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 		if _, ok := outArgument(e); ok {
 			return true
 		}
-		if _, _, ok := libraryCallTarget(e.Function); ok {
+		if _, _, ok := libraryCallTarget(e); ok {
 			return true
 		}
 		if cg.custodyTransitionOperand(e) != nil {
@@ -498,7 +505,7 @@ func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expre
 		return nil
 	case *ast.IndexExpression:
 		if fn.Dot {
-			if _, _, isLibrary := libraryCallTarget(call.Function); isLibrary {
+			if _, _, isLibrary := libraryCallTarget(call); isLibrary {
 				return nil
 			}
 			return fn.Left
@@ -877,7 +884,7 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 // Tag and literal guards can read the scrutinee several times, or skip it
 // for a wildcard. A Boolean conditional already evaluates it exactly once.
 func (cg *CodeGenerator) captureMatchScrutinee(match *ast.MatchExpression) bool {
-	if _, _, conditional := boolMatchBranches(match); conditional {
+	if _, _, conditional := match.BoolBranches(); conditional {
 		return false
 	}
 	switch match.Scrutinee.(type) {
@@ -921,6 +928,14 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 		if checked == nil && tc.Env() != nil {
 			checked = tc.Env().CheckedExpressionType(original)
 		}
+	}
+	// `int` has no C spelling: which C type the platform names lower to is
+	// undecided (docs/notes/v1-roadmap-2026-11.md section 6, Q4). A member
+	// of that type takes the fallback below (docs/spec/90-backend.md
+	// section 15): the temporary has the C type of the member's own
+	// expression, the type the member has where it stays inline.
+	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive && primitive.Name == "int" {
+		checked = nil
 	}
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)

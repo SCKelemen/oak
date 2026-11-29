@@ -1,0 +1,111 @@
+// Property tests for the standard library's canon package
+// (stdlib/canon.oak), run with `oak test examples/canon`. Each is the
+// executable twin of a theorem in spec/lean/Oak/Stdlib/CanonLaws.lean.
+package main
+
+import("canon")
+r := import("reduce")
+import(testing)
+
+// pick_extent draws an extent at every magnitude a rule compares against.
+pick_extent: (choices: [*]TestChoices, data: []u8): u32 {
+  shift: u32 = test_range(choices, data, u32(0), u32(31))
+  test_u32(choices, data) >> shift
+}
+
+lane_count: (n: u32): Bool = n == u32(1) || n == u32(4) || n == u32(8) || n == u32(32) || n == u32(256)
+
+// Property (lanes_rule_cases, matmul_lanes_cases, matmul_split_lanes_cases,
+// matmul_lanes_tiled): every lane rule answers 1, 4, 8, 32 or 256, and a
+// tiled shape answers one.
+PropertyLaneRulesAnswerLaneCounts: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: u32 = pick_extent(choices, data)
+  b: u32 = pick_extent(choices, data)
+  c: u32 = pick_extent(choices, data)
+  d: u32 = pick_extent(choices, data)
+  contiguous: Bool = test_range(choices, data, u32(0), u32(1)) == u32(1)
+  test_check(lane_count(canon.reduce_lanes(a, b, contiguous)), u32(3001))
+  test_check(lane_count(canon.matvec_lanes(a, b, contiguous)), u32(3002))
+  test_check(lane_count(canon.matmul_lanes(a, b, c, contiguous)), u32(3003))
+  test_check(lane_count(canon.matmul_split_lanes(a, b, c, d, contiguous)), u32(3004))
+  test_check(!canon.matmul_tiled(a, b, c) || canon.matmul_lanes(a, b, c, contiguous) == u32(1), u32(3005))
+  canon.matmul_tiled(a, b, c) ? { testing_classify(u32(1)) } | { testing_classify(u32(2)) }
+}
+
+// Property (matmul_splits_cases, matmul_splits_divides,
+// matmul_splits_chunk): the split count is a power of two from 1 to 64
+// that divides the inner axis, and a real split leaves chunks of at least
+// 32 elements.
+PropertySplitsDivideTheInnerAxis: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  rows: u32 = pick_extent(choices, data)
+  cols: u32 = pick_extent(choices, data)
+  // Inner axes that split: a multiple of a power of two.
+  inner: u32 = test_range(choices, data, u32(0), u32(64)) << test_range(choices, data, u32(0), u32(12))
+  contiguous: Bool = test_range(choices, data, u32(0), u32(1)) == u32(1)
+  s: u32 = canon.matmul_splits(rows, inner, cols, contiguous)
+  test_check(s >= u32(1) && s <= u32(64) && (s & (s - u32(1))) == u32(0), u32(3101))
+  test_check(inner % s == u32(0), u32(3102))
+  test_check(s == u32(1) || inner / s >= u32(32), u32(3103))
+  s == u32(1) ? { testing_classify(u32(1)) } | { testing_classify(u32(2)) }
+}
+
+// Property: canonical_sum is reduce.lanes over plus, bit for bit, at every
+// lane count a rule can answer, and one lane is the sequential sum.
+PropertyCanonicalSumIsLanes: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  values: [96]f32
+  n: u32 = test_range(choices, data, u32(0), u32(96))
+  i: u32 = u32(0)
+  while i < n {
+    values[i] = f32_bits_u32(u32(1056964608) + (test_u32(choices, data) >> u32(6)))
+    i = i + u32(1)
+  }
+  shift: u32 = test_range(choices, data, u32(0), u32(8))
+  count: u32 = u32(1) << shift
+  run: u32 = test_range(choices, data, u32(1), u32(9))
+  zero: f32 = 0.0
+  window: []f32 = view(&values)[u32(0):n]
+  got: f32 = canon.canonical_sum(window, count, run)
+  test_check(u32_bits_f32(got) == u32_bits_f32(r.lanes(window, zero, canon.plus, count, run)), u32(3201))
+  test_check(u32_bits_f32(canon.canonical_sum(window, u32(1), run)) == u32_bits_f32(r.left(window, zero, canon.plus)), u32(3202))
+}
+
+// Property (sum_grouping_immaterial): where the addition really is
+// associative and commutative, the grouping is immaterial. Small integers
+// add exactly in f32, so every lane count and run gives the sequential
+// sum, bit for bit.
+PropertyExactSumsIgnoreTheGrouping: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  values: [128]f32
+  n: u32 = test_range(choices, data, u32(0), u32(128))
+  i: u32 = u32(0)
+  while i < n {
+    values[i] = f32_round_u32(test_range(choices, data, u32(0), u32(4095)))
+    i = i + u32(1)
+  }
+  shift: u32 = test_range(choices, data, u32(0), u32(8))
+  run: u32 = test_range(choices, data, u32(1), u32(9))
+  zero: f32 = 0.0
+  window: []f32 = view(&values)[u32(0):n]
+  test_check(canon.canonical_sum(window, u32(1) << shift, run) == r.left(window, zero, canon.plus), u32(3301))
+}
+
+// The constants are ml's measurements; the pinned values are in range.
+TestConstants: (): () {
+  test_check(canon.WIDE_LANES == u32(256) && canon.MID_LANES == u32(32), u32(3401))
+  test_check(canon.TILE == u32(64) && canon.TILE_MIN_TILES == u32(16) && canon.TILE_MIN_ROWS == u32(16), u32(3402))
+  test_check(canon.TILE_GROUPS >= u32(16) && canon.TILE_GROUPS <= u32(1024), u32(3403))
+  test_check(canon.SPLIT_THREADS >= u32(4096) && canon.SPLIT_THREADS <= u32(1048576), u32(3404))
+  // The shapes ml's design log names: one row over a 768 x 4096 weight is
+  // not tiled; 128 x 784 x 128 has four tiles, too few unsplit and
+  // enough at eight splits.
+  test_check(!canon.matmul_tiled(u32(1), u32(4096), u32(768)), u32(3405))
+  test_check(!canon.matmul_tiled(u32(128), u32(784), u32(128)) && canon.matmul_tiled_split(u32(128), u32(98), u32(128), u32(8)), u32(3406))
+  test_check(canon.tile_rows(u32(16)) == u32(16) && canon.tile_rows(u32(32)) == u32(32) && canon.tile_rows(u32(33)) == u32(64), u32(3407))
+}

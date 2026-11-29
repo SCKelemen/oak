@@ -103,6 +103,23 @@ theorem subslice_check_iff (start n len : Nat) :
     (start ≤ len ∧ n ≤ len - start) ↔ start + n ≤ len := by omega
 
 
+/-- The ARM64 source model tests the high word, bounds-checks the low word
+    against the view's length, then adds the owner's start at width 32. -/
+def checkedSubviewIndex (start length index : Nat) : Option Nat :=
+  if index / 2^32 = 0 ∧ index % 2^32 < length then some ((start + index % 2^32) % 2^32)
+  else none
+
+theorem checkedSubviewIndex_exact (start length extent index : Nat)
+    (fits : start + length ≤ extent) (width : extent < 2^32) :
+    checkedSubviewIndex start length index = if index < length then some (start + index) else none := by
+  by_cases inside : index < length
+  · have small : index < 2^32 := by omega
+    have address : start + index < 2^32 := by omega
+    simp [checkedSubviewIndex, inside, Nat.mod_eq_of_lt small, Nat.div_eq_of_lt small,
+      Nat.mod_eq_of_lt address]
+  · have reject : ¬(index / 2^32 = 0 ∧ index % 2^32 < length) := by omega
+    simp only [checkedSubviewIndex, if_neg reject, if_neg inside]
+
 /-- A literal upper bound composes with a known length: from `i < K` and
     `K ≤ len`, `i < len`; with an offset, from `i < K` and `K + j ≤ len`,
     `i + j < len` (`recordIndexProof`, factIndexLit). -/

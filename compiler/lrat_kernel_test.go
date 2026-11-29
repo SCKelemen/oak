@@ -79,6 +79,8 @@ func TestLRATKernelRawWords(t *testing.T) {
 	add("dead hint", record(1, []uint32{1, 1, 1, 0}, []uint32{1, 2, 1, 1, 0, 3, 0, 2, 1, 2}, 2), -1)
 	add("duplicate unit literals", record(1, []uint32{2, 1, 1, 1, 0}, []uint32{0, 3, 0, 2, 1, 2}, 2), 0)
 	add("tautology", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 0}, 1), 0)
+	add("tautology with live hint", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 1, 1}, 1), 0)
+	add("tautology with absent hint", record(1, []uint32{0}, []uint32{0, 2, 2, 1, 0, 1, 2}, 1), -1)
 	add("tautology invalid suffix", record(1, []uint32{0}, []uint32{0, 2, 3, 1, 0, 2, 0}, 1), -1)
 	add("trailing word", append(append([]uint32(nil), valid...), 42), -1)
 	for n := 0; n < len(valid); n++ {
