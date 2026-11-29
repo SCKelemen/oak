@@ -2,6 +2,23 @@ package nativegen
 
 import "github.com/SCKelemen/oak/ast"
 
+// Copy the checked body only when it contains a possible forwarding
+// site. Most candidate bodies have no span declaration at all.
+func forwardSpansInCheckedBody(body ast.Expression, functions map[string]*ast.FunctionStatement) (ast.Expression, bool) {
+	possible := false
+	walk(body, func(node ast.Node) {
+		if decl, ok := node.(*ast.VariableDeclaration); ok && spanLocalType(decl.Type) && spanExpression(decl.Value) {
+			possible = true
+		}
+	})
+	if possible {
+		if forwarded, changed := forwardSingleUseSpans(cloneNode(body).(ast.Expression), functions); changed {
+			return forwarded, true
+		}
+	}
+	return body, false
+}
+
 // Single-use span locals forwarded into their call (docs/spec/94-assembler.md
 // §9 "The register budget"). A span or view local — `hs: [*]u32 =
 // span(&state)`, `w: []u8 = subslice(a, i, u32(4))` — takes a callee-saved
