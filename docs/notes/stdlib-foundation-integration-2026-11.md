@@ -442,7 +442,39 @@ The native compare-exchange regression is still present upstream at
 `8027e22e` (the reduced program of section 5 is still refused), so the local
 binding in `atomic.oak` stays.
 
-## 11. Not done
+## 11. Merge of `30339a16`
+
+Fourteen more upstream commits were merged (`862d5ff8`), among them #893
+(bare uses of an imported package's members are an error), #905 (separate
+namespace for the intrusive tree laws) and new `net` address laws.
+
+- Conflicts: the `Self-hosted laws` row of `STATUS.md`, edited on both sides
+  in different places (upstream's proof-cache wording, this branch's `cmp`
+  laws; both kept), and `NetExtracted.lean`, regenerated.
+- `spec/lean/Oak/Stdlib/NetAddressByteLaws.lean` is new upstream and did not
+  build against the regenerated extraction: its `simp` sets unfold
+  `bytes__range_ufits`, and since the layering change `endian` calls the
+  prelude's `index_range_fits` directly. The four `simp` sets now name
+  `index_range_fits`; no statement changed. This is the same adaptation the
+  layering branch made to `EndianLaws`.
+- STATUS inventory unchanged (197, `0xc7713d25e4c6ad2d`); custody digests
+  unchanged; layer guard passes with no new placement.
+- #893 removes the unqualified capture described in section 5. No test of
+  the six packages relied on a bare member.
+- #905 removes the import clash of section 10.
+
+Verification at this tip:
+
+| Command | Result |
+| --- | --- |
+| `go build ./...`; `go vet ./stdlib/... ./compiler/` | ok |
+| `go test ./stdlib/... ./modules/... ./semir/ ./evaluator/ ./typechecker/ ./codegen/lean -count=1 -timeout 60m` | ok |
+| `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws\|HostCapabilities' -count=1 -timeout 90m` | ok |
+| the targeted `./compiler` set of section 9, `-timeout 180m` | 1,639 s; one failure, `TestE2EDerivedJsonReaderDecodesScalarsInline`, which fails identically on plain `origin/specification` at `30339a16` |
+| stateful-copy gate with `OAK_REQUIRE_STATEFUL_COPY_LEAN=1`; `tools/stateful_copy_proof` unit tests | ok |
+| `lake build Oak` in `spec/lean` | 515 jobs, success, after the `NetAddressByteLaws` adaptation (the first attempt, 143 s, failed only in that module) |
+
+## 12. Not done
 
 - The benchmarks were not rerun on the combined tree.
 - The whole Go suite was run once, at `28922ab9` and before the later
