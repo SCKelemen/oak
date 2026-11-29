@@ -1,0 +1,219 @@
+// The simulated realization of the parking port of `sync` (stdlib/sync.oak;
+// stdlib/README.md, "sync"; docs/spec/110-testing.md, "Crashes and
+// scheduling"): syncnative's twin for deterministic tests. Threads are
+// actors the scenario steps one instruction at a time, in an order the
+// choice tape picks (through the fair scheduling adapter of the testing
+// module, `sim_sched_pick`), so a failing interleaving replays from its
+// tape and shrinks. The lot keeps, over storage the caller owns, the wake
+// epoch of every key and which actors are parked on which key, and gives
+// the port's three operations their exact meaning:
+//
+//   lot_prepare  the key's epoch
+//   lot_commit   park the actor unless the key's epoch moved since the
+//                ticket; a parked actor is not runnable
+//   lot_wake     advance the key's epoch and unpark up to `count` actors
+//                parked on it — which ones is the tape's choice, so the
+//                simulation is free to wake the least convenient sleeper
+//
+// With the SYNCSIM_SPURIOUS fault enabled, `lot_spurious` unparks an
+// actor nobody woke, as the native commit may return when another key
+// shares its bucket; the step machines must loop, and the scenarios check
+// that they do.
+//
+// A scenario that finds no actor runnable while some actor is unfinished
+// has found a lost wakeup (or a deadlock): that is the check the lot
+// exists to make possible. The scenario owns the step budget and the
+// invariants; examples/sync is the reference.
+package syncsim
+
+import("sync")
+import(testing)
+
+pub SYNCSIM_SPURIOUS: u32 = 1
+
+// SimLot counts what happened, for classification: keys handed out, parks,
+// commits declined because the epoch had moved, wakes that unparked an
+// actor, wakes that found nobody, spurious returns injected.
+pub SimLot: type = struct {
+  keys: u32
+  faults: u32
+  parks: u32
+  declined: u32
+  woken: u32
+  empty_wakes: u32
+  spurious: u32
+}
+
+// SimActor is one simulated thread's parking state: whether it is parked
+// and on which key, and the port call its last step asked for but has not
+// made yet (`pending`: 0 none, 1 a commit, 2 a wake). On a thread, the
+// step's read-modify-write and the port call that follows it are two
+// operations another thread can run between; holding the call back until
+// the actor's next turn gives the simulation that window.
+pub SimActor: type = struct {
+  parked: Bool
+  key: u64
+  pending: u32
+  pending_key: u64
+  pending_arg: u32
+}
+
+// lot_init readies a lot: `epochs` holds one wake epoch per key lane (two
+// lanes per key handed out), `actors` one record per simulated thread.
+pub lot_init: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, faults: u32): () {
+  assert(len(lot) == u32(1))
+  assert(len(actors) > u32(0) && len(actors) <= u32(32))
+  lot[0] = SimLot { keys: u32(0), faults: faults, parks: u32(0), declined: u32(0), woken: u32(0), empty_wakes: u32(0), spurious: u32(0) }
+  i: u32 = u32(0)
+  while i < len(epochs) {
+    epochs[i] = u32(0)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(actors) {
+    actors[i] = SimActor { parked: false, key: u64(0), pending: u32(0), pending_key: u64(0), pending_arg: u32(0) }
+    i = i + u32(1)
+  }
+}
+
+// lot_key hands out a fresh key: nonzero, even, with key + 1 reserved for
+// the primitive's second lane.
+pub lot_key: (lot: [*]SimLot, epochs: [*]u32): u64 {
+  assert(len(lot) == u32(1))
+  lot[0].keys = lot[0].keys + u32(1)
+  assert(lot[0].keys * u32(2) + u32(1) < len(epochs))
+  u64(lot[0].keys) * u64(2)
+}
+
+slot: (epochs: [*]u32, key: u64): u32 {
+  assert(key >= u64(2) && key < u64(len(epochs)))
+  u32_trunc_u64(key)
+}
+
+pub lot_prepare: (lot: [*]SimLot, epochs: [*]u32, key: u64): u32 {
+  assert(len(lot) == u32(1))
+  epochs[slot(epochs, key)]
+}
+
+// lot_commit parks `actor` on `key` unless the key's epoch moved since
+// `ticket`. True means parked.
+pub lot_commit: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, actor: u32, key: u64, ticket: u32): Bool {
+  assert(len(lot) == u32(1))
+  assert(!actors[actor].parked)
+  epochs[slot(epochs, key)] == ticket ? {
+    actors[actor].parked = true
+    actors[actor].key = key
+    lot[0].parks = lot[0].parks + u32(1)
+    true
+  } | {
+    lot[0].declined = lot[0].declined + u32(1)
+    false
+  }
+}
+
+// lot_wake advances the key's epoch and unparks up to `count` actors
+// parked on it, each chosen by the tape among those still parked there.
+// Returns how many it unparked.
+pub lot_wake: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, key: u64, count: u32, choices: [*]TestChoices, data: []u8): u32 {
+  assert(len(lot) == u32(1))
+  at: u32 = slot(epochs, key)
+  epochs[at] = epochs[at] + u32(1)
+  woken: u32 = u32(0)
+  searching: Bool = count > u32(0)
+  while searching {
+    parked: u32 = u32(0)
+    i: u32 = u32(0)
+    while i < len(actors) {
+      actors[i].parked && actors[i].key == key ? { parked = parked + u32(1) }
+      i = i + u32(1)
+    }
+    parked == u32(0) ? { searching = false } | {
+      pick: u32 = test_range(choices, data, u32(0), parked - u32(1))
+      seen: u32 = u32(0)
+      i = u32(0)
+      while i < len(actors) {
+        actors[i].parked && actors[i].key == key ? {
+          seen == pick ? { actors[i].parked = false }
+          seen = seen + u32(1)
+        }
+        i = i + u32(1)
+      }
+      woken = woken + u32(1)
+      woken == count ? { searching = false }
+    }
+  }
+  woken == u32(0) ? { lot[0].empty_wakes = lot[0].empty_wakes + u32(1) } | { lot[0].woken = lot[0].woken + woken }
+  woken
+}
+
+// lot_spurious, when the fault is enabled, lets the tape unpark one parked
+// actor nobody woke (one roll in four). Call it once per scheduling
+// decision.
+pub lot_spurious: (lot: [*]SimLot, actors: [*]SimActor, choices: [*]TestChoices, data: []u8): () {
+  assert(len(lot) == u32(1))
+  (lot[0].faults & SYNCSIM_SPURIOUS) != u32(0) ? {
+    roll: u32 = test_range(choices, data, u32(0), u32(3))
+    victim: u32 = test_range(choices, data, u32(0), len(actors) - u32(1))
+    roll == u32(3) && actors[victim].parked ? {
+      actors[victim].parked = false
+      lot[0].spurious = lot[0].spurious + u32(1)
+    }
+  }
+}
+
+// lot_parked is the set of parked actors as a bit mask (bit i: actor i).
+pub lot_parked: (actors: [*]SimActor): u32 {
+  mask: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(actors) {
+    actors[i].parked ? { mask = mask | (u32(1) << i) }
+    i = i + u32(1)
+  }
+  mask
+}
+
+// lot_drive takes one instruction of a step machine for `actor`, as
+// syncnative's driver does on a thread, and answers whether the operation
+// is complete. `Again` costs the actor its turn and nothing else;
+// `Prepare` reads the epoch now (the step that asked made no change to
+// the primitive); `Commit` and `Wake` follow a step that may have changed
+// the primitive, so they are held back as the actor's pending call, which
+// `lot_settle` makes on the actor's next turn.
+pub lot_drive: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, actor: u32, step: sync.Step, key: u64, w: [*]sync.Waiter): Bool {
+  assert(actors[actor].pending == u32(0))
+  step ?
+    | .Done => true
+    | .Again => false
+    | .Prepare => {
+      w[0].ticket = lot_prepare(lot, epochs, key + u64(w[0].lane))
+      false
+    }
+    | .Commit => {
+      actors[actor].pending = u32(1)
+      actors[actor].pending_key = key + u64(w[0].lane)
+      actors[actor].pending_arg = w[0].ticket
+      false
+    }
+    | .Wake => {
+      actors[actor].pending = u32(2)
+      actors[actor].pending_key = key + u64(w[0].wake_lane)
+      actors[actor].pending_arg = w[0].wake_count
+      false
+    }
+}
+
+// lot_settle makes the actor's pending port call, if it has one, and
+// answers whether it did: a true answer has used the actor's turn (and a
+// commit may have parked it). Call it first on every turn of an actor
+// that runs step machines.
+pub lot_settle: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, actor: u32, choices: [*]TestChoices, data: []u8): Bool {
+  pending: u32 = actors[actor].pending
+  actors[actor].pending = u32(0)
+  pending == u32(1) ? {
+    ignored: Bool = lot_commit(lot, epochs, actors, actor, actors[actor].pending_key, actors[actor].pending_arg)
+  }
+  pending == u32(2) ? {
+    ignored: u32 = lot_wake(lot, epochs, actors, actors[actor].pending_key, actors[actor].pending_arg, choices, data)
+  }
+  pending != u32(0)
+}

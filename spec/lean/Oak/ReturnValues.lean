@@ -66,4 +66,114 @@ theorem lower_correct (e : Expr) (k : Continuation) (s : Trace) :
   | ret val ih =>
     simp only [lower, eval, ih, bind_return]
 
+/-- A shared normal continuation can be placed after an operand even when
+several branches complete normally. Returning branches bypass it. -/
+theorem share_operand_continuation (e : Expr) (k : Continuation) (s : Trace) :
+    bind (lower e Outcome.normal s) k = lower e k s := by
+  simp only [lower_correct]
+  cases eval e s <;> rfl
+
+/-- Source evaluation accumulates the values already read. The aggregate
+constructor or store continuation runs only after every operand completes. -/
+def evalOperands (finish : List Nat → Trace → Outcome) :
+    List Expr → List Nat → Trace → Outcome
+  | [], revValues, s => finish revValues.reverse s
+  | e :: rest, revValues, s =>
+    bind (eval e s) fun v t => evalOperands finish rest (v :: revValues) t
+
+/-- Each normal branch receives its own continuation for the remaining operands. -/
+def lowerOperands : List Expr → (List Nat → Trace → Outcome) → Trace → Outcome
+  | [], k, s => k [] s
+  | e :: rest, k, s =>
+    lower e (fun v t => lowerOperands rest (fun vs u => k (v :: vs) u) t) s
+
+theorem lowerOperands_correct (es : List Expr) (finish : List Nat → Trace → Outcome)
+    (revValues : List Nat) (s : Trace) :
+    lowerOperands es (fun vs t => finish (revValues.reverse ++ vs) t) s =
+      evalOperands finish es revValues s := by
+  induction es generalizing revValues s with
+  | nil => simp [evalOperands, lowerOperands]
+  | cons head rest ih =>
+    simp only [evalOperands, lowerOperands, lower_correct]
+    congr 1
+    funext v t
+    simpa [List.reverse_cons, List.append_assoc] using ih (v :: revValues) t
+
+/-- A leading Boolean guard followed by an explicit function exit. Both the
+condition and the return value can observe effects of earlier expressions. -/
+structure GuardedExit where
+  test : Trace → Expr
+  result : Trace → Expr
+
+def runGuards : List GuardedExit → (Trace → Outcome) → Trace → Outcome
+  | [], tail, s => tail s
+  | g :: rest, tail, s => bind (eval (g.test s) s) fun b t =>
+      if b = 0 then runGuards rest tail t else eval (.ret (g.result t)) t
+
+/-- The short-circuit condition emitted as `selected && guard`. The literal
+stands for the saved Boolean discriminator or its negation. -/
+def gate (selected : Bool) (g : GuardedExit) : GuardedExit :=
+  { g with test := fun t => .ifZero (.lit (if selected then 1 else 0)) (.lit 0) (g.test t) }
+
+private theorem run_gated (selected : Bool) (gs : List GuardedExit)
+    (tail : Trace → Outcome) :
+    runGuards (gs.map (gate selected)) tail =
+      if selected then runGuards gs tail else tail := by
+  funext s
+  cases selected <;> induction gs generalizing s <;> simp [runGuards, gate, eval, bind, *]
+
+/-- Factoring the leading guards of two complementary Boolean arms preserves
+the first function exit, the ordinary arm value, and every observed effect.
+The source chooses an arm before its guards. The rewrite saves the selector,
+runs both lists of gated guards in source order, then chooses the arm tail. -/
+theorem shareReturnGuards_correct (selector : Expr) (firstPattern : Bool)
+    (first second : List GuardedExit) (firstTail secondTail : Trace → Outcome) (s : Trace) :
+    (bind (eval selector s) fun v t =>
+      let selected := (v != 0) == firstPattern
+      runGuards (first.map (gate selected))
+        (runGuards (second.map (gate (!selected))) (if selected then firstTail else secondTail)) t) =
+    (bind (eval selector s) fun v t =>
+      if (v != 0) == firstPattern then runGuards first firstTail t
+      else runGuards second secondTail t) := by
+  apply congrArg (bind (eval selector s))
+  funext v t
+  cases ((v != 0) == firstPattern) <;> simp [run_gated]
+
+/-- The boundary continuation describes the rest of the run after the
+chosen number of iterations. A false guard runs the suffix immediately. -/
+def evalWhile (guard body : Trace → Expr) (boundary suffix : Trace → Outcome) :
+    Nat → Trace → Outcome
+  | 0, s => boundary s
+  | n+1, s => match eval (guard s) s with
+    | .returned v t => .returned v t
+    | .normal b t =>
+      if b = 0 then suffix t else
+        match eval (body t) t with
+        | .returned v u => .returned v u
+        | .normal _ u => evalWhile guard body boundary suffix n u
+
+def lowerWhile (guard body : Trace → Expr) (boundary suffix : Trace → Outcome) :
+    Nat → Trace → Outcome
+  | 0, s => boundary s
+  | n+1, s => lower (guard s) (fun b t =>
+    if b = 0 then suffix t else
+      lower (body t) (fun _ u => lowerWhile guard body boundary suffix n u) t) s
+
+/-- A transformed loop agrees on every finite unrolling, including the trace
+at a return from its condition. The guard and body can depend on the trace. -/
+theorem lowerWhile_correct (guard body : Trace → Expr) (boundary suffix : Trace → Outcome)
+    (n : Nat) (s : Trace) :
+    lowerWhile guard body boundary suffix n s = evalWhile guard body boundary suffix n s := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    simp only [lowerWhile, evalWhile, lower_correct]
+    cases hg : eval (guard s) s with
+    | returned => rfl
+    | normal b t =>
+      by_cases h : b = 0
+      · simp [bind, h]
+      · simp only [bind, h, ↓reduceIte]
+        cases hb : eval (body t) t <;> simp [ih]
+
 end Oak.ReturnValues

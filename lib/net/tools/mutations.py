@@ -24,36 +24,46 @@ def check(command, *, cwd, failure=None):
     raise RuntimeError(f"{command} exited {run.returncode}\n{run.stdout}")
 
 
+def check_oak_mutations(oak, scratch, name, tests_path, test, changes):
+    repo = ROOT.parents[1]
+    package = scratch / name
+    module = f"example.com/{name}"
+    dep = package / "subject"
+    dep.mkdir(parents=True)
+    (package / "oak.mod").write_text(f"module {module}\n")
+    source = (repo / "stdlib" / f"{name}.oak").read_text()
+    source = replace_once(source, f"package {name}\n", "package subject\n")
+    oak_file = dep / f"{name}.oak"
+    oak_file.write_text(source)
+    tests = (repo / tests_path).read_text()
+    (package / "subject_test.oak").write_text(replace_once(
+        tests, f'import("{name}")', f'{name} := import("{module}/subject")'))
+    cli = [oak, "test", "--run", f"^{test}$", str(package)]
+    check(cli, cwd=scratch)
+    for old, new, assertion in changes:
+        oak_file.write_text(replace_once(source, old, new))
+        check(cli, cwd=scratch, failure=assertion)
+        print(f"killed Oak mutant at {old}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("oak", help="Oak CLI executable")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="oak-rpc-mutations-") as work:
         scratch = Path(work)
-        package = scratch / "protobuf"
-        package.mkdir()
-        (package / "oak.mod").write_text("module example.com/protobuf\n")
-        source = (ROOT.parents[1] / "stdlib/protobuf.oak").read_text()
-        # Compile the mutated source as a replacement Oak package. Only the
-        # import path changes in the original black-box consumer tests.
-        dep = package / "wire"
-        dep.mkdir()
-        oak_file = dep / "protobuf.oak"
-        source = source.replace("package protobuf", "package wire", 1)
-        oak_file.write_text(source)
-        tests = (ROOT.parents[1] / "examples/protobuf/protobuf_test.oak").read_text()
-        (package / "protobuf_test.oak").write_text(tests.replace(
-            'import("protobuf")', 'protobuf := import("example.com/protobuf/wire")'))
-        cli = [args.oak, "test", "--run", "^TestWireBoundaries$", str(package)]
-        check(cli, cwd=scratch)
-        for old, new, assertion in [
+        check_oak_mutations(args.oak, scratch, "protobuf", "examples/protobuf/protobuf_test.oak",
+                            "TestWireBoundaries", [
             ("length.bits > u64(len(src) - length.next)",
              "length.bits > u64(len(src))", "102"),
             ("octet <= u8(1)", "octet <= u8(2)", "108"),
-        ]:
-            oak_file.write_text(replace_once(source, old, new))
-            check(cli, cwd=scratch, failure=assertion)
-            print(f"killed Oak mutant at {old}")
+        ])
+        check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
+                            "TestUrlIPLiteral", [
+            ("valid = !compressed", "valid = true", "274"),
+            ("c <= u8(53)", "c <= u8(54)", "275"),
+            ("a == u8(48) || !url_is_digit(octet[1])", "!url_is_digit(octet[1])", "276"),
+        ])
 
         native = ROOT / "native"
         for filename, test, changes in [

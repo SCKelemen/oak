@@ -47,7 +47,11 @@ SimUrlNavigation: (data: []u8): () {
   choices: [*]TestChoices = span(&tape)
   current: [64]u8
   next: [64]u8
-  origin: []u8 = str_bytes("https://h/")
+  host: u32 = test_range(choices, data, u32(0), u32(2))
+  origin_text: string = host == u32(0) ? "https://h/" |
+    host == u32(1) ? "https://[2001:db8::1]/" | "https://[::ffff:192.0.2.1]/"
+  origin: []u8 = str_bytes(origin_text)
+  testing_classify(u32(280) + host)
   _ = bytes.copy_at(span(&current), u32(0), origin)
   n: u32 = len(origin)
   depth: u32 = u32(0)
