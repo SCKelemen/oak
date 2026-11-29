@@ -94,6 +94,17 @@ private theorem readRelocated (l : SatLayout) (m : Array UInt32) (f prev node ne
   rw [readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega),
     readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega), readWrite _ _ _ _ (by omega)]
 
+/-- Both clause descriptor tables precede the store in the production layout.
+Relocation preserves all words in that lower part of the arena. -/
+theorem before_store (l : SatLayout) (m : Array UInt32) (f prev node next start width j : UInt32)
+    (regions : Regions l m) (ok : Admitted l m f prev node start width j) (q : Nat) (low : q < l.store_at.toNat) :
+    (relocate l m f prev node next (node &&& 1) start j).getD q 0 = m.getD q 0 := by
+  have store := regions.store
+  have heads := regions.heads
+  have links := regions.links
+  rw [readRelocated _ _ _ _ _ _ _ _ _ regions ok _ (.inl (by omega))]
+  repeat' first | split | rfl | omega
+
 /-- Every word of the literal store is framed except the two positions in
 the selected clause. This includes the entire contents of disjoint clauses. -/
 theorem store_words (l : SatLayout) (m : Array UInt32) (f prev node next start width j : UInt32)

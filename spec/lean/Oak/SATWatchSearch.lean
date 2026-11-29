@@ -97,6 +97,38 @@ theorem first_available (l : SatLayout) (mem : Array UInt32) (f prev node next k
         obtain ⟨z, rfl⟩ : ∃ z, fuel = z + 1 := by cases fuel <;> simp_all
         simp [pick, visits, stopped, word]
 
+/-- Inverting a move identifies the first eligible slot, the exact six-write
+relocation and the next cursor. A successful early exit needs fuel only up
+to the selected slot. -/
+theorem moved_result {l m f prev node next k start n r j fuel out left cursor}
+    (ran : sat_propagate.loop3 l m f prev node next false k start n r j fuel =
+      some (out, true, left, cursor)) :
+    ∃ slot t, (visits n j r.toNat).find? (fun e => available l m start e.1) = some (slot, t) ∧
+      out = relocate l m f prev node next k start slot ∧ left = UInt32.ofNat t ∧ cursor = advance n slot := by
+  induction fuel generalizing r j with
+  | zero => simp [sat_propagate.loop3] at ran
+  | succ fuel ih =>
+    by_cases zero : r = 0
+    · simp [zero, sat_propagate.loop3] at ran
+    · have nz : r.toNat ≠ 0 := fun h => zero (UInt32.toNat_inj.mp h)
+      have positive : 0 < r := UInt32.lt_iff_toNat_lt.mpr (by change 0 < r.toNat; omega)
+      have one : (1 : UInt32) ≤ r := UInt32.le_iff_toNat_le.mpr (UInt32.lt_iff_toNat_lt.mp positive)
+      have pred : (r - 1).toNat + 1 = r.toNat := by rw [UInt32.toNat_sub_of_le _ _ one]; simp; omega
+      rw [step _ _ _ _ _ _ _ _ _ _ _ _ positive] at ran
+      cases pick : available l m start j with
+      | false =>
+        simp only [pick, Bool.false_eq_true, if_false] at ran
+        obtain ⟨slot, t, first, other⟩ := ih ran
+        exact ⟨slot, t, by rw [← pred]; simpa [visits, List.find?_cons, pick] using first, other⟩
+      | true =>
+        simp only [pick, if_true] at ran
+        cases fuel with
+        | zero => simp [sat_propagate.loop3] at ran
+        | succ fuel =>
+          rw [stopped] at ran
+          obtain ⟨hout, hleft, hcursor⟩ := (show _ = out ∧ r - 1 = left ∧ advance n j = cursor by simpa using ran)
+          exact ⟨j, (r-1).toNat, by rw [← pred]; simp [visits, pick], hout.symm, by simp [← hleft], hcursor.symm⟩
+
 /-- An observed nonmoving return cannot come from a truncated scan. It has
 examined all remaining slots, rejected every candidate, and performed no
 arena writes. The output arena, count and cursor are unconstrained on entry
@@ -178,7 +210,7 @@ private theorem reach (n slot : UInt32) (slo : 2 ≤ slot) (shi : slot < n) (len
       obtain ⟨left, hl⟩ := ih (advance n j) nl nh (by omega)
       exact ⟨left, List.mem_cons_of_mem _ hl⟩
 
-private theorem visits_inside (n j slot : UInt32) (lo : 2 ≤ j) (hi : j < n) (len left : Nat)
+theorem visits_inside (n j slot : UInt32) (lo : 2 ≤ j) (hi : j < n) (len left : Nat)
     (found : (slot, left) ∈ visits n j len) : 2 ≤ slot ∧ slot < n := by
   induction len generalizing j with
   | zero => simp [visits] at found
