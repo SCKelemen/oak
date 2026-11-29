@@ -464,6 +464,49 @@ Internal failures use the internal diagnostic category and should identify:
 The compiler must not disguise an internal invariant failure as a type error or
 encourage the programmer to rewrite valid source to avoid it.
 
+### 13.1 A compiler panic (`OAK-I0001`)
+
+An invariant the compiler does not check shows up as a panic in its
+implementation. No command shows that panic as the implementation's stack
+trace, and none exits on it with the status of a usage error. Every command
+reports it the same way (`internal/ice`, `internal/cliapp`):
+
+- **One line** on standard error, the diagnostic `OAK-I0001` of the internal
+  category:
+
+  ```text
+  error[OAK-I0001]: internal compiler error in <phase>: <what failed> (oak <version>, <os>/<arch>); this is a bug in the compiler, not in your program: please report it at https://github.com/SCKelemen/oak/issues with the command and the source that produced it (OAK_BACKTRACE=1 prints the Go stack)
+  ```
+
+  `<what failed>` is the value of the panic on one line, `<version>` is what
+  `oak version` prints, and the platform is the host's.
+- **The phase** is the stage the compiler had most recently entered: module
+  loading, parsing, elaboration (the rewrites between parsing and checking),
+  inlining, type checking, optimization, native lowering, borrow checking,
+  discipline and effect analysis, lowering, code generation, linking, C
+  compilation, running tests, or theorem proving. Before the first of them
+  and between them it is the command driver, the command's own code.
+- **Exit status 70** (`115-tooling.md` §1), whatever the command. `oak
+  prove` and `oak test` exit 2 when a package does not compile; an internal
+  error says nothing about the package, so it is not that status.
+- **The Go stack only on request.** With `OAK_BACKTRACE` set to anything but
+  the empty string or `0`, the stack of the goroutine that panicked follows
+  the line (`115-tooling.md` §3).
+- **Cleanup.** The command unwinds before it reports, so the temporary
+  directories it created are removed, as on any other failure.
+- **Goroutines.** A panic on a goroutine a command starts (a prover
+  worker, a variable order racing in the verifier, an optimizer analysis,
+  a test case worker) continues on the goroutine that waits for it and is
+  reported the same way.
+- **The language server** keeps serving. A panic while it analyzes a package
+  is an `OAK-I0001` diagnostic on an open document of that package; a
+  request that panics is answered with a JSON-RPC internal error
+  (`-32603`); either way the line goes to the server's log.
+
+`OAK-I0000` remains the fallback for an invariant failure that a phase
+detects and reports as a diagnostic. The boundary is in the commands: a
+program that calls the compiler's packages directly sees their panics.
+
 ## 14. Design test
 
 For every new checker feature ask:

@@ -15,7 +15,7 @@ import (
 func lawsExample(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{"oak.mod", "oak-trace.json", "algebra_test.oak", "crdt_test.oak", "ledger.oak", "ledger_test.oak", "store.oak", "store_test.oak"} {
+	for _, name := range []string{"oak.mod", "oak-trace.json", "algebra_test.oak", "crdt_test.oak", "crdt_dots_test.oak", "crdt_sets_test.oak", "crdt_seq_test.oak", "ledger.oak", "ledger_test.oak", "store.oak", "store_test.oak"} {
 		data, err := os.ReadFile(filepath.Join("..", "examples", "testing", "laws", name))
 		if err != nil {
 			t.Fatal(err)
@@ -45,6 +45,10 @@ func TestLawsExample(t *testing.T) {
 		"PropertyCreditsCommute", "PropertyCreditsConverge", "SimStoreCommitIsAtomicAndDurable",
 		"PropertyCausalFrontierLaws", "PropertyGCounterLaws", "PropertyPNCounterLaws", "PropertyLwwLaws",
 		"PropertyMaxMinRegisterLaws",
+		"PropertyAddWinsSetLaws", "PropertyRemoveWinsSetLaws", "PropertyMultiValueRegisterLaws",
+		"PropertyEnableWinsFlagLaws", "PropertyDisableWinsFlagLaws",
+		"PropertyGSetLaws", "PropertyTwoPSetLaws", "PropertyLwwSetLaws", "PropertyBoundedCounterLaws",
+		"PropertySequenceLaws",
 	} {
 		if !seen[name] {
 			t.Fatalf("missing %s in %+v", name, results)
@@ -294,5 +298,67 @@ TestReplicasAgree: (): () {
 				t.Fatalf("disagreeing replicas: %+v", result)
 			}
 		}
+	}
+}
+
+// The replicated-type properties bite (docs/spec/111-test-properties.md
+// section 10). The package under test is the standard library's and cannot
+// be mutated from a fixture, so each case breaks the adapter between the
+// type and the laws in one place — a delta delivered without its removed
+// entries, a join that keeps one side, an order read backward, a delivery
+// that does not retry — and requires one of the stated invariants to fail.
+func TestLawsCatchReplicatedTypeMutations(t *testing.T) {
+	cases := []struct {
+		name     string
+		file     string
+		original string
+		mutant   string
+		run      string
+		failures []string
+	}{
+		{name: "a delta delivered without its removed entries", file: "crdt_dots_test.oak",
+			original: "message.has_live, message.live, view(&message.dead)[u32(0):message.dead_count])",
+			mutant:   "message.has_live, message.live, view(&message.dead)[u32(0):u32(0)])",
+			run:      "^PropertyAddWinsSetLaws$", failures: []string{"invariant:7807", "invariant:7808"}},
+		{name: "a dot store order that ignores removals", file: "crdt_dots_test.oak",
+			original: "dots_seen(a, b.entries[i].dot) && !dots_holds(a, b.entries[i].key, b.entries[i].dot) ? { below = false }",
+			mutant:   "false ? { below = false }",
+			run:      "^PropertyAddWinsSetLaws$", failures: []string{"invariant:7804", "invariant:7805"}},
+		{name: "a set order read backward", file: "crdt_sets_test.oak",
+			original: "a.items[i].add <= b.items[j].add && a.items[i].rm <= b.items[j].rm ? { covered = true }",
+			mutant:   "a.items[i].add >= b.items[j].add && a.items[i].rm >= b.items[j].rm ? { covered = true }",
+			run:      "^PropertyLwwSetLaws$", failures: []string{"invariant:7923", "invariant:7924"}},
+		{name: "a counter join that keeps one side", file: "crdt_sets_test.oak",
+			original: "  merged: Bool = crdt.bcounter_merge(span(&out.w), view(&source.w)) ? | .Ok(n) => true | .Err(e) => false\n  assert(merged)\n  out",
+			mutant:   "  out",
+			run:      "^PropertyBoundedCounterLaws$", failures: []string{"invariant:7934", "invariant:7936", "invariant:7938", "invariant:7939", "invariant:7941"}},
+		{name: "sequence deltas delivered once, without retry", file: "crdt_seq_test.oak",
+			original: "  while sweep < logged {",
+			mutant:   "  while sweep < u32(1) && sweep < logged {",
+			run:      "^PropertySequenceLaws$", failures: []string{"invariant:7967"}},
+	}
+	base := lawsExample(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{}
+			for name, text := range base {
+				files[name] = text
+			}
+			if strings.Count(files[c.file], c.original) != 1 {
+				t.Fatalf("mutation site changed: %q occurs %d times in %s", c.original, strings.Count(files[c.file], c.original), c.file)
+			}
+			files[c.file] = strings.Replace(files[c.file], c.original, c.mutant, 1)
+			dir := fixture(t, files)
+			code, results, stderr := runCLI(t, "--run", c.run, "--runs", "2000", dir)
+			if code != 1 || len(results) != 1 {
+				t.Fatalf("mutation escaped: exit %d %+v\n%s", code, results, stderr)
+			}
+			for _, want := range c.failures {
+				if results[0].Failure == want {
+					return
+				}
+			}
+			t.Fatalf("failure %q is not one of %v", results[0].Failure, c.failures)
+		})
 	}
 }
