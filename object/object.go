@@ -716,6 +716,11 @@ func (kind ObjectKind) String() string {
 // TypeChecker.ArithmeticType) so evaluation wraps fixed-width arithmetic
 // like the compiled backend. Without one the interpreter computes on
 // untyped 64-bit integers.
+//
+// A caller that has the checker installs all of it with SetCheckedTypes.
+// The widths alone leave the interpreter without the sum type the checker
+// resolved a shorthand constructor to, and it then refuses a variant name
+// that two sum types have (docs/spec/30-adts-patterns.md section 2).
 func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool)) {
 	e.arithmeticWidths = oracle
 }
