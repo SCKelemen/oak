@@ -40,7 +40,9 @@ c_abs: (n: c.Int32): c.Int32 effects { } = c.extern("abs")
 
 An effect is a `Namespace.Name` class (`semir.Effect`); parameterized
 instances (`Memory.Allocate[arena]`) are direction and, per the semantic IR,
-an unparameterized name overlaps all of its instances.
+an unparameterized name overlaps all of its instances. The names a build may
+use are closed: a `forbids` clause and an effect row name declared effects
+only (§2c).
 
 Rules, checked after specialization over the concrete call graph
 (compiler/effects.go):
@@ -162,6 +164,60 @@ device-side program — is a `Step` whose `run` calls one `launch`; the
 chapter adds no form for it. `compiler/e2e_steps_test.go` pins the idiom:
 a launching step is admitted, a reading step is refused by name, a stored
 step replays under the forbid.
+
+### 2c. Declared effects
+
+An effect name is **declared** when
+
+- it is one of the well-known classes below, which are declared in every
+  build; or
+- the `effects` clause of a declaration in the build names it. The
+  declaration is a function, a method, an extern or an asm-backed
+  declaration, generic or not, in the root package, in a package the build
+  imports, or in the spliced prelude. This is how a program introduces a
+  class of its own (`Device.Launch` in §2b).
+
+A `forbids` clause and an effect row on a function type name declared
+effects only. A name that is not declared is rejected at the name
+(`OAK-E0106`). When a declared effect differs from it in letter case alone,
+or by at most two single-character edits (one for a name of four characters
+or fewer; an exchange of two adjacent characters is one edit), the
+diagnostic names that effect:
+
+```text
+error[OAK-E0106]: main.oak:9:31: step forbids Host.Wirte, which is not a declared effect; did you mean Host.Write?
+```
+
+Without the rule a misspelled clause checks nothing: `forbids { Host.Wirte }`
+holds for a function that writes to the host. For the same reason an effect
+of a package the build does not import is undeclared, not vacuously absent:
+the clause is accepted once the build contains a declaration it can be
+checked against. The names are read from the program as written, before
+specialization, so a generic function declares and uses names whether or not
+anything instantiates it.
+
+| Well-known class | Where it enters |
+| --- | --- |
+| `Memory.Allocate` | §1; the steady-state phase (`85-discipline.md` §4); `pagesnative`, `regex`, `net` |
+| `Memory.Free` | `regex` |
+| `Thread.Block` | §1 and §12; `ionative`, `net` |
+| `Os.Syscall` | §1 and §12; `timenative`, `timehost`, `ionative`, `net` |
+| `Host.Read` | `processnative`, `streamnative` |
+| `Host.Write` | `host`, `streamnative` |
+| `Host.Entropy` | `entropynative` |
+
+These are the three classes this chapter names and the classes the standard
+library's foreign bindings declare. They are declared in every build because
+code between the library's edges forbids them without importing an edge: a
+core, a simulation root and a unit test state `forbids { Host.Read }` in
+builds where no package declares it (`75-standard-library.md` §12). The
+compiler's list is held to the library's clauses by
+`TestWellKnownEffectsCoverTheStandardLibrary`.
+
+An `effects` clause is itself the declaration, so a misspelling inside one
+introduces a new class and is not caught by this rule. A vocabulary that is
+separate from the clauses that use it, with its implication order
+(`Host.Write` implies `Os.Syscall`), is not specified yet.
 
 ## 3. No hidden allocation
 

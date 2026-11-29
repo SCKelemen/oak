@@ -43,6 +43,11 @@ const (
 	// (docs/spec/60-effects-allocation.md section 2a): it performs an
 	// effect outside the row, or its effects cannot be known.
 	CodeEffectRow = "OAK-E0105"
+	// CodeEffectUndeclared reports an effect name, in a forbids clause or in
+	// the effect row of a function type, that nothing in the build declares
+	// (docs/spec/60-effects-allocation.md section 2c): a misspelling, or an
+	// effect of a package the build does not import.
+	CodeEffectUndeclared = "OAK-E0106"
 )
 
 const allocateEffect = "Memory.Allocate"
@@ -122,8 +127,11 @@ func applySteadyEntries(program *ast.Program, steady map[string]string) map[stri
 
 // analyzeEffects checks every forbids clause in the program. `steady` names
 // the entry points whose Memory.Allocate clause the manifest implied; their
-// findings carry the steady-state diagnostic and spelling.
-func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
+// findings carry the steady-state diagnostic and spelling. `anyRows` says
+// whether the program as written has an effect row on a function type
+// (readEffectNames); no later phase adds one, so without it the row checks
+// have nothing to judge.
+func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	functions := map[string]*ast.FunctionStatement{}
 	var order []string
 	anyForbids := false
@@ -141,12 +149,6 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 			anyForbids = true
 		}
 	}
-	anyRows := false
-	walkNodes(program, func(n ast.Node) {
-		if ft, ok := n.(*ast.FunctionTypeExpression); ok && ft.EffectsDeclared {
-			anyRows = true
-		}
-	})
 	if !anyForbids && !anyRows {
 		return nil
 	}

@@ -472,6 +472,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := loadStandardLibrary(tree); err != nil {
 			return nil, err
 		}
+		// Effect names are resolved on the program as written, where a
+		// generic function still carries its clauses whether or not it is
+		// instantiated (compiler/effect_names.go). They are reported with
+		// the other effect diagnostics, after typing.
+		effectNameDiagnostics, effectRows := readEffectNames(tree.Root)
 		// Protocol declarations (compiler/protocols.go) project into the
 		// types and functions the rest of the pipeline sees, and into the
 		// resource facts checked after typing.
@@ -657,7 +662,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if tree.Modules != nil {
 			steady = applySteadyEntries(tree.Root, tree.Modules.Steady)
 		}
-		effectDiagnostics := analyzeEffects(tree.Root, steady, tc)
+		effectDiagnostics := append(effectNameDiagnostics, analyzeEffects(tree.Root, steady, effectRows, tc)...)
 		model.Diagnostics = append(model.Diagnostics, effectDiagnostics...)
 		if err := comp.gate("effects", effectDiagnostics, tree.Modules); err != nil {
 			return nil, err

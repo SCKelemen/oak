@@ -471,6 +471,8 @@ func NodeToRange(node ast.Node) lsp.Range {
 		return TokenToRange(&n.Token)
 	case *ast.ExpressionStatement:
 		return TokenToRange(&n.Token)
+	case *ast.EffectName:
+		return TokenToRange(&n.Token)
 	default:
 		return lsp.Range{Start: lsp.Position{Line: 0, Character: 0}, End: lsp.Position{Line: 0, Character: 0}}
 	}

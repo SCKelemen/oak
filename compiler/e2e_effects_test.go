@@ -145,7 +145,7 @@ func BenchmarkEffectCheckDeepChain(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if diags := analyzeEffects(tree.Root, nil, nil); len(diags) != 0 {
+		if diags := analyzeEffects(tree.Root, nil, false, nil); len(diags) != 0 {
 			b.Fatal(diags)
 		}
 	}

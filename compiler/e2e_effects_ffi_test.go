@@ -15,6 +15,7 @@ func TestForeignBorrowUnderForbids(t *testing.T) {
 	} {
 		t.Run(borrow.member, func(t *testing.T) {
 			src := fmt.Sprintf(`package main
+readback: (slot: c.UInt32): c.UInt32 effects { Device.Readback } = c.extern("ml_readback")
 leaf: (p: c.Ptr): u32 {
   result: u32 = 0
   unsafe {
@@ -90,6 +91,7 @@ func TestForeignBorrowRetainsOperandEffects(t *testing.T) {
 		} {
 			t.Run(borrow.member+"/"+c.name, func(t *testing.T) {
 				src := fmt.Sprintf(`
+readback: (slot: c.UInt32): c.UInt32 effects { Device.Readback } = c.extern("ml_readback")
 %s
 hot: (p: c.Ptr): u32 forbids { Memory.Allocate, Device.Readback } {
   result: u32 = 0
