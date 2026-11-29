@@ -48,3 +48,28 @@ func TestProveMixedWidthClaims(t *testing.T) {
 		}
 	}
 }
+
+// A constructor, arithmetic, or a local can lower to a constant even when
+// the parser's literal-count range check does not apply. Folding the count
+// cannot erase the trap obligation of a reached shift.
+func TestProveFoldedShiftCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shifts.oak")
+	const source = `left: theorem (x: u32) { (x << u32(32)) == (x << u32(32)) }
+right: theorem (x: u64) { (x >> (u64(63) + u64(1))) == (x >> (u64(63) + u64(1))) }
+guarded: theorem (x: u32) { x == x || (x << u32(32)) == x }
+partial: theorem (x: u32) { x != u32(77) || (x << u32(32)) == (x << u32(32)) }
+main: (): i32 = 0
+`
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := oak(t, "prove", "--cross", "go", path)
+	if code != 1 || strings.Contains(out, "disagrees") {
+		t.Fatalf("wrong exit or disagreeing solvers: %d\n%s", code, out)
+	}
+	for _, want := range []string{"refuted   left:", "refuted   right:", "decided   guarded:", "refuted   partial: counterexample x=77", "the Go lowering and decider agree"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+}

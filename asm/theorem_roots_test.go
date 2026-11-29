@@ -78,7 +78,7 @@ func TestAssembleTheoremRootsGuardsClaimAndTraps(t *testing.T) {
 	}
 }
 
-func parseTheoremRootProgram(t *testing.T, source, theorem string) (*ast.FunctionStatement, map[string]*ast.FunctionStatement) {
+func parseTheoremRootProgram(t testing.TB, source, theorem string) (*ast.FunctionStatement, map[string]*ast.FunctionStatement) {
 	t.Helper()
 	p := parser.New(layout.New(scanner.New(source)))
 	program := p.ParseProgram()

@@ -1544,7 +1544,9 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
       push_frame_l(lw, w, F_EXPR, node_c(sx, node), width)
     } | {
       bop: u32 = infix_bop(op)
-      ((bop == BOP_SHL || bop == BOP_SHR) && !is_const(lw, w, b, ret)) ? {
+      // A folded constant can still reach the width (for example 63+1).
+      // Safe constants consume no trap slot; the others keep the path guard.
+      ((bop == BOP_SHL || bop == BOP_SHR) && (!is_const(lw, w, b, ret) || tvalue(lw, w, b, ret) >= u64(width))) ? {
         add_trap(lw, w, b, t_cmp(lw, w, b, CC_HS, ret, t_const(lw, w, b, width, width)))
       } | { }
       set_state(lw, w, LS_RET, t_binary(lw, w, b, bop, w[f + u32(4)], ret))

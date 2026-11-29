@@ -10284,9 +10284,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			}
 			return lo.lowerVariableShift(e, op, left, right, width)
 		}
-		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.concrete != nil || lo.trapDomainTracked) {
-			// Oak traps at the width: on a witness input the constant
-			// count says so if the path is live; a dead arm's count (the
+		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked) {
+			// A folded out-of-range count still contributes a theorem trap.
+			// On a witness input it traps if the path is live; a dead arm's count (the
 			// other arm's arithmetic, `(k - 8) * 8` under `k < 8`) traps
 			// nothing, and its value is discarded by the merge. A
 			// symbolic run keeps the machine's wrapped shift: the
