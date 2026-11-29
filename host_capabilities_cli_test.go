@@ -805,12 +805,14 @@ func TestSimulatedHostCapabilities(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, out := oak(t, "test", "--runs", "200", dir)
+	// The seven simulations check deterministic outcomes. Include process
+	// startup in their wall-clock allowance on shared ARM64 runners.
+	code, out := oak(t, "test", "--runs", "200", "--timeout", "2m", dir)
 	if code != 0 {
 		t.Fatalf("oak test exited %d\n%s", code, out)
 	}
 	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
-		if !strings.Contains(out, "PASS") || !strings.Contains(out, name) {
+		if !strings.Contains(out, "PASS "+filepath.Join(dir, name)+" (") {
 			t.Fatalf("%s did not pass\n%s", name, out)
 		}
 	}

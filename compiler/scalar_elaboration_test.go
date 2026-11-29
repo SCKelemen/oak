@@ -303,7 +303,7 @@ func TestScalarFrontendElaboration(t *testing.T) {
 	var proof strings.Builder
 	proof.WriteString("import Oak.ScalarElaboration\nopen Oak.ScalarElaboration Oak.LoweringRefinement\n")
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if problem, failed := evaluator.Eval(model.Tree.Root, env).(*object.Error); failed {
 		t.Fatal(problem.Message)
 	}

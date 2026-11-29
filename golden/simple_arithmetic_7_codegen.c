@@ -536,7 +536,17 @@ i32 oak_main( void );
 // @signature: fn main() -> i32
 i32 oak_main(  ) {
     i32 y   = oak_mul_i32( x, 2 )  ;
-    string result   = ( ( x == 5 ) ? ( (string) { .data = (u8*)str_lit_0, .len = 4 } ) : ( x == 8 ) ? ( (string) { .data = (u8*)str_lit_1, .len = 5 } ) : ( (string) { .data = (u8*)str_lit_2, .len = 5 } ) )  ;
+    string oak__seq_0;
+    if ( x == 5 ) {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_0, .len = 4 } );
+    }
+    else if ( x == 8 ) {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_1, .len = 5 } );
+    }
+    else {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_2, .len = 5 } );
+    }
+    string result   = oak__seq_0  ;
     oak_Status status1   = oak_Status_Ok()  ;
     oak_Status status2   = oak_Status_NotFound()  ;
     i32 code   = 0  ;
