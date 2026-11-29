@@ -71,6 +71,7 @@ pub serve: (server: Server, handler: (Request) -> status.Code effects { Os.Sysca
 
 native_request_value: (id: c.Int64, field: c.UInt32, key: c.Ptr, kn: c.Size, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_request_value")
 native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_response_header")
+native_add_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_add_response_header")
 
 request_value: (req: Request, field: u32, key: string, dst: [*]u8): Result[u32, status.Code] {
   name: []u8 = str_bytes(key)
@@ -83,6 +84,12 @@ pub response_header: (req: Request, name: string, value: string): status.Code {
   key: []u8 = str_bytes(name)
   text_value: []u8 = str_bytes(value)
   status.from_native(i64(native_response_header(c.Int64(req.id), c.span_of(key), c.span_of(text_value))))
+}
+// Append a separate value for a repeatable field such as Set-Cookie.
+pub add_response_header: (req: Request, name: string, value: string): status.Code {
+  key: []u8 = str_bytes(name)
+  text_value: []u8 = str_bytes(value)
+  status.from_native(i64(native_add_response_header(c.Int64(req.id), c.span_of(key), c.span_of(text_value))))
 }
 
 pub Protocol: type = Negotiate | Http11 | Http2 | Http3
@@ -137,6 +144,7 @@ pub Transfer: type = struct { status: u32, protocol: u32, tls_version: u32, body
 
 native_open_response: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, data: c.Ptr, n: c.Size, follow: c.UInt32, meta: c.Ptr, fields: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_open_response")
 native_read_response: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_read_response")
+native_read_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_read_response_header")
 native_response_head: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_response_head")
 native_close_response: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_close_response")
 
@@ -152,6 +160,11 @@ pub open_response: (agent: Client, method: string, url: string, media: string, d
 }
 pub read_response: (body: Body, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_read_response(c.Int64(body.id), c.span_mut_of(dst))))
+// Copy a single field value by name and zero-based index. NotFound ends the list.
+pub read_response_header: (body: Body, name: string, index: u32, dst: [*]u8): Result[u32, status.Code] {
+  key: []u8 = str_bytes(name)
+  status.count(i64(native_read_response_header(c.Int64(body.id), c.span_of(key), c.UInt32(index), c.span_mut_of(dst))))
+}
 pub read_response_head: (body: Body, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_response_head(c.Int64(body.id), c.span_mut_of(dst))))
 pub close_response: (body: Body): () { native_close_response(c.Int64(body.id)) }

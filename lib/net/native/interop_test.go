@@ -196,6 +196,49 @@ func TestOakNetworking(t *testing.T) {
 		}
 	})
 	_, addr := start(t, build(t, "server", "CERT_FILE", cert, "KEY_FILE", key))
+	t.Run("buffered_responses", func(t *testing.T) {
+		for _, protocol := range []uint32{1, 2, 3} {
+			c, err := newHTTPClient(protocol, 0, cert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.close()
+			for _, tc := range []struct {
+				method, path string
+				code, size   int
+				length       string
+			}{
+				{"GET", "/asset", 200, 8192, "8192"}, {"HEAD", "/known-size", 200, 0, "1234567"},
+				{"HEAD", "/unknown-size", 200, 0, ""}, {"GET", "/no-content", 204, 0, ""},
+				{"GET", "/reset", 205, 0, "0"}, {"GET", "/not-modified", 304, 0, ""},
+			} {
+				call, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				resp, err := c.open(call, tc.method, "https://"+addr+tc.path, "", nil, false)
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				cancel()
+				if err != nil || resp.StatusCode != tc.code || len(body) != tc.size || resp.ProtoMajor != int(protocol) {
+					t.Fatalf("HTTP/%d %s: status=%d size=%d err=%v", protocol, tc.path, resp.StatusCode, len(body), err)
+				}
+				if tc.path == "/asset" && (resp.ContentLength != 8192 || len(resp.TransferEncoding) != 0) {
+					t.Errorf("HTTP/%d length=%d transfer=%v", protocol, resp.ContentLength, resp.TransferEncoding)
+				}
+				if got := resp.Header.Get("Content-Length"); got != tc.length {
+					t.Errorf("HTTP/%d %s %s Content-Length=%q, want %q", protocol, tc.method, tc.path, got, tc.length)
+				}
+				if (tc.code == 204 || tc.code == 304 || tc.path == "/unknown-size") && (len(resp.Trailer) != 0 || resp.Header.Get("X-End") != "") {
+					t.Errorf("HTTP/%d %s unexpectedly sent trailer: header=%q trailers=%v", protocol, tc.path, resp.Header.Get("X-End"), resp.Trailer)
+				}
+				if tc.code == 304 && resp.Header.Get("ETag") != "\"v1\"" {
+					t.Errorf("HTTP/%d missing validator", protocol)
+				}
+			}
+		}
+	})
 
 	// An ordinary generated-message peer uses the default protobuf codec.
 	cc, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})))

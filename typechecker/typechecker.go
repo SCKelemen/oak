@@ -746,6 +746,23 @@ func (e *TypeEnvironment) GetType(name string) (Type, bool) {
 	return scheme.Type, true
 }
 
+// Names lists every name the environment and its enclosing environments
+// bind, sorted, for tooling (the language server's completion).
+func (e *TypeEnvironment) Names() []string {
+	seen := map[string]bool{}
+	for env := e; env != nil; env = env.outer {
+		for name := range env.store {
+			seen[name] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Set stores a type scheme in the environment
 func (e *TypeEnvironment) Set(name string, scheme *TypeScheme) {
 	e.store[name] = scheme

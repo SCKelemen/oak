@@ -69,6 +69,9 @@ type Server struct {
 	mu     sync.Mutex
 	docs   map[string]string // absolute path -> text
 	models map[string]*analysis
+	// checked is each package directory's last model that compiled:
+	// completion reads it while the document is mid-edit and does not.
+	checked map[string]*compiler.SemanticModel
 }
 
 // analysis is the last compilation of a package directory.
@@ -81,7 +84,7 @@ type analysis struct {
 // arrives (which ends the session with an error rather than being partially
 // processed).
 func Serve(in io.Reader, out, log io.Writer) error {
-	s := &Server{in: bufio.NewReaderSize(in, 1<<16), out: out, log: log, docs: map[string]string{}, models: map[string]*analysis{}}
+	s := &Server{in: bufio.NewReaderSize(in, 1<<16), out: out, log: log, docs: map[string]string{}, models: map[string]*analysis{}, checked: map[string]*compiler.SemanticModel{}}
 	for {
 		body, err := s.readFrame()
 		if err != nil {
@@ -200,6 +203,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 				"hoverProvider":          true,
 				"definitionProvider":     true,
 				"documentSymbolProvider": true,
+				"completionProvider":     map[string]interface{}{"triggerCharacters": []string{"."}},
 				"semanticTokensProvider": map[string]interface{}{
 					"legend": map[string]interface{}{"tokenTypes": semanticTokenTypes, "tokenModifiers": []string{}},
 					"full":   true,
@@ -262,6 +266,11 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, s.definition(path, p.Position))
+		}
+	case "textDocument/completion":
+		var p positionParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.completion(path, p.Position))
 		}
 	case "textDocument/documentSymbol":
 		var p struct {
@@ -370,6 +379,9 @@ func (s *Server) analyze(dir string) {
 	model, err := compiler.New().WithPackageDir(dir).WithOverlay(overlay).SemanticModel().Get()
 	s.mu.Lock()
 	s.models[dir] = &analysis{model: model, err: err}
+	if model != nil {
+		s.checked[dir] = model
+	}
 	s.mu.Unlock()
 
 	var all []*diagnostic.Diagnostic
@@ -491,6 +503,13 @@ func (s *Server) document(path string) (string, bool) {
 	defer s.mu.Unlock()
 	text, ok := s.docs[path]
 	return text, ok
+}
+
+// checkedModel is the package's last model that compiled, if any.
+func (s *Server) checkedModel(dir string) *compiler.SemanticModel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checked[dir]
 }
 
 func (s *Server) modelFor(dir string) *compiler.SemanticModel {

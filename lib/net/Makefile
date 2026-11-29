@@ -7,12 +7,12 @@ SDK := $(dir $(abspath $(OAK)))oak-libs/$(shell go env GOOS)/$(shell go env GOAR
 FUZZTIME ?= 3s
 
 fuzz-http:
-	cd native && for target in FuzzHTTPGetPost FuzzHTTPPostLifetime FuzzHTTPUploadChunks; do \
+	cd native && for target in FuzzHTTPGetPost FuzzHTTPPostLifetime FuzzHTTPUploadChunks FuzzHTTPResponseHead; do \
 		go test -run '^$$' -fuzz "^$$target$$" -fuzztime=$(FUZZTIME) -parallel=3 || exit 1; \
 	done
 
 bench-http:
-	cd native && go test -run '^$$' -bench '^BenchmarkHTTPFetch(Into)?$$' -benchmem -count=5
+	cd native && go test -run '^$$' -bench '^BenchmarkHTTP(Fetch(Into)?|RecordedHEAD|ResponseHead)$$' -benchmem -count=5
 
 native:
 	mkdir -p "$(SDK)"
