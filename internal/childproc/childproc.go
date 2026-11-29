@@ -1,7 +1,8 @@
 // Package childproc starts the programs the oak command runs for a user
-// (the C compiler, the program of `oak run`, the prover's solver) so that
-// none of them outlives the command, and holds the rule for how the command
-// ends when it is signaled (docs/spec/115-tooling.md section 1, "Signals"):
+// (the C compiler, the program of `oak run`, the prover's solver, the test
+// program of `oak test` and its workers) so that none of them outlives the
+// command, and holds the rule for how the command ends when it is signaled
+// (docs/spec/115-tooling.md section 1, "Signals"):
 //
 //   - A command that calls HandleSignals ends on SIGINT, SIGTERM or SIGHUP,
 //     whatever it is doing. Every child started through this package is
@@ -32,6 +33,16 @@
 // the terminal's signals nor its job control with oak. RunForeground is for
 // the user's program: it stays in oak's process group and keeps the
 // terminal, and only the program itself is signaled.
+//
+// A child that is started and left running while the command does other
+// work (a test worker, which is handed one case after another) is not
+// waited for until the command is done with it, and then it is ended with
+// Kill. Such a child is the package's to collect when the process ends;
+// where a signal to a process group can miss a process that is being
+// forked, it is collected only once nothing of its group is alive (settle,
+// childproc_unix.go). The goroutines that worked with it are ended from
+// their next call into this package without a result, so a command that
+// takes up what other goroutines did for it passes a Checkpoint first.
 //
 // The package keeps its state for the process, not for a command: a
 // command line has one set of children, and the code that starts them
@@ -70,6 +81,10 @@ var (
 	// here: a signal to the whole foreground process group (Ctrl-C)
 	// reaches both, in either order.
 	settleDelay = 100 * time.Millisecond
+	// settleLimit bounds the wait for a process group to be empty before
+	// its leader is collected (settle). It is only reached by a process
+	// that a kill does not end.
+	settleLimit = 2 * time.Second
 )
 
 // child is one running program.
@@ -102,9 +117,12 @@ type supervisor struct {
 	// hurry is closed by a second signal.
 	hurry     chan struct{}
 	hurryOnce sync.Once
-	handle    sync.Once
-	handled   []os.Signal
-	watch     watchdog
+	// killing is closed when end starts to kill the children its signal
+	// did not end.
+	killing chan struct{}
+	handle  sync.Once
+	handled []os.Signal
+	watch   watchdog
 }
 
 var super = &supervisor{
@@ -114,6 +132,7 @@ var super = &supervisor{
 	collected: make(chan struct{}, 1),
 	returned:  make(chan struct{}, 1),
 	hurry:     make(chan struct{}),
+	killing:   make(chan struct{}),
 }
 
 // isEnding reports whether the process has started to end. The caller
@@ -186,6 +205,46 @@ func (s *supervisor) wait(cmd *exec.Cmd, foreground bool) error {
 	return err
 }
 
+// kill ends cmd at once, with its process group when it leads one, and
+// collects it in wait's place. Once the process is ending it does not
+// return; the caller is unwound.
+func (s *supervisor) kill(cmd *exec.Cmd) error {
+	s.mu.Lock()
+	c := s.children[cmd]
+	if c == nil || c.waiting {
+		// Collected, or being collected: by end, which is ending the
+		// process, or by a caller of Wait, whose child it then is.
+		ending := s.isEnding()
+		s.mu.Unlock()
+		if ending {
+			unwind()
+		}
+		return errNotRunning
+	}
+	c.waiting = true
+	s.mu.Unlock()
+	// The child is collected below and nowhere else, so its process id,
+	// which is its group's number, is still its own.
+	c.signal(os.Kill)
+	c.settle(killed, settleLimit)
+	err := cmd.Wait()
+	if s.forget(cmd) {
+		unwind()
+	}
+	return err
+}
+
+// errNotRunning is Kill's answer for a child that is waited for elsewhere
+// or was collected.
+var errNotRunning = errors.New("childproc: the child is waited for or was collected")
+
+// killed is a closed channel: for settle, the grace period is over.
+var killed = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
 // forget drops the record of cmd once it has been collected, and reports
 // whether the process is ending.
 func (s *supervisor) forget(cmd *exec.Cmd) (ending bool) {
@@ -218,18 +277,21 @@ func (s *supervisor) end(sig os.Signal, code int) {
 	for _, c := range s.children {
 		c.signal(sig)
 		if !c.waiting {
-			// Its caller is busy elsewhere (reading its output, say), and
-			// would not see it end: collect it here.
+			// Its caller is busy elsewhere (reading its output, say, or
+			// handing it work), and would not see it end: collect it here,
+			// once nothing of its process group is left.
 			c.waiting = true
-			go func(cmd *exec.Cmd) {
-				_ = cmd.Wait()
-				s.forget(cmd)
-			}(c.cmd)
+			go func(c *child) {
+				c.settle(s.killing, settleLimit)
+				_ = c.cmd.Wait()
+				s.forget(c.cmd)
+			}(c)
 		}
 	}
 	s.mu.Unlock()
 	gone := func() int { return len(s.children) }
 	if !s.await(gone, s.collected, killDelay, s.hurry) {
+		close(s.killing)
 		s.mu.Lock()
 		for _, c := range s.children {
 			c.signal(os.Kill)
@@ -381,14 +443,14 @@ func Scratch(path string) (remove func()) {
 
 // Start starts cmd, as cmd.Start does, in a session of its own, and
 // records it as a child of this process. The caller collects it with
-// Wait, not cmd.Wait, which would leave the record behind.
+// Wait or Kill, not cmd.Wait, which would leave the record behind.
 //
 // A cmd whose SysProcAttr the caller set is started as it is; it is
 // signaled as a group only if those attributes make it the leader of one.
 //
-// Start, Wait, Run, Output and RunForeground do not return once the
-// process is ending: the calling goroutine is ended there, after its
-// deferred functions have run.
+// Start, Wait, Kill, Run, Output, RunForeground and Checkpoint do not
+// return once the process is ending: the calling goroutine is ended there,
+// after its deferred functions have run.
 func Start(cmd *exec.Cmd) error {
 	return super.start(cmd, false)
 }
@@ -396,6 +458,36 @@ func Start(cmd *exec.Cmd) error {
 // Wait waits for a cmd started with Start, as cmd.Wait does.
 func Wait(cmd *exec.Cmd) error {
 	return super.wait(cmd, false)
+}
+
+// Kill ends a child started with Start at once, together with whatever is
+// in its process group when it leads one, and collects it: the caller calls
+// Kill in Wait's place when it is done with a child that would run on. The
+// result is cmd.Wait's. A child that another goroutine waits for, or one
+// that was collected, is left alone, and Kill reports an error.
+//
+// Where a signal to a process group can miss a process that is being
+// forked (settle), the group is killed until no process of it is alive,
+// before its leader is collected.
+func Kill(cmd *exec.Cmd) error {
+	return super.kill(cmd)
+}
+
+// Checkpoint returns while the process runs on. Once the process is ending
+// it does not return: the calling goroutine is ended as it is in Start,
+// after its deferred functions have run.
+//
+// A command passes a checkpoint where it takes up the work of goroutines
+// that called into this package for it: they were ended there without a
+// result, and what they left behind is not one.
+func Checkpoint() {
+	s := super
+	s.mu.Lock()
+	ending := s.isEnding()
+	s.mu.Unlock()
+	if ending {
+		unwind()
+	}
 }
 
 // Run starts cmd with Start and waits for it, as cmd.Run does.

@@ -10,6 +10,7 @@ import (
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 	"io"
@@ -53,11 +54,14 @@ func (b *limitedBuffer) text() string {
 
 type nativeProgram struct {
 	bin, dir, build string
-	maxBytes        int
-	timeout         time.Duration
-	packageDir      string
-	testNames       []string
-	processTrace    *processTracer
+	// remove removes dir, the build directory, and takes it off the
+	// command's record of scratch (buildNative).
+	remove       func()
+	maxBytes     int
+	timeout      time.Duration
+	packageDir   string
+	testNames    []string
+	processTrace *processTracer
 	// emulator runs a foreign target's binary: the emulator's argv prefix
 	// (`oak run --target`'s user-mode QEMU or OAK_EMULATOR), empty on the
 	// host. Under `qemu-aarch64 -cpu max` the probe finds every feature the
@@ -228,10 +232,15 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The build directory is scratch, and so is everything in it: the
+	// test program and the report file of each case. Recorded, it goes
+	// with the command even when a signal ends the command where no
+	// function returns to remove it (internal/childproc).
+	remove := childproc.Scratch(dir)
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.RemoveAll(dir)
+			remove()
 		}
 	}()
 	adapter, err := loadAdapter(cfg.Adapter)
@@ -375,7 +384,10 @@ int main(int argc, char **argv) {
 	var versionOutput limitedBuffer
 	version.Stdout, version.Stderr = &versionOutput, &versionOutput
 	cfg.processTrace.command("compiler-identity", pkg.Dir, version)
-	if err := version.Run(); err != nil {
+	// The compiler is a child of the command: a signal to the command
+	// ends it, and what it started, with the command
+	// (docs/spec/115-tooling.md section 1, "Signals").
+	if err := childproc.Run(version); err != nil {
 		return nil, fmt.Errorf("C compiler identity: %w", err)
 	}
 	// Generated C captures compiler/lowering changes; flags and compiler identity
@@ -404,7 +416,7 @@ int main(int argc, char **argv) {
 		cmd.Dir = dir
 		cmd.Stdout, cmd.Stderr = &output, &output
 		cfg.processTrace.command("compile", pkg.Dir, cmd)
-		if err := cmd.Run(); err != nil {
+		if err := childproc.Run(cmd); err != nil {
 			return nil, fmt.Errorf("C compilation: %w\n%s", err, output.text())
 		}
 		if cacheKey != "" {
@@ -428,7 +440,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, remove: remove, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -726,7 +738,9 @@ func (p *nativeProgram) execute(index int, input []byte) (result outcome) {
 		// Bound pipe draining too: a descendant must not keep the runner waiting.
 		cmd.WaitDelay = 100 * time.Millisecond
 		p.traceCase("exec", p.processTrace.context(cmd), index, reportPath, len(input), 0)
-		status = statusOf(cmd.Run())
+		// The case's process is a child of the command, in a session of
+		// its own: it ends with the command (internal/childproc).
+		status = statusOf(childproc.Run(cmd))
 		result.output = output.text()
 		timedOut = ctx.Err() != nil
 		// The processor time of the process the runner started: the test

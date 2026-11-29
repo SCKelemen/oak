@@ -83,6 +83,43 @@ func childRole(kind string) int {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		time.Sleep(childLife)
 		return 2
+	case "forker":
+		// A process that is always forking, which is what a test worker is
+		// while it runs a campaign: it reports "forking <pid>", then starts
+		// one process after another, each of which would stay for a minute
+		// and is killed and collected at once.
+		sleep, err := exec.LookPath("sleep")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		// An address space in many pieces makes each fork long, as a
+		// sanitizer's makes a worker's, so that a signal is likely to
+		// find one in flight.
+		for i := 0; i < 1024; i++ {
+			protection := syscall.PROT_READ
+			if i%2 == 0 {
+				protection |= syscall.PROT_WRITE
+			}
+			region, err := syscall.Mmap(-1, 0, 1<<16, protection, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+			if err != nil {
+				break
+			}
+			if i%2 == 0 {
+				region[0] = 1
+			}
+		}
+		fmt.Printf("forking %d\n", os.Getpid())
+		for started := time.Now(); time.Since(started) < childLife; {
+			child := exec.Command(sleep, "60")
+			if err := child.Start(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+		return 0
 	}
 	// getsid(0): package syscall has it as a function on Darwin only.
 	session, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, 0, 0)
@@ -105,7 +142,7 @@ func commandRole(scenario string) int {
 		signal.Ignore(syscall.SIGHUP)
 	}
 	switch scenario {
-	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy":
+	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited":
 		// Deferred first, as a command does, so that it runs last.
 		defer HandleSignals()()
 	}
@@ -162,6 +199,51 @@ func commandRole(scenario string) int {
 		for {
 			time.Sleep(time.Millisecond)
 		}
+	case "checkpoint":
+		// A command in its own code that passes a checkpoint between its
+		// steps: it is unwound there.
+		fmt.Println("busy")
+		for {
+			time.Sleep(time.Millisecond)
+			Checkpoint()
+		}
+	case "unwaited":
+		// As `oak test` keeps a worker: started, and not waited for while
+		// the command goes on with its own work.
+		if err := Start(self("child:forker")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		for {
+			time.Sleep(time.Millisecond)
+			Checkpoint()
+		}
+	case "abandon":
+		// The process gives its watchdog up, as it does after a write to
+		// it that did not complete, and lives on with its child.
+		if err := Start(self("child:plain")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		watchdog := awaitWatchdog(time.Minute)
+		super.mu.Lock()
+		if super.watch.pipe != nil {
+			_ = super.watch.pipe.Close()
+			super.watch.pipe, super.watch.failed = nil, true
+		}
+		super.mu.Unlock()
+		fmt.Printf("watchdog %d\n", watchdog)
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		Exit(0)
+	case "killedforker":
+		// Killed outright while a child of its own is forking.
+		forker := self("child:forker")
+		if err := Start(forker); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		fmt.Printf("watchdog %d\n", awaitWatchdog(time.Minute))
+		err = Wait(forker)
 	case "exit":
 		// Exit when the test says so, with children running.
 		child := self("child:parent")
@@ -721,5 +803,264 @@ func TestTerminationNamesTheSignal(t *testing.T) {
 	}
 	if status := signalStatus(syscall.SIGTERM); status != 143 {
 		t.Errorf("signalStatus(SIGTERM) = %d, want 143", status)
+	}
+}
+
+// groupAlive reports whether a process of the group is running.
+func groupAlive(group int) bool {
+	if runtime.GOOS != "linux" {
+		// Darwin's kill finds nothing to signal in a group that is gone or
+		// that holds only processes that have ended.
+		return syscall.Kill(-group, 0) == nil
+	}
+	// Linux counts a process that has ended and was not collected: read
+	// the states.
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		stat, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		// After the command's name: the state, the parent, the group.
+		fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+		if len(fields) < 3 || fields[0] == "Z" {
+			continue
+		}
+		if member, err := strconv.Atoi(fields[2]); err == nil && member == group {
+			return true
+		}
+	}
+	return false
+}
+
+// groupOutlives reports whether a process of the group runs on after the
+// group was killed and its leader collected. A process the kill reached
+// takes a moment to be gone, and is given it; one the kill missed is still
+// there afterwards.
+func groupOutlives(group int) bool {
+	for deadline := time.Now().Add(2 * time.Second); groupAlive(group); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return true
+		}
+	}
+	return false
+}
+
+// endGroup kills what is left of a group whose leader is gone. It signals
+// only a group in which something is alive: its number is then its own.
+func endGroup(group int) {
+	for i := 0; i < 400 && groupAlive(group); i++ {
+		_ = syscall.Kill(-group, syscall.SIGKILL)
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// moment is a short wait that differs from round to round, so that what
+// follows finds a forking process at a different point of its loop.
+func moment(round int) {
+	time.Sleep(time.Duration(3+4*(round%7)) * time.Millisecond)
+}
+
+// startForker starts, through the package, a child that forks without
+// pause, and returns it once it has begun and gone on for a moment.
+func startForker(t *testing.T, round int) *exec.Cmd {
+	t.Helper()
+	cmd := self("child:forker")
+	cmd.Stdout = nil
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "forking ") {
+		_ = Kill(cmd)
+		t.Fatalf("the forking child did not begin: %q, %v", line, err)
+	}
+	moment(round)
+	return cmd
+}
+
+// Kill leaves nothing of a child's process group alive, though the child
+// was forking when it was killed. One signal to the group does not ensure
+// that where a fork in flight escapes it, and the test first counts, by
+// hand, how often one does not: its claim about Kill is then about a state
+// that is known to have occurred, or known not to have.
+func TestKillEndsAGroupThatForks(t *testing.T) {
+	const rounds = 16
+	escaped := 0
+	for round := 0; round < rounds; round++ {
+		cmd := startForker(t, round)
+		group := cmd.Process.Pid
+		_ = syscall.Kill(-group, syscall.SIGKILL)
+		_ = Wait(cmd)
+		if groupOutlives(group) {
+			escaped++
+			endGroup(group)
+		}
+	}
+	t.Logf("one SIGKILL to the group of a forking child left a process alive in %d of %d rounds", escaped, rounds)
+	if escaped != 0 && !forkEscapes {
+		t.Errorf("a fork escaped a signal to its group in %d of %d rounds, on a system where the package expects none (forkEscapes)", escaped, rounds)
+	}
+	left := 0
+	var last *exec.Cmd
+	for round := 0; round < rounds; round++ {
+		cmd := startForker(t, round)
+		group := cmd.Process.Pid
+		if err := Kill(cmd); err == nil {
+			t.Error("Kill reports that the child ended on its own")
+		}
+		if groupOutlives(group) {
+			left++
+			endGroup(group)
+		}
+		last = cmd
+	}
+	if left != 0 {
+		t.Errorf("Kill left a process of the group alive in %d of %d rounds", left, rounds)
+	}
+	if err := Kill(last); !errors.Is(err, errNotRunning) {
+		t.Errorf("Kill of a child that was collected: %v, want %v", err, errNotRunning)
+	}
+	if err := Kill(exec.Command("true")); !errors.Is(err, errNotRunning) {
+		t.Errorf("Kill of a command that was never started: %v, want %v", err, errNotRunning)
+	}
+	super.mu.Lock()
+	recorded := len(super.children)
+	super.mu.Unlock()
+	if recorded != 0 {
+		t.Errorf("%d children are still recorded after they were killed", recorded)
+	}
+}
+
+// number reads the process id a role reported after word. The process is
+// not put on the cleanup's list: these tests run many rounds, and a process
+// id noted in the first is not this test's to signal after the last. What
+// a round leaves is ended in the round, by its group, or leaves on its own
+// after childLife.
+func (r *running) number(word string) int {
+	r.t.Helper()
+	fields := r.line(word)
+	if len(fields) != 2 {
+		r.t.Fatalf("unreadable report %q", fields)
+	}
+	pid, err := strconv.Atoi(fields[1])
+	if err != nil || pid <= 1 {
+		r.t.Fatalf("unreadable report %q", fields)
+	}
+	return pid
+}
+
+// A signal to a command ends a child that it started and did not wait
+// for, as `oak test` keeps its workers, with everything in the child's
+// group, though the child was forking when the signal came. The command
+// is in its own code then, and is unwound at its next checkpoint.
+func TestSignalEndsAnUnwaitedGroupThatForks(t *testing.T) {
+	const rounds = 8
+	left := 0
+	for round := 0; round < rounds; round++ {
+		r := startCommand(t, "unwaited")
+		group := r.number("forking")
+		moment(round)
+		if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if status := r.exit(); status != 143 {
+			t.Errorf("round %d: exit status %d, want 143", round, status)
+		}
+		if groupOutlives(group) {
+			left++
+			endGroup(group)
+		}
+		scratchGone(t, r)
+		unwound(t, r)
+	}
+	if left != 0 {
+		t.Errorf("a process of the child's group outlived the command in %d of %d rounds", left, rounds)
+	}
+}
+
+// Checkpoint returns while nothing ends the process, and ends a command
+// that a signal found in its own code: the command's deferred functions
+// run, which they do not for a command that passes none (the busy one
+// above).
+func TestCheckpointUnwindsTheCommand(t *testing.T) {
+	Checkpoint()
+	r := startCommand(t, "checkpoint")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 130 {
+		t.Errorf("exit status %d, want 130", status)
+	}
+	scratchGone(t, r)
+	unwound(t, r)
+}
+
+// awaitEnd waits for a process to be gone.
+func awaitEnd(t *testing.T, what string, pid int, limit time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); alive(pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still running after %s", what, limit)
+		}
+	}
+}
+
+// A process that gives its watchdog up is alive, and its children are its
+// own: the watchdog, which reads the end of its pipe as it would for a
+// process that was killed, leaves without killing them.
+func TestWatchdogLeavesTheChildrenOfALivingProcess(t *testing.T) {
+	r := startCommand(t, "abandon")
+	child, _, _ := r.child()
+	watchdog := r.number("watchdog")
+	awaitEnd(t, "the watchdog", watchdog, watchdogOrphaned+childLife/3)
+	if !alive(child) {
+		t.Fatal("the watchdog killed the child of a process that is alive")
+	}
+	if _, err := io.WriteString(r.stdin, "now\n"); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 0 {
+		t.Errorf("exit status %d, want 0", status)
+	}
+	endWithin(t, time.Now(), time.Second, child)
+}
+
+// The watchdog of a killed process leaves nothing of a child's group
+// alive, though the child was forking when the watchdog killed it.
+func TestWatchdogEndsAGroupThatForks(t *testing.T) {
+	const rounds = 6
+	left := 0
+	for round := 0; round < rounds; round++ {
+		r := startCommand(t, "killedforker")
+		group := r.number("forking")
+		watchdog := r.number("watchdog")
+		moment(round)
+		if err := r.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		if status := r.exit(); status != -1 {
+			t.Errorf("round %d: exit status %d, want a death by signal", round, status)
+		}
+		// The watchdog leaves when it has killed what was recorded.
+		awaitEnd(t, "the watchdog", watchdog, childLife/3)
+		if groupOutlives(group) {
+			left++
+			endGroup(group)
+		}
+	}
+	if left != 0 {
+		t.Errorf("a process of the child's group outlived the watchdog in %d of %d rounds", left, rounds)
 	}
 }
