@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Signed and unsigned varint decoding, 2026-11-29
+
+Each traversal decodes one million adjacent canonical varints (5,491,476
+bytes). Oak, C, and Go checksum each value as they read it. The signed
+workload reads the same corpus through the ZigZag decoder. All three
+implementations produced the same checksum for each workload.
+
+| Median ns/value, 31 traversals | Oak | C | Go |
+| --- | ---: | ---: | ---: |
+| Unsigned LEB128 | 9.93 | 9.42 | 11.53 |
+| Signed ZigZag | 9.28 | 9.81 | 13.28 |
+
+Measured on an Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+Earlier unsigned results used a second checksum pass in C and Go. For a
+like-for-like comparison, use the three columns from this run.
+[Raw samples, checksums and build revision](varint-decode-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only varint/decode --samples 31 --output /tmp/varint-decode.json`.
+
 ## Slash-path classification, 2026-11-29
 
 Each traversal classifies 65,536 resident names in a fixed order. The corpus
