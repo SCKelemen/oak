@@ -479,7 +479,7 @@ static const i32 y = 10;
 #define OAK_INLINE extern inline __attribute__((always_inline))
 i32 oak_main( void );
 
-// @source: unknown.oak:4:0-7:0
+// @source: unknown.oak:4:0-7:1
 // @package: main
 // @kind: function
 // @identifier: main
