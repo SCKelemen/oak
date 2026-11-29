@@ -18,10 +18,13 @@ package compiler
 // the callee never assigns the parameter, so the caller's facts about it
 // apply unchanged; anything else is copied into a typed temporary), and
 // its tail expression takes the call's place. A call in operand position
-// binds the tail to a typed result temporary first. Nothing moves across a
-// short-circuit operator, a match arm, a loop condition, or a function
-// literal, and a helper that writes through a span parameter is inlined
-// only where nothing else in the statement is evaluated.
+// binds the tail to a typed result temporary first. A unit helper whose
+// body ends in a statement has no tail: its statements replace a call that
+// stands as a statement, and a call whose value is stored stays a call.
+// Nothing moves across a short-circuit operator, a match arm, a loop
+// condition, or a function literal, and a helper that writes through a
+// span parameter is inlined only where nothing else in the statement is
+// evaluated.
 
 import (
 	"fmt"
@@ -63,6 +66,12 @@ type inlineCandidate struct {
 	mayWriteCaller bool
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
+	// valued: the body ends in an expression, which takes a call's place.
+	// A body that ends in a statement (an assignment, a declaration, an
+	// element write, a nested block, a discard) is a unit helper's in a
+	// program the source check accepts, and only a call that stands as a
+	// statement can be replaced by it.
+	valued bool
 }
 
 type inliner struct {
@@ -335,7 +344,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if !scalarLocals {
 		return nil
 	}
-	cand := &inlineCandidate{fn: fn, body: body, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
+	cand := &inlineCandidate{fn: fn, body: body, valued: body.Result() != nil, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
 	params := map[string]bool{}
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
@@ -427,9 +436,11 @@ func inlinableBody(v reflect.Value) bool {
 
 type callerScope struct {
 	declared map[string]bool
-	// types is the declared type of every parameter and annotated local of
-	// the caller, by name; a name it lacks is a pattern binding or a
-	// global, whose type the inliner does not know.
+	// types is the declared type of every name the caller binds, by name
+	// (collectDeclaredTypes). A name it holds without a type is one the
+	// inliner cannot type by name: a pattern binding, or a name that
+	// scopes of the caller declare with different types. A name it lacks
+	// is not the caller's.
 	types map[string]ast.Expression
 }
 
@@ -615,8 +626,16 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 
 // rewriteSlot rewrites the whole value of a statement slot. A candidate
 // call filling the slot is expanded in place: its tail expression becomes
-// the slot's value (dropped reports a tail-less body, which leaves the slot
-// with nothing to hold). A match filling the slot has its arms rewritten as
+// the slot's value. A helper whose body ends in a statement has no tail
+// expression, and its call is expanded only in statement position: the
+// helper's statements then stand in for the whole statement, which dropped
+// reports. A stored slot (a declaration's initializer, an assignment's
+// value) reads the call's value and there is nothing to put in its place,
+// so the call stays a call with nothing spliced in front of it: `u: () =
+// bump(3)` keeps its initializer. (The one other statement that reads its
+// slot is the discard, and `_ = bump(3)` is an error the source check
+// reports before any expansion is accepted.)
+// A match filling the slot has its arms rewritten as
 // slots of their own — in statement position every arm, since the backends
 // lower a statement-position match to branches of statements; in a value
 // position no arm is rewritten: even an already statement-bearing outer arm
@@ -634,6 +653,9 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 				h.walk(&e.Arguments[i])
 			}
 			hoisted = h.hoisted
+			if !cand.valued && !statement {
+				return hoisted, false
+			}
 			stmts, tail, ok := in.expand(e, cand, scope, true)
 			if !ok || (!statement && containsBlock(tail)) || !in.accept(e, cand) {
 				return hoisted, false
@@ -1083,11 +1105,28 @@ func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 	})
 }
 
-// collectDeclaredTypes gathers the declared type of every parameter and
-// annotated local in a syntax tree, by name (Oak forbids shadowing, so a
-// name declares once per function). A variadic parameter is left out: the
-// body sees it as a slice of its spelled element type.
+// collectDeclaredTypes gathers the declared type of every name a syntax
+// tree binds, by name. Oak forbids shadowing, so a name is declared once
+// in a scope, but not once in a function: sibling blocks, match arms and
+// loop bodies may reuse a name (docs/spec/10-syntax.md section 4c), a
+// declaration may follow a block that used the name, and a function
+// literal has parameters of its own. The map is read by name alone, so a
+// name has a type in it only when every declaration of the name spells
+// that type. Every other name the tree binds is held with no type (nil):
+// a name two declarations type differently, a pattern binding, an
+// unannotated local, an untyped parameter of a function literal, and a
+// variadic parameter, which the body sees as a slice of its spelled
+// element type.
 func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
+	declare := func(name *ast.Identifier, typ ast.Expression) {
+		if name == nil {
+			return
+		}
+		if earlier, declared := into[name.Value]; declared && (earlier == nil || typ == nil || earlier.String() != typ.String()) {
+			typ = nil
+		}
+		into[name.Value] = typ
+	}
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
@@ -1095,12 +1134,18 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 			collectDeclaredTypes(reflect.ValueOf(n.Body), into)
 			return false
 		case *ast.FunctionParameter:
-			if n.Name != nil && n.Type != nil && !n.Variadic {
-				into[n.Name.Value] = n.Type
+			if n.Variadic {
+				declare(n.Name, nil)
+			} else {
+				declare(n.Name, n.Type)
 			}
 		case *ast.VariableDeclaration:
-			if n.Name != nil && n.Type != nil {
-				into[n.Name.Value] = n.Type
+			declare(n.Name, n.Type)
+		case *ast.BindingPattern:
+			declare(n.Name, nil)
+		case *ast.FunctionLiteral:
+			for _, arg := range n.Arguments {
+				declare(arg, nil)
 			}
 		}
 		return true
@@ -1113,6 +1158,10 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 // independent check of the expanded body must still see the representation
 // and refinements the callee uses. Other scalar arguments retain a typed
 // temporary, and aggregate arguments that cannot substitute retain the call.
+// A name the caller declares in more than one scope has the parameter's
+// spelling only when every declaration of it does (collectDeclaredTypes):
+// an assignable `y: u32` substituted for a u64 parameter, because another
+// block declares a u64 `y`, would compute the callee's `v + v` in 32 bits.
 func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expression) bool {
 	declared, known := scope.types[name]
 	if !known {
