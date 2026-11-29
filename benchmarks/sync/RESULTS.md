@@ -81,6 +81,14 @@ refutes that choice, and it should be repeated on a quiet machine (with
 threads pinned to performance cores, where the line size is the one that
 matters).
 
+**Later samples (2026-11-29).** Twelve runs of each row on the same machine
+under heavier load, taken while measuring the rings' cursor
+(`benchmarks/rings/RESULTS.md`, "SPSC cursor line size"): 64 bytes apart
+1.21 minimum, 2.27 median, 7.48 maximum; 128 bytes apart 1.21 minimum, 1.36
+median, 1.82 maximum. The minimums are still equal; the median and the
+spread are not. Together with the ring measurement this supports the
+128-byte choice on this machine.
+
 ## Reading the tables
 
 - **Uncontended** (1 thread, `work = 0`): lock and unlock together cost

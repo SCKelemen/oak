@@ -78,6 +78,13 @@ type Options struct {
 	// needs V, and units compress under C (docs/spec/94-assembler.md §9).
 	// Empty means the target's default processor.
 	CPU string
+	// LockedAtomicsAccepted records that the C build defines
+	// OAK_ATOMIC_ACCEPT_LOCKED, the default profile's audited opt-out from
+	// lock-free admission (docs/spec/65-machine-memory.md §6): the located
+	// refusal of atomics on a RISC-V processor without the A extension
+	// (CodeAtomicExtension) is then lifted too. The strict profile has no
+	// opt-out and ignores it.
+	LockedAtomicsAccepted bool
 	// NativeBodies runs the native backend over ordinary Oak functions
 	// (nativegen): every function in its subset is lowered to a checked,
 	// verified asm function and realized like an asm unit; the rest keep
@@ -300,6 +307,21 @@ func New() Compilation {
 func (comp Compilation) WithCPU(cpu string) Compilation {
 	comp.options.CPU = cpu
 	return comp
+}
+
+// WithLockedAtomicsAccepted returns a compilation whose C build defines
+// OAK_ATOMIC_ACCEPT_LOCKED (Options.LockedAtomicsAccepted).
+func (comp Compilation) WithLockedAtomicsAccepted(accepted bool) Compilation {
+	comp.options.LockedAtomicsAccepted = accepted
+	return comp
+}
+
+// checkAtomicAdmission is the located form of the generated C's lock-free
+// assertion for the case Oak can decide: a RISC-V processor without the A
+// extension (atomic_extension.go).
+func (comp Compilation) checkAtomicAdmission(generator *codegen.CodeGenerator, sourcePath string) error {
+	accepted := comp.options.LockedAtomicsAccepted && comp.options.Profile != "strict"
+	return checkAtomicExtension(generator.AtomicCells(), sourcePath, comp.options.Target, comp.options.CPU, accepted)
 }
 
 // WithSource returns a compilation using path/text as its source.
@@ -924,7 +946,14 @@ func (comp Compilation) EmitC() Stage[string] {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
-		return generator.Generate(lowered.Root, lowered.Model.TypeChecker)
+		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
+		if err != nil {
+			return "", err
+		}
+		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
+			return "", err
+		}
+		return code, nil
 	})
 }
 
@@ -983,6 +1012,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
+			return NativeOutput{}, err
+		}
+		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return NativeOutput{}, err
 		}
 		if len(lowered.Model.AsmFunctions) == 0 {

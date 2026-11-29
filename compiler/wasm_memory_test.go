@@ -136,7 +136,7 @@ Hits: literals = { "aaa", "aaaa", "aaab", "aba", "bab", "abc", "abcd", "abx", "a
 	runStorageModule(t, source, `
 const pats=["aaa","aaaa","aaab","aba","bab","abc","abcd","abx","aaaba"];
 const heap=new Uint8Array(e.memory.buffer), data=new TextEncoder();
-for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
+for(const n of [0,1,2,3,15,16,17,18,19,31,32,33,34,47,48,49,50,63,64,65,66,67,127,128,129,130]) {
   for(const pos of [0,14,15,16,30,31,32,46,47,48,62,63,64]) {
     const txt=("z".repeat(pos)+"aaaaababcabcdaba".repeat(9)+"abc").slice(0,n);
     const at=heap.length-txt.length;
@@ -245,7 +245,7 @@ for(const total of [0,1,8,16,17,33,256]) {
       if(e.literals_teddy_find_from(at,n,start,...args)!==first) throw Error("binary tail find "+[total,n,start]);
     }
   }
-  for(const n of [0,1,2,3,4,15,16,17,63,64,65,66,67,128,129,130]) {
+  for(const n of [0,1,2,3,4,15,16,17,18,19,31,32,33,34,49,50,63,64,65,66,67,128,129,130]) {
     const at=bytes.length-n;
     bytes.fill(0xcc,at);
     check(n,at);
@@ -262,6 +262,23 @@ for(const total of [0,1,8,16,17,33,256]) {
         bytes[at+n-1]^=255;
         check(n,at);
       }
+    }
+  }
+  // Place a three-byte literal in each complete prefix of the final
+  // window. With 17 bytes its last valid start is handled by the scalar loop.
+  if(total===17) {
+    for(const [start,n] of [[0,16],[0,17],[16,32],[16,33]]) {
+      const at=bytes.length-n;
+      for(let pos=start;pos+3<=n;pos++) {
+        bytes.fill(0xcc,at);
+        bytes.set(pats[0],at+pos);
+        check(n,at);
+        bytes[at+pos+2]^=1;
+        check(n,at);
+      }
+      bytes.fill(0xcc,at);
+      bytes.set(pats[0].slice(0,2),bytes.length-2);
+      check(n,at);
     }
   }
 }

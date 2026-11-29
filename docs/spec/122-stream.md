@@ -100,9 +100,8 @@ pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer
 A reader is a position in a byte view; a writer is a length in a byte
 span. Each is one `u32` the caller owns, held in a one-element span, zero
 at the start. The storage is named on every call, so no state holds a
-borrow. A one-element span of a scalar is also what a function literal may
-capture (`60-effects-allocation.md` §11), which is why the state is not a
-record.
+borrow. A callback can capture this scalar span or a span of named plain-data
+records such as `streamsim.StreamSim` (`60-effects-allocation.md` §11).
 
 - **Meaning.** `read` copies `n = min(len(dst), len(src) - position)` bytes
   of `src` from `position` into `dst[0:n]` and adds `n` to the position.
@@ -118,14 +117,14 @@ record.
   above; the state word is the only other store. No allocation, no copy
   beyond the `n` bytes, no retained borrow.
 - **Effects.** None.
-- **Cost.** `O(n)` time, constant auxiliary storage, one subslice check
-  per `read`. `read`'s loop is bounded by the shorter of two lengths, which
-  lets the C compiler remove its per-byte index checks; `write`'s loop
-  keeps one check per byte (§7).
+- **Cost.** `O(n)` time and constant auxiliary storage. Each operation forms
+  one checked window and copies up to the shorter of the two lengths.
+  Both byte accesses compile to direct indexing in the emitted C (§7).
 - **Determinism.** A function of its arguments.
 - **Concurrency.** Single caller; the spans are exclusive borrows.
-- **Security.** Lengths are `u32`; the destination index of `write` is
-  formed in `u64`, so no index wraps. No side-channel claim.
+- **Security.** The cursor must fit the backing storage. The window bounds
+  the copy count by the remaining capacity, so advancing the cursor fits
+  in `u32`. No side-channel claim.
 
 ### 3.1 Reading a length-delimited region
 
@@ -359,6 +358,13 @@ that reports it, which is host-boundary work (`90-backend.md` §2a) this
 chapter does not do. Neither
 realization returns `Blocked` or `Canceled` today.
 
+For a test that needs a stop on a particular call, `testing/iotest` accepts
+a caller-owned array of transfers. A test can script `Blocked`, `Canceled`,
+or an error together with a byte count, then check which bytes reached the
+consumer before retrying. Both this package and the tape-driven simulator
+can pass their local state to `read_full` and `write_all` through callbacks.
+[Scripted byte-stream tests](110-testing.md#scripted-byte-streams)
+
 ## 6. Substitution
 
 A consumer written against `Transfer` observes the same things from every
@@ -393,11 +399,12 @@ no dynamic dispatch from a static constraint):
   the `write_all` clone inlined the literal, `write` and the machine into
   one function with no call in the loop; the `read_full` clone kept one
   direct call to `stream.read` per request.
-- `read`'s kernel has no per-byte check: 64-byte vector blocks, 8-byte
-  steps and a byte tail, after two assertions on the state word and one
-  subslice check per call. `write`'s kernel is 64-byte vector blocks and a
-  byte tail that keeps one index check per byte, the shape of
-  `bytes.copy_into`'s loop.
+- `read` and `write` use the same bounded copy loop. The C emitter proves
+  both byte indices in range. With Apple Clang 21 at `-O2`, the standalone
+  writer checks its cursor and window before copying in 64-byte vector
+  blocks, 8-byte steps, and a scalar tail. The earlier offset-indexed
+  writer emitted a checked store per byte in C. This Clang version already
+  hoisted its check outside the loop.
 - The contract is not free and is not the same code as `bytes.copy_into`:
   each request pays the two assertions, the `min`, the store of the state
   word, and the machine's status selection, and `bytes.copy_into` has a
@@ -414,12 +421,6 @@ no dynamic dispatch from a static constraint):
 
 ## 8. Not provided, and proposed
 
-- **Record state for the in-memory realization.** A function literal
-  captures spans of scalars only, so `[*]Reader` could not be captured and
-  the helpers could not be specialized over it. Proposal: admit spans and
-  views of plain-data records as captures; the simulated realization's
-  `[*]StreamSim` and `[*]TestChoices` need the same before `read_full` can
-  be called over `streamsim` with a literal rather than the §4.1 loop.
 - **A named interface.** `Reader` and `Writer` as interface constraints
   need method requirements callable in a generic body, which the bootstrap
   checker does not support (`20-types.md` §8).
@@ -435,11 +436,6 @@ no dynamic dispatch from a static constraint):
   loader checks nothing, so a realization outside the library is held to
   no surface. Proposal: a signature (`83-modules.md` §6.3) exported by a
   contract package and checked against the selected realization at load.
-- **A check-free `write` kernel.** `read` copies from a subslice view, so
-  its loop bound implies both index checks. The same shape for `write`
-  needs a writable window of `dst`; the kernel and its proof over the
-  window's write-back are not done, and `write` keeps one index check per
-  byte.
 - **`Blocked` and `Canceled` realizations**, a simulated short-write fault
   for the `io` port (`120-io.md` §3), and network streams: `net/stream`
   returns `Result[u32, status.Code]`, in which a zero count is the end of
@@ -466,7 +462,16 @@ no dynamic dispatch from a static constraint):
   the exact prefix (interpreted), and the same property runs compiled
   under `oak test` for 200 tapes (`host_capabilities_cli_test.go`,
   `PropertyStreamTransfersKeepPrefix`). A test pins that the specialized
-  clones carry no function pointer.
+  clones carry no function pointer. The in-memory writer also runs against
+  unaligned, exact-fit, short, empty and already-full windows. Every case
+  checks the cursor, status and surrounding bytes. To replay the public
+  examples from the repository root, use the same seed across these runs.
+
+  ```sh
+  oak test --sanitize --run '^(Test|Property)StreamWrite' --seed 42 examples/io/streamcopy/tests
+  oak test --sim '^SimStreamWriteChunks$' --seed 42 --runs 500 examples/io/streamcopy/tests
+  oak test --sanitize --fuzz '^FuzzStreamWriteWindow$' --seed 42 --runs 1000 examples/io/streamcopy/tests
+  ```
 - **Modeled:** `spec/lean/Oak/Stdlib/StreamExtracted.lean` is generated
   from the checked package and held by the extraction drift test. It
   contains the transfers, the in-memory `read` and `write`, both machines,
@@ -475,12 +480,11 @@ no dynamic dispatch from a static constraint):
   request; a sink that takes nothing and one that takes everything). The
   helpers take function values, so they are extracted per bound operation,
   not as templates, and not over the in-memory realization, whose literal
-  lifts to a name that is not a Lean identifier. `read_full` requests its
-  window as a slice expression (`dst[p.done:p.goal]`) because the
-  extraction writes slice windows back into their owner
-  (`95-extraction.md` §2); a writable window bound with `subslice` is
-  extracted as a copy whose writes are dropped, which is a defect of the
-  extraction and not a modeling choice the chapter relies on.
+  lifts to a name that is not a Lean identifier. The extracted `write`
+  reassembles the destination prefix and the updated writable window after
+  `copy_prefix` returns.
+  See §2 of `95-extraction.md` for span write-back.
+
 - **Proved:** `spec/lean/Oak/Stdlib/StreamLaws.lean`, over the extraction,
   with no `sorry` and no added axiom. The progress machine: `advance_eq`
   (closed form), `advance_within` (the exact prefix, without wrapping),

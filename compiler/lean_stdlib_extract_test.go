@@ -253,6 +253,7 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 	// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
 	// packages"). The packages keep their import(testing) line when
 	// flattened, so the extraction closes over the choice-tape draws.
+	{name: "testing/iotest", file: "IOTestExtracted.lean", namespace: "Oak.Stdlib.IOTest", deps: []string{"bytes", "stream"}},
 	{name: "testing/property", file: "TestingPropertyExtracted.lean", namespace: "Oak.Stdlib.TestingProperty", deps: []string{"sort"}, rootsFile: "testing/property.oak", excludeRoots: []string{"classify"}},
 }
 
@@ -266,8 +267,9 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 //
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
 var leanDepRenames = map[string]map[string][]string{
-	"crdt":  {"bytes": {"order"}},
-	"bufio": {"stream": {"advance", "write"}},
+	"crdt":           {"bytes": {"order"}},
+	"bufio":          {"stream": {"advance", "write"}},
+	"testing/iotest": {"stream": {"read", "write"}},
 }
 
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {

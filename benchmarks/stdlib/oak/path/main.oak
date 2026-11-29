@@ -1,0 +1,6 @@
+package main
+import("path")
+
+pub local_name: (name: []u8): Bool = path.path_is_local(name)
+pub fs_name: (name: []u8): Bool = path.path_valid_fs_name(name)
+main: (): i32 = 0

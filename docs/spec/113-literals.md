@@ -72,26 +72,36 @@ combination of their literals' nibbles, and verification runs through
 every literal in the bucket; with two literals per bucket the prefilter
 keeps its selectivity and a candidate lane verifies against two.
 
-**Kernel.** Each 64-byte step tests four 16-byte blocks. At each lane,
+**Kernel.** Each vector covers sixteen possible starts. At each lane,
 the scanner looks up the low and high nibbles of three consecutive bytes.
 A bit survives the AND of those six lookups when all three bytes are
 possible in the same bucket. Only matching buckets need full comparisons.
 
 For `count`, the outer loop walks the groups of sixteen literals. It loads
-each group's six tables once and scans the bulk input with those tables,
-reusing the candidate masks for verification. Each literal belongs to one
+each group's six tables once. Each 16-byte block is classified and its
+flagged lanes are verified before the next block is loaded. Each literal belongs to one
 group. `grouped_kernel_eq_scalar` proves that the bulk passes and the shared
 tail count all occurrences, including overlaps between groups. The bulk
-ends at the largest multiple of 64 that leaves the two lookahead bytes,
+ends at the largest multiple of 16 that leaves the two lookahead bytes,
 or zero for an input shorter than two bytes. `bulk_step_iff` proves that
 the SIMD loop guard selects exactly the aligned offsets below this cutoff.
-`bulk_tail_bounds` bounds the remaining scalar work in 32-bit arithmetic.
+`bulk_tail_bounds` proves that at most 17 bytes remain.
+
+When 16 or 17 bytes remain, one final SIMD load covers 14 possible starts.
+The scanner computes all three lookup masks from those same bytes and
+shifts the second and third masks into alignment. A table lookup one lane
+past the end returns zero, so the last two lanes cannot produce candidates.
+`bit_windowMask` and `window_eq_total` prove that verifying the resulting
+candidates counts exactly the occurrences at the first 14 positions.
+`window_remaining` proves that the advance leaves two or three bytes for
+every supported 32-bit input length. Only the three-byte remainder has a
+possible start. For shorter windows the scalar loop checks at most 13 starts.
 
 For `find_from`, the outer loop advances through the input so it can stop
-at the earliest match. A single group reuses its masks directly. With
+at the earliest match. Each 64-byte step tests four blocks. A single group reuses its masks directly. With
 multiple groups, each positive step verifies the candidates by group.
-In the remaining sixty-five bytes or fewer, a single literal is compared
-directly. For larger sets the scanner tests the same tables one position
+The scalar tail for `find_from` covers at most 65 bytes.
+A single literal is compared directly. For larger sets the scanner tests the same tables one position
 at a time. A group must admit all three prefix bytes in a common bucket
 before the scanner compares complete literals.
 
@@ -124,9 +134,9 @@ test `(cand & bucket_bit(j)) != 0` on the stored masks is exactly
 has three bytes left to read and its group has a nonzero mask.
 `spec/lean/Oak/TeddyCount.lean` models the stepping: a
 block's verified count is the occurrence count at each of its sixteen
-positions (`block_eq_total`, from `exact`), a step is four blocks, and
-`k` steps plus the tail over `[64 k, n)` are the occurrences over `[0, n)`
-for any `k` with `64 k ≤ n` (`kernel_eq_total`) — the guard's choice
+positions (`block_eq_total`, from `exact`), and
+`k` steps plus the tail over `[16 k, n)` are the occurrences over `[0, n)`
+for any `k` with `16 k ≤ n` (`kernel_eq_total`) — the guard's choice
 included. `spec/lean/Oak/TeddyStream.lean` states the streaming
 contract: a feed counts the occurrences *ending* in its chunk, the feeds
 of two adjacent chunks count what one feed of their union counts

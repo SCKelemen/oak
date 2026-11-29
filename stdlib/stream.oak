@@ -42,6 +42,17 @@ pub is_ready: (status: Status): Bool = status ? | .Ready => true | .End => false
 // in a one-element span, and each call names its storage, so no state
 // holds a borrow and a zeroed u32 is the start of either.
 
+// The loop bound proves both indices valid for each byte.
+copy_prefix: (dst: [*]u8, src: []u8): u32 {
+  n: u32 = len(dst) < len(src) ? len(dst) | len(src)
+  i: u32 = 0
+  while i < n {
+    dst[i] = src[i]
+    i = i + u32(1)
+  }
+  n
+}
+
 // read copies the next min(len(dst), unread) bytes of src into the front of
 // dst and advances the position by that count. The status is Ready when the
 // whole request was met and End when the view ran out first, so the last
@@ -51,15 +62,8 @@ pub read: (position: [*]u32, src: []u8, dst: [*]u8): Transfer {
   assert(len(position) == u32(1))
   assert(position[0] <= len(src))
   at: u32 = position[0]
-  // One checked subslice, then a loop bounded by the shorter length: both
-  // index checks are implied by the loop bound.
   unread: []u8 = subslice(src, at, len(src) - at)
-  n: u32 = len(dst) < len(unread) ? len(dst) | len(unread)
-  i: u32 = 0
-  while i < n {
-    dst[i] = unread[i]
-    i = i + u32(1)
-  }
+  n: u32 = copy_prefix(dst, unread)
   position[0] = at + n
   n == len(dst) ? ready(n) | ended(n)
 }
@@ -72,15 +76,8 @@ pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer {
   assert(len(length) == u32(1))
   assert(length[0] <= len(dst))
   at: u32 = length[0]
-  free: u32 = len(dst) - at
-  n: u32 = len(src) < free ? len(src) | free
-  // The destination index is formed in u64, where at + i cannot wrap.
-  base: u64 = u64(at)
-  i: u32 = 0
-  while i < n {
-    dst[base + u64(i)] = src[i]
-    i = i + u32(1)
-  }
+  tail: [*]u8 = dst[at:len(dst)]
+  n: u32 = copy_prefix(tail, src)
   length[0] = at + n
   n == len(src) ? ready(n) | ended(n)
 }

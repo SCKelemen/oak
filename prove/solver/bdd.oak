@@ -1376,7 +1376,10 @@ select_bits: (l: Layout, mem: [*]u32, p: []u32, key: u32, idx: Index, w: u32): B
 // blast_term computes term t's bits from its operands' (already blasted,
 // the table is in dependency order); false when the term is unsupported.
 blast_term: (l: Layout, mem: [*]u32, p: []u32, t: u32): Bool {
-  kind: u32 = term_kind(p, t)
+  blast_term_kind(l, mem, p, t, term_kind(p, t))
+}
+
+blast_term_kind: (l: Layout, mem: [*]u32, p: []u32, t: u32, kind: u32): Bool {
   w: u32 = term_width(p, t)
   ok: Bool = true
   out: Bits

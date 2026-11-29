@@ -17,6 +17,7 @@ import (
 
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
@@ -38,7 +39,10 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(stage)
+	// Recorded as scratch: a signal that finds the build in its own code,
+	// between the compile and the end of the delivery, ends the process
+	// without returning from here (internal/childproc).
+	defer childproc.Scratch(stage)()
 	staged := filepath.Join(stage, stagedName(binary))
 	cached, err := compileStaged(stdout, stderr, tgt, drv, code, object, inputs, staged)
 	if err != nil {

@@ -89,7 +89,20 @@ class tracked by Oak's machine contract.
 
 This deliberately gives the privileged OS profile a simple, reviewable ordering
 rule. A future weaker RCpc source operation can be added explicitly if there is
-a demonstrated performance need and a separate semantic contract.
+a demonstrated performance need and a separate semantic contract (§3b records
+what that contract would have to say, and what the stronger rule costs).
+
+The rule holds for every AArch64 build, not only the baseline one. A C
+compiler implements a C11 acquire load as `LDAPR` whenever the processor it
+compiles for has FEAT_LRCPC, so the C backend does not ask for a C11 acquire
+load on AArch64: the atomics prelude defines `OAK_ORDER_LOAD_ACQUIRE` as
+`memory_order_seq_cst` under `__aarch64__`, and a seq-cst load is `LDAR` on
+every AArch64 processor. This is the same mechanism, for the same reason, as
+the RISC-V mapping of `69-riscv-memory-refinement.md` §2. The other three
+acquire macros keep their C11 orders on AArch64: an acquiring
+read-modify-write or compare-exchange is `LDAXR` or an LSE `A` form, both in
+the RCsc acquire class (`Oak.AArch64Memory.exclusiveProvided`,
+`lseProvided`). §3a is the gate.
 
 ## 3. Baseline ARMv8-A scalar mapping
 
@@ -119,6 +132,145 @@ The gate rejects `LDAPR` for Oak acquire/seq-cst loads.
 Sequential consistency is **not** reduced to one local instruction property.
 The global SC relation and read-visibility constraints remain those of chapter
 68; the table above records only the target's local operation component.
+
+## 3a. Processors with FEAT_LRCPC, and the build path
+
+`-march=armv8-a` has no `LDAPR`, so the baseline gate of §3 cannot fail on
+it. The instruction exists from Armv8.3-A (FEAT_LRCPC; FEAT_LRCPC2 adds the
+offset form `LDAPUR` at Armv8.4-A), and a C compiler chooses it for a C11
+acquire load on every processor that has it. That includes the processor a
+default build compiles for on Apple silicon: `oak build` passes no `-mcpu`
+for a hosted target, and Apple clang's default for `arm64-apple-darwin` is
+`apple-m1`. Before the mapping of §2, these builds contained `LDAPR` for
+every Oak acquire load:
+
+| Build | acquire load before | now |
+| --- | --- | --- |
+| `darwin/arm64`, default and `--opt 0`…`3` | `ldapr` | `ldar` |
+| `darwin/arm64 --native`: bodies Oak's emitter lowers | `ldar` | `ldar` |
+| `darwin/arm64 --native`: bodies left to the C backend | `ldapr` | `ldar` |
+| `freestanding/arm64 --cpu apple_m1` | `ldapr`, `ldapur` | `ldar` |
+| `freestanding/arm64 --cpu cortex_a76`, `neoverse_n1` | `ldapr` | `ldar` |
+| `freestanding/arm64`, `linux/arm64` (generic processor) | `ldar` | `ldar` |
+
+Oak's own emitter never selected `LDAPR` (`65-machine-memory.md` §7a); the
+instruction was the C compiler's choice in every row.
+
+Two gates cover these builds:
+
+- `TestAArch64AcquireLoadIsLDAROnRCPCProcessors`
+  (`codegen/aarch64_memory_refinement_test.go`) compiles the Oak-generated
+  C of §3 for `-mcpu=apple-m1`, `-mcpu=cortex-a76`, `-mcpu=neoverse-n1`,
+  `-march=armv8.3-a+rcpc` and `-march=armv8.4-a`. No function of the unit
+  may contain `ldapr` or `ldapur` in any width; the acquire and seq-cst
+  loads must be `ldar`, the relaxed load `ldr`, the release stores `stlr`,
+  and the acquiring read-modify-writes and compare-exchanges `ldaddal` and
+  `casal`.
+- `TestBuildAArch64AcquireLoadsAreLDAR` (`aarch64_acquire_gate_cli_test.go`)
+  runs `oak build` itself on a program that uses the builtins, the `atomic`
+  namespace, the SPSC ring and `sync`: on an AArch64 host the default build,
+  `--opt 0`, `2`, `3` and `--native`; on any host `freestanding/arm64` at
+  the default processor and with `--cpu apple_m1`, `cortex_a76` and
+  `neoverse_n1`. It reads the instruction words of the executable sections
+  of what was built (Mach-O or ELF) and fails if any is in the `LDAPR` or
+  `LDAPUR` encoding class. It needs no disassembler. The program's cells
+  are really shared, so the loads cannot be optimized away: a C driver in a
+  separately compiled object, linked through the manifest's `link` line,
+  owns the storage and runs the exported Oak functions on two threads (an
+  SPSC transfer, a counter under a `sync` mutex, a once, each load order on
+  a plain cell), and the host rows run the result. An executable is
+  dead-stripped at link, and a program that only called its own functions
+  on its own locals was once reduced to a `main` with no ordered load. The
+  gate therefore also requires at least ten ordered loads per build (the
+  count in the program's source), every exported function present as a
+  symbol, and exactly one `LDAR` in each function whose body is one acquire
+  or seq-cst load, one of which `main` does not reach, so that under
+  `--native` the gate holds a body the C backend keeps as well as the ones
+  Oak's emitter lowers.
+
+What these gates do not cover: a compiler named through `OAK_CC` is the
+user's, and Oak passes it no processor; the mapping of §2 still applies,
+because it is in the emitted C, but the gates do not run that compiler. A
+hand-written `.oakasm` unit may spell `ldapr` itself (`94-assembler.md`
+admits the mnemonic), and the semantic verifier decides the value such a
+unit loads, not its ordering (`65-machine-memory.md` §7); such a unit is not
+an Oak acquire load, and its author owns its ordering. The FEAT_LRCPC3
+forms of Armv8.9-A are not in either gate's list.
+
+## 3b. Cost of `LDAR`, and what admitting `LDAPR` would require
+
+**Cost.** Measured on an Apple M4 Max (macOS 26.3, Apple clang 21.0.0,
+`-O2`), with the machine heavily loaded by other work (load average 250–275
+on 16 cores, cores not pinned), so minimums are the meaningful figure and
+medians mostly measure preemption. Both variants are the same emitted C; the
+`ldapr` variant redefines `OAK_ORDER_LOAD_ACQUIRE` as `memory_order_acquire`.
+Runs are interleaved.
+
+| Workload | `ldar` min (median) | `ldapr` min (median) |
+| --- | ---: | ---: |
+| loop of acquire loads of one cell, ns per load, 12 runs of 5·10⁷ | 0.349 (0.391) | 0.349 (0.392) |
+| release store to one cell then acquire load of another, ns per pair, 12 runs | 0.349 (0.390) | 0.349 (0.381) |
+| acquire loads against a thread storing to the cell, ns per load, 12 runs | 0.588 (1.319) | 0.541 (1.340) |
+| SPSC ring, 1 producer and 1 consumer, ns per item, 240 transfers of 4·10⁵ | 2.703 (8.217) | 2.708 (9.008) |
+
+The `sync` benchmark (`benchmarks/sync`, 4·10⁵ operations, 1 to 32 threads,
+five interleaved runs) gave no usable signal under this load: the ratio of
+the two variants' minimums ranged from 0.14 to 1.80 across its 35 rows, in
+both directions. None is expected there: the lock, unlock, acquire and
+release fast paths of `sync` are read-modify-writes, which are the same
+instructions in both variants.
+
+No difference is visible on this processor: the minimums agree to within a
+percent where the thread does not share the line, and the medians cross.
+This is one microarchitecture. A core that drains its store buffer before an
+`LDAR` that follows an `STLR` would show a cost in the second row; no such
+core was available, and the figure for one must be measured before anything
+is concluded about it.
+
+**What admitting `LDAPR` would require.** `LDAPR` differs from `LDAR` in one
+ordering: Arm's model orders a release store before a later acquire load of
+the same thread (`[L]; po; [A]` in `bob`) only when the load is `LDAR`.
+`Oak.AArch64WeakMemory.OrderedBefore.bobReleaseAcquire` is that edge. An
+`LDAPR` keeps the other acquire edge (`bobAfterAcquire`: the load is ordered
+before the thread's later accesses), so:
+
+- `message_passing` and `message_passing_forbids_stale_payload` do not use
+  the lost edge and would hold for an `LDAPR` acquire load.
+- `seqCst_store_buffering_forbidden` uses it. It would remain a theorem
+  about seq-cst loads, which stay `LDAR`, and would no longer apply to
+  release/acquire pairs.
+- In `Oak.AArch64Memory`, `requiredLoad .acquire` would have to drop
+  `rcscAcquire`, `baselineLoad` would need a second admitted instruction
+  for acquire, and `baseline_load_profile_valid` and
+  `Oak.AArch64WeakMemory.oak_release_acquire_pair_is_stlr_ldar` would be
+  restated and re-proved.
+  `ldapr_does_not_satisfy_oak_acquire` would stay true and stop being the
+  profile's rule.
+- The RISC-V chapter makes the same choice for the same reason, so its §2
+  mapping and `Oak.RiscVMemory`'s `c11_acquire_load_is_rcpc` family would
+  be revisited together, or the two architectures would give acquire
+  different strength.
+
+The guarantee a program would lose is this profile's, not the language
+model's: chapters 66–68 forbid the store-buffering outcome only for seq-cst
+operations, and this chapter adds that a release store followed in the same
+thread by an acquire load of another cell is also ordered. A program that
+uses release/acquire in a Dekker-shaped handshake (store my flag, then load
+yours) is correct under this profile and would not be under `LDAPR`.
+
+In the standard library, by inspection and not by proof: the SPSC ring has
+the shape (release `tail`, later acquire `head`, and the reverse on the
+other side), where the weaker outcome is a stale index — a push reporting
+full or a pop reporting empty once more than necessary — and no payload
+access is authorized by it. `sync`'s waiter handshakes go through
+read-modify-writes of one state word, which are in the RCsc class with or
+without `LDAPR`. That inspection would have to become a stated requirement
+per structure before the instruction were admitted.
+
+The specified way to recover the instruction, if a measurement on some
+processor justifies it, is the one §2 names: a separate source operation
+with RCpc semantics and its own contract, selected by the program, not a
+change to what `acquire` means.
 
 ## 4. Baseline RMW and compare-exchange
 
@@ -636,7 +788,12 @@ AArch64 Memory Refinement
 job. It:
 
 1. requires Clang AArch64 freestanding cross-target support;
-2. runs the Oak source -> C -> AArch64 assembly checks;
+2. runs the Oak source -> C -> AArch64 assembly checks, for the baseline and
+   LSE profiles and for the processors with FEAT_LRCPC (§3a);
+2a. runs `oak build` for `freestanding/arm64` at each of those processors
+   and scans the built objects for the RCpc load encodings (§3a; the host
+   rows of that gate run on AArch64 development machines, since this job's
+   runner is x86-64);
 3. runs Oak's language-level memory-model litmus outcomes;
 4. builds pinned Herdtools7 and runs the matching assembly cases against the
    official Arm CAT model from the same pinned checkout;
