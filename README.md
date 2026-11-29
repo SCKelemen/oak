@@ -223,8 +223,9 @@ surface. The implemented core currently uses `Option[T]`; the architecture's
 
 Current areas include:
 
-- Explicit-storage bytes, endian codecs, bitsets, buffers, array lists,
-  collections, concurrent rings, arenas, and slabs.
+- The core `Ordering` type and three-way comparison, explicit-storage bytes,
+  endian codecs, bitsets, buffers, array lists, collections, concurrent
+  rings, arenas, and slabs.
 - Strings, Unicode, normalization, grapheme segmentation, JSON and other
   encodings, numeric text, paths, URIs, and UUIDs.
 - Math, SIMD-related operations, tensors and reductions, and hashing

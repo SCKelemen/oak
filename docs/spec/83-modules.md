@@ -546,7 +546,10 @@ point_hash: (v: Point): u64 = derive.hash
   and payload, with shift-xor steps that never overflow-trap.
 - `derive.compare` requires `(a: T, b: T): Ordering` with
   `Ordering: type = Less | Equal | Greater` in scope, and orders records
-  lexicographically by field and ADTs by variant index then payload.
+  lexicographically by field and ADTs by variant index then payload. The core
+  prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
+  standard library package, or `import(std)`, has it in scope and must not
+  declare its own; a program that imports none declares it.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —

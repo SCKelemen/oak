@@ -450,7 +450,10 @@ best = max(best, v)
 
 `cmp` and `max` are written once, generically (`20-types.md` §11.2), and
 the Bool sugar bottoms out the tower — some primitive comparison must
-exist, and everything above it is constructed evidence.
+exist, and everything above it is constructed evidence. The standard library
+supplies both: `Ordering` is a core type and `cmp.compare`, `cmp.maximum`, and
+their relatives are the `cmp` package (`84-cmp.md`), so a program that imports
+the library uses those instead of declaring its own.
 
 ## 3b. Bitwise and shift operators
 

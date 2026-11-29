@@ -62,7 +62,7 @@ Use these terms precisely:
 - `60-effects-allocation.md` — effects, arenas, slabs, handles, realtime prohibitions
 - `70-strings.md` — encoded text, validation, borrowing and representation
 - `75-standard-library.md` — standard-library architecture, package layers, API contracts, proof-directed performance, and the v1 bootstrap boundary
-- `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, ordering, and search over caller-owned views and spans
+- `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, lexicographic `Ordering`, and search over caller-owned views and spans
 - `77-bitset.md` — bounded allocation-free logical bitsets over caller-owned byte storage
 - `78-endian.md` — explicit fixed-width little- and big-endian integers over caller-owned byte storage
 - `79-buffer.md` — allocation-free contiguous byte queues and fluent value-state builders over explicit storage
@@ -70,6 +70,7 @@ Use these terms precisely:
 - `81-array-list.md` — bounded generic array lists over caller-owned storage, with atomic failures and ordered or constant-time removal
 - `82-package-semver.md` — checked public API snapshots and automatic SemVer
 - `83-modules.md` — packages, modules (`oak.mod`), imports, `pub`/`pub(opaque)` visibility, sealed imports, injective internal naming
+- `84-cmp.md` — the core `Ordering` type and the `cmp` package: three-way comparison, minimum, maximum, and clamp over machine integers, the `Ordering` algebra, and the explicit total and partial floating-point orders
 - `71-codecs.md` — phantom-typed producer/consumer codecs: formats, encodings, policies, and validation state as erased type parameters (normative design)
 - `90-backend.md` — executable lowering and C-backend requirements
 - `91-wasm.md` — experimental Core Wasm scalar profile and explicit verification boundary
