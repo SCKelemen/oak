@@ -402,10 +402,8 @@ func removeStatement(node ast.Node, target ast.Statement) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
@@ -435,10 +433,8 @@ func walkStatements(node ast.Node, visit func(ast.Statement)) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
@@ -799,10 +795,8 @@ func walkPatterns(node ast.Node, visit func(string)) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(v.Type()) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {

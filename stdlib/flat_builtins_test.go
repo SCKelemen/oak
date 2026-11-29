@@ -22,7 +22,7 @@ func TestFlatPreludeDeclaresNoFloatIntrinsicName(t *testing.T) {
 	}
 	for _, view := range []struct{ name, text string }{
 		{"the core prelude", Prelude},
-		{"the flat import(std) prelude", Source},
+		{"the flat import(std) prelude", FlatSource()},
 	} {
 		if found := floatIntrinsicDeclaration.FindAllString(view.text, -1); len(found) != 0 {
 			t.Errorf("%s declares %q: a flat min, max or abs replaces the float intrinsic for every program that imports it; keep cmp a qualified package or give the flat spelling a prefix", view.name, found)

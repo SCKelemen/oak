@@ -170,7 +170,7 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	// Declared placement (docs/spec/65-machine-memory.md): the linker
 	// section; the parser admitted only a plain section spelling.
 	if decl.Section != "" {
-		declarator = fmt.Sprintf("__attribute__((section(\"%s\"))) %s", decl.Section, declarator)
+		declarator = fmt.Sprintf("__attribute__((section(\"%s\"))) __attribute__((used)) %s", decl.Section, declarator)
 	}
 
 	if constant, isTargetConstant := cg.targetConstants[decl.Name.Value]; isTargetConstant {
