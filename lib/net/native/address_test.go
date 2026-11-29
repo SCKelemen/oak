@@ -114,6 +114,47 @@ func TestNetLookup(t *testing.T) {
 	}
 }
 
+// Match DNS results to the same family a numeric lookup would return.
+func TestNetLookupLocalFamilies(t *testing.T) {
+	mapped := netip.MustParseAddr("::ffff:127.0.0.1")
+	local := netip.MustParseAddr("::1")
+	unique := netip.MustParseAddr("fd00::1")
+	mixed := []netip.Addr{mapped, local, unique}
+	for _, tc := range []struct {
+		name     string
+		answers  []netip.Addr
+		family   uint32
+		network  string
+		capacity int
+		want     []netip.Addr
+		err      error
+	}{
+		{"all", mixed, 0, "ip", 3, []netip.Addr{mapped.Unmap(), local, unique}, nil},
+		{"mapped_as_ipv4", mixed, 4, "ip4", 1, []netip.Addr{mapped.Unmap()}, nil},
+		{"ipv6_exact_fit", mixed, 6, "ip6", 2, []netip.Addr{local, unique}, nil},
+		{"ipv6_short", mixed, 6, "ip6", 1, nil, tooLarge},
+		{"mapped_only_ipv6", mixed[:1], 6, "ip6", 0, nil, noAddress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := lookupFunc(func(_ context.Context, network, host string) ([]netip.Addr, error) {
+				if network != tc.network || host != "local.test" {
+					t.Fatal(network, host)
+				}
+				return tc.answers, nil
+			})
+			dst := [3]ipValue{{1}, {2}, {3}}
+			want := dst
+			for i, a := range tc.want {
+				want[i] = encodeIP(a)
+			}
+			n, err := lookupIP(lookup, "local.test", tc.family, dst[:tc.capacity], 1000)
+			if err != tc.err || n != len(tc.want) || dst != want {
+				t.Errorf("got %d, %v, %v; want %d, %v, %v", n, err, dst, len(tc.want), tc.err, want)
+			}
+		})
+	}
+}
+
 func TestNetResolverDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()

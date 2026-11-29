@@ -884,7 +884,7 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 // Tag and literal guards can read the scrutinee several times, or skip it
 // for a wildcard. A Boolean conditional already evaluates it exactly once.
 func (cg *CodeGenerator) captureMatchScrutinee(match *ast.MatchExpression) bool {
-	if _, _, conditional := boolMatchBranches(match); conditional {
+	if _, _, conditional := match.BoolBranches(); conditional {
 		return false
 	}
 	switch match.Scrutinee.(type) {

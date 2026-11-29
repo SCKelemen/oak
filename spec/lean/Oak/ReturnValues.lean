@@ -139,6 +139,36 @@ theorem shareReturnGuards_correct (selector : Expr) (firstPattern : Bool)
   funext v t
   cases ((v != 0) == firstPattern) <;> simp [run_gated]
 
+/-- The value of a declaration prefix stands for the bindings available
+to the chosen exit or normal tail. Each Boolean is a total discriminator
+whose value is fixed across evaluation of the prefix. -/
+def selectStableExit : List (Bool × Continuation) → Continuation → Continuation
+  | [], normal => normal
+  | (test, exit) :: rest, normal =>
+    if test then exit else selectStableExit rest normal
+
+/-- The source selects the arm, evaluates its prefix, then tests its
+guards. The rewrite tests guards first and leaves a copy of the prefix
+in each selected exit and the normal arm. -/
+def factorLocalGuards (selected : Bool) (runDecls : Trace → Outcome)
+    (normal : Continuation) (other : Trace → Outcome) :
+    List (Bool × Continuation) → Trace → Outcome
+  | [], s => if selected then bind (runDecls s) normal else other s
+  | (test, exit) :: rest, s =>
+    if selected && test then bind (runDecls s) exit
+    else factorLocalGuards selected runDecls normal other rest s
+
+theorem factorLocalGuards_correct (selected : Bool) (runDecls : Trace → Outcome)
+    (normal : Continuation) (other : Trace → Outcome)
+    (guards : List (Bool × Continuation)) (s : Trace) :
+    factorLocalGuards selected runDecls normal other guards s =
+      if selected then bind (runDecls s) (selectStableExit guards normal) else other s := by
+  induction guards with
+  | nil => rfl
+  | cons g rest ih =>
+    obtain ⟨test, exit⟩ := g
+    cases selected <;> cases test <;> simp_all [factorLocalGuards, selectStableExit]
+
 /-- The boundary continuation describes the rest of the run after the
 chosen number of iterations. A false guard runs the suffix immediately. -/
 def evalWhile (guard body : Trace → Expr) (boundary suffix : Trace → Outcome) :

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,7 @@ func TestOakCurl(t *testing.T) {
 		want string
 	}{
 		{"automatic_http", []string{clear.URL}, 0, "1/0"},
+		{"localhost", []string{"http://" + net.JoinHostPort("localhost", strconv.Itoa(clear.Listener.Addr().(*net.TCPAddr).Port))}, 0, "1/0"},
 		{"clear_h2", []string{"--http2-prior-knowledge", clear.URL}, 0, "2/0"},
 		{"tls12", []string{"--http1.1", "--tls-max", "1.2", "--cacert", cert, secure.URL}, 0, "1/12"},
 		{"negotiated_h2", []string{"--tlsv1.3", "--cacert", cert, secure.URL}, 0, "2/13"},
@@ -132,6 +134,20 @@ func TestOakCurl(t *testing.T) {
 			}
 		})
 	}
+	t.Run("ipv6_loopback", func(t *testing.T) {
+		ln, err := net.Listen("tcp6", "[::1]:0")
+		if err != nil {
+			t.Skipf("IPv6 loopback unavailable: %v", err)
+		}
+		server := &http.Server{Handler: handler}
+		done := make(chan struct{})
+		go func() { defer close(done); _ = server.Serve(ln) }()
+		defer func() { _ = server.Close(); <-done }()
+		got := run(t, bin, "-d", "local", "http://"+ln.Addr().String()+"/echo")
+		if got.code != 0 || string(got.stdout) != "POST   application/x-www-form-urlencoded\nlocal" {
+			t.Fatalf("IPv6 POST: %d %q %q", got.code, got.stdout, got.stderr)
+		}
+	})
 	t.Run("head_and_include", func(t *testing.T) {
 		for _, flag := range []string{"-I", "-i"} {
 			got := run(t, bin, flag, clear.URL+"/echo")

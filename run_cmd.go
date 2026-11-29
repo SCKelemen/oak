@@ -10,6 +10,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/target"
@@ -62,8 +63,10 @@ func newRunCommand() *clix.Command {
 // runPackage implements `oak run`: build the package through the module
 // loader (or the single file, as `oak build file.oak` does), compile the emitted C with the target's C compiler into a
 // temporary directory, execute the binary with the command's stdio and the
-// program arguments, and return its exit status. This is a development
-// convenience over trusted local source, not a sandbox.
+// program arguments, and return its exit status, or 128 plus the number of
+// the signal that ended it (docs/spec/115-tooling.md section 1, "Signals").
+// This is a development convenience over trusted local source, not a
+// sandbox.
 func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir string, programArgs []string) int {
 	tgt, err := target.FromEnv(o.target, nil)
 	if err != nil {
@@ -109,7 +112,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 1
 	}
-	defer os.RemoveAll(work)
+	defer childproc.Scratch(work)()
 	binary := filepath.Join(work, "program")
 	inputs, err := comp.LinkInputs()
 	if err != nil {
@@ -135,7 +138,17 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		program = exec.Command(emulator.Path, append(argv, programArgs...)...)
 	}
 	program.Stdin, program.Stdout, program.Stderr = stdin, stdout, stderr
-	if err := program.Run(); err != nil {
+	if err := childproc.RunForeground(program); err != nil {
+		if end, signaled := childproc.Signaled(err); signaled {
+			// A shell gives a command that a signal ended the status 128
+			// plus the signal's number and names the signal, unless the
+			// user asked for it (Ctrl-C, a pipeline whose reader left).
+			// ExitCode alone is -1, which the process would exit as 255.
+			if !end.Requested {
+				fmt.Fprintf(stderr, "oak run: the program was terminated by %s: exit status %d\n", end.Name, 128+end.Signal)
+			}
+			return 128 + end.Signal
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return exitErr.ExitCode()

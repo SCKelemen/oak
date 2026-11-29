@@ -94,6 +94,9 @@ var regexSource string
 //go:embed net.oak
 var netSource string
 
+//go:embed net/mail.oak
+var netMailSource string
+
 //go:embed net/http.oak
 var httpSource string
 
@@ -196,6 +199,30 @@ var tensorSource string
 //
 //go:embed shape.oak
 var shapeSource string
+
+// strided is a library package only (import("strided")): the strided view
+// algebra, rank 1 through 4, as plain values (named strided because view
+// is a builtin);
+// lifted from the ml tensor compiler (ml RFC 0006 item 1).
+//
+//go:embed strided.oak
+var stridedSource string
+
+// canon is a library package only (import("canon")): the canonical
+// order's rules (lane counts, tiling, split-K) with their measured
+// constants, and canonical_sum over reduce.lanes; lifted from the ml
+// tensor compiler (ml RFC 0006 item 3).
+//
+//go:embed canon.oak
+var canonSource string
+
+// kernels is a library package only (import("kernels")): the canonical
+// matvec, the wide row sum and the layer norm as kernel declarations, the
+// specification faster kernels are checked against; lifted from the ml
+// tensor compiler (ml RFC 0006 item 2).
+//
+//go:embed kernels.oak
+var kernelsSource string
 
 // grapheme: UAX #29 extended grapheme cluster segmentation over UTF-8 views
 // (stdlib/README.md); a library package and part of the flat prelude.
@@ -372,6 +399,29 @@ var pagesnativeSource string
 //
 //go:embed slab.oak
 var slabSource string
+
+// intrusive is a library package only (import("intrusive")): index-linked
+// intrusive lists, ordered trees, a chained hash set, an addressable heap
+// and a timer wheel over caller-owned hook arrays (stdlib/README.md,
+// "Intrusive containers"); the legacy prelude's slist_*/dlist_* stay as
+// they are.
+//
+//go:embed intrusive.oak
+var intrusiveBaseSource string
+
+//go:embed intrusive_list.oak
+var intrusiveListSource string
+
+//go:embed intrusive_tree.oak
+var intrusiveTreeSource string
+
+//go:embed intrusive_hash.oak
+var intrusiveHashSource string
+
+//go:embed intrusive_bulk.oak
+var intrusiveBulkSource string
+
+var intrusiveSource = intrusiveBaseSource + "\n" + intrusiveListSource + "\n" + intrusiveTreeSource + "\n" + intrusiveHashSource + "\n" + intrusiveBulkSource
 
 // rings is a library package only (import("rings")): SPSC and MPSC rings
 // over caller-owned storage as consumers of the memory model
@@ -729,14 +779,16 @@ var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulat
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
 
-// Packages are the standard library files importable as qualified package
-// views (docs/spec/83-modules.md section 9): `import("strings")` exposes the
-// declarations of strings.oak as `strings.member`. The views share the flat
-// bootstrap prelude, which the loader splices in alongside them.
+// Packages are the standard library files importable as qualified packages
+// (docs/spec/83-modules.md section 9): `import("strings")` exposes the
+// exported declarations of strings.oak as `strings.member` and binds nothing
+// else in the importer. The packages build on the core prelude (Prelude),
+// which the loader splices in alongside them.
 var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
 	"net":                  netSource,
+	"net/mail":             netMailSource,
 	"net/http":             httpSource,
 	"net/grpc":             grpcSource,
 	"net/tcp":              tcpSource,
@@ -777,6 +829,9 @@ var Packages = map[string]string{
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
 	"shape":           shapeSource,
+	"strided":         stridedSource,
+	"canon":           canonSource,
+	"kernels":         kernelsSource,
 	"grapheme":        graphemeSource,
 	"normalize":       normalizeSource,
 	"float":           floatSource,
@@ -809,8 +864,10 @@ var Packages = map[string]string{
 	"sync":            syncSource,
 	"syncnative":      syncnativeSource,
 	"syncsim":         syncsimSource,
-	"objc":            objcSource,
-	"crdt":            crdtSource,
+
+	"intrusive": intrusiveSource,
+	"objc":      objcSource,
+	"crdt":      crdtSource,
 
 	"probabilistic/filters": probabilisticFiltersSource,
 
@@ -833,10 +890,27 @@ type CompatibilityName struct {
 }
 
 // CompatibilityNames are the flat spellings compiler-generated library sugar
-// may still use while the bootstrap prelude is being split into packages.
+// uses for members of packages whose own names are short: derived codecs
+// call bytes.range_fits as bytes_range_fits, and the fluent builder forms
+// `b.append_bytes(...)` and `b.append_byte(...)` name buffer's members. Only
+// compiler-generated syntax resolves through this table (compiler/stdlib.go);
+// a program never reaches a package member by a flat spelling.
 var CompatibilityNames = map[string][]CompatibilityName{
 	"bytes": {{Name: "bytes_range_fits", Member: "range_fits"}},
+	"buffer": {
+		{Name: "append_bytes", Member: "append_bytes"},
+		{Name: "append_byte", Member: "append_byte"},
+	},
 }
+
+// SugarPackages are the library packages whose exported members
+// compiler-generated sugar names by their own spelling: derived JSON codecs
+// (json), and typed text literals, derived formatting and the fluent text
+// builder (strings). Their member names carry the package's prefix
+// (`json_token`, `text_builder`), so the flat spelling the generators emit
+// is the member name. Members of every other package are reached only
+// through CompatibilityNames.
+var SugarPackages = []string{"json", "strings"}
 
 // Flatten derives the prelude spelling of one library package's text: no
 // package clause, no imports, qualified cross-references de-qualified. The
