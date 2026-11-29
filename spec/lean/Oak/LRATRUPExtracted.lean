@@ -79,16 +79,21 @@ def lrat_rup.loop3 (store : Array UInt32) (assign : Array UInt8) (status : UInt3
       let lit : UInt32 := (store.getD (start + j).toNat (0 : UInt32))
       let a : UInt8 := (assign.getD (lit / (2 : UInt32)).toNat (0 : UInt8))
       let r2 ← lrat_true_value lit fuel
-      let (status, remaining, unit) ← (if (a == r2) then (do
-          let status := LRAT_SATISFIED
-          pure (status, remaining, unit))
-        else (do
-          let (remaining, unit) ← (if ((a == LRAT_UNASSIGNED) && ((remaining == (0 : UInt32)) || (unit != lit))) then (do
+      let wanted : UInt8 := r2
+      let (status, remaining, unit) ← (if (a == LRAT_UNASSIGNED) then (do
+          let (remaining, unit) ← (if ((remaining == (0 : UInt32)) || (unit != lit)) then (do
               let remaining := (remaining + (1 : UInt32))
               let unit := lit
               pure (remaining, unit))
             else (do
               pure (remaining, unit)))
+          pure (status, remaining, unit))
+        else (do
+          let status ← (if (a == wanted) then (do
+              let status := LRAT_SATISFIED
+              pure status)
+            else (do
+              pure status))
           pure (status, remaining, unit)))
       let j := (j + (1 : UInt32))
       lrat_rup.loop3 store assign status start count remaining unit j fuel
