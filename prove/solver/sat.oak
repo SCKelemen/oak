@@ -119,6 +119,8 @@ ST_HEAP_LEN: u32 = 34
 ST_DECISIONS: u32 = 35
 ST_WATCH_VISITS: u32 = 36
 ST_BLOCK_HITS: u32 = 37
+// Input clauses with four or more literals have multiple replacement watches.
+ST_WIDE_INPUT: u32 = 38
 ST_WORDS: u32 = 40
 
 // sat_layout sizes the arena for a variable count, a clause capacity
@@ -354,6 +356,7 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
       distinct: u32 = sat_read_clause(l, mem, words, at + u32(1), n)
       ok = sat_state(l, mem, ST_STATUS) != SAT_MALFORMED
       distinct != SAT_NONE ? {
+        distinct > u32(3) ? { sat_set(l, mem, ST_WIDE_INPUT, u32(1)) } | { }
         added: u32 = sat_add_learnt(l, mem, distinct, c + u32(1))
         ok = added != SAT_NONE
         distinct == u32(0) && ok ? { sat_set(l, mem, ST_STATUS, SAT_UNSATISFIABLE) } | { }
@@ -556,6 +559,7 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
   trail_len_at: u32 = l.state_at + ST_TRAIL_LEN
   visits: u32 = sat_state(l, mem, ST_WATCH_VISITS)
   hits: u32 = sat_state(l, mem, ST_BLOCK_HITS)
+  circular: Bool = sat_state(l, mem, ST_WIDE_INPUT) != u32(0)
   while qhead < mem[trail_len_at] && conflict == SAT_NONE {
     p: u32 = mem[l.trail_at + qhead]
     qhead = qhead + u32(1)
@@ -576,10 +580,13 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         start: u32 = mem[l.starts_at + c]
         n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
-        // Resume after the last replacement. A full circuit must inspect
-        // every unwatched literal before reporting a unit or conflict.
+        // On wider input, resume after the last replacement. On input of
+        // width at most three, an original clause has at most one possible
+        // replacement. Keep a stable order in its learned clauses too:
+        // order changes the search path under a finite conflict budget.
+        // Either policy visits the whole suffix before declaring a unit.
         remaining: u32 = n - u32(2)
-        j: u32 = mem[l.remap_at + c]
+        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }
         while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
           value: u32 = mem[l.assign_at + candidate / u32(2)]

@@ -95,10 +95,13 @@ type CodeGenerator struct {
 	// (codegen/sequence.go); seqTypeofFallbacks counts those whose type had
 	// no C spelling; noSequence disables the pass inside a parenthesized
 	// block expression, where no statement position exists.
+	capturedPlaces     map[*ast.Identifier]bool
 	seqCounter         int
 	seqTypeofFallbacks int
 	noSequence         bool
 	quantifierCounter  int
+	breakTarget        *sourceLoopBreak
+	breakBarrier       int
 	// globalTypes classifies top-level bindings (static globals) the same
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
@@ -179,6 +182,10 @@ type CodeGenerator struct {
 	// statement (docs/spec/90-backend.md section 10), so C diagnostics and
 	// debuggers attribute generated code to the Oak source line.
 	lineDirectives bool
+	// absoluteLinePaths spells every #line file as an absolute path, for
+	// debug information: a debugger resolves a relative name against the
+	// directory the build ran in, not the package's (SetAbsoluteLinePaths).
+	absoluteLinePaths bool
 	// emittingBodies is set once function definitions begin: a type that
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
@@ -630,8 +637,8 @@ func (cg *CodeGenerator) escapeCString(s string) string {
 			result.WriteString("\\\"")
 		default:
 			if b < 32 || b > 126 {
-				// Non-printable or non-ASCII byte – preserve exact UTF-8 byte value
-				result.WriteString(fmt.Sprintf("\\x%02x", b))
+				// Three octal digits end the escape even when a digit follows.
+				result.WriteString(fmt.Sprintf("\\%03o", b))
 			} else {
 				result.WriteByte(b)
 			}
@@ -1255,6 +1262,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitProtocolLoweringBody(fn)
 		cg.indentLevel--
 		cg.write("}\n")
+		cg.endLineMapping()
 		cg.write("\n")
 		return
 	}
@@ -1278,6 +1286,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 
 	cg.indentLevel--
 	cg.write("}\n")
+	cg.endLineMapping()
 	cg.write("\n")
 }
 
@@ -1983,7 +1992,14 @@ func (cg *CodeGenerator) emitLen(call *ast.InvocationExpression, tc *typechecker
 	info := cg.localContainerOf(seq)
 	switch info.kind {
 	case containerOwnedArray:
-		cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		if _, local := seq.(*ast.Identifier); local {
+			cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		} else {
+			// The result is static, but the operand may call, mutate or trap.
+			cg.output.WriteString("((void)(")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(fmt.Sprintf("), %d)", info.length))
+		}
 	case containerView, containerSpan, containerString, containerBuffer:
 		cg.output.WriteString("((u32)( ")
 		cg.emitExpressionFragment(seq, tc)
@@ -3094,7 +3110,27 @@ func (cg *CodeGenerator) emitFunctionBody(body ast.Expression, tc *typechecker.T
 		cg.emitBlockStatement(block.Block, tc, true)
 		return
 	}
+	// An expression body is the return statement's line, not the line
+	// after the signature's directive.
+	cg.emitLineDirective(lineToken(body))
 	cg.emitExpression(body, tc)
+}
+
+// lineToken is the token whose line an expression starts on, for #line
+// directives: tokenOf's shapes and the literals. A zero token has no line,
+// and emitLineDirective writes nothing for it.
+func lineToken(expr ast.Expression) token.Token {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return e.Token
+	case *ast.FloatLiteral:
+		return e.Token
+	case *ast.StringLiteral:
+		return e.Token
+	case *ast.Boolean:
+		return e.Token
+	}
+	return tokenOf(expr)
 }
 
 // emitExpression emits C code for an expression (as a return statement)
@@ -3822,6 +3858,8 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 	cg.write(";\n")
 	cg.write("\n")
 	cg.write("  switch ( scrutinee.tag ) {\n")
+	cg.breakBarrier++
+	defer func() { cg.breakBarrier-- }()
 	cg.indentLevel++
 
 	for _, arm := range expr.Arms {
@@ -4275,6 +4313,12 @@ func (cg *CodeGenerator) SetLineDirectives(enabled bool) {
 	cg.lineDirectives = enabled
 }
 
+// SetAbsoluteLinePaths spells #line files as absolute paths, for debug
+// information (docs/spec/90-backend.md section 10).
+func (cg *CodeGenerator) SetAbsoluteLinePaths(enabled bool) {
+	cg.absoluteLinePaths = enabled
+}
+
 // emitLineDirective writes `#line N "file"` for a token of the compiled
 // source, when directives are enabled. Spliced standard-library syntax
 // (SemanticContext "std") is not from that file and is left unattributed;
@@ -4283,7 +4327,35 @@ func (cg *CodeGenerator) emitLineDirective(tok token.Token) {
 	if !cg.lineDirectives || tok.Line <= 0 || tok.SemanticContext == "std" {
 		return
 	}
-	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.tokenSourceFile(tok))))
+	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.lineFile(tok))))
+}
+
+// endLineMapping hands the lines after a function back to generated code:
+// without it the C that follows (export wrappers, the C entry point) would
+// count on from the function's last Oak line. The file "<autogenerated>"
+// names code with no Oak source, as Go's DWARF does.
+func (cg *CodeGenerator) endLineMapping() {
+	if cg.lineDirectives {
+		cg.output.WriteString("#line 1 \"<autogenerated>\"\n")
+	}
+}
+
+// lineFile is a #line directive's file: tokenSourceFile's spelling, or with
+// absolute paths on, the module loader's absolute stamp, else the source
+// name resolved against the working directory.
+func (cg *CodeGenerator) lineFile(tok token.Token) string {
+	file := cg.tokenSourceFile(tok)
+	if !cg.absoluteLinePaths {
+		return file
+	}
+	context := tok.SemanticContext
+	if hash := strings.LastIndex(context, "#"); hash >= 0 && filepath.IsAbs(context[hash+1:]) {
+		return context[hash+1:]
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		return abs
+	}
+	return file
 }
 
 // tokenSourceFile is the file a token came from, for assertion traps and
@@ -4430,9 +4502,15 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 	case *ast.AssignmentStatement:
 		cg.emitAssignmentStatement(s, tc)
 	case *ast.BreakStatement:
-		// Statement-position conditionals lower to if/else and loops to
-		// while, so C's break leaves exactly the Oak loop.
-		cg.write("  break;\n")
+		if target := cg.breakTarget; target != nil && cg.breakBarrier > target.barrier {
+			if target.label == "" {
+				target.label = fmt.Sprintf("oak__break_%d", cg.seqCounter)
+				cg.seqCounter++
+			}
+			cg.write(fmt.Sprintf("  goto %s;\n", target.label))
+		} else {
+			cg.write("  break;\n")
+		}
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
 			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
@@ -4490,6 +4568,10 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if cg.capturedPlaces[e] {
+			cg.output.WriteString("(*" + e.Value + ")")
+			return
+		}
 		cg.output.WriteString(cIdent(e.Value))
 	case *ast.IndexExpression:
 		if e.Dot {
@@ -4767,19 +4849,40 @@ func (cg *CodeGenerator) emitAssignmentStatement(stmt *ast.AssignmentStatement, 
 	cg.write(";\n")
 }
 
+// A generated loop or switch can intercept a C break belonging to an
+// enclosing Oak while. Such breaks jump to the end of their source loop.
+type sourceLoopBreak struct {
+	barrier int
+	label   string
+}
+
 // emitWhileStatement emits a while loop
 func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typechecker.TypeChecker) {
+	target := sourceLoopBreak{barrier: cg.breakBarrier}
+	emitBody := func() {
+		outer := cg.breakTarget
+		cg.breakTarget = &target
+		cg.emitBlockStatement(stmt.Body, tc, false)
+		cg.breakTarget = outer
+	}
+	defer func() {
+		if target.label != "" {
+			cg.write(fmt.Sprintf("%s: ;\n", target.label))
+		}
+	}()
 	if cg.needsSequencing(stmt.Condition, tc) {
 		// The condition's operands are sequenced on every iteration: the
 		// temporaries live inside the loop, ahead of the exit test
 		// (codegen/sequence.go).
 		cg.write("  for ( ;; ) {\n")
 		cg.indentLevel++
+		cg.breakBarrier++
 		condition := cg.sequence(stmt.Condition, tc)
 		cg.write("  if ( !( ")
 		cg.emitExpressionFragment(condition, tc)
+		cg.breakBarrier--
 		cg.output.WriteString(" ) ) { break; }\n")
-		cg.emitBlockStatement(stmt.Body, tc, false)
+		emitBody()
 		cg.indentLevel--
 		cg.write("  }\n")
 		return
@@ -4789,8 +4892,7 @@ func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typech
 	cg.write(" ) {\n")
 	cg.indentLevel++
 
-	// Emit body (while body is always a BlockStatement)
-	cg.emitBlockStatement(stmt.Body, tc, false)
+	emitBody()
 
 	cg.indentLevel--
 	cg.write("  }\n")

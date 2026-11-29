@@ -7,9 +7,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
-	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/token"
@@ -155,7 +153,7 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	comp = comp.WithSyntaxRewrite(func(t *compiler.SyntaxTree) error {
 		for _, stmt := range compiler.ProtocolGuardExclusivity(t) {
 			fn, ok := stmt.(*ast.FunctionStatement)
-			if ok && strings.Contains(fn.Name.Value, compiler.ExclusivityMarker+decl.Name.Value+"__") {
+			if ok && fn.ProtocolProof != nil && fn.ProtocolProof.Protocol == decl.Name.Value {
 				t.Root.Statements = append(t.Root.Statements, stmt)
 				exclusivity = append(exclusivity, fn.Name.Value)
 			}
@@ -448,28 +446,13 @@ func synthesisDecide(model *compiler.SemanticModel, names []string, cases int) (
 	if len(names) == 0 {
 		return nil, nil
 	}
-	// The interpreter otherwise resolves an implicit variant by name alone.
-	// Carry the checker's resolution into the checked tree so e.g. .On cannot
-	// silently switch between a protocol's State and Step enums.
-	walkAST(model.Tree.Root, func(node ast.Node) {
-		if expr, ok := node.(*ast.VariantExpression); ok && expr.TypeName == nil {
-			if name, resolved := model.TypeChecker.VariantResolution(expr); resolved {
-				expr.TypeName = &ast.Identifier{Token: expr.Token, Value: name}
-			}
-		}
-	})
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if e, ok := evaluated.(*object.Error); ok {
-			return nil, fmt.Errorf("synthesis: loading checked source: %s", e.Message)
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return nil, fmt.Errorf("synthesis: loading checked source: %w", err)
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return nil, err
 	}
 	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
 	checks := make([]SynthesisCheck, 0, len(names))

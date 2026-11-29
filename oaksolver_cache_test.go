@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
@@ -170,7 +171,7 @@ func TestOakSolverCompilerContentIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := oakSolverFileDigest(path)
+	first, err := buildcache.FileDigest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestOakSolverCompilerContentIdentity(t *testing.T) {
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	second, err := oakSolverFileDigest(path)
+	second, err := buildcache.FileDigest(path)
 	if err != nil {
 		t.Fatal(err)
 	}

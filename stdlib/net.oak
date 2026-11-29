@@ -1,0 +1,81 @@
+package net
+
+import("bytes")
+import("net/status")
+
+pub Family: type = Any | IPv4 | IPv6
+pub Transport: type = Tcp | Udp
+// Unscoped address bits. An IPv6 interface zone is part of a socket endpoint.
+pub(opaque) IP: type = struct { version: u32, a: u32, b: u32, c_word: u32, d: u32 }
+pub HostPort: type = struct { host_size: u32, port_size: u32 }
+
+native_parse_ip: (p: c.Ptr, n: c.Size, out: c.Ptr, count: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_net_parse_ip")
+native_format_ip: (p: c.Ptr, count: c.Size, out: c.Ptr, capacity: c.Size): c.Int64 effects { } = c.extern("oak_net_format_ip")
+native_split: (p: c.Ptr, n: c.Size, h: c.Ptr, hn: c.Size, s: c.Ptr, sn: c.Size, sizes: c.Ptr, count: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_net_split_host_port")
+native_lookup_ip: (p: c.Ptr, n: c.Size, family: c.UInt32, dst: c.Ptr, count: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block, Memory.Allocate } = c.extern("oak_net_lookup_ip")
+native_lookup_port: (udp: c.UInt32, p: c.Ptr, n: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block, Memory.Allocate } = c.extern("oak_net_lookup_port")
+
+pub parse_ip: (text: string): Result[IP, status.Code] {
+  src: []u8 = str_bytes(text)
+  value: [1]IP
+  out: [*]IP = span(&value)
+  result: i64 = i64(native_parse_ip(c.span_of(src), c.span_mut_of(out)))
+  result < i64(0) ? { .Err(status.from_native(result)) } | { .Ok(out[0]) }
+}
+pub is_ipv4: (ip: IP): Bool = ip.version == u32(4)
+pub is_ipv6: (ip: IP): Bool = ip.version == u32(6)
+pub format_ip: (ip: IP, dst: [*]u8): Result[u32, status.Code] {
+  value: [1]IP = [ip]
+  src: []IP = view(&value)
+  status.count(i64(native_format_ip(c.span_of(src), c.span_mut_of(dst))))
+}
+pub split_host_port: (address: string, host: [*]u8, port: [*]u8): Result[HostPort, status.Code] {
+  src: []u8 = str_bytes(address)
+  sizes: [2]u32
+  fields: [*]u32 = span(&sizes)
+  result: i64 = i64(native_split(c.span_of(src), c.span_mut_of(host), c.span_mut_of(port), c.span_mut_of(fields)))
+  result < i64(0) ? { .Err(status.from_native(result)) } | { .Ok(HostPort { host_size: fields[0], port_size: fields[1] }) }
+}
+join_parts: (host: []u8, port: []u8, dst: [*]u8): Result[u32, status.Code] {
+  bracket: Bool = bytes.find(host, u8(58)) ? | .Some(index) => true | .None => false
+  extra: u32 = bracket ? u32(3) | u32(1)
+  size: u64 = u64(len(host)) + u64(len(port)) + u64(extra)
+  size > u64(len(dst)) ? { .Err(.ResourceExhausted) } | {
+    at: u32 = u32(0)
+    bracket ? { dst[0] = u8(91); at = u32(1) }
+    _ = bytes.copy_at(dst, at, host)
+    at = at + len(host)
+    bracket ? { dst[at] = u8(93); at = at + u32(1) }
+    dst[at] = u8(58)
+    _ = bytes.copy_at(dst, at + u32(1), port)
+    .Ok(u32_trunc_u64(size))
+  }
+}
+pub join_host_port: (host: string, port: string, dst: [*]u8): Result[u32, status.Code] =
+  join_parts(str_bytes(host), str_bytes(port), dst)
+
+pub join_port: (host: string, port: u32, dst: [*]u8): Result[u32, status.Code] {
+  port > u32(65535) ? { .Err(.InvalidArgument) } | {
+    digits: [5]u8
+    start: u32 = u32(4)
+    value: u32 = port
+    digits[start] = u8_trunc_u32(u32(48) + value % u32(10))
+    while value >= u32(10) {
+      value = value / u32(10)
+      start = start - u32(1)
+      digits[start] = u8_trunc_u32(u32(48) + value % u32(10))
+    }
+    buf: []u8 = view(&digits)
+    join_parts(str_bytes(host), subslice(buf, start, u32(5) - start), dst)
+  }
+}
+pub lookup_ip: (host: string, family: Family, dst: [*]IP, timeout_ms: u32): Result[u32, status.Code] {
+  h: []u8 = str_bytes(host)
+  version: u32 = family ? | .Any => u32(0) | .IPv4 => u32(4) | .IPv6 => u32(6)
+  status.count(i64(native_lookup_ip(c.span_of(h), c.UInt32(version), c.span_mut_of(dst), c.UInt32(timeout_ms))))
+}
+pub lookup_port: (transport: Transport, service: string, timeout_ms: u32): Result[u32, status.Code] {
+  s: []u8 = str_bytes(service)
+  udp: u32 = transport ? | .Tcp => u32(0) | .Udp => u32(1)
+  status.count(i64(native_lookup_port(c.UInt32(udp), c.span_of(s), c.UInt32(timeout_ms))))
+}

@@ -16,6 +16,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 4096
+NATIVE_CPU_RATIO_LIMIT = 1.4
 
 
 def command(path, use_wasmtime=False):
@@ -170,48 +171,83 @@ with patch("os.fsync", side_effect=OSError("injected directory sync failure")):
     invoke(app, directory, "get", expected=b"uncertain")
 
 
-def measure(app, directory, count):
-    # Regular files avoid pipe backpressure. Linux wait4 can include pages
-    # resident at exec, which sets a launcher-dependent floor for small CLIs.
-    rows = {"put": [], "get": []}
-    previous = Path.cwd()
+def measure(app, directory, count, peer=None):
+    # Regular files avoid pipe backpressure. Native upgrade peers run on the
+    # same store and alternate first position in successive rounds.
+    programs = {"candidate": app}
+    if peer:
+        programs["previous"] = peer
+    rows = {label: {"put": [], "get": []} for label in programs}
+    previous_dir = Path.cwd()
     os.chdir(directory)
     try:
-        measure_pairs(app, count, rows)
+        measure_pairs(programs, count, rows)
     finally:
-        os.chdir(previous)
+        os.chdir(previous_dir)
+    return {label: summarize(samples) for label, samples in rows.items()}
+
+
+def summarize(rows):
     result = {}
     for action, samples in rows.items():
         wall = sorted(row[0] for row in samples)
+        cpu = sorted(row[2] for row in samples)
+        median = (len(samples) - 1) // 2
         result[action] = {
-            "p50_ms": wall[math.ceil(count * .5) - 1] / 1e6,
-            "p99_ms": wall[math.ceil(count * .99) - 1] / 1e6,
+            "p50_ms": wall[median] / 1e6,
+            "p99_ms": wall[math.ceil(len(samples) * .99) - 1] / 1e6,
             "peak_rss_bytes": max(row[1] for row in samples),
-            "samples_wall_ns_rss_bytes": samples,
+            "samples_wall_ns_rss_bytes": [[wall_ns, rss] for wall_ns, rss, _ in samples],
+            "cpu_p50_us": cpu[median],
+            "samples_cpu_us": [row[2] for row in samples],
         }
     return result
 
 
-def measure_pairs(app, count, rows):
+def measure_pairs(programs, count, rows):
     with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as dst:
         redirects = [(os.POSIX_SPAWN_DUP2, src.fileno(), 0), (os.POSIX_SPAWN_DUP2, dst.fileno(), 1)]
+        labels = list(programs)
         for i in range(count):
             value = bytes([i % 251]) * LIMIT
             src.seek(0)
             src.write(value)
-            for action in rows:
-                src.seek(0)
-                dst.seek(0)
-                dst.truncate()
-                start = time.monotonic_ns()
-                pid = os.posix_spawnp(app[0], app + [action], os.environ, file_actions=redirects)
-                _, status, used = os.wait4(pid, 0)
-                elapsed = time.monotonic_ns() - start
-                dst.seek(0)
-                if os.waitstatus_to_exitcode(status) or dst.read() != (value if action == "get" else b""):
-                    raise RuntimeError(f"{action} failed during benchmark")
-                rss = used.ru_maxrss if sys.platform == "darwin" else used.ru_maxrss * 1024
-                rows[action].append([elapsed, rss])
+            for label in labels if i % 2 == 0 else reversed(labels):
+                app = programs[label]
+                for action in ("put", "get"):
+                    src.seek(0)
+                    dst.seek(0)
+                    dst.truncate()
+                    start = time.monotonic_ns()
+                    pid = os.posix_spawnp(app[0], app + [action], os.environ, file_actions=redirects)
+                    _, status, used = os.wait4(pid, 0)
+                    elapsed = time.monotonic_ns() - start
+                    dst.seek(0)
+                    if os.waitstatus_to_exitcode(status) or dst.read() != (value if action == "get" else b""):
+                        raise RuntimeError(f"{label} {action} failed during benchmark")
+                    # Linux may include pages resident in the launcher at exec.
+                    rss = used.ru_maxrss if sys.platform == "darwin" else used.ru_maxrss * 1024
+                    cpu_us = round((used.ru_utime + used.ru_stime) * 1_000_000)
+                    rows[label][action].append((elapsed, rss, cpu_us))
+
+
+def native_cpu_comparison(timings):
+    ratios = {}
+    for action in ("put", "get"):
+        baseline = timings["previous"][action]["cpu_p50_us"]
+        if baseline <= 0:
+            raise RuntimeError(f"cannot measure the previous native {action} CPU time")
+        ratios[action] = timings["candidate"][action]["cpu_p50_us"] / baseline
+    return ratios
+
+
+def check_native_cpu(result):
+    for action, ratio in result.get("native_cpu_ratio", {}).items():
+        if ratio > NATIVE_CPU_RATIO_LIMIT:
+            current = result["timings"][action]["cpu_p50_us"]
+            previous = result["previous_native_timings"][action]["cpu_p50_us"]
+            raise RuntimeError(f"native {action} CPU median increased from {previous} to {current} us "
+                               f"({ratio:.2f}x, limit {NATIVE_CPU_RATIO_LIMIT:.2f}x)")
 
 
 def main():
@@ -221,10 +257,14 @@ def main():
     parser.add_argument("--wasmtime", action="store_true", help="use the Wasmtime embedding for WASI")
     parser.add_argument("--previous", type=Path, help="exercise upgrade and rollback with this CLI")
     parser.add_argument("--samples", type=int, default=0, help="fresh 4 KiB put/get pairs")
+    parser.add_argument("--check-native-cpu", action="store_true", help="compare native CPU medians against the upgrade peer")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.samples < 0:
         parser.error("--samples must be nonnegative")
+    if args.check_native_cpu and (not args.samples or not args.previous or
+                                  args.app.suffix == ".wasm" or args.previous.suffix == ".wasm"):
+        parser.error("--check-native-cpu requires native candidate and previous binaries and positive --samples")
     app = command(args.app, args.wasmtime)
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
@@ -246,9 +286,17 @@ def main():
         if args.previous:
             result["upgrade_rollback_peer_sha256"] = hashlib.sha256(args.previous.read_bytes()).hexdigest()
         if args.samples:
-            result["timings"] = measure(app, directory, args.samples)
+            peer = None
+            if args.check_native_cpu:
+                peer = command(args.previous)
+            timings = measure(app, directory, args.samples, peer)
+            result["timings"] = timings["candidate"]
+            if peer:
+                result["previous_native_timings"] = timings["previous"]
+                result["native_cpu_ratio"] = native_cpu_comparison(timings)
     if args.report:
         args.report.write_text(json.dumps(result, indent=2) + "\n")
+    check_native_cpu(result)
     print(f"{args.app.name}: format, recovery and concurrent publication passed", flush=True)
     for name, timing in result.get("timings", {}).items():
         print(f"{name}: p50 {timing['p50_ms']:.2f} ms, p99 {timing['p99_ms']:.2f} ms, "

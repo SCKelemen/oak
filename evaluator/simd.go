@@ -93,7 +93,7 @@ func evalSimdOp(member string, args []ast.Expression, env *object.Environment) o
 	evaluated := make([]object.Object, len(args))
 	for i, arg := range args {
 		evaluated[i] = Eval(arg, env)
-		if isError(evaluated[i]) {
+		if isAbrupt(evaluated[i]) {
 			return evaluated[i]
 		}
 	}
@@ -301,7 +301,7 @@ func evalSimdMaskScalar(member, opName, suffix string, args []ast.Expression, en
 		return newError("simd.%s takes exactly one argument", member)
 	}
 	operandObject := Eval(args[0], env)
-	if isError(operandObject) {
+	if isAbrupt(operandObject) {
 		return operandObject
 	}
 	operand, ok := operandObject.(*object.Integer)

@@ -2,7 +2,6 @@ package prove
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -100,27 +99,6 @@ func ProtocolObligations(tree *compiler.SyntaxTree) error {
 	if len(candidates) == 0 {
 		return nil
 	}
-	// An obligation's name belongs to the obligation: a user declaration
-	// that takes it would stand in for the generated theorem, whose row the
-	// candidate's verdict is folded from (summarizeInvariants).
-	declared := map[string]bool{}
-	for _, stmt := range tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
-			declared[fn.Name.Value] = true
-		}
-	}
-	names := make([]string, 0, len(candidates))
-	for candidate := range candidates {
-		names = append(names, candidate)
-	}
-	sort.Strings(names) // the first collision in name order, on every run
-	for _, candidate := range names {
-		for _, suffix := range []string{BaseSuffix, StepSuffix} {
-			if declared[candidate+suffix] {
-				return fmt.Errorf("prove: %s%s is the name of a generated obligation of the invariant %s; rename the declaration", candidate, suffix, candidate)
-			}
-		}
-	}
 	var source strings.Builder
 	for _, stmt := range tree.Root.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
@@ -136,12 +114,19 @@ func ProtocolObligations(tree *compiler.SyntaxTree) error {
 	if errs := p.Errors(); len(errs) != 0 {
 		return fmt.Errorf("prove: protocol obligations: %s", strings.Join(errs, "; "))
 	}
-	tree.Root.Statements = append(tree.Root.Statements, program.Statements...)
-	return nil
+	for _, stmt := range program.Statements {
+		fn := stmt.(*ast.FunctionStatement)
+		owner, ok := IsObligation(fn.Name.Value)
+		if !ok || candidates[owner] == nil {
+			return fmt.Errorf("prove: missing owner for generated invariant obligation %s", fn.Name.Value)
+		}
+		fn.ProtocolProof = &ast.ProtocolProofOrigin{Invariant: owner}
+	}
+	return appendGeneratedTheorems(tree, program.Statements)
 }
 
-// IsObligation reports whether a theorem name is a generated obligation,
-// and the invariant it belongs to.
+// IsObligation splits the conventional spelling of an invariant obligation.
+// Only the generator sets the declaration’s ProtocolProof origin.
 func IsObligation(name string) (string, bool) {
 	for _, suffix := range []string{BaseSuffix, StepSuffix} {
 		if strings.HasSuffix(name, suffix) {

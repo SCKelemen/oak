@@ -58,3 +58,38 @@ cp -R "$root/cmd/oakcurl" .
 "$oak" prove --solver oak verification_quantum.oak > proof.log
 cat proof.log
 grep -Fx 'oak prove: 9 decided' proof.log
+
+cp "$root/prove/testdata/solver-backends.oak" .
+"$oak" prove --solver wasm --cross go solver-backends.oak > wasi-proof.log
+cat wasi-proof.log
+grep -F 'the Go lowering and decider agree' wasi-proof.log
+grep -Fx 'oak prove: 1 decided' wasi-proof.log
+
+# Exchange a real Checkpoint record across the native executable and WASI
+# reactor built by this archive. The application workflow covers the complete
+# failure-injection, upgrade and performance suite.
+mkdir -p "$work/checkpoint/store"
+cd "$work/checkpoint"
+OAK="$oak" sh "$root/examples/checkpoint/build.sh" native "$PWD/checkpoint"
+OAK="$oak" sh "$root/examples/checkpoint/build.sh" wasi-reactor "$PWD/checkpoint-reactor.wasm"
+cp "$root/examples/checkpoint/checkpoint.mjs" .
+printf 'offset=417\000verified\n' > input
+(cd store && ../checkpoint put < ../input)
+node --no-warnings --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { openCheckpoint } from "./checkpoint.mjs";
+
+const store = openCheckpoint("store");
+try {
+  assert.deepEqual(Buffer.from(store.get()), readFileSync("input"));
+  const updated = Buffer.from([0xff, 0, 42, 10]);
+  store.put(updated);
+  writeFileSync("expected", updated);
+} finally {
+  store.close();
+}
+JS
+(cd store && ../checkpoint get) > actual
+cmp expected actual
+echo "Checkpoint exchanged binary records between native ARM64 and the WASI reactor"

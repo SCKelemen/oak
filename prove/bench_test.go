@@ -48,3 +48,19 @@ func BenchmarkTheoremsLattice(b *testing.B)   { benchmarkSpec(b, "lattice.oak") 
 func BenchmarkTheoremsEffects(b *testing.B)   { benchmarkSpec(b, "effects.oak") }
 func BenchmarkTheoremsPatterns(b *testing.B)  { benchmarkSpec(b, "patterns.oak") }
 func BenchmarkTheoremsProtocols(b *testing.B) { benchmarkSpec(b, "protocols.oak") }
+
+// One checked membership predicate shared by sizing and both parameters.
+func BenchmarkFiniteRefinementMembership(b *testing.B) {
+	const source = "Low: type = u16 where value < u16(4)\nlaw: theorem (x: Low, y: Low) = x + y == y + x\nmain: (): i32 = 0\n"
+	model, err := compiler.New().WithSource("membership.oak", source).Check().Get()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		rows, err := Theorems(model, 16)
+		if err != nil || len(rows) != 1 || rows[0].Detail != "all 16 cases" {
+			b.Fatalf("rows %+v, err %v", rows, err)
+		}
+	}
+}
