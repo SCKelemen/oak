@@ -150,6 +150,10 @@ sort_u32_lower_bound: (items: []u32, key: u32): u32 = sort_lower_bound[u32](item
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 `},
+	// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
+	// packages"). The packages keep their import(testing) line when
+	// flattened, so the extraction closes over the choice-tape draws.
+	{name: "testing/property", file: "TestingPropertyExtracted.lean", namespace: "Oak.Stdlib.TestingProperty", deps: []string{"sort"}, rootsFile: "testing/property.oak", excludeRoots: []string{"classify"}},
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.

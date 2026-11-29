@@ -1,0 +1,16 @@
+// The planted-bug switch for this directory's scenarios. Zero selects the
+// correct twins, which `oak test examples/testing/simulation` must pass;
+// testrunner/testing_packages_test.go rewrites this constant to each bug's
+// number and requires the library to find it within the stated budget.
+//
+//   1 replicated register: state is gossiped only when it changed, so a
+//     write made during a partition is never resent after the heal
+//   2 storage node: a write is acknowledged before it is fsynced
+//   3 counter: load and store are separate steps (lost update)
+//   4 mutex: the waiter tests the lock and goes to sleep in two steps
+//     (lost wakeup)
+//   5 Treiber stack: nodes are reused without a version tag (ABA)
+//   6 double-checked initialization: the flag is published before the value
+package main
+
+PLANT: u32 = 0

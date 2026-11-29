@@ -1,0 +1,554 @@
+package main
+
+import(std)
+import(testing)
+import("testing/property")
+import("testing/simulation")
+
+// The Oak side of the testing-library throughput benchmarks
+// (benchmarks/testing/README.md). Every workload takes an iteration count
+// and returns a checksum, builds its own state, and draws from a fixed
+// pseudo-random tape that is rewound when it runs out, so the C driver
+// (bench.c) only times calls.
+
+TAPE: u32 = 65536
+
+fill_tape: (dst: [*]u8): () {
+  x: u32 = u32(2463534242)
+  i: u32 = u32(0)
+  while i < len(dst) {
+    x = x ^ (x << u32(13))
+    x = x ^ (x >> u32(17))
+    x = x ^ (x << u32(5))
+    dst[i] = u8_trunc_u32(x >> u32(11))
+    i = i + u32(1)
+  }
+}
+
+// Rewind once fewer than `need` bytes remain.
+rewind: (choices: [*]TestChoices, need: u32): () {
+  choices[0].offset + need > TAPE ? { choices[0].offset = u32(0) }
+}
+
+pub bench_test_byte: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(1))
+    sum = sum + u64(test_byte(choices, data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_word: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(4))
+    sum = sum + u64(property.word(choices, data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+// The primitive little-endian word of import(testing), four byte draws.
+pub bench_test_u32: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(4))
+    sum = sum + u64(test_u32(choices, data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_range: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(4))
+    sum = sum + u64(property.range(choices, data, u32(10), u32(1000)))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_range_u64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(8))
+    sum = sum + property.range_u64(choices, data, u64(10), u64(1000000000000))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_any_u32: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(9))
+    sum = sum + u64(property.any_u32(choices, data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_any_f64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(9))
+    sum = sum + u64_bits_f64(property.any_f64(choices, data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+// Batch against single: 256 bytes per iteration by fill_bytes, and by 256
+// test_byte draws.
+pub bench_fill_bytes_256: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [256]u8
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    property.fill_bytes(choices, data, span(&out))
+    sum = sum + u64(out[i & u32(255)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_single_bytes_256: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [256]u8
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    k: u32 = u32(0)
+    while k < u32(256) {
+      out[k] = test_byte(choices, data)
+      k = k + u32(1)
+    }
+    sum = sum + u64(out[i & u32(255)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+// 64 range draws per iteration by fill_range, and one at a time.
+pub bench_fill_range_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [64]u32
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    property.fill_range(choices, data, span(&out), u32(0), u32(999))
+    sum = sum + u64(out[i & u32(63)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_single_range_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [64]u32
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    k: u32 = u32(0)
+    while k < u32(64) {
+      out[k] = property.range(choices, data, u32(0), u32(999))
+      k = k + u32(1)
+    }
+    sum = sum + u64(out[i & u32(63)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_permutation_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [64]u32
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    property.permutation(choices, data, span(&out))
+    sum = sum + u64(out[i & u32(63)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_ascending_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [64]u32
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(256))
+    property.ascending(choices, data, span(&out), u32(0), u32(1000000))
+    sum = sum + u64(out[i & u32(63)])
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_utf8_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  out: [64]u8
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(512))
+    sum = sum + u64(property.utf8(choices, data, span(&out)))
+    i = i + u32(1)
+  }
+  sum
+}
+
+// The floor of a property case inside the process: a cursor, two draws,
+// one check. What a case costs beyond this is process isolation.
+trivial_property: (data: []u8): u32 {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  low: u32 = property.range(choices, data, u32(0), u32(100))
+  high: u32 = property.range(choices, data, low, u32(200))
+  test_check(low <= high, u32(1))
+  high
+}
+
+pub bench_property_floor: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  whole: []u8 = view(&bytes)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    data: []u8 = subslice(whole, (i * u32(8)) & u32(32767), u32(8))
+    sum = sum + u64(trivial_property(data))
+    i = i + u32(1)
+  }
+  sum
+}
+
+// Simulated network: `iters` rounds of one send and one step among N nodes
+// under every fault kind. Counts events (steps that were not IDLE) in the
+// high half and deliveries in the low half.
+pub bench_net_3: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[3, 64, 16]
+  net: [*]simulation.Net[3, 64, 16] = span(&store)
+  simulation.net_init(net, simulation.NET_ALL)
+  msg: [16]u8
+  inbox: [16]u8
+  events: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(64))
+    src: u32 = i % u32(3)
+    simulation.net_send(net, choices, data, src, (src + u32(1)) % u32(3), view(&msg))
+    event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+    event.kind != simulation.IDLE ? { events = events + u64(1) }
+    i = i + u32(1)
+  }
+  (events << u64(32)) | u64(net[0].delivered)
+}
+
+pub bench_net_16: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[16, 256, 16]
+  net: [*]simulation.Net[16, 256, 16] = span(&store)
+  simulation.net_init(net, simulation.NET_ALL)
+  msg: [16]u8
+  inbox: [16]u8
+  events: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(128))
+    src: u32 = i % u32(16)
+    simulation.net_send(net, choices, data, src, (src + u32(1) + i % u32(15)) % u32(16), view(&msg))
+    event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+    event.kind != simulation.IDLE ? { events = events + u64(1) }
+    i = i + u32(1)
+  }
+  (events << u64(32)) | u64(net[0].delivered)
+}
+
+pub bench_net_128: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[128, 2048, 16]
+  net: [*]simulation.Net[128, 2048, 16] = span(&store)
+  simulation.net_init(net, simulation.NET_ALL)
+  msg: [16]u8
+  inbox: [16]u8
+  events: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(512))
+    src: u32 = i % u32(128)
+    simulation.net_send(net, choices, data, src, (src + u32(1) + i % u32(127)) % u32(128), view(&msg))
+    event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+    event.kind != simulation.IDLE ? { events = events + u64(1) }
+    i = i + u32(1)
+  }
+  (events << u64(32)) | u64(net[0].delivered)
+}
+
+// The same shape with 1500 messages kept in flight among 128 nodes, so the
+// scan for the next event reads its full window of timestamps: fill first,
+// then one send and one step per round with no loss.
+pub bench_net_128_loaded: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[128, 2048, 16]
+  net: [*]simulation.Net[128, 2048, 16] = span(&store)
+  simulation.net_init(net, simulation.NET_REORDER)
+  msg: [16]u8
+  inbox: [16]u8
+  i: u32 = u32(0)
+  while i < u32(1500) {
+    rewind(choices, u32(64))
+    simulation.net_send(net, choices, data, i % u32(128), (i + u32(1)) % u32(128), view(&msg))
+    i = i + u32(1)
+  }
+  events: u64 = u64(0)
+  i = u32(0)
+  while i < iters {
+    rewind(choices, u32(64))
+    src: u32 = i % u32(128)
+    simulation.net_send(net, choices, data, src, (src + u32(1) + i % u32(127)) % u32(128), view(&msg))
+    event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+    event.kind != simulation.IDLE ? { events = events + u64(1) }
+    i = i + u32(1)
+  }
+  (events << u64(32)) | u64(net[0].in_flight)
+}
+
+// The event queue of import(testing) for comparison: one schedule and one
+// next per round with 64 events queued.
+pub bench_sim_queue_64: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  queue_store: [1]SimQueue
+  queue: [*]SimQueue = span(&queue_store)
+  clock_store: [1]SimClock
+  clock: [*]SimClock = span(&clock_store)
+  event_store: [128]SimEvent
+  events: [*]SimEvent = span(&event_store)
+  i: u32 = u32(0)
+  while i < u32(64) {
+    queued: Bool = sim_schedule(queue, events, clock, SimEvent { at: u64(i % u32(7)), kind: u32(0), value: i })
+    i = i + u32(1)
+  }
+  sum: u64 = u64(0)
+  i = u32(0)
+  while i < iters {
+    rewind(choices, u32(8))
+    e: SimEvent = sim_next(queue, events, clock, choices, data)
+    sum = sum + u64(e.value)
+    queued: Bool = sim_schedule(queue, events, clock, SimEvent { at: clock[0].now + u64(1) + u64(i % u32(5)), kind: u32(0), value: i })
+    i = i + u32(1)
+  }
+  sum
+}
+
+// Scheduler picks among four threads that are always enabled: bounded
+// preemption from the tape, and PCT. bench.c holds the plain C loop of the
+// first for the ceiling.
+pub bench_sched_pick: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&store)
+  simulation.sched_init(sched, u32(4), simulation.UNBOUNDED)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    rewind(choices, u32(8))
+    sum = sum + u64(simulation.sched_pick(sched, choices, data, u64(15)))
+    i = i + u32(1)
+  }
+  sum
+}
+
+pub bench_sched_pick_pct: (iters: u32): u64 {
+  bytes: [65536]u8
+  fill_tape(span(&bytes))
+  data: []u8 = view(&bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&store)
+  simulation.sched_init_pct(sched, choices, data, u32(4), u32(3), iters)
+  sum: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    sum = sum + u64(simulation.sched_pick(sched, choices, data, u64(15)))
+    i = i + u32(1)
+  }
+  sum
+}
+
+// Whole schedules: two threads of six steps each on a shared counter,
+// every schedule with at most two preemptions, enumerated `iters` times.
+// Returns the number of schedules run.
+pub bench_schedules: (iters: u32): u64 {
+  store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&store)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  total: u64 = u64(0)
+  round: u32 = u32(0)
+  while round < iters {
+    simulation.explore_init(ex)
+    more: Bool = true
+    while more {
+      simulation.sched_init(sched, u32(2), u32(2))
+      left: [2]u32 = [6, 6]
+      cell: u32 = u32(0)
+      runnable: u64 = u64(3)
+      t: u32 = simulation.sched_pick_all(sched, ex, runnable)
+      while t != simulation.NO_THREAD {
+        cell = cell + u32(1)
+        left[t] = left[t] - u32(1)
+        left[t] == u32(0) ? { runnable = runnable ^ (u64(1) << u64(t)) }
+        t = simulation.sched_pick_all(sched, ex, runnable)
+      }
+      total = total + u64(cell) / u64(12)
+      more = simulation.explore_next(ex)
+    }
+    round = round + u32(1)
+  }
+  total
+}
+
+counter_model: (state: u64, op: simulation.Op): Option[u64] =
+  op.ret == state + u64(1) ? { .Some(state + u64(1)) } | { .None }
+
+// Histories checked: `ops` increments of a counter by four threads in
+// overlapping pairs (each operation overlaps its neighbors), linearizable,
+// checked `iters` times. Returns the search steps taken.
+check_history: (iters: u32, ops: u32): u64 {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  simulation.history_init(h)
+  // Invocations two ahead of responses: op k is invoked before op k - 1
+  // responds, so every neighbor pair is concurrent.
+  first: u32 = simulation.invoke(h, u32(0), u32(0), u64(0))
+  k: u32 = u32(1)
+  while k < ops {
+    next: u32 = simulation.invoke(h, k % u32(4), u32(0), u64(0))
+    simulation.respond(h, k - u32(1), u64(k))
+    k = k + u32(1)
+  }
+  simulation.respond(h, ops - u32(1), u64(ops))
+  steps: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < iters {
+    result: u32 = simulation.linearizable(h, lin, u64(0), counter_model, u32(1000000))
+    assert(result == simulation.LINEARIZABLE)
+    steps = steps + u64(lin[0].steps)
+    i = i + u32(1)
+  }
+  steps
+}
+
+pub bench_linearizable_8: (iters: u32): u64 = check_history(iters, u32(8))
+pub bench_linearizable_32: (iters: u32): u64 = check_history(iters, u32(32))
+pub bench_linearizable_64: (iters: u32): u64 = check_history(iters, u32(64))

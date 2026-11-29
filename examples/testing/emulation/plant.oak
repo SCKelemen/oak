@@ -1,0 +1,11 @@
+// The planted-bug switch for this directory (see
+// examples/testing/simulation/plant.oak). Zero selects the correct twins.
+//
+//   8 the emulator side of the conformance check hides a received message
+//     one tick too long (a planted divergence from the reference
+//     realization)
+//   9 the consumer applies a message every time it is delivered instead of
+//     once per id (not idempotent under at-least-once delivery)
+package main
+
+PLANT: u32 = 0

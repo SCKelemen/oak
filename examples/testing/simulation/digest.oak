@@ -1,0 +1,84 @@
+// A simulation run reduced to one number, with no test reporting in it, so
+// the same text runs under the C backend (TestDigestPinned, through `oak
+// test`) and under the interpreter (compiler/e2e_testing_simulation_test.go).
+// Both pin the same constants: a run is bit for bit the same on either.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+// A fixed pseudo-random tape (xorshift32).
+digest_tape: (dst: [*]u8, seed: u32): () {
+  x: u32 = seed
+  i: u32 = u32(0)
+  while i < len(dst) {
+    x = x ^ (x << u32(13))
+    x = x ^ (x >> u32(17))
+    x = x ^ (x << u32(5))
+    dst[i] = u8_trunc_u32(x >> u32(11))
+    i = i + u32(1)
+  }
+}
+
+mix_digest: (hash: u64, value: u64): u64 = (hash ^ value) * u64(1099511628211)
+
+// Random traffic among five nodes under every fault kind for 300 steps,
+// then quiescence; every event and the final ledger enter the digest.
+net_digest: (seed: u32): u64 {
+  tape_bytes: [4096]u8
+  digest_tape(span(&tape_bytes), seed)
+  data: []u8 = view(&tape_bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[5, 64, 8]
+  net: [*]simulation.Net[5, 64, 8] = span(&store)
+  simulation.net_init(net, simulation.NET_ALL)
+  hash: u64 = u64(14695981039346656037)
+  msg: [8]u8
+  inbox: [8]u8
+  steps: u32 = u32(0)
+  while steps < u32(400) {
+    steps == u32(300) ? { simulation.net_quiesce(net) }
+    steps < u32(300) && test_bool(choices, data) ? {
+      src: u32 = test_range(choices, data, u32(0), u32(4))
+      dst: u32 = (src + test_range(choices, data, u32(1), u32(4))) % u32(5)
+      msg[0] = u8_trunc_u32(steps)
+      simulation.net_send(net, choices, data, src, dst, view(&msg))
+      steps % u32(16) == u32(0) ? { simulation.net_timer(net, src, u32(3), steps) }
+    } | {
+      event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+      hash = mix_digest(hash, u64(event.kind) | (u64(event.node) << u64(8)) | (u64(event.from) << u64(16)) | (u64(event.tag) << u64(24)))
+      hash = mix_digest(hash, net[0].now ^ (u64(inbox[0]) << u64(40)))
+    }
+    steps = steps + u32(1)
+  }
+  hash = mix_digest(hash, u64(net[0].sent) | (u64(net[0].delivered) << u64(16)) | (u64(net[0].lost) << u64(32)) | (u64(net[0].severed) << u64(48)))
+  mix_digest(hash, u64(net[0].duplicated) | (u64(net[0].crashes) << u64(16)) | (u64(choices[0].offset) << u64(32)))
+}
+
+// Three logical threads stepped 200 times under PCT, then under bounded
+// preemption; the picks enter the digest.
+sched_digest: (seed: u32): u64 {
+  tape_bytes: [1024]u8
+  digest_tape(span(&tape_bytes), seed)
+  data: []u8 = view(&tape_bytes)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&store)
+  hash: u64 = u64(14695981039346656037)
+  simulation.sched_init_pct(sched, choices, data, u32(3), u32(4), u32(100))
+  i: u32 = u32(0)
+  while i < u32(100) {
+    hash = mix_digest(hash, u64(simulation.sched_pick(sched, choices, data, u64(7))))
+    i = i + u32(1)
+  }
+  simulation.sched_init(sched, u32(3), u32(6))
+  i = u32(0)
+  while i < u32(100) {
+    hash = mix_digest(hash, u64(simulation.sched_pick(sched, choices, data, i % u32(7) == u32(0) ? u64(6) | u64(7))))
+    i = i + u32(1)
+  }
+  mix_digest(hash, u64(sched[0].used) | (u64(choices[0].offset) << u64(32)))
+}

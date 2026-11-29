@@ -1,0 +1,263 @@
+// The simulated network of testing/simulation, run with `oak test
+// examples/testing/simulation`: its own contract (nothing forged, the
+// duplication bound, the ledger, determinism), and two node scenarios with
+// planted bugs (plant.oak) — a replicated register under partitions and a
+// storage node under crashes.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+// One run of random traffic among four nodes under a swarm-drawn fault mix,
+// then quiescence. Returns a hash of every event, so two runs can be
+// compared. 8200 a delivered message was sent, by the sender and to the
+// receiver the event names, with the bytes it was sent with (no forgery);
+// 8201 at most two copies of a message arrive, one without NET_DUPLICATE;
+// 8202 the ledger balances; 8203 after quiescence the network drains;
+// 8204 without faults every message arrives exactly once.
+traffic: (data: []u8): u64 {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[4, 48, 8]
+  net: [*]simulation.Net[4, 48, 8] = span(&store)
+  faults: u32 = test_swarm_mask(choices, data, simulation.NET_KINDS)
+  test_bool(choices, data) ? { faults = u32(0) }
+  simulation.net_init(net, faults)
+  copies: [40]u32
+  from: [40]u32
+  to: [40]u32
+  made: u32 = u32(0)
+  hash: u64 = u64(14695981039346656037)
+  msg: [8]u8
+  inbox: [8]u8
+  steps: u32 = u32(0)
+  draining: Bool = false
+  idle: Bool = false
+  while steps < u32(400) && !idle {
+    !draining && made < u32(40) && test_range(choices, data, u32(0), u32(2)) != u32(0) ? {
+      src: u32 = test_range(choices, data, u32(0), u32(3))
+      dst: u32 = (src + test_range(choices, data, u32(1), u32(3))) % u32(4)
+      msg[0] = u8_trunc_u32(made)
+      msg[1] = u8_trunc_u32(src)
+      msg[2] = u8_trunc_u32(dst)
+      msg[3] = u8_trunc_u32(made ^ u32(90))
+      from[made] = src
+      to[made] = dst
+      simulation.net_send(net, choices, data, src, dst, view(&msg))
+      made = made + u32(1)
+    } | {
+      event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+      hash = (hash ^ (u64(event.kind) | (u64(event.node) << u64(8)) | (u64(event.from) << u64(16)) | (u64(inbox[0]) << u64(24)) | (net[0].now << u64(32)))) * u64(1099511628211)
+      event.kind == simulation.DELIVER ? {
+        id: u32 = u32(inbox[0])
+        test_check(id < made && event.len == u32(8), u32(8200))
+        test_check(from[id] == event.from && to[id] == event.node, u32(8200))
+        test_check(u32(inbox[1]) == event.from && u32(inbox[2]) == event.node && u32(inbox[3]) == id ^ u32(90), u32(8200))
+        copies[id] = copies[id] + u32(1)
+        test_check(copies[id] <= ((faults & simulation.NET_DUPLICATE) != u32(0) ? u32(2) | u32(1)), u32(8201))
+      }
+      event.kind == simulation.IDLE && draining ? { idle = true }
+      event.kind == simulation.IDLE && !draining && made == u32(40) ? {
+        draining = true
+        simulation.net_quiesce(net)
+      }
+    }
+    steps = steps + u32(1)
+    steps == u32(300) && !draining ? {
+      draining = true
+      simulation.net_quiesce(net)
+    }
+  }
+  test_liveness(idle, u32(8203))
+  test_check_eq_u32(net[0].sent + net[0].duplicated, net[0].delivered + net[0].lost + net[0].severed + net[0].overflowed + net[0].in_flight, u32(8202))
+  test_check_eq_u32(net[0].sent, made, u32(8202))
+  faults == u32(0) ? {
+    test_check_eq_u32(net[0].overflowed, u32(0), u32(8204))
+    i: u32 = u32(0)
+    while i < made {
+      test_check_eq_u32(copies[i], u32(1), u32(8204))
+      i = i + u32(1)
+    }
+  }
+  testing_classify(faults)
+  hash
+}
+
+SimNetContract: (data: []u8): () {
+  first: u64 = traffic(data)
+  // 8205 a run is a function of its tape.
+  test_check_eq_u64(traffic(data), first, u32(8205))
+}
+
+// A last-writer-wins register on three nodes. A node holds (version,
+// origin, value); a client write bumps the version; a node adopts a state
+// that is larger in (version, origin). The correct node gossips its state
+// to both peers on every timer tick. The planted node (PLANT 1) gossips
+// only when its state changed since the last tick, so a state that was sent
+// into a partition is never sent again. 8210 safety: a node's value is
+// always one that was written, with the version it was written at. 8211
+// liveness: after quiescence and three more gossip rounds the nodes agree.
+Register: type = struct { version: u32, origin: u32, value: u32, dirty: Bool }
+
+gossip: (net: [*]simulation.Net[3, 32, 12], choices: [*]TestChoices, data: []u8, node: u32, state: Register): () {
+  msg: [12]u8
+  msg[0] = u8_trunc_u32(state.version)
+  msg[1] = u8_trunc_u32(state.origin)
+  msg[2] = u8_trunc_u32(state.value)
+  peer: u32 = u32(1)
+  while peer < u32(3) {
+    simulation.net_send(net, choices, data, node, (node + peer) % u32(3), view(&msg))
+    peer = peer + u32(1)
+  }
+}
+
+SimRegisterConverges: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[3, 32, 12]
+  net: [*]simulation.Net[3, 32, 12] = span(&store)
+  simulation.net_init(net, test_swarm_mask(choices, data, simulation.NET_KINDS) & (simulation.NET_REORDER | simulation.NET_PARTITION | simulation.NET_DUPLICATE))
+  nodes: [3]Register
+  written: [64]u32
+  writes: u32 = u32(0)
+  inbox: [12]u8
+  node: u32 = u32(0)
+  while node < u32(3) {
+    simulation.net_timer(net, node, u32(4), u32(0))
+    node = node + u32(1)
+  }
+  steps: u32 = u32(0)
+  rounds: u32 = u32(0)
+  while steps < u32(600) && rounds < u32(12) {
+    steps == u32(240) ? { simulation.net_quiesce(net) }
+    steps < u32(240) && writes < u32(60) && test_range(choices, data, u32(0), u32(7)) == u32(7) ? {
+      at: u32 = test_range(choices, data, u32(0), u32(2))
+      writes = writes + u32(1)
+      nodes[at] = Register { version: nodes[at].version + u32(1), origin: at, value: writes, dirty: true }
+      written[writes] = nodes[at].version * u32(4) + at
+    } | {
+      event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+      event.kind == simulation.TIMER ? {
+        PLANT != u32(1) || nodes[event.node].dirty ? { gossip(net, choices, data, event.node, nodes[event.node]) }
+        nodes[event.node].dirty = false
+        simulation.net_timer(net, event.node, u32(4), u32(0))
+        steps >= u32(240) && event.node == u32(0) ? { rounds = rounds + u32(1) }
+      }
+      event.kind == simulation.DELIVER ? {
+        version: u32 = u32(inbox[0])
+        origin: u32 = u32(inbox[1])
+        mine: Register = nodes[event.node]
+        version > mine.version || (version == mine.version && origin > mine.origin) ? {
+          nodes[event.node] = Register { version: version, origin: origin, value: u32(inbox[2]), dirty: true }
+        }
+      }
+    }
+    node = u32(0)
+    while node < u32(3) {
+      nodes[node].version > u32(0) ? {
+        test_check(nodes[node].value <= writes && written[nodes[node].value] == nodes[node].version * u32(4) + nodes[node].origin, u32(8210))
+      }
+      node = node + u32(1)
+    }
+    steps = steps + u32(1)
+  }
+  test_liveness(nodes[0].value == nodes[1].value && nodes[1].value == nodes[2].value, u32(8211))
+  testing_classify(net[0].severed > u32(0) ? u32(1) | u32(0))
+}
+
+// A storage node behind the network: node 0 is the client, node 1 a server
+// that writes each request to a simulated disk and commits in groups — a
+// timer fsyncs and then acknowledges the writes it covered. The planted
+// server (PLANT 2) acknowledges on the write, before the fsync. The nemesis
+// crashes nodes; a server crash drops the disk's unsynced blocks and the
+// server's volatile list of unacknowledged writes. 8220: every write the
+// client saw acknowledged is on the disk after a restart, and at the end.
+SimStorageDurable: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[2, 48, 4]
+  net: [*]simulation.Net[2, 48, 4] = span(&store)
+  simulation.net_init(net, simulation.NET_CRASH | simulation.NET_REORDER)
+  disk_store: [1]SimDisk
+  disk: [*]SimDisk = span(&disk_store)
+  durable_words: [32]u64
+  volatile_words: [32]u64
+  flag_words: [64]u32
+  durable: [*]u64 = span(&durable_words)
+  volatile: [*]u64 = span(&volatile_words)
+  flags: [*]u32 = span(&flag_words)
+  sim_disk_init(disk, durable, volatile, flags, u32(32), u32(1))
+  acked: [32]Bool
+  waiting: [32]Bool
+  next: u32 = u32(0)
+  msg: [4]u8
+  inbox: [4]u8
+  block: [1]u64
+  simulation.net_timer(net, u32(1), u32(3), u32(0))
+  steps: u32 = u32(0)
+  while steps < u32(300) {
+    steps == u32(240) ? { simulation.net_quiesce(net) }
+    next < u32(32) && net[0].up[0] && test_range(choices, data, u32(0), u32(3)) == u32(0) ? {
+      msg[0] = u8_trunc_u32(next)
+      simulation.net_send(net, choices, data, u32(0), u32(1), view(&msg))
+      next = next + u32(1)
+    } | {
+      event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+      event.kind == simulation.CRASH && event.node == u32(1) ? {
+        sim_disk_crash(disk, durable, volatile, flags)
+        i: u32 = u32(0)
+        while i < u32(32) {
+          waiting[i] = false
+          i = i + u32(1)
+        }
+      }
+      event.kind == simulation.RESTART && event.node == u32(1) ? {
+        sim_disk_restart(disk)
+        check_durable(disk, durable, volatile, flags, view(&acked), choices, data)
+        simulation.net_timer(net, u32(1), u32(3), u32(0))
+      }
+      event.kind == simulation.DELIVER && event.node == u32(1) ? {
+        slot: u32 = u32(inbox[0])
+        block[0] = u64(slot) + u64(1)
+        wrote: u32 = sim_disk_write(disk, durable, volatile, flags, slot, span(&block), choices, data, u32(0))
+        PLANT == u32(2) ? { simulation.net_send(net, choices, data, u32(1), u32(0), view(&inbox)) } | { waiting[slot] = true }
+      }
+      event.kind == simulation.TIMER ? {
+        lost: u32 = sim_disk_fsync(disk, durable, volatile, flags, choices, data, u32(0))
+        i: u32 = u32(0)
+        while i < u32(32) {
+          waiting[i] ? {
+            msg[0] = u8_trunc_u32(i)
+            simulation.net_send(net, choices, data, u32(1), u32(0), view(&msg))
+            waiting[i] = false
+          }
+          i = i + u32(1)
+        }
+        simulation.net_timer(net, u32(1), u32(3), u32(0))
+      }
+      event.kind == simulation.DELIVER && event.node == u32(0) ? { acked[u32(inbox[0])] = true }
+    }
+    steps = steps + u32(1)
+  }
+  net[0].up[1] ? { check_durable(disk, durable, volatile, flags, view(&acked), choices, data) }
+}
+
+check_durable: (disk: [*]SimDisk, durable: [*]u64, volatile: [*]u64, flags: [*]u32, acked: []Bool, choices: [*]TestChoices, data: []u8): () {
+  block: [1]u64
+  i: u32 = u32(0)
+  while i < len(acked) {
+    acked[i] ? {
+      read: Bool = sim_disk_read(disk, durable, volatile, flags, i, span(&block), choices, data, u32(0))
+      test_check(read && block[0] == u64(i) + u64(1), u32(8220))
+    }
+    i = i + u32(1)
+  }
+}
+
+// 8230 the digests of digest.oak, pinned: the interpreter computes the same
+// numbers (compiler/e2e_testing_simulation_test.go).
+TestDigestPinned: (): () {
+  test_check_eq_u64(net_digest(u32(2463534242)), u64(1381762866422099872), u32(8230))
+  test_check_eq_u64(sched_digest(u32(2463534242)), u64(9660439868442720225), u32(8230))
+}

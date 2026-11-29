@@ -1,0 +1,64 @@
+// testing/hypothesis on a ring buffer of four slots, run with `oak test
+// examples/testing/hypothesis`: a rule-based state machine in two calls.
+// The generator companion emits a command history through `emit`; the
+// target runs it against the ring and a model through `check`. The model
+// is a value: the element count and the elements packed a byte each,
+// oldest lowest.
+package main
+
+import(std)
+import(testing)
+import("testing/hypothesis")
+
+Ring: type = struct { head: u32, count: u32, slots: [4]u32 }
+Model: type = struct { count: u32, items: u64 }
+
+PUSH: u32 = 0
+POP: u32 = 1
+EMPTY: u64 = 256
+
+// The implementation: push reports whether it stored the value, pop
+// returns the oldest value or EMPTY.
+ring_apply: (ring: [*]Ring, command: TestCommand): u64 {
+  result: u64 = u64(0)
+  command.kind == PUSH ? {
+    room: u32 = PLANT == u32(7) ? u32(5) | u32(4)
+    ring[0].count < room ? {
+      ring[0].slots[(ring[0].head + ring[0].count) % u32(4)] = command.value
+      ring[0].count = ring[0].count + u32(1)
+      result = u64(1)
+    }
+  } | {
+    ring[0].count == u32(0) ? { result = EMPTY } | {
+      result = u64(ring[0].slots[ring[0].head])
+      ring[0].head = (ring[0].head + u32(1)) % u32(4)
+      ring[0].count = ring[0].count - u32(1)
+    }
+  }
+  result
+}
+
+// The model: every command with a known kind and a byte value is legal.
+legal: (model: Model, command: TestCommand): Bool =
+  command.kind <= POP && command.value <= u32(255) && command.target == u32(0)
+
+expect: (model: Model, command: TestCommand): u64 =
+  command.kind == PUSH ? (model.count < u32(4) ? u64(1) | u64(0)) | (model.count == u32(0) ? EMPTY | model.items & u64(255))
+
+advance: (model: Model, command: TestCommand): Model =
+  command.kind == PUSH ? (model.count < u32(4) ? Model { count: model.count + u32(1), items: model.items | (u64(command.value) << u64(model.count * u32(8))) } | model) |
+  (model.count == u32(0) ? model | Model { count: model.count - u32(1), items: model.items >> u64(8) })
+
+propose: (choices: [*]TestChoices, data: []u8, model: Model): TestCommand =
+  TestCommand { kind: test_range(choices, data, PUSH, POP), target: u32(0), value: u32(test_byte(choices, data)) }
+
+GeneratePropertyRingMatchesModel: (data: []u8): () {
+  tape: [1]TestChoices
+  hypothesis.emit[Model](span(&tape), data, Model { count: u32(0), items: u64(0) }, propose, legal, advance, u32(20))
+}
+
+// 8600 every command returns what the model says it returns.
+PropertyRingMatchesModel: (data: []u8): () {
+  ring: [1]Ring
+  hypothesis.check[Ring, Model](data, span(&ring), Model { count: u32(0), items: u64(0) }, legal, advance, expect, ring_apply, u32(8600))
+}

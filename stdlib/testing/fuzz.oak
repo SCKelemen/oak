@@ -1,0 +1,66 @@
+// The library side of `Fuzz*` targets (docs/spec/110-testing.md,
+// "Fuzzing", "The testing packages"; stdlib/README.md, "testing/fuzz"). A
+// deliberately thin package, because under Oak's design fuzzing and
+// property testing are the same thing seen from two engines: a fuzz target
+// receives the fuzzer's bytes as `data: []u8`, and a `TestChoices` cursor
+// over those bytes is a choice tape, so every generator of
+// testing/property decodes fuzzer input into typed values as it stands
+// (the structure-aware decoding of Rust's `arbitrary`), and one harness
+// body serves a `Property` target and a `Fuzz` target. What the engines
+// provide is the runner's: `oak test --fuzz` is deterministic mutation
+// fuzzing over the corpus and built-in seeds; `--emit-fuzz-harness` writes
+// an `LLVMFuzzerTestOneInput` unit for coverage-guided libFuzzer; seeds
+// are the `.bin` files under testdata/oak/<Test>/; minimization is the
+// runner's tape reduction, or libFuzzer's own.
+//
+// The two functions here are what a fuzz harness needs beyond the
+// generators: the unread remainder of the input as raw bytes, and tokens
+// from a dictionary kept as data in the test (magic numbers, keywords,
+// delimiters), so the tape selects a token instead of having to guess its
+// bytes — the generator-side form of a fuzzing dictionary, which works
+// under either engine.
+package fuzz
+
+import(testing)
+
+// rest copies the unread remainder of the input into dst, as much as fits,
+// advances the cursor past what it copied, and returns the count.
+pub rest: (choices: [*]TestChoices, data: []u8, dst: [*]u8): u32 {
+  assert(len(choices) == u32(1))
+  offset: u32 = choices[0].offset
+  available: u32 = offset < len(data) ? len(data) - offset | u32(0)
+  n: u32 = available < len(dst) ? available | len(dst)
+  i: u32 = u32(0)
+  while i < n {
+    dst[i] = data[offset + i]
+    i = i + u32(1)
+  }
+  choices[0].offset = offset + n
+  n
+}
+
+// token copies one token of `dictionary` into dst and returns its length.
+// The dictionary is tokens separated by `separator` bytes (no separator
+// after the last); the tape picks the token, the first on an exhausted
+// tape; a token longer than dst is truncated.
+pub token: (choices: [*]TestChoices, data: []u8, dictionary: []u8, separator: u8, dst: [*]u8): u32 {
+  tokens: u32 = u32(1)
+  i: u32 = u32(0)
+  while i < len(dictionary) {
+    dictionary[i] == separator ? { tokens = tokens + u32(1) }
+    i = i + u32(1)
+  }
+  skip: u32 = test_range(choices, data, u32(0), tokens - u32(1))
+  i = u32(0)
+  while skip > u32(0) {
+    dictionary[i] == separator ? { skip = skip - u32(1) }
+    i = i + u32(1)
+  }
+  n: u32 = u32(0)
+  while i < len(dictionary) && dictionary[i] != separator && n < len(dst) {
+    dst[n] = dictionary[i]
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  n
+}

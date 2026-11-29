@@ -1,0 +1,321 @@
+// Schedule exploration and linearizability checking on four small
+// concurrent algorithms, each written as a step machine with a correct twin
+// and a planted bug (plant.oak): a shared counter (lost update), a sleeping
+// mutex (lost wakeup), a Treiber stack with node reuse (ABA), and
+// double-checked initialization (flag published before the value). Every
+// algorithm runs under the tape-driven bounded-preemption scheduler, under
+// PCT, and under exhaustive enumeration of all schedules with at most two
+// preemptions.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+COUNTER: u32 = 3
+MUTEX: u32 = 4
+STACK: u32 = 5
+INIT: u32 = 6
+
+DONE: u32 = 99
+OP_INC: u32 = 0
+OP_POP: u32 = 1
+OP_PUSH: u32 = 2
+OP_GET: u32 = 3
+
+// The shared state and the two threads' private state for all four
+// algorithms; `kind` selects which one runs.
+World: type = struct {
+  kind: u32
+  pc: [2]u32
+  round: [2]u32
+  op: [2]u32
+  tmp: [2]u64
+  tmp2: [2]u64
+  cell: u64
+  locked: Bool
+  sleeping: [2]Bool
+  inside: u32
+  exclusive: Bool
+  head: u64
+  next: [4]u64
+  value: [4]u64
+  node: [2]u64
+  ready: Bool
+  made: u64
+}
+
+op_count: (kind: u32, thread: u32): u32 =
+  kind == STACK ? (thread == u32(0) ? u32(2) | u32(3)) | (kind == INIT ? u32(1) | u32(2))
+
+// The first program counter of a thread's next operation.
+entry: (kind: u32, thread: u32, round: u32): u32 =
+  round >= op_count(kind, thread) ? DONE | (kind == STACK && round == u32(2) ? u32(3) | u32(0))
+
+world_init: (w: [*]World, kind: u32): () {
+  w[0].kind = kind
+  w[0].cell = u64(0)
+  w[0].locked = false
+  w[0].inside = u32(0)
+  w[0].exclusive = true
+  w[0].ready = false
+  w[0].made = u64(0)
+  // The stack starts as node 1 (value 1) on top of node 2 (value 2).
+  w[0].head = u64(1)
+  w[0].next[1] = u64(2)
+  w[0].next[2] = u64(0)
+  w[0].value[1] = u64(1)
+  w[0].value[2] = u64(2)
+  t: u32 = u32(0)
+  while t < u32(2) {
+    w[0].pc[t] = u32(0)
+    w[0].round[t] = u32(0)
+    w[0].sleeping[t] = false
+    w[0].node[t] = u64(0)
+    t = t + u32(1)
+  }
+}
+
+runnable: (w: [*]World): u64 {
+  mask: u64 = u64(0)
+  t: u32 = u32(0)
+  while t < u32(2) {
+    waiting: Bool = w[0].sleeping[t] || (w[0].kind == INIT && w[0].pc[t] == u32(1) && w[0].locked)
+    w[0].pc[t] != DONE && !waiting ? { mask = mask | (u64(1) << u64(t)) }
+    t = t + u32(1)
+  }
+  mask
+}
+
+finish: (w: [*]World, t: u32): () {
+  w[0].round[t] = w[0].round[t] + u32(1)
+  w[0].pc[t] = entry(w[0].kind, t, w[0].round[t])
+}
+
+// One atomic step of thread t.
+step: (w: [*]World, h: [*]simulation.History, t: u32): () {
+  kind: u32 = w[0].kind
+  pc: u32 = w[0].pc[t]
+  kind == COUNTER ? {
+    pc == u32(0) ? {
+      w[0].op[t] = simulation.invoke(h, t, OP_INC, u64(0))
+      PLANT == COUNTER ? {
+        w[0].tmp[t] = w[0].cell
+        w[0].pc[t] = u32(1)
+      } | {
+        w[0].cell = w[0].cell + u64(1)
+        simulation.respond(h, w[0].op[t], w[0].cell)
+        finish(w, t)
+      }
+    } | {
+      w[0].cell = w[0].tmp[t] + u64(1)
+      simulation.respond(h, w[0].op[t], w[0].tmp[t] + u64(1))
+      finish(w, t)
+    }
+  }
+  kind == MUTEX ? {
+    pc == u32(0) ? {
+      !w[0].locked ? {
+        w[0].locked = true
+        w[0].pc[t] = u32(2)
+      } | {
+        PLANT == MUTEX ? { w[0].pc[t] = u32(1) } | { w[0].sleeping[t] = true }
+      }
+    }
+    pc == u32(1) ? {
+      w[0].sleeping[t] = true
+      w[0].pc[t] = u32(0)
+    }
+    pc == u32(2) ? {
+      w[0].inside = w[0].inside + u32(1)
+      w[0].inside != u32(1) ? { w[0].exclusive = false }
+      w[0].pc[t] = u32(3)
+    }
+    pc == u32(3) ? {
+      w[0].inside = w[0].inside - u32(1)
+      w[0].locked = false
+      w[0].sleeping[0] = false
+      w[0].sleeping[1] = false
+      finish(w, t)
+    }
+  }
+  kind == STACK ? {
+    pc == u32(0) ? {
+      w[0].op[t] = simulation.invoke(h, t, OP_POP, u64(0))
+      w[0].pc[t] = u32(1)
+    }
+    pc == u32(1) ? {
+      w[0].tmp[t] = w[0].head
+      top: u32 = u32_trunc_u64(w[0].head & u64(255))
+      top == u32(0) ? {
+        simulation.respond(h, w[0].op[t], u64(0))
+        finish(w, t)
+      } | {
+        w[0].tmp2[t] = w[0].next[top]
+        w[0].pc[t] = u32(2)
+      }
+    }
+    pc == u32(2) ? {
+      w[0].head == w[0].tmp[t] ? {
+        top: u32 = u32_trunc_u64(w[0].tmp[t] & u64(255))
+        version: u64 = PLANT == STACK ? u64(0) | ((w[0].tmp[t] >> u64(8)) + u64(1)) << u64(8)
+        w[0].head = w[0].tmp2[t] | version
+        w[0].node[t] == u64(0) ? { w[0].node[t] = u64(top) }
+        simulation.respond(h, w[0].op[t], w[0].value[top])
+        finish(w, t)
+      } | { w[0].pc[t] = u32(1) }
+    }
+    pc == u32(3) ? {
+      w[0].op[t] = simulation.invoke(h, t, OP_PUSH, u64(9))
+      w[0].node[t] == u64(0) ? {
+        simulation.respond(h, w[0].op[t], u64(1))
+        finish(w, t)
+      } | {
+        w[0].value[u32_trunc_u64(w[0].node[t])] = u64(9)
+        w[0].pc[t] = u32(4)
+      }
+    }
+    pc == u32(4) ? {
+      w[0].tmp[t] = w[0].head
+      w[0].next[u32_trunc_u64(w[0].node[t])] = w[0].head & u64(255)
+      w[0].pc[t] = u32(5)
+    }
+    pc == u32(5) ? {
+      w[0].head == w[0].tmp[t] ? {
+        version: u64 = PLANT == STACK ? u64(0) | ((w[0].tmp[t] >> u64(8)) + u64(1)) << u64(8)
+        w[0].head = w[0].node[t] | version
+        simulation.respond(h, w[0].op[t], u64(0))
+        finish(w, t)
+      } | { w[0].pc[t] = u32(4) }
+    }
+  }
+  kind == INIT ? {
+    pc == u32(0) ? {
+      w[0].op[t] = simulation.invoke(h, t, OP_GET, u64(0))
+      w[0].pc[t] = w[0].ready ? u32(5) | u32(1)
+    }
+    pc == u32(1) ? {
+      w[0].locked = true
+      w[0].pc[t] = u32(2)
+    }
+    pc == u32(2) ? {
+      w[0].ready ? {
+        w[0].locked = false
+        w[0].pc[t] = u32(5)
+      } | { w[0].pc[t] = u32(3) }
+    }
+    pc == u32(3) ? {
+      PLANT == INIT ? { w[0].ready = true } | { w[0].made = u64(42) }
+      w[0].pc[t] = u32(4)
+    }
+    pc == u32(4) ? {
+      PLANT == INIT ? { w[0].made = u64(42) } | { w[0].ready = true }
+      w[0].locked = false
+      w[0].pc[t] = u32(5)
+    }
+    pc == u32(5) ? {
+      simulation.respond(h, w[0].op[t], w[0].made)
+      finish(w, t)
+    }
+  }
+}
+
+// The sequential models. The counter's state is its value; the stack's is
+// its contents, a byte per element with the top lowest; a push that found
+// no node to reuse reports 1 and changes nothing.
+model: (state: u64, op: simulation.Op): Option[u64] {
+  allowed: Bool = true
+  next: u64 = state
+  op.kind == OP_INC ? {
+    allowed = op.ret == state + u64(1)
+    next = state + u64(1)
+  }
+  op.kind == OP_POP ? {
+    allowed = op.ret == (state & u64(255))
+    next = state >> u64(8)
+  }
+  op.kind == OP_PUSH && op.ret != u64(1) ? { next = (state << u64(8)) | op.arg }
+  op.kind == OP_GET ? { allowed = op.ret == u64(42) }
+  allowed ? { .Some(next) } | { .None }
+}
+
+// 8300 the history is linearizable; 8301 every thread finished (no
+// deadlock, no lost wakeup); 8302 mutual exclusion held; 8303 the counter
+// counted every increment.
+verify: (w: [*]World, h: [*]simulation.History, lin: [*]simulation.Linearizer): () {
+  test_check(w[0].pc[0] == DONE && w[0].pc[1] == DONE, u32(8301))
+  test_check(w[0].exclusive, u32(8302))
+  w[0].kind == COUNTER ? { test_check_eq_u64(w[0].cell, u64(4), u32(8303)) }
+  init: u64 = w[0].kind == STACK ? u64(513) | u64(0)
+  simulation.check_linearizable(h, lin, init, model, u32(100000), u32(8300))
+}
+
+// One run under the tape: bounded preemption, or PCT when `depth` is set.
+run_tape: (kind: u32, data: []u8, preemptions: u32, depth: u32): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  world: [1]World
+  w: [*]World = span(&world)
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  sched_store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&sched_store)
+  world_init(w, kind)
+  simulation.history_init(h)
+  depth > u32(0) ? { simulation.sched_init_pct(sched, choices, data, u32(2), depth, u32(24)) } |
+    { simulation.sched_init(sched, u32(2), preemptions) }
+  t: u32 = simulation.sched_pick(sched, choices, data, runnable(w))
+  while t != simulation.NO_THREAD && sched[0].steps < u32(200) {
+    step(w, h, t)
+    t = simulation.sched_pick(sched, choices, data, runnable(w))
+  }
+  testing_classify(sched[0].used)
+  verify(w, h, span(&linearizer))
+}
+
+PropertyCounterSchedules: (data: []u8): () { run_tape(COUNTER, data, u32(2), u32(0)) }
+PropertyMutexSchedules: (data: []u8): () { run_tape(MUTEX, data, u32(2), u32(0)) }
+PropertyStackSchedules: (data: []u8): () { run_tape(STACK, data, u32(2), u32(0)) }
+PropertyInitSchedules: (data: []u8): () { run_tape(INIT, data, u32(2), u32(0)) }
+
+PropertyCounterPct: (data: []u8): () { run_tape(COUNTER, data, u32(0), u32(3)) }
+PropertyMutexPct: (data: []u8): () { run_tape(MUTEX, data, u32(0), u32(3)) }
+PropertyStackPct: (data: []u8): () { run_tape(STACK, data, u32(0), u32(3)) }
+PropertyInitPct: (data: []u8): () { run_tape(INIT, data, u32(0), u32(3)) }
+
+// Every schedule with at most `preemptions` preemptions; returns how many.
+run_all: (kind: u32, preemptions: u32): u32 {
+  world: [1]World
+  w: [*]World = span(&world)
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  sched_store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&sched_store)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  simulation.explore_init(ex)
+  more: Bool = true
+  while more {
+    world_init(w, kind)
+    simulation.history_init(h)
+    simulation.sched_init(sched, u32(2), preemptions)
+    t: u32 = simulation.sched_pick_all(sched, ex, runnable(w))
+    while t != simulation.NO_THREAD {
+      step(w, h, t)
+      t = simulation.sched_pick_all(sched, ex, runnable(w))
+    }
+    verify(w, h, lin)
+    more = simulation.explore_next(ex)
+  }
+  // 8304 the enumeration was complete.
+  test_check(!ex[0].truncated, u32(8304))
+  ex[0].runs
+}
+
+TestCounterAllSchedules: (): () { test_check(run_all(COUNTER, u32(2)) >= u32(1), u32(8305)) }
+TestMutexAllSchedules: (): () { test_check(run_all(MUTEX, u32(2)) > u32(10), u32(8305)) }
+TestStackAllSchedules: (): () { test_check(run_all(STACK, u32(2)) > u32(10), u32(8305)) }
+TestInitAllSchedules: (): () { test_check(run_all(INIT, u32(2)) > u32(10), u32(8305)) }

@@ -1,0 +1,304 @@
+// Meta-tests for testing/property, run with `oak test
+// examples/testing/property`: every generator stays inside its stated range
+// and shape on every tape the runner supplies (empty, zeros, 0xff, ascending
+// and random ones), is a function of the tape, and gives its simplest value
+// on an exhausted tape; the biased generators reach their boundary values at
+// the stated rates on a fixed pseudo-random tape.
+package main
+
+import(std)
+import("strings")
+import(testing)
+import("testing/property")
+
+// xorshift fills a tape for the distribution tests: a fixed stream, so the
+// counts below are constants of this file.
+fill_tape: (dst: [*]u8, seed: u32): () {
+  x: u32 = seed
+  i: u32 = u32(0)
+  while i < len(dst) {
+    x = x ^ (x << u32(13))
+    x = x ^ (x >> u32(17))
+    x = x ^ (x << u32(5))
+    dst[i] = u8_trunc_u32(x >> u32(11))
+    i = i + u32(1)
+  }
+}
+
+// 8001 range and its wide and signed forms stay in range; 8002 a draw is a
+// function of the tape; 8003 `scale` is monotone; 8004 chance(0, n) is
+// false and chance(n, n) true.
+PropertyRanges: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  low: u32 = property.range(choices, data, u32(0), u32(4294967295))
+  high: u32 = property.range(choices, data, low, u32(4294967295))
+  v: u32 = property.range(choices, data, low, high)
+  test_check(low <= v && v <= high, u32(8001))
+  wl: u64 = property.any_u64(choices, data)
+  wh: u64 = property.range_u64(choices, data, wl, u64(18446744073709551615))
+  wv: u64 = property.range_u64(choices, data, wl, wh)
+  test_check(wl <= wv && wv <= wh, u32(8001))
+  sl: i32 = property.any_i32(choices, data)
+  sh: i32 = property.range_i32(choices, data, sl, i32(2147483647))
+  sv: i32 = property.range_i32(choices, data, sl, sh)
+  test_check(sl <= sv && sv <= sh, u32(8001))
+  ll: i64 = property.any_i64(choices, data)
+  lh: i64 = property.range_i64(choices, data, ll, i64(9223372036854775807))
+  lv: i64 = property.range_i64(choices, data, ll, lh)
+  test_check(ll <= lv && lv <= lh, u32(8001))
+  again: [1]TestChoices
+  replay: [*]TestChoices = span(&again)
+  low2: u32 = property.range(replay, data, u32(0), u32(4294967295))
+  high2: u32 = property.range(replay, data, low2, u32(4294967295))
+  test_check(low2 == low && high2 == high && property.range(replay, data, low2, high2) == v, u32(8002))
+  a: u32 = property.word(choices, data)
+  b: u32 = property.word(choices, data)
+  n: u64 = u64(property.any_u32(choices, data)) + u64(1)
+  a <= b ? { test_check(property.scale(a, n) <= property.scale(b, n), u32(8003)) } |
+    { test_check(property.scale(b, n) <= property.scale(a, n), u32(8003)) }
+  test_check(u64(property.scale(a, n)) < n, u32(8003))
+  den: u32 = property.range(choices, data, u32(1), u32(1000))
+  test_check(!property.chance(choices, data, u32(0), den), u32(8004))
+  test_check(property.chance(choices, data, den, den), u32(8004))
+}
+
+// 8010 weighted never picks a zero weight and stays in range; 8011 a
+// permutation holds each index once; 8012 a shuffle keeps the multiset;
+// 8013 a subset is a subsequence; 8014 ascending is sorted and in range; 8015
+// nearly_ascending is in range and within the swap bound of sorted.
+PropertyShapes: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  weights: [6]u32
+  property.fill_range(choices, data, span(&weights), u32(0), u32(9))
+  weights[property.range(choices, data, u32(0), u32(5))] = u32(1)
+  pick: u32 = property.weighted(choices, data, view(&weights))
+  test_check(pick < u32(6) && weights[pick] > u32(0), u32(8010))
+  store: [24]u32
+  n: u32 = property.range(choices, data, u32(0), u32(24))
+  permute_prefix(choices, data, span(&store), n)
+  seen: [24]Bool
+  i: u32 = u32(0)
+  while i < n {
+    test_check(store[i] < n && !seen[store[i]], u32(8011))
+    seen[store[i]] = true
+    i = i + u32(1)
+  }
+  values: [16]u32
+  property.fill_range(choices, data, span(&values), u32(0), u32(7))
+  before: [8]u32
+  i = u32(0)
+  while i < u32(16) {
+    before[values[i]] = before[values[i]] + u32(1)
+    i = i + u32(1)
+  }
+  kept: [16]u32
+  count: u32 = property.subset[u32](choices, data, view(&values), span(&kept))
+  test_check(count <= u32(16), u32(8013))
+  at: u32 = u32(0)
+  i = u32(0)
+  while i < count {
+    while at < u32(16) && values[at] != kept[i] { at = at + u32(1) }
+    test_check(at < u32(16), u32(8013))
+    at = at + u32(1)
+    i = i + u32(1)
+  }
+  property.shuffle[u32](choices, data, span(&values))
+  after: [8]u32
+  i = u32(0)
+  while i < u32(16) {
+    after[values[i]] = after[values[i]] + u32(1)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < u32(8) {
+    test_check(before[i] == after[i], u32(8012))
+    i = i + u32(1)
+  }
+  low: u32 = property.any_u32(choices, data)
+  high: u32 = property.range(choices, data, low, u32(4294967295))
+  seq: [20]u32
+  property.ascending(choices, data, span(&seq), low, high)
+  i = u32(0)
+  while i < u32(20) {
+    test_check(seq[i] >= low && seq[i] <= high, u32(8014))
+    i > u32(0) ? { test_check(seq[i - u32(1)] <= seq[i], u32(8014)) }
+    i = i + u32(1)
+  }
+  property.nearly_ascending(choices, data, span(&seq), low, high)
+  descents: u32 = u32(0)
+  i = u32(0)
+  while i < u32(20) {
+    test_check(seq[i] >= low && seq[i] <= high, u32(8015))
+    i > u32(0) && seq[i - u32(1)] > seq[i] ? { descents = descents + u32(1) }
+    i = i + u32(1)
+  }
+  test_check(descents <= u32(3), u32(8015))
+}
+
+// 8020 fill_bytes is the sequence of single draws and leaves the same
+// cursor; 8021 ascii is printable; 8022 utf8 is well formed and scalar is a
+// scalar value; 8023 utf8_damaged is ill formed; 8024 budget never exceeds
+// the unread tape.
+PropertyBytesAndText: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  skip: u32 = property.range(choices, data, u32(0), u32(8))
+  unit: u32 = property.range(choices, data, u32(1), u32(8))
+  left: u32 = property.budget(choices, data, unit, u32(1000))
+  test_check(u64(left) * u64(unit) + u64(choices[0].offset) <= u64(len(data)), u32(8024))
+  twin: [1]TestChoices
+  single: [*]TestChoices = span(&twin)
+  single[0] = choices[0]
+  batch: [40]u8
+  n: u32 = u32(40) - skip
+  fill_prefix(choices, data, span(&batch), n)
+  i: u32 = u32(0)
+  while i < n {
+    test_check(batch[i] == test_byte(single, data), u32(8020))
+    i = i + u32(1)
+  }
+  test_check(single[0].offset == choices[0].offset, u32(8020))
+  text: [32]u8
+  property.ascii(choices, data, span(&text))
+  i = u32(0)
+  while i < u32(32) {
+    test_check(text[i] >= u8(32) && text[i] <= u8(126), u32(8021))
+    i = i + u32(1)
+  }
+  v: u32 = property.scalar(choices, data)
+  test_check(v <= u32(1114111) && (v < u32(55296) || v > u32(57343)), u32(8022))
+  width: u32 = property.range(choices, data, u32(4), u32(32))
+  used: u32 = draw_text(choices, data, span(&text), width, false)
+  test_check(used <= width && width - used < u32(4), u32(8022))
+  test_check(well_formed(view(&text), used), u32(8022))
+  used = draw_text(choices, data, span(&text), width, true)
+  test_check(used >= u32(1) && used <= width, u32(8023))
+  test_check(!well_formed(view(&text), used), u32(8023))
+}
+
+permute_prefix: (choices: [*]TestChoices, data: []u8, whole: [*]u32, n: u32): () {
+  perm: [*]u32 = subslice(whole, u32(0), n)
+  property.permutation(choices, data, perm)
+}
+
+fill_prefix: (choices: [*]TestChoices, data: []u8, whole: [*]u8, n: u32): () {
+  dst: [*]u8 = subslice(whole, u32(0), n)
+  property.fill_bytes(choices, data, dst)
+}
+
+draw_text: (choices: [*]TestChoices, data: []u8, whole: [*]u8, width: u32, damaged: Bool): u32 {
+  dst: [*]u8 = subslice(whole, u32(0), width)
+  damaged ? property.utf8_damaged(choices, data, dst) | property.utf8(choices, data, dst)
+}
+
+well_formed: (text: []u8, used: u32): Bool {
+  part: []u8 = subslice(text, u32(0), used)
+  strings.utf8_validate(part)
+}
+
+double: (x: u32): u64 = u64(x) * u64(2)
+halve: (x: u64): u32 = u32_trunc_u64(x / u64(2))
+clamp: (x: u32): u32 = x > u32(100) ? u32(100) | x
+max_of: (a: u32, b: u32): u32 = a > b ? a | b
+
+// The law helpers on functions that keep the laws; the planted violations
+// are in testrunner/testing_packages_test.go.
+PropertyLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: u32 = property.any_u32(choices, data)
+  b: u32 = property.any_u32(choices, data)
+  c: u32 = property.any_u32(choices, data)
+  property.law_round_trip[u32, u64](a, double, halve, u32(8030))
+  property.law_idempotent[u32](a, clamp, u32(8031))
+  property.law_commutative[u32](a, b, max_of, u32(8032))
+  property.law_associative[u32](a, b, c, max_of, u32(8033))
+  property.law_monotone[u32, u32](a, b, clamp, u32(8034))
+  property.classify(a == u32(0), u32(1))
+  property.classify(a == u32(4294967295), u32(2))
+}
+
+// An exhausted tape gives every generator its simplest value: the floor the
+// shrinker descends to.
+TestExhaustedTapeIsSimplest: (): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u8
+  nothing: []u8 = view(&none)
+  data: []u8 = subslice(nothing, u32(0), u32(0))
+  test_check_eq_u32(property.range(choices, data, u32(7), u32(90)), u32(7), u32(8040))
+  test_check_eq_u64(property.range_u64(choices, data, u64(7), u64(90)), u64(7), u32(8040))
+  test_check_eq_i32(property.range_i32(choices, data, i32(-5), i32(5)), i32(-5), u32(8040))
+  test_check_eq_i64(property.range_i64(choices, data, i64(-5), i64(5)), i64(-5), u32(8040))
+  test_check_eq_u64(property.any_u64(choices, data), u64(0), u32(8041))
+  test_check_eq_i64(property.any_i64(choices, data), i64(0), u32(8041))
+  test_check_eq_i32(property.any_i32(choices, data), i32(0), u32(8041))
+  test_check(u8(0) == property.any_u8(choices, data) && u16(0) == property.any_u16(choices, data), u32(8041))
+  test_check_bits_f64(property.any_f64(choices, data), 0.0, u32(8042))
+  test_check_bits_f32(property.any_f32(choices, data), f32_round_f64(0.0), u32(8042))
+  test_check(!property.chance(choices, data, u32(1), u32(2)), u32(8043))
+  weights: [3]u32 = [0, 4, 4]
+  test_check_eq_u32(property.weighted(choices, data, view(&weights)), u32(1), u32(8044))
+  perm: [5]u32
+  property.permutation(choices, data, span(&perm))
+  test_check(perm[0] == u32(0) && perm[1] == u32(1) && perm[4] == u32(4), u32(8045))
+  kept: [3]u32
+  test_check_eq_u32(property.subset[u32](choices, data, view(&weights), span(&kept)), u32(0), u32(8046))
+  seq: [4]u32
+  property.nearly_ascending(choices, data, span(&seq), u32(3), u32(9))
+  test_check(seq[0] == u32(3) && seq[3] == u32(3), u32(8047))
+  test_check_eq_u32(property.scalar(choices, data), u32(0), u32(8048))
+  test_check_eq_u32(property.budget(choices, data, u32(1), u32(9)), u32(0), u32(8049))
+  test_check_eq_u32(choices[0].offset, u32(0), u32(8049))
+}
+
+// The stated class rates of `biased` and `any_f64` on 4096 draws from a
+// fixed tape: 3/8 small, 1/4 boundary, 3/8 uniform, each within a sixteenth
+// of the draws; 0, 1, the maximum and the top power of two each appear; and
+// the special doubles (NaN, infinity, -0.0, a subnormal) each appear.
+TestBoundaryRates: (): () {
+  store: [49152]u8
+  fill_tape(span(&store), u32(2463534242))
+  data: []u8 = view(&store)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  zero: u32 = u32(0)
+  one: u32 = u32(0)
+  top: u32 = u32(0)
+  half: u32 = u32(0)
+  small: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < u32(4096) {
+    v: u32 = property.any_u32(choices, data)
+    v == u32(0) ? { zero = zero + u32(1) }
+    v == u32(1) ? { one = one + u32(1) }
+    v == u32(4294967295) ? { top = top + u32(1) }
+    v == u32(2147483648) ? { half = half + u32(1) }
+    v < u32(256) ? { small = small + u32(1) }
+    i = i + u32(1)
+  }
+  test_check(zero >= u32(8) && one >= u32(8) && top >= u32(4) && half >= u32(4), u32(8050))
+  test_check(small >= u32(1536) - u32(256) && small <= u32(1536) + u32(512), u32(8051))
+  nan: u32 = u32(0)
+  inf: u32 = u32(0)
+  negzero: u32 = u32(0)
+  subnormal: u32 = u32(0)
+  whole: u32 = u32(0)
+  i = u32(0)
+  while i < u32(4096) {
+    bits: u64 = u64_bits_f64(property.any_f64(choices, data))
+    exponent: u64 = (bits >> u64(52)) & u64(2047)
+    fraction: u64 = bits & u64(4503599627370495)
+    exponent == u64(2047) && fraction != u64(0) ? { nan = nan + u32(1) }
+    exponent == u64(2047) && fraction == u64(0) ? { inf = inf + u32(1) }
+    bits == u64(9223372036854775808) ? { negzero = negzero + u32(1) }
+    exponent == u64(0) && fraction != u64(0) ? { subnormal = subnormal + u32(1) }
+    f64_round_u64(u64_saturating_f64(f64_bits_u64(bits))) == f64_bits_u64(bits) && bits < u64(4643211215818981376) ? { whole = whole + u32(1) }
+    i = i + u32(1)
+  }
+  test_check(nan >= u32(64) && inf >= u32(64) && negzero >= u32(32) && subnormal >= u32(64), u32(8052))
+  test_check(whole >= u32(1536) - u32(256), u32(8053))
+  test_check(choices[0].offset <= u32(49152), u32(8054))
+}
