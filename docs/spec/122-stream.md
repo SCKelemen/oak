@@ -177,7 +177,11 @@ The policies `75-standard-library.md` §13 requires:
 - **Termination.** Every `advance` strictly increases `done` or leaves a
   status other than `Ready`, so a loop over `pending` makes at most `goal`
   requests against any realization, including one that answers `Ready`
-  with zero forever (one request, then `Stalled`).
+  with zero forever (one request, then `Stalled`). The bound is a property
+  of the machine, proved in `StreamLaws.lean`; it is not the syntactic
+  `counter < bound` shape, so the discipline lint reports the two helper
+  loops as having no statically evident bound (`OAK-D0103`, a warning in
+  the default profile; `85-discipline.md` §3).
 - **Waiting.** The helpers never wait and never retry a stop. `Blocked` is
   returned to the caller with the exact count; the caller waits by its own
   means and continues with `resume(p)`, which keeps `done` and `goal` and
