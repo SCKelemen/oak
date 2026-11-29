@@ -56,6 +56,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
+| `simd.movemask_u8x16`, `simd.ctz_u32`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Trailing-zero count returns the first set bit index or 32 for zero. Population count sums the set bits across all 32 positions. |
 | `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
 | `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |
@@ -1083,8 +1084,61 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the shape of the deltas the entry mutators return, for every input and
   fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
   `dots_assign` turns a state `dots_valid` accepts into one it refuses.
-  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
-  and `dots_apply_delta` to the model, and the bounded counter's invariant
+  `Oak/Stdlib/CrdtDotsAssignRefinement.lean` adds `dots_assign_spec` —
+  for a range `lo <= hi <= count` inside the storage, span lengths below
+  `2^32` and fuel above `count + 1`, every outcome of `dots_assign`: the
+  three errors with nothing written, or `Ok` with the delta, the live
+  entries `old[0, lo) ++ [entry] ++ old[hi, count)`, the storage past them
+  untouched, the vector word advanced and the removed entries recorded —
+  by induction over the recording loop, `dots_shift_up` and both paths of
+  `dots_shift_down`; and `dots_assign_refines` — on a state `dots_valid`
+  accepts, with the callers' sort guarantee, a range holding exactly the
+  entries a predicate drops and a cloud without a dot of the actor, the
+  state after satisfies `DotsChecked` and denotes `DotStore.assign`
+  (`assignState_checked`, `assignState_refines`, `nextDot_fresh`); the
+  fields of the new dot (`pack_next_fields`) are a `bv_decide` fact.
+  `dots_clear_spec` and `dots_clear_refines` are the same for
+  `dots_clear`: `Err(.Full)` with nothing written or `Ok` with the live
+  entries `old[0, lo) ++ old[hi, count)`, and on a state `dots_valid`
+  accepts with a range holding exactly the dropped entries the state
+  after satisfies `DotsChecked` and denotes `DotStore.clear`
+  (`clearState_checked`, `clearState_refines`).
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
+  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  lengths plus three, every outcome of `dots_apply_delta`:
+  `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
+  written, or `Ok` with a live state that is `Applied` (checked again,
+  the old entries not listed dead plus the fresh live entry, the context
+  enlarged by the delta's dots) — by induction over its checking loop and
+  its applying loop (`apply_loop1`, `apply_loop2`), with `dots_seek_spec`,
+  `dots_find_spec`, `ctx_contains_span_spec` and `ctx_add_room`
+  (`ctx_add_spec` with room required only for a dot that takes a cloud
+  word, which is what `dots_apply_delta` provides at its two calls);
+  `dots_apply_delta_refines` — for a delta whose dots name one event
+  each, that state denotes `DotStore.join` with the delta;
+  `dots_apply_delta_seq_zero` — a live dot the vector covers is not
+  inserted; and the kernel-checked instances
+  `dots_apply_delta_two_keys` and `dots_apply_delta_live_dead`, where
+  `dots_apply_delta` and `dots_merge` differ on deltas outside that
+  condition.
+  `dots_assign_eq_apply_delta` and `dots_clear_eq_apply_delta` are the
+  delta-mutator law over the extraction: on a state in which a dot is
+  attached to one key, `dots_apply_delta` given the state the mutator
+  started from and the delta it returned leaves the same entries, vector
+  and cloud as the mutator.
+  The wrappers that are one `dots_assign` or `dots_clear` after searches
+  that do not write (`key_range` for `dots_lower` and `dots_upper`):
+  `awset_add_delta_refines`, `awset_add_refines` (`DotStore.add`),
+  `awset_remove_delta_refines`, `awset_remove_refines`
+  (`DotStore.remove`), `mvreg_write_delta_refines`, `mvreg_write_refines`
+  (`DotStore.assign` dropping every sibling), and the equalities that
+  make the flags and the set-valued map instances of them
+  (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
+  `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
+  `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
+  Not over the extraction: the wrappers of the remove-wins set,
+  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
@@ -1150,8 +1204,36 @@ most; the kernel-decided facts use no axioms.
   walk. The order-statistic augmentation has a hand model (`CTree`):
   rotations and leaf insertion preserve the count invariant, select by
   counts is select on the in-order weights, and select and rank are
-  inverse on a weight sequence. There is no refinement from the extracted
-  insert and erase to the hand model.
+  inverse on a weight sequence.
+- `Oak/Stdlib/IntrusiveTreeRefinement.lean`: universal statements about
+  the extracted tree, by induction. `Tree ns h t` abstracts a hook array
+  and header to a binary tree `t` of hook indices (the shape reachable
+  from the header's root link through the left and right links; every
+  index in range and distinct from the header, parent links consistent,
+  no hook twice, array size below `2 ^ 32`); `Sorted` is the search order
+  of the in-order keys and `Counted` the count invariant without overflow
+  (every stored count is the total weight of its subtree). Descents are
+  proved by induction on `t`, walks to the root by induction on a context
+  (a tree with a hole, `plug`), with fuel above the height of `t`.
+  Proved: `tree_first_spec`, `tree_last_spec`, `tree_next_spec`,
+  `tree_prev_spec` (the first, last, next and previous hook in order);
+  `tree_find_spec`, `tree_lower_bound_spec`, `tree_upper_bound_spec` (on
+  a `Sorted` tree); `tree_select_spec` and `tree_rank_spec` (positions in
+  the in-order weight sequence, through the hand model's `selectList` and
+  `rankList`, for arbitrary weights); `tree_rotate_left_spec` and
+  `tree_rotate_right_spec` (well-formedness, in-order sequence and count
+  invariant kept, every changed field named); the link steps
+  `tree_attach_after_spec`, `tree_attach_before_spec` and their `_nil`
+  forms, `tree_link_equal_spec`, and `tree_set_weight_spec` (one element
+  added at the stated position, or one weight changed, with the count
+  invariant kept); and, for the whole insert, `rb_insert_fixup_spec`,
+  `rb_link_after_spec`, `rb_link_before_spec`, `rb_insert_equal_spec`:
+  well-formedness, search order and the count invariant are kept, exactly
+  one element is added, the header and the root end black. Not proved:
+  that the fix-up restores the red-black coloring invariant (so the
+  height bound of the hand model is not transferred to the extracted
+  insert), `rb_insert_unique`, the hinted `rb_insert_after`, and all of
+  erase; for those the decided theorems above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

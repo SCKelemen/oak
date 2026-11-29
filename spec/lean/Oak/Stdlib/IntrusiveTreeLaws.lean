@@ -33,12 +33,20 @@ count invariant is part of `rb_validate`, so the decided theorems below
 cover it, together with `tree_select` and `tree_rank` against the in-order
 walk, for every order of up to five elements with unit weights.
 
-Not proved: the count invariant for the extracted unlink and for every
-tree (no refinement), `tree_rank`'s walk to the root, `tree_set_weight`,
-weights other than one on the extraction (tested only); that the extracted insert and erase preserve the search-tree
-order and the balance invariant for every tree (no refinement from the
-extraction to the hand model), and the correctness of find, lower_bound
-and upper_bound for every tree.
+Universal statements about the extracted tree are in
+`IntrusiveTreeRefinement.lean`, which abstracts a hook array to a binary
+tree and uses `CTree.selectList` and `CTree.rankList` of this file as the
+model of select and rank: the queries (first, last, next, prev, find,
+lower_bound, upper_bound, select and rank for arbitrary weights), the
+rotations, the link steps, `tree_set_weight`, and the insert with its
+fix-up (order, counts and exactly one new element; not the coloring).
+
+Not proved, here or there: that the extracted insert fix-up restores the
+red-black coloring invariant for every tree, so `rb_height_bound` reaches
+the extraction only through the decided instances below; the extracted
+erase (the count invariant, the order and the balance after `tree_unlink`
+and the erase fix-up) and `rb_insert_unique`, beyond those instances; and
+that `tree_validate` and `rb_validate` decide the invariants.
 -/
 
 namespace Oak.Stdlib.IntrusiveTree

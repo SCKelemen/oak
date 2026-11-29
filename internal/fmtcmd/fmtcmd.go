@@ -106,14 +106,18 @@ func format(stdout, stderr io.Writer, args []string, list, write bool) int {
 		}
 		formatted := CanonicalWhitespace(original)
 		changed := !bytes.Equal(formatted, original)
-		// Stdout is also a source artifact: never emit a whitespace rewrite
-		// that changes a multiline string literal (or any other syntax).
+		// Always parse-validate: even when whitespace is already canonical,
+		// a file with syntax errors must fail closed with a non-zero exit.
 		if changed {
 			if err := SameSyntax(file, original, formatted); err != nil {
 				fmt.Fprintf(stderr, "oak fmt: %s left alone: %v\n", file, err)
 				status = 1
 				continue
 			}
+		} else if _, err := compiler.New().WithSource(file, string(original)).Parse().Get(); err != nil {
+			fmt.Fprintf(stderr, "oak fmt: %s left alone: does not parse: %v\n", file, err)
+			status = 1
+			continue
 		}
 		if !write && !list {
 			stdout.Write(formatted)

@@ -51,7 +51,7 @@ theorem find_empty (needle : UInt8) (fuel : Nat) :
 
 /-- A scan that advances one index at a time needs fuel only through its first
 stopping position, including the final guard evaluation. -/
-private theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
+theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
     (step : ∀ i f, loop i (f + 1) = if advance i then loop (i + 1) f else some i)
     (k : UInt32) (hprefix : ∀ j < k, advance j = true) (stop : advance k = false)
     (fuel : Nat) (i : UInt32) (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
@@ -87,11 +87,11 @@ private theorem clear_xor_lane (a b : Array UInt8) (i : UInt32) (lane : Nat) (hl
 private theorem equal_blocks (a b : Array UInt8) (n k : UInt32) (hk : k ≤ n)
     (stop : k = n ∨ a.getD k.toNat 0 ≠ b.getD k.toNat 0) (fuel : Nat) (i : UInt32)
     (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
-    ∃ p, equal.loop1 a b n i fuel = some p ∧ p ≤ k := by
+    ∃ p, prefix_len.loop1 a b n i fuel = some p ∧ p ≤ k := by
   induction fuel generalizing i with
   | zero => omega
   | succ f ih =>
-    rw [equal.loop1]
+    rw [prefix_len.loop1]
     by_cases room16 : (16 : UInt32) ≤ n - i
     · simp only [room16, decide_true, ↓reduceIte, block_equal,
         pure_bind, Bool.not_eq_true']
@@ -119,6 +119,23 @@ private theorem equal_blocks (a b : Array UInt8) (n k : UInt32) (hk : k ≤ n)
       · exact ⟨i, rfl, hi⟩
     · exact ⟨i, by simp [room16], hi⟩
 
+/-- The block scan and scalar tail return the first differing byte, or the
+limit if the entire shared prefix agrees. -/
+private theorem prefix_len_at_stop (left right : Array UInt8) (n k : UInt32) (fuel : Nat)
+    (hk : k ≤ n) (hprefix : ∀ j : UInt32, j < k → left.getD j.toNat 0 = right.getD j.toNat 0)
+    (stop : k = n ∨ left.getD k.toNat 0 ≠ right.getD k.toNat 0) (hf : k.toNat < fuel) :
+    prefix_len left right n fuel = some k := by
+  obtain ⟨p, blocks, pk⟩ := equal_blocks left right n k hk stop fuel 0 UInt32.zero_le (by simpa using hf)
+  have run := scan_to (prefix_len.loop2 left right n)
+    (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
+    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
+      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
+    (by rcases stop with h | h
+        · simp [h]
+        · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
+    fuel p pk (by omega)
+  simp [prefix_len, blocks, run]
+
 /-- For equal logical lengths, the first unequal index decides equality.
 When every byte agrees, the stopping index is the length. -/
 theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
@@ -127,18 +144,8 @@ theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
     (stop : k = left.size.toUInt32 ∨ left.getD k.toNat 0 ≠ right.getD k.toNat 0)
     (hf : k.toNat < fuel) :
     equal left right fuel = some (k == left.size.toUInt32) := by
-  let n := left.size.toUInt32
-  obtain ⟨p, blocks, pk⟩ := equal_blocks left right n k hk stop fuel 0 UInt32.zero_le (by simpa using hf)
-  have run := scan_to (equal.loop2 left right n)
-    (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
-    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
-      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
-    (by rcases stop with h | h
-        · simp [n, h]
-        · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
-    fuel p pk (by omega)
-  dsimp [n] at run blocks
-  simp [equal, ← hlen, blocks, run]
+  have run := prefix_len_at_stop left right left.size.toUInt32 k fuel hk hprefix stop hf
+  simp [equal, ← hlen, run]
 
 /-- A match returns its first index. Reaching the logical length after a
 match-free prefix returns None. Both cases need only k + 1 fuel. -/
@@ -186,12 +193,12 @@ theorem move_invalid_destination_atomic (storage : Array UInt8)
 guard, independently of the remaining budget. -/
 theorem order_empty (fuel : Nat) :
     order #[] #[] (fuel + 1) = some .Equal := by
-  simp [order, order.loop1]
+  simp [order, prefix_len, prefix_len.loop1, prefix_len.loop2]
 
 /-- Empty byte sequences compare equal in the integer spelling too. -/
 theorem compare_empty (fuel : Nat) :
     compare #[] #[] (fuel + 1) = some 0 := by
-  simp [compare, order, order.loop1]
+  simp [compare, order, prefix_len, prefix_len.loop1, prefix_len.loop2]
 
 /-- `compare` is the -1, 0, 1 spelling of `order`: one scan, two result types. -/
 theorem compare_eq_order (left right : Array UInt8) (fuel : Nat) :
@@ -223,14 +230,7 @@ theorem order_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
       else .Greater) := by
   let n := if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
     else right.size.toUInt32
-  have run := scan_to (order.loop1 left right n)
-    (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
-    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
-      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
-    (by rcases stop with h | h
-        · simp [n, ← h]
-        · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
-    fuel 0 UInt32.zero_le (by simpa using hf)
+  have run := prefix_len_at_stop left right n k fuel hk hprefix stop hf
   dsimp [n] at run
   simp [order, run]
 
@@ -246,7 +246,7 @@ theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
 
 /-! ## Range guards -/
 
-private theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
+theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
     n.toUInt32.toNat = n := by
   show (UInt32.ofNat _).toNat = _
   rw [UInt32.toNat_ofNat']
@@ -289,7 +289,7 @@ theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
 
 /-! ## Binary pattern matching -/
 
-private theorem first_stop (p : Nat → Prop) (n : Nat) :
+theorem first_stop (p : Nat → Prop) (n : Nat) :
     ∃ k, k ≤ n ∧ (∀ j < k, p j) ∧ (k = n ∨ ¬p k) := by
   induction n with
   | zero => exact ⟨0, by omega, by omega, .inl rfl⟩

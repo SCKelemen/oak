@@ -8,7 +8,7 @@ native_end: (id: c.Int64, req: c.Int64, code: c.UInt32): c.Int64 effects { Os.Sy
 native_read: (id: c.Int64, dst: c.Ptr, n: c.Size, mode: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response")
 native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_close")
 
-pub run: (id: i64, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code {
+pub run: (id: i64, handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }): status.Code {
   req: i64 = i64(native_begin(c.Int64(id)))
   req < i64(0) ? status.from_native(req) | {
     code: status.Code = handler(http.Request { id: req })

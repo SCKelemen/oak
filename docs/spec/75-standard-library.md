@@ -168,16 +168,78 @@ Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 
-The qualified `slices` package matches two views of the same element type.
+The qualified `slices` package compares views in place. `equal(left, right)`
+uses the element type's `==`. It returns false for different lengths, true
+for two empty views, and otherwise compares successive pairs until the first
+mismatch. `equal_by(left, right, same)` takes a pure `(A, B) -> Bool` and
+allows distinct left and right element types. It calls the predicate in
+index order with the left element first, and only when the lengths agree.
+
+`first_mismatch(left, right)` returns the zero-based index of the first
+unequal pair as `.Some(i)`. If all shared elements agree and one view ends
+first, it returns `.Some(i)` at that end. Two equal views yield `.None`,
+including two empty views. `first_mismatch_by(left, right, same)` accepts
+a pure `(A, B) -> Bool` and compares the left element with the right one
+in ascending index order. Both forms stop at the first disagreement or
+when either view ends, using constant auxiliary space.
+
+`order(left, right)` returns the lexicographic `Ordering` of two views of
+the same machine integer type. The first unequal pair decides the order
+using the element type's signed or unsigned comparison. When the shared
+prefix is equal, the shorter view sorts first and equal lengths yield
+`.Equal`. `order_by(left, right, compare)` accepts a pure
+`(A, B) -> Ordering`. It visits pairs in index order with the left element
+first, once per pair through the first non-`.Equal` result. It uses the
+same length rule if every visited pair compares equal. Both operations
+read caller-owned storage and use constant auxiliary space.
+
 `match_at(src, pattern, offset)` is true when the entire pattern fits at
 the given element offset and each source element equals its corresponding
 pattern element. An empty pattern matches every offset through `len(src)`
 inclusive. `has_prefix` tests offset zero. `has_suffix` tests the last
 possible starting offset and returns false for a longer pattern. The
-`_by` variants take a pure `(T, T) -> Bool` as their last argument
+pattern-matching `_by` variants take a pure `(T, T) -> Bool` as their last argument
 and invoke it with the source element first. A named span supplies either
 operand through `view(s)`. Each operation uses constant auxiliary space
 and takes at most one element comparison per pattern element.
+
+`find(src, value)` and `find_last(src, value)` return the first and last
+matching element positions as `Option[u32]`. Index zero is the start of the
+supplied view. An empty view or an absent value yields `.None`.
+`contains(src, value)` reports whether the forward search finds a match.
+All three use the element's equality. The corresponding `_by(src, key, same)`
+forms accept a pure `(T, K) -> Bool`. They visit elements in search order,
+pass the element first, and stop as soon as the comparison succeeds.
+All six use constant auxiliary space.
+
+`slices.move_within(storage, dst, src, count)` copies elements between two
+ranges of one writable span. Offsets and count are in elements, relative
+to that span. A successful move returns `.Ok(count)`. Every destination
+element takes its value from the original source range, including when the
+ranges overlap. Elements outside the destination retain their values.
+If either range exceeds the span, the call returns `.Err(.OutOfBounds)`
+before writing. A zero-length range can start anywhere through the end
+of the span. Equal source and destination offsets still require a valid range.
+
+`slices.copy_prefix(dst, src)` copies `min(len(dst), len(src))` elements from
+a read-only view into a separately borrowed writable span and returns that
+count as a `u32`. `slices.copy_at(dst, offset, src)` copies the entire view
+starting at the given destination element offset. On success it returns
+`.Ok(len(src))`. If the offset exceeds the destination length or the source
+exceeds the remaining capacity, it returns `.Err(.OutOfBounds)` before
+writing. An empty source fits at the end of the destination.
+`slices.copy_into(dst, src)` is `copy_at` at offset zero. All three operations
+require the same element type, including phantom tags, and use constant
+auxiliary space. Only the copied destination interval is written.
+
+`slices.fill(dst, value)` assigns `value` to every element of a writable span
+and returns `()`. An empty span accepts the operation. `slices.fill_at(dst,
+offset, count, value)` assigns the same value to exactly `count` elements
+starting at `offset` and returns `.Ok(count)`. The offset is relative to
+the supplied span. A range extending past the end returns
+`.Err(.OutOfBounds)` before the first store. A zero count is valid through
+offset `len(dst)` inclusive. Both functions take a value of the span's element
+type, including phantom tags, and use constant auxiliary space.
 
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the

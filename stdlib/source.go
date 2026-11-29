@@ -641,7 +641,7 @@ var Prelude = baseSource
 func FlatSource() string {
 	flatSourceOnce.Do(func() {
 		flatSourceValue = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
-			flattenLegacy(flatStringMatchers(stringsSource)) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
+			flattenLegacy(flatStringOps(stringsSource)) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
 			flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
 			flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
 	})
@@ -656,8 +656,8 @@ var (
 	clauseLine         *regexp.Regexp
 	importLine         *regexp.Regexp
 	qualification      *regexp.Regexp
-	stringMatcherName  *regexp.Regexp
-	stringMatcherRef   *regexp.Regexp
+	stringOpName       *regexp.Regexp
+	stringOpRef        *regexp.Regexp
 	bytesFlatName      *regexp.Regexp
 	bitsetFlatName     *regexp.Regexp
 	endianFlatName     *regexp.Regexp
@@ -682,10 +682,10 @@ func initFlatteners() {
 		// a `.` it is a field named like a package (the `Url` record's `path`), so
 		// the leading context is kept and only the qualifier is dropped.
 		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-		const matchNames = `(match_at|has_prefix|has_suffix)\b`
-		stringMatcherName = regexp.MustCompile(`(^|[^.\w])` + matchNames)
-		stringMatcherRef = regexp.MustCompile(`(^|[^.\w])strings\.` + matchNames)
-		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
+		const stringOps = `(match_at|has_prefix|has_suffix|order)\b`
+		stringOpName = regexp.MustCompile(`(^|[^.\w])` + stringOps)
+		stringOpRef = regexp.MustCompile(`(^|[^.\w])strings\.` + stringOps)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|prefix_len|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
 		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
@@ -781,15 +781,15 @@ func flatten(text string) string {
 		parts := utf8Qualified.FindStringSubmatch(reference)
 		return parts[1] + utf8FlatName(parts[2])
 	})
-	text = stringMatcherRef.ReplaceAllString(text, "${1}strings_${2}")
+	text = stringOpRef.ReplaceAllString(text, "${1}strings_${2}")
 	return qualification.ReplaceAllString(text, "$1")
 }
 
 // Keep the string operations distinct from their byte-view counterparts when
 // composing the single namespaces used by extraction and import(std).
-func flatStringMatchers(text string) string {
+func flatStringOps(text string) string {
 	initFlatteners()
-	return stringMatcherName.ReplaceAllString(text, "${1}strings_${2}")
+	return stringOpName.ReplaceAllString(text, "${1}strings_${2}")
 }
 
 // flattenUtf8 derives the flat spelling of the utf8 leaf: the Table 3-7
@@ -1197,7 +1197,7 @@ func FlatText(path string) (string, bool) {
 	case "utf8":
 		return flattenUtf8(), true
 	case "strings":
-		return flatten(flatStringMatchers(stringsSource)), true
+		return flatten(flatStringOps(stringsSource)), true
 	}
 	text, ok := Packages[path]
 	if !ok {

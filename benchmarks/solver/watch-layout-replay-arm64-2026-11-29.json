@@ -1,0 +1,1002 @@
+{
+  "host": "Apple M5 Max, Darwin ARM64, macOS 26.6",
+  "source_revision": "259ddf2657faa97cf87ce251c336e6c0c587c4ba",
+  "compiler_revision": "b6332487ecaf3e2372ed5271768c612a50b68954",
+  "compiler_sha256": "3bd11421713ba7d79069ae446fc0a13499ea7a96319b9bf5a835da0086ce59ad",
+  "staging": "Copy prove/solver/*.oak and *.oakasm. Overwrite main.oak with prove/solver/hosted/main.oak. Set oak.mod to \"module oak.prove.solver\\noak 0.1.0\\n\". All variants use the same compiler and the same 21 staged files, with the listed patch applied to produce each candidate.",
+  "native_workers": [
+    "sat_watch",
+    "sat_propagate",
+    "sat_mark_clause",
+    "sat_analyze_from",
+    "sat_heap_up",
+    "sat_heap_down",
+    "sat_record_word",
+    "sat_record_learnt",
+    "sat_record_words"
+  ],
+  "build": "Use oak build -o solver STAGE for hosted and OAK_NATIVE_ONLY=<comma-separated native_workers> oak build --native -o solver STAGE for mixed ARM64.",
+  "fixtures": "Use BenchmarkOakClauseEngine and its spec/oak/{layout,lattice,extents}.oak inputs at the pinned compiler revision to construct the five framed requests. OAK_SAT_BENCH_BINARY selects a staged executable for the repository benchmark.",
+  "baseline_binaries": {
+    "certfix-final-nine": "911eca9f6092d023be54c923c5cb0f2e792576fbe688e478c7e3e11dc96159da",
+    "certfix-final-hosted": "14208d3b5da6465670c6acaf9d265dcb2996c230011502f5b37e47b205b8e689"
+  },
+  "question": "Does first grouping watch links by watched literal during construction shorten complete proof runs? How much process CPU does an offline oracle save when it supplies the visited next pointers and blockers?",
+  "scope": "Complete CNF proof requests on one shared M5 Max. The layout measurements cover the hosted C and nine-worker mixed ARM64 builds. Oracle, timed-rebuild and address instrumentation use the hosted solver.",
+  "validation": "Every timed and instrumented process reproduced the reference stdout and binary LRAT bytes. The Go LRAT checker consumed each record against the exact original CNF, and the Oak LRAT checker agreed on addition and deletion counts. The production watch-propagation differential (101 formulas, 298 propagation calls) passed hosted and native with physical nodes projected back to logical clause/slot pairs. Both blockers, linked-list order, queue, assignments, reasons and conflict return were checked.",
+  "native_validation": {
+    "n-node": "sat_propagate compared 99 concrete inputs; relational loop proof exhausted its diagram budget.",
+    "n-pair": "sat_propagate compared 98 concrete inputs; relational loop proof exhausted its diagram budget."
+  },
+  "layouts": {
+    "node": {
+      "change": "Cluster both watched slots by their respective literal. On a blocker miss decode the original logical slot, and on relocation use an explicit mate table. Reserve four additional u32 words per clause capacity.",
+      "rebuild": "Count watched literals in the occurrence scratch table, prefix-sum ranks, then push heads in ascending original clause order. Rebuild after compaction and before search if preprocessing skipped compaction; appended watches occupy unused direct slots.",
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -130,7 +130,7 @@\n // are one per stored literal.\n // The natural layout footprint, computed before any u32 field can wrap.\n sat_allocation_words: (vars: u32, clauses: u32, store: u32, record: u32): u64 {\n-  u64(23)*(u64(vars)+u64(1)) + u64(10)*u64(clauses) + u64(3)*u64(store) + u64(record) + u64(50)\n+  u64(23)*(u64(vars)+u64(1)) + u64(14)*u64(clauses) + u64(3)*u64(store) + u64(record) + u64(50)\n }\n \n sat_allocation_fits: (vars: u32, clauses: u32, store: u32, record: u32): Bool {\n@@ -162,7 +162,7 @@\n   watch_head_at: u32 = store_at + store_cap\n   watch_next_at: u32 = watch_head_at + u32(2) * v\n   watch_block_at: u32 = watch_next_at + u32(2) * clause_cap\n-  learnt_at: u32 = watch_block_at + u32(2) * clause_cap\n+  learnt_at: u32 = watch_block_at + u32(6) * clause_cap\n   probe_at: u32 = learnt_at + v + u32(1)\n   hints_at: u32 = probe_at + u32(3) * v\n   hints_cap: u32 = u32(2) * v + u32(4)\n@@ -216,6 +216,8 @@\n   // Both watches are installed together, after level-zero reasons have been\n   // remapped. The compaction scratch is free until the next compaction.\n   k == u32(0) ? { mem[l.remap_at + c] = u32(2) } | { }\n+  mem[l.watch_block_at + u32(2) * l.clause_cap + node] = node\n+  mem[l.watch_block_at + u32(4) * l.clause_cap + node] = node ^ u32(1)\n   mem[l.watch_next_at + node] = mem[l.watch_head_at + lit]\n   mem[l.watch_head_at + lit] = node\n   mem[l.watch_block_at + node] = mem[l.store_at + mem[l.starts_at + c] + (u32(1) - k)]\n@@ -389,6 +391,7 @@\n     // Surviving input clauses and preprocessing resolvents form the fixed\n     // prefix. Clauses learned by search start immediately after it.\n     initial: u32 = sat_state(l, mem, ST_CLAUSES)\n+    sat_state(l, mem, ST_DELETED) == u32(0) ? { sat_cluster_watches(l, mem, initial) } | { }\n     sat_set(l, mem, ST_INITIAL, initial)\n     sat_set(l, mem, ST_REDUCE_LIMIT, initial / u32(3) + u32(300))\n   } | {\n@@ -472,18 +475,62 @@\n     reason != SAT_NONE ? { mem[l.reason_at + v] = mem[l.remap_at + reason] } | { }\n     i = i + u32(1)\n   }\n-  // Watch lists from the kept clauses.\n-  total_lits: u32 = u32(2) * (l.vars + u32(1))\n-  i = u32(0)\n-  while i < total_lits {\n+  sat_cluster_watches(l, mem, kept)\n+}\n+\n+// Count watched literals and prefix-sum their physical ranges. Use the\n+// occurrence counts only after their current preprocessing traversal ends.\n+sat_cluster_watches: (l: SatLayout, mem: [*]u32, clauses: u32): () {\n+  total: u32 = u32(2) * (l.vars + u32(1))\n+  i: u32 = 0\n+  while i < total {\n+    mem[l.occ_count_at + i] = u32(0)\n     mem[l.watch_head_at + i] = SAT_NONE\n     i = i + u32(1)\n   }\n+  c: u32 = 0\n+  while c < clauses {\n+    mem[l.lengths_at + c] >= u32(2) ? {\n+      start: u32 = mem[l.starts_at + c]\n+      a: u32 = mem[l.store_at + start]\n+      mem[l.occ_count_at + a] = mem[l.occ_count_at + a] + u32(1)\n+      b: u32 = mem[l.store_at + start + u32(1)]\n+      mem[l.occ_count_at + b] = mem[l.occ_count_at + b] + u32(1)\n+    } | { }\n+    c = c + u32(1)\n+  }\n+  rank: u32 = 0\n+  i = u32(0)\n+  while i < total {\n+    count: u32 = mem[l.occ_count_at + i]\n+    mem[l.occ_count_at + i] = rank\n+    rank = rank + count\n+    i = i + u32(1)\n+  }\n+  // Install watches in the original logical clause order. The physical\n+  // array positions change, but each literal's list order is identical.\n   c = u32(0)\n-  while c < kept {\n+  while c < clauses {\n     mem[l.lengths_at + c] >= u32(2) ? {\n-      sat_watch(l, mem, c, u32(0))\n-      sat_watch(l, mem, c, u32(1))\n+      start: u32 = mem[l.starts_at + c]\n+      a: u32 = mem[l.store_at + start]\n+      b: u32 = mem[l.store_at + start + u32(1)]\n+      rank_a: u32 = mem[l.occ_count_at + a]\n+      mem[l.occ_count_at + a] = rank_a + u32(1)\n+      physical_a: u32 = rank_a\n+      physical_b: u32 = mem[l.occ_count_at + b]\n+      mem[l.occ_count_at + b] = physical_b + u32(1)\n+      mem[l.watch_block_at + u32(2) * l.clause_cap + physical_a] = u32(2) * c\n+      mem[l.watch_block_at + u32(2) * l.clause_cap + physical_b] = u32(2) * c + u32(1)\n+      mem[l.watch_block_at + u32(4) * l.clause_cap + physical_a] = physical_b\n+      mem[l.watch_block_at + u32(4) * l.clause_cap + physical_b] = physical_a\n+      mem[l.watch_next_at + physical_a] = mem[l.watch_head_at + a]\n+      mem[l.watch_head_at + a] = physical_a\n+      mem[l.watch_next_at + physical_b] = mem[l.watch_head_at + b]\n+      mem[l.watch_head_at + b] = physical_b\n+      mem[l.watch_block_at + physical_a] = b\n+      mem[l.watch_block_at + physical_b] = a\n+      mem[l.remap_at + c] = u32(2)\n     } | { }\n     c = c + u32(1)\n   }\n@@ -583,8 +630,9 @@\n       other_value == sat_lit_true(other) ? {\n         hits = hits + u32(1)\n       } | {\n-        c: u32 = (node >> u32(1))\n-        k: u32 = (node & u32(1))\n+        logical: u32 = mem[l.watch_block_at + u32(2) * l.clause_cap + node]\n+        c: u32 = (logical >> u32(1))\n+        k: u32 = (logical & u32(1))\n         start: u32 = mem[l.starts_at + c]\n         n: u32 = mem[l.lengths_at + c]\n         // Look for a replacement watch among the unwatched literals.\n@@ -603,7 +651,7 @@\n             mem[l.store_at + start + j] = falsified\n             mem[l.store_at + start + k] = candidate\n             // The opposite watch now uses the replacement as its blocker.\n-            mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+            mem[l.watch_block_at + mem[l.watch_block_at + u32(4) * l.clause_cap + node]] = candidate\n             // Unlink from the falsified literal's list, push onto the\n             // candidate's.\n             prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n",
+      "sat_sha256": "ca66b050a6b6442dd083d1fad260599a2652e7e18990b70630f147069fb20a1b",
+      "identity_control_patch_over_candidate": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -517,9 +517,9 @@\n       b: u32 = mem[l.store_at + start + u32(1)]\n       rank_a: u32 = mem[l.occ_count_at + a]\n       mem[l.occ_count_at + a] = rank_a + u32(1)\n-      physical_a: u32 = rank_a\n-      physical_b: u32 = mem[l.occ_count_at + b]\n-      mem[l.occ_count_at + b] = physical_b + u32(1)\n+      physical_a: u32 = u32(2) * c\n+      physical_b: u32 = u32(2) * c + u32(1)\n+      mem[l.occ_count_at + b] = mem[l.occ_count_at + b] + u32(1)\n       mem[l.watch_block_at + u32(2) * l.clause_cap + physical_a] = u32(2) * c\n       mem[l.watch_block_at + u32(2) * l.clause_cap + physical_b] = u32(2) * c + u32(1)\n       mem[l.watch_block_at + u32(4) * l.clause_cap + physical_a] = physical_b\n",
+      "binaries_sha256": {
+        "h-node": "d584f542f01e0ba6750af0b8feb2a74f659fa5182eaf6a93c1f592238e71e3ae",
+        "n-node": "a2f5f3da6a605c852173207b5ef6a5e8d1f381b6cfd851185ea47005f99a0bca",
+        "h-identity-node": "283dabc75912989433e169e85e6c5c06fba1d979d855ca3384ae84c7eb8eb412",
+        "n-identity-node": "57e302e37a0de333a6fa62ca2b396e9b8be9fc217446a522dde3c00bee9a50ee"
+      }
+    },
+    "pair": {
+      "change": "Cluster a clause pair by its first watched literal and keep its two slots consecutive so XOR 1 still finds its mate. Look up the logical clause on blocker misses. Reserve one additional u32 word per clause capacity.",
+      "rebuild": "Count watched literals in the occurrence scratch table, prefix-sum ranks, then push heads in ascending original clause order. Rebuild after compaction and before search if preprocessing skipped compaction; appended watches occupy unused direct slots.",
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -130,7 +130,7 @@\n // are one per stored literal.\n // The natural layout footprint, computed before any u32 field can wrap.\n sat_allocation_words: (vars: u32, clauses: u32, store: u32, record: u32): u64 {\n-  u64(23)*(u64(vars)+u64(1)) + u64(10)*u64(clauses) + u64(3)*u64(store) + u64(record) + u64(50)\n+  u64(23)*(u64(vars)+u64(1)) + u64(11)*u64(clauses) + u64(3)*u64(store) + u64(record) + u64(50)\n }\n \n sat_allocation_fits: (vars: u32, clauses: u32, store: u32, record: u32): Bool {\n@@ -162,7 +162,7 @@\n   watch_head_at: u32 = store_at + store_cap\n   watch_next_at: u32 = watch_head_at + u32(2) * v\n   watch_block_at: u32 = watch_next_at + u32(2) * clause_cap\n-  learnt_at: u32 = watch_block_at + u32(2) * clause_cap\n+  learnt_at: u32 = watch_block_at + u32(3) * clause_cap\n   probe_at: u32 = learnt_at + v + u32(1)\n   hints_at: u32 = probe_at + u32(3) * v\n   hints_cap: u32 = u32(2) * v + u32(4)\n@@ -216,6 +216,7 @@\n   // Both watches are installed together, after level-zero reasons have been\n   // remapped. The compaction scratch is free until the next compaction.\n   k == u32(0) ? { mem[l.remap_at + c] = u32(2) } | { }\n+  k == u32(0) ? { mem[l.watch_block_at + u32(2) * l.clause_cap + c] = c } | { }\n   mem[l.watch_next_at + node] = mem[l.watch_head_at + lit]\n   mem[l.watch_head_at + lit] = node\n   mem[l.watch_block_at + node] = mem[l.store_at + mem[l.starts_at + c] + (u32(1) - k)]\n@@ -389,6 +390,7 @@\n     // Surviving input clauses and preprocessing resolvents form the fixed\n     // prefix. Clauses learned by search start immediately after it.\n     initial: u32 = sat_state(l, mem, ST_CLAUSES)\n+    sat_state(l, mem, ST_DELETED) == u32(0) ? { sat_cluster_watches(l, mem, initial) } | { }\n     sat_set(l, mem, ST_INITIAL, initial)\n     sat_set(l, mem, ST_REDUCE_LIMIT, initial / u32(3) + u32(300))\n   } | {\n@@ -472,18 +474,56 @@\n     reason != SAT_NONE ? { mem[l.reason_at + v] = mem[l.remap_at + reason] } | { }\n     i = i + u32(1)\n   }\n-  // Watch lists from the kept clauses.\n-  total_lits: u32 = u32(2) * (l.vars + u32(1))\n-  i = u32(0)\n-  while i < total_lits {\n+  sat_cluster_watches(l, mem, kept)\n+}\n+\n+// Count watched literals and prefix-sum their physical ranges. Use the\n+// occurrence counts only after their current preprocessing traversal ends.\n+sat_cluster_watches: (l: SatLayout, mem: [*]u32, clauses: u32): () {\n+  total: u32 = u32(2) * (l.vars + u32(1))\n+  i: u32 = 0\n+  while i < total {\n+    mem[l.occ_count_at + i] = u32(0)\n     mem[l.watch_head_at + i] = SAT_NONE\n     i = i + u32(1)\n   }\n+  c: u32 = 0\n+  while c < clauses {\n+    mem[l.lengths_at + c] >= u32(2) ? {\n+      start: u32 = mem[l.starts_at + c]\n+      a: u32 = mem[l.store_at + start]\n+      mem[l.occ_count_at + a] = mem[l.occ_count_at + a] + u32(1)\n+    } | { }\n+    c = c + u32(1)\n+  }\n+  rank: u32 = 0\n+  i = u32(0)\n+  while i < total {\n+    count: u32 = mem[l.occ_count_at + i]\n+    mem[l.occ_count_at + i] = rank\n+    rank = rank + count\n+    i = i + u32(1)\n+  }\n+  // Install watches in the original logical clause order. The physical\n+  // array positions change, but each literal's list order is identical.\n   c = u32(0)\n-  while c < kept {\n+  while c < clauses {\n     mem[l.lengths_at + c] >= u32(2) ? {\n-      sat_watch(l, mem, c, u32(0))\n-      sat_watch(l, mem, c, u32(1))\n+      start: u32 = mem[l.starts_at + c]\n+      a: u32 = mem[l.store_at + start]\n+      b: u32 = mem[l.store_at + start + u32(1)]\n+      rank_a: u32 = mem[l.occ_count_at + a]\n+      mem[l.occ_count_at + a] = rank_a + u32(1)\n+      physical_a: u32 = u32(2) * rank_a\n+      physical_b: u32 = physical_a + u32(1)\n+      mem[l.watch_block_at + u32(2) * l.clause_cap + rank_a] = c\n+      mem[l.watch_next_at + physical_a] = mem[l.watch_head_at + a]\n+      mem[l.watch_head_at + a] = physical_a\n+      mem[l.watch_next_at + physical_b] = mem[l.watch_head_at + b]\n+      mem[l.watch_head_at + b] = physical_b\n+      mem[l.watch_block_at + physical_a] = b\n+      mem[l.watch_block_at + physical_b] = a\n+      mem[l.remap_at + c] = u32(2)\n     } | { }\n     c = c + u32(1)\n   }\n@@ -583,7 +623,7 @@\n       other_value == sat_lit_true(other) ? {\n         hits = hits + u32(1)\n       } | {\n-        c: u32 = (node >> u32(1))\n+        c: u32 = mem[l.watch_block_at + u32(2) * l.clause_cap + (node >> u32(1))]\n         k: u32 = (node & u32(1))\n         start: u32 = mem[l.starts_at + c]\n         n: u32 = mem[l.lengths_at + c]\n",
+      "sat_sha256": "e103f348fcabf5edb2094490a2a78cddd9cc6eda381e664c707265352320e03c",
+      "identity_control_patch_over_candidate": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -514,9 +514,9 @@\n       b: u32 = mem[l.store_at + start + u32(1)]\n       rank_a: u32 = mem[l.occ_count_at + a]\n       mem[l.occ_count_at + a] = rank_a + u32(1)\n-      physical_a: u32 = u32(2) * rank_a\n+      physical_a: u32 = u32(2) * c\n       physical_b: u32 = physical_a + u32(1)\n-      mem[l.watch_block_at + u32(2) * l.clause_cap + rank_a] = c\n+      mem[l.watch_block_at + u32(2) * l.clause_cap + c] = c\n       mem[l.watch_next_at + physical_a] = mem[l.watch_head_at + a]\n       mem[l.watch_head_at + a] = physical_a\n       mem[l.watch_next_at + physical_b] = mem[l.watch_head_at + b]\n",
+      "binaries_sha256": {
+        "h-pair": "bf99bff67430d326e0df001dd1dd0b2a8c8a417d9b636c23a6e2935a7cffe9d5",
+        "n-pair": "327c7ea6d01f20be7ea39891613263048e7832e3cdd633bcd7b4721add5eb952",
+        "h-identity-pair": "9028b5ff8f3919377fa4991a76a596e414256346054868b39251b9c9e30407f2",
+        "n-identity-pair": "eb6f42118e004c43cf02d41e015032be66da5e9da03a621dd915d5af972323ec"
+      }
+    }
+  },
+  "timing": "A sample starts a fresh solver with OAK_SOLVER_MODE=cnf and OAK_RECORD_FILE set, reads the frame from stdin, emits stdout and writes the complete record. Child user plus system CPU is in microseconds. Each batch excludes a warm-up round, shuffles case order and rotates execution order. Screen seed 19053; held-out seed 43601 with the starting executable advanced by one. Every CPU change is the median of within-round candidate/baseline ratios minus one, in percent. The variants and inputs were fixed between screen and holdout. Concurrent tasks on the host may affect time.",
+  "timing_batches": {
+    "host-screen": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 2.077,
+          "h-pair vs certfix-final-hosted": 6.998
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [5946, 5681, 5091, 5886, 5298, 5411, 6028, 5673, 5976, 5367, 5830, 5458, 6165],
+          "h-node": [5804, 5799, 5295, 5481, 5945, 6094, 6097, 5888, 5548, 6021, 5563, 5862, 6164],
+          "h-pair": [5806, 5590, 5885, 5145, 6104, 5808, 6238, 6070, 5582, 5912, 6322, 5963, 6199]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 5.676,
+          "h-pair vs certfix-final-hosted": 4.569
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [29947, 34279, 30874, 31631, 28968, 33148, 33660, 29788, 32751, 32262, 30506, 30992, 32671],
+          "h-node": [32793, 34885, 34000, 33790, 33121, 32573, 34806, 31205, 34610, 31928, 32927, 31050, 35149],
+          "h-pair": [31578, 31373, 31347, 33363, 33006, 34193, 36193, 31149, 31155, 31930, 32499, 30227, 35186]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 6.143,
+          "h-pair vs certfix-final-hosted": 3.369
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [35555, 32968, 32296, 34109, 32716, 34285, 34981, 33758, 35136, 33778, 34595, 34268, 35857],
+          "h-node": [36722, 36043, 34621, 35606, 36346, 36447, 37385, 34890, 36006, 35853, 34616, 35989, 38065],
+          "h-pair": [36753, 35463, 34635, 36620, 34969, 35124, 36728, 34377, 35532, 34914, 35370, 35582, 36108]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 4.788,
+          "h-pair vs certfix-final-hosted": 3.712
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [112827, 115534, 111776, 118156, 115619, 118288, 115789, 112826, 119521, 111963, 117537, 114667, 115736],
+          "h-node": [116614, 127065, 124002, 123409, 122584, 126047, 124424, 111762, 125244, 123493, 117151, 114635, 120368],
+          "h-pair": [124271, 124077, 118432, 114790, 117802, 116079, 120087, 114511, 118864, 118820, 115060, 122124, 123238]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 5.778,
+          "h-pair vs certfix-final-hosted": 3.57
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [132845, 136547, 135800, 136886, 136663, 138018, 140054, 136681, 122923, 134491, 128365, 124707, 134107],
+          "h-node": [143555, 135555, 143646, 144554, 142257, 143398, 145266, 137446, 130847, 142305, 138868, 134950, 143165],
+          "h-pair": [139505, 137160, 126874, 139244, 134664, 137026, 146822, 140567, 135718, 139293, 136585, 142953, 141318]
+        }
+      }
+    },
+    "native-screen": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 4.657,
+          "n-pair vs certfix-final-nine": 2.51
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [5732, 5454, 5038, 4904, 6097, 5617, 5713, 6379, 6275, 6571, 6856, 6534, 5822],
+          "n-node": [6180, 5708, 5302, 5237, 6071, 6211, 5673, 6039, 5891, 6469, 7060, 6868, 6159],
+          "n-pair": [5280, 5916, 5520, 5718, 6219, 5469, 5913, 6011, 5760, 7213, 6784, 6698, 6499]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 5.279,
+          "n-pair vs certfix-final-nine": 6.122
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [30090, 32747, 30858, 31350, 30516, 33375, 32772, 34071, 33096, 38976, 36786, 33175, 35119],
+          "n-node": [32760, 35067, 32133, 31701, 32609, 34738, 34502, 35832, 35437, 40985, 40658, 37509, 36749],
+          "n-pair": [31893, 33469, 33305, 30919, 33869, 34499, 34891, 38461, 37060, 39223, 38557, 35206, 37446]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 5.629,
+          "n-pair vs certfix-final-nine": 3.914
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [33842, 34401, 36196, 32017, 33408, 34749, 36395, 38601, 38817, 35277, 40932, 36834, 39378],
+          "n-node": [34901, 37922, 37256, 34113, 35981, 38038, 38314, 40396, 40121, 40550, 43236, 40097, 41527],
+          "n-pair": [34653, 36668, 35978, 33365, 35302, 37180, 37801, 40112, 38887, 39716, 41749, 39066, 40196]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 7.924,
+          "n-pair vs certfix-final-nine": 5.596
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [115389, 117246, 118079, 108293, 119623, 121813, 137350, 132210, 129533, 144568, 127135, 126076, 130296],
+          "n-node": [123859, 126537, 130190, 116340, 130392, 129104, 139635, 140109, 145940, 149956, 142966, 138411, 140857],
+          "n-pair": [123001, 120755, 124687, 116875, 130588, 126950, 133321, 133877, 145425, 141897, 136985, 137093, 135728]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 5.76,
+          "n-pair vs certfix-final-nine": 3.894
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [127072, 138540, 136973, 124812, 131303, 141185, 143317, 160953, 154500, 144798, 165803, 154782, 165436],
+          "n-node": [135686, 148754, 146535, 131735, 144288, 152752, 151507, 169479, 156737, 161505, 175354, 157849, 162725],
+          "n-pair": [133929, 144459, 140724, 130985, 139938, 148800, 147040, 164689, 150857, 150436, 173609, 154439, 164375]
+        }
+      }
+    },
+    "heldout-host": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 2.846,
+          "h-pair vs certfix-final-hosted": 2.079
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [5773, 5847, 5882, 5661, 6286, 6111, 5826, 5460, 5756, 6010, 5666, 6122, 5726, 5696, 5491, 5434, 5688, 6111, 5747, 6386, 5963, 5551, 5621],
+          "h-node": [5861, 6178, 5751, 5812, 5626, 5698, 6362, 5860, 6826, 5789, 6005, 5990, 5961, 5413, 5890, 5843, 6288, 5694, 5724, 5969, 6318, 5709, 6211],
+          "h-pair": [5922, 5703, 5677, 6108, 5456, 5717, 5939, 5984, 6176, 6580, 6230, 5849, 5999, 5916, 5758, 5547, 5764, 5908, 5855, 5846, 6756, 5580, 5972]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 4.963,
+          "h-pair vs certfix-final-hosted": 3.462
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [32549, 32544, 31704, 30869, 31739, 32080, 32963, 32927, 33566, 32946, 33125, 33176, 33723, 31261, 32955, 31792, 32724, 31853, 32074, 33060, 33335, 32389, 31372],
+          "h-node": [33293, 34126, 33233, 32907, 32123, 34571, 34196, 34248, 35988, 34581, 35080, 34297, 35975, 34032, 34623, 34176, 34079, 34633, 34071, 34591, 34690, 32063, 33861],
+          "h-pair": [32817, 33166, 33223, 32658, 32730, 33284, 33908, 33183, 34786, 35883, 34207, 34122, 34276, 33785, 32462, 33465, 33857, 33585, 33209, 34301, 34069, 33085, 33475]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 5.179,
+          "h-pair vs certfix-final-hosted": 3.294
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [34965, 33935, 33996, 34274, 34415, 35811, 35894, 34599, 35807, 37746, 35449, 34732, 35058, 35811, 35432, 35129, 35172, 35398, 34272, 35321, 35315, 34605, 35545],
+          "h-node": [37210, 37211, 36170, 35985, 36286, 36370, 36987, 37359, 36904, 40077, 37110, 37285, 36944, 38170, 37267, 36768, 36869, 36619, 36325, 36918, 37708, 35982, 36977],
+          "h-pair": [35693, 37394, 34055, 36610, 35054, 35141, 37897, 37775, 36986, 40552, 36512, 37206, 37246, 37175, 36087, 36541, 35957, 36564, 36636, 36249, 36180, 36611, 36022]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 5.157,
+          "h-pair vs certfix-final-hosted": 3.799
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [119045, 117655, 119977, 114952, 119902, 116906, 118193, 119776, 116135, 116310, 118078, 117148, 120467, 114653, 119521, 121005, 116360, 122303, 118820, 121161, 120614, 119552, 119976],
+          "h-node": [127499, 125267, 123721, 123780, 126255, 126025, 125437, 124407, 126063, 123141, 122452, 124957, 125366, 124221, 123747, 123478, 122773, 123838, 124947, 125605, 126298, 123384, 121579],
+          "h-pair": [123568, 121196, 122918, 122487, 118943, 122818, 119863, 126473, 125258, 117184, 123025, 124647, 125129, 124907, 123575, 123356, 125333, 124921, 124380, 122667, 124763, 124615, 121390]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs certfix-final-hosted": 4.405,
+          "h-pair vs certfix-final-hosted": 2.729
+        },
+        "process_cpu_us": {
+          "certfix-final-hosted": [139214, 141465, 139224, 140902, 138629, 135269, 131172, 137290, 137973, 138795, 133218, 141991, 139625, 141349, 139789, 140725, 137033, 138246, 139481, 139359, 136394, 140125, 138849],
+          "h-node": [146228, 147696, 141124, 140836, 144455, 142521, 141955, 146022, 144519, 134380, 143314, 146080, 143933, 143468, 146142, 145319, 143070, 146036, 143474, 146391, 144327, 143360, 139259],
+          "h-pair": [142480, 137653, 139402, 143232, 139807, 144874, 143275, 142197, 139867, 137713, 142099, 146454, 143580, 145311, 144530, 143559, 142865, 141710, 140019, 143162, 142744, 144910, 140756]
+        }
+      }
+    },
+    "heldout-native": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 2.858,
+          "n-pair vs certfix-final-nine": 2.841
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [6445, 6262, 6568, 6269, 6334, 6633, 6040, 6669, 5996, 6297, 6372, 6194, 6237, 6242, 6124, 6268, 6922, 6553, 6229, 6011, 6021, 6262, 6394],
+          "n-node": [6543, 6820, 6484, 6505, 6260, 6742, 6453, 6310, 6496, 6152, 6596, 6685, 6430, 6175, 6299, 6329, 6973, 6370, 6718, 6688, 6241, 6245, 6674],
+          "n-pair": [6863, 6424, 6390, 6263, 6605, 6881, 6756, 6525, 6007, 6154, 7372, 6370, 6661, 6810, 6168, 6546, 6143, 6303, 6888, 6842, 6182, 6395, 6741]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 5.706,
+          "n-pair vs certfix-final-nine": 4.908
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [35555, 35568, 35429, 37862, 36317, 34263, 35634, 37473, 35828, 34523, 39107, 38874, 35508, 36735, 36722, 37398, 37009, 36435, 36576, 36891, 37205, 37349, 36440],
+          "n-node": [39078, 38846, 39360, 38713, 37699, 37277, 38918, 39182, 37712, 37765, 40904, 41092, 38699, 39785, 39413, 38494, 38315, 39378, 38477, 36939, 38298, 37959, 39774],
+          "n-pair": [37300, 38558, 38438, 38564, 38155, 35938, 37884, 38139, 34764, 37502, 44668, 41480, 37996, 38814, 39011, 38965, 38266, 38783, 38113, 38071, 38734, 37972, 38114]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 6.782,
+          "n-pair vs certfix-final-nine": 5.01
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [39794, 40160, 39480, 41294, 40136, 37912, 39731, 39634, 40236, 40663, 41153, 40020, 39809, 40890, 40004, 39296, 41008, 40256, 40302, 38508, 39906, 39551, 40692],
+          "n-node": [42956, 42540, 43075, 43491, 42909, 42938, 41785, 42505, 42505, 42532, 46121, 42734, 42167, 42636, 42845, 42148, 42917, 42916, 43131, 42314, 42369, 42926, 43169],
+          "n-pair": [42568, 42399, 41111, 42692, 42201, 39919, 42676, 41055, 42252, 40292, 46654, 42885, 42972, 42752, 41236, 42398, 42229, 41400, 41253, 40856, 41169, 42066, 41397]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 6.751,
+          "n-pair vs certfix-final-nine": 4.695
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [138558, 137959, 141219, 141629, 143033, 138568, 141524, 142297, 133147, 132838, 139620, 140841, 139064, 140514, 138402, 139429, 139015, 139680, 135968, 139053, 139668, 138150, 139590],
+          "n-node": [151607, 147696, 146639, 145198, 150741, 152853, 148539, 146671, 147682, 144639, 149046, 150576, 147622, 147446, 150291, 148768, 147230, 150880, 149527, 144730, 148538, 148888, 151761],
+          "n-pair": [144673, 146904, 146301, 146687, 146179, 148271, 142686, 147542, 143497, 143880, 139543, 150864, 145328, 147111, 145375, 141325, 146457, 144711, 145505, 148228, 147815, 147745, 141933]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs certfix-final-nine": 5.515,
+          "n-pair vs certfix-final-nine": 4.083
+        },
+        "process_cpu_us": {
+          "certfix-final-nine": [159145, 159183, 154392, 159711, 159838, 162654, 162352, 160041, 161317, 160927, 164258, 162513, 159664, 161036, 165623, 163355, 159136, 161518, 161834, 160368, 163372, 158675, 162591],
+          "n-node": [172591, 169740, 171452, 174244, 171738, 167477, 168022, 170250, 167716, 169140, 165794, 170680, 172296, 169917, 173037, 169755, 171520, 168501, 163437, 168356, 173390, 170585, 173194],
+          "n-pair": [167410, 169736, 167293, 167769, 165496, 165372, 165826, 166576, 169187, 166150, 165081, 167140, 166948, 168282, 169562, 167869, 168347, 163525, 166349, 167204, 170113, 169304, 167945]
+        }
+      }
+    },
+    "identity-h": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs h-identity-node": -1.793,
+          "h-pair vs h-identity-pair": -0.145
+        },
+        "process_cpu_us": {
+          "h-identity-node": [6716, 5018, 6233, 6563, 6627, 6580, 5212, 4959, 4982, 6279, 6403, 6149, 6150, 6470, 6476],
+          "h-node": [6445, 5159, 6372, 6635, 6419, 6921, 5033, 4955, 4853, 6623, 6272, 5964, 5963, 6354, 6496],
+          "h-identity-pair": [6589, 5151, 6320, 6351, 6111, 6481, 5164, 4791, 4857, 6852, 6276, 6191, 6301, 6085, 6422],
+          "h-pair": [6779, 4729, 6098, 6646, 6977, 5754, 5588, 4879, 5179, 6411, 6141, 6182, 6130, 6344, 6042]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs h-identity-node": 1.898,
+          "h-pair vs h-identity-pair": -0.627
+        },
+        "process_cpu_us": {
+          "h-identity-node": [33233, 36210, 33795, 37686, 34738, 36357, 25430, 25769, 24947, 34492, 36627, 36412, 36536, 36015, 34807],
+          "h-node": [34687, 35834, 35518, 33532, 36840, 36533, 25153, 26588, 27744, 37130, 37322, 35113, 36085, 36559, 36150],
+          "h-identity-pair": [35528, 36203, 36838, 34268, 36857, 34697, 24603, 27331, 25993, 36191, 36540, 34492, 35367, 34520, 37678],
+          "h-pair": [33955, 35640, 36051, 34598, 37536, 34399, 25284, 26700, 26205, 35964, 37429, 34769, 34977, 34538, 36417]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs h-identity-node": -0.703,
+          "h-pair vs h-identity-pair": -0.322
+        },
+        "process_cpu_us": {
+          "h-identity-node": [39543, 33157, 39672, 38851, 40025, 38512, 29210, 29309, 28753, 39011, 38004, 39692, 38595, 39390, 36743],
+          "h-node": [36675, 29499, 38446, 39155, 38233, 39007, 29181, 28774, 27388, 40124, 38526, 38233, 38399, 39113, 38272],
+          "h-identity-pair": [37938, 28500, 39747, 38135, 39756, 36825, 29434, 29211, 28000, 41058, 39703, 37859, 37470, 38042, 37834],
+          "h-pair": [36930, 28466, 37996, 39561, 39628, 38654, 29964, 29117, 28063, 42965, 37874, 37418, 37255, 38907, 36766]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs h-identity-node": -0.678,
+          "h-pair vs h-identity-pair": -0.732
+        },
+        "process_cpu_us": {
+          "h-identity-node": [129836, 119620, 135712, 128442, 130317, 125954, 97354, 93723, 97278, 110182, 130380, 126342, 127621, 129183, 130060],
+          "h-node": [121729, 134797, 133369, 129870, 132643, 121894, 95795, 96478, 97736, 109435, 128728, 124485, 126927, 126983, 129481],
+          "h-identity-pair": [124472, 96398, 125469, 128797, 131798, 126384, 97042, 97932, 95040, 94857, 134455, 126678, 127342, 126486, 128168],
+          "h-pair": [127827, 96831, 129178, 124723, 128675, 125459, 95795, 97397, 96382, 94614, 129904, 123980, 126307, 129577, 126503]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "h-node vs h-identity-node": 0.173,
+          "h-pair vs h-identity-pair": 0.246
+        },
+        "process_cpu_us": {
+          "h-identity-node": [145743, 152327, 152711, 146222, 146585, 146081, 141162, 111305, 113093, 161093, 154426, 144317, 148476, 150436, 150638],
+          "h-node": [142949, 147117, 152975, 151628, 150763, 143057, 142394, 108508, 113366, 157757, 154818, 147226, 149836, 150635, 148723],
+          "h-identity-pair": [145695, 142491, 152027, 151316, 153758, 144283, 140313, 111043, 109943, 160594, 148693, 147082, 146080, 147671, 149184],
+          "h-pair": [149507, 147798, 142640, 148723, 145892, 146036, 126451, 110669, 111683, 161147, 158048, 145389, 148220, 148035, 144029]
+        }
+      }
+    },
+    "identity-n": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs n-identity-node": 0.222,
+          "n-pair vs n-identity-pair": 1.953
+        },
+        "process_cpu_us": {
+          "n-identity-node": [7231, 7135, 6659, 6393, 6649, 6894, 6515, 6750, 6510, 6658, 6689, 6706, 6859, 6623, 6571],
+          "n-node": [6603, 6939, 7348, 6778, 6538, 6958, 6816, 6765, 6902, 6548, 6614, 6743, 6490, 7356, 6276],
+          "n-identity-pair": [6525, 6676, 6848, 6705, 6869, 6451, 6558, 6202, 6384, 6236, 6445, 6544, 6507, 6405, 6376],
+          "n-pair": [6841, 6704, 6762, 6737, 6579, 6577, 6405, 6593, 6596, 6267, 6652, 6707, 6847, 6550, 6370]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs n-identity-node": -0.394,
+          "n-pair vs n-identity-pair": -0.575
+        },
+        "process_cpu_us": {
+          "n-identity-node": [40129, 41907, 41199, 41123, 40408, 39920, 39257, 41935, 40066, 39506, 37225, 39191, 38686, 41287, 39157],
+          "n-node": [39971, 40879, 38742, 39938, 40084, 38808, 40130, 39205, 40076, 39620, 39230, 40318, 39542, 39882, 39154],
+          "n-identity-pair": [42749, 41350, 39292, 38724, 41027, 38621, 39147, 38585, 38276, 38879, 37931, 40322, 39198, 39679, 38137],
+          "n-pair": [37812, 40092, 40263, 38763, 39377, 41008, 38702, 40394, 39409, 41742, 37713, 39190, 37626, 38951, 38147]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs n-identity-node": 0.504,
+          "n-pair vs n-identity-pair": -0.632
+        },
+        "process_cpu_us": {
+          "n-identity-node": [44439, 44486, 43245, 44668, 43266, 44392, 43283, 43757, 44411, 42403, 42901, 43769, 43336, 43438, 44632],
+          "n-node": [44663, 42897, 43537, 45863, 43572, 43202, 42862, 44708, 44199, 42860, 44322, 43924, 42745, 45209, 43736],
+          "n-identity-pair": [43523, 44190, 43011, 42864, 42742, 43483, 42417, 43893, 43203, 42339, 40924, 42175, 41945, 44063, 44517],
+          "n-pair": [42693, 45195, 41727, 42696, 43606, 44330, 42543, 43515, 42843, 42007, 42625, 43424, 41680, 43377, 44162]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs n-identity-node": 0.558,
+          "n-pair vs n-identity-pair": 0.055
+        },
+        "process_cpu_us": {
+          "n-identity-node": [152867, 151601, 150328, 151638, 155482, 152938, 151551, 150568, 147726, 147975, 147187, 148989, 149561, 144599, 149006],
+          "n-node": [152587, 152516, 152541, 151685, 151527, 154710, 149480, 151036, 148010, 148800, 152049, 149990, 146829, 150991, 150023],
+          "n-identity-pair": [152938, 149536, 143424, 148008, 149254, 150266, 148828, 144768, 146252, 147491, 149391, 146384, 145904, 147684, 148079],
+          "n-pair": [149249, 151979, 150044, 149874, 149981, 148305, 145209, 151546, 146544, 145627, 149063, 145082, 145984, 147317, 149054]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "n-node vs n-identity-node": -0.997,
+          "n-pair vs n-identity-pair": 0.04
+        },
+        "process_cpu_us": {
+          "n-identity-node": [181428, 178299, 171405, 175087, 179321, 175807, 174221, 175143, 171031, 172562, 169818, 173920, 172699, 169348, 174214],
+          "n-node": [176583, 174643, 172064, 175338, 172505, 173392, 173836, 173397, 166872, 172933, 172371, 170208, 171864, 171078, 167360],
+          "n-identity-pair": [173003, 170987, 168001, 168633, 172079, 173146, 172507, 167787, 170895, 170708, 170186, 168721, 168057, 169335, 171023],
+          "n-pair": [173700, 177515, 170906, 170293, 172148, 168722, 166816, 171229, 168002, 169280, 164949, 169776, 169872, 168962, 167320]
+        }
+      }
+    },
+    "tape-screen": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 4.855,
+          "tape-next vs tape-control": 0.834,
+          "tape-both vs tape-control": -7.812,
+          "tape-both vs unchanged": -0.967
+        },
+        "process_cpu_us": {
+          "unchanged": [6047, 5605, 5446, 6214, 6262, 5742, 5479, 6029, 5713, 6063, 5687],
+          "tape-control": [5762, 5800, 5690, 6015, 6566, 6805, 6426, 6369, 6189, 5779, 6238],
+          "tape-next": [5985, 5908, 6123, 6360, 5825, 5943, 5685, 6245, 6061, 6326, 6290],
+          "tape-both": [5570, 5757, 5911, 6231, 6002, 5430, 5924, 5768, 5536, 6278, 5632]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 1.544,
+          "tape-next vs tape-control": -0.664,
+          "tape-both vs tape-control": -6.531,
+          "tape-both vs unchanged": -4.625
+        },
+        "process_cpu_us": {
+          "unchanged": [33368, 32368, 32105, 31096, 34386, 31755, 31401, 31694, 32882, 33080, 32781],
+          "tape-control": [34465, 33028, 31812, 36239, 33489, 32829, 32251, 32091, 33336, 32406, 33287],
+          "tape-next": [32078, 33594, 32521, 32055, 34176, 32611, 31991, 32387, 32346, 31549, 33085],
+          "tape-both": [31589, 30871, 31969, 31320, 31386, 32012, 30246, 30588, 30605, 30031, 29889]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 2.264,
+          "tape-next vs tape-control": -4.787,
+          "tape-both vs tape-control": -10.424,
+          "tape-both vs unchanged": -8.614
+        },
+        "process_cpu_us": {
+          "unchanged": [36112, 35411, 35447, 34924, 36208, 34435, 34586, 32752, 34202, 35640, 34609],
+          "tape-control": [36476, 36101, 36242, 35748, 36390, 35496, 35369, 35755, 35553, 36360, 36743],
+          "tape-next": [34232, 35909, 36395, 33399, 35861, 31820, 34144, 34117, 33740, 34576, 34984],
+          "tape-both": [31400, 32328, 32034, 32930, 35863, 30477, 31393, 32308, 32623, 32570, 33137]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 2.431,
+          "tape-next vs tape-control": -1.958,
+          "tape-both vs tape-control": -5.949,
+          "tape-both vs unchanged": -3.886
+        },
+        "process_cpu_us": {
+          "unchanged": [117994, 119063, 118587, 118397, 117629, 122553, 117973, 117565, 121347, 121356, 123253],
+          "tape-control": [123254, 123797, 122584, 120115, 123834, 124078, 121830, 120423, 123118, 121791, 115785],
+          "tape-next": [123416, 123047, 118439, 120635, 118895, 121648, 120042, 117942, 115587, 118834, 122168],
+          "tape-both": [115922, 113966, 112316, 115444, 114394, 113116, 116103, 116297, 114975, 116640, 114528]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 2.794,
+          "tape-next vs tape-control": -0.814,
+          "tape-both vs tape-control": -5.729,
+          "tape-both vs unchanged": -4.515
+        },
+        "process_cpu_us": {
+          "unchanged": [134654, 136511, 135544, 137704, 135983, 137719, 136754, 137153, 134200, 137097, 139022],
+          "tape-control": [138908, 141844, 137864, 139227, 134216, 143424, 140188, 141617, 137950, 142199, 141677],
+          "tape-next": [136707, 139449, 142594, 138094, 139200, 133262, 138008, 138962, 141967, 141963, 142439],
+          "tape-both": [133767, 130154, 136284, 131487, 129215, 128685, 128823, 131325, 130047, 135071, 132350]
+        }
+      }
+    },
+    "tape-confirm": {
+      "align_up_minimal_8": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 2.522,
+          "tape-next vs tape-control": -0.82,
+          "tape-both vs tape-control": -4.716,
+          "tape-both vs unchanged": -0.24
+        },
+        "process_cpu_us": {
+          "unchanged": [6045, 6255, 5983, 5767, 6057, 6226, 5973, 5911, 5923, 5709, 5696, 5891, 6262, 5799, 6380, 6433, 6109, 6387, 6100, 4516, 5024],
+          "tape-control": [6008, 6001, 6383, 5838, 5972, 5905, 6371, 5868, 6197, 5853, 6713, 5974, 5977, 6131, 6373, 6620, 6489, 6817, 6190, 5059, 5475],
+          "tape-next": [5883, 5619, 6337, 5995, 5923, 6372, 5838, 6046, 5815, 5621, 5901, 5799, 6363, 6296, 6900, 6359, 6670, 7282, 6315, 4716, 5319],
+          "tape-both": [5628, 5484, 5932, 5759, 6375, 6084, 5797, 6101, 5598, 5577, 5808, 5953, 6247, 6451, 6361, 6160, 6064, 6505, 6340, 4662, 5141]
+        }
+      },
+      "is_subtype_complete": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 0.184,
+          "tape-next vs tape-control": -2.582,
+          "tape-both vs tape-control": -5.539,
+          "tape-both vs unchanged": -6.129
+        },
+        "process_cpu_us": {
+          "unchanged": [33499, 32434, 32063, 37636, 33396, 33005, 33007, 32672, 32449, 34015, 34445, 35302, 32631, 34626, 25145, 35566, 36712, 34084, 35062, 31518, 25004],
+          "tape-control": [33751, 34150, 32893, 35381, 33556, 33076, 31587, 31801, 33390, 32616, 32931, 33315, 35109, 32235, 25845, 32322, 33489, 35260, 34843, 33839, 25050],
+          "tape-next": [32178, 32941, 32431, 32714, 31849, 33303, 31561, 32548, 32528, 33333, 31751, 33514, 32155, 32087, 28531, 34511, 32374, 33702, 32997, 34021, 24340],
+          "tape-both": [30934, 31383, 32264, 33714, 30682, 29558, 31383, 29349, 31167, 31704, 30488, 31459, 31483, 31027, 25290, 33695, 34987, 35318, 32913, 32778, 23394]
+        }
+      },
+      "is_subtype_sound": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 2.484,
+          "tape-next vs tape-control": -3.407,
+          "tape-both vs tape-control": -8.441,
+          "tape-both vs unchanged": -6.163
+        },
+        "process_cpu_us": {
+          "unchanged": [35820, 34518, 35371, 37619, 35167, 35862, 35179, 35144, 36030, 34743, 36051, 35750, 37463, 36060, 26781, 38368, 36587, 35970, 36481, 36537, 27900],
+          "tape-control": [35819, 36501, 36496, 36492, 36349, 36178, 36053, 36353, 36476, 35992, 36916, 36843, 35954, 36107, 28159, 37999, 37759, 39253, 36887, 36967, 28920],
+          "tape-next": [33787, 33557, 34267, 37259, 33734, 34264, 35282, 34453, 35501, 36161, 36165, 36713, 34729, 35417, 27084, 35519, 39380, 35544, 35979, 35916, 26725],
+          "tape-both": [32995, 32225, 33191, 34678, 32716, 34259, 33363, 33404, 33094, 33158, 33962, 33517, 31084, 31930, 26055, 33751, 36353, 34854, 34561, 33308, 26479]
+        }
+      },
+      "offset_under_bound": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 1.89,
+          "tape-next vs tape-control": -2.094,
+          "tape-both vs tape-control": -4.974,
+          "tape-both vs unchanged": -3.204
+        },
+        "process_cpu_us": {
+          "unchanged": [119840, 119961, 122172, 116263, 121362, 117045, 118809, 115689, 119391, 121198, 124312, 122391, 116452, 119978, 122333, 125575, 118187, 124996, 122125, 118397, 91334],
+          "tape-control": [120857, 123333, 121174, 118460, 124029, 123301, 124094, 121418, 121024, 120649, 124641, 121161, 118071, 121276, 127079, 128827, 122635, 128292, 123287, 120014, 97253],
+          "tape-next": [120002, 120750, 117325, 119333, 121292, 123704, 118164, 114098, 119942, 122709, 114569, 121295, 112350, 112462, 119050, 123244, 121429, 126609, 120389, 121258, 95856],
+          "tape-both": [114765, 116256, 118062, 113068, 119290, 117099, 117921, 111604, 114245, 114817, 104869, 118470, 114529, 115801, 119588, 119345, 112033, 124693, 121233, 120828, 86819]
+        }
+      },
+      "subtraction_under_bounds": {
+        "median_paired_cpu_change_pct": {
+          "tape-control vs unchanged": 1.962,
+          "tape-next vs tape-control": -1.823,
+          "tape-both vs tape-control": -6.215,
+          "tape-both vs unchanged": -4.208
+        },
+        "process_cpu_us": {
+          "unchanged": [142376, 137504, 138636, 140296, 139354, 140185, 138205, 141040, 140341, 138107, 138326, 141365, 142875, 141868, 106043, 140304, 142678, 148061, 140804, 133781, 106116],
+          "tape-control": [145364, 142327, 143960, 143048, 143475, 141948, 142487, 139419, 141555, 141761, 138553, 143462, 141828, 135658, 114104, 142343, 142030, 151702, 144839, 126094, 109019],
+          "tape-next": [128966, 139733, 140248, 138230, 142978, 141447, 141319, 141319, 139900, 136934, 134319, 142270, 142847, 131052, 135872, 139779, 140898, 144555, 133743, 107745, 105388],
+          "tape-both": [125909, 132431, 137823, 134157, 136692, 135771, 133501, 135779, 137721, 132295, 126814, 136710, 131883, 130671, 135062, 134068, 132888, 138817, 131893, 130227, 101210]
+        }
+      }
+    }
+  },
+  "locality_method": "Measure only links actually followed: after a visit with no conflict and a nonsentinel saved next pointer. For byte addresses of mem.base[l.watch_next_at+node] and mem.base[l.watch_next_at+next], compare floor(address/128). sysctl hw.cachelinesize=128. Includes head and interior visits; excludes unread successors when a conflict interrupts a list. This measures link-slot address locality, not cache hits, block-table or assignment locality. Repeats expose allocator alignment effects.",
+  "fixtures_and_visits": {
+    "align_up_minimal_8": {
+      "sha256": {
+        "frame": "ba1cd37f41050ad084b3ff41d0e1a9d7f74c4303807486be90b94636ee732ed7",
+        "out": "0cf753ab837dc0cc1673b55877f60ae775f57de35e958a3bd75d2affcf17e3bb",
+        "record": "ae6f97c1804a9b1d3345965a6f60506e55fd1d50cf6d8d201acffa7d66d859d0"
+      },
+      "replay": {
+        "entries": 163200,
+        "trace_sha256": "b0f728caebabe64c43e475c1d21c3c8c89353fbe50dcc77e91250fc3f9de2c06"
+      },
+      "visited_nodes": 163200,
+      "blocked_hits": 88852,
+      "followed_edges": 112264,
+      "same_line_edges_five_processes": {
+        "baseline": [40792, 40792, 40792, 40792, 40792],
+        "node": [63193, 63193, 63193, 63193, 63193],
+        "pair": [51134, 51134, 51134, 51134, 51134]
+      },
+      "median_same_line_percent": {
+        "baseline": 36.3358,
+        "node": 56.2896,
+        "pair": 45.548
+      }
+    },
+    "is_subtype_complete": {
+      "sha256": {
+        "frame": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+        "out": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+        "record": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527"
+      },
+      "replay": {
+        "entries": 1252405,
+        "trace_sha256": "834bca14ab099be3d59a8f71b2078993cdfebd751b89a4adc536cffcc2e9ec93"
+      },
+      "visited_nodes": 1252405,
+      "blocked_hits": 752059,
+      "followed_edges": 989745,
+      "same_line_edges_five_processes": {
+        "baseline": [272181, 272181, 272181, 272181, 272181],
+        "node": [431072, 431072, 431072, 431072, 431072],
+        "pair": [296149, 296149, 296149, 296149, 296149]
+      },
+      "median_same_line_percent": {
+        "baseline": 27.5001,
+        "node": 43.5538,
+        "pair": 29.9217
+      }
+    },
+    "is_subtype_sound": {
+      "sha256": {
+        "frame": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+        "out": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+        "record": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5"
+      },
+      "replay": {
+        "entries": 1569514,
+        "trace_sha256": "49e0a5c1921be0d4e72cf259f97d03bc6b4bcffc24a411be7463a56e3a26ca1f"
+      },
+      "visited_nodes": 1569514,
+      "blocked_hits": 967694,
+      "followed_edges": 1260368,
+      "same_line_edges_five_processes": {
+        "baseline": [342738, 342738, 342738, 342738, 342738],
+        "node": [552634, 552634, 552634, 552634, 552634],
+        "pair": [358431, 358431, 358431, 358431, 358431]
+      },
+      "median_same_line_percent": {
+        "baseline": 27.1935,
+        "node": 43.847,
+        "pair": 28.4386
+      }
+    },
+    "offset_under_bound": {
+      "sha256": {
+        "frame": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+        "out": "ae8962ef955caaa10fc9a6f6623915e64d1210e3b6d9acf20c54dceea498a910",
+        "record": "adaf1af04e80a8ed73c1e98efb8df12333d7de5765594cdf1f88080efb760af6"
+      },
+      "replay": {
+        "entries": 5231850,
+        "trace_sha256": "f84b1d57a00cb478ee5f11b64aec128dbfd5012ec91f8f17ef76c367a1c662ad"
+      },
+      "visited_nodes": 5231850,
+      "blocked_hits": 2998828,
+      "followed_edges": 4283951,
+      "same_line_edges_five_processes": {
+        "baseline": [981684, 981684, 981684, 981684, 981684],
+        "node": [1447205, 1447205, 1447205, 1447205, 1447205],
+        "pair": [1007190, 1007190, 1007190, 1007190, 1007190]
+      },
+      "median_same_line_percent": {
+        "baseline": 22.9154,
+        "node": 33.782,
+        "pair": 23.5108
+      }
+    },
+    "subtraction_under_bounds": {
+      "sha256": {
+        "frame": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+        "out": "5ae836e9a77a9bb5775f0dd1b8c8a227106dd8c38acbc81c5f9f599799931352",
+        "record": "fc1394fec7c6f382cf3a65c822a89fcff9872c1086ee9985a709f6449271c357"
+      },
+      "replay": {
+        "entries": 5912853,
+        "trace_sha256": "7aa103a88773591d247a929a3df4384ca1c075dcaa224c921bbdc7eefa8db67e"
+      },
+      "visited_nodes": 5912853,
+      "blocked_hits": 3439945,
+      "followed_edges": 4766843,
+      "same_line_edges_five_processes": {
+        "baseline": [1163126, 1163126, 1163126, 1163126, 1163126],
+        "node": [1692981, 1692981, 1692981, 1692981, 1692981],
+        "pair": [1200808, 1200808, 1200808, 1200808, 1200808]
+      },
+      "median_same_line_percent": {
+        "baseline": 24.4003,
+        "node": 35.5158,
+        "pair": 25.1908
+      }
+    }
+  },
+  "rebuild_clock": {
+    "method": "Hosted instrumentation around sat_cluster_watches read CLOCK_THREAD_CPUTIME_ID on entry and exit. Seven independent, untimed-for-comparison processes per proof. This includes installation that the baseline performs too.",
+    "per_proof": {
+      "node": {
+        "align_up_minimal_8": {
+          "rebuilds": 2,
+          "clauses_visited_across_rebuilds": 3515,
+          "thread_cpu_ns": [24751, 25208, 24792, 24916, 21542, 24708, 20334]
+        },
+        "is_subtype_complete": {
+          "rebuilds": 3,
+          "clauses_visited_across_rebuilds": 15774,
+          "thread_cpu_ns": [110626, 100708, 112834, 111791, 120083, 97583, 112583]
+        },
+        "is_subtype_sound": {
+          "rebuilds": 3,
+          "clauses_visited_across_rebuilds": 15414,
+          "thread_cpu_ns": [107333, 95374, 95251, 110293, 111833, 103917, 105209]
+        },
+        "offset_under_bound": {
+          "rebuilds": 8,
+          "clauses_visited_across_rebuilds": 28485,
+          "thread_cpu_ns": [214291, 205791, 208666, 200291, 221333, 216334, 187959]
+        },
+        "subtraction_under_bounds": {
+          "rebuilds": 9,
+          "clauses_visited_across_rebuilds": 37771,
+          "thread_cpu_ns": [280375, 275834, 275083, 280456, 264043, 272207, 272044]
+        }
+      },
+      "pair": {
+        "align_up_minimal_8": {
+          "rebuilds": 2,
+          "clauses_visited_across_rebuilds": 3515,
+          "thread_cpu_ns": [26874, 25626, 23208, 25458, 23251, 24750, 23084]
+        },
+        "is_subtype_complete": {
+          "rebuilds": 3,
+          "clauses_visited_across_rebuilds": 15774,
+          "thread_cpu_ns": [107042, 108417, 114916, 112917, 105708, 110709, 112125]
+        },
+        "is_subtype_sound": {
+          "rebuilds": 3,
+          "clauses_visited_across_rebuilds": 15414,
+          "thread_cpu_ns": [106210, 104458, 105999, 107250, 106710, 112875, 101792]
+        },
+        "offset_under_bound": {
+          "rebuilds": 8,
+          "clauses_visited_across_rebuilds": 28485,
+          "thread_cpu_ns": [192459, 182624, 187458, 201874, 199291, 189251, 189667]
+        },
+        "subtraction_under_bounds": {
+          "rebuilds": 9,
+          "clauses_visited_across_rebuilds": 37771,
+          "thread_cpu_ns": [252167, 253376, 261626, 247500, 249750, 250917, 251042]
+        }
+      }
+    }
+  },
+  "replay": {
+    "method": "Record a little-endian u32 for every visited watch node: the high half holds the cached blocker, and the low half holds next+1 with 0 encoding the sentinel. Recording rejects values exceeding 16 bits. Each fresh replay process maps the corresponding trace via mmap; a local cursor consumes it in original propagation order, and an exit hook checks exact exhaustion. The check build compares every entry to the real arena values before any timing. All writes, decisions, proof production and output remain active in every replay build.",
+    "controls": {
+      "unchanged": "Original generated C plus the inactive shim.",
+      "tape-control": "Load the next trace word into a register on every visit, using an empty asm input to retain the read; still load the real next and blocker from the arena.",
+      "tape-next": "Read next from the streamed word and blocker from the real arena.",
+      "tape-both": "Read both fields from the streamed word."
+    },
+    "limits": "An offline, formula-specific diagnostic. Capturing the trace and independent per-entry verification occur outside timing. Per-process mapping, page faults and reading the warm trace are inside timing. Tape overhead, memory traffic, changed register pressure and code placement affect ratios. Replay does not solve new inputs independently and gives no universal speedup bound.",
+    "reproduce": "Generate the hosted package C with oak build --asm c -o solver.c STAGE. For each lane, apply its generated C patch below and compile cc -std=c99 -O1 -ffp-contract=off -DTRACE_MODE=N solver.c oracle_shim.c -lm -o SOLVER (N is the listed mode). Set OAK_WATCH_TRACE to the per-frame file path in each process. Run record then check then replay on the identical frame and compare each stdout and LRAT against its fixture.",
+    "baseline_c_sha256": "97bcf3afb7321cb7e79fdd3e9a3e0b0c7e604ecd2e4cbab5c9dcc516bc442d8b",
+    "oracle_shim_c": "#include <stdio.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <sys/mman.h>\n#include <sys/stat.h>\n#include <fcntl.h>\n#include <unistd.h>\n\nconst uint32_t *oracle_cursor;\nstatic const uint32_t *oracle_end;\nstatic FILE *trace_out;\nstatic void finish_trace(void) {\n#if TRACE_MODE == 1\n    if (fclose(trace_out)) abort();\n#elif TRACE_MODE > 1\n    if (oracle_cursor != oracle_end) abort();\n#endif\n}\n__attribute__((constructor)) static void init_trace(void) {\n    const char *path = getenv(\"OAK_WATCH_TRACE\");\n#if TRACE_MODE == 1\n    trace_out = fopen(path, \"wb\");\n    if (!trace_out) abort();\n#elif TRACE_MODE > 1\n    int fd = open(path, O_RDONLY);\n    struct stat st;\n    if (fd < 0 || fstat(fd, &st) || st.st_size <= 0 || st.st_size % 4) abort();\n    oracle_cursor = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);\n    if (oracle_cursor == MAP_FAILED || close(fd)) abort();\n    oracle_end = oracle_cursor + st.st_size / 4;\n#endif\n#if TRACE_MODE > 0\n    atexit(finish_trace);\n#endif\n}\nvoid write_trace_entry(uint32_t next, uint32_t other) {\n    uint32_t code = next + 1; /* sentinel UINT32_MAX encodes as zero */\n    if (code > 0xffff || other > 0xffff) abort();\n    uint32_t entry = code | (other << 16);\n    if (fwrite(&entry, sizeof(entry), 1, trace_out) != 1) abort();\n}\n",
+    "lanes": {
+      "unchanged": {
+        "mode": 0,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,6 +29853,9 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n",
+        "binary_sha256": "2cd8717062340d69114699f3dcce05de2a6e591b5c98986f1ab208c313224a77"
+      },
+      "record": {
+        "mode": 1,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,6 +29853,9 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n@@ -29871,6 +29874,7 @@\n         u32 next       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) )      ;\n         visits       = oak_add_u32( visits, ((u32)( 1 )) )      ;\n         u32 other       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_block_at, node ) ) )      ;\n+        write_trace_entry(next, other);\n         u32 other_value       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.assign_at, oak_shr_u32( other, ((u32)( 1 )) ) ) ) )      ;\n         Bool moved       = oak_Bool_False      ;\n         u32 __inl1620_r       = oak_add_u32( ((u32)( 1 )), ( other & ((u32)( 1 )) ) )      ;\n",
+        "binary_sha256": "1a76a2bea1bf8dd37b47d989f420a007584cdd799fdf7c0ac8d8343fb473ac3a"
+      },
+      "check": {
+        "mode": 2,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,7 +29853,11 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n+    const uint32_t *cursor = oracle_cursor;\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n     u32 trail_len_at   = oak_add_u32( l.state_at, ST_TRAIL_LEN )  ;\n@@ -29868,9 +29872,12 @@\n       u32 prev     = SAT_NONE    ;\n       u32 node     = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_head_at, falsified ) ) )    ;\n       while ( ( node != SAT_NONE ) && ( conflict == SAT_NONE )     ) {\n-        u32 next       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) )      ;\n+        uint32_t entry = *cursor++;\n+        __asm__ volatile(\"\" : : \"r\"(entry));\n+        u32 next = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) );\n         visits       = oak_add_u32( visits, ((u32)( 1 )) )      ;\n         u32 other       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_block_at, node ) ) )      ;\n+        if (next != (uint32_t)(uint16_t)entry - 1U || other != entry >> 16) __builtin_trap();\n         u32 other_value       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.assign_at, oak_shr_u32( other, ((u32)( 1 )) ) ) ) )      ;\n         Bool moved       = oak_Bool_False      ;\n         u32 __inl1620_r       = oak_add_u32( ((u32)( 1 )), ( other & ((u32)( 1 )) ) )      ;\n@@ -29926,6 +29933,7 @@\n oak_sat_set( l, mem, ST_QHEAD, qhead )  ;\n oak_sat_set( l, mem, ST_WATCH_VISITS, visits )  ;\n oak_sat_set( l, mem, ST_BLOCK_HITS, hits )  ;\n+    oracle_cursor = cursor;\n     return conflict  ;\n }\n \n",
+        "binary_sha256": "d111b1e1ab02387048e47599730373e802bcdaa6eab8ed2e502edfd9da145942"
+      },
+      "tape-control": {
+        "mode": 3,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,7 +29853,11 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n+    const uint32_t *cursor = oracle_cursor;\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n     u32 trail_len_at   = oak_add_u32( l.state_at, ST_TRAIL_LEN )  ;\n@@ -29868,7 +29872,9 @@\n       u32 prev     = SAT_NONE    ;\n       u32 node     = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_head_at, falsified ) ) )    ;\n       while ( ( node != SAT_NONE ) && ( conflict == SAT_NONE )     ) {\n-        u32 next       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) )      ;\n+        uint32_t entry = *cursor++;\n+        __asm__ volatile(\"\" : : \"r\"(entry));\n+        u32 next = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) );\n         visits       = oak_add_u32( visits, ((u32)( 1 )) )      ;\n         u32 other       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_block_at, node ) ) )      ;\n         u32 other_value       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.assign_at, oak_shr_u32( other, ((u32)( 1 )) ) ) ) )      ;\n@@ -29926,6 +29932,7 @@\n oak_sat_set( l, mem, ST_QHEAD, qhead )  ;\n oak_sat_set( l, mem, ST_WATCH_VISITS, visits )  ;\n oak_sat_set( l, mem, ST_BLOCK_HITS, hits )  ;\n+    oracle_cursor = cursor;\n     return conflict  ;\n }\n \n",
+        "binary_sha256": "6ce819e871f0bb09ea5f3be2b229fd38fe760546e49d48614be722350fc8e47e"
+      },
+      "tape-next": {
+        "mode": 4,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,7 +29853,11 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n+    const uint32_t *cursor = oracle_cursor;\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n     u32 trail_len_at   = oak_add_u32( l.state_at, ST_TRAIL_LEN )  ;\n@@ -29868,7 +29872,9 @@\n       u32 prev     = SAT_NONE    ;\n       u32 node     = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_head_at, falsified ) ) )    ;\n       while ( ( node != SAT_NONE ) && ( conflict == SAT_NONE )     ) {\n-        u32 next       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) )      ;\n+        uint32_t entry = *cursor++;\n+        __asm__ volatile(\"\" : : \"r\"(entry));\n+        u32 next = (uint32_t)(uint16_t)entry - 1U;\n         visits       = oak_add_u32( visits, ((u32)( 1 )) )      ;\n         u32 other       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_block_at, node ) ) )      ;\n         u32 other_value       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.assign_at, oak_shr_u32( other, ((u32)( 1 )) ) ) ) )      ;\n@@ -29926,6 +29932,7 @@\n oak_sat_set( l, mem, ST_QHEAD, qhead )  ;\n oak_sat_set( l, mem, ST_WATCH_VISITS, visits )  ;\n oak_sat_set( l, mem, ST_BLOCK_HITS, hits )  ;\n+    oracle_cursor = cursor;\n     return conflict  ;\n }\n \n",
+        "binary_sha256": "a77c6abceb96e0585d9d78832147556f64fac655d86d687fe2cc6b84042c270d"
+      },
+      "tape-both": {
+        "mode": 5,
+        "generated_c_patch": "--- a/solver.c\n+++ b/solver.c\n@@ -29853,7 +29853,11 @@\n // @kind: function\n // @identifier: sat_propagate\n // @signature: fn sat_propagate(l: SatLayout, mem: /* type */) -> u32\n+\n+extern const uint32_t *oracle_cursor;\n+extern void write_trace_entry(uint32_t, uint32_t);\n u32 oak_sat_propagate( oak_SatLayout l, oak_span_u32 mem ) {\n+    const uint32_t *cursor = oracle_cursor;\n     u32 conflict   = SAT_NONE  ;\n     u32 qhead   = oak_span_index_u32( mem, (u64)( oak_add_u32( l.state_at, ST_QHEAD ) ) )  ;\n     u32 trail_len_at   = oak_add_u32( l.state_at, ST_TRAIL_LEN )  ;\n@@ -29868,9 +29872,11 @@\n       u32 prev     = SAT_NONE    ;\n       u32 node     = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_head_at, falsified ) ) )    ;\n       while ( ( node != SAT_NONE ) && ( conflict == SAT_NONE )     ) {\n-        u32 next       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_next_at, node ) ) )      ;\n+        uint32_t entry = *cursor++;\n+        __asm__ volatile(\"\" : : \"r\"(entry));\n+        u32 next = (uint32_t)(uint16_t)entry - 1U;\n         visits       = oak_add_u32( visits, ((u32)( 1 )) )      ;\n-        u32 other       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.watch_block_at, node ) ) )      ;\n+        u32 other = entry >> 16;\n         u32 other_value       = oak_span_index_u32( mem, (u64)( oak_add_u32( l.assign_at, oak_shr_u32( other, ((u32)( 1 )) ) ) ) )      ;\n         Bool moved       = oak_Bool_False      ;\n         u32 __inl1620_r       = oak_add_u32( ((u32)( 1 )), ( other & ((u32)( 1 )) ) )      ;\n@@ -29926,6 +29932,7 @@\n oak_sat_set( l, mem, ST_QHEAD, qhead )  ;\n oak_sat_set( l, mem, ST_WATCH_VISITS, visits )  ;\n oak_sat_set( l, mem, ST_BLOCK_HITS, hits )  ;\n+    oracle_cursor = cursor;\n     return conflict  ;\n }\n \n",
+        "binary_sha256": "ad56455bf6d2d6a70f5bc0dc6b2ba342203ee5865111ec2e021e103d3a9cfe6a"
+      }
+    }
+  },
+  "hardware_counters": {
+    "method": "Separate randomized fresh-process run: one warm-up then nine rounds per proof, seed 64521. Load a small dylib registering an atexit callback with proc_pid_rusage(getpid(), RUSAGE_INFO_V4). ri_instructions counts retired instructions and ri_cycles counts CPU cycles across the process. Every stdout and certificate checked. Counters may vary with macOS scheduling and frequency. Values below are medians across nine runs.",
+    "source": "#include <libproc.h>\n#include <sys/resource.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <stdint.h>\n#include <stdlib.h>\nstatic void counters(void) {\n    struct rusage_info_v4 r;\n    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&r)) abort();\n    fprintf(stderr, \"retired=%llu cycles=%llu\\n\", (unsigned long long)r.ri_instructions, (unsigned long long)r.ri_cycles);\n}\n__attribute__((constructor)) static void setup(void) { atexit(counters); }\n",
+    "results": {
+      "align_up_minimal_8": {
+        "certfix-final-hosted": {
+          "instructions": 68855222,
+          "cycles": 29411742
+        },
+        "h-node": {
+          "instructions": 69620624,
+          "cycles": 31120008
+        },
+        "h-pair": {
+          "instructions": 69284280,
+          "cycles": 31593732
+        },
+        "certfix-final-nine": {
+          "instructions": 77159806,
+          "cycles": 31876673
+        },
+        "n-node": {
+          "instructions": 78389483,
+          "cycles": 32711199
+        },
+        "n-pair": {
+          "instructions": 77803249,
+          "cycles": 30988604
+        },
+        "unchanged": {
+          "instructions": 68792636,
+          "cycles": 30776986
+        },
+        "tape-control": {
+          "instructions": 69620636,
+          "cycles": 27939704
+        },
+        "tape-next": {
+          "instructions": 69274160,
+          "cycles": 31097776
+        },
+        "tape-both": {
+          "instructions": 68540856,
+          "cycles": 30819964
+        }
+      },
+      "is_subtype_complete": {
+        "certfix-final-hosted": {
+          "instructions": 293502982,
+          "cycles": 112190488
+        },
+        "h-node": {
+          "instructions": 297573945,
+          "cycles": 116155343
+        },
+        "h-pair": {
+          "instructions": 294608329,
+          "cycles": 116463757
+        },
+        "certfix-final-nine": {
+          "instructions": 351492820,
+          "cycles": 121173713
+        },
+        "n-node": {
+          "instructions": 360237853,
+          "cycles": 130637627
+        },
+        "n-pair": {
+          "instructions": 354262477,
+          "cycles": 126924191
+        },
+        "unchanged": {
+          "instructions": 293642768,
+          "cycles": 112689672
+        },
+        "tape-control": {
+          "instructions": 294344402,
+          "cycles": 115773104
+        },
+        "tape-next": {
+          "instructions": 289651521,
+          "cycles": 114809097
+        },
+        "tape-both": {
+          "instructions": 286987976,
+          "cycles": 104135467
+        }
+      },
+      "is_subtype_sound": {
+        "certfix-final-hosted": {
+          "instructions": 295292313,
+          "cycles": 116160436
+        },
+        "h-node": {
+          "instructions": 299504400,
+          "cycles": 123939684
+        },
+        "h-pair": {
+          "instructions": 299066669,
+          "cycles": 122554054
+        },
+        "certfix-final-nine": {
+          "instructions": 367188891,
+          "cycles": 132949200
+        },
+        "n-node": {
+          "instructions": 376805755,
+          "cycles": 135506363
+        },
+        "n-pair": {
+          "instructions": 372585976,
+          "cycles": 138229731
+        },
+        "unchanged": {
+          "instructions": 294714931,
+          "cycles": 118514888
+        },
+        "tape-control": {
+          "instructions": 299510276,
+          "cycles": 118470578
+        },
+        "tape-next": {
+          "instructions": 295273272,
+          "cycles": 111693856
+        },
+        "tape-both": {
+          "instructions": 286938366,
+          "cycles": 115657993
+        }
+      },
+      "offset_under_bound": {
+        "certfix-final-hosted": {
+          "instructions": 927014572,
+          "cycles": 357541273
+        },
+        "h-node": {
+          "instructions": 946991382,
+          "cycles": 381108623
+        },
+        "h-pair": {
+          "instructions": 939590678,
+          "cycles": 360060264
+        },
+        "certfix-final-nine": {
+          "instructions": 1213871325,
+          "cycles": 416290818
+        },
+        "n-node": {
+          "instructions": 1253687873,
+          "cycles": 464399708
+        },
+        "n-pair": {
+          "instructions": 1233857230,
+          "cycles": 425799220
+        },
+        "unchanged": {
+          "instructions": 927549739,
+          "cycles": 374211117
+        },
+        "tape-control": {
+          "instructions": 941520722,
+          "cycles": 364378438
+        },
+        "tape-next": {
+          "instructions": 925765333,
+          "cycles": 363499378
+        },
+        "tape-both": {
+          "instructions": 900736109,
+          "cycles": 338422504
+        }
+      },
+      "subtraction_under_bounds": {
+        "certfix-final-hosted": {
+          "instructions": 1076217442,
+          "cycles": 414231962
+        },
+        "h-node": {
+          "instructions": 1098269598,
+          "cycles": 444724101
+        },
+        "h-pair": {
+          "instructions": 1090611420,
+          "cycles": 425398819
+        },
+        "certfix-final-nine": {
+          "instructions": 1401538022,
+          "cycles": 499347621
+        },
+        "n-node": {
+          "instructions": 1442825456,
+          "cycles": 498553528
+        },
+        "n-pair": {
+          "instructions": 1421588363,
+          "cycles": 490602869
+        },
+        "unchanged": {
+          "instructions": 1077348290,
+          "cycles": 420350157
+        },
+        "tape-control": {
+          "instructions": 1092770776,
+          "cycles": 429965833
+        },
+        "tape-next": {
+          "instructions": 1074665013,
+          "cycles": 423274690
+        },
+        "tape-both": {
+          "instructions": 1046103972,
+          "cycles": 393564844
+        }
+      }
+    }
+  },
+  "result": "Both production-capable layouts improved physical link-slot locality and increased held-out CPU time on all five proofs in both configurations. Identity-ranked controls retain the new mapping structures and rebuild work, isolating the effect of ranks inside each implementation. Supplying next and blocker from a precomputed trace saved time relative to matched streaming controls."
+}

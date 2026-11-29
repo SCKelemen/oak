@@ -288,8 +288,22 @@ and performs no UTF-8 validation. The string type supplies that guarantee.
 namespace `Oak.Stdlib.Strings`) connect these results to the checked view
 functions and to the byte predicates.
 
+`strings.order(left, right)` takes two `string` values and returns the core
+`Ordering`. It compares their unsigned UTF-8 bytes lexicographically. A
+proper prefix sorts first, embedded NUL is an ordinary byte, and strings
+compare equal exactly when their bytes agree. Case and normalization form
+are significant. The operation borrows the existing storage and uses its
+UTF-8 guarantee without another validation pass. `typed_order_agrees`
+connects it to `bytes.order`, and `typed_order_checked` proves agreement
+with the sign returned by `text_compare` on valid input.
+
 For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
-UTF-16 unit count and the byte-size overflow boundary. `StringsValidatedScalarLaws`
+UTF-16 unit count and the byte-size overflow boundary. When the valid scalar
+count equals the byte length divided by four, each scalar needs a surrogate
+pair. Sizing then doubles the count and skips a second scan. When mixed
+text needs a second scan, each full 16-byte block contributes the population
+count of its four-byte lead mask. A scalar loop counts the remaining
+candidate bytes. `StringsValidatedScalarLaws`
 proves each read at a validated scalar boundary returns the Unicode value
 and the next offset. It also proves that a failed size or capacity check
 preserves the complete destination.
@@ -302,5 +316,7 @@ inputs they write one unit or a surrogate pair per scalar.
 output and return count, including preservation of the destination suffix.
 `utf16_store_bytes_spec` proves the byte order and extent of each serialized
 unit. The UTF-32 converter widens bytes directly when the validated scalar
-count equals the byte length. `utf8_to_utf32_write_spec` proves its complete
-output, count, and preserved suffix on both conversion paths.
+count equals the byte length. When the validated count equals the byte length
+divided by four with integer division, every scalar occupies four bytes and
+the writer decodes at a fixed stride. `utf8_to_utf32_write_spec` proves its complete
+output, count, and preserved suffix on all three conversion paths.

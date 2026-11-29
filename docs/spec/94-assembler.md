@@ -332,7 +332,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   non-AArch64 hosts and the Oak body is the portable semantics the asm
   must agree with — the differential-witness convention of `93-simd.md`
   extended to hand-written assembly. Without a fallback, a non-AArch64
-  target still fails closed with `#error`.
+  target still fails closed with `#error`. If the body or one of its callees constructs
+  a declared refinement with a native primitive name, the compiler keeps
+  the Oak body on both native lanes to preserve the predicate and carrier
+  width. Primitive type annotations retain their ordinary ABI.
 - **`address_of(f)`** yields the `u64` code address of an asm-backed
   function and nothing else — the `VBAR_EL2` install path
   (`arm64.write_vbar_el2(address_of(vectors))`). Ordinary Oak functions
@@ -6449,9 +6452,10 @@ the fuller BLAKE3 normalization described below. Timings and scope:
 `spec/lean/Oak/Forwarding.lean`).** The generator keeps, per frame slot
 addressed from `sp`, the integer register whose value the slot holds: a
 store records the register it stored, a load the register it loaded into.
-A later load of the same slot at the same width, while that register has
-not been written since, is the register's value already — the load
-becomes a `mov`, or nothing when its destination is that register. So
+A later load can reuse the held register at the same width, or reuse its
+low word for a 32-bit load. A load into the same W register still clears
+the upper half of the corresponding X register. Forwarding emits a W
+self-move unless that upper half is known to be zero. So
 the increment of a record field, `ldr w9, [sp, #304]; add w9, w9, #1;
 str w9, [sp, #304]`, followed by the field's test, no longer reloads what
 it just stored (`sha256_update`'s `next.filled`). Every write of a
@@ -7240,11 +7244,10 @@ addressed as a constant offset from a base register — a frame slot from
 `sp`, a field of a record behind a register (an in-place parameter, the
 `x8` result area) — the integer register whose value the word holds: a
 store records the register it stored, a load the register it loaded into.
-A later load of the same word at the same width — or a 32-bit load of a
-word a 64-bit register was stored to, which reads that register's low
-half — while that register has not been written since, is the register's
-value already: the load becomes a `mov`, or nothing when its destination
-is that register. So
+The forwarded load reads the stored bits, including the low word of a
+64-bit store for a 32-bit load. A 32-bit load zero-extends its result
+when it reuses its own register. A prior W write can establish that
+this extension is redundant. So
 the increment of a record field, `ldr w9, [sp, #304]; add w9, w9, #1;
 str w9, [sp, #304]`, followed by the field's test, no longer reloads what
 it just stored (`sha256_update`'s `next.filled`). Every write of a
@@ -8254,6 +8257,14 @@ including dropped body paths; substitution, event merging, symbol-use
 analysis, and term budgets preserve those predicates. Source lowering
 collects separate root, header, and body scopes. A hypothetical trap in a
 nested loop cannot justify an unrelated trap in its parent or outside it.
+
+A loop reached through the right operand of `&&` or `||` may call a read-only
+helper in its header. Each helper in that call chain must be loop-free.
+For example, `utf8.count` can probe a borrowed view for a complete ASCII
+block while evaluating a guarded call. The helper's bounds checks belong to
+the header under the caller's short-circuit condition, including the final
+test that exits the loop. The existing checks for writes, mutable globals
+and external calls apply throughout the helper chain.
 
 After selecting the loop coupling, `decideLoopTrapDomains` checks header
 traps even on exiting iterations and body traps only under the source

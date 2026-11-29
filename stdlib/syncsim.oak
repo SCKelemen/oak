@@ -27,6 +27,7 @@
 package syncsim
 
 import("sync")
+import("slices")
 import(testing)
 
 pub SYNCSIM_SPURIOUS: u32 = 1
@@ -64,16 +65,8 @@ pub lot_init: (lot: [*]SimLot, epochs: [*]u32, actors: [*]SimActor, faults: u32)
   assert(len(lot) == u32(1))
   assert(len(actors) > u32(0) && len(actors) <= u32(32))
   lot[0] = SimLot { keys: u32(0), faults: faults, parks: u32(0), declined: u32(0), woken: u32(0), empty_wakes: u32(0), spurious: u32(0) }
-  i: u32 = u32(0)
-  while i < len(epochs) {
-    epochs[i] = u32(0)
-    i = i + u32(1)
-  }
-  i = u32(0)
-  while i < len(actors) {
-    actors[i] = SimActor { parked: false, key: u64(0), pending: u32(0), pending_key: u64(0), pending_arg: u32(0) }
-    i = i + u32(1)
-  }
+  slices.fill(epochs, u32(0))
+  slices.fill(actors, SimActor { parked: false, key: u64(0), pending: u32(0), pending_key: u64(0), pending_arg: u32(0) })
 }
 
 // lot_key hands out a fresh key: nonzero, even, with key + 1 reserved for
