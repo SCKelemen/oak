@@ -8127,10 +8127,9 @@ func (lo *oakLowering) lowerBlock(block *ast.BlockStatement, width int) (*term, 
 // local by copy.
 func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
 	local, isLocal := lo.locals[s.Name.Value]
-	// Scalar locals are joined with their skipped values by lowerCondition.
-	// Span-backed storage and aggregates require a separate memory join.
-	joinedScalar := isLocal && local.agg == nil && !lo.localSpans[s.Name.Value]
-	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedScalar) {
+	// Local scalars and owned aggregates are copied by snapshotLocals.
+	joinedLocal := isLocal && !lo.localSpans[s.Name.Value] && (local.agg == nil || !local.agg.hasSpan())
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedLocal) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if lo.localSpans[s.Name.Value] {
@@ -8196,10 +8195,35 @@ func (lo *oakLowering) localSpanValue(name string) *oakValue {
 	return out
 }
 
-// assignIndexed executes `p.f = e` / `arr[k] = e` / `pool[k].f = e` over
-// aggregate locals.
+// joinedLocalPlace recognizes fields and constant-index elements stored entirely
+// in a snapshotted local. Span-backed memory has a separate write log.
+func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
+	if target == nil {
+		return false
+	}
+	var root ast.Expression = target
+	for {
+		field, ok := root.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !field.Dot {
+			if _, fixed := lo.constantIndexValue(field.Index); !fixed {
+				return false
+			}
+		}
+		root = field.Left
+	}
+	id, ok := root.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	local, ok := lo.locals[id.Value]
+	return ok && !lo.localSpans[id.Value] && local.agg != nil && !local.agg.hasSpan()
+}
+
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil || lo.conditionalOperand {
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
