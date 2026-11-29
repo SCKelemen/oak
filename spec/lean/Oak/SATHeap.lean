@@ -28,33 +28,37 @@ def slide (s : State) (i p : Nat) : State :=
 def fill (s : State) (i held : Nat) : State :=
   ⟨put s.heap i held, put s.pos held (i+1)⟩
 
-/-- Old loop, comparing the live child and parent entries at each step. -/
-def swapUp (before : Nat → Nat → Bool) : Nat → State → State
-  | 0, s => s
-  | i+1, s =>
-    let p := i / 2
-    if before (s.heap (i+1)) (s.heap p) then swapUp before p (swap s (i+1) p) else s
-termination_by at_ _ => at_
-decreasing_by omega
+/-- Pairwise-swap reference. The binary case remains the default for the
+    earlier heap. The current source uses four children per parent. -/
+def swapUp (before : Nat → Nat → Bool) (at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => s
+  | i+1 =>
+    let p := i / arity
+    if before (s.heap (i+1)) (s.heap p) then swapUp before p (swap s (i+1) p) arity else s
+termination_by at_
+decreasing_by exact Nat.lt_succ_of_le (Nat.div_le_self _ _)
 
 /-- Remaining iterations after the first parent move. A hole already exists,
     so both stopping branches publish the held variable. -/
-def holeUp (before : Nat → Nat → Bool) (held : Nat) : Nat → State → State
-  | 0, s => fill s 0 held
-  | i+1, s =>
-    let p := i / 2
-    if before held (s.heap p) then holeUp before held p (slide s (i+1) p)
+def holeUp (before : Nat → Nat → Bool) (held at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => fill s 0 held
+  | i+1 =>
+    let p := i / arity
+    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) arity
     else fill s (i+1) held
-termination_by at_ _ => at_
-decreasing_by omega
+termination_by at_
+decreasing_by exact Nat.lt_succ_of_le (Nat.div_le_self _ _)
 
-/-- The new loop omits publication when no move occurred, including `at = 0`. -/
-def heldUp (before : Nat → Nat → Bool) : Nat → State → State
-  | 0, s => s
-  | i+1, s =>
+/-- Omit publication when no move occurred, including at the root. -/
+def heldUp (before : Nat → Nat → Bool) (at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => s
+  | i+1 =>
     let held := s.heap (i+1)
-    let p := i / 2
-    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) else s
+    let p := i / arity
+    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) arity else s
 
 private theorem winning_distinct {before : Nat → Nat → Bool} (strict : ∀ v, before v v = false)
     {a b : Nat} (win : before a b = true) : a ≠ b := by
@@ -81,41 +85,42 @@ private theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
 /-- Filling the active hole recovers the state of the old loop on every
     iteration. In particular both loops compare the same child and parent. -/
 private theorem hole_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (held at_ : Nat) (s : State) : swapUp before at_ (fill s at_ held) = holeUp before held at_ s := by
+    (held at_ : Nat) (s : State) (arity : Nat) :
+    swapUp before at_ (fill s at_ held) arity = holeUp before held at_ s arity := by
   induction at_ using Nat.strongRecOn generalizing s with
   | ind at_ ih =>
     cases at_ with
     | zero => rw [swapUp, holeUp]
     | succ i =>
-      have lt : i / 2 < i+1 := by omega
-      have other : i / 2 ≠ i+1 := by omega
+      have lt := Nat.lt_succ_of_le (Nat.div_le_self i arity)
+      have other : i / arity ≠ i+1 := Nat.ne_of_lt lt
       rw [swapUp, holeUp]
       have child : (fill s (i+1) held).heap (i+1) = held := by simp [fill, put]
-      have parent : (fill s (i+1) held).heap (i/2) = s.heap (i/2) := by simp [fill, put, other]
+      have parent : (fill s (i+1) held).heap (i/arity) = s.heap (i/arity) := by simp [fill, put, other]
       simp only [child, parent]
       split
       next win =>
-        rw [swap_hole s (i+1) (i/2) held other (winning_distinct strict win), ih _ lt]
+        rw [swap_hole s (i+1) (i/arity) held other (winning_distinct strict win), ih _ lt]
       next => rfl
 
 /-- Dynamic sift equivalence on all entries of both arrays. Strict comparison
     makes the two variables of every actual move distinct. No extra global
     heap-order or inverse-map invariant is required for this equality. -/
 theorem sift_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (at_ : Nat) (s : State) : swapUp before at_ s = heldUp before at_ s := by
+    (at_ : Nat) (s : State) (arity : Nat := 2) : swapUp before at_ s arity = heldUp before at_ s arity := by
   cases at_ with
   | zero => rw [swapUp, heldUp]
   | succ i =>
     rw [swapUp, heldUp]
     split
     next win =>
-      rw [swap_first s (i+1) (i/2) (winning_distinct strict win), hole_agrees before strict]
+      rw [swap_first s (i+1) (i/arity) (winning_distinct strict win), hole_agrees before strict]
     next => rfl
 
 /-- The source's word arithmetic gives the modeled parent at every guarded
     step, and the one-based inverse position at every in-bounds heap slot. -/
-theorem parent_word (i : UInt32) (positive : 0 < i.toNat) :
-    ((i - 1) / 2).toNat = (i.toNat - 1) / 2 := by
+theorem parent_word (i : UInt32) (positive : 0 < i.toNat) (arity : UInt32 := 2) :
+    ((i - 1) / arity).toNat = (i.toNat - 1) / arity.toNat := by
   have one : (1 : UInt32) ≤ i := UInt32.le_iff_toNat_le.mpr positive
   rw [UInt32.toNat_div, UInt32.toNat_sub_of_le _ _ one]
   rfl
@@ -163,9 +168,9 @@ theorem packedRank_satBefore (activity : Nat → Nat) (sa a sb b : UInt32)
   simp only [packedRank_gt_iff, satBefore, ha, hb, UInt32.lt_iff_toNat_lt,
     UInt32.toNat_inj]
 
-theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) :
-    swapUp (satBefore activity) at_ s = heldUp (satBefore activity) at_ s :=
-  sift_agrees _ (by intro v; simp [satBefore]) at_ s
+theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) (arity : Nat := 2) :
+    swapUp (satBefore activity) at_ s arity = heldUp (satBefore activity) at_ s arity :=
+  sift_agrees _ (by intro v; simp [satBefore]) at_ s arity
 
 /-- An active slot names a distinct variable and stores its one-based
     position. A variable outside the heap has inverse position zero. -/
@@ -184,13 +189,14 @@ private theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
     simp_all [swap, put] <;> omega
 
 private theorem swapUp_positions (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (size at_ : Nat) (s : State) (within : at_ < size) (inv : Positions size s) :
-    Positions size (swapUp before at_ s) := by
+    (size at_ : Nat) (s : State) (within : at_ < size) (inv : Positions size s) (arity : Nat) :
+    Positions size (swapUp before at_ s arity) := by
   induction at_ using Nat.strongRecOn generalizing s with
   | ind at_ ih =>
     cases at_ with
     | zero => rwa [swapUp]
     | succ i =>
+      have smaller := Nat.lt_succ_of_le (Nat.div_le_self i arity)
       rw [swapUp]
       split
       next win =>
@@ -199,10 +205,10 @@ private theorem swapUp_positions (before : Nat → Nat → Bool) (strict : ∀ v
       next => exact inv
 
 theorem heldUp_positions (activity : Nat → Nat) (size at_ : Nat) (s : State)
-    (within : at_ < size) (inv : Positions size s) :
-    Positions size (heldUp (satBefore activity) at_ s) := by
-  rw [← sat_sift_agrees]
-  exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv
+    (within : at_ < size) (inv : Positions size s) (arity : Nat := 2) :
+    Positions size (heldUp (satBefore activity) at_ s arity) := by
+  rw [← sat_sift_agrees activity at_ s arity]
+  exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv arity
 
 /-- The source takes the left child unless the right child exists and outranks it. -/
 def bestChild (before : Nat → Nat → Bool) (size i : Nat) (s : State) : Nat :=

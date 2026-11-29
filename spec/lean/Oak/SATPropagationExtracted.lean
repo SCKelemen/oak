@@ -301,7 +301,7 @@ def sat_heap_up.loop1 (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32) 
   | 0 => none
   | fuel + 1 => do
     if ((decide (i > (0 : UInt32))) && (!done)) then do
-      let p : UInt32 := ((i - (1 : UInt32)) / (2 : UInt32))
+      let p : UInt32 := ((i - (1 : UInt32)) / (4 : UInt32))
       let parent : UInt32 := (mem.getD (heap_at + p).toNat (0 : UInt32))
       let moving_activity : UInt32 := (mem.getD (activity_at + moving).toNat (0 : UInt32))
       let parent_activity : UInt32 := (mem.getD (activity_at + parent).toNat (0 : UInt32))

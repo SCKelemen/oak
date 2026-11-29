@@ -11,6 +11,12 @@ private def result := heldUp (satBefore (fun _ => 7)) 3 start
 example : (List.range 4).map result.heap = [1, 5, 2, 4] ∧
     (List.range 6).map result.pos = [0, 1, 3, 0, 4, 2] := by decide +kernel
 
+-- The same insertion follows a different parent in a four-child heap:
+-- slot 3 attaches directly to the root, leaving slot 1 and its inverse untouched.
+private def fourUp := heldUp (satBefore (fun _ => 7)) 3 start 4
+example : (List.range 4).map fourUp.heap = [1, 4, 2, 5] ∧
+    (List.range 6).map fourUp.pos = [0, 1, 3, 0, 2, 4] := by decide +kernel
+
 -- Equal activities choose the smaller right child. The next iteration has
 -- only a left child, so the held 9 moves down a second level. Slots off
 -- that path and the absent variables' zero inverse positions stay exact.
