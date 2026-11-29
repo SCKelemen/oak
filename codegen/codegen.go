@@ -2463,7 +2463,9 @@ func (cg *CodeGenerator) emitAsmUnits() {
 		if _, isRealization := cg.realizationFeature[fn.Name]; isRealization {
 			fn.Inert = true
 		}
-		cg.write(asm.EmitC(fn, cg.cFunctionName(fn.Name), cg.AsmSymbol))
+		cg.write(asm.EmitCWithTables(fn, cg.cFunctionName(fn.Name), cg.AsmSymbol, func(symbol string) string {
+			return cg.globalSymbol(asm.TableName(symbol))
+		}))
 	}
 }
 
