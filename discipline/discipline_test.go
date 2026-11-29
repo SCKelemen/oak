@@ -254,16 +254,101 @@ func TestSelfCallInBindingArmIsLowered(t *testing.T) {
 	}
 }
 
-// A self call under a match the backend cannot lower (a non-identifier
-// scrutinee) fails closed to the recorded obligation.
-func TestSelfCallUnderNonIdentifierScrutineeIsNotLowered(t *testing.T) {
-	result := analyze(t, "fn f(n: i32) -> i32 {\n(n - 1) ?\n  | 0 -> 0\n  | _ -> f(n - 1)\n}")
+// A match over a non-identifier scrutinee is hoisted into a temporary by
+// codegen, so self tail calls in its arms lower to loops cleanly.
+func TestSelfCallUnderNonIdentifierScrutineeIsLowered(t *testing.T) {
+	cases := map[string]string{
+		"arithmetic scrutinee":     "fn f(n: i32) -> i32 {\n(n - 1) ?\n  | 0 -> 0\n  | _ -> f(n - 1)\n}",
+		"bool match with wildcard": "count: (n: u32, acc: u32): u32 = n == u32(0) ? | true => acc | _ => count(n - u32(1), acc + u32(1))",
+		"call ADT scrutinee":       "Step: type = | Done | More: u32\nstep: (n: u32): Step = n == u32(0) ? .Done | .More(n - u32(1))\ncount: (n: u32, acc: u32): u32 = step(n) ? | .Done => acc | .More(k) => count(k, acc + u32(1))",
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			result := analyze(t, src)
+			if len(result.Diagnostics()) != 0 {
+				t.Fatalf("expected clean loop-lowered recursion, got %#v", result.Diagnostics())
+			}
+			if len(result.LoopLowered) != 1 {
+				t.Fatalf("expected one loop-lowered function, got %#v", result.LoopLowered)
+			}
+		})
+	}
+}
+
+// A self call under a match shape the backend does not lower (a binding nested
+// inside a variant payload) fails closed to the recorded obligation.
+func TestSelfCallUnderNestedPayloadBindingIsNotLowered(t *testing.T) {
+	src := "Res: type = | Ok: i32 | Err: i32\nOpt[T]: type = | Some: T | None\nfn f(w: Opt[Res]) -> i32 {\nw ?\n  | .Some(.Ok(v)) -> f(.None)\n  | .Some(.Err(e)) -> e\n  | .None -> 0\n}"
+	result := analyze(t, src)
 	if result.LoopLowered["f"] {
-		t.Fatal("a match over a non-identifier scrutinee must not be loop-lowered")
+		t.Fatal("a match with a nested payload binding must not be loop-lowered")
 	}
 	if got := countCode(result, CodeTailRecursionObligation); got != 1 {
 		t.Fatalf("non-lowerable tail cycle produced %d %s records, want exactly 1: %#v",
 			got, CodeTailRecursionObligation, result.Diagnostics())
+	}
+}
+
+// A tail call that passes a borrow of the function's own stack frame cannot
+// reuse the frame in a loop (the next iteration would overwrite the borrowed
+// storage before reading it), so it records OAK-D0102 and stays a call.
+func TestFrameLocalBorrowInTailCallIsNotLowered(t *testing.T) {
+	unlowered := map[string]string{
+		"view of local array": `walk: (v: []u32, n: u32): u32 {
+  local: [1]u32 = [1]u32{ n }
+  n == u32(0) ? v[u32(0)] | walk(view(&local), n - u32(1))
+}`,
+		"span of local array": `walk: (s: [*]u32, n: u32): u32 {
+  local: [1]u32 = [1]u32{ n }
+  n == u32(0) ? s[u32(0)] | walk(span(&local), n - u32(1))
+}`,
+		"slice of local array": `walk: (v: []u32, n: u32): u32 {
+  local: [2]u32 = [2]u32{ n, n }
+  n == u32(0) ? v[u32(0)] | walk(local[0:1], n - u32(1))
+}`,
+		"indirect local view": `walk: (v: []u32, n: u32): u32 {
+  local: [1]u32 = [1]u32{ n }
+  w: []u32 = view(&local)
+  n == u32(0) ? v[u32(0)] | walk(w, n - u32(1))
+}`,
+		"view compound literal": `walk: (v: []u32, n: u32): u32 {
+  n == u32(0) ? v[u32(0)] | walk([]u32{ n }, n - u32(1))
+}`,
+	}
+	for name, src := range unlowered {
+		t.Run("refused/"+name, func(t *testing.T) {
+			result := analyze(t, src)
+			if result.LoopLowered["walk"] {
+				t.Fatalf("frame-local borrow %q must not be loop-lowered", name)
+			}
+			if got := countCode(result, CodeTailRecursionObligation); got != 1 {
+				t.Fatalf("expected 1 %s record, got %d: %#v", CodeTailRecursionObligation, got, result.Diagnostics())
+			}
+		})
+	}
+
+	stillLowered := map[string]string{
+		"slice of caller view param": `sum_rest: (v: []u32, acc: u32): u32 {
+  len(v) == u32(0) ? acc | sum_rest(v[1:len(v)], acc + v[u32(0)])
+}`,
+		"local borrow stays in helper": `peek: (v: []u32): u32 = v[u32(0)]
+count: (n: u32, acc: u32): u32 {
+  local: [1]u32 = [1]u32{ n }
+  n == u32(0) ? acc | count(n - u32(1), acc + peek(view(&local)))
+}`,
+		"borrow of package global": `TABLE: [2]u32 = [2]u32{ u32(1), u32(2) }
+walk: (v: []u32, n: u32): u32 = n == u32(0) ? v[u32(0)] | walk(view(&TABLE), n - u32(1))`,
+	}
+	for name, src := range stillLowered {
+		t.Run("lowered/"+name, func(t *testing.T) {
+			result := analyze(t, src)
+			if len(result.Diagnostics()) != 0 {
+				t.Fatalf("safe borrow %q should lower cleanly, got %#v", name, result.Diagnostics())
+			}
+			if len(result.LoopLowered) != 1 {
+				t.Fatalf("safe borrow %q must be loop-lowered, got %#v", name, result.LoopLowered)
+			}
+		})
 	}
 }
 

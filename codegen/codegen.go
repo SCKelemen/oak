@@ -134,6 +134,10 @@ type CodeGenerator struct {
 	// tailLoopFunction is set while emitting a loop-lowered self-tail-recursive
 	// function: its tail self-call emits parameter rebinding plus continue.
 	tailLoopFunction *ast.FunctionStatement
+	// tailParamPtrs holds pointer aliases (`__oak_tail_param_i = &param`) for
+	// parameters shadowed by an inner binding in a loop-lowered or trampolined
+	// function, so tail rebinding updates the outer parameter slot.
+	tailParamPtrs map[int]string
 	// returnsVoid is set while emitting the body of a function that returns
 	// nothing: a guarded match arm there ends in `return;`, since its body
 	// returns no value to stop at (emitMatchReturn).
@@ -512,6 +516,18 @@ func (cg *CodeGenerator) emitEntryPoint() {
 func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 	var collectFromExpr func(expr ast.Expression)
 	var collectFromStmt func(stmt ast.Statement)
+	var collectFromPattern func(pattern ast.Pattern)
+
+	collectFromPattern = func(pattern ast.Pattern) {
+		switch p := pattern.(type) {
+		case *ast.LiteralPattern:
+			collectFromExpr(p.Value)
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				collectFromPattern(p.Payload)
+			}
+		}
+	}
 
 	collectFromExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
@@ -533,6 +549,14 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 		case *ast.IndexExpression:
 			collectFromExpr(e.Left)
 			collectFromExpr(e.Index)
+		case *ast.SliceExpression:
+			collectFromExpr(e.Seq)
+			if e.Low != nil {
+				collectFromExpr(e.Low)
+			}
+			if e.High != nil {
+				collectFromExpr(e.High)
+			}
 		case *ast.VariantExpression:
 			if e.Payload != nil {
 				collectFromExpr(e.Payload)
@@ -545,13 +569,24 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 		case *ast.MatchExpression:
 			collectFromExpr(e.Scrutinee)
 			for _, arm := range e.Arms {
-				collectFromExpr(arm.Body)
+				if arm != nil {
+					collectFromPattern(arm.Pattern)
+					collectFromExpr(arm.Body)
+				}
 			}
 		case *ast.BlockExpression:
 			if e.Block != nil {
 				for _, st := range e.Block.Statements {
 					collectFromStmt(st)
 				}
+			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				collectFromExpr(e.Body)
+			}
+		case *ast.FunctionLiteral:
+			if e.Body != nil {
+				collectFromStmt(e.Body)
 			}
 		case *ast.RecordLiteral:
 			for _, fieldExpr := range e.Fields {
@@ -1376,6 +1411,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	lowered := discipline.SelfTailLoop(fn)
 	if lowered {
 		cg.tailLoopFunction = fn
+		cg.tailParamPtrs = cg.emitTailParamAliases(fn.Parameters, fn.Body)
 		cg.write("  while (1) {\n")
 	}
 
@@ -1386,8 +1422,12 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	cg.returnsVoid = savedVoid
 
 	if lowered {
+		if returnType == "void" {
+			cg.write("  return;\n")
+		}
 		cg.write("  }\n")
 		cg.tailLoopFunction = nil
+		cg.tailParamPtrs = nil
 	}
 	if hasBitsBuiltin {
 		cg.emitBitsRealizationClose()
@@ -1644,6 +1684,9 @@ func (cg *CodeGenerator) emitCatchAllBinding(pattern ast.Pattern, scrutinee ast.
 	cType, container := cg.checkedCType(scrutinee, tc)
 	if known := cg.localContainerOf(scrutinee); known.kind != containerUnknown {
 		container = known
+		if known.kind == containerADT && known.adtName != "" {
+			cType = cg.cTypeName(known.adtName)
+		}
 	}
 	cg.write(fmt.Sprintf("    %s %s = ", cType, cg.cVariable(name)))
 	cg.emitExpressionFragment(scrutinee, tc)
@@ -1678,6 +1721,13 @@ func (cg *CodeGenerator) checkedCType(expr ast.Expression, tc *typechecker.TypeC
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		return cg.parseTypeExpression(typeExpr), cg.classifyContainer(typeExpr)
 	}
+	if generic, isGeneric := checked.(*typechecker.GenericType); isGeneric {
+		if typeExpr, ok := typechecker.ArgumentSpelling(generic); ok {
+			if cType := cg.parseTypeExpression(typeExpr); cType != "void" {
+				return cType, cg.classifyContainer(typeExpr)
+			}
+		}
+	}
 	return fmt.Sprintf("__typeof__( %s )", cg.fragmentText(expr, tc)), localContainer{kind: containerUnknown}
 }
 
@@ -1689,7 +1739,16 @@ func (cg *CodeGenerator) emitMatchArmReturn(body ast.Expression, tc *typechecker
 		compound := len(statements) != 1
 		if len(statements) == 1 {
 			if expr, ok := statements[0].(*ast.ExpressionStatement); ok {
-				_, compound = expr.Expression.(*ast.MatchExpression)
+				if expr.Discard {
+					compound = true
+				} else {
+					switch expr.Expression.(type) {
+					case *ast.MatchExpression, *ast.BlockExpression:
+						compound = true
+					case *ast.InvocationExpression:
+						compound = cg.tailLoopFunction != nil || cg.tailGroup != nil || cg.returnsVoid
+					}
+				}
 			} else {
 				compound = true
 			}
@@ -1726,7 +1785,7 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	}
 	cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
 	hoisted := *match
-	hoisted.Scrutinee = &ast.Identifier{Token: match.Token, Value: tmp}
+	hoisted.Scrutinee = &ast.Identifier{Token: lineToken(match.Scrutinee), Value: tmp}
 	return &hoisted
 }
 
@@ -3417,6 +3476,13 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.write(", " + cg.cParameter(param.Type, param.Name.Value))
 	}
 	cg.write(" ) {\n")
+	memberBodies := make([]ast.Expression, 0, len(members))
+	for _, member := range members {
+		if fn := cg.programFunctions[member]; fn != nil {
+			memberBodies = append(memberBodies, fn.Body)
+		}
+	}
+	cg.tailParamPtrs = cg.emitTailParamAliases(first.Parameters, memberBodies...)
 	cg.write("  while (1) {\n")
 	cg.write("  switch (__oak_state) {\n")
 
@@ -3425,16 +3491,23 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.tailGroup[member] = engine + "_" + member
 	}
 	cg.tailGroupParams = first.Parameters
+	savedVoid := cg.returnsVoid
+	cg.returnsVoid = returnType == "void"
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		cg.localTypes = cg.buildLocalTypes(fn)
 		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, member))
 		cg.emitFunctionBody(fn.Body, tc)
+		if cg.returnsVoid {
+			cg.write("  return;\n")
+		}
 		cg.write("  }\n")
 		cg.localTypes = nil
 	}
+	cg.returnsVoid = savedVoid
 	cg.tailGroup = nil
 	cg.tailGroupParams = nil
+	cg.tailParamPtrs = nil
 
 	cg.write("  }\n")
 	cg.write("  }\n")
@@ -3452,7 +3525,11 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 			cg.write(cg.cParameter(param.Type, param.Name.Value))
 		}
 		cg.write(" ) {\n")
-		cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, member))
+		if returnType == "void" {
+			cg.write(fmt.Sprintf("  %s( %s_%s", engine, engine, member))
+		} else {
+			cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, member))
+		}
 		for _, param := range fn.Parameters {
 			cg.write(", " + cg.cVariable(param.Name.Value))
 		}
@@ -3462,6 +3539,170 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 			cg.write("#endif\n")
 		}
 	}
+}
+
+// emitTailParamAliases declares pointer aliases before a tail-call loop for
+// any parameter whose name is shadowed by an inner local or pattern binding
+// inside bodies, so parameter rebinding updates the outer parameter slot.
+func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, bodies ...ast.Expression) map[int]string {
+	shadowed := shadowedParameters(params, bodies...)
+	if len(shadowed) == 0 {
+		return nil
+	}
+	ptrs := make(map[int]string, len(shadowed))
+	for i, param := range params {
+		if !shadowed[i] || param == nil || param.Name == nil {
+			continue
+		}
+		if cg.parseTypeExpression(param.Type) == "void" {
+			continue
+		}
+		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
+		cg.write("  " + cg.cParameterPointer(param.Type, ptrName) + fmt.Sprintf(" = &%s;\n", cg.cVariable(param.Name.Value)))
+		ptrs[i] = ptrName
+	}
+	return ptrs
+}
+
+func (cg *CodeGenerator) cParameterPointer(typeExpr ast.Expression, ptrName string) string {
+	if fn, ok := typeExpr.(*ast.FunctionTypeExpression); ok {
+		return cg.cFunctionPointer(fn, "*"+ptrName)
+	}
+	return fmt.Sprintf("%s *%s", cg.parseTypeExpression(typeExpr), ptrName)
+}
+
+func shadowedParameters(params []*ast.FunctionParameter, bodies ...ast.Expression) map[int]bool {
+	paramIdx := make(map[string]int, len(params))
+	for i, p := range params {
+		if p != nil && p.Name != nil {
+			paramIdx[p.Name.Value] = i
+		}
+	}
+	if len(paramIdx) == 0 {
+		return nil
+	}
+	var shadowed map[int]bool
+	mark := func(name string) {
+		if name == "" || name == "_" {
+			return
+		}
+		if idx, ok := paramIdx[name]; ok {
+			if shadowed == nil {
+				shadowed = make(map[int]bool)
+			}
+			shadowed[idx] = true
+		}
+	}
+	var walkPattern func(ast.Pattern)
+	var walkExpr func(ast.Expression)
+	var walkStmt func(ast.Statement)
+	walkPattern = func(pat ast.Pattern) {
+		switch p := pat.(type) {
+		case *ast.BindingPattern:
+			if p.Name != nil {
+				mark(p.Name.Value)
+			}
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				walkPattern(p.Payload)
+			}
+		}
+	}
+	walkExpr = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					walkStmt(s)
+				}
+			}
+		case *ast.MatchExpression:
+			walkExpr(e.Scrutinee)
+			for _, arm := range e.Arms {
+				if arm != nil {
+					walkPattern(arm.Pattern)
+					walkExpr(arm.Body)
+				}
+			}
+		case *ast.InvocationExpression:
+			walkExpr(e.Function)
+			for _, a := range e.Arguments {
+				walkExpr(a)
+			}
+		case *ast.InfixExpression:
+			walkExpr(e.Left)
+			walkExpr(e.Right)
+		case *ast.PrefixExpression:
+			walkExpr(e.Right)
+		case *ast.IndexExpression:
+			walkExpr(e.Left)
+			walkExpr(e.Index)
+		case *ast.SliceExpression:
+			walkExpr(e.Seq)
+			walkExpr(e.Low)
+			walkExpr(e.High)
+		case *ast.ArrayLiteral:
+			for _, el := range e.Elements {
+				walkExpr(el)
+			}
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				walkExpr(f.Value)
+			}
+		case *ast.VariantExpression:
+			walkExpr(e.Payload)
+		}
+	}
+	walkStmt = func(stmt ast.Statement) {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				mark(s.Name.Value)
+			}
+			walkExpr(s.Value)
+		case *ast.ExpressionStatement:
+			walkExpr(s.Expression)
+		case *ast.AssignmentStatement:
+			walkExpr(s.Value)
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				walkExpr(s.Target.Left)
+				walkExpr(s.Target.Index)
+			}
+			walkExpr(s.Value)
+		case *ast.WhileStatement:
+			walkExpr(s.Condition)
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					walkStmt(inner)
+				}
+			}
+		case *ast.IfStatement:
+			walkExpr(s.Condition)
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					walkStmt(inner)
+				}
+			}
+			if s.Alternative != nil {
+				walkStmt(s.Alternative)
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				walkStmt(inner)
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					walkStmt(inner)
+				}
+			}
+		}
+	}
+	for _, body := range bodies {
+		walkExpr(body)
+	}
+	return shadowed
 }
 
 // emitTailGroupContinue lowers a tail call between trampoline members:
@@ -3502,7 +3743,11 @@ func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args
 		if i >= len(args) {
 			break
 		}
-		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
+		if ptrName := cg.tailParamPtrs[i]; ptrName != "" {
+			cg.write(fmt.Sprintf("    *%s = __oak_tail_%d;\n", ptrName, i))
+		} else {
+			cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
+		}
 	}
 }
 
@@ -3540,6 +3785,18 @@ func lineToken(expr ast.Expression) token.Token {
 
 // emitExpression emits C code for an expression (as a return statement)
 func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.TypeChecker) {
+	// A block expression in return position stays in return position: each
+	// statement runs in its own lexical scope and the trailing expression
+	// returns or continues a tail loop directly instead of hoisting into a
+	// sequence temporary.
+	if block, isBlock := expr.(*ast.BlockExpression); isBlock && block.Block != nil {
+		cg.write("  {\n")
+		cg.indentLevel++
+		cg.emitBlockStatement(block.Block, tc, true)
+		cg.indentLevel--
+		cg.write("  }\n")
+		return
+	}
 	// Left-to-right sequencing (codegen/sequence.go): a match keeps its
 	// arms in return position, so only its scrutinee is sequenced here.
 	if match, isMatch := expr.(*ast.MatchExpression); isMatch {
@@ -3626,7 +3883,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			hoisted := &ast.MatchExpression{
 				BaseNode:  match.BaseNode,
 				Token:     match.Token, // same position: resolution carries over
-				Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
+				Scrutinee: &ast.Identifier{Token: lineToken(match.Scrutinee), Value: tmp},
 				Arms:      match.Arms,
 			}
 			if discipline.LowerableMatchShape(hoisted) {
@@ -3635,6 +3892,12 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			}
 			expr = hoisted
 		}
+	}
+	if cg.returnsVoid {
+		cg.write("  ")
+		cg.emitExpressionFragment(expr, tc)
+		cg.write(";\n")
+		return
 	}
 	cg.write("  return ")
 	cg.emitExpressionFragment(expr, tc)
@@ -5162,7 +5425,7 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 	case *ast.BlockStatement:
 		cg.write("  {\n")
 		cg.indentLevel++
-		cg.emitBlockStatement(s, tc, false)
+		cg.emitBlockStatement(s, tc, isLastInFunction)
 		cg.indentLevel--
 		cg.write("  }\n")
 	case *ast.UnsafeBlock:
