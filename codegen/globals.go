@@ -115,7 +115,7 @@ func (cg *CodeGenerator) emitMeasuredInit(tc *typechecker.TypeChecker) {
 	cg.write("{\n")
 	cg.write("  if (&oak_measured_value == 0) { return; }\n")
 	for _, m := range measured {
-		name := cIdent(m.Name)
+		name := cg.cGlobal(m.Name)
 		cg.write(fmt.Sprintf("  { int64_t v = oak_measured_value(%q, %dll); if (v < %dll || v > %dll) { oak_measured_out_of_range(%q, v, %dll, %dll); } %s = (%s)v; }\n",
 			measuredHookName(m.Name), m.Pinned, m.Lo, m.Hi, measuredHookName(m.Name), m.Lo, m.Hi, name, cg.parseTypeExpression(&ast.Identifier{Value: m.Type})))
 	}
@@ -134,7 +134,7 @@ func measuredHookName(name string) string {
 }
 
 func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker) {
-	name := cIdent(decl.Name.Value)
+	name := cg.cGlobal(decl.Name.Value)
 
 	// Declarator. Owned arrays are wrapper-struct values (codegen/arrays.go),
 	// so they take the ordinary type-then-name form.

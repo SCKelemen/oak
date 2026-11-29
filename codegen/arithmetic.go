@@ -138,7 +138,8 @@ func (cg *CodeGenerator) arithmeticHelperSource(oakName string) string {
 // payload-less constructor. Anything else is unshaped and the caller fails
 // closed.
 func (cg *CodeGenerator) checkedResultShape(target string) (resultC, okName, errName, overflowC, overflowCtor string, ok bool) {
-	resultADT, hasResult := cg.adtTypes["Result_"+target+"_Overflow"]
+	resultName := cg.checkedResultName(target)
+	resultADT, hasResult := cg.adtTypes[resultName]
 	overflowADT, hasOverflow := cg.adtTypes["Overflow"]
 	if !hasResult || !hasOverflow || len(overflowADT.Variants) == 0 {
 		return "", "", "", "", "", false
@@ -167,7 +168,24 @@ func (cg *CodeGenerator) checkedResultShape(target string) (resultC, okName, err
 	if okName == "" || errName == "" || overflowCtor == "" {
 		return "", "", "", "", "", false
 	}
-	return cg.cTypeName("Result_" + target + "_Overflow"), okName, errName, cg.cTypeName("Overflow"), overflowCtor, true
+	return cg.cTypeName(resultName), okName, errName, cg.cTypeName("Overflow"), overflowCtor, true
+}
+
+// checkedResultName is the name the checker gave the program's
+// Result[target, Overflow] instantiation: Result_<target>_Overflow, unless
+// a declaration of the program is spelled that way and the instantiation
+// took its encoded name instead (typechecker/mono.go, ChooseName).
+func (cg *CodeGenerator) checkedResultName(target string) string {
+	if cg.typeChecker != nil {
+		application := &ast.IndexExpression{
+			Left:  &ast.IndexExpression{Left: &ast.Identifier{Value: "Result"}, Index: &ast.Identifier{Value: target}},
+			Index: &ast.Identifier{Value: "Overflow"},
+		}
+		if name, recorded := cg.typeChecker.ADTApplicationName(application); recorded {
+			return name
+		}
+	}
+	return "Result_" + target + "_Overflow"
 }
 
 // emitArithmeticCall routes an arithmetic-function invocation to its

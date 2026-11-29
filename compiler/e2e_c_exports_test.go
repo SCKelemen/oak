@@ -171,6 +171,66 @@ func TestExportSymbolsAvoidInternalNames(t *testing.T) {
 	}
 }
 
+// An FFI symbol is emitted as written, so one the generated C already uses
+// is refused at the declaration (docs/spec/92-ffi.md sections 2.3 and 2.9,
+// docs/spec/90-backend.md "C identifier mangling"): a C keyword, a name
+// the unit defines, a helper, or the C name of a top-level binding. These
+// reached the C compiler as syntax errors and redefinitions.
+func TestFFISymbolsAvoidGeneratedNames(t *testing.T) {
+	cases := []struct {
+		name, src, code, want string
+	}{
+		{"export a keyword", "export(\"int\") pub f: (): i32 = 42\nmain: (): i32 { f() }\n",
+			"OAK-F0109", `export symbol "int" is a C keyword`},
+		{"export a helper", "export(\"oak_add_u8\") pub f: (): i32 = 42\nmain: (): i32 { f() }\n",
+			"OAK-F0108", `export symbol "oak_add_u8" is a helper of the generated C`},
+		{"export a typedef", "export(\"u8\") pub f: (): i32 = 42\nmain: (): i32 { f() }\n",
+			"OAK-F0108", `export symbol "u8" is a name the generated C defines`},
+		{"export an escaped spelling", "export(\"oak_id_int\") pub f: (): i32 = 42\nmain: (): i32 { f() }\n",
+			"OAK-F0108", `export symbol "oak_id_int" is a spelling the generated C keeps`},
+		{"export a binding's name", "counter: u32 = 1\nexport(\"counter\") pub f: (): i32 = 42\nmain: (): i32 { f() + i32_bits_u32(counter) }\n",
+			"OAK-F0108", `export symbol "counter" is the C name Oak gives the top-level binding counter`},
+		{"export an escaped function's name", "store: (x: u32): u32 = x\nexport(\"oak_0_store\") pub f: (): i32 = 42\nmain: (): i32 { f() + i32_bits_u32(store(u32(0))) }\n",
+			"OAK-F0108", `export symbol "oak_0_store" is a spelling the generated C keeps`},
+		{"bind a keyword", "f: (x: c.Int): c.Int = c.extern(\"register\")\nmain: (): i32 { i32(f(c.Int(1))) }\n",
+			"OAK-F0102", `extern symbol "register" is a C keyword`},
+		{"bind a helper", "f: (x: c.UInt8, y: c.UInt8): c.UInt8 = c.extern(\"oak_add_u8\")\nmain: (): i32 { i32(u8(f(c.UInt8(u8(1)), c.UInt8(u8(2))))) }\n",
+			"OAK-F0102", `extern symbol "oak_add_u8" is a helper of the generated C`},
+		{"bind a typedef", "f: (x: c.Int): c.Int = c.extern(\"string\")\nmain: (): i32 { i32(f(c.Int(1))) }\n",
+			"OAK-F0102", `extern symbol "string" is a name the generated C defines`},
+		{"bind a binding's name", "counter: u32 = 1\nf: (x: c.Int): c.Int = c.extern(\"counter\")\nmain: (): i32 { i32(f(c.Int(1))) + i32_bits_u32(counter) }\n",
+			"OAK-F0102", `extern symbol "counter" is the C name Oak gives the top-level binding counter`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New().WithSource("main.oak", tc.src).EmitC().Get()
+			var rejected *DiagnosticError
+			if !errors.As(err, &rejected) || len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Code != tc.code {
+				t.Fatalf("want one %s, got %v", tc.code, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error lacks %q:\n%v", tc.want, err)
+			}
+		})
+	}
+	// What the FFI exists for stays legal: the C library, the emitter's
+	// shims, a symbol under oak_ that no helper uses, and a function of the
+	// program bound by its own C name.
+	accepted := []struct{ name, src string }{
+		{"the C library", "putchar: (ch: c.Int): c.Int = c.extern(\"putchar\")\nmain: (): i32 { _ = putchar(c.Int(10))\n  0 }\n"},
+		{"a host shim", "oak_host_arg_count: (): c.Int32 = c.extern(\"oak_host_arg_count\")\nmain: (): i32 { i32(oak_host_arg_count()) }\n"},
+		{"an oak_ symbol", "export(\"oak_ml_add\") pub add: (a: i32, b: i32): i32 = a + b\nmain: (): i32 { add(1, 2) }\n"},
+		{"the program's own function", "pub twice: (x: i32): i32 = x + x\nagain: (x: c.Int32): c.Int32 = c.extern(\"oak_twice\")\nmain: (): i32 { twice(1) + i32(again(c.Int32(2))) }\n"},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := New().WithSource("main.oak", tc.src).EmitC().Get(); err != nil {
+				t.Fatalf("a legal FFI symbol was refused: %v", err)
+			}
+		})
+	}
+}
+
 // An export must name a C identifier and mark a pub, non-generic free
 // function (OAK-F0109); the parser refuses the marker before anything but
 // a pub function declaration.

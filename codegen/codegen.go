@@ -190,6 +190,16 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// libraryGlobals names the root package's top-level bindings spelled
+	// like a file-scope declaration of the C library; emittingFunction is
+	// the function whose body is being written and functionBinders the names
+	// each such function binds, which is how a use is told from a local of
+	// another package (codegen/identifiers.go, cVariable). typeNames is the
+	// C name of every type of the unit (prepareNames).
+	libraryGlobals   map[string]bool
+	emittingFunction *ast.FunctionStatement
+	functionBinders  map[*ast.FunctionStatement]map[string]bool
+	typeNames        map[string]string
 }
 
 // localContainer classifies a local binding for element-access lowering.
@@ -266,6 +276,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 			break
 		}
 	}
+	cg.prepareNames(program, tc)
 
 	// Target constants and the foreign headers they need (docs/spec/92-ffi.md
 	// section 2.11), before the header is emitted.
@@ -918,7 +929,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 			if variant.Payload != nil && !unitVariantPayload(variant) {
 				// Parse payload type
 				payloadType := cg.parsePayloadType(variant.Payload)
-				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, variant.Name.Value))
+				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, cIdent(variant.Name.Value)))
 			}
 		}
 		cg.indentLevel--
@@ -946,7 +957,12 @@ func (cg *CodeGenerator) emitRefinement(adt *ast.ADTType, cName string, tc *type
 	cg.write(fmt.Sprintf("typedef %s %s;\n", base, cName))
 	saved := cg.output
 	cg.output = strings.Builder{}
+	// The predicate's `value` is the guard's parameter, whatever else the
+	// program calls value: bound like a local, it is not read as a
+	// function of that name.
+	unbind := cg.bindMatchContainer("value", adt.Variants[0].Payload)
 	cg.emitExpressionFragment(adt.Refinement, tc)
+	unbind()
 	predicate := cg.output.String()
 	cg.output = saved
 	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
@@ -1017,7 +1033,7 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 			continue
 		}
 		cg.write(fmt.Sprintf("    case %s_tag_%s: return %s;\n", cName, variant.Name,
-			cg.equalityTerm(variant.Payload, "a.payload."+variant.Name, "b.payload."+variant.Name)))
+			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
 	}
 	cg.write("    default: return oak_Bool_True;\n")
 	cg.write("  }\n")
@@ -1051,7 +1067,7 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	for _, field := range order {
-		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", cg.equalityTerm(fields[field], "a."+field, "b."+field)))
+		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field))))
 	}
 	cg.write("  return oak_Bool_True;\n")
 	cg.write("}\n\n")
@@ -1106,7 +1122,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	}
 	cg.write(fmt.Sprintf("  res.tag = %s_tag_%s;\n", typeName, variantName))
 	if variant.Payload != nil {
-		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", variantName))
+		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cIdent(variantName)))
 	}
 	cg.write("  return res;\n")
 
@@ -1124,6 +1140,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if fn.ExternSymbol != "" || fn.Body == nil {
 		return
 	}
+	defer func(outer *ast.FunctionStatement) { cg.emittingFunction = outer }(cg.emittingFunction)
+	cg.emittingFunction = fn
 	if fn.AsmBacked || fn.NativeBacked {
 		// The Oak fallback body realizes the signature where the asm unit
 		// (or the natively lowered body) does not apply: another
@@ -1239,7 +1257,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// If method, add receiver as first parameter
 	if fn.Receiver != nil {
 		receiverType := cg.parseTypeExpression(fn.Receiver.Type)
-		receiverName := fn.Receiver.Name.Value
+		receiverName := cIdent(fn.Receiver.Name.Value)
 		cg.write(fmt.Sprintf("%s %s", receiverType, receiverName))
 		if len(fn.Parameters) > 0 {
 			cg.write(", ")
@@ -1411,7 +1429,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 				} else {
 					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
@@ -1584,7 +1602,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 				} else {
 					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
 			cg.indentLevel++
@@ -1858,8 +1876,7 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 					return element
 				}
 			}
-			name := strings.TrimPrefix(base.element, "oak_")
-			if _, exists := cg.adtTypes[name]; exists {
+			if name, exists := cg.declaredTypeNamed(base.element); exists {
 				return localContainer{kind: containerADT, adtName: name}
 			}
 		}
@@ -1894,6 +1911,21 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 		return info
 	}
 	return localContainer{kind: containerUnknown}
+}
+
+// declaredTypeNamed finds the declared type whose C name is cName: the
+// inverse of cTypeName over the program's types, for an element known only
+// by its C spelling.
+func (cg *CodeGenerator) declaredTypeNamed(cName string) (string, bool) {
+	if !strings.HasPrefix(cName, "oak_") {
+		return "", false
+	}
+	for name := range cg.adtTypes {
+		if cg.cTypeName(name) == cName {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // primitiveCasts maps primitive constructor names to their C cast targets.
@@ -2544,7 +2576,7 @@ func (cg *CodeGenerator) emitFieldAccessorHelpers() {
 			cg.parseTypeExpression(fieldType),
 			cg.fieldAccessorCName(accessor.ResolvedRecord, accessor.Field.Value),
 			cg.cTypeName(accessor.ResolvedRecord),
-			accessor.Field.Value))
+			cIdent(accessor.Field.Value)))
 	}
 	cg.write("\n")
 }
@@ -3051,6 +3083,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		cg.localTypes = cg.buildLocalTypes(fn)
+		cg.emittingFunction = fn
 		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, member))
 		cg.emitFunctionBody(fn.Body, tc)
 		cg.write("  }\n")
@@ -3401,7 +3434,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(targetConstantCName(e.Value))
 			return
 		}
-		cg.output.WriteString(cIdent(e.Value))
+		cg.output.WriteString(cg.cVariable(e.Value))
 	case *ast.InfixExpression:
 		cg.emitInfixExpression(e, tc)
 	case *ast.PrefixExpression:
@@ -3584,7 +3617,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("( ")
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			cg.output.WriteString(" ).")
-			cg.output.WriteString(accessor.Field.Value)
+			cg.output.WriteString(cIdent(accessor.Field.Value))
 			return
 		}
 		if cg.emitAtomicInvocation(e, tc) {
@@ -4029,10 +4062,10 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 // Helper functions for name mangling and type parsing
 
 func (cg *CodeGenerator) cTypeName(oakName string) string {
-	if cg.packageName != "" && cg.packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", cg.packageName, oakName)
+	if placed, known := cg.typeNames[oakName]; known {
+		return placed
 	}
-	return fmt.Sprintf("oak_%s", oakName)
+	return cSymbol(cg.packageName, oakName)
 }
 
 func (cg *CodeGenerator) cFunctionName(oakName string) string {
@@ -4041,12 +4074,11 @@ func (cg *CodeGenerator) cFunctionName(oakName string) string {
 
 // CFunctionName is the C symbol of an Oak function compiled as part of
 // packageName: oak_<name> for the main package, oak_<package>_<name>
-// otherwise. Exports may not take one (compiler/export_names.go).
+// otherwise, escaped when the emitter owns that spelling
+// (codegen/identifiers.go, cSymbol). Exports may not take one
+// (compiler/export_names.go).
 func CFunctionName(packageName, oakName string) string {
-	if packageName != "" && packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", packageName, oakName)
-	}
-	return fmt.Sprintf("oak_%s", oakName)
+	return cSymbol(packageName, oakName)
 }
 
 // cMethodName mangles a method Type::method into a C symbol that no
@@ -4613,7 +4645,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 			cg.output.WriteString("(*" + e.Value + ")")
 			return
 		}
-		cg.output.WriteString(cIdent(e.Value))
+		cg.output.WriteString(cg.cVariable(e.Value))
 	case *ast.IndexExpression:
 		if e.Dot {
 			cg.emitLvaluePath(e.Left, tc)
@@ -5378,7 +5410,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 	}
 	symbol := "step.tag"
 	if l.ByteSymbol {
-		symbol = fmt.Sprintf("step.payload.%s", l.StepName)
+		symbol = fmt.Sprintf("step.payload.%s", cIdent(l.StepName))
 	}
 	if l.Bases != nil {
 		// The symbol is the step's base plus its payload's class. Every
@@ -5394,7 +5426,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 			if classes == nil {
 				continue
 			}
-			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, l.ClassVariant[i]))
+			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cIdent(l.ClassVariant[i])))
 		}
 		classes := classTableName(tableName)
 		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ step.tag ] + (u32)%s[ %s_offsets[ step.tag ] + payload ];\n", classes, classes, classes))

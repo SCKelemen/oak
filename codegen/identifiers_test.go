@@ -1,0 +1,329 @@
+package codegen
+
+import (
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
+)
+
+// sampleNames is a set of Oak identifiers chosen to sit on every edge of
+// the two mappings: each reserved name, each reserved name behind each
+// prefix an escape or a helper family uses, and ordinary names beside them.
+func sampleNames() []string {
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name != "" && !strings.Contains(name, "__") {
+			seen[name] = true
+		}
+	}
+	var reserved []string
+	for _, table := range []map[string]bool{cKeywords, unitNames, cLibraryNames, cLibraryFunctions, emitterSymbols, arithmeticStems, integerNames} {
+		for name := range table {
+			reserved = append(reserved, name)
+		}
+	}
+	for _, family := range emitterFamilies {
+		reserved = append(reserved, family+"u8", family+"oak_Point", strings.TrimSuffix(family, "_"))
+	}
+	for stem := range arithmeticStems {
+		for operand := range integerNames {
+			reserved = append(reserved, stem+"_"+operand)
+		}
+	}
+	reserved = append(reserved,
+		"conv_u8_trunc_u32", "conv_i32_bits_u32", "conv_op_code", "arith_u32_checked_add", "arith_meter",
+		"la1_grid", "la12_a0", "lab", "str_lit_0", "str_lit_12", "str_lit_x", "time", "index", "x", "value", "total",
+		"max_u32", "Point", "Option_u32", "id", "id_pool_allocate", "user_name", "oak", "OAK", "OAK_INLINE", "π")
+	for _, name := range reserved {
+		add(name)
+		for _, prefix := range []string{"oak_", "oak_id_", "oak_0_", "id_", "_", "0_", "x_"} {
+			if prefix == "0_" {
+				continue // not an identifier; cSymbol's escaped spelling is checked directly
+			}
+			add(prefix + name)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// A value name maps to itself or to oak_id_<name>, never to a spelling the
+// translation unit already uses, and no two names share a spelling.
+func TestValueNamesAreInjectiveAndUnreserved(t *testing.T) {
+	owner := map[string]string{}
+	for _, name := range sampleNames() {
+		c := cIdent(name)
+		if prior, taken := owner[c]; taken {
+			t.Fatalf("%q and %q are both emitted as %q", prior, name, c)
+		}
+		owner[c] = name
+		if c != name && c != valueEscape+name {
+			t.Errorf("cIdent(%q) = %q: neither the name nor its escape", name, c)
+		}
+		if c == name && reservedValue(c) {
+			t.Errorf("cIdent(%q) leaves a reserved spelling", name)
+		}
+		if cKeywords[c] || unitNames[c] || cLibraryNames[c] {
+			t.Errorf("cIdent(%q) = %q is a C keyword or a name the unit defines", name, c)
+		}
+	}
+}
+
+// A symbol name maps to oak_<name> or oak_0_<name>: never to a name the
+// emitter may define, never to the escaped spelling of a value, and no two
+// names share a spelling.
+func TestSymbolNamesAreInjectiveAndUnreserved(t *testing.T) {
+	values := map[string]string{}
+	for _, name := range sampleNames() {
+		values[cIdent(name)] = name
+		if cLibraryFunctions[name] {
+			// A global spelled like a C library declaration is escaped as
+			// a reserved value is (cGlobal).
+			values[valueEscape+name] = name
+		}
+	}
+	owner := map[string]string{}
+	for _, name := range sampleNames() {
+		c := cSymbol("main", name)
+		if prior, taken := owner[c]; taken {
+			t.Fatalf("%q and %q are both emitted as %q", prior, name, c)
+		}
+		owner[c] = name
+		switch {
+		case c == "oak_"+name:
+			if reservedSymbol(name) {
+				t.Errorf("cSymbol(%q) = %q, which the emitter may define", name, c)
+			}
+		case c == symbolEscape+name:
+			if !reservedSymbol(name) {
+				t.Errorf("cSymbol(%q) escapes a free name", name)
+			}
+		default:
+			t.Errorf("cSymbol(%q) = %q: neither oak_<name> nor its escape", name, c)
+		}
+		if value, clash := values[c]; clash {
+			t.Errorf("cSymbol(%q) = %q is also the value spelling of %q", name, c, value)
+		}
+	}
+	// The escaped spelling is no method's, no lifted literal's and no
+	// addressed global's: those put a nonzero length, `lit` or `g` after the
+	// digit where the escape has an underscore.
+	for _, name := range []string{"6Handle_merge", "0lit_3", "0g_total", "10Collection_len"} {
+		if got := cSymbol("main", name); got != "oak_"+name || strings.HasPrefix(got, symbolEscape) {
+			t.Errorf("cSymbol(%q) = %q: a compiler name must pass through", name, got)
+		}
+	}
+}
+
+// The spellings existing programs rely on are unchanged, and the ones the
+// review found colliding are not.
+func TestSymbolAndValueSpellings(t *testing.T) {
+	symbols := []struct{ pkg, name, want string }{
+		{"main", "main", "oak_main"},
+		{"", "max_u32", "oak_max_u32"},
+		{"main", "add", "oak_add"},
+		{"main", "id_pool_allocate", "oak_id_pool_allocate"},
+		{"main", "eq_point", "oak_eq_point"},
+		{"main", "record_field", "oak_record_field"},
+		{"main", "conv_op_code", "oak_conv_op_code"},
+		{"main", "total_order_reflexive", "oak_total_order_reflexive"},
+		{"main", "Option_u32", "oak_Option_u32"},
+		{"main", "std__option_uor", "oak_std__option_uor"},
+		{"main", "__oak_spec__add__u8__", "oak___oak_spec__add__u8__"},
+		{"main", "0lit_0", "oak_0lit_0"},
+		{"main", "6Handle_merge", "oak_6Handle_merge"},
+		{"geometry", "area", "oak_geometry_area"},
+		// compiler-pipeline F4 and c-backend finding 11.
+		{"main", "add_u8", "oak_0_add_u8"},
+		{"main", "neg_i64", "oak_0_neg_i64"},
+		{"main", "shl_u32", "oak_0_shl_u32"},
+		{"main", "store", "oak_0_store"},
+		{"main", "index", "oak_0_index"},
+		{"main", "report", "oak_0_report"},
+		{"main", "assert", "oak_0_assert"},
+		{"main", "assert_eq_u32", "oak_0_assert_eq_u32"},
+		{"main", "lv_idx", "oak_0_lv_idx"},
+		{"main", "cstr_len", "oak_0_cstr_len"},
+		{"main", "eq_string", "oak_0_eq_string"},
+		{"main", "is_valid_utf8", "oak_0_is_valid_utf8"},
+		{"main", "pun_i32", "oak_0_pun_i32"},
+		{"main", "view_index_u8", "oak_0_view_index_u8"},
+		{"main", "view_u8", "oak_0_view_u8"},
+		{"main", "arr_u8_2", "oak_0_arr_u8_2"},
+		{"main", "Bool_True", "oak_0_Bool_True"},
+		{"main", "Comparison", "oak_0_Comparison"},
+		{"main", "conv_u8_trunc_u32", "oak_0_conv_u8_trunc_u32"},
+		{"main", "id_int", "oak_0_id_int"},
+		{"main", "id_printf", "oak_0_id_printf"},
+		{"view", "u8", "oak_0_view_u8"},
+	}
+	for _, c := range symbols {
+		if got := cSymbol(c.pkg, c.name); got != c.want {
+			t.Errorf("cSymbol(%q, %q) = %q, want %q", c.pkg, c.name, got, c.want)
+		}
+	}
+	values := []struct{ name, want string }{
+		{"x", "x"}, {"value", "value"}, {"time", "time"}, {"index", "index"}, {"printf", "printf"},
+		{"state", "state"}, {"len", "len"}, {"base", "base"}, {"tag", "tag"},
+		{"oak__seq_0", "oak__seq_0"}, {"__oak_tail_1", "__oak_tail_1"}, {"std__limit", "std__limit"},
+		{"int", "oak_id_int"}, {"register", "oak_id_register"}, {"double", "oak_id_double"},
+		{"errno", "oak_id_errno"}, {"stdout", "oak_id_stdout"}, {"NULL", "oak_id_NULL"},
+		{"EOF", "oak_id_EOF"}, {"INT8_MIN", "oak_id_INT8_MIN"}, {"u8", "oak_id_u8"},
+		{"string", "oak_id_string"}, {"Bool", "oak_id_Bool"}, {"size_t", "oak_id_size_t"},
+		{"core_slice", "oak_id_core_slice"}, {"str_lit_0", "oak_id_str_lit_0"},
+		{"_hidden", "oak_id__hidden"}, {"oak_assert", "oak_id_oak_assert"},
+		{"oak_id_int", "oak_id_oak_id_int"}, {"OAK_INLINE", "oak_id_OAK_INLINE"},
+		{"typeof", "oak_id_typeof"}, {"asm", "oak_id_asm"}, {"fabs", "oak_id_fabs"},
+	}
+	for _, c := range values {
+		if got := cIdent(c.name); got != c.want {
+			t.Errorf("cIdent(%q) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// An FFI symbol keeps its spelling, so one the generated C already uses is
+// refused rather than renamed (docs/spec/92-ffi.md sections 2.3 and 2.9).
+func TestFFISymbolClaim(t *testing.T) {
+	cases := []struct {
+		symbol  string
+		extern  bool
+		claimed bool
+	}{
+		{"oak_ml_add", false, false},
+		{"mylib_scale", false, false},
+		{"SysTick_Handler", false, false},
+		{"oak_answer", false, false},
+		{"memcpy", false, false}, // a freestanding program may provide the C library's
+		{"sqrt", false, false},
+		{"int", false, true},
+		{"register", true, true},
+		{"_Bool", true, true},
+		{"u8", false, true},
+		{"string", true, true},
+		{"core_slice", true, true},
+		{"str_lit_0", false, true},
+		{"main", false, true},
+		{"OAK_INLINE", false, true},
+		{"oak_add_u8", false, true},
+		{"oak_add_u8", true, true},
+		{"oak_assert", true, true},
+		{"oak_view_u8", false, true},
+		{"oak_id_x", false, true},
+		{"oak_0_store", true, true},
+		{"oak__seq_0", false, true},
+		{"oak_host_write_call", false, true},
+		// An extern binding names the C library, the emitter's shims, and
+		// whatever a runtime calls its own entry points.
+		{"main", true, false},
+		{"printf", true, false},
+		{"puts", true, false},
+		{"malloc", true, false},
+		{"sqrtf", true, false},
+		{"oak_host_write_call", true, false},
+		{"oak_host_read", true, false},
+		{"oak_test_host_discard", true, false},
+		{"oak_time_native_realtime_nanos", true, false},
+		{"oak_net_port", true, false},
+		{"oak_e2_hello", true, false},
+	}
+	for _, c := range cases {
+		claim := FFISymbolClaim(c.symbol, c.extern)
+		if (claim != "") != c.claimed {
+			t.Errorf("FFISymbolClaim(%q, extern=%v) = %q, want claimed=%v", c.symbol, c.extern, claim, c.claimed)
+		}
+	}
+}
+
+// DeclaredSymbols names what the C stage holds an FFI symbol against: the
+// functions and the top-level bindings, under the spellings the generated
+// C gives them.
+func TestDeclaredSymbols(t *testing.T) {
+	source := `
+counter: u32 = 0
+printf: u32 = 40
+int: u32 = 1
+answer: (): i32 = 42
+store: (x: u32): u32 = x
+puts: (s: c.String): c.Int = c.extern("puts")
+`
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	declared := DeclaredSymbols(program, "main")
+	want := map[string]string{
+		"counter":       "the top-level binding counter",
+		"oak_id_printf": "the top-level binding printf",
+		"oak_id_int":    "the top-level binding int",
+		"oak_answer":    "the function answer",
+		"oak_0_store":   "the function store",
+	}
+	for symbol, owner := range want {
+		if declared[symbol] != owner {
+			t.Errorf("DeclaredSymbols[%q] = %q, want %q", symbol, declared[symbol], owner)
+		}
+	}
+	if len(declared) != len(want) {
+		t.Errorf("DeclaredSymbols = %v, want exactly %v", declared, want)
+	}
+}
+
+// boundNames sees every binding position of a function: parameters,
+// declarations in nested blocks, match binders and quantifier binders.
+func TestBoundNamesCoversEveryBinder(t *testing.T) {
+	source := `
+Slot: type = Some: u32 | None
+
+probe: (first: u32, slot: Slot): u32 {
+  outer: u32 = first
+  first > u32(0) ? {
+    nested: u32 = outer
+    assert(nested == outer)
+  }
+  while outer > u32(9) {
+    looped: u32 = outer
+    outer = looped - u32(1)
+  }
+  picked: u32 = slot ?
+    | .Some(payload) => payload
+    | .None => u32(0)
+  assert(forall (flag: Bool) { flag || !flag })
+  picked + outer
+}
+`
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	var fn *ast.FunctionStatement
+	for _, statement := range program.Statements {
+		if candidate, ok := statement.(*ast.FunctionStatement); ok && candidate.Name.Value == "probe" {
+			fn = candidate
+		}
+	}
+	if fn == nil {
+		t.Fatal("probe was not parsed as a function")
+	}
+	bound := boundNames(fn)
+	for _, name := range []string{"first", "slot", "outer", "nested", "looped", "picked", "payload", "flag"} {
+		if !bound[name] {
+			t.Errorf("boundNames misses %q (found %v)", name, bound)
+		}
+	}
+	for _, name := range []string{"probe", "assert", "Slot", "Some"} {
+		if bound[name] {
+			t.Errorf("boundNames reports %q, which the function does not bind", name)
+		}
+	}
+}

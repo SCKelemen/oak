@@ -111,7 +111,17 @@ Rules (diagnostics `OAK-F01xx`):
 - **F0102** — the symbol must be a single string literal that is a valid C
   identifier (`[A-Za-z_][A-Za-z0-9_]*`). This is load-bearing for the C
   backend: the symbol is emitted into generated source, and the identifier
-  grammar is what makes that emission injection-free.
+  grammar is what makes that emission injection-free. The symbol keeps its
+  spelling in the generated C, so it also may not be one the generated C
+  already uses (`90-backend.md`, "C identifier mangling"): a C keyword
+  (`register` has the identifier's grammar and is not one), a name the unit
+  defines without a prefix (`u8`, `string`, `core_slice`), a spelling it
+  keeps for itself under `oak_` (a helper such as `oak_add_u8`, an escaped
+  name `oak_id_…` or `oak_0_…`), or the C name of a top-level binding of
+  the program. The host boundary's shims (`oak_host_…`, `oak_test_host_…`,
+  `oak_time_native_…`) are the exception: they exist to be bound. The C
+  stage reports these; a function of the program may be bound under its own
+  C name, where the prototype only redeclares the definition.
 - **F0103** — `c.extern` is only a definition; it cannot appear as an
   expression anywhere else.
 - Extern bindings take no variadic parameter, no generic parameters, and no
@@ -909,7 +919,10 @@ an `unsafe` disjointness assumption).
 Status: implemented (`export("symbol")`, `OAK-F0108`, `OAK-F0109`).
 
 The C header of a build (`oak build --header out.h`, §2.6) lists the root
-package's `pub` functions under `oak_<name>`. That rule alone puts every C
+package's `pub` functions under their C names: `oak_<name>`, or
+`oak_0_<name>` when the generated C uses `oak_<name>` itself (`pub store`
+is `oak_0_store`, because `oak_store` is the bounds-checked store of the
+prelude; `90-backend.md`, "C identifier mangling"). That rule alone puts every C
 ABI entry point of a program into the root package: a numeric runtime whose
 kernels, checks, and benchmarks are all C-callable grows a root file of
 thousands of lines. An **export marker** lets a `pub` function of *any*
@@ -940,10 +953,11 @@ name, visibility, or calling convention of the function changes.
 
 The header has two parts, each deterministic:
 
-1. the root package's `pub` functions under `oak_<name>`, in declaration
-   order, as before — a root `pub` function **with** a marker appears under
-   its symbol only (the marker replaces the implicit name in the header; the
-   generated C still defines `oak_<name>` for the root's own callers);
+1. the root package's `pub` functions under their C names (`oak_<name>`,
+   or the escaped `oak_0_<name>`), in declaration order, as before — a root
+   `pub` function **with** a marker appears under its symbol only (the
+   marker replaces the implicit name in the header; the generated C still
+   defines the function's own C name for the root's own callers);
 2. every explicit export of the program, from any package, sorted by symbol,
    each preceded by a comment naming its package and Oak name.
 
@@ -957,7 +971,11 @@ build compiles exactly the packages it reaches; a package that is not
 reached contributes no code and no exports.
 
 Types named by an exported signature are emitted the way the C file emits
-them: a root type as `oak_Name`, a dependency type under its internal name.
+them: a root type as `oak_Name` (or the spelling it was placed at when
+that one, or the name of one of its constructors or tags, is in use:
+`90-backend.md`, "C identifier mangling"), a dependency type under its
+internal name. A field or a parameter spelled like a C keyword appears as
+`oak_id_<name>`.
 Exporting a type under a chosen C name is a separate request (a
 `export("...")` marker on a type declaration) and is not provided here.
 
@@ -965,8 +983,8 @@ Exporting a type under a chosen C name is a separate request (a
 
 | Code | Meaning |
 | --- | --- |
-| `OAK-F0108` | two exports would share one C symbol: two markers, or a marker and a root `pub` function's implicit `oak_<name>`; the diagnostic names both functions and their packages |
-| `OAK-F0109` | the marker's symbol is not a C identifier, or the function has no single C ABI shape: not `pub`, a method, an extern binding (its foreign symbol is already its C name), or a generic template (export a concrete wrapper instead) |
+| `OAK-F0108` | two exports would share one C symbol: two markers, or a marker and a root `pub` function's implicit `oak_<name>`; the diagnostic names both functions and their packages. Also a marker whose symbol the generated C already uses: the C name of a function or of a top-level binding, a name the unit defines (`u8`, `main`), or a spelling it keeps for itself under `oak_` (a helper, an escaped name; `90-backend.md`, "C identifier mangling"). The C stage reports the second kind |
+| `OAK-F0109` | the marker's symbol is not a C identifier (a C keyword is not one), or the function has no single C ABI shape: not `pub`, a method, an extern binding (its foreign symbol is already its C name), or a generic template (export a concrete wrapper instead) |
 
 The parser rejects a marker that is not followed by a `pub` function
 declaration (a value, a type, a private function). Symbols are program-unique

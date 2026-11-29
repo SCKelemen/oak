@@ -161,7 +161,7 @@ func (cg *CodeGenerator) emitConversionCall(call *ast.InvocationExpression, tc *
 	if op == "checked" {
 		// Callable once the program declares Result and Overflow (the
 		// helper validates the shapes); otherwise fail closed.
-		if _, hasResult := cg.adtTypes["Result_"+target+"_Overflow"]; !hasResult {
+		if _, hasResult := cg.adtTypes[cg.checkedResultName(target)]; !hasResult {
 			cg.output.WriteString("OAK_CHECKED_CONVERSION_NEEDS_RESULT_AND_OVERFLOW")
 			return true
 		}

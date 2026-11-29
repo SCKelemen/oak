@@ -422,21 +422,131 @@ The C backend should maintain golden/compile/run tests in addition to formal mod
 
 ## C identifier mangling
 
-An Oak value or field identifier is emitted verbatim into C unless its
-spelling is a C keyword (`short`, `signed`, `default`, `register`, …), a
-leading-underscore name (reserved to the C implementation), or a name in
-the emitter's own `oak_` namespace (`oak_assert`); those emit as
-`oak_id_<name>` at every site — locals, parameters, globals, record field
-declarators and accesses, designated initializers, `offsetof` operands,
-match binders. Function names are not routed through this mapping: they
-already carry the `oak_` (or package) prefix. The mapping is one function
-(`codegen/identifiers.go`, `cIdent`) and idempotent, so nested emitters
-cannot double-mangle. Oak keywords (`struct`, `type`) cannot be
-identifiers at all, and Oak's own type spellings (`int`, `u32`) lower
-through the type table, never through this mapping. Compiler temporaries
-live in the reserved `__` namespace (`oak__scrutinee_0`, `__oak_tail_0`),
-which user identifiers can never spell (`83-modules.md`), so the mapping
-passes them through untouched.
+Every Oak identifier that reaches the generated C is spelled by one of two
+mappings (`codegen/identifiers.go`). Both are injective, their images are
+disjoint, and neither holds a C keyword, a name the generated C defines, or
+a name of the C library the unit includes: a program the front end accepts
+does not fail in the C compiler over a name.
+
+**Value names** are locals, parameters, receivers, match and quantifier
+binders, record fields, payload members (a variant names its member of the
+payload union) and top-level bindings. A value name is emitted as written
+unless that spelling already means something in the translation unit, and
+then as `oak_id_<name>`, at every site: declarators, uses, field accesses,
+designated initializers, `offsetof` operands. A spelling is taken when it is
+
+- a keyword of C99, C11 or C23, or GNU C's `asm` or `typeof`;
+- a name with a leading underscore (reserved to the C implementation), or
+  one in the emitter's `oak_` and `OAK_` namespaces;
+- a name the generated C defines without a prefix: the primitive typedefs
+  (`u8` … `i64`, `f32`, `f64`, `byte`, `rune`, the storage formats, the
+  vector types), `string`, `Bool`, `Comparison`, `core_slice`, `main`, and
+  the static of a string literal (`str_lit_<n>`);
+- a macro, a typedef name or an enumeration constant of the ISO C headers
+  the backend includes (`<stdint.h>`, `<stddef.h>`, `<stdio.h>`,
+  `<stdlib.h>`, `<string.h>`, `<math.h>`, `<float.h>`, `<errno.h>`,
+  `<time.h>`, `<stdatomic.h>`): `NULL`, `EOF`, `stdout`, `errno`,
+  `INT8_MIN`, `size_t`, `memory_order_relaxed`;
+- a C function the emitter calls from inside a function body: the
+  `<math.h>` functions the float intrinsics lower to (`sqrt`, `fabsf`, …),
+  the `<stdatomic.h>` generic functions, `objc_msgSend`.
+
+A **top-level binding** is a file-scope C variable, so it also meets every
+function those headers declare: `printf: u32 = 40` beside `<stdio.h>`. A
+binding spelled like one (`printf`, `remove`, `exp`, `malloc`, `time`) is
+emitted as `oak_id_<name>`, and only the binding: a local or a field named
+`time` is ordinary C and keeps its name. A use is told from a local of
+another package by Oak's own rule (`83-modules.md` §7, "Scope is per
+package"): no function of the root package binds a name the root package
+declares, and no function of another package can see it.
+
+**Symbol names** are functions, types, and the specializations of both. A
+symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
+unless the emitter may define that spelling itself, and then
+`oak_0_<name>`. The digit sits where an Oak identifier would begin, so no
+Oak name produces an escaped spelling and nothing is reserved for it;
+lifted literals (`oak_0lit_<n>`), the labels of addressed globals
+(`oak_0g_<name>`) and methods (`oak_6Handle_merge`, §13) use the same
+device, and the underscore after the zero keeps the escape apart from
+them. The spellings the emitter may define are
+
+- the prelude's helpers and built-in types with a fixed name: `assert`,
+  `index`, `store`, `report`, `lv_idx`, `is_valid_utf8`, `string`,
+  `Bool_True`, `Comparison`, and the rest of that list in the source;
+- the total-arithmetic helpers `<op>_<integer type>` for `add`, `sub`,
+  `mul`, `div`, `rem`, `neg`, `shl`, `shr` and `pun`. A specialization is
+  named `<function>_<argument>`, so `add[u8]` is `add_u8` and is emitted
+  as `oak_0_add_u8`;
+- the conversion and checked-arithmetic helpers, by their own grammar:
+  `conv_u8_trunc_u32`, `arith_u32_saturating_add`;
+- the families named after a C type or a declaration: `view_`, `span_`,
+  `arr_`, `cstr_`, `eq_oak_`, `refine_oak_`, `field_oak_`, `record_oak_`,
+  `layout_size_`, `layout_align_`, `layout_dense_`, `layout_off_`,
+  `union_layout_`, `static_assert_`, `tramp_`, `const_`, `extern_`,
+  `la<n>_`. A family whose members all embed a C type name is listed with
+  the `oak_` that name begins with, so `eq_point` is an ordinary name;
+- the families that grow with the backend: `simd_`, `scalable_`, `arm64_`,
+  `atomic_lock_free_`, `byte_pack_`, `widen_`, `cpu_`, `measured_`,
+  `host_`, `test_host_`, `time_native_`, `assert_eq_`, `assert_ne_`;
+- `id_<name>` where `<name>` is a value name that is escaped: the spelling
+  that value takes.
+
+A function's symbol depends on its package and its name and on nothing
+else: the native lanes and the test runner name a function without having
+emitted the unit. A **type** is placed per translation unit, because a sum
+type owns more names than its own: `oak_<T>_tag`, and for each variant a
+constructor `oak_<T>_<Variant>` and a tag `oak_<T>_tag_<Variant>`. A
+function `Color_Red` beside `Color: type = Red | Green`, a type
+`Color_tag`, or an FFI symbol spelled like one of them would define a name
+twice. The function and the FFI symbol cannot move, so the type does: it
+takes the first of `oak_<T>`, `oak_0_<T>`, `oak_00_<T>`, … at which its
+name and every name derived from it are free. Types are placed in
+declaration order, declared types before instantiations, so the names are
+a function of the program, and the header (`92-ffi.md` §2.9) is written
+with the same placement.
+
+**Names that are not Oak identifiers** pass through both mappings
+unchanged. The elaborator's package-qualified names, the encoded names of
+specializations and the compiler's temporaries contain `__`
+(`oak_std__option_uor`, `oak__scrutinee_0`, `__oak_tail_0`), which no user
+identifier may (`83-modules.md` §7); a lifted literal and a method begin
+with a digit. Oak keywords (`struct`, `type`) cannot be identifiers at all.
+
+**Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
+are never mapped. The C stage refuses one the generated C already uses
+(`OAK-F0102` for an extern binding, `OAK-F0108` and `OAK-F0109` for an
+export): a C keyword, a name the unit defines, a spelling it keeps for
+itself under `oak_`, or the C name of a top-level binding.
+
+The tables are read off the C the backend writes, and
+`TestReservedNamesBuildAndRun` (`codegen/reserved_names_e2e_test.go`)
+reads them again from the emitted text: it declares every C keyword, every
+identifier of the generated unit and every helper name as a local, a
+global, a binder, a parameter, a function, a field, a type, a variant and a
+generic function, and builds and runs the result. A helper added to the
+emitter joins the test by being emitted.
+
+Not covered, because the user's names and the C library's still share one
+translation unit:
+
+- a value spelled like a macro, or a top-level binding spelled like a
+  declaration, that a C library adds to those headers beyond ISO C, or that
+  comes from a header outside that list: glibc's `major` and `minor`, a
+  global `read` in a program whose host shims include `<unistd.h>`, a
+  global named like an intrinsic of `<arm_neon.h>`. Which programs these
+  are depends on the target's libc;
+- a local spelled like the foreign symbol of an extern binding, in a
+  function that calls the binding: the call is written under the foreign
+  name;
+- names the emitter composes from two declarations (a trampoline
+  `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
+  the constructor of a variant `tag_V` beside the tag of a variant `V`)
+  and the view, span and array wrapper names, which collapse underscores:
+  the compositions are not injective;
+- the statics of the `oak test` harness (`oak_test_report`, …), which
+  share the unit in a test build;
+- an identifier containing `__` that the single-file loader lets through
+  (`83-modules.md` §7 reserves it; the package loaders enforce that).
 
 ## 9. Small helpers
 
