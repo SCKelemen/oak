@@ -45,13 +45,18 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 		if !isView {
 			return newError("view_as requires a view, got %s", source.Type()), true
 		}
+		declaredOrder := env.ViewFieldOrder(args[0])
 		flat := &object.Array{}
 		for i := 0; i < view.Len; i++ {
 			record, isRecord := view.Array.Elements[view.Start+i].(*object.Record)
 			if !isRecord {
 				return newError("view_as requires a view of records, got %s", view.Array.Elements[view.Start+i].Type()), true
 			}
-			for _, name := range record.Order {
+			order := declaredOrder
+			if order == nil {
+				order = record.Order // the unchecked interpreter uses the constructed value
+			}
+			for _, name := range order {
 				switch field := record.Fields[name].(type) {
 				case *object.Array:
 					flat.Elements = append(flat.Elements, field.Elements...)

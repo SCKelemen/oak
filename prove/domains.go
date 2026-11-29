@@ -49,6 +49,8 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 		}()
 	}
 	switch t := typ.(type) {
+	case *typechecker.UnitType:
+		return 1, ""
 	case *typechecker.BoolType:
 		return 2, ""
 	case *typechecker.PrimitiveType:
@@ -76,23 +78,18 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 		}
 		var total int64
 		for _, variant := range variants {
+			n := int64(1)
 			if variant.Payload != nil {
-				if _, isUnit := variant.Payload.(*typechecker.UnitType); !isUnit {
-					n, reason := d.size(variant.Payload)
-					if reason != "" {
-						return 0, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, reason)
-					}
-					if total > math.MaxInt64-n {
-						return 0, "the domain exceeds the representable case count"
-					}
-					total += n
-					continue
+				var detail string
+				n, detail = d.size(variant.Payload)
+				if detail != "" {
+					return 0, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, detail)
 				}
 			}
-			if total == math.MaxInt64 {
+			if total > math.MaxInt64-n {
 				return 0, "the domain exceeds the representable case count"
 			}
-			total++
+			total += n
 		}
 		return total, ""
 	case *typechecker.RecordType:
@@ -138,6 +135,8 @@ type domain struct {
 
 func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 	switch t := typ.(type) {
+	case *typechecker.UnitType:
+		return []object.Object{evaluator.NULL}, ""
 	case *typechecker.BoolType:
 		return []object.Object{evaluator.Bool(false), evaluator.Bool(true)}, ""
 	case *typechecker.PrimitiveType:
@@ -192,19 +191,17 @@ func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 		// value: a protocol's steps with their scalar payloads enumerate.
 		var values []object.Object
 		for _, variant := range variants {
-			if variant.Payload != nil {
-				if _, isUnit := variant.Payload.(*typechecker.UnitType); !isUnit {
-					payloads, reason := d.values(variant.Payload)
-					if reason != "" {
-						return nil, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, reason)
-					}
-					for _, payload := range payloads {
-						values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name, Value: payload})
-					}
-					continue
-				}
+			if variant.Payload == nil {
+				values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name})
+				continue
 			}
-			values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name})
+			payloads, reason := d.values(variant.Payload)
+			if reason != "" {
+				return nil, fmt.Sprintf("%s.%s: payload: %s", t.Name, variant.Name, reason)
+			}
+			for _, payload := range payloads {
+				values = append(values, &object.ADTValue{TypeName: t.Name, Variant: variant.Name, Value: payload})
+			}
 		}
 		return values, ""
 	case *typechecker.RecordType:
@@ -219,25 +216,28 @@ func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 		if reason != "" || size == 0 {
 			return nil, reason
 		}
-		// The product of the field domains, one record per tuple.
-		values := []object.Object{&object.Record{Fields: map[string]object.Object{}}}
-		for _, field := range order {
-			fieldValues, reason := d.values(fields[field])
-			if reason != "" {
-				return nil, fmt.Sprintf("field %s: %s", field, reason)
+		// The last field varies fastest. Each rank produces one complete
+		// record with the same physical field order as a source value.
+		// Oak.SolverDomain.record_rank proves each quotient and remainder
+		// is in range and that they uniquely reconstruct the original rank.
+		domains := make([][]object.Object, len(order))
+		for i, field := range order {
+			values, detail := d.values(fields[field])
+			if detail != "" {
+				return nil, fmt.Sprintf("field %s: %s", field, detail)
 			}
-			var next []object.Object
-			for _, partial := range values {
-				for _, value := range fieldValues {
-					record := &object.Record{Fields: map[string]object.Object{}}
-					for k, v := range partial.(*object.Record).Fields {
-						record.Fields[k] = v
-					}
-					record.Fields[field] = value
-					next = append(next, record)
-				}
+			domains[i] = values
+		}
+		values := make([]object.Object, size)
+		for rank := range values {
+			record := &object.Record{Fields: make(map[string]object.Object, len(order)), Order: order}
+			remaining := rank
+			for i := len(order) - 1; i >= 0; i-- {
+				domain := domains[i]
+				record.Fields[order[i]] = domain[remaining%len(domain)]
+				remaining /= len(domain)
 			}
-			values = next
+			values[rank] = record
 		}
 		return values, ""
 	}

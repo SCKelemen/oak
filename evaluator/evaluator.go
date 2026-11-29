@@ -137,7 +137,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 	case *ast.BlockExpression:
 		if node.Block == nil {
-			return nil
+			return NULL
 		}
 		return evalBlockStatement(node.Block, env)
 
@@ -356,29 +356,24 @@ func patternBinds(pattern ast.Pattern) bool {
 }
 
 func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
-	var result object.Object
-
-	// A brace block is a scope (docs/spec/10-syntax.md section 4c): its
-	// declarations live in an enclosed environment; assignments reach the
-	// declaring scope through Environment.Assign. A block that declares
-	// nothing binds nothing, so it evaluates in the enclosing scope and
-	// allocates none.
-	scoped := blockDeclares(block)
-	if scoped {
+	// A block that declares nothing binds nothing and needs no new scope.
+	if blockDeclares(block) {
 		env = object.NewEnclosedEnvironment(env)
+		defer object.ReleaseEnvironment(env)
 	}
+	var result object.Object = NULL
 	for _, statement := range block.Statements {
 		result = Eval(statement, env)
-
-		if result != nil {
-			rt := result.Type()
-			if rt == object.RETURN_VALUE_OBJ || rt == object.ERROR_OBJ || rt == object.BREAK_OBJ {
-				break
-			}
+		if isAbrupt(result) {
+			return result
 		}
 	}
-	if scoped {
-		object.ReleaseEnvironment(env)
+	// A declaration, assignment or loop can produce an internal value for
+	// the REPL. Only a tail expression supplies the block's Oak value.
+	if len(block.Statements) > 0 {
+		if _, expr := block.Statements[len(block.Statements)-1].(*ast.ExpressionStatement); !expr {
+			return NULL
+		}
 	}
 	return result
 }
@@ -1635,15 +1630,6 @@ func findADTTypeForVariant(variantName string, env *object.Environment) string {
 func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Object {
 	fields := make(map[string]object.Object)
 
-	// Type-qualified literals are handled the same way as regular record literals
-	// The typechecker ensures the types match, the evaluator just creates the record
-	// If TypeName is set, we ignore it during evaluation - it's only for type checking
-	// We must NOT look up the type name in the environment here, as that would
-	// interfere with variable evaluation
-
-	// For type-qualified literals, we just evaluate the fields normally
-	// The TypeName is only used by the typechecker, not the evaluator
-
 	// Fields evaluate in source order (docs/spec/10-syntax.md section 3d:
 	// left to right, the order the C backend sequences), never in the Go
 	// map's order: a side-effecting field expression must see the effects
@@ -1671,8 +1657,20 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 		fields[fieldName] = copyValue(fieldValue)
 	}
 
-	order := make([]string, 0, len(rl.FieldOrder))
-	for _, field := range rl.FieldOrder {
+	// Evaluation follows the written order. Storage follows the declared
+	// layout even when a literal initializes the last field first.
+	name := rl.CheckedTypeName
+	if name == "" && rl.TypeName != nil {
+		name = rl.TypeName.Value
+	}
+	layout := rl.FieldOrder
+	if name != "" {
+		if decl, known := env.GetRecordDecl(name); known {
+			layout = decl.FieldOrder
+		}
+	}
+	order := make([]string, 0, len(layout))
+	for _, field := range layout {
 		if _, present := fields[field.Name]; present {
 			order = append(order, field.Name)
 		}

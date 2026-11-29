@@ -127,3 +127,27 @@ main: (): i32 = {
 		}
 	}
 }
+
+func TestScalarViewUsesDeclaredOrderAfterEffects(t *testing.T) {
+	const src = `
+Pair: type = struct { first: u32, second: u32 }
+next: (counter: [*]u32): u32 {
+	counter[0] = counter[0] + 1
+	counter[0]
+}
+main: (): i32 {
+	counter: [1]u32
+	rows: [1]Pair = [Pair { second: next(span(&counter)), first: next(span(&counter)) }]
+	scalars: []u32 = view_as[u32](view(&rows))
+	scalars[0] == 2 && scalars[1] == 1 && counter[0] == 2 ? 42 | 1
+}`
+	if got := interpretChecked(t, src); got != 42 {
+		t.Fatalf("checked interpreter = %d, want 42", got)
+	}
+	if got := interpret(t, src); got != 42 {
+		t.Fatalf("interpreter = %d, want 42", got)
+	}
+	if got, abnormal := buildAndRun(t, "scalar_order", src); abnormal || got != 42 {
+		t.Fatalf("compiled result = %d, abnormal %v", got, abnormal)
+	}
+}

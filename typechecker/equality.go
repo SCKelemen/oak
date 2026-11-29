@@ -217,6 +217,20 @@ func (tc *TypeChecker) RecordFields(name string) ([]string, map[string]Type, boo
 	return record.Order, record.Fields, true
 }
 
+// ViewFieldOrder reports the layout of the records in a checked view,
+// including instances of a generic record.
+func (tc *TypeChecker) ViewFieldOrder(source ast.Expression) []string {
+	view, ok := tc.env.CheckedExpressionType(source).(*ArrayType)
+	if !ok || !view.IsSlice {
+		return nil
+	}
+	record, ok := view.ElementType.(*RecordType)
+	if !ok {
+		return nil
+	}
+	return record.Order
+}
+
 // EqualityTypes lists the named aggregates whose equality functions the
 // program needs: every type an `==`/`!=` compares, closed under the
 // aggregates nested in their payloads and fields.

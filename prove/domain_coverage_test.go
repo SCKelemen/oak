@@ -3,6 +3,10 @@ package prove
 import (
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 func TestFiniteRefinementEvidence(t *testing.T) {
@@ -80,6 +84,36 @@ below_two: theorem (x: Small) = x < u8(2)
 		}
 		if results[1].Status != want {
 			t.Fatalf("threshold %s: %v", cut, results[1])
+		}
+	}
+}
+
+func TestFiniteRecordRanks(t *testing.T) {
+	const source = `
+Phase: type = Idle | Ready: () | Done
+Modes: type = struct { z: Bool, p: Phase, a: Bool }
+law: theorem (x: Modes) = x == x
+`
+	model := check(t, source)
+	space := newFiniteDomains(model.TypeChecker, nil)
+	typ := model.TypeChecker.ParseTypeExpression(typechecker.Theorems(model.Tree.Root)[0].Parameters[0].Type)
+	values, detail := space.values(typ)
+	if detail != "" || len(values) != 12 {
+		t.Fatalf("got %d ranks: %s", len(values), detail)
+	}
+	rank := 0
+	for _, z := range []bool{false, true} {
+		for _, phase := range []string{"Idle", "Ready", "Done"} {
+			for _, a := range []bool{false, true} {
+				record := values[rank].(*object.Record)
+				tag := record.Fields["p"].(*object.ADTValue)
+				if strings.Join(record.Order, ",") != "z,p,a" || record.Fields["z"] != evaluator.Bool(z) ||
+					record.Fields["a"] != evaluator.Bool(a) || tag.Variant != phase ||
+					(phase == "Ready" && tag.Value != evaluator.NULL) || (phase != "Ready" && tag.Value != nil) {
+					t.Fatalf("rank %d: %v (%s)", rank, record.Order, record.Inspect())
+				}
+				rank++
+			}
 		}
 	}
 }
