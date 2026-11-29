@@ -17,9 +17,10 @@ import (
 // name the same file was `decided` on one run and `refuted` on the next.
 // The interpreter now takes the type the checker resolved
 // (object.Environment.SetCheckedTypes, docs/spec/30-adts-patterns.md
-// sections 1a and 2); these tests hold it there. The last two programs are
-// the constructors the checker resolved without a symbol to name the
-// instantiation by (typechecker.TypeChecker.VariantNames).
+// sections 1a and 2); these tests hold it there. The last two programs,
+// and the module of unnamedAcrossPackages, are the constructors the checker
+// resolved without a symbol to name the instantiation by
+// (typechecker.TypeChecker.VariantNames).
 const (
 	// One protocol is enough: the step `open` projects ValveStep.Open and
 	// the state `Open` projects ValveState.Open. The theorem is false, one
