@@ -66,6 +66,13 @@ theorem lower_correct (e : Expr) (k : Continuation) (s : Trace) :
   | ret val ih =>
     simp only [lower, eval, ih, bind_return]
 
+/-- A shared normal continuation can be placed after an operand even when
+several branches complete normally. Returning branches bypass it. -/
+theorem share_operand_continuation (e : Expr) (k : Continuation) (s : Trace) :
+    bind (lower e Outcome.normal s) k = lower e k s := by
+  simp only [lower_correct]
+  cases eval e s <;> rfl
+
 /-- Source evaluation accumulates the values already read. The aggregate
 constructor or store continuation runs only after every operand completes. -/
 def evalOperands (finish : List Nat → Trace → Outcome) :
