@@ -492,7 +492,7 @@ func (w *syntaxWriter) list(ids []uint32) uint32 {
 // literal takes the context's).
 func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, bool) {
 	id, reason, ok := w.exprNode(f, e)
-	if ok && w.lo.checkedTypes != nil {
+	if ok && w.lo != nil && w.lo.checkedTypes != nil {
 		// A checked block or match has its result type even when its first
 		// arm is a context-typed literal or binds a different local.
 		switch e.(type) {
