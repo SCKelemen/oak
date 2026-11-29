@@ -842,6 +842,18 @@ pass: (v: i32, w: i32): i32 {
   !never && get(3) > 0 ? { x = x + 2 }
   never || get(0) > 50 ? { x = x + 4 }
 `},
+	{name: "element_store", result: "total + cells[1] * 3 + cells[2]", statements: `
+  cells: [4]i32 = [4]i32{ 0, 0, 0, 0 }
+  k: u32 = 1
+  cells[k] = get(3)
+  cells[2] = get(0)
+`},
+	{name: "element_store_of_a_global", result: "total + table[1] * 3 + table[2]", functions: `
+table: [4]i32 = [4]i32{ 0, 0, 0, 0 }
+`, statements: `
+  table[1] = get(3)
+  table[2] = get(0)
+`},
 	{name: "result", result: "total + x * 3 + y", functions: `
 wrap: (n: i32): i32 {
   get(n)
@@ -880,7 +892,7 @@ wrap: (n: i32): i32 {
 
 // A helper with a result, in every shape its body takes, called as a
 // statement, a discard, an initializer, an assignment, an operand, an
-// argument, a condition and a result. Where the pass expands the call
+// argument, a condition, a stored element and a result. Where the pass expands the call
 // and where it leaves it differ from pair to pair (a tail that holds a
 // block is only put where a statement can hold it); what every pair owes
 // is the value the interpreter computes from the program as written.
