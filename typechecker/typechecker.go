@@ -3269,6 +3269,10 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(expr.Arguments[0], "%s[%s]: %s has no fields", name, prim.Name, record.Name)
 		return nil
 	}
+	if size, padding := tc.scalarViewPadding(record, prim.Name, count); padding != 0 {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s is %d bytes under its declared layout, %d more than its %s scalars; a scalar view is the record's storage as contiguous %ss, so the record must be its scalars and nothing else", name, prim.Name, record.Name, size, padding, prim.Name, prim.Name)
+		return nil
+	}
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}

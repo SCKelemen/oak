@@ -596,6 +596,11 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   refinements of `U`, each read at its base as a refined value flows to
   its base. A record with refined fields is written through its own span,
   where `rows[i].p` is a `Slot`.
+- **Layout.** The record is exactly its `K` scalars. A declared layout
+  that pads it (`40-records.md` §6a), such as `struct(align: 16) { a: u8 }`
+  or a field `align` that leaves a gap, is a type error: the scalar view
+  would read and write padding as elements. An alignment the scalars fill,
+  as in `struct(align: 16) { v: [4]f32 }`, is admitted.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
   the same rules as `view(&owner)`: the owner cannot be written while it
