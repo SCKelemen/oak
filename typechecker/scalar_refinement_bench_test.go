@@ -68,3 +68,26 @@ func BenchmarkScalarPredicateConstant(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkScalarDisjunction(b *testing.B) {
+	for _, tc := range []struct{ name, left string }{
+		{"partial denominator", "u8(12) / value < u8(2)"},
+		{"total left", "(value + u8(254)) * value == u8(0)"},
+		{"known left", "value >= u8(0)"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			source := "R: type = u8 where " + tc.left + " || value >= u8(0)\nf: (x: u8): R = R(x)"
+			checker := setupTypeChecker(source)
+			checker.CheckProgram(parseProgram(source))
+			if errs := checker.Errors(); len(errs) != 0 {
+				b.Fatal(errs)
+			}
+			info := checker.refinements["R"]
+			arg := &ast.Identifier{Value: "x"}
+			b.ReportAllocs()
+			for b.Loop() {
+				scalarPredicateResult = checker.dischargePredicate(info.predicate, arg, info.base, info.base.Name)
+			}
+		})
+	}
+}

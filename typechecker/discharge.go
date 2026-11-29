@@ -14,7 +14,8 @@ import (
 //
 //   - a constant argument: value starts at the base width, and each operation uses its checked width;
 //   - an argument already of a refinement with the same predicate;
-//   - `a && b`: both discharged; `a || b`: either;
+//   - `a && b`: both discharged; `a || b`: the left is proven, or the
+//     right is proven and evaluating the left always finishes;
 //   - `value < K`, `value <= K` (either order): the argument is proven
 //     below the bound by the index laws;
 //   - `value >= K`, `value > K` (either order): a live literal lower
@@ -49,7 +50,8 @@ func (tc *TypeChecker) dischargePredicate(predicate, arg ast.Expression, argType
 	case "&&":
 		return tc.dischargePredicate(infix.Left, arg, argType, base) && tc.dischargePredicate(infix.Right, arg, argType, base)
 	case "||":
-		return tc.dischargePredicate(infix.Left, arg, argType, base) || tc.dischargePredicate(infix.Right, arg, argType, base)
+		return tc.dischargePredicate(infix.Left, arg, argType, base) ||
+			(tc.dischargePredicate(infix.Right, arg, argType, base) && tc.predicateAlwaysDefined(infix.Left))
 	}
 	if bound, ok := upperBoundOf(infix); ok {
 		return tc.provenBelow(arg, bound)
@@ -59,6 +61,46 @@ func (tc *TypeChecker) dischargePredicate(predicate, arg ast.Expression, argType
 	}
 	if k, ok := divisibilityOf(infix); ok {
 		return tc.provenDivisible(arg, k)
+	}
+	return false
+}
+
+// predicateAlwaysDefined recognizes pure scalar expressions that return a
+// value for every input. In particular, a known true right disjunct cannot
+// stand in for a left operand which might trap before reaching it.
+func (tc *TypeChecker) predicateAlwaysDefined(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral, *ast.Boolean:
+		return true
+	case *ast.Identifier:
+		return e.Value == "value"
+	case *ast.InvocationExpression:
+		fn, ok := e.Function.(*ast.Identifier)
+		if !ok || len(e.Arguments) != 1 {
+			return false
+		}
+		_, integerCast := tc.predicateWidth(fn.Value)
+		return integerCast && tc.predicateAlwaysDefined(e.Arguments[0])
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "^" || e.Operator == "!") && tc.predicateAlwaysDefined(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "&", "|", "^", "<", "<=", ">", ">=", "==", "!=", "&&", "||":
+		case "/", "%":
+			divisor, known := constantIndex(e.Right)
+			if !known || divisor == 0 {
+				return false
+			}
+		case "<<", ">>":
+			count, known := constantIndex(e.Right)
+			width, checked := tc.ShiftWidth(e.Token)
+			if !known || !checked || count < 0 || count >= int64(width) {
+				return false
+			}
+		default:
+			return false
+		}
+		return tc.predicateAlwaysDefined(e.Left) && tc.predicateAlwaysDefined(e.Right)
 	}
 	return false
 }

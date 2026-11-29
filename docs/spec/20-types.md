@@ -932,7 +932,10 @@ evaluation:
   or bitwise combination of such terms, a conversion of one. Wrapping
   arithmetic keeps a power-of-two divisor's low bits, which is why `K`
   must be one;
-- `a && b`: both parts; `a || b`: either;
+- `a && b` requires both parts. For `a || b`, proving `a` is sufficient.
+  Proving only `b` also requires that `a` always evaluates to a Boolean.
+  For example, `u8(12) / value < u8(2) || value >= u8(0)` still
+  evaluates its division. Division by a nonzero constant always returns a value.
 - a constant argument supplies `value` at the base width. Each arithmetic
   expression in the predicate uses its own checked width. In
   `u16(value) + u16(255)`, a base-`u8` value of one gives 256.
