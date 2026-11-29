@@ -354,3 +354,137 @@ func TestE2EStdlibBufioReadLines(t *testing.T) {
 		})
 	}
 }
+
+// Frame each request so comparison also detects excess sink calls and differences
+// in their boundaries, even when the concatenated payload is identical.
+type bufferedTrace struct{ frames bytes.Buffer }
+
+func (s *bufferedTrace) Write(p []byte) (int, error) {
+	s.frames.Write([]byte{byte(len(p)), byte(len(p) >> 8)})
+	return s.frames.Write(p)
+}
+
+func TestE2EStdlibBufioWriter(t *testing.T) {
+	widths := []int{0, 1, 8191, 0, 1, 8192, 8193, 7, 8193, 18, 8174, 8192}
+	digits := make([]string, len(widths))
+	for i, n := range widths {
+		digits[i] = fmt.Sprint(n)
+	}
+	program := fmt.Sprintf(`package main
+import("bufio")
+import("stream")
+import("streamnative")
+
+sink: (p: []u8): stream.Transfer effects { Host.Write } {
+  hdr: [2]u8 = [u8_trunc_u32(len(p)), u8_trunc_u32(len(p) / u32(256))]
+  mark: stream.Transfer = streamnative.streamnative_write(streamnative.streamnative_stdout(), view(&hdr))
+  assert(mark.count == u32(2))
+  streamnative.streamnative_write(streamnative.streamnative_stdout(), p)
+}
+
+stop: (p: []u8): stream.Transfer effects { Host.Write } {
+  t: stream.Transfer = sink(p[u32(0):u32(1)])
+  stream.blocked(t.count)
+}
+
+main: (): i32 {
+  w: [1]bufio.Writer[8192]
+  i: u32 = 0
+  while i < u32(4096) {
+    _ = bufio.write(span(&w), sink, str_bytes("x"))
+    _ = bufio.write(span(&w), sink, str_bytes("\n"))
+    i = i + u32(1)
+  }
+  _ = bufio.flush(span(&w), sink)
+  data: [8193]u8
+  i = u32(0)
+  while i < len(data) {
+    data[i] = u8_trunc_u32(i %% u32(251))
+    i = i + u32(1)
+  }
+  widths: [%d]u32 = [%s]
+  src: []u8 = view(&data)
+  i = u32(0)
+  while i < len(widths) {
+    _ = bufio.write(span(&w), sink, src[u32(0):widths[i]])
+    i = i + u32(1)
+  }
+  _ = bufio.flush(span(&w), sink)
+  _ = bufio.write(span(&w), sink, str_bytes("tail"))
+  t: stream.Transfer = bufio.flush(span(&w), stop)
+  assert(t.count == u32(1))
+  _ = bufio.flush(span(&w), sink)
+  0
+}
+`, len(widths), strings.Join(digits, ","))
+	var trace bufferedTrace
+	w := bufio.NewWriterSize(&trace, 8192)
+	for range 4096 {
+		w.WriteString("x")
+		w.WriteString("\n")
+	}
+	w.Flush()
+	if trace.frames.Len() != 8194 {
+		t.Fatal("expected one 8192-byte payload and its two-byte header")
+	}
+	data := make([]byte, 8193)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	for _, n := range widths {
+		w.Write(data[:n])
+	}
+	w.Flush()
+	// The explicit Oak retry accepts one byte of "tail", then its remaining suffix.
+	trace.Write([]byte("t"))
+	trace.Write([]byte("ail"))
+
+	for _, tc := range []struct{ name, old, replacement string }{
+		{name: "go_reference"},
+		{"drop_staged_bytes", "bytes.copy_into(tail, src[u32(0):n])", "bytes.copy_into(tail, src[u32(0):u32(0)])"},
+		{"drop_short_write_suffix", "n == q.end - q.start ? Range", "true ? Range"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{"oak.mod": "module example.com/buffered-test\noak 0.1.0\n", "main.oak": program}
+			if tc.old != "" {
+				body := stdlib.Packages["bufio"]
+				if strings.Count(body, tc.old) != 1 {
+					t.Fatalf("expected one mutation site for %q", tc.old)
+				}
+				files["main.oak"] = strings.Replace(program, `import("bufio")`, `import("example.com/buffered-test/bufio")`, 1)
+				files["bufio/bufio.oak"] = strings.Replace(body, tc.old, tc.replacement, 1)
+			}
+			out, code, abnormal := buildAndRunFrom(t, "writer", New().WithPackageDir(writeModule(t, files)))
+			if code != 0 || abnormal {
+				t.Fatalf("writer exited (%d, abnormal=%v)", code, abnormal)
+			}
+			if (out == trace.frames.String()) != (tc.old == "") {
+				t.Fatalf("unexpected trace comparison: got %d framed bytes, reference %d", len(out), trace.frames.Len())
+			}
+		})
+	}
+}
+
+func TestE2EStdlibBufioWriterBorrow(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"oak.mod": "module example.com/pending-write\noak 0.1.0\n",
+		"main.oak": `package main
+import("bufio")
+
+reuse: (w: [*]bufio.Writer[8]): u32 {
+  live: []u8 = bufio.pending_bytes(w)
+  _ = bufio.stage(w, str_bytes("another"))
+  len(live)
+}
+
+main: (): i32 {
+  w: [1]bufio.Writer[8]
+  _ = reuse(span(&w))
+  0
+}`,
+	})
+	_, err := New().WithPackageDir(dir).Check().Get()
+	if err == nil || !strings.Contains(err.Error(), "OAK-B0107") {
+		t.Fatalf("expected the pending view to suspend its writer, got %v", err)
+	}
+}
