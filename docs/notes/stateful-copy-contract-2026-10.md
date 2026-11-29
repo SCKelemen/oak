@@ -75,8 +75,8 @@ Frozen SHA-256 identities:
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
 | `stdlib/bytes.oak` | `fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b` |
-| `stdlib/std.oak` | `186af5c80ff397334a584928f3ce535dbb9613e6978591e4240a2b297f5a1a02` |
-| `BytesExtracted.lean` | `d8caa38a0459db81dd7a26fe0148d0749bb230db5ea8b6e1c7682926e8b0088b` |
+| `stdlib/std.oak` | `145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d` |
+| `BytesExtracted.lean` | `d9d953313564b538658e26b672314bfb069fe52303b418baf44184d40aef0aa1` |
 
 The `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
 were re-frozen on 2026-11-29 for two changes that landed together. The core
@@ -91,10 +91,14 @@ and the `Result[T, E]` template are textually unchanged, the extracted
 unchanged, and the closure test below still compares the resolved callee body
 with a fresh parse of the package. The extraction differs only in the added
 `Ordering`, `index_range_fits`, `order` and `order.loop1`, and in `compare`
-and `range_fits`, which are now forwards.
+and `range_fits`, which are now forwards, and in `move_within`, whose
+`range_fits(...) && range_fits(...)` guard the extractor now sequences
+because `range_fits` is itself a call.
 
 The prelude at `7302ac35` added the `Optional[T]` alias and the `Ordering`
-type. The copy operation uses the existing `Result[T, E]` declaration.
+type; that declaration and the one `84-cmp.md` specifies are the same line,
+so the combined prelude declares `Ordering` once. The copy operation uses the
+existing `Result[T, E]` declaration.
 The interpreter fixtures use the checked arithmetic widths and variant declarations.
 
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
