@@ -128,7 +128,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// verifier proves equal to an instruction expression stands as that
 	// expression for the rest of the pass — in its own lowering, which is
 	// still judged against the Oak body as written, and as a callee.
-	realizer := &realizationSearch{functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, symbols: symbols, declarations: declarations, cacheDir: cacheDir, lane: baseLane, verified: &verified, fromCache: &fromCache}
+	// The search's own verdicts are tallied apart from the bodies'.
+	searched, searchedFromCache := 0, 0
+	realizer := &realizationSearch{functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, symbols: symbols, declarations: declarations, cacheDir: cacheDir, lane: baseLane, verified: &searched, fromCache: &searchedFromCache}
 	realizations, written := realizer.realize(func(fn *ast.FunctionStatement) bool {
 		return fn.Body != nil && !fn.AsmBacked && len(fn.Dispatch) == 0 && (live == nil || live[fn.Name.Value]) && (selected == nil || selected(fn.Name.Value))
 	})
@@ -291,6 +293,15 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 		}
 		verdict := driver.verdicts[asmFn]
+		// A body compared against a callee's realization rests on the rules
+		// the realization was proved under, whether or not one fired in
+		// its own comparison.
+		verdict = verdict.WithRules(realizedRules(fn, functions, realizations))
+		for _, name := range verdict.Rules {
+			if rule, known := asm.RuleNamed(name); known && verdict.Kind == asm.VerdictProven {
+				report.Analysis(fn.Name.Value, "verify", fmt.Sprintf("proven using spelling rule %s (%s)", rule.Name, rule.Theorem))
+			}
+		}
 		if changed := nativegen.OptIRLowered(asmFn); changed > 0 && verdict.Kind == asm.VerdictProven {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: optimized OptIR selected (%d generic SSA change(s), proven)", fn.Name.Value, changed)))
 		}
@@ -359,6 +370,12 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			kept = append(kept, asmFn)
 		}
 		lowered = kept
+	}
+	if len(result.Verdicts) > 0 {
+		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+verdictTotals(result.Verdicts)))
+	}
+	if searched > 0 {
+		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: realization search: %d of %d verdicts from the verdict cache, %d function(s) realized", searchedFromCache, searched, len(realizations))))
 	}
 	if verified > 0 {
 		// The verdict cache's tally: how many of the verified bodies kept a

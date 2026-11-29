@@ -1174,6 +1174,7 @@ the toolchain.
 | `ctz_zero`, `ctz_lt_of_mem_true` | `ctz32_zero`, `ctz32_odd` (through `rbit`) | decided |
 | `popcount_le_width`, `popcount_zero`, `popcount_ones`, `popcount_not`, `popcount_eq_zero_iff` | `popcount32/64_*` | decided, bit level |
 | `rorv32_mod`, `rorv64_mod`, `rorv32_zero`, `rorv64_zero` | `rorv32_zero`, `rorv32/64_modulo_width`, `rorv32/64_inverse`, `rorv32/64_is_shift_pair` (`spec/oak/stdlib_bits`) | decided, bit level |
+| the nine spelling rules of the native verifier (`asm.Rules`; `94-assembler.md` §8 "Spelling rules") | — | algebra in `Oak.BitwiseCanonical` and `Oak.Stdlib.Bits.by_parts_high_is_umulh`, or decided at the bit level in a test; the Go matchers are unproved, and a verdict that used one names it. `high_product` is the one rule whose instances no decider confirms |
 | `umulh_toNat`, `umulh_mul`, `umulh_comm`, `umulh_zero`, `umulh_one` | `mul_wide_u64_is_umulh_at_boundaries`, `mul_wide_u64_is_umulh_on_bytes` (`spec/oak/stdlib_bits`) | Lean for every operand; the decider has no 64-bit multiplier and enumerates the boundary operands and the 65536 byte pairs |
 
 | Witness (`spec/oak/witnesses.oak`) | Statement | Rung |

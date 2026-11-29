@@ -11049,6 +11049,21 @@ func witnessInputs(params []string, widths map[string]int) []map[string]uint64 {
 // verdict is proof only when both are proven, otherwise the first that
 // is not.
 func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Verdict {
+	// One verification at a time: the spelling rules that fire are recorded
+	// for this run alone (asm/rules.go).
+	verifyMu.Lock()
+	defer verifyMu.Unlock()
+	ruleUse.Store(0)
+	verdict := verifyUnit(fn, sig, oakBody)
+	verdict.Rules = firedRules()
+	if verdict.Kind == VerdictProven {
+		verdict.Message += rulesNote(verdict.Rules)
+	}
+	return verdict
+}
+
+// verifyUnit is Verify without the record of the rules used.
+func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Verdict {
 	if fn == nil {
 		return Verdict{Kind: VerdictTrusted, Message: "unsupported native verifier function: nil"}
 	}

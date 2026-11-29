@@ -1,5 +1,7 @@
 package asm
 
+import "math/bits"
+
 // The high word of a 64-bit product by 32-bit halves is `umulh`.
 //
 // With a = aH·2^32 + aL and b = bH·2^32 + bL, the by-parts sum
@@ -24,11 +26,24 @@ package asm
 // then simply not equal to a `umulh`. The operands keep the body's roles —
 // a is the word whose high half meets the other's low half in `middle` —
 // so one body has one spelling.
-func foldHighProduct(left, right *term) *term {
-	const half = 32
+//
+// The rule is the catalog's high_product (asm/rules.go), and the one rule
+// whose instances the decider cannot confirm. What stands between the Lean
+// theorem and a verdict is this matcher, so it is written over the word
+// width: production calls it at 64 bits only, and the tests run the same
+// code at 8 bits, where every accepted shape is compared with the product's
+// high half on all 65,536 operand pairs, and at 16 bits on a dense sample
+// (TestHighProductMatcherExhaustiveAtEightBits, …AtSixteenBits). Each use
+// is also evaluated, with the two matched words as free values, on a fixed
+// set of boundary and pseudo-random operands before the rule fires
+// (highProductAgrees): evidence about the instance, not a proof, and a
+// disagreement or a shape the evaluation cannot follow leaves the term as
+// written.
+func foldHighProduct(left, right *term, width int) *term {
+	half := width / 2
 	lowMask := mask(half)
 	isBinary := func(t *term, op string) bool {
-		return t != nil && t.kind == termBinary && t.op == op && t.width == 64 && t.left != nil && t.right != nil && t.left.width == 64 && t.right.width == 64
+		return t != nil && t.kind == termBinary && t.op == op && t.width == width && t.left != nil && t.right != nil && t.left.width == width && t.right.width == width
 	}
 	// The three addends, under either grouping: exactly one child of the
 	// root is itself a sum (none of the three addends is one).
@@ -43,7 +58,7 @@ func foldHighProduct(left, right *term) *term {
 	}
 	// shiftedHigh reads `t >> 32`.
 	shiftedHigh := func(t *term) (*term, bool) {
-		if isBinary(t, "shr") && t.right.kind == termConst && t.right.value == half {
+		if isBinary(t, "shr") && t.right.kind == termConst && t.right.value == uint64(half) {
 			return t.left, true
 		}
 		return nil, false
@@ -157,8 +172,101 @@ func foldHighProduct(left, right *term) *term {
 			if _, _, ok := product(highHigh, highOf(isA), highOf(isB)); !ok {
 				continue
 			}
+			if !highProductAgrees(left, right, a, b, width) {
+				return nil
+			}
 			return binaryTerm("umulh", a, b)
 		}
 	}
 	return nil
+}
+
+// highProductOperands are the operand pairs every use of the rule is
+// evaluated on: the boundaries of the halves and of the word, then a fixed
+// pseudo-random sequence.
+func highProductOperands(width int) [][2]uint64 {
+	m, half := mask(width), mask(width/2)
+	edges := []uint64{0, 1, 2, half - 1, half, half + 1, half << 1, m &^ half, (m &^ half) | 1, m >> 1, (m >> 1) + 1, m - 1, m}
+	var out [][2]uint64
+	for _, x := range edges {
+		for _, y := range edges {
+			out = append(out, [2]uint64{x & m, y & m})
+		}
+	}
+	state := uint64(0x9E3779B97F4A7C15)
+	next := func() uint64 {
+		state ^= state << 13
+		state ^= state >> 7
+		state ^= state << 17
+		return state
+	}
+	for range 64 {
+		out = append(out, [2]uint64{next() & m, next() & m})
+	}
+	return out
+}
+
+// highProductAgrees evaluates the matched sum `left + right`, with the
+// words a and b as free values, against the high half of their product on
+// highProductOperands. Only constants and the four operations of the
+// by-parts sum may stand between the sum and the two words; anything else
+// is not this rule's shape and fails the check.
+func highProductAgrees(left, right, a, b *term, width int) bool {
+	m := mask(width)
+	for _, operands := range highProductOperands(width) {
+		memo := map[*term]uint64{}
+		var eval func(t *term) (uint64, bool)
+		eval = func(t *term) (uint64, bool) {
+			if v, done := memo[t]; done {
+				return v, true
+			}
+			var v uint64
+			switch {
+			case t == a || equalTerms(t, a):
+				v = operands[0]
+			case t == b || equalTerms(t, b):
+				v = operands[1]
+			case t.kind == termConst && t.width == width:
+				v = t.value & m
+			case t.kind == termBinary && t.width == width && t.left != nil && t.right != nil:
+				l, okL := eval(t.left)
+				r, okR := eval(t.right)
+				if !okL || !okR {
+					return 0, false
+				}
+				switch t.op {
+				case "add":
+					v = (l + r) & m
+				case "mul":
+					v = (l * r) & m
+				case "and":
+					v = l & r
+				case "shr":
+					if r >= uint64(width) {
+						return 0, false
+					}
+					v = l >> r
+				default:
+					return 0, false
+				}
+			default:
+				return 0, false
+			}
+			memo[t] = v
+			return v, true
+		}
+		l, okL := eval(left)
+		r, okR := eval(right)
+		if !okL || !okR {
+			return false
+		}
+		want, _ := bits.Mul64(operands[0], operands[1])
+		if width < 64 {
+			want = (operands[0] * operands[1]) >> uint(width)
+		}
+		if (l+r)&m != want {
+			return false
+		}
+	}
+	return true
 }

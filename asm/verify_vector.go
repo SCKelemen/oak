@@ -820,6 +820,7 @@ func (x *pathExecutor) stepVector(instr Instruction, state *symbolicState) (stri
 			// is written as it is even through the W view (whose write
 			// zeroes bits that are zero already), and a 32-bit one widens
 			// with zeros.
+			noteRule(rulePopcountOfWord)
 			count := source.popcount
 			if d.Class == ClassX && count.width < 64 {
 				count = zeroExtend(count, 64)

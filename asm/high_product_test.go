@@ -28,7 +28,7 @@ func exactByParts() byPartsShape {
 }
 
 func (s byPartsShape) build(a, b *term) *term {
-	c := func(v uint64) *term { return constTerm(v, 64) }
+	c := func(v uint64) *term { return constTerm(v, a.width) }
 	low := func(x *term, m uint64) *term {
 		if s.maskOnLeft {
 			return binaryTerm("and", c(m), x)
@@ -51,7 +51,7 @@ func (s byPartsShape) build(a, b *term) *term {
 	bLow, bHigh := low(b, s.lowMask), binaryTerm("shr", b, c(s.half))
 	lowLow := mul(aLow, bLow)
 	if s.strayLowWord {
-		lowLow = mul(low(paramTerm("c", 64), s.lowMask), bLow)
+		lowLow = mul(low(paramTerm("c", a.width), s.lowMask), bLow)
 	}
 	middle := add(mul(aHigh, bLow), binaryTerm("shr", lowLow, c(s.half)), s.swapMiddle)
 	crossProduct := mul(aLow, bHigh)

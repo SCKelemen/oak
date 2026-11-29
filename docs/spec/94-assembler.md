@@ -407,6 +407,81 @@ bit level at both widths in `TestPopcountOfWordIsTheLaneSum`. As above,
 neither proof refines the Go implementation: a near miss of the product and
 a count of the wrong word or lane are each tested to stay refuted.
 
+**Spelling rules: what a proven verdict may rest on (2026-11-29).** The
+verifier decides equality by a linear normal form, by structural identity,
+or by diagrams, and before it compares it rewrites some terms to one
+spelling. Each rewrite below is a value identity. Its algebra is
+machine-checked; its Go implementation is not. What is unproved is the same
+for every row: that the matcher fires only on terms of the stated shape,
+with the stated side conditions, and builds the stated right-hand side.
+The catalog is `asm.Rules` (`asm/rules.go`), and
+`TestSpellingRulesAreDocumented` holds this table to it.
+
+| Rule | Identity, for all values of its operands | Algebra checked by | Decider confirms an instance |
+| --- | --- | --- | --- |
+| `mask_view` | a parameter read at a narrower width, under a low-ones mask covering its significant bits, is that view zero-extended | `Oak.BitwiseCanonical.and_lowMask_eq_zeroExtend_truncate` | yes |
+| `mask_idempotent` | `(x & m) & m = x & m` | `Oak.BitwiseCanonical.and_same_mask_idempotent` | yes |
+| `mask_cover` | `x & (2^k - 1) = x` when `x < 2^k` | `Oak.BitwiseCanonical.and_lowMask_eq_self_of_high_zero` | yes |
+| `packed_low` | `(lo \| (hi << k)) & (2^k - 1) = lo` when `lo < 2^k` | no Lean theorem states this form; its mask step is `and_lowMask_eq_self_of_high_zero` | yes |
+| `shift_modulo` | a shift by a multiple of the width, counts taken modulo the width, is the operand | `Oak.BitwiseCanonical.shiftLeft_normalized_zero`, `shiftRight_normalized_zero`, `arithShiftRight_normalized_zero` | yes |
+| `rotate_spelling` | `x ror k = (x >> k) \| (x << (w - k))` for `0 < k < w`, `w` 32 or 64 | `Oak.BitwiseCanonical.rotateRight32_eq_shift_or`, `rotateRight64_eq_shift_or` | yes |
+| `packed_high` | `(lo \| (hi << k)) >> k = hi & (2^(w-k) - 1)` when `lo < 2^k` | `Oak.BitwiseCanonical.packed_shiftRight_eq_masked_hi`, `packed_shiftRight_commuted_eq_masked_hi` | yes |
+| `popcount_of_word` | the 8-bit sum of the population counts of the eight bytes of a zero-extended 32- or 64-bit word is the word's population count | the bit-level decider, at both widths, in `asm.TestPopcountOfWordIsTheLaneSum`; no Lean theorem | yes |
+| `high_product` | `aH*bH + (middle >> 32) + (cross >> 32) = floor(a*b / 2^64)`, `middle = aH*bL + ((aL*bL) >> 32)`, `cross = (middle & (2^32 - 1)) + aL*bH`, over the 32-bit halves of two 64-bit words | `Oak.Stdlib.Bits.by_parts_high_is_umulh` (Lean's standard axioms) | **no**: a 64-bit multiplier is beyond the diagrams |
+
+A verdict says which of them it used. `asm.Verdict.Rules` names every rule
+that fired while the verdict was decided, and every rule a callee's
+realization was proved under (§9.as); a proven verdict's message ends
+`[using spelling rules: …]`, the verdict cache stores the list (format 3,
+and refuses an entry naming a rule the compiler does not have), and the
+optimization report carries one line per rule. The pass's totals count a
+proof under a rule within the proven and say how many there are:
+`verdicts: 14 proven (7 of them using a spelling rule, 2 of those a rule
+the verifier does not decide), 0 witness-checked, 0 trusted`. It is a
+sub-class of proven, not a class beside it: the verified profile accepts
+such a body, and its message shows what the acceptance rests on.
+
+The last column is the distinction that matters. For the first eight rows
+a diagram of the two sides would agree, so a wrong match would have to
+coincide with a wrong diagram to yield a false proof at the bit level, and
+would still be caught by the witness inputs, which run after the rewrite
+on the machine side's real semantics. `high_product` has no such second
+opinion: `umulh` has no diagram, so the rule's matcher is all that stands
+between the Lean theorem and the word "proven". That gap is narrowed three
+ways, none of which is a proof of the matcher:
+
+- The matcher is written over the word width and production calls it at
+  64 bits. The tests run the same code at 8 bits, where every one of the
+  64 spellings it accepts is compared with the product's high half on all
+  65,536 operand pairs (`TestHighProductMatcherExhaustiveAtEightBits`),
+  and where 22,528 mutated sums — every split from 1 to 7, ten low masks,
+  five cross masks, a wrong half, a third word, each in all 64 spellings —
+  are run through it: it accepts the 64 spellings of the exact sum and
+  nothing else, and every sum it refuses differs from the high half
+  somewhere (`TestHighProductMatcherSoundOverMutationsAtEightBits`). At
+  16 bits all 64 spellings are compared on the boundaries and 200,000
+  pseudo-random pairs (`…AtSixteenBits`; the exhaustive comparison there is
+  2^32 pairs a spelling).
+- Each use is validated before the rule fires (`highProductAgrees`): the
+  matched sum is evaluated, with the two matched words as free values, on
+  169 boundary and 64 pseudo-random operand pairs and compared with
+  `math/bits.Mul64`. A disagreement, or anything between the sum and the
+  two words but constants and `add`, `mul`, `and`, `shr`, leaves the term
+  as written, and the body then gets the verdict it would have had without
+  the rule. This is evidence about the instance, not proof.
+- The witness inputs of the comparison itself then run the machine's
+  `umulh` against the rewritten term.
+
+What was not done: generating the matcher's accepted shapes from the Lean
+statement, and a refinement proof of the Go code. The constant-rotation
+rule and the other `Oak.BitwiseCanonical` rules, which predate this work,
+have the same status as `popcount_of_word` — algebra checked, matcher not —
+and are now named in the verdicts that use them; `packed_low` has no Lean
+theorem of its exact form. The verifier's other rewrites (the term
+constructors' folds, a product by a power of two as a shift, the Boolean
+algebra of path conditions) are not in the catalog and are, as before,
+part of the verifier a verdict trusts whole.
+
 **Implemented** (`asm/verify.go`, `Oak.AssemblerSemantics`): for a function
 with both an asm unit and an Oak fallback body, the asm gate runs the
 verifier and labels its verdict — **proven** when both sides normalize to
@@ -11351,10 +11426,32 @@ and a wrapper such as `bit_len_u32(x) = 32 - leading_zeros_u32(x)` becomes
 `pub` helper alone, so without (3) every use paid a call for one
 instruction.
 
+*The invariant.* A function f stands as R in the pass only when two
+verdicts exist about one lowered body A, both of kind proven — never
+witness-checked, however many inputs agree
+(`TestNativeWitnessedEqualityDoesNotRealize`) — and both for every operand,
+traps included: A against f's body as written, and A against R. Each is
+decided in this compilation or read from the verdict cache. The cache key
+of a verdict is a hash of the compiler executable's SHA-256, the cache
+namespace, the lane, the lowered assembly as the checker sees it, the full
+text of the function it was judged against (so f's body for the first
+question and R for the second), the program's declarations, the globals
+and composites the body uses, the decider's budget setting, and the text
+of every function that body can reach. Target features reach the key only
+through the lane and the assembly. A change to f's body is therefore a
+different key for the first question, and nothing in the cache answers it
+(`TestNativeRealizationCacheFollowsTheBody`). The substitution itself is
+about 250 lines of compiler code (`compiler/native_realize.go`) that no
+proof covers: it is trusted to ask these two questions and to substitute
+only on these two answers.
+
 *What is trusted.* The verifier, as for every native body: its term
 semantics of `clz`, `rbit`, `rev`, `cnt`, `ror`, and `umulh`
 (`Oak.AssemblerSemantics`, `Oak.Intrinsics`, the QEMU and Sail
-differentials) and its decisions. Nothing else: no table says which body
+differentials), its decisions, and the spelling rules a verdict names
+(§8 "Spelling rules"): a realization proved under a rule passes the rule
+on to every body compared against it. Beyond that, the orchestration
+above. Nothing else: no table says which body
 is which instruction, the realization of a function is recomputed (or read
 from the verdict cache under the cache's key: the lowered assembly, the
 body judged against, the reachable callees, the compiler) in every

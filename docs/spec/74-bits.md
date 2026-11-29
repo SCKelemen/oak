@@ -325,10 +325,13 @@ Not selected, and why:
   (`TestE2EStdlibBitsPackageNative`), the 32 that are now instructions
   included: a realization is admitted only by that proof, and no verdict in
   the package is weaker than one. The proof's trust base is the verifier's
-  term semantics of the instructions and its decision procedures
-  (`94-assembler.md` §8), with one rule beyond them, the spelling of the
-  by-parts high word as `umulh`, whose algebra Lean proves and whose Go
-  implementation is tested, not proved. The C path is tested, not proved:
+  term semantics of the instructions, its decision procedures, and the
+  spelling rules a verdict names (`94-assembler.md` §8 "Spelling rules").
+  One of them, `high_product` — the by-parts high word as `umulh` — is a
+  rule no decider confirms: Lean proves its algebra, its Go matcher is
+  unproved, checked exhaustively at 8 bits and on sampled operands at each
+  use, and `mul_wide_u64` and every body that reaches it say so in their
+  verdicts. The C path is tested, not proved:
   neither the C backend's emission of these bodies nor the C compiler's
   instruction selection has a machine-checked correspondence. The RV64
   native lane lowers the bodies as written.

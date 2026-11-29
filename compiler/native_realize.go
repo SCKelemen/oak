@@ -51,6 +51,9 @@ type nativeRealization struct {
 	// evidence is the verifier's statement that the realization's lowering
 	// equals f's Oak body.
 	evidence string
+	// rules are the spelling rules either proof used (asm.Verdict.Rules):
+	// every body compared against the realization rests on them too.
+	rules []string
 }
 
 // realizationSearch holds what the search needs of the lowering pass.
@@ -154,15 +157,18 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 		if definition.Kind != asm.VerdictProven {
 			continue
 		}
-		// … and equals the realization, so the two are equal.
-		if s.verify(lowered, &candidate, current).Kind != asm.VerdictProven {
+		// … and equals the realization, so the two are equal. Only a proof
+		// of each, for every operand, admits the realization: agreement on
+		// witnesses, however many, admits nothing.
+		expression := s.verify(lowered, &candidate, current)
+		if expression.Kind != asm.VerdictProven {
 			continue
 		}
 		evidence := definition.Message
 		if _, rest, found := strings.Cut(evidence, ": "); found {
 			evidence = rest
 		}
-		return &nativeRealization{function: &candidate, spelling: template, evidence: evidence}
+		return &nativeRealization{function: &candidate, spelling: template, evidence: evidence, rules: definition.WithRules(expression.Rules).Rules}
 	}
 	return nil
 }
@@ -188,4 +194,53 @@ func (s *realizationSearch) verify(lowered *asm.Function, against *ast.FunctionS
 // describeRealization is the report line of a realized function.
 func describeRealization(name string, realization *nativeRealization) string {
 	return fmt.Sprintf("native backend: %s is realized as %s: %s", name, realization.spelling, realization.evidence)
+}
+
+// realizedRules are the spelling rules the realizations a body can reach
+// were proved under: the body's callees, transitively, that stand as their
+// realizations in the pass.
+func realizedRules(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, realizations map[string]*nativeRealization) []string {
+	if len(realizations) == 0 || fn == nil || fn.Body == nil {
+		return nil
+	}
+	var rules []string
+	reached := map[string]bool{}
+	var reach func(name string)
+	reach = func(name string) {
+		callee, isFunction := functions[name]
+		if !isFunction || reached[name] {
+			return
+		}
+		reached[name] = true
+		if realization := realizations[name]; realization != nil {
+			rules = append(rules, realization.rules...)
+		}
+		identifiersUnder(callee.Body, reach)
+	}
+	identifiersUnder(fn.Body, reach)
+	return rules
+}
+
+// verdictTotals counts the verdict classes of a lowering pass. A proof
+// that rests on a spelling rule the verifier cannot itself decide is
+// counted within the proven and named apart.
+func verdictTotals(verdicts map[string]asm.Verdict) string {
+	proven, beyond, ruled, witnessed, trusted := 0, 0, 0, 0, 0
+	for _, verdict := range verdicts {
+		switch verdict.Kind {
+		case asm.VerdictProven:
+			proven++
+			if verdict.Beyond() {
+				beyond++
+			}
+			if len(verdict.Rules) > 0 {
+				ruled++
+			}
+		case asm.VerdictWitnessed:
+			witnessed++
+		default:
+			trusted++
+		}
+	}
+	return fmt.Sprintf("verdicts: %d proven (%d of them using a spelling rule, %d of those a rule the verifier does not decide), %d witness-checked, %d trusted", proven, ruled, beyond, witnessed, trusted)
 }
