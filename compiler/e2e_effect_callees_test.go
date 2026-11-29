@@ -137,6 +137,24 @@ main: (): i32 = hot()
 			want: "a call through the function value pure (hot)",
 		},
 		{
+			// The checker types the copy as a foreign function pointer
+			// (docs/spec/92-ffi.md section 2.10), which is a function
+			// value as much as an Oak one.
+			name: "copy of a foreign function pointer",
+			body: `quiet: (p: c.Ptr): i32 forbids { Os.Syscall } {
+  r: i32 = 0
+  unsafe {
+    f: c.Fn[(c.Int) -> c.Int] = c.fn_at(p)
+    g := f
+    r = i32(g(c.Int(i32(1))))
+  }
+  r
+}
+main: (): i32 { quiet(c.null()) }
+`,
+			want: "a call through the function value g (quiet)",
+		},
+		{
 			name: "result of a call bound to a local",
 			body: `get: (): ((c.Int) -> c.Int) = sys
 hot: (): i32 forbids { Os.Syscall } = {
@@ -365,6 +383,24 @@ main: (): i32 {
 }
 `,
 			want: "set: the value for the assignment to G, whose type allows effects {  }, performs Os.Syscall: sys",
+		},
+		{
+			// A pattern binder that shares a function's name is the
+			// binder where a value enters a row, not the function.
+			name: "pattern binder named like a function",
+			body: `Holder: type = Has: ((c.Int) -> c.Int) | Nope
+hot: (): i32 forbids { Os.Syscall } = {
+  h: Holder = Holder.Has(sys)
+  h ?
+    | .Has(pure) => {
+        k: (c.Int) -> c.Int effects { } = pure
+        i32(k(c.Int(33)))
+      }
+    | .Nope => i32(0)
+}
+main: (): i32 = hot()
+`,
+			want: "hot: the value for the declaration of k, whose type allows effects {  }, has effects the compiler cannot know: the function value pure has no effect row",
 		},
 		{
 			name: "argument of a literal called where it is written",
