@@ -372,3 +372,18 @@ The 48-pair and 32-pair batches began with opposite binary orders. Every
 timed process reproduced the reference stdout and certificate byte for byte.
 Both the Go and Oak LRAT checkers accepted all five reference records.
 [CPU and wall samples, binary hashes and proof identities](packed-terms-and-heap-arm64-2026-11-29.json).
+
+### Native ARM64 certificate writing
+
+The bounded record writer copies each run of learned literals or hints before
+publishing its length. On an Apple M5 Max, with the record writer and four SAT
+workers compiled by Oak's ARM64 backend, median paired CPU fell 1.01% for
+subtype completeness and 0.57% for subtype soundness. The candidate was faster
+in 70 and 62 of 110 pairs respectively. Alignment, offset and subtraction used
+1.44–1.94% less CPU. Each measurement ran a fresh process on a complete proof
+request. All 1,100 outputs and LRAT records matched the baseline oracle.
+
+The native validator checked the new copy loop on 120 inputs and the enclosing
+writer on 138. Machine-code equivalence for those loops remains open. The
+record-prefix law is proved at the list level, and the arena regression covers
+partial writes on overflow. [Configuration, binary hashes and paired CPU samples](native-record-writer-arm64-2026-11-29.json).
