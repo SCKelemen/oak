@@ -2022,8 +2022,8 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 	return table
 }
 
-// localContainerOf resolves an expression's container classification; only
-// identifiers are classified — everything else fails closed.
+// localContainerOf resolves the container represented by an expression.
+// Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 	if call, ok := expr.(*ast.InvocationExpression); ok {
 		if id, ok := call.Function.(*ast.Identifier); ok {
@@ -2032,6 +2032,16 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
+			case "subslice":
+				if call.CheckedBinding == ast.CallIntrinsic && len(call.Arguments) == 3 {
+					// subslice returns its receiver's view or span type, including
+					// when the descriptor flows directly to len or another access.
+					info := cg.localContainerOf(call.Arguments[0])
+					if info.kind == containerView || info.kind == containerSpan {
+						return info
+					}
+					return localContainer{kind: containerUnknown}
+				}
 			case "view_as", "span_as":
 				if cg.typeChecker != nil {
 					if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {

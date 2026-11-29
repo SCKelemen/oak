@@ -36,6 +36,11 @@ main: (): i32 {
   assert(tail[u128(0)] == i32(11))
   empty: []i32 = subslice(part, u128(2), u128(0))
   assert(len(empty) == u32(0))
+  assert(len(subslice(part, u128(2), u128(0))) == u32(0))
+  assert(len(subslice(tail, u32(1), u32(1))) == u32(1))
+  assert(subslice(part, 1, 1)[0] == i32(20))
+  assert(len(subslice(part, 0, next(span(&calls), u32(2)))) == u32(2))
+  assert(calls[0] == u32(132))
   42
 }`
 
@@ -92,6 +97,7 @@ func TestE2ESequenceBoundsRangeChecks(t *testing.T) {
 		{"view-high", "u128", wide, "v: []i32 = view(&a)\n w: []i32 = v[:i]\n _ = len(w)"},
 		{"subslice-start", "u128", wide, "v: []i32 = view(&a)\n w: []i32 = subslice(v, i, 1)\n _ = len(w)"},
 		{"subslice-count", "u128", wide, "v: []i32 = view(&a)\n w: []i32 = subslice(v, 1, i)\n _ = len(w)"},
+		{"direct-subslice-count", "u128", wide, "v: []i32 = view(&a)\n _ = len(subslice(v, u32(0), i))"},
 		{"wide-low-word", "u128", "u128(18446744073709551615)", "_ = a[i]"},
 		{"negative-low", "i32", "i32(-1)", "v: []i32 = a[i:]\n _ = len(v)"},
 		{"negative-high", "i32", "i32(-1)", "v: []i32 = a[:i]\n _ = len(v)"},
