@@ -687,7 +687,7 @@ type TypeChecker struct {
 	// instantiationTemplates maps each specialization's mangled name back
 	// to its template, so resource contracts declared for a template apply
 	// to every specialization (docs/spec/50-borrowing.md section 9).
-	instantiationTemplates     map[string]string
+	instantiationTemplates     map[string]Instantiation
 	functionInstantiationOrder []string
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary

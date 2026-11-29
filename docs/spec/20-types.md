@@ -491,8 +491,12 @@ operation illegal for the concrete type fails at that instantiation
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
-Call sites are rewritten to the mangled name (`oak_max_u32`). The
-instantiation cache registers before body checking, so recursive generic
+Call sites are rewritten to the mangled name (`oak_max_u32`). The template
+and its ordered arguments identify an instance. A nominal refinement is a
+distinct argument from its base. If two instances share a flat spelling
+because a name contains an underscore, the compiler gives the second
+instance a distinct internal symbol. The instantiation cache registers
+before body checking, so recursive generic
 functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
 demand explicit instantiation; unmangleable arguments fail closed.
