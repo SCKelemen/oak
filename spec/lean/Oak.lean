@@ -180,6 +180,7 @@ import Oak.Stdlib.CrdtMapLaws
 import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
+import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtLaws
 import Oak.Modules
 import Oak.ModulesRefinement
