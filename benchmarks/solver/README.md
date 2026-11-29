@@ -249,6 +249,15 @@ OAK_SOLVER_NATIVE=1 OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_
   go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=1x -count=20
 ```
 
+Conflict analysis uses the same unsigned shift to read the variable index
+from an encoded literal. This removed ten ARM64 divide instructions from
+`sat_mark_clause` and `sat_analyze_from` together. Across 64 native pairs
+with the function selection above, median CPU fell 2.78% for subtype soundness,
+2.71% for subtraction and 2.26% for offset. Subtype completeness used 1.47%
+less CPU overall, with mixed results between batches. The short alignment
+proof used 1.06% more CPU. Hosted C emitted identical bytes for both functions.
+[Paired CPU samples and artifact hashes](conflict-index-arm64-2026-11-29.json).
+
 ### Gate table growth on ARM64
 
 The clause engine starts with at most 8,192 active hash slots and doubles
