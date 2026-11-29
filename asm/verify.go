@@ -5608,9 +5608,10 @@ type oakLowering struct {
 	// arch is the lane an asm unit's Oak body is lowered against ("" for
 	// the theorem decider): the RV64 lane's quotients are its own
 	// operations (asm/floats_ops.go rv.udiv, rv.sdiv).
-	arch           string
-	quantifiers    int   // quantifier binders minted (lowerQuantifier)
-	quantifierTrap *bool // points to the active body’s potential ordered trap
+	arch               string
+	quantifiers        int   // quantifier binders minted (lowerQuantifier)
+	quantifierTrap     *bool // points to the active body’s potential ordered trap
+	conditionalOperand bool  // a nonconstant short-circuit guard controls this operand
 	// resultChunk: for a record result of two register chunks, the chunk
 	// this lowering's resultTerm packs (Verify runs one chunk at a time).
 	resultChunk int
@@ -8125,8 +8126,11 @@ func (lo *oakLowering) lowerBlock(block *ast.BlockStatement, width int) (*term, 
 // assignLocal executes `x = e`: a scalar local at its width, an aggregate
 // local by copy.
 func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+	local, isLocal := lo.locals[s.Name.Value]
+	// Local scalars and owned aggregates are copied by snapshotLocals.
+	joinedLocal := isLocal && !lo.localSpans[s.Name.Value] && (local.agg == nil || !local.agg.hasSpan())
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedLocal) {
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if lo.localSpans[s.Name.Value] {
 		// A whole assignment to a large owned array declared as a span
@@ -8139,7 +8143,6 @@ func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
 		}
 		return lo.writeLocalSpanWhole(s.Name.Value, typ, value)
 	}
-	local, isLocal := lo.locals[s.Name.Value]
 	if isLocal && local.agg != nil && local.agg.hasSpan() {
 		// The result record with span-backed fields: the value's elements
 		// through the fields' logs, its other leaves under the path.
@@ -8192,11 +8195,36 @@ func (lo *oakLowering) localSpanValue(name string) *oakValue {
 	return out
 }
 
-// assignIndexed executes `p.f = e` / `arr[k] = e` / `pool[k].f = e` over
-// aggregate locals.
+// joinedLocalPlace recognizes fields and constant-index elements stored entirely
+// in a snapshotted local. Span-backed memory has a separate write log.
+func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
+	if target == nil {
+		return false
+	}
+	var root ast.Expression = target
+	for {
+		field, ok := root.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !field.Dot {
+			if _, fixed := lo.constantIndexValue(field.Index); !fixed {
+				return false
+			}
+		}
+		root = field.Left
+	}
+	id, ok := root.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	local, ok := lo.locals[id.Value]
+	return ok && !lo.localSpans[id.Value] && local.agg != nil && !local.agg.hasSpan()
+}
+
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
 		return lo.assignSpanElement(name, contract, s)
@@ -8246,8 +8274,8 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 // lowerWhile unrolls a counted loop: the condition must fold to a
 // constant before every iteration.
 func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
-		return "a quantifier body with sequential writes or iteration", false
+	if lo.quantifierTrap != nil || lo.conditionalOperand {
+		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	form, has, reason := lo.breakForm(loop)
 	if reason != "" {
@@ -8959,8 +8987,8 @@ func (lo *oakLowering) inlineCall(callee *ast.FunctionStatement, call *ast.Invoc
 // their values do not reach the result, which the extern alone decides.
 // An extern outside the gate leaves the body trusted, as before.
 func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.InvocationExpression, width int) (*term, string, bool) {
-	if lo.quantifierTrap != nil {
-		return nil, "an external call in a quantifier body", false
+	if lo.quantifierTrap != nil || lo.conditionalOperand {
+		return nil, "an external call under a quantifier or short-circuit guard", false
 	}
 	name := callee.Name.Value
 	if !callee.EffectsDeclared {
@@ -10408,11 +10436,27 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 		if infix.Operator == "||" {
 			guard = notTerm(left)
 		}
+		if guard.kind == termConst && guard.value&1 == 0 {
+			return left, "", true
+		}
+		// Capture the skipped values of locals when either path is possible.
+		// Stores with no symbolic state join must remain open on that path.
+		conditional := guard.kind != termConst
+		var skipped map[string]localSnapshot
+		if conditional && len(lo.locals) != 0 && ast.ExpressionMayWrite(infix.Right, func(*ast.InvocationExpression) bool { return false }, nil) {
+			skipped = lo.snapshotLocals()
+		}
+		prior := lo.conditionalOperand
+		lo.conditionalOperand = prior || conditional
 		restore := lo.underPath(guard)
 		right, reason, okR := lo.lowerCondition(infix.Right)
 		restore()
+		lo.conditionalOperand = prior
 		if !okR {
 			return nil, reason, false
+		}
+		if skipped != nil {
+			lo.mergeLocals(notTerm(guard), skipped)
 		}
 		op := "and"
 		if infix.Operator == "||" {

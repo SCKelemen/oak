@@ -643,12 +643,12 @@ func parseOakVerdict(text string) (prove.SolverVerdict, int, error) {
 		numbers = append(numbers, n)
 	}
 	index, status, nodes, lowered, listed := numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]
-	if listed < 0 || len(fields) < 5+listed {
+	if index < 0 || status < 0 || status > 7 || nodes < 0 || (lowered != 0 && lowered != 1) || listed < 0 || listed > len(fields)-5 {
 		return prove.SolverVerdict{}, -1, fmt.Errorf("oak solver: unreadable verdict %q", text)
 	}
 	v := prove.SolverVerdict{Status: status, Nodes: nodes, Lowered: lowered != 0}
 	for _, f := range fields[5 : 5+listed] {
-		x, err := strconv.Atoi(f)
+		x, err := strconv.ParseUint(f, 10, 32)
 		if err != nil {
 			return prove.SolverVerdict{}, -1, fmt.Errorf("oak solver: unreadable verdict %q", text)
 		}
