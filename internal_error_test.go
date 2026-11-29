@@ -400,19 +400,22 @@ main: (): i32 = {
 }
 `
 
-// The review's reproduction: the inliner asserts the shape of a block it
-// rewrote (compiler/inline.go, the unchecked `.(*ast.ExpressionStatement)`
-// in inlineHelpers) and panics on this valid program. That panic used to
-// reach the user as a Go stack trace with exit status 2; it is now the
-// internal error.
+// The review's reproduction: the inliner asserted the shape of a block it
+// had rewritten (compiler/inline.go, an unchecked
+// `.(*ast.ExpressionStatement)` in inlineHelpers) and panicked on this
+// valid program. The panic reached the user as a Go stack trace with exit
+// status 2, and then, once the commands had a boundary, as the internal
+// error, which this test pinned while the inliner still panicked.
 //
-// The inliner is not fixed by the change that added this test: #840, which
-// was to change it, was closed as superseded by #835 without removing the
-// assertion. When the inliner is fixed this program builds and this test
-// fails. Flip it then: the build must exit 0, and so must the program it
-// builds (total - 3).
-func TestInternalErrorOnTheReviewProbe(t *testing.T) {
-	version := oakVersion(t)
+// The inliner now asks the statement what it is, so the program does what
+// the review expected of it: `oak build` exits 0 and prints no internal
+// error, and the program it builds exits 0 (total - 3). The C emitter is
+// asked first, since it runs the inliner and needs no C compiler.
+//
+// This was the one test in which the compiler raised the panic itself.
+// Every other test of the path injects its panic (TestInternalErrorInEveryPhase
+// and the tests beside it).
+func TestInternalErrorGoneFromTheReviewProbe(t *testing.T) {
 	f := newInternalErrorFixture(t)
 	f.isolate(t)
 	probe := filepath.Join(filepath.Dir(f.file), "probe.oak")
@@ -422,13 +425,20 @@ func TestInternalErrorOnTheReviewProbe(t *testing.T) {
 	if code, out := oak(t, "vet", probe); code != 0 || !strings.Contains(out, "no recorded assumptions") {
 		t.Fatalf("the probe is a valid program: oak vet exits %d\n%s", code, out)
 	}
-	code, out := oak(t, "build", "-o", f.out, probe)
-	if code != cliapp.InternalError {
-		t.Fatalf("oak build: exit %d, want %d (if the inliner no longer panics on this program, flip this test as its comment says)\n%s", code, cliapp.InternalError, out)
+	if code, out := oak(t, "build", "--emit-c", "-o", f.out+".c", probe); code != 0 || strings.Contains(out, "OAK-I0001") {
+		t.Fatalf("oak build --emit-c: exit %d, want 0 and no internal error\n%s", code, out)
 	}
-	internalErrorLine(t, out, ice.Inline, "interface conversion: ast.Statement is *ast.AssignmentStatement, not *ast.ExpressionStatement", version)
+	if _, err := toolchain.Resolve(target.Host(), toolchain.Options{}, nil, nil); err != nil {
+		t.Skipf("no C compiler for the host to build and run the probe with: %v", err)
+	}
+	if code, out := oak(t, "build", "-o", f.out, probe); code != 0 || strings.Contains(out, "OAK-I0001") {
+		t.Fatalf("oak build: exit %d, want 0 and no internal error\n%s", code, out)
+	}
+	if err := exec.Command(f.out).Run(); exitCode(t, err) != 0 {
+		t.Fatalf("the program oak build wrote ends with %v, want exit status 0 (total - 3)", err)
+	}
 	if left := f.left(t); len(left) != 0 {
-		t.Errorf("the build left %v in the temporary directory", left)
+		t.Errorf("the builds left %v in the temporary directory", left)
 	}
 }
 
