@@ -40,19 +40,19 @@ jobs:
 
       # Run independently of the full specification: an unrelated proof
       # failure must not hide the production checker and its theorem contract.
-      - name: Build production SAT-model soundness
+      - name: Build production SAT-model and enqueue proofs
         working-directory: spec/lean
-        run: lake build Oak.SATModelSoundness
+        run: lake build Oak.SATModelSoundness Oak.SATEnqueue
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.1'
 
-      - name: Check self-hosted SAT-model admission, extraction, and soundness
+      - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSATModel' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|PropagationExtraction|Enqueue)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
