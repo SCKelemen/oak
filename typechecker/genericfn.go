@@ -432,12 +432,10 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
 	short := inst.MangledName()
+	// A source declaration that owns the short spelling (law_idem_u64 beside
+	// law_idem[T] at u64) leaves this instantiation the generated spelling,
+	// as a type specialization takes it (chooseName).
 	_, reserved := tc.specializationReserved[short]
-	if reserved {
-		if _, generated := tc.specializationNames[short]; !generated {
-			return "", false
-		}
-	}
 	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
 	if mangled == "" {
 		return "", false
