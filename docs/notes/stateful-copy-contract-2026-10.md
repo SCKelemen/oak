@@ -74,17 +74,24 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `7d64cf6a98d1e55b8f842e04ad16d3f29c074ce3a8f286606a8a03129c97ac59` |
-| `stdlib/std.oak` | `833d4bedc58c9c286ece18ad748ecd31766bf4c63f23e0dca2a88c3eec558ba9` |
-| `BytesExtracted.lean` | `c5061f229827dac9e4f9d4de80023807006990210d2a51a7141e2af9da748493` |
+| `stdlib/bytes.oak` | `fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b` |
+| `stdlib/std.oak` | `186af5c80ff397334a584928f3ce535dbb9613e6978591e4240a2b297f5a1a02` |
+| `BytesExtracted.lean` | `d8caa38a0459db81dd7a26fe0148d0749bb230db5ea8b6e1c7682926e8b0088b` |
 
 The `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
-were re-frozen on 2026-11-29 when the core prelude gained `Ordering` and
-`bytes` gained `order`, with `compare` derived from it (`docs/spec/84-cmp.md`).
-`copy_into`, `CopyError`, and the `Result[T, E]` template are textually
-unchanged, the extracted `copy_into` and its loop are unchanged, and the
-closure test below still compares the resolved callee body with a fresh parse
-of the package.
+were re-frozen on 2026-11-29 for two changes that landed together. The core
+prelude gained `Ordering` and `bytes` gained `order`, with `compare` derived
+from it (`docs/spec/84-cmp.md`). The core prelude also gained
+`index_range_fits`, and `bytes.range_fits` became its package spelling, so
+that `endian` and `utf8` import nothing (`docs/spec/75-standard-library.md`
+section 6, `docs/spec/72-utf8.md`). Each change alone has its own identities;
+the three above are those of the combined texts. `copy_into`, `CopyError`,
+and the `Result[T, E]` template are textually unchanged, the extracted
+`copy_into`, `copy_into.loop1`, `CopyError` and `Result_u32_CopyError` are
+unchanged, and the closure test below still compares the resolved callee body
+with a fresh parse of the package. The extraction differs only in the added
+`Ordering`, `index_range_fits`, `order` and `order.loop1`, and in `compare`
+and `range_fits`, which are now forwards.
 
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
 dependency hashes, real module resolution, the production monomorphic
