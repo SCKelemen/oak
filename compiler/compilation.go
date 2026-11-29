@@ -199,6 +199,9 @@ type SyntaxTree struct {
 	// (OAK-C0101) so a header's exact bytes are visible without reading
 	// the emitted C.
 	CodecLayouts []CodecLayout
+
+	// Keep semantic diagnostics from source inspection separate from parse errors.
+	returnSourceDiagnostics []*diagnostic.Diagnostic
 }
 
 // SemanticModel owns type information for a syntax tree.
@@ -427,11 +430,11 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
-		root := p.ParseProgram()
+		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
 		if errors := p.Errors(); len(errors) != 0 {
 			return nil, phaseError("parse", errors)
 		}
-		return &SyntaxTree{Source: text, File: file, Root: root}, nil
+		return &SyntaxTree{Source: text, File: file, Root: root, returnSourceDiagnostics: original}, nil
 	})
 }
 
@@ -458,7 +461,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				return nil, err
 			}
 		}
-		if err := comp.gate("source", nativeABISuffixDiagnostics(tree.Root), tree.Modules); err != nil {
+		issues := tree.returnSourceDiagnostics
+		if len(issues) == 0 {
+			issues = reservedIdentifierDiagnostics(tree.Root, "", false)
+		}
+		if err := comp.gate("source", issues, tree.Modules); err != nil {
 			return nil, err
 		}
 		publicSource := tree.Root
@@ -586,6 +593,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				// with the query recorded by position; the validating checker
 				// reads the same positions.
 				checked.AdoptLayoutQueries(tc)
+				checked.AdoptSpecializationNames(tc)
 				checkTypes(checked, candidate)
 				if errors := diagnosticErrors(checked.Diagnostics()); len(errors) != 0 {
 					if err := comp.gate("optimizer", errors, tree.Modules); err != nil {

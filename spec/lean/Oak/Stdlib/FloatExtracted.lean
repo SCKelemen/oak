@@ -1129,12 +1129,17 @@ def dec_float_bits.loop2 (digits : Array UInt8) (meta_ : Array UInt32) (powtab :
   | 0 => none
   | fuel + 1 => do
     let (r5, meta_) ← dec_dp meta_ fuel
-    let (r6, meta_) ← dec_dp meta_ fuel
-    if ((decide (r5 < (0 : Int32))) || ((r6 == (0 : Int32)) && (decide ((digits.getD 0 (0 : UInt8)) < (53 : UInt8))))) then do
-      let (r7, meta_) ← dec_dp meta_ fuel
-      let cur2 : Int32 := ((0 : Int32) - r7)
+    let (r6, meta_) ← (
+      if (decide (r5 < (0 : Int32))) then (do
+        pure (true, meta_))
+      else (do
+        let (r7, meta_) ← dec_dp meta_ fuel
+        pure (((r7 == (0 : Int32)) && (decide ((digits.getD 0 (0 : UInt8)) < (53 : UInt8)))), meta_)))
+    if r6 then do
+      let (r8, meta_) ← dec_dp meta_ fuel
+      let cur2 : Int32 := ((0 : Int32) - r8)
       let n2 : Int32 := (if (decide (cur2 >= (9 : Int32))) then (27 : Int32) else (powtab.getD (cur2.toUInt32).toNat (0 : Int32)))
-      let (r8, digits, meta_) ← dec_shift digits meta_ n2 fuel
+      let (r9, digits, meta_) ← dec_shift digits meta_ n2 fuel
       let bexp := (bexp - n2)
       dec_float_bits.loop2 digits meta_ powtab bexp fuel
     else pure (digits, meta_, bexp)
@@ -1165,7 +1170,7 @@ def dec_float_bits (digits : Array UInt8) (meta_ : Array UInt32) (mantbits : UIn
               let bexp := (bexp - (1 : Int32))
               let (digits, meta_, bexp) ← (if (decide (bexp < (bias + (1 : Int32)))) then (do
                   let lift : Int32 := ((bias + (1 : Int32)) - bexp)
-                  let (r9, digits, meta_) ← dec_shift digits meta_ ((0 : Int32) - lift) fuel
+                  let (r10, digits, meta_) ← dec_shift digits meta_ ((0 : Int32) - lift) fuel
                   let bexp := (bexp + lift)
                   pure (digits, meta_, bexp))
                 else (do
@@ -1174,9 +1179,9 @@ def dec_float_bits (digits : Array UInt8) (meta_ : Array UInt32) (mantbits : UIn
                   let overflow := true
                   pure (digits, meta_, bexp, mant, overflow))
                 else (do
-                  let (r10, digits, meta_) ← dec_shift digits meta_ ((1 : Int32) + (mantbits.toInt32)) fuel
-                  let (r11, digits, meta_) ← dec_rounded_integer digits meta_ fuel
-                  let mant := r11
+                  let (r11, digits, meta_) ← dec_shift digits meta_ ((1 : Int32) + (mantbits.toInt32)) fuel
+                  let (r12, digits, meta_) ← dec_rounded_integer digits meta_ fuel
+                  let mant := r12
                   let (bexp, mant, overflow) ← (if (mant == ((2 : UInt64) <<< (mantbits.toUInt64))) then (do
                       let mant := (mant >>> (1 : UInt64))
                       let bexp := (bexp + (1 : Int32))
@@ -1245,6 +1250,8 @@ def float_parse_bits (src : Array UInt8) (mantbits : UInt32) (expbits : UInt32) 
                   pure ((if (((m.getD 4 (0 : UInt32)) != (0 : UInt32)) && (!saturate)) then (Result_u64_FloatError.Err FloatError.OutOfRange) else (Result_u64_FloatError.Ok bits)), digits, meta_, d, m))
                 else (do
                   pure ((Result_u64_FloatError.Err FloatError.InvalidSyntax), digits, meta_, d, m)))
+              let digits := d
+              let meta_ := m
               pure r7))
           pure r4))
       pure r3))

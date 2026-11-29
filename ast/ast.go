@@ -87,10 +87,20 @@ func (p *Program) SetTrailingTrivia(trivia []token.Token) {
 	p.TrailingTriviaTokens = trivia
 }
 
+// IdentifierOrigin records how a lowered identifier obtained its spelling.
+type IdentifierOrigin uint8
+
+const (
+	OriginalIdentifier IdentifierOrigin = iota
+	GeneratedIdentifier
+	RenamedSourceIdentifier
+)
+
 type Identifier struct {
 	BaseNode
-	Token token.Token // 'ident' token
-	Value string
+	Token  token.Token // 'ident' token
+	Value  string
+	Origin IdentifierOrigin
 	// Cache is the interpreter's resolution cache for this occurrence: the
 	// scope distance and slot where the name was last found, packed as
 	// hops<<16 | slot+1, zero when unknown. It is read and written with
@@ -101,6 +111,19 @@ type Identifier struct {
 	// as of type-declaration generation NotType-1 (zero: unknown), read
 	// and written with sync/atomic (object.ADTGeneration).
 	NotType uint32
+}
+
+// SourceSpelling is the name subject to source-level reservations. A generated
+// identifier has no source spelling. A renamed binding retains its source token.
+func (i *Identifier) SourceSpelling() string {
+	switch i.Origin {
+	case GeneratedIdentifier:
+		return ""
+	case RenamedSourceIdentifier:
+		return i.Token.Literal
+	default:
+		return i.Value
+	}
 }
 
 func (i *Identifier) expressionNode()      {}
@@ -222,8 +245,10 @@ type RecordLiteral struct {
 	// Extension is the row variable in { r | name: string }.
 	// It is type-level metadata and has no runtime representation.
 	Extension *Identifier
-	TypeName  *Identifier       // optional type name for type-qualified literals: TypeName{ ... }
-	Layout    *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
+	TypeName  *Identifier // optional type name for type-qualified literals: TypeName{ ... }
+	// CheckedTypeName retains a contextual nominal type when a later pass clones the literal.
+	CheckedTypeName string            `json:"-"`
+	Layout          *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
 }
 
 // RecordLayoutSpec is the source-declared layout discipline of a struct type
@@ -541,6 +566,10 @@ type BlockStatement struct {
 	// the tail's type, binds a valued tail to a temporary before them and
 	// resets this to zero.
 	DeferredFrom int
+	// DeferredAt aligns with the deferred suffix. Each entry is the
+	// number of ordinary statements preceding its source registration.
+	// The return lowering uses it to unwind just the reached defers.
+	DeferredAt []int
 }
 
 func (bs *BlockStatement) statementNode()       {}
@@ -565,6 +594,8 @@ func (bs *BlockStatement) String() string {
 // block's value is the trailing expression statement's expression, or unit
 // when the block is empty or ends with a non-expression statement.
 type BlockExpression struct {
+	// ReturnContinuation marks a parser-generated statement sequence that shares its enclosing lexical scope.
+	ReturnContinuation bool `json:"-"`
 	BaseNode
 	Token token.Token // { token
 	Block *BlockStatement
@@ -748,8 +779,25 @@ func (ie InvocationExpression) String() string {
 
 }
 
+// ReturnFieldContext records the source of a record field's expected type when
+// return lowering has to evaluate that field before the record constructor.
+type ReturnFieldContext struct {
+	Name        string
+	Constructor *Identifier
+	Annotation  Expression
+	Binding     *Identifier
+	// Parameter is one-based for a named call, zero for assignment.
+	Parameter int
+}
+
 // Variable declaration: a: type = value or a: type
 type VariableDeclaration struct {
+	// ReturnPlace marks a compiler-created operand binding for a store or
+	// index receiver. Checking keeps an owned place in its original storage
+	// while a view or span binding snapshots the descriptor.
+	ReturnPlace bool                `json:"-"`
+	ReturnField *ReturnFieldContext `json:"-"`
+
 	BaseNode
 	Token token.Token
 	Name  *Identifier
@@ -1499,6 +1547,21 @@ type EffectName struct {
 
 func (e *EffectName) TokenLiteral() string { return e.Token.Literal }
 func (e *EffectName) String() string       { return e.Namespace + "." + e.Name }
+
+// BindingName identifies a top-level function or receiver method in the
+// checked call graph. The loader has already qualified imported names.
+func (fn *FunctionStatement) BindingName() string {
+	if fn == nil || fn.Name == nil {
+		return ""
+	}
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
+		return ""
+	}
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
 
 func (fs *FunctionStatement) statementNode()       {}
 func (fs *FunctionStatement) TokenLiteral() string { return fs.Token.Literal }

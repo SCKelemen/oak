@@ -1,0 +1,95 @@
+package main
+
+import("sync")
+import("syncnative")
+
+// The loops the benchmark driver (benchmarks/sync/bench.c) runs on
+// pthreads over primitives it owns. Each iteration is one acquire, a
+// critical section of one plain increment, and one release; `work` is the
+// number of xorshift rounds a thread spends outside the lock between
+// iterations (0: back-to-back locking, the worst case for a lock).
+
+// think is `work` rounds of xorshift64 on the thread's private state.
+think: (private: [*]u64, work: u32): () {
+  x: u64 = private[0]
+  i: u32 = 0
+  while i < work {
+    x = x ^ (x << u64(13))
+    x = x ^ (x >> u64(7))
+    x = x ^ (x << u64(17))
+    i = i + 1
+  }
+  private[0] = x
+}
+
+pub bench_mutex: (m: [*]sync.Mutex, total: [*]u64, private: [*]u64, n: u32, work: u32): () {
+  i: u32 = 0
+  while i < n {
+    syncnative.mutex_lock(m)
+    total[0] = total[0] + u64(1)
+    syncnative.mutex_unlock(m)
+    think(private, work)
+    i = i + 1
+  }
+}
+
+pub bench_spin: (l: [*]sync.SpinLock, total: [*]u64, private: [*]u64, n: u32, work: u32): () {
+  i: u32 = 0
+  while i < n {
+    ignored: u32 = sync.spin_lock(l)
+    total[0] = total[0] + u64(1)
+    sync.spin_unlock(l)
+    think(private, work)
+    i = i + 1
+  }
+}
+
+pub bench_sem_setup: (s: [*]sync.Semaphore, permits: u32): () {
+  sync.sem_init(s, permits)
+}
+
+// One permit in, one permit out; `held` counts the holders so the driver
+// can check the bound was respected.
+pub bench_sem: (s: [*]sync.Semaphore, held: [*]Atomic[u32], private: [*]u64, n: u32, work: u32, permits: u32): u32 {
+  over: u32 = 0
+  i: u32 = 0
+  while i < n {
+    syncnative.sem_acquire(s, u32(1))
+    atomic_fetch_add_relaxed(held[0], u32(1)) >= permits ? { over = over + 1 }
+    back: u32 = atomic_fetch_add_relaxed(held[0], u32(4294967295))
+    syncnative.sem_release(s, u32(1))
+    think(private, work)
+    i = i + 1
+  }
+  over
+}
+
+// Read-mostly: one write every `write_every` iterations (0: never).
+pub bench_rw: (m: [*]sync.RwMutex, pair: [*]u64, private: [*]u64, n: u32, work: u32, write_every: u32): u32 {
+  torn: u32 = 0
+  i: u32 = 0
+  while i < n {
+    write_every != u32(0) && i % write_every == u32(0) ? {
+      syncnative.rw_write_lock(m)
+      pair[0] = pair[0] + u64(1)
+      pair[1] = pair[1] + u64(1)
+      syncnative.rw_write_unlock(m)
+    } | {
+      syncnative.rw_read_lock(m)
+      pair[0] != pair[1] ? { torn = torn + 1 }
+      syncnative.rw_read_unlock(m)
+    }
+    think(private, work)
+    i = i + 1
+  }
+  torn
+}
+
+// The cost of the calibrated work alone, to subtract by eye.
+pub bench_think: (private: [*]u64, n: u32, work: u32): () {
+  i: u32 = 0
+  while i < n {
+    think(private, work)
+    i = i + 1
+  }
+}

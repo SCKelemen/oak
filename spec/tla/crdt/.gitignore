@@ -1,0 +1,6 @@
+.cache/
+states-*/
+*.run.cfg
+*.out
+_apalache-out/
+*_TTrace_*

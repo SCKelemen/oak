@@ -85,9 +85,12 @@ func obligationSource(theorem string, decl *ast.ProtocolDeclaration) string {
 	}
 	fmt.Fprintf(&out, "%s%s: theorem () { %s(%s_initial(), %s_initial_data()) }\n", theorem, BaseSuffix, theorem, prefix, prefix)
 	fmt.Fprintf(&out, "%s%s: theorem (s: %sState, d: %sData, step: %sStep) {\n", theorem, StepSuffix, name, name, name)
-	fmt.Fprintf(&out, "  buf: [1]%sData = [1]%sData{ d }\n", name, name)
-	fmt.Fprintf(&out, "  !(%s(s, d) && %s_legal(s, d, step)) || %s(%s_next(s, span(&buf), step), buf[0])\n", theorem, prefix, theorem, prefix)
-	out.WriteString("}\n")
+	// Only a legal transition from an invariant state needs a successor.
+	// Its writable data copy is private to that branch.
+	fmt.Fprintf(&out, "  (%s(s, d) && %s_legal(s, d, step)) ? {\n", theorem, prefix)
+	fmt.Fprintf(&out, "    buf: [1]%sData = [1]%sData{ d }\n", name, name)
+	fmt.Fprintf(&out, "    %s(%s_next(s, span(&buf), step), buf[0])\n", theorem, prefix)
+	out.WriteString("  } | true\n}\n")
 	return out.String()
 }
 

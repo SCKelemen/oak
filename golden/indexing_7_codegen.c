@@ -413,7 +413,8 @@ static inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }
 static inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }
 static inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }
 #endif
-#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)
+/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */
+#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 
 /* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */
 static Bool oak_is_valid_utf8(oak_view_u8 v) {
@@ -502,7 +503,7 @@ static inline u64 oak_arr_slice_low(u64 low, u64 high, u64 len) {
 #define OAK_INLINE extern inline __attribute__((always_inline))
 u32 oak_sum( oak_arr_u8_8 buf );
 
-// @source: unknown.oak:1:0-11:0
+// @source: unknown.oak:1:0-11:1
 // @package: main
 // @kind: function
 // @identifier: sum

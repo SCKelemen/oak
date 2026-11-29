@@ -23,6 +23,8 @@ type optIRProfile struct {
 	// statement writes and whose initializer is a compile-time constant
 	// (docs/spec/90-backend.md section 8a). A read lowers to the constant.
 	constants map[string]optIRConstant
+	// tables contains immutable one-dimensional arrays of profile scalars.
+	tables map[string][]optIRConstant
 	// globals explains why an admitted top-level binding has no readable
 	// value in this profile; a read refuses with that reason.
 	globals map[string]string

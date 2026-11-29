@@ -9,6 +9,7 @@ on:
   schedule:
     - cron: '3 3 * * *'
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [ main, master, specification ]
   pull_request:
     branches: [ main, master, specification ]
@@ -101,3 +102,48 @@ jobs:
         env:
           RESULT: ${{ needs.macos.result }}
         run: test "$RESULT" = success
+
+  # Gate G2 (docs/notes/production-arm64-wasm-2026-11.md): every lane that
+  # runs a corpus program agrees with the C reference lane. The x86-64 WASI
+  # job checks c and wasip1; each arm64 host also runs the native lanes it
+  # can execute: Oak's own Mach-O link on darwin/arm64, the static ELF on
+  # linux/arm64. --require fails the job when a lane this host should run ran
+  # nothing (a missing Zig or Node), so no lane agrees by being absent. Not on
+  # pull requests: the newest specification commit and the nightly run carry
+  # the gate (G1), and a pull request already waits on the host tests.
+  lanes:
+    name: Lane matrix (${{ matrix.host }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux/arm64
+            runner: ubuntu-24.04-arm
+            require: c,native,oak-link,verified,oak-link-linux,verified-linux,wasm,wasip1
+          - host: darwin/arm64
+            runner: macos-15
+            require: c,native,oak-link,verified,wasm,wasip1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.15.2'
+
+      - name: Agree with the C lane on every lane this host runs
+        env:
+          OAK_WASM_TEST_ENGINE: node
+        run: |
+          go build -o build/oak .
+          go run ./tools/lanes --oak build/oak --require ${{ matrix.require }}
