@@ -90,11 +90,13 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	return err
 }
 
-// ccFlags are the fixed C compiler flags for executables: -ffp-contract=off
-// keeps floating-point semantics exactly as written (docs/spec/90-backend.md
-// section 7a); -lm links the C99 math library the float intrinsics lower to.
-// The optimization level is cOptLevel's (`--opt`, OAKOPT; default 1).
-var ccFlags = []string{"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality"}
+// ccFlags are the executable build's own fixed C compiler flags. What the C
+// means is not decided here: that is the C lane's one dialect
+// (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b), which
+// compileC passes before these and `oak test` passes too. -lm links the C99
+// math library the float intrinsics lower to. The optimization level is
+// cOptLevel's (`--opt`, OAKOPT; default 1).
+var ccFlags = []string{"-Wno-parentheses-equality"}
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3
 // (docs/spec/05-ergonomics-and-cost.md, "The mechanical backend"): the
@@ -144,8 +146,8 @@ var cDebugInfo bool
 
 func applyDebugInfo(enabled bool) { cDebugInfo = enabled }
 
-// ccArgs is the flag list for one compile: the fixed flags, the level, and
-// -g for a debug build.
+// ccArgs is the build's own flag list for one compile: the fixed flags, the
+// level, and -g for a debug build.
 func ccArgs() []string {
 	args := append(append([]string{}, ccFlags...), fmt.Sprintf("-O%d", cOptLevel))
 	if cDebugInfo {
@@ -177,7 +179,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	if err != nil {
 		return false, err
 	}
-	flags := append(append([]string{}, drv.Args...), ccArgs()...)
+	flags := append(append(append([]string{}, drv.Args...), drv.SemanticFlags()...), ccArgs()...)
 	if cDebugInfo {
 		// A WASI driver strips debug sections at link (package toolchain);
 		// a debug build keeps them.

@@ -33,7 +33,7 @@ jobs:
       - name: Exercise coverage-guided native fuzz harness
         run: |
           ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
-          clang -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all build/fuzz.c -o build/fuzz
+          clang -std=c99 -ffp-contract=off -fno-finite-loops -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all build/fuzz.c -o build/fuzz
           ./build/fuzz -runs=100 -max_len=256
       - name: Fuzz the parser and type checker
         run: go test ./typechecker -run '^$' -fuzz '^FuzzParseAndTypeCheck$' -fuzztime=30s -parallel=2

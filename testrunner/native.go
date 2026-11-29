@@ -197,11 +197,13 @@ int main(int argc, char **argv) {
 	if err != nil {
 		return nil, err
 	}
-	// -ffp-contract=off keeps floating-point semantics exactly as written
-	// (docs/spec/90-backend.md section 7a).
-	// OAK_CHECK_DISPATCH: a dispatched function compares its realization
-	// with its meaning (docs/spec/93-simd.md section 6.2).
-	flags := []string{"-std=c11", "-O1", "-g", "-ffp-contract=off", "-DOAK_CHECK_DISPATCH=1"}
+	// The harness's own flags, none of which changes what the C means (that
+	// list is added below): the optimization level `oak build` defaults to,
+	// debug information, and OAK_CHECK_DISPATCH, under which a dispatched
+	// function compares its realization with its meaning
+	// (docs/spec/93-simd.md section 6.2).
+	flags := []string{"-O1", "-g", "-DOAK_CHECK_DISPATCH=1"}
+	var driverArgs []string
 	versionArgs := []string{"--version"}
 	if pkg.Target.OS != "" && !pkg.Target.IsHost() {
 		// A foreign target compiles through the toolchain `oak build --target`
@@ -213,7 +215,7 @@ int main(int argc, char **argv) {
 			return nil, fmt.Errorf("oak test --target %s: %w", pkg.Target, err)
 		}
 		cc = drv.Path
-		flags = append(append([]string{}, drv.Args...), flags...)
+		driverArgs = drv.Args
 		// `zig cc --version`, not `zig --version`: the identity query goes
 		// through the driver's own arguments.
 		versionArgs = append(append([]string{}, drv.Args...), "--version")
@@ -224,6 +226,14 @@ int main(int argc, char **argv) {
 	if cfg.Sanitize {
 		flags = append(flags, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
 	}
+	// What the C means is the C lane's one dialect, the list `oak build`
+	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
+	// so a test exercises the program that ships. It follows the driver's
+	// arguments and precedes the harness's flags; asking the compiler which
+	// optional flag it accepts is bounded as the compile is.
+	probe, stop := context.WithTimeout(context.Background(), cfg.BuildTimeout)
+	flags = append(append(append([]string{}, driverArgs...), toolchain.SemanticFlags(probe, cc, driverArgs)...), flags...)
+	stop()
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
@@ -667,7 +677,10 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 		return result
 	}
 	result.signature = "harness:missing-result"
-	if status.err != nil {
+	// A timed-out case has no result because the watchdog killed it: the
+	// error left behind is the runner's own (a resident worker's closed
+	// pipe), not something the test wrote, and the outcome is "timeout".
+	if status.err != nil && !timedOut {
 		result.output += "\n" + status.err.Error()
 	}
 	return result

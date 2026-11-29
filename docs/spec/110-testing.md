@@ -17,6 +17,14 @@ run here — and refuses a freestanding target, whose harness would need a C
 library; the modes that need a run (`--replay`, `--fuzz`, `--campaign`,
 `--sanitize`) need the host target.
 
+The test binary is compiled in the C dialect of `oak build`: the same flags
+decide what the C means in both (`90-backend.md` §2b), so a test exercises
+the program that ships. The harness's own flags change no meaning: `-O1`,
+`-g`, `-DOAK_CHECK_DISPATCH=1` (`93-simd.md` §6.2), and the sanitizers under
+`--sanitize`. A loop that does not terminate in the built program does not
+terminate under test either: the case exceeds `--timeout` and fails as a
+`timeout`.
+
 All immediate `.oak` siblings participate in the compilation. Only top-level
 functions in `*_test.oak` register tests. Names have an ASCII identifier spelling
 and start with a prefix followed by an uppercase ASCII letter or underscore:
@@ -383,8 +391,17 @@ mutation fuzzing, not coverage-guided fuzzing. `--runs` is a finite accepted-cas
 budget, making it usable in CI.
 
 `--fuzz '^FuzzName$' --emit-fuzz-harness path.c` emits one checked translation unit
-with `LLVMFuzzerTestOneInput`. Compile it with Clang's
-`-fsanitize=fuzzer,address,undefined` for coverage-guided native fuzzing. Export
+with `LLVMFuzzerTestOneInput`. Compile it with Clang, in the C dialect of
+`oak build` (`90-backend.md` §2b) and with libFuzzer's instrumentation, for
+coverage-guided native fuzzing:
+
+```sh
+clang -std=c99 -ffp-contract=off -fno-finite-loops -O1 -g \
+  -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all path.c -o fuzz
+```
+
+Under a later C standard Clang may delete a loop that never ends, and the
+fuzzer cannot find the hang. Export
 requires one target and refuses to overwrite an existing file. The emitted
 harness preserves invariant IDs, skips oversized input, and translates rejected
 inputs to a return to libFuzzer. libFuzzer owns its corpus, crash files and
