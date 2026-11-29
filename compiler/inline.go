@@ -481,20 +481,25 @@ func (in *inliner) stableStoreOperands(s *ast.IndexAssignmentStatement, scope *c
 	return true
 }
 
-// A read-only receiver can trap before an index helper runs. A total
-// integer expression changes no state and has no trap of its own, so its
-// result temporary can still be emitted before the store. Keeping that
-// typed temporary exposes its arithmetic bounds to both backends.
-func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
-	if target.Dot || ast.ExpressionMayWrite(target.Left, h.in.readOnlyArgumentCall, h.in.operators) {
-		return
-	}
-	call, ok := target.Index.(*ast.InvocationExpression)
+// A total integer helper can run before read-only store operands, even when
+// an earlier array access can trap. Its private result is observed only at
+// the original call site. An operand that writes could change what it reads.
+func (h *hoister) totalStoreCall(slot *ast.Expression, earlier ast.Expression) {
+	call, ok := (*slot).(*ast.InvocationExpression)
 	if !ok {
 		return
 	}
+	readOnly := func(call *ast.InvocationExpression) bool {
+		if id, named := call.Function.(*ast.Identifier); named && h.scope.declared[id.Value] {
+			return false
+		}
+		return h.in.readOnlyArgumentCall(call)
+	}
+	if ast.ExpressionMayWrite(earlier, readOnly, h.in.operators) {
+		return
+	}
 	cand := h.in.candidateOf(call)
-	if cand == nil || cand.mayWriteCaller || len(cand.body.Block.Statements) != 1 {
+	if cand == nil || cand.mayWriteCaller || len(cand.body.Block.Statements) != 1 || !h.in.storeIntegerType(cand.fn.ReturnType) {
 		return
 	}
 	result, ok := cand.body.Block.Statements[0].(*ast.ExpressionStatement)
@@ -502,7 +507,7 @@ func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
 		return
 	}
 	for i, arg := range call.Arguments {
-		if !storeIndexIntegerType(cand.fn.Parameters[i].Type) {
+		if !h.in.storeIntegerType(cand.fn.Parameters[i].Type) {
 			return
 		}
 		switch arg.(type) {
@@ -511,14 +516,16 @@ func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
 			return
 		}
 	}
-	index := hoister{in: h.in, scope: h.scope}
-	index.walkCall(&target.Index, call)
-	h.hoisted = append(h.hoisted, index.hoisted...)
+	total := hoister{in: h.in, scope: h.scope}
+	total.walkCall(slot, call)
+	h.hoisted = append(h.hoisted, total.hoisted...)
 }
 
-func storeIndexIntegerType(expr ast.Expression) bool {
+func (in *inliner) storeIntegerType(expr ast.Expression) bool {
 	name, ok := expr.(*ast.Identifier)
-	if ok {
+	// A refinement can use a primitive spelling. Its construction runs the
+	// declared predicate before producing a value of the base type.
+	if ok && !in.refinements[name.Value] {
 		switch name.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 			return true
@@ -533,7 +540,7 @@ func (in *inliner) totalIntegerExpression(expr ast.Expression) bool {
 		return true
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
-		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || in.functions[name.Value] != nil || !storeIndexIntegerType(name) {
+		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || in.functions[name.Value] != nil || !in.storeIntegerType(name) {
 			return false
 		}
 		_, global := in.globalTypes[name.Value]
@@ -593,8 +600,14 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
 				s.Target = rewritten
-				if h.blocked {
-					h.totalStoreIndex(s.Target)
+				if h.blocked && !s.Target.Dot {
+					h.totalStoreCall(&s.Target.Index, s.Target.Left)
+					// Keep a computed store's value call when building its address
+					// already needs memory loads. Inlining there lengthens live
+					// ranges and slowed complete native solver requests.
+					if _, direct := s.Target.Left.(*ast.Identifier); direct && in.totalIntegerExpression(s.Target.Index) {
+						h.totalStoreCall(&s.Value, s.Target)
+					}
 				}
 			}
 		}
@@ -796,7 +809,7 @@ func (h *hoister) walkCall(slot *ast.Expression, call *ast.InvocationExpression)
 	}
 	cand := h.in.candidateOf(call)
 	if cand == nil {
-		if !h.in.readOnlyArgumentCall(call) || name.Value == "subslice" || name.Value == "subview" {
+		if !h.in.readOnlyArgumentCall(call) || name.Value == "subslice" {
 			h.blocked = true
 		}
 		return
@@ -827,14 +840,21 @@ func (h *hoister) walkCall(slot *ast.Expression, call *ast.InvocationExpression)
 // conservatively requires earlier by-value arguments to be captured.
 func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
 	id, named := call.Function.(*ast.Identifier)
-	if !named || call.ResolvedMethod != "" || in.functions[id.Value] != nil {
+	if !named || call.ResolvedMethod != "" || in.functions[id.Value] != nil || in.refinements[id.Value] {
 		return false
 	}
-	if scalarTypeSyntax(id) {
+	if _, global := in.globalTypes[id.Value]; global {
+		return false
+	}
+	// Only the constructors and operations dispatched before callable-value
+	// lookup are known here. A scalar type spelling such as Bool need not
+	// be a constructor, and a function value with that name may write.
+	if in.storeIntegerType(id) {
 		return true
 	}
 	switch id.Value {
-	case "len", "view", "span", "subslice", "subview":
+	case "u128", "int", "uint", "f16", "bf16", "f32", "f64", "byte",
+		"len", "view", "span", "subslice":
 		return true
 	}
 	return false
