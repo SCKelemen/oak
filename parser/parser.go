@@ -1103,7 +1103,7 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 			p.nextToken()
 			p.nextToken()
 			if p.currentTokenIs(token.RBRACK) || p.currentTokenIs(token.EOF) || p.currentTokenIs(token.COMMA) {
-				p.addErrorAtCurrentToken("expected a type argument after comma")
+				p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, "expected a type argument after comma")
 				return nil
 			}
 			arg := p.parseRequiredExpression(LOWEST, p.currentToken, "expected a type argument after comma")
@@ -5676,6 +5676,11 @@ func (p *Parser) parseShortVariableDeclaration() *ast.VariableDeclaration {
 
 	if p.peekTokenIs(token.SEMI) {
 		p.nextToken()
+	}
+	if stmt.Value == nil {
+		// The value did not parse and said why: no declaration with
+		// neither a type nor a value reaches the tree.
+		return nil
 	}
 
 	return stmt

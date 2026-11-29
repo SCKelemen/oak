@@ -23,9 +23,9 @@ import (
 // the productions.
 
 // malformedInputs each hold one statement or expression the grammar cannot
-// finish. Before the fix the first group parsed without a diagnostic and the
-// construct was gone from the tree; the second group was reported by a
-// caller further out, away from the mistake.
+// finish. The first group used to parse without a diagnostic, the construct
+// gone from the tree; the second group was reported by a caller further out,
+// away from the mistake, or without a code.
 var malformedInputs = []struct {
 	name       string
 	input      string
@@ -50,13 +50,14 @@ var malformedInputs = []struct {
 	{"operator marker before a semicolon", "operator(+) ;\nmain: (): i32 = 0\n", 2, CodeUnexpectedToken, 1, 13, "operator(+) must be followed by a function declaration"},
 	{"interface method without a receiver", "Reader: interface = fn ( ) read(buf: [*]u8) -> u32\nmain: (): i32 = 0\n", 2, CodeUnexpectedToken, 1, 26, "expected the receiver name of an interface method, found ')'"},
 
-	// Reported, but by a caller further out and away from the mistake.
+	// Reported, but by a caller further out or without a code.
 	{"empty variant payload", "f: (): i32 {\n  x: Option = .Some()\n  0\n}\n", 3, CodeExpectedExpression, 2, 21, "expected a variant payload after '('"},
 	{"conditional without its second branch", "f: (c: Bool): i32 {\n  x: i32 = c ? 1 | ,\n  x\n}\n", 3, CodeExpectedExpression, 2, 20, "expected a branch of the '?' conditional"},
 	{"parentheses around a comma", "f: (): i32 {\n  x: i32 = (,)\n  x\n}\n", 3, CodeExpectedExpression, 2, 13, "expected an expression after '('"},
 	{"index without an expression", "f: (a: [4]u8): u8 {\n  a[]\n}\n", 2, CodeExpectedExpression, 2, 5, "expected an index after '['"},
 	{"slice bound that is a comma", "f: (a: [4]u8): u8 {\n  b: []u8 = a[1:,]\n  0\n}\n", 3, CodeExpectedExpression, 2, 17, "expected a slice bound after ':'"},
 	{"type argument that is a parenthesis", "x := f[u8, )]\n", 1, CodeExpectedExpression, 1, 12, "expected a type argument after comma"},
+	{"type arguments that end in a comma", "x := f[u8, ]\n", 1, CodeExpectedExpression, 1, 12, "expected a type argument after comma"},
 	{"fn receiver without its type", "fn (self) read(): i32 = 0\nmain: (): i32 = 0\n", 2, CodeUnexpectedToken, 1, 9, "expected next token to be ':'"},
 	{"law without its argument", "operator(+) add: (a: i32, b: i32): i32 laws { identity(,) } = a + b\nmain: (): i32 = 0\n", 2, CodeExpectedExpression, 1, 56, "expected the law's argument after '('"},
 	{"protocol guard that is a comma", "Door: protocol = {\n  initial Closed\n  open: Closed -> Open when ,\n}\nmain: (): i32 = 0\n", 2, CodeExpectedExpression, 3, 29, "expected a guard after 'when'"},
@@ -161,11 +162,13 @@ func TestMalformedInputIsReportedWhereItStops(t *testing.T) {
 
 // A node whose required child failed to parse is not kept. The child's own
 // diagnostic stands, and the tree holds no assignment without a value, no
-// parameter without a type and no typed-nil statement for a tool to trip on.
+// declaration with neither a type nor a value, no parameter without a type
+// and no typed-nil statement for a tool to trip on.
 func TestFailedChildLeavesNoPartialNode(t *testing.T) {
 	cases := []struct{ name, input, message string }{
 		{"assignment without a value", "f: (): i32 {\n  x: i32 = 1\n  x = )\n  x\n}\n", "expected value expression after ="},
 		{"discard without a value", "f: (): i32 {\n  _ = )\n  0\n}\n", "expected value expression after ="},
+		{"inferred declaration without a value", "f: (): i32 {\n  x := )\n  0\n}\n", "expected value expression after :="},
 		{"function literal parameter without a type", "inc := fn(x: ,): i32 = x + 1\n", "unexpected token in type expression"},
 		{"interface method parameter without a type", "Reader: interface = fn (self) read(buf: ,) -> u32\n", "unexpected token in type expression"},
 		{"receiver without a type", "fn (r: ,) get(): i32 = 0\n", "unexpected token in type expression"},
@@ -256,7 +259,8 @@ func treePrints(program *ast.Program) (err error) {
 // requiredChildren are, per node, the children it is never without: the
 // grammar always supplies them, and ast's String methods and the later
 // phases read them without a nil check. Every other child is optional: an
-// initializer, a variant's payload, a slice bound, a receiver.
+// initializer, a variant's payload, a slice bound, a receiver. A declaration
+// has a type, a value or both, which missingChildren checks beside these.
 var requiredChildren = map[string][]string{
 	"ExpressionStatement":      {"Expression"},
 	"VariableDeclaration":      {"Name"},
@@ -345,6 +349,9 @@ func missingChildren(program *ast.Program) []string {
 				if absent(v.FieldByName(name)) {
 					missing = append(missing, node.Name()+"."+name+" is absent")
 				}
+			}
+			if node.Name() == "VariableDeclaration" && absent(v.FieldByName("Type")) && absent(v.FieldByName("Value")) {
+				missing = append(missing, "VariableDeclaration has neither a type nor a value")
 			}
 			for i := 0; i < v.NumField(); i++ {
 				walk(v.Field(i), node.Name()+"."+node.Field(i).Name)
