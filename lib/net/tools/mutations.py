@@ -104,6 +104,9 @@ def main():
             ("udp.go", "TestUDPExpiredReadKeepsDatagram", [
                 ("s.SetReadDeadline(until)", "s.SetReadDeadline(until.Add(time.Second))", ""),
             ]),
+            ("udp.go", "FuzzUDPConnectedDelivery", [
+                ("if n > len(dst)", "if n >= len(dst)", "/seed#2"),
+            ]),
             ("mailto.go", "TestMailto", [
                 ("if i == at {", "if i != at {", ""),
                 ('if seen[key] {', 'if false {', ""),

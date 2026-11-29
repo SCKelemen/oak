@@ -40,7 +40,6 @@ compiler-pipeline/f03-generic-function-at-generic-type                   sanitiz
 
 
 redteam-arith-types/05-integer-constructor-of-float                      frontend  redteam-arith-types F5
-redteam-arith-types/07-float-trunc-trap-theorem                          prove     redteam-arith-types F7
 redteam-arith-types/09-static-assert-false-in-oak-arithmetic             frontend  redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              build     redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              sanitize  redteam-arith-types F9; types-as-proofs F3
