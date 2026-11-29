@@ -198,3 +198,28 @@ empty_last: theorem (x: u32, e: Empty) = false
 		})
 	}
 }
+
+// Exercise the source lowering directly so enumeration and serialized Go
+// problems cannot decide the UTF-8 obligations on the solver's behalf.
+func TestOakSolverUTF8LeadRanges(t *testing.T) {
+	const source = `cont: (b: u8): Bool = b >= u8(128) && b <= u8(191)
+three: (a: u8, b: u8, c: u8): Bool { v: [3]u8 = [3]u8{a,b,c}; is_valid_utf8(view(&v)) }
+four: (a: u8, b: u8, c: u8, d: u8): Bool { v: [4]u8 = [4]u8{a,b,c,d}; is_valid_utf8(view(&v)) }
+three_leads: theorem (a: u8, b: u8, c: u8) {
+  !(a >= u8(224) && a <= u8(239)) || three(a,b,c) == (cont(b) && cont(c) && (a != u8(224) || b >= u8(160)) && (a != u8(237) || b <= u8(159)))
+}
+four_leads: theorem (a: u8, b: u8, c: u8, d: u8) {
+  !(a >= u8(240) && a <= u8(244)) || four(a,b,c,d) == (cont(b) && cont(c) && cont(d) && (a != u8(240) || b >= u8(144)) && (a != u8(244) || b <= u8(143)))
+}
+above_limit: theorem (b: u8) { four(u8(244), u8(144), b, u8(128)) }`
+	theorems := []oakTheorem{{Name: "three_leads"}, {Name: "four_leads"}, {Name: "above_limit"}}
+	verdicts, err := runOakSolver(theorems, [][]byte{[]byte(source)}, 0, 180000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{0, 0, 1} {
+		if got := verdicts[i]; !got.Lowered || got.Status != want {
+			t.Errorf("%s: got %+v, want source-lowered status %d", theorems[i].Name, got, want)
+		}
+	}
+}
