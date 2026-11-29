@@ -260,12 +260,12 @@ decision.
   prefix from the same source and adds no short name to the flat namespace.
 - **Tested:** `compiler/e2e_stdlib_strconv_package_test.go` runs generated
   programs through the interpreter and the C backend. Every parser and
-  scanner is checked on 933 inputs (boundaries of every width, twenty-digit
+  scanner is checked on 916 inputs (boundaries of every width, twenty-digit
   and longer overflow strings, leading zeros, signs, whitespace, every string
   of at most three bytes over `0125-+x`, and a random stream) against an
   arbitrary-precision statement of section 3 that is itself compared with
   Go's `strconv` wherever the grammars coincide. Every formatter is checked
-  on 719 bit patterns per width against Go's rendering: exact bytes at an
+  on 728 bit patterns per width against Go's rendering: exact bytes at an
   offset, the untouched frame, every destination too small by any amount,
   hostile offsets, the published maximum attained and not exceeded, and the
   parse and scan of what was written. Every 8- and 16-bit value is formatted
