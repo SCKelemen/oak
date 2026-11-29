@@ -10043,12 +10043,8 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 	return r, nil
 }
 
-// placeStore lowers `p.f = e` and `pool[i].f = e`. When the value calls,
-// it is evaluated before the place: an element address computed first
-// would be held across the call, spilled and reloaded, and the checker
-// cannot carry a region through a spill (docs/spec/94-assembler.md §9).
-// The place is computed once to learn its type — that computation is
-// rolled back — then again after the value.
+// Evaluate and check the destination before a calling RHS, then reconstruct
+// its address after the call from the same root and indices.
 func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 	if hidden, typ, isPromoted := g.promotedFieldOf(s.Target); isPromoted {
 		// A field in its register: assigned as a local (nativegen/fields.go).
@@ -10067,13 +10063,26 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		}
 		return g.storeToPlace(target, s)
 	}
-	mark := len(g.items)
-	probe, err := g.placeOf(s.Target)
+	path, captured, err := g.prepareStoreReceiver(s.Target, s.Value)
 	if err != nil {
 		return err
 	}
-	g.items = g.items[:mark]
-	g.forgetAll()
+	if captured >= 0 {
+		defer g.release(captured)
+	}
+	resolve := func() (place, error) {
+		target, err := g.placeWithIndex(path, captured)
+		if err == nil && target.arr != nil {
+			// A whole owned scalar array is copied like a record of its
+			// exact size. Reconstruct its destination after the RHS too.
+			target.rec, _ = g.arrayAsRecord(target.arr)
+		}
+		return target, err
+	}
+	probe, err := resolve()
+	if err != nil {
+		return err
+	}
 	switch {
 	case probe.sc != nil:
 		g.releaseTemps(probe.sc.temps)
@@ -10085,7 +10094,7 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		if err != nil {
 			return err
 		}
-		target, err := g.placeOf(s.Target)
+		target, err := resolve()
 		if err != nil {
 			return err
 		}
@@ -10111,7 +10120,7 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		if src.layout != layout {
 			return unsupported("a %s stored into %s (a %s)", src.layout.name, s.Target.String(), layout.name)
 		}
-		target, err := g.placeOf(s.Target)
+		target, err := resolve()
 		if err != nil {
 			return err
 		}
@@ -10123,11 +10132,7 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		g.releaseTemps(target.rec.temps)
 		return err
 	}
-	target, err := g.placeOf(s.Target)
-	if err != nil {
-		return err
-	}
-	return g.storeToPlace(target, s)
+	return unsupported("a store to the array %s", s.Target.String())
 }
 
 // A call preserves the local span descriptor and scalar used by
@@ -10164,6 +10169,27 @@ func (g *generator) refreshableArray(receiver ast.Expression, operands ...ast.Ex
 	return stable
 }
 
+// A receiver whose first index may change or call needs its value
+// captured once, before the receiver bounds check and all later operands.
+func (g *generator) prepareStoreReceiver(receiver ast.Expression, operands ...ast.Expression) (ast.Expression, int, error) {
+	if g.refreshableArray(receiver, operands...) {
+		return receiver, -1, nil
+	}
+	path, index, ok := g.rewriteCapturedIndex(receiver, operands)
+	if !ok {
+		return nil, -1, unsupported("a store whose receiver %s cannot be reconstructed across a call", receiver.String())
+	}
+	r, err := g.capturePathIndex(index)
+	return path, r, err
+}
+
+func (g *generator) placeWithIndex(path ast.Expression, captured int) (place, error) {
+	if captured >= 0 {
+		defer g.bindCapturedIndex(captured)()
+	}
+	return g.placeOf(path)
+}
+
 // elementStore lowers `v[i] = e` through a writable span.
 func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if s.Target.Dot {
@@ -10182,14 +10208,19 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		return nil
 	}
 	if layout := g.recordArrayElementLayout(s.Target.Left); layout != nil {
-		// `pool[i] = r`: a record element replaced. A value that calls is
-		// evaluated before the place: a `bl` clobbers the scratch
-		// registers and, to the checker, the element address's provenance
-		// (a reload from the spill slot is no element region), so the
-		// address is formed after the call — `out[0] =
-		// time.time_source_native()` in the dbs pilot's time source.
+		// A plain receiver and a stable, total index can commute with the
+		// RHS. Form the final address afterwards so no derived pointer is
+		// spilled across its call. A checked receiver or an effectful index
+		// must run first. Leave those aggregate copies to the C backend.
 		var early *recordLocal
-		if g.callsProgramFunction(s.Value) && !g.callsProgramFunction(s.Target.Index) {
+		_, _, length, fixed := g.staticArrayOf(s.Target.Left)
+		if !fixed {
+			length = -1
+		}
+		if g.callsProgramFunction(s.Value) || ast.AggregateStoreNeedsOrderedCheck(s.Value, s.Target.Index, length, g.speculable) {
+			if _, plain := fieldPath(s.Target.Left); !plain || !g.refreshableArray(s.Target, s.Value) {
+				return unsupported("a record-valued store whose receiver or final index must precede an observable RHS")
+			}
 			src, err := g.recordValueAs(s.Value, layout)
 			if err != nil {
 				return err
@@ -10223,10 +10254,28 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			}
 		}
 	}
-	arr, err := g.arrayOperand(s.Target.Left)
+	receiver := s.Target.Left
+	captured := -1
+	refresh := false
+	if field, ok := receiver.(*ast.IndexExpression); ok && field.Dot {
+		if _, _, _, isArray := g.staticArrayOf(field); isArray &&
+			(g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) {
+			var err error
+			receiver, captured, err = g.prepareStoreReceiver(field, s.Target.Index, s.Value)
+			if err != nil {
+				return err
+			}
+			if captured >= 0 {
+				defer g.release(captured)
+			}
+			refresh = true
+		}
+	}
+	target, err := g.placeWithIndex(receiver, captured)
 	if err != nil {
 		return err
 	}
+	arr := target.arr
 	if arr == nil {
 		// A local span over an owned array stores through the array's own
 		// idiom (a view refuses below, as any view does).
@@ -10238,7 +10287,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if arr.readOnly {
 			return unsupported("a store into %s through a view", s.Target.Left.String())
 		}
-		refresh := arr.inReg && (g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) && g.refreshableArray(s.Target.Left, s.Target.Index, s.Value)
+		refresh = arr.inReg && (refresh || ((g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) && g.refreshableArray(receiver, s.Target.Index, s.Value)))
 		if refresh {
 			g.releaseTemps(arr.temps)
 		}
@@ -10259,10 +10308,11 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			value = v
 		}
 		if refresh {
-			arr, err = g.arrayOperand(s.Target.Left)
+			target, err = g.placeWithIndex(receiver, captured)
 			if err != nil {
 				return err
 			}
+			arr = target.arr
 		}
 		if value >= 0 {
 			storeValue = reg(value, arr.elem)

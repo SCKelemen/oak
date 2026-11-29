@@ -582,13 +582,20 @@ only exceptions are the conditional constructs: `&&` and `||` evaluate
 their right operand only when the left one has not decided the result,
 and a conditional evaluates only the arm it selects, after its condition.
 
+An indexed assignment evaluates the receiver, then the final index, then
+the value to store. It checks the final index against the selected
+receiver when it performs the store. In `rows[pick()].words[j()] = rhs()`,
+Oak calls `pick` once and checks the row before calling `j`. If the row
+exists, Oak evaluates `j()` and `rhs()` in that order before checking the
+word index. A field assignment such as `rows[pick()].tag = rhs()` also
+selects and checks its receiver before evaluating the value.
+
 This is the order the interpreter follows, the order the Lean extraction's
 `let` chains spell, and the order Zig fixes for the programs the
 differential tests compare against. It is a rule about observable
-behavior: an implementation may evaluate an effect-free operand whenever
-it likes, because nothing can tell, but two operands that could each
-observe the other's effects — a call and a call, a call and a read of
-state the call may write — happen in source order.
+behavior. An implementation may move an operand if it preserves the
+effects that occur, the values observed by other operands, and which
+trap is reached first.
 
 C leaves every one of these orders unspecified, and compilers differ (gcc
 on x86-64 evaluates a call's arguments right to left), so the C backend
