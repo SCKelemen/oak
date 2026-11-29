@@ -283,7 +283,13 @@ fault kinds and the ledger are those operations'. `streamnative_read` and
 `oak_host_write_call` shims as fill and drain; the hooks and the host's
 behavior are unchanged. The hosted read hook reports `-1` for every
 failure, so a native cause distinguishes failure from success and nothing
-finer; a freestanding hook may report its own negative codes. Neither
+finer; a freestanding hook may report its own negative codes. The hosted
+write hook is `fwrite` followed by a flush and never reports a negative
+result: a write the host refused appears as a short count or as zero, which
+`streamnative_write` reports as `Ready` with the short count or as
+`Stalled`, never as `Failed`. Naming the host's write failure needs a hook
+that reports it, which is host-boundary work (`90-backend.md` §2a) this
+chapter does not do. Neither
 realization returns `Blocked` or `Canceled` today.
 
 ## 6. Substitution
