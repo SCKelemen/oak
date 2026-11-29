@@ -167,6 +167,7 @@ import Oak.CheckedArithmeticRefinement
 import Oak.ConversionRefinement
 import Oak.LiteralFitRefinement
 import Oak.LoweringRefinement
+import Oak.ScalarElaboration
 import Oak.FloatLoweringRefinement
 import Oak.Semver
 import Oak.Loops
