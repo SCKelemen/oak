@@ -119,11 +119,9 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
-				if err := transformSyntax(v.Field(i), visit); err != nil {
-					return err
-				}
+		for _, i := range syntaxFields(v.Type()) {
+			if err := transformSyntax(v.Field(i), visit); err != nil {
+				return err
 			}
 		}
 	case reflect.Slice:

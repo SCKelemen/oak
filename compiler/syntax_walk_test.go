@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
@@ -167,5 +168,38 @@ func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) 
 			call.Function.(*ast.Identifier).Value != "pick" || program.LeadingTriviaTokens[0].Literal != "// source" {
 			t.Fatalf("graph=%t: clone changed source syntax", graph)
 		}
+	}
+}
+
+func TestTransformSyntaxVisitsReplacementChildrenInMapOrder(t *testing.T) {
+	selector := &ast.IndexExpression{
+		Dot: true, Left: &ast.Identifier{Value: "receiver"}, Index: &ast.Identifier{Value: "field"},
+		Token: token.Token{Literal: "."},
+	}
+	record := &ast.RecordLiteral{Fields: map[string]ast.Expression{
+		"z": &ast.Identifier{Value: "after"}, "a": selector, "b": &ast.Identifier{Value: "stop"},
+	}}
+	stop := errors.New("visitor stopped")
+	var visited []string
+	err := transformSyntax(reflect.ValueOf(record), func(expr ast.Expression) (ast.Expression, error) {
+		id, ok := expr.(*ast.Identifier)
+		if !ok {
+			return expr, nil
+		}
+		visited = append(visited, id.Value)
+		switch id.Value {
+		case "receiver":
+			return &ast.PrefixExpression{Operator: "-", Right: &ast.Identifier{Value: "inserted"}}, nil
+		case "stop":
+			return nil, stop
+		}
+		return expr, nil
+	})
+	if err != stop || !reflect.DeepEqual(visited, []string{"receiver", "inserted", "stop"}) {
+		t.Fatalf("visits %v, error %v", visited, err)
+	}
+	if _, replaced := selector.Left.(*ast.PrefixExpression); !replaced ||
+		selector.Index.(*ast.Identifier).Value != "field" || selector.Token.Literal != "." {
+		t.Fatalf("incorrect member rewrite: %s", selector)
 	}
 }
