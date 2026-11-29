@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"math/rand"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -273,5 +275,92 @@ main: (): i32 = {
 	code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root))
 	if abnormal || code != 42 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
+	}
+}
+
+// Go's address parser supplies the IPv6 oracle. RFC 3986 also allows
+// IPvFuture literals, and its IPv6 production excludes interface zones.
+func TestE2EStdlibUrlIPLiteral(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(`import(std)
+putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+check_literal: (input: []u8, expected: Bool): Bool {
+  result: Result[Url, UrlError] = url_parse(input)
+  parts: Url = url_value(result)
+  expected ? {
+    url_ok(result) && parts.has_authority && parts.host.present &&
+    parts.host.start == u32(11) && parts.host.end == len(input) - u32(7) &&
+    parts.port.present && option_or[u32](url_port_number(input, parts), u32(0)) == u32(80)
+  } | { url_failure(result) == url_error_code(.InvalidHost) }
+}
+expect_literal: (input: []u8, expected: Bool): () {
+  !check_literal(input, expected) ? {
+    i: u32 = u32(0)
+    while i < len(input) {
+      _ = putchar(c.Int(i32_bits_u32(u32(input[i]))))
+      i = i + u32(1)
+    }
+    _ = putchar(c.Int(i32(10)))
+  }
+}
+main: (): i32 {
+`)
+	// Print any disagreement so the failure identifies the exact input.
+	write := func(host string, want bool) {
+		fmt.Fprintf(&src, "  expect_literal(%s, %t)\n", oakBytes("http://u:p@["+host+"]:80/p?q"), want)
+	}
+	ipv6 := func(host string) {
+		addr, err := netip.ParseAddr(host)
+		write(host, err == nil && addr.Is6() && addr.Zone() == "")
+	}
+	for _, host := range []string{
+		"", ":", "::", ":::", "1:2:3", "::1", "1::", "1::2::3", "12345::",
+		"FFFF:0000:a:B:12:345:6789:ABCD", "::ffff:192.0.2.1", "::192.0.2.1",
+		"1:2:3:4:5:6:255.255.255.255", "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255",
+		"::ffff:0.9.10.99", "::ffff:100.199.249.255", "::ffff:256.0.0.1",
+		"::ffff:01.2.3.4", "::ffff:1.2.3", "::ffff:1.2.3.4.5", "::ffff:1..2.3",
+		"::ffff:.1.2.3", "::ffff:1.2.3.", "::ffff:1a.2.3.4", "::ffff:1.2.3.4:0",
+		"::ffff:1.2.3.0000", "192.0.2.1", "fe80::1%25en0",
+	} {
+		ipv6(host)
+	}
+	for _, host := range []string{"v1.a", "VA.x:y", "v00FF.a!$&'()*+,;=:", "v1." + strings.Repeat("a", 50)} {
+		write(host, true)
+	}
+	for _, host := range []string{"v.x", "vG.x", "v1.", "v1.x%20", "v1.x@"} {
+		write(host, false)
+	}
+
+	// Place compression at every boundary, including when it would stand for
+	// zero groups, and try a dotted tail at every possible group count.
+	groups := []string{"a", "000B", "c", "D", "0", "e", "f", "1234", "5678"}
+	for n := 0; n <= len(groups); n++ {
+		ipv6(strings.Join(groups[:n], ":"))
+		for cut := 0; cut <= n; cut++ {
+			left := strings.Join(groups[:cut], ":")
+			right := strings.Join(groups[cut:n], ":")
+			ipv6(left + "::" + right)
+			if right != "" {
+				right += ":"
+			}
+			ipv6(left + "::" + right + "192.0.2.1")
+		}
+	}
+	rng := rand.New(rand.NewSource(3986))
+	for i := 0; i < 64; i++ {
+		var raw [16]byte
+		for j := range raw {
+			raw[j] = byte(rng.Intn(256))
+		}
+		host := netip.AddrFrom16(raw).String()
+		ipv6(host)
+		at := rng.Intn(len(host) + 1)
+		ipv6(host[:at] + ":" + host[at:])
+	}
+	src.WriteString("  42\n}\n")
+	output, code, abnormal := buildAndRunOutput(t, "stdlib_url_ip_literal", src.String())
+	if abnormal || code != 42 || output != "" {
+		t.Fatalf("IPv6/IPvFuture differential cases: exit=(%d,%v), disagreements:\n%s", code, abnormal, output)
 	}
 }

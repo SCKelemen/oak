@@ -102,7 +102,7 @@ For the eager comparison, pass `--no-liftoff --no-wasm-lazy-compilation` to Node
 
 ## Circular watch replacement
 
-Each clause resumes its next watch search just past its previous replacement.
+For inputs containing a clause with at least four distinct literals, each clause resumes its next watch search just past its previous replacement. With only unit, binary and ternary input clauses, every original clause has at most one replacement candidate. The solver uses stable first-fit order for their learned clauses as well. This preserves the checked certificate for `vector_under_literal_bound` within its 644,200-conflict budget.
 The cursor reuses the clause remapping word between compactions. Changing
 watch order can change the search path. For each build the harness checks its
 model against the input clauses or validates its LRAT proof, then requires
@@ -135,8 +135,10 @@ The paired CPU benchmarks above measure elapsed processor time.
 
 A sixth case proves a serialized constant theorem under a 24 MiB limit.
 Its worker used 16.75 MiB on ARM64 after source parsing and lowering were
-moved into the workers that need them. Each run writes the fuel and committed
-guest-memory counts to the workflow artifact.
+moved into the workers that need them. Clearing the contiguous unique and
+operation tables reduced this case from 362,262 to 206,612 Wasmtime 51 fuel
+units at the same memory size. CI allows 250,000 units. Each run writes the
+fuel and committed guest-memory counts to the workflow artifact.
 
 From the repository root, build the module and export the checked SAT inputs
 with the commands above, then run the gate in a Python environment with the

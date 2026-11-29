@@ -1,0 +1,436 @@
+# Oak v1: what remains
+
+Opened 2026-11-28. Rewritten 2026-11-29 after a readiness review of
+`specification`. This note says what v1 is, what the review found, what must
+hold before v1.0 is tagged, and the order of the work. It builds on the
+[production plan](production-arm64-wasm-2026-11.md), whose gates G1–G9 it
+reuses unchanged, and on [STABILITY](../spec/STABILITY.md) (what will stay),
+[STATUS](../spec/STATUS.md) (what exists) and [RELEASING](../RELEASING.md).
+The review's findings by area are summarized in
+[v1-review-2026-11.md](v1-review-2026-11.md), and its full reports are in
+[v1-review-2026-11/](v1-review-2026-11/README.md). Requests and defects that
+library work raised after the review are in
+[library-language-requests-2026-11.md](library-language-requests-2026-11.md).
+
+Sizes: **S** is up to two days, **M** up to two weeks, **L** up to two
+months, **XL** more. A work item cites the review report and item it comes
+from (for example `CB-01` is item 1 of the C backend report, and
+`hosted H1` item 1 of the hosted-runtime report), where the reproduction and
+the acceptance test are written out.
+
+## 1. What v1 is
+
+v1.0 makes two commitments. The project owner set both on 2026-11-28.
+
+1. **A compatibility promise.** Programs written against the frozen language,
+   the standard library's v1 packages, the `oak` command line and the `oak.mod`
+   format keep compiling and behaving the same across 1.x on the supported
+   targets: darwin/arm64 and linux/arm64 executables, and WebAssembly through
+   WASI preview 1. A frozen surface changes only with a migration note and a
+   major version ([STABILITY](../spec/STABILITY.md) §"The three marks").
+2. **Native verification.** Oak is to have very good performance, a very good
+   type system, very good testing infrastructure and a very good proof system.
+   Oak's own type system and derived proofs replace Lean, Apalache,
+   Stateright, TLA+ and Sail, and they are fast. The proof work is therefore
+   the point of v1, not a track beside it. This reverses decision 2 of the
+   first version of this note.
+
+Also decided: the project carries no license file
+(`e7d4dba0`), and the first tag is `v0.1.0`.
+
+### What v1.0 will claim
+
+A release states its evidence in these terms and no stronger ones.
+
+- Every theorem reported as settled is backed by a certificate that a kernel
+  written in Oak checked and that an independent checker can re-check.
+- Every bounds check the compiler removed, every match it accepted as
+  exhaustive, and every loop the strict profile certified is a discharged
+  obligation, not the result of an unchecked analysis.
+- The interpreter, the C lane, the native lane and the WASI lane are held to
+  one executable semantics by a differential gate that runs on every commit.
+- No claim rests on an external prover, model checker or instruction-set
+  model.
+- The trusted boundary is named: parsing, type checking and borrow checking
+  in the Go bootstrap compiler; the host C compiler on the C lane; the
+  operating system, loader and hardware.
+
+Not part of the v1 promise: amd64 beyond a tier decision (§6, Q12), RV64, the
+freestanding boards, WASI preview 2 and the Component Model, a package
+registry, threads, and a compiler written in Oak (§4 C, "What must be Oak").
+
+## 2. What the review found
+
+Forty reviewers each took one area of the repository at `6152059b` and
+re-ran their reproductions at `40d236d3`. Five verifiers then re-ran the 191
+critical and high findings at `da15f551`: 184 reproduce, 5 were fixed in the
+meantime, 1 was overstated and 1 could not be run. The headline cases were
+run once more at `92d24b79`. The reports hold 804 work items, 449 of them
+marked as preceding v1.0 before duplicates are merged. Six conclusions shape
+this plan.
+
+1. **The safe subset is not yet safe on the default build.** Safe code can
+   read and write out of bounds on the C lane through twelve distinct defects
+   in bounds-check elision, in operands the C emitter writes twice and in
+   refinement integrity, and through string literals emitted with open-ended
+   escapes.
+   The borrow checker accepts programs that return a view of a dead local or
+   write an owner while a read-only view is live. Several ordinary forms are
+   miscompiled: nested payload patterns, a match ending a unit function, a
+   helper that writes a global, `^` on narrow integers, arithmetic in global
+   initializers, two generic functions whose instance names collide.
+2. **Oak has several semantics, and nothing compares them.** The interpreter
+   is the reference `oak prove` evaluates; the C lane, the native lane, the
+   Lean extraction and the TLA+ export each differ from it somewhere. A
+   theorem is reported `decided` while every compiled lane returns another
+   value; the native verifier reports `proven` against a body the inliner
+   already rewrote; `oak prove` treats `int` as 64 bits and builds as 32. The
+   term lowering shared by the native backend, its validator and the
+   bit-level decider extends mixed-width operands wrongly, so the three agree
+   with one another and are wrong together: `--verified` links a program
+   that computes `i64(0) + i32(-1)` as 4294967295 with every body reported
+   `proven`, and the decider settles a theorem that is false at `-1`.
+3. **The prover's verdicts cannot be relied on yet.** False or trapping
+   theorems are reported `decided` or `proved` on five independent paths
+   (obligation rows folded by name, shift counts, the Lean projection,
+   quantifier binders in the Oak-written prover, protocol variants resolved
+   through an unordered map), and verdicts and the solver executable are read
+   from unauthenticated files in the temporary directory. The bit-level rung
+   decided none of about 45 false theorems in the prover review's battery,
+   but it rests on the lowering of item 2.
+4. **Most Lean proofs are about models the implementation does not follow.**
+   About 60% of the 5,086 hand-written Lean theorems concern a hand-written
+   model or a transliteration of Go. Every hole in item 1 sits in code those
+   models do not describe, and `STATUS.md` marks seven such features proved
+   or refined. Replacing Lean therefore cannot be a port: the native system
+   has to prove things about the implementation's own terms, or check a
+   certificate for each compilation.
+5. **The surface to freeze is not decided.** The reports raise about 360
+   questions only the owner can answer. The accepted grammar is far larger
+   than the documented one, no future keyword is reserved, there is no
+   feature gate and no enforced language version, and six of the seven
+   surfaces `STABILITY.md` marks frozen are contradicted by their own chapter
+   or by behavior.
+6. **Much is solid, and the plan keeps it.** The native lane agreed with the
+   C lane at run time on the whole 82-program corpus; the mixed-width cases
+   of item 2 are the exception found. Every access the compiler does
+   not claim to have proven traps on both lanes. Run-time integer arithmetic,
+   conversions and float semantics matched an independent model at every
+   width. SHA-256, BLAKE3, CRC-32C, HMAC, HKDF and the DRBG match their
+   references. UTF-8, path, URL and JSON decoding had no mismatch against
+   reference vectors. The resource-flow analysis handled 16 of 20 probes
+   correctly. Rebuilds are bit-identical and verifier budgets are step
+   counts. The native protocol checker reproduced every state count of the
+   Stateright pilot. Oak-compiled solver code runs as fast as its Go twin or
+   faster.
+
+One part of the review did not run: the adversarial security review of the
+toolchain. Its hardening items below come from the other reports.
+
+## 3. The bar
+
+A release is v1.0 when the production gates G1–G9 and the gates below hold on
+the release commit.
+
+| Gate | Requirement | State on 2026-11-29 |
+| --- | --- | --- |
+| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | No such gate. The lane harness compares exit status only, drops a program whose C reference fails, and runs 2 of 8 lanes in CI. Confirmed disagreements in §2, one of them inside `--verified`. |
+| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | Twelve distinct bounds and refinement defects and four open borrow holes on the C lane; bounds elision rests on pattern matching. |
+| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | Raw C and linker errors for a missing `main`, platform integer types, reserved names; a recursive record type overflows the compiler's stack; statements need no separator. |
+| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | Five unsound paths. Theorems in `*_test.oak` are checked by no tool. `static_assert` is decided by the C compiler. |
+| G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | SAT verdicts are certified by two kernels. Diagram and enumeration verdicts are not. Verdict and solver caches are plain files in the temporary directory. |
+| G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | 96 of 104 proved rows in `STATUS.md` cite Lean. The native corpus is 264 finite-domain theorems. |
+| G16 Model checkers replaced | Safety, liveness under fairness, deadlock and reachability are checked natively with replayable counterexample traces. TLC, Apalache and Stateright are not run by any workflow. | A native explicit-state checker exists and matches Stateright's counts; it is nondeterministic on one path, reports a non-inductive invariant as refuted, and names a state without a trace. |
+| G17 Sail replaced | The instructions the compiler emits have one description in Oak source from which the validator's semantics are taken. Sail is not run by any workflow. | No Oak file describes an instruction. One instruction has about a dozen descriptions across Go, Lean and Sail. |
+| G18 Fast proofs | Deterministic budgets in CI: the native law suite cold in 60 s, certificates alone in 10 s, one obligation in 1 s at the 95th percentile, 1 million protocol states per second. `oak prove` accepts a time limit and stops when told to. | 0.11 s warm floor. Multiplication stops at 10 bits; `x * y == x * y` over `u64` is open. 5,000–11,000 states per second. No time limit. |
+| G19 Decided surface | The decision register (§6 and the review) is closed. One grammar is normative and the parser accepts no other. Future words are reserved. A feature gate and an enforced language version exist. `STABILITY.md` has a row for every surface and no row contradicts behavior. | None of these hold. |
+
+Where the production gates stand:
+
+| Gate | State | Left for v1 |
+| --- | --- | --- |
+| G1 Target CI | `arm64-hosts.yml` has no green run on `specification`. Hash, crypto and hosted-runtime tests run only on x86-64. About 10% of tests skip on the main lane. | A green run of the whole suite on a tier-1 host for every commit, with a per-commit ledger showing each test passed on some lane. |
+| G2 Agreement | Superseded in strength by G10. | Nothing beyond G10. |
+| G3 Known failures | The list has one exclusion. This review adds the confirmed findings as known failures until fixed. | An empty list. |
+| G4 Releases | The draft-release workflow exists; `v0.1.0` is not tagged. Archives are arm64 only. | Tag, archives for the hosts Q12 decides, signing if Q13 says so. |
+| G5 Compatibility | 7 surfaces frozen, 22 stabilizing, 4 direction; no release notes yet; no change control exists. | G19, plus a `## Changes` rule enforced in CI. |
+| G6 Hosted runtime | Works for a command-line program through the C lane on all three targets. No host facility exists under `--link oak`. `io` cannot open a file read-only. | A general file package; Q9 decides whether hosted programs are in the verified profile at 1.0. |
+| G7 Standard library | Five qualified packages are stabilizing. The flat prelude injects 77 names. Two naming regimes and five failure conventions coexist. | Workstream S. |
+| G8 Diagnostics and tooling | 59% of emission sites use a fallback code; syntax errors reach the user without position or code. | Workstream T. |
+| G9 Performance | The one CI threshold has 650–1,300× headroom. Type checking is quadratic in declarations. | Workstream F. |
+
+## 4. The work
+
+Ten workstreams. A and B come first because nothing proved means anything
+until the program that runs is the program that was judged. C, D and E are the
+replacements. F (performance), L (language), S (standard library), T (tools)
+and R (targets, CI, releases) run beside them. Item IDs here (A1, C2, L3) are
+this note's; the Sources column gives the reports' IDs.
+
+### A. One semantics, sound by default (G10, G11, G12)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| A1 | Emit every operand once on the C lane: indexed stores, owned-array slices, call-indexed fields, match scrutinees, global reads beside effectful siblings. | CB-01, CB-06, MS-W1 | M |
+| A2 | One match lowering: nested payload and literal patterns, catch-all binders, arms of unit functions, a binder that shares the name of the declaration it initializes. Refuse unsupported shapes with an Oak diagnostic until it lands. | APR-1–3, CB-04, DS-01 | M |
+| A3 | Inline after type checking and by effect: globals, atomics and argument order are respected, and `vet` and `build` judge one program. | optimizer W1, AR-06, DG-03, effects W11 | M |
+| A4 | Literals and constants: string literals as numeric initializers; constant-context arithmetic folded by the reference evaluator; `^` truncated to the operand width; inferred declarations typed by the checker; byte-pack offsets wrap. | CB-02, CB-03, CB-05, TXT-01, hosted X1, AR-02–AR-04, optimizer W2 | S each |
+| A5 | Bounds-check elision fails closed. First restrict C-lane elision to static extents, constants under a minimum length and the plain unsigned counted loop. Then make every removed check a discharged obligation and demote the extent analysis to a source of hints. | TP-02, FE-7, SH-07; the holes: TS-01, TP-01, effects W1, MS-W2–W7; MS-W17 | S, then L |
+| A6 | Refinement integrity: literals and arithmetic checked where a refined value is introduced; `span_as` and `view_as` cannot place a value outside a refinement or read padding. | TS-02, MS-W8, MS-W9 | M |
+| A7 | Borrow checker: provenance by binding identity; borrows carried by a match scrutinee and by `try`; region contracts for function values; `Buffer` custody on the flow analysis; fail closed on borrow-carrying operands. | BO-1–4, BO-9 | M each |
+| A8 | Resources: the default mode of an unmarked parameter (Q6), retention through globals, terminal states and the drop rule, the opaque-type holes. | BO-5, BO-6, APR-11 | M |
+| A9 | Exhaustiveness and declarations: the payload-type fix from #745; fail closed when coverage is unreliable; type declarations resolved in two passes; unknown type names are errors; recursive and uninhabited storage types rejected. | APR-4, APR-6, APR-8, TS-05, TS-06 | M |
+| A10 | Effects: callees resolved by checked type, failing closed; clauses kept through specialization and checked on methods; assignments to rowed places checked; a closed effect vocabulary; machine and foreign trust recorded as assumptions, with a stated rule for what a foreign function may touch. | effects W2–W7; TS-09; CS-07; DG-13; DH-04 | M each |
+| A11 | Discipline: a sound loop recognizer; one fail-closed walker; recursion through function values, methods and literals; tail calls decided at compile time. | effects W8–W10, optimizer W8, LDF-7, ECH-4 | M |
+| A12 | Generic instances: injective identity and names; instantiation at generic types; an instantiation budget. | CP-01, MS-W10, TS-07 | M |
+| A13 | No accepted program fails in the C compiler: reserved names and escaping; user, libc and helper namespaces separated; duplicate declarations; the shape of `main`; `return` inside a loop in a module package; shapes and record composition lowered or rejected. | CP-03, CP-04, CB-08, CB-09, CLI-05, DG-04, TS-08, TS-10, APR-7, APR-9, APR-10, APR-13, APR-14, LDF-15, DH-01, DS-03, DS-09, AR-05, ECH-2, ECH-11 | M |
+| A14 | Front end fails closed: no silent drops; an internal-error path instead of panics; bounded work on hostile input; parser diagnostics with positions and codes; #822 merged with a stronger oracle. | SF-02, SF-03, SF-11, DG-01, DG-02, CS-06, ECH-8 | M |
+| A15 | Native lane: the five rejections of valid programs and a per-function fallback; only `proven` selects an optimized body; the verifier's reference model agrees with the language; a verdict names the pre-rewrite body it compared. | N-01–N-03, N-08, optimizer W4, optimizer W6, AR-10, DS-07, ECH-1 | M each |
+| A16 | Memory model: coherence and an irreflexive happens-before; one `acquire` mapping across the spec and both lanes. | CS-01, CS-02 | M, S |
+| A17 | Library and target defects the review confirmed: one-slot rings, `host_write` reporting success on failure, the WASI page shim, `SimWalRecovery`, `float_parse`, slice helpers of imported records, the linux/riscv64 dispatch probe, tail calls in Core Wasm, a WASI link that fails closed. | SC-07, SC-08, hosted H1, H5, H10, TXT-10, targets T3, WASM-03, WASM-04, DS-08, AR-08 | S each |
+| A18 | The standing gates: emitted C under both sanitizers at `-O0` and `-O2`; a lane differential on values and output over the corpus and generated programs; a build mode that keeps and asserts every elided check; the review's probe sets committed as regression suites; a lane harness that compares output and keeps every program. | CB-11, MS-W11, MS-W12, BO-7, BO-8, BO-10, APR-5, optimizer W3, N-03, SH-08, TS-16, AR-14 | M each |
+| A19 | Defects found after the review: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given, so a global array of cells can be lent; an unannotated integer binding on the C lane, broken by #835. | [requests](library-language-requests-2026-11.md) D1–D3, SC-20 | S each |
+
+A18 is what keeps the rest fixed. Without it the same classes of defect
+return with the next hundred commits.
+
+### B. A prover whose verdicts are true (G13, G14)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| B1 | One trap semantics in every rung: a trap refutes a theorem (Q2). The exhaustive evaluator checks shift counts against the operand width; the Oak enumerator evaluates trap roots under every binder; the witness treats a signal as refutation. | PE-02, PE-03, CLI-01, CP-02, FE-1, AR-07, DH-09 | M |
+| B2 | One data model for every command, so a proof and a build cannot disagree about `int`. | TS-03 | S |
+| B3 | Deterministic verdicts and deterministic effort: variants resolved by checked type; the same theorem costs the same number of nodes on every run; a non-inductive invariant is `open`, never `refuted`; obligations folded by provenance, with `__` reserved; theorems are pure; measured constants are symbolic; empty and recursive domains handled. | MC-01, MC-02, PE-01, PE-04, TP-03, PE-09, RL-3, CIR-11, ECH-5 | S each |
+| B4 | One lowering from Oak to terms, shared by `oak prove` and the per-body verifier, correct on mixed-width operands and implicit widening, and held to the interpreter and the C lane by A18; one front end on the proof path. Enumerated rows agree with the compiled program by default. | ISA-04, SH-06, PE-06, DS-02, AR-01 | M |
+| B5 | Statuses that name no tool. A Lean check is not success by default; `--check` reports the axioms a statement used. | RL-1, PE-07, FE-2, SH-05, N-05, DS-06 | S |
+| B6 | Everything stated is checked: theorems in test files, laws as obligations, `static_assert` evaluated by Oak, invariants declared explicitly, a refuted theorem fails the gate. | TI-03, TP-04, TP-05, TP-07, TP-10, AR-09, DS-04, DH-22 | M |
+| B7 | Caches: one owner-checked root under `OAKCACHE`; keys use the compiler's content hash; `--verified` verifies fresh or accepts only re-checkable certificates; builds are staged privately before they are cached. | CLI-02, CLI-03, CP-08, N-04, PE-08, PP-07, optimizer W7, TP-17, targets T16 | M |
+| B8 | A command fit for CI: `--json` with a version, distinct exit statuses for false and unknown, package patterns and qualified imports, a time limit and cancellation, fuel for the witness pass, one deterministic step budget with reason codes, the solver shipped prebuilt. | PE-10, CLI-08, CLI-09, MC-08, PP-03–PP-06, PP-08, RL-6, SH-01, SH-02, SH-04 | M each |
+| B9 | A soundness regression corpus as a release gate: the false-theorem battery in every solver mode and both file forms, and a 50-run determinism test. | PE-05, RL-21 | M |
+| B10 | Certificates for every settled row, checked by one kernel with a Go twin; an evidence class per row and `--require certificate`. | RL-7, SH-03, SH-04, SH-11, ISA-09 | L |
+
+### C. Native proof beyond the bit level: replacing Lean (G15)
+
+The design the review recommends: refinement types grow into a verifier of
+contracts and lemmas whose obligations are quantifier-free; a certificate
+checker of at most about 2,000 lines of Oak is the kernel; induction enters
+only through a loop rule and a recursive-lemma rule; proofs run over a
+function's own lowered terms, so no extraction step is trusted; analyses that
+stay in Go emit a certificate for each compilation.
+
+| Stage | Content | Lean it retires | Sources | Size |
+| --- | --- | --- | --- | --- |
+| C0 Surface | Reserve the proof words; tool-neutral statuses; a porting ledger with a CI check; no new Lean without a native twin; a deletion rule; the speed gate; `STATUS.md` reworded so "proved" on a hand-written model says so. | none | RL-1, RL-2, RL-4, RL-5, RL-19, RL-20, FE-3–FE-5, LDF-16 | M |
+| C1 Finite closure | The decider takes Oak's own constructs (`Result` and `Option` locals, fixed arrays, constant tables, `u128`, checked arithmetic); bounded unrolling with a proved trip bound; a word-level pre-pass and a polynomial normal form, so multiplication no longer needs bit-blasting. | 6,175 generated checks and 1,204 hand-written theorems | RL-11, RL-12, TP-06, SC-13, ISA-03, PP-01, PP-02, DS-05, DH-12 | L |
+| C2 Certificates, arithmetic, lemmas | B10; bit-precise linear arithmetic; a proved theorem usable as a hypothesis. | The arithmetic class (732 theorems) and the Lean rung of `oak prove` | RL-7, RL-8, RL-10 | L |
+| C3 Specification and induction | Contracts, loop invariants and variants, erased specification data and functions, generic lemmas. | Rewriting and induction classes (2,604 theorems), library laws first | RL-14–RL-16, DH-11; the P1 items of the proof-surface report | XL |
+| C4 Proofs about the implementation | Certificates for pattern coverage and borrow admission; index, exhaustiveness and loop obligations derived from the checker's typed terms; deciders single-sourced in Oak. | 24 refinement modules and the models they refine | RL-17, FE-7, SH-07 | XL |
+| C5 Kernel and machine models | The kernel's own proof; machine models after workstream E. | Solver, CNF and LRAT proofs; AArch64, RV64 and Wasm models | RL-22, RL-23 | XL |
+
+The library carries a `laws.oak` beside each v1 package from C0 on; no
+`stdlib/*.oak` file states a theorem today.
+
+**What must be Oak, and when.** The review's recommendation, adopted here:
+the kernel and the encoders are Oak source before 1.0; the checkers whose
+"yes" the compiler relies on (bounds elision, exhaustiveness, loop bounds,
+effects) either emit an obligation the prover discharges or become small Oak
+checkers; borrow checking is the first front-end checker to be rewritten in
+Oak, in 1.x; parsing, type checking and code generation stay in the Go
+bootstrap compiler through 1.x and are the declared trusted boundary.
+Self-hosting the compiler before 1.0 would cost about 95,000 lines for the C
+lane alone and would prove nothing by itself.
+
+### D. Native model checking: replacing TLC, Apalache and Stateright (G16)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| D1 | Counterexample traces and lassos, written as artifacts `oak test --replay` runs. | MC-03 | M |
+| D2 | One compiled exploration engine in Oak, shared by `oak prove` and `oak test`: packed states, a fingerprint set, parallel search, a state limit separate from `--cases`. | MC-04, MC-10, MC-14, PP-10 | L |
+| D3 | The four semantic decisions written into `112-protocols.md`: first enabled line, sequential effects, projected names, payload fairness. The TLA+ export either matches them or is removed. | MC-05 | M |
+| D4 | Choice-arity and state-hash hooks in the test host, so simulation can explore exhaustively. | MC-06 | M |
+| D5 | Property forms: deadlock, reachability, action properties; the inductive step for refined payloads and state equality. | MC-07, MC-09 | M |
+| D6 | A benchmark suite (two-phase commit, Paxos and Raft at small bounds) with a CI gate. | MC-11 | M |
+| D7 | Retire Stateright; pin TLC, then replace it; port the downstream TLA+ modules that are to be claimed. | MC-12, MC-13 | S, then M |
+| D8 | Bounded checking with k-induction, then IC3; symmetry reduction. | P1 items of the model-checking report | L |
+
+### E. Native instruction-set models: replacing Sail (G17)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| E1 | Reserve `u<N>`, `i<N>` and `bits` as type names. | ISA-01 | S |
+| E2 | A redistributable source for encodings and system registers, and upstream notices retained in derived source where the terms require them (§7). | ISA-02, RH-02, RH-03 | M |
+| E3 | `isa/arm64` in Oak for the instructions the compiler emits: about 100 mnemonics in 190 operand shapes, with state, `encode`, `decode`, `step` and a law file. | ISA-05 | L |
+| E4 | A bridge suite holding every modeled form to today's verifier; then validation of the encoded bytes, decoded by the model. | ISA-06, ISA-07 | M each |
+| E5 | The Go path executor takes each instruction's term from the model; the hand-written semantics are deleted. | ISA-08 | L |
+| E6 | Retire the Arm-side Sail material and the generated decoder batches. | ISA-15, ISA-16 | S |
+
+RV64, system-level state, IEEE floats in the model and a native check of the
+memory-model litmus tests are 1.x (Q11).
+
+### F. Performance (G9, G18)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| F1 | Type checking and emission linear in program size. | PERF-1, PERF-2, CP-05 | M |
+| F2 | Start-up and rebuild cost: standard-library text prepared at build time; the front end skipped when nothing changed. | PERF-3, PERF-4 | M |
+| F3 | Unused code eliminated on tier-1 targets. | PERF-6 | S |
+| F4 | The default optimization level decided and available everywhere, `oak test` included (Q14). | PERF-7, optimizer W5 | S |
+| F5 | Native validation cost: budgets that escalate from small, structural hashing before any diagram, shared work across candidates, compositional call summaries. | PP-09, CP-10 | L |
+| F6 | The prover's budgets of G18, measured in deterministic counters. | PP-05, PP-06, RL-20, CIR-12 | M |
+| F7 | A deterministic performance gate in `ci.yml` (work counters, a scaling ratio, sizes, residual bounds checks), and a nightly wall-clock run on tier-1 hardware with a public page. | PERF-8, PERF-9 | M each |
+| F8 | Trap timing specified; `Bool` one byte or unspecified. | PERF-13, PERF-17, CB-10, DS-10 | S |
+
+### L. The language freeze (G19, G5)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| L1 | Reserve future words, the proof words, `__`, `@`, the width names and the concurrency words. | LDF-1, RL-2, TP-11, SF-12, SF-13, ISA-01, CS-03 | S |
+| L2 | One grammar: a statement separator; superseded spellings removed with a fixing formatter; a normative lexical grammar, EBNF and precedence table; file scope holds declarations only. | SF-01, SF-04–SF-10, SF-14, LDF-3, APR-12, DG-11, DS-15, ECH-10 | M |
+| L3 | Feature gates and an enforced language version in `oak.mod`. | LDF-9, LDF-10, MP-08 | M |
+| L4 | One integer default; the machine-sized names decided (Q4); the index rule; constant overflow. | LDF-5, TS-01, TS-04, TS-12, CB-07, targets T1, T2, DH-05, ECH-3 | M |
+| L5 | Core types as language items, found by identity; the `Option` rename settled before `try` freezes. | LDF-4, SC-02, DS-13 | M |
+| L6 | Results that must be used. | LDF-6, crypto C3 | M |
+| L7 | Interfaces and receiver methods gated or finished; declared constraints on public generics. | LDF-8, SC-10 | M |
+| L8 | The execution model stated as single-threaded; atomics in a compiler-known library. | CS-03, CS-04 | S |
+| L9 | The entry point, traps and exit status specified. | LDF-13, hosted H2, WASM-06 | S |
+| L10 | `STABILITY.md` rewritten with a row per surface; undecided text removed from chapters to be frozen; a change log with a CI rule; committed API snapshots and release notes as a compatibility gate; a written change process for 1.x. | LDF-11, LDF-12, DOC-06, APR-15, BO-11, PE-11, TP-09, CIR-13, RH-14 | S |
+| L11 | The requests from library work that shape signatures, decided before the library cut: a span reborrowed as a view, a mutable borrow of one record, function values that read the caller's storage, an index type bound to its array. Field parameters, a prefetch hint and const-length spans follow 1.0. | [requests](library-language-requests-2026-11.md) R1–R10, SC-04, SC-15, NET-02, BO-2 | M |
+
+### S. The standard library cut (G7)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| S1 | A prelude of the core types only; one import form; no flat `import(std)` in the promise. | SC-01, MP-09, TXT-03, ECH-7 | M |
+| S2 | One naming convention, one failure convention with an open-ADT policy, opaque state records, read-only access through a span. | SC-03–SC-05, SC-09, TXT-04, hosted H6, H7, H9 | M each |
+| S3 | A stability tier in the registry and a mechanism for experimental packages. | SC-06, CS-05 | M |
+| S4 | The cut itself, recorded: core, text, hosted, crypto, networking (Q7, Q8). | crypto C1, TXT-11, NET-01, WASM-01 | S |
+| S5 | Text: the substring representation decided with #107; read operations stop trapping; tables and scanner internals private. | TXT-02, TXT-05, TXT-06, TXT-08, TXT-09 | L |
+| S6 | Hosted runtime: a general file package; the entry point; one realization-selection mechanism; a host boundary the Oak linker can bind (Q9). | hosted H3, H8, H13, H15, H17, H18, DH-03 | L |
+| S7 | Crypto and randomness: opaque state, failures that cannot be dropped, `uuid` decoupled from the non-cryptographic generator, a wipe that survives optimization, official vectors in CI. | crypto C2–C5, C7, C9, TXT-07 | M |
+| S8 | Callback effect contracts decided before any callback-taking signature freezes. | NET-02 | M |
+| S9 | Documentation comments and a generated reference; a law file per v1 package. | SC-11, SC-12, CLI-10, DOC-10 | L |
+| S10 | Target constants the library needs, the cache-line size first: `rings` pads to 64 bytes and an Apple M4 has 128-byte lines. | [requests](library-language-requests-2026-11.md) R5 | S |
+
+### T. Tools and contracts (G8, G5)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| T1 | The command-line contract recorded and pinned by a golden test: the legacy single-file mode and `--file` removed, bare `oak` prints help, `-v` dropped, signals forwarded, exit statuses distinct, the environment-variable surface frozen. | CLI-06, CLI-07, CP-07, CP-09, N-06 | M |
+| T2 | `build` of a package without `main` checks and does not link; a file and the directory that holds only that file are one program to every command. | CLI-04, ECH-6 | M |
+| T3 | Diagnostics: one code registry with a uniqueness test; positions on every error; JSON output; lint levels; messages for words from other languages. | DG-05–DG-10, DG-12, LDF-2, DS-14 | M each |
+| T4 | Modules: pins that hash content and are enforced after the first download; transitive download; the major-version rule; a minimum-bump rule; an API snapshot that is total, versioned and carries effects, refinements and theorems; the `internal` rule, nested manifests, vendoring, and a baseline gate for the standard library's API. | MP-01–MP-07, MP-10–MP-15, TP-08, DH-02 | M each |
+| T5 | Testing: one C flag set for build and test; `oak test` on WASI; failures that name a source location; the formats and flags of the testing freeze; a conformance suite a second implementation could run. | TI-01, TI-02, TI-06–TI-08 | M each |
+| T6 | Documentation: every example and every documentation block compiled and run in CI; the tour replaced; a user-facing reference; a guide to proving with Oak; install and command manuals. | DOC-01–DOC-05, DOC-07–DOC-09, DOC-11, DOC-12, DOC-14, DH-06, DH-07, ECH-9 | L |
+| T7 | The Go API boundary: packages moved under `internal/` before a tag promises them. | CP-06, CIR-14 | S |
+| T8 | The C interface: the `c.*` conversion table completed; the generated header treated as a product. | DS-11, DS-12 | M |
+| T9 | Language server and editors: the extension starts the server; a crash boundary; one package rule shared with the command line; every diagnostic of the module published and kept current; analysis off the request loop with a front-end cache; hover, definition and completion from the checked model; theorem verdicts shown in the editor; the extension built and published from CI. | LE-01, LE-03–LE-16 | M each |
+
+### R. Targets, CI and releases (G1–G4, G6)
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| R1 | Green CI on tier-1 hosts for every commit, darwin included, the whole suite on one of them, and a per-commit ledger; nightlies that run and report; a guard against tests that silently do not run. | TI-04, TI-05, TI-09, N-07, crypto C6, hosted H4, CIR-04–CIR-06 | M |
+| R2 | A tier policy, `oak targets`, every registered target either covered or pruned, and a named, tested set of C compilers. | targets T4, T9, CB-12 | M |
+| R3 | The WASI artifact contract pinned: feature level, stack size, exports. | WASM-02, WASM-05 | M |
+| R4 | Releases: a commit is qualified before it is tagged; the pipeline passes end to end; archives for the hosts Q12 names carry the notices third-party code requires, with attestations; a release is tied to a completed formal run on its commit. | targets T5, FE-6, CIR-07–CIR-09, RH-01, RH-08, RH-09 | M |
+| R5 | Processor names owned by Oak; the freestanding link contract written. | targets T6, T7, T10 | M |
+| R6 | Repository protection and process: rulesets for the default branch and `v*` tags; one required check behind a merge queue; a read-only workflow token, pinned actions and digest-pinned downloads; security features on and a security policy; tracked build outputs removed; rules for agents and a claim mechanism, so two sessions cannot take one branch or worktree. | CIR-01–CIR-03, CIR-10, CIR-15, CIR-16, RH-04–RH-07, RH-10, RH-11 | S each |
+
+## 5. The releases
+
+Releases are checkpoints on the workstreams, not phases: the workstreams run
+in parallel, and each release names the gates that must hold.
+
+| Release | Meaning | Must hold | Main content |
+| --- | --- | --- | --- |
+| v0.1.0 | The first tag (in flight). | Host tests pass on both ARM64 hosts; the commit is qualified before it is tagged, because a pushed tag is a permanent Go module version. | R4 and R6 as far as the tag needs them (Q17, notices, tag protection). Release notes list the confirmed findings of this review as known failures. |
+| v0.2 | Sound by default. | G10, G11, G12, G13; G1–G3. | Workstream A; B1–B9; the cheap breaking changes of L (L1–L3), made now because each later release makes them dearer. |
+| v0.3 | The native proof core. | G14, G18. | B10; C0–C2; D1–D6; E1–E4; F1–F7. |
+| v0.4 | The replacements. | G16, G17; G15 as Q1 scopes it. | C3 and the part of C4 that Q1 puts before v1; D7; E5, E6. |
+| v0.5 | The cut. | G19; G5–G9. | L4–L10; S; T; R. |
+| v1.0-rc | The freeze. | Every gate. | A release candidate used by Oak OS and the database for one cycle without a change to a frozen surface. |
+| v1.0 | | | Tag and publish. |
+
+Stages C0–C2 are estimated at about four months and the whole replacement of
+Lean at nine to fifteen; the estimates are the review's and are uncertain.
+The ledger of C0 replaces them with a burn-down.
+
+## 6. Decisions
+
+Decisions only the owner can make, with the review's recommendation. The
+review holds about 340 more, each with a recommended answer.
+
+| # | Decision | Recommendation |
+| --- | --- | --- |
+| Q1 | How much of the Lean replacement gates v1.0. | C0–C2, plus C4 for pattern coverage, borrow admission, the type lattice and extents. The rest of `spec/lean` stays as a legacy check outside the v1 evidence statement, with a sunset in 1.x. The alternative, deleting `spec/lean` before v1.0, adds C3 and C5. |
+| Q2 | Does a trap make a theorem false? | Yes, in every rung; an over-approximated trap is `open`. |
+| Q3 | Is a theorem callable code? | Yes for today's fragment, with a specification context where non-executable forms may later be legal. |
+| Q4 | The machine-sized integers and the default literal type. | Reserve `int`, `uint`, `ptr` and `uptr`; reject a context-free literal or default it to `i32`; indexes are unsigned. |
+| Q5 | Statements separated by a newline or `;`, and one dialect. | Yes. The corpus already uses one dialect; the change breaks no line of it. |
+| Q6 | The default mode of an unmarked resource parameter; implicit drop. | `borrowed`; no implicit drop in 1.0, `defer` is the cleanup form. |
+| Q7 | The standard-library cut. | Core data structures, text without `json` and `protobuf`, the hosted command-line set, `hash` digests and OS entropy. Keyed cryptography, rings, kernels, `tensor` and networking are experimental. |
+| Q8 | Networking in the standard library. | Outside the promise: `stdlib/net` binds about 561,000 lines of Go libraries and no protocol logic is Oak. |
+| Q9 | Are hosted programs in the verified profile at 1.0? | State that the verified profile covers closed programs, and schedule the host boundary (S6) first in 1.x, unless verifying hosted programs is the headline. |
+| Q10 | Is `core/wasm32` in the promise? | No. Tier-1 Wasm is `wasip1` through C. |
+| Q11 | The scope of the instruction-set model at 1.0. | The A64 instructions the compiler emits. RV64, system state and the memory-model litmus check are 1.x. |
+| Q12 | Tiers and hosts. | linux/amd64 tier 1 through the C lane, with a host archive; it is where the whole suite runs today. Windows explicitly out. |
+| Q13 | Signing and notarizing the macOS archives. | Decide before v0.2. |
+| Q14 | The default optimization level. | 2 for `build` and `install`, 1 for `run` and `test`. |
+| Q15 | Is `--native` in the promise? | `--verified` is; `--native` is a preview until only `proven` selects a body (A15). |
+| Q16 | Is the interpreter the normative reference? | Name one executable semantics (B4) and hold every lane to it; today the specification names the interpreter. |
+| Q17 | The name. Homebrew core already has `oak` (another language using `.oak` files) and `oakc`, both installing an `oak` binary; `oak` is taken on npm, crates.io, PyPI and JSR. This repository has carried the name since June 2019 and the other Oak, by its own account, since July 2021, but the package names are held by the other projects. | Decide before the first tag: keep the name and choose distribution identifiers, or rename. A tag fixes the module path. |
+| Q18 | The basis for the tables generated from Arm's XML. | Record it, or regenerate from a redistributable source (E2), before the first tag. |
+
+## 7. Risks
+
+- **Third-party material.** `asm/encodings_gen.go` and `asm/sysregs_gen.go`
+  are generated from Arm's ISA and system-register XML, whose files reserve
+  all rights and restrict distribution; `94-assembler.md` says nothing from
+  that release is committed. The review also reports Arm-derived Sail
+  material and 442 generated decoder files copied without the notice their
+  BSD-3-Clause-Clear terms require. `stdlib/math.oak` carries fdlibm's
+  coefficients without its notice, and the release archives ship Go, gRPC,
+  QUIC and other libraries without theirs. E2 and R4 cover these. This needs
+  the owner's attention before the first tag, independent of the rest.
+- **Velocity against a gate.** About a hundred commits a day land on
+  `specification` from several sessions, and most CI runs are cancelled
+  before a verdict. Until A18 and R1 hold, a fix can regress unseen.
+- **The trusted boundary at 1.0.** Type checking and borrow checking stay in
+  Go and outside every proof. The lane differential, the sanitizer gate and a
+  dynamic exclusivity monitor are the cover until they are Oak source.
+- **A home-grown kernel.** Its soundness rests on two implementations, a
+  soundness corpus, and at first the Lean proof of the LRAT checker, which
+  Q1 keeps until a native proof exists.
+- **Obligations on every build.** A5 and C4 put the prover on the build path,
+  so G18 has to hold first.
+- **Scope.** The plan lists about a hundred rows before v1.0, standing for
+  449 items in the reports. Cutting scope means moving surfaces out of the promise (S3,
+  L3), not weakening G10–G14.
+- **One implementation.** The Go bootstrap compiler is the only compiler.
+  The conformance suite (T5) is the preparation for a second.
+
+## 8. How this note is kept
+
+Work that lands is recorded in the table below, one line per review item, with
+the pull request and how it was checked. Update the State column of §3 when a
+gate's sentence stops being true. A finding is closed when its reproduction is
+in a regression suite and passes on `specification`. Until the review's probe
+sets are committed (A18), "re-run" means the reviewer's program was run again
+by hand with a compiler built from the named commit, which shows one shape and
+not the whole item.
+
+### Landed since the review
+
+| Row | Review item | What changed | By | Checked |
+| --- | --- | --- | --- | --- |
+| A1 | CB-01, a store whose index is a global | The index is read once, before the value. An index that is a call is still evaluated twice. | #835 | re-run at `1086c07e` |
+| A3 | optimizer W1, a global passed to an inlined callee that writes it | The argument is evaluated before the callee's write. | #835 | re-run at `1086c07e` |
+| A4 | CB-05, inferred declarations | The C lane takes the declared type from the checker. That broke unannotated integer bindings (A19). | #835 | re-run at `1086c07e` |
+| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | #835 | re-run at `1086c07e` |
+| A12 | CP-01, instance names | `pick[u8, u16]` and `pick_u8[u16]` no longer collide. | #835 | re-run at `1086c07e` |
+| A13 | CP-04 and DG-04, duplicate top-level names | A coded error, `OAK-T1003`, without a file name. A missing or ill-shaped `main` still reaches the linker. | #835 | re-run at `1086c07e` |
+| B3 | PE-01, obligations folded by name | A false theorem beside `<name>__base` and `<name>__step` is `refuted`. | #835 | re-run at `1086c07e` |
+| B3 | PE-04, theorems that read package state | The verdict no longer depends on evaluation order: the row is `open`. | #835 | re-run at `1086c07e` |
+| A5 | TP-01, bound arithmetic that wraps | The reviewer's program traps. | #835 | reported at `82645c09`, not re-run |
+| B1 | PE-03, traps under a quantifier binder | The Oak enumerator refuses such bodies, so guarded ones (`x == 0 \|\| y / x <= y`) are `open` on that path. | #835 | reported at `82645c09`, not re-run |
+| B5 | PE-07, a Lean binary that checks nothing | `--lean-binary /usr/bin/true` gives `open`. | #835 | reported at `82645c09`, not re-run |

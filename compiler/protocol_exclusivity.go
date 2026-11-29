@@ -72,6 +72,7 @@ func ProtocolGuardExclusivity(tree *SyntaxTree) []ast.Statement {
 						body := s.not(s.and(guard(lines[i]), guard(lines[j])))
 						fn := s.fnExpr(name, params, s.id("Bool"), body)
 						fn.Theorem = true
+						fn.ProtocolProof = &ast.ProtocolProofOrigin{Protocol: machine.name, Step: step.name, State: from, First: i, Second: j}
 						out = append(out, fn)
 					}
 				}

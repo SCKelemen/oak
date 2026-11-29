@@ -19,18 +19,20 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 	cg.quantifierCounter++
 	id := cg.quantifierCounter
 	result := fmt.Sprintf("_oak_q%d", id)
-	initial, settled := "oak_Bool_True", "oak_Bool_False"
+	initial := "oak_Bool_True"
 	if !expr.Universal {
-		initial, settled = "oak_Bool_False", "oak_Bool_True"
+		initial = "oak_Bool_False"
 	}
 	outerNoSequence := cg.noSequence
-	cg.noSequence = true
+	// The generated loop body provides a statement position for temporaries.
+	cg.noSequence = false
 	defer func() { cg.noSequence = outerNoSequence }()
 
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("({ Bool %s = %s; ", result, initial))
 	closers := 0
 	for i, binder := range expr.Binders {
+		defer cg.bindMatchContainer(binder.Name.Value, binder.Type)()
 		cType := cg.parseTypeExpression(binder.Type)
 		name := cIdent(binder.Name.Value)
 		counter := fmt.Sprintf("_oak_q%d_%d", id, i)
@@ -49,23 +51,31 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 			out.WriteString(fmt.Sprintf("/* quantifier over %s: not a finite domain */ ", typeName))
 			continue
 		}
-		values := make([]string, 0, len(adt.Variants))
-		for _, variant := range adt.Variants {
-			values = append(values, fmt.Sprintf("%s_%s( )", cType, variant.Name.Value))
+		// A finite sum contributes one value per constructor. Its tag is
+		// sufficient even for an explicit unit argument. The usual tags
+		// are the declaration indices. Noncontiguous tag representations
+		// use a static lookup in declaration order.
+		tag := "(u32)" + counter
+		if len(adt.TagValues) > 0 && len(adt.Variants) > 0 {
+			domain := fmt.Sprintf("_oak_q%d_d%d", id, i)
+			fmt.Fprintf(&out, "static const u32 %s[] = { ", domain)
+			for j, variant := range adt.Variants {
+				if j > 0 {
+					out.WriteString(", ")
+				}
+				fmt.Fprintf(&out, "%s_tag_%s", cType, variant.Name.Value)
+			}
+			out.WriteString(" }; ")
+			tag = domain + "[" + counter + "]"
 		}
-		domain := fmt.Sprintf("_oak_q%d_d%d", id, i)
-		out.WriteString(fmt.Sprintf("%s %s[%d] = { %s }; for (int64_t %s = 0; %s < %d && %s == %s; %s++) { %s %s = %s[%s]; ",
-			cType, domain, len(values), strings.Join(values, ", "), counter, counter, len(values), result, initial, counter, cType, name, domain, counter))
+		fmt.Fprintf(&out, "for (int64_t %s = 0; %s < %d && %s == %s; %s++) { %s %s = { .tag = %s }; ",
+			counter, counter, len(adt.Variants), result, initial, counter, cType, name, tag)
 		closers++
 	}
 	cg.output.WriteString(out.String())
-	if expr.Universal {
-		cg.output.WriteString("if (!( ")
-	} else {
-		cg.output.WriteString("if (( ")
-	}
-	cg.emitExpressionFragment(expr.Body, tc)
-	cg.output.WriteString(fmt.Sprintf(" )) { %s = %s; } ", result, settled))
+	cg.breakBarrier++
+	cg.assignTo(result, expr.Body, tc)
+	cg.breakBarrier--
 	for ; closers > 0; closers-- {
 		cg.output.WriteString("} ")
 	}

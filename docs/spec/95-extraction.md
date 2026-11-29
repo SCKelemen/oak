@@ -118,6 +118,16 @@ computes the same values — and it is what the hand-written models already
 assume. A model of trapping as `none` would make every expression monadic;
 the choice here keeps expressions pure and the proofs tractable.
 
+When `oak prove --check` promotes an open Oak theorem using Lean, it also
+checks source totality for these operations in the theorem and its callees.
+If the bit-level checker cannot discharge the reachable trap obligations,
+the Oak row stays open even when Lean checks the projected proposition.
+
+The extraction evaluates an effectful right operand of `&&` or `||` inside
+the branch selected by its left operand. A skipped branch contributes no
+writes and cannot exhaust fuel or fail an assertion. A taken branch returns
+its Boolean result together with any bindings it updates.
+
 **Windows and records are values, made to agree.** A writable span is
 an `Array` value, so a window of an owner (`items[a:b]`,
 `subslice(items, a, n)`, `span(&buf)`, a span variable) would be a copy

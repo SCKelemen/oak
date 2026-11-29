@@ -469,7 +469,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-// @source: unknown.oak:1:0-4:4
+// @source: unknown.oak:1:0-4:9
 // @package: main
 // @kind: ADT
 // @identifier: Shape
@@ -489,7 +489,7 @@ typedef struct oak_Shape {
 
 typedef char oak_union_layout_Shape[ (sizeof(oak_Shape) == 8u && _Alignof(oak_Shape) == 4u && offsetof(oak_Shape, tag) == 0u && offsetof(oak_Shape, payload) == 4u) ? 1 : -1 ];
 
-// @source: unknown.oak:2:4
+// @source: unknown.oak:2:4-2:10
 // @package: main
 // @kind: constructor
 // @identifier: oak_Shape::Circle
@@ -500,7 +500,7 @@ static inline oak_Shape oak_Shape_Circle( i32 value ) {
     return res;
 }
 
-// @source: unknown.oak:3:4
+// @source: unknown.oak:3:4-3:10
 // @package: main
 // @kind: constructor
 // @identifier: oak_Shape::Square
@@ -511,7 +511,7 @@ static inline oak_Shape oak_Shape_Square( i32 value ) {
     return res;
 }
 
-// @source: unknown.oak:4:4
+// @source: unknown.oak:4:4-4:9
 // @package: main
 // @kind: constructor
 // @identifier: oak_Shape::Empty
@@ -528,7 +528,7 @@ static inline oak_Shape oak_Shape_Empty(  ) {
 OAK_INLINE i32 oak_area2( oak_Shape s );
 i32 oak_main( void );
 
-// @source: unknown.oak:6:0-9:14
+// @source: unknown.oak:6:0-9:15
 // @package: main
 // @kind: function
 // @identifier: area2
@@ -548,7 +548,7 @@ OAK_INLINE i32 oak_area2( oak_Shape s ) {
     __builtin_trap(); /* unreachable: exhaustive match */
 }
 
-// @source: unknown.oak:11:0-15:0
+// @source: unknown.oak:11:0-15:1
 // @package: main
 // @kind: function
 // @identifier: main

@@ -7,6 +7,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen"
+	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/typechecker"
 	"github.com/SCKelemen/oak/wasm"
@@ -30,7 +31,7 @@ import (
 // occurs.
 func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatement, error) {
 	root, tc := model.Tree.Root, model.TypeChecker
-	profile := optIRProfile{constants: map[string]optIRConstant{}, globals: map[string]string{}, statements: true, integers: true, aggregates: true, declared: map[string]bool{}}
+	profile := optIRProfile{constants: map[string]optIRConstant{}, tables: map[string][]optIRConstant{}, globals: map[string]string{}, statements: true, integers: true, aggregates: true, declared: map[string]bool{}}
 	targetConstants := map[string]bool{}
 	for _, constant := range tc.TargetConstants() {
 		targetConstants[constant.Name] = true
@@ -70,16 +71,58 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 	// interpreter at the checked widths. A measured constant is the load's
 	// value, not the program's (docs/spec/60-effects-allocation.md section
 	// 10b), and a target constant is a foreign header's: neither folds here.
-	for name, constant := range constantGlobals(root, tc) {
+	eligible := codegen.ConstantScalarGlobals(root)
+	scalarNames := make(map[string]bool, len(eligible))
+	for name := range eligible {
+		scalarNames[name] = !tc.IsMeasured(name) && !targetConstants[name]
+	}
+	visitFoldedGlobals(root, tc, func(decl *ast.VariableDeclaration, value object.Object) {
+		name := decl.Name.Value
 		if tc.IsMeasured(name) || targetConstants[name] || !earlier[name] {
-			continue
+			return
 		}
-		if folded, ok := wasmFoldedConstant(tc, constant); ok {
-			profile.constants[name] = folded
+		if constant, ok := foldedScalarGlobal(eligible, decl, value); ok {
+			if folded, ok := wasmFoldedConstant(tc, constant); ok {
+				profile.constants[name] = folded
+				delete(profile.globals, name)
+			}
+			return
+		}
+		if mutated[name] || !typechecker.IsConstantInitializerIn(decl.Value, scalarNames) {
+			return
+		}
+		if table := wasmConstantTable(tc, decl, value); table != nil {
+			profile.tables[name] = table
 			delete(profile.globals, name)
 		}
-	}
+	})
 	return profile, functions, nil
+}
+
+// wasmConstantTable accepts the same bounded owned arrays as the SSA
+// profile. Every element must have its declared scalar representation.
+func wasmConstantTable(tc *typechecker.TypeChecker, decl *ast.VariableDeclaration, value object.Object) []optIRConstant {
+	array, ok := tc.Env().CheckedDeclarationType(decl).(*typechecker.ArrayType)
+	elements, evaluated := value.(*object.Array)
+	if !ok || !evaluated || array.IsSlice || array.IsSpan || array.Length < 1 || array.Length > optIRMaxLeaves || int64(len(elements.Elements)) != array.Length {
+		return nil
+	}
+	typ, scalar := checkedOptIRType(tc, array.ElementType)
+	if !scalar {
+		return nil
+	}
+	table := make([]optIRConstant, len(elements.Elements))
+	for i, element := range elements.Elements {
+		c, ok := scalarConstantValue(string(typ), element)
+		if !ok {
+			return nil
+		}
+		table[i], ok = wasmFoldedConstant(tc, c)
+		if !ok || table[i].typ != typ {
+			return nil
+		}
+	}
+	return table
 }
 
 // wasmZeroGlobal folds a scalar binding declared without an initializer that

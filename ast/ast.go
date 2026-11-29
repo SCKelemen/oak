@@ -3,6 +3,8 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -262,6 +264,34 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 	return rl.FieldOrder
 }
 
+// FieldValues visits the current expressions in written order. Rewrites
+// may replace the lookup-map values while preserving field names and order.
+// Legacy map-only literals use a deterministic order.
+func (rl *RecordLiteral) FieldValues(yield func(string, Expression) bool) {
+	if len(rl.FieldOrder) == len(rl.Fields) {
+		complete := true
+		for _, field := range rl.FieldOrder {
+			if _, present := rl.Fields[field.Name]; !present {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			for _, field := range rl.FieldOrder {
+				if !yield(field.Name, rl.Fields[field.Name]) {
+					return
+				}
+			}
+			return
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rl.Fields)) {
+		if !yield(name, rl.Fields[name]) {
+			return
+		}
+	}
+}
+
 func (rl *RecordLiteral) expressionNode()      {}
 func (rl *RecordLiteral) TokenLiteral() string { return rl.Token.Literal }
 func (rl *RecordLiteral) String() string {
@@ -498,6 +528,10 @@ type BlockStatement struct {
 	// the tail's type, binds a valued tail to a temporary before them and
 	// resets this to zero.
 	DeferredFrom int
+	// DeferredAt aligns with the deferred suffix. Each entry is the
+	// number of ordinary statements preceding its source registration.
+	// The return lowering uses it to unwind just the reached defers.
+	DeferredAt []int
 }
 
 func (bs *BlockStatement) statementNode()       {}
@@ -522,6 +556,8 @@ func (bs *BlockStatement) String() string {
 // block's value is the trailing expression statement's expression, or unit
 // when the block is empty or ends with a non-expression statement.
 type BlockExpression struct {
+	// ReturnContinuation marks a parser-generated statement sequence that shares its enclosing lexical scope.
+	ReturnContinuation bool `json:"-"`
 	BaseNode
 	Token token.Token // { token
 	Block *BlockStatement
@@ -545,7 +581,7 @@ func (be *BlockExpression) Result() Expression {
 	if be.Block == nil || len(be.Block.Statements) == 0 {
 		return nil
 	}
-	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok {
+	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok && !exprStmt.Discard {
 		return exprStmt.Expression
 	}
 	return nil
@@ -1316,6 +1352,17 @@ func (l *LawClause) String() string {
 	return l.Name + "(" + l.Argument.String() + ")"
 }
 
+// ProtocolProofOrigin identifies a theorem emitted by the protocol generator.
+// An invariant obligation carries its owner, a guard pair its two lines.
+type ProtocolProofOrigin struct {
+	Invariant string
+	Protocol  string
+	Step      string
+	State     string
+	First     int
+	Second    int
+}
+
 type FunctionStatement struct {
 	BaseNode
 	Token      token.Token        // 'fn' token
@@ -1330,7 +1377,8 @@ type FunctionStatement struct {
 	// (docs/spec/125-verification.md): a Bool-valued function whose
 	// parameters are universally quantified. It is checked and compiled as
 	// an ordinary function; `oak prove` discharges it.
-	Theorem bool
+	Theorem       bool
+	ProtocolProof *ProtocolProofOrigin // nil for source declarations
 	// ExternSymbol, when non-empty, marks an extern C binding
 	// (docs/spec/92-ffi.md section 2.3): the definition was
 	// `c.extern("symbol")`, the function has no Oak body, and calls

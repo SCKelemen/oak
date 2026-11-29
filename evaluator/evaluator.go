@@ -5,7 +5,6 @@ import (
 	"github.com/SCKelemen/oak/hostform"
 	"github.com/SCKelemen/oak/token"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +38,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			// `_ = expr` evaluates for its effects and yields nothing
 			// (docs/spec/85-discipline.md section 6); errors still surface.
 			result := Eval(node.Expression, env)
-			if isError(result) {
+			if isAbrupt(result) {
 				return result
 			}
 			return NULL
@@ -75,15 +74,22 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 	case *ast.PrefixExpression:
 		right := Eval(node.Right, env)
-		if isError(right) {
+		if isAbrupt(right) {
 			return right
 		}
 		return wrapToWidth(evalPrefixExpression(node.Operator, right), node.Token, env)
 
 	case *ast.InfixExpression:
 		left := Eval(node.Left, env)
-		if isError(left) {
+		if isAbrupt(left) {
 			return left
+		}
+		// Equatable aggregates are values. The right operand may mutate
+		// the storage named on the left before equality is computed.
+		if node.Operator == "==" || node.Operator == "!=" {
+			if _, directRead := node.Right.(*ast.Identifier); !directRead {
+				left = copyValue(left)
+			}
 		}
 		// Short-circuit connectives (docs/spec/10-syntax.md): the right
 		// operand evaluates only when the left leaves the result open.
@@ -99,7 +105,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 				return TRUE
 			}
 			right := Eval(node.Right, env)
-			if isError(right) {
+			if isAbrupt(right) {
 				return right
 			}
 			rightBool, ok := right.(*object.Boolean)
@@ -109,7 +115,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			return nativeBoolToBooleanObject(rightBool.Value)
 		}
 		right := Eval(node.Right, env)
-		if isError(right) {
+		if isAbrupt(right) {
 			return right
 		}
 		if unsigned := evalUnsignedInfix(node.Operator, left, right, node.Token, env); unsigned != nil {
@@ -228,16 +234,16 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
 			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
 				// This is a method call: recv.method(args)
-				return evalMethodCall(indexExpr.Left, methodName.Value, node.Arguments, env)
+				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env)
 			}
 		}
 		// Regular function call
 		function := Eval(node.Function, env)
-		if isError(function) {
+		if isAbrupt(function) {
 			return function
 		}
 		args := evalExpressions(node.Arguments, env)
-		if len(args) == 1 && isError(args[0]) {
+		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
 		return applyFunction(function, args)
@@ -247,7 +253,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 	case *ast.MatchExpression:
 		scrutinee := Eval(node.Scrutinee, env)
-		if isError(scrutinee) {
+		if isAbrupt(scrutinee) {
 			return scrutinee
 		}
 		return evalMatchExpression(scrutinee, node.Arms, env)
@@ -436,37 +442,18 @@ func assignCached(node *ast.Identifier, env *object.Environment, val object.Obje
 }
 
 func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object {
-	// First check if it's an ADT type name - types are not values
-	// We need to check this BEFORE looking in the value store, because
-	// type names might have been incorrectly stored as empty records
+	// A value position first selects its lexical binding, including a
+	// quantifier binder whose spelling is also the name of a type.
+	if value, found := lookupCached(node, env); found {
+		return value
+	}
 	if !notTypeCached(node, env) {
-		// This is a type name, not a value - return NULL
-		// Don't look it up in the value store
 		return NULL
 	}
-
-	val, ok := lookupCached(node, env)
-	if !ok {
-		// Check built-in functions
-		if builtin, ok := getBuiltin(node.Value); ok {
-			return builtin
-		}
-		return newError("identifier not found: %s", node.Value)
+	if builtin, found := getBuiltin(node.Value); found {
+		return builtin
 	}
-
-	// If we got a value, check if it's an empty record that might be a type marker
-	// This is a workaround for the bug where type names are stored as empty records
-	if record, ok := val.(*object.Record); ok {
-		if len(record.Fields) == 0 {
-			// Empty record - check if this is actually a type name
-			if _, ok := env.GetADTType(node.Value); ok {
-				// This is a type, not a value - return NULL
-				return NULL
-			}
-		}
-	}
-
-	return val
+	return newError("identifier not found: %s", node.Value)
 }
 
 // Built-in functions
@@ -683,7 +670,7 @@ func evalPrimitiveConstructor(typeName string, args []ast.Expression, env *objec
 
 	// Evaluate the argument
 	arg := Eval(args[0], env)
-	if isError(arg) {
+	if isAbrupt(arg) {
 		return arg
 	}
 	if typechecker.IsFloatName(typeName) {
@@ -748,13 +735,13 @@ func evalBangOperatorExpression(right object.Object) object.Object {
 	}
 }
 
-// evalUnsignedInfix evaluates division, modulo, and ordering in the
+// evalUnsignedInfix evaluates division, modulo, shifts, and ordering in the
 // unsigned width the checker recorded for the operator, so u64 values above
 // 2^63 divide and compare as the compiled code does; it returns nil when the
 // operator or the recorded width does not call for it.
 func evalUnsignedInfix(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
 	switch operator {
-	case "/", "%", "<", ">", "<=", ">=":
+	case "/", "%", "<", ">", "<=", ">=", "<<", ">>":
 	default:
 		return nil
 	}
@@ -773,6 +760,17 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 	}
 	a, b := uint64(l.Value)&widthMask(bits), uint64(r.Value)&widthMask(bits)
 	switch operator {
+	case "<<", ">>":
+		// The count retains its own checked value. Narrowing it to the
+		// left operand's width before testing would hide oversized counts.
+		count := uint64(r.Value)
+		if count >= uint64(bits) {
+			return newError("shift count out of range: %s", r.Inspect())
+		}
+		if operator == "<<" {
+			return &object.Integer{Value: int64((a << count) & widthMask(bits))}
+		}
+		return &object.Integer{Value: int64(a >> count)}
 	case "/":
 		if b == 0 {
 			return newError("division by zero")
@@ -1031,17 +1029,17 @@ func isTruthy(obj object.Object) bool {
 	}
 }
 
+// Capture each argument as it is evaluated. Evaluating a later argument
+// can mutate the storage that an earlier aggregate expression read.
 func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Object {
-	result := []object.Object{}
-
-	for _, e := range exps {
+	result := make([]object.Object, len(exps))
+	for i, e := range exps {
 		evaluated := Eval(e, env)
-		if isError(evaluated) {
+		if isAbrupt(evaluated) {
 			return []object.Object{evaluated}
 		}
-		result = append(result, evaluated)
+		result[i] = copyValue(evaluated)
 	}
-
 	return result
 }
 
@@ -1049,6 +1047,20 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 // the prover uses to run a theorem over concrete inputs
 // (docs/spec/125-verification.md). Aggregates pass by value as in a call.
 func Apply(fn object.Object, args []object.Object) object.Object {
+	// A direct caller retains its argument slice and values. Scalar-only
+	// calls can reuse the slice because their snapshots are identical.
+	var snapshots []object.Object
+	for i, arg := range args {
+		if snapshot := copyValue(arg); snapshot != arg {
+			if snapshots == nil {
+				snapshots = append([]object.Object(nil), args...)
+			}
+			snapshots[i] = snapshot
+		}
+	}
+	if snapshots != nil {
+		args = snapshots
+	}
 	return applyFunction(fn, args)
 }
 
@@ -1057,6 +1069,13 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 	case *object.Function:
 		if realization, selected := selectRealization(fn); selected {
 			return applyFunction(realization, args)
+		}
+		fixed := len(fn.Parameters)
+		if fn.Variadic {
+			fixed--
+		}
+		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
+			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
 		}
 		extendedEnv := extendFunctionEnv(fn, args)
 		evaluated := Eval(fn.Body, extendedEnv)
@@ -1085,33 +1104,18 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 func extendFunctionEnv(fn *object.Function, args []object.Object) *object.Environment {
 	env := object.NewEnclosedEnvironment(fn.Env)
 
-	if fn.Variadic && len(fn.Parameters) > 0 {
-		fixed := len(fn.Parameters) - 1
-		for paramIdx := 0; paramIdx < fixed && paramIdx < len(args); paramIdx++ {
-			// Owned arrays are values: a parameter receives its own copy, as
-			// compiled code copies in (views and spans stay borrowed windows).
-			if owned, isArray := args[paramIdx].(*object.Array); isArray {
-				env.Set(fn.Parameters[paramIdx].Value, &object.Array{Elements: append([]object.Object(nil), owned.Elements...)})
-				continue
-			}
-			if owned, isArray := args[paramIdx].(*object.Array); isArray {
-				env.Set(fn.Parameters[paramIdx].Value, &object.Array{Elements: append([]object.Object(nil), owned.Elements...)})
-				continue
-			}
-			env.Set(fn.Parameters[paramIdx].Value, args[paramIdx])
-		}
-		// Bundle the trailing arguments (possibly none) for the last name.
-		rest := &object.Array{Elements: append([]object.Object(nil), args[fixed:]...)}
-		env.Set(fn.Parameters[fixed].Value, rest)
-		return env
+	fixed := len(fn.Parameters)
+	if fn.Variadic && fixed > 0 {
+		fixed--
 	}
-
-	for paramIdx, param := range fn.Parameters {
-		if paramIdx < len(args) {
-			env.Set(param.Value, copyValue(args[paramIdx])) // aggregates pass by value
-		}
+	for i := 0; i < fixed && i < len(args); i++ {
+		env.Set(fn.Parameters[i].Value, args[i])
 	}
-
+	if fn.Variadic && len(fn.Parameters) != 0 {
+		// The caller's immutable tail view holds the evaluated snapshots.
+		tail := append([]object.Object(nil), args[min(fixed, len(args)):]...)
+		env.Set(fn.Parameters[fixed].Value, &object.Array{Elements: tail})
+	}
 	return env
 }
 
@@ -1195,7 +1199,7 @@ func matchesVariant(obj object.Object, pattern *ast.VariantPattern) bool {
 func bindPattern(obj object.Object, pattern ast.Pattern, env *object.Environment) {
 	switch p := pattern.(type) {
 	case *ast.BindingPattern:
-		env.Set(p.Name.Value, obj)
+		env.Set(p.Name.Value, copyValue(obj))
 	case *ast.VariantPattern:
 		if p.Payload != nil {
 			if adtVal, ok := obj.(*object.ADTValue); ok && adtVal.Value != nil {
@@ -1205,11 +1209,15 @@ func bindPattern(obj object.Object, pattern ast.Pattern, env *object.Environment
 	}
 }
 
-func isError(obj object.Object) bool {
-	if obj != nil {
-		return obj.Type() == object.ERROR_OBJ
+// An expression can contain a block that leaves its source loop. Propagate
+// that control result through enclosing operands without reading it as data.
+func isAbrupt(obj object.Object) bool {
+	switch obj.(type) {
+	case *object.Error, *object.BreakSignal, *object.ReturnValue:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func newError(format string, a ...interface{}) *object.Error {
@@ -1317,9 +1325,12 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 		}
 	}
 	// Convert FunctionParameters to Identifiers
-	params := make([]*ast.Identifier, len(fn.Parameters))
-	for i, param := range fn.Parameters {
-		params[i] = param.Name
+	params := make([]*ast.Identifier, 0, len(fn.Parameters)+1)
+	if fn.Receiver != nil {
+		params = append(params, fn.Receiver.Name)
+	}
+	for _, param := range fn.Parameters {
+		params = append(params, param.Name)
 	}
 
 	env.MarkCaptured()
@@ -1339,46 +1350,38 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 			methodKey := fmt.Sprintf("%s::%s", receiverTypeIdent.Value, fn.Name.Value)
 			env.Set(methodKey, function)
 		}
+	} else {
+		env.Set(fn.Name.Value, function)
 	}
-
-	// Also store as regular function (methods can be called as regular functions too)
-	env.Set(fn.Name.Value, function)
 	return function
 }
 
 // evalMethodCall evaluates a method call: recv.method(args)
-func evalMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expression, env *object.Environment) object.Object {
+func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment) object.Object {
 	// Evaluate receiver
 	recv := Eval(recvExpr, env)
-	if isError(recv) {
+	if isAbrupt(recv) {
 		return recv
 	}
 
-	// Determine receiver type name
-	var receiverTypeName string
-	switch recv := recv.(type) {
-	case *object.ADTValue:
-		receiverTypeName = recv.TypeName
-	case *object.Record:
-		// For records, we need to know the record type name
-		// This is tricky - records don't store their type name
-		// For now, we'll need to infer it or store it
-		// Let's use a placeholder approach - we'll need to enhance this
-		return newError("method calls on records not yet fully supported")
-	default:
-		return newError("method calls not supported for type %s", recv.Type())
+	// Checked calls carry the exact receiver-qualified binding. The bare
+	// interpreter can also dispatch a sum value by its nominal type.
+	if methodKey == "" {
+		value, ok := recv.(*object.ADTValue)
+		if !ok {
+			return newError("cannot resolve method %s on receiver %s", methodName, recv.Type())
+		}
+		methodKey = value.TypeName + "::" + methodName
 	}
-
-	// Look up method: TypeName::methodName
-	methodKey := fmt.Sprintf("%s::%s", receiverTypeName, methodName)
 	method, ok := env.Get(methodKey)
 	if !ok {
-		return newError("method %s not found for type %s", methodName, receiverTypeName)
+		return newError("unknown method: %s", methodKey)
 	}
 
+	recv = copyValue(recv)
 	// Evaluate method arguments
 	methodArgs := evalExpressions(args, env)
-	if len(methodArgs) == 1 && isError(methodArgs[0]) {
+	if len(methodArgs) == 1 && isAbrupt(methodArgs[0]) {
 		return methodArgs[0]
 	}
 
@@ -1392,7 +1395,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expre
 // Evaluate while statement
 func evalIfStatement(is *ast.IfStatement, env *object.Environment) object.Object {
 	condition := Eval(is.Condition, env)
-	if isError(condition) {
+	if isAbrupt(condition) {
 		return condition
 	}
 	if isTruthy(condition) {
@@ -1412,7 +1415,7 @@ func evalWhileStatement(ws *ast.WhileStatement, env *object.Environment) object.
 
 	for {
 		condition := Eval(ws.Condition, env)
-		if isError(condition) {
+		if isAbrupt(condition) {
 			return condition
 		}
 
@@ -1421,17 +1424,11 @@ func evalWhileStatement(ws *ast.WhileStatement, env *object.Environment) object.
 		}
 
 		result = Eval(ws.Body, env)
-		if isError(result) {
-			return result
-		}
-
-		if result != nil && result.Type() == object.RETURN_VALUE_OBJ {
-			return result
-		}
-		if result != nil && result.Type() == object.BREAK_OBJ {
-			// The break is consumed here: the loop ends, and it is not
-			// reported to the enclosing block.
+		if _, stopped := result.(*object.BreakSignal); stopped {
 			return NULL
+		}
+		if isAbrupt(result) {
+			return result
 		}
 	}
 
@@ -1477,7 +1474,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		// This is actually an assignment, not a declaration
 		if vd.Value != nil {
 			val := Eval(vd.Value, env)
-			if isError(val) {
+			if isAbrupt(val) {
 				return val
 			}
 			env.Set(vd.Name.Value, val)
@@ -1490,7 +1487,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 	if vd.Value != nil {
 		// Declaration with initialization: a: type = value or a = value (type inference)
 		val := Eval(vd.Value, env)
-		if isError(val) {
+		if isAbrupt(val) {
 			return val
 		}
 		if vd.Measured != nil {
@@ -1499,7 +1496,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 			// as the compiled program's hosted hook does, and stops on a
 			// value outside its range.
 			val = measuredValue(vd, val)
-			if isError(val) {
+			if isAbrupt(val) {
 				return val
 			}
 		}
@@ -1521,12 +1518,15 @@ func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environmen
 	if !ok {
 		return newError("variable not declared: %s", as.Name.Value)
 	}
+	if unavailable, failed := existing.(*object.Error); failed {
+		return unavailable
+	}
 	if _, atomic := existing.(*object.AtomicCell); atomic {
 		return newError("Atomic[T] cells are not directly assignable; use atomic_store_*")
 	}
 
 	val := Eval(as.Value, env)
-	if isError(val) {
+	if isAbrupt(val) {
 		return val
 	}
 
@@ -1542,33 +1542,27 @@ func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environmen
 
 // Evaluate variant expression: .Ok or Status::Ok
 func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) object.Object {
-	var typeName string
-	var variantName string
-
+	variantName := ve.Variant.Value
+	typeName := ""
 	if ve.TypeName != nil {
-		// Type::Variant form
 		typeName = ve.TypeName.Value
-		variantName = ve.Variant.Value
-
-		// Verify the ADT type exists
-		_, ok := env.GetADTType(typeName)
-		if !ok {
-			return newError("unknown ADT type: %s", typeName)
-		}
+	} else if resolved, ok := env.VariantResolution(ve); ok {
+		typeName = resolved
 	} else {
-		// .Variant form - try to find the type by searching all ADT types
-		variantName = ve.Variant.Value
 		typeName = findADTTypeForVariant(variantName, env)
-		if typeName == "" {
-			return newError("cannot infer type for variant: .%s", variantName)
-		}
+	}
+	if typeName == "" {
+		return newError("cannot infer unique type for variant: .%s", variantName)
+	}
+	if _, ok := env.GetADTType(typeName); !ok {
+		return newError("unknown ADT type: %s", typeName)
 	}
 
 	// Evaluate payload if present
 	var payload object.Object = nil
 	if ve.Payload != nil {
 		payload = Eval(ve.Payload, env)
-		if isError(payload) {
+		if isAbrupt(payload) {
 			return payload
 		}
 		payload = copyValue(payload) // an aggregate payload is a value
@@ -1586,21 +1580,19 @@ func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) o
 
 // Find ADT type that contains the given variant name
 func findADTTypeForVariant(variantName string, env *object.Environment) string {
-	// Search current environment
-	for name, adtType := range env.GetAllADTTypes() {
-		for _, variant := range adtType.Variants {
+	found := ""
+	for name, adt := range env.GetAllADTTypes() {
+		for _, variant := range adt.Variants {
 			if variant.Name == variantName {
-				return name
+				if found != "" {
+					return ""
+				}
+				found = name
+				break
 			}
 		}
 	}
-
-	// Search outer environments
-	if outer := env.GetOuter(); outer != nil {
-		return findADTTypeForVariant(variantName, outer)
-	}
-
-	return ""
+	return found
 }
 
 // Evaluate record literal: { field1: value1, field2: value2, ... }
@@ -1621,21 +1613,7 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 	// left to right, the order the C backend sequences), never in the Go
 	// map's order: a side-effecting field expression must see the effects
 	// of the fields written before it.
-	names := make([]string, 0, len(rl.Fields))
-	for _, field := range rl.FieldOrder {
-		if _, present := rl.Fields[field.Name]; present {
-			names = append(names, field.Name)
-		}
-	}
-	if len(names) != len(rl.Fields) {
-		names = names[:0]
-		for name := range rl.Fields {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-	}
-	for _, fieldName := range names {
-		fieldExpr := rl.Fields[fieldName]
+	for fieldName, fieldExpr := range rl.FieldValues {
 		// Check if this looks like a type definition context
 		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
 		// In value contexts, field expressions are values
@@ -1650,7 +1628,7 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 		}
 
 		fieldValue := Eval(fieldExpr, env)
-		if isError(fieldValue) {
+		if isAbrupt(fieldValue) {
 			return fieldValue
 		}
 		// Records and owned arrays are values: the field holds its own
@@ -1672,7 +1650,7 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 // with the trapping C store semantics (error, never silent wrap).
 func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *object.Environment) object.Object {
 	seq := Eval(stmt.Target.Left, env)
-	if isError(seq) {
+	if isAbrupt(seq) {
 		return seq
 	}
 	// Record field store: p.x = v, pool[i].next.raw = v. The receiver
@@ -1687,18 +1665,18 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 			return newError("field '%s' not found in record", fieldName.Value)
 		}
 		value := Eval(stmt.Value, env)
-		if isError(value) {
+		if isAbrupt(value) {
 			return value
 		}
 		record.Fields[fieldName.Value] = copyValue(value)
 		return NULL
 	}
 	index := Eval(stmt.Target.Index, env)
-	if isError(index) {
+	if isAbrupt(index) {
 		return index
 	}
 	value := Eval(stmt.Value, env)
-	if isError(value) {
+	if isAbrupt(value) {
 		return value
 	}
 	idx, ok := index.(*object.Integer)
@@ -1712,7 +1690,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if idx.Value < 0 || idx.Value >= int64(view.Len) {
 			return newError("span index out of bounds: %d (length: %d)", idx.Value, view.Len)
 		}
-		view.Array.Elements[view.Start+int(idx.Value)] = value
+		view.Array.Elements[view.Start+int(idx.Value)] = copyValue(value)
 		return NULL
 	}
 	array, ok := seq.(*object.Array)
@@ -1722,7 +1700,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if idx.Value < 0 || idx.Value >= int64(len(array.Elements)) {
 		return newError("array index out of bounds: %d (length: %d)", idx.Value, len(array.Elements))
 	}
-	array.Elements[idx.Value] = value
+	array.Elements[idx.Value] = copyValue(value)
 	return NULL
 }
 
@@ -1748,7 +1726,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 
 	// Not an ADT constructor, evaluate as normal index expression
 	left := Eval(ie.Left, env)
-	if isError(left) {
+	if isAbrupt(left) {
 		return left
 	}
 
@@ -1790,7 +1768,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 
 	// Array indexing: array[index]
 	indexObj := Eval(ie.Index, env)
-	if isError(indexObj) {
+	if isAbrupt(indexObj) {
 		return indexObj
 	}
 
@@ -1830,7 +1808,7 @@ func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Obje
 
 	for _, elemExpr := range al.Elements {
 		elem := Eval(elemExpr, env)
-		if isError(elem) {
+		if isAbrupt(elem) {
 			return elem
 		}
 		elements = append(elements, copyValue(elem)) // nested aggregates are values
@@ -1866,7 +1844,7 @@ func evalRawAccessor(adtValue *object.ADTValue, env *object.Environment) object.
 func evalFieldLifting(adtValue *object.ADTValue, fieldName string, env *object.Environment) object.Object {
 	// Get the raw value first
 	rawValue := evalRawAccessor(adtValue, env)
-	if isError(rawValue) {
+	if isAbrupt(rawValue) {
 		return rawValue
 	}
 

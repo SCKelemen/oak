@@ -140,7 +140,7 @@ func (cg *CodeGenerator) naturalFieldRepresentation(name string, typeExpr ast.Ex
 func (cg *CodeGenerator) unionPayloadRepresentations(adt *ast.ADTType) ([]semir.RecordFieldRepresentation, bool) {
 	payloads := []semir.RecordFieldRepresentation{}
 	for _, variant := range adt.Variants {
-		if variant.Payload == nil {
+		if variant.Payload == nil || unitVariantPayload(variant) {
 			continue
 		}
 		rep, ok := cg.naturalFieldRepresentation(variant.Name.Value, variant.Payload)

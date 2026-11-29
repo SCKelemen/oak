@@ -141,23 +141,7 @@ func atomExpression(atom string) ast.Expression {
 // instantiation name. Array syntax ([4]u8, []u8, [*]u8) is not an
 // application: the template registry disambiguates, as in the checker.
 func (em *emitter) applicationName(expr ast.Expression) (string, bool) {
-	name, args, ok := flattenApplication(expr)
-	if !ok || len(args) == 0 {
-		return "", false
-	}
-	template, declared := em.adts[name]
-	if !declared || len(template.TypeParams) != len(args) {
-		return "", false
-	}
-	atoms := make([]string, 0, len(args))
-	for _, arg := range args {
-		atom, okAtom := em.atomOf(arg)
-		if !okAtom {
-			return "", false
-		}
-		atoms = append(atoms, atom)
-	}
-	return typechecker.Instantiation{ADT: name, Args: atoms}.MangledName(), true
+	return em.tc.ADTApplicationName(expr)
 }
 
 func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
@@ -178,51 +162,6 @@ func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 		return name, append(args, e.Index), true
 	}
 	return "", nil, false
-}
-
-// atomOf is the mangled spelling of one type argument.
-func (em *emitter) atomOf(expr ast.Expression) (string, bool) {
-	switch e := expr.(type) {
-	case *ast.Identifier:
-		if _, isPrimitive := primitiveLean[e.Value]; isPrimitive {
-			return e.Value, true
-		}
-		return normalizePrimitive(e.Value), e.Value != ""
-	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", e.Value), true
-	case *ast.IndexExpression:
-		return em.applicationName(e)
-	}
-	return "", false
-}
-
-// atomOfType is the mangled spelling of a checked type argument.
-func atomOfType(typ typechecker.Type) (string, bool) {
-	switch t := typ.(type) {
-	case *typechecker.PrimitiveType:
-		return normalizePrimitive(t.Name), true
-	case *typechecker.BoolType:
-		return "Bool", true
-	case *typechecker.ADTType:
-		return t.Name, true
-	case *typechecker.RecordType:
-		if t.Name != "" {
-			return t.Name, true
-		}
-	case *typechecker.ConstIntType:
-		return fmt.Sprintf("%d", t.Value), true
-	case *typechecker.GenericType:
-		atoms := make([]string, 0, len(t.TypeArgs))
-		for _, arg := range t.TypeArgs {
-			atom, ok := atomOfType(arg)
-			if !ok {
-				return "", false
-			}
-			atoms = append(atoms, atom)
-		}
-		return typechecker.Instantiation{ADT: t.Name, Args: atoms}.MangledName(), true
-	}
-	return "", false
 }
 
 // adtLeanName renders a known, non-template ADT as its Lean type name and
@@ -252,7 +191,7 @@ func (em *emitter) adtOfChecked(typ typechecker.Type) (string, bool) {
 			}
 			return "", false
 		}
-		mangled, ok := atomOfType(t)
+		mangled, ok := em.tc.ADTInstantiationName(t.Name, t.TypeArgs)
 		if !ok {
 			return "", false
 		}
@@ -266,7 +205,7 @@ func (em *emitter) adtOfChecked(typ typechecker.Type) (string, bool) {
 			}
 			return "", false
 		}
-		mangled, ok := atomOfType(&typechecker.GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs})
+		mangled, ok := em.tc.ADTInstantiationName(t.ADTName, t.TypeArgs)
 		if !ok {
 			return "", false
 		}
@@ -542,6 +481,57 @@ func (em *emitter) pattern(p ast.Pattern, typeName string) (string, error) {
 // needsDo reports whether a conditional arm must be emitted as a do-block:
 // it carries statements, or a call whose binding must not escape the arm.
 func (em *emitter) needsDo(body ast.Expression) bool {
+	return em.needsDoIn(body, false)
+}
+
+// A helper made solely of pure, total projection terms always
+// returns a value in the projection. Its bind can precede a Boolean operator
+// without changing either branch. Source bounds, shifts, and divisors are
+// checked separately before a Lean theorem is admitted (prove/lean_source.go).
+func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
+	if e == nil || depth == 0 {
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral, *ast.Boolean:
+		return true
+	case *ast.PrefixExpression:
+		return (x.Operator == "!" || x.Operator == "-" || x.Operator == "~") && em.totalScalarLeaf(x.Right, depth-1)
+	case *ast.InfixExpression:
+		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Right, depth-1)
+	case *ast.IndexExpression:
+		// Both field selection and the projection's getD produce a value.
+		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Index, depth-1)
+	case *ast.MatchExpression:
+		if !isBoolConditional(x) || len(x.Arms) != 2 || !em.totalScalarLeaf(x.Scrutinee, depth-1) {
+			return false
+		}
+		for _, arm := range x.Arms {
+			if !em.totalScalarLeaf(arm.Body, depth-1) {
+				return false
+			}
+		}
+		return true
+	case *ast.InvocationExpression:
+		id, ok := x.Function.(*ast.Identifier)
+		if !ok || len(x.Arguments) != 1 || em.functions[id.Value] != nil {
+			return false
+		}
+		switch id.Value {
+		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
+			return em.totalScalarLeaf(x.Arguments[0], depth-1)
+		}
+	case *ast.BlockExpression:
+		if x.Block != nil && len(x.Block.Statements) == 1 {
+			if stmt, ok := x.Block.Statements[0].(*ast.ExpressionStatement); ok {
+				return em.totalScalarLeaf(stmt.Expression, depth-1)
+			}
+		}
+	}
+	return false
+}
+
+func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 	needs := false
 	walkExpressions(body, func(e ast.Expression) {
 		switch x := e.(type) {
@@ -557,12 +547,15 @@ func (em *emitter) needsDo(body ast.Expression) bool {
 				needs = true
 			}
 		case *ast.InvocationExpression:
-			if _, routed := em.routes[em.fnKey][x]; routed {
-				needs = true
+			if route, routed := em.routes[em.fnKey][x]; routed {
+				fn := em.functions[route.target]
+				if !allowTotalScalar || fn == nil || !em.totalScalarLeaf(fn.Body, 32) {
+					needs = true
+				}
 				return
 			}
 			if callee, ok := x.Function.(*ast.Identifier); ok {
-				if _, user := em.functions[callee.Value]; user {
+				if fn := em.functions[callee.Value]; fn != nil && !(allowTotalScalar && em.totalScalarLeaf(fn.Body, 32)) {
 					needs = true
 				}
 			}

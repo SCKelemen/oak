@@ -313,7 +313,8 @@ type Environment struct {
 	// arithmeticWidths, when set, reports the checker's recorded fixed-width
 	// result type of an arithmetic or negation token, so the interpreter
 	// wraps exactly as compiled code does. Inherited through enclosures.
-	arithmeticWidths func(token.Token) (string, bool)
+	arithmeticWidths  func(token.Token) (string, bool)
+	variantResolution func(*ast.VariantExpression) (string, string, bool)
 }
 
 func NewEnvironment() *Environment {
@@ -334,6 +335,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	env.outer = outer
 	if outer != nil {
 		env.arithmeticWidths = outer.arithmeticWidths
+		env.variantResolution = outer.variantResolution
 	}
 	return env
 }
@@ -713,6 +715,38 @@ func (kind ObjectKind) String() string {
 // untyped 64-bit integers.
 func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool)) {
 	e.arithmeticWidths = oracle
+}
+
+// SetCheckedTypes installs the source checker's arithmetic and constructor
+// decisions. Enclosed scopes carry these read-only queries into calls.
+func (e *Environment) SetCheckedTypes(checker interface {
+	ArithmeticType(token.Token) (string, bool)
+	VariantResolution(*ast.VariantExpression) (string, bool)
+}) {
+	e.arithmeticWidths = checker.ArithmeticType
+	if generics, ok := checker.(interface {
+		VariantNames(*ast.VariantExpression) (string, string, bool)
+	}); ok {
+		e.variantResolution = generics.VariantNames
+	} else {
+		e.variantResolution = func(expr *ast.VariantExpression) (string, string, bool) {
+			name, ok := checker.VariantResolution(expr)
+			return name, "", ok
+		}
+	}
+}
+
+func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {
+	if e.variantResolution == nil {
+		return "", false
+	}
+	symbol, declaration, ok := e.variantResolution(expr)
+	if ok && declaration != "" {
+		if _, concrete := e.GetADTType(symbol); !concrete {
+			return declaration, true
+		}
+	}
+	return symbol, ok
 }
 
 // ArithmeticWidth reports the recorded fixed-width type of a token, if an
