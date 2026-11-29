@@ -53,6 +53,53 @@ int main(void) {
   return 0;
 }
 `
+	checkDarwinIndexObjects(t, source, harness)
+}
+
+func TestDarwinNegativeIndexInLongSpan(t *testing.T) {
+	requireDarwinArm64Host(t)
+	const source = `
+pub read: (v: []u8, i: i32): u8 = v[i]
+pub write: (v: [*]u8, i: i32): () { v[i] = 42 }
+`
+	// Reserve the advertised extent. Only the first and last pages need
+	// physical storage. Interpreting -2 as a u32 would hit a mapped byte.
+	const harness = `
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <signal.h>
+#include <stdint.h>
+typedef struct { uint8_t *base; uint32_t len; } Span;
+extern uint8_t oak_read(Span, int32_t);
+extern void oak_write(Span, int32_t);
+static void trapped(int sig) { (void)sig; _exit(47); }
+int main(void) {
+  uint8_t *data = mmap(0, UINT32_MAX, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0);
+  if (data == MAP_FAILED) return 1;
+  Span v = { data, UINT32_MAX };
+  data[UINT32_MAX - 1] = 7;
+  oak_write(v, 0);
+  if (oak_read(v, 0) != 42) return 2;
+  for (int write = 0; write < 2; write++) {
+    pid_t child = fork();
+    if (child < 0) return 3;
+    if (child == 0) {
+      signal(SIGTRAP, trapped); signal(SIGILL, trapped);
+      if (write) oak_write(v, -2); else (void)oak_read(v, -2);
+      _exit(0);
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 47) return 4;
+  }
+  return 0;
+}
+`
+	checkDarwinIndexObjects(t, source, harness)
+}
+
+func checkDarwinIndexObjects(t *testing.T, source, harness string) {
+	t.Helper()
 	comp := New().WithSource("trap_order.oak", source)
 	dir := t.TempDir()
 	c, err := comp.EmitC().Get()
@@ -77,7 +124,7 @@ int main(void) {
 				t.Fatalf("linking: %v\n%s", err, out)
 			}
 			if out, err := exec.Command(exe).CombinedOutput(); err != nil {
-				t.Fatalf("observing trap order: %v\n%s", err, out)
+				t.Fatalf("running the index harness: %v\n%s", err, out)
 			}
 		})
 	}
