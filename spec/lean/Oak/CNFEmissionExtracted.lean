@@ -99,9 +99,13 @@ def STATE_CLAUSE_COUNT : UInt32 := (5 : UInt32)
 
 def STATE_CREATED : UInt32 := (6 : UInt32)
 
+def STATE_CNF_MASK : UInt32 := (10 : UInt32)
+
 def REPLAY_WORDS : UInt32 := (32768 : UInt32)
 
 def CNF_ITE_KEY : UInt32 := (2147483648 : UInt32)
+
+def CNF_INITIAL_SLOTS : UInt32 := (8192 : UInt32)
 
 def CNF_CLAUSE : UInt32 := (0 : UInt32)
 
@@ -308,6 +312,65 @@ def cnf_node (l : Layout) (mem : Array UInt32) (key : UInt32) (a : UInt32) (b : 
   let (mem, h, found, remaining) ← cnf_node.loop1 l mem key a b h found remaining fuel
   pure (found, mem)
 
+def exceeded (l : Layout) (mem : Array UInt32) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  pure (((mem.getD (l.state_at + STATE_EXCEEDED).toNat (0 : UInt32)) != (0 : UInt32)), mem)
+
+def cnf_grow_table.loop1 (l : Layout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i <= l.umask)) then do
+      let mem := mem.setIfInBounds (l.unique_at + i).toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      cnf_grow_table.loop1 l mem i fuel
+    else pure (mem, i)
+
+def cnf_grow_table.loop2 (l : Layout) (mem : Array UInt32) (count : UInt32) (n : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let (r1, mem) ← exceeded l mem fuel
+    if ((decide (n < count)) && (!r1)) then do
+      let key : UInt32 := (mem.getD (l.var_at + n).toNat (0 : UInt32))
+      let a : UInt32 := (mem.getD (l.low_at + n).toNat (0 : UInt32))
+      let b : UInt32 := (mem.getD (l.high_at + n).toNat (0 : UInt32))
+      let (r2, mem) ← cnf_node l mem key a b fuel
+      let mem ← (if (r2 != n) then (do
+          let mem := mem.setIfInBounds (l.state_at + STATE_EXCEEDED).toNat (1 : UInt32)
+          pure mem)
+        else (do
+          pure mem))
+      let n := (n + (1 : UInt32))
+      cnf_grow_table.loop2 l mem count n fuel
+    else pure (mem, n)
+
+def cnf_grow_table (l : Layout) (mem : Array UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let count : UInt32 := (mem.getD (l.state_at + STATE_COUNT).toNat (0 : UInt32))
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← cnf_grow_table.loop1 l mem i fuel
+  let mem := mem.setIfInBounds (l.state_at + STATE_COUNT).toNat (1 : UInt32)
+  let n : UInt32 := (1 : UInt32)
+  let (mem, n) ← cnf_grow_table.loop2 l mem count n fuel
+  pure ((), mem)
+
+def cnf_intern (l : Layout) (mem : Array UInt32) (key : UInt32) (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, mem) ← (
+    if (decide (l.umask < CNF_INITIAL_SLOTS)) then (do
+      let (r2, mem) ← cnf_node l mem key a b fuel
+      pure (r2, mem))
+    else (do
+      let table : Layout := l
+      let table := { table with umask := (mem.getD (l.state_at + STATE_CNF_MASK).toNat (0 : UInt32)) }
+      let (r3, mem) ← cnf_node table mem key a b fuel
+      let n : UInt32 := r3
+      let (mem, table) ← (if (((decide (table.umask < l.umask)) && (n == (table.umask >>> (1 : UInt32)))) && ((mem.getD (l.state_at + STATE_CREATED).toNat (0 : UInt32)) == (1 : UInt32))) then (do
+          let table := { table with umask := ((table.umask * (2 : UInt32)) + (1 : UInt32)) }
+          let mem := mem.setIfInBounds (l.state_at + STATE_CNF_MASK).toNat table.umask
+          let (r4, mem) ← cnf_grow_table table mem fuel
+          pure (mem, table))
+        else (do
+          pure (mem, table)))
+      pure (n, mem)))
+  pure (r1, mem)
+
 def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
 
@@ -320,7 +383,7 @@ def cnf_apply (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : 
     else (do
       let cx : UInt32 := (if (decide (x > y)) then y else x)
       let cy : UInt32 := (if (decide (x > y)) then x else y)
-      let (r3, mem) ← cnf_node l mem op cx cy fuel
+      let (r3, mem) ← cnf_intern l mem op cx cy fuel
       let n : UInt32 := r3
       let (r4, mem) ← (
         if (n == NONE) then (do
@@ -377,7 +440,7 @@ def cnf_ite (l : Layout) (mem : Array UInt32) (c : UInt32) (t : UInt32) (e : UIn
                                       let (r13, mem) ← cnf_apply l mem OP_AND c t fuel
                                       pure (r13, mem))
                                     else (do
-                                      let (r14, mem) ← cnf_node l mem (CNF_ITE_KEY ||| c) t e fuel
+                                      let (r14, mem) ← cnf_intern l mem (CNF_ITE_KEY ||| c) t e fuel
                                       let n : UInt32 := r14
                                       let (r15, mem) ← (
                                         if (n == NONE) then (do

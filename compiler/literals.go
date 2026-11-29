@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -158,9 +159,21 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	}
 	var patterns []byte
 	starts := []int{0}
+	var pairs [256]byte
+	longest := 0
 	for _, lit := range lits {
 		patterns = append(patterns, lit...)
 		starts = append(starts, len(patterns))
+		longest = max(longest, len(lit))
+		for i := 1; i < len(lit); i++ {
+			pairs[lit[i]] |= 1 << (lit[i-1] & 7)
+		}
+	}
+	// This table is private to the projection. Leave user declarations
+	// with the same spelling available to the program.
+	pairsName := prefix + "_literal_pairs"
+	for declared[pairsName] {
+		pairsName += "_"
 	}
 	tables := literalsTables(lits)
 	var src strings.Builder
@@ -169,28 +182,27 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 		pub = "pub "
 	}
 	write := func(format string, args ...interface{}) { src.WriteString(fmt.Sprintf(format, args...)) }
-	write("%s_literal_bytes: [%d]u8 = [", prefix, len(patterns))
-	for i, b := range patterns {
-		if i > 0 {
-			write(", ")
+	writeBytes := func(name string, data []byte) {
+		write("%s: [%d]u8 = [", name, len(data))
+		for i, b := range data {
+			if i > 0 {
+				src.WriteString(", ")
+			}
+			src.WriteString(strconv.Itoa(int(b)))
 		}
-		write("u8(%d)", b)
+		write("]\n")
 	}
-	write("]\n%s_literal_starts: [%d]u32 = [", prefix, len(starts))
+	writeBytes(prefix+"_literal_bytes", patterns)
+	write("%s_literal_starts: [%d]u32 = [", prefix, len(starts))
 	for i, s := range starts {
 		if i > 0 {
-			write(", ")
+			src.WriteString(", ")
 		}
-		write("u32(%d)", s)
-	}
-	write("]\n%s_literal_tables: [%d]u8 = [", prefix, len(tables))
-	for i, b := range tables {
-		if i > 0 {
-			write(", ")
-		}
-		write("u8(%d)", b)
+		src.WriteString(strconv.Itoa(s))
 	}
 	write("]\n")
+	writeBytes(prefix+"_literal_tables", tables)
+	writeBytes(pairsName, pairs[:])
 	set := fmt.Sprintf("view(&%s_literal_bytes), view(&%s_literal_starts), u32(%d)", prefix, prefix, len(lits))
 	write("%s%s_count: (bytes: []u8): u32 = %scount(bytes, %s, view(&%s_literal_tables))\n", pub, prefix, literalsKernelPrefix, set, prefix)
 	write("%s%s_find: (bytes: []u8, start: u32): u32 = %sfind_from(bytes, start, %s, view(&%s_literal_tables))\n", pub, prefix, literalsKernelPrefix, set, prefix)
@@ -203,7 +215,8 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	// Streaming: name_carry() is the empty state, name_feed counts the
 	// occurrences ending in one more chunk (stdlib/literals.oak feed).
 	write("%s%s_carry: (): %sCarry = %scarry()\n", pub, prefix, literalsKernelTypePrefix, literalsKernelPrefix)
-	write("%s%s_feed: (c: [*]%sCarry, bytes: []u8): u32 = %sfeed(c, bytes, %s, view(&%s_literal_tables))\n", pub, prefix, literalsKernelTypePrefix, literalsKernelPrefix, set, prefix)
+	possible := fmt.Sprintf("%sboundary_possible(c, bytes, view(&%s))", literalsKernelPrefix, pairsName)
+	write("%s%s_feed: (c: [*]%sCarry, bytes: []u8): u32 = %sfeed_prepared(c, bytes, %s, view(&%s_literal_tables), u32(%d), %s)\n", pub, prefix, literalsKernelTypePrefix, literalsKernelPrefix, set, prefix, longest-1, possible)
 	statements, err := parseGeneratedOak(src.String(), helperContext(decl.Name.Token.SemanticContext, name+"Literals"))
 	if err != nil {
 		report(CodeLiteralsShape, decl.Name, "literals %s: %v", name, err)

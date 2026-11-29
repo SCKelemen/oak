@@ -275,4 +275,123 @@ theorem fresh_edge (n cap : UInt32) (positive : 1 ≤ n) (room : n < cap)
   simp at *
   omega
 
+
+-- A doubled power-of-two prefix fits its reserved table without UInt32 wrap.
+theorem double_prefix (mask : UInt32) (k limit : Nat) (smaller : k < limit)
+    (shape : mask.toNat + 1 = 2 ^ k) (fits : 2 ^ limit ≤ 2 ^ 32) :
+    (mask * 2 + 1).toNat + 1 = 2 ^ (k + 1) ∧
+    mask.toNat < (mask * 2 + 1).toNat ∧ (mask * 2 + 1).toNat < 2 ^ limit := by
+  have room : 2 ^ (k + 1) ≤ 2 ^ limit := Nat.pow_le_pow_right (by decide) smaller
+  rw [Nat.pow_succ] at room ⊢
+  change 2 ^ limit ≤ 4294967296 at fits
+  simp only [UInt32.toNat_add, UInt32.toNat_mul, UInt32.reduceToNat]
+  omega
+
+-- A key reinserted at its previous index advances to the next saved node.
+theorem reindex_same (l : Layout) (mem after : Array UInt32) (count n : UInt32)
+    (fuel : Nat) (more : n < count)
+    (ready : mem.getD (l.state_at + STATE_EXCEEDED).toNat 0 = 0)
+    (inserted : cnf_node l mem (mem.getD (l.var_at + n).toNat 0)
+      (mem.getD (l.low_at + n).toNat 0) (mem.getD (l.high_at + n).toNat 0) fuel =
+      some (n, after)) :
+    cnf_grow_table.loop2 l mem count n (fuel + 1) =
+      cnf_grow_table.loop2 l after count (n + 1) fuel := by
+  simp only [cnf_grow_table.loop2, exceeded, more, ready, inserted, decide_true,
+    bne_self_eq_false, Bool.not_false, Bool.true_and, if_true, if_false,
+    Bind.bind, Option.bind, Option.pure_def, Bool.false_eq_true, reduceCtorEq]
+
+-- A different returned index sets the exceeded flag and stops the replay.
+theorem reindex_mismatch (l : Layout) (mem after : Array UInt32) (count n found : UInt32)
+    (fuel : Nat) (more : n < count) (different : found ≠ n)
+    (ready : mem.getD (l.state_at + STATE_EXCEEDED).toNat 0 = 0)
+    (inBounds : (l.state_at + STATE_EXCEEDED).toNat < after.size)
+    (inserted : cnf_node l mem (mem.getD (l.var_at + n).toNat 0)
+      (mem.getD (l.low_at + n).toNat 0) (mem.getD (l.high_at + n).toNat 0) (fuel + 1) =
+      some (found, after)) :
+    cnf_grow_table.loop2 l mem count n (fuel + 2) =
+      some (after.setIfInBounds (l.state_at + STATE_EXCEEDED).toNat 1, n + 1) := by
+  simp only [cnf_grow_table.loop2, exceeded, more, ready, inserted, decide_true,
+    bne_self_eq_false, bne_iff_ne, Bool.not_false, Bool.true_and, Bool.and_false,
+    if_true, if_false, if_pos different, Oak.LRATChecker.array_getD_set_self _ _ _ _ inBounds,
+    Bind.bind, Option.bind, Option.pure_def, reduceCtorEq]
+  simp
+
+
+
+private theorem probe_preserves_size (l : Layout) (mem after : Array UInt32)
+    (key a b h found remaining h' found' remaining' : UInt32) (fuel : Nat)
+    (run : cnf_node.loop1 l mem key a b h found remaining fuel =
+      some (after, h', found', remaining')) : after.size = mem.size := by
+  induction fuel generalizing mem h found remaining with
+  | zero => simp [cnf_node.loop1] at run
+  | succ fuel ih =>
+    simp only [cnf_node.loop1] at run
+    split at run
+    · repeat' split at run
+      all_goals simp only [Option.pure_def, Bind.bind, Option.bind] at run
+      all_goals simpa only [Array.size_setIfInBounds] using ih _ _ _ _ run
+    · cases run; rfl
+
+private theorem node_preserves_size (l : Layout) (mem after : Array UInt32)
+    (key a b n : UInt32) (fuel : Nat) (run : cnf_node l mem key a b fuel = some (n, after)) :
+    after.size = mem.size := by
+  simp only [cnf_node, hash3, Option.pure_def, Bind.bind, Option.bind] at run
+  split at run
+  · contradiction
+  · rename_i value lookup
+    obtain ⟨out, h, found, remaining⟩ := value
+    cases run
+    simpa only [Array.size_setIfInBounds] using
+      probe_preserves_size _ _ _ _ _ _ _ _ _ _ _ _ _ lookup
+
+/-- Every lookup during an accepted rebuild returned the saved node number. -/
+inductive Reindexed (l : Layout) (count : UInt32) :
+    UInt32 → Array UInt32 → UInt32 → Array UInt32 → Prop where
+  | done (n mem) (finished : ¬ n < count) : Reindexed l count n mem n mem
+  | step (n mem next stop after fuel)
+      (inserted : cnf_node l mem (mem.getD (l.var_at + n).toNat 0)
+        (mem.getD (l.low_at + n).toNat 0) (mem.getD (l.high_at + n).toNat 0) fuel =
+        some (n, next))
+      (rest : Reindexed l count (n + 1) next stop after) : Reindexed l count n mem stop after
+
+theorem reindex_accepted (l : Layout) (mem after : Array UInt32) (count n stop : UInt32)
+    (fuel : Nat) (bound : (l.state_at + STATE_EXCEEDED).toNat < mem.size)
+    (run : cnf_grow_table.loop2 l mem count n fuel = some (after, stop))
+    (accepted : after.getD (l.state_at + STATE_EXCEEDED).toNat 0 = 0) :
+    Reindexed l count n mem stop after := by
+  induction fuel generalizing mem n with
+  | zero => simp [cnf_grow_table.loop2] at run
+  | succ fuel ih =>
+    by_cases more : n < count
+    · by_cases ready : mem.getD (l.state_at + STATE_EXCEEDED).toNat 0 = 0
+      · cases h : cnf_node l mem (mem.getD (l.var_at + n).toNat 0)
+          (mem.getD (l.low_at + n).toNat 0) (mem.getD (l.high_at + n).toNat 0) fuel with
+        | none =>
+          simp only [cnf_grow_table.loop2, exceeded, more, ready, h, decide_true, bne_self_eq_false,
+            Bool.not_false, Bool.true_and, if_true, Option.pure_def, Bind.bind, Option.bind] at run
+          contradiction
+        | some pair =>
+          obtain ⟨found, next⟩ := pair
+          have room := (node_preserves_size _ _ _ _ _ _ _ _ h) ▸ bound
+          by_cases same : found = n
+          · subst found
+            rw [reindex_same _ _ _ _ _ _ more ready h] at run
+            exact .step n mem next stop after fuel h (ih next (n + 1) room run)
+          · cases fuel with
+            | zero => simp [cnf_node, cnf_node.loop1, hash3] at h
+            | succ fuel =>
+              rw [reindex_mismatch _ _ _ _ _ _ _ more same ready room h] at run
+              cases run
+              rw [Oak.LRATChecker.array_getD_set_self _ _ _ _ room] at accepted
+              contradiction
+      · have bad : (mem.getD (l.state_at + STATE_EXCEEDED).toNat 0 != 0) = true := bne_iff_ne.mpr ready
+        simp only [cnf_grow_table.loop2, exceeded, bad, more, decide_true, Bool.not_true,
+          Bool.and_false, Bool.false_eq_true, if_false, Option.pure_def, Bind.bind, Option.bind] at run
+        cases run
+        contradiction
+    · simp only [cnf_grow_table.loop2, exceeded, more, decide_false, Bool.false_and,
+        Bool.false_eq_true, if_false, Option.pure_def, Bind.bind, Option.bind] at run
+      cases run
+      exact .done _ _ more
+
 end Oak.CNFNodes

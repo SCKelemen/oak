@@ -1,0 +1,136 @@
+package main
+
+import(testing)
+import("bufio")
+import("bytes")
+import("stream")
+
+unused_sink: (src: []u8): stream.Transfer {
+  test_check(false, u32(460))
+  stream.stalled()
+}
+
+fail_after_a: (src: []u8): stream.Transfer {
+  test_check(bytes.equal(src, str_bytes("abcd")), u32(461))
+  stream.failed(u32(1), i32(-17))
+}
+
+accept_bcd: (src: []u8): stream.Transfer {
+  test_check(bytes.equal(src, str_bytes("bcd")), u32(462))
+  stream.ready(len(src))
+}
+
+end_after_ef: (src: []u8): stream.Transfer {
+  test_check(bytes.equal(src, str_bytes("ef")), u32(463))
+  stream.ended(len(src))
+}
+
+TestBufioWriterRetry: (): () {
+  w: [1]bufio.Writer[4]
+  t: stream.Transfer = bufio.write(span(&w), unused_sink, str_bytes("ab"))
+  test_check(t.count == u32(2) && stream.is_ready(t.status), u32(464))
+  // Two bytes of the new input were staged, then one older byte reached the sink.
+  t = bufio.write(span(&w), fail_after_a, str_bytes("cdef"))
+  test_check(t.status ? | .Failed => t.count == u32(2) && t.cause == i32(-17) | _ => false, u32(465))
+  t = bufio.write(span(&w), accept_bcd, str_bytes("ef"))
+  test_check(t.count == u32(2) && stream.is_ready(t.status), u32(466))
+  t = bufio.flush(span(&w), end_after_ef)
+  test_check(t.status ? | .End => t.count == u32(2) | _ => false, u32(467))
+  t = bufio.flush(span(&w), unused_sink)
+  test_check(t.count == u32(0) && stream.is_ready(t.status), u32(468))
+}
+
+direct_stop: (src: []u8): stream.Transfer {
+  bytes.equal(src, str_bytes("abcde")) ? { return stream.ready(u32(1)) }
+  test_check(bytes.equal(src, str_bytes("bcde")), u32(469))
+  stream.blocked(u32(2))
+}
+
+short_direct: (src: []u8): stream.Transfer {
+  test_check(bytes.equal(src, str_bytes("abcde")), u32(470))
+  stream.ready(u32(3))
+}
+
+sink_overcount: (src: []u8): stream.Transfer = stream.ready(len(src) + u32(1))
+sink_zero: (src: []u8): stream.Transfer = stream.ready(u32(0))
+
+accept_de: (src: []u8): stream.Transfer {
+  test_check(bytes.equal(src, str_bytes("de")), u32(471))
+  stream.ready(len(src))
+}
+
+TestBufioWriterDirect: (): () {
+  w: [1]bufio.Writer[2]
+  t: stream.Transfer = bufio.write(span(&w), unused_sink, str_bytes(""))
+  test_check(t.count == u32(0) && stream.is_ready(t.status), u32(472))
+  t = bufio.write(span(&w), direct_stop, str_bytes("abcde"))
+  test_check(t.status ? | .Blocked => t.count == u32(3) | _ => false, u32(473))
+  t = bufio.flush(span(&w), unused_sink)
+  test_check(t.count == u32(0) && stream.is_ready(t.status), u32(474))
+  t = bufio.write(span(&w), sink_overcount, str_bytes("abcde"))
+  test_check(t.status ? | .Failed => t.count == u32(0) && t.cause == i32(0) | _ => false, u32(475))
+  // Three bytes go directly to the sink. The last two fit exactly and wait for flush.
+  t = bufio.write(span(&w), short_direct, str_bytes("abcde"))
+  test_check(t.count == u32(5) && stream.is_ready(t.status), u32(476))
+  t = bufio.flush(span(&w), sink_overcount)
+  test_check(t.status ? | .Failed => t.count == u32(0) && t.cause == i32(0) | _ => false, u32(477))
+  t = bufio.flush(span(&w), sink_zero)
+  test_check(t.status ? | .Stalled => t.count == u32(0) | _ => false, u32(478))
+  t = bufio.flush(span(&w), accept_de)
+  test_check(t.count == u32(2) && stream.is_ready(t.status), u32(479))
+}
+
+// Each choice sets an input fragment size and a sink quota/status. After the
+// schedule ends, the sink drains everything. At every step its committed prefix
+// and the actual queued bytes together must equal the accepted input prefix.
+writer_agrees: (src: []u8, tape: []u8): Bool {
+  w: [1]bufio.Writer[7]
+  accepted: u32 = 0
+  delivered: u32 = 0
+  tail: u32 = 0
+  step: u32 = 0
+  while delivered < len(src) {
+    pick: u32 = step < len(tape) ? u32(tape[step]) | u32(255)
+    step = step + u32(1)
+    limit: u32 = len(src) - accepted
+    width: u32 = u32(1) + pick % u32(11)
+    offer: u32 = width < limit ? width | limit
+    room: u32 = u32(7) - tail
+    copied: u32 = bufio.stage(span(&w), src[accepted:accepted + offer])
+    copied != (offer < room ? offer | room) ? { return false }
+    tail = tail + copied
+    accepted = accepted + copied
+    !bytes.equal(bufio.pending_bytes(span(&w)), src[delivered:accepted]) ? { return false }
+    held: u32 = accepted - delivered
+    quota: u32 = pick / u32(8)
+    n: u32 = quota < held ? quota | held
+    outcome: u32 = pick % u32(5)
+    t: stream.Transfer = outcome == u32(0) ? stream.ready(n) |
+      outcome == u32(1) ? stream.blocked(n) | outcome == u32(2) ? stream.failed(n, i32(-11)) |
+      outcome == u32(3) ? stream.canceled(n) | stream.ended(n)
+    reply: stream.Transfer = bufio.acknowledge(span(&w), t)
+    reply.count != n || reply.cause != t.cause ? { return false }
+    status_ok: Bool = reply.status ? | .Ready => outcome == u32(0) && n > u32(0)
+      | .Stalled => outcome == u32(0) && n == u32(0)
+      | .Blocked => outcome == u32(1) | .Failed => outcome == u32(2)
+      | .Canceled => outcome == u32(3) | .End => outcome == u32(4)
+    !status_ok ? { return false }
+    delivered = delivered + n
+    delivered == accepted ? { tail = u32(0) }
+    !bytes.equal(bufio.pending_bytes(span(&w)), src[delivered:accepted]) ? { return false }
+  }
+  accepted == len(src) && len(bufio.pending_bytes(span(&w))) == u32(0)
+}
+
+PropertyBufioWriter: (src: []u8): () {
+  test_check(writer_agrees(src, str_bytes("")), u32(480))
+}
+
+SimBufioWriterStops: (tape: []u8): () {
+  test_check(writer_agrees(str_bytes("first\x00record\nsecond record\r\nthird"), tape), u32(481))
+}
+
+FuzzBufioWriter: (data: []u8): () {
+  mid: u32 = len(data) / u32(2)
+  test_check(writer_agrees(data[mid:len(data)], data[u32(0):mid]), u32(482))
+}

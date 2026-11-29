@@ -1,7 +1,9 @@
 package prove
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -30,7 +32,6 @@ import (
 // reading for TLC.
 
 type liveState struct {
-	key   string
 	state object.Object
 	data  object.Object // nil for a machine without data
 }
@@ -42,9 +43,11 @@ type liveEdge struct {
 }
 
 type liveGraph struct {
-	states []liveState
-	edges  [][]liveEdge
-	index  map[string]int
+	states   []liveState
+	edges    [][]liveEdge
+	index    map[string]int
+	keyBuf   []byte
+	namesBuf []string
 }
 
 // protocolLiveness reports one row per `eventually` entry of every
@@ -194,33 +197,119 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 	if reason != "" {
 		return nil, "steps: " + reason
 	}
-	call := func(fn object.Object, args ...object.Object) (object.Object, string) {
+	stepVariants := make([]string, len(steps))
+	for i, step := range steps {
+		if adt, isADT := step.(*object.ADTValue); isADT {
+			stepVariants[i] = adt.Variant
+		}
+	}
+	// Pre-filter candidate step indices by source control state using the
+	// protocol's transition table so impossible (state, step) pairs never invoke
+	// the interpreter, while preserving the exact original step order.
+	var allowedByState map[string][]int
+	if len(decl.Transitions) > 0 {
+		allowedVariants := make(map[string]map[string]bool)
+		for _, t := range decl.Transitions {
+			if t.From == nil || t.Name == nil {
+				continue
+			}
+			from := t.From.Value
+			if allowedVariants[from] == nil {
+				allowedVariants[from] = make(map[string]bool)
+			}
+			allowedVariants[from][stepVariant(t.Name.Value)] = true
+		}
+		allowedByState = make(map[string][]int, len(allowedVariants))
+		for from, variants := range allowedVariants {
+			var list []int
+			for i, v := range stepVariants {
+				if variants[strings.TrimPrefix(v, ".")] {
+					list = append(list, i)
+				}
+			}
+			allowedByState[from] = list
+		}
+	}
+	allStepIndices := make([]int, len(steps))
+	for i := range steps {
+		allStepIndices[i] = i
+	}
+	call := func(fn object.Object, args []object.Object) (object.Object, string) {
 		outcome := evaluator.Apply(fn, args)
 		if e, isErr := outcome.(*object.Error); isErr {
 			return nil, "evaluation failed: " + e.Message
 		}
 		return outcome, ""
 	}
-	graph := &liveGraph{index: map[string]int{}}
-	s0, reason := call(initialFn)
+	callNoCopy := func(fn object.Object, args []object.Object) (object.Object, string) {
+		outcome := evaluator.ApplyNoCopy(fn, args)
+		if e, isErr := outcome.(*object.Error); isErr {
+			return nil, "evaluation failed: " + e.Message
+		}
+		return outcome, ""
+	}
+	// legalFn reads data and step by value without mutating them; verify
+	// statically once so disabled steps skip both deepCopy and copyValue.
+	legalReadOnly := !functionMutatesParam(legalFn, 0) && !functionMutatesParam(legalFn, 1) && (!withData || !functionMutatesParam(legalFn, 2))
+	// Because exploreProtocol invokes nextFn only after legalFn returned true
+	// for the exact same (state, data, step), skip the redundant leading
+	// assert(prefix_legal(...)) inside the projected nextFn, and when nextFn
+	// has the standard `oak_record = data[0]; ...; data[0] = oak_record; oak_result`
+	// shape, capture `oak_record` directly instead of making a second write-back copy.
+	fastNextFn, capturedLocal := prepareFastNextFn(nextFn, prefix+"_legal", withData)
+	nextMutatesInPlace := withData && capturedLocal == "" && nextFnMutatesSpanElement(fastNextFn, 1)
+	nextStepReadOnly := !functionMutatesParam(fastNextFn, 0) && ((withData && !functionMutatesParam(fastNextFn, 2)) || (!withData && !functionMutatesParam(fastNextFn, 1)))
+
+	graph := &liveGraph{
+		index:  make(map[string]int, 64),
+		keyBuf: make([]byte, 0, 128),
+	}
+	s0, reason := call(initialFn, nil)
 	if reason != "" {
 		return nil, reason
 	}
 	var d0 object.Object
 	if withData {
-		if d0, reason = call(initialDataFn); reason != "" {
+		if d0, reason = call(initialDataFn, nil); reason != "" {
 			return nil, reason
 		}
 	}
 	graph.add(s0, d0)
+
+	args2 := make([]object.Object, 2)
+	args3 := make([]object.Object, 3)
+	buffer := &object.Array{Elements: make([]object.Object, 1)}
+	span := &object.View{Array: buffer, Start: 0, Len: 1, Writable: true}
+
 	for at := 0; at < len(graph.states); at++ {
 		current := graph.states[at]
-		for _, step := range steps {
+		candidateSteps := allStepIndices
+		if allowedByState != nil {
+			if adt, isADT := current.state.(*object.ADTValue); isADT {
+				candidateSteps = allowedByState[strings.TrimPrefix(adt.Variant, ".")]
+			}
+		}
+		for _, si := range candidateSteps {
+			step := steps[si]
 			var legal object.Object
 			if withData {
-				legal, reason = call(legalFn, current.state, deepCopy(current.data), step)
+				args3[0] = current.state
+				args3[2] = step
+				if legalReadOnly {
+					args3[1] = current.data
+					legal, reason = callNoCopy(legalFn, args3)
+				} else {
+					args3[1] = deepCopy(current.data)
+					legal, reason = call(legalFn, args3)
+				}
 			} else {
-				legal, reason = call(legalFn, current.state, step)
+				args2[0] = current.state
+				args2[1] = step
+				if legalReadOnly {
+					legal, reason = callNoCopy(legalFn, args2)
+				} else {
+					legal, reason = call(legalFn, args2)
+				}
 			}
 			if reason != "" {
 				return nil, reason
@@ -230,39 +319,70 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 			}
 			var next, nextData object.Object
 			if withData {
-				buffer := &object.Array{Elements: []object.Object{deepCopy(current.data)}}
-				span := &object.View{Array: buffer, Start: 0, Len: 1, Writable: true}
-				if next, reason = call(nextFn, current.state, span, step); reason != "" {
+				if capturedLocal != "" && nextStepReadOnly {
+					buffer.Elements[0] = current.data
+					args3[0] = current.state
+					args3[1] = span
+					args3[2] = step
+					next, nextData = evaluator.ApplyNoCopyCapture(fastNextFn, args3, capturedLocal)
+					if e, isErr := next.(*object.Error); isErr {
+						return nil, "evaluation failed: " + e.Message
+					}
+					if nextData == nil {
+						return nil, "evaluation failed: missing captured protocol data"
+					}
+				} else {
+					if nextMutatesInPlace {
+						buffer.Elements[0] = deepCopy(current.data)
+					} else {
+						buffer.Elements[0] = current.data
+					}
+					args3[0] = current.state
+					args3[1] = span
+					args3[2] = step
+					if nextStepReadOnly {
+						next, reason = callNoCopy(fastNextFn, args3)
+					} else {
+						next, reason = call(fastNextFn, args3)
+					}
+					if reason != "" {
+						return nil, reason
+					}
+					nextData = buffer.Elements[0]
+				}
+			} else {
+				args2[0] = current.state
+				args2[1] = step
+				if nextStepReadOnly {
+					next, reason = callNoCopy(fastNextFn, args2)
+				} else {
+					next, reason = call(fastNextFn, args2)
+				}
+				if reason != "" {
 					return nil, reason
 				}
-				nextData = buffer.Elements[0]
-			} else if next, reason = call(nextFn, current.state, step); reason != "" {
-				return nil, reason
 			}
 			to := graph.add(next, nextData)
 			if len(graph.states) > cases {
 				return nil, fmt.Sprintf("more than %d reachable states (raise --cases)", cases)
 			}
-			variant := ""
-			if adt, isADT := step.(*object.ADTValue); isADT {
-				variant = adt.Variant
-			}
-			graph.edges[at] = append(graph.edges[at], liveEdge{step: variant, to: to, changes: to != at})
+			graph.edges[at] = append(graph.edges[at], liveEdge{step: stepVariants[si], to: to, changes: to != at})
 		}
 	}
 	return graph, ""
 }
 
 func (g *liveGraph) add(state, data object.Object) int {
-	key := canonicalKey(state)
+	g.keyBuf = encodeCanonicalKey(g.keyBuf[:0], state, &g.namesBuf)
 	if data != nil {
-		key += "|" + canonicalKey(data)
+		g.keyBuf = append(g.keyBuf, '|')
+		g.keyBuf = encodeCanonicalKey(g.keyBuf, data, &g.namesBuf)
 	}
-	if at, seen := g.index[key]; seen {
+	if at, seen := g.index[string(g.keyBuf)]; seen {
 		return at
 	}
-	g.index[key] = len(g.states)
-	g.states = append(g.states, liveState{key: key, state: state, data: data})
+	g.index[string(g.keyBuf)] = len(g.states)
+	g.states = append(g.states, liveState{state: state, data: data})
 	g.edges = append(g.edges, nil)
 	return len(g.states) - 1
 }
@@ -274,12 +394,25 @@ func (g *liveGraph) evaluate(env *object.Environment, predicate string) ([]bool,
 		return nil, fmt.Sprintf("the projection %s is not loaded", predicate)
 	}
 	out := make([]bool, len(g.states))
+	readOnly := !functionMutatesParam(fn, 1)
+	args1 := make([]object.Object, 1)
+	args2 := make([]object.Object, 2)
 	for i, st := range g.states {
-		args := []object.Object{st.state}
+		var res object.Object
 		if st.data != nil {
-			args = append(args, deepCopy(st.data))
+			args2[0] = st.state
+			if readOnly {
+				args2[1] = st.data
+				res = evaluator.ApplyNoCopy(fn, args2)
+			} else {
+				args2[1] = deepCopy(st.data)
+				res = evaluator.Apply(fn, args2)
+			}
+		} else {
+			args1[0] = st.state
+			res = evaluator.ApplyNoCopy(fn, args1)
 		}
-		switch v := evaluator.Apply(fn, args).(type) {
+		switch v := res.(type) {
 		case *object.Boolean:
 			out[i] = v.Value
 		case *object.Error:
@@ -473,6 +606,371 @@ func (g *liveGraph) describeSet(set []int) string {
 		parts = append(parts, g.describe(at))
 	}
 	return "{" + strings.Join(parts, "; ") + "}"
+}
+
+// encodeCanonicalKey appends an unambiguous, deterministic binary encoding
+// of value to dst, reusing namesBuf for sorted record field names so state
+// lookups allocate nothing.
+func encodeCanonicalKey(dst []byte, value object.Object, namesBuf *[]string) []byte {
+	switch v := value.(type) {
+	case nil:
+		return append(dst, 'N')
+	case *object.Boolean:
+		if v.Value {
+			return append(dst, 'T')
+		}
+		return append(dst, 'F')
+	case *object.Integer:
+		dst = append(dst, 'I')
+		return binary.LittleEndian.AppendUint64(dst, uint64(v.Value))
+	case *object.U128:
+		dst = append(dst, 'U')
+		dst = binary.LittleEndian.AppendUint64(dst, v.Hi)
+		return binary.LittleEndian.AppendUint64(dst, v.Lo)
+	case *object.Float:
+		dst = append(dst, 'D')
+		dst = binary.LittleEndian.AppendUint64(dst, math.Float64bits(v.Value))
+		return append(dst, byte(v.Bits))
+	case *object.String:
+		dst = append(dst, 'S')
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Value)))
+		return append(dst, v.Value...)
+	case *object.ADTValue:
+		if v.Value == nil {
+			dst = append(dst, 'v')
+			dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Variant)))
+			return append(dst, v.Variant...)
+		}
+		dst = append(dst, 'V')
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Variant)))
+		dst = append(dst, v.Variant...)
+		return encodeCanonicalKey(dst, v.Value, namesBuf)
+	case *object.Array:
+		dst = append(dst, '[')
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Elements)))
+		for _, element := range v.Elements {
+			dst = encodeCanonicalKey(dst, element, namesBuf)
+		}
+		return dst
+	case *object.Record:
+		dst = append(dst, '{')
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Fields)))
+		base := len(*namesBuf)
+		usedOrder := false
+		if len(v.Order) == len(v.Fields) {
+			usedOrder = true
+			for _, name := range v.Order {
+				if _, ok := v.Fields[name]; !ok {
+					usedOrder = false
+					*namesBuf = (*namesBuf)[:base]
+					break
+				}
+				*namesBuf = append(*namesBuf, name)
+			}
+			if usedOrder {
+				names := (*namesBuf)[base:]
+				sortStringsSmall(names)
+				for i := 1; i < len(names); i++ {
+					if names[i] == names[i-1] {
+						usedOrder = false
+						*namesBuf = (*namesBuf)[:base]
+						break
+					}
+				}
+			}
+		}
+		if !usedOrder {
+			for name := range v.Fields {
+				*namesBuf = append(*namesBuf, name)
+			}
+			sortStringsSmall((*namesBuf)[base:])
+		}
+		names := (*namesBuf)[base:]
+		for _, name := range names {
+			dst = binary.LittleEndian.AppendUint32(dst, uint32(len(name)))
+			dst = append(dst, name...)
+			dst = encodeCanonicalKey(dst, v.Fields[name], namesBuf)
+		}
+		*namesBuf = (*namesBuf)[:base]
+		return dst
+	}
+	s := value.Inspect()
+	dst = append(dst, '?')
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(len(s)))
+	return append(dst, s...)
+}
+
+func sortStringsSmall(s []string) {
+	if len(s) <= 16 {
+		for i := 1; i < len(s); i++ {
+			v := s[i]
+			j := i - 1
+			for j >= 0 && s[j] > v {
+				s[j+1] = s[j]
+				j--
+			}
+			s[j+1] = v
+		}
+		return
+	}
+	sort.Strings(s)
+}
+
+// functionMutatesParam conservatively reports whether fn may mutate its
+// parameter at paramIdx in place (through field/index assignment or span).
+// Calls to other functions snapshot arguments in evalExpressions, and variable
+// bindings / pattern bindings copy values, so only direct mutations or span
+// borrows of paramName can reach caller storage.
+func functionMutatesParam(fnObj object.Object, paramIdx int) bool {
+	fn, ok := fnObj.(*object.Function)
+	if !ok || fn.Body == nil || fn.Variadic || len(fn.Dispatch) > 0 {
+		return true
+	}
+	if paramIdx < 0 || paramIdx >= len(fn.Parameters) || fn.Parameters[paramIdx] == nil {
+		return false
+	}
+	return blockMutatesName(fn.Body, fn.Parameters[paramIdx].Value, false)
+}
+
+// nextFnMutatesSpanElement reports whether nextFn mutates an element through
+// its span parameter in place (e.g. data[0].x = v) rather than only replacing
+// the whole slot (data[0] = local_copy).
+func nextFnMutatesSpanElement(fnObj object.Object, paramIdx int) bool {
+	fn, ok := fnObj.(*object.Function)
+	if !ok || fn.Body == nil || fn.Variadic || len(fn.Dispatch) > 0 {
+		return true
+	}
+	if paramIdx < 0 || paramIdx >= len(fn.Parameters) || fn.Parameters[paramIdx] == nil {
+		return true
+	}
+	return blockMutatesName(fn.Body, fn.Parameters[paramIdx].Value, true)
+}
+
+func rootIdentName(expr ast.Expression) string {
+	for {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return e.Value
+		case *ast.IndexExpression:
+			expr = e.Left
+		case *ast.PrefixExpression:
+			expr = e.Right
+		default:
+			return ""
+		}
+	}
+}
+
+// isDirectSlotAssign reports whether target is `name[idx]` directly (replacing
+// the whole element in the span rather than mutating a nested field/array).
+func isDirectSlotAssign(target *ast.IndexExpression, name string) bool {
+	if target == nil || target.Dot {
+		return false
+	}
+	id, ok := target.Left.(*ast.Identifier)
+	return ok && id.Value == name
+}
+
+func blockMutatesName(block *ast.BlockStatement, name string, allowSlotReplace bool) bool {
+	if block == nil {
+		return false
+	}
+	for _, stmt := range block.Statements {
+		if stmtMutatesName(stmt, name, allowSlotReplace) {
+			return true
+		}
+	}
+	return false
+}
+
+func stmtMutatesName(stmt ast.Statement, name string, allowSlotReplace bool) bool {
+	if stmt == nil {
+		return false
+	}
+	switch s := stmt.(type) {
+	case *ast.ExpressionStatement:
+		return exprMutatesName(s.Expression, name, allowSlotReplace)
+	case *ast.VariableDeclaration:
+		return exprMutatesName(s.Value, name, allowSlotReplace)
+	case *ast.AssignmentStatement:
+		if s.Name != nil && s.Name.Value == name {
+			return true
+		}
+		return exprMutatesName(s.Value, name, allowSlotReplace)
+	case *ast.IndexAssignmentStatement:
+		if s.Target != nil && rootIdentName(s.Target) == name {
+			if !(allowSlotReplace && isDirectSlotAssign(s.Target, name)) {
+				return true
+			}
+		}
+		return exprMutatesName(s.Target, name, allowSlotReplace) || exprMutatesName(s.Value, name, allowSlotReplace)
+	case *ast.WhileStatement:
+		return exprMutatesName(s.Condition, name, allowSlotReplace) || blockMutatesName(s.Body, name, allowSlotReplace)
+	case *ast.IfStatement:
+		return exprMutatesName(s.Condition, name, allowSlotReplace) ||
+			blockMutatesName(s.Consequence, name, allowSlotReplace) ||
+			stmtMutatesName(s.Alternative, name, allowSlotReplace)
+	case *ast.BlockStatement:
+		return blockMutatesName(s, name, allowSlotReplace)
+	case *ast.BreakStatement:
+		return false
+	case *ast.ReturnStatement:
+		return exprMutatesName(s.Value, name, allowSlotReplace)
+	case *ast.UnsafeBlock:
+		return blockMutatesName(s.Body, name, allowSlotReplace)
+	default:
+		return true
+	}
+}
+
+func exprMutatesName(expr ast.Expression, name string, allowSlotReplace bool) bool {
+	if expr == nil {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.Identifier, *ast.FieldAccessorExpression:
+		return false
+	case *ast.PrefixExpression:
+		return exprMutatesName(e.Right, name, allowSlotReplace)
+	case *ast.InfixExpression:
+		return exprMutatesName(e.Left, name, allowSlotReplace) || exprMutatesName(e.Right, name, allowSlotReplace)
+	case *ast.IndexExpression:
+		return exprMutatesName(e.Left, name, allowSlotReplace) || exprMutatesName(e.Index, name, allowSlotReplace)
+	case *ast.SliceExpression:
+		return exprMutatesName(e.Seq, name, allowSlotReplace) || exprMutatesName(e.Low, name, allowSlotReplace) || exprMutatesName(e.High, name, allowSlotReplace)
+	case *ast.VariantExpression:
+		return exprMutatesName(e.Payload, name, allowSlotReplace)
+	case *ast.ArrayLiteral:
+		for _, el := range e.Elements {
+			if exprMutatesName(el, name, allowSlotReplace) {
+				return true
+			}
+		}
+		return false
+	case *ast.RecordLiteral:
+		for _, v := range e.Fields {
+			if exprMutatesName(v, name, allowSlotReplace) {
+				return true
+			}
+		}
+		return false
+	case *ast.BlockExpression:
+		return blockMutatesName(e.Block, name, allowSlotReplace)
+	case *ast.MatchExpression:
+		if exprMutatesName(e.Scrutinee, name, allowSlotReplace) {
+			return true
+		}
+		for _, arm := range e.Arms {
+			if exprMutatesName(arm.Body, name, allowSlotReplace) {
+				return true
+			}
+		}
+		return false
+	case *ast.QuantifierExpression:
+		return exprMutatesName(e.Body, name, allowSlotReplace)
+	case *ast.InvocationExpression:
+		if id, isIdent := e.Function.(*ast.Identifier); isIdent {
+			if id.Value == "span" || id.Value == "span_as" || id.Value == "volatile_zero" {
+				for _, arg := range e.Arguments {
+					if rootIdentName(arg) == name {
+						return true
+					}
+				}
+			}
+		}
+		if exprMutatesName(e.Function, name, allowSlotReplace) {
+			return true
+		}
+		for _, arg := range e.Arguments {
+			if exprMutatesName(arg, name, allowSlotReplace) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+// prepareFastNextFn returns a shallow copy of nextFn without its leading
+// `assert(<legalName>(...))` statement when present. When withData is true
+// and the trailing write-back is the compiler-synthesized
+// `data[0] = oak_record; oak_result` (where oak_record is a fresh local copy
+// not mutated through data), it also drops the redundant write-back statement
+// and returns "oak_record" so exploreProtocol can capture that local directly
+// via evaluator.ApplyNoCopyCapture with one copy instead of two.
+func prepareFastNextFn(nextFn object.Object, legalName string, withData bool) (object.Object, string) {
+	fn, ok := nextFn.(*object.Function)
+	if !ok || fn.Body == nil || fn.Variadic || len(fn.Dispatch) > 0 {
+		return nextFn, ""
+	}
+	isLegalAssert := func(stmt ast.Statement) bool {
+		es, ok := stmt.(*ast.ExpressionStatement)
+		if !ok {
+			return false
+		}
+		assertCall, ok := es.Expression.(*ast.InvocationExpression)
+		if !ok || len(assertCall.Arguments) != 1 {
+			return false
+		}
+		assertId, ok := assertCall.Function.(*ast.Identifier)
+		if !ok || assertId.Value != "assert" {
+			return false
+		}
+		legalCall, ok := assertCall.Arguments[0].(*ast.InvocationExpression)
+		if !ok {
+			return false
+		}
+		legalId, ok := legalCall.Function.(*ast.Identifier)
+		return ok && legalId.Value == legalName
+	}
+	var stmts []ast.Statement
+	bodyTok := fn.Body.Token
+	if len(fn.Body.Statements) >= 2 && isLegalAssert(fn.Body.Statements[0]) {
+		stmts = fn.Body.Statements[1:]
+	} else if len(fn.Body.Statements) == 1 {
+		if es, ok := fn.Body.Statements[0].(*ast.ExpressionStatement); ok {
+			if be, ok := es.Expression.(*ast.BlockExpression); ok && be.Block != nil && len(be.Block.Statements) >= 2 && isLegalAssert(be.Block.Statements[0]) {
+				stmts = be.Block.Statements[1:]
+				bodyTok = be.Block.Token
+			}
+		}
+	}
+	if stmts == nil {
+		return nextFn, ""
+	}
+	// Check for the compiler-projected data write-back pattern:
+	//   stmts[0]: oak_record: T = data[0]
+	//   ...
+	//   stmts[n-2]: data[0] = oak_record
+	//   stmts[n-1]: <result expr> (not referencing data)
+	if withData && len(stmts) >= 4 && len(fn.Parameters) == 3 && fn.Parameters[1] != nil {
+		dataParam := fn.Parameters[1].Value
+		if vd, ok := stmts[0].(*ast.VariableDeclaration); ok && vd.Name != nil && vd.Value != nil {
+			localName := vd.Name.Value
+			if ia, ok := stmts[len(stmts)-2].(*ast.IndexAssignmentStatement); ok && isDirectSlotAssign(ia.Target, dataParam) {
+				if valId, ok := ia.Value.(*ast.Identifier); ok && valId.Value == localName {
+					if tail, ok := stmts[len(stmts)-1].(*ast.ExpressionStatement); ok && !exprMutatesName(tail.Expression, dataParam, false) {
+						trimmed := make([]ast.Statement, 0, len(stmts)-1)
+						trimmed = append(trimmed, stmts[:len(stmts)-2]...)
+						trimmed = append(trimmed, stmts[len(stmts)-1])
+						inner := &ast.BlockStatement{Token: bodyTok, Statements: trimmed}
+						if !blockMutatesName(inner, dataParam, false) {
+							fast := *fn
+							fast.Body = inner
+							return &fast, localName
+						}
+					}
+				}
+			}
+		}
+	}
+	fast := *fn
+	fast.Body = &ast.BlockStatement{
+		Token:      bodyTok,
+		Statements: stmts,
+	}
+	return &fast, ""
 }
 
 // canonicalKey renders a value deterministically (record fields sorted),

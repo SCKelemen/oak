@@ -414,11 +414,10 @@ var conversionOperations = map[string]bool{
 // backend and the interpreter, sharing the type checker's grammar. The
 // caller still validates the pair per operation.
 func ConversionParts(name string) (target, op, source string, ok bool) {
-	parts := splitNarrowingFunctionName(name)
-	if parts == nil {
+	target, op, source, ok = splitNarrowingFunctionName(name)
+	if !ok {
 		return "", "", "", false
 	}
-	target, op, source = parts[0], parts[1], parts[2]
 	if _, isPrim := conversionPrimitives[target]; !isPrim {
 		return "", "", "", false
 	}

@@ -258,7 +258,16 @@ main: (): u32 {
   got: u32 = big_count(bytes)
   want: u32 = scalar_count(bytes)
   first: u32 = big_find(bytes, u32(0))
-  ok: Bool = got == want && got >= u32(%d) && first < len(bytes) && big_which(bytes, first) < u32(%d)
+  state: [1]LiteralsCarry = [big_carry()]
+  streamed: u32 = u32(0)
+  off: u32 = u32(0)
+  while off < len(bytes) {
+    left: u32 = len(bytes) - off
+    size: u32 = left < u32(11) ? left | u32(11)
+    streamed = streamed + big_feed(span(&state), subslice(bytes, off, size))
+    off = off + size
+  }
+  ok: Bool = got == want && streamed == want && got >= u32(%d) && first < len(bytes) && big_which(bytes, first) < u32(%d)
   ok ? u32(0) | u32(1)
 }
 `, n, textLen, textLen, n, textLen/n-8, textLen-16, n, n)
