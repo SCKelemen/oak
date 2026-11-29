@@ -14,7 +14,7 @@ import (
 )
 
 func TestWasmDirectByteViews(t *testing.T) {
-	const source = `
+	const source = guardedScanSource + `
 at: (s: []u8, i: u64): u8 = s[i]
 at_i8: (s: []u8, i: i8): u8 = s[i]
 at_i16: (s: []u8, i: i16): u8 = s[i]
@@ -41,11 +41,19 @@ sum: (s: []u8): u32 {
 const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
 const module = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
 if (WebAssembly.Module.imports(module).length) throw Error("unexpected import");
-const {memory, sum, at, at_i8, at_i16, len_of} = new WebAssembly.Instance(module).exports;
+const {memory, sum, at, at_i8, at_i16, len_of, and_scan, or_scan} = new WebAssembly.Instance(module).exports;
 new Uint8Array(memory.buffer).set([2,251,3],65533);
 if (sum(65533,3)!==256 || sum(65536,0)!==0) throw Error("incorrect byte sum");
 if(at_i8(65533,3,1)!==251 || at_i16(65533,3,2)!==3) throw Error("signed positive index");
-for (const f of [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)]) {
+const mustTrap = [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)];
+new Uint8Array(memory.buffer).set([1, 2, 0], 32);
+// With a shorter view the terminator is in memory but outside the view.
+for (const n of [0, 2]) {
+  if (and_scan(0, 32, n) !== 0 || or_scan(1, 32, n) !== 1) throw Error("skipped scan");
+  mustTrap.push(() => and_scan(1, 32, n), () => or_scan(0, 32, n));
+}
+if (and_scan(1, 32, 3) !== 1 || or_scan(0, 32, 3) !== 1) throw Error("terminated scan");
+for (const f of mustTrap) {
   let trapped = false;
   try {f()} catch(e) {if (!(e instanceof WebAssembly.RuntimeError)) throw e; trapped=true}
   if (!trapped) throw Error("expected bounds trap");
