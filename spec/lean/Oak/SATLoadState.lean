@@ -13,6 +13,7 @@ structure LoaderState (l : SatLayout) (m : Array UInt32) : Prop where
   codes : ∀ v : Nat, v < l.vars.toNat → (get l m .assign v).toNat ≤ 2
   reset : ∀ c : UInt32, c.toNat < ActiveDB.count l m → 2 ≤ ActiveDB.width l m c →
     get l m .cursors c.toNat = 2
+  qhead : get l m .state 4 = 0
 
 
 open Oak SATEnqueue WatchCache WatchInstallLists WatchReachability WatchVisit.Semantics
@@ -147,5 +148,144 @@ private theorem Appended.priorInstalled {l m a c u n} (h : Appended l m a c u n)
   · intro q hq _
     have prev := old hq
     exact (h.cursors _ (Nat.lt_of_lt_of_le prev.1 db.bounded)).trans (s.reset _ prev.1 prev.2)
+
+
+/-- Interpret the tail of the insertion as the final row of a partial rebuild.
+The same two observed calls supply the watch effects and scratch framing. -/
+private theorem observedRow {l a out} {c n added : UInt32} {fuel} (p : Layout l a) (r : WatchRebuild.Ready l a)
+    (live : c.toNat < l.clause_cap.toNat) (count : ActiveDB.count l a=c.toNat+1) (width : ActiveDB.width l a c=n.toNat)
+    (run : (do
+      if 2≤n then
+        let (_,mid) ← sat_watch l a c 0 fuel
+        let (_,endMem) ← sat_watch l mid c 1 fuel
+        pure (c,endMem)
+      else pure (c,a)) = some (added,out)) :
+    added=c ∧ WatchRebuild.Rows l (c+1) c a out ∧
+      ∀ i, i<cap l .scratch → get l out .scratch i=get l a .scratch i := by
+  have cap := l.clause_cap.toNat_lt
+  have inc : (c+1).toNat=c.toNat+1 := Backtrack.addAddr c 1 (by change c.toNat+1<2^32; omega)
+  have next : c<c+1 := UInt32.lt_iff_toNat_lt.mpr (by omega)
+  have inDb : c.toNat < ActiveDB.count l a := by omega
+  have rowAddr := address p .lengths (i:=c) live
+  have len : WatchRebuild.lengthWord l a c = n := by
+    apply UInt32.toNat_inj.mp
+    simpa only [WatchRebuild.lengthWord,show (l.lengths_at+c).toNat = _ from rowAddr,ActiveDB.width,addr,base] using width
+  by_cases wide : 2≤n
+  · have call (m : Array UInt32) (slot : UInt32) : ∃ b, sat_watch l m c slot fuel = some ((),b) := by
+      unfold sat_watch; split <;> exact ⟨_,rfl⟩
+    obtain ⟨mid,fst⟩ := call a 0
+    obtain ⟨endMem,snd⟩ := call mid 1
+    simp only [wide,if_true,fst,snd,Option.bind_eq_bind,Option.bind_some,Option.pure_def,
+      Option.some.injEq,Prod.mk.injEq] at run
+    obtain ⟨rfl,rfl⟩ := run
+    have hw : 2 ≤ ActiveDB.width l a c := width ▸ UInt32.le_iff_toNat_le.mp wide
+    have fm := (WatchRebuild.installWrites r inDb hw (by decide) fst).1
+    have hd := fm.headers r.layout r.db
+    refine ⟨rfl,.pair next (len ▸ wide) fst snd (.done _),?_⟩
+    intro i hi
+    exact (watchScratch (p.of_size fm.size) (fm.ready r) (hd.count_eq ▸ inDb) (hd.widths _ inDb ▸ hw)
+      (by decide) snd i hi).trans (watchScratch p r inDb hw (by decide) fst i hi)
+  · simp only [wide,if_false,Option.pure_def,Option.some.injEq,Prod.mk.injEq] at run
+    obtain ⟨rfl,rfl⟩ := run
+    exact ⟨rfl,.skip next (len ▸ UInt32.not_le.mp wide) (.done _),fun _ _ => rfl⟩
+
+private theorem trailFrame {l m out} (s : LoaderState l m) (grow : ActiveDB.count l m ≤ ActiveDB.count l out)
+    (len : trailCount l out=trailCount l m)
+    (stable : ∀ (r : Region), r=.trail ∨ r=.reason ∨ r=.assign →
+      ∀ i, i < l.vars.toNat → get l out r i=get l m r i) : PropagationTrail.Coherent l out := by
+  let tr := s.world.trail
+  have same : trail l out=trail l m := by
+    unfold trail; rw [len]
+    exact List.map_congr_left (fun i hi => stable .trail (Or.inl rfl) i
+      (Nat.lt_of_lt_of_le (List.mem_range.mp hi) tr.fits))
+  refine ⟨by simpa only [PropagationTrail.variables,same] using tr.distinct,by simpa only [same] using tr.bounded,?_,?_⟩
+  · rw [same]; intro w hw
+    exact (stable .assign (.inr (.inr rfl)) _ (tr.bounded w hw)).trans (tr.assigned w hw)
+  · rw [same]; intro w hw
+    have eq : PropagationTrail.reason l out w = PropagationTrail.reason l m w := stable .reason (.inr (.inl rfl)) _ (tr.bounded w hw)
+    rw [eq]; exact fun ne => Nat.lt_of_lt_of_le (tr.live w hw ne) grow
+
+/-- Successful production insertion extends the complete loaded arena. Row
+space, literal space, and copy fuel follow from the observed non-sentinel
+return. The normalized input supplies only its width and valid variables. -/
+theorem LoaderState.insert {l m n id fuel added out} (s : LoaderState l m)
+    (validSize : n.toNat≤l.vars.toNat)
+    (validWords : ∀ i, i<n.toNat → varIndex (get l m .scratch i)<l.vars.toNat)
+    (run : sat_add_learnt l m n id fuel = some (added,out)) (real : added≠SAT_NONE) :
+    LoaderState l out ∧ added.toNat < ActiveDB.count l out ∧
+      (∀ i, i<n.toNat → get l out .scratch i=get l m .scratch i) := by
+  let c := row l m
+  let u := used l m
+  let a := publish l m c u n id
+  have ⟨room,space,fuelFit⟩ := s.admitted validSize run real
+  change c.toNat<l.clause_cap.toNat at room
+  change u.toNat+n.toNat≤l.store_cap.toNat at space
+  have scratch : n.toNat ≤ cap l .scratch := by change _≤l.vars.toNat+1; omega
+  have h := appended s.layout n id room space scratch
+  change Appended l m a c u n at h
+  have size : a.size=m.size := publish_size _ _ _ _ _ _
+  have lay := s.world.layout.of_size size
+  have p := s.layout.of_size size
+  obtain ⟨db,packed⟩ := h.represented s.world.installed.db s.packed room space
+  have bounded := h.wordsBounded s.packed s.world.installed.bounded validWords
+  have rd (r : Region) (i : Nat) (hi : i<cap l r) :
+      get l a r i = wordAt l m c u n id r i := publish_read s.layout c u n id r i room space scratch hi
+  have prior (r : Region) (which : r=.assign ∨ r=.reason ∨ r=.trail ∨ r=.scratch)
+      (i : Nat) (hi : i<cap l r) : get l a r i = get l m r i := by
+    rw [rd _ _ hi]
+    rcases which with rfl|rfl|rfl|rfl <;> simp [wordAt,headerWord]
+  have codes (v : Nat) (hv : v<l.vars.toNat) : (get l a .assign v).toNat≤2 := by
+    rw [prior .assign (.inl rfl) v hv]; exact s.codes _ hv
+  have rows : WatchReachability.Rows l a := ⟨db,bounded,fun d hd i hi => codes _ (bounded d hd i hi)⟩
+  have ready := rows.rebuildReady lay
+  rw [WatchLoad.insert s.layout n id fuel room space scratch fuelFit] at run
+  have observed := observedRow p ready room h.count h.newWidth run
+  obtain ⟨addedEq,trace,stays⟩ := observed
+  have succEq : (c+1).toNat=ActiveDB.count l a := by
+    rw [h.count,Backtrack.addAddr _ _ (by have := l.clause_cap.toNat_lt; change c.toNat+1<2^32; omega),UInt32.toNat_one]
+  obtain ⟨fr,complete⟩ := trace.complete ready succEq (h.priorInstalled s rfl)
+  have hdr := fr.headers lay db
+  have inOut := rows.rebuildFrame lay fr
+  have allSize := fr.size.trans size
+  have layoutOut := s.layout.of_size allSize
+  have off := lay.regions.store
+  have before := lay.trailStarts
+  have starts := lay.starts
+  have lenStore := lay.lengths
+  have al := lay.assignments
+  have rt := s.world.storage.reasonTrail
+  have stable (r : Region) (which : r=.trail ∨ r=.reason ∨ r=.assign) (i : Nat) (hi : i<l.vars.toNat) :
+      get l out r i = get l m r i := by
+    rcases which with rfl|rfl|rfl
+    · exact (fr.read _ (.inl (by change l.trail_at.toNat+i < _; omega))).trans (prior .trail (by simp) i hi)
+    · exact (fr.read _ (.inl (by change l.reason_at.toNat+i < _; omega))).trans (prior .reason (by simp) i hi)
+    · exact (fr.read _ (.inl (by change l.assign_at.toNat+i < _; omega))).trans (prior .assign (by simp) i hi)
+  have count := hdr.count_eq.trans h.count
+  have trLen : trailCount l out=trailCount l m := by
+    change get l out .state 3 = _
+    rw [show get l out .state 3=get l a .state 3 from fr.read _ (.inr (by change _≤l.state_at.toNat+3; omega)),rd .state 3 (by simp [cap])]
+    simp [wordAt,headerWord,trailCount,countSlot,ST_TRAIL_LEN,get,addr,base]
+  have coherent := trailFrame s (by rw [h.oldCount,count]; omega) trLen stable
+  have endUsed : used l out = u+n := by
+    change get l out .state 1 = _
+    rw [show get l out .state 1=get l a .state 1 from fr.read _ (.inr (by change _≤l.state_at.toNat+1; omega)),rd .state 1 (by simp [cap])]
+    simp [wordAt]
+  have usedNat : (used l out).toNat=u.toNat+n.toNat := by
+    rw [endUsed,Backtrack.addAddr _ _ (by have := l.store_cap.toNat_lt; omega)]
+  refine ⟨⟨⟨lay.of_size fr.size,allSize.symm ▸ s.world.storage,coherent,inOut,complete.lists,complete.cache,?_⟩,
+    layoutOut,?_,usedNat ▸ space,?_,complete.cursors,?_⟩,?_,?_⟩
+  · intro d hd long
+    change 2 ≤ WatchRebuild.cursorAt l out d ∧ (WatchRebuild.cursorAt l out d).toNat < _
+    rw [complete.cursors d hd (by omega)]
+    exact ⟨by decide,long⟩
+  · intro d hd
+    rw [hdr.count_eq] at hd
+    rw [usedNat,hdr.starts _ hd,hdr.widths _ hd]; exact packed _ hd
+  · intro v hv; rw [stable .assign (by simp) v hv]; exact s.codes _ hv
+  · rw [show get l out .state 4=get l a .state 4 from fr.read _ (.inr (by change _≤l.state_at.toNat+4; omega)),rd .state 4 (by simp [cap])]
+    simpa [wordAt,headerWord] using s.qhead
+  · rw [addedEq,count]; omega
+  · intro i hi
+    exact (stays i (by omega)).trans (prior .scratch (by simp) i (by omega))
 
 end Oak.SATPropagation.WatchLoad

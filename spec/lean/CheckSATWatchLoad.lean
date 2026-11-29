@@ -1,4 +1,4 @@
-import Oak.SATWatchLoadState
+import Oak.SATLoadState
 import Lean
 open Oak.SATPropagation Oak.SATPropagation.WatchLoad
 
@@ -45,11 +45,31 @@ example : (sat_read_clause l m #[2,2,4,0,2,4,4,0] 0 8 9).map (fun p =>
 example : (sat_read_clause l m #[2,2,2,3,2,2,2,2] 0 8 9).map (fun p =>
     (p.1,get l p.2 .state 8,get l p.2 .seen 1)) = some (SAT_NONE,0,0) := by decide +kernel
 
+-- A genuine allocation, two equally watched rows, a live clause reason,
+-- and a final empty row. The second pair must link back to the first pair.
+private def chained : Option (List UInt32) := do
+  let l ← sat_layout 3 3 4 0 10
+  let m := Array.replicate l.total.toNat (0 : UInt32)
+  let m := (List.range (cap l .heads)).foldl (fun a i => put l a .heads i SAT_NONE) m
+  let m := put l (put l m .scratch 0 2) .scratch 1 4
+  let (first,m) ← sat_add_learnt l m 2 11 3
+  let (_,m) ← sat_enqueue l m 2 first 3
+  let (second,m) ← sat_add_learnt l m 2 12 3
+  let (third,m) ← sat_add_learnt l m 0 13 1
+  let (refused,m) ← sat_add_learnt l m 0 14 1
+  pure [first,second,third,refused,row l m,used l m,
+    get l m .assign 1,get l m .reason 1,get l m .trail 0,get l m .state 3,get l m .state 4,
+    get l m .heads 2,get l m .heads 4,get l m .links 2,get l m .links 3,
+    get l m .blockers 0,get l m .blockers 1,get l m .blockers 2,get l m .blockers 3,
+    get l m .cursors 0,get l m .cursors 1,get l m .scratch 0,get l m .scratch 1]
+
+example : chained = some [0,1,2,SAT_NONE,3,4,1,0,2,1,0,2,3,0,1,4,2,4,2,2,2,2,4] := by decide +kernel
+
 open Lean in
 run_cmd do
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained, ``nonmalformed_frame,
-      ``appended, ``Appended.represented, ``Appended.installed] do
+      ``appended, ``Appended.represented, ``Appended.installed, ``LoaderState.admitted, ``LoaderState.insert] do
     let axioms ← collectAxioms theoremName
     for a in axioms do
       unless allowed.contains a do throwError "{theoremName} depends on {a}"
