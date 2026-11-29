@@ -448,43 +448,89 @@ longest: (starts: []u32, total: u32): u32 {
   most
 }
 
-// joined_at: literal j starts at carried position q, runs past the carried
-// bytes, and is completed by the chunk.
-joined_at: (c: [*]Carry, bytes: []u8, q: u32, patterns: []u8, starts: []u32, j: u32): Bool {
-  have: u32 = c[0].have
-  s: u32 = starts[j]
-  n: u32 = starts[j + u32(1)] - s
-  q + n > have && q + n - have <= len(bytes) ? {
-    k: u32 = u32(0)
-    same: Bool = true
-    while same && k < n {
-      at: u32 = q + k
-      unit: u8 = at < have ? c[0].tail[at] | bytes[at - have]
-      same = unit == patterns[s + k]
-      k = k + u32(1)
-    }
-    same
-  } | { false }
+// The first carried byte already matched. Compare the rest on the two
+// original views, switching to the chunk at the known overlap length.
+joined_rest: (c: [*]Carry, bytes: []u8, q: u32, overlap: u32, patterns: []u8, s: u32, n: u32): Bool {
+  k: u32 = u32(1)
+  same: Bool = true
+  while same && k < n {
+    unit: u8 = k < overlap ? c[0].tail[q + k] | bytes[k - overlap]
+    same = unit == patterns[s + k]
+    k = k + u32(1)
+  }
+  same
 }
 
 // A crossing match contributes overlap bytes from the carry. Its first byte
 // is in the carry and at least one remaining byte must come from the chunk.
-joined_count: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, j: u32): u32 {
-  have: u32 = c[0].have
-  s: u32 = starts[j]
-  n: u32 = starts[j + u32(1)] - s
+joined_count: (c: [*]Carry, bytes: []u8, patterns: []u8, s: u32, n: u32, have: u32): u32 {
   low: u32 = n > len(bytes) ? n - len(bytes) | u32(1)
+  limit: u32 = n > have ? have + u32(1) | n
   found: u32 = u32(0)
-  low <= have && low < n ? {
-    high: u32 = n > have ? have | n - u32(1)
-    first: u8 = patterns[s]
-    overlap: u32 = low
-    while overlap <= high {
-      q: u32 = have - overlap
-      c[0].tail[q] == first && joined_at(c, bytes, q, patterns, starts, j) ? { found = found + u32(1) } | { }
-      overlap = overlap + u32(1)
-    }
-  } | { }
+  overlap: u32 = low
+  while overlap < limit {
+    q: u32 = have - overlap
+    c[0].tail[q] == patterns[s] && joined_rest(c, bytes, q, overlap, patterns, s, n) ? { found = found + u32(1) } | { }
+    overlap = overlap + u32(1)
+  }
+  found
+}
+
+// A crossing occurrence contains the adjacent pair at the chunk boundary.
+// The declaration records the preceding byte's low three bits in the row
+// for the next byte. A set bit admits a full comparison.
+boundary_possible: (c: [*]Carry, bytes: []u8, pairs: []u8): Bool {
+  have: u32 = c[0].have
+  have > u32(0) && len(bytes) > u32(0) ? {
+    last: u8 = c[0].tail[have - u32(1)]
+    next: u8 = bytes[u32(0)]
+    (pairs[u32(next)] & (u8(1) << (last & u8(7)))) != u8(0)
+  } | { false }
+}
+
+crossings: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, total: u32, have: u32): u32 {
+  found: u32 = u32(0)
+  j: u32 = u32(0)
+  while j < total {
+    s: u32 = starts[j]
+    n: u32 = starts[j + u32(1)] - s
+    found = found + joined_count(c, bytes, patterns, s, n, have)
+    j = j + u32(1)
+  }
+  found
+}
+
+copy_suffix: (c: [*]Carry, bytes: []u8, have: u32, from_tail: u32, from_chunk: u32): Carry {
+  fresh: Carry
+  i: u32 = u32(0)
+  while i < from_tail {
+    fresh.tail[i] = c[0].tail[have - from_tail + i]
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < from_chunk {
+    fresh.tail[from_tail + i] = bytes[len(bytes) - from_chunk + i]
+    i = i + u32(1)
+  }
+  fresh.have = from_tail + from_chunk
+  fresh
+}
+
+feed_prepared: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8, keep: u32, possible: Bool): u32 {
+  assert(len(c) >= u32(1))
+  have: u32 = c[0].have
+  assert(have <= u32(63) && keep <= u32(63))
+  found: u32 = possible && have > u32(0) && len(bytes) > u32(0) ? crossings(c, bytes, patterns, starts, total, have) | u32(0)
+  // A shorter chunk can only complete a crossing literal.
+  total > u32(0) && len(bytes) >= u32(3) ? {
+    found = found + count(bytes, patterns, starts, total, tables)
+  } | { assert(groups_of(total) <= len(tables) / u32(96)) }
+  // Select a suffix of each input separately. A full u32 chunk plus
+  // the saved prefix can exceed the length representable by one view.
+  from_chunk: u32 = len(bytes) < keep ? len(bytes) | keep
+  room: u32 = keep - from_chunk
+  from_tail: u32 = have < room ? have | room
+  c[0] = copy_suffix(c, bytes, have, from_tail, from_chunk)
   found
 }
 
@@ -492,37 +538,8 @@ joined_count: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, j: u32):
 // last bytes of the input so far. Every literal must be at most sixty-four
 // bytes (the declaration checks this).
 pub feed: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8): u32 {
-  assert(len(c) >= u32(1))
-  have: u32 = c[0].have
-  assert(have <= u32(63))
-  found: u32 = u32(0)
-  have > u32(0) && len(bytes) > u32(0) ? {
-    j: u32 = u32(0)
-    while j < total {
-      found = found + joined_count(c, bytes, patterns, starts, j)
-      j = j + u32(1)
-    }
-  } | { }
-  found = found + count(bytes, patterns, starts, total, tables)
-  keep: u32 = longest(starts, total) - u32(1)
+  most: u32 = longest(starts, total)
+  keep: u32 = most == u32(0) ? u32(0) | most - u32(1)
   keep = keep > u32(63) ? u32(63) | keep
-  // Select a suffix of each input separately. A full u32 chunk plus
-  // the saved prefix can exceed the length representable by one view.
-  from_chunk: u32 = len(bytes) < keep ? len(bytes) | keep
-  room: u32 = keep - from_chunk
-  from_tail: u32 = have < room ? have | room
-  fresh: [64]u8
-  i: u32 = u32(0)
-  while i < from_tail {
-    fresh[i] = c[0].tail[have - from_tail + i]
-    i = i + u32(1)
-  }
-  i = u32(0)
-  while i < from_chunk {
-    fresh[from_tail + i] = bytes[len(bytes) - from_chunk + i]
-    i = i + u32(1)
-  }
-  c[0].tail = fresh
-  c[0].have = from_tail + from_chunk
-  found
+  feed_prepared(c, bytes, patterns, starts, total, tables, keep, true)
 }

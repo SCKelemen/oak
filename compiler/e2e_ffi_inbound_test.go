@@ -30,6 +30,7 @@ int oak_probe_out_ok(void) {
 table_ptr: (): c.Ptr effects { } = c.extern("oak_probe_table")
 out_ptr: (): c.Ptr effects { } = c.extern("oak_probe_out")
 out_ok: (): c.Int effects { } = c.extern("oak_probe_out_ok")
+readback: (slot: c.UInt32): c.UInt32 effects { Device.Readback } = c.extern("ml_readback")
 
 sum_table: (): u32 {
   total: u32 = 0

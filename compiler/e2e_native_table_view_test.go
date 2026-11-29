@@ -72,7 +72,7 @@ func TestE2ENativeGraphemeTableViewProven(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	start := strings.Index(text, "pub grapheme_table:")
+	start := strings.Index(text, "grapheme_table:")
 	end := strings.Index(text, "// grapheme_gcb:")
 	if start < 0 || end <= start {
 		t.Fatal("grapheme fixture boundaries missing")

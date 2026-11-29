@@ -953,8 +953,16 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 	// of that type takes the fallback below (docs/spec/90-backend.md
 	// section 15): the temporary has the C type of the member's own
 	// expression, the type the member has where it stays inline.
-	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive && primitive.Name == "int" {
-		checked = nil
+	//
+	// An alias has a C spelling, its carrier's: a `byte` member is held as
+	// `u8` and a `rune` member as `u32`, the types their constructors cast
+	// to (primitiveCasts).
+	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive {
+		if primitive.Name == "int" {
+			checked = nil
+		} else if carrier := primitiveCasts[primitive.Name]; carrier != "" && carrier != primitive.Name {
+			checked = &typechecker.PrimitiveType{Name: carrier}
+		}
 	}
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)

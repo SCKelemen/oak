@@ -604,7 +604,9 @@ func runRingsHarness(t *testing.T, name string, ccFlags ...string) (string, int)
 	args := append([]string{"-std=c11", "-O2", "-pthread", "-Wno-parentheses-equality"}, ccFlags...)
 	args = append(args, "-o", binPath, cPath)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		if len(ccFlags) > 0 {
+		// The sanitizer job requires the runtimes (OAK_REQUIRE_SANITIZERS,
+		// .github/workflows/sanitizers.yml): there a refusal fails.
+		if len(ccFlags) > 0 && os.Getenv("OAK_REQUIRE_SANITIZERS") != "1" {
 			t.Skipf("cc does not accept %v: %s", ccFlags, out)
 		}
 		t.Fatalf("cc: %v\n%s", err, out)

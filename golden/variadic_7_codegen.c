@@ -484,7 +484,9 @@ static inline oak_view_i32 oak_view_subslice_i32(oak_view_i32 v, u64 start, u64 
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE i32 oak_total( i32 base, oak_view_i32 rest );
 i32 oak_caller( void );
 

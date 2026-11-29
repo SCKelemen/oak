@@ -689,6 +689,38 @@ oak test --sim '^SimBufio' --seed 42 --runs 500 examples/text
 oak test --fuzz '^FuzzBufio' --seed 42 --runs 2000 examples/text
 ```
 
+## Buffered output (`import("bufio")`)
+
+Use `bufio.Writer[N]` to batch small writes to a file or stream. Pick a
+positive capacity in bytes and keep the writer across records. A named
+`write_stdout` sink takes a byte view and returns a `stream.Transfer`.
+
+```oak
+write_line: (w: [*]bufio.Writer[8192], line: []u8): Bool {
+  t: stream.Transfer = bufio.write(w, write_stdout, line)
+  !stream.is_ready(t.status) ? { return false }
+  stream.is_ready(bufio.write(w, write_stdout, str_bytes("\n")).status)
+}
+```
+
+Declare `w: [1]bufio.Writer[8192]` in the caller, pass `span(&w)` for each
+record, then call `bufio.flush(span(&w), write_stdout)` and check its status.
+A write larger than the
+capacity goes directly to the sink when the buffer is empty. An exact fit
+can stay buffered. After `bufio.write` stops, its count tells you where to
+resume in the **input of that call**. After `bufio.flush` stops, its count
+tells you how much **buffered output reached the sink** in that flush.
+Retrying flush offers the remaining bytes in order. A ready transfer with
+zero bytes on a nonempty request returns `.Stalled`.
+
+To drive a stateful or asynchronous sink yourself, call `bufio.stage(w, src)`
+and advance the input by its return count. Send the read-only view from
+`bufio.pending_bytes(w)`, release the view, and pass the resulting
+`stream.Transfer` to `bufio.acknowledge(w, transfer)`. A partially drained
+buffer retains its unsent suffix in place. Draining the last byte makes the
+whole buffer available again.
+[Buffered stdout example](../examples/text/readlines/main.oak) · [Replayable writer tests](../examples/text/bufio_writer_test.oak)
+
 ## UTF-8 validation (`import("utf8")`)
 
 `utf8.valid(bytes: []u8): Bool` is the well-formedness predicate of Unicode

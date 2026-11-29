@@ -467,7 +467,7 @@ func isNonCapturingBuiltin(name string) bool {
 		"i8", "i16", "i32", "i64",
 		"int", "uint", "ptr", "uptr", "byte", "rune", "string", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2",
 		"view_as", "span_as", "view", "span", "subslice",
-		"len", "is_valid_utf8", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
+		"len", "is_valid_utf8", "volatile_zero", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
 		return true
 	}
 	// Layout introspection and static_assert are compile-time facts of a
@@ -480,7 +480,8 @@ func isNonCapturingBuiltin(name string) bool {
 	if FloatIntrinsicName(name) {
 		return true
 	}
-	return splitNarrowingFunctionName(name) != nil
+	_, _, _, ok := splitNarrowingFunctionName(name)
+	return ok
 }
 
 func patternBindingNames(pattern ast.Pattern) []string {

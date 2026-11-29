@@ -481,7 +481,9 @@ static inline u8 oak_conv_u8_saturating_u32( u32 x ) {
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE i32 oak_classify( i32 n, Bool urgent );
 i32 oak_main( void );
 

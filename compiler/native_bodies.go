@@ -5,14 +5,18 @@ import (
 	"hash/fnv"
 	"os"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/object"
@@ -105,7 +109,12 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	}
 	var lowered []*asm.Function
 	tcFingerprint := tc.NativeLoweringFingerprint() // once for the pass (nativeDriver.tcFingerprint)
-	programKey := nativeMaterializationProgramKey(functions, records, adts, constants)
+	var indexProofs map[string]typechecker.IndexProof
+	if tc != nil {
+		indexProofs = tc.IndexProofs()
+	}
+	shared := newNativeMaterializationShared(functions, records, adts, constants, globals, aggregates, tables, declarations, tcFingerprint)
+	programKey := shared.programKey
 	// The program's call graph (nativegen/callgraph.go), read at the end
 	// for the report: which bodies no entry point reaches. Every body is
 	// lowered all the same — a package compiled for its exports has no
@@ -122,6 +131,25 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	if comp.options.EntryReachable {
 		live = graph.ReachableFromEntry(entryName)
 	}
+	type nativeBodyJob struct {
+		fn        *ast.FunctionStatement
+		lane      nativegen.Lane
+		facts     *opt.Facts
+		driver    *nativeDriver
+		report    *opt.Report
+		search    opt.Search
+		selection *opt.Selection
+		err       error
+	}
+	type nativeBodyItem struct {
+		name           string
+		fallbackReason string
+		jobIndex       int // -1 when handled without candidate search
+	}
+	var items []nativeBodyItem
+	var jobs []nativeBodyJob
+	// Phase 1 (sequential, in declaration order): filter eligible bodies and
+	// prepare each function's lane, OptIR candidate, facts, and private driver.
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil || fn.Body == nil || fn.AsmBacked || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 {
@@ -149,8 +177,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 				slots = append(slots, slot.Feature)
 			}
 			reason := fmt.Sprintf("it dispatches on %s; the C backend keeps the selection between its realizations", strings.Join(slots, ", "))
-			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", fn.Name.Value, reason)))
-			result.Fallbacks[fn.Name.Value] = reason
+			items = append(items, nativeBodyItem{name: fn.Name.Value, fallbackReason: reason, jobIndex: -1})
 			continue
 		}
 		// OAK_NATIVE_ONLY (a debugging aid): the functions named, and only
@@ -158,8 +185,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// native-against-C disagreement bisects to one function.
 		if selected != nil && !selected(fn.Name.Value) {
 			reason := fmt.Sprintf("OAK_NATIVE_ONLY names other functions; this one is %s", fn.Name.Value)
-			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", fn.Name.Value, reason)))
-			result.Fallbacks[fn.Name.Value] = reason
+			items = append(items, nativeBodyItem{name: fn.Name.Value, fallbackReason: reason, jobIndex: -1})
 			continue
 		}
 		// A read of a constant top-level scalar (the OS pilot's N1:
@@ -202,28 +228,116 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// the seam checker and the verifier judge each, and the cheapest
 		// proven body is kept, else the strongest verdict, the plain lowering
 		// last. A refused or weaker form is reported as set aside.
-		driver := &nativeDriver{source: source, functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: programKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
+		driver := &nativeDriver{
+			source:        source,
+			functions:     functions,
+			externs:       externs,
+			records:       records,
+			adts:          adts,
+			constants:     constants,
+			tc:            tc,
+			indexProofs:   indexProofs,
+			tcFingerprint: tcFingerprint,
+			programKey:    programKey,
+			shared:        shared,
+			symbols:       symbols,
+			declarations:  declarations,
+			cacheDir:      cacheDir,
+			verdicts:      map[*asm.Function]asm.Verdict{},
+		}
+		jobReport := &opt.Report{}
+		jobSearch := *search
+		jobSearch.Report = jobReport
 		facts := nativegen.FunctionFacts(source, tc)
-		selection, err := search.Run(fn.Name.Value, opt.Identity(nativegen.PlainLane(lane)), facts, driver)
-		if stats := driver.compileSession.ReallocationStats(); os.Getenv("OAK_NATIVE_TIMING") != "" && stats.Requests > 0 {
+		items = append(items, nativeBodyItem{name: fn.Name.Value, jobIndex: len(jobs)})
+		jobs = append(jobs, nativeBodyJob{
+			fn:     source,
+			lane:   lane,
+			facts:  facts,
+			driver: driver,
+			report: jobReport,
+			search: jobSearch,
+		})
+	}
+	// Phase 2 (parallel across independent functions): each worker owns its
+	// driver, compileSession, and opt.Report, writing only to its own job
+	// slot. Every shared AST/typechecker/map input is read-only.
+	// Cap concurrency at 8 so concurrent BDD orders stay within bounded RSS
+	// on high-core-count machines while saturating typical multi-function builds.
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	if workers < 1 || os.Getenv("OAK_NATIVE_DUMP") != "" {
+		workers = 1
+	}
+	runJob := func(job *nativeBodyJob) {
+		job.selection, job.err = job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.lane)), job.facts, job.driver)
+	}
+	if workers == 1 {
+		for idx := range jobs {
+			runJob(&jobs[idx])
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		var crash ice.Relay
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer crash.Catch(nil)
+				for {
+					idx := int(next.Add(1) - 1)
+					if idx >= len(jobs) {
+						return
+					}
+					runJob(&jobs[idx])
+				}
+			}()
+		}
+		wg.Wait()
+		crash.Rethrow()
+	}
+	// Phase 3 (sequential, in exact declaration order): merge remarks,
+	// diagnostics, AST flags, verdicts, and lowered functions deterministically.
+	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
+	dump := os.Getenv("OAK_NATIVE_DUMP") != ""
+	for _, item := range items {
+		if item.jobIndex < 0 {
+			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason)))
+			result.Fallbacks[item.name] = item.fallbackReason
+			continue
+		}
+		job := &jobs[item.jobIndex]
+		fn := job.fn
+		driver := job.driver
+		report.Remarks = append(report.Remarks, job.report.Remarks...)
+		verified += driver.verifiedCount
+		fromCache += driver.fromCacheCount
+		if stats := driver.compileSession.ReallocationStats(); timing && stats.Requests > 0 {
 			fmt.Fprintf(os.Stderr, "timing: %s allocation reuse: %d/%d hits, %d entries, %d retained payload bytes\n",
 				fn.Name.Value, stats.Hits, stats.Requests, stats.Entries, stats.PayloadBytes)
 		}
-		if err != nil {
-			if _, outside := err.(nativegen.Unsupported); outside {
-				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%v)", fn.Name.Value, err)))
-				result.Fallbacks[fn.Name.Value] = err.Error()
+		if job.err != nil {
+			if _, outside := job.err.(nativegen.Unsupported); outside {
+				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%v)", fn.Name.Value, job.err)))
+				result.Fallbacks[fn.Name.Value] = job.err.Error()
 				continue
 			}
-			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, err)))
+			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, job.err)))
 			continue
 		}
+		selection := job.selection
 		asmFn := selection.Candidate.Body.(*asm.Function)
 		chosen := selection.Candidate.Config.(nativegen.Lane)
-		if os.Getenv("OAK_NATIVE_DUMP") != "" {
+		if dump {
 			// A debugging aid: the lowered assembly of every function, as the
 			// checker sees it.
-			fmt.Fprint(os.Stderr, nativegen.Describe(asmFn))
+			fmt.Fprint(os.Stderr, driver.describe(asmFn))
 		}
 		if selection.Verdict.Outcome == opt.Refused {
 			for _, finding := range selection.Verdict.Findings {
@@ -231,7 +345,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 			continue
 		}
-		for _, reason := range setAsideReasons(report, fn.Name.Value, selection.Candidate) {
+		for _, reason := range setAsideReasons(job.report, fn.Name.Value, selection.Candidate) {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+reason))
 		}
 		// Layer A's rewrites and their obligations (nativegen/rewrite.go,

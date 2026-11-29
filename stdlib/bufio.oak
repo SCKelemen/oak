@@ -1,4 +1,4 @@
-// Buffered line reading and splitting over caller-owned bytes.
+// Buffered line reading and byte writing over caller-owned storage.
 package bufio
 
 import("bytes")
@@ -206,4 +206,96 @@ pub move_reader[N: u32, M: u32]: (src: [*]LineReader[N], dst: [*]LineReader[M]):
     src[0].state = empty
     true
   }
+}
+
+// A zero-initialized Writer is empty. queued is the unsent range in data.
+// pending_bytes borrows just the unsent bytes for a caller-driven sink.
+pub(opaque) Writer[N: u32]: type = struct { data: [N]u8, queued: Range }
+
+// Append only into the free tail. A partially drained prefix stays in place.
+stage_bytes: (data: [*]u8, at: u32, src: []u8): u32 {
+  tail: [*]u8 = data[at:len(data)]
+  n: u32 = len(src) < len(tail) ? len(src) | len(tail)
+  _ = bytes.copy_into(tail, src[u32(0):n])
+  n
+}
+
+pub stage[N: u32]: (writer: [*]Writer[N], src: []u8): u32 {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  assert(q.start <= q.end && q.end <= N)
+  n: u32 = stage_bytes(span(&writer[0].data), q.end, src)
+  writer[0].queued = Range { start: q.start, end: q.end + n }
+  n
+}
+
+// A contract violation has no trustworthy count. A ready sink must make
+// progress on a nonempty request or return control to the caller.
+checked_write: (offered: u32, t: stream.Transfer): stream.Transfer =
+  t.count > offered ? stream.failed(u32(0), i32(0)) |
+  offered > u32(0) && t.count == u32(0) && stream.is_ready(t.status) ? stream.stalled() | t
+
+after_drain: (q: Range, n: u32): Range =
+  n == q.end - q.start ? Range { start: u32(0), end: u32(0) } | Range { start: q.start + n, end: q.end }
+
+// Apply the transfer from offering pending_bytes(writer) to the sink.
+pub acknowledge[N: u32]: (writer: [*]Writer[N], transfer: stream.Transfer): stream.Transfer {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  assert(q.start <= q.end && q.end <= N)
+  t: stream.Transfer = checked_write(q.end - q.start, transfer)
+  writer[0].queued = after_drain(q, t.count)
+  t
+}
+
+// The borrow lasts until the sink has finished observing these bytes.
+pub pending_bytes[R, N: u32]: (writer: Span[Writer[N], R]): View[u8, R] {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  view(&writer[0].data)[q.start:q.end]
+}
+
+// Flush reports how many buffered bytes reached the sink in this call.
+pub flush[N: u32]: (writer: [*]Writer[N], into: ([]u8) -> stream.Transfer): stream.Transfer {
+  assert(len(writer) == u32(1))
+  total: u32 = 0
+  while writer[0].queued.start < writer[0].queued.end {
+    raw: stream.Transfer = into(pending_bytes(writer))
+    t: stream.Transfer = acknowledge(writer, raw)
+    total = total + t.count
+    !stream.is_ready(t.status) ? {
+      t.count = total
+      return t
+    }
+  }
+  stream.ready(total)
+}
+
+// Write reports how much of src was accepted by the buffer or sink. Resume
+// at that offset after a stop. An oversized write to an empty buffer goes
+// straight to the sink. Call flush to deliver the final buffered bytes.
+pub write[N: u32]: (writer: [*]Writer[N], into: ([]u8) -> stream.Transfer, src: []u8): stream.Transfer {
+  assert(len(writer) == u32(1) && N > u32(0))
+  accepted: u32 = 0
+  while accepted < len(src) {
+    part: []u8 = src[accepted:len(src)]
+    writer[0].queued.end == u32(0) && len(part) > N ? {
+      t: stream.Transfer = checked_write(len(part), into(part))
+      accepted = accepted + t.count
+      !stream.is_ready(t.status) ? {
+        t.count = accepted
+        return t
+      }
+    } | {
+      accepted = accepted + stage(writer, part)
+      accepted < len(src) ? {
+        t: stream.Transfer = flush(writer, into)
+        !stream.is_ready(t.status) ? {
+          t.count = accepted
+          return t
+        }
+      }
+    }
+  }
+  stream.ready(accepted)
 }

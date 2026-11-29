@@ -491,7 +491,9 @@ typedef struct oak_arr_u8_4 { u8 v[ 4 ]; } oak_arr_u8_4;
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 i32 oak_fill( oak_span_u8 s );
 i32 oak_main( void );
 

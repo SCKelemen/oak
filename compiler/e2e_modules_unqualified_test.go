@@ -32,7 +32,7 @@ func interpretScopedMain(t *testing.T, comp Compilation) int64 {
 		t.Fatalf("check failed: %v", err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if evalErr, isErr := result.(*object.Error); isErr {
 			t.Fatalf("interpreter error evaluating the package: %s", evalErr.Message)

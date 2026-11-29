@@ -207,3 +207,32 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 	}
 	return nil, false
 }
+
+// zeroObjectValue returns the zero value matching the runtime shape of obj,
+// used by volatile_zero over writable spans in the interpreter.
+func zeroObjectValue(obj object.Object) object.Object {
+	switch v := obj.(type) {
+	case *object.Integer:
+		return &object.Integer{Value: 0}
+	case *object.U128:
+		return &object.U128{}
+	case *object.Float:
+		return &object.Float{Value: 0, Bits: v.Bits, Format: v.Format}
+	case *object.Boolean:
+		return FALSE
+	case *object.Array:
+		elements := make([]object.Object, len(v.Elements))
+		for i, element := range v.Elements {
+			elements[i] = zeroObjectValue(element)
+		}
+		return &object.Array{Elements: elements}
+	case *object.Record:
+		fields := make(map[string]object.Object, len(v.Fields))
+		for name, field := range v.Fields {
+			fields[name] = zeroObjectValue(field)
+		}
+		return &object.Record{Fields: fields, Order: v.Order}
+	default:
+		return obj
+	}
+}

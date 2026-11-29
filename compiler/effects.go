@@ -8,7 +8,8 @@ package compiler
 // are never guessed: an extern or asm-backed function without an `effects`
 // clause has unknown effects and violates any `forbids` that reaches it
 // (declare `effects { }` to assert none), and a call through a function
-// value cannot be followed and is treated the same way.
+// value cannot be followed and is treated the same way unless the value's
+// type carries an effect row.
 
 import (
 	"fmt"
@@ -43,6 +44,11 @@ const (
 	// (docs/spec/60-effects-allocation.md section 2a): it performs an
 	// effect outside the row, or its effects cannot be known.
 	CodeEffectRow = "OAK-E0105"
+	// CodeEffectUndeclared reports an effect name, in a forbids clause or in
+	// the effect row of a function type, that nothing in the build declares
+	// (docs/spec/60-effects-allocation.md section 2c): a misspelling, or an
+	// effect of a package the build does not import.
+	CodeEffectUndeclared = "OAK-E0106"
 )
 
 const allocateEffect = "Memory.Allocate"
@@ -62,9 +68,73 @@ type effectFacts struct {
 	// known: its own undeclared foreign body, or calls through values.
 	unknownSites []string
 	callees      []string
-	// localRows records the binding at each use of a local function value.
-	// A present nil row is an unbounded callback.
+	// localRows records the binding at each use of a function value the
+	// body can name: a parameter, a local, a pattern binder, a function
+	// declared inside the body, or a package-level binding. A present nil
+	// row is an unbounded callback.
 	localRows map[*ast.Identifier]effectSet
+}
+
+// effectBinding is one binding of a function value in scope, innermost
+// first.
+type effectBinding struct {
+	name string
+	row  effectSet
+	// pattern marks the binder of a match pattern. Its type is not
+	// written, so it is a function value only where the checker typed a
+	// use of it as one, and it is the one binding that may share the name
+	// of an enclosing binding or of a function of the program.
+	pattern bool
+	outer   *effectBinding
+}
+
+// isFunctionType reports whether a checked type is a function value's: an
+// Oak function type or a foreign function pointer (docs/spec/92-ffi.md
+// section 2.10).
+func isFunctionType(typ typechecker.Type) bool {
+	switch typ.(type) {
+	case *typechecker.FunctionType, *typechecker.CFnType:
+		return true
+	}
+	return false
+}
+
+// functionTypeSyntax reports whether an annotation is written as a function
+// type or as a foreign function pointer type.
+func functionTypeSyntax(typ ast.Expression) bool {
+	if _, isFn := typ.(*ast.FunctionTypeExpression); isFn {
+		return true
+	}
+	_, isForeign := typechecker.CFnTypeExpression(typ)
+	return isForeign
+}
+
+// bindsFunctionValue reports whether a declaration binds a function value:
+// its annotation is a function type, its initializer is a literal, or it
+// has no annotation and the checker typed its initializer as a function.
+func bindsFunctionValue(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker) bool {
+	if functionTypeSyntax(decl.Type) {
+		return true
+	}
+	if _, literal := decl.Value.(*ast.FunctionLiteral); literal {
+		return true
+	}
+	return decl.Type == nil && decl.Value != nil && tc != nil && isFunctionType(tc.Env().CheckedExpressionType(decl.Value))
+}
+
+// globalEffectBindings lists the package-level bindings that hold function
+// values. A call through one is a call through a value like a local one
+// (`G: (u32) -> u32 = f`, then `G(x)`); the review found it read as a
+// builtin with no effect (effects-discipline-memory F2).
+func globalEffectBindings(program *ast.Program, tc *typechecker.TypeChecker) *effectBinding {
+	var globals *effectBinding
+	for _, stmt := range program.Statements {
+		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil && bindsFunctionValue(decl, tc) {
+			row, _ := rowOf(decl.Type)
+			globals = &effectBinding{name: decl.Name.Value, row: row, outer: globals}
+		}
+	}
+	return globals
 }
 
 // rowOf returns the effect row of a function type, if it declares one.
@@ -137,8 +207,11 @@ func effectFunctions(program *ast.Program) (map[string]*ast.FunctionStatement, [
 
 // analyzeEffects checks every forbids clause in the program. `steady` names
 // the entry points whose Memory.Allocate clause the manifest implied; their
-// findings carry the steady-state diagnostic and spelling.
-func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
+// findings carry the steady-state diagnostic and spelling. `anyRows` says
+// whether the program as written has an effect row on a function type
+// (readEffectNames); no later phase adds one, so without it the row checks
+// have nothing to judge.
+func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	anyForbids := false
 	for _, stmt := range program.Statements {
 		if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.Forbids) > 0 {
@@ -146,19 +219,14 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 			break
 		}
 	}
-	anyRows := false
-	walkNodes(program, func(n ast.Node) {
-		if ft, ok := n.(*ast.FunctionTypeExpression); ok && ft.EffectsDeclared {
-			anyRows = true
-		}
-	})
 	if !anyForbids && !anyRows {
 		return nil
 	}
 	functions, order := effectFunctions(program)
+	globals := globalEffectBindings(program, tc)
 	facts := map[string]*effectFacts{}
 	for _, name := range order {
-		facts[name] = collectEffectFacts(functions[name], functions, tc)
+		facts[name] = collectEffectFacts(functions[name], functions, globals, tc)
 	}
 	var diags []*diagnostic.Diagnostic
 	report := func(code string, node ast.Node, format string, args ...interface{}) {
@@ -210,7 +278,7 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 		}
 	}
 	if anyRows {
-		diags = append(diags, checkEffectRows(program, functions, order, facts, tc)...)
+		diags = append(diags, checkEffectRows(program, functions, order, facts, globals, tc)...)
 	}
 	return diags
 }
@@ -289,8 +357,9 @@ func effectCallee(call *ast.InvocationExpression) string {
 }
 
 // checkEffectRows validates the function values supplied to rowed parameters,
-// locals, and fields at initialization and on reassignment.
-func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionStatement, order []string, facts map[string]*effectFacts, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
+// locals, and fields at initialization and on reassignment, in every
+// function body and in the initializers of package-level bindings.
+func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionStatement, order []string, facts map[string]*effectFacts, globals *effectBinding, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	rc := &rowContext{tc: tc, records: recordFieldSyntax(program)}
 	var diags []*diagnostic.Diagnostic
 	reported := map[string]bool{}
@@ -303,12 +372,10 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 		reported[key] = true
 		diags = append(diags, d)
 	}
-	for _, name := range order {
-		fn := functions[name]
-		if fn.Body == nil {
-			continue
-		}
-		own := facts[name]
+	// checkIn checks the positions under root, which belongs to the named
+	// function or package-level binding; own resolves the function values
+	// used there.
+	checkIn := func(name string, own *effectFacts, root ast.Node) {
 		check := func(node ast.Node, value ast.Expression, row effectSet, slot string) {
 			effects, unknown, path := valueEffects(value, own, facts, functions, rc)
 			at := ""
@@ -331,16 +398,21 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				}
 			}
 		}
-		walkNodes(fn.Body, func(n ast.Node) {
+		walkNodes(root, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
+				// The parameters an argument enters: those of the function
+				// or method called, or of a literal called where it is
+				// written.
 				callee := effectCallee(v)
-				target := functions[callee]
-				if target == nil {
-					return
+				var parameters []*ast.FunctionParameter
+				if literal, called := v.Function.(*ast.FunctionLiteral); called {
+					parameters, callee = literal.Parameters, "the function literal"
+				} else if target := functions[callee]; target != nil {
+					parameters = target.Parameters
 				}
-				for i, param := range target.Parameters {
-					if i >= len(v.Arguments) || param == nil || param.Variadic {
+				for i, param := range parameters {
+					if i >= len(v.Arguments) || param == nil || param.Name == nil || param.Variadic {
 						continue
 					}
 					if row, rowed := rowOf(param.Type); rowed {
@@ -379,6 +451,20 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				}
 			}
 		})
+	}
+	for _, name := range order {
+		if fn := functions[name]; fn.Body != nil {
+			checkIn(name, facts[name], fn.Body)
+		}
+	}
+	for _, stmt := range program.Statements {
+		// The initializer of a package-level binding is a position like a
+		// local one: `G: Step = Step { run: f }` builds a record, and
+		// `G: (u32) -> u32 effects { } = f` binds a rowed value.
+		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil && decl.Value != nil {
+			own := &effectFacts{carried: map[string]string{}, localRows: scopedEffectRows(reflect.ValueOf(decl.Value), globals, tc)}
+			checkIn(decl.Name.Value, own, decl)
+		}
 	}
 	return diags
 }
@@ -422,7 +508,10 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 			}
 			return effects, "", nil
 		}
-		if _, known := functions[v.Value]; known {
+		if target, known := functions[v.Value]; known {
+			if param := rowedParameter(target.Parameters); param != "" {
+				return nil, fmt.Sprintf("%s takes the function value %s under an effect row, which is checked only where %s is called by name", v.Value, param, v.Value), nil
+			}
 			return closureEffects(v.Value, facts)
 		}
 		return nil, "the function value " + v.Value + " cannot be followed", nil
@@ -430,11 +519,35 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		if v.Body == nil {
 			return nil, "the function literal has no body to analyze", nil
 		}
+		if param := rowedParameter(v.Parameters); param != "" {
+			return nil, fmt.Sprintf("the function literal takes the function value %s under an effect row, which is checked only where the literal is called directly", param), nil
+		}
 		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows}
 		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
 	return nil, "the expression is not a function name, a rowed value, or a literal", nil
+}
+
+// rowedParameter names the first parameter whose type is a function type
+// with an effect row, or "". The effects of a function with such a
+// parameter are known on a condition: each argument for it fits the row.
+// The condition is checked where the function is called by name (or a
+// literal where it is written). A call through a value of the function's
+// type passes arguments that nothing checks, because a row is not part of
+// type identity, so such a function is not followed as a value: admitting
+// it into a row would let `k: (...) -> R effects { } = apply` and then
+// `k(sys)` perform what the row excludes.
+func rowedParameter(params []*ast.FunctionParameter) string {
+	for _, param := range params {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		if _, rowed := rowOf(param.Type); rowed {
+			return param.Name.Value
+		}
+	}
+	return ""
 }
 
 // closureEffects is valueEffects for a function named in the program.
@@ -520,7 +633,7 @@ func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFa
 
 // collectEffectFacts gathers a function's declared effects, its callees by
 // name, and the sites whose effects cannot be known.
-func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, tc *typechecker.TypeChecker) *effectFacts {
+func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) *effectFacts {
 	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}}
 	for _, e := range fn.Effects {
 		f.declared[effectKey(e)] = true
@@ -536,7 +649,7 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 	if fn.Body == nil {
 		return f
 	}
-	f.localRows = localEffectRows(fn, tc)
+	f.localRows = localEffectRows(fn, globals, tc)
 	collectBodyFacts(f, fn.Body, functions)
 	// A dispatched function may run any of its realizations
 	// (docs/spec/93-simd.md section 6): each is a callee, so the effects
@@ -562,31 +675,35 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 
 // localEffectRows resolves a callback at its use site. Sibling blocks may
 // reuse the same spelling with different rows. Literal bodies inherit the
-// enclosing bindings and introduce their own parameters.
-func localEffectRows(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) map[*ast.Identifier]effectSet {
-	type binding struct {
-		name  string
-		row   effectSet
-		outer *binding
-	}
-	parameters := func(scope *binding, params []*ast.FunctionParameter) *binding {
-		for _, p := range params {
-			if p == nil || p.Name == nil {
-				continue
-			}
-			_, oakFn := p.Type.(*ast.FunctionTypeExpression)
-			_, foreign := typechecker.CFnTypeExpression(p.Type)
-			if oakFn || foreign {
-				row, _ := rowOf(p.Type)
-				scope = &binding{p.Name.Value, row, scope}
-			}
-		}
-		return scope
-	}
+// enclosing bindings and introduce their own parameters. The package-level
+// bindings are the outermost scope.
+func localEffectRows(fn *ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) map[*ast.Identifier]effectSet {
+	return scopedEffectRows(reflect.ValueOf(fn.Body), effectParameters(globals, fn.Parameters, true), tc)
+}
 
+// effectParameters binds the parameters that hold function values. Without
+// rows, each is an unbounded callback: that is a parameter whose arguments
+// nothing checks against its row.
+func effectParameters(scope *effectBinding, params []*ast.FunctionParameter, rows bool) *effectBinding {
+	for _, p := range params {
+		if p == nil || p.Name == nil || !functionTypeSyntax(p.Type) {
+			continue
+		}
+		var row effectSet
+		if rows {
+			row, _ = rowOf(p.Type)
+		}
+		scope = &effectBinding{name: p.Name.Value, row: row, outer: scope}
+	}
+	return scope
+}
+
+// scopedEffectRows resolves every use of a function value under root to its
+// binding, starting from scope.
+func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.TypeChecker) map[*ast.Identifier]effectSet {
 	var uses map[*ast.Identifier]effectSet
-	var walk func(reflect.Value, *binding)
-	walk = func(v reflect.Value, scope *binding) {
+	var walk func(reflect.Value, *effectBinding)
+	walk = func(v reflect.Value, scope *effectBinding) {
 		walkSyntax(v, func(node any) bool {
 			switch n := node.(type) {
 			case *ast.BlockStatement:
@@ -594,45 +711,75 @@ func localEffectRows(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) map
 				walk(reflect.ValueOf(n.Statements), scope)
 				return false
 			case *ast.FunctionLiteral:
-				inner := parameters(scope, n.Parameters)
+				// The arguments of a literal called where it is written
+				// are checked against its rowed parameters
+				// (checkEffectRows); one used as a value is not followed
+				// when it has any (rowedParameter).
+				inner := effectParameters(scope, n.Parameters, true)
 				if len(n.Parameters) == 0 {
 					for _, arg := range n.Arguments {
-						inner = &binding{arg.Value, nil, inner}
+						inner = &effectBinding{name: arg.Value, outer: inner}
 					}
 				}
+				walk(reflect.ValueOf(n.Body), inner)
+				return false
+			case *ast.FunctionStatement:
+				// A function declared inside a body is not a node of the
+				// call graph. Its body is read as part of this one, its
+				// name is an unbounded callback from here on, and so are
+				// its function parameters, whose arguments nothing checks.
+				if n.Name == nil {
+					return true
+				}
+				scope = &effectBinding{name: n.Name.Value, outer: scope}
+				walk(reflect.ValueOf(n.Body), effectParameters(scope, n.Parameters, false))
+				return false
+			case *ast.MatchArm:
+				// A pattern binds its names for the arm (`.Has(f) => f(x)`).
+				inner := scope
+				walkSyntax(reflect.ValueOf(n.Pattern), func(node any) bool {
+					if binder, ok := node.(*ast.BindingPattern); ok && binder.Name != nil {
+						inner = &effectBinding{name: binder.Name.Value, pattern: true, outer: inner}
+					}
+					return true
+				})
 				walk(reflect.ValueOf(n.Body), inner)
 				return false
 			case *ast.VariableDeclaration:
 				if n.Name == nil {
 					return true
 				}
-				_, oakFn := n.Type.(*ast.FunctionTypeExpression)
-				_, foreign := typechecker.CFnTypeExpression(n.Type)
-				_, literal := n.Value.(*ast.FunctionLiteral)
-				if !oakFn && !foreign && !literal && tc != nil && n.Type == nil {
-					_, oakFn = tc.Env().CheckedExpressionType(n.Value).(*typechecker.FunctionType)
-				}
-				if oakFn || foreign || literal {
+				if bindsFunctionValue(n, tc) {
 					walk(reflect.ValueOf(n.Value), scope)
 					row, _ := rowOf(n.Type)
-					scope = &binding{n.Name.Value, row, scope}
+					scope = &effectBinding{name: n.Name.Value, row: row, outer: scope}
 					return false
 				}
 			case *ast.Identifier:
 				for b := scope; b != nil; b = b.outer {
-					if b.name == n.Value {
-						if uses == nil {
-							uses = make(map[*ast.Identifier]effectSet)
-						}
-						uses[n] = b.row
-						break
+					if b.name != n.Value {
+						continue
 					}
+					// A pattern binder hides whatever else has its name. It
+					// is no function value only where the checker typed
+					// this use as something else; a use the checker did
+					// not type fails closed.
+					if b.pattern && tc != nil {
+						if typ := tc.Env().CheckedExpressionType(n); typ != nil && !isFunctionType(typ) {
+							break
+						}
+					}
+					if uses == nil {
+						uses = make(map[*ast.Identifier]effectSet)
+					}
+					uses[n] = b.row
+					break
 				}
 			}
 			return true
 		})
 	}
-	walk(reflect.ValueOf(fn.Body), parameters(nil, fn.Parameters))
+	walk(root, scope)
 	return uses
 }
 
