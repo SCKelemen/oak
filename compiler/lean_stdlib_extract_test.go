@@ -186,7 +186,7 @@ drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
 drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
 drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
 drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
-`, excludeRoots: []string{"read_full", "write_all"}},
+`, excludeRoots: []string{"read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)

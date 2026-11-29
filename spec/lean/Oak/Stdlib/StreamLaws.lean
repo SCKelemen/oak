@@ -234,6 +234,22 @@ theorem copy_begin_inv (limit : UInt64) (fuel : Nat) :
   refine ⟨_, rfl, ?_, rfl⟩
   simp [CopyInv]
 
+/-- Explicit retry clears only the selected endpoint. Both operations
+preserve the copy invariant and the exact held interval. -/
+theorem copy_resume_endpoints (c : Copy) (fuel : Nat) (valid : CopyInv c) :
+    let s := { c with source := Status.Ready, source_cause := 0 }
+    let d := { c with sink := Status.Ready, sink_cause := 0 }
+    copy_resume_source c fuel = some s ∧ CopyInv s ∧
+      copy_resume_sink c fuel = some d ∧ CopyInv d := by
+  exact ⟨rfl, valid, rfl, valid⟩
+
+/-- At the callback boundary an honest transfer passes through exactly.
+An overcount carries zero confirmed bytes and a failure. -/
+theorem copy_checked_eq (offered : UInt32) (t : Transfer) (fuel : Nat) :
+    copy_checked offered t fuel =
+      some (if t.count > offered then ⟨0, .Failed, 0⟩ else t) := by
+  by_cases h : t.count > offered <;> simp [copy_checked, h, failed]
+
 /-- The next read never asks for more than the scratch holds nor for more
 than the limit leaves: `taken` cannot pass `limit`. -/
 theorem copy_request_bound (c : Copy) (capacity : UInt32) (fuel : Nat)
@@ -284,6 +300,24 @@ theorem copy_gave_eq (c : Copy) (t : Transfer) (fuel : Nat) :
   by_cases h : t.count > c.hi - c.lo
   · simp [h]
   · cases hs : t.status <;> simp [h, is_ready]
+
+/-- A rejected source overcount cannot queue or deliver previous scratch
+contents. The destination's status and both totals are preserved. -/
+theorem copy_rejects_read_overcount (c : Copy) (n : UInt32) (t : Transfer) (fuel : Nat)
+    (over : t.count > n) :
+    (do let reply ← copy_checked n t fuel
+        copy_took c n reply fuel) =
+      some { c with lo := 0, hi := 0, source := .Failed, source_cause := 0 } := by
+  simp [copy_checked_eq, over, copy_took_eq]
+
+/-- A rejected sink overcount keeps the entire unsent suffix and the
+source outcome, including a simultaneous EOF or failure. -/
+theorem copy_rejects_write_overcount (c : Copy) (t : Transfer) (fuel : Nat)
+    (over : t.count > c.hi - c.lo) :
+    (do let reply ← copy_checked (c.hi - c.lo) t fuel
+        copy_gave c reply fuel) =
+      some { c with sink := .Failed, sink_cause := 0 } := by
+  simp [copy_checked_eq, over, copy_gave_eq]
 
 /-- A read step keeps the invariant when nothing is held and the request is
 within the limit (`copy_request_bound`): the bytes taken become the held
