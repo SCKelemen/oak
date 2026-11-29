@@ -41,7 +41,7 @@ func TestWASISolver(t *testing.T) {
 		code, out := oak(t, "prove", "--solver", "wasm", "--solver-module", module, "--cross", "go", source)
 		var bitwise string
 		for line := range strings.SplitSeq(out, "\n") {
-			if strings.HasPrefix(line, "decided   advance_flips_low_bit:") {
+			if strings.HasPrefix(line, "decided   advance_mask_bound:") {
 				bitwise = line
 			}
 		}
@@ -93,7 +93,7 @@ func TestWASISolver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, reason, err := prove.ProblemFor(model, "advance_step", "interleaved", asm.NodeBudget)
+		p, reason, err := prove.ProblemFor(model, "advance_mask_bound", "interleaved", asm.NodeBudget)
 		if err != nil || reason != "" {
 			t.Fatalf("lower theorem: %s, %v", reason, err)
 		}
