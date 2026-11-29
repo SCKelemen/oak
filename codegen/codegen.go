@@ -1984,6 +1984,17 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 		}
 	}
+	// A layout builtin names a type as well (docs/spec/40-records.md section
+	// 6b). The checker took its bracket out of the tree, so the walk below
+	// does not see it: an array, view or span it asks about is defined
+	// here, from the answered queries.
+	if cg.typeChecker != nil {
+		for _, entry := range cg.typeChecker.AnsweredLayoutQueries() {
+			if entry.Query.Type != nil {
+				emit(entry.Query.Type)
+			}
+		}
+	}
 	walkTypePositions(program, emit, func(call *ast.InvocationExpression) {
 		// A scalar cast can be an operand with no result type annotation.
 		// Place its result descriptor before a function first names it.
@@ -2499,7 +2510,12 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 			return true
 		}
 		typeName := query.TypeName
-		if query.Record {
+		switch {
+		case query.Type != nil:
+			// An array, a view, a span, an atomic cell: the C type this
+			// backend gives the type wherever a declaration names it.
+			typeName = cg.parseTypeExpression(query.Type)
+		case query.Record:
 			typeName = cg.cTypeName(query.TypeName)
 		}
 		switch query.Kind {
