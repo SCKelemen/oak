@@ -14,7 +14,7 @@ import (
 )
 
 type Parser struct {
-	source       token.Source
+	source       token.LookaheadSource
 	currentToken token.Token
 	peekToken    token.Token
 	// blockDepth counts open statement blocks, so `defer` can be rejected
@@ -43,8 +43,12 @@ type Parser struct {
 }
 
 func New(source token.Source) *Parser {
+	buffered, ok := source.(token.LookaheadSource)
+	if !ok {
+		buffered = token.NewCursor(source)
+	}
 	p := &Parser{
-		source:        token.NewCursor(source),
+		source:        buffered,
 		diagnostics:   diagnostic.NewDiagnosticCollector(),
 		pendingTrivia: []token.Token{},
 	}
@@ -1137,10 +1141,7 @@ func (p *Parser) parseBoolean() ast.Expression {
 // functionTypeAhead reports whether the parenthesized group at currentToken
 // is followed by `->`, i.e. spells a function type `(T1, T2) -> R`.
 func (p *Parser) functionTypeAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 1
 	next := func(i int) token.Token {
 		if i == 0 {
@@ -1167,7 +1168,7 @@ func (p *Parser) functionTypeAhead() bool {
 
 // significantAt returns the first non-trivia kind at or after a raw offset.
 // EOF is itself significant and terminates the scan.
-func significantAt(cursor *token.Cursor, offset int) token.TokenKind {
+func significantAt(cursor token.LookaheadSource, offset int) token.TokenKind {
 	for ; ; offset++ {
 		kind := cursor.Peek(offset).TokenKind
 		if kind != token.TRIVIA && kind != token.COMMENT {
@@ -1623,10 +1624,7 @@ func (p *Parser) parseImportPath() (*ast.Identifier, []ast.Expression, bool) {
 // selectiveImportAhead reports whether currentToken `{` opens
 // `{ name, name } := import(...)` (docs/spec/83-modules.md section 3.2).
 func (p *Parser) selectiveImportAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	next := func(i int) token.Token {
 		if i == 0 {
 			return p.peekToken
@@ -3111,10 +3109,7 @@ func (p *Parser) recordLiteralAhead() bool {
 	if second.TokenKind != token.COLON {
 		return false
 	}
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 0
 	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
@@ -4289,7 +4284,7 @@ func (p *Parser) parseMatchExpression(left ast.Expression) ast.Expression {
 func (p *Parser) positionalArmsAhead() bool {
 	depth := 0
 	leading := true
-	cursor := p.source.(*token.Cursor) // New always buffers its source.
+	cursor := p.source
 	// Walk raw tokens once. A long expression before the separator is
 	// still a positional arm, regardless of its length or trivia.
 	for offset, tok := 0, p.peekToken; ; offset, tok = offset+1, cursor.Peek(offset) {
@@ -4609,11 +4604,7 @@ func (p *Parser) parseVariantPattern() ast.Pattern {
 // the shape of a generic type definition head (Name[E, Unit]: ...) as opposed
 // to an index or slice expression statement (buf[0:8]).
 func (p *Parser) bracketGroupPrecedesColon() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		// No lookahead available: preserve the historical routing.
-		return true
-	}
+	cursor := p.source
 	depth := 1 // the '[' already sitting in peekToken
 	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
@@ -4636,10 +4627,7 @@ func (p *Parser) bracketGroupPrecedesColon() bool {
 // parameter list — a top-level colon before the matching ')', or an empty
 // group whose ')' is followed by a return annotation (':' or '->').
 func (p *Parser) parameterListAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	// The token stream position: currentToken is '(', peekToken is the first
 	// token inside; cursor.Peek(0) is the token after peekToken.
 	if p.peekTokenIs(token.RPAREN) {
@@ -4703,10 +4691,7 @@ func (p *Parser) parameterListAhead() bool {
 // empty list, and a return annotation, '=', or block after the closing
 // parenthesis. currentToken is the IDENT; peekToken is '('.
 func (p *Parser) callableDefinitionAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 1
 	braceDepth, bracketDepth := 0, 0
 	sawAnnotation := false

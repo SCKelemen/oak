@@ -1,0 +1,15 @@
+package main
+import("net")
+main: (): i32 {
+  store: [32]u8
+  out: [*]u8 = span(&store)
+  i: u32 = u32(0)
+  sum: u64 = u64(0)
+  while i < u32(1000000) {
+    n: u32 = net.join_port("2001:db8::1", i & u32(65535), out) ? | .Ok(count) => count | .Err(e) => u32(0)
+    sum = sum + u64(out[n - u32(1)])
+    i = i + u32(1)
+  }
+  // Sum the ASCII units of the final port digits to check the timed work.
+  sum == u64(52499820) ? i32(0) | i32(1)
+}

@@ -67,3 +67,33 @@ func TestSequencingShapes(t *testing.T) {
 		})
 	}
 }
+
+func TestTrappingOperandsAreSequencedInSourceOrder(t *testing.T) {
+	const prefix = "package main\n"
+	for _, tt := range []struct{ name, source, first, second string }{
+		{"division before shift", "probe: (x: u32, d: u32): u32 = (x / d) + (x << d)", "oak_div_u32", "oak_shl_u32"},
+		{"shift before checked add", "probe: (x: u32, n: u32): u32 = (x >> n) + u32_trapping_add(x, n)", "oak_shr_u32", "oak_arith_u32_trapping_add"},
+		{"bounds before division", "probe: (v: []u32, x: u32): u32 = v[x] + (u32(2) / x)", "oak_view_index_u32", "oak_div_u32"},
+		{"checked add before bounds", "probe: (v: []u32, x: u32): u32 = u32_trapping_add(x, x) + v[x]", "oak_arith_u32_trapping_add", "oak_view_index_u32"},
+		{"constant divisor and shift", "probe: (x: u32): u32 = (x / 2) + (x << 1)", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			generated := generateC(t, prefix+tt.source+"\n")
+			var lines []string
+			for _, line := range strings.Split(generated, "\n") {
+				if strings.Contains(line, " oak__seq_") && strings.Contains(line, " = ") {
+					lines = append(lines, line)
+				}
+			}
+			if tt.first == "" {
+				if len(lines) != 0 {
+					t.Fatalf("total reads required temporaries: %v", lines)
+				}
+				return
+			}
+			if len(lines) != 2 || !strings.Contains(lines[0], tt.first) || !strings.Contains(lines[1], tt.second) {
+				t.Fatalf("operand captures %v, want %s then %s", lines, tt.first, tt.second)
+			}
+		})
+	}
+}

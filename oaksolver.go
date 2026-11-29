@@ -147,551 +147,9 @@ var oakCertifySource string
 // and prints `index status nodes count vars...`, the vars those set on a
 // failing path when the theorem is refuted. The program is the same for
 // every run, so its binary is built once and kept.
-const oakSolverDriverSource = `package main
-
-import("host")
-
-// lower_and_solve lowers the serialized syntax table (n_syn words of
-// whole) under the slot's order and decides: the exhaustive rung when
-// the domain fits the cases bound and the body has no loop (slot 0 alone;
-// the other orders stand aside), else a witnessed refutation, the
-// diagram's verdict, or the reason the lowering declined.
-lower_and_solve: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, whole: []u32, n_syn: u32, budget: u32, slot: u32, index: u32, cases: u32): () {
-  sx: []u32 = subslice(whole, u32(0), n_syn)
-  dump_syntax(sx, index)
-  witness: [512]u32
-  none: [1]u32
-  dom: [256]u64
-  total: u64 = theorem_domain(sx, u64(cases), span(&dom))
-  exhaustive: Bool = total != DOMAIN_INFINITE && !has_loop(sx)
-  exhaustive ? {
-    slot != u32(0) ? { report(index, STATUS_EXCEEDED, REASON_ORDER, u32(1), view(&none), u32(0)) } | {
-      n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, span(&witness), false)
-      n < u32(0x80000000) ? {
-        verdict: u32 = enumerate_in_oak(lw, work_raw, built_raw, sx, span(&dom), total, span(&witness))
-        verdict == u32(7) ? {
-          listed: u32 = witness[u32(0)]
-          bits: []u32 = view(&witness)
-          report_lowered(index, u32(7), u32(0), u32(1), subslice(bits, u32(1), listed), listed, ser, ser_raw)
-        } | { report(index, verdict, u32_trunc_u64(total), u32(1), view(&none), u32(0)) }
-      } | {
-        reason: u32 = NONE - n
-        report(index, STATUS_UNSUPPORTED, reason, u32(1), view(&none), u32(0))
-      }
-    }
-  } | {
-  n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, span(&witness), true)
-  n == WITNESSED ? {
-    // A witness input refuted the theorem (or fired a trap): reported
-    // with the input's set leaf bits, no diagram built.
-    verdict: u32 = witness[u32(0)] / u32(65536)
-    listed: u32 = witness[u32(0)] % u32(65536)
-    bits: []u32 = view(&witness)
-    report_lowered(index, verdict, u32(0), u32(1), subslice(bits, u32(1), listed), listed, ser, ser_raw)
-  } | {
-    n < u32(0x80000000) ? { solve_lowered(l, lw, work_raw, table_raw, built_raw, n, index, ser, ser_raw) } | {
-      reason: u32 = NONE - n
-      report(index, reason == REASON_ORDER ? { STATUS_EXCEEDED } | { STATUS_UNSUPPORTED }, reason, u32(1), view(&none), u32(0))
-    }
-  } }
-}
-
-lower_serialized: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, out_raw: c.Ptr, n_syn: u32, budget: u32, slot: u32, index: u32, cases: u32): () {
-  unsafe {
-    obuf: Buffer[u32] = c.own[u32](out_raw, ser.out_total)
-    lower_and_solve(l, lw, ser, ser_raw, table_raw, work_raw, built_raw, view(&obuf), n_syn, budget, slot, index, cases)
-    released_o: c.Ptr = c.disown(obuf)
-  }
-}
-
-// parse_files parses every source file of the stream (its leading files
-// section: the count, then per file the byte count and the bytes, four per
-// word) into the arena: word 0 the file count, then per file the table's
-// offset, word count (0 when the file did not parse), and parse reason.
-// Returns the stream offset where the theorems begin.
-parse_files: (par: Par, par_raw: c.Ptr, data: []u32, arena: [*]u32): u32 {
-  nfiles: u32 = data[u32(1)]
-  arena[u32(0)] = nfiles
-  off: u32 = 2
-  at: u32 = u32(1) + nfiles * u32(3)
-  f: u32 = 0
-  unsafe {
-    pbuf: Buffer[u32] = c.own[u32](par_raw, par.total)
-    while f < nfiles {
-      nbytes: u32 = data[off]
-      off = off + u32(1)
-      nwords: u32 = (nbytes + u32(3)) / u32(4)
-      src: []u32 = subslice(data, off, nwords)
-      cap: u32 = nbytes * u32(16) + u32(16384)
-      n: u32 = parse_source(par, span(&pbuf), src, nbytes, arena, at, cap)
-      arena[u32(1) + f * u32(3)] = at
-      arena[u32(2) + f * u32(3)] = n
-      arena[u32(3) + f * u32(3)] = parse_reason(par, span(&pbuf))
-      at = at + cap
-      off = off + nwords
-      f = f + u32(1)
-    }
-    released_p: c.Ptr = c.disown(pbuf)
-  }
-  off
-}
-
-// files_arena_words: the arena the files section needs.
-files_arena_words: (data: []u32): u32 {
-  nfiles: u32 = data[u32(1)]
-  total: u32 = u32(1) + nfiles * u32(3)
-  off: u32 = 2
-  f: u32 = 0
-  while f < nfiles {
-    nbytes: u32 = data[off]
-    total = total + nbytes * u32(16) + u32(16384)
-    off = off + u32(1) + (nbytes + u32(3)) / u32(4)
-    f = f + u32(1)
-  }
-  total
-}
-
-// find_theorem finds the named theorem (its bytes in name, n of them) in
-// the parsed files: the file's table offset and length and the function
-// index, through out (3 words; word 3 the first parse failure's reason);
-// false when no file declares it.
-find_theorem: (arena: []u32, name: []u32, n: u32, out: [*]u32): Bool {
-  nfiles: u32 = arena[u32(0)]
-  found: Bool = false
-  out[u32(3)] = u32(0)
-  f: u32 = 0
-  while f < nfiles && !found {
-    at: u32 = arena[u32(1) + f * u32(3)]
-    len_f: u32 = arena[u32(2) + f * u32(3)]
-    (len_f == u32(0) && out[u32(3)] == u32(0)) ? { out[u32(3)] = arena[u32(3) + f * u32(3)] } | { }
-    len_f > u32(0) ? {
-      rx: []u32 = subslice(arena, at, len_f)
-      fi: u32 = raw_find_function_named(rx, name, n)
-      fi != NONE ? {
-        out[u32(0)] = at
-        out[u32(1)] = len_f
-        out[u32(2)] = fi
-        found = true
-      } | { }
-    } | { }
-    f = f + u32(1)
-  }
-  found
-}
-
-// shell_mode: OAK_SOLVER_MODE=prove selects the prover's shell (shell.oak).
-shell_mode: (): Bool {
-  p: c.Ptr = c_getenv(c.cstr("OAK_SOLVER_MODE\0"))
-  is_prove: Bool = false
-  unsafe {
-    value: []u8 = c.borrow_string(p)
-    is_prove = len(value) == u32(5) && value[u32(0)] == u8(112) && value[u32(1)] == u8(114)
-  }
-  is_prove
-}
-
-// lrat_mode: OAK_SOLVER_MODE=lrat selects the certificate checker (lrat.oak).
-lrat_mode: (): Bool {
-  p: c.Ptr = c_getenv(c.cstr("OAK_SOLVER_MODE\0"))
-  is_lrat: Bool = false
-  unsafe {
-    value: []u8 = c.borrow_string(p)
-    is_lrat = len(value) == u32(4) && value[u32(0)] == u8(108) && value[u32(1)] == u8(114)
-  }
-  is_lrat
-}
-
-main: (): i32 {
-  code: i32 = shell_mode() ? { shell_main() } | { lrat_mode() ? { lrat_main() } | { sat_mode() ? { sat_main() } | { cnf_mode() ? { cnf_main() } | { stream_main() } } } }
-  write_flush()
-  code
-}
-
-// sat_mode: OAK_SOLVER_MODE=sat selects the SAT solver (sat.oak).
-sat_mode: (): Bool {
-  p: c.Ptr = c_getenv(c.cstr("OAK_SOLVER_MODE\0"))
-  is_sat: Bool = false
-  unsafe {
-    value: []u8 = c.borrow_string(p)
-    is_sat = len(value) == u32(3) && value[u32(0)] == u8(115) && value[u32(1)] == u8(97)
-  }
-  is_sat
-}
-
-// cnf_mode: OAK_SOLVER_MODE=cnf selects the clause engine (cnf.oak) with
-// the SAT solver behind it: the problem table in, the formula, the
-// certificate, and the verdict out.
-cnf_mode: (): Bool {
-  p: c.Ptr = c_getenv(c.cstr("OAK_SOLVER_MODE\0"))
-  is_cnf: Bool = false
-  unsafe {
-    value: []u8 = c.borrow_string(p)
-    is_cnf = len(value) == u32(3) && value[u32(0)] == u8(99) && value[u32(1)] == u8(110)
-  }
-  is_cnf
-}
-
-// cnf_main reads a four-word header { problem words, node budget, clause
-// region words, conflict budget } and the problem table, lowers the terms
-// to clauses in Oak, prints the formula (p, f, and i lines), and solves it.
-// For UNSAT it checks the recorded proof in Oak and writes the record if
-// requested. A constant obligation prints "s CONSTANT 1" (proven) or
-// "s CONSTANT 2" (refuted). Admission and lowering failures print "s UNKNOWN 7".
-cnf_main: (): i32 {
-  chunk: c.Ptr = malloc(c.Size(CHUNK))
-  reported: Bool = false
-  chunk != c.null() ? {
-    // The four driver words and the eight problem header words are fixed.
-    bytes: [48]u8
-    header: [12]u32
-    read_fully(chunk, span(&bytes), u32(48)) ? {
-      words_of(view(&bytes), span(&header), u32(12))
-      combined: []u32 = view(&header)
-      inner: []u32 = subslice(combined, u32(4), HEADER_WORDS)
-      reported = cnf_read_problem(chunk, header[0], header[1], header[2], header[3], inner)
-    }
-    free(chunk)
-  }
-  !reported ? {
-    line: [12]u8 = [12]u8{115, 32, 85, 78, 75, 78, 79, 87, 78, 32, 55, 10} // "s UNKNOWN 7"
-    write_span(view(&line), u32(0), len(view(&line)))
-  }
-  0
-}
-
-cnf_read_problem: (chunk: c.Ptr, words: u32, cap: u32, clause_words: u32, conflicts: u32, header: []u32): Bool {
-  terms: u32 = problem_terms(header)
-  size: u64 = u64(HEADER_WORDS) + u64(problem_leaves(header)) * u64(LEAF_WORDS) +
-    u64(terms) * u64(TERM_WORDS) + u64(problem_roots(header)) + u64(problem_select_slots(header)) * u64(64)
-  reported: Bool = false
-  size == u64(words) && words <= u32(1073741823) && terms > u32(0) && problem_roots(header) > u32(0) &&
-    cap <= u32(1073741824) && clause_words >= LRAT_HEADER_WORDS ? {
-    // A single-variant BDD arena has the complete base layout. The dedicated
-    // CNF protocol supplies its clause region independently of the term count.
-    total: u64 = bdd_allocation_words(cap, terms + u32(1), next_pow2(cap * u32(2)), u32(1)) + u64(clause_words)
-    total <= u64(1073741823) ? {
-      raw: c.Ptr = malloc(c.Size(words * u32(4)))
-      raw != c.null() ? {
-        unsafe {
-          problem: Buffer[u32] = c.own[u32](raw, words)
-          lrat_fill(span(&problem), header, HEADER_WORDS)
-          read_final_words(chunk, span(&problem), HEADER_WORDS) ? {
-            l: Layout = layout_for_clauses(cap, terms + u32(1), clause_words)
-            reported = cnf_run_problem(l, view(&problem), conflicts)
-          }
-          free(c.disown(problem))
-        }
-      }
-    }
-  }
-  reported
-}
-
-cnf_run_problem: (l: Layout, problem: []u32, conflicts: u32): Bool {
-  raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
-  reported: Bool = false
-  raw != c.null() ? {
-    unsafe {
-      arena: Buffer[u32] = c.own[u32](raw, l.total)
-      outcome: u32 = cnf_lower(l, span(&arena), problem)
-      outcome == CNF_PROVEN || outcome == CNF_REFUTED ? {
-        prefix: [11]u8 = [11]u8{115, 32, 67, 79, 78, 83, 84, 65, 78, 84, 32} // "s CONSTANT "
-        write_span(view(&prefix), u32(0), len(view(&prefix)))
-        write_u32(outcome)
-        write_byte(u8(10))
-        reported = true
-      } | {
-        outcome == CNF_CLAUSE && cnf_sat_capacity_fits(span(&arena), l.clauses_at) ? {
-          cnf_write_formula(l, span(&arena))
-          cnf_set_capacities(span(&arena), l.clauses_at, conflicts)
-          region: []u32 = view(&arena)
-          words: u32 = LRAT_HEADER_WORDS + region[l.clauses_at + u32(3)]
-          reported = cnf_solve_formula(subslice(region, l.clauses_at, words), conflicts)
-        }
-      }
-      free(c.disown(arena))
-    }
-  }
-  reported
-}
-
-cnf_solve_formula: (formula: []u32, conflict_budget: u32): Bool {
-  variables: u32 = formula[u32(1)]
-  clause_cap: u32 = formula[u32(5)]
-  store_cap: u32 = formula[u32(6)]
-  record_cap: u32 = sat_record_cap(sat_conflicts(conflict_budget, formula[u32(2)]), len(formula))
-  reported: Bool = false
-  sat_allocation_fits(variables, clause_cap, store_cap, record_cap) ? {
-    sl: SatLayout = sat_layout(variables, clause_cap, store_cap, record_cap)
-    sat_raw: c.Ptr = malloc(c.Size(sl.total * u32(4)))
-    sat_raw != c.null() ? {
-      unsafe {
-        sat_arena: Buffer[u32] = c.own[u32](sat_raw, sl.total)
-        status: u32 = SAT_MALFORMED
-        sat_init(sl, span(&sat_arena), formula, conflict_budget, true) ? {
-          status = sat_solve(sl, span(&sat_arena))
-        } | { status = sat_state(sl, span(&sat_arena), ST_STATUS) }
-        status == SAT_UNSATISFIABLE ? {
-          length: u32 = sat_record_finish(sl, span(&sat_arena))
-          checked: [3]u32
-          checked[u32(0)] = LRAT_CAPACITY
-          checked[u32(1)] = u32(0)
-          checked[u32(2)] = u32(0)
-          length > u32(0) ? {
-            sat_view: []u32 = view(&sat_arena)
-            record: []u32 = subslice(sat_view, sl.record_at, length)
-            accepted: u32 = lrat_check_record(formula, record, span(&checked))
-            checked[u32(0)] = accepted
-            path_buf: [1024]u8
-            path_env: c.Ptr = c_getenv(c.cstr("OAK_RECORD_FILE\0"))
-            requested: []u8 = c.borrow_string(path_env)
-            len(requested) > u32(0) ? {
-              path_len: u32 = copy_env(path_env, span(&path_buf))
-              path_len > u32(0) ? {
-                path_view: []u8 = view(&path_buf)
-                path: []u8 = subslice(path_view, u32(0), path_len + u32(1))
-                write_words_file(path, record) ? { } | { checked[u32(0)] = LRAT_CAPACITY }
-              } | { checked[u32(0)] = LRAT_CAPACITY }
-            }
-          } | { }
-          write_byte(u8(108))
-          write_byte(u8(114))
-          write_byte(u8(97))
-          write_byte(u8(116))
-          write_byte(u8(32))
-          write_u32(checked[u32(0)])
-          write_byte(u8(32))
-          write_u32(checked[u32(1)])
-          write_byte(u8(32))
-          write_u32(checked[u32(2)])
-          write_byte(u8(10))
-          checked[u32(0)] == LRAT_ACCEPTED ? { } | {
-            status = checked[u32(0)] == LRAT_CAPACITY ? { SAT_EXCEEDED_STORE } | { SAT_MALFORMED }
-          }
-        } | { }
-        status == SAT_SATISFIABLE ? {
-          sat_view: []u32 = view(&sat_arena)
-          assignment: []u32 = subslice(sat_view, sl.assign_at, variables)
-          sat_check_model(formula, assignment) ? { } | { status = SAT_MALFORMED }
-        } | { }
-        sat_report(sl, span(&sat_arena), status, variables)
-        free(c.disown(sat_arena))
-        reported = true
-      }
-    }
-  }
-  reported
-}
-
-// Validate framing before parse_files or solve_stream can form a view. The
-// source parser and problem validator retain their separate semantic duties.
-stream_frame_valid: (data: []u32, count: u32, max_terms: u32): Bool {
-  ok: Bool = len(data) >= u32(2)
-  off: u32 = 2
-  files: u32 = ok ? { data[u32(1)] } | { u32(0) }
-  arena: u64 = u64(1) + u64(files) * u64(3)
-  f: u32 = 0
-  while f < files && ok {
-    ok = off < len(data)
-    ok ? {
-      nbytes: u32 = data[off]
-      off = off + u32(1)
-      nwords: u64 = (u64(nbytes) + u64(3)) / u64(4)
-      arena = arena + u64(nbytes) * u64(16) + u64(16384)
-      ok = nwords <= u64(len(data) - off) && arena <= u64(1073741823)
-      ok ? { off = off + u32_trunc_u64(nwords) } | { }
-    } | { }
-    f = f + u32(1)
-  }
-  i: u32 = 0
-  while i < count && ok {
-    ok = off < len(data)
-    ok ? {
-      variants: u32 = data[off]
-      off = off + u32(1)
-      v: u32 = 0
-      while v < variants && ok {
-        ok = off < len(data)
-        ok ? {
-          words: u32 = data[off]
-          off = off + u32(1)
-          ok = words >= HEADER_WORDS && words <= len(data) - off
-          ok ? {
-            ok = data[off] <= max_terms
-            off = off + words
-          } | { }
-        } | { }
-        v = v + u32(1)
-      }
-      ok = ok && off < len(data)
-      ok ? {
-        nbytes: u32 = data[off]
-        off = off + u32(1)
-        nwords: u64 = (u64(nbytes) + u64(3)) / u64(4)
-        ok = nwords <= u64(len(data) - off)
-        ok ? { off = off + u32_trunc_u64(nwords) } | { }
-      } | { }
-    } | { }
-    i = i + u32(1)
-  }
-  ok && off == len(data)
-}
-
-// Header admission precedes every data-dependent allocation and layout.
-// The private caller supplies a fully read four-word header.
-stream_header_valid: (h: []u32): Bool {
-  terms: u32 = h[u32(1)] > u32(131072) ? { h[u32(1)] } | { u32(131072) }
-  h[u32(3)] >= u32(2) && h[u32(3)] <= u32(1073741823) && h[u32(0)] <= h[u32(3)] && bdd_allocation_fits(h[u32(2)], terms, u32(1))
-}
-
-// Called only after both framing checks; all raw allocations are admitted
-// together before creating owners, and every successful allocation is freed.
-stream_solve_admitted: (data: []u32, count: u32, max_terms: u32, budget: u32, slot: u32): i32 {
-  lowered_terms: u32 = 131072
-  terms_cap: u32 = max_terms > lowered_terms ? { max_terms } | { lowered_terms }
-  l: Layout = layout_for(budget, terms_cap)
-  lw: Lower = lower_layout(lowered_terms, u32(64))
-  ser: Ser = ser_layout(u32(65536), u32(131072))
-  par: Par = par_layout()
-  arena_words: u32 = files_arena_words(data)
-  table_raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
-  work_raw: c.Ptr = malloc(c.Size(lw.total * u32(4)))
-  built_raw: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
-  ser_raw: c.Ptr = malloc(c.Size(ser.total * u32(4)))
-  out_raw: c.Ptr = malloc(c.Size(ser.out_total * u32(4)))
-  par_raw: c.Ptr = malloc(c.Size(par.total * u32(4)))
-  arena_raw: c.Ptr = malloc(c.Size(arena_words * u32(4)))
-  code: i32 = 3
-  table_raw != c.null() && work_raw != c.null() && built_raw != c.null() && ser_raw != c.null() && out_raw != c.null() && par_raw != c.null() && arena_raw != c.null() ? {
-    unsafe {
-      tables: Buffer[u32] = c.own[u32](arena_raw, arena_words)
-      theorems_at: u32 = parse_files(par, par_raw, data, span(&tables))
-      solve_stream(l, lw, ser, ser_raw, out_raw, data, view(&tables), theorems_at, table_raw, work_raw, built_raw, count, slot, budget)
-      released: c.Ptr = c.disown(tables)
-      code = i32(0)
-    }
-  } | { }
-  free(arena_raw)
-  free(par_raw)
-  free(out_raw)
-  free(ser_raw)
-  free(built_raw)
-  free(work_raw)
-  free(table_raw)
-  code
-}
-
-stream_main: (): i32 {
-  flag: c.Ptr = c_getenv(c.cstr("OAK_SOLVER_CANCEL_FD\0"))
-  unsafe {
-    value: []u8 = c.borrow_string(flag)
-    stream_cancel_enabled = len(value) == u32(1) && value[u32(0)] == u8(51)
-  }
-  slot: u32 = variant_slot()
-  code: i32 = 3
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  chunk_raw != c.null() ? {
-    header_bytes: [16]u8
-    h: [4]u32
-    header_ok: Bool = read_fully(chunk_raw, span(&header_bytes), u32(16))
-    code = i32(2)
-    header_ok ? {
-      words_of(view(&header_bytes), span(&h), u32(4))
-      stream_header_valid(view(&h)) ? {
-        total: u32 = h[u32(3)]
-        bytes_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-        words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-        code = i32(3)
-        bytes_raw != c.null() && words_raw != c.null() ? {
-          unsafe {
-            problem_bytes: Buffer[u8] = c.own[u8](bytes_raw, total * u32(4))
-            stream: Buffer[u32] = c.own[u32](words_raw, total)
-            words_ok: Bool = read_fully(chunk_raw, span(&problem_bytes), total * u32(4))
-            words_ok = words_ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
-            code = i32(2)
-            words_ok ? {
-              words_of(view(&problem_bytes), span(&stream), total)
-              stream_frame_valid(view(&stream), h[u32(0)], h[u32(1)]) ? {
-                code = stream_solve_admitted(view(&stream), h[u32(0)], h[u32(1)], h[u32(2)], slot)
-              } | { }
-            } | { }
-            released_words: c.Ptr = c.disown(stream)
-            released_bytes: c.Ptr = c.disown(problem_bytes)
-          }
-        } | { }
-        free(words_raw)
-        free(bytes_raw)
-      } | { }
-    } | { }
-    free(chunk_raw)
-  } | { }
-  code
-}
-
-// solve_stream walks the theorems of the stream (from theorems_at, after
-// the files): per theorem the Go-lowered variants and the theorem's name.
-// With source files parsed, slots 0, 1, and 2 find the theorem in a
-// file's tree, serialize it, lower the syntax table in Oak under the
-// interleaved, blocked, and control-first orders, and solve, and slot k
-// solves Go-lowered variant k - 3; without files, slot k solves variant k.
-solve_stream: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, data: []u32, arena: []u32, theorems_at: u32, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, count: u32, slot: u32, budget: u32): () {
-  off: u32 = theorems_at
-  cases: u32 = data[u32(0)]
-  nfiles: u32 = arena[u32(0)]
-  i: u32 = 0
-  while i < count {
-    variants: u32 = data[off]
-    off = off + u32(1)
-    variant_start: u32 = off
-    j: u32 = 0
-    while j < variants {
-      words: u32 = data[off]
-      off = off + u32(1)
-      off = off + words
-      j = j + u32(1)
-    }
-    name_bytes: u32 = data[off]
-    off = off + u32(1)
-    name_words: u32 = (name_bytes + u32(3)) / u32(4)
-    name_start: u32 = off
-    off = off + name_words
-    stream_cancel_index = i
-    stream_cancelled = false
-    stream_cancel_ticks = u32(0)
-    !cancel_poll() ? {
-    shift: u32 = nfiles > u32(0) ? { u32(3) } | { u32(0) }
-    (nfiles > u32(0) && slot < u32(3)) ? {
-      where: [4]u32
-      none: [1]u32
-      find_theorem(arena, subslice(data, name_start, name_words), name_bytes, span(&where)) ? {
-        n_syn: u32 = serialize_in_oak(ser, ser_raw, out_raw, subslice(arena, where[u32(0)], where[u32(1)]), where[u32(2)])
-        n_syn < u32(0x80000000) ? { lower_serialized(l, lw, ser, ser_raw, table_raw, work_raw, built_raw, out_raw, n_syn, budget, slot, i, cases) } | {
-          report(i, STATUS_UNSUPPORTED, NONE - n_syn, u32(1), view(&none), u32(0))
-        }
-      } | {
-        // No file parsed declares the theorem (a generated obligation, or
-        // a file outside the parser's subset: its reason, else 400).
-        report(i, STATUS_UNSUPPORTED, where[u32(3)] == u32(0) ? { u32(400) } | { where[u32(3)] }, u32(1), view(&none), u32(0))
-      }
-    } | {
-      want: u32 = slot - shift
-      k: u32 = 0
-      at: u32 = variant_start
-      while k < variants {
-        words_k: u32 = data[at]
-        at = at + u32(1)
-        k == want ? { solve_variant(l, table_raw, subslice(data, at, words_k), i) } | { }
-        at = at + words_k
-        k = k + u32(1)
-      }
-    }
-    } | { }
-    // A winner must reach the parent before this slot starts the next job.
-    write_flush()
-    i = i + u32(1)
-  }
-}
-`
+//
+//go:embed prove/solver/hosted/main.oak
+var oakSolverDriverSource string
 
 // oakSolverBinary caches the host solver by the contents of its inputs.
 // This is a development cache, not signed release provenance: system headers,
@@ -933,6 +391,33 @@ func runOakSolverContext(ctx context.Context, theorems []oakTheorem, sources [][
 }
 
 func runOakSolverProcess(ctx context.Context, solver string, theorems []oakTheorem, sources [][]byte, cases, budget int) ([]prove.SolverVerdict, error) {
+	return runOakSolverWorkers(ctx, solver, "", theorems, sources, cases, budget)
+}
+
+//go:embed tools/solver-wasi/run.mjs
+var oakWASIRunner string
+
+func runOakWASISolver(module string, theorems []oakTheorem, sources [][]byte, cases, budget int) ([]prove.SolverVerdict, error) {
+	if module == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		module = filepath.Join(filepath.Dir(executable), "solver.wasm")
+	}
+	if info, err := os.Stat(module); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("WASI solver module %q is unavailable (use --solver-module to select one)", module)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return nil, fmt.Errorf("WASI solver requires Node with WASI Preview 1: %w", err)
+	}
+	return runOakSolverWorkers(context.Background(), node, module, theorems, sources, cases, budget)
+}
+
+// Native and WASI workers race the same orders and use the same admission,
+// cancellation bitmap and verdict reconciliation.
+func runOakSolverWorkers(ctx context.Context, executable, module string, theorems []oakTheorem, sources [][]byte, cases, budget int) ([]prove.SolverVerdict, error) {
 	withSources := len(sources) > 0
 	if len(theorems) == 0 {
 		return nil, nil
@@ -957,7 +442,7 @@ func runOakSolverProcess(ctx context.Context, solver string, theorems []oakTheor
 	if os.Getenv("OAK_SOLVER_KEEP") != "" {
 		kept := filepath.Join(os.TempDir(), fmt.Sprintf("oak-problems-%d.bin", os.Getpid()))
 		_ = os.WriteFile(kept, encoded, 0o644)
-		fmt.Fprintf(os.Stderr, "oak solver: keeping %s (binary %s)\n", kept, solver)
+		fmt.Fprintf(os.Stderr, "oak solver: keeping %s (binary %s)\n", kept, executable)
 	}
 	slots := 1
 	for _, th := range theorems {
@@ -985,8 +470,14 @@ func runOakSolverProcess(ctx context.Context, solver string, theorems []oakTheor
 		}
 	}()
 	for slot := 0; slot < slots; slot++ {
-		run := exec.CommandContext(ctx, solver)
-		run.Env = append(os.Environ(), fmt.Sprintf("OAK_SOLVER_VARIANT=%d", slot), "OAK_SOLVER_CANCEL_FD=3")
+		var run *exec.Cmd
+		if module == "" {
+			run = exec.CommandContext(ctx, executable)
+			run.Env = append(os.Environ(), fmt.Sprintf("OAK_SOLVER_VARIANT=%d", slot), "OAK_SOLVER_CANCEL_FD=3")
+		} else {
+			run = exec.CommandContext(ctx, executable, "--no-warnings", "--input-type=module", "--eval",
+				oakWASIRunner, "--", "oak-solver", module, "bdd", "--worker", strconv.Itoa(slot))
+		}
 		run.ExtraFiles = []*os.File{readCancellation}
 		run.Stdin = bytes.NewReader(encoded)
 		run.Stderr = os.Stderr

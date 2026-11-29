@@ -796,6 +796,15 @@ round trip types (`round_trip`), a device handle only comes from a submit
 (`no_borrow_in_device`, `borrow_state_is_host`), and the wrong-way
 transitions have no derivation.
 
+Each conditional arm starts with the incoming custody. After the arms
+rejoin, a binding may be used only if it is still live on every path
+reaching that use. An iteration may move an outer binding on a path that
+breaks out of the loop. Moving it on a path back to the loop condition
+would allow a second move on the next iteration and is rejected. Bindings
+declared within the body receive fresh custody each iteration.
+`Oak.BufferCustodyControl.no_custody_fault` proves this rule for a tracked
+binding under arbitrary branch choices, nested loops, and breaks.
+
 ##### Runtime completion obligation
 
 A custody transition's normal return is the runtime's assertion that the

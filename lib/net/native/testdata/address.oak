@@ -1,0 +1,16 @@
+package main
+
+import("bytes")
+import("net")
+
+check: (host: string, port: string, expected: string): Bool {
+  dst: [256]u8
+  n: u32 = net.join_host_port(host, port, span(&dst)) ? | .Ok(count) => count | .Err(e) => u32(0)
+  data: []u8 = view(&dst)
+  bytes.equal(subslice(data, u32(0), n), str_bytes(expected))
+}
+main: (): i32 {
+  ok: Bool = true
+  // GO_JOIN_CASES
+  ok ? i32(0) | i32(1)
+}
