@@ -1,0 +1,91 @@
+package main
+
+import(testing)
+import("bytes")
+import("net/mail")
+import("url")
+
+field_is: (src: []u8, field: mail.Range, expected: string): Bool =
+  bytes.equal(src[field.start:field.end], str_bytes(expected))
+
+TestRecipientList: (): () {
+  rows: [3]mail.Address
+  dst: [100]u8
+  header: string = "Team: \"West, Jo\" <jo+work@localhost>, user@[127.0.0.1];, =?utf-8?q?Ren=C3=A9?= <r@example.org>"
+  n: u32 = mail.parse_address_list(header, span(&rows), span(&dst)) ? | .Ok(v) => v | .Err(e) => u32(0)
+  test_check(n == u32(3), u32(310))
+  data: []u8 = view(&dst)
+  test_check(field_is(data, rows[0].name, "West, Jo") && field_is(data, rows[0].address, "jo+work@localhost"), u32(311))
+  test_check(field_is(data, rows[1].address, "user@[127.0.0.1]"), u32(312))
+  test_check(field_is(data, rows[2].name, "René") && field_is(data, rows[2].address, "r@example.org"), u32(313))
+}
+
+TestMailboxAndMailto: (): () {
+  dst: [64]u8
+  true ? {
+    result: Result[mail.Address, mail.Error] = mail.parse_address("\"x,y\"@example.org", span(&dst))
+    data: []u8 = view(&dst)
+    one: Bool = result ? | .Ok(a) => field_is(data, a.address, "x,y@example.org") | .Err(e) => false
+    test_check(one, u32(314))
+  }
+  many: Bool = mail.parse_address("a@host,b@host", span(&dst)) ? | .Err(e) => e == .InvalidAddress | _ => false
+  test_check(many, u32(315))
+  to: u32 = mail.validate_mailto("MAILTO:a+tag@localhost,b@example.org?cc=c@example.org&body=a%0D%0Ab") ? | .Ok(n) => n | .Err(e) => u32(0)
+  test_check(to == u32(3), u32(316))
+  generic: Bool = url.url_ok(url.url_parse(str_bytes("mailto:missing-domain")))
+  bad: Bool = mail.validate_mailto("mailto:missing-domain") ? | .Err(e) => e == .InvalidMailto | _ => false
+  test_check(generic && bad, u32(317))
+}
+
+// Mutate a numeric tag without changing the recipient-list structure.
+PropertyMailtoRecipients: (sample: []u8): () {
+  raw: [48]u8
+  prefix: []u8 = str_bytes("mailto:user+")
+  suffix: []u8 = str_bytes("@localhost?cc=other@example.org")
+  _ = bytes.copy_at(span(&raw), u32(0), prefix)
+  n: u32 = len(sample) < u32(5) ? len(sample) | u32(5)
+  i: u32 = u32(0)
+  while i < n {
+    raw[len(prefix) + i] = u8(48) + sample[i] % u8(10)
+    i = i + u32(1)
+  }
+  _ = bytes.copy_at(span(&raw), len(prefix) + n, suffix)
+  src: []u8 = view(&raw)
+  used: []u8 = src[u32(0):len(prefix) + n + len(suffix)]
+  uri: string = str_from_utf8(used)
+  count: u32 = mail.validate_mailto(uri) ? | .Ok(x) => x | .Err(e) => u32(0)
+  test_check(count == u32(2), u32(318))
+}
+
+// A client reuses its last recipient list when editing a header fails.
+PropertyRecipientEdits: (sample: []u8): () {
+  tape: [1]TestChoices
+  rows: [2]mail.Address
+  dst: [9]u8
+  initial: Bool = mail.parse_address_list("Jo <a@h>, b@h", span(&rows), span(&dst)) ? | .Ok(n) => n == u32(2) | _ => false
+  test_check(initial, u32(319))
+  use_second: Bool = false
+  step: u32 = u32(0)
+  while step < u32(12) {
+    op: u32 = test_range(span(&tape), sample, u32(0), u32(4))
+    header: string = op == u32(0) ? "Jo <a@h>, b@h" | op == u32(2) ? "Jo <a@h>, broken" | "Lee <c@h>, d@h"
+    slots: u32 = op == u32(3) ? u32(1) | u32(2)
+    capacity: u32 = op == u32(4) ? u32(8) | u32(9)
+    true ? {
+      rr: [*]mail.Address = span(&rows)
+      dd: [*]u8 = span(&dst)
+      result: Result[u32, mail.Error] = mail.parse_address_list(header, rr[u32(0):slots], dd[u32(0):capacity])
+      result ? | .Ok(n) => { test_check(op < u32(2) && n == u32(2), u32(320)) }
+        | .Err(e) => {
+          expected: mail.Error = op == u32(2) ? .InvalidAddress | .DestinationTooSmall
+          test_check(op >= u32(2) && e == expected, u32(330) + op)
+        }
+    }
+    use_second = op < u32(2) ? op == u32(1) | use_second
+    data: []u8 = view(&dst)
+    test_check(field_is(data, rows[0].name, use_second ? "Lee" | "Jo"), u32(321))
+    test_check(field_is(data, rows[0].address, use_second ? "c@h" | "a@h"), u32(322))
+    test_check(field_is(data, rows[1].address, use_second ? "d@h" | "b@h"), u32(323))
+    step = step + u32(1)
+  }
+}

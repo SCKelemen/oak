@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,7 +122,61 @@ func TestOakNetworking(t *testing.T) {
 				fmt.Fprintf(&cases, "  ok = check(%q, %q, %q) && ok\n", host, port, net.JoinHostPort(host, port))
 			}
 		}
+		emitScopes := func(a netip.Addr) {
+			fmt.Fprintf(&cases, "  ok = scopes(%q, %t, %t, %t, %t, %t, %t) && ok\n", a.String(), a.IsLoopback(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(), a.IsUnspecified())
+			fmt.Fprintf(&cases, "  ok = (wire(%q, \"%x\") ? | .Ok(v) => v | .Err(e) => false) && ok\n", a.String(), a.AsSlice())
+		}
+		// Both sides of each CIDR boundary, including mapped IPv4 spellings.
+		for _, raw := range []string{
+			"0.0.0.0", "9.255.255.255", "10.0.0.0", "10.255.255.255", "11.0.0.0",
+			"126.255.255.255", "127.0.0.0", "127.255.255.255", "128.0.0.0",
+			"169.253.255.255", "169.254.0.0", "169.254.255.255", "169.255.0.0",
+			"172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0",
+			"192.167.255.255", "192.168.0.0", "192.168.255.255", "192.169.0.0",
+			"224.0.0.0", "224.0.0.255", "224.0.1.0",
+			"::", "::1", "::2", "fbff::", "fc00::", "fdff:ffff::", "fe00::", "fe7f:ffff::", "fe80::", "febf:ffff::", "fec0::",
+			"ff01::1", "ff02::1", "ff12::1", "fff1::1", "ff05::1",
+		} {
+			a := netip.MustParseAddr(raw)
+			emitScopes(a)
+			if a.Is4() {
+				emitScopes(netip.AddrFrom16(a.As16()))
+			}
+		}
 		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))
+	})
+	t.Run("cidr_prefix", func(t *testing.T) {
+		var cases strings.Builder
+		random := mathrand.New(mathrand.NewPCG(17, 42))
+		for _, width := range []int{32, 128} {
+			for bits := 0; bits <= width; bits++ {
+				var data [16]byte
+				for i := range data {
+					data[i] = byte(random.Uint32())
+				}
+				asAddr := func(data [16]byte) netip.Addr {
+					if width == 32 {
+						return netip.AddrFrom4([4]byte(data[:4]))
+					}
+					return netip.AddrFrom16(data)
+				}
+				p := netip.PrefixFrom(asAddr(data), bits)
+				inside := data
+				if bits < width {
+					inside[bits/8] ^= 0x80 >> (bits % 8)
+				}
+				candidate := data
+				if bits > 0 {
+					last := bits - 1
+					candidate[last/8] ^= 0x80 >> (last % 8)
+				}
+				other := netip.PrefixFrom(asAddr(candidate), random.IntN(width+1))
+				fmt.Fprintf(&cases, "  ok = check(%q, u32(%d), %q, %q, %q, %t, %t) && ok\n",
+					p.String(), bits, p.Masked().String(), asAddr(inside).String(), other.String(),
+					p.Contains(other.Addr()), p.Overlaps(other))
+			}
+		}
+		run(t, build(t, "prefix", "// GO_CIDR_CASES", cases.String()))
 	})
 	t.Run("tcp_udp_quic", func(t *testing.T) {
 		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))

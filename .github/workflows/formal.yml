@@ -221,10 +221,10 @@ jobs:
       - name: Require floating-point and extracted Lean execution
         run: python3 .github/scripts/required_backend_tests.py lean-compiler
 
-      - name: Compare record borrow presence with the Lean fixed point
+      - name: Compare record and generic borrow presence with the Lean fixed point
         env:
           OAK_REQUIRE_BORROW_PRESENCE_LEAN: '1'
-        run: go test ./typechecker -run '^TestBorrowStorageGraphOracle$' -count=1 -v
+        run: go test ./typechecker -run '^Test(BorrowStorageGraphOracle|BorrowSourcesLean)$' -count=1 -v
 
       - name: Check parsed scalar expressions against the typed core
         env:
@@ -240,6 +240,11 @@ jobs:
       # Production AArch64 relocation and CNF allocation/clause/replay decisions are
       # rendered as Lean examples and checked against their models in this
       # Lean-equipped lane. Ordinary Go-only jobs skip these optional oracles.
+      - name: Compare folded and symbolic shift traps with Lean
+        env:
+          OAK_REQUIRE_SHIFT_GUARD_LEAN: '1'
+        run: go test ./asm -run '^TestShiftTrapGuardRefinement$' -count=1 -v
+
       - name: Check bounded production correspondence
         run: go test ./asm -run 'TestAArch64Branch26RelocationMatchesLean|TestAArch64ADRL21PatchBoundaries|TestRV64PCRelMatchesLean|TestValidateCNFAllocationMatchesLean|TestValidateCNFTraceMatchesLean|TestNativeCNFReplay(Apply|Term|Word|WordPairs|Header|Finish|Settled|MetadataSettled|Recording)MatchesLean|TestNativeCNFReplayWordProjection' -count=1 -v
 

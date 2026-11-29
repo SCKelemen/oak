@@ -201,6 +201,42 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	// Theorems in test files (docs/spec/110-testing.md, "Theorems in test
+	// files"): `--list` shows them beside the tests, narrowed by `--run` like
+	// every kind (`--fuzz` and `--sim` select tests); any other run ends by
+	// naming how many a package's test files declare and the command that
+	// checks them, so that it does not pass over one silently. Standard
+	// output carries only results under `--json`, so the line goes to
+	// standard error there.
+	listed := func(pkg Package) []Test {
+		if !cfg.List || cfg.Fuzz != "" || cfg.Sim != "" {
+			return nil
+		}
+		var theorems []Test
+		for _, theorem := range pkg.Theorems {
+			if run.MatchString(theorem.Name) {
+				theorems = append(theorems, theorem)
+			}
+		}
+		return theorems
+	}
+	defer func() {
+		if cfg.List {
+			return
+		}
+		notes := stdout
+		if cfg.JSON {
+			notes = stderr
+		}
+		for _, pkg := range packages {
+			switch count := len(pkg.Theorems); {
+			case count == 1:
+				fmt.Fprintf(notes, "oak test: 1 theorem in test files is not checked by oak test; run: oak prove %q\n", pkg.Dir)
+			case count > 1:
+				fmt.Fprintf(notes, "oak test: %d theorems in test files are not checked by oak test; run: oak prove %q\n", count, pkg.Dir)
+			}
+		}
+	}()
 	matched := 0
 	for i := range packages {
 		packages[i].Profile = cfg.Profile
@@ -218,6 +254,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			matched++
 		}
 		packages[i].Tests = selected
+		matched += len(listed(packages[i]))
 	}
 	if matched == 0 {
 		fmt.Fprintln(stderr, "no matching Oak tests")
@@ -264,6 +301,8 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, err)
 				code = 2
 			}
+		} else if result.Status == "list" && result.Kind == "theorem" {
+			fmt.Fprintf(stdout, "LIST %s/%s (theorem, checked by oak prove)\n", result.Package, result.Name)
 		} else {
 			launches := ""
 			if result.Launches > 0 {
@@ -320,13 +359,16 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, pkg := range packages {
-		if len(pkg.Tests) == 0 {
-			continue
-		}
 		if cfg.List {
 			for _, test := range pkg.Tests {
 				emit(Result{Test: test, Package: pkg.Dir, Status: "list", Seed: cfg.Seed})
 			}
+			for _, theorem := range listed(pkg) {
+				emit(Result{Test: theorem, Package: pkg.Dir, Status: "list", Seed: cfg.Seed})
+			}
+			continue
+		}
+		if len(pkg.Tests) == 0 {
 			continue
 		}
 		native, err := buildNative(pkg, cfg)

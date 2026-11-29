@@ -287,14 +287,20 @@ theorem hints_track (fuel : Nat) (words : Array UInt32)
       obtain ⟨sa, st, inv'⟩ := ih a t s q u (h + 1) _ _ _ _ _ _
         (by omega) (by omega) inv recur
       exact ⟨sa.trans asize, st.trans tsize, inv'⟩
-    by_cases enter : h < hints_n ∧ status = LRAT_ACCEPTED ∧ settled = false
-    · obtain ⟨hh, hs, hq⟩ := enter
-      subst status settled
+    by_cases enter : h < hints_n ∧ status = LRAT_ACCEPTED
+    · obtain ⟨hh, hs⟩ := enter
+      subst status
+      cases settled
+      case true =>
+        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.and_self, ite_true] at run
+        split at run
+        · exact next assign trail LRAT_ACCEPTED true used rfl rfl state run
+        · exact next assign trail LRAT_NOT_LIVE true used rfl rfl state run
       generalize hid : words.getD (hints_at + h).toNat 0 = id at *
       by_cases live : id ≤ max_id ∧ 0 < id ∧ alive.getD id.toNat 0 ≠ 0
       · have hlive : ((decide (id ≤ max_id) && decide (id > 0)) &&
             (alive.getD id.toNat 0 != 0)) = true := by simpa [and_assoc] using live
-        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.not_false,
+        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.false_eq_true, ite_false,
           Bool.and_self, ite_true, hid, hlive] at run
         cases scanRun : lrat_rup.loop3 store assign LRAT_ACCEPTED (starts.getD id.toNat 0)
             (lengths.getD id.toNat 0) 0 0 0 fuel with
@@ -328,12 +334,12 @@ theorem hints_track (fuel : Nat) (words : Array UInt32)
             exact next assign trail scanned false used rfl rfl state run
       · have hlive : ((decide (id ≤ max_id) && decide (id > 0)) &&
             (alive.getD id.toNat 0 != 0)) = false := by simpa [and_assoc] using live
-        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.not_false,
+        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.false_eq_true, ite_false,
           Bool.and_self, ite_true, hid, hlive, Bool.false_eq_true, ite_false,
           bind, Option.bind, Option.pure_def] at run
         exact next assign trail LRAT_NOT_LIVE false used rfl rfl state run
-    · have guard : ((decide (h < hints_n) && (status == LRAT_ACCEPTED)) && !settled) = false := by
-        cases settled <;> simp_all
+    · have guard : (decide (h < hints_n) && (status == LRAT_ACCEPTED)) = false := by
+        simpa using enter
       simp only [lrat_rup.loop2, guard, Bool.false_eq_true, ite_false,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at run
       rcases run with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩

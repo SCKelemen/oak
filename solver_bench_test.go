@@ -28,7 +28,9 @@ func BenchmarkOakNativeSolverBuild(b *testing.B) {
 	b.Setenv("OAKCACHE", "off")
 	for b.Loop() {
 		b.StopTimer()
-		b.Setenv("TMPDIR", b.TempDir())
+		// The solver cache alone, empty: with the proof caches off as well
+		// the process would keep its first build (oakSolverBinary).
+		b.Setenv("OAKPROOFCACHE", b.TempDir())
 		b.StartTimer()
 		if _, err := oakSolverBinary(); err != nil {
 			b.Fatal(err)

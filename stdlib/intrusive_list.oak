@@ -1,0 +1,598 @@
+// Whole-list algorithms, safe mode, the counted header, the singly linked
+// list and the FIFO queue of package intrusive. Composed into the package
+// by source.go.
+
+// list_splice moves every element of list src, in order, to directly
+// before hook pos, and leaves src empty. O(1). Preconditions: pos is a
+// sentinel or an element of a list other than src; pos != src.
+pub list_splice: (links: [*]Link, pos: u32, src: u32): () {
+  first: u32 = links[src].next
+  first != src ? {
+    last: u32 = links[src].prev
+    before: u32 = links[pos].prev
+    links[before].next = first
+    links[first].prev = before
+    links[last].next = pos
+    links[pos].prev = last
+    links[src] = Link { next: src, prev: src }
+  }
+}
+
+// list_splice_range moves the run first..last (inclusive, linked in that
+// order within one list) to directly before pos. O(1), six stores, no
+// branch. Preconditions: first reaches last by next links without passing
+// a sentinel; pos is not inside the run.
+pub list_splice_range: (links: [*]Link, pos: u32, first: u32, last: u32): () {
+  left: u32 = links[first].prev
+  right: u32 = links[last].next
+  links[left].next = right
+  links[right].prev = left
+  before: u32 = links[pos].prev
+  links[before].next = first
+  links[first].prev = before
+  links[last].next = pos
+  links[pos].prev = last
+}
+
+// list_reverse reverses list s in place by exchanging next and prev of
+// every hook on the ring, the sentinel included. O(n).
+pub list_reverse: (links: [*]Link, s: u32): () {
+  bound: u32 = len(links)
+  i: u32 = s
+  steps: u32 = 0
+  while steps < bound {
+    node: Link = links[i]
+    links[i] = Link { next: node.prev, prev: node.next }
+    i = node.next
+    steps = i == s ? bound | steps + u32(1)
+  }
+}
+
+// list_size counts the elements of list s. O(n); a caller that needs the
+// size in O(1) uses the Counted header below.
+pub list_size: (links: [*]Link, s: u32): u32 {
+  bound: u32 = len(links)
+  count: u32 = 0
+  i: u32 = links[s].next
+  while i != s && count < bound {
+    count = count + u32(1)
+    i = links[i].next
+  }
+  count
+}
+
+// list_validate checks the full structural invariant of list s without
+// trapping on any hook contents: following next from the sentinel stays in
+// range, returns to the sentinel within len(links) steps, and every step's
+// prev link is the inverse of the next link taken.
+pub list_validate: (links: [*]Link, s: u32): Bool {
+  bound: u32 = len(links)
+  s >= bound ? false | {
+    ok: Bool = true
+    done: Bool = false
+    i: u32 = s
+    steps: u32 = 0
+    while ok && !done {
+      following: u32 = links[i].next
+      following >= bound || steps >= bound ? { ok = false } | {
+        links[following].prev != i ? { ok = false } | {
+          i = following
+          steps = steps + u32(1)
+          done = i == s
+        }
+      }
+    }
+    ok
+  }
+}
+
+// list_merge merges sorted list src into sorted list dst by keys[index],
+// ascending, and leaves src empty. Stable: among equal keys the elements
+// of dst come first, and each list keeps its own order. One pass, two
+// stores per element. Preconditions: both lists are sorted by keys, share
+// no element, and every member index is below len(keys).
+pub list_merge: (links: [*]Link, keys: []u64, dst: u32, src: u32): () {
+  a: u32 = links[dst].next
+  b: u32 = links[src].next
+  tail: u32 = dst
+  while a != dst && b != src {
+    keys[b] < keys[a] ? {
+      links[tail].next = b
+      links[b].prev = tail
+      tail = b
+      b = links[b].next
+    } | {
+      links[tail].next = a
+      links[a].prev = tail
+      tail = a
+      a = links[a].next
+    }
+  }
+  b != src ? {
+    last: u32 = links[src].prev
+    links[tail].next = b
+    links[b].prev = tail
+    links[last].next = dst
+    links[dst].prev = last
+  } | {
+    links[tail].next = a
+    links[a].prev = tail
+  }
+  links[src] = Link { next: src, prev: src }
+}
+
+// list_merge_runs merges two NIL-terminated runs threaded through next
+// only, taking from the first on ties, and returns the head of the merged
+// run. Both runs are non-empty.
+list_merge_runs: (links: [*]Link, keys: []u64, first: u32, second: u32): u32 {
+  a: u32 = first
+  b: u32 = second
+  head: u32 = a
+  keys[b] < keys[a] ? {
+    head = b
+    b = links[b].next
+  } | {
+    a = links[a].next
+  }
+  tail: u32 = head
+  while a != NIL && b != NIL {
+    keys[b] < keys[a] ? {
+      links[tail].next = b
+      tail = b
+      b = links[b].next
+    } | {
+      links[tail].next = a
+      tail = a
+      a = links[a].next
+    }
+  }
+  links[tail].next = a != NIL ? a | b
+  head
+}
+
+// list_sort sorts list s by keys[index], ascending and stable, relinking
+// the hooks; no element moves and no storage is used beyond the hooks.
+// Bottom-up merge sort after Linux lib/list_sort.c: elements are taken one
+// at a time onto a stack of pending sorted runs threaded through the prev
+// links, and two runs of equal size 2^k are merged only once a third run
+// of that size has been seen (the 2:1 balance that keeps every merge
+// cache-sized), then the prev links are rebuilt in one final pass.
+// O(n log n) comparisons, no recursion, O(1) extra space.
+// Precondition: every member index is below len(keys).
+pub list_sort: (links: [*]Link, keys: []u64, s: u32): () {
+  first: u32 = links[s].next
+  first != s && links[first].next != s ? {
+    // Cut the ring into a NIL-terminated run.
+    links[links[s].prev].next = NIL
+    list: u32 = first
+    pending: u32 = NIL
+    count: u32 = 0
+    while list != NIL {
+      // Find the pending run selected by the lowest clear bit of count:
+      // slot NIL stands for the `pending` variable itself, any other slot
+      // for that hook's prev link (Linux: `tail = &(*tail)->prev`).
+      slot: u32 = NIL
+      at: u32 = pending
+      bits: u32 = count
+      while bits & u32(1) != u32(0) {
+        slot = at
+        at = links[at].prev
+        bits = bits >> u32(1)
+      }
+      bits != u32(0) ? {
+        newer: u32 = at
+        older: u32 = links[newer].prev
+        below: u32 = links[older].prev
+        merged: u32 = list_merge_runs(links, keys, older, newer)
+        links[merged].prev = below
+        slot == NIL ? { pending = merged } | { links[slot].prev = merged }
+      }
+      // Move one element from the input onto the pending stack.
+      following: u32 = links[list].next
+      links[list].prev = pending
+      links[list].next = NIL
+      pending = list
+      list = following
+      count = count + u32(1)
+    }
+    // Merge the pending runs, newest (smallest) first.
+    run: u32 = pending
+    rest: u32 = links[pending].prev
+    while rest != NIL {
+      under: u32 = links[rest].prev
+      run = list_merge_runs(links, keys, rest, run)
+      rest = under
+    }
+    // Rebuild the ring and the prev links.
+    tail: u32 = s
+    i: u32 = run
+    while i != NIL {
+      links[tail].next = i
+      links[i].prev = tail
+      tail = i
+      i = links[i].next
+    }
+    links[tail].next = s
+    links[s].prev = tail
+  }
+}
+
+// list_is_sorted: the keys of list s are non-decreasing front to back.
+pub list_is_sorted: (links: [*]Link, keys: []u64, s: u32): Bool {
+  bound: u32 = len(links)
+  ok: Bool = true
+  i: u32 = links[s].next
+  steps: u32 = 0
+  while ok && i != s && steps < bound {
+    following: u32 = links[i].next
+    following != s && keys[following] < keys[i] ? { ok = false }
+    i = following
+    steps = steps + u32(1)
+  }
+  ok
+}
+
+// Safe mode (Boost.Intrusive safe hooks). Every function checks its
+// indices and the linked state of the hook it is given, returns the hook
+// index on success, and on an Err leaves every hook unchanged.
+
+list_try_insert: (links: [*]Link, pos: u32, i: u32, after: Bool): Result[u32, Error] {
+  n: u32 = len(links)
+  pos >= n || i >= n ? { .Err(.OutOfBounds) } | {
+    i == pos || links[i].next != i ? { .Err(.AlreadyLinked) } | {
+      after ? { list_insert_after(links, pos, i) } | { list_insert_before(links, pos, i) }
+      .Ok(i)
+    }
+  }
+}
+
+pub list_try_insert_after: (links: [*]Link, pos: u32, i: u32): Result[u32, Error] {
+  list_try_insert(links, pos, i, true)
+}
+pub list_try_insert_before: (links: [*]Link, pos: u32, i: u32): Result[u32, Error] {
+  list_try_insert(links, pos, i, false)
+}
+pub list_try_push_front: (links: [*]Link, s: u32, i: u32): Result[u32, Error] {
+  list_try_insert(links, s, i, true)
+}
+pub list_try_push_back: (links: [*]Link, s: u32, i: u32): Result[u32, Error] {
+  list_try_insert(links, s, i, false)
+}
+
+// list_try_erase unlinks hook i and resets it; Err(NotLinked) when the
+// hook is in no list (which is also what an empty sentinel reports).
+pub list_try_erase: (links: [*]Link, i: u32): Result[u32, Error] {
+  i >= len(links) ? { .Err(.OutOfBounds) } | {
+    links[i].next == i ? { .Err(.NotLinked) } | {
+      list_unlink(links, i)
+      .Ok(i)
+    }
+  }
+}
+
+pub list_try_pop_front: (links: [*]Link, s: u32): Result[u32, Error] {
+  s >= len(links) ? { .Err(.OutOfBounds) } | {
+    f: u32 = links[s].next
+    f == s ? { .Err(.Empty) } | {
+      list_unlink(links, f)
+      .Ok(f)
+    }
+  }
+}
+pub list_try_pop_back: (links: [*]Link, s: u32): Result[u32, Error] {
+  s >= len(links) ? { .Err(.OutOfBounds) } | {
+    b: u32 = links[s].prev
+    b == s ? { .Err(.Empty) } | {
+      list_unlink(links, b)
+      .Ok(b)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Constant-time size (Boost.Intrusive `constant_time_size<true>`). A
+// Counted header pairs a sentinel with the element count; the counted_*
+// functions are the list functions plus the count update. A list driven
+// through a Counted header must be changed only through it.
+// ---------------------------------------------------------------------------
+
+pub Counted: type = struct { sentinel: u32, size: u32 }
+
+pub counted_init: (list: [*]Counted, links: [*]Link, s: u32): () {
+  list_init(links, s)
+  list[0] = Counted { sentinel: s, size: u32(0) }
+}
+pub counted_size: (list: [*]Counted): u32 = list[0].size
+pub counted_push_front: (list: [*]Counted, links: [*]Link, i: u32): () {
+  list_insert_after(links, list[0].sentinel, i)
+  list[0].size = list[0].size + u32(1)
+}
+pub counted_push_back: (list: [*]Counted, links: [*]Link, i: u32): () {
+  list_insert_before(links, list[0].sentinel, i)
+  list[0].size = list[0].size + u32(1)
+}
+// counted_insert_before: pos is an element of this list or its sentinel.
+pub counted_insert_before: (list: [*]Counted, links: [*]Link, pos: u32, i: u32): () {
+  list_insert_before(links, pos, i)
+  list[0].size = list[0].size + u32(1)
+}
+pub counted_insert_after: (list: [*]Counted, links: [*]Link, pos: u32, i: u32): () {
+  list_insert_after(links, pos, i)
+  list[0].size = list[0].size + u32(1)
+}
+// counted_erase: i is an element of this list.
+pub counted_erase: (list: [*]Counted, links: [*]Link, i: u32): () {
+  list_unlink(links, i)
+  list[0].size = list[0].size - u32(1)
+}
+pub counted_pop_front: (list: [*]Counted, links: [*]Link): u32 {
+  f: u32 = list_pop_front(links, list[0].sentinel)
+  f != NIL ? { list[0].size = list[0].size - u32(1) }
+  f
+}
+pub counted_pop_back: (list: [*]Counted, links: [*]Link): u32 {
+  b: u32 = list_pop_back(links, list[0].sentinel)
+  b != NIL ? { list[0].size = list[0].size - u32(1) }
+  b
+}
+// counted_splice appends every element of src to dst in O(1), sizes
+// included, and leaves src empty.
+pub counted_splice: (dst: [*]Counted, src: [*]Counted, links: [*]Link): () {
+  list_splice(links, dst[0].sentinel, src[0].sentinel)
+  dst[0].size = dst[0].size + src[0].size
+  src[0].size = u32(0)
+}
+
+// ---------------------------------------------------------------------------
+// Singly linked circular list with a sentinel (Boost.Intrusive `slist`;
+// FreeBSD queue.h SLIST). The hook is one u32: the hook array is a
+// `[*]u32` of next indices. A list is named by its sentinel; the last
+// element's next is the sentinel. Insertion and removal are after a known
+// hook; removing a hook by itself needs its predecessor (forward_erase
+// searches, O(n)). The functions are named forward_* (as C++'s
+// forward_list) because the prelude's embedded-hook list owns slist_*.
+// ---------------------------------------------------------------------------
+
+pub forward_links_init: (next: [*]u32): () {
+  n: u32 = len(next)
+  i: u32 = 0
+  while i < n {
+    next[i] = i
+    i = i + u32(1)
+  }
+}
+pub forward_init: (next: [*]u32, s: u32): () { next[s] = s }
+pub forward_is_linked: (next: [*]u32, i: u32): Bool = next[i] != i
+pub forward_is_empty: (next: [*]u32, s: u32): Bool = next[s] == s
+pub forward_next: (next: [*]u32, i: u32): u32 = next[i]
+pub forward_front: (next: [*]u32, s: u32): u32 {
+  f: u32 = next[s]
+  f == s ? NIL | f
+}
+
+// forward_insert_after links hook i directly after pos. Two stores.
+pub forward_insert_after: (next: [*]u32, pos: u32, i: u32): () {
+  next[i] = next[pos]
+  next[pos] = i
+}
+pub forward_push_front: (next: [*]u32, s: u32, i: u32): () {
+  forward_insert_after(next, s, i)
+}
+
+// forward_erase_after unlinks and returns the hook after pos in list s, or
+// returns NIL and changes nothing when pos is the last element. The
+// removed hook is reset to unlinked.
+pub forward_erase_after: (next: [*]u32, s: u32, pos: u32): u32 {
+  victim: u32 = next[pos]
+  victim == s ? NIL | {
+    next[pos] = next[victim]
+    next[victim] = victim
+    victim
+  }
+}
+pub forward_pop_front: (next: [*]u32, s: u32): u32 {
+  forward_erase_after(next, s, s)
+}
+
+// forward_previous finds the hook whose next is i within list s, or NIL when
+// i is not in the list. O(n).
+pub forward_previous: (next: [*]u32, s: u32, i: u32): u32 {
+  bound: u32 = len(next)
+  p: u32 = s
+  steps: u32 = 0
+  while next[p] != i && next[p] != s && steps < bound {
+    p = next[p]
+    steps = steps + u32(1)
+  }
+  next[p] == i ? p | NIL
+}
+
+// forward_erase unlinks hook i from list s by searching for its predecessor;
+// false (nothing changed) when i is not an element of the list. O(n).
+pub forward_erase: (next: [*]u32, s: u32, i: u32): Bool {
+  i == s ? false | {
+    p: u32 = forward_previous(next, s, i)
+    p == NIL ? false | {
+      next[p] = next[i]
+      next[i] = i
+      true
+    }
+  }
+}
+
+// forward_reverse reverses list s in place. O(n).
+pub forward_reverse: (next: [*]u32, s: u32): () {
+  bound: u32 = len(next)
+  previous: u32 = s
+  i: u32 = next[s]
+  steps: u32 = 0
+  while i != s && steps < bound {
+    following: u32 = next[i]
+    next[i] = previous
+    previous = i
+    i = following
+    steps = steps + u32(1)
+  }
+  next[s] = previous
+}
+
+// forward_splice_after moves every element of list src, in order, to
+// directly after pos and leaves src empty. O(len(src)): the last element
+// of src is found by walking; the Queue below caches it.
+pub forward_splice_after: (next: [*]u32, pos: u32, src: u32): () {
+  first: u32 = next[src]
+  first != src ? {
+    bound: u32 = len(next)
+    last: u32 = first
+    steps: u32 = 0
+    while next[last] != src && steps < bound {
+      last = next[last]
+      steps = steps + u32(1)
+    }
+    next[last] = next[pos]
+    next[pos] = first
+    next[src] = src
+  }
+}
+
+pub forward_size: (next: [*]u32, s: u32): u32 {
+  bound: u32 = len(next)
+  count: u32 = 0
+  i: u32 = next[s]
+  while i != s && count < bound {
+    count = count + u32(1)
+    i = next[i]
+  }
+  count
+}
+
+// forward_validate: following next from the sentinel stays in range and
+// returns to the sentinel within len(next) steps.
+pub forward_validate: (next: [*]u32, s: u32): Bool {
+  bound: u32 = len(next)
+  s >= bound ? false | {
+    ok: Bool = true
+    i: u32 = next[s]
+    steps: u32 = 0
+    while ok && i != s {
+      i >= bound || steps >= bound ? { ok = false } | {
+        i = next[i]
+        steps = steps + u32(1)
+      }
+    }
+    ok
+  }
+}
+
+pub forward_try_insert_after: (next: [*]u32, pos: u32, i: u32): Result[u32, Error] {
+  n: u32 = len(next)
+  pos >= n || i >= n ? { .Err(.OutOfBounds) } | {
+    i == pos || next[i] != i ? { .Err(.AlreadyLinked) } | {
+      forward_insert_after(next, pos, i)
+      .Ok(i)
+    }
+  }
+}
+pub forward_try_push_front: (next: [*]u32, s: u32, i: u32): Result[u32, Error] {
+  forward_try_insert_after(next, s, i)
+}
+pub forward_try_pop_front: (next: [*]u32, s: u32): Result[u32, Error] {
+  s >= len(next) ? { .Err(.OutOfBounds) } | {
+    f: u32 = forward_erase_after(next, s, s)
+    f == NIL ? { .Err(.Empty) } | { .Ok(f) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// FIFO queue: a singly linked list with a cached tail (Boost.Intrusive
+// `slist` with `cache_last<true>`; FreeBSD queue.h STAILQ). The chain is
+// NIL-terminated and the header holds both ends, so push_back, push_front,
+// pop_front and appending a whole queue are O(1). Hooks are the same
+// `[*]u32` next array; a hook in a queue is not self-linked, so
+// forward_is_linked answers for it too.
+// ---------------------------------------------------------------------------
+
+pub Queue: type = struct { head: u32, tail: u32 }
+
+pub queue_init: (q: [*]Queue): () {
+  q[0] = Queue { head: NIL, tail: NIL }
+}
+pub queue_is_empty: (q: [*]Queue): Bool = q[0].head == NIL
+pub queue_front: (q: [*]Queue): u32 = q[0].head
+pub queue_back: (q: [*]Queue): u32 = q[0].tail
+
+// queue_push_back appends hook i. Precondition: i is in no list or queue.
+pub queue_push_back: (q: [*]Queue, next: [*]u32, i: u32): () {
+  next[i] = NIL
+  tail: u32 = q[0].tail
+  tail == NIL ? { q[0].head = i } | { next[tail] = i }
+  q[0].tail = i
+}
+pub queue_push_front: (q: [*]Queue, next: [*]u32, i: u32): () {
+  head: u32 = q[0].head
+  next[i] = head
+  head == NIL ? { q[0].tail = i }
+  q[0].head = i
+}
+// queue_pop_front unlinks and returns the oldest hook, reset to unlinked,
+// or returns NIL and changes nothing when the queue is empty.
+pub queue_pop_front: (q: [*]Queue, next: [*]u32): u32 {
+  head: u32 = q[0].head
+  head == NIL ? NIL | {
+    following: u32 = next[head]
+    q[0].head = following
+    following == NIL ? { q[0].tail = NIL }
+    next[head] = head
+    head
+  }
+}
+// queue_append moves every element of src to the back of dst in O(1) and
+// leaves src empty.
+pub queue_append: (dst: [*]Queue, src: [*]Queue, next: [*]u32): () {
+  first: u32 = src[0].head
+  first != NIL ? {
+    tail: u32 = dst[0].tail
+    tail == NIL ? { dst[0].head = first } | { next[tail] = first }
+    dst[0].tail = src[0].tail
+    src[0] = Queue { head: NIL, tail: NIL }
+  }
+}
+pub queue_size: (q: [*]Queue, next: [*]u32): u32 {
+  bound: u32 = len(next)
+  count: u32 = 0
+  i: u32 = q[0].head
+  while i != NIL && count < bound {
+    count = count + u32(1)
+    i = next[i]
+  }
+  count
+}
+// queue_validate: the chain from head stays in range, ends at NIL within
+// len(next) steps, and its last hook is the cached tail.
+pub queue_validate: (q: [*]Queue, next: [*]u32): Bool {
+  bound: u32 = len(next)
+  ok: Bool = true
+  last: u32 = NIL
+  i: u32 = q[0].head
+  steps: u32 = 0
+  while ok && i != NIL {
+    i >= bound || steps >= bound ? { ok = false } | {
+      last = i
+      i = next[i]
+      steps = steps + u32(1)
+    }
+  }
+  ok && last == q[0].tail
+}
+pub queue_try_push_back: (q: [*]Queue, next: [*]u32, i: u32): Result[u32, Error] {
+  i >= len(next) ? { .Err(.OutOfBounds) } | {
+    next[i] != i ? { .Err(.AlreadyLinked) } | {
+      queue_push_back(q, next, i)
+      .Ok(i)
+    }
+  }
+}
+pub queue_try_pop_front: (q: [*]Queue, next: [*]u32): Result[u32, Error] {
+  f: u32 = queue_pop_front(q, next)
+  f == NIL ? { .Err(.Empty) } | { .Ok(f) }
+}
