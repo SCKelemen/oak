@@ -99,24 +99,41 @@ bytes and an array of views.
 The field-path enumerator and Lean's finite shape model agree on 36
 instantiations. A separate reachability oracle exhausts 12,288 rooted
 three-record graphs, including cycles with outgoing paths to borrowed
-storage. The proofs cover path membership and type-argument substitution.
-The graph oracle exercises the Go checker's recursion and caching rules.
+storage. The Go checker also agrees on all 12,288 roots with a single
+execution of Lean's finite-graph solver. Lean proves the solver finds a
+descriptor exactly when a finite path reaches one, including in cyclic
+graphs. Additional theorems cover path membership, type-argument
+substitution and convergence of monotone transfers. A general proof that
+the Go traversal and its generic cache satisfy the transfer hypotheses
+remains open.
 
 | 128 possible owners | Before | After |
 | --- | ---: | ---: |
-| Returned view, median time | 300 µs | 171 µs |
-| Returned view, bytes per check | 459,010 | 276,697 |
-| Returned record, median time | 433 µs | 274 µs |
-| Returned record, bytes per check | 514,195 | 335,817 |
+| Returned view, median time | 194 µs | 126 µs |
+| Returned view, bytes per check | 459,009 | 276,696 |
+| Returned record, median time | 261 µs | 194 µs |
+| Returned record, bytes per check | 514,194 | 335,817 |
 
 The comparison used ten alternating pairs on the same Apple M5 Max,
 1,400 checks per sample and two Go scheduler threads. The inputs were
-parsed and typed before timing. The baseline is `5c64c5db`; earlier
-measurements in this report used different snapshots and host loads.
+parsed and typed before timing. The binaries used `5c64c5db` and
+`b7a79683`. Earlier measurements used different snapshots and host loads.
 
 ```sh
 go test ./borrowchecker -run '^$' -bench '^BenchmarkRegionResultOrigins$/(view|record)/^128$' -benchtime=1400x -benchmem -cpu=2
 ```
+
+Two 15-node record graphs test recursive storage queries. Each record
+has two edges to the same child. The last record points either to itself
+or to the root. Across five paired runs, median time fell from 5.43 ms
+to 3.45 µs and from 5.13 ms to 3.16 µs, respectively. Allocations fell
+from 32,771 to nine in both cases. An independent synchronous oracle
+agreed on all 96,000 queried states of 12,000 generated recursive pairs
+of generic definitions (53,219 borrowed, 42,781 owned). The number of
+possible borrow-presence vectors still grows exponentially with the
+number of generic parameters. Field-path enumeration has a 65,536-node
+budget. When it reaches the limit, borrow-free storage can still be
+recognized, and a partial list of borrowed paths is never accepted.
 
 The Base64 and temporal proof changes preserve the signatures of 59
 public declarations. Before the change, 29 depended on a total of 26
@@ -130,3 +147,69 @@ decimal calendar proof fell from 3.057 s to 1.210 s and signed periods from
 1.078 s to 0.722 s. Base64 rose from 14.314 s to 16.689 s as its round-trip
 theorem shed 13 native-decision axioms. The four measured compiled Lean
 modules together fell from 24.56 MB to 9.89 MB.
+
+## Follow-up on expression returns
+
+The final hardware run covered 46 source cases with early returns from
+scalar expressions, aggregate initializers, variant payloads, indexed
+reads, slices, stores and loop conditions. Each checks both the function
+result and its effect trace. A separate workload checks all 256 branch
+combinations in a three-element array followed by an indexed store and a
+loop guard. It compares a Go reference with the checked interpreter,
+optimized C and a mixed Darwin ARM64 executable. In the mixed executable,
+both the 256-case function and its driver were compiled as C. An
+instrumented link counted 54 calls to the Oak ARM64 trace helper after
+sharing the continuations, down from 162.
+
+Of the 46 subject functions, ten had proven Oak native bodies, four
+had trusted native bodies and 32 used the C fallback. Five dynamic scalar
+functions also ran in a verified Mach-O and against an independent Clang caller. Three standalone
+aggregate or field-store programs ran on two inputs each as verified
+Mach-O executables. A Clang caller also linked directly to the verified
+array-return function and received `[3,39]` and `[10,11]` for its two
+inputs. Measuring the early-return initializer and call
+operand on an Apple M5 Max gave medians of 3.14 and 3.18 ns/call. The
+corresponding explicit guards took 2.04 and 2.32 ns/call.
+
+Lean proves value, early-exit and trace preservation for an arbitrary
+operand list and for every finite loop unrolling. These theorems use the
+`Oak.ReturnValues` expression model. The compiler regressions check
+concrete source programs through to execution. Another trace theorem
+proves that saving a Boolean discriminator and evaluating only its selected
+arm's leading exit guards preserves returns, tail values and effects.
+
+On the 256-input workload the compiled C function shrank from 836 to
+472 bytes of ARM64 machine code. Across eleven interleaved samples its
+median runtime increased from 2.514 to 2.827 ns per input. The parser's
+growth regressions cover arrays, records and inferred functions at widths
+2, 4, 8 and 16. With seven independently branching scalar array operands,
+normalized syntax fell from 10,991 bytes to 1,329 bytes. Continuations can
+still expand exponentially when non-scalar or inferred operands declare local values before their return
+guards. A record with six such fields produced 16,604 bytes of normalized
+syntax, up from 172 bytes for one field.
+
+A captured record field now receives its declared type in standalone
+and imported nominal records, generic instantiations, assignments,
+ordinary named calls and function results. The checker retains fixed-width
+integer range diagnostics. Contextual record construction also now emits
+a typed C compound literal when a return or assignment needs a C
+expression. Compiler-generated names keep their identity across module
+qualification. Tests cover source names that resemble those temporaries
+and package-reserved spellings.
+
+Explicit array element types and lengths survive early returns through
+blocks, match arms and nested arrays. The checker rejects a three-element
+result where two elements were declared. Fully untyped function literals now keep a return inside the
+correct function in the interpreter. The C backend still lacks support
+for those literals even when the body has no early return.
+
+
+Across 16 packages, 3,875 Go tests and subtests passed. The five skips comprised
+the opt-in golden writer, one official memory-model check requiring herd7,
+and three RISC-V checks requiring a cross-compiler. Separate runs passed
+141 compiler tests and subtests and 85 root-level certificate, solver and
+witness tests. All 86 Go packages compiled. The race-enabled parser,
+typechecker and borrowchecker passed. A 60-second frontend fuzz run
+completed 1,111,156 executions. A build from an empty Lean cache passed
+452 jobs, and the combined proof tree passed all 456 jobs after upstream
+additions.
