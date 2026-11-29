@@ -50,11 +50,26 @@ main: (): i32 = 0
 	}
 	// A theorem over a record is left to the interpreter.
 	results = []Result{{Name: "rec", Status: Decided, Detail: "all 4 cases"}}
-	plan = WitnessPlan{}
+	// The next rewrite must replace the previous plan even when it covers no rows.
 	if _, err := compiler.New().WithSyntaxRewrite(WitnessRewrite(results, &plan)).WithSource("r.oak", "P: type = struct { a: Bool, b: Bool }\nrec: theorem (p: P) { p.a || !p.a }\nmain: (): i32 = 0\n").Check().Get(); err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.Covered) != 0 || !strings.Contains(plan.Skipped["rec"], "not enumerable") {
 		t.Fatalf("plan: %+v", plan)
+	}
+}
+
+func TestApplyWitnessRequiresPositiveEvidence(t *testing.T) {
+	plan := WitnessPlan{Covered: []string{"first", "second", "third"}}
+	for _, exit := range []int{-1, 2, 4, 256} {
+		rows := []Result{{Name: "first", Status: Decided}, {Name: "second", Status: Decided}, {Name: "third", Status: Decided}}
+		ApplyWitness(rows, plan, exit)
+		for i, r := range rows {
+			wantWitness := exit == 2 && i == 0
+			wantRefuted := exit == 2 && i == 1
+			if strings.Contains(r.Detail, "witnessed") != wantWitness || (r.Status == Refuted) != wantRefuted {
+				t.Errorf("exit %d row %d: %+v", exit, i, r)
+			}
+		}
 	}
 }

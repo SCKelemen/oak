@@ -100,6 +100,15 @@ func (bc *BorrowChecker) reportBorrow(node ast.Node, code diagnostic.Code, title
 	return d
 }
 
+// A joined custody state keeps a source site from a path reaching the use.
+func (bc *BorrowChecker) reportConsumed(node ast.Node, owner, message string) *diagnostic.Diagnostic {
+	d := bc.reportBorrow(node, CodeResourceUsedAfterConsume, message)
+	if site := bc.consumedOwners[owner]; site != nil {
+		d.AddSecondary(diagnostic.NodeToRange(site), "this operation moved or handed back the buffer")
+	}
+	return d
+}
+
 // RegionFact is a region as the borrow checker knew it when it recorded an
 // assumption: the half-open element range [Lo, Hi) when Known, otherwise a
 // symbolic region.

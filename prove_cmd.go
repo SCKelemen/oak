@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -273,7 +274,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *check {
-			checked, err := prove.CheckWithLean(*leanBinary, *leanOut, text, results)
+			checked, err := prove.CheckProgramWithLean(model, *leanBinary, *leanOut, text, results)
 			if err != nil {
 				fmt.Fprintf(stderr, "oak prove: %v\n", err)
 				return 2
@@ -282,30 +283,12 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *witness {
-		// The compiled witness (prove/witness.go): the same theorems, run
-		// through the backend on the host.
-		var plan prove.WitnessPlan
-		binary := filepath.Join(os.TempDir(), fmt.Sprintf("oak-witness-%d", os.Getpid()))
-		defer os.Remove(binary)
-		witnessed := comp.WithSyntaxRewrite(prove.WitnessRewriteWithin(results, *cases, &plan))
-		host := oaktarget.Host()
-		if err := compileBinary(witnessed, binary, defaultAsmMode(host), host, ""); err != nil {
+		skips, err := compiledWitnesses(comp, results, *cases, stdout, stderr)
+		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: witness: %v\n", err)
 			return 2
 		}
-		run := exec.Command(binary)
-		run.Stdout, run.Stderr = stdout, stderr
-		status := 0
-		if err := run.Run(); err != nil {
-			exitErr, isExit := err.(*exec.ExitError)
-			if !isExit {
-				fmt.Fprintf(stderr, "oak prove: witness: %v\n", err)
-				return 2
-			}
-			status = exitErr.ExitCode()
-		}
-		results = prove.ApplyWitness(results, plan, status)
-		if skips := prove.WitnessSkips(plan); skips != "" {
+		if skips != "" {
 			fmt.Fprintf(stdout, "oak prove: witness left to the interpreter: %s\n", skips)
 		}
 	}
@@ -321,6 +304,68 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "oak prove: wrote %s\n", *leanOut)
 	}
 	return exit
+}
+
+// Each process can identify its first failing row through eight exit bits.
+// Run later rows again after a failure; only a successful prefix provides
+// positive evidence. Ordinary successful programs need one run per batch.
+func compiledWitnesses(comp compiler.Compilation, results []prove.Result, cases int, stdout, stderr io.Writer) (string, error) {
+	indices := make(map[string]int, len(results))
+	var decided []prove.Result
+	for i, r := range results {
+		if r.Status == prove.Decided && !r.Invariant {
+			decided = append(decided, r)
+			indices[r.Name] = i
+		}
+	}
+	if len(decided) == 0 {
+		return "", nil
+	}
+	dir, err := os.MkdirTemp("", "oak-witness-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	binary := filepath.Join(dir, "program")
+	host := oaktarget.Host()
+	skipped := prove.WitnessPlan{Skipped: map[string]string{}}
+	for batch := range slices.Chunk(decided, prove.WitnessBatchSize) {
+		for len(batch) > 0 {
+			var plan prove.WitnessPlan
+			witnessed := comp.WithSyntaxRewrite(prove.WitnessRewriteWithin(batch, cases, &plan))
+			if err := compileBinary(witnessed, binary, defaultAsmMode(host), host, ""); err != nil {
+				return "", err
+			}
+			for name, reason := range plan.Skipped {
+				skipped.Skipped[name] = reason
+			}
+			if len(plan.Covered) == 0 {
+				break
+			}
+			run := exec.Command(binary)
+			run.Stdout, run.Stderr = stdout, stderr
+			status := 0
+			if err := run.Run(); err != nil {
+				failure, ok := err.(*exec.ExitError)
+				if !ok || failure.ExitCode() < 0 {
+					return "", err
+				}
+				status = failure.ExitCode()
+			}
+			if status > len(plan.Covered) {
+				return "", fmt.Errorf("driver returned %d for a batch of %d theorems", status, len(plan.Covered))
+			}
+			prove.ApplyWitness(results, plan, status)
+			if status == 0 {
+				break
+			}
+			batch = nil
+			for _, name := range plan.Covered[status:] {
+				batch = append(batch, results[indices[name]])
+			}
+		}
+	}
+	return prove.WitnessSkips(skipped), nil
 }
 
 // leanProjection extracts the named theorems' Lean projection: one

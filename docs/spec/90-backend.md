@@ -501,9 +501,12 @@ the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
 locals, `__inl<N>_a<i>` for copied arguments, `__inl<N>_r` for the result,
 three spellings that cannot meet (a local named `a1` or `r` once collided
 with the temporaries) — a plain
-identifier argument substitutes for a parameter the helper never assigns
-(so the caller's facts about it apply unchanged) when the caller declares
-it with the parameter's own type spelling: the pass runs before the type
+identifier argument can substitute for a parameter the helper never
+assigns when the later arguments preserve its value. A package variable
+also requires the helper to preserve caller-visible state. Earlier
+by-value arguments that may change keep their evaluation point through
+a scalar temporary or the original aggregate call. Substitution requires
+the parameter's own type spelling: the pass runs before the type
 checker, and a substituted name is the one argument no seam remains to
 check, so a name of another spelling, or one the pass has no declaration
 for (a pattern binding), binds through the typed temporary below, whose
@@ -519,10 +522,15 @@ about `v[t + 3]` since the sum may have wrapped; the hash package's
 argument of any other shape is copied into a typed temporary, and the helper's tail
 expression takes the call's place — directly when the call is a
 statement's whole value, through a typed result temporary when it is an
-operand. The pass refuses rather than reorders: nothing moves across a
-short-circuit operator, a match arm in value position, a loop condition,
-or a function literal; a call is not hoisted above a user-function call
-this pass does not inline; a helper that declares `effects` or `forbids`
+operand. While visiting the operands of one expression in order, the
+pass tracks what will still execute at the original statement. A call
+that may write caller-visible state stays after an earlier read.
+An earlier operation that might write or trap keeps subsequent calls
+in place. This includes residual calls, bounds checks, conditional
+expressions and unresolved overloaded operators. A loop condition keeps
+its per-iteration evaluation. The commutation for total stable reads and
+a potentially trapping computation is modeled by
+`Oak.SpanForward.forward_after_stable_reads`. A helper that declares `effects` or `forbids`
 or takes a function value is never inlined, so the effect analysis
 (`compiler/effects.go`) keeps the call graph and the value flows it reads;
 a helper that writes through a span parameter
