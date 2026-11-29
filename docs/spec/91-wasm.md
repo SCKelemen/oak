@@ -8,8 +8,8 @@ Coverage: [target matrix](../targets.md).
 
 `core/wasm32` emits one import-free Core Wasm module directly from checked
 structured OptIR bound to its canonical CFG projection. The target uses 32-bit
-pointer/data-model metadata, but the profile does not admit
-pointer or memory operations. It has no C fallback, host imports, memory, start
+pointer/data-model metadata. The scalar profiles use no linear memory. Functions
+with byte views select the memory profile described below. The target has no C fallback, host imports, start
 function, WASI ABI or Component Model output. All admitted functions are exported
 by their checked names; exports are not a stable public component ABI.
 
@@ -55,7 +55,7 @@ translation-verification authority. See the
 
 Global writes, mutable or measured globals read at run time, linker-section
 placement, load-time initializers, external bodies, dispatch, methods, function
-values, linear memory, spans, strings, recursive or indexed (GADT) sums,
+values, writable spans, strings, recursive or indexed (GADT) sums,
 aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
 operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
@@ -71,6 +71,16 @@ inspection API keep the established subset, so their candidates and reports do
 not move. Every extended form lowers to the closed OptIR vocabulary, extended by
 `control.assert`, `integer.trunc`, `integer.saturate` and `integer.bits`, and
 multi-result direct calls.
+
+### Byte views in linear memory
+
+A function with a read-only `[]u8` parameter uses `oak.wasm.memory.v1`.
+The host writes bytes into the exported, initially one-page `memory` and
+passes the byte offset and length as consecutive i32 arguments. The host can
+grow the memory between calls. Entry checks use the exclusive end at 64 bits.
+Indexing checks the full Oak index against the view length before loading a
+byte. An empty view may start at the end of memory. Modules containing only
+scalar operations keep their existing profiles.
 
 ### 2.1 Top-level declarations
 
