@@ -69,8 +69,14 @@ Consequences, over the extraction, for every input:
 * `quotient_add_preserves_contains` (persistence): a key found before a
   successful `quotient_add` of any key is found after it.
 
-So every key added since a `quotient_reset` (`quotient_reset_rep`) is found,
-whatever the order of the additions.
+* `quotient_add_ok`: the statement of `quotient_add_correct` with the
+  outcome as the hypothesis (any call that answers `.Ok true` on a state
+  satisfying the invariant returns a state satisfying it);
+* `qfAddAll_contains`: after any list of successful additions (`qfAddAll`,
+  the hand-written driver of the laws file) from a state satisfying the
+  invariant, the invariant holds, every added key is found, and every key
+  found at the start is still found. With `quotient_reset_rep` this is
+  "every key added since a reset is found", whatever the order.
 
 The proof: `add_code` reads the slow path of `quotient_add` as
 straight-line code over what `quotient_run_start`, `quotient_find` and
@@ -2837,6 +2843,77 @@ theorem quotient_add_preserves_contains (storage : Array UInt16) (cfg : Quotient
     exact of_decide_eq_true (Result_Bool_Error.Ok.inj this)
   rw [quotient_contains_correct st' cfg other fuel _ _ hv had' hrep' hf]
   exact congrArg (fun b => some (Result_Bool_Error.Ok b)) (decide_eq_true (by omega))
+
+/-- **Every `.Ok true` insert preserves the invariant.** The same statement
+as `quotient_add_correct` with the outcome as the hypothesis: if
+`quotient_add` answers `.Ok true` on a state representing `M`, the storage
+it returns represents `M` plus the key's fingerprint. -/
+theorem quotient_add_ok (storage st' : Array UInt16) (cfg : Quotient) (hash : UInt64)
+    (fuel total : Nat) (M : UInt32 → UInt16 → Nat) (hv : qfValid cfg)
+    (had : qfAdequate storage cfg) (hrep : QfRep storage cfg total M)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel)
+    (hadd : quotient_add storage cfg hash fuel = some (.Ok true, st')) :
+    qfAdequate st' cfg ∧ QfRep st' cfg (total + 1)
+      (fun q r => M q r + if q = qfQuot cfg hash ∧ r = qfRem cfg hash then 1 else 0) := by
+  by_cases hroom : qfCount storage cfg < qfSlots cfg - 1
+  · obtain ⟨st'', hadd', had', hrep'⟩ :=
+      quotient_add_correct storage cfg hash fuel total M hv had hrep hroom hf
+    have hst : st'' = st' := (Prod.mk.inj (Option.some.inj (hadd'.symm.trans hadd))).2
+    rw [hst] at had' hrep'
+    exact ⟨had', hrep'⟩
+  · have hfull := quotient_add_full storage cfg hash fuel hv had (UInt32.not_lt.mp hroom)
+    have := (Prod.mk.inj (Option.some.inj (hfull.symm.trans hadd))).1
+    exact absurd this (by simp)
+
+/-- **Histories of additions.** `qfAddAll` (the hand-written driver of
+`ProbabilisticFiltersQuotientLaws.lean`: `quotient_add` for each key in
+turn, defined only when every call answers `.Ok true`) from a state
+satisfying the invariant: the final state satisfies the invariant, every
+added key is found in it, and so is every key found at the start. -/
+theorem qfAddAll_contains (cfg : Quotient) (fuel : Nat) (hv : qfValid cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) :
+    ∀ (keys : List UInt64) (st st' : Array UInt16) (total : Nat) (M : UInt32 → UInt16 → Nat),
+      qfAdequate st cfg → QfRep st cfg total M → qfAddAll cfg fuel keys st = some st' →
+      qfAdequate st' cfg ∧ QfInv st' cfg ∧
+      (∀ k, k ∈ keys → quotient_contains st' cfg k fuel = some (.Ok true)) ∧
+      (∀ k, quotient_contains st cfg k fuel = some (.Ok true) →
+        quotient_contains st' cfg k fuel = some (.Ok true)) := by
+  intro keys
+  induction keys with
+  | nil =>
+    intro st st' total M had hrep hall
+    have hst : st = st' := Option.some.inj hall
+    rw [← hst]
+    exact ⟨had, ⟨total, M, hrep⟩, fun k hk => absurd hk (by simp), fun k h => h⟩
+  | cons key keys ih =>
+    intro st st' total M had hrep hall
+    obtain ⟨t', hadd, hrest⟩ : ∃ t', quotient_add st cfg key fuel = some (.Ok true, t') ∧
+        qfAddAll cfg fuel keys t' = some st' := by
+      unfold qfAddAll at hall
+      split at hall
+      · rename_i t' heq; exact ⟨t', heq, hall⟩
+      · exact absurd hall (by simp)
+    obtain ⟨had', hrep'⟩ := quotient_add_ok st t' cfg key fuel total M hv had hrep hf hadd
+    obtain ⟨hadq, hinv, hkeys, hpers⟩ := ih t' st' _ _ had' hrep' hrest
+    have hroom : qfCount st cfg < qfSlots cfg - 1 := by
+      apply Classical.byContradiction; intro hno
+      have hfull := quotient_add_full st cfg key fuel hv had (UInt32.not_lt.mp hno)
+      have := (Prod.mk.inj (Option.some.inj (hfull.symm.trans hadd))).1
+      exact absurd this (by simp)
+    refine ⟨hadq, hinv, fun k hk => ?_, fun k hfound => ?_⟩
+    · rcases List.mem_cons.mp hk with h | hk'
+      · obtain ⟨t'', hadd', hc⟩ :=
+          quotient_add_then_contains st cfg key fuel total M hv had hrep hroom hf
+        have hst : t'' = t' := (Prod.mk.inj (Option.some.inj (hadd'.symm.trans hadd))).2
+        rw [hst] at hc
+        rw [h]
+        exact hpers key hc
+      · exact hkeys k hk'
+    · obtain ⟨t'', hadd', hc⟩ :=
+        quotient_add_preserves_contains st cfg key k fuel total M hv had hrep hroom hf hfound
+      have hst : t'' = t' := (Prod.mk.inj (Option.some.inj (hadd'.symm.trans hadd))).2
+      rw [hst] at hc
+      exact hpers k hc
 
 end Add
 
