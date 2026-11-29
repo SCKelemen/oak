@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -12524,9 +12525,16 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		exceeded bool
 	}
 	results := make(chan attempt, len(blasters))
+	// A racer that panics, here or under the escalated budget below, answers
+	// as an order that did not decide, and its panic continues on this
+	// goroutine when the function returns, where a command reports it
+	// (internal/ice).
+	var crash ice.Relay
+	defer crash.Rethrow()
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{exceeded: true} })
 			verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
 			results <- attempt{verdict, exceeded}
 		}(bl)
@@ -12571,6 +12579,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
 			go func(bl *blaster) {
+				defer crash.Catch(func() { escalatedResults <- attempt{exceeded: true} })
 				processors <- struct{}{}
 				defer func() { <-processors }()
 				if stopEscalated.Load() {

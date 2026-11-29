@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/target"
@@ -49,6 +50,7 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		return Failure[WasmEmission](err)
 	}
 	return comp.Check().Then(func(model *SemanticModel) (WasmEmission, error) {
+		ice.Enter(ice.Codegen)
 		if model.Tree.EntryFunction != "" {
 			return WasmEmission{}, fmt.Errorf("wasm: a core Wasm module has no process entry")
 		}

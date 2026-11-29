@@ -15,6 +15,7 @@ import (
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/discipline"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/lowering"
 	"github.com/SCKelemen/oak/object"
@@ -443,10 +444,12 @@ func (comp Compilation) Source() SourceText {
 func (comp Compilation) Parse() Stage[*SyntaxTree] {
 	if comp.packageDir != "" {
 		return Value(comp.packageDir).Then(func(string) (*SyntaxTree, error) {
+			ice.Enter(ice.ModuleLoad)
 			return comp.parsePackageBuild()
 		})
 	}
 	return Value(comp.source).Then(func(text SourceText) (*SyntaxTree, error) {
+		ice.Enter(ice.Parse)
 		// Source-decoder validation (docs/spec/70-strings.md section 8,
 		// Oak.Utf8Validity): string literals inherit their validity from the
 		// whole file being valid UTF-8, so invalid bytes are rejected at
@@ -486,6 +489,7 @@ func (comp Compilation) Check() Stage[*SemanticModel] {
 
 func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDeclaration) Stage[*SemanticModel] {
 	return comp.Parse().Then(func(tree *SyntaxTree) (*SemanticModel, error) {
+		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
 		for _, rewrite := range comp.syntaxRewrites {
 			if err := rewrite(tree); err != nil {
@@ -607,11 +611,13 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		var optimizations OptimizationReport
 		var sourceCheck inlineSourceCheck
 		if comp.options.InlineHelpers {
+			ice.Enter(ice.Inline)
 			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
 			if err != nil {
 				return nil, err
 			}
 		}
+		ice.Enter(ice.TypeCheck)
 		var tc *typechecker.TypeChecker
 		var typeDiagnostics []*diagnostic.Diagnostic
 		if sourceCheck.unchanged != nil {
@@ -641,6 +647,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// ownership/resource provenance, and every canonical replacement reuses
 		// one of the expression nodes it already typed.
 		if comp.options.InlineHelpers {
+			ice.Enter(ice.Optimize)
 			post := optimizeAfterSpecialization(tree.Root, tc)
 			if len(post.Remarks) != 0 {
 				// A canonical rewrite also requires fresh loan checking.
@@ -681,6 +688,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The native body backend has an AArch64 and an RV64 lane
 			// (nativegen): on a target without a lane every body stays with
 			// the C backend.
+			ice.Enter(ice.NativeLower)
 			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName())
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
@@ -705,6 +713,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
 
+		ice.Enter(ice.BorrowCheck)
 		if sourceCheck.unchanged == nil {
 			borrowDiagnostics := additionalInlineDiagnostics(checkProgramLoans(tree.Root, tc), sourceCheck.diagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
@@ -719,6 +728,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			}
 		}
 
+		ice.Enter(ice.Analyze)
 		disciplineDiagnostics := discipline.AnalyzeProgram(tree.Root).Diagnostics()
 		model.Diagnostics = append(model.Diagnostics, disciplineDiagnostics...)
 		if err := comp.gate("discipline", disciplineDiagnostics, tree.Modules); err != nil {
@@ -849,6 +859,7 @@ func (comp Compilation) SemanticModel() Stage[*SemanticModel] {
 // Lower parses, checks, and lowers high-level operations to the core AST.
 func (comp Compilation) Lower() Stage[*LoweredProgram] {
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {
+		ice.Enter(ice.Lower)
 		return &LoweredProgram{
 			Model: model,
 			Root:  lowering.LowerProgram(model.Tree.Root, model.TypeChecker),
@@ -863,6 +874,7 @@ func (comp Compilation) EmitC() Stage[string] {
 	}
 	comp.options.InlineHelpers = true
 	return comp.Lower().Then(func(lowered *LoweredProgram) (string, error) {
+		ice.Enter(ice.Codegen)
 		for _, stmt := range lowered.Root.Statements {
 			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
 				return "", fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
@@ -919,6 +931,7 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 	comp.options.InlineHelpers = true
 	comp.options.NativeAsm = true
 	return comp.Lower().Then(func(lowered *LoweredProgram) (NativeOutput, error) {
+		ice.Enter(ice.Codegen)
 		for _, stmt := range lowered.Root.Statements {
 			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
 				return NativeOutput{}, fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
@@ -983,6 +996,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.EntryReachable = true // lower the selected entry and its callees
 	comp.entry = entryOakStart         // the Oak linker's start code consumes the integer result register
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
+		ice.Enter(ice.Link)
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64
 		if tgt.AsmArch() == "" || (tgt.OS != target.OSLinux && !tgt.Freestanding() && !darwin) {
@@ -1016,6 +1030,7 @@ func (comp Compilation) EmitNativeObject(format asm.ObjectFormat) Stage[[]byte] 
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
+		ice.Enter(ice.Codegen)
 		if err := comp.verifiedProfile(lowered); err != nil {
 			return nil, err
 		}
@@ -1223,6 +1238,7 @@ func (comp Compilation) objectOptions(data []asm.DataSymbol) asm.ObjectOptions {
 // declares. A compilation without asm units yields an empty object.
 func (comp Compilation) EmitAsmObject(format asm.ObjectFormat) Stage[[]byte] {
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
+		ice.Enter(ice.Codegen)
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetNativeGlobals(asm.AddressedGlobals(lowered.Model.AsmFunctions))
 		encoded, err := asm.EncodeFunctions(lowered.Model.AsmFunctions, generator.AsmSymbol)
@@ -1238,6 +1254,7 @@ func (comp Compilation) EmitAsmObject(format asm.ObjectFormat) Stage[[]byte] {
 // and a prototype per `pub` function (docs/spec/92-ffi.md section 2.6).
 func (comp Compilation) EmitHeader() Stage[string] {
 	return comp.Lower().Then(func(lowered *LoweredProgram) (string, error) {
+		ice.Enter(ice.Codegen)
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		if lowered.Model.Tree.Modules != nil {
@@ -1253,6 +1270,7 @@ func (comp Compilation) EmitHeader() Stage[string] {
 // extraction uses it with a package's own declarations as roots.
 func (comp Compilation) EmitLeanRoots(namespace string, roots []string) Stage[string] {
 	return comp.Check().Then(func(model *SemanticModel) (string, error) {
+		ice.Enter(ice.Codegen)
 		names := map[string]bool{}
 		for _, root := range roots {
 			names[root] = true
@@ -1266,6 +1284,7 @@ func (comp Compilation) EmitLeanRoots(namespace string, roots []string) Stage[st
 // yields an empty source.
 func (comp Compilation) EmitMetal() Stage[*metal.Result] {
 	return comp.Check().Then(func(model *SemanticModel) (*metal.Result, error) {
+		ice.Enter(ice.Codegen)
 		return metal.Emit(model.Tree.Root, model.TypeChecker)
 	})
 }
@@ -1276,6 +1295,7 @@ func (comp Compilation) EmitMetal() Stage[*metal.Result] {
 // type-checked tree before lowering, so it sees the program as written.
 func (comp Compilation) EmitLean(namespace string) Stage[string] {
 	return comp.Check().Then(func(model *SemanticModel) (string, error) {
+		ice.Enter(ice.Codegen)
 		names := map[string]bool{}
 		if model.PublicRoot != nil {
 			for _, stmt := range model.PublicRoot.Statements {

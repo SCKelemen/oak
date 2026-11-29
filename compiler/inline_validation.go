@@ -6,6 +6,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/borrowchecker"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -32,6 +33,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		source := *tree
 		source.Root = cloneSyntaxGraph(reflect.ValueOf(tree.Root), copies).Interface().(*ast.Program)
 		targets = make(map[*ast.InvocationExpression]string)
+		outer := ice.Enter(ice.TypeCheck)
 		tc := newChecker()
 		checkTypes(tc, source.Root)
 		explainUnqualifiedNames(&source, tc.Diagnostics())
@@ -42,11 +44,13 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		// Operator calls must have their resolved names before their borrow
 		// effects are checked, just as in the ordinary semantic pipeline.
 		rewriteOperatorCalls(source.Root, tc)
+		ice.Enter(ice.BorrowCheck)
 		loans := checkProgramLoans(source.Root, tc)
 		if err := comp.gate("borrowcheck", loans, source.Modules); err != nil {
 			return err
 		}
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, loans...)
+		ice.Resume(outer)
 		sourceCheck.unchanged = &SemanticModel{Tree: &source, TypeChecker: tc}
 		for node, copied := range copies {
 			call, isCall := node.(*ast.InvocationExpression)
