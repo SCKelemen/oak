@@ -2245,3 +2245,24 @@ to the checksum, which also includes the final destination contents.
 All four operations produced the same checksum across 31 samples each on a
 shared Apple M5 Max. Oak and C used Apple Clang 21 at `-O2`. Go used 1.27.3.
 The measured ranges fit in the destination on every call. [Raw samples and build metadata](slices-copy-u32-2026-11-29-m5max.json).
+
+## Filling typed spans, 2026-11-29
+
+Each sample fills 32,768 ranges of 1–128 `u32` elements in a resident
+256-word buffer. The fill value changes on each call. The checksum includes
+a word selected after every fill and the entire final buffer. All four
+implementations agreed on every sample.
+
+| Operation | Median ns/fill | Middle 50% of samples, ns/fill |
+| --- | ---: | ---: |
+| Oak `slices.fill_at` with a checked range | 17.36 | 17.21–17.70 |
+| Oak `slices.fill` on the requested span | 16.66 | 16.59–17.52 |
+| C loop with destination bounds check | 16.94 | 16.68–17.84 |
+| Go loop over a slice | 29.64 | 29.31–29.82 |
+
+Medians cover 31 samples per operation on a shared Apple M5 Max. At
+`-O2`, Apple Clang 21 vectorized both the generated Oak loop and the C
+reference. The main vector loop in Oak's generated assembly fills 16 words
+per iteration. Go 1.27.3 emitted one 32-bit store per loop iteration.
+These measurements cover successful short fills in resident storage.
+[Raw samples and build metadata](slices-fill-u32-2026-11-29-m5max.json).
