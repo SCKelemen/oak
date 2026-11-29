@@ -15,13 +15,11 @@
 # says `owner:` names the branch where the fix is being written, before
 # there is one to run.
 #
-# Last full run: 2026-11-29, `specification` @ a2537fb9, darwin/arm64,
+# Last full run: 2026-11-29, `specification` @ 7401ebad, darwin/arm64,
 # Apple clang 21.
 
 
 borrowing-ownership/f03-region-elision-through-function-value            frontend  borrowing-ownership F3
-borrowing-ownership/f05-borrow-through-match-scrutinee                   frontend  borrowing-ownership F5
-borrowing-ownership/f05-borrow-through-try                               frontend  borrowing-ownership F5
 
 c-backend/11-user-function-named-like-helper                             build     c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-helper                             sanitize  c-backend F11; compiler-pipeline F4
@@ -30,9 +28,6 @@ c-backend/11-user-function-named-like-macro                              sanitiz
 c-backend/11-user-global-named-like-libc                                 build     c-backend F11
 c-backend/11-user-global-named-like-libc                                 sanitize  c-backend F11
 
-compiler-pipeline/f03-generic-function-at-generic-type                   frontend  compiler-pipeline F3
-compiler-pipeline/f03-generic-function-at-generic-type                   build     compiler-pipeline F3
-compiler-pipeline/f03-generic-function-at-generic-type                   sanitize  compiler-pipeline F3
 
 diagnostics/f02-inline-unit-helper-assignment                            build     diagnostics F2
 diagnostics/f02-inline-unit-helper-assignment                            sanitize  diagnostics F2
@@ -41,14 +36,12 @@ diagnostics/f02-inline-unit-helper-assignment                            sanitiz
 
 
 
-redteam-arith-types/05-integer-constructor-of-float                      frontend  redteam-arith-types F5
 redteam-arith-types/09-static-assert-false-in-oak-arithmetic             frontend  redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              build     redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              sanitize  redteam-arith-types F9; types-as-proofs F3
 
 
 
-syntax-frontend/f04-malformed-return-is-not-dropped                      frontend  syntax-frontend F4
 
 type-system/f03-int-width-theorem                                        prove     type-system F3; language-design-freeze F5
 
