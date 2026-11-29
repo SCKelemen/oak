@@ -62,6 +62,7 @@ SatLayout: type = struct {
   probe_at: u32,
   hints_at: u32,
   hints_cap: u32,
+  // Clause remap during compaction, next circular scan position during search.
   remap_at: u32,
   lock_at: u32,
   cact_at: u32,
@@ -118,6 +119,8 @@ ST_HEAP_LEN: u32 = 34
 ST_DECISIONS: u32 = 35
 ST_WATCH_VISITS: u32 = 36
 ST_BLOCK_HITS: u32 = 37
+// Input clauses with four or more literals have multiple replacement watches.
+ST_WIDE_INPUT: u32 = 38
 ST_WORDS: u32 = 40
 
 // sat_layout sizes the arena for a variable count, a clause capacity
@@ -208,6 +211,9 @@ sat_enqueue: (l: SatLayout, mem: [*]u32, lit: u32, reason: u32): () {
 sat_watch: (l: SatLayout, mem: [*]u32, c: u32, k: u32): () {
   lit: u32 = mem[l.store_at + mem[l.starts_at + c] + k]
   node: u32 = u32(2) * c + k
+  // Both watches are installed together, after level-zero reasons have been
+  // remapped. The compaction scratch is free until the next compaction.
+  k == u32(0) ? { mem[l.remap_at + c] = u32(2) } | { }
   mem[l.watch_next_at + node] = mem[l.watch_head_at + lit]
   mem[l.watch_head_at + lit] = node
   mem[l.watch_block_at + node] = mem[l.store_at + mem[l.starts_at + c] + (u32(1) - k)]
@@ -350,6 +356,7 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
       distinct: u32 = sat_read_clause(l, mem, words, at + u32(1), n)
       ok = sat_state(l, mem, ST_STATUS) != SAT_MALFORMED
       distinct != SAT_NONE ? {
+        distinct > u32(3) ? { sat_set(l, mem, ST_WIDE_INPUT, u32(1)) } | { }
         added: u32 = sat_add_learnt(l, mem, distinct, c + u32(1))
         ok = added != SAT_NONE
         distinct == u32(0) && ok ? { sat_set(l, mem, ST_STATUS, SAT_UNSATISFIABLE) } | { }
@@ -552,6 +559,7 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
   trail_len_at: u32 = l.state_at + ST_TRAIL_LEN
   visits: u32 = sat_state(l, mem, ST_WATCH_VISITS)
   hits: u32 = sat_state(l, mem, ST_BLOCK_HITS)
+  circular: Bool = sat_state(l, mem, ST_WIDE_INPUT) != u32(0)
   while qhead < mem[trail_len_at] && conflict == SAT_NONE {
     p: u32 = mem[l.trail_at + qhead]
     qhead = qhead + u32(1)
@@ -572,16 +580,21 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         start: u32 = mem[l.starts_at + c]
         n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
-        j: u32 = 2
-        while j < n && !moved {
+        // On wider input, resume after the last replacement. On input of
+        // width at most three, an original clause has at most one possible
+        // replacement. Keep a stable order in its learned clauses too:
+        // order changes the search path under a finite conflict budget.
+        // Either policy visits the whole suffix before declaring a unit.
+        remaining: u32 = n - u32(2)
+        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }
+        while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
           value: u32 = mem[l.assign_at + candidate / u32(2)]
           wanted: u32 = sat_lit_true(candidate)
           value == u32(0) || value == wanted ? {
             mem[l.store_at + start + j] = falsified
             mem[l.store_at + start + k] = candidate
-            // Keep both blockers equal to the other current watch. This
-            // preserves the scan engine's propagation and certificate order.
+            // The opposite watch now uses the replacement as its blocker.
             mem[l.watch_block_at + (node ^ u32(1))] = candidate
             // Unlink from the falsified literal's list, push onto the
             // candidate's.
@@ -591,8 +604,10 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
             moved = true
           } | { }
           j = j + u32(1)
+          j == n ? { j = u32(2) } | { }
+          remaining = remaining - u32(1)
         }
-        moved ? { } | {
+        moved ? { mem[l.remap_at + c] = j } | {
           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }
         }
       }

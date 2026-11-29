@@ -1,0 +1,10 @@
+main: (): i32 {
+  values: [3]i32 = [10, 12, 20]
+  i: u32 = 0
+  total: i32 = 0
+  while i < len(values) {
+    total = total + values[i]
+    i = i + u32(1)
+  }
+  total
+}

@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
 
 func TestAgrees(t *testing.T) {
 	for _, c := range []struct {
@@ -75,5 +80,41 @@ func TestUnmetRequirements(t *testing.T) {
 	}
 	if got := unmetRequirements(nil, results); len(got) != 0 {
 		t.Fatalf("no requirement is met, got %v", got)
+	}
+}
+
+func TestRequireExecution(t *testing.T) {
+	e := &env{work: t.TempDir()}
+	build := func(*env, string, string) (string, error) { return "program", nil }
+	refuse := func(*env, string, string) (string, error) { return "", errors.New("refused") }
+	run := func(*env, string) string { return "42" }
+	for _, tc := range []struct {
+		name   string
+		source string
+		lane   lane
+	}{
+		{"refused target", "program.exit42.oak", lane{name: "test", build: refuse, run: run}},
+		{"unavailable engine", "program.exit42.oak", lane{name: "test", build: build, run: func(*env, string) string { return "-" }}},
+		{"build only", "program.exit42.oak", lane{name: "test", build: build}},
+		{"absent reference", "program.oak", lane{name: "c", build: refuse, run: run}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if r := evaluate(e, []lane{tc.lane}, tc.source, true); len(r.Disagree) != 1 {
+				t.Fatalf("required lane passed: %+v", r)
+			}
+			if r := evaluate(e, []lane{tc.lane}, tc.source, false); len(r.Disagree) != 0 {
+				t.Fatalf("unexpected exploratory failure: %+v", r)
+			}
+		})
+	}
+	if r := evaluate(e, []lane{{name: "c", build: build, run: run}}, "program.oak", true); len(r.Disagree) != 0 || r.Reference != "42" {
+		t.Fatalf("matching result: %+v", r)
+	}
+}
+
+func TestFailedEngineCannotSupplyAnExitStatus(t *testing.T) {
+	e := &env{engine: []string{"sh", "-c", "echo 42; exit 1"}, timeout: time.Second}
+	if got := e.runWasm(filepath.Join(t.TempDir(), "module.wasm")); got != "engine error" {
+		t.Fatalf("failed engine reported %q", got)
 	}
 }

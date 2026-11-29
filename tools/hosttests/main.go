@@ -509,6 +509,9 @@ func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeo
 			r.output.WriteString(ev.Output)
 		case "pass", "fail", "skip":
 			r.action, r.elapsed = ev.Action, ev.Elapsed
+			if ev.Action == "pass" {
+				r.output.Reset()
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -571,8 +574,8 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 			// Started and never finished: the package ran out of time (or
 			// crashed) inside it. go test attributes the timeout panic,
 			// which lists every running test and its time, to the test, so
-			// its last lines say where the run stopped.
-			fmt.Fprintf(w, "NO RESULT %s: started but never finished\n%s", name, indent(lastLines(r.output.String(), unfinishedTail)))
+			// the tail of its output says where the run stopped.
+			fmt.Fprintf(w, "INTERRUPTED %s: started without a final result\n%s", name, indent(lastLines(r.output.String(), unfinishedTail)))
 			v.ok = false
 		case r.action == "fail" && isKnown:
 			v.known = append(v.known, fmt.Sprintf("%s (%s)", name, reason))

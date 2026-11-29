@@ -7,12 +7,32 @@ import("net/status")
 import("net/tls")
 import("example.com/networking/svc_echo")
 
+asset_fields: (body: http.Body): Result[Bool, status.Code] {
+  length: [4]u8
+  first: [3]u8
+  second: [3]u8
+  n: u32 = try http.read_response_header(body, "content-length", u32(0), span(&length))
+  a: u32 = try http.read_response_header(body, "set-cookie", u32(0), span(&first))
+  b: u32 = try http.read_response_header(body, "SET-COOKIE", u32(1), span(&second))
+  done: Bool = http.read_response_header(body, "Set-Cookie", u32(2), span(&second)) ? | .Ok(v) => false | .Err(e) => status.number(e) == u32(5)
+  content: [1]u8
+  end: u32 = try http.read_response(body, span(&content))
+  .Ok(n == u32(4) && bytes.equal(view(&length), str_bytes("8192")) && a == u32(3) && bytes.equal(view(&first), str_bytes("a=1")) && b == u32(3) && bytes.equal(view(&second), str_bytes("b=2")) && done && end == u32(0))
+}
 check_http: (protocol: http.Protocol, version: tls.Version, major: u32, tls_id: u32): Result[Bool, status.Code] {
   agent: http.Client = try http.client(protocol, version, "CERT_FILE")
   buf: [3]u8
   resp: http.Response = try http.get(agent, "BASE_URL/healthz", span(&buf), u32(4000))
+  got_get: Bool = bytes.equal(view(&buf), str_bytes("ok\n"))
+  msg: [3]u8 = [u8(0),u8(42),u8(255)]
+  posted: http.Response = try http.post(agent, "BASE_URL/mirror", "application/octet-stream", view(&msg), span(&buf), u32(4000))
+  got_post: Bool = posted.status == u32(201) && posted.size == u32(3) && bytes.equal(view(&buf), view(&msg))
+  direct: http.Response = try http.fetch_into(agent, "GET", "BASE_URL/healthz", "", str_bytes(""), span(&buf), u32(4000))
+  head: http.Transfer = try http.open_response(agent, "HEAD", "BASE_URL/asset", "", str_bytes(""), false, u32(4000))
+  metadata: Bool = asset_fields(head.body) ? | .Ok(ok) => ok | .Err(e) => false
+  http.close_response(head.body)
   http.close_client(agent)
-  .Ok(resp.status == u32(200) && resp.size == u32(3) && resp.protocol == major && resp.tls_version == tls_id && bytes.equal(view(&buf), str_bytes("ok\n")))
+  .Ok(metadata && head.status == u32(200) && got_get && got_post && direct.size == u32(3) && resp.status == u32(200) && resp.size == u32(3) && resp.protocol == major && resp.tls_version == tls_id && bytes.equal(view(&buf), str_bytes("ok\n")))
 }
 check_headers: (): Result[Bool, status.Code] {
   agent: http.Client = try http.client(.Http3, .Tls13, "CERT_FILE")
@@ -28,6 +48,38 @@ check_headers: (): Result[Bool, status.Code] {
   .Ok(ok && fallback.status == u32(500) && refused)
 }
 
+send_blocks: (upload: http.Upload): Result[Bool, status.Code] {
+  data: [16384]u8
+  at: u32 = u32(0)
+  state: status.Code = .Success
+  while at < u32(4210688) && status.number(state) == u32(0) {
+    i: u32 = u32(0)
+    while i < u32(16384) {
+      data[i] = u8_trunc_u32((at + i) % u32(251))
+      i = i + u32(1)
+    }
+    http.write_upload(upload, view(&data)) ?
+      | .Ok(n) => { assert(n == u32(16384)); at = at + n }
+      | .Err(e) => { state = e }
+  }
+  status.number(state) == u32(0) ? { .Ok(true) } | { .Err(state) }
+}
+check_upload: (protocol: http.Protocol): Result[Bool, status.Code] {
+  agent: http.Client = try http.client(protocol, .Tls13, "CERT_FILE")
+  upload: http.Upload = try http.start_upload(agent, "POST", "BASE_URL/upload", "application/octet-stream", u32(15000))
+  sent: Result[Bool, status.Code] = send_blocks(upload)
+  sent ? | .Err(e) => { http.cancel_upload(upload); http.close_client(agent); .Err(e) } | .Ok(_) => {
+    result: Result[http.Transfer, status.Code] = http.finish_upload(upload)
+    result ? | .Err(e) => { http.close_client(agent); .Err(e) } | .Ok(r) => {
+      buf: [1]u8
+      first: Bool = http.read_response(r.body, span(&buf)) ? | .Ok(n) => n == u32(1) && buf[0] == u8(111) | .Err(e) => false
+      second: Bool = http.read_response(r.body, span(&buf)) ? | .Ok(n) => n == u32(1) && buf[0] == u8(107) | .Err(e) => false
+      http.close_response(r.body)
+      http.close_client(agent)
+      .Ok(r.status == u32(200) && first && second)
+    }
+  }
+}
 check_rpc: (): Result[Bool, status.Code] {
   channel: grpc.Channel = try grpc.connect_tls("OAK_ADDR", "CERT_FILE")
   stream: grpc.Stream = try svc_echo.open_chat(channel, u32(4000))
@@ -71,7 +123,10 @@ check: (): Result[Bool, status.Code] {
   d: Bool = try check_http(.Http2, .Tls13, u32(2), u32(13))
   e: Bool = try check_http(.Http3, .Tls13, u32(3), u32(13))
   headers: Bool = try check_headers()
+  up1: Bool = try check_upload(.Http11)
+  up2: Bool = try check_upload(.Http2)
+  up3: Bool = try check_upload(.Http3)
   rpc: Bool = try check_rpc()
-  .Ok(a && b && c && d && e && headers && rpc)
+  .Ok(a && b && c && d && e && headers && up1 && up2 && up3 && rpc)
 }
 main: (): i32 = check() ? | .Ok(ok) => { ok ? i32(0) | i32(77) } | .Err(e) => i32_bits_u32(status.number(e))

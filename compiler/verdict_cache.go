@@ -16,6 +16,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/nativegen"
 )
 
@@ -68,13 +69,11 @@ func verdictCacheKey(asmFn *asm.Function, fn *ast.FunctionStatement, functions m
 			h.Write([]byte{0})
 		}
 	}
-	// The compiler: its executable's size and modification time, as the
-	// solver caches key on it (a verifier change is a compiler change).
-	if exe, err := os.Executable(); err == nil {
-		if info, err := os.Stat(exe); err == nil {
-			write(fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano()))
-		}
+	compiler, err := buildcache.ExecutableDigest()
+	if err != nil {
+		return "" // no identity means no cached verdict
 	}
+	write("compiler-sha256", compiler)
 	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), nativegen.Describe(asmFn), fn.String(), declarations)
 	// The decider's budget setting: a verdict under the escalated budget
 	// (OAK_VERIFY_BUDGET) is not a verdict under the base one.

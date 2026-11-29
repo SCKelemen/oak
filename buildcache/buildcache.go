@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 )
 
 // ErrDisabled reports that the cache is turned off.
@@ -61,7 +62,7 @@ func CompilerIdentity(cc string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	digest, err := fileDigest(resolved)
+	digest, err := FileDigest(resolved)
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +91,26 @@ type manifest struct {
 	Digest string `json:"sha256"`
 }
 
-func fileDigest(path string) (string, error) {
+// ExecutableDigest identifies the compiler running in this process. Every
+// candidate of a native build shares that identity.
+func ExecutableDigest() (string, error) { return executableDigest() }
+
+var executableDigest = sync.OnceValues(func() (string, error) {
+	if runtime.GOOS == "linux" {
+		// The process link still names the running image after an upgrade.
+		if digest, err := FileDigest("/proc/self/exe"); err == nil {
+			return digest, nil
+		}
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return FileDigest(path)
+})
+
+// FileDigest returns the SHA-256 of a regular file.
+func FileDigest(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -134,7 +154,7 @@ func Lookup(key string) (string, bool) {
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", false
 	}
-	digest, err := fileDigest(binary)
+	digest, err := FileDigest(binary)
 	if err != nil || digest != entry.Digest {
 		return "", false
 	}
@@ -161,7 +181,7 @@ func Store(key, source string) error {
 	if err := Copy(source, staging); err != nil {
 		return err
 	}
-	digest, err := fileDigest(staging)
+	digest, err := FileDigest(staging)
 	if err != nil {
 		return err
 	}

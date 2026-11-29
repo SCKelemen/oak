@@ -27,8 +27,9 @@ binary from a clean tagged checkout (Go 1.24 and later), and
   [Checkpoint application](../.github/workflows/checkpoint.yml).
 - The excluded and known-failure lists in `tools/hosttests` are empty, or the
   release notes name each entry.
-- The repository has a license. It has none yet; the first public release
-  needs one.
+- The owner chose to omit a repository license and a project copyright notice
+  from the first release. Include the existing Unicode data license in each
+  compiler archive.
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
@@ -45,8 +46,13 @@ as workflow artifacts. Each ARM64 host extracts its archive into a temporary
 directory and uses that compiler to build and run the standard-library ring
 example with the C backend, native backend, Oak linker, and WASI target. It
 also executes a Core Wasm loop and runs Oak's own solver on all nine rows of
-the Quantum example. It builds `oakcurl` against the packaged networking SDK
-and exercises HTTP/1.1, HTTP/2 and HTTP/3 against local servers. The archive
+the Quantum example. Each host uses the extracted compiler to prove a theorem with the bundled
+WASI solver and replay the decision in Go. It builds `oakcurl` against the
+packaged networking SDK and exercises HTTP/1.1, HTTP/2 and HTTP/3 against
+local servers. It also builds Checkpoint as a native executable and a WASI
+reactor. Each reads a binary record written by the other. The assembly job
+requires both hosts to produce identical solver bytes and includes the
+standalone module in `SHA256SUMS`. The archive
 names carry Go's embedded module version. The build checks the revision in
 each compiler against the source commit.
 

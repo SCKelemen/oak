@@ -186,12 +186,28 @@ func TestJudgeShowsWhereAnUnfinishedTestStopped(t *testing.T) {
 		t.Fatal("an unfinished test fails the run")
 	}
 	text := report.String()
-	for _, want := range []string{"NO RESULT TestSlow: started but never finished", "panic: test timed out after 2h0m0s", "TestSlow (1h59m)", "NO RESULT TestQueued: selected but never reported"} {
+	for _, want := range []string{"INTERRUPTED TestSlow: started without a final result", "panic: test timed out after 2h0m0s", "TestSlow (1h59m)", "NO RESULT TestQueued: selected but never reported"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("report lacks %q:\n%s", want, text)
 		}
 	}
 	if strings.Count(text, "progress") > unfinishedTail {
 		t.Errorf("the report shows only the tail of the output:\n%s", text)
+	}
+}
+
+func TestInterruptedRunnerPrintsActiveTestOutput(t *testing.T) {
+	tests := map[string]gate{"TestActive": gateArm64, "TestPending": gateArm64}
+	active := &result{}
+	active.output.WriteString("compiling instruction corpus\n")
+	var log strings.Builder
+	v := judge(&log, sortedKeys(tests), tests, map[string]*result{"TestActive": active}, nil, gateArm64, true)
+	if v.ok || !v.unexplainedExit {
+		t.Fatalf("interrupted package verdict: %+v", v)
+	}
+	for _, want := range []string{"INTERRUPTED TestActive", "compiling instruction corpus", "NO RESULT TestPending"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %q in %q", want, log.String())
+		}
 	}
 }

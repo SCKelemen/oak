@@ -28,8 +28,11 @@ jobs:
     timeout-minutes: 150
     env:
       OAK_CI_HOST: linux/arm64
-      OAK_CI_SHARD: '0'
-      OAK_CI_SHARDS: '1'
+      # Run all four groups on one runner. Each group starts a fresh Go
+      # test process before the next compiler package accumulates memory.
+      GOMEMLIMIT: 3GiB
+      OAK_CI_GROUPS: '0 1 2 3'
+      OAK_CI_SHARDS: '4'
     steps: &host-steps
       - uses: actions/checkout@v4
 
@@ -53,16 +56,22 @@ jobs:
         run: go mod download
 
       - name: List the host-gated tests
-        run: go run ./tools/hosttests --shard "$OAK_CI_SHARD" --shards "$OAK_CI_SHARDS"
+        run: |
+          for shard in $OAK_CI_GROUPS; do
+            go run ./tools/hosttests --shard "$shard" --shards "$OAK_CI_SHARDS"
+          done
 
       - name: Run the host-gated tests
         env:
           OAK_REQUIRE_WASM_TESTS: '1'
           OAK_WASM_TEST_ENGINE: node
-        run: go run ./tools/hosttests --run --timeout 120m --shard "$OAK_CI_SHARD" --shards "$OAK_CI_SHARDS"
+        run: |
+          for shard in $OAK_CI_GROUPS; do
+            go run ./tools/hosttests --run --timeout 120m --shard "$shard" --shards "$OAK_CI_SHARDS"
+          done
 
       - name: Check the solver corpus with nine native functions
-        if: env.OAK_CI_SHARD == '0'
+        if: env.OAK_CI_HOST == 'linux/arm64' || env.OAK_CI_GROUPS == '0'
         env:
           OAK_NATIVE_ONLY: solver_init,next_pow2,node_count,exceeded,work_tick,scheduled_op,bdd_allocation_words,bdd_allocation_fits,fop_arity
         run: go test -v . -run '^TestOakShellAgreesNative$' -count=1 -timeout 30m
@@ -78,7 +87,7 @@ jobs:
     timeout-minutes: 150
     env:
       OAK_CI_HOST: darwin/arm64
-      OAK_CI_SHARD: ${{ matrix.shard }}
+      OAK_CI_GROUPS: ${{ matrix.shard }}
       OAK_CI_SHARDS: ${{ strategy.job-total }}
     steps: *host-steps
 

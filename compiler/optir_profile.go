@@ -389,8 +389,11 @@ func assignedOuterNamesDeep(block *ast.BlockStatement, environment map[string]op
 				assignedPrefix(node.Name.Value)
 			}
 		case *ast.IndexAssignmentStatement:
-			if root, _, ok := optIRFieldPath(node.Target); ok && node.Target != nil && node.Target.Dot {
-				assignedPrefix(root)
+			if node.Target == nil {
+				return true
+			}
+			if root, _ := optIRStorePath(node.Target); root != nil {
+				assignedPrefix(root.Value)
 			}
 		}
 		return true

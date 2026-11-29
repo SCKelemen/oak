@@ -124,15 +124,24 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 	recur := func(e ast.Expression, p string) (map[string]bool, bool) {
 		return bc.fieldProvenance(e, p, env, depth+1)
 	}
+	if binding, prefix := bc.patternProjection(expr); binding != nil {
+		return recur(binding.source, withPrefix(prefix, path))
+	}
 	if name, ok := fieldPath(expr); ok {
-		if info, tracked := bc.activeBorrows[withPrefix(name, path)]; tracked {
-			return map[string]bool{info.owner: true}, true
+		name = withPrefix(name, path)
+		if info, tracked := bc.activeBorrows[name]; tracked {
+			owners := make(map[string]bool)
+			info.addOrigins(owners)
+			return owners, true
+		}
+		if names := bc.aggregateBorrowNames(name); len(names) != 0 {
+			return bc.aggregateOrigins(names), true
 		}
 	}
 	switch e := expr.(type) {
 	case *ast.Identifier:
-		if value := bc.initializers[e.Value]; value != nil {
-			return recur(value, path)
+		if binding := bc.returnBindings[e]; binding != nil && binding.source != nil {
+			return recur(binding.source, path)
 		}
 	case *ast.IndexExpression:
 		if e.Dot {
@@ -144,6 +153,11 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 		field, rest, _ := strings.Cut(path, ".")
 		if path != "" {
 			return recur(e.Fields[field], rest)
+		}
+	case *ast.VariantExpression:
+		field, rest, _ := strings.Cut(path, ".")
+		if e.Variant != nil && field == "$"+e.Variant.Value {
+			return recur(e.Payload, rest)
 		}
 	case *ast.BlockExpression:
 		return recur(e.Result(), path)
@@ -170,6 +184,11 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 			if _, sig, has := regionSignatureFor(id.Value, env); has && sig.FieldSensitive {
 				return nil, false
 			}
+		}
+		// Every borrowed result field of a single-region call is covered
+		// by that region's argument, even when selected through a match.
+		if _, arg, _, ok := regionCallResult(e, env); ok {
+			return recur(arg, "")
 		}
 	}
 	if path == "" {

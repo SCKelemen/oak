@@ -53,7 +53,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: '0.15.2'
-      - name: Build the compiler archive and native SDK
+      - name: Build the compiler archive, native SDK and WASI solver
         run: sh .github/scripts/build-release.sh "$RUNNER_TEMP/dist" "$TAG"
       - name: Test the extracted compiler on native and Wasm applications
         run: sh .github/scripts/qualify-release.sh "$RUNNER_TEMP/dist"
@@ -83,11 +83,15 @@ jobs:
             name=${1##*/}
             version=${name%-$host.tar.gz}
             if [ -n "${first:-}" ]; then test "$version" = "$first"; fi
+            tar -xOzf "$1" "${name%.tar.gz}/solver.wasm" > "$host.wasm"
             first=$version
             cp "$1" dist/
             cat "qualified/qualified-$host/SHA256SUMS" >> dist/SHA256SUMS
           done
-          (cd dist && sha256sum -c SHA256SUMS)
+          cmp darwin-arm64.wasm linux-arm64.wasm
+          module="$first-solver-wasip1.wasm"
+          mv linux-arm64.wasm "dist/$module"
+          (cd dist && sha256sum "$module" >> SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: release-archives

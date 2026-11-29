@@ -5,8 +5,65 @@ import("example.com/networking/echo")
 
 import("net/status")
 
+count_upload: (req: http.Request): status.Code {
+  block: [8192]u8
+  total: u32 = u32(0)
+  reading: Bool = true
+  state: status.Code = .Success
+  valid: Bool = true
+  while reading {
+    http.read_body_chunk(req, span(&block)) ?
+      | .Err(e) => { state = e; reading = false }
+      | .Ok(n) => {
+        i: u32 = u32(0)
+        while i < n {
+          valid = valid && block[i] == u8_trunc_u32((total + i) % u32(251))
+          i = i + u32(1)
+        }
+        total = total + n
+        reading = n != u32(0)
+      }
+  }
+  status.number(state) != u32(0) ? state |
+  valid && total == u32(4210688) ? http.text(req, u32(200), "ok") | http.text(req, u32(400), "bad upload")
+}
+
 handle: (req: http.Request): status.Code {
-  http.matches(req, "GET", "/header") ? {
+  http.matches(req, "HEAD", "/asset") || http.matches(req, "GET", "/asset") ? {
+    _ = http.add_response_header(req, "Set-Cookie", "a=1")
+    _ = http.add_response_header(req, "Set-Cookie", "b=2")
+    data: [8192]u8
+    http.respond(req, u32(200), "application/octet-stream", view(&data))
+  } | http.matches(req, "HEAD", "/known-size") ? {
+    _ = http.response_header(req, "Content-Length", "1234567")
+    http.text(req, u32(200), "")
+  } | http.matches(req, "HEAD", "/unknown-size") ? {
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(200), "")
+  } |
+  http.matches(req, "GET", "/no-content") ? {
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(204), "")
+  } |
+  http.matches(req, "GET", "/reset") ? {
+    refused: status.Code = http.text(req, u32(205), "unexpected")
+    status.number(refused) == u32(3) ? http.text(req, u32(205), "") | http.text(req, u32(500), "expected InvalidArgument")
+  } | http.matches(req, "GET", "/not-modified") ? {
+    _ = http.response_header(req, "ETag", "\"v1\"")
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(304), "")
+  } | http.matches(req, "POST", "/mirror") ? {
+    buffer: [256]u8
+    http.read_body(req, span(&buffer)) ?
+      | .Err(e) => e
+      | .Ok(n) => {
+        body: []u8 = view(&buffer)
+        http.respond(req, u32(201), "application/octet-stream", subslice(body, u32(0), n))
+      }
+  } | http.matches(req, "POST", "/upload") ? { count_upload(req) } | http.matches(req, "GET", "/header") ? {
     data: [32]u8
     received: Result[u32, status.Code] = http.header(req, "X-Request-Id", span(&data))
     value: []u8 = view(&data)

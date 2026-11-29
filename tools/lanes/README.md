@@ -18,8 +18,12 @@ The reference status is the `NN` of a `.exitNN.oak` file name, else the `c`
 lane's. A lane that runs a program and reaches another status prints
 `DISAGREE` and makes the command exit 1. A diverging reference (`timeout`)
 agrees with a lane that also produces no value: it times out, the engine
-traps on its call stack, or the native stack overflows. Admission counts are
-reported, not gated: they measure how much of the corpus each lane reaches.
+traps on its call stack, or the native stack overflows. Use `--require-execution` to fail on a missing reference, a refused build, a
+build-only lane, or an unavailable engine. WASI CI requires execution for
+every example, golden program and syntax execution fixture. The default
+matrix also compares frontend-only `.parse.oak` and `.check.oak` fixtures
+when they run. Explicitly naming a file with `--require-execution` always
+requires it to run.
 
 ```sh
 go build -o build/oak .

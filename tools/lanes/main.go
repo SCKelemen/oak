@@ -124,9 +124,12 @@ func (e *env) runWasm(module string) string {
 	defer cancel()
 	args := append(append([]string{}, e.engine[1:]...), module)
 	cmd := exec.CommandContext(ctx, e.engine[0], args...)
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return "timeout"
+	}
+	if err != nil {
+		return "engine error"
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -225,11 +228,12 @@ var (
 	declaresMain = regexp.MustCompile(`(?m)^main:`)
 )
 
-func evaluate(e *env, ls []lane, src string) result {
+func evaluate(e *env, ls []lane, src string, requireExecution bool) result {
 	r := result{File: src, Cells: map[string]string{}}
 	dir, err := os.MkdirTemp(e.work, "prog-")
 	if err != nil {
 		r.Reference = "error: " + err.Error()
+		r.Disagree = []string{"reference"}
 		return r
 	}
 	for _, l := range ls {
@@ -253,11 +257,17 @@ func evaluate(e *env, ls []lane, src string) result {
 		r.Reference = r.Cells["c"]
 	}
 	if _, err := strconv.Atoi(r.Reference); err != nil && r.Reference != "timeout" {
-		return r // no usable reference: nothing to compare against
+		if requireExecution {
+			r.Disagree = append(r.Disagree, "reference")
+		}
+		return r
 	}
 	for _, l := range ls {
 		cell := r.Cells[l.name]
-		if l.run == nil || cell == "refuse" || cell == "-" || agrees(r.Reference, cell) {
+		if !requireExecution && (l.run == nil || cell == "refuse" || cell == "-") {
+			continue
+		}
+		if agrees(r.Reference, cell) {
 			continue
 		}
 		r.Disagree = append(r.Disagree, l.name)
@@ -333,7 +343,12 @@ func main() {
 	timeout := flag.Duration("timeout", 20*time.Second, "time limit for one program run")
 	only := flag.String("lanes", "", "comma-separated lanes to run (default: all)")
 	require := flag.String("require", "", "comma-separated lanes that must run at least one program here; a required lane that is unavailable or runs nothing fails the command")
+	requireExecution := flag.Bool("require-execution", false, "require every selected lane to execute and match the reference for each executable fixture")
 	flag.Parse()
+	if *jobs < 1 || *timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "--jobs and --timeout must be positive")
+		os.Exit(2)
+	}
 
 	work := *keep
 	if work == "" {
@@ -364,13 +379,18 @@ func main() {
 		}
 	}
 	files := flag.Args()
-	if len(files) == 0 {
+	defaultCorpus := len(files) == 0
+	if defaultCorpus {
 		if files, err = corpus("."); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
 	}
 
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, "no programs in the lane corpus")
+		os.Exit(2)
+	}
 	ls, err := selectLanes(lanes(e), *only)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -396,7 +416,10 @@ func main() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i] = evaluate(e, ls, f)
+			// Parser and checker fixtures in the default syntax corpus promise
+			// front-end admission only. Compare them when they run.
+			frontendOnly := defaultCorpus && (strings.HasSuffix(f, ".parse.oak") || strings.HasSuffix(f, ".check.oak"))
+			results[i] = evaluate(e, ls, f, *requireExecution && !frontendOnly)
 		}()
 	}
 	wg.Wait()
