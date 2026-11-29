@@ -58,9 +58,9 @@ const bitsRealizationPrefix = "bits" + modules.Separator
 //
 //   - the overflow builtins are inline arithmetic on every target;
 //   - population count: AArch64 with NEON (`cnt`, `addv`), x86 with POPCNT,
-//     RISC-V with Zbb (`cpop`);
+//     RV64 with Zbb (`cpop`);
 //   - zero counts: AArch64 (`clz`, `rbit`), x86-64 (`bsr`/`bsf`, or
-//     `lzcnt`/`tzcnt`), RISC-V with Zbb, and 32-bit Arm with CLZ under clang
+//     `lzcnt`/`tzcnt`), RV64 with Zbb, and 32-bit Arm with CLZ under clang
 //     (Cortex-M0+ has no CLZ and gets the body);
 //   - the 64-bit product: a 64-bit target with a high-multiply instruction
 //     (`umulh`, `mul`, `mulhu`). `__SIZEOF_INT128__` alone is not enough:
@@ -75,10 +75,10 @@ const bitsRealizationGates = `/* bits realizations: compiler builtins where the 
    Oak body in spec/lean/Oak/Stdlib/BitsRealization.lean */
 #if !defined(OAK_PORTABLE_INTRINSICS) && (defined(__GNUC__) || defined(__clang__)) && __SIZEOF_INT__ == 4 && __SIZEOF_LONG_LONG__ == 8
 #define OAK_BITS_CARRY 1
-#if (defined(__aarch64__) && defined(__ARM_NEON) && !defined(OAK_SCALAR_SIMD)) || defined(__POPCNT__) || defined(__riscv_zbb)
+#if (defined(__aarch64__) && defined(__ARM_NEON) && !defined(OAK_SCALAR_SIMD)) || defined(__POPCNT__) || (defined(__riscv_zbb) && __riscv_xlen == 64)
 #define OAK_BITS_COUNT_ONES 1
 #endif
-#if defined(__aarch64__) || defined(__x86_64__) || defined(__riscv_zbb) || (defined(__clang__) && defined(__ARM_FEATURE_CLZ))
+#if defined(__aarch64__) || defined(__x86_64__) || (defined(__riscv_zbb) && __riscv_xlen == 64) || (defined(__clang__) && defined(__ARM_FEATURE_CLZ))
 #define OAK_BITS_COUNT_ZEROS 1
 #endif
 #if defined(__SIZEOF_INT128__) && (defined(__aarch64__) || defined(__x86_64__) || (defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_mul)))

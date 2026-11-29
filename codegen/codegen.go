@@ -253,6 +253,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.recordLayouts = make(map[string]semir.Representation)
 	cg.fieldAccessors = make(map[string]*ast.FieldAccessorExpression)
 	cg.globalErrors = nil
+	cg.bitsGatesEmitted = false
 
 	// Extract package name from program
 	for _, stmt := range program.Statements {
