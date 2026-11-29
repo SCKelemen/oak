@@ -1814,6 +1814,199 @@ takes one; with `ENTROPYSIM_UNAVAILABLE` set, one roll in eight reports the
 source unavailable. A zero tape is all-zero entropy, the worst case code
 must still survive.
 
+## `probabilistic/filters`: approximate-membership filters (`import("probabilistic/filters")`)
+
+`stdlib/probabilistic/filters.oak` and its five sibling files
+(`filters_cuckoo.oak`, `filters_quotient.oak`, `filters_xor.oak`,
+`filters_fuse.oak`, `filters_batch.oak`, composed
+into one package as `time` is) are a library package only, qualified as
+`filters.member`, never part of the flat prelude. It is the successor of the
+flat `filters` package ([collection ports](COLLECTION_PORTS.md)), which stays
+as it is for existing callers: **new code should prefer
+`probabilistic/filters`**. Nothing allocates. A filter is a small
+configuration record plus a span the caller owns (`[*]u64` words for the
+Bloom family and the cuckoo filter, `[*]u16` slots for the quotient filter,
+`[*]u8`/`[*]u16` fingerprints for the xor and binary fuse filters); queries take a view.
+Every operation checks the record and the span length and returns
+`Result[T, Error]` with `Error = InvalidConfig | StorageTooSmall |
+Incompatible | NotPresent | Full | ScratchTooSmall | ConstructionFailed`; a
+call that returns `.Err` leaves the filter storage unchanged. `is_true`,
+`is_false`, `failure`, `count_failure`, `count_or`, and `error_code` unwrap
+results. Storage starts zeroed (`*_reset` zeroes it), and the configuration
+must stay the same for the life of the contents.
+
+Keys are 64-bit hashes supplied by the caller; `hash_bytes(src, seed)`
+(FNV-1a finished by the mixer) is there for callers with byte strings and
+nothing better. Each filter mixes the hash with the configuration's seed
+through `mix64`, the SplitMix64 finalizer. **It is not cryptographic.**
+Whoever knows the seed, or can probe the filter, can choose keys that
+collide, that fill one block or one pair of buckets, or that make a static
+construction fail, and then none of the false-positive rates below hold
+(hash flooding). For untrusted keys, hash them first with a keyed function
+under a secret key — the standard library has HMAC-SHA-256 in `crypto/hmac`;
+take eight bytes of the tag — and keep the seed private. The stated rates
+are the published expectations for uniformly distributed hashes; they are
+measured by the tests and are not machine-proved.
+
+No operation divides or takes a remainder on its hot path: indices come from
+Lemire's multiply-shift reduction (`reduce32`) or a power-of-two mask.
+Queries are written without data-dependent branches where the structure
+allows it (Bloom, blocked Bloom, counting Bloom, cuckoo, xor), because on
+filters larger than the cache a mispredicted early exit costs more than the
+probes it saves. The package is scalar Oak: `u128` and the portable vectors
+are outside the Lean extraction's subset, so the 32-bit multiply-shift and
+SWAR arithmetic are used instead; the C compiler vectorizes the blocked
+filter's eight-word block where it can.
+
+**Choosing.** Bits per key and rates are the measured ones of
+`benchmarks/stdlib/RESULTS.md`; the bound is the information-theoretic
+`log2(1/rate)`; lines are 64-byte cache lines touched per operation (Apple
+silicon has 128-byte lines, so there it is at most this many).
+
+| Need | Filter | Storage bits | Bits per key at measured rate (bound) | Lines per query / insert | Remove |
+| --- | --- | --- | --- | --- | --- |
+| Fastest insert and query for a growing set, a few bits to spare | Blocked Bloom | `512 * blocks` | 12.0 at 0.42% (7.9) | 1 / 1 when the storage is 64-byte aligned, else up to 2 | no |
+| Fewest bits for a growing set, or union of filters | Bloom | `64 * words` | 12.0 at 0.31% (8.3) | `probes` / `probes` | no |
+| A growing and shrinking set, simplest structure | Counting Bloom | `64 * words` (4 per counter) | 48.0 at 0.31% (8.3) | `probes` / `probes` | yes |
+| A growing and shrinking set at a low rate | Cuckoo | `64 * (buckets + 1)` | 22.4 at 0.009% and 71.5% load, 16.8 at 95% load (13.5) | 2 / 2 or more | yes |
+| As cuckoo, with a canonical layout and exact fingerprint counts; slower lookups | Quotient | `16 * (2^qbits + 2)` | 22.4 at 0.009% and 71.5% load (13.5) | 1 or 2 (one cluster) / the cluster | yes |
+| A fixed set known up front, fewest bits | Binary fuse | `8` or `16` times `(segment_count + 2) * segment_length` | 9.0 at 0.39% for a million keys or more, 9.1 at 750,000, 9.5 at 100,000 (8.0); twice that at 0.0015% (16.0) | 3 / built once | no |
+| A fixed set known up front, fastest query | Xor | `8 * 3 * block` or `16 * 3 * block` | 9.84 at 0.39% (8.0); 19.7 at 0.0015% (16.0) | 3 / built once | no |
+
+Concurrency: any number of threads may query one filter while nothing
+mutates it; every mutation (`*_add`, `*_remove`, `*_reset`, `*_union`,
+`*_intersect`, a build) needs exclusive access to the storage, which is what
+a span already is under Oak's borrow rules. There is no atomic insert. To
+scale writers, partition keys by a few hash bits across independent filters
+with one writer each.
+
+| Filter | Configuration | Operations | Sizing | Expected false-positive rate |
+| --- | --- | --- | --- | --- |
+| Bloom | `Bloom { words, probes, seed }`, `64 * words` bits, 1..32 probes | `bloom_add`, `bloom_contains`, `bloom_reset`, `bloom_union`, `bloom_intersect` | `bloom_sized(keys, one_in, seed)` | `(1 - e^(-k n / m))^k` (Bloom 1970) |
+| Blocked Bloom | `Blocked { blocks, seed }`, eight words (512 bits) per block | `blocked_add`, `blocked_contains`, `blocked_reset`, `blocked_union`, `blocked_intersect` | `blocked_sized(keys, one_in, seed)`, targets down to `2^-24` | `sum_j Pois(j; n / b) (1 - (63/64)^j)^8` (Putze, Sanders, Singler 2007) |
+| Counting Bloom | `Counting { words, probes, seed }`, sixteen 4-bit counters per word | `counting_add`, `counting_contains`, `counting_remove`, `counting_reset` | `counting_sized(keys, one_in, seed)` | as Bloom with `m = 16 * words` |
+| Cuckoo | `Cuckoo { buckets, kicks, seed }`, power-of-two buckets of four 16-bit fingerprints, plus one stash word | `cuckoo_add`, `cuckoo_contains`, `cuckoo_remove`, `cuckoo_reset` | `cuckoo_sized(keys, seed)` (95% load, 500 kicks) | at most `8 / 65535` (Fan et al. 2014) |
+| Quotient | `Quotient { qbits, rbits, seed }`, `2^qbits` u16 slots plus two count cells | `quotient_add`, `quotient_contains`, `quotient_remove`, `quotient_count`, `quotient_reset` | `quotient_sized(keys, rbits, seed)` (75% load) | `1 - e^(-n / 2^(q + r))` (Bender et al. 2012) |
+| Binary fuse | `Fuse { segment_length, segment_count, seed }`, `(segment_count + 2) * segment_length` fingerprint cells | `fuse8_build`, `fuse8_build_retry`, `fuse8_contains`, and the `fuse16_` forms | `fuse_sized(keys, seed)`, `fuse_scratch_words(cfg, keys)` | `2^-8` and `2^-16` (Graf and Lemire 2022) |
+| Xor | `Xor { block, seed }`, `3 * block` fingerprint cells | `xor8_build`, `xor8_build_retry`, `xor8_contains`, and the `xor16_` forms | `xor_sized(keys, seed)`, `xor_scratch_words(cfg, keys)` | `2^-8` and `2^-16` (Graf and Lemire 2020) |
+
+**Bloom.** Probes follow enhanced double hashing (Dillinger and Manolios
+2004): the stride is forced odd in the `2^64` ring and grows by the probe
+number, which removes the two known failures of plain Kirsch-Mitzenmacher
+double hashing (a zero stride, and key pairs sharing a whole arithmetic
+progression). `bloom_add` returns `.Ok(true)` and does not report whether
+the key was new; computing that makes every store's companion result
+data-dependent and halved the insert rate on large filters in the
+measurements, so ask `bloom_contains` first when it matters. `bloom_union`
+makes `dst` bit for bit the filter of the union of the two key sets;
+`bloom_intersect` keeps every key added to both but is not the filter of the
+intersection. Both require equal configurations (`.Incompatible`).
+
+**Blocked Bloom.** One 512-bit block per key and exactly one bit in each of
+its eight 64-bit words — the split-block layout of Impala and Parquet with
+wider words — so an operation reads or writes one cache line when the
+storage is 64-byte aligned and takes no data-dependent branch. It needs more
+bits than the classic filter for the same rate (about 10.1 bits per key at
+1%, against 9.6); `blocked_sized` inverts the Poisson formula from a table.
+
+**Counting Bloom.** Saturation is sticky: a counter that reaches 15 stays 15
+through adds and removes, so a saturated counter can never cause a false
+negative; it only keeps answering "present". `counting_add` answers
+`.Ok(false)` when it met a counter already at 15; a counter it raises from
+14 to 15 is saturated from then on, so add-then-remove restores the storage
+exactly only while the key's counters stay below 15. `counting_remove` requires
+that the key was added and not yet removed; when it meets a zero counter it
+undoes its own decrements and returns `.NotPresent` with the storage as it
+was. A positive `counting_contains` is not proof of membership, and removing
+a false positive can make other keys disappear.
+
+**Cuckoo.** Partial-key cuckoo hashing: the alternate bucket is
+`index xor hash(fingerprint)`, an involution, so entries move knowing only
+their fingerprint. A bucket is one word; a lookup compares all four lanes of
+both buckets at once (SWAR), and a fingerprint is never the empty lane.
+`cuckoo_add` answers `.Ok(true)` when the fingerprint went into a bucket.
+When the kick budget runs out, the fingerprint left homeless goes to the
+stash word and the call answers `.Ok(false)`: everything added so far is
+still present, and the filter is now full — further adds return `.Full` and
+change nothing until a removal frees space (a removal moves the stashed
+fingerprint back). Evictions are deterministic: the lane comes from a linear
+congruential sequence started at the key's mixed hash. `cuckoo_remove`
+requires that the key was added (removing a merely colliding key deletes
+another key's entry); a key added more than eight times fills both of its
+buckets.
+
+**Quotient.** The three metadata bits of Bender et al. (`is_occupied`,
+`is_continuation`, `is_shifted`) under a 13-bit remainder field in a `u16`
+slot. The table is a multiset — a fingerprint added twice is stored twice —
+and its layout is canonical: the slots are a function of the stored
+multiset alone, so removing everything that was added restores the
+all-zero storage whatever the order. At most `2^qbits - 1` entries fit
+(`.Full` beyond that). `quotient_remove` requires that the key was added.
+Lookups walk a cluster with data-dependent branches and are the slowest of
+the family; merge, resize, and the rank-and-select layout are not provided.
+
+**Xor.** Static: built once from a view of pairwise-distinct key hashes over
+caller scratch (`xor_scratch_words` words), queried with three reads and no
+branch. A seed can fail to peel (a few percent of seeds; always, if two keys
+are equal): `xor8_build` then returns `.ConstructionFailed` with the
+fingerprint storage untouched, and `xor8_build_retry(storage, cfg, keys,
+scratch, attempts)` steps the seed with `xor_next_seed` and returns the
+configuration that worked. The build is certifying: it re-checks every key
+against the solution before copying the fingerprints out, so an `.Ok` build
+contains every key it was given regardless of what the peeling did.
+
+**Binary fuse.** The 3-wise filter of Graf and Lemire (2022) after the
+reference `binaryfusefilter.h`: a key maps to one cell in each of three
+consecutive power-of-two segments, the first chosen by the high half of
+`hash * (segment_count * segment_length)`, and `fuse_sized` computes the
+reference's segment length and size factor in integers (it differs from
+the double-precision reference for about one key count in 100,000, at a
+segment-length boundary or a rounding tie, and is a valid geometry there). The
+build, its scratch, its failure and retry behavior, the certifying re-check
+and the query are those of the xor filter; duplicate keys are rejected
+(`.ConstructionFailed`) rather than removed as the reference does. Sets of
+0, 1, 2 and a few dozen keys build, with more reseeding. Both static
+filters are kept because they measure differently: fuse is 8% smaller
+(9.0 against 9.84 bits per key) and builds at the same speed; xor answers a
+query in about three quarters of the time (2.8 against 3.8 ns in cache),
+because its three indices are independent multiply-shifts. The 4-wise
+variant, ribbon filters, and a batch query for either (it did not measure
+faster for xor) are not provided.
+
+**Batch query and fill.** `cuckoo_contains_batch(storage, cfg, hashes, out)`
+writes one byte per key (1 present, 0 absent, exactly `cuckoo_contains`) and
+returns the number present; it reads each chunk's bucket words before
+comparing, which measured about a quarter faster than the single-key loop on
+a filter inside the cache. The same form was built for the Bloom, blocked
+Bloom and xor queries and for blocked insertion and was not faster, so it
+is not offered. `count_ones(storage)` is the population count of a word
+view: for a Bloom filter of `m` bits and `k` probes the expected rate is
+`(ones / m)^k`.
+
+**Layouts.** All little-endian in the cell type; nothing depends on the
+host's byte order.
+
+```
+Bloom            word w, bit b      <- probe i: w = reduce32(g_i >> 32, words), b = g_i & 63
+Blocked Bloom    block = 8 words    | w0 | w1 | w2 | w3 | w4 | w5 | w6 | w7 |   one bit per word:
+                 (64 bytes)           bit of w_j = (f >> (16 + 6 j)) & 63, f = mix * 0x9E3779B97F4A7C15
+Counting Bloom   word = 16 counters | c15 ... c1 c0 |  4 bits each, c = g_i & 15
+Cuckoo           bucket = 1 word    | fp3 | fp2 | fp1 | fp0 |  16 bits each, 0 = empty
+                 word[buckets]      | 0 ... | bucket index (bits 16..47) | fp (bits 0..15) |  the stash, 0 = empty
+Quotient         slot = u16         | remainder (bits 3..15) | shifted | continuation | occupied |
+                 cells[2^q], [2^q+1]  entry count, low then high sixteen bits
+Xor              cell = u8 or u16   three blocks of `block` cells; key -> one cell in each
+Binary fuse      cell = u8 or u16   segment_count + 2 segments of segment_length cells; key -> one cell
+                                    in each of three consecutive segments
+```
+
+For the blocked filter to touch one 64-byte line per key the storage must be
+64-byte aligned; the package does not check alignment (a misaligned storage
+is correct and touches two lines).
+
+Tests, proofs, and measurements are recorded in
+[VERIFICATION.md](VERIFICATION.md) and `benchmarks/stdlib/RESULTS.md`.
+
 ## `slab`: a bounded typed slab with generation handles (`import("slab")`)
 
 `stdlib/slab.oak` is the runtime-in-Oak answer to allocation without a heap

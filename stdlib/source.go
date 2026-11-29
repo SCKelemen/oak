@@ -421,6 +421,32 @@ var crdtSeqSource string
 
 var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
 
+// probabilistic/filters is a library package only
+// (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
+// cuckoo, quotient, xor and binary fuse filters over caller-owned storage
+// (stdlib/README.md). It is the designed successor of the flat `filters`
+// package and is composed from six files, as `time` is.
+//
+//go:embed probabilistic/filters.oak
+var probabilisticFiltersBaseSource string
+
+//go:embed probabilistic/filters_cuckoo.oak
+var probabilisticFiltersCuckooSource string
+
+//go:embed probabilistic/filters_quotient.oak
+var probabilisticFiltersQuotientSource string
+
+//go:embed probabilistic/filters_xor.oak
+var probabilisticFiltersXorSource string
+
+//go:embed probabilistic/filters_fuse.oak
+var probabilisticFiltersFuseSource string
+
+//go:embed probabilistic/filters_batch.oak
+var probabilisticFiltersBatchSource string
+
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
 // (stdlib/native/oak_io_host.c). `oak build` and `oak test` link the shim
@@ -715,6 +741,8 @@ var Packages = map[string]string{
 	"rings":           ringsSource,
 	"objc":            objcSource,
 	"crdt":            crdtSource,
+
+	"probabilistic/filters": probabilisticFiltersSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real

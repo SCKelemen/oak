@@ -6,6 +6,11 @@ the libraries allocate nothing and provide no synchronization.
 
 ## Filters
 
+New code should prefer the qualified package `probabilistic/filters`
+([README](README.md)): word-based Bloom, blocked and counting Bloom filters
+without division on the hot path, plus cuckoo, quotient and xor filters. The
+flat `filters` package below is kept unchanged for existing callers.
+
 `BloomConfig { cells, probes, seed, blocked }` selects ordinary Bloom
 (`blocked: false`) or 512-bit blocked Bloom (`blocked: true`). Cells must be
 positive; probes must be 1..64. Blocked configurations require a multiple of 512

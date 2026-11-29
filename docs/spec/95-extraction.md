@@ -937,6 +937,30 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
   over the extraction.
 
+- `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  extracted `probabilistic/filters` package. No false negatives after a
+  successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
+  filters (`bloom_add_contains`, `blocked_add_contains`,
+  `counting_add_contains`, `cuckoo_add_then_contains`, the last through a
+  kick-loop invariant), persistence under further inserts
+  (`bloom_add_persist`, `blocked_add_persist`, `counting_add_persist`,
+  `cuckoo_add_preserves_contains`), insert monotonicity, the union as the
+  filter of the union (`bloom_union_add_comm`), the alternate-bucket
+  involution, SWAR lane-match exactness, the exact rollback of a failed
+  counting removal, the batch query as the map of the single-key query
+  (`cuckoo_contains_batch_spec`), and for the xor filters that a build which
+  returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
+  re-check; `fuse8_build_sound` likewise for binary fuse, with
+  `fuse_index_bounds` placing a key's three cells in three consecutive
+  segments) and that every failed call returns its storage unchanged. The
+  quotient filter has bounds, failure frames, the empty-slot path and
+  kernel-decided traces only; its structural invariant is not proved.
+  False-positive rates are not theorems. The bit-level facts are
+  `bv_decide` facts and carry its native-checker axioms.
+  `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
+  faithfulness check for this extraction.
+
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.
 

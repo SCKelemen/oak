@@ -196,6 +196,14 @@ an overly broad package. In particular:
 - replicated data types (`crdt`, [106-crdt.md](106-crdt.md)) depend on
   `causal_frontier` alone: no clock, transport, allocator, or identity.
 
+`probabilistic/filters` (approximate-membership filters over caller storage:
+Bloom, blocked and counting Bloom, cuckoo, quotient, and xor) sits in the
+storage-and-algorithms layer and depends on the core only. Its mixer is
+ordinary hashing in the sense above: the stated false-positive rates assume
+uniformly distributed key hashes and make no claim against chosen keys, so
+untrusted keys are hashed with a keyed function first
+([`stdlib/README.md`](../../stdlib/README.md)).
+
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives
 with explicit entropy, secret-storage and protocol capabilities. Public
