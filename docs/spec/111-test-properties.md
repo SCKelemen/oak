@@ -511,7 +511,7 @@ consistency.check(consistency.monotonic_reads(h), u32(8200))
 ```
 
 **Before and after.** The G-Counter merge laws in `examples/crdt` are written
-out by hand: five scratch arrays, nine merge calls with their results
+out by hand: six scratch arrays, six merge calls with their results
 unwrapped, and three comparisons, under ids 9300 to 9302, for commutativity,
 associativity and idempotence. With the library, after wrapping the counter in
 a record so that a state is a value (one adapter of five lines per type),
