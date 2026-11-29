@@ -313,7 +313,7 @@ func TestReservedNamesBuildAndRun(t *testing.T) {
 // candidateNames is every name the test declares: the C keywords, every
 // identifier of the emitted C that is not the feature program's own, the
 // helper names without their oak_ prefix (the spelling a user function or
-// type takes), and the backend's own tables.
+// type takes), the backend's own tables, and the names the review reported.
 func candidateNames(emitted string, helpers map[string]bool) []string {
 	seen := map[string]bool{}
 	add := func(name string) {
@@ -341,6 +341,11 @@ func candidateNames(emitted string, helpers map[string]bool) []string {
 	}
 	for _, stem := range instanceStems(helpers) {
 		add(stem)
+	}
+	for _, reported := range reviewNames {
+		for _, name := range reported {
+			add(name)
+		}
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
