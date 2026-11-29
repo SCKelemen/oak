@@ -208,6 +208,53 @@ toolchain and reports each test `built`, not run; a freestanding target is
 refused, since the test harness is hosted C. Not yet: running cross-built
 binaries under an emulator from the tooling.
 
+## 2b. The C dialect
+
+What the emitted C means is decided by one list of C compiler flags
+(`toolchain.SemanticFlags`), which every driver that compiles generated C
+passes unchanged: `oak build`, `oak run`, `oak install`, `oak test`
+(`110-testing.md`), the prover's compiled witness and the Oak solver. A test
+therefore exercises the program that ships.
+
+- `-std=c99`: one language standard. C11 (§6.8.5p6) lets a compiler assume
+  that a loop terminates when its controlling expression is not constant and
+  it performs no input or output, accesses no volatile object and performs
+  no synchronization or atomic operation; C99 gives no such permission.
+- `-ffp-contract=off`: floating-point expressions are evaluated as written
+  (§7a).
+
+The list is the same for every compiler, so no driver starts a compiler to
+learn it: `oak build` and `oak run` start none on a build-cache hit
+(`115-tooling.md` §3.1), and `oak test` only the one it asks for its
+version (`110-testing.md`, "Corpus and replay").
+
+**Loops.** An Oak loop is never assumed to terminate. A loop that does not
+terminate keeps running, whatever its body does or does not do and at every
+optimization level; deleting it would change the control flow a backend must
+preserve (§1). Under `oak test` such a loop exceeds `--timeout` and the case
+fails as a `timeout` (`110-testing.md`, "Failure classes").
+
+The rule rests on the standard chosen, and tests pin it. A diverging loop
+with a non-constant condition and no side effect is compiled with the flags
+the drivers pass, at `-O1` to `-O3` for `oak build` and under `oak test`,
+and must still be running when it is stopped
+(`toolchain.TestDialectKeepsADivergingLoop`,
+`testrunner.TestHangingCalleeFailsItsTest`, the command line's
+`TestBuildAndTestShareTheCDialect`). `-fno-finite-loops` would state the
+rule to a compiler directly, but not every compiler knows the flag, and
+asking one means starting it. A compiler that deletes such a loop under
+`-std=c99` fails these tests, and the dialect then needs more than the
+standard for that compiler.
+
+Flags that belong to one build decide no meaning and may differ between
+drivers: the optimization level (`--opt`; `oak test` uses `-O1`), `-g`,
+warning flags, `-static`, `-c`, and under `oak test` the
+`OAK_CHECK_DISPATCH` define (`93-simd.md` §6.2) and the sanitizers of
+`--sanitize`. The semantic flags follow the driver's own arguments and
+`OAK_CFLAGS` on the command line, so those cannot select another dialect.
+C that Oak writes for a user to compile (`--emit-c`, `oak test
+--emit-fuzz-harness`) has this meaning only under the same flags.
+
 ## 3. No hidden runtime
 
 The backend may not silently introduce:
@@ -290,7 +337,7 @@ The formal specification of overflow/division/shifts/conversions must precede re
 
 ### 7a. Floating-point semantics
 
-The same rule governs floating point (`20-types.md` §11.3): the backend realizes IEEE 754 round-to-nearest-even with subnormals, never reassociates, distributes, or contracts, and never enables a fast-math mode. The C backend emits `#pragma STDC FP_CONTRACT OFF` at the top of every translation unit that uses floating point (under clang, which honors the standard pragma; gcc does not implement it and never contracts in strict ISO mode, which the drivers select with `-std=c99`/`-std=c11`), spells `f32`/`f64` as `float`/`double`, emits literals as exact hexadecimal floating constants of the checked width so the C compiler performs no decimal conversion of its own, keeps `+ - * /` and comparisons as the plain C operators with every operation parenthesized so C's grouping is Oak's parse tree (`20-types.md` §11.3.3), requires `FLT_EVAL_METHOD == 0` of the target (the emitted unit fails to compile on a target that evaluates in excess precision, such as x87, rather than silently changing results), and lowers intrinsics to the correctly rounded C99 `<math.h>` functions (with its own helpers for the IEEE 754-2019 `min`/`max` and `totalOrder`). The `oak run`/`oak test` drivers pass `-ffp-contract=off` and link `-lm`; `-ffast-math`, `-Ofast`, `-ffinite-math-only`, and `-fno-signed-zeros` are never passed. Out-of-range float-to-integer conversions lower to range-checked helpers that trap, saturate, or report, never to C's undefined cast. The "no hidden runtime" rule of §3 extends to numeric semantics: the written expression is the executed expression.
+The same rule governs floating point (`20-types.md` §11.3): the backend realizes IEEE 754 round-to-nearest-even with subnormals, never reassociates, distributes, or contracts, and never enables a fast-math mode. The C backend emits `#pragma STDC FP_CONTRACT OFF` at the top of every translation unit that uses floating point (under clang, which honors the standard pragma; gcc does not implement it and never contracts in strict ISO mode, which every driver selects with `-std=c99`, §2b), spells `f32`/`f64` as `float`/`double`, emits literals as exact hexadecimal floating constants of the checked width so the C compiler performs no decimal conversion of its own, keeps `+ - * /` and comparisons as the plain C operators with every operation parenthesized so C's grouping is Oak's parse tree (`20-types.md` §11.3.3), requires `FLT_EVAL_METHOD == 0` of the target (the emitted unit fails to compile on a target that evaluates in excess precision, such as x87, rather than silently changing results), and lowers intrinsics to the correctly rounded C99 `<math.h>` functions (with its own helpers for the IEEE 754-2019 `min`/`max` and `totalOrder`). Every driver passes `-ffp-contract=off` (§2b) and links `-lm`; `-ffast-math`, `-Ofast`, `-ffinite-math-only`, and `-fno-signed-zeros` are never passed. Out-of-range float-to-integer conversions lower to range-checked helpers that trap, saturate, or report, never to C's undefined cast. The "no hidden runtime" rule of §3 extends to numeric semantics: the written expression is the executed expression.
 
 ## 8. Bounds
 
@@ -635,6 +682,18 @@ typedef name mangles element spellings that are not identifiers (`_Atomic u32`,
 first record, union, global, or prototype that names them, and a type that
 first appears inside a function body fails closed with an `OAK_UNSUPPORTED`
 marker rather than emitting a typedef where C forbids one.
+
+A view `[]T` and a span `[*]T` are the structs `oak_view_<T>` and
+`oak_span_<T>`, where `<T>` is the element's C spelling under the same
+mangling, and every helper over one (`oak_view_index_<T>`,
+`oak_span_store_<T>`, `oak_view_subslice_<T>`) is named from that fragment
+and takes or returns the struct by that name. `v[lo:hi]` over a view or a
+span calls `oak_view_slice_<T>` or `oak_span_slice_<T>`: each operand is
+evaluated once, the helper traps unless `lo <= hi <= len`, and the result
+is the same struct, so the slice keeps its access mode
+(`50-borrowing.md` §7) whatever the element is: a scalar, a record or a
+tagged union of another package (`oak_slab__SlabSlot`), an atomic cell
+(`_Atomic u32`), a foreign pointer (`void *`).
 
 ## 13. Methods on ADT receivers
 

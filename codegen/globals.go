@@ -324,7 +324,7 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 		}
 		cg.output.WriteString(" } }")
 	default:
-		if typechecker.ContainsFoldedConversion(expr) {
+		if typechecker.ContainsFoldedConversion(expr) || cg.foldsIntegerArithmetic(expr, tc) {
 			// A conversion of constants has no C constant-expression form;
 			// fold it (docs/spec/60-effects-allocation.md section 10a).
 			cg.emitFoldedConstant(expr, tc)
@@ -334,6 +334,52 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 		// in constant context so arithmetic stays a C constant expression.
 		cg.emitConstantExpression(expr, tc)
 	}
+}
+
+// foldsIntegerArithmetic reports a scalar initializer with an operator
+// that C would evaluate in its own promoted int. Oak wraps each operator in
+// its own width (docs/spec/20-types.md section 11.1), so
+// `u64(u8(255) + u8(1))` is 0, while C's constant expression is 256, and
+// `u16(65535) * u16(65535)` overflows a signed C constant. The interpreter's
+// fold (emitFoldedConstant) evaluates the operators as Oak does, which is
+// already how the native and wasm lanes read every constant global, so the
+// lanes agree. It applies when the folded value's integer or Bool type is
+// known: the checker's, or the declaration's own scalar annotation.
+func (cg *CodeGenerator) foldsIntegerArithmetic(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	if tc == nil || !containsFoldableOperator(expr) {
+		return false
+	}
+	name, typed := tc.FoldedConstantType(expr)
+	if !typed {
+		name = cg.foldTypeHint
+	}
+	switch name {
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "byte", "rune", "Bool":
+		return true
+	}
+	return false
+}
+
+// containsFoldableOperator reports an infix operator, or a prefix `-` or
+// `^` over anything but a bare literal (a negative literal is already the
+// constant it spells), anywhere in a scalar expression.
+func containsFoldableOperator(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.InfixExpression:
+		return true
+	case *ast.PrefixExpression:
+		if _, bare := e.Right.(*ast.IntegerLiteral); bare && e.Operator == "-" {
+			return false
+		}
+		return e.Operator == "-" || e.Operator == "^" || containsFoldableOperator(e.Right)
+	case *ast.InvocationExpression:
+		for _, arg := range e.Arguments {
+			if containsFoldableOperator(arg) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // globalError records a top-level initializer the backend cannot place in
@@ -402,6 +448,42 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 	default:
 		fail("global initializer %s folds to %s, which static storage cannot hold", expr.String(), value.Type())
 	}
+}
+
+// foldLiteralOnly folds an operator over literal-only operands whose
+// fixed-width integer type the checker recorded: the interpreter wraps it
+// at that width, and the constant is spelled as a value of the type. It
+// reports false, leaving the plain operator, for anything else, or when the
+// fold traps (the checker rejects a literal division by zero first).
+func (cg *CodeGenerator) foldLiteralOnly(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
+	if tc == nil || !typechecker.IsLiteralOnlyExpression(expr) {
+		return "", false
+	}
+	width, known := tc.ArithmeticType(expr.Token)
+	if !known {
+		return "", false
+	}
+	switch width {
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+	default:
+		return "", false
+	}
+	env := cg.foldEnv
+	if env == nil {
+		env = object.NewEnvironment()
+		env.SetCheckedTypes(tc)
+	}
+	v, isInt := evaluator.Eval(expr, env).(*object.Integer)
+	if !isInt {
+		return "", false
+	}
+	if v.Value == math.MinInt64 {
+		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", width), true
+	}
+	if width == "u64" && v.Value < 0 {
+		return fmt.Sprintf("((%s)(%dULL))", width, uint64(v.Value)), true
+	}
+	return fmt.Sprintf("((%s)(%d))", width, v.Value), true
 }
 
 // cFloatConstant spells a float as an exact C constant expression: a

@@ -540,12 +540,18 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 		lowered.FieldOrder = make([]ast.RecordField, 0, len(e.FieldOrder))
 		ordered := make(map[string]struct{}, len(e.FieldOrder))
 		for _, field := range e.FieldOrder {
-			value := lowerExpression(field.Value, tc)
+			// Rewrites can replace a lookup-map value or clone the two
+			// representations separately. Lower the tree actually checked.
+			checked, present := e.Fields[field.Name]
+			if !present {
+				checked = field.Value
+			}
+			value := lowerExpression(checked, tc)
 			copied := field
 			copied.Value = value
 			lowered.FieldOrder = append(lowered.FieldOrder, copied)
 			ordered[field.Name] = struct{}{}
-			if _, present := e.Fields[field.Name]; present {
+			if present {
 				lowered.Fields[field.Name] = value
 			}
 		}

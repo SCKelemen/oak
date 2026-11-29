@@ -1723,6 +1723,37 @@ func renameIdentifier(node ast.Node, from, to string) ast.Node {
 }
 
 // Protocols returns the protocol declarations of a parsed tree, in order.
+// protocolMarkerNames lists the states and fact markers the protocols
+// declare: names a type position may use as typestate markers.
+func protocolMarkerNames(protocols []*ast.ProtocolDeclaration) []string {
+	var names []string
+	add := func(ident *ast.Identifier) {
+		if ident != nil {
+			names = append(names, ident.Value)
+		}
+	}
+	for _, decl := range protocols {
+		if decl == nil {
+			continue
+		}
+		add(decl.Initial)
+		for _, transition := range decl.Transitions {
+			if transition != nil {
+				add(transition.From)
+				add(transition.To)
+			}
+		}
+		for _, fact := range decl.Facts {
+			if fact != nil {
+				for _, marker := range fact.Markers {
+					add(marker)
+				}
+			}
+		}
+	}
+	return names
+}
+
 func Protocols(tree *SyntaxTree) []*ast.ProtocolDeclaration {
 	var decls []*ast.ProtocolDeclaration
 	for _, stmt := range tree.Root.Statements {

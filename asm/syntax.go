@@ -186,6 +186,7 @@ func ExportSyntax(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	lo := newLowering(sig)
 	lo.functions = functions
 	lo.records, lo.adts = decls.Records, decls.ADTs
+	lo.checkedTypes = decls.CheckedTypes
 	w := &syntaxWriter{lo: lo, functions: functions, byName: map[string]*synFunction{}, typeIndex: map[string]int{}}
 	theorem, reason, ok := w.function(sig, true)
 	if !ok {
@@ -490,6 +491,22 @@ func (w *syntaxWriter) list(ids []uint32) uint32 {
 // node carries its static type when the subset determines one (a bare
 // literal takes the context's).
 func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, bool) {
+	id, reason, ok := w.exprNode(f, e)
+	if ok && w.lo != nil && w.lo.checkedTypes != nil {
+		// A checked block or match has its result type even when its first
+		// arm is a context-typed literal or binds a different local.
+		switch e.(type) {
+		case *ast.BlockExpression, *ast.MatchExpression:
+			if typ, known := w.lo.checkedScalar(e); known {
+				t, _, _ := w.typeID(&typ)
+				w.nodes[id*8+7] = uint32(t)
+			}
+		}
+	}
+	return id, reason, ok
+}
+
+func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, string, bool) {
 	switch e := e.(type) {
 	case *ast.IntegerLiteral:
 		v := uint64(e.Value)
@@ -546,9 +563,10 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 		if !ok {
 			return 0, reason, false
 		}
-		typ := w.nodeType(left)
-		if typ < 0 {
-			typ = w.nodeType(right)
+		typ, rt := w.nodeType(left), w.nodeType(right)
+		if typ < 0 || (rt >= 0 && code != 6 && code != 7 && w.types[typ].kind == synKindScalar &&
+			w.types[rt].kind == synKindScalar && w.types[rt].width > w.types[typ].width) {
+			typ = rt
 		}
 		if (w.isFloatNode(left) || w.isFloatNode(right)) && code < 10 && code != 0 && code != 1 && code != 2 && code != 8 {
 			// Float arithmetic (+ - * /) is an operation term; the rest of

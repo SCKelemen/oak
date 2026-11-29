@@ -149,16 +149,16 @@ func (reader *spanReader) canonicalReadIndex(index *term) *term {
 
 // When the addresses might alias, the store applies precisely when its
 // guard holds and the indices are equal. Only the predicate is reusable.
-func (reader *spanReader) storePredicate(index, sharedIndex *term, w *spanWrite) *term {
-	key := storePredicateKey{sharedIndex, w.index, w.guard}
+func (reader *spanReader) storePredicate(index, sharedIndex, writeIndex, guard *term) *term {
+	key := storePredicateKey{sharedIndex, writeIndex, guard}
 	if sharedIndex != nil {
 		if hit := reader.predicates[key]; hit != nil {
 			return hit
 		}
 	}
-	hit := truncate(cmpTerm("eq", index, w.index), 1)
-	if w.guard != nil {
-		hit = binaryTerm("and", truncate(w.guard, 1), hit)
+	hit := truncate(cmpTerm("eq", index, writeIndex), 1)
+	if guard != nil {
+		hit = binaryTerm("and", truncate(guard, 1), hit)
 	}
 	if sharedIndex != nil {
 		reader.predicates[key] = hit
@@ -246,7 +246,29 @@ func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 			}
 		}
 	}
-	for _, w := range log[start:] {
+	applyStore := func(value *term, w *spanWrite, guard *term) *term {
+		// Two indices in linear normal form over the same unknowns are
+		// equal or unequal by their constants alone — the arena's
+		// `base + k` addressing — which spares the diagrams an equality
+		// over the index bits for every write met by a read.
+		known, equal := relate(w.index)
+		if known && !equal {
+			return value
+		}
+		var hit *term
+		if !known {
+			hit = reader.storePredicate(index, sharedIndex, w.index, guard)
+		} else if guard != nil {
+			hit = truncate(guard, 1)
+		}
+		if hit == nil {
+			return w.value
+		}
+		return iteTerm(hit, w.value, value)
+	}
+	for i := start; i < len(log); {
+		w := log[i]
+		i++
 		if w.memory == zeroMemory {
 			value = constTerm(0, base.width) // a zero-filled array: zero from here
 			continue
@@ -262,25 +284,24 @@ func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 			value = at
 			continue
 		}
-		// Two indices in linear normal form over the same unknowns are
-		// equal or unequal by their constants alone — the arena's
-		// `base + k` addressing — which spares the diagrams an equality
-		// over the index bits for every write met by a read.
-		known, equal := relate(w.index)
-		if known && !equal {
+		// All consecutive stores under the same condition are visible
+		// together. Fold the address tests in order, then guard the group.
+		end := i
+		if w.guard != nil {
+			for end < len(log) && log[end].memory == "" && log[end].guard == w.guard {
+				end++
+			}
+		}
+		if end == i {
+			value = applyStore(value, w, w.guard)
 			continue
 		}
-		var hit *term
-		if !known {
-			hit = reader.storePredicate(index, sharedIndex, w)
-		} else if w.guard != nil {
-			hit = truncate(w.guard, 1)
+		taken := applyStore(value, w, nil)
+		for _, next := range log[i:end] {
+			taken = applyStore(taken, next, nil)
 		}
-		if hit == nil {
-			value = w.value
-			continue
-		}
-		value = iteTerm(hit, w.value, value)
+		value = iteTerm(truncate(w.guard, 1), taken, value)
+		i = end
 	}
 	return value
 }
@@ -617,7 +638,7 @@ func (lo *oakLowering) spanAssignment(s *ast.IndexAssignmentStatement) (name str
 // (the store is dominated by a length guard); the verifier records which
 // element takes which value.
 func (lo *oakLowering) assignSpanElement(name string, contract spanContract, s *ast.IndexAssignmentStatement) (string, bool) {
-	index, reason, ok := lo.lower(s.Target.Index, 32)
+	index, reason, ok := lo.rawElementIndex(s.Target.Index)
 	if !ok {
 		return reason, false
 	}
@@ -625,6 +646,7 @@ func (lo *oakLowering) assignSpanElement(name string, contract spanContract, s *
 	if !ok {
 		return reason, false
 	}
+	index = lo.narrowElementIndex(index)
 	root := lo.spanRoot(name)
 	if lo.concrete != nil || lo.trapDomainTracked {
 		// Past the span's own length: Oak traps on this input (noted by
