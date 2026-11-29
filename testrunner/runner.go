@@ -35,8 +35,11 @@ type Config struct {
 	Timeout, BuildTimeout, ShrinkTimeout time.Duration
 	Run, Fuzz, Sim, Replay               string
 	JSON, List, Verbose, Sanitize        bool
-	TraceProcesses                       bool // full compiler/test launch diagnostics on stderr
-	processTrace                         *processTracer
+	// Sanitizers is --sanitize's set (docs/spec/115-tooling.md section
+	// 1a); Sanitize with an empty set means toolchain.DefaultSanitizers.
+	Sanitizers     toolchain.Sanitizers
+	TraceProcesses bool // full compiler/test launch diagnostics on stderr
+	processTrace   *processTracer
 	// Device replays recorded kernel launches on this machine's GPU and
 	// compares them with the host's run (docs/spec/110-testing.md, "Launch
 	// targets"); off, launches are recorded and counted but not replayed.
@@ -161,6 +164,10 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	if err := cfg.sanitizers().Check(tgt); err != nil {
+		fmt.Fprintf(stderr, "oak test: --sanitize: %v\n", err)
+		return 2
+	}
 	if cfg.EmitFuzz != "" && (cfg.Fuzz == "" || cfg.Replay != "" || cfg.List) {
 		fmt.Fprintln(stderr, "--emit-fuzz-harness requires --fuzz and cannot combine with replay/list")
 		return 2
@@ -194,7 +201,13 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		}
 		cfg.Timeout = time.Duration(a.TimeoutNanos)
 		cfg.MaxBytes = a.MaxBytes
-		cfg.Sanitize = a.Sanitize
+		cfg.Sanitize, cfg.Sanitizers = a.Sanitize, nil
+		if a.Sanitizers != "" {
+			if cfg.Sanitizers, err = toolchain.ParseSanitizers(a.Sanitizers); err != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", cfg.Replay, err)
+				return 2
+			}
+		}
 		replay = &a
 	}
 	packages, err := Discover(paths)
@@ -620,7 +633,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		if format != "" {
 			result.Commands = decodeCommands(best)
 		}
-		artifact := Artifact{TimeoutNanos: int64(cfg.Timeout), Version: 1, Engine: engineVersion, Test: test.Name, Kind: test.Kind, Build: native.build, Seed: cfg.Seed, Attempt: attempt, MaxBytes: cfg.MaxBytes, Sanitize: cfg.Sanitize, Signature: out.signature, Input: best, Row: result.Row}
+		artifact := Artifact{TimeoutNanos: int64(cfg.Timeout), Version: 1, Engine: engineVersion, Test: test.Name, Kind: test.Kind, Build: native.build, Seed: cfg.Seed, Attempt: attempt, MaxBytes: cfg.MaxBytes, Sanitize: cfg.Sanitize, Sanitizers: sanitizerRecord(cfg.sanitizers()), Signature: out.signature, Input: best, Row: result.Row}
 		artifact.InputFormat = format
 		artifact.TraceVersion, artifact.Trace, artifact.TraceTruncated = traceVersion, out.trace, out.traceTruncated
 		path, err := saveArtifact(pkg, test, artifact)
@@ -696,7 +709,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		}
 		accepted := 0
 		attempt := 0
-		state := campaignState{Version: 1, Engine: engineVersion, Build: native.build, Test: test.Name, Kind: test.Kind, Seed: cfg.Seed, MaxBytes: cfg.MaxBytes, Sanitize: cfg.Sanitize}
+		state := campaignState{Version: 1, Engine: engineVersion, Build: native.build, Test: test.Name, Kind: test.Kind, Seed: cfg.Seed, MaxBytes: cfg.MaxBytes, Sanitize: cfg.Sanitize, Sanitizers: sanitizerRecord(cfg.sanitizers())}
 		statePath := ""
 		if cfg.Campaign != "" {
 			statePath = campaignPath(cfg.Campaign, pkg, test)
@@ -817,4 +830,26 @@ func FailureClass(signature string) string {
 		return "harness"
 	}
 	return ""
+}
+
+// sanitizers is the set the test build instruments with: --sanitize's
+// list, or the default set for a Config that only sets Sanitize.
+func (cfg Config) sanitizers() toolchain.Sanitizers {
+	if len(cfg.Sanitizers) > 0 {
+		return cfg.Sanitizers
+	}
+	if cfg.Sanitize {
+		return toolchain.DefaultSanitizers
+	}
+	return nil
+}
+
+// sanitizerRecord is the set an artifact or campaign records: empty for no
+// sanitizers and for the default set, which `sanitize: true` alone has
+// always meant, so those files keep their form.
+func sanitizerRecord(set toolchain.Sanitizers) string {
+	if set.String() == toolchain.DefaultSanitizers.String() {
+		return ""
+	}
+	return set.String()
 }

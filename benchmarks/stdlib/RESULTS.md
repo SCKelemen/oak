@@ -1,5 +1,73 @@
 # Standard library benchmark results
 
+## Length-limited reads, 2026-11-29
+
+Each implementation read 16,384 adjacent 257-byte frames from resident
+memory into a 64-byte buffer. Each frame required five successful reads
+and one EOF probe. The first and last byte of every read contributed to
+the checksum. All implementations agreed. The table gives median time
+across 31 traversals on an Apple M5 Max, macOS 26.6, Apple clang 21 at
+`-O2` and Go 1.27.3. Other jobs were running on the host.
+[Raw timings, checksum and build identifiers](stream-limited-2026-11-29-m5max.json)
+
+| Implementation | ns/frame |
+| --- | ---: |
+| Oak `stream.read_limited` over `stream.read` | 16.78 |
+| C bounded `memcpy` | 14.53 |
+| Go `io.LimitedReader` over `bytes.Reader` | 32.50 |
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_frames --samples 31 --output /tmp/limited.json`.
+
+## Binary stream copy, 2026-11-29
+
+Oak, C and Go each copied the same cached 64 MiB regular file through a
+32 KiB userspace buffer. All three reproduced the input SHA-256 in a
+regular output file before timing. Timed runs wrote to `/dev/null` and
+included process startup. The table gives the median of 15 trials per
+executable in rotating order on an Apple M5 Max running macOS 26.6, with
+Apple clang 21 at `-O2` and Go 1.27.3. The host was busy (one-minute
+load average above 260) and the sample ranges overlap.
+[Raw samples, checksum and revision](streamcopy-2026-11-29-m5max.json)
+
+| Implementation | Median elapsed |
+| --- | ---: |
+| Oak `stream.copy` | 22.42 ms |
+| C `read` and `write` | 20.87 ms |
+| Go `io.CopyBuffer` | 25.70 ms |
+
+Reproduce with `python3 benchmarks/stdlib/streamcopy/run.py --samples 15 --mib 64 --output /tmp/streamcopy.json`.
+
+## Buffered stdout, 2026-11-29
+
+The `readlines` example normalized 262,144 copies of `oak\r\n` from a regular
+file into 1 MiB of LF-terminated output. Each binary produced the expected
+SHA-256 before timing. With stdout redirected to `/dev/null`, the previous
+example wrote each payload and newline separately. The updated example
+batched them in an 8 KiB writer. Medians include process startup across 12
+trials per executable on an Apple M5 Max, macOS 26.6, Apple clang 21 at
+`-O2`. [Raw samples, code hashes and methodology](bufio-writer-2026-11-29-m5max.json)
+
+| Output strategy | Median elapsed |
+| --- | ---: |
+| Write each payload and newline | 4,296.53 ms |
+| Batch with `bufio.Writer[8192]` | 11.91 ms |
+
+To repeat the comparison from the repository root at `e8165192`, use the
+same Oak compiler for both examples.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/before"
+git show bb3936ea:examples/text/readlines/main.oak > "$work/before/main.oak"
+cp examples/text/readlines/oak.mod "$work/before/"
+go build -o "$work/oak" .
+"$work/oak" build --opt 2 -o "$work/unbuffered" "$work/before"
+"$work/oak" build --opt 2 -o "$work/buffered" examples/text/readlines
+python3 -c 'import sys; sys.stdout.buffer.write(b"oak\r\n" * 262144)' > "$work/input"
+time "$work/unbuffered" < "$work/input" > /dev/null
+time "$work/buffered" < "$work/input" > /dev/null
+```
+
 ## Buffered stream reader, 2026-11-29
 
 Both readers consumed 9,828 mixed-length records from a 4 MiB memory source

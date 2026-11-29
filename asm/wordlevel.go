@@ -39,8 +39,9 @@ const wordMaxMonomials = 2048
 // wordForm is Σ terms[monomial]·monomial modulo 2^width; the monomial ""
 // is the constant, and zero coefficients are dropped.
 type wordForm struct {
-	width int
-	terms map[string]uint64
+	width     int
+	terms     map[string]uint64
+	cachedKey string
 }
 
 type wordNormalizer struct {
@@ -78,6 +79,9 @@ func (n *wordNormalizer) atom(key string, w int) *wordForm {
 // key spells a form canonically: its monomials in order with their
 // coefficients, and the width.
 func (f *wordForm) key() string {
+	if f.cachedKey != "" {
+		return f.cachedKey
+	}
 	monomials := make([]string, 0, len(f.terms))
 	for mono := range f.terms {
 		monomials = append(monomials, mono)
@@ -88,7 +92,8 @@ func (f *wordForm) key() string {
 	for _, mono := range monomials {
 		fmt.Fprintf(&b, "+%d*[%s]", f.terms[mono], mono)
 	}
-	return b.String()
+	f.cachedKey = b.String()
+	return f.cachedKey
 }
 
 func (f *wordForm) constant() uint64 { return f.terms[""] }
@@ -188,6 +193,9 @@ func (n *wordNormalizer) form(t *term, w int) *wordForm {
 }
 
 func (n *wordNormalizer) formUncached(t *term, w int) *wordForm {
+	if t == nil {
+		return n.atom("nil", max(w, 1))
+	}
 	if w <= 0 || w > 64 || t.width <= 0 || t.width > 64 {
 		// Outside the 1..64-bit algebra: an atom of its own identity.
 		return n.atom(fmt.Sprintf("opaque:%p:%d", t, w), max(w, 1))
@@ -227,12 +235,13 @@ func (n *wordNormalizer) formUncached(t *term, w int) *wordForm {
 			if t.right.kind == termConst {
 				// A shift by a constant is a multiplication by 2^(k mod
 				// width), the algebra's shift (asm/verify.go linearAt).
-				return n.form(t.left, w).scale(uint64(1) << (t.right.value % uint64(t.width)))
+				shift := (t.right.value & mask(t.right.width)) % uint64(t.width)
+				return n.form(t.left, w).scale(uint64(1) << shift)
 			}
 		case "and":
 			// A mask keeping every bit below w is transparent modulo 2^w.
 			for _, sides := range [2][2]*term{{t.left, t.right}, {t.right, t.left}} {
-				if sides[1].kind == termConst && sides[1].value&m == m {
+				if sides[1].kind == termConst && sides[1].width >= w && (sides[1].value&mask(sides[1].width))&m == m {
 					return n.form(sides[0], w)
 				}
 			}
@@ -264,7 +273,7 @@ func (n *wordNormalizer) commutative(op string, w int, l, r *wordForm) string {
 
 // structural keys a term the forms do not open: its kind, operation,
 // width, name, and its operands' forms at their own widths. Only an
-// equality or inequality is symmetric.
+// equality or inequality with equal operand widths is symmetric.
 func (n *wordNormalizer) structural(t *term) string {
 	operand := func(c *term) string {
 		if c == nil {
@@ -275,7 +284,7 @@ func (n *wordNormalizer) structural(t *term) string {
 	switch t.kind {
 	case termCmp:
 		l, r := operand(t.left), operand(t.right)
-		if (t.op == "eq" || t.op == "ne") && r < l {
+		if (t.op == "eq" || t.op == "ne") && t.left != nil && t.right != nil && t.left.width == t.right.width && r < l {
 			l, r = r, l
 		}
 		return fmt.Sprintf("cmp:%s:%d(%s,%s)", t.op, t.width, l, r)
@@ -286,9 +295,25 @@ func (n *wordNormalizer) structural(t *term) string {
 		}
 		return fmt.Sprintf("apply:%s:%d(%s)", t.name, t.width, strings.Join(parts, ","))
 	case termSelect:
-		return fmt.Sprintf("select:%d:%s", t.width, t.selectAtom())
+		if t.left == nil {
+			return fmt.Sprintf("select:%d:%s(-)", t.width, t.name)
+		}
+		return fmt.Sprintf("select:%d:%s(%s)", t.width, t.name, n.form(t.left, 32).key())
+	case termQuant:
+		return fmt.Sprintf("quant:%s:%d:%s:%d(%s)", t.op, t.width, t.name, t.value, operand(t.left))
 	}
 	return fmt.Sprintf("%d:%s:%d:%s(%s,%s,%s)", t.kind, t.op, t.width, t.name, operand(t.left), operand(t.right), operand(t.cond))
+}
+
+// wordsEqual reports two terms equal in their low w bits by polynomial
+// word-level normalization modulo 2^w. False means only that the forms do
+// not decide the equality.
+func wordsEqual(a, b *term, w int) bool {
+	if a == nil || b == nil || w <= 0 || w > 64 {
+		return false
+	}
+	n := newWordNormalizer()
+	return n.form(a, w).equal(n.form(b, w))
 }
 
 // holdsWordLevel reports a 1-bit claim true for every input by its normal

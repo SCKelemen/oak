@@ -21,6 +21,8 @@ import (
 type runOptions struct {
 	profile, target, cpu, opt, asm string
 	native                         bool
+	// sanitize is --sanitize's set (docs/spec/115-tooling.md section 1a).
+	sanitize toolchain.Sanitizers
 }
 
 // newRunCommand returns `oak run`. The package directory or single .oak
@@ -48,6 +50,7 @@ func newRunCommand() *clix.Command {
 		FlagOptions: clix.FlagOptions{Name: "native", Usage: "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)"},
 		Value:       &o.native,
 	})
+	cliapp.SanitizeFlag(fs, &o.sanitize)
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or .oak file to run", Positional: true},
 		Default:     ".",
@@ -88,6 +91,19 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 	if asmMode == "" {
 		asmMode = defaultAsmMode(tgt)
 	}
+	sanitized := len(o.sanitize) > 0
+	if sanitized {
+		if code := checkSanitize("oak run", stderr, o.sanitize, tgt, o.native, o.asm != "", &asmMode); code != 0 {
+			return code
+		}
+	}
+	// A sanitized program's reports name Oak lines: line directives and -g
+	// (trap mode prints none). The driver state is this run's alone.
+	reports := len(o.sanitize.Runtime()) > 0 && !o.sanitize.Trapping(tgt)
+	applyDebugInfo(reports)
+	defer applyDebugInfo(false)
+	applySanitizers(o.sanitize)
+	defer applySanitizers(nil)
 	if err := applyOptLevel(o.opt); err != nil {
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 2
@@ -100,6 +116,12 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
 	if o.native {
 		comp = comp.WithNativeBodies()
+	}
+	if reports {
+		comp = comp.WithDebugInfo()
+	}
+	if o.sanitize.Has(toolchain.Elision) {
+		comp = comp.WithElisionAudit()
 	}
 	comp = comp.WithEntryReachable() // oak run builds an executable
 	code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
@@ -138,6 +160,26 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		program = exec.Command(emulator.Path, append(argv, programArgs...)...)
 	}
 	program.Stdin, program.Stdout, program.Stderr = stdin, stdout, stderr
+	var watch *sanitizerWatch
+	if reports {
+		// The runtime options the user did not set get their defaults,
+		// and a report is named once the program has exited.
+		program.Env = o.sanitize.Environment(tgt, os.Environ())
+		watch = &sanitizerWatch{out: stderr}
+		program.Stderr = watch
+	}
+	status := runProgram(stderr, program)
+	if watch != nil {
+		if name := watch.reported(); name != "" && status != 0 {
+			fmt.Fprintf(stderr, "oak run: %s reported an error in the program: exit status %d\n", name, status)
+		}
+	}
+	return status
+}
+
+// runProgram runs the program in the foreground and returns its exit
+// status, or 128 plus the number of the signal that ended it.
+func runProgram(stderr io.Writer, program *exec.Cmd) int {
 	if err := childproc.RunForeground(program); err != nil {
 		if end, signaled := childproc.Signaled(err); signaled {
 			// A shell gives a command that a signal ended the status 128

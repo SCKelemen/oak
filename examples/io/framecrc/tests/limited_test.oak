@@ -1,0 +1,118 @@
+package main
+
+import(testing)
+import("stream")
+
+// One deterministic source. The test supplies its read cursor, maximum chunk
+// and stop reason. An invalid count deliberately leaves the span untouched.
+limited_source: (pos: [*]u32, src: []u8, part: [*]u8, width: u32, mode: u32): stream.Transfer {
+  mode == u32(5) ? { return stream.ready(len(part) + u32(1)) }
+  mode == u32(4) ? { return stream.ready(u32(0)) }
+  n: u32 = width < len(part) ? width | len(part)
+  t: stream.Transfer = stream.read(pos, src, part[u32(0):n])
+  mode == u32(1) ? stream.blocked(t.count) | mode == u32(2) ? stream.failed(t.count, i32(-19)) |
+    mode == u32(3) ? stream.canceled(t.count) | mode == u32(6) ? stream.ended(t.count) | t
+}
+
+status_code: (t: stream.Transfer): u32 = t.status ?
+  | .Ready => u32(0) | .Blocked => u32(1) | .Failed => u32(2) |
+    .Canceled => u32(3) | .Stalled => u32(4) | .End => u32(6)
+
+// Keep the callback's actual span and call count observable even on empty
+// reads. Compare committed bytes, quota, source position and both guard bytes.
+check_step: (left: [*]u64, pos: [*]u32, src: []u8, ask: u32, width: u32, mode: u32): () {
+  quota: u64 = left[0]
+  start: u32 = pos[0]
+  offered: u32 = quota < u64(ask) ? u32_trunc_u64(quota) | ask
+  counter: [1]u32
+  calls: [*]u32 = span(&counter)
+  out: [19]u8
+  i: u32 = 0
+  while i < len(out) { out[i] = u8(173); i = i + u32(1) }
+  t: stream.Transfer = stream.read_limited(left, fn(part: [*]u8): stream.Transfer {
+    calls[0] = calls[0] + u32(1)
+    test_check(len(part) == offered, u32(540))
+    limited_source(pos, src, part, width, mode)
+  }, span(&out)[u32(1):u32(1) + ask])
+  want: u32 = offered < width ? offered | width
+  avail: u32 = len(src) - start
+  got: u32 = want < avail ? want | avail
+  code: u32 = mode
+  cause: i32 = 0
+  offered == u32(0) ? {
+    got = u32(0)
+    code = ask == u32(0) ? u32(0) | u32(6)
+  } | {
+    mode == u32(4) || mode == u32(5) ? { got = u32(0) }
+    mode == u32(5) ? { code = u32(2) }
+    mode == u32(2) ? { cause = i32(-19) }
+    mode == u32(0) && got < want ? { code = u32(6) }
+  }
+  test_check(calls[0] == (offered == u32(0) ? u32(0) | u32(1)), u32(541))
+  test_check(t.count == got && status_code(t) == code && t.cause == cause, u32(542))
+  test_check(left[0] == quota - u64(got) && pos[0] == start + got, u32(543))
+  i = u32(0)
+  while i < len(out) {
+    expected_byte: u8 = i > u32(0) && i <= got ? src[start + i - u32(1)] | u8(173)
+    test_check(out[i] == expected_byte, u32(544))
+    i = i + u32(1)
+  }
+}
+
+TestLimitedReader: (): () {
+  input: []u8 = str_bytes("abcNEXT")
+  left: [1]u64
+  pos: [1]u32
+  check_step(span(&left), span(&pos), input, u32(0), u32(1), u32(0))
+  check_step(span(&left), span(&pos), input, u32(17), u32(1), u32(0))
+  mode: u32 = 0
+  while mode <= u32(6) {
+    pos[0] = u32(0)
+    left[0] = u64(3)
+    check_step(span(&left), span(&pos), input, u32(0), u32(4), mode)
+    check_step(span(&left), span(&pos), input, u32(17), u32(4), mode)
+    check_step(span(&left), span(&pos), input, u32(17), u32(4), u32(0))
+    check_step(span(&left), span(&pos), input, u32(1), u32(1), u32(0))
+    test_check(input[pos[0]] == u8(78), u32(545))
+    mode = mode + u32(1)
+  }
+  left[0] = u64(4294967296)
+  check_step(span(&left), span(&pos), input, u32(17), u32(17), u32(0))
+  left[0] = u64(18446744073709551615)
+  pos[0] = u32(0)
+  check_step(span(&left), span(&pos), input, u32(1), u32(1), u32(1))
+}
+
+exercise_reads: (src: []u8, tape: []u8, limit: u64): () {
+  pos: [1]u32
+  left: [1]u64 = [limit]
+  i: u32 = 0
+  while i + u32(2) < len(tape) && i < u32(192) {
+    ask: u32 = u32(tape[i]) % u32(18)
+    width: u32 = u32(1) + u32(tape[i + u32(1)]) % u32(17)
+    mode: u32 = u32(tape[i + u32(2)]) % u32(7)
+    check_step(span(&left), span(&pos), src, ask, width, mode)
+    i = i + u32(3)
+  }
+  while left[0] > u64(0) && pos[0] < len(src) {
+    check_step(span(&left), span(&pos), src, u32(17), u32(17), u32(0))
+  }
+  check_step(span(&left), span(&pos), src, u32(17), u32(17), u32(0))
+  expected: u64 = limit < u64(len(src)) ? limit | u64(len(src))
+  test_check(u64(pos[0]) == expected && left[0] == limit - expected, u32(546))
+}
+
+PropertyLimitedReader: (src: []u8): () {
+  limit: u64 = len(src) > u32(0) ? u64(src[0]) | u64(0)
+  exercise_reads(src, str_bytes(""), limit)
+}
+
+SimLimitedReader: (tape: []u8): () {
+  exercise_reads(str_bytes("message\x00bytes\r\nnext-frame"), tape, u64(15))
+}
+
+FuzzLimitedReader: (bytes: []u8): () {
+  cut: u32 = len(bytes) / u32(2)
+  limit: u64 = cut > u32(0) ? u64(bytes[0]) | u64(0)
+  exercise_reads(bytes[cut:len(bytes)], bytes[u32(0):cut], limit)
+}

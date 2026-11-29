@@ -85,6 +85,33 @@ pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer {
   n == len(src) ? ready(n) | ended(n)
 }
 
+// A read window fits both a u32 span and the remaining u64 byte limit.
+bounded_request: (left: u64, capacity: u32): u32 =
+  left < u64(capacity) ? u32_trunc_u64(left) | capacity
+
+// A count outside the offered window confirms no bytes for that call.
+checked_count: (offered: u32, t: Transfer): Transfer =
+  t.count > offered ? failed(u32(0), i32(0)) | t
+
+finish_limited: (remaining: [*]u64, offered: u32, raw: Transfer): Transfer {
+  t: Transfer = checked_count(offered, raw)
+  remaining[0] = remaining[0] - u64(t.count)
+  t.count == u32(0) && is_ready(t.status) ? stalled() | t
+}
+
+// Make at most one read directly into dst, bounded by the caller's remaining
+// quota. The last real read keeps its source status. A subsequent nonempty
+// read at the limit returns End without touching the source.
+pub read_limited: (remaining: [*]u64, from: ([*]u8) -> Transfer, dst: [*]u8): Transfer {
+  assert(len(remaining) == u32(1))
+  len(dst) == u32(0) ? { return ready(u32(0)) }
+  offered: u32 = bounded_request(remaining[0], len(dst))
+  offered == u32(0) ? { return ended(u32(0)) }
+  part: [*]u8 = dst[u32(0):offered]
+  t: Transfer = from(part)
+  finish_limited(remaining, offered, t)
+}
+
 // Progress is the state of a read_full or a write_all: `done` of `goal`
 // bytes moved so far and the status of the last transfer. done <= goal
 // always, so the cumulative count cannot overflow and `rest` cannot wrap.
@@ -175,10 +202,8 @@ pub copy_active: (c: Copy): Bool = copy_writes(c) || copy_reads(c)
 
 // copy_request is the size of the next read: the scratch capacity, or what
 // remains of the limit when that is smaller.
-pub copy_request: (c: Copy, capacity: u32): u32 {
-  left: u64 = c.limit - c.taken
-  left < u64(capacity) ? u32_trunc_u64(left) | capacity
-}
+pub copy_request: (c: Copy, capacity: u32): u32 =
+  bounded_request(c.limit - c.taken, capacity)
 
 // copy_took folds the transfer that answered a read of `request` bytes into
 // scratch[0:request]. The bytes become scratch[0:count], to be written
@@ -202,3 +227,53 @@ pub copy_gave: (c: Copy, t: Transfer): Copy {
   cause: i32 = over ? i32(0) | t.cause
   Copy { limit: c.limit, taken: c.taken, given: c.given + u64(n), lo: c.lo + n, hi: c.hi, source: c.source, source_cause: c.source_cause, sink: status, sink_cause: cause }
 }
+
+// A fixed scratch array that can be borrowed for reading and writing in
+// turn. Keep this storage paired with its Copy state while bytes are held.
+pub CopyBuffer[N: u32]: type = struct { data: [N]u8 }
+
+// A caller may retry or replace either endpoint after handling its stop.
+// The other endpoint's status and the held range survive independently.
+pub copy_resume_source: (c: Copy): Copy {
+  next: Copy = c
+  next.source = Status.Ready
+  next.source_cause = i32(0)
+  next
+}
+
+pub copy_resume_sink: (c: Copy): Copy {
+  next: Copy = c
+  next.sink = Status.Ready
+  next.sink_cause = i32(0)
+  next
+}
+
+copy_read_window: (from: ([*]u8) -> Transfer, data: [*]u8, n: u32): Transfer =
+  from(data[u32(0):n])
+
+copy_write_window: (into: ([]u8) -> Transfer, data: []u8, lo: u32, hi: u32): Transfer =
+  into(data[lo:hi])
+
+// Start with copy_begin(limit), or continue with the prior state and scratch.
+// Drain bytes from a stopped source until the scratch is empty or the sink stops.
+pub copy_run[N: u32]: (from: ([*]u8) -> Transfer, into: ([]u8) -> Transfer, scratch: [*]CopyBuffer[N], initial: Copy): Copy {
+  assert(len(scratch) == u32(1) && N > u32(0))
+  c: Copy = initial
+  assert(c.lo <= c.hi && c.hi <= N && c.given <= c.taken && c.taken <= c.limit)
+  assert(c.taken - c.given == u64(c.hi - c.lo))
+  while copy_active(c) {
+    copy_writes(c) ? {
+      t: Transfer = copy_write_window(into, view(&scratch[0].data), c.lo, c.hi)
+      c = copy_gave(c, checked_count(c.hi - c.lo, t))
+    } | {
+      n: u32 = copy_request(c, N)
+      t: Transfer = copy_read_window(from, span(&scratch[0].data), n)
+      c = copy_took(c, n, checked_count(n, t))
+    }
+  }
+  c
+}
+
+// Copy to EOF, a stop, or the largest count representable in Copy.
+pub copy[N: u32]: (from: ([*]u8) -> Transfer, into: ([]u8) -> Transfer, scratch: [*]CopyBuffer[N]): Copy =
+  copy_run(from, into, scratch, copy_begin(u64(18446744073709551615)))

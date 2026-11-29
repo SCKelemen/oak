@@ -1,0 +1,94 @@
+name: Sanitizers
+
+# The sanitizers of docs/spec/115-tooling.md section 1a on both arm64
+# hosts (docs/notes/sanitizers-2026-11.md). The jobs set
+# OAK_REQUIRE_SANITIZERS, so a test that cannot run a sanitizer fails here
+# instead of skipping. Their work:
+# - the shared sanitizer recipe and the --sanitize command lines;
+# - the threaded rings, plain and under ThreadSanitizer, on arm64
+#   hardware, where x86-64's strong ordering cannot hide a missing acquire
+#   (the review's CS-12);
+# - the regression corpus's sanitize lane.
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  push:
+    branches: [ main, master, specification ]
+    paths: &paths
+      - 'toolchain/**'
+      - 'testrunner/**'
+      - 'codegen/**'
+      - 'internal/cliapp/**'
+      - 'regressions/**'
+      - 'cbuild.go'
+      - 'cbuild_staging.go'
+      - 'build_cmd.go'
+      - 'run_cmd.go'
+      - 'sanitize_*.go'
+      - 'stdlib/rings.oak'
+      - 'compiler/e2e_rings_test.go'
+      - '.github/workflows/sanitizers.yml'
+  pull_request:
+    branches: [ main, master, specification ]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sanitizers:
+    name: Sanitizers (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux/arm64
+            runner: ubuntu-24.04-arm
+          - host: darwin/arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      OAK_REQUIRE_SANITIZERS: '1'
+      OAK_REQUIRE_REGRESSION_LANES: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+
+      # The corpus compiles its sanitize lane with clang; Oak's own builds
+      # use cc (GCC on Linux, whose runtimes come with it).
+      - name: Install clang and its sanitizer runtimes
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang
+          sudo apt-get install -y -q libclang-rt-dev || true
+
+      - name: Require an arm64 host
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.host }}"
+          cc --version | head -n 1
+          clang --version | head -n 1
+
+      - name: Download modules
+        run: go mod download
+
+      - name: The sanitizer recipe
+        run: go test ./toolchain -run 'Sanitiz|Foreign|ReportedBy' -count=1
+
+      - name: The --sanitize command lines
+        run: go test . -run 'Sanitize' -count=1 -timeout 30m -v
+
+      - name: The threaded rings, plain and under ThreadSanitizer
+        run: go test ./compiler -run '^(TestE2ERingsThreaded|TestE2ERingsThreadSanitizer)$' -count=1 -timeout 30m -v
+
+      - name: The regression corpus's sanitize lane
+        run: go test ./regressions -run 'TestCorpus/.*/.*/sanitize' -count=1 -timeout 40m
