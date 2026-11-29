@@ -152,6 +152,35 @@ func shellAgrees(t *testing.T) {
 // wide or aggregate parameters).
 var witnessedLawFiles = map[string]bool{"discharge.oak": true, "effects.oak": true, "floats.oak": true, "intrinsics.oak": true, "lattice.oak": true, "machines.oak": true, "patterns.oak": true, "protocols.oak": true, "quantifiers.oak": true, "shapes.oak": true, "witnesses.oak": true}
 
+func TestOakShellInvariantSuccessorData(t *testing.T) {
+	const source = `Counter: protocol = {
+  data { value: u32 }
+  init { value: u32(0) }
+  initial Idle
+  tick: Idle -> Done when data.value == u32(0) then { data.value = u32(1) }
+}
+bounded: theorem (s: CounterState, d: CounterData) { d.value <= u32(1) }
+unchanged: theorem (s: CounterState, d: CounterData) { d.value == u32(0) }
+`
+	file := filepath.Join(t.TempDir(), "counter.oak")
+	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, output := oak(t, "prove", "--solver", "self", "--cross", "go", file)
+	if code != 1 {
+		t.Fatalf("expected the false invariant to exit 1, got %d:\n%s", code, output)
+	}
+	for _, want := range []string{
+		"decided   bounded__step: at the bit level",
+		"refuted   unchanged: invariant fails at the reachable state Done with {value: 1}",
+		"the Go ladder agrees on 4 of 4 rows",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in protocol results:\n%s", want, output)
+		}
+	}
+}
+
 // TestOakLeanAgrees projects the law files whose theorems are left to Lean
 // (the ones the ladder reports open) with the prover written in Oak and
 // requires the Go extractor to agree byte for byte; the rows may be open.

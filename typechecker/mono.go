@@ -688,6 +688,16 @@ func (tc *TypeChecker) VariantResolution(expr *ast.VariantExpression) (string, b
 	return mangled, ok
 }
 
+// VariantNames returns the checked symbol and, for a generic instantiation,
+// the declaration that an interpreter of the original syntax registers.
+func (tc *TypeChecker) VariantNames(expr *ast.VariantExpression) (symbol, declaration string, ok bool) {
+	symbol, ok = tc.VariantResolution(expr)
+	if _, generic := tc.adtInstantiations[symbol]; ok && generic {
+		declaration = tc.specializationNames[symbol].ADT
+	}
+	return symbol, declaration, ok
+}
+
 // MatchResolution reports the mangled instantiation of a match scrutinee,
 // when one was recorded.
 func (tc *TypeChecker) MatchResolution(match *ast.MatchExpression) (string, bool) {

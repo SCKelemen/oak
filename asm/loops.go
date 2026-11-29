@@ -4391,9 +4391,8 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			return trusted("the data-dependent loops nest differently on the two sides")
 		}
 	}
-	// Witnesses: concrete inputs decide every loop. A unit function (no
-	// result term: the span memories are the comparison) has none here;
-	// its proof is the coupling alone.
+	// Compare completed concrete runs, including the final memories of
+	// unit functions. The induction can still prove a loop independently.
 	checked := 0
 	work := 0
 	stageStarted := time.Now()
@@ -4484,6 +4483,9 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// coupling below is an induction that needs none, so the decision
 	// proceeds and the verdict says how many inputs agreed.
 	evidence := func(reason string) Verdict {
+		if checked == 0 {
+			return trusted(reason + ", no completed witness")
+		}
 		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs (evidence, not proof: %s)", fn.Name, checked, reason)}
 	}
 	reachSymbol := func(k int) *term { return paramTerm(fmt.Sprintf("reach#%d", k+1), 1) }
