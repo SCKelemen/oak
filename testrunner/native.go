@@ -197,13 +197,14 @@ int main(int argc, char **argv) {
 	if err != nil {
 		return nil, err
 	}
-	// The harness's own flags, none of which changes what the C means (that
-	// list is added below): the optimization level `oak build` defaults to,
-	// debug information, and OAK_CHECK_DISPATCH, under which a dispatched
-	// function compares its realization with its meaning
+	// What the C means is the C lane's one dialect, the list `oak build`
+	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
+	// so a test exercises the program that ships. The harness's own flags
+	// follow it and change no meaning: the optimization level `oak build`
+	// defaults to, debug information, and OAK_CHECK_DISPATCH, under which a
+	// dispatched function compares its realization with its meaning
 	// (docs/spec/93-simd.md section 6.2).
-	flags := []string{"-O1", "-g", "-DOAK_CHECK_DISPATCH=1"}
-	var driverArgs []string
+	flags := append(toolchain.SemanticFlags(), "-O1", "-g", "-DOAK_CHECK_DISPATCH=1")
 	versionArgs := []string{"--version"}
 	if pkg.Target.OS != "" && !pkg.Target.IsHost() {
 		// A foreign target compiles through the toolchain `oak build --target`
@@ -215,7 +216,7 @@ int main(int argc, char **argv) {
 			return nil, fmt.Errorf("oak test --target %s: %w", pkg.Target, err)
 		}
 		cc = drv.Path
-		driverArgs = drv.Args
+		flags = append(append([]string{}, drv.Args...), flags...)
 		// `zig cc --version`, not `zig --version`: the identity query goes
 		// through the driver's own arguments.
 		versionArgs = append(append([]string{}, drv.Args...), "--version")
@@ -226,19 +227,6 @@ int main(int argc, char **argv) {
 	if cfg.Sanitize {
 		flags = append(flags, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
 	}
-	// What the C means is the C lane's one dialect, the list `oak build`
-	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
-	// so a test exercises the program that ships. It follows the driver's
-	// arguments and precedes the harness's flags; asking the compiler which
-	// optional flag it accepts is bounded as the compile is, and runs in the
-	// build directory and is traced as every compiler launch is.
-	probe, stop := context.WithTimeout(context.Background(), cfg.BuildTimeout)
-	dialect := toolchain.SemanticFlags(probe, cc, driverArgs, func(question *exec.Cmd) {
-		question.Dir = dir
-		cfg.processTrace.command("compiler-dialect", pkg.Dir, question)
-	})
-	stop()
-	flags = append(append(append([]string{}, driverArgs...), dialect...), flags...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")

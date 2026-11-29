@@ -114,14 +114,14 @@ For coverage-guided fuzzing:
 
 ```sh
 ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
-clang -std=c99 -ffp-contract=off -fno-finite-loops -O1 -g \
+clang -std=c99 -ffp-contract=off -O1 -g \
   -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
   build/fuzz.c -o build/fuzz
 mkdir -p build/fuzz-corpus
 ./build/fuzz -max_len=256 -runs=100000 build/fuzz-corpus
 ```
 
-The first three flags are the C dialect `oak build` and `oak test` compile
+The first two flags are the C dialect `oak build` and `oak test` compile
 with (`docs/spec/90-backend.md` §2b). Keep them: under a later C standard
 clang may delete a loop that never ends, and the fuzzer then cannot find the
 hang.

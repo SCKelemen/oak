@@ -222,18 +222,27 @@ therefore exercises the program that ships.
   no synchronization or atomic operation; C99 gives no such permission.
 - `-ffp-contract=off`: floating-point expressions are evaluated as written
   (§7a).
-- `-fno-finite-loops`, for a compiler that accepts it: the loop rule below
-  said directly, so that it does not rest on the choice of standard. The
-  driver asks the compiler once in a process, by preprocessing a one-line
-  unit with the flag, a command that writes no file. A compiler that rejects
-  the flag, fails, or exits without writing the unit back (a stub) is given
-  the list without it, and the build goes on.
+
+The list is the same for every compiler, so no driver starts a compiler to
+learn it: a build-cache hit starts none (`115-tooling.md` §3.1).
 
 **Loops.** An Oak loop is never assumed to terminate. A loop that does not
 terminate keeps running, whatever its body does or does not do and at every
 optimization level; deleting it would change the control flow a backend must
 preserve (§1). Under `oak test` such a loop exceeds `--timeout` and the case
 fails as a `timeout` (`110-testing.md`, "Failure classes").
+
+The rule rests on the standard chosen, and tests pin it. A diverging loop
+with a non-constant condition and no side effect is compiled with the flags
+the drivers pass, at `-O1` to `-O3` for `oak build` and under `oak test`,
+and must still be running when it is stopped
+(`toolchain.TestDialectKeepsADivergingLoop`,
+`testrunner.TestHangingCalleeFailsItsTest`, the command line's
+`TestBuildAndTestShareTheCDialect`). `-fno-finite-loops` would state the
+rule to a compiler directly, but not every compiler knows the flag, and
+asking one means starting it. A compiler that deletes such a loop under
+`-std=c99` fails these tests, and the dialect then needs more than the
+standard for that compiler.
 
 Flags that belong to one build decide no meaning and may differ between
 drivers: the optimization level (`--opt`; `oak test` uses `-O1`), `-g`,

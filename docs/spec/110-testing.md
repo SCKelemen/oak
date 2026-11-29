@@ -396,7 +396,7 @@ with `LLVMFuzzerTestOneInput`. Compile it with Clang, in the C dialect of
 coverage-guided native fuzzing:
 
 ```sh
-clang -std=c99 -ffp-contract=off -fno-finite-loops -O1 -g \
+clang -std=c99 -ffp-contract=off -O1 -g \
   -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all path.c -o fuzz
 ```
 

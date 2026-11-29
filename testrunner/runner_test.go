@@ -249,7 +249,7 @@ FuzzExport: (data: []u8): () {
 		t.Skip("requires clang")
 	}
 	binary := filepath.Join(t.TempDir(), "fuzz")
-	cmd := exec.Command(clang, append(dialectFlags(clang), "-g", "-O1", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all", output, "-o", binary)...)
+	cmd := exec.Command(clang, append(dialectFlags(), "-g", "-O1", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all", output, "-o", binary)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("clang: %v\n%s", err, out)
 	}
