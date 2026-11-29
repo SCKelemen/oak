@@ -613,9 +613,13 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 	defer readCancellation.Close()
 	encoded := encodeProblems(theorems, sources, cases, budget)
 	if os.Getenv("OAK_SOLVER_KEEP") != "" {
-		kept := filepath.Join(os.TempDir(), fmt.Sprintf("oak-problems-%d.bin", os.Getpid()))
-		_ = os.WriteFile(kept, encoded, 0o644)
-		fmt.Fprintf(os.Stderr, "oak solver: keeping %s (binary %s)\n", kept, executable)
+		// A debugging aid. The file is new, under a name of its own: a name
+		// others can predict could already be theirs to write through.
+		if kept, err := os.CreateTemp("", "oak-problems-*.bin"); err == nil {
+			_, _ = kept.Write(encoded)
+			_ = kept.Close()
+			fmt.Fprintf(os.Stderr, "oak solver: keeping %s (binary %s)\n", kept.Name(), executable)
+		}
 	}
 	slots := 1
 	for _, th := range theorems {
