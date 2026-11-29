@@ -55,6 +55,18 @@ y: Option[i32] = .None
 ```
 
 The shorthand is accepted only when the expected ADT is uniquely determined.
+The checker determines it: from the expected type, or, where the context
+gives none, as the one sum type that has a variant of that name. It is the
+single authority for that choice in every realization (§1a). The interpreter
+behind `oak prove` and the REPL builds the shorthand as a value of the
+declaration the checker resolved; for a checked program it does not look the
+variant's name up among the sum types, where a second type with a variant of
+that name would leave it without an answer. This includes a constructor of
+an instantiation that no backend can name (`Opt[[2]u8]`, §1a): the
+interpreter holds declarations, not instantiations, and evaluates it
+(`prove/variant_types_test.go`). Source that was never checked has no such
+record. There the interpreter accepts a variant name that exactly one sum
+type has and stops on any other; it never chooses among several.
 
 Storage declared without an initializer holds a sum type's **first variant**
 with a zero payload — tag zero, what the backend's zero-initialized storage

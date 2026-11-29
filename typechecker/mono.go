@@ -380,6 +380,22 @@ func (tc *TypeChecker) recordVariantResolution(expr *ast.VariantExpression, name
 	tc.variantResolutions[positionKey(expr.Token)] = mangled
 }
 
+// recordVariantDeclaration notes the sum type declaration a constructor was
+// resolved to, whichever rule fixed it: the qualifier, the expected type, or
+// the one sum type that has a variant of that name
+// (docs/spec/30-adts-patterns.md section 2). recordVariantResolution names
+// what a backend emits and so records nothing for an instantiation whose
+// argument has no name (`Opt[[2]u8]`; typeAtom), nor for a shorthand
+// resolved without an expected type. This record has the declaration of
+// every constructor the checker accepted, for a realization that holds
+// declarations and no instantiations (VariantNames).
+func (tc *TypeChecker) recordVariantDeclaration(expr *ast.VariantExpression, declaration string) {
+	if tc.variantDeclarations == nil {
+		tc.variantDeclarations = make(map[tokenKey]string)
+	}
+	tc.variantDeclarations[positionKey(expr.Token)] = declaration
+}
+
 // positionKey identifies a node by source position, so resolutions survive
 // the lowering pass's node reconstruction.
 // tokenKey identifies a token by its position and spelling. It is a struct,
@@ -690,10 +706,20 @@ func (tc *TypeChecker) VariantResolution(expr *ast.VariantExpression) (string, b
 
 // VariantNames returns the checked symbol and, for a generic instantiation,
 // the declaration that an interpreter of the original syntax registers.
+//
+// A constructor the checker resolved without recording a symbol reports the
+// declaration alone, with an empty symbol: the checker fixed its sum type
+// all the same (recordVariantDeclaration), and the interpreter must not
+// look the variant's name up among the sum types instead, where a second
+// type with a variant of that name leaves it without an answer
+// (docs/spec/30-adts-patterns.md sections 1a and 2).
 func (tc *TypeChecker) VariantNames(expr *ast.VariantExpression) (symbol, declaration string, ok bool) {
 	symbol, ok = tc.VariantResolution(expr)
 	if _, generic := tc.adtInstantiations[symbol]; ok && generic {
 		declaration = tc.specializationNames[symbol].ADT
+	}
+	if !ok {
+		declaration, ok = tc.variantDeclarations[positionKey(expr.Token)]
 	}
 	return symbol, declaration, ok
 }

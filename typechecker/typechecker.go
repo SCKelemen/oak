@@ -586,6 +586,12 @@ type TypeChecker struct {
 	loopDepth          int
 	variantResolutions map[tokenKey]string
 	matchResolutions   map[tokenKey]string
+	// variantDeclarations records the sum type declaration each constructor
+	// was resolved to (recordVariantDeclaration), by position. It has an
+	// entry where variantResolutions has none: a shorthand resolved without
+	// an expected type, and a constructor of an instantiation that has no
+	// symbol.
+	variantDeclarations map[tokenKey]string
 	// recordTemplates holds generic record declarations (Ring[T, N: u32]);
 	// instantiations are cached by mangled name.
 	recordTemplates map[string]*ast.ADTType
@@ -4323,6 +4329,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		tc.addCodedError(expr, CodeUnknownVariant, "variant %s not found in ADT %s", expr.Variant.Value, adtTypeName)
 		return nil
 	}
+	tc.recordVariantDeclaration(expr, adtTypeName)
 
 	var bindings map[string]Type
 	refinedExpected := expected

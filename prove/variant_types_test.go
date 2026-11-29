@@ -17,7 +17,9 @@ import (
 // name the same file was `decided` on one run and `refuted` on the next.
 // The interpreter now takes the type the checker resolved
 // (object.Environment.SetCheckedTypes, docs/spec/30-adts-patterns.md
-// sections 1a and 2); these tests hold it there.
+// sections 1a and 2); these tests hold it there. The last two programs are
+// the constructors the checker resolved without a symbol to name the
+// instantiation by (typechecker.TypeChecker.VariantNames).
 const (
 	// One protocol is enough: the step `open` projects ValveStep.Open and
 	// the state `Open` projects ValveState.Open. The theorem is false, one
@@ -126,6 +128,83 @@ Lamp: protocol = {
 }
 lamp_never_open: theorem (s: LampState) { s != .Open }
 `
+
+	// A sum type instantiated at an argument that has no name, so that the
+	// checker gives the instantiation no symbol (typechecker.typeAtom),
+	// alone and nested in another, beside a second sum type whose variants
+	// are named alike. unnamed_is_never_some is false: a = 1 is a Some.
+	unnamedInstance = `
+Opt[T]: type = Some: T | None
+Gate: type = Some | Shut | None
+
+pair: (a: u8): Opt[[2]u8] = a < u8(128) ? .Some([2]u8{ a, a }) | .None
+
+first: (o: Opt[[2]u8]): u8 = o ?
+  | .Some(items) => items[0]
+  | .None => u8(0)
+
+deep: (a: u8): Opt[Opt[[2]u8]] = a < u8(100) ? .Some(.Some([2]u8{ a, a })) | (a < u8(200) ? .Some(.None) | .None)
+
+depth: (o: Opt[Opt[[2]u8]]): u8 = o ?
+  | .Some(inner) => (inner ? | .Some(items) => u8(2) | .None => u8(1))
+  | .None => u8(0)
+
+gate: (n: u8): Gate = n == u8(0) ? .None | (n == u8(1) ? .Shut | .Some)
+
+unnamed_roundtrip: theorem (a: u8) { first(pair(a)) == (a < u8(128) ? a | u8(0)) }
+unnamed_is_never_some: theorem (a: u8) { first(pair(a)) == u8(0) }
+nested_depth: theorem (a: u8) { depth(deep(a)) == (a < u8(100) ? u8(2) | (a < u8(200) ? u8(1) | u8(0))) }
+gate_follows: theorem (n: u8) { (gate(n) == Gate.None) == (n == u8(0)) && (gate(n) == Gate.Some) == (n > u8(1)) }
+
+main: (): i32 = 0
+`
+
+	// The prelude's Option and Result at such an argument, beside sum
+	// types of the file that reuse all four of their variant names. twice
+	// and relay propagate with try, which builds the Err and the Ok of
+	// the function's own result. result_never_fails is false at a = 0.
+	unnamedPreludeInstances = `
+import(std)
+
+Lamp: type = Some | None
+Reply: type = Ok | Err
+Fault: type = Low | High
+
+pair: (a: u8): Option[[2]u8] = a < u8(128) ? .Some([2]u8{ a, a }) | .None
+
+parse: (a: u8): Result[[2]u8, Fault] = a == u8(0) ? .Err(.Low) | .Ok([2]u8{ a, a })
+
+twice: (a: u8): Result[[2]u8, Fault] {
+  items: [2]u8 = try parse(a)
+  .Ok([2]u8{ items[1], items[0] })
+}
+
+relay: (a: u8): Result[[2]u8, Fault] {
+  try parse(a)
+}
+
+lamp: (on: Bool): Lamp = on ? .Some | .None
+reply: (ok: Bool): Reply = ok ? .Ok | .Err
+
+option_first: theorem (a: u8) {
+  pair(a) ? | .Some(items) => items[0] == a && a < u8(128) | .None => a >= u8(128)
+}
+result_first: theorem (a: u8) {
+  parse(a) ? | .Ok(items) => items[1] == a && a != u8(0) | .Err(fault) => fault == .Low && a == u8(0)
+}
+try_first: theorem (a: u8) {
+  twice(a) ? | .Ok(items) => items[0] == a && a != u8(0) | .Err(fault) => a == u8(0)
+}
+relay_first: theorem (a: u8) {
+  relay(a) ? | .Ok(items) => items[0] == a && a != u8(0) | .Err(fault) => a == u8(0)
+}
+result_never_fails: theorem (a: u8) {
+  parse(a) ? | .Ok(items) => true | .Err(fault) => false
+}
+lamp_follows: theorem (on: Bool) { (lamp(on) == Lamp.Some) == on && (reply(on) == Reply.Ok) == on }
+
+main: (): i32 = 0
+`
 )
 
 // provedRows is what `oak prove --solver go` prints for the file src, one
@@ -223,6 +302,24 @@ func TestSharedVariantNamesKeepTheirCheckedTypes(t *testing.T) {
 		{"golden/quint/ewd426.oak with a false invariant", ringNeverRuns, map[string][]string{
 			"never_runs":   {"refuted", "invariant fails at the reachable state Running with "},
 			"token_exists": {"decided", "holds on all 40 reachable states"},
+		}},
+		// The checker gives these instantiations no symbol, so it recorded
+		// no resolution for their constructors, and the interpreter fell
+		// back on the variant's name: every theorem that builds one was
+		// left open with "cannot infer unique type for variant: .Some".
+		{"an instantiation without a symbol", unnamedInstance, map[string][]string{
+			"unnamed_roundtrip":     {"decided", "all 256 cases"},
+			"unnamed_is_never_some": {"refuted", "counterexample a = 1"},
+			"nested_depth":          {"decided", "all 256 cases"},
+			"gate_follows":          {"decided", "all 256 cases"},
+		}},
+		{"the prelude's Option and Result without a symbol", unnamedPreludeInstances, map[string][]string{
+			"option_first":       {"decided", "all 256 cases"},
+			"result_first":       {"decided", "all 256 cases"},
+			"try_first":          {"decided", "all 256 cases"},
+			"relay_first":        {"decided", "all 256 cases"},
+			"result_never_fails": {"refuted", "counterexample a = 0"},
+			"lamp_follows":       {"decided", "all 2 cases"},
 		}},
 	}
 	for _, tc := range cases {

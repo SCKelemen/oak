@@ -65,6 +65,7 @@ func TestProofRowsAreTheSameOnEveryRun(t *testing.T) {
 		{"states of two protocols in two files of a package", func(t *testing.T) []string { return provedPackageRows(t, pkg) }},
 		{"a data record of two fields", file(valveWithTwoFields)},
 		{"a record counterexample", file(recordCounterexample)},
+		{"an instantiation without a symbol", file(unnamedInstance)},
 	}
 	const runs = 50
 	for _, tc := range cases {

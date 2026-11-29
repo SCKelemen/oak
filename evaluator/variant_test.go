@@ -57,3 +57,53 @@ func TestContextualVariantTakesTheCheckedType(t *testing.T) {
 		t.Fatalf("a variant with one owner: got %v, want Color.Green", result)
 	}
 }
+
+// namedVariants stands in for a checker that also says which declaration a
+// constructor belongs to (typechecker.TypeChecker.VariantNames): by variant
+// name, the symbol it resolved the constructor to and the declaration.
+type namedVariants map[string][2]string
+
+func (namedVariants) ArithmeticType(token.Token) (string, bool) { return "", false }
+
+func (n namedVariants) VariantResolution(expr *ast.VariantExpression) (string, bool) {
+	names, ok := n[expr.Variant.Value]
+	return names[0], ok && names[0] != ""
+}
+
+func (n namedVariants) VariantNames(expr *ast.VariantExpression) (symbol, declaration string, ok bool) {
+	names, ok := n[expr.Variant.Value]
+	return names[0], names[1], ok
+}
+
+// The interpreter holds declarations and no instantiations, so a
+// constructor of a generic sum type is a value of the declaration the
+// checker names (docs/spec/30-adts-patterns.md sections 1a and 2): the one
+// behind the instantiation's symbol, and the one it reports with no symbol
+// at all, as for `Opt[[2]u8]`, whose argument has no name. A second sum
+// type owns the variant's name here, so a lookup by that name has no
+// answer; a symbol that is itself a declared type is that type.
+func TestContextualVariantTakesTheCheckedDeclaration(t *testing.T) {
+	const declarations = "Opt[T]: type = Some: T | None\nGate: type = Some | Shut\n"
+	for _, tc := range []struct {
+		names        namedVariants
+		source, want string
+	}{
+		{namedVariants{"Some": {"", "Opt"}}, ".Some(7)", "Opt.Some(7)"},
+		{namedVariants{"Some": {"Opt_u8", "Opt"}}, ".Some(7)", "Opt.Some(7)"},
+		{namedVariants{"Some": {"", "Opt"}}, "wrap := fn() { .Some(7) }\nwrap()", "Opt.Some(7)"},
+		{namedVariants{"Some": {"Gate", ""}}, ".Some", "Gate.Some"},
+		{namedVariants{"Some": {"", "Gate"}}, ".Some", "Gate.Some"},
+	} {
+		program := parser.New(scanner.New(declarations + tc.source)).ParseProgram()
+		env := object.NewEnvironment()
+		env.SetCheckedTypes(tc.names)
+		if result := Eval(program, env); result == nil || result.Inspect() != tc.want {
+			t.Errorf("%q with %v: got %v, want %s", tc.source, tc.names, result, tc.want)
+		}
+	}
+	// Without the checker's answer the name alone decides nothing.
+	result := testEval(declarations + ".Some(7)")
+	if refusal, failed := result.(*object.Error); !failed || !strings.Contains(refusal.Message, "cannot infer unique type for variant: .Some") {
+		t.Errorf("without a checked type: got %v, want an error", result)
+	}
+}
