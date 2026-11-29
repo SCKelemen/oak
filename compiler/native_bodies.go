@@ -111,9 +111,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// lowered all the same — a package compiled for its exports has no
 	// entry point of its own, and a test lowers each function it names.
 	graph := nativegen.BuildCallGraph(functions)
-	var recursiveGroups map[string][]string
+	var siblingTargets map[string][]string
 	if comp.options.Target.AsmArch() == asm.ArchArm64 {
-		recursiveGroups = graph.MutualGroups()
+		siblingTargets = graph.SiblingTargets()
 	}
 	// An executable's bodies that main does not reach are not lowered at
 	// all (Options.EntryReachable): the C backend keeps them, and no
@@ -168,8 +168,8 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// its `static const`.
 		source := fn
 		lane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
-		if recursiveGroups != nil {
-			lane.RecursiveGroup = recursiveGroups[fn.Name.Value]
+		if siblingTargets != nil {
+			lane.RecursiveGroup = siblingTargets[fn.Name.Value]
 			if lane.RecursiveGroup == nil {
 				lane.RecursiveGroup = []string{}
 			}

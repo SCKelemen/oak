@@ -791,8 +791,40 @@ wheels: (): Bool {
   ok && fired == u32(2) && intrusive.list_is_linked(links, u32(3)) && !intrusive.list_is_linked(links, u32(2))
 }
 
+// A tree ordered by position alone, with select, rank and weights.
+positions: (): Bool {
+  hooks: [9]intrusive.TreeNode
+  nodes: [*]intrusive.TreeNode = span(&hooks)
+  intrusive.tree_init(nodes, u32(8))
+  i: u32 = 0
+  while i < u32(8) {
+    intrusive.tree_node_init(nodes, i, u64(0))
+    i = i + u32(1)
+  }
+  // Build the sequence 3 0 2 1 4 by position.
+  intrusive.rb_link_after(nodes, u32(8), intrusive.NIL, u32(0))
+  intrusive.rb_link_after(nodes, u32(8), u32(0), u32(1))
+  intrusive.rb_link_before(nodes, u32(8), u32(1), u32(2))
+  intrusive.rb_link_after(nodes, u32(8), intrusive.NIL, u32(3))
+  intrusive.rb_link_before(nodes, u32(8), intrusive.NIL, u32(4))
+  ok: Bool = intrusive.rb_validate(nodes, u32(8)) && intrusive.tree_total_weight(nodes, u32(8)) == u32(5)
+  ok = ok && intrusive.tree_select(nodes, u32(8), u32(0)) == u32(3) && intrusive.tree_select(nodes, u32(8), u32(1)) == u32(0)
+  ok = ok && intrusive.tree_select(nodes, u32(8), u32(2)) == u32(2) && intrusive.tree_select(nodes, u32(8), u32(3)) == u32(1)
+  ok = ok && intrusive.tree_select(nodes, u32(8), u32(4)) == u32(4) && intrusive.tree_select(nodes, u32(8), u32(5)) == intrusive.NIL
+  ok = ok && intrusive.tree_rank(nodes, u32(8), u32(3)) == u32(0) && intrusive.tree_rank(nodes, u32(8), u32(1)) == u32(3)
+  // Hide element 2: positions now count 3 0 1 4.
+  intrusive.tree_set_weight(nodes, u32(8), u32(2), u32(0))
+  ok = ok && intrusive.rb_validate(nodes, u32(8)) && intrusive.tree_total_weight(nodes, u32(8)) == u32(4)
+  ok = ok && intrusive.tree_select(nodes, u32(8), u32(2)) == u32(1) && intrusive.tree_rank(nodes, u32(8), u32(1)) == u32(2)
+  ok = ok && intrusive.tree_rank(nodes, u32(8), u32(2)) == u32(2) && intrusive.tree_weight(nodes, u32(2)) == u32(0)
+  // Erase keeps the counts: 3 2 1 4 with 2 hidden.
+  intrusive.rb_erase(nodes, u32(8), u32(0))
+  ok = ok && intrusive.rb_validate(nodes, u32(8)) && intrusive.tree_total_weight(nodes, u32(8)) == u32(3)
+  ok && intrusive.tree_select(nodes, u32(8), u32(1)) == u32(1) && intrusive.tree_rank(nodes, u32(8), u32(4)) == u32(2)
+}
+
 main: (): i32 {
-  lists() && sorting() && singly() && trees() && balanced() && hashing() && heaps() && wheels() ? 42 | 1
+  lists() && sorting() && singly() && trees() && balanced() && positions() && hashing() && heaps() && wheels() ? 42 | 1
 }
 `
 

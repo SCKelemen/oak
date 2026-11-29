@@ -1577,7 +1577,7 @@ const vecCalleeLow, vecCalleeHigh = 8, 15
 // the lowering depends on beyond the architecture.
 type Lane struct {
 	// RecursiveGroup is the sorted multi-function call graph component
-	// containing this body. It limits sibling jumps to recursive functions.
+	// containing this body, or the single member a direct entry wrapper calls.
 	RecursiveGroup []string
 	// OptIR is the verified optimized SSA candidate available to the native
 	// selectors. UseOptIR is the candidate-search toggle;
@@ -1968,7 +1968,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 	switch native.Arch() {
 	case asm.ArchArm64:
 		if lane.RecursiveGroup == nil {
-			lane.RecursiveGroup = standaloneRecursiveGroup(fn, functions)
+			lane.RecursiveGroup = standaloneSiblingTargets(fn, functions)
 		}
 		var out *asm.Function
 		var err error
@@ -2190,7 +2190,7 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
-	group := standaloneRecursiveGroup(fn, functions)
+	group := standaloneSiblingTargets(fn, functions)
 	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
 	if err == nil {
 		err = checkSiblingCalls(out, group, functions)
@@ -8440,6 +8440,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		args = append(args, a)
 	}
+	// Sibling calls use only scalar GPR arguments. When all actuals live
+	// in registers, evaluating them cannot change any of their homes.
+	registerArgs := tail && g.registerSiblingArgs(e.Arguments)
 	lastWrite := lastArgumentWrite(e.Arguments)
 	for i, arg := range e.Arguments {
 		p := callee.Parameters[i]
@@ -8448,14 +8451,14 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		if s, ok := scalarOf(p.Type); ok {
 			if !s.isFloat && !s.isVec {
-				// A constant, or a variable whose home is no argument
-				// register, is read at the move itself: no scratch held.
+				// Constants and homes that survive earlier outgoing moves
+				// can be read when their argument is placed.
 				if v, isConst := g.constantOperand(arg, s); isConst {
 					push(i, argument{types: []scalar{s}, isConst: true, constant: v})
 					continue
 				}
 				if ident, isIdent := arg.(*ast.Identifier); isIdent && i >= lastWrite {
-					if v, inReg := g.regs[ident.Value]; inReg && v > 7 && v < vecBase {
+					if v, inReg := g.regs[ident.Value]; inReg && v < vecBase && (v > 7 || registerArgs && v >= places[i].Reg) {
 						if t, known := g.types[ident.Value]; known && t == s {
 							push(i, argument{regs: []int{v}, types: []scalar{s}, fixed: true})
 							continue
@@ -8619,7 +8622,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			case typ.isFloat:
 				g.emit("fmov", reg(vecBase+place.Reg, typ), reg(r, typ))
 			case !place.OnStack:
-				g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				if !registerArgs || place.Reg+j != r {
+					g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				}
 			default:
 				g.emit(stackStoreOf(typ, len(arg.regs) == 1), reg(r, typ), mem(place.Offset+int64(8*j)))
 			}
