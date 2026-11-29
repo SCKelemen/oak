@@ -2058,3 +2058,21 @@ a runtime length. The Go reference calls `slices.Equal` on the selected window.
 All four checksums agreed. The difference between the two Oak medians is
 specific to this run on a shared host. The span projection passes the
 original pointer and length. [Raw timings, compiler flags and checksums](slices-match-u32-2026-11-29-m5max.json)
+
+## Whole-view equality, 2026-11-29
+
+Each sample compares 32,768 pairs of separately stored `u32` views. The
+left length cycles from zero through 32. Every fifth pair has unequal lengths.
+The equal-length pairs include identical values and first- or last-element
+mismatches. Oak, C and Go produced the same checksum.
+
+| Whole-view comparison | Median ns per pair |
+| --- | ---: |
+| Oak `slices.equal(left, right)` | 5.89 |
+| Oak `slices.equal(view(span_arg), right)` | 6.01 |
+| Go `slices.Equal` | 7.27 |
+| C length check and runtime-length `memcmp` | 4.39 |
+
+The medians cover 31 samples on an Apple M5 Max with resident inputs and
+uncontrolled core placement. The Oak and C lanes used Apple Clang 21 at
+`-O2`. The Go lane used Go 1.27.3. [Raw timings and checksums](slices-equal-u32-2026-11-29-m5max.json)

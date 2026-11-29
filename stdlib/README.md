@@ -872,8 +872,15 @@ explicitly accepts both types. It uses constant space and passes individual
 elements to the predicate. The caller can keep both arrays in their original representation.
 
 The specialized byte and validated UTF-8 operations live in `bytes` and
-`strings`. Run `oak test ./examples/slices --seed 42 --runs 1000` to
-exercise the element matching laws and replay chunked writes. [Runnable tests](../examples/slices/match_test.oak)
+`strings`. The example package checks equality against an elementwise model
+and replays chunked writes through a writable span. The same test entry
+points work in application packages. [Runnable tests](../examples/slices/match_test.oak)
+
+```sh
+oak test ./examples/slices --run '^(PropertySliceMatch|TestSliceMatch)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSliceMatch$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSliceMatch$' --runs 1000 --seed 42
+```
 
 ## Ordering and comparison (`import("cmp")`)
 
