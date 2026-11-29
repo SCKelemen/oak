@@ -1238,11 +1238,32 @@ def strings_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32
   let r1 ← match_at src needle offset fuel
   pure r1
 
+def order_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let w : Array UInt8 := (src.extract at_.toNat (at_.toNat + (8 : UInt32).toNat))
+  pure ((((((((((w.getD 0 (0 : UInt8)).toUInt64) <<< (56 : UInt64)) ||| (((w.getD 1 (0 : UInt8)).toUInt64) <<< (48 : UInt64))) ||| (((w.getD 2 (0 : UInt8)).toUInt64) <<< (40 : UInt64))) ||| (((w.getD 3 (0 : UInt8)).toUInt64) <<< (32 : UInt64))) ||| (((w.getD 4 (0 : UInt8)).toUInt64) <<< (24 : UInt64))) ||| (((w.getD 5 (0 : UInt8)).toUInt64) <<< (16 : UInt64))) ||| (((w.getD 6 (0 : UInt8)).toUInt64) <<< (8 : UInt64))) ||| ((w.getD 7 (0 : UInt8)).toUInt64))
+
 def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
   let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
-  let r1 ← prefix_len left right limit fuel
-  let i : UInt32 := r1
-  pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))
+  let r1 ← (
+    if ((decide (limit >= (8 : UInt32))) && (decide (limit <= (16 : UInt32)))) then (do
+      let r2 ← order_word left (0 : UInt32) fuel
+      let a : UInt64 := r2
+      let r3 ← order_word right (0 : UInt32) fuel
+      let b : UInt64 := r3
+      let (a, b) ← (if (a == b) then (do
+          let r4 ← order_word left (limit - (8 : UInt32)) fuel
+          let a := r4
+          let r5 ← order_word right (limit - (8 : UInt32)) fuel
+          let b := r5
+          pure (a, b))
+        else (do
+          pure (a, b)))
+      pure (if (a != b) then (if (decide (a < b)) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater))))
+    else (do
+      let r6 ← prefix_len left right limit fuel
+      let i : UInt32 := r6
+      pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))))
+  pure r1
 
 def strings_order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
   let r1 ← order left right fuel

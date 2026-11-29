@@ -66,6 +66,21 @@ FuzzStringOrder: (tape: []u8): () {
   b: []u8 = tape[cut:len(tape)]
   test_check(bytes.order(a, b) == slices.order(a, b), u32(7567))
   is_valid_utf8(a) && is_valid_utf8(b) ? { check_strings(a, b) }
+
+  // Force a shared prefix and vary its length so fuzzing reaches both words.
+  left: [16]u8
+  right: [16]u8
+  n: u32 = test_range(span(&choices), tape, u32(8), u32(16))
+  first: u32 = test_range(span(&choices), tape, u32(0), n)
+  i: u32 = 0
+  while i < n {
+    left[i] = test_byte(span(&choices), tape)
+    right[i] = i < first ? left[i] | (left[i] ^ u8(255))
+    i = i + u32(1)
+  }
+  x: []u8 = view(&left)[0:n]
+  y: []u8 = view(&right)[0:n]
+  test_check(bytes.order(x, y) == slices.order(x, y), u32(7569))
 }
 
 // Compare a received key a chunk at a time, even if a chunk ends inside a

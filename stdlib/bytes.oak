@@ -123,16 +123,34 @@ pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, R
   } | { .Err(.OutOfBounds) }
 }
 
+// A big-endian word gives its earliest byte the greatest weight.
+order_word: (src: []u8, at: u32): u64 {
+  w: []u8 = subslice(src, at, u32(8))
+  (u64(w[0]) << u64(56)) | (u64(w[1]) << u64(48)) |
+    (u64(w[2]) << u64(40)) | (u64(w[3]) << u64(32)) |
+    (u64(w[4]) << u64(24)) | (u64(w[5]) << u64(16)) |
+    (u64(w[6]) << u64(8)) | u64(w[7])
+}
+
 // Unsigned-byte lexicographic comparison as the core Ordering: the first differing
 // byte decides, and otherwise the shorter sequence is Less.
 pub order: (left: []u8, right: []u8): Ordering {
   limit: u32 = len(left) < len(right) ? len(left) | len(right)
-  i: u32 = prefix_len(left, right, limit)
-  i < limit ? {
-    left[i] < right[i] ? .Less | .Greater
+  // These two windows cover the common length. A repeated byte in their
+  // overlap has already compared equal when we reach the last window.
+  limit >= u32(8) && limit <= u32(16) ? {
+    a: u64 = order_word(left, u32(0))
+    b: u64 = order_word(right, u32(0))
+    a == b ? {
+      a = order_word(left, limit - u32(8))
+      b = order_word(right, limit - u32(8))
+    }
+    a != b ? { return a < b ? .Less | .Greater }
   } | {
-    len(left) < len(right) ? .Less | (len(left) == len(right) ? .Equal | .Greater)
+    i: u32 = prefix_len(left, right, limit)
+    i < limit ? { return left[i] < right[i] ? .Less | .Greater }
   }
+  len(left) < len(right) ? .Less | (len(left) == len(right) ? .Equal | .Greater)
 }
 
 // The -1, 0, 1 spelling of `order`, kept for callers that carry an integer.

@@ -685,7 +685,7 @@ func initFlatteners() {
 		const stringOps = `(match_at|has_prefix|has_suffix|order)\b`
 		stringOpName = regexp.MustCompile(`(^|[^.\w])` + stringOps)
 		stringOpRef = regexp.MustCompile(`(^|[^.\w])strings\.` + stringOps)
-		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|prefix_len|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|prefix_len|order_word|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
 		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
