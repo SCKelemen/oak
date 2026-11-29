@@ -715,6 +715,61 @@ WK_ASSIGNED: u32 = 0
 WK_REFERENCED: u32 = 1
 WK_CALLEES: u32 = 2
 WK_NEEDSDO: u32 = 3
+WK_SHORT_OPERAND: u32 = 4
+
+// A bounded structural check for a total, effect-free scalar callee. Its
+// projection is always some value; other calls remain inside the chosen arm.
+lean_total_scalar_leaf: (rx: []u32, raw: Raw, root: u32, depth: u32): Bool {
+  // A depth-first binary walk retains at most one sibling at each level.
+  pending: [64]u32
+  levels: [64]u32
+  pending[0] = root
+  levels[0] = depth
+  sp: u32 = 1
+  ok: Bool = depth <= u32(32)
+  while sp > u32(0) && ok {
+    sp = sp - u32(1)
+    node: u32 = pending[sp]
+    level: u32 = levels[sp]
+    (node == NONE || level == u32(0)) ? { ok = false } | {
+      k: u32 = rn_kind(rx, raw, node)
+      a: u32 = rn_a(rx, raw, node)
+      b: u32 = rn_b(rx, raw, node)
+      c: u32 = rn_c(rx, raw, node)
+      first: u32 = NONE
+      second: u32 = NONE
+      (k == RAW_IDENT || k == RAW_INTLIT || k == RAW_BOOLLIT) ? { } | {
+      k == RAW_PREFIX ? {
+        nm: Name16 = rs_name(rx, raw, a)
+        ok = is_name(nm, u64(0x21), u64(0), u32(1)) || is_name(nm, u64(0x2d), u64(0), u32(1)) || is_name(nm, u64(0x7e), u64(0), u32(1))
+        first = b
+        ok = ok && first != NONE
+      } | {
+      k == RAW_INFIX ? {
+        nm: Name16 = rs_name(rx, raw, a)
+        ok = !(is_name(nm, u64(0x2f), u64(0), u32(1)) || is_name(nm, u64(0x25), u64(0), u32(1)) || is_name(nm, u64(0x3c3c), u64(0), u32(2)) || is_name(nm, u64(0x3e3e), u64(0), u32(2)))
+        first = b
+        second = c
+        ok = ok && first != NONE && second != NONE
+      } | {
+      (k == RAW_CALL && c == u32(1) && rn_kind(rx, raw, a) == RAW_IDENT) ? {
+        n: u32 = rn_a(rx, raw, a)
+        nm: Name16 = rs_name(rx, raw, n)
+        ok = (is_name(nm, u64(0x3869), u64(0), u32(2)) || is_name(nm, u64(0x363169), u64(0), u32(3)) || is_name(nm, u64(0x323369), u64(0), u32(3)) || is_name(nm, u64(0x343669), u64(0), u32(3)) || is_name(nm, u64(0x3875), u64(0), u32(2)) || is_name(nm, u64(0x363175), u64(0), u32(3)) || is_name(nm, u64(0x323375), u64(0), u32(3)) || is_name(nm, u64(0x343675), u64(0), u32(3))) && raw_find_function(rx, raw, n) == NONE
+        first = rl_item(rx, raw, b, u32(0))
+        ok = ok && first != NONE
+      } | {
+      k == RAW_BLOCKEXPR ? {
+        first = arm_value_node(rx, raw, node)
+        ok = first != NONE
+      } | { ok = false } } } } }
+      (ok && first != NONE) ? { pending[sp] = first; levels[sp] = level - u32(1); sp = sp + u32(1) } | { }
+      (ok && second != NONE) ? { pending[sp] = second; levels[sp] = level - u32(1); sp = sp + u32(1) } | { }
+    }
+  }
+  ok
+}
+
 
 root_ident: (rx: []u32, raw: Raw, node: u32): u32 {
   n: u32 = node
@@ -794,7 +849,7 @@ walk: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, root: u32, mode: u32, g: u32): 
       } | {
       (kind == RAW_CALL && rn_kind(rx, raw, a) == RAW_IDENT) ? {
         rf: u32 = raw_find_function(rx, raw, rn_a(rx, raw, a))
-        (rf != NONE && fn_in_set(le, ew, rf)) ? { hit = true } | { }
+        (rf != NONE && fn_in_set(le, ew, rf) && (mode != WK_SHORT_OPERAND || !lean_total_scalar_leaf(rx, raw, rf_word(rx, raw, rf, u32(4)), u32(32)))) ? { hit = true } | { }
       } | { } }
     } } }
     // The children.
@@ -1155,12 +1210,16 @@ Outs: type = struct { outs: u32, joined: u32, count: u32 }
 
 outs_of_arms: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, node: u32): Outs {
   g: u32 = mark_gen(le, ew)
-  arms: u32 = rn_b(rx, raw, node)
-  narms: u32 = rn_c(rx, raw, node)
-  i: u32 = 0
-  while i < narms {
-    hit: Bool = walk(le, ew, rx, raw, rl_item(rx, raw, arms, i * u32(2) + u32(1)), WK_ASSIGNED, g)
-    i = i + u32(1)
+  rn_kind(rx, raw, node) == RAW_INFIX ? {
+    hit: Bool = walk(le, ew, rx, raw, rn_c(rx, raw, node), WK_ASSIGNED, g)
+  } | {
+    arms: u32 = rn_b(rx, raw, node)
+    narms: u32 = rn_c(rx, raw, node)
+    i: u32 = 0
+    while i < narms {
+      hit: Bool = walk(le, ew, rx, raw, rl_item(rx, raw, arms, i * u32(2) + u32(1)), WK_ASSIGNED, g)
+      i = i + u32(1)
+    }
   }
   base: u32 = lst(le, ew, LN_ACC_SP)
   n: u32 = collect_written(le, ew, g)
@@ -1662,7 +1721,11 @@ step_expr_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
     cls: u32 = infix_class(rs_name(rx, raw, op))
     left: u32 = rn_b(rx, raw, node)
     right: u32 = rn_c(rx, raw, node)
-    cls == u32(0) ? { le_fail(le, ew, u32(944)) } | {
+    (phase == u32(0) && cls == IC_LOGICAL && walk(le, ew, rx, raw, right, WK_SHORT_OPERAND, u32(0))) ? {
+      shape: u32 = is_name(rs_name(rx, raw, op), u64(0x2626), u64(0), u32(2)) ? DOV_AND | DOV_OR
+      lx_pop(le, ew)
+      lx_push(le, ew, LF_DOVALUE, node, lc(le, ew, LC_BOOL), shape)
+    } | { cls == u32(0) ? { le_fail(le, ew, u32(944)) } | {
       phase == u32(0) ? {
         typ: u32 = NONE
         cls == IC_LOGICAL ? { typ = lc(le, ew, LC_BOOL) } | {
@@ -1695,7 +1758,7 @@ step_expr_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         } | { }
         lx_deliver_expr(le, ew, rx, raw, node, text, want)
       } }
-    }
+    } }
   } | {
   kind == RAW_INDEX ? {
     left: u32 = rn_a(rx, raw, node)
@@ -2157,10 +2220,15 @@ pure_line: (le: Lem, ew: [*]u32, indent: u32, outs: u32, closing: Bool): u32 {
   sb_end(le, ew)
 }
 
+// The two extra Bool shapes use the infix's left operand as the guard
+// and evaluate its right operand only in the arm that requires it.
+DOV_AND: u32 = 3
+DOV_OR: u32 = 4
+
 // Do-value frame (a value-position conditional or variant match whose
 // arms carry statements or calls): 1 node, 2 phase, 3 want, 4 scrutinee,
 // 5 type (the declared sum type, or the guard type), 6 shape (0 Bool, 1
-// integer, 2 variant), 7 saved indent, 8 arm index, 9 saved scope top, 10
+// integer, 2 variant, 3 &&, 4 ||), 7 saved indent, 8 arm index, 9 saved scope top, 10
 // the result temporary, 11 the written names joined (NONE for none), 12
 // arm count.
 step_dovalue_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
@@ -2168,7 +2236,8 @@ step_dovalue_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   phase: u32 = ew[at + u32(2)]
   want: u32 = ew[at + u32(3)]
   shape: u32 = phase == u32(0) ? { ew[at + u32(4)] } | { ew[at + u32(6)] }
-  bool_cond: Bool = shape == u32(0)
+  shortcut: Bool = shape == DOV_AND || shape == DOV_OR
+  bool_cond: Bool = shape == u32(0) || shortcut
   narms: u32 = bool_cond ? { u32(2) } | { rn_c(rx, raw, node) }
   arms: u32 = rn_b(rx, raw, node)
   ret: u32 = lst(le, ew, LN_RET)
@@ -2187,7 +2256,8 @@ step_dovalue_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
     }
     le_failed(le, ew) ? { } | {
       ew[at + u32(2)] = u32(1)
-      lx_push_expr(le, ew, rn_a(rx, raw, node), typ)
+      guard: u32 = shortcut ? rn_b(rx, raw, node) | rn_a(rx, raw, node)
+      lx_push_expr(le, ew, guard, typ)
     }
   } | {
     phase == u32(1) ? {
@@ -2243,7 +2313,7 @@ step_dovalue_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
       ew[at + u32(2)] = u32(2)
       ew[at + u32(9)] = lst(le, ew, LN_SCOPE_SP)
       ew[at + u32(7)] = lst(le, ew, LN_INDENT)
-      body: u32 = arm_body(rx, raw, node, i, bool_cond)
+      body: u32 = shortcut ? rn_c(rx, raw, node) | arm_body(rx, raw, node, i, bool_cond)
       pat: u32 = shape == u32(2) ? { pattern_text(le, ew, rx, raw, rl_item(rx, raw, arms, i * u32(2)), ew[at + u32(5)]) } | { NONE }
       cond: u32 = (shape != u32(2) && i + u32(1) < narms) ? { chain_cond(le, ew, rx, raw, node, bool_cond, ew[at + u32(4)], ew[at + u32(5)], i) } | { NONE }
       sb_begin(le, ew)
@@ -2264,7 +2334,9 @@ step_dovalue_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
       ap_lits(le, ew, u64(0x6F642820), u64(0x0), u32(4))  //  (do
       line_push(le, ew, sb_end(le, ew))
       set_lst(le, ew, LN_INDENT, indent_deeper(le, ew))
-      lx_push(le, ew, LF_ARMRESULT, body, want, u32(0))
+      ((shape == DOV_OR && i == u32(0)) || (shape == DOV_AND && i == u32(1))) ? {
+        set_lst(le, ew, LN_RET, lc(le, ew, shape == DOV_OR ? LC_TRUE | LC_FALSE))
+      } | { lx_push(le, ew, LF_ARMRESULT, body, want, u32(0)) }
     } | {
       line_close(le, ew)
       lx_deliver_expr(le, ew, rx, raw, node, ew[at + u32(10)], want)

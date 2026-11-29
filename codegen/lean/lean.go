@@ -1934,6 +1934,22 @@ func (em *emitter) armValue(body ast.Expression, want string) (string, error) {
 func (em *emitter) infix(e *ast.InfixExpression, want string) (string, error) {
 	switch e.Operator {
 	case "&&", "||":
+		if em.needsDoIn(e.Right, true) {
+			// Hoisted writes, calls and failed assertions in the right
+			// operand belong only to the branch that evaluates it.
+			yes, no := &ast.Boolean{Value: true}, &ast.Boolean{Value: false}
+			var whenTrue, whenFalse ast.Expression = e.Right, no
+			if e.Operator == "||" {
+				whenTrue, whenFalse = yes, e.Right
+			}
+			return em.doValue(&ast.MatchExpression{
+				Token: e.Token, Scrutinee: e.Left,
+				Arms: []*ast.MatchArm{
+					{Pattern: &ast.LiteralPattern{Value: yes}, Body: whenTrue},
+					{Pattern: &ast.LiteralPattern{Value: no}, Body: whenFalse},
+				},
+			}, "Bool")
+		}
 		left, err := em.expr(e.Left, "Bool")
 		if err != nil {
 			return "", err

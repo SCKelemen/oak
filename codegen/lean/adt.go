@@ -477,6 +477,47 @@ func (em *emitter) pattern(p ast.Pattern, typeName string) (string, error) {
 // needsDo reports whether a conditional arm must be emitted as a do-block:
 // it carries statements, or a call whose binding must not escape the arm.
 func (em *emitter) needsDo(body ast.Expression) bool {
+	return em.needsDoIn(body, false)
+}
+
+// A straight-line scalar helper with no effects or failing operations always
+// returns a value in the projection. Its bind can precede a Boolean operator
+// without changing either branch. All other calls stay in the selected arm.
+func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
+	if e == nil || depth == 0 {
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral, *ast.Boolean:
+		return true
+	case *ast.PrefixExpression:
+		return (x.Operator == "!" || x.Operator == "-" || x.Operator == "~") && em.totalScalarLeaf(x.Right, depth-1)
+	case *ast.InfixExpression:
+		switch x.Operator {
+		case "/", "%", "<<", ">>":
+			return false
+		}
+		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Right, depth-1)
+	case *ast.InvocationExpression:
+		id, ok := x.Function.(*ast.Identifier)
+		if !ok || len(x.Arguments) != 1 || em.functions[id.Value] != nil {
+			return false
+		}
+		switch id.Value {
+		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
+			return em.totalScalarLeaf(x.Arguments[0], depth-1)
+		}
+	case *ast.BlockExpression:
+		if x.Block != nil && len(x.Block.Statements) == 1 {
+			if stmt, ok := x.Block.Statements[0].(*ast.ExpressionStatement); ok {
+				return em.totalScalarLeaf(stmt.Expression, depth-1)
+			}
+		}
+	}
+	return false
+}
+
+func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 	needs := false
 	walkExpressions(body, func(e ast.Expression) {
 		switch x := e.(type) {
@@ -492,12 +533,15 @@ func (em *emitter) needsDo(body ast.Expression) bool {
 				needs = true
 			}
 		case *ast.InvocationExpression:
-			if _, routed := em.routes[em.fnKey][x]; routed {
-				needs = true
+			if route, routed := em.routes[em.fnKey][x]; routed {
+				fn := em.functions[route.target]
+				if !allowTotalScalar || fn == nil || !em.totalScalarLeaf(fn.Body, 32) {
+					needs = true
+				}
 				return
 			}
 			if callee, ok := x.Function.(*ast.Identifier); ok {
-				if _, user := em.functions[callee.Value]; user {
+				if fn := em.functions[callee.Value]; fn != nil && !(allowTotalScalar && em.totalScalarLeaf(fn.Body, 32)) {
 					needs = true
 				}
 			}
