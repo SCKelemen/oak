@@ -812,8 +812,8 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Use EndToken if available, otherwise fall back to last variant
 	if adt.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(adt.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else if len(adt.Variants) > 0 {
 		// Fallback: use last variant
@@ -821,19 +821,19 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		if lastVariant.Literal != nil {
 			if recordLit, ok := lastVariant.Literal.(*ast.RecordLiteral); ok {
 				endLoc := cg.getSourceLocation(recordLit.EndToken)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			} else {
 				endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			}
 		} else {
 			endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-			loc.EndLine = endLoc.Line
-			loc.EndCol = endLoc.Column
+			loc.EndLine = endLoc.EndLine
+			loc.EndCol = endLoc.EndCol
 			loc.ByteEnd = endLoc.ByteEnd
 		}
 	}
@@ -1203,8 +1203,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Use EndToken if available
 	if fn.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(fn.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: estimate from body (shouldn't happen if parser is correct)
@@ -2583,7 +2583,7 @@ var runtimeBuiltins = map[string]string{
 // them; the helper reads only v.len bytes and fails closed.
 func (cg *CodeGenerator) emitUtf8Helper(program *ast.Program) {
 	viewType := cg.emitViewType("u8")
-	cg.write("/* core_slice: view construction as a brace initializer (declaration\n   position); field order matches the view/span structs {base, len} */\n#define core_slice(arr, lo, hi) { (arr) + (lo), (u32)((hi) - (lo)) }\n\n/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
+	cg.write("/* core_slice: view construction as a brace initializer (declaration\n   position); field order matches the view/span structs {base, len} */\n#define core_slice(arr, lo, hi) { (arr) + (lo), (u32)((hi) - (lo)) }\n\n/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
 	if programDefinesFunction(program, "utf8__valid") {
 		cg.write("/* is_valid_utf8: lowered to the standard library's vector validator utf8.valid\n   (stdlib/utf8.oak), which Oak.Utf8Blocks.program_valid proves decides Oak.Utf8Validity.Valid */\n")
 		cg.write(fmt.Sprintf("Bool %s( %s bytes );\n", cg.cFunctionName("utf8__valid"), viewType))
@@ -3418,8 +3418,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist.
+		// unary ^ does not exist. C promotes a u8 or u16 operand to int
+		// before complementing, so `~x` is negative and widens to
+		// 2^64 - 1: the result is narrowed back to the operand's type,
+		// where Oak's complement is total (the checker recorded it).
 		if operator == "^" {
+			width, known := "", false
+			if tc != nil {
+				width, known = tc.ArithmeticType(e.Token)
+			}
+			if known && (width == "u8" || width == "u16") {
+				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
+				cg.emitExpressionFragment(e.Right, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
 			operator = "~"
 		}
 		cg.output.WriteString(operator)
@@ -3527,6 +3540,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(")")
 		}
 	case *ast.InvocationExpression:
+		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
+			// An ADT method call (docs/spec/90-backend.md): a direct call to
+			// the method's C function with the receiver as the first
+			// argument. No dispatch, no thunk, no allocation.
+			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
+			cg.output.WriteString(cg.cMethodName(typeName, method))
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(access.Left, tc)
+			for _, arg := range e.Arguments {
+				cg.output.WriteString(", ")
+				cg.emitExpressionFragment(arg, tc)
+			}
+			cg.output.WriteString(" )")
+			return
+		}
 		// A custody transition (docs/spec/92-ffi.md section 2.8.5) hands the
 		// buffer over as pointer and count and yields the same buffer under
 		// its new type: the foreign call is sequenced before the copy.
@@ -3721,21 +3749,6 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if cg.emitLayoutBuiltin(ident, e, tc) {
 				return
 			}
-		}
-		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
-			// An ADT method call (docs/spec/90-backend.md): a direct call to
-			// the method's C function with the receiver as the first
-			// argument. No dispatch, no thunk, no allocation.
-			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
-			cg.output.WriteString(cg.cMethodName(typeName, method))
-			cg.output.WriteString("( ")
-			cg.emitExpressionFragment(access.Left, tc)
-			for _, arg := range e.Arguments {
-				cg.output.WriteString(", ")
-				cg.emitExpressionFragment(arg, tc)
-			}
-			cg.output.WriteString(" )")
-			return
 		}
 		if signature, isSend := typechecker.MessageSendCallee(e.Function); isSend {
 			// An Objective-C message send (docs/spec/92-ffi.md section
@@ -4453,52 +4466,37 @@ func statementToken(stmt ast.Statement) token.Token {
 	return token.Token{}
 }
 
-// getSourceLocation extracts source location from a token
+// Scanner columns are already one-based UTF-16 in the token's own file.
+// For older hand-built tokens without an end position, the root source
+// text can supply the range when both byte offsets refer to that file.
 func (cg *CodeGenerator) getSourceLocation(tok token.Token) SourceLocation {
+	file := cg.tokenSourceFile(tok)
+	line, column := tok.Line, tok.Column
+	endLine, endColumn := tok.EndLine, tok.EndColumn
+	if endLine <= 0 || endColumn <= 0 {
+		endLine, endColumn = line, column
+		if file == cg.sourceFile && cg.sourceText != "" && tok.ByteStart >= 0 && tok.ByteEnd > tok.ByteStart {
+			if cg.sourceIndex == nil {
+				cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
+			}
+			start := cg.sourceIndex.Position(tok.ByteStart, line)
+			end := cg.sourceIndex.Position(tok.ByteEnd, endLine)
+			line, column = start.Line+1, start.Character+1
+			endLine, endColumn = end.Line+1, end.Character+1
+		}
+	}
 	return SourceLocation{
-		File:      cg.sourceFile,
-		Line:      tok.Line,
-		Column:    tok.Column,
-		EndLine:   tok.Line, // Default: same as start
-		EndCol:    tok.Column,
-		ByteStart: tok.ByteStart,
-		ByteEnd:   tok.ByteEnd,
-		Package:   cg.packageName,
+		File: file, Line: line, Column: column, EndLine: endLine, EndCol: endColumn,
+		ByteStart: tok.ByteStart, ByteEnd: tok.ByteEnd, Package: cg.packageName,
 	}
 }
 
-// formatSourceRange formats a source location as LSP-style range (file:startLine:startCol-endLine:endCol)
-// Uses UTF-16 code units for character offsets (LSP standard)
+// Source-range comments use zero-based UTF-16 positions, as in LSP.
 func (cg *CodeGenerator) formatSourceRange(loc SourceLocation) string {
-	// Convert UTF-8 positions (1-based) to UTF-16 positions (0-based for LSP)
-	var startPos, endPos lsp.Position
-
-	if cg.sourceText != "" && loc.ByteStart >= 0 && loc.ByteEnd >= 0 {
-		// Use actual byte offsets from tokens for accurate conversion
-		if cg.sourceIndex == nil {
-			cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
-		}
-		startPos = cg.sourceIndex.Position(loc.ByteStart, loc.Line)
-		endPos = cg.sourceIndex.Position(loc.ByteEnd, loc.EndLine)
-	} else {
-		// Fallback: use column directly (assumes 1:1 mapping, which is true for ASCII)
-		// This is less accurate but works when source text isn't available
-		startPos = lsp.Position{
-			Line:      loc.Line - 1,   // Convert to zero-based
-			Character: loc.Column - 1, // Convert to zero-based
-		}
-		endPos = lsp.Position{
-			Line:      loc.EndLine - 1, // Convert to zero-based
-			Character: loc.EndCol - 1,  // Convert to zero-based
-		}
+	if loc.Line == loc.EndLine && loc.Column == loc.EndCol {
+		return fmt.Sprintf("%s:%d:%d", loc.File, loc.Line-1, loc.Column-1)
 	}
-
-	if startPos.Line == endPos.Line && startPos.Character == endPos.Character {
-		// Single position
-		return fmt.Sprintf("%s:%d:%d", loc.File, startPos.Line, startPos.Character)
-	}
-	// Range
-	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, startPos.Line, startPos.Character, endPos.Line, endPos.Character)
+	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, loc.Line-1, loc.Column-1, loc.EndLine-1, loc.EndCol-1)
 }
 
 // emitBlockStatement emits a block statement
@@ -5026,12 +5024,14 @@ func (cg *CodeGenerator) emitArrayInitializer(expr *ast.ArrayLiteral, tc *typech
 
 // emitRecordLiteral emits a record literal
 func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechecker.TypeChecker) {
-	// C99 designated initializers in declaration order (deterministic
-	// output; layout-significant order is the struct's own).
+	// A named record needs a C99 compound literal when used as an
+	// expression, including when Oak inferred its name from context.
+	name := expr.CheckedTypeName
 	if expr.TypeName != nil {
-		// Typed construction is a compound literal usable in any
-		// expression position: ((oak_Point){ .x = ..., .y = ... }).
-		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(expr.TypeName.Value)))
+		name = expr.TypeName.Value
+	}
+	if name != "" {
+		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(name)))
 	}
 	cg.output.WriteString("{ ")
 	first := true
@@ -5044,7 +5044,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		first = false
 	}
 	cg.output.WriteString(" }")
-	if expr.TypeName != nil {
+	if name != "" {
 		cg.output.WriteString(")")
 	}
 }
@@ -5172,8 +5172,8 @@ func (cg *CodeGenerator) emitRecordType(typeName string, recordLit *ast.RecordLi
 	// Use EndToken if available
 	if recordLit.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(recordLit.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: use start position

@@ -32,5 +32,10 @@ mv "$work/oak" "$work/$name/oak"
 CGO_ENABLED=1 make -C lib/net native OAK="$work/$name/oak"
 OAK="$work/$name/oak" sh tools/solver-wasi/build.sh "$work/$name/solver.wasm"
 cp README.md stdlib/UNICODE-LICENSE.txt "$work/$name/"
+# The binaries above redistribute third-party code. Ship its notices with them.
+# Run the built command, not `go run`, which puts its own toolchain first on
+# PATH: the command must find the go that built each binary.
+go build -o "$work/notices" ./tools/notices
+"$work/notices" "$work/$name"
 COPYFILE_DISABLE=1 tar -C "$work" -czf "$dist/$name.tar.gz" "$name"
 (cd "$dist" && shasum -a 256 "$name.tar.gz" > SHA256SUMS)

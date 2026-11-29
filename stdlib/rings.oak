@@ -32,6 +32,15 @@ package rings
 // window (Oak.Rings.claims_distinct); the release store of the sequence
 // after the payload and the acquire load before it publish the payload
 // (mpsc_payload_race_free).
+//
+// The handshake needs two slots. A cell that reads `pos + 1` holds the item
+// of position `pos`, and the same cell reads `pos + capacity` once its slot
+// is free for the next round. With one slot those are one value, so a
+// producer would take a full ring for a free one and overwrite the item it
+// holds. Every ring with sequence cells (MPSC, MPMC, and their ticket
+// forms) therefore refuses a capacity below two. The SPSC ring tells full
+// from empty by the difference of its two counters and admits one slot
+// (docs/spec/65-machine-memory.md section 1; spec/oak/stdlib_rings).
 
 pub SpscCursor: type = struct {
   // The producer's line: its own index, and its cache of the consumer's.
@@ -45,7 +54,8 @@ pub SpscCursor: type = struct {
 }
 
 // spsc_check states the shape both operations rely on: one cursor, a
-// power-of-two capacity within the wrapping window.
+// power-of-two capacity within the wrapping window. One slot is a legal
+// capacity here.
 pub spsc_check: (cursor: [*]SpscCursor, capacity: u32): () {
   assert(len(cursor) == u32(1))
   assert(capacity > u32(0))
@@ -243,11 +253,13 @@ pub MpscCursor: type = struct {
 }
 
 // mpsc_check states the shape: one cursor, one sequence cell per slot, a
-// power-of-two capacity within the wrapping window.
+// power-of-two capacity of at least two within the wrapping window. One
+// slot cannot carry the sequence handshake (the note above), so it is
+// refused here rather than admitted and overwritten.
 pub mpsc_check: (cursor: [*]MpscCursor, seqs: [*]SeqCell, capacity: u32): () {
   assert(len(cursor) == u32(1))
   assert(len(seqs) == capacity)
-  assert(capacity > u32(0))
+  assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
   assert(capacity <= u32(2147483648))
 }
@@ -341,10 +353,12 @@ pub MpmcCursor: type = struct {
   consumer_pad: [60]u8
 }
 
+// mpmc_check states the same shape as mpsc_check, with the same lower
+// bound: at least two slots.
 pub mpmc_check: (cursor: [*]MpmcCursor, seqs: [*]SeqCell, capacity: u32): () {
   assert(len(cursor) == u32(1))
   assert(len(seqs) == capacity)
-  assert(capacity > u32(0))
+  assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
   assert(capacity <= u32(2147483648))
 }
@@ -559,11 +573,13 @@ pub mpsc_claim: (cursor: [*]MpscCursor): u32 {
 
 // mpsc_publish writes the item at its claimed position once the slot is
 // free (its sequence cell reads pos: the consumer recycled it) and
-// publishes it; false means retry later — the slot is still in use.
+// publishes it; false means retry later — the slot is still in use. It
+// takes no cursor, so it states the cells' shape itself: at least two
+// slots, as in mpsc_check.
 pub mpsc_publish[T]: (seqs: [*]SeqCell, storage: [*]T, pos: u32, item: T): Bool {
   capacity: u32 = len(storage)
   assert(len(seqs) == capacity)
-  assert(capacity > u32(0))
+  assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
   mask: u32 = capacity - u32(1)
   atomic_load_acquire(seqs[pos & mask].seq) == pos ? {
@@ -584,7 +600,7 @@ pub mpmc_claim_push: (cursor: [*]MpmcCursor): u32 {
 pub mpmc_publish[T]: (seqs: [*]SeqCell, storage: [*]T, pos: u32, item: T): Bool {
   capacity: u32 = len(storage)
   assert(len(seqs) == capacity)
-  assert(capacity > u32(0))
+  assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
   mask: u32 = capacity - u32(1)
   atomic_load_acquire(seqs[pos & mask].seq) == pos ? {
@@ -609,7 +625,7 @@ pub mpmc_claim_pop: (cursor: [*]MpmcCursor): u32 {
 pub mpmc_take[T]: (seqs: [*]SeqCell, storage: [*]T, pos: u32): Option[T] {
   capacity: u32 = len(storage)
   assert(len(seqs) == capacity)
-  assert(capacity > u32(0))
+  assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
   mask: u32 = capacity - u32(1)
   atomic_load_acquire(seqs[pos & mask].seq) == pos + u32(1) ? {
