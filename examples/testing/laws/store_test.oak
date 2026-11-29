@@ -1,0 +1,48 @@
+// Atomicity and durability of store.oak against simulated power loss
+// (docs/spec/111-test-properties.md section 4). Each round commits a new
+// pair with a crash point drawn from the tape — none, or before any of
+// the commit's six device steps — then cuts the power, restarts, and
+// reads the store back:
+//   7500 atomic: after an unacknowledged commit the store holds the old
+//        pair or the new one, never a mixture;
+//   7501 durable: after an acknowledged commit it holds the new pair.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+
+SimStoreCommitIsAtomicAndDurable: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  device: [1]SimDisk
+  disk: [*]SimDisk = span(&device)
+  durable_words: [5]u64
+  volatile_words: [5]u64
+  flag_words: [10]u32
+  durable: [*]u64 = span(&durable_words)
+  volatile: [*]u64 = span(&volatile_words)
+  flags: [*]u32 = span(&flag_words)
+  sim_disk_init(disk, durable, volatile, flags, u32(5), u32(1))
+  before: Pair = Pair { a: u64(0), b: u64(0) }
+  rounds: u32 = test_range(choices, data, u32(1), u32(6))
+  round: u32 = u32(0)
+  while round < rounds {
+    next: Pair = Pair { a: u64(test_range(choices, data, u32(1), u32(255))), b: u64(test_range(choices, data, u32(1), u32(255))) }
+    crash: [1]laws.Fuse
+    crash[0] = laws.fuse_draw(choices, data, u32(6))
+    acknowledged: Bool = store_commit(disk, durable, volatile, flags, next, span(&crash), choices, data)
+    sim_disk_crash(disk, durable, volatile, flags)
+    sim_disk_restart(disk)
+    observed: Pair = store_read(disk, durable, volatile, flags, choices, data)
+    testing_trace(u32(750), (u64(round) << u64(32)) | (acknowledged ? u64(1) | u64(0)), (observed.a << u64(32)) | observed.b)
+    acknowledged ? {
+      laws.law_durable(next, observed, pair_eq, u32(7501))
+    } | {
+      laws.law_atomic(before, next, observed, pair_eq, u32(7500))
+    }
+    testing_classify(acknowledged ? u32(1) | u32(0))
+    before = observed
+    round = round + u32(1)
+  }
+}
