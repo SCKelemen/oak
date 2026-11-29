@@ -79,6 +79,34 @@ func firstIterationTrap(ev *loopEvent, lastLoop int) (*term, bool) {
 	return entry, true
 }
 
+// omitProjectedTraps drops optional disjuncts from the source trap domain.
+// Conjunctions, negations, and other atoms remain intact. Covering this
+// subset is sufficient. A hoisted guard may still require the full domain.
+func omitProjectedTraps(t *term, projected map[*term]bool, memo map[*term]*term) *term {
+	if t == nil || projected[t] {
+		return nil
+	}
+	if t.kind != termBinary || t.op != "or" {
+		return t
+	}
+	if prior, seen := memo[t]; seen {
+		return prior
+	}
+	l := omitProjectedTraps(t.left, projected, memo)
+	r := omitProjectedTraps(t.right, projected, memo)
+	out := t
+	switch {
+	case l == nil:
+		out = r
+	case r == nil:
+		out = l
+	case l != t.left || r != t.right:
+		out = binaryTerm("or", l, r)
+	}
+	memo[t] = out
+	return out
+}
+
 // decideLoopTrapDomains uses the selected coupling, but no machine path
 // condition, no !machineTrap premise, and no loop exit premise. Its
 // deliberately stronger source-only premises avoid circular admission.
@@ -128,7 +156,27 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) {
 			return true
 		}
-		if decideAbstractingShared(premise, machine, oak, widthOf, true) || guardedTrapsImply(premise, machine, oak, newImplies()) {
+		covers := func(sourceTrap *term) bool {
+			return equalTerms(machine, sourceTrap) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
+				decideAbstractingShared(premise, machine, sourceTrap, widthOf, true)
+		}
+		if len(source.projectedTraps) != 0 {
+			direct := omitProjectedTraps(oak, source.projectedTraps, map[*term]*term{})
+			if direct != nil && direct != oak {
+				// The arithmetic bounds of a direct vector load are small.
+				// A callee's projected first iteration can add thousands of
+				// unrelated source terms to the same disjunction.
+				if _, large := dagNodes(512, machine, direct); !large {
+					if holds, decided := newImplies()(premise, conjoin(machine, notTerm(direct)), constTerm(0, 1)); decided && holds {
+						return true
+					}
+				}
+				if covers(direct) {
+					return true
+				}
+			}
+		}
+		if covers(oak) {
 			return true
 		}
 		bad := binaryTerm("and", machine, notTerm(oak))

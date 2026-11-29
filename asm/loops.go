@@ -3543,6 +3543,12 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 		// iteration, never by an arbitrary hypothetical later iteration.
 		if trap, known := firstIterationTrap(ev, lo.loopBase+len(lo.loops)); known {
 			outerTraps = append(outerTraps, trap)
+			if trap.kind != termConst {
+				if lo.projectedTraps == nil {
+					lo.projectedTraps = make(map[*term]bool)
+				}
+				lo.projectedTraps[trap] = true
+			}
 		}
 	}
 	// The iteration's stores, for the coupling proof; past the loop the

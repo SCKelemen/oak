@@ -5297,7 +5297,10 @@ for every assignment includes the assignment of its original value
 (`Oak.Uninterpreted.instantiate_shared`). Small positive Boolean trap
 formulas may be distributed into cases. Each feasible machine case must
 imply a source case at the same entry (`Oak.TrapDomainAdmission.guard_cases_exact`,
-`guard_coverage`). The Go lowering, normalization and equality decisions
+`guard_coverage`). Before the case split, the checker simplifies guards
+under the source entry facts. It tries direct source checks before adding
+optional first-iteration evidence to cover a hoisted guard. Proving coverage
+against either subset suffices. The Go lowering, normalization and equality decisions
 remain implementation obligations.
 
 A loop proof is first tried with every

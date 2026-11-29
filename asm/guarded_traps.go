@@ -67,15 +67,21 @@ func guardedTrapsImply(premise, machine, oak *term, implies func(*term, *term, *
 	}
 	canonicalTerms, boolean := newCanonicalTable(), map[*term]bool{}
 	normalize := func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), canonicalTerms, boolean)) }
-	from, ok := positiveTrapCases(normalize(machine))
-	if !ok {
-		return false
-	}
-	to, ok := positiveTrapCases(normalize(oak))
-	if !ok {
-		return false
-	}
 	entry := conjunctsOf(normalize(premise))
+	// Settling already-reached guards before distribution avoids expanding
+	// the parent's path again for each nested call.
+	entryFacts := newTrapFacts(entry)
+	cases := func(t *term) ([][]*term, bool) {
+		return positiveTrapCases(normalize(entryFacts.settle(normalize(t))))
+	}
+	from, ok := cases(machine)
+	if !ok {
+		return false
+	}
+	to, ok := cases(oak)
+	if !ok {
+		return false
+	}
 	one := constTerm(1, 1)
 	compared := make(map[[2]*term]bool)
 	matches := func(fact, target *term) bool {

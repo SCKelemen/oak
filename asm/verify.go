@@ -5705,6 +5705,9 @@ type oakLowering struct {
 	// body traps in its own induction event. First-iteration projections are
 	// additional source evidence for hoisted guards, not new machine guards.
 	importingMachineLoops bool
+	// projectedTraps records optional first-iteration evidence in a source
+	// scope. Direct guards usually suffice for an unhoisted machine check.
+	projectedTraps map[*term]bool
 	// witnessTrapped: in a witness run (concrete), a trap condition held
 	// on the input — Oak traps there (addTrap). The witness comparisons
 	// skip such an input, and the machine trapping on an input without it

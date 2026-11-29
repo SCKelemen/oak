@@ -159,3 +159,53 @@ func TestGuardedTrapCasesTruthTable(t *testing.T) {
 		t.Fatal("unbounded trap case expansion")
 	}
 }
+
+func TestTrapCoverageUnderEntryFacts(t *testing.T) {
+	x, y := paramTerm("x", 2), paramTerm("y", 2)
+	a, b := truncate(x, 1), truncate(y, 1)
+	c := cmpTerm("eq", x, y)
+	p, q := conjoin(a, b), binaryTerm("or", a, b)
+	r := iteTerm(x, b, c) // the condition may be nonzero with its low bit clear
+	xor := binaryTerm("xor", x, y)
+	forms := []*term{a, b, c, p, q, r, xor, notTerm(c),
+		conjoin(r, c), binaryTerm("or", p, r), conjoin(r, q), binaryTerm("or", xor, b)}
+	var states []map[string]uint64
+	for xv := range uint64(4) {
+		for yv := range uint64(4) {
+			states = append(states, map[string]uint64{"x": xv, "y": yv})
+		}
+	}
+	implies := func(premise, left, right *term) (bool, bool) {
+		for _, st := range states {
+			if premise.eval(st)&1 != 0 && left.eval(st) != right.eval(st) {
+				return false, true
+			}
+		}
+		return true, true
+	}
+	for _, premise := range forms {
+		for _, m := range forms {
+			for _, s := range forms {
+				if guardedTrapsImply(premise, m, s, implies) {
+					for _, st := range states {
+						if premise.eval(st)&m.eval(st)&1 != 0 && s.eval(st)&1 == 0 {
+							t.Fatalf("invalid cover under %s: %s implies %s on %v", premise, m, s, st)
+						}
+					}
+				}
+			}
+		}
+	}
+	// A projection may occur beneath a negation or a conditional;
+	// only whole disjuncts can be removed from the target.
+	projected := map[*term]bool{q: true, b: true}
+	for _, form := range forms {
+		full := binaryTerm("or", b, form)
+		direct := trapOrFalse(omitProjectedTraps(full, projected, map[*term]*term{}))
+		for _, st := range states {
+			if direct.eval(st)&1 != 0 && full.eval(st)&1 == 0 {
+				t.Fatalf("discarding source evidence grew %s to %s on %v", full, direct, st)
+			}
+		}
+	}
+}
