@@ -1909,6 +1909,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 		}
 		merged, reason, ok := mergeLoopEvents(state.pathCondition(), ev, prior)
 		if !ok {
+			x.incompatibleLoopPaths = true
 			return nil, reason, false
 		}
 		x.loops[eventIndex-1] = merged

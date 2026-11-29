@@ -623,11 +623,13 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	}
 	if siteSeen {
 		if len(lo.loops) != priorSite.count {
+			x.incompatibleLoopPaths = true
 			return fmt.Sprintf("a call to %s whose loops differ between two paths", name), false
 		}
 		for k, ev := range lo.loops {
 			merged, reason, ok := mergeLoopEvents(state.pathCondition(), ev, x.loops[priorSite.base+k])
 			if !ok {
+				x.incompatibleLoopPaths = true
 				return fmt.Sprintf("a call to %s %s", name, reason), false
 			}
 			x.loops[priorSite.base+k] = merged

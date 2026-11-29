@@ -51,6 +51,18 @@ func TestVerifyLoopSitesAcrossPaths(t *testing.T) {
 	if wrong.Kind != VerdictMismatch {
 		t.Fatalf("a wrong count on one arm must be refuted, got %s: %s", wrong.Kind, wrong.Message)
 	}
+
+	// One path supplies zero trips to the callee while the other supplies
+	// a symbolic count. Both reach the same call with the selected value.
+	const zeroArm = "{\n  m: u32 = k < u32(4) ? { n } | { u32(0) }\n  sum_loop(v, m) + u32(1)\n}"
+	good = pair(t, "sum_or_zero: (v: []u32, n: u32, k: u32) -> u32", body("wzr"), zeroArm)
+	if good.Kind != VerdictProven || !strings.Contains(good.Message, "coupled inductively") {
+		t.Fatalf("a selected zero trip count must be proven: %s", good.Message)
+	}
+	wrong = pair(t, "sum_wrong_zero: (v: []u32, n: u32, k: u32) -> u32", body("wzr"), oak)
+	if wrong.Kind != VerdictMismatch {
+		t.Fatalf("omitting a required scan on one path must be refuted: %s", wrong.Message)
+	}
 }
 
 func TestMergeLoopEventsKeepsOneStructurallyEqualWriteLog(t *testing.T) {
