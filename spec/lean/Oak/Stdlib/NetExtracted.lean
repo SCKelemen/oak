@@ -47,8 +47,12 @@ inductive Result_u32_net_sstatus__Code where
   | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
 
-def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← index_range_fits length offset width fuel
+  pure r1
 
 def bytes__copy_uat.loop1 (dst : Array UInt8) (offset : UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
