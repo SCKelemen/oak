@@ -64,6 +64,13 @@ func New(src token.Source) *Normalizer {
 // NextToken implements token.Source.
 func (n *Normalizer) NextToken() token.Token {
 	if n.index >= len(n.tokens) {
+		// Past the end, keep answering with the source's own EOF, as the
+		// scanner does, so a diagnostic about a missing token (the parser
+		// looks two tokens ahead) points at the end of the source rather
+		// than at no position.
+		if last := len(n.tokens) - 1; last >= 0 && n.tokens[last].TokenKind == token.EOF {
+			return n.tokens[last]
+		}
 		return token.Token{TokenKind: token.EOF}
 	}
 	tok := n.tokens[n.index]
@@ -79,6 +86,10 @@ func (n *Normalizer) Peek(offset int) token.Token {
 	}
 	remaining := len(n.tokens) - n.index
 	if remaining == 0 {
+		// The same positioned EOF NextToken answers past the end.
+		if last := len(n.tokens) - 1; last >= 0 && n.tokens[last].TokenKind == token.EOF {
+			return n.tokens[last]
+		}
 		return token.Token{TokenKind: token.EOF}
 	}
 	if offset >= remaining {

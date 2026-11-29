@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run a compiler CI shard only after checking the complete test partition."""
+"""Run a compiler CI shard only after checking the complete partition of the
+package's tests, examples and fuzz targets."""
 import re
 import subprocess
 import sys
@@ -18,7 +19,9 @@ SHARDS = {
     # Complement of A-F and T, including the old non-stdlib Std fallback.
     "e2e-stdlib-rest-g-z": (r"^TestE2EStd(lib[^A-FT]|[^l])", "90m"),
     "e2e-s-z": (r"^TestE2E(S[^t]|St[^d]|[T-Z])", "45m"),
-    "compiler-rest-a-m": (r"^Test([A-D]|E[^2]|E2[^E]|[F-M])", "45m"),
+    # Examples and fuzz seed corpora (FuzzCheck) also run during ordinary
+    # `go test`; they join the A-M half of the former compiler-rest.
+    "compiler-rest-a-m": (r"^(Test([A-D]|E[^2]|E2[^E]|[F-M])|Example|Fuzz)", "45m"),
     "compiler-rest-n-z": (r"^Test[^A-M]", "45m"),
 }
 
@@ -27,7 +30,7 @@ SHARDS = {
 REPLACEMENTS = {
     r"^TestE2E[A-R]": ("e2e-a-j", "e2e-k-r"),
     r"^TestE2EStd(lib[^T]|[^l])": ("e2e-stdlib-rest-a-f", "e2e-stdlib-rest-g-z"),
-    r"^Test([^E]|E[^2]|E2[^E])": ("compiler-rest-a-m", "compiler-rest-n-z"),
+    r"^(Test([^E]|E[^2]|E2[^E])|Example|Fuzz)": ("compiler-rest-a-m", "compiler-rest-n-z"),
 }
 
 
@@ -61,6 +64,7 @@ def self_test():
         "TestE2EStorage", "TestE2EZ", "TestDifferentialCorpus",
         "TestExtract", "TestE2Other", "TestMathLibrary",
         "TestNativeBlake3", "TestTimehostCompilesEverywhere", "Test_Extra",
+        "FuzzCheck", "ExampleCompilation",
     ]
     # Exercise both sides of the A-R split, including the J/K boundary.
     names += ["TestE2E" + initial + "Case" for initial in "ABCDEFGHIJKLMNOPQR"]
@@ -80,6 +84,8 @@ def self_test():
         "TestE2EStdlibText": "e2e-stdlib-text",
         "TestE2EStdlibUtf8Differential": "e2e-stdlib-rest-g-z",
         "TestE2EStdSomething": "e2e-stdlib-rest-g-z",
+        "FuzzCheck": "compiler-rest-a-m",
+        "ExampleCompilation": "compiler-rest-a-m",
     }.items():
         assert re.search(SHARDS[expected][0], name), name
     assert sum(counts.values()) == len(names)
@@ -107,11 +113,11 @@ def main():
         raise SystemExit("expected --check or one compiler shard: " + ", ".join(SHARDS))
     shard = sys.argv[1]
     inventory = subprocess.run(
-        ["go", "test", "-race", "./compiler", "-list", "^Test"],
+        ["go", "test", "-race", "./compiler", "-list", "^(Test|Example|Fuzz)"],
         check=True, text=True, stdout=subprocess.PIPE,
     )
     names = [line for line in inventory.stdout.splitlines()
-             if line.startswith("Test")]
+             if line.startswith(("Test", "Example", "Fuzz"))]
     counts = check_partition(names)
     check_replacements(names)
     print(f"complete compiler partition: {counts}", flush=True)

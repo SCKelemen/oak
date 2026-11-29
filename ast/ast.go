@@ -289,6 +289,19 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 	return rl.FieldOrder
 }
 
+// FieldNames returns every field name: source order where it is known, then
+// any field present only in the Fields map, sorted. A pass that checks or
+// reports per field iterates these names rather than the map, so its
+// diagnostics, and which field fails first, never depend on Go's map
+// iteration order. Values are read from Fields, which rewrites keep current.
+func (rl *RecordLiteral) FieldNames() []string {
+	names := make([]string, 0, len(rl.Fields))
+	for name := range rl.FieldValues {
+		names = append(names, name)
+	}
+	return names
+}
+
 // FieldValues visits the current expressions in written order. Rewrites
 // may replace the lookup-map values while preserving field names and order.
 // Legacy map-only literals use a deterministic order.

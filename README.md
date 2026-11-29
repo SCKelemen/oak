@@ -313,7 +313,19 @@ go test -timeout 90m ./...
 
 # Formal specification, with the pinned Lean toolchain installed.
 (cd spec/lean && lake build)
+
+# Fuzz the front end: FuzzScan (./scanner), FuzzLayout (./layout),
+# FuzzParse (./parser) or FuzzCheck (./compiler, parse through checking).
+go test ./parser -run '^$' -fuzz '^FuzzParse$' -fuzztime 5m
 ```
+
+The fuzz targets mutate the repository's `.oak` files. They fail on a panic,
+on a hang (a 10 to 60 second watchdog), on a broken invariant (lossless
+scanning, layout preserving tokens, diagnostics inside the source), or on a
+nondeterministic check. A failing input is minimized into the package's
+`testdata/fuzz/`; commit it with the fix, and `go test` replays it from then
+on. [fuzz.yml](.github/workflows/fuzz.yml) fuzzes each target on every push
+and for twenty minutes nightly.
 
 Optional external-tool tests may skip locally when their tools are absent.
 The workflows under [.github/workflows](.github/workflows/) define the CI

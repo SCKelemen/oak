@@ -3,6 +3,8 @@ package compiler
 import (
 	"fmt"
 	"github.com/SCKelemen/oak/semir"
+	"maps"
+	"slices"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
@@ -174,8 +176,10 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 		}
 	}
 
-	for name, decl := range declarations {
-		if !decl.AsmBacked {
+	// Report in name order, not map order, so the diagnostics are the same
+	// on every run.
+	for _, name := range slices.Sorted(maps.Keys(declarations)) {
+		if !declarations[name].AsmBacked {
 			report("function %s is declared without a definition and no asm unit provides its body (docs/spec/94-assembler.md)", name)
 		}
 	}

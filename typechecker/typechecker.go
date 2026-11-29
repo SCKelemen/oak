@@ -282,23 +282,28 @@ func (t *RecordType) String() string {
 	if t.Name != "" && t.Struct {
 		return t.Name
 	}
-	// Canonical form: struct{ field1: Type1, field2: Type2, ... }
-	var out string
-	out += "struct{"
-	first := true
-	for _, name := range t.orderedFieldNames() {
-		typ := t.Fields[name]
-		if !first {
-			out += ", "
+	// Canonical form: struct{ field1: Type1, field2: Type2, ... }, in
+	// declaration order (sorted when unknown), so the text is the same on
+	// every run: it appears in diagnostics and keys recursion guards.
+	if len(t.Fields) == 0 {
+		return "struct{}"
+	}
+	var out strings.Builder
+	out.WriteString("struct{ ")
+	for i, name := range t.orderedFieldNames() {
+		if i > 0 {
+			out.WriteString(", ")
 		}
-		out += fmt.Sprintf(" %s: %s", name, typ.String())
-		first = false
+		out.WriteString(name)
+		out.WriteString(": ")
+		if typ := t.Fields[name]; typ != nil {
+			out.WriteString(typ.String())
+		} else {
+			out.WriteString("?")
+		}
 	}
-	if len(t.Fields) > 0 {
-		out += " "
-	}
-	out += "}"
-	return out
+	out.WriteString(" }")
+	return out.String()
 }
 
 func (t *RecordType) Equals(other Type) bool {
@@ -5552,7 +5557,8 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 	}
 	// Check that all fields have valid type annotations
 	fieldNames := make(map[string]bool)
-	for fieldName, fieldExpr := range recordLit.Fields {
+	for _, fieldName := range recordLit.FieldNames() {
+		fieldExpr := recordLit.Fields[fieldName]
 		// Check for duplicate field names
 		if fieldNames[fieldName] {
 			// Use the record literal as the node if available, otherwise nil
@@ -6473,7 +6479,8 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			// In a type annotation, fieldExpr should be a type expression
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
@@ -6660,7 +6667,8 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			fieldType := tc.parseTypeExpressionNonIntersection(fieldExpr)
 			if fieldType == nil {
 				return nil
@@ -7086,7 +7094,8 @@ func (tc *TypeChecker) flattenRecordComposition(expr ast.Expression, fields *map
 	// Base case: either a record literal or a type name
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		// Parse record literal fields
-		for fieldName, fieldExpr := range recordLit.Fields {
+		for _, fieldName := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[fieldName]
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
 				if node, ok := fieldExpr.(ast.Node); ok {
