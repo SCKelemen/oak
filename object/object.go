@@ -314,7 +314,7 @@ type Environment struct {
 	// result type of an arithmetic or negation token, so the interpreter
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
-	variantResolution func(*ast.VariantExpression) (string, bool)
+	variantResolution func(*ast.VariantExpression) (string, string, bool)
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -729,11 +729,25 @@ func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool
 func (e *Environment) SetCheckedTypes(checker interface {
 	ArithmeticType(token.Token) (string, bool)
 	VariantResolution(*ast.VariantExpression) (string, bool)
-	LayoutValue(token.Token) (uint32, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
-	e.variantResolution = checker.VariantResolution
-	e.layoutValues = checker.LayoutValue
+	if generics, ok := checker.(interface {
+		VariantNames(*ast.VariantExpression) (string, string, bool)
+	}); ok {
+		e.variantResolution = generics.VariantNames
+	} else {
+		e.variantResolution = func(expr *ast.VariantExpression) (string, string, bool) {
+			name, ok := checker.VariantResolution(expr)
+			return name, "", ok
+		}
+	}
+	// A checker whose layout queries the compiler's layout model has
+	// answered carries the answers too (typechecker.LayoutValue).
+	if layouts, ok := checker.(interface {
+		LayoutValue(token.Token) (uint32, bool)
+	}); ok {
+		e.layoutValues = layouts.LayoutValue
+	}
 }
 
 // LayoutValue reports the layout model's answer to the query recorded at
@@ -752,7 +766,13 @@ func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bo
 	if e.variantResolution == nil {
 		return "", false
 	}
-	return e.variantResolution(expr)
+	symbol, declaration, ok := e.variantResolution(expr)
+	if ok && declaration != "" {
+		if _, concrete := e.GetADTType(symbol); !concrete {
+			return declaration, true
+		}
+	}
+	return symbol, ok
 }
 
 // ArithmeticWidth reports the recorded fixed-width type of a token, if an

@@ -618,13 +618,13 @@ OAK_INLINE oak_Option_u32 oak_first_even( u32 a, u32 b ) {
 i32 oak_main(  ) {
     oak_Option_u32 found   = oak_first_even( ((u32)( 3 )), ((u32)( 8 )) )  ;
     i32 byteRange   = 0  ;
-    oak_Result_u8_Overflow oak__scrutinee_0 = oak_conv_u8_checked_u32( ((u32)( 300 )) );
-    if ( oak__scrutinee_0.tag == oak_Result_u8_Overflow_tag_Ok ) {
-      u8 v = oak__scrutinee_0.payload.Ok;
+    __typeof__( oak_conv_u8_checked_u32( ((u32)( 300 )) ) ) oak__seq_0 = oak_conv_u8_checked_u32( ((u32)( 300 )) );
+    if ( oak__seq_0.tag == oak_Result_u8_Overflow_tag_Ok ) {
+      u8 v = oak__seq_0.payload.Ok;
       byteRange     = ((i32)( v ))    ;
     }
-    else if ( oak__scrutinee_0.tag == oak_Result_u8_Overflow_tag_Err ) {
-      oak_Overflow e = oak__scrutinee_0.payload.Err;
+    else if ( oak__seq_0.tag == oak_Result_u8_Overflow_tag_Err ) {
+      oak_Overflow e = oak__seq_0.payload.Err;
       byteRange     = ( 0 - 1 )    ;
     }
     else { __builtin_trap(); /* unreachable: exhaustive match */ }

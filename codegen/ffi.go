@@ -851,7 +851,7 @@ func (cg *CodeGenerator) emitForeignBorrow(member string, element ast.Expression
 	elementC := cg.parseTypeExpression(element)
 	if member == "borrow" {
 		structName := cg.emitViewType(elementC)
-		cg.output.WriteString(fmt.Sprintf("(%s){ (const %s *)( ", structName, elementC))
+		cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", structName, readOnlyElementType(elementC)))
 	} else {
 		// borrow_mut, and own: an owned buffer is the span struct too
 		// (section 2.8), so its views and spans are one copy away.
