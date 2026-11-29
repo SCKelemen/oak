@@ -94,7 +94,10 @@ var leanStdlibPackages = []struct {
 	// program shape rather than of a package.
 	source string
 	// rootsFile selects a pure fragment; extraction still closes over its callees.
-	rootsFile    string
+	rootsFile string
+	// excludeRoots drops roots outside the extracted subset; a function with
+	// a function parameter is one, and is extracted through the driver's
+	// calls that bind the parameter instead.
 	excludeRoots []string
 }{
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
@@ -103,6 +106,30 @@ var leanStdlibPackages = []struct {
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
+	// The byte-stream contract (docs/spec/122-stream.md): the transfer and
+	// status values, the in-memory reader and writer, the progress and copy
+	// machines, and read_full and write_all bound to named operations — a
+	// source that reports Ready with nothing, one that fills every request,
+	// a sink that takes nothing and one that takes everything. The two
+	// helpers take function values, so they are extracted through these
+	// calls and are not roots themselves.
+	{name: "stream", file: "StreamExtracted.lean", namespace: "Oak.Stdlib.Stream", driver: `
+drive_stalls: (dst: [*]u8): Transfer = ready(u32(0))
+drive_fills: (dst: [*]u8): Transfer {
+  i: u32 = 0
+  while i < len(dst) {
+    dst[i] = u8(7)
+    i = i + u32(1)
+  }
+  ready(len(dst))
+}
+drive_refuses: (src: []u8): Transfer = ready(u32(0))
+drive_accepts: (src: []u8): Transfer = ready(len(src))
+drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
+drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
+drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
+drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
+`, excludeRoots: []string{"read_full", "write_all"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)
@@ -219,15 +246,15 @@ func TestLeanStdlibExtract(t *testing.T) {
 				}
 				roots = topLevelNames(t, string(fragment))
 				sort.Strings(roots)
-				for _, excluded := range pkg.excludeRoots {
-					kept := roots[:0]
-					for _, root := range roots {
-						if root != excluded {
-							kept = append(kept, root)
-						}
+			}
+			for _, excluded := range pkg.excludeRoots {
+				kept := roots[:0]
+				for _, root := range roots {
+					if root != excluded {
+						kept = append(kept, root)
 					}
-					roots = kept
 				}
+				roots = kept
 			}
 			comp := New().WithSource("stdlib_"+pkg.name+".oak", source)
 			// A package's asm units ride along as the loader attaches them

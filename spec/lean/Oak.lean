@@ -193,6 +193,7 @@ import Oak.Stdlib.BytesExtracted
 import Oak.Stdlib.BitsetExtracted
 import Oak.Stdlib.EndianExtracted
 import Oak.Stdlib.BufferExtracted
+import Oak.Stdlib.StreamExtracted
 import Oak.Stdlib.ArrayListExtracted
 import Oak.Stdlib.ArrayListLaws
 import Oak.Stdlib.EncodingExtracted
@@ -219,6 +220,7 @@ import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BufferLaws
+import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
 import Oak.Stdlib.PdqsortLaws
