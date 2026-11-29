@@ -1,0 +1,97 @@
+package main
+
+import("intrusive")
+
+// An LRU cache built on package intrusive: a chained hash set finds an
+// entry by key, a doubly linked list orders the entries by recency, and
+// both link the same entry index through their own hook arrays. Nothing
+// is allocated and no entry is copied: a hit is two list operations on
+// the entry's own hook, an eviction is pop_back plus hash_erase by index.
+
+Entry: type = struct { key: u64, value: u64 }
+
+CAP: u32 = 4
+RECENT: u32 = 4
+FREE: u32 = 5
+
+// lru_find: the entry holding `key`, or NIL. The set stores 64-bit hashes;
+// the keys are compared here.
+lru_find: (buckets: [*]u32, hooks: [*]intrusive.HashNode, entries: [*]Entry, key: u64): u32 {
+  i: u32 = intrusive.hash_find(buckets, hooks, intrusive.hash_mix(key))
+  while i != intrusive.NIL && entries[i].key != key {
+    i = intrusive.hash_find_next(hooks, i)
+  }
+  i
+}
+
+// lru_get: the entry holding `key`, made the most recent, or NIL.
+lru_get: (buckets: [*]u32, hooks: [*]intrusive.HashNode, recency: [*]intrusive.Link, entries: [*]Entry, key: u64): u32 {
+  i: u32 = lru_find(buckets, hooks, entries, key)
+  i != intrusive.NIL ? {
+    intrusive.list_unlink(recency, i)
+    intrusive.list_push_front(recency, RECENT, i)
+  }
+  i
+}
+
+// lru_put stores `value` under `key`, evicting the least recently used
+// entry when the cache is full.
+lru_put: (buckets: [*]u32, hooks: [*]intrusive.HashNode, recency: [*]intrusive.Link, entries: [*]Entry, key: u64, value: u64): () {
+  i: u32 = lru_find(buckets, hooks, entries, key)
+  i == intrusive.NIL ? {
+    i = intrusive.list_pop_front(recency, FREE)
+    i == intrusive.NIL ? {
+      i = intrusive.list_pop_back(recency, RECENT)
+      intrusive.hash_erase(buckets, hooks, i)
+    }
+    entries[i].key = key
+    intrusive.hash_node_init(hooks, i, intrusive.hash_mix(key))
+    intrusive.hash_insert(buckets, hooks, i)
+  } | {
+    intrusive.list_unlink(recency, i)
+  }
+  entries[i].value = value
+  intrusive.list_push_front(recency, RECENT, i)
+}
+
+main: (): i32 {
+  entry_data: [4]Entry
+  hash_data: [4]intrusive.HashNode
+  link_data: [6]intrusive.Link
+  bucket_data: [8]u32
+  entries: [*]Entry = span(&entry_data)
+  hooks: [*]intrusive.HashNode = span(&hash_data)
+  recency: [*]intrusive.Link = span(&link_data)
+  buckets: [*]u32 = span(&bucket_data)
+  intrusive.hash_buckets_init(buckets)
+  intrusive.links_init(recency)
+  i: u32 = 0
+  while i < CAP {
+    intrusive.hash_node_init(hooks, i, u64(0))
+    intrusive.list_push_back(recency, FREE, i)
+    i = i + u32(1)
+  }
+
+  lru_put(buckets, hooks, recency, entries, u64(10), u64(100))
+  lru_put(buckets, hooks, recency, entries, u64(20), u64(200))
+  lru_put(buckets, hooks, recency, entries, u64(30), u64(300))
+  lru_put(buckets, hooks, recency, entries, u64(40), u64(400))
+  // Touch 10, so 20 is now the least recently used.
+  hit: u32 = lru_get(buckets, hooks, recency, entries, u64(10))
+  assert(hit != intrusive.NIL && entries[hit].value == u64(100))
+  // A fifth key evicts 20.
+  lru_put(buckets, hooks, recency, entries, u64(50), u64(500))
+  assert(lru_get(buckets, hooks, recency, entries, u64(20)) == intrusive.NIL)
+  assert(lru_get(buckets, hooks, recency, entries, u64(30)) != intrusive.NIL)
+  // Overwrite keeps one entry per key.
+  lru_put(buckets, hooks, recency, entries, u64(30), u64(333))
+  again: u32 = lru_get(buckets, hooks, recency, entries, u64(30))
+  assert(entries[again].value == u64(333))
+  assert(intrusive.hash_count(buckets, hooks) == u32(4))
+  assert(intrusive.list_size(recency, RECENT) == u32(4) && intrusive.list_is_empty(recency, FREE))
+  assert(intrusive.hash_validate(buckets, hooks) && intrusive.list_validate(recency, RECENT))
+  // Most recent first: 30, 50, 10, 40.
+  assert(entries[intrusive.list_front(recency, RECENT)].key == u64(30))
+  assert(entries[intrusive.list_back(recency, RECENT)].key == u64(40))
+  42
+}
