@@ -22,6 +22,7 @@ import Oak.NativeBitwiseEnvelopeCorrectness
 import Oak.BitwiseSourceObjectParity
 import Oak.RiscVBitwiseELF
 import Oak.AArch64MinimalStartup
+import Oak.AArch64NestedCall
 import Oak.RiscVFramedBitwise
 import Oak.WasmControl
 import Oak.WasmCalls
@@ -143,6 +144,8 @@ import Oak.RiscVSpanAlias
 import Oak.AssemblerSemantics
 import Oak.ArmASL
 import Oak.Extents
+import Oak.DeferredExit
+import Oak.ReturnValues
 import Oak.ExtentsRefinement
 import Oak.CheckerRefinement
 import Oak.CheckerMeetRefinement
@@ -374,6 +377,7 @@ import Oak.CNFLayout
 import Oak.CNFAllocation
 import Oak.SolverAllocation
 import Oak.SolverDomain
+import Oak.WitnessEvidence
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary

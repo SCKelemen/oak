@@ -246,6 +246,7 @@ func (cg *CodeGenerator) SetSourceText(text string) {
 // Generate generates C code from an Oak program
 func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChecker) (string, error) {
 	if tc != nil {
+		cg.typeChecker = tc
 		cg.refinementName = tc.RefinementApplicationName
 	}
 	cg.output.Reset()
@@ -920,7 +921,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Check if any variant has a payload
 	hasPayload := false
 	for _, variant := range adt.Variants {
-		if variant.Payload != nil {
+		if variant.Payload != nil && !unitVariantPayload(variant) {
 			hasPayload = true
 			break
 		}
@@ -938,7 +939,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.write("  union {\n")
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
-			if variant.Payload != nil {
+			if variant.Payload != nil && !unitVariantPayload(variant) {
 				// Parse payload type
 				payloadType := cg.parsePayloadType(variant.Payload)
 				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, variant.Name.Value))
@@ -1080,6 +1081,13 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	cg.write("}\n\n")
 }
 
+// An explicitly declared unit argument must be evaluated, but contributes
+// no bytes to the variant representation.
+func unitVariantPayload(variant *ast.ADTVariant) bool {
+	id, ok := variant.Payload.(*ast.Identifier)
+	return ok && id.Value == "()"
+}
+
 // emitADTConstructor emits a constructor function for an ADT variant
 func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVariant, zeroInit bool) {
 	variantName := variant.Name.Value
@@ -1094,6 +1102,14 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 		Identifier: fmt.Sprintf("%s::%s", typeName, variantName),
 	}
 	cg.emitSourceLocationComment(metadata)
+
+	if unitVariantPayload(variant) {
+		// Unit-producing C calls have type void. A comma expression runs
+		// the argument once and constructs the tag-only value.
+		cg.write(fmt.Sprintf("#define %s(oak__unit_arg) ((void)(oak__unit_arg), (%s){ .tag = %s_tag_%s })\n\n",
+			funcName, typeName, typeName, variantName))
+		return
+	}
 
 	// C style: space inside parentheses
 	cg.write(fmt.Sprintf("static inline %s %s( ", typeName, funcName))
@@ -1414,9 +1430,13 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
 			restorePayload()
@@ -1498,17 +1518,21 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 // emitMatchReturn with bodies in statement position. Produced by the
 // lowering hoist for value matches and by statement-position ADT matches.
 func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *typechecker.TypeChecker) {
-	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
-		sequenced := *match
-		sequenced.Scrutinee = scrutinee
-		match = &sequenced
-	}
-	emitBody := func(body ast.Expression) {
+	cg.emitMatchBranches(match, tc, func(body ast.Expression) {
 		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
 			cg.emitBlockStatement(block.Block, tc, false)
 		} else {
 			cg.emitStatementExpression(body, tc)
 		}
+	})
+}
+
+// emitMatchBranches selects one arm and supplies its lexical payload bindings.
+func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression)) {
+	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
+		sequenced := *match
+		sequenced.Scrutinee = scrutinee
+		match = &sequenced
 	}
 	// Nested statement matches can reach codegen without IfStatement lowering.
 	// Evaluate a Boolean condition once, before either arm can mutate its inputs.
@@ -1525,6 +1549,11 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 		cg.indentLevel--
 		cg.write("  }\n")
 		return
+	}
+	if cg.captureMatchScrutinee(match) {
+		prepared := *match
+		prepared.Scrutinee = cg.hoist(match.Scrutinee, match.Scrutinee, tc)
+		match = &prepared
 	}
 	match = cg.prepareADTMatch(match, tc)
 	guarded := false
@@ -1574,9 +1603,13 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.indentLevel++
 			emitBody(arm.Body)
@@ -3162,7 +3195,11 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// Left-to-right sequencing (codegen/sequence.go): a match keeps its
 	// arms in return position, so only its scrutinee is sequenced here.
 	if match, isMatch := expr.(*ast.MatchExpression); isMatch {
-		if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
+		scrutinee := cg.sequence(match.Scrutinee, tc)
+		if cg.captureMatchScrutinee(match) {
+			scrutinee = cg.hoist(scrutinee, match.Scrutinee, tc)
+		}
+		if scrutinee != match.Scrutinee {
 			sequenced := *match
 			sequenced.Scrutinee = scrutinee
 			expr = &sequenced
@@ -3900,7 +3937,11 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					payloadName := cIdent(bindingPattern.Name.Value)
 					// Try to determine payload type from ADT definition
 					payloadType := cg.inferPayloadType(adtDef, variantName, tc)
-					cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					if payloadType == "void" {
+						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
+					} else {
+						cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
 					cg.write("      /* payload extraction */\n")

@@ -103,3 +103,31 @@ main: (): i32 {
 }
 `, 42)
 }
+
+func TestNativeShortCircuitLocalEffects(t *testing.T) {
+	requireOperandOrder(t, `
+both: (b: Bool): u32 {
+  x: u32 = 7
+  a: Bool = b && ((true ? { x = 42; u32(7) } | u32(0)) == u32(7))
+  x
+}
+either: (b: Bool): u32 {
+  x: u32 = 7
+  a: Bool = b || ((true ? { x = 42; u32(7) } | u32(0)) == u32(7))
+  x
+}
+aggregate: (b: Bool): u32 {
+  xs: [2]u32 = [7,9]
+  a: Bool = b && ((true ? { xs[0] = 42; xs[1] } | u32(0)) == u32(9))
+  xs[0]
+}
+main: (): i32 {
+  assert(both(false) == 7)
+  assert(both(true) == 42)
+  assert(either(true) == 7)
+  assert(either(false) == 42)
+  assert(aggregate(false) == 7)
+  i32_bits_u32(aggregate(true))
+}
+`, 42)
+}
