@@ -50,7 +50,10 @@ instantiation by its symbol, and the checker's record of that symbol names
 the template (`20-types.md` §11.2). The symbol is never read back as text.
 `Label[A, B]` and `Label_A[B]` share the spelling `Label_A_B`, and a program
 may declare a `Wrap_u8` of its own beside `Wrap[u8]`
-(`prove/generic_instances_test.go`).
+(`prove/generic_instances_test.go`). An instantiation that has no symbol,
+because an argument cannot be named, has no such resolution: the
+interpreter takes its declaration from the checker's record of the
+constructor itself (§2).
 
 ## 2. Construction
 
