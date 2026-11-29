@@ -60,7 +60,7 @@ cache.
 | `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU. |
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
-| `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [--timeout d] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). `--timeout d` ends the command after the duration `d` with exit status 124 and no verdict. |
+| `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). |
 | `oak doc [--package P] [dir] [name]` | `go doc` | The public declarations of the module's packages (or one package) with their canonical types, from the API snapshot; a name filters. |
 | `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
 | `oak list [--json] [--deps] [dir\|pattern]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. |
@@ -102,6 +102,10 @@ SIGILL (x86-64). It names the signal in one line on standard error (`oak
 run: the program was terminated by SIGTRAP (trace/BPT trap): exit status
 133`), except for SIGINT and SIGPIPE, which a shell does not report
 either.
+
+**A time limit.** `oak prove --timeout d` ends the command as a signal
+does, after the duration `d`: with exit status 124, one line on standard
+error, and no verdict for what was undecided (`125-verification.md` §4).
 
 ## 2. Module maintenance
 

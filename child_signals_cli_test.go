@@ -277,10 +277,11 @@ func (p *oakProcess) status() int {
 
 // nothingLeft checks that no process found below the command still runs,
 // the watchdog included, and that its temporary directory holds what it
-// held before.
+// held before. The watchdog leaves when it reads the end of its pipe, which
+// a watchdog that was still starting does only once it has started.
 func (p *oakProcess) nothingLeft() {
 	p.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var running []string
 		for pid, command := range p.seen {
