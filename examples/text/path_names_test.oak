@@ -1,0 +1,80 @@
+package main
+
+import(testing)
+import("bytes")
+import("path")
+
+check_path_name: (name: []u8, local: Bool, valid: Bool): () {
+  test_check(path.path_is_local(name) == local, u32(534))
+  test_check(path.path_valid_fs_name(name) == valid, u32(535))
+}
+
+TestPathNames: (): () {
+  check_path_name(str_bytes(""), false, false)
+  check_path_name(str_bytes("/root"), false, false)
+  check_path_name(str_bytes("."), true, true)
+  check_path_name(str_bytes("./"), true, false)
+  check_path_name(str_bytes(".."), false, false)
+  check_path_name(str_bytes("a/../../b"), false, false)
+  check_path_name(str_bytes("a/../b"), true, false)
+  check_path_name(str_bytes("a//b"), true, false)
+  check_path_name(str_bytes("a/"), true, false)
+  check_path_name(str_bytes(".../é/資料"), true, true)
+  check_path_name(str_bytes("a\\b:c\x00"), true, true)
+  invalid: [2]u8 = [0xc0, 0xaf]
+  check_path_name(view(&invalid), true, false)
+}
+
+// Use the existing cleaner as an independent oracle for both predicates.
+// Canonical names are local UTF-8 fixed points of cleaning.
+check_path_clean_name: (src: []u8): () {
+  storage: [512]u8
+  n: u32 = len(src) < len(storage) ? len(src) | len(storage)
+  raw: []u8 = src[u32(0):n]
+  size: u32 = path.path_written(path.path_clean(span(&storage), raw))
+  cleaned: []u8 = view(&storage)[u32(0):size]
+  parent: Bool = size >= u32(2) && cleaned[0] == u8(46) && cleaned[1] == u8(46) && (size == u32(2) || cleaned[2] == u8(47))
+  local: Bool = n > u32(0) && raw[0] != u8(47) && !parent
+  check_path_name(raw, local, local && is_valid_utf8(raw) && bytes.equal(raw, cleaned))
+}
+
+FuzzPathNames: (src: []u8): () { check_path_clean_name(src) }
+
+PropertyPathNames: (data: []u8): () {
+  // Deliberately generate slash and dot runs alongside arbitrary bytes.
+  storage: [128]u8
+  size: u32 = len(data) < len(storage) ? len(data) | len(storage)
+  i: u32 = 0
+  while i < size {
+    b: u8 = data[i]
+    storage[i] = (b & u8(3)) == u8(0) ? u8(47) | (b & u8(3)) == u8(1) ? u8(46) | b
+    i = i + u32(1)
+  }
+  check_path_clean_name(view(&storage)[u32(0):size])
+}
+
+// A virtual directory walk builds a raw pathname one component at a time.
+// An attempted move above the starting directory stays observable in every suffix.
+SimPathNameWalk: (tape: []u8): () {
+  storage: [128]u8
+  n: u32 = 0
+  depth: u32 = 0
+  escaped: Bool = false
+  ordinary: Bool = true
+  i: u32 = 0
+  while i < len(tape) && i < u32(32) {
+    i > u32(0) ? { storage[n] = u8(47); n = n + u32(1) }
+    pick: u8 = tape[i] % u8(4)
+    pick == u8(0) ? { storage[n] = u8(97); n = n + u32(1); depth = depth + u32(1) } |
+    pick == u8(1) ? { storage[n] = u8(46); n = n + u32(1) } |
+    pick == u8(2) ? {
+      storage[n] = u8(46); storage[n + u32(1)] = u8(46); n = n + u32(2)
+      depth == u32(0) ? { escaped = true } | { depth = depth - u32(1) }
+    }
+    ordinary = ordinary && pick == u8(0)
+    local: Bool = n > u32(0) && storage[0] != u8(47) && !escaped
+    valid: Bool = ordinary || (i == u32(0) && pick == u8(1))
+    check_path_name(view(&storage)[u32(0):n], local, valid)
+    i = i + u32(1)
+  }
+}

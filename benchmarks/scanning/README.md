@@ -51,6 +51,21 @@ Append `--stream` to also measure `http_feed` on the first 256 KiB in
 16-, 64-, and 1024-byte chunks. Each pass starts with an empty carry and
 must return all 64 matches in that prefix.
 
+## Native ARM64
+
+On macOS or Linux ARM64, use the same corpus and chunk sizes to time the
+native backend. From the repository root, with `tmp` and `input.bin`
+from the commands above, run:
+
+```sh
+go run . build --native --opt 2 -o "$tmp/literals.c" benchmarks/scanning/literals.oak
+cp benchmarks/scanning/scan_oak.c benchmarks/scanning/timing.h "$tmp/"
+(cd "$tmp" && cc -O2 scan_oak.c -o scan_oak && ./scan_oak --stream)
+```
+
+The runner checks every count and reports the best wall time per byte
+across five passes. Each streaming pass starts with an empty carry.
+
 ## What the numbers say
 
 - The winning structure is Hyperscan's Teddy: literals hashed into eight
@@ -124,7 +139,7 @@ kernel reports is the number of occurrences. `Oak/TeddyMasks.lean` takes
 this to the bytes: the stored entries are OR-folds of bucket bits whose
 bit `b` is the predicate, the AND of masks is bitwise, so the kernel's
 `(cand & bucket_bit(j)) != 0` is exactly `cand` (`bit_candMask`), and
-`Oak/TeddyCount.lean` that the sixty-four-byte steps plus the tail count
+`Oak/TeddyCount.lean` that the sixteen-byte count steps plus the tail count
 the occurrences over every position (`kernel_eq_total`);
 `Oak/TeddyStream.lean` that adjacent feeds count what their union counts
 and that a carry of `longest - 1` bytes suffices. The differential

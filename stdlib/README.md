@@ -1945,6 +1945,31 @@ callers slice themselves (a function may not return a view); the base of an
 empty path is the empty range where Go spells `.`. `path_is_abs` tests the
 leading slash.
 
+`path_is_local(src)` checks a nonempty relative slash path. It tracks
+directory depth through ordinary names and parent components. A parent
+step above the starting directory returns false, even if later components
+descend again. `path_valid_fs_name(src)` accepts `.` or a UTF-8 sequence
+of nonempty slash-separated names, each different from `.` and `..`.
+Both predicates use constant working storage and read the input directly.
+
+| Input | `path_is_local` | `path_valid_fs_name` |
+| --- | --- | --- |
+| `.` or `assets/icons` | true | true |
+| `assets/../icons` or `assets//icons` | true | false |
+| `assets/../../icons` or `/icons` | false | false |
+| One byte `0xff` | true | false |
+
+Only slash separates elements on every host. Backslash, colon and NUL are
+ordinary bytes under these lexical rules. Filesystem access, symlink
+resolution, and host filename rules are separate operations.
+[Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
+
+To replay generated path walks, run
+`oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
+For arbitrary byte inputs, run
+`oak test --sanitize --fuzz '^FuzzPathNames$' --seed 42 --runs 1000 examples/text`.
+[Runnable examples](../examples/text/path_names_test.oak)
+
 `path_match(pattern, name)` is Go's `path.Match`: `*` any run of non-slash
 characters, `?` one non-slash character (a whole UTF-8 scalar, as Go matches
 runes), `[class]` and `[^class]` with `lo-hi` ranges and `\` escapes, `\c`
@@ -2823,6 +2848,21 @@ one roll in eight among the kinds the mask enables, counted in the
 a `stream.Transfer`, with the same draws and ledger; a full capture is
 `End` with the bytes that still fit.
 
+### Scripted stream tests (`import("testing/iotest")`)
+
+Give `iotest.read` or `iotest.write` a local `Script` and an array of
+`stream.Transfer` instructions. For example, `[stream.ready(u32(1)),
+stream.blocked(u32(2))]` makes a `read_full` of five available bytes
+stop after three. Retrying with the remaining destination delivers the
+last two. The state records byte position, instruction index and EOF.
+
+```sh
+oak test --run '^TestScriptedRetry$' examples/testing/iotest
+oak test --sim '^SimScriptedStreams$' --seed 42 --runs 500 examples/testing/iotest
+```
+
+[API and edge cases](../docs/spec/110-testing.md#scripted-byte-streams) · [Complete Oak test with local callbacks](../examples/testing/iotest/script_test.oak)
+
 ### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
 
 `stdlib/crypto/drbg.oak` is HMAC_DRBG over HMAC-SHA-256 (NIST SP 800-90A
@@ -3346,11 +3386,12 @@ not proved.
 
 `import(testing)` is the root: checks, the choice tape, typed commands, the
 event queue, the simulated disk, crashes and the fair scheduler
-(`docs/spec/110-testing.md`). Seven library packages build on it, each
-imported by quoted path beside it. Nothing existing moved or changed.
+(`docs/spec/110-testing.md`). Import the testing packages by quoted path. The scripted I/O endpoints
+can also run in an ordinary program.
 
 | Package | Reach for it when | Size |
 | --- | --- | --- |
+| `testing/iotest` | a reader or writer must stop at a specific call | two scripted endpoints with caller-owned state |
 | `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
 | `testing/differential` | two implementations must agree | eight comparison helpers |
 | `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |

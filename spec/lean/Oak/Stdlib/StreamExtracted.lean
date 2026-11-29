@@ -66,60 +66,56 @@ def stalled  (fuel : Nat) : Option (Transfer) := do
 def is_ready (status : Status) (fuel : Nat) : Option (Bool) := do
   pure (match status with | .Ready => true | .End => false | .Blocked => false | .Canceled => false | .Failed => false | .Stalled => false)
 
-def read.loop1 (dst : Array UInt8) (unread : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
+def copy_prefix.loop1 (dst : Array UInt8) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < n)) then do
-      let dst := dst.setIfInBounds i.toNat (unread.getD i.toNat (0 : UInt8))
+      let dst := dst.setIfInBounds i.toNat (src.getD i.toNat (0 : UInt8))
       let i := (i + (1 : UInt32))
-      read.loop1 dst unread n i fuel
+      copy_prefix.loop1 dst src n i fuel
     else pure (dst, i)
+
+def copy_prefix (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let n : UInt32 := (if (decide ((dst.size.toUInt32) < (src.size.toUInt32))) then (dst.size.toUInt32) else (src.size.toUInt32))
+  let i : UInt32 := (0 : UInt32)
+  let (dst, i) ← copy_prefix.loop1 dst src n i fuel
+  pure (n, dst)
 
 def read (position : Array UInt32) (src : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt32 × Array UInt8) := do
   let () ← (if ((position.size.toUInt32) == (1 : UInt32)) then pure () else none)
   let () ← (if (decide ((position.getD 0 (0 : UInt32)) <= (src.size.toUInt32))) then pure () else none)
   let at_ : UInt32 := (position.getD 0 (0 : UInt32))
   let unread : Array UInt8 := (src.extract at_.toNat (at_.toNat + ((src.size.toUInt32) - at_).toNat))
-  let n : UInt32 := (if (decide ((dst.size.toUInt32) < (unread.size.toUInt32))) then (dst.size.toUInt32) else (unread.size.toUInt32))
-  let i : UInt32 := (0 : UInt32)
-  let (dst, i) ← read.loop1 dst unread n i fuel
+  let (r1, dst) ← copy_prefix dst unread fuel
+  let n : UInt32 := r1
   let position := position.setIfInBounds 0 (at_ + n)
-  let r1 ← (
+  let r2 ← (
     if (n == (dst.size.toUInt32)) then (do
-      let r2 ← ready n fuel
-      pure r2)
+      let r3 ← ready n fuel
+      pure r3)
     else (do
-      let r3 ← ended n fuel
-      pure r3))
-  pure (r1, position, dst)
-
-def write.loop1 (dst : Array UInt8) (src : Array UInt8) (n : UInt32) (base : UInt64) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if (decide (i < n)) then do
-      let dst := dst.setIfInBounds (base + (i.toUInt64)).toNat (src.getD i.toNat (0 : UInt8))
-      let i := (i + (1 : UInt32))
-      write.loop1 dst src n base i fuel
-    else pure (dst, i)
+      let r4 ← ended n fuel
+      pure r4))
+  pure (r2, position, dst)
 
 def write (length : Array UInt32) (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt32 × Array UInt8) := do
   let () ← (if ((length.size.toUInt32) == (1 : UInt32)) then pure () else none)
   let () ← (if (decide ((length.getD 0 (0 : UInt32)) <= (dst.size.toUInt32))) then pure () else none)
   let at_ : UInt32 := (length.getD 0 (0 : UInt32))
-  let free : UInt32 := ((dst.size.toUInt32) - at_)
-  let n : UInt32 := (if (decide ((src.size.toUInt32) < free)) then (src.size.toUInt32) else free)
-  let base : UInt64 := (at_.toUInt64)
-  let i : UInt32 := (0 : UInt32)
-  let (dst, i) ← write.loop1 dst src n base i fuel
+  let tail : Array UInt8 := (dst.extract at_.toNat (dst.size.toUInt32).toNat)
+  let tail_lo : Nat := at_.toNat
+  let (r1, tail) ← copy_prefix tail src fuel
+  let n : UInt32 := r1
+  let dst := ((dst.extract 0 tail_lo) ++ tail ++ (dst.extract (tail_lo + tail.size) dst.size))
   let length := length.setIfInBounds 0 (at_ + n)
-  let r1 ← (
+  let r2 ← (
     if (n == (src.size.toUInt32)) then (do
-      let r2 ← ready n fuel
-      pure r2)
+      let r3 ← ready n fuel
+      pure r3)
     else (do
-      let r3 ← ended n fuel
-      pure r3))
-  pure (r1, length, dst)
+      let r4 ← ended n fuel
+      pure r4))
+  pure (r2, length, dst)
 
 def bounded_request (left : UInt64) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (decide (left < (capacity.toUInt64))) then (left.toUInt32) else capacity)

@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SCKelemen/oak/compiler"
+)
+
+// The propagation root includes sat_enqueue, sat_lit_true, sat_state and sat_set.
+func TestOakSATPropagationExtraction(t *testing.T) {
+	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
+		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate"}).Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "sorry") {
+		t.Fatal("SAT propagation extraction contains a proof hole")
+	}
+	path := filepath.Join("spec", "lean", "Oak", "SATPropagationExtracted.lean")
+	if os.Getenv("OAK_LEAN_EXTRACT_UPDATE") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Fatalf("SAT propagation extraction drift (%v); regenerate with OAK_LEAN_EXTRACT_UPDATE=1", err)
+	}
+}
+
+func TestOakSATEnqueueLean(t *testing.T) {
+	lake, err := exec.LookPath("lake")
+	if err != nil {
+		if os.Getenv("OAK_REQUIRE_SAT_MODEL_LEAN") != "" {
+			t.Fatal("lake is required for the enqueue proof")
+		}
+		t.Skip("lake unavailable")
+	}
+	contract := `import Oak.SATEnqueue
+open Oak.SATPropagation Oak.SATEnqueue
+
+def l : SatLayout :=
+  { (default : SatLayout) with
+    vars := 3
+    assign_at := 0
+    level_at := 3
+    reason_at := 6
+    trail_at := 9
+    state_at := 16 }
+
+def initial : Array UInt32 :=
+  (((Array.replicate 24 0).setIfInBounds 0 1).setIfInBounds 19 1).setIfInBounds 21 6
+
+def written (lit value reason : UInt32) : Array UInt32 :=
+  let m := initial.setIfInBounds 1 value
+  let m := m.setIfInBounds 4 6
+  let m := m.setIfInBounds 7 reason
+  let m := m.setIfInBounds 10 lit
+  m.setIfInBounds 19 2
+
+example : Ready l initial 3 := by constructor <;> decide +kernel
+example : sat_enqueue l initial 3 9 0 = some ((), written 3 2 9) := by decide +kernel
+example : sat_enqueue l initial 2 4294967295 0 = some ((), written 2 1 4294967295) := by decide +kernel
+
+-- A second enqueue appends even when the variable is already on the trail.
+example : (sat_enqueue l (written 3 2 9) 2 11 0).map (fun result =>
+    (trail l result.2, result.2.getD 1 0)) = some ([0, 3, 2], 1) := by decide +kernel
+example : ¬ Ready l (initial.setIfInBounds 19 3) 3 := by
+  intro ready
+  exact (by decide +kernel : ¬ (trailCount l (initial.setIfInBounds 19 3)).toNat < l.vars.toNat) ready.trailRoom
+
+example (l : SatLayout) (m : Array UInt32) (lit reason : UInt32) (fuel : Nat)
+    (ready : Ready l m lit) :
+    ∃ out, sat_enqueue l m lit reason fuel = some ((), out) ∧ Enqueued l m out lit reason :=
+  enqueue l m lit reason fuel ready
+`
+	names := []string{"literal_true", "enqueue", "of_run", "trail_append", "distinct_variables"}
+	for _, name := range names {
+		contract += "#print axioms Oak.SATEnqueue." + name + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "EnqueueContract.lean")
+	if err := os.WriteFile(path, []byte(contract), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	for _, args := range [][]string{{"build", "Oak.SATEnqueue"}, {"env", "lean", path}} {
+		cmd := exec.CommandContext(ctx, lake, args...)
+		cmd.Dir = filepath.Join("spec", "lean")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("enqueue proof: %v\n%s", err, out)
+		}
+		if args[0] == "env" {
+			if err := cnfAxiomAudit(string(out), "Oak.SATEnqueue", names); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		}
+	}
+}

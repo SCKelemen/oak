@@ -509,7 +509,7 @@ direct argument to another such function whose parameter does the same
 (a forwarding chain, self-recursion included), never stored, returned or
 compared — and every capture is a parameter or annotated local of scalar
 type (fixed-width and platform integers, `Bool`, `f32`, `f64`), of type
-`string`, a view or span of a scalar, or a plain-data record or sum type
+`string`, a view or span of a scalar or named non-generic plain type, or a plain-data record or sum type
 (fields and payloads recursively of these types; no `Buffer` field, no
 packed layout), including a generic instantiation whose arguments are
 themselves capturable (`Option[u32]`, `Result[u32, Overflow]`,

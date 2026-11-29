@@ -205,6 +205,7 @@ main: (): i32 {
   assert(third.start == u32(9) && third.end == u32(10))
   none: PathRange = option_or[PathRange](path_next_component(walk, third.end), path_range(u32(99), u32(99)))
   assert(none.start == u32(99))
+  assert(path_is_local(text_literal("a/..")) && !path_valid_fs_name(text_literal("a/..")))
   // Short destinations are rejected before the first store.
   small: [2]u8
   true ? {
@@ -232,6 +233,8 @@ func TestE2EStdlibPathQualified(t *testing.T) {
 import("path")
 import("bytes")
 main: (): i32 {
+  assert(path.path_is_local(str_bytes("a/..")) && !path.path_is_local(str_bytes("../a")))
+  assert(path.path_valid_fs_name(str_bytes(".")) && !path.path_valid_fs_name(str_bytes("a//b")))
   out: [16]u8
   n: u32 = u32(0)
   true ? {
@@ -249,6 +252,9 @@ main: (): i32 {
 		"oak.mod":  "module example.com/path_qualified\noak 0.1.0\n",
 		"main.oak": src,
 	})
+	if got := interpretModule(t, root); got != 42 {
+		t.Fatalf("interpreted path package returned %d", got)
+	}
 	code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root))
 	if abnormal || code != 42 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
