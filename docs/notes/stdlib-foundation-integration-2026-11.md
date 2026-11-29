@@ -11,9 +11,11 @@ what each branch needs to land alone.
 **Result: the six compose.** No branch contradicts another. Every conflict was
 in a shared inventory or a pinned digest, the layer guard found no real
 violation, the whole Lean library builds, and the one cross-branch test
-written here passes. The failures that remain on the combined tree all
-reproduce on plain `origin/specification` at `28922ab9` and come from the four
-upstream commits `22df3437..28922ab9`; section 7 lists them.
+written here passes. Two tests outside every branch's targeted set failed
+because of the branches and were repaired (section 4, last two rows). The
+failures that remain on the combined tree all reproduce on plain
+`origin/specification` at `28922ab9` and come from the four upstream commits
+`22df3437..28922ab9`; section 7 lists them.
 
 ## 1. Inputs
 
@@ -84,7 +86,9 @@ No conflict was in program logic. `stdlib/std.oak`, `stdlib/bytes.oak`,
 | `2bc1fd68` | Lean extractions | `OAK_LEAN_EXTRACT_UPDATE=1 go test ./compiler -run 'TestLeanStdlibExtract$' -count=1`. Only `StringsExtracted.lean` changed: it is the one extraction two branches regenerated differently. `Bytes`, `Endian`, `Varint`, `Normalize` and the new extractions were already byte-identical to the generator's output after the textual merge. The drift test passes without the flag. No Laws file needed changes: the merged `BytesLaws.lean` (cmp's and layering's edits) builds. |
 | `d3cb4741` | Stateful-copy custody | Digests of `stdlib/std.oak`, `stdlib/bytes.oak`, `BytesExtracted.lean` and the contract test re-pinned for the combined texts in the contract test, `check.py` and the 2026-10 note, with the rationale for both changes. `copy_into`, `CopyError` and `Result[T, E]` are textually identical to `da15f551`; in the extraction `copy_into`, `copy_into.loop1`, `CopyError` and `Result_u32_CopyError` are identical, and the only differences are the added `Ordering`, `index_range_fits`, `order`, `order.loop1` and the two forwards `compare` and `range_fits`. |
 | `667668f5` | Cross-branch test | `compiler/e2e_stdlib_foundation_compose_test.go` (section 5). |
-| (this commit) | Chapter 75 section 6 | The leaves paragraph names all seven foundation leaves and the `stream` contract leaf. |
+| `0f30e154` | Chapter 75 section 6 | The leaves paragraph names all seven foundation leaves and the `stream` contract leaf. |
+| (this commit) | `NetExtracted.lean` | `OAK_LEAN_EXTRACT_UPDATE=1 go test ./compiler -run TestLeanNetTextExtract -count=1`. `net` imports `bytes`, and its extraction is checked by its own test, not by `TestLeanStdlibExtract`. With `bytes.range_fits` a forward, the extraction gains `index_range_fits` and `bytes__range_ufits` becomes a call to it. `NetTextLaws.lean` builds unchanged. Only the whole suite showed this; it is an interaction between layering and a package upstream added. |
+| (this commit) | `TestJsonCodecLowering` | Fails on `sam/stdlib-cmp` alone. The test requires the fluent and the free-call spelling of a JSON encoder to emit byte-identical C. Every declaration's `// @source:` comment is formatted as a position in the user's file, including core prelude declarations, whose byte offset is read against the user's text (`codegen.formatSourceRange`). Putting `Ordering` near the top of `std.oak` moved a prelude declaration's offset past the first column at which the two spellings differ, so two comments differ (`5:81` against `5:82`); the code is identical. The test now compares the emitted C without the `// @source:` lines and says why. The misattribution itself is an existing code generator defect and was left alone. |
 
 Inventories that needed no further work after the merges, each checked:
 `sourceSurfaceEvidence` (six entries, `SourceSurface` tests pass),
@@ -172,6 +176,7 @@ older checkout.
 | --- | --- | --- | --- |
 | 1 | six branches on `b0137e6d` | 455 jobs, success, no failed module | 584 s (274 modules rebuilt, including every new extraction and Laws module; `BitsLaws` 397 s, `StringsExtracted` 263 s, `Utf8Laws` 162 s) |
 | 2 | after merging `28922ab9` | 466 jobs, success | 14 s (17 modules rebuilt) |
+| 3 | after regenerating `NetExtracted.lean` | 466 jobs, success | not timed |
 
 The wall time is short because the seeded cache covered the unchanged
 modules; it is not the cost of a cold build.
@@ -208,6 +213,7 @@ Run on the combined tree after the merge of `28922ab9`.
 | `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws'` | `TestSelfHostedLaws` fails in five subtests; the rest pass; see below |
 | `go test ./cmd/oak-architecture ./testrunner -count=1` | ok |
 | `python3 .github/scripts/package_shards.py --check`, `.github/scripts` unit tests (36) | ok |
+| `go test ./... -count=1 -timeout 6h` | finished in 19,573 s without a timeout: 50 packages ok, 4 fail (root, `asm`, `compiler`, `testrunner`), 36 top-level tests; classified below |
 
 Every failure was checked against two other trees: plain `origin/specification`
 at `28922ab9`, and the integration one commit before that tip was merged
@@ -243,10 +249,38 @@ whole of `TestSelfHostedLaws`, these two included, passes at `d3cb4741`.
 None of the failures carries the `oak_int` error of the inferred-literal
 regression that also came with `22df3437`.
 
-So: with upstream at `b0137e6d` the targeted tests named above pass; with
-upstream at `28922ab9` the same tests fail on upstream alone. The set must be
-rerun once those upstream regressions are fixed. The whole Go suite
-(`go test ./...`) results are in section 9.
+**Whole suite.** The 36 failing top-level tests of `go test ./...`:
+
+- 27 in `compiler` fail on plain upstream as well: the twelve interpreter
+  tests and the C emission test above, and `TestE2EBinaryCodec`,
+  `TestE2EJsonStringSizeFusionOracle`, `TestE2EJsonDecodeViewErrors`,
+  `TestProtocolLoweringMatchesInterpreterMixedMachine`,
+  `TestE2EProtocolMonitorInterpreted`, `TestE2EProtocolPassInterpreted`,
+  `TestE2EProtocolStaticInterpreted`, `TestLeanTimeCodecFaithful` (the same
+  interpreter message), `TestCanonicalBytePackStaysRecognized`,
+  `TestE2ENativeDarwinExecutable` (the same single subtest,
+  `measured.exit40.oak`), `TestE2ENativeNestedZeroingLoopProven`,
+  `TestE2ENativeStage2AllocTableProven`,
+  `TestNativeLargeBlockedFillBacksOffUnprovenRotation` and
+  `TestE2ENativeSelectAtComputedIndexProven`.
+- 3 in `compiler` are new with a branch and fail from the same upstream
+  causes: the two atomic tests and `TestE2EStdlibStrconvPackageParse`.
+- `TestSelfHostedLaws` (root): the five subtests above.
+- `asm` `TestSailScalarExecutionLean`: `external/lean-sail` is absent from the
+  worktree; fails the same way on plain upstream.
+- 2 were caused by the branches and are repaired in this commit:
+  `TestLeanNetTextExtract` and `TestJsonCodecLowering` (section 4).
+- 2 were load: `TestE2EKernelStridedStoresOnDevice` (the Metal runner was
+  killed at its 60 s limit) and `testrunner`
+  `TestDiscardTimeoutAndCrashIsolation`. Both pass when rerun alone, and the
+  second passed in the earlier `./testrunner` run.
+
+The whole suite was not run again after the two repairs; the two tests, every
+`Extract` test and `lake build Oak` were.
+
+So: with upstream at `b0137e6d` the tests named above pass; with upstream at
+`28922ab9` they fail on upstream alone. The set must be rerun once those
+upstream regressions are fixed.
 
 ## 8. Landing each branch alone
 
@@ -260,8 +294,8 @@ Every branch, alone on current `specification`:
 
 | Branch | Additionally |
 | --- | --- |
-| layering | Place `glob`, `regex` and `net` in `packagePlacements`: the guard fails on current upstream without them. Once `cmp`, `bits`, `strconv`, `atomic` or `stream` exist, each must be placed too, so this branch and each of those need the other's line: land layering first and have every later branch add its placement and its leaf entry. If cmp has landed, re-pin the stateful-copy digests for the combined `std.oak`, `bytes.oak` and `BytesExtracted.lean` and keep `order` in `bytesFlatName`. If strconv has landed, join the `deps` lists and regenerate `StringsExtracted.lean`. |
-| cmp | If layering has landed, re-pin the stateful-copy digests for the combined texts (the values in `d3cb4741` are the ones for layering plus cmp) and extend the note's rationale; place `cmp` in the guard and in `foundationLeaves`. Consider stating the `bv_decide` trust base in `84-cmp.md` as `74-bits.md` does. The `compare` capture of section 5 is this branch's own. |
+| layering | Place `glob`, `regex` and `net` in `packagePlacements`: the guard fails on current upstream without them. Regenerate `NetExtracted.lean` (`TestLeanNetTextExtract`), which the `bytes.range_fits` forward changes; cmp's change to `bytes` may require the same, which was not checked separately. Once `cmp`, `bits`, `strconv`, `atomic` or `stream` exist, each must be placed too, so this branch and each of those need the other's line: land layering first and have every later branch add its placement and its leaf entry. If cmp has landed, re-pin the stateful-copy digests for the combined `std.oak`, `bytes.oak` and `BytesExtracted.lean` and keep `order` in `bytesFlatName`. If strconv has landed, join the `deps` lists and regenerate `StringsExtracted.lean`. |
+| cmp | Repair `TestJsonCodecLowering`, which this branch breaks on its own (section 4); the branch's targeted tests did not include it. If layering has landed, re-pin the stateful-copy digests for the combined texts (the values in `d3cb4741` are the ones for layering plus cmp) and extend the note's rationale; place `cmp` in the guard and in `foundationLeaves`. Consider stating the `bv_decide` trust base in `84-cmp.md` as `74-bits.md` does. The `compare` capture of section 5 is this branch's own. |
 | bits | If layering has landed, place `bits` in the guard and in `foundationLeaves`, and drop `deps: bytes` from the `endian` extraction entry when resolving. Chapter 74 is its number. |
 | strconv | Renumber its chapter to 73 (`f501b708` lists the nine files). If layering has landed: join `deps` to `bytes, strconv, unicode, utf8`, order the flat prelude `flattenUtf8` then `flattenStrconv`, regenerate `StringsExtracted.lean` with the generator, and place `strconv` in the guard and in `foundationLeaves`. |
 | atomic | If layering has landed, place `atomic` in the guard and in `foundationLeaves`. Its two native tests fail on current upstream until the compare-exchange lowering regression is fixed, or until `atomic.oak` binds `umax32(seen, value)` to a local before the compare-exchange; the first is the right fix. |
@@ -274,6 +308,8 @@ of section 4 then fold into the branch that makes each one necessary.
 ## 9. Not done
 
 - The benchmarks were not rerun on the combined tree.
-- The whole Go suite: see the report that accompanies this branch; it was
-  started after this note was written.
-- The upstream regressions of sections 5 and 7 were not fixed.
+- The whole Go suite was run once, before the last two repairs, and not
+  again.
+- The upstream regressions of sections 5 and 7 were not fixed, and neither
+  was the `// @source:` misattribution of section 4.
+- A cold `lake build` was not measured; both builds reused a seeded cache.
