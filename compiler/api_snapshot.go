@@ -488,13 +488,13 @@ func canonicalCheckedType(typ typechecker.Type) string {
 	case *typechecker.AnyType:
 		return "any"
 	case *typechecker.ADTType:
-		return value.Name
+		return modules.DemangleText(value.Name)
 	case *typechecker.NarrowedADTVariantType:
 		args := make([]string, 0, len(value.TypeArgs))
 		for _, arg := range value.TypeArgs {
 			args = append(args, canonicalCheckedType(arg))
 		}
-		application := value.ADTName
+		application := modules.DemangleText(value.ADTName)
 		if len(args) != 0 {
 			application += "[" + strings.Join(args, ",") + "]"
 		}
@@ -522,7 +522,7 @@ func canonicalCheckedType(typ typechecker.Type) string {
 		}
 		return "record{" + strings.Join(fields, ",") + row + "}"
 	case *typechecker.InterfaceType:
-		return value.Name
+		return modules.DemangleText(value.Name)
 	case *typechecker.UnionType:
 		return canonicalTypeSet("|", value.Types)
 	case *typechecker.IntersectionType:
@@ -551,7 +551,7 @@ func canonicalCheckedType(typ typechecker.Type) string {
 		for _, arg := range value.TypeArgs {
 			args = append(args, canonicalCheckedType(arg))
 		}
-		return value.Name + "[" + strings.Join(args, ",") + "]"
+		return modules.DemangleText(value.Name) + "[" + strings.Join(args, ",") + "]"
 	case *typechecker.TypeVar:
 		if value.Name != "" {
 			return value.Name
