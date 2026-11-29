@@ -48,9 +48,9 @@ valid result, and the model's join.
 
 Validity is stated here as propositions (`GSetValid`, `LwwValid`,
 `DotsValid`) that say what `gset_valid`, `lwwset_valid` and `dots_valid`
-check; the extracted checkers themselves are not related to them here.
-`DotsValid` leaves out the one clause of `dots_valid` no law needs (every
-entry's dot is in the context). The four packing facts about dots are
+check; `CrdtMutatorRefinement.lean` proves that the extracted checkers
+decide them. `DotsValid` leaves out the one clause of `dots_valid` no law
+needs (every entry's dot is in the context); that file adds it. The four packing facts about dots are
 closed by `bv_decide`.
 -/
 
