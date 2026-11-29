@@ -1083,8 +1083,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the shape of the deltas the entry mutators return, for every input and
   fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
   `dots_assign` turns a state `dots_valid` accepts into one it refuses.
-  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
-  and `dots_apply_delta` to the model, and the bounded counter's invariant
+  `Oak/Stdlib/CrdtDotsAssignRefinement.lean` adds `dots_assign_spec` —
+  for a range `lo <= hi <= count` inside the storage, span lengths below
+  `2^32` and fuel above `count + 1`, every outcome of `dots_assign`: the
+  three errors with nothing written, or `Ok` with the delta, the live
+  entries `old[0, lo) ++ [entry] ++ old[hi, count)`, the storage past them
+  untouched, the vector word advanced and the removed entries recorded —
+  by induction over the recording loop, `dots_shift_up` and both paths of
+  `dots_shift_down`; and `dots_assign_refines` — on a state `dots_valid`
+  accepts, with the callers' sort guarantee, a range holding exactly the
+  entries a predicate drops and a cloud without a dot of the actor, the
+  state after satisfies `DotsChecked` and denotes `DotStore.assign`
+  (`assignState_checked`, `assignState_refines`, `nextDot_fresh`); the
+  fields of the new dot (`pack_next_fields`) are a `bv_decide` fact.
+  Not over the extraction: the refinement of `dots_clear`
+  and `dots_apply_delta` to the model, the public wrappers of
+  `dots_assign`, and the bounded counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,

@@ -687,8 +687,38 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    state is accepted by `dots_valid` before the call and refused after
    it (the cloud dot is now adjacent to the vector). A replica that
    assigns only under its own actor holds no cloud dot of that actor, so
-   it does not reach this state; the precondition is the caller's. The
-   refinement of the entry mutators (`dots_assign`, `dots_clear`) and of
+   it does not reach this state; the precondition is the caller's.
+   **`dots_assign` refines the model** (`CrdtDotsAssignRefinement.lean`).
+   `dots_assign_spec` states every outcome, for a range
+   `lo <= hi <= count` inside the storage, span lengths below `2^32` and
+   fuel above `count + 1`: `Err(.ActorOutOfRange)` when the actor is
+   outside the vector or not below `DOT_ACTOR_LIMIT`, otherwise
+   `Err(.Overflow)` when its vector word is not below `DOT_SEQ_MAX`,
+   otherwise `Err(.Full)` when nothing is removed and the store is full or
+   `record` is set and `dead` is shorter than the range (`AssignFull`),
+   each with the entries, the vector and `dead` unchanged; otherwise `Ok`
+   with the delta (the entry `(key, nextDot)`, the count
+   `count + 1 - (hi - lo)`), the live entries being the old ones below
+   `lo`, the new entry and the old ones from `hi` on, the storage past
+   them untouched, the actor's vector word advanced by one, and `dead`
+   holding the removed entries at its front when `record` is set and
+   unchanged otherwise. The proof covers the recording loop,
+   `dots_shift_up` and both paths of `dots_shift_down`.
+   `dots_assign_refines` adds, for a state that satisfies everything
+   `dots_valid` checks (`DotsChecked`), an actor in the vector with a
+   sequence number left, room, a new entry that sorts above the entries
+   below `lo` and below those from `hi` on (the callers' guarantee), a
+   range `[lo, hi)` holding exactly the live entries whose key satisfies
+   a predicate `drop`, and a cloud without a dot of `actor`: the call
+   returns `Ok`, the state it leaves satisfies `DotsChecked` again
+   (`assignState_checked`), denotes `DotStore.assign` of the state before
+   under `drop`, the key and the new dot (`assignState_refines`), and the
+   new dot was not in the context before (`nextDot_fresh`, from validity
+   alone). `assignState_checked` uses less than the caller's precondition
+   about the cloud: only that it does not hold the dot after the new one,
+   the situation of `dots_assign_not_compact`. The public wrappers that
+   compute `lo` and `hi` and call `dots_assign` are not covered. The
+   refinement of `dots_clear` and of
    `dots_apply_delta` to the model is not proved: they are
    related to them by the differential tests (compiled package against
    the Go model of these definitions) and the faithfulness test
@@ -748,9 +778,10 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of the dot store's entry mutators
-(`dots_assign`, `dots_clear`) and of `dots_apply_delta` to the
-models — including that `dots_apply_delta` establishes the two
+Not proved: the refinement of `dots_clear` and of `dots_apply_delta` to the
+models, and that the public wrappers of `dots_assign` (`awset_add`,
+`rwset_add`, `mvreg_write`, `ormap_put` and the rest) pass it a range and
+a key that meet the hypotheses of `dots_assign_refines` — including that `dots_apply_delta` establishes the two
 preconditions of `ctx_add` (an actor inside the vector, room in the
 cloud) before each of its two calls, which are the only calls of
 `ctx_add` in the package — and so the delta-mutator law for the types built on them; the

@@ -27,8 +27,9 @@ input, by induction over the fuel of each extracted loop.
   kernel-checked instance): on the valid state with `vv = [0]` and the
   cloud dot `(0, 2)` it succeeds and leaves a state `dots_valid` refuses.
 
-Not here: the refinement of `dots_assign`, `dots_clear` and
-`dots_apply_delta` to the model.
+Not here: the refinement of `dots_assign` to the model
+(`CrdtDotsAssignRefinement.lean`), and that of `dots_clear` and
+`dots_apply_delta`.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsMutatorRefinement
