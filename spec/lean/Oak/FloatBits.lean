@@ -83,4 +83,39 @@ theorem max_commutative (x y : BitVec 32) (hx : isNaN x = false) (hy : isNaN y =
 theorem min_is_operand (x y : BitVec 32) : fmin x y = x ∨ fmin x y = y := by bits_decide
 theorem min_orders_zeros : fmin 0 signMask = signMask := by bits_decide
 
+/-- The order circuit in `float_condition`, before masking unordered inputs. -/
+abbrev circuitLess {w : Nat} (mag : BitVec w) (x y : BitVec w) : Bool :=
+  let eq := x == y || (x ||| y) &&& mag == 0
+  !eq && (BitVec.ult x y ^^ (x.msb || y.msb))
+
+/-- Reference strict order on sign-magnitude numbers, with both zeros equal. -/
+abbrev magnitudeLess {w : Nat} (mag : BitVec w) (x y : BitVec w) : Bool :=
+  !((x ||| y) &&& mag == 0) &&
+    ((x.msb && !y.msb) ||
+     (x.msb && y.msb && BitVec.ult (y &&& mag) (x &&& mag)) ||
+     (!x.msb && !y.msb && BitVec.ult (x &&& mag) (y &&& mag)))
+
+/-- For ordered inputs these identities also justify greater-than and
+greater-or-equal as the complements of the two forward relations.
+The solver masks unordered inputs after constructing those complements. -/
+abbrev circuitOrderAgrees {w : Nat} (mag : BitVec w) (x y : BitVec w) : Prop :=
+  let eq := x == y || (x ||| y) &&& mag == 0
+  let lt := circuitLess mag x y
+  lt = magnitudeLess mag x y ∧
+    (!(lt || eq)) = magnitudeLess mag y x ∧
+    (!lt) = (magnitudeLess mag y x || eq)
+
+theorem circuit_order32 (x y : BitVec 32) : circuitOrderAgrees magMask x y := by
+  unfold circuitOrderAgrees circuitLess magnitudeLess magMask
+  bv_decide
+
+theorem circuit_order64 (x y : BitVec 64) : circuitOrderAgrees 0x7FFFFFFFFFFFFFFF#64 x y := by
+  unfold circuitOrderAgrees circuitLess magnitudeLess
+  bv_decide
+
+theorem circuit_lt32 (x y : BitVec 32) :
+    (!isNaN x && !isNaN y && circuitLess magMask x y) = flt x y := by
+  unfold circuitLess
+  bits_decide
+
 end Oak.FloatBits

@@ -1133,7 +1133,15 @@ divides by an unsigned constant power of two as a shift or a mask, and by
 any other divisor through the uninterpreted quotient `udiv`/`sdiv` with the
 remainder `a - (a / b) * b` (`94-assembler.md` §8; `20-types.md` §11.1: a
 zero divisor traps — a recorded obligation under the theorem decider, the
-machine's own guard under the asm verifier). Floating-point
+machine's own guard under the asm verifier).
+
+The Oak solver represents an IEEE comparison as one term over the two
+binary32 or binary64 patterns. Both decision engines test for NaN and
+identify the two signed zeros before applying the sign-magnitude order.
+The witness evaluator uses concrete IEEE comparisons at the operand
+precision. `Oak.FloatBits` checks the order formulas for both widths.
+
+Floating-point
 arithmetic, sqrt, fma, and the conversions lower to *uninterpreted*
 operation terms (`asm/floats_ops.go`, `94-assembler.md` §8): a theorem
 whose two sides apply the same IEEE operations to the same operands in the

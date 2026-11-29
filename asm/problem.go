@@ -10,8 +10,9 @@ import "github.com/SCKelemen/oak/ast"
 // each (kind, op, width, a, b, c, value low, value high), the roots (the
 // trap obligations first, the claim last), and the select slots'
 // variables. The kinds: 0 a parameter (a = leaf), 1 a constant, 2 a
-// binary operation (op in problemBinaryOps), 3 a comparison (op = flags
-// kind * 16 + condition code), 4 a conditional (c, a, b), 5 an element
+// binary operation (op in problemBinaryOps), 3 a comparison (integer flags
+// kind * 16 + condition code, or 48..53 for IEEE eq, ne, lt, le, gt, ge
+// on two binary32 or two binary64 patterns), 4 a conditional (c, a, b), 5 an element
 // read of a span (op = the span, a = the index), 6 a floating-point
 // operation (op in problemFloatOps; a, b, c the operands, NONE past the
 // arity), 7 a bounded quantifier (op 0 forall, 1 exists; a the body, b
