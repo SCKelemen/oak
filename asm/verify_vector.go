@@ -28,6 +28,33 @@ import (
 type vecValue struct {
 	bits  int
 	lanes []*term
+	// The population count of a general-register word goes through the
+	// vector file as `fmov`, `cnt`, `addv`, `umov`. Lane by lane that is a
+	// sum of eight byte counts, which is the word's `cnt` term but not the
+	// same term, so a body that holds the sequence beside a multiply met
+	// its Oak body only at the bit level, past the diagrams' budget. These
+	// three facts about the value let the last move spell the count as the
+	// Oak side does (popcountOfWord). Each is set by the one instruction
+	// that establishes it and belongs to this value alone: any other
+	// writer builds a value without them.
+	//
+	// scalar: the register is this 32- or 64-bit word in its low bits and
+	// zero above (`fmov sD, wN` / `fmov dD, xN`).
+	// byteCounts: the low eight byte lanes are the population counts of
+	// this word's bytes, zero-extended, and the high half is zero (`cnt
+	// vD.8b, vN.8b` of a scalar value).
+	// popcount: the low byte lane is this term, the population count of
+	// the word, and the rest is zero (`addv bD, vN.8b` of byte counts).
+	scalar, byteCounts, popcount *term
+}
+
+// popcountOfWord is the sum of a word's eight byte counts as one term: the
+// counts of the bytes of a 32- or 64-bit word, the word zero-extended to 64
+// bits, add to at most 64, so the 8-bit sum `addv` forms wraps nowhere and
+// is `cnt` of the word. TestPopcountOfWordIsTheLaneSum decides the equality
+// with the lane-by-lane term at both widths.
+func popcountOfWord(word *term) *term {
+	return binaryTerm("cnt", word, constTerm(0, word.width))
 }
 
 // vecBits is the register's size in bits.
@@ -748,7 +775,11 @@ func (x *pathExecutor) stepVector(instr Instruction, state *symbolicState) (stri
 		if !okL {
 			return "unbound vector register read", false
 		}
-		state.writeVec(d.Num, vecFromLow(laneReduce(instr.Mnemonic, lanes)))
+		reduced := vecFromLow(laneReduce(instr.Mnemonic, lanes))
+		if source, _ := state.readVec(n.Num); instr.Mnemonic == "addv" && n.Vec == "8b" && source.byteCounts != nil {
+			reduced.popcount = popcountOfWord(source.byteCounts)
+		}
+		state.writeVec(d.Num, reduced)
 		return "", true
 	case "cnt":
 		d, okD := reg(0)
@@ -764,7 +795,13 @@ func (x *pathExecutor) stepVector(instr Instruction, state *symbolicState) (stri
 		for k := range out {
 			out[k] = binaryTerm("cnt", lanes[k], constTerm(0, 8))
 		}
+		source, _ := state.readVec(n.Num)
 		state.writeLanes(d, out, 8)
+		if d.Vec == "8b" && source.scalar != nil {
+			counted, _ := state.readVec(d.Num)
+			counted.byteCounts = source.scalar
+			state.writeVec(d.Num, counted)
+		}
 		return "", true
 	case "umov", "smov":
 		// umov wD, vN.b[k]: the lane into the general register.
@@ -776,6 +813,19 @@ func (x *pathExecutor) stepVector(instr Instruction, state *symbolicState) (stri
 		lane, ok := state.readVecView(n)
 		if !ok {
 			return "unbound vector register read", false
+		}
+		if source, _ := state.readVec(n.Num); instr.Mnemonic == "umov" && n.Vec == "b" && n.Lane == 0 && source.popcount != nil {
+			// The low byte lane is a word's population count. It is at
+			// most 64, so the whole register is the count: a 64-bit count
+			// is written as it is even through the W view (whose write
+			// zeroes bits that are zero already), and a 32-bit one widens
+			// with zeros.
+			count := source.popcount
+			if d.Class == ClassX && count.width < 64 {
+				count = zeroExtend(count, 64)
+			}
+			state.write(d, count)
+			return "", true
 		}
 		if instr.Mnemonic == "smov" {
 			state.write(d, extendTerm(lane, lane.width, widthOf(d.Class), true))
@@ -796,7 +846,10 @@ func (x *pathExecutor) stepVector(instr Instruction, state *symbolicState) (stri
 			if !ok {
 				return "unbound register read", false
 			}
-			state.writeVec(d.Num, vecFromLow(narrowLane(value, 8*laneBytes(d.Vec))))
+			word := narrowLane(value, 8*laneBytes(d.Vec))
+			moved := vecFromLow(word)
+			moved.scalar = truncate(value, 8*laneBytes(d.Vec))
+			state.writeVec(d.Num, moved)
 			return "", true
 		case (d.Class == ClassW || d.Class == ClassX) && n.Class == ClassV && n.Lane < 0 && (n.Vec == "d" || n.Vec == "s"):
 			lane, ok := state.readVecView(n)
