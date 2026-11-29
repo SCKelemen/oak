@@ -569,6 +569,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerLiterals(tree); err != nil {
 			return nil, err
 		}
+		// Concurrent tests (compiler/concurrent.go) become one function per
+		// setup, thread and check block.
+		lowerConcurrent(tree)
 		// Declared layout claims (compiler/layout_claims.go): a record that
 		// says struct(no_padding) is measured now, so the diagnostic names
 		// the padded field instead of the backend failing closed.

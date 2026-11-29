@@ -519,7 +519,8 @@ static inline u8x16 oak_simd_load_u8x16( oak_view_u8 v, u32 off ) {
 #elif defined(__riscv) && defined(__riscv_vector) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)
   __riscv_vse8_v_u8m1(r.lanes, __riscv_vle8_v_u8m1(v.base + off, 16), 16);
 #else
-  for (int i = 0; i < 16; i++) { r.lanes[i] = v.base[off + (u32)i]; }
+  const u8 *block = v.base + off;
+  for (int i = 0; i < 16; i++) { r.lanes[i] = block[i]; }
 #endif
   return r;
 }
@@ -530,7 +531,8 @@ static inline u8x16 oak_simd_load_u8x16_proven( oak_view_u8 v, u32 off ) {
 #elif defined(__riscv) && defined(__riscv_vector) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)
   __riscv_vse8_v_u8m1(r.lanes, __riscv_vle8_v_u8m1(v.base + off, 16), 16);
 #else
-  for (int i = 0; i < 16; i++) { r.lanes[i] = v.base[off + (u32)i]; }
+  const u8 *block = v.base + off;
+  for (int i = 0; i < 16; i++) { r.lanes[i] = block[i]; }
 #endif
   return r;
 }

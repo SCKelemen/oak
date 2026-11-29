@@ -31,3 +31,46 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// TestLeanProjectionRefusesTrappingViewAndCallbackTheorems holds the Lean
+// rung to prove-engine F3: theorems whose bodies trap on unchecked view
+// indexing, zero division, shift counts, or higher-order trapping callbacks
+// must never be awarded `proved` through the totalized Lean projection.
+func TestLeanProjectionRefusesTrappingViewAndCallbackTheorems(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f3.oak")
+	const source = `
+div0: (x: u8): u8 = x / u8(0)
+add1: (x: u8): u8 = x + u8(1)
+apply_cb: (f: (u8) -> u8, x: u8): u8 = f(x)
+
+idx_div: theorem (xs: []u8, d: u8) { xs[u32(0)] / d <= xs[u32(0)] }
+shift_view: theorem (xs: []u8, n: u8) { (xs[u32(0)] >> n) <= xs[u32(0)] }
+len_div: theorem (xs: []u8) { u32(1000) / len(xs) <= u32(1000) }
+cb_div: theorem (xs: []u8, x: u8) { apply_cb(div0, x) == u8(0) }
+cb_pure: theorem (xs: []u8, x: u8) { apply_cb(add1, x) == x + u8(1) }
+
+main: (): i32 = 0
+`
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := oak(t, "prove", "--solver", "go", "--cross", "none", "--lean", filepath.Join(dir, "Theorems.lean"), "--check", "--lean-binary", leanBinary(t), path)
+	if code != 1 {
+		t.Fatalf("status %d, want 1:\n%s", code, out)
+	}
+	for _, mustStayOpen := range []string{"idx_div", "shift_view", "len_div", "cb_div"} {
+		if strings.Contains(out, "proved    "+mustStayOpen+":") {
+			t.Errorf("SOUNDNESS VIOLATION: trapping theorem %s was awarded proved:\n%s", mustStayOpen, out)
+		}
+		if !strings.Contains(out, "open      "+mustStayOpen+":") {
+			t.Errorf("%s should stay open:\n%s", mustStayOpen, out)
+		}
+	}
+	if !strings.Contains(out, "source totality for division or remainder") {
+		t.Errorf("expected division totality note in:\n%s", out)
+	}
+	if !strings.Contains(out, "proved    cb_pure:") {
+		t.Errorf("pure higher-order theorem cb_pure should be proved by Lean:\n%s", out)
+	}
+}

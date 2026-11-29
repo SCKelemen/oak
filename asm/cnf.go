@@ -261,7 +261,8 @@ func ExportCNF(sig *ast.FunctionStatement, functions map[string]*ast.FunctionSta
 	if undecided != nil {
 		return CNF{}, undecided.Message, false
 	}
-	return exportTermCNF("oak prove: "+sig.Name.Value, lowered.names, lowered.widths, lowered.claim, lowered.traps)
+	simplified := simplifyLowered(lowered)
+	return exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
 }
 
 // exportTermCNF is the one clause authority shared by theorem and native

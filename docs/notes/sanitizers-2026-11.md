@@ -193,8 +193,12 @@ acquire (CS-12).
    - A bounded spin loses the schedules where the spinner runs while
      another thread could.
 
+   `oak test` runs them as concurrent tests, `Name: concurrent { setup {
+   ... } thread { ... } thread { ... } check { ... } }`
+   (`docs/spec/110-testing.md`, "Concurrent tests"). The compiler turns
+   each block into a function before checking.
+
    Next steps:
-   - an `oak test` form for thread tests;
    - reads-from exploration;
    - partial-order reduction;
    - checked certificates for `Never` verdicts (CS-10).

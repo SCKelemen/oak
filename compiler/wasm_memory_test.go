@@ -471,3 +471,33 @@ func TestWasmStorageRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmBytesFindLast(t *testing.T) {
+	const source = `package main
+import("bytes")
+pub last: (data: []u8, target: u8): u32 =
+  bytes.find_last(data, target) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub mask: (dst: [*]u8, src: []u8, target: u8): () =
+  simd.store_u8x16(dst, u32(0), simd.eq_u8x16(simd.load_u8x16(src, u32(0)), simd.splat_u8x16(target)))
+main: (): i32 = 0
+`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/reverse\n", "main.oak": source})
+	runStorageCompilation(t, New().WithPackageDir(dir), `
+const mem = new Uint8Array(e.memory.buffer);
+const src = mem.subarray(base + 33, base + 130);
+src.set(Array.from(src, (_, i) => (17 * i) % 31));
+for (let off = 0; off < 16; off++) {
+  for (let end = off; end <= src.length; end++) {
+    const part = src.subarray(off, end);
+    for (const needle of [0, 7, 30, 255]) {
+      if (e.last(src.byteOffset + off, part.length, needle) !== part.lastIndexOf(needle) + 1)
+        throw Error("reverse search at " + [off, end, needle]);
+    }
+  }
+}
+for (let i = 0; i < 16; i++) src[i] = i % 3 ? 0x80 : 0xff;
+e.mask(base, 16, src.byteOffset, 16, 255);
+for (let i = 0; i < 16; i++)
+  if (mem[base+i] !== (i % 3 ? 0 : 255)) throw Error("equality mask lane " + i);
+`)
+}

@@ -71,6 +71,7 @@ func NewCommand() *clix.Command {
 	str(&cfg.Replay, "replay", "replay one saved artifact against its exact build")
 	str(&cfg.Cover, "cover", "required class sample counts, e.g. 10:5,20:1 (per selected generated test)")
 	integer(&cfg.Workers, "workers", defaults.Workers, "concurrent case executions (1..64); results are identical for every value")
+	integer(&cfg.Preemptions, "preemptions", defaults.Preemptions, "concurrent tests: how many times a schedule may switch away from a thread that could continue")
 	str(&cfg.Campaign, "campaign", "directory of resumable campaign state per test; rerun with a larger --runs to continue")
 	boolean(&cfg.JSON, "json", false, "emit one JSON result per test")
 	boolean(&cfg.List, "list", false, "list matching tests, and the theorems of the test files, without compilation")

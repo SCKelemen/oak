@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Reverse byte search, 2026-11-29
+
+Each benchmark searches approximately 4 MiB of resident records for a
+varying byte. A repeating four-record cycle puts the target at the end, in
+the middle, at the beginning, or leaves it absent. The odd widths vary the
+starting alignment. Each backend checksums the returned position.
+
+| Record width | Oak `bytes.find_last` | Go `bytes.LastIndexByte` | Scalar C loop |
+| --- | ---: | ---: | ---: |
+| 17 bytes | 2.12 ns | 5.21 ns | 3.81 ns |
+| 1,025 bytes | 19.55 ns | 242.72 ns | 259.53 ns |
+
+Timings are median nanoseconds per lookup over 31 runs on a shared Apple M5
+Max with Apple Clang 21 at `-O2` and Go 1.27.3. The C reference walks one
+byte at a time. All three implementations produced the same checksum.
+[Raw samples, checksums and build revision](bytes-find-last-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bytes/ --samples 31 --output /tmp/bytes.json`.
+
 ## Protobuf repeated byte fields, 2026-11-29
 
 Each traversal reads 262,144 matching elements in a resident 1,179,648-byte
@@ -1109,6 +1128,39 @@ What the shape says:
   the skip, gave the same ordering: unconditional 33 to 86 against skipping
   24 to 50 on new keys, and 75 against 382 on present keys at twelve
   threads.
+
+## Shared version 7 generator, thread scaling
+
+`sh benchmarks/stdlib/uuid_shared/run.sh` (Apple M4 Max, 12 performance and
+4 efficiency cores, Apple clang `-O2`): values per second over all threads,
+best of five samples of 2,000,000 values per thread at a fixed clock
+reading. **The machine was heavily loaded** (load average about 350 from
+other jobs), so read the shape, not the absolute rates.
+
+| Threads | `shared_v7` Oak | `mutex_v7_monotonic` Oak | `owned_v7_monotonic` Oak | `shared_v7` Go | mutex Go | owned Go |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 288 M/s | 184 M/s | 185 M/s | 131 M/s | 111 M/s | 136 M/s |
+| 2 | 235 M/s | 157 M/s | 322 M/s | 110 M/s | 45 M/s | 242 M/s |
+| 4 | 85 M/s | 103 M/s | 697 M/s | 69 M/s | 27 M/s | 185 M/s |
+| 8 | 72 M/s | 63 M/s | 1,162 M/s | 48 M/s | 17 M/s | 287 M/s |
+| 12 | 69 M/s | 63 M/s | 1,309 M/s | 49 M/s | 15 M/s | 330 M/s |
+
+- One shared word does not scale, and is not meant to: every value is one
+  successful compare-exchange on the same cache line, so total throughput
+  falls from about 290 M/s on one thread to about 70 M/s on eight or
+  twelve. It stays above the 65.5 M/s at which the 16-bit counter starts
+  borrowing from the next millisecond.
+- Uncontended, the shared generator is faster than `uuid_v7_monotonic`
+  (288 against 184 M/s) because it draws one random word, not two, and has
+  no record to load and store.
+- Against one generator under a mutex it is ahead at 1, 2, 8 and 12
+  threads and behind at 4 in this run (85 against 103 M/s); under this load
+  that difference is not established either way. What the shared form buys
+  over the mutex is that no thread ever waits on a descheduled lock holder,
+  not a higher rate.
+- A generator per thread scales with the cores (about 7 times at 12
+  threads). When per-thread order is enough, that is the one to use; the
+  shared generator is for one totally ordered stream of identifiers.
 
 ## Hot spots, in the order they are worth pursuing
 
