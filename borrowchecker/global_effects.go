@@ -29,7 +29,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				bc.ownerStates[node.Name.Value] = Free
 			}
 		case *ast.FunctionStatement:
-			functions[node.Name.Value] = node
+			functions[typechecker.CallableBindingName(node)] = node
 		}
 	}
 	if len(bc.globalOwners) == 0 {
@@ -41,11 +41,12 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		bc.globalAccesses[name] = accesses
 		calls[name] = callees
 		var walk func(ast.Node)
+		var masked map[string]int
 		mark := func(expr ast.Expression) {
 			for {
 				switch value := expr.(type) {
 				case *ast.Identifier:
-					if bc.globalOwners[value.Value] {
+					if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 						accesses[value.Value] = true
 					}
 					return
@@ -61,7 +62,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		walk = func(node ast.Node) {
 			switch value := node.(type) {
 			case *ast.Identifier:
-				if bc.globalOwners[value.Value] {
+				if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 					if _, recorded := accesses[value.Value]; !recorded {
 						accesses[value.Value] = false
 					}
@@ -89,13 +90,17 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				walk(value.Target)
 				walk(value.Value)
 			case *ast.InvocationExpression:
-				if id, ok := value.Function.(*ast.Identifier); ok {
+				if value.ResolvedMethod != "" {
+					callees[value.ResolvedMethod] = true
+					walk(value.Function)
+				} else if id, ok := value.Function.(*ast.Identifier); ok {
 					callees[id.Value] = true
 					if id.Value == "span" && len(value.Arguments) == 1 {
 						mark(value.Arguments[0])
 					}
 				} else if env.CheckedSIMDOperation(value) == "" {
 					callees["$indirect"] = true
+					walk(value.Function)
 				}
 				for _, arg := range value.Arguments {
 					walk(arg)
@@ -124,6 +129,17 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				}
 			case *ast.VariantExpression:
 				walk(value.Payload)
+			case *ast.QuantifierExpression:
+				if masked == nil {
+					masked = make(map[string]int)
+				}
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]++
+				}
+				walk(value.Body)
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]--
+				}
 			case *ast.MatchExpression:
 				walk(value.Scrutinee)
 				for _, arm := range value.Arms {
@@ -239,10 +255,14 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 		return
 	}
 	effects := bc.globalOwners
-	if name, ok := call.Function.(*ast.Identifier); ok {
-		if known, exists := bc.globalAccesses[name.Value]; exists {
+	callee := call.ResolvedMethod
+	if id, direct := call.Function.(*ast.Identifier); direct {
+		callee = id.Value
+	}
+	if callee != "" {
+		if known, exists := bc.globalAccesses[callee]; exists {
 			effects = known
-		} else if pureBorrowBuiltin(name.Value) {
+		} else if pureBorrowBuiltin(callee) {
 			return
 		}
 	}
@@ -251,7 +271,7 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	var names []string
 	for owner, write := range effects {
 		state := bc.ownerStates[owner]
-		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] {
+		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] != nil {
 			names = append(names, owner)
 		}
 	}

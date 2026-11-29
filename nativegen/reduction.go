@@ -56,6 +56,17 @@ func unrollReductions(fn *ast.FunctionStatement, body ast.Expression) (ast.Expre
 	if !isBlock || block.Block == nil {
 		return body, false
 	}
+	// A successful rewrite must contain a loop. Avoid cloning and
+	// classifying an entire straight-line function on each uncached call.
+	hasLoop := false
+	walk(body, func(node ast.Node) {
+		if _, ok := node.(*ast.WhileStatement); ok {
+			hasLoop = true
+		}
+	})
+	if !hasLoop {
+		return body, false
+	}
 	types := declaredScalarTypes(block.Block.Statements)
 	changed := false
 	var rewrite func(stmts []ast.Statement) []ast.Statement

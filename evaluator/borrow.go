@@ -21,7 +21,7 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			operand = prefix.Right
 		}
 		owner := Eval(operand, env)
-		if isError(owner) {
+		if isAbrupt(owner) {
 			return owner, true
 		}
 		array, isArray := owner.(*object.Array)
@@ -38,7 +38,7 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("view_as expects one view of records"), true
 		}
 		source := Eval(args[0], env)
-		if isError(source) {
+		if isAbrupt(source) {
 			return source, true
 		}
 		view, isView := source.(*object.View)
@@ -68,7 +68,7 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("subslice expects (view, start, len)"), true
 		}
 		source := Eval(args[0], env)
-		if isError(source) {
+		if isAbrupt(source) {
 			return source, true
 		}
 		view, isView := source.(*object.View)
@@ -76,11 +76,11 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 			return newError("subslice requires a view or span, got %s", source.Type()), true
 		}
 		startObj := Eval(args[1], env)
-		if isError(startObj) {
+		if isAbrupt(startObj) {
 			return startObj, true
 		}
 		countObj := Eval(args[2], env)
-		if isError(countObj) {
+		if isAbrupt(countObj) {
 			return countObj, true
 		}
 		start, okS := startObj.(*object.Integer)
@@ -140,7 +140,7 @@ func (w window) bytes() ([]byte, bool) {
 // array's slice is writable).
 func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) object.Object {
 	source := Eval(expr.Seq, env)
-	if isError(source) {
+	if isAbrupt(source) {
 		return source
 	}
 	var array *object.Array
@@ -157,7 +157,7 @@ func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) obj
 	lo, hi := int64(0), int64(length)
 	if expr.Low != nil {
 		value := Eval(expr.Low, env)
-		if isError(value) {
+		if isAbrupt(value) {
 			return value
 		}
 		integer, ok := value.(*object.Integer)
@@ -168,7 +168,7 @@ func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) obj
 	}
 	if expr.High != nil {
 		value := Eval(expr.High, env)
-		if isError(value) {
+		if isAbrupt(value) {
 			return value
 		}
 		integer, ok := value.(*object.Integer)

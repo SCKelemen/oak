@@ -102,7 +102,7 @@ For the eager comparison, pass `--no-liftoff --no-wasm-lazy-compilation` to Node
 
 ## Circular watch replacement
 
-Each clause resumes its next watch search just past its previous replacement.
+For inputs containing a clause with at least four distinct literals, each clause resumes its next watch search just past its previous replacement. With only unit, binary and ternary input clauses, every original clause has at most one replacement candidate. The solver uses stable first-fit order for their learned clauses as well. This preserves the checked certificate for `vector_under_literal_bound` within its 644,200-conflict budget.
 The cursor reuses the clause remapping word between compactions. Changing
 watch order can change the search path. For each build the harness checks its
 model against the input clauses or validates its LRAT proof, then requires

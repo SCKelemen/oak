@@ -413,6 +413,9 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 	if !isOp || op != "store" {
 		return false, "", false
 	}
+	if lo.quantifierTrap != nil {
+		return true, "a memory store in a quantifier body", false
+	}
 	if len(call.Arguments) != 3 {
 		return true, fmt.Sprintf("simd.%s with %d operands", member, len(call.Arguments)), false
 	}
@@ -421,6 +424,10 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 	// array, or a loop-carried one's leaves), and a span's elements join
 	// the iteration's write log under the path, as assignIndexed appends
 	// them (the coupling proof compares the two sides' stores).
+	index, reason, okIndex := lo.lower(call.Arguments[1], 32)
+	if !okIndex {
+		return true, reason, false
+	}
 	bits := laneWidth(shape)
 	lanes, reason, okLanes := lo.vectorLanes(call.Arguments[2], shape)
 	if !okLanes {
@@ -433,8 +440,8 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 			if local.agg.typ.kind != oakArray || local.agg.typ.elem.width != bits {
 				return true, fmt.Sprintf("a vector store into %s (not an array of %s)", name, shape.ElemName), false
 			}
-			offset, isConst := lo.constantIndexValue(call.Arguments[1])
-			if !isConst || offset < 0 || offset+int64(shape.Lanes) > local.agg.typ.length {
+			offset := int64(index.value)
+			if index.kind != termConst || offset < 0 || offset+int64(shape.Lanes) > local.agg.typ.length {
 				return true, "a vector store into an owned array at an index that is not a constant inside it", false
 			}
 			// Under a conditional the arm runs on a snapshot of the locals
@@ -459,10 +466,6 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 	}
 	if contract.elemWidth != bits {
 		return true, fmt.Sprintf("a vector store of %s lanes over %d-bit elements", shape.ElemName, contract.elemWidth), false
-	}
-	index, reason, okIndex := lo.lower(call.Arguments[1], 32)
-	if !okIndex {
-		return true, reason, false
 	}
 	root := lo.spanRoot(ident.Value)
 	if lo.concrete != nil || lo.trapDomainTracked {
