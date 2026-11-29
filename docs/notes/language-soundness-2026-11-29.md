@@ -281,3 +281,10 @@ generated C and the verified native object. The native verifier's existing
 contract compares results and effects where Oak returns and requires a
 source trap for each machine trap. Checking that the machine also traps
 on every source-trapping input is a stronger obligation.
+
+Stable local store operands also allow the compiler to inline the final
+helper calls in the 256-mask return fixture. Across two independent sets
+of 11 interleaved physical runs the median fell from 3.967 to 3.613 ns/mask
+and from 3.533 to 3.240 ns/mask. All 256 results and effect traces matched.
+The measured driver was C in the mixed ARM64 build. The linked driver
+shrank from 472 to 420 bytes and made no helper calls in this fixture.
