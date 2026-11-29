@@ -375,6 +375,7 @@ import Oak.CNFLayout
 import Oak.CNFAllocation
 import Oak.SolverAllocation
 import Oak.SolverDomain
+import Oak.WitnessEvidence
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary
