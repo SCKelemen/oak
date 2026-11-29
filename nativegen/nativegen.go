@@ -7749,7 +7749,7 @@ func (g *generator) lastWroteW(r int) bool {
 // retargetable names the instructions whose destination may be renamed
 // without changing their meaning: they read their sources only (movk reads
 // its destination, the exclusives write a status).
-var retargetable = map[string]bool{"movi": true, "umin": true, "umax": true, "cmeq": true, "uqsub": true, "ushr": true, "sshr": true, "fmin": true, "fmax": true, "dup": true, "tbl": true, "ext": true, "cnt": true, "fadd": true, "fsub": true, "fmul": true, "fdiv": true, "fneg": true, "fabs": true, "fsqrt": true, "fmov": true, "scvtf": true, "ucvtf": true, "fcvt": true, "add": true, "sub": true, "mul": true, "and": true, "orr": true, "eor": true, "lsl": true, "lsr": true, "asr": true, "udiv": true, "sdiv": true, "msub": true, "madd": true, "mov": true, "movz": true, "mvn": true, "neg": true, "cset": true, "csel": true, "sxtb": true, "sxth": true, "uxtb": true, "uxth": true, "ldr": true, "ldrb": true, "ldrh": true, "ldrsb": true, "ldrsh": true, "ldrsw": true, "clz": true, "rbit": true, "rev": true, "rev16": true, "rev32": true}
+var retargetable = map[string]bool{"movi": true, "umin": true, "umax": true, "cmeq": true, "uqsub": true, "ushr": true, "sshr": true, "fmin": true, "fmax": true, "dup": true, "tbl": true, "ext": true, "cnt": true, "fadd": true, "fsub": true, "fmul": true, "fdiv": true, "fneg": true, "fabs": true, "fsqrt": true, "fmadd": true, "fmov": true, "scvtf": true, "ucvtf": true, "fcvt": true, "add": true, "sub": true, "mul": true, "and": true, "orr": true, "eor": true, "lsl": true, "lsr": true, "asr": true, "udiv": true, "sdiv": true, "msub": true, "madd": true, "mov": true, "movz": true, "mvn": true, "neg": true, "cset": true, "csel": true, "sxtb": true, "sxth": true, "uxtb": true, "uxth": true, "ldr": true, "ldrb": true, "ldrh": true, "ldrsb": true, "ldrsh": true, "ldrsw": true, "clz": true, "rbit": true, "rev": true, "rev16": true, "rev32": true}
 
 // retargetLast rewrites the last emitted instruction's destination from
 // scratch register r to register v, when that instruction is the one that
@@ -8187,12 +8187,20 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 	ident := e.Function.(*ast.Identifier)
 	op := floatIntrinsicOps[ident.Value]
 	var regs []int
-	for _, arg := range e.Arguments {
+	var fixedAddend bool
+	for i, arg := range e.Arguments {
 		argType, err := g.typeOf(arg, &typ)
 		if err != nil {
 			return 0, err
 		}
-		r, err := g.expr(arg, &argType)
+		var r int
+		if i == 2 && argType == typ {
+			// FMADD reads its final operand at the instruction. A resident
+			// addend at the operation's width needs no intervening move.
+			r, fixedAddend, err = g.operand(arg, typ)
+		} else {
+			r, err = g.expr(arg, &argType)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -8216,7 +8224,9 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 		// fma(a, b, c) = a*b + c: fmadd d, a, b, c.
 		g.emit(op, reg(regs[0], typ), reg(regs[0], typ), reg(regs[1], typ), reg(regs[2], typ))
 		g.release(regs[1])
-		g.release(regs[2])
+		if !fixedAddend {
+			g.release(regs[2])
+		}
 		return regs[0], nil
 	}
 	return 0, unsupported("the intrinsic %s with %d operands", ident.Value, len(regs))
