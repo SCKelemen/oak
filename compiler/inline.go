@@ -18,10 +18,13 @@ package compiler
 // the callee never assigns the parameter, so the caller's facts about it
 // apply unchanged; anything else is copied into a typed temporary), and
 // its tail expression takes the call's place. A call in operand position
-// binds the tail to a typed result temporary first. Nothing moves across a
-// short-circuit operator, a match arm, a loop condition, or a function
-// literal, and a helper that writes through a span parameter is inlined
-// only where nothing else in the statement is evaluated.
+// binds the tail to a typed result temporary first. A unit helper whose
+// body ends in a statement has no tail: its statements replace a call that
+// stands as a statement, and a call whose value is read stays a call.
+// Nothing moves across a short-circuit operator, a match arm, a loop
+// condition, or a function literal, and a helper that writes through a
+// span parameter is inlined only where nothing else in the statement is
+// evaluated.
 
 import (
 	"fmt"
@@ -63,6 +66,11 @@ type inlineCandidate struct {
 	mayWriteCaller bool
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
+	// valued: the body ends in an expression, which takes a call's place.
+	// A body that ends in a statement (an assignment, a declaration, an
+	// element write, a nested block, a discard) is a unit helper's, and a
+	// call to it can only be replaced where nothing reads the call.
+	valued bool
 }
 
 type inliner struct {
@@ -201,7 +209,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 			collectDeclaredNames(reflect.ValueOf(fn), scope.declared)
 			collectDeclaredTypes(reflect.ValueOf(fn), scope.types)
 			in.inlineBlock(body.Block, scope)
-			if wrapped && (len(body.Block.Statements) != 1 || body.Block.Statements[0].(*ast.ExpressionStatement).Expression != fn.Body) {
+			if wrapped && !holdsOnly(body.Block, fn.Body) {
 				// An expression body (`f: (...) = expr`) that received hoisted
 				// statements becomes the block it now is; one untouched stays as
 				// written.
@@ -267,6 +275,21 @@ func functionBlock(fn *ast.FunctionStatement) (*ast.BlockExpression, bool) {
 	return &ast.BlockExpression{Token: tok, Block: &ast.BlockStatement{Token: tok, Statements: []ast.Statement{&ast.ExpressionStatement{Token: tok, Expression: fn.Body}}}}, true
 }
 
+// holdsOnly reports whether block is still the wrapping functionBlock gave
+// an expression body: one expression statement holding expr itself. After
+// the pass the block may hold anything a helper's body holds. The call
+// that was the whole body of `caller: (n: i32): () = bump(n)` is replaced
+// by the statements of bump, and a unit helper ends in an assignment, a
+// declaration, an element write or a nested block as readily as in an
+// expression, so the one statement left is asked what it is, not assumed.
+func holdsOnly(block *ast.BlockStatement, expr ast.Expression) bool {
+	if block == nil || len(block.Statements) != 1 {
+		return false
+	}
+	only, isExpression := block.Statements[0].(*ast.ExpressionStatement)
+	return isExpression && only.Expression == expr
+}
+
 // candidate applies the forced-inline rule and the pass's own body
 // restrictions; nil when fn is not inlined.
 func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
@@ -307,6 +330,17 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if !inlinableBody(reflect.ValueOf(body)) {
 		return nil
 	}
+	// A block's value is its trailing expression statement, and a block
+	// that ends in anything else is unit (docs/spec/10-syntax.md section
+	// 2e; typechecker.checkBlockExpressionContext). A helper that declares
+	// a result and ends in a statement is therefore one the checker rejects
+	// where it is declared. It stays a call, so that is the only error:
+	// spliced into `main: (): i32 = twice(2)` it would leave main without
+	// a result as well, an error the program as written does not have.
+	valued := body.Result() != nil
+	if !valued && !unitResultSyntax(fn.ReturnType) {
+		return nil
+	}
 	scalarLocals := true
 	walkSyntax(reflect.ValueOf(body), func(node any) bool {
 		switch n := node.(type) {
@@ -322,7 +356,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if !scalarLocals {
 		return nil
 	}
-	cand := &inlineCandidate{fn: fn, body: body, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
+	cand := &inlineCandidate{fn: fn, body: body, valued: valued, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
 	params := map[string]bool{}
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
@@ -359,6 +393,17 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 func functionTypedSyntax(expr ast.Expression) bool {
 	_, ok := expr.(*ast.FunctionTypeExpression)
 	return ok
+}
+
+// unitResultSyntax reports whether a function's result annotation is the
+// unit type: `()`, or no annotation at all (`log: (n: i32) { ... }`,
+// parser.parseFunctionStatement).
+func unitResultSyntax(expr ast.Expression) bool {
+	if expr == nil {
+		return true
+	}
+	ident, ok := expr.(*ast.Identifier)
+	return ok && ident.Value == "()"
 }
 
 // scalarTypeSyntax reports whether a type expression names a builtin
@@ -433,21 +478,23 @@ func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 }
 
 // inlineStatement returns the statements that replace stmt: the hoisted
-// callee statements followed by the rewritten statement, or nothing when
-// the statement was a unit call whose body has no tail expression.
+// callee statements followed by the rewritten statement, or the callee's
+// statements alone when the statement was a call to a unit helper whose
+// body has no tail expression.
 func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast.Statement {
 	switch s := stmt.(type) {
 	case *ast.VariableDeclaration:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
+		// A stored slot is never dropped (rewriteSlot): the statement stays.
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, slotStored)
 		return append(hoisted, s)
 	case *ast.AssignmentStatement:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, slotStored)
 		return append(hoisted, s)
 	case *ast.IndexAssignmentStatement:
 		if s.Value == nil {
@@ -471,7 +518,11 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		if s.Expression == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, true)
+		use := slotStatement
+		if s.Discard {
+			use = slotDiscarded
+		}
+		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, use)
 		if dropped {
 			return hoisted
 		}
@@ -484,17 +535,47 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		in.inlineBlock(s, scope)
 	case *ast.IfStatement:
 		in.inlineBlock(s.Consequence, scope)
-		if s.Alternative != nil {
-			in.inlineStatement(s.Alternative, scope)
+		// The alternative is rewritten where it stands, which only a block
+		// and a chained branch can be: both keep what is hoisted inside
+		// themselves. Any other statement would need the hoisted statements
+		// put in front of it, and an alternative has no such place.
+		switch alternative := s.Alternative.(type) {
+		case *ast.BlockStatement:
+			in.inlineBlock(alternative, scope)
+		case *ast.IfStatement:
+			in.inlineStatement(alternative, scope)
 		}
 	}
 	return []ast.Statement{stmt}
 }
 
+// slotUse is what the statement holding a slot does with the slot's value.
+// It decides what may stand in for a call that fills the slot.
+type slotUse int
+
+const (
+	// slotStored is a declaration's initializer or an assignment's value.
+	// The value is read, and the backends emit the slot as an expression.
+	slotStored slotUse = iota
+	// slotDiscarded is the expression of `_ = expr` (docs/spec/10-syntax.md
+	// section 2b). The statement is lowered as a statement, and the value
+	// it drops must exist: discarding a unit value is an error.
+	slotDiscarded
+	// slotStatement is an expression statement, or an arm of a match that
+	// is one. Nothing reads the value.
+	slotStatement
+)
+
 // rewriteSlot rewrites the whole value of a statement slot. A candidate
 // call filling the slot is expanded in place: its tail expression becomes
-// the slot's value (dropped reports a tail-less body, which leaves the slot
-// with nothing to hold). A match filling the slot has its arms rewritten as
+// the slot's value. A helper whose body ends in a statement has no tail
+// expression, and its call is expanded only where nothing reads the call
+// (slotStatement): the helper's statements then stand in for the whole
+// statement, which dropped reports. Where the value is read (a stored or a
+// discarded slot) there is nothing to put in its place, so the call stays
+// a call: `u: () = bump(3)` keeps its initializer and `_ = bump(3)` keeps
+// the error the checker gives it, with nothing spliced in front of either.
+// A match filling the slot has its arms rewritten as
 // slots of their own — in statement position every arm, since the backends
 // lower a statement-position match to branches of statements; in a value
 // position no arm is rewritten: even an already statement-bearing outer arm
@@ -503,7 +584,8 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 // complete arm opaque preserves its conditional evaluation and the C99
 // expression/statement boundary.
 // Anything else is walked for calls in operand position.
-func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, statement bool) (hoisted []ast.Statement, dropped bool) {
+func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, use slotUse) (hoisted []ast.Statement, dropped bool) {
+	statement := use != slotStored
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
 		if cand := in.candidateOf(e); cand != nil {
@@ -512,6 +594,9 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 				h.walk(&e.Arguments[i])
 			}
 			hoisted = h.hoisted
+			if !cand.valued && use != slotStatement {
+				return hoisted, false
+			}
 			stmts, tail, ok := in.expand(e, cand, scope, true)
 			if !ok || (!statement && containsBlock(tail)) {
 				return hoisted, false
@@ -539,7 +624,7 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			if !statement {
 				continue
 			}
-			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, true)
+			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, use)
 			if len(armHoisted) == 0 {
 				continue
 			}
@@ -790,8 +875,9 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	bodyStmts := body.Block.Statements
 	var tail ast.Expression
-	if last, ok := bodyStmts[len(bodyStmts)-1].(*ast.ExpressionStatement); ok && !last.Discard {
-		tail = unwrapArms(last.Expression)
+	if result := body.Result(); result != nil {
+		// The same question candidate asked of the helper (valued).
+		tail = unwrapArms(result)
 		bodyStmts = bodyStmts[:len(bodyStmts)-1]
 	}
 	stmts = append(stmts, bodyStmts...)
