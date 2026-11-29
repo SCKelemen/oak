@@ -50,6 +50,9 @@ type CodeGenerator struct {
 	usesNativeClocks bool
 	// usesPages records pagesnative's page-memory shims (emitPages).
 	usesPages bool
+	// unsupportedLayoutDefined: OAK_UNSUPPORTED_RECORD_LAYOUT is defined
+	// (emitUnsupportedRecordLayout).
+	unsupportedLayoutDefined bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
@@ -183,6 +186,10 @@ type CodeGenerator struct {
 	// statement (docs/spec/90-backend.md section 10), so C diagnostics and
 	// debuggers attribute generated code to the Oak source line.
 	lineDirectives bool
+	// absoluteLinePaths spells every #line file as an absolute path, for
+	// debug information: a debugger resolves a relative name against the
+	// directory the build ran in, not the package's (SetAbsoluteLinePaths).
+	absoluteLinePaths bool
 	// emittingBodies is set once function definitions begin: a type that
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
@@ -1259,6 +1266,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitProtocolLoweringBody(fn)
 		cg.indentLevel--
 		cg.write("}\n")
+		cg.endLineMapping()
 		cg.write("\n")
 		return
 	}
@@ -1285,6 +1293,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 
 	cg.indentLevel--
 	cg.write("}\n")
+	cg.endLineMapping()
 	cg.write("\n")
 }
 
@@ -1527,6 +1536,45 @@ func (cg *CodeGenerator) emitMatchArmReturn(body ast.Expression, tc *typechecker
 	cg.emitExpression(body, tc)
 }
 
+// A non-identifier scrutinee is evaluated once. An identifier shadowed by
+// a payload also needs a temporary because a C local is already in scope
+// in its own initializer.
+func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typechecker.TypeChecker) *ast.MatchExpression {
+	if tc == nil {
+		return match
+	}
+	mangled, resolved := tc.MatchResolution(match)
+	if !resolved || cg.adtTypes[mangled] == nil {
+		return match
+	}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
+		shadows := false
+		for _, arm := range match.Arms {
+			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
+				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
+					shadows = true
+					break
+				}
+			}
+		}
+		if !shadows {
+			return match
+		}
+	}
+	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
+	cg.scrutineeCounter++
+	cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
+	cg.emitExpressionFragment(match.Scrutinee, tc)
+	cg.output.WriteString(";\n")
+	if cg.localTypes == nil {
+		cg.localTypes = map[string]localContainer{}
+	}
+	cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
+	hoisted := *match
+	hoisted.Scrutinee = &ast.Identifier{Token: match.Token, Value: tmp}
+	return &hoisted
+}
+
 // emitMatchStatement emits a statement-position match (side-effecting
 // arms) as tag-guarded statement blocks — the same structure as
 // emitMatchReturn with bodies in statement position. Produced by the
@@ -1560,11 +1608,12 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 		cg.write("  }\n")
 		return
 	}
-	// A non-identifier scrutinee (matching on a call result) evaluates
-	// exactly once: hoist it into a temporary, then guard on the
-	// temporary — never re-evaluate per arm. A sum-type scrutinee takes
-	// its monomorphized C type; a scalar one the checker's recorded type.
-	if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
+	// A non-identifier scalar scrutinee (matching on a call result)
+	// evaluates exactly once: hoist it into a temporary of the checker's
+	// recorded type, then guard on the temporary — never re-evaluate per
+	// arm. A sum-type scrutinee is hoisted by prepareADTMatch, into its
+	// monomorphized C type.
+	if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent && tc != nil {
 		mangled, resolved := tc.MatchResolution(match)
 		if _, isADT := cg.adtTypes[mangled]; !resolved || !isADT {
 			tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
@@ -1584,28 +1633,8 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 				Arms:      match.Arms,
 			}
 		}
-		if mangled, resolved := tc.MatchResolution(match); resolved {
-			if _, known := cg.adtTypes[mangled]; known {
-				tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
-				cg.scrutineeCounter++
-				// The temporary is used through the identifier path, so its
-				// declaration must carry the same C spelling.
-				cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(";\n")
-				if cg.localTypes == nil {
-					cg.localTypes = map[string]localContainer{}
-				}
-				cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
-				match = &ast.MatchExpression{
-					BaseNode:  match.BaseNode,
-					Token:     match.Token, // same position: resolution carries over
-					Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
-					Arms:      match.Arms,
-				}
-			}
-		}
 	}
+	match = cg.prepareADTMatch(match, tc)
 	guarded := false
 	emitGuard := func() {
 		if guarded {
@@ -2105,7 +2134,14 @@ func (cg *CodeGenerator) emitLen(call *ast.InvocationExpression, tc *typechecker
 	info := cg.localContainerOf(seq)
 	switch info.kind {
 	case containerOwnedArray:
-		cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		if _, local := seq.(*ast.Identifier); local {
+			cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		} else {
+			// The result is static, but the operand may call, mutate or trap.
+			cg.output.WriteString("((void)(")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(fmt.Sprintf("), %d)", info.length))
+		}
 	case containerView, containerSpan, containerString, containerBuffer:
 		cg.output.WriteString("((u32)( ")
 		cg.emitExpressionFragment(seq, tc)
@@ -3216,7 +3252,27 @@ func (cg *CodeGenerator) emitFunctionBody(body ast.Expression, tc *typechecker.T
 		cg.emitBlockStatement(block.Block, tc, true)
 		return
 	}
+	// An expression body is the return statement's line, not the line
+	// after the signature's directive.
+	cg.emitLineDirective(lineToken(body))
 	cg.emitExpression(body, tc)
+}
+
+// lineToken is the token whose line an expression starts on, for #line
+// directives: tokenOf's shapes and the literals. A zero token has no line,
+// and emitLineDirective writes nothing for it.
+func lineToken(expr ast.Expression) token.Token {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return e.Token
+	case *ast.FloatLiteral:
+		return e.Token
+	case *ast.StringLiteral:
+		return e.Token
+	case *ast.Boolean:
+		return e.Token
+	}
+	return tokenOf(expr)
 }
 
 // emitExpression emits C code for an expression (as a return statement)
@@ -3269,36 +3325,15 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// so arm bodies stay in return position: value arms return, tail calls
 	// inside arms lower to loop/trampoline continues. The shape decision is
 	// discipline.LowerableMatchShape — the same procedure the analyzer uses.
-	if match, ok := expr.(*ast.MatchExpression); ok && discipline.LowerableMatchShape(match) {
-		cg.emitMatchReturn(match, tc)
-		return
-	}
-	// An ADT match on a non-identifier scrutinee (matching directly on a
-	// call result) hoists the scrutinee into a temporary — evaluated once —
-	// then emits the guarded returns against the temporary. The type
-	// checker's recorded resolution names the monomorphized type.
 	if match, ok := expr.(*ast.MatchExpression); ok {
+		if discipline.LowerableMatchShape(match) {
+			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc)
+			return
+		}
 		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
-			if mangled, resolved := tc.MatchResolution(match); resolved {
-				if _, known := cg.adtTypes[mangled]; known {
-					tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
-					cg.scrutineeCounter++
-					cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
-					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(";\n")
-					if cg.localTypes == nil {
-						cg.localTypes = map[string]localContainer{}
-					}
-					cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
-					hoisted := &ast.MatchExpression{
-						BaseNode:  match.BaseNode,
-						Token:     match.Token, // same position: resolution carries over
-						Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
-						Arms:      match.Arms,
-					}
-					cg.emitMatchReturn(hoisted, tc)
-					return
-				}
+			if prepared := cg.prepareADTMatch(match, tc); prepared != match {
+				cg.emitMatchReturn(prepared, tc)
+				return
 			}
 		}
 	}
@@ -4229,8 +4264,15 @@ func (cg *CodeGenerator) cTypeName(oakName string) string {
 }
 
 func (cg *CodeGenerator) cFunctionName(oakName string) string {
-	if cg.packageName != "" && cg.packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", cg.packageName, oakName)
+	return CFunctionName(cg.packageName, oakName)
+}
+
+// CFunctionName is the C symbol of an Oak function compiled as part of
+// packageName: oak_<name> for the main package, oak_<package>_<name>
+// otherwise. Exports may not take one (compiler/export_names.go).
+func CFunctionName(packageName, oakName string) string {
+	if packageName != "" && packageName != "main" {
+		return fmt.Sprintf("oak_%s_%s", packageName, oakName)
 	}
 	return fmt.Sprintf("oak_%s", oakName)
 }
@@ -4540,6 +4582,12 @@ func (cg *CodeGenerator) SetLineDirectives(enabled bool) {
 	cg.lineDirectives = enabled
 }
 
+// SetAbsoluteLinePaths spells #line files as absolute paths, for debug
+// information (docs/spec/90-backend.md section 10).
+func (cg *CodeGenerator) SetAbsoluteLinePaths(enabled bool) {
+	cg.absoluteLinePaths = enabled
+}
+
 // emitLineDirective writes `#line N "file"` for a token of the compiled
 // source, when directives are enabled. Spliced standard-library syntax
 // (SemanticContext "std") is not from that file and is left unattributed;
@@ -4548,7 +4596,35 @@ func (cg *CodeGenerator) emitLineDirective(tok token.Token) {
 	if !cg.lineDirectives || tok.Line <= 0 || tok.SemanticContext == "std" {
 		return
 	}
-	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.tokenSourceFile(tok))))
+	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.lineFile(tok))))
+}
+
+// endLineMapping hands the lines after a function back to generated code:
+// without it the C that follows (export wrappers, the C entry point) would
+// count on from the function's last Oak line. The file "<autogenerated>"
+// names code with no Oak source, as Go's DWARF does.
+func (cg *CodeGenerator) endLineMapping() {
+	if cg.lineDirectives {
+		cg.output.WriteString("#line 1 \"<autogenerated>\"\n")
+	}
+}
+
+// lineFile is a #line directive's file: tokenSourceFile's spelling, or with
+// absolute paths on, the module loader's absolute stamp, else the source
+// name resolved against the working directory.
+func (cg *CodeGenerator) lineFile(tok token.Token) string {
+	file := cg.tokenSourceFile(tok)
+	if !cg.absoluteLinePaths {
+		return file
+	}
+	context := tok.SemanticContext
+	if hash := strings.LastIndex(context, "#"); hash >= 0 && filepath.IsAbs(context[hash+1:]) {
+		return context[hash+1:]
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		return abs
+	}
+	return file
 }
 
 // tokenSourceFile is the file a token came from, for assertion traps and

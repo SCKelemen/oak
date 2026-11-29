@@ -1,0 +1,159 @@
+package main
+
+import("bytes")
+import("host")
+import("process")
+import("processnative")
+import("net/http")
+import("net/status")
+import("net/tls")
+
+// The C file handle is used only for the optional -o destination.
+file_error: c.Int = c.const("EOF", "<stdio.h>")
+open_file: (name: c.String, mode: c.String): c.Ptr effects { Os.Syscall } = c.extern("fopen")
+write_file: (data: c.Ptr, size: c.Size, items: c.Size, file: c.Ptr): c.Size effects { Host.Write, Thread.Block } = c.extern("fwrite")
+close_file: (file: c.Ptr): c.Int effects { Os.Syscall, Thread.Block } = c.extern("fclose")
+
+print_usage: (): Bool = host.host_write_all(host.host_stdout(), str_bytes("Usage: oakcurl [options] URL\n  -X, --request METHOD    -H, --header 'Name: Value'\n  -d, --data TEXT         --data-raw TEXT\n  -I, --head              -i, --include            -L, --location\n  -f, --fail              --fail-with-body         -o, --output FILE\n  --http1.1               --http2-prior-knowledge  --http3-only\n  --cacert FILE           --tlsv1.2 | --tlsv1.3    --tls-max 1.2|1.3\n  -m, --max-time SECONDS  -s, --silent             -S, --show-error\n"))
+say_error: (msg: string): () {
+  _ = host.host_write_all(host.host_stderr(), str_bytes("oakcurl: "))
+  _ = host.host_write_all(host.host_stderr(), str_bytes(msg))
+  _ = host.host_write_all(host.host_stderr(), str_bytes("\n"))
+}
+output_file: (name: []u8): c.Ptr {
+  path: [4096]u8
+  len(name) == u32(0) || len(name) >= u32(4096) ? c.null() | {
+    _ = bytes.copy_at(span(&path), u32(0), name)
+    path[len(name)] = u8(0)
+    full: []u8 = view(&path)
+    terminated: []u8 = subslice(full, u32(0), len(name) + u32(1))
+    open_file(c.cstr(terminated), c.cstr("wb\0"))
+  }
+}
+write_all: (file: c.Ptr, data: []u8): Bool =
+  file == c.null() ? host.host_write_all(host.host_stdout(), data) |
+  len(data) == u32(0) || write_file(c.span_of(data), c.Size(u32(1)), file) == c.Size(u32(1))
+header: (agent: http.Client, line: []u8): Bool {
+  split: u32 = bytes.find(line, u8(58)) ? | .Some(n) => n | .None => len(line)
+  split == u32(0) || split == len(line) || !is_valid_utf8(line) ? false | {
+    start: u32 = split + u32(1)
+    while start < len(line) && (line[start] == u8(32) || line[start] == u8(9)) { start = start + u32(1) }
+    key_bytes: []u8 = subslice(line, u32(0), split)
+    key: string = str_from_utf8(key_bytes)
+    val_bytes: []u8 = subslice(line, start, len(line) - start)
+    val: string = str_from_utf8(val_bytes)
+    status.number(http.client_header(agent, key, val)) == u32(0)
+  }
+}
+status_exit: (code: status.Code): i32 = code ?
+  | .DeadlineExceeded => i32(28) | .InvalidArgument => i32(3) | .OutOfRange => i32(47)
+  | .Unauthenticated => i32(60) | .ResourceExhausted => i32(63) | _ => i32(7)
+
+copy_response: (reply: http.Transfer, opt: Options, file: c.Ptr): i32 {
+  rc: i32 = i32(0)
+  rc == i32(0) && (opt.head || opt.include_head) ? {
+    head_data: [65536]u8
+    size: u32 = http.read_response_head(reply.body, span(&head_data)) ? | .Ok(n) => n | .Err(e) => u32(0)
+    full: []u8 = view(&head_data)
+    size == u32(0) || !write_all(file, subslice(full, u32(0), size)) ? { rc = i32(23) }
+  }
+  chunk: [16384]u8
+  done: Bool = opt.head
+  while rc == i32(0) && !done {
+    n: u32 = http.read_response(reply.body, span(&chunk)) ? | .Ok(count) => count | .Err(e) => { rc = status_exit(e); u32(0) }
+    done = n == u32(0)
+    !done ? {
+      full: []u8 = view(&chunk)
+      !write_all(file, subslice(full, u32(0), n)) ? { rc = i32(23) }
+    }
+  }
+  rc
+}
+start_request: (agent: http.Client, opt: Options, verb: string, url: string, body: []u8): Result[http.Transfer, status.Code] {
+  opt.data_arg == no_arg() ? { http.open_response(agent, verb, url,"", body, opt.follow, opt.timeout_ms) } |
+  { http.open_response(agent, verb, url,"application/x-www-form-urlencoded", body, opt.follow, opt.timeout_ms) }
+}
+transfer: (agent: http.Client, opt: Options, args: [*]process.Inputs, store: []u8, headers: []u32): i32 {
+  valid: Bool = true
+  at: u32 = u32(0)
+  while at < opt.header_count && valid {
+    valid = header(agent, process.inputs_arg(args, store, headers[at]))
+    at = at + u32(1)
+  }
+  addr: []u8 = process.inputs_arg(args, store, opt.url_arg)
+  verb: []u8 = process.inputs_arg(args, store, opt.method_arg)
+  body: []u8 = process.inputs_arg(args, store, opt.data_arg)
+  !valid || (opt.method_arg != no_arg() && !is_valid_utf8(verb)) || !is_valid_utf8(addr) ? i32(3) | {
+    url: string = str_from_utf8(addr)
+    result: Result[http.Transfer, status.Code] = opt.method_arg != no_arg() ? {
+      custom: string = str_from_utf8(verb)
+      start_request(agent, opt, custom, url, body)
+    } | opt.head ? { start_request(agent, opt,"HEAD", url, body) } |
+    opt.data_arg != no_arg() ? { start_request(agent, opt,"POST", url, body) } | { start_request(agent, opt,"GET", url, body) }
+    result ? | .Err(e) => status_exit(e) | .Ok(reply) => {
+      http_error: Bool = opt.fail_http && reply.status >= u32(400)
+      rc: i32 = i32(22)
+      !http_error || opt.keep_error_body ? {
+        name: []u8 = process.inputs_arg(args, store, opt.output_arg)
+        stdout: Bool = opt.output_arg == no_arg() || same(name,"-")
+        file: c.Ptr = stdout ? c.null() | output_file(name)
+        rc = !stdout && file == c.null() ? i32(23) | copy_response(reply, opt, file)
+        file != c.null() ? { close_file(file) == file_error ? { rc = i32(23) } }
+        http_error && rc == i32(0) ? { rc = i32(22) }
+      }
+      http.close_response(reply.body)
+      rc
+    }
+  }
+}
+with_client: (opt: Options, args: [*]process.Inputs, store: []u8, headers: []u32, connection: Result[http.Client, status.Code]): i32 {
+      connection ? | .Err(e) => status_exit(e) | .Ok(agent) => {
+        value: i32 = transfer(agent, opt, args, store, headers)
+        http.close_client(agent)
+        value
+      }
+}
+
+execute: (opt: Options, args: [*]process.Inputs, store: []u8, headers: []u32): i32 {
+  opt.help || opt.version ? {
+    shown: Bool = opt.help ? { print_usage() } | { host.host_write_all(host.host_stdout(), str_bytes("oakcurl 0.1 (HTTP/1.1 HTTP/2 HTTP/3 TLS QUIC)\n")) }
+    shown ? i32(0) | i32(23)
+  } | {
+    roots: []u8 = process.inputs_arg(args, store, opt.roots_arg)
+    version: tls.Version = opt.max12 ? { .Tls12 } | opt.tls13 ? { .Tls13 } | { .Negotiate }
+    rc: i32 = !is_valid_utf8(roots) ? i32(2) | {
+      ca_path: string = str_from_utf8(roots)
+      with_client(opt, args, store, headers, http.client(opt.protocol, version, ca_path))
+    }
+    rc != i32(0) && (!opt.silent || opt.show_error) ? {
+      msg: string = rc == i32(22) ? "HTTP response indicates failure" | rc == i32(28) ? "transfer timed out" | rc == i32(23) ? "could not write output" | rc == i32(60) ? "certificate verification failed" | rc == i32(47) ? "too many redirects" | rc == i32(3) ? "invalid request or TLS settings" | "transfer failed"
+      say_error(msg)
+    }
+    rc
+  }
+}
+main: (): i32 {
+  record: [1]process.Inputs = [process.inputs_empty()]
+  store: [131072]u8
+  args: [*]process.Inputs = span(&record)
+  !processnative.processnative_args(args, span(&store)) ? { say_error("command line exceeds 128 KiB"); i32(2) } | {
+    headers: [128]u32
+    data: []u8 = view(&store)
+    options: Result[Options, ArgError] = parse_options(args, data, span(&headers))
+    options ? | .Err(msg) => { usage_error(msg); i32(2) } | .Ok(opt) => execute(opt, args, data, view(&headers))
+  }
+}
+
+usage_error: (reason: ArgError): () = reason ?
+  | .MultipleUrls => say_error("expected one URL")
+  | .MissingValue => say_error("option requires a value")
+  | .InvalidTime => say_error("expected positive seconds with up to three decimal places")
+  | .InvalidTls => say_error("expected TLS version 1.2 or 1.3")
+  | .TooManyHeaders => say_error("too many headers")
+  | .MultipleBodies => say_error("expected one request body")
+  | .FileData => say_error("use --data-raw for a literal leading @")
+  | .UnknownOption => say_error("unknown option")
+  | .MissingUrl => say_error("missing URL")
+  | .TlsRange => say_error("incompatible TLS minimum and maximum")
+  | .HeadWithData => say_error("HEAD and a request body cannot be combined")
+  | .NoError => {}

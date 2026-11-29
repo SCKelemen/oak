@@ -1,0 +1,57 @@
+package main
+
+import("bytes")
+import("net/http")
+import("net/status")
+import("process")
+import("processnative")
+
+decimal: (digits: []u8): u32 {
+  n: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(digits) {
+    n = n * u32(10) + u32(digits[i]) - u32(48)
+    i = i + u32(1)
+  }
+  n
+}
+
+trial: (agent: http.Client, url: string, post: Bool, size: u32, count: u32): Bool {
+  payload: [1048576]u8
+  dst: [1048576]u8
+  all_bytes: []u8 = view(&payload)
+  upload: []u8 = subslice(all_bytes, u32(0), size)
+  storage: [*]u8 = span(&dst)
+  out: [*]u8 = subslice(storage, u32(0), size)
+  i: u32 = u32(0)
+  ok: Bool = true
+  while i < count && ok {
+    result: Result[http.Response, status.Code] = post ?
+      { http.fetch_into(agent, "POST", url, "", upload, out, u32(30000)) } |
+      { http.fetch_into(agent, "GET", url, "", str_bytes(""), out, u32(30000)) }
+    ok = result ? | .Ok(r) => r.status == u32(200) && r.size == size && out[0] == u8(42) && out[size - u32(1)] == u8(42) | .Err(e) => false
+    i = i + u32(1)
+  }
+  ok
+}
+
+main: (): i32 {
+  inputs: [1]process.Inputs = [process.inputs_empty()]
+  store: [2048]u8
+  args: [*]process.Inputs = span(&inputs)
+  !processnative.processnative_args(args, span(&store)) || process.inputs_arg_count(args) != u32(5) ? i32(1) | {
+    data: []u8 = view(&store)
+    address: []u8 = process.inputs_arg(args, data, u32(1))
+    url: string = str_from_utf8(address)
+    post: Bool = bytes.equal(process.inputs_arg(args, data, u32(2)), str_bytes("POST"))
+    size: u32 = decimal(process.inputs_arg(args, data, u32(3)))
+    count: u32 = decimal(process.inputs_arg(args, data, u32(4)))
+    size == u32(0) || size > u32(1048576) ? i32(1) | {
+      http.client(.Http11, .Negotiate, "") ? | .Err(e) => i32(1) | .Ok(agent) => {
+        ok: Bool = trial(agent, url, post, size, count)
+        http.close_client(agent)
+        ok ? i32(0) | i32(1)
+      }
+    }
+  }
+}

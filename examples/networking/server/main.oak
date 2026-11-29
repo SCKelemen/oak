@@ -1,0 +1,12 @@
+package main
+
+import("net/http")
+import("net/status")
+import("example.com/networking/echo")
+
+serve: (server: http.Server): i32 {
+  reason: status.Code = http.serve(server, echo.handle)
+  http.close(server)
+  i32_bits_u32(status.number(reason))
+}
+main: (): i32 = http.listen("127.0.0.1:50051") ? | .Ok(server) => serve(server) | .Err(e) => i32(1)

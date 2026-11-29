@@ -242,10 +242,11 @@ set nor universal proofs of all library functions are finished.
 
 ## Networking
 
-The networking library provides Oak gRPC clients and servers, HTTP/1.1–3,
-TLS 1.2–1.3, TCP, UDP, and QUIC. Build its native transport with
-`make -C lib/rpc native`. The guide includes a runnable echo service,
-schema generation, and the protocol test matrix. [Oak networking](lib/rpc/README.md)
+Import `net/http` for HTTP clients and servers, `net/grpc` for RPCs, and
+`net/tcp`, `net/udp`, or `net/quic` for sockets. Run `make -C lib/net`
+to build Oak, its native networking archive, and `build/oakcurl`. The client
+can fetch an HTTP response with `build/oakcurl https://example.com`.
+[Networking and testing guide](lib/net/README.md) · [oakcurl](cmd/oakcurl/README.md)
 
 ## Verification and self-hosting
 

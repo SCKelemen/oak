@@ -174,6 +174,21 @@ main: (): i32 {
   bad = good
   bad[base] = u32(8)
   refuse(l, span(&mem), view(&bad))
+  // The comparison operands in this fixture are eight bits wide.
+  cmp: u32 = base + u32(4) * TERM_WORDS
+  bad = good
+  bad[cmp + u32(1)] = FCMP_EQ
+  refuse(l, span(&mem), view(&bad))
+  bad[base + u32(2) * TERM_WORDS + u32(2)] = u32(32)
+  bad[base + u32(3) * TERM_WORDS + u32(2)] = u32(64)
+  refuse(l, span(&mem), view(&bad))
+  bad[base + u32(3) * TERM_WORDS + u32(2)] = u32(32)
+  assert(problem_shape_valid(l, view(&bad)))
+  bad[cmp + u32(1)] = FCMP_GE + u32(1)
+  refuse(l, span(&mem), view(&bad))
+  bad[cmp + u32(1)] = FCMP_GE
+  bad[cmp + u32(3)] = NONE
+  refuse(l, span(&mem), view(&bad))
   // Self, forward, and out-of-range operand references.
   ref: u32 = 2
   while ref < u32(6) {

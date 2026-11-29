@@ -3,6 +3,7 @@ package borrowchecker
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -186,7 +187,14 @@ func (bc *BorrowChecker) firstActiveBorrow(owner string, kind borrowKind) (strin
 		return "", borrowInfo{}, false
 	}
 	name := names[0]
-	return name, bc.activeBorrows[name], true
+	return borrowDisplayName(name), bc.activeBorrows[name], true
+}
+
+func borrowDisplayName(name string) string {
+	if key, hidden := strings.CutPrefix(name, "$arm:"); hidden {
+		_, name, _ = strings.Cut(key, ":")
+	}
+	return name
 }
 
 func (bc *BorrowChecker) addBorrowContext(d *diagnostic.Diagnostic, borrowName string, info borrowInfo, message string) {

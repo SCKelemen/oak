@@ -1,0 +1,66 @@
+#!/bin/sh
+# Exercise the archived compiler on the current ARM64 host outside the source tree.
+set -eu
+dist=$(CDPATH= cd -- "$1" && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) host=darwin-arm64 ;;
+    Linux-aarch64) host=linux-arm64 ;;
+    *) echo "release qualification requires an ARM64 host" >&2; exit 1 ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$dist"
+set -- oak-*-"$host".tar.gz
+test "$#" -eq 1
+test -f "$1"
+name=${1%.tar.gz}
+version=${name#oak-}
+version=${version%-"$host"}
+awk -v file="$1" '$2 == file { print; found++ } END { exit found != 1 }' SHA256SUMS > "$work/expected"
+shasum -a 256 -c "$work/expected"
+tar -C "$work" -xzf "$name.tar.gz"
+oak="$work/$name/oak"
+test "$("$oak" --version)" = "oak version $version"
+
+mkdir "$work/app"
+cd "$work/app"
+cp "$root/examples/stdlib_ring.oak" "$root/examples/verification_quantum.oak" \
+    "$root/compiler/testdata/syntax/control/break.exit42.oak" .
+for mode in c native oak; do
+    case $mode in
+        c) set -- ;;
+        native) set -- --native ;;
+        oak) set -- --link oak ;;
+    esac
+    "$oak" build "$@" -o "ring-$mode" stdlib_ring.oak
+    status=0
+    "./ring-$mode" || status=$?
+    echo "$mode exited $status"
+    test "$status" -eq 42
+done
+
+"$oak" build --target wasip1/wasm32 -o ring.wasm stdlib_ring.oak
+"$oak" build --target core/wasm32 -o loop.wasm break.exit42.oak
+for module in ring.wasm loop.wasm; do
+    status=$(node "$root/tools/lanes/run.mjs" "$module")
+    echo "$module returned $status"
+    test "$status" = 42
+done
+
+# The SDK path resolves beside this extracted binary. Use the same independent
+# HTTP clients and loopback servers as the networking library integration test.
+cp -R "$root/cmd/oakcurl" .
+"$oak" build -o "$work/oakcurl" oakcurl
+(cd "$root/lib/net/native" && OAKCURL="$work/oakcurl" go test -tags=integration -run '^TestOakCurl$' -count=1 .)
+
+"$oak" prove --solver oak verification_quantum.oak > proof.log
+cat proof.log
+grep -Fx 'oak prove: 9 decided' proof.log
+
+cp "$root/prove/testdata/solver-backends.oak" .
+"$oak" prove --solver wasm --cross go solver-backends.oak > wasi-proof.log
+cat wasi-proof.log
+grep -F 'the Go lowering and decider agree' wasi-proof.log
+grep -Fx 'oak prove: 1 decided' wasi-proof.log

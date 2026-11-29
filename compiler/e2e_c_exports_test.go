@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,6 +138,36 @@ func TestExportSymbolCollisions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An export may not spell a function's internal C name, its own or
+// another's (OAK-F0108): the wrapper and the function would define one
+// symbol twice, which cc reports as a redefinition.
+func TestExportSymbolsAvoidInternalNames(t *testing.T) {
+	cases := []struct {
+		name, src, want string
+	}{
+		{"its own name", "export(\"oak_answer\") pub answer: (): i32 = 42\nmain: (): i32 { answer() }\n",
+			`export symbol "oak_answer" is the C name Oak gives the function answer`},
+		{"another function's name", "helper: (): i32 = 1\nexport(\"oak_helper\") pub other: (): i32 = 2\nmain: (): i32 { helper() + other() }\n",
+			`export symbol "oak_helper" is the C name Oak gives the function helper`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New().WithSource("main.oak", tc.src).EmitC().Get()
+			var rejected *DiagnosticError
+			if !errors.As(err, &rejected) || len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Code != "OAK-F0108" {
+				t.Fatalf("want one OAK-F0108, got %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error lacks %q:\n%v", tc.want, err)
+			}
+		})
+	}
+	// Under a package name the internal names carry it, so oak_answer is free.
+	if _, err := New().WithSource("lib.oak", "export(\"oak_answer\") pub answer: (): i32 = 42\n").WithPackageName("lib").EmitC().Get(); err != nil {
+		t.Fatalf("package lib: %v", err)
 	}
 }
 

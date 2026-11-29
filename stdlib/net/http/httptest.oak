@@ -1,0 +1,47 @@
+package httptest
+
+import("net/http")
+import("net/internal/nettest")
+import("net/status")
+
+pub(opaque) Exchange: type = struct { id: i64 }
+pub Response: type = struct { status: u32, size: u32 }
+
+native_http: (method: c.Ptr, mn: c.Size, target: c.Ptr, tn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http")
+native_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_set_header")
+native_http_status: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http_status")
+native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response_header_at")
+
+exchange: (id: i64): Result[Exchange, status.Code] =
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Exchange { id: id }) }
+pub request: (method: string, target: string, body: []u8): Result[Exchange, status.Code] {
+  verb: []u8 = str_bytes(method)
+  path: []u8 = str_bytes(target)
+  exchange(i64(native_http(c.span_of(verb), c.span_of(path), c.span_of(body))))
+}
+pub request_header: (ex: Exchange, name: string, value: string): status.Code {
+  key: []u8 = str_bytes(name)
+  text: []u8 = str_bytes(value)
+  status.from_native(i64(native_header(c.Int64(ex.id), c.span_of(key), c.span_of(text))))
+}
+pub run: (ex: Exchange, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code =
+  nettest.run(ex.id, handler)
+pub close: (ex: Exchange): () { nettest.close(ex.id) }
+pub response: (ex: Exchange, dst: [*]u8): Result[Response, status.Code] {
+  http_status: u32 = try status.count(i64(native_http_status(c.Int64(ex.id))))
+  size: u32 = try status.count(nettest.read(ex.id, dst, u32(0)))
+  .Ok(Response { status: http_status, size: size })
+}
+pub response_header: (ex: Exchange, name: string, dst: [*]u8): Result[u32, status.Code] =
+  response_header_at(ex, name, u32(0), dst)
+pub response_header_at: (ex: Exchange, name: string, index: u32, dst: [*]u8): Result[u32, status.Code] {
+  key: []u8 = str_bytes(name)
+  status.count(i64(native_response_header(c.Int64(ex.id), c.span_of(key), c.UInt32(index), c.span_mut_of(dst))))
+}
+pub call: (handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }, method: string, target: string, body: []u8, dst: [*]u8): Result[Response, status.Code] {
+  ex: Exchange = try request(method, target, body)
+  code: status.Code = run(ex, handler)
+  reply: Result[Response, status.Code] = status.number(code) == u32(0) ? { response(ex, dst) } | { .Err(code) }
+  close(ex)
+  reply
+}

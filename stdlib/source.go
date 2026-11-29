@@ -85,6 +85,42 @@ var sortSource string
 //go:embed varint.oak
 var varintSource string
 
+//go:embed net.oak
+var netSource string
+
+//go:embed net/http.oak
+var httpSource string
+
+//go:embed net/grpc.oak
+var grpcSource string
+
+//go:embed net/tcp.oak
+var tcpSource string
+
+//go:embed net/udp.oak
+var udpSource string
+
+//go:embed net/quic.oak
+var quicSource string
+
+//go:embed net/tls.oak
+var tlsSource string
+
+//go:embed net/stream.oak
+var netStreamSource string
+
+//go:embed net/status.oak
+var netStatusSource string
+
+//go:embed net/internal/nettest.oak
+var netTestSource string
+
+//go:embed net/http/httptest.oak
+var httpTestSource string
+
+//go:embed net/grpc/grpctest.oak
+var grpcTestSource string
+
 //go:embed protobuf.oak
 var protobufSource string
 
@@ -570,6 +606,19 @@ var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSou
 // declarations of strings.oak as `strings.member`. The views share the flat
 // bootstrap prelude, which the loader splices in alongside them.
 var Packages = map[string]string{
+	"net":                  netSource,
+	"net/http":             httpSource,
+	"net/grpc":             grpcSource,
+	"net/tcp":              tcpSource,
+	"net/udp":              udpSource,
+	"net/quic":             quicSource,
+	"net/tls":              tlsSource,
+	"net/stream":           netStreamSource,
+	"net/status":           netStatusSource,
+	"net/internal/nettest": netTestSource,
+	"net/http/httptest":    httpTestSource,
+	"net/grpc/grpctest":    grpcTestSource,
+
 	"bytes":           bytesSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,

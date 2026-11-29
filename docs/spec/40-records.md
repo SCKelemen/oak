@@ -182,6 +182,13 @@ Required laws:
 - final size is rounded up to record alignment;
 - narrowing into fixed-width representation metadata is checked for overflow.
 
+A field without an established placement — a `string`, for one — leaves
+the record without a layout. The C backend then fails closed: it guesses
+nothing, and the emitted C stops the C compiler on a negative-size array
+whose name carries the record (`oak_record_oak_Person_has_no_supported_C_layout`).
+The array works under every C99 compiler and C library, where a
+`_Static_assert` message can be lost.
+
 This algorithm is not a claim that every target ABI uses this layout. Packed records, explicit offsets, overlays/unions, vector ABI rules, platform-specific aggregate classification, wire layouts, and FFI layouts are separate representation policies.
 
 The Semantic IR implementation is `NaturalRecordLayout` in `semir/layout.go`.

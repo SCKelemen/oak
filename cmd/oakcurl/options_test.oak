@@ -1,0 +1,30 @@
+package main
+
+import(testing)
+import("process")
+import("bytes")
+
+TestTimeout: (): () {
+  test_check(milliseconds(str_bytes("1.125")) == u32(1125), u32(301))
+  test_check(milliseconds(str_bytes(".001")) == u32(1), u32(302))
+  test_check(milliseconds(str_bytes("4294967.295")) == u32(4294967295), u32(303))
+  test_check(milliseconds(str_bytes("4294967.296")) == u32(0), u32(304))
+  test_check(milliseconds(str_bytes("1..1")) == u32(0), u32(305))
+  test_check(milliseconds(str_bytes("-1")) == u32(0), u32(306))
+}
+PropertyLiteralBody: (data: []u8): () {
+  test_assume(len(data) <= u32(256))
+  inputs: [1]process.Inputs = [process.inputs_empty()]
+  args: [*]process.Inputs = span(&inputs)
+  store: [512]u8
+  assert(process.inputs_add_arg(args, span(&store), str_bytes("oakcurl")))
+  assert(process.inputs_add_arg(args, span(&store), str_bytes("--data-raw")))
+  assert(process.inputs_add_arg(args, span(&store), data))
+  assert(process.inputs_add_arg(args, span(&store), str_bytes("http://example.test/")))
+  whole: []u8 = view(&store)
+  headers: [1]u32
+  ok: Bool = parse_options(args, whole, span(&headers)) ?
+    | .Ok(opt) => opt.url_arg == u32(3) && bytes.equal(process.inputs_arg(args, whole, opt.data_arg), data)
+    | .Err(e) => false
+  test_check(ok, u32(307))
+}

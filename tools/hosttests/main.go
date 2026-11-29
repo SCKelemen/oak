@@ -509,6 +509,9 @@ func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeo
 			r.output.WriteString(ev.Output)
 		case "pass", "fail", "skip":
 			r.action, r.elapsed = ev.Action, ev.Elapsed
+			if ev.Action == "pass" {
+				r.output.Reset()
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -564,8 +567,11 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 			sawFailure = true
 		}
 		switch {
-		case r == nil || r.action == "":
+		case r == nil:
 			fmt.Fprintf(w, "NO RESULT %s: selected but never reported\n", name)
+			v.ok = false
+		case r.action == "":
+			fmt.Fprintf(w, "INTERRUPTED %s: started without a final result\n%s", name, indent(r.output.String()))
 			v.ok = false
 		case r.action == "fail" && isKnown:
 			v.known = append(v.known, fmt.Sprintf("%s (%s)", name, reason))

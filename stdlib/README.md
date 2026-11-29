@@ -15,6 +15,15 @@ The experimental crypto packages `crypto/subtle`, `crypto/hmac`, and
 contracts, Go-inspired package plan, RFC tests, Tamarin models, and outstanding
 ARM64/RV64 implementation and side-channel proof obligations.
 
+## Networking
+
+Use `import("net")` for IP values, host/port formatting, and name resolution,
+`import("net/http")` for HTTP clients and servers, and
+`import("net/grpc")` for RPCs. Each has a sibling test package,
+`net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
+`net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
+[Build instructions and examples](../lib/net/README.md)
+
 ## Values and generic functions
 
 `Option[T]`, `Result[T,E]`, and `Overflow` have canonical declarations within a

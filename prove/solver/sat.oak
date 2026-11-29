@@ -62,6 +62,7 @@ SatLayout: type = struct {
   probe_at: u32,
   hints_at: u32,
   hints_cap: u32,
+  // Clause remap during compaction, next circular scan position during search.
   remap_at: u32,
   lock_at: u32,
   cact_at: u32,
@@ -208,6 +209,9 @@ sat_enqueue: (l: SatLayout, mem: [*]u32, lit: u32, reason: u32): () {
 sat_watch: (l: SatLayout, mem: [*]u32, c: u32, k: u32): () {
   lit: u32 = mem[l.store_at + mem[l.starts_at + c] + k]
   node: u32 = u32(2) * c + k
+  // Both watches are installed together, after level-zero reasons have been
+  // remapped. The compaction scratch is free until the next compaction.
+  k == u32(0) ? { mem[l.remap_at + c] = u32(2) } | { }
   mem[l.watch_next_at + node] = mem[l.watch_head_at + lit]
   mem[l.watch_head_at + lit] = node
   mem[l.watch_block_at + node] = mem[l.store_at + mem[l.starts_at + c] + (u32(1) - k)]
@@ -572,16 +576,18 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         start: u32 = mem[l.starts_at + c]
         n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
-        j: u32 = 2
-        while j < n && !moved {
+        // Resume after the last replacement. A full circuit must inspect
+        // every unwatched literal before reporting a unit or conflict.
+        remaining: u32 = n - u32(2)
+        j: u32 = mem[l.remap_at + c]
+        while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
           value: u32 = mem[l.assign_at + candidate / u32(2)]
           wanted: u32 = sat_lit_true(candidate)
           value == u32(0) || value == wanted ? {
             mem[l.store_at + start + j] = falsified
             mem[l.store_at + start + k] = candidate
-            // Keep both blockers equal to the other current watch. This
-            // preserves the scan engine's propagation and certificate order.
+            // The opposite watch now uses the replacement as its blocker.
             mem[l.watch_block_at + (node ^ u32(1))] = candidate
             // Unlink from the falsified literal's list, push onto the
             // candidate's.
@@ -591,8 +597,10 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
             moved = true
           } | { }
           j = j + u32(1)
+          j == n ? { j = u32(2) } | { }
+          remaining = remaining - u32(1)
         }
-        moved ? { } | {
+        moved ? { mem[l.remap_at + c] = j } | {
           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }
         }
       }

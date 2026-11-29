@@ -2,17 +2,18 @@ package main
 
 import(testing)
 import("bytes")
-import("github.com/sckelemen/oak/lib/rpc/grpc")
-import("github.com/sckelemen/oak/lib/rpc/examples/svc_echo")
-import("github.com/sckelemen/oak/lib/rpc/examples/echo")
-import("github.com/sckelemen/oak/lib/rpc/http")
-import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
-import("github.com/sckelemen/oak/lib/rpc/rpctest")
+import("net/grpc")
+import("example.com/networking/svc_echo")
+import("example.com/networking/echo")
+import("net/http")
+import("net/status")
+import("net/http/httptest")
+import("net/grpc/grpctest")
 
 // Pass the same handler as the service's main passes to http.serve.
 TestHealth: (): () {
   dst: [3]u8
-  ok: Bool = rpctest.http_call(echo.handle, "GET", "/healthz", str_bytes(""), span(&dst)) ?
+  ok: Bool = httptest.call(echo.handle, "GET", "/healthz", str_bytes(""), span(&dst)) ?
     | .Ok(reply) => reply.status == u32(200) && reply.size == u32(3) && bytes.equal(view(&dst), str_bytes("ok\n"))
     | .Err(code) => false
   test_check(ok, u32(201))
@@ -21,29 +22,29 @@ TestHealth: (): () {
 TestInvalidEchoMessage: (): () {
   malformed: [1]u8 = [u8(128)]
   dst: [1]u8 = [u8(77)]
-  rejected: Bool = rpctest.unary(echo.handle, "/oak.echo.v1.Echo/Unary", view(&malformed), span(&dst)) ?
-    | .Err(code) => rpcstatus.number(code) == u32(3)
+  rejected: Bool = grpctest.unary(echo.handle, "/oak.echo.v1.Echo/Unary", view(&malformed), span(&dst)) ?
+    | .Err(code) => status.number(code) == u32(3)
     | .Ok(n) => false
   test_check(rejected && dst[0] == u8(77), u32(202))
 }
 
-chat: (data: []u8): Result[Bool, rpcstatus.Code] {
-  call: rpctest.Exchange = try rpctest.rpc("/oak.echo.v1.Echo/Chat")
-  first: rpcstatus.Code = rpctest.enqueue(call, data)
-  second: rpcstatus.Code = rpctest.enqueue(call, str_bytes(""))
-  code: rpcstatus.Code = rpctest.run(call, echo.handle)
+chat: (data: []u8): Result[Bool, status.Code] {
+  call: grpctest.Exchange = try grpctest.stream("/oak.echo.v1.Echo/Chat")
+  first: status.Code = grpctest.enqueue(call, data)
+  second: status.Code = grpctest.enqueue(call, str_bytes(""))
+  code: status.Code = grpctest.run(call, echo.handle)
   dst: [256]u8
-  same: Bool = rpctest.receive(call, span(&dst)) ?
+  same: Bool = grpctest.receive(call, span(&dst)) ?
     | .Message(n) => {
       whole: []u8 = view(&dst)
       bytes.equal(subslice(whole, u32(0), n), data)
     }
     | .Failed(e) => false
     | .End => false
-  empty: Bool = rpctest.receive(call, span(&dst)) ? | .Message(n) => n == u32(0) | .End => false | .Failed(e) => false
-  end: Bool = rpctest.receive(call, span(&dst)) ? | .End => true | .Message(n) => false | .Failed(e) => false
-  rpctest.close(call)
-  .Ok(rpcstatus.number(first) == u32(0) && rpcstatus.number(second) == u32(0) && rpcstatus.number(code) == u32(0) && same && empty && end)
+  empty: Bool = grpctest.receive(call, span(&dst)) ? | .Message(n) => n == u32(0) | .End => false | .Failed(e) => false
+  end: Bool = grpctest.receive(call, span(&dst)) ? | .End => true | .Message(n) => false | .Failed(e) => false
+  grpctest.close(call)
+  .Ok(status.number(first) == u32(0) && status.number(second) == u32(0) && status.number(code) == u32(0) && same && empty && end)
 }
 
 PropertyChatPreservesMessages: (data: []u8): () {
@@ -54,7 +55,7 @@ PropertyChatPreservesMessages: (data: []u8): () {
 
 // This handler exercises the application's view of a request, including its
 // target with query string, input header and body, and response headers.
-reflect: (req: http.Request): rpcstatus.Code {
+reflect: (req: http.Request): status.Code {
   method: [4]u8
   path: [12]u8
   hdr: [3]u8
@@ -64,22 +65,22 @@ reflect: (req: http.Request): rpcstatus.Code {
   !verb || !target_ok || !header_ok ? http.text(req, u32(400), "") | {
     _ = http.response_header(req, "X-Seen", "yes")
     data: [16]u8
-    read: Result[u32, rpcstatus.Code] = http.read_body(req, span(&data))
+    read: Result[u32, status.Code] = http.read_body(req, span(&data))
     value: []u8 = view(&data)
     read ? | .Ok(n) => http.respond(req, u32(201), "text/plain", subslice(value, u32(0), n)) | .Err(e) => e
   }
 }
 
-round_trip: (): Result[Bool, rpcstatus.Code] {
-  call: rpctest.Exchange = try rpctest.http_request("POST", "/reflect?q=1", str_bytes("hello"))
-  header: rpcstatus.Code = rpctest.request_header(call, "X-Id", "123")
-  ran: rpcstatus.Code = rpctest.run(call, reflect)
+round_trip: (): Result[Bool, status.Code] {
+  call: httptest.Exchange = try httptest.request("POST", "/reflect?q=1", str_bytes("hello"))
+  header: status.Code = httptest.request_header(call, "X-Id", "123")
+  ran: status.Code = httptest.run(call, reflect)
   out: [5]u8
   value: [3]u8
-  response_ok: Bool = rpctest.response(call, span(&out)) ? | .Ok(r) => r.status == u32(201) && r.size == u32(5) | .Err(e) => false
-  header_ok: Bool = rpctest.response_header(call, "x-seen", span(&value)) ? | .Ok(n) => n == u32(3) | .Err(e) => false
-  rpctest.close(call)
-  .Ok(rpcstatus.number(header) == u32(0) && rpcstatus.number(ran) == u32(0) && response_ok && header_ok && bytes.equal(view(&out), str_bytes("hello")) && bytes.equal(view(&value), str_bytes("yes")))
+  response_ok: Bool = httptest.response(call, span(&out)) ? | .Ok(r) => r.status == u32(201) && r.size == u32(5) | .Err(e) => false
+  header_ok: Bool = httptest.response_header(call, "x-seen", span(&value)) ? | .Ok(n) => n == u32(3) | .Err(e) => false
+  httptest.close(call)
+  .Ok(status.number(header) == u32(0) && status.number(ran) == u32(0) && response_ok && header_ok && bytes.equal(view(&out), str_bytes("hello")) && bytes.equal(view(&value), str_bytes("yes")))
 }
 TestHttpRequestAndResponse: (): () {
   ok: Bool = round_trip() ? | .Ok(value) => value | .Err(e) => false
@@ -88,25 +89,53 @@ TestHttpRequestAndResponse: (): () {
 
 // Use the generated binding exactly as an application would. The test channel
 // checks the outgoing bytes and supplies a success or failure to the caller.
-client_call: (channel: grpc.Channel, message: []u8): Result[u8, rpcstatus.Code] {
+client_call: (channel: grpc.Channel, message: []u8): Result[u8, status.Code] {
   out: [3]u8
   n: u32 = try svc_echo.call_unary(channel, message, span(&out), u32(1000))
   n == u32(3) ? { .Ok(out[2]) } | { .Err(.DataLoss) }
 }
-check_client: (code: rpcstatus.Code): Result[Bool, rpcstatus.Code] {
+check_client: (code: status.Code): Result[Bool, status.Code] {
   message: [3]u8 = [u8(10), u8(1), u8(65)]
   reply: [3]u8 = [u8(10), u8(1), u8(66)]
-  channel: grpc.Channel = try rpctest.stub_unary("/oak.echo.v1.Echo/Unary", view(&message), view(&reply), code)
-  result: Result[u8, rpcstatus.Code] = client_call(channel, view(&message))
-  different: Bool = client_call(channel, str_bytes("")) ? | .Ok(value) => false | .Err(e) => rpcstatus.number(e) == u32(3)
+  channel: grpc.Channel = try grpctest.stub_unary("/oak.echo.v1.Echo/Unary", view(&message), view(&reply), code)
+  result: Result[u8, status.Code] = client_call(channel, view(&message))
+  different: Bool = client_call(channel, str_bytes("")) ? | .Ok(value) => false | .Err(e) => status.number(e) == u32(3)
   grpc.close(channel)
   correct: Bool = result ?
-    | .Ok(value) => rpcstatus.number(code) == u32(0) && value == u8(66)
-    | .Err(e) => rpcstatus.number(code) != u32(0) && rpcstatus.number(e) == rpcstatus.number(code)
+    | .Ok(value) => status.number(code) == u32(0) && value == u8(66)
+    | .Err(e) => status.number(code) != u32(0) && status.number(e) == status.number(code)
   .Ok(different && correct)
 }
 TestClientUsesGeneratedMethod: (): () {
   success: Bool = check_client(.Success) ? | .Ok(value) => value | .Err(e) => false
   denied: Bool = check_client(.PermissionDenied) ? | .Ok(value) => value | .Err(e) => false
   test_check(success && denied, u32(205))
+}
+
+head_handler: (req: http.Request): status.Code {
+  _ = http.response_header(req, "Set-Cookie", "discarded")
+  _ = http.response_header(req, "Set-Cookie", "a=1")
+  _ = http.add_response_header(req, "Set-Cookie", "b=2")
+  http.text(req, u32(200), "hello")
+}
+
+recorded_head: (ex: httptest.Exchange): Result[Bool, status.Code] {
+  out: [3]u8
+  response: httptest.Response = try httptest.response(ex, span(&out))
+  first: u32 = try httptest.response_header(ex, "set-cookie", span(&out))
+  first_ok: Bool = first == u32(3) && bytes.equal(view(&out), str_bytes("a=1"))
+  second: u32 = try httptest.response_header_at(ex, "SET-COOKIE", u32(1), span(&out))
+  second_ok: Bool = second == u32(3) && bytes.equal(view(&out), str_bytes("b=2"))
+  absent: Bool = httptest.response_header_at(ex, "Set-Cookie", u32(2), span(&out)) ? | .Ok(n) => false | .Err(e) => status.number(e) == u32(5)
+  length: u32 = try httptest.response_header(ex, "Content-Length", span(&out))
+  .Ok(response.status == u32(200) && response.size == u32(0) && first_ok && second_ok && absent && length == u32(1) && out[0] == u8(53))
+}
+
+TestHeadAndRepeatedHeaders: (): () {
+  httptest.request("HEAD", "/item", str_bytes("")) ? | .Err(e) => { test_check(false, u32(207)) } | .Ok(ex) => {
+    ran: status.Code = httptest.run(ex, head_handler)
+    ok: Bool = recorded_head(ex) ? | .Ok(value) => value | .Err(e) => false
+    httptest.close(ex)
+    test_check(status.number(ran) == u32(0) && ok, u32(208))
+  }
 }

@@ -116,6 +116,9 @@ func borrowFieldsOf(typ typechecker.Type, env *typechecker.TypeEnvironment) ([]b
 
 // withPrefix names a borrow field under a binding.
 func withPrefix(binding, path string) string {
+	if binding == "" {
+		return path
+	}
 	if path == "" {
 		return binding
 	}
@@ -394,112 +397,174 @@ func (bc *BorrowChecker) aggregateBorrowNames(binding string) []string {
 	return names
 }
 
-// payloadBinding records a match arm's payload binding and the scrutinee
-// it projects, so a value built inside an arm can be traced after the arm's
-// borrows have been dropped.
-type payloadBinding struct {
-	scrutinee ast.Expression
-	variant   string
+// A return binding is shared by the identifier occurrences which resolve
+// to that lexical declaration. Reassignment invalidates only that binding.
+type returnBinding struct {
+	source      ast.Expression
+	pattern     bool
+	payloadPath string // "$Full" for a tracked variant payload
 }
 
-// collectStatics maps every local declared in a body to its initializer
-// (nil when a name is declared twice, so it is not traced) and every match
-// payload binding to its scrutinee. Provenance is a static property of the
-// source; the borrows themselves are lexical and drop with their blocks, so
-// a result assembled inside nested conditionals is traced through these
-// maps once the blocks have closed.
-func collectStatics(body ast.Expression) (map[string]ast.Expression, map[string]payloadBinding) {
-	inits := map[string]ast.Expression{}
-	payloads := map[string]payloadBinding{}
-	var stmts func(list []ast.Statement)
-	var exprs func(e ast.Expression)
-	stmts = func(list []ast.Statement) {
+// Only the innermost binding of a name is visible. Leaving a block or
+// arm restores the entries it changed, without copying the enclosing scope.
+type returnScope struct {
+	names   map[string]*returnBinding
+	changes []returnScopeChange
+}
+
+type returnScopeChange struct {
+	name     string
+	previous *returnBinding
+}
+
+func (s *returnScope) bind(name string, binding *returnBinding) {
+	s.changes = append(s.changes, returnScopeChange{name, s.names[name]})
+	s.names[name] = binding
+}
+
+func (s *returnScope) restore(mark int) {
+	for i := len(s.changes) - 1; i >= mark; i-- {
+		change := s.changes[i]
+		if change.previous == nil {
+			delete(s.names, change.name)
+		} else {
+			s.names[change.name] = change.previous
+		}
+	}
+	s.changes = s.changes[:mark]
+}
+
+// Return checking happens after nested scopes close. Resolve uses while
+// walking those scopes, before a sibling can introduce the same spelling.
+func collectReturnBindings(body ast.Expression) map[*ast.Identifier]*returnBinding {
+	uses := make(map[*ast.Identifier]*returnBinding)
+	scope := returnScope{names: make(map[string]*returnBinding)}
+	var statements func([]ast.Statement)
+	var expression func(ast.Expression)
+	statements = func(list []ast.Statement) {
+		defer scope.restore(len(scope.changes))
 		for _, stmt := range list {
 			switch st := stmt.(type) {
 			case *ast.VariableDeclaration:
+				expression(st.Value)
 				if st.Name != nil {
-					if _, dup := inits[st.Name.Value]; dup {
-						inits[st.Name.Value] = nil
-					} else {
-						inits[st.Name.Value] = st.Value
+					scope.bind(st.Name.Value, &returnBinding{source: st.Value})
+				}
+			case *ast.AssignmentStatement:
+				expression(st.Value)
+				if st.Name != nil {
+					if binding := scope.names[st.Name.Value]; binding != nil {
+						binding.source = nil
 					}
 				}
-				exprs(st.Value)
-			case *ast.AssignmentStatement:
-				// A reassigned local is no longer statically one value.
-				if st.Name != nil {
-					inits[st.Name.Value] = nil
-				}
-				exprs(st.Value)
 			case *ast.IndexAssignmentStatement:
-				exprs(st.Value)
+				expression(st.Target)
+				expression(st.Value)
 			case *ast.WhileStatement:
-				exprs(st.Condition)
+				expression(st.Condition)
 				if st.Body != nil {
-					stmts(st.Body.Statements)
+					statements(st.Body.Statements)
 				}
 			case *ast.IfStatement:
-				// Alternative is a nested IfStatement or a BlockStatement;
-				// both are statements this walk already handles.
-				exprs(st.Condition)
+				expression(st.Condition)
 				if st.Consequence != nil {
-					stmts(st.Consequence.Statements)
+					statements(st.Consequence.Statements)
 				}
 				if st.Alternative != nil {
-					stmts([]ast.Statement{st.Alternative})
+					statements([]ast.Statement{st.Alternative})
+				}
+			case *ast.UnsafeBlock:
+				if st.Body != nil {
+					statements(st.Body.Statements)
 				}
 			case *ast.ExpressionStatement:
-				exprs(st.Expression)
+				expression(st.Expression)
 			case *ast.BlockStatement:
-				stmts(st.Statements)
+				statements(st.Statements)
 			}
 		}
 	}
-	exprs = func(e ast.Expression) {
+	expression = func(e ast.Expression) {
 		switch x := e.(type) {
-		case nil:
+		case *ast.Identifier:
+			if binding := scope.names[x.Value]; binding != nil {
+				uses[x] = binding
+			}
 		case *ast.BlockExpression:
 			if x.Block != nil {
-				stmts(x.Block.Statements)
+				statements(x.Block.Statements)
 			}
 		case *ast.MatchExpression:
-			exprs(x.Scrutinee)
+			expression(x.Scrutinee)
 			for _, arm := range x.Arms {
-				if variant, ok := arm.Pattern.(*ast.VariantPattern); ok && variant.Variant != nil {
-					if binding, isBinding := variant.Payload.(*ast.BindingPattern); isBinding && binding.Name != nil {
-						payloads[binding.Name.Value] = payloadBinding{scrutinee: x.Scrutinee, variant: variant.Variant.Value}
+				mark := len(scope.changes)
+				pattern := arm.Pattern
+				for {
+					variant, ok := pattern.(*ast.VariantPattern)
+					if !ok || variant.Variant == nil {
+						break
 					}
+					pattern = variant.Payload
 				}
-				exprs(arm.Body)
+				if binding, ok := pattern.(*ast.BindingPattern); ok && binding.Name != nil {
+					origin := &returnBinding{pattern: true}
+					// bindPayload tracks direct variant payloads. Other
+					// patterns mask the name but grant no return authority.
+					if variant, ok := arm.Pattern.(*ast.VariantPattern); ok && variant.Payload == binding && variant.Variant != nil {
+						origin.source = x.Scrutinee
+						origin.payloadPath = "$" + variant.Variant.Value
+					}
+					scope.bind(binding.Name.Value, origin)
+				}
+				expression(arm.Body)
+				scope.restore(mark)
 			}
 		case *ast.InfixExpression:
-			exprs(x.Left)
-			exprs(x.Right)
+			expression(x.Left)
+			expression(x.Right)
 		case *ast.PrefixExpression:
-			exprs(x.Right)
+			expression(x.Right)
 		case *ast.InvocationExpression:
 			for _, arg := range x.Arguments {
-				exprs(arg)
+				expression(arg)
 			}
 		case *ast.RecordLiteral:
 			for _, field := range x.FieldOrder {
-				exprs(field.Value)
+				expression(field.Value)
 			}
 		case *ast.VariantExpression:
-			exprs(x.Payload)
+			expression(x.Payload)
 		case *ast.IndexExpression:
-			exprs(x.Left)
+			expression(x.Left)
 			if !x.Dot {
-				exprs(x.Index)
+				expression(x.Index)
 			}
 		case *ast.SliceExpression:
-			exprs(x.Seq)
-			exprs(x.Low)
-			exprs(x.High)
+			expression(x.Seq)
+			expression(x.Low)
+			expression(x.High)
 		}
 	}
-	exprs(body)
-	return inits, payloads
+	expression(body)
+	return uses
+}
+
+// Resolve a payload use to its scrutinee and selected path before
+// consulting live bindings by name.
+func (bc *BorrowChecker) patternProjection(expr ast.Expression) (*returnBinding, string) {
+	switch node := expr.(type) {
+	case *ast.Identifier:
+		if binding := bc.returnBindings[node]; binding != nil && binding.pattern {
+			return binding, binding.payloadPath
+		}
+	case *ast.IndexExpression:
+		if field, ok := node.Index.(*ast.Identifier); node.Dot && ok {
+			if binding, path := bc.patternProjection(node.Left); binding != nil {
+				return binding, withPrefix(path, field.Value)
+			}
+		}
+	}
+	return nil, ""
 }
 
 // staticValue resolves an identifier or field path to the expression that
@@ -511,11 +576,8 @@ func (bc *BorrowChecker) staticValue(expr ast.Expression, depth int) (ast.Expres
 	}
 	switch e := expr.(type) {
 	case *ast.Identifier:
-		if binding, ok := bc.payloadBindings[e.Value]; ok {
-			return binding.scrutinee, true
-		}
-		if init, ok := bc.initializers[e.Value]; ok && init != nil {
-			return init, true
+		if binding := bc.returnBindings[e]; binding != nil && binding.source != nil {
+			return binding.source, true
 		}
 		return nil, false
 	case *ast.IndexExpression:
@@ -543,6 +605,31 @@ func (bc *BorrowChecker) staticValue(expr ast.Expression, depth int) (ast.Expres
 	return nil, false
 }
 
+// A slice of an inline array borrows the place where the array is stored.
+// Only an index through a view or span leaves that place for a caller's
+// storage. Copying an array into a pattern or a local keeps it local.
+func (bc *BorrowChecker) arrayPlaceOwners(place ast.Expression, env *typechecker.TypeEnvironment) (map[string]bool, bool) {
+	for {
+		switch e := place.(type) {
+		case *ast.Identifier:
+			return map[string]bool{e.Value: true}, true
+		case *ast.IndexExpression:
+			if !e.Dot {
+				array, ok := env.CheckedExpressionType(e.Left).(*typechecker.ArrayType)
+				if !ok {
+					return nil, false
+				}
+				if array.IsSlice || array.IsSpan {
+					return bc.provenanceOwners(e.Left, env)
+				}
+			}
+			place = e.Left
+		default:
+			return nil, false
+		}
+	}
+}
+
 // provenanceOwners traces a borrow-valued expression to the set of owners
 // it borrows: a tracked binding or field, a record binding's fields,
 // `view(&owner)`/`span(&owner)`, a subslice or reinterpretation of a traced
@@ -550,6 +637,9 @@ func (bc *BorrowChecker) staticValue(expr ast.Expression, depth int) (ast.Expres
 // conditional whose arms are all traced, a block's result, or a
 // region-indexed call through its region argument.
 func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.TypeEnvironment) (map[string]bool, bool) {
+	if binding, path := bc.patternProjection(expr); binding != nil {
+		return bc.fieldProvenance(binding.source, path, env, 0)
+	}
 	owners := map[string]bool{}
 	merge := func(sub map[string]bool) {
 		for owner := range sub {
@@ -602,10 +692,8 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 		}
 		return nil, false
 	case *ast.SliceExpression:
-		if ident, isIdent := e.Seq.(*ast.Identifier); isIdent {
-			if _, isOwner := bc.ownerStates[ident.Value]; isOwner {
-				return map[string]bool{ident.Value: true}, true
-			}
+		if array, ok := env.CheckedExpressionType(e.Seq).(*typechecker.ArrayType); ok && !array.IsSlice && !array.IsSpan {
+			return bc.arrayPlaceOwners(e.Seq, env)
 		}
 		return bc.provenanceOwners(e.Seq, env)
 	case *ast.BlockExpression:
@@ -976,18 +1064,71 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 	return true
 }
 
+// Renaming descriptors preserves their owners and suspension edges. Each
+// renamed key is fresh and outside the source prefix, so revisiting a new
+// map entry leaves both the name and its already-renamed edges unchanged.
+func (bc *BorrowChecker) renameBorrows(rename func(string) string) {
+	for old, loan := range bc.activeBorrows {
+		name, parent := rename(old), rename(loan.parent)
+		childrenChanged := false
+		for i, child := range loan.reborrows {
+			if renamed := rename(child); renamed != child {
+				if !childrenChanged {
+					loan.reborrows = append([]string(nil), loan.reborrows...)
+					childrenChanged = true
+				}
+				loan.reborrows[i] = renamed
+			}
+		}
+		if name != old {
+			delete(bc.activeBorrows, old)
+			delete(bc.ownerOf, old)
+			bc.ownerOf[name] = loan.owner
+		}
+		if name != old || parent != loan.parent || childrenChanged {
+			loan.parent = parent
+			bc.activeBorrows[name] = loan
+		}
+	}
+}
+
 // bindPayload gives a match arm's payload binding the borrows the scrutinee
 // carries under that variant (`r.$Ok.value.data` becomes `item.value.data`),
-// as reborrows at the current block depth.
-func (bc *BorrowChecker) bindPayload(scrutinee string, variant string, binding string, origin ast.Node) {
+// as reborrows at the current block depth. A shadowed descriptor gets a
+// private name until the caller drops the arm's borrows and restores it.
+func (bc *BorrowChecker) bindPayload(scrutinee string, variant string, binding string, origin ast.Node) string {
 	prefix := scrutinee + ".$" + variant
-	for _, name := range bc.aggregateBorrowNames(scrutinee) {
-		if name != prefix && !strings.HasPrefix(name, prefix+".") {
-			continue
+	sourcePrefix, bindingPrefix := prefix+".", binding+"."
+	belongsToBinding := func(name string) bool { return name == binding || strings.HasPrefix(name, bindingPrefix) }
+	var sources []string
+	var hiddenPrefix string
+	for name := range bc.activeBorrows {
+		if name == prefix || strings.HasPrefix(name, sourcePrefix) {
+			sources = append(sources, name)
 		}
-		rest := strings.TrimPrefix(strings.TrimPrefix(name, prefix), ".")
-		bc.createSubsliceWithRegion(name, withPrefix(binding, rest), nil, origin)
+		if hiddenPrefix == "" && belongsToBinding(name) {
+			bc.nextBorrowScope++
+			hiddenPrefix = fmt.Sprintf("$arm:%d:", bc.nextBorrowScope)
+		}
 	}
+	if hiddenPrefix != "" {
+		bc.renameBorrows(func(name string) string {
+			if belongsToBinding(name) {
+				return hiddenPrefix + name
+			}
+			return name
+		})
+	}
+	sort.Strings(sources)
+	for _, name := range sources {
+		source := name
+		if hiddenPrefix != "" && belongsToBinding(name) {
+			source = hiddenPrefix + name
+		}
+		path := strings.TrimPrefix(strings.TrimPrefix(name, prefix), ".")
+		bc.createSubsliceWithRegion(source, withPrefix(binding, path), nil, origin)
+	}
+	return hiddenPrefix
 }
 
 func kindName(kind borrowKind) string {
