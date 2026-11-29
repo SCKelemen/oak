@@ -556,6 +556,8 @@ func (bs *BlockStatement) String() string {
 // block's value is the trailing expression statement's expression, or unit
 // when the block is empty or ends with a non-expression statement.
 type BlockExpression struct {
+	// ReturnContinuation marks a parser-generated statement sequence that shares its enclosing lexical scope.
+	ReturnContinuation bool `json:"-"`
 	BaseNode
 	Token token.Token // { token
 	Block *BlockStatement

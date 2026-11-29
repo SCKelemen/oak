@@ -38,8 +38,6 @@ const (
 	returnFlag = "return__done"
 )
 
-// parseReturnStatement parses `return` or `return e`; the value must begin
-// on the keyword's line (docs/spec/10-syntax.md section 4a).
 // Each nested callable owns its returns. A function without a return
 // keyword bypasses expression traversal entirely.
 func (p *Parser) enterReturnScope() func() {
@@ -69,33 +67,68 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
-	p          *Parser
-	returnType ast.Expression // nil: unannotated (a literal), the type inferred
-	unit       bool
-	usesCell   bool
-	usesFlag   bool
-	returnTok  token.Token
+	dynamicNames map[string]bool
+	sourceDefers map[*ast.BlockStatement]bool
+	nextValue    int
+	cellSuffix   string
+	p            *Parser
+	returnType   ast.Expression // nil: unannotated (a literal), the type inferred
+	unit         bool
+	usesCell     bool
+	usesFlag     bool
+	returnTok    token.Token
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
 // false for a function literal without a return annotation, whose type
 // is inferred: a value may be returned from a conditional (the nesting
 // needs no type) but not from inside a loop (the cell needs one).
-func (p *Parser) lowerReturns(body *ast.BlockStatement, returnType ast.Expression, annotated bool) {
-	if !p.sawReturn {
-		return
-	}
+type pendingReturnBody struct {
+	body      *ast.BlockStatement
+	typ       ast.Expression
+	annotated bool
+	args      []*ast.Identifier
+	params    []*ast.FunctionParameter
+}
 
-	if body == nil || !blockReturns(body, true) {
+func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, annotated bool, args []*ast.Identifier, params []*ast.FunctionParameter) {
+	if body == nil || !p.sawReturn {
 		return
 	}
-	lr := &returnLowering{p: p, returnType: returnType, unit: isUnitTypeExpression(returnType) || (returnType == nil && annotated)}
-	if !annotated {
+	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params}
+	if p.parsingProgram {
+		p.pendingReturns = append(p.pendingReturns, pending)
+		return
+	}
+	p.lowerReturnBody(pending)
+}
+
+func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
+	body, typ := pending.body, pending.typ
+	lr := &returnLowering{p: p, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
+	if !pending.annotated {
 		lr.returnType = nil
+	}
+	for _, id := range pending.args {
+		if id != nil {
+			lr.dynamicNames[id.Value] = true
+		}
+	}
+	for _, param := range pending.params {
+		if param != nil && param.Name != nil {
+			lr.dynamicNames[param.Name.Value] = true
+		}
+	}
+	lr.protectReturnBindings(body)
+	lr.unwindSourceReturns(body, nil)
+	lr.prepareReturnBlock(body)
+	if !blockReturns(body, true) {
+		return
 	}
 	lr.loops(body)
 	lr.nest(body, nil)
 	lr.declare(body)
+	flattenReturnTails(body)
 }
 
 func isUnitTypeExpression(t ast.Expression) bool {
@@ -378,7 +411,11 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 	if len(k) > 0 {
 		// The continuation runs here; its own returns (a later guard, a
 		// loop's propagated return) are lowered in their new place.
-		relayout(append(append([]ast.Statement{}, block.Statements[:end]...), cloneStatements(k)...))
+		// The source block finishes, including its cleanup, before k.
+		// Its normal value is discarded in this statement position.
+		block.Statements = append(block.Statements, cloneStatements(k)...)
+		block.DeferredFrom = 0
+		block.DeferredAt = nil
 		lr.nest(block, nil)
 	}
 }
@@ -445,6 +482,9 @@ func (lr *returnLowering) checkValue(ret *ast.ReturnStatement) bool {
 }
 
 func (lr *returnLowering) ident(name string, tok token.Token) *ast.Identifier {
+	if name == returnCell || name == returnFlag {
+		name += lr.cellSuffix
+	}
 	return &ast.Identifier{Token: token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column}, Value: name}
 }
 
