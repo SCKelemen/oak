@@ -79,6 +79,9 @@ var stringsSource string
 //go:embed unicode.oak
 var unicodeSource string
 
+//go:embed bufio.oak
+var bufioSource string
+
 //go:embed json.oak
 var jsonSource string
 
@@ -970,6 +973,7 @@ var Packages = map[string]string{
 	"net/http/httptest":    httpTestSource,
 	"net/grpc/grpctest":    grpcTestSource,
 
+	"bufio":           bufioSource,
 	"bytes":           bytesSource,
 	"cmp":             cmpSource,
 	"bitset":          bitsetSource,

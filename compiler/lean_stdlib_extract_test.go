@@ -105,6 +105,7 @@ var leanStdlibPackages = []struct {
 	// section 3), empty for Lean's Float32.
 	floats string
 }{
+	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes"}},
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
 	// at every fixed-width integer the Lean carriers cover (u128 has none).

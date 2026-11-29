@@ -31,7 +31,10 @@ Use `import("net")` for IP values, typed socket endpoints, CIDR prefixes, and na
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
 `net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
-[Build instructions and examples](../lib/net/README.md)
+The public Oak sources for these imports live here. For changes to sockets,
+TLS, or other host-backed operations, look in `lib/net/native`, where the Go
+implementation is built into `liboaknet.a`.
+[Oak network packages](net/) · [Native build and examples](../lib/net/README.md)
 
 ## Paths, URLs and patterns
 
@@ -620,6 +623,36 @@ t := import("tensor")
 last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) ?
   | .Ok(v) => sv.shrink(v, u32(1), u32(1), u32(3))
   | .Err(reason) => .Err(reason)
+```
+
+## Buffered lines (`import("bufio")`)
+
+Use `bufio.split_line(bytes, at_eof)` to read a file or a stream one line at a
+time. It accepts arbitrary bytes, including NUL and invalid UTF-8. The caller
+owns the buffer and chooses how much of a pending line to retain. The splitter
+performs no allocation or copying.
+
+| Result | Caller action |
+| --- | --- |
+| `.Token(line)` | Read `bytes[0:line.end]`, consume `line.advance` bytes, then call `split_line` on the remainder. |
+| `.NeedMore(cursor)` | Retain the whole pending prefix, append new bytes, and call `bufio.resume_line(bytes, cursor, at_eof)`. The cursor skips the bytes already checked. |
+| `.End` | The final buffer is empty and all lines have been consumed. |
+
+LF ends a line. One CR immediately before LF or at the end of the final
+unterminated line is stripped. Adjacent LFs yield empty tokens. An LF at the
+end of input consumes the last line. Empty nonfinal reads leave a pending line
+open. A cursor stays valid when its retained prefix moves to a new allocation.
+Begin with `split_line` whenever you replace or discard that prefix.
+[Go ScanLines](https://pkg.go.dev/bufio#ScanLines)
+
+The compiled example splits a CRLF pair across reads and handles a line longer
+than 64 KiB. Run the generated short-read schedules or the fuzzer with a seed
+to reproduce a failure. [Oak tests](../examples/text/bufio_test.oak)
+
+```sh
+oak test --run '^TestBufio' examples/text
+oak test --sim '^SimBufioShortReads$' --seed 42 --runs 500 examples/text
+oak test --fuzz '^FuzzBufioLines$' --seed 42 --runs 2000 examples/text
 ```
 
 ## UTF-8 validation (`import("utf8")`)
