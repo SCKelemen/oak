@@ -1,5 +1,5 @@
 import Oak.SATWatchVisit
-import Oak.SATWatchRelocation
+import Oak.SATWatchLists
 import Lean
 
 open Oak.SATPropagation Oak.SATPropagation.WatchSearch
@@ -95,11 +95,31 @@ private def fromInterior : Array UInt32 := Id.run do
 example : sat_propagate.loop3 arena before 6 3 1 SAT_NONE false 1 2 5 1 3 2 =
     some (fromInterior, true, 0, 4) := by decide +kernel
 
+-- Follow the physical pointers through the sentinel. Fuel bounds a damaged cycle.
+private def follow (m : Array UInt32) (node : UInt32) : Nat → Option (List UInt32)
+  | 0 => none
+  | n + 1 => if node = SAT_NONE then some [] else
+      (follow m ((Relocation.Pointer.link node).read arena m) n).map (node :: ·)
+
+private def members (m : Array UInt32) (lit : UInt32) : Option (List UInt32) :=
+  follow m ((Relocation.Pointer.head lit).read arena m) 5
+
+example : (members before 5, members before 6, members before 7) =
+    (some [0], some [3, 1], some [2]) := by decide +kernel
+example : let after := relocate arena before 5 SAT_NONE 0 SAT_NONE 0 2 3
+    (members after 5, members after 6, members after 7) =
+      (some [], some [3, 1], some [0, 2]) := by decide +kernel
+example : let after := relocate arena before 6 3 1 SAT_NONE 1 2 3
+    (members after 5, members after 6, members after 7) =
+      (some [0], some [3], some [1, 2]) := by decide +kernel
+example : members (fromInterior.setIfInBounds 35 1) 7 = none := by decide +kernel
+
 end RelocationCheck
 
 run_cmd do
   for name in [``first_available, ``visits_suffix, ``visits_nodup, ``exhausts_iff, ``binary_clause, ``relocate_frame,
       ``Relocation.store_words, ``Relocation.blocker_words, ``Relocation.clause_swap,
+      ``Relocation.pointer_after, ``Relocation.RemoveAt.contents, ``Relocation.replacement_ne, ``Relocation.lists_after,
       ``Relocation.satisfies_iff, ``Relocation.blockers_agree, ``WatchVisit.blocked, ``WatchVisit.moved, ``WatchVisit.unit, ``WatchVisit.conflict] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do

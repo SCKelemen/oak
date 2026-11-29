@@ -368,6 +368,7 @@ import Oak.SATModelSoundness
 import Oak.SATEnqueue
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
+import Oak.SATWatchLists
 import Oak.SATWatchVisit
 import Oak.SATWatchSemantics
 import Oak.SATPropagationQueue
