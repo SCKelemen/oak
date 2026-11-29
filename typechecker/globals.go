@@ -12,6 +12,7 @@ package typechecker
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -163,6 +164,13 @@ func (tc *TypeChecker) checkGlobalInitializer(decl *ast.VariableDeclaration) {
 // backend's conservative mutability boundary (codegen.MutatedGlobals); keeping
 // the scan here avoids making checked facts depend on backend analysis.
 func mutatedGlobalBindings(program *ast.Program) map[string]bool {
+	// Only top-level variables can contribute exact global bounds facts.
+	if program == nil || !slices.ContainsFunc(program.Statements, func(stmt ast.Statement) bool {
+		_, global := stmt.(*ast.VariableDeclaration)
+		return global
+	}) {
+		return nil
+	}
 	mutated := map[string]bool{}
 	root := func(expr ast.Expression) (string, bool) {
 		for {
@@ -205,8 +213,9 @@ func mutatedGlobalBindings(program *ast.Program) map[string]bool {
 				return
 			}
 			for i := 0; i < value.NumField(); i++ {
-				if value.Type().Field(i).IsExported() {
-					walk(value.Field(i))
+				field := value.Field(i)
+				if field.CanInterface() {
+					walk(field)
 				}
 			}
 		case reflect.Slice, reflect.Array:
@@ -214,8 +223,8 @@ func mutatedGlobalBindings(program *ast.Program) map[string]bool {
 				walk(value.Index(i))
 			}
 		case reflect.Map:
-			for _, key := range value.MapKeys() {
-				walk(value.MapIndex(key))
+			for it := value.MapRange(); it.Next(); {
+				walk(it.Value())
 			}
 		}
 	}
