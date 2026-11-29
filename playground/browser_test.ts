@@ -124,6 +124,21 @@ try {
     ) throw Error("Unexpected evaluation result");
     return value ?? "";
   };
+  // A worker can finish between two debugger calls. Read the output in the
+  // same page evaluation that observes the run button being enabled.
+  const completedRunOutput = async (): Promise<string> => {
+    for (let i = 0; i < 300; i++) {
+      const result = await evaluate(
+        "!document.getElementById('run').disabled && document.getElementById('output').textContent",
+      );
+      if (typeof result === "string") return result;
+      await sleep(300);
+    }
+    throw Error(
+      "Browser run did not finish: " +
+        await evaluate("document.getElementById('output').textContent"),
+    );
+  };
   await call("Runtime.enable");
   await call("Page.navigate", { url: "http://127.0.0.1:" + server.addr.port });
   for (let i = 0; i < 100; i++) {
@@ -157,14 +172,7 @@ try {
     };
     document.getElementById('run').click();
   `);
-  let output = "";
-  for (let i = 0; i < 300; i++) {
-    output = String(
-      await evaluate("document.getElementById('output').textContent"),
-    );
-    if (await evaluate("!document.getElementById('run').disabled")) break;
-    await sleep(300);
-  }
+  let output = await completedRunOutput();
   if (output !== "Result: 4950") {
     throw Error(
       "Initial example failed: " + output + "; page exceptions: " +
@@ -383,13 +391,7 @@ try {
     "PASS: Compile only admits and downloads an infinite loop without executing it",
   );
   await evaluate("document.getElementById('run').click()");
-  for (let i = 0; i < 300; i++) {
-    output = String(
-      await evaluate("document.getElementById('output').textContent"),
-    );
-    if (await evaluate("!document.getElementById('run').disabled")) break;
-    await sleep(300);
-  }
+  output = await completedRunOutput();
   if (!output.includes("Execution exceeded 2 seconds")) {
     throw Error("Infinite-loop cancellation failed: " + output);
   }
@@ -399,13 +401,7 @@ try {
   await evaluate(
     "document.getElementById('source').value='main: (): i32 = missing()'; document.getElementById('run').click()",
   );
-  for (let i = 0; i < 300; i++) {
-    output = String(
-      await evaluate("document.getElementById('output').textContent"),
-    );
-    if (await evaluate("!document.getElementById('run').disabled")) break;
-    await sleep(300);
-  }
+  output = await completedRunOutput();
   if (
     !output.includes("missing") ||
     !await evaluate("document.getElementById('download').disabled")
