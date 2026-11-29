@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/ast"
 )
 
 func TestPackedLocalByteInitializer(t *testing.T) {
@@ -61,5 +62,25 @@ func TestLargeLocalBorrowBounds(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFixedFrameSubsliceRequiresInBoundsLiterals(t *testing.T) {
+	g := generator{}
+	parent := &arrayLocal{offset: 8, length: 65, elem: scalars["u32"]}
+	src := span{array: parent, elem: parent.elem}
+	lit := func(n int64) ast.Expression { return &ast.IntegerLiteral{Value: n} }
+	for _, tc := range []struct{ start, count ast.Expression }{
+		{lit(64), lit(2)}, {lit(66), lit(0)}, {lit(1), lit(0xffffffff)},
+		{lit(0x100000000), lit(1)}, {&ast.Identifier{Value: "start"}, lit(4)},
+		{lit(4), &ast.InvocationExpression{Function: &ast.Identifier{Value: "next"}}},
+	} {
+		if part := g.fixedFrameSubslice(src, tc.start, tc.count); part != nil {
+			t.Fatalf("unexpected fixed extent for %v, %v", tc.start, tc.count)
+		}
+	}
+	part := g.fixedFrameSubslice(src, lit(61), lit(4))
+	if part == nil || part.offset != 252 || part.length != 4 || parent.offset != 8 || parent.length != 65 {
+		t.Fatal("the subview must carry its own byte offset and element extent")
 	}
 }
