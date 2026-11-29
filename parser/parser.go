@@ -249,9 +249,12 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	p.blockDepth++
 	p.nextToken()
 	for !p.currentTokenIs(token.RBRACE) && !p.currentTokenIs(token.EOF) {
+		start, mark := p.currentToken, p.diagnosticMark()
 		stmt := p.parseStatement()
 		if stmt != nil {
 			blocc.Statements = append(blocc.Statements, stmt)
+		} else {
+			p.requireStatement(start, mark)
 		}
 		p.nextToken()
 	}
@@ -405,10 +408,16 @@ func (p *Parser) parseStatement() ast.Statement {
 			return p.parseIdentLedStatement()
 		} else if p.peekTokenIs(token.ASSIGN) && p.currentToken.Literal == "_" {
 			// Explicit discard: _ = expr (docs/spec/85-discipline.md §6)
-			return p.parseDiscardStatement()
+			if stmt := p.parseDiscardStatement(); stmt != nil {
+				return stmt
+			}
+			return nil
 		} else if p.peekTokenIs(token.ASSIGN) {
 			// Assignment: x = expr (must refer to existing variable)
-			return p.parseAssignmentStatement()
+			if stmt := p.parseAssignmentStatement(); stmt != nil {
+				return stmt
+			}
+			return nil
 		} else if p.peekTokenIs(token.LPAREN) && !p.quantifierAhead() && p.callableDefinitionAhead() {
 			// Colon-less definition form (docs/spec/10-syntax.md §3):
 			// add(l: u32, r: u32): u32 = l + r
@@ -668,8 +677,8 @@ func (p *Parser) parseDotVariantExpression() ast.Expression {
 	if p.peekTokenIs(token.LPAREN) {
 		p.nextToken() // move to '('
 		p.nextToken() // move to the payload expression
-		expr.Payload = p.parseExpression(LOWEST)
-		if !p.expectPeek(token.RPAREN) {
+		expr.Payload = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a variant payload after '('")
+		if !p.expectPeek(token.RPAREN) || expr.Payload == nil {
 			return nil
 		}
 	}
@@ -1063,7 +1072,7 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 		p.nextToken()
 		var high ast.Expression
 		if !p.currentTokenIs(token.RBRACK) {
-			high = p.parseExpression(LOWEST)
+			high = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a slice bound after ':'")
 			if high == nil {
 				return nil
 			}
@@ -1080,7 +1089,7 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 	}
 
 	// Otherwise we expect an expression first: candidate for index or low bound.
-	first := p.parseExpression(LOWEST)
+	first := p.parseRequiredExpression(LOWEST, p.currentToken, "expected an index after '['")
 	if first == nil {
 		return nil
 	}
@@ -1097,7 +1106,7 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 				p.addErrorAtCurrentToken("expected a type argument after comma")
 				return nil
 			}
-			arg := p.parseExpression(LOWEST)
+			arg := p.parseRequiredExpression(LOWEST, p.currentToken, "expected a type argument after comma")
 			if arg == nil {
 				return nil
 			}
@@ -1131,7 +1140,7 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 		p.nextToken() // move to start of high expr (or ']')
 		var high ast.Expression
 		if !p.currentTokenIs(token.RBRACK) {
-			high = p.parseExpression(LOWEST)
+			high = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a slice bound after ':'")
 			if high == nil {
 				return nil
 			}
@@ -1241,10 +1250,13 @@ func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *a
 	program.Statements = []ast.Statement{}
 
 	for p.currentToken.TokenKind != token.EOF {
+		mark := p.diagnosticMark()
 		start := p.currentToken
 		stmt := p.parseStatement()
 		if stmt != nil {
 			program.Statements = append(program.Statements, p.foldImportBinding(stmt))
+		} else {
+			p.requireStatement(start, mark)
 		}
 		// Check if currentToken is already at the start of the next statement
 		// This can happen if parseStatement() left currentToken at the start of the next statement
@@ -1528,7 +1540,7 @@ func (p *Parser) parseExpressionGroup() ast.Expression {
 	// Skip opening paren - currentToken is LPAREN, advance to expression.
 	defer p.operatorPipe()()
 	p.nextToken()
-	exp := p.parseExpression(LOWEST)
+	exp := p.parseRequiredExpression(LOWEST, p.currentToken, "expected an expression after '('")
 	// After parseExpression, currentToken is the last token of the expression
 	// peekToken should be RPAREN
 	if !p.expectPeek(token.RPAREN) {
@@ -1655,7 +1667,9 @@ func (p *Parser) parseImportPath() (*ast.Identifier, []ast.Expression, bool) {
 			token.LBRACK, token.RBRACK, token.COMMA, false,
 			func() (ast.Expression, bool) {
 				if p.currentTokenIs(token.INT) {
-					return p.parseIntegerLiteral(), true
+					// A literal that does not parse is a failed item.
+					arg := p.parseIntegerLiteral()
+					return arg, arg != nil
 				}
 				arg := p.parseTypeExpression()
 				return arg, arg != nil
@@ -1882,6 +1896,12 @@ func (p *Parser) parseOperatorDeclaration() ast.Statement {
 		p.addErrorAtToken(&marker, "operator(%s) must be followed by a function declaration")
 		return nil
 	}
+	if p.peekTokenIs(token.SEMI) {
+		// `;` is the empty statement: parseStatement answers it with nil
+		// and no diagnostic, and the marker would vanish with it.
+		p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, "operator("+symbol+") must be followed by a function declaration")
+		return nil
+	}
 	p.nextToken()
 	stmt := p.parseStatement()
 	if stmt == nil {
@@ -1965,6 +1985,12 @@ func (p *Parser) parsePubDeclaration() ast.Statement {
 	}
 	if p.peekTokenIs(token.EOF) {
 		p.addErrorAtToken(&pubToken, "pub must be followed by a declaration")
+		return nil
+	}
+	if p.peekTokenIs(token.SEMI) {
+		// `;` is the empty statement: parseStatement answers it with nil
+		// and no diagnostic, and the marker would vanish with it.
+		p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, "pub must be followed by a declaration")
 		return nil
 	}
 	p.nextToken()
@@ -2260,6 +2286,7 @@ func (p *Parser) parseInterfaceMethod() *ast.InterfaceMethod {
 
 	p.nextToken()
 	if !p.currentTokenIs(token.IDENT) {
+		p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "expected the receiver name of an interface method, found "+describeToken(p.currentToken))
 		return nil
 	}
 
@@ -2555,9 +2582,11 @@ func (p *Parser) parseTypePrimary() ast.Expression {
 				false,
 				func() (ast.Expression, bool) {
 					// Const parameters: integer literals are type arguments
-					// (Ring[u8, 16] — docs/spec/20-types.md).
+					// (Ring[u8, 16] — docs/spec/20-types.md). A literal
+					// that does not parse is a failed item.
 					if p.currentTokenIs(token.INT) {
-						return p.parseIntegerLiteral(), true
+						arg := p.parseIntegerLiteral()
+						return arg, arg != nil
 					}
 					arg := p.parseTypeExpression()
 					return arg, arg != nil
@@ -2988,7 +3017,7 @@ func (p *Parser) parseProtocolDeclarationFromName(name *ast.Identifier) *ast.Pro
 			// property over states or data.
 			liveness := &ast.ProtocolLiveness{Token: p.currentToken}
 			p.nextToken()
-			liveness.Target = p.parseExpression(LOWEST)
+			liveness.Target = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a state or a condition after 'eventually'")
 			if liveness.Target == nil {
 				return nil
 			}
@@ -2996,7 +3025,7 @@ func (p *Parser) parseProtocolDeclarationFromName(name *ast.Identifier) *ast.Pro
 				p.nextToken() // ->
 				p.nextToken() // first token of the target
 				liveness.From = liveness.Target
-				liveness.Target = p.parseExpression(LOWEST)
+				liveness.Target = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a state or a condition after '->'")
 				if liveness.Target == nil {
 					return nil
 				}
@@ -3110,7 +3139,7 @@ func (p *Parser) parseProtocolDeclarationFromName(name *ast.Identifier) *ast.Pro
 			if p.peekTokenIs(token.IDENT) && p.peekToken.Literal == "when" {
 				p.nextToken() // when
 				p.nextToken() // first token of the guard
-				transition.Guard = p.parseExpression(LOWEST)
+				transition.Guard = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a guard after 'when'")
 				if transition.Guard == nil {
 					return nil
 				}
@@ -3612,9 +3641,11 @@ func (p *Parser) parseArrayType() ast.Expression {
 		// parseIntegerLiteral doesn't advance, so currentToken is still the INT
 		// Check peekToken to see if it's ] (array type) or , (array literal)
 		if !p.peekTokenIs(token.RBRACK) {
-			// Not an array type - this is an array literal
-			// Don't reset here - let the caller handle it
-			// Just return nil so caller knows to try parsing as value expression
+			// Not an array type. The cursor has moved past '[', so no
+			// caller can read these tokens again as a value: a length
+			// that ']' does not follow is an error here, never a type
+			// that is silently absent.
+			p.peekError(token.RBRACK)
 			return nil
 		}
 		// Advance past the integer to get to the closing bracket
@@ -3671,8 +3702,14 @@ func (p *Parser) parseArrayType() ast.Expression {
 		}
 	}
 
-	// If we get here, we didn't match any array type pattern
-	// This could be an array literal - return nil so caller can try parsing as value expression
+	// Nothing after '[' reads as an array type. As above, the tokens cannot
+	// be read again as a value, so the type reports where it stopped.
+	if p.currentTokenIs(token.IDENT) {
+		// A symbolic length that ']' does not follow.
+		p.peekError(token.RBRACK)
+	} else {
+		p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "expected an array length, '*' or ']' after '[' in a type, found "+describeToken(p.currentToken))
+	}
 	return nil
 }
 
@@ -3972,7 +4009,7 @@ func (p *Parser) parseFunctionStatement() *ast.FunctionStatement {
 			p.nextToken() // consume :
 			p.nextToken() // consume type identifier
 			receiver.Type = p.parseTypeExpression()
-			if !p.expectPeek(token.RPAREN) {
+			if !p.expectPeek(token.RPAREN) || receiver.Type == nil {
 				return nil
 			}
 			stmt.Receiver = receiver
@@ -3982,9 +4019,11 @@ func (p *Parser) parseFunctionStatement() *ast.FunctionStatement {
 			}
 			stmt.Name = &ast.Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
 		} else {
-			// Not a receiver, this is a regular function
-			// Backtrack: we consumed ( and IDENT, but this is not a receiver
-			// This shouldn't happen with our syntax, but handle it
+			// Not a receiver: `fn (name` continues only with ':' and the
+			// receiver's type. The '(' and the name are consumed, so this
+			// is an error at the token that follows, never a declaration
+			// that is silently absent.
+			p.peekError(token.COLON)
 			return nil
 		}
 	} else {
@@ -4031,6 +4070,11 @@ func (p *Parser) parseFunctionParameters() []*ast.FunctionParameter {
 		return nil
 	}
 	for i, param := range params {
+		if param.Type == nil {
+			// The type did not parse and said why: no parameter without
+			// its type reaches the tree.
+			return nil
+		}
 		if param.Variadic && i != len(params)-1 {
 			p.addErrorAtToken(&param.Token, "only the last parameter may be variadic")
 			return nil
@@ -4304,7 +4348,7 @@ func (p *Parser) parseMatchExpression(left ast.Expression) ast.Expression {
 			// Braced arm list: ? { | pattern => expr | ... }
 			p.nextToken() // consume {
 			match.Arms = p.parseMatchArms()
-			if !p.expectPeek(token.RBRACE) {
+			if !p.expectPeek(token.RBRACE) || match.Arms == nil {
 				return nil
 			}
 		} else {
@@ -4319,6 +4363,11 @@ func (p *Parser) parseMatchExpression(left ast.Expression) ast.Expression {
 	} else {
 		// Inline form: ? | pattern -> expr | ...
 		match.Arms = p.parseMatchArms()
+		if match.Arms == nil {
+			// The arms did not parse and said why: no match without arms
+			// reaches the tree.
+			return nil
+		}
 	}
 
 	return match
@@ -4426,7 +4475,7 @@ func (p *Parser) parseConditionBranch() ast.Expression {
 	p.nextToken() // move to the expression
 	p.armDepth++
 	defer func() { p.armDepth-- }()
-	return p.parseExpression(LOWEST)
+	return p.parseRequiredExpression(LOWEST, p.currentToken, "expected a branch of the '?' conditional")
 }
 
 // Parse match arms: | pattern -> expr | pattern2 -> expr2
@@ -4506,7 +4555,7 @@ func (p *Parser) parseMatchArmBody() ast.Expression {
 	}
 	p.armDepth++
 	defer func() { p.armDepth-- }()
-	return p.parseExpression(LOWEST)
+	return p.parseRequiredExpression(LOWEST, p.currentToken, "expected an arm body after the arrow")
 }
 
 // Parse pattern: _ | x | 200 | "string" | .Ok | .Some(x)
@@ -4581,10 +4630,15 @@ func (p *Parser) parsePattern() ast.Pattern {
 			Value: &ast.Boolean{Token: p.currentToken, Value: p.currentTokenIs(token.TRUE)},
 		}
 	case token.INT:
-		// Literal pattern: 200
+		// Literal pattern: 200. A literal that does not parse has said so
+		// (OAK-P1006): no pattern without its literal reaches the tree.
+		value := p.parseIntegerLiteral()
+		if value == nil {
+			return nil
+		}
 		return &ast.LiteralPattern{
 			Token: p.currentToken,
-			Value: p.parseIntegerLiteral(),
+			Value: value,
 		}
 	case token.STRING:
 		// Literal pattern: "string"
@@ -4948,7 +5002,7 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 			if p.peekTokenIs(token.LPAREN) {
 				p.nextToken()
 				p.nextToken()
-				law.Argument = p.parseExpression(LOWEST)
+				law.Argument = p.parseRequiredExpression(LOWEST, p.currentToken, "expected the law's argument after '('")
 				if law.Argument == nil || !p.expectPeek(token.RPAREN) {
 					return nil
 				}
@@ -5023,7 +5077,7 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 		stmt.Body = p.parseBlockExpression()
 	} else if legacy && !p.peekTokenIs(token.EOF) && !p.peekTokenIs(token.SEMI) && !p.peekTokenIs(token.RBRACE) {
 		p.nextToken()
-		stmt.Body = p.parseExpression(LOWEST)
+		stmt.Body = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a function body after the signature")
 	} else {
 		// Definition-less declaration: the typed interface of a function
 		// whose body an asm translation unit provides
@@ -5129,7 +5183,12 @@ func (p *Parser) parseIdentLedStatement() ast.Statement {
 	// contextual (it stays a legal field/variable name); only the exact
 	// shape IDENT ':' tag '=' '{' reads as a declaration.
 	if p.currentTokenIs(token.IDENT) && p.currentToken.Literal == "tag" && p.peekTokenIs(token.ASSIGN) {
-		return p.parseTagDeclarationFromName(name)
+		// An untyped nil on failure, as for the declarations below: a
+		// typed-nil *ast.TagDeclaration would pass the caller's nil check.
+		if decl := p.parseTagDeclarationFromName(name); decl != nil {
+			return decl
+		}
+		return nil
 	}
 	// Protocol declaration: Name: protocol = { ... } (docs/spec/112-protocols.md).
 	// `protocol` is contextual too.
@@ -5395,7 +5454,7 @@ func (p *Parser) parseADTTypeFromName(name *ast.Identifier) *ast.ADTType {
 		}
 		p.nextToken()
 		p.nextToken()
-		adt.Refinement = p.parseExpression(LOWEST)
+		adt.Refinement = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a predicate after 'where'")
 		if adt.Refinement == nil {
 			return nil
 		}
@@ -5558,6 +5617,11 @@ func (p *Parser) parseDiscardStatement() *ast.ExpressionStatement {
 	if p.peekTokenIs(token.SEMI) {
 		p.nextToken()
 	}
+	if stmt.Expression == nil {
+		// The value did not parse and said why: no discard without its
+		// expression reaches the tree.
+		return nil
+	}
 	return stmt
 }
 
@@ -5577,6 +5641,11 @@ func (p *Parser) parseAssignmentStatement() *ast.AssignmentStatement {
 
 	if p.peekTokenIs(token.SEMI) {
 		p.nextToken()
+	}
+	if stmt.Value == nil {
+		// The value did not parse and said why: no assignment without its
+		// value reaches the tree.
+		return nil
 	}
 
 	return stmt
