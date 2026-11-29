@@ -27,7 +27,7 @@ import (
 //   - a freestanding package reaches no capability or target package
 //     (section 18, first law), and declares no extern binding or host
 //     effect itself;
-//   - the foundation leaves import nothing.
+//   - the foundation leaves and the contract leaves import nothing.
 //
 // A dependency that is real and not yet removed is recorded in
 // knownExceptions with its reason; an exception that no longer occurs fails
@@ -92,9 +92,16 @@ const (
 
 var packagePlacements = map[string]placement{
 	// Pure foundation: leaves over the core prelude.
-	"bytes":  {layerFoundation, freestanding},
-	"endian": {layerFoundation, freestanding},
-	"utf8":   {layerFoundation, freestanding},
+	"bytes":   {layerFoundation, freestanding},
+	"endian":  {layerFoundation, freestanding},
+	"utf8":    {layerFoundation, freestanding},
+	"bits":    {layerFoundation, freestanding},
+	"cmp":     {layerFoundation, freestanding},
+	"strconv": {layerFoundation, freestanding},
+	// atomic is the qualified namespace of the atomic builtins and the
+	// fetch-max/fetch-min compositions over them (docs/spec/89-atomic.md
+	// section 1): no import, no extern binding, no declared effect.
+	"atomic": {layerFoundation, freestanding},
 	"math":   {layerFoundation, freestanding},
 	"mx":     {layerFoundation, freestanding},
 
@@ -133,6 +140,7 @@ var packagePlacements = map[string]placement{
 	"json":      {layerText, freestanding},
 	"url":       {layerText, freestanding},
 	"path":      {layerText, freestanding},
+	"glob":      {layerText, freestanding},
 	"uuid":      {layerText, freestanding},
 	"time":      {layerText, freestanding},
 
@@ -146,6 +154,7 @@ var packagePlacements = map[string]placement{
 	// are contracts too, but they are port paths without a package
 	// (portPaths below).
 	"process":    {layerService, freestanding},
+	"stream":     {layerService, freestanding},
 	"net/status": {layerService, freestanding},
 	"net/tls":    {layerService, freestanding},
 
@@ -160,12 +169,19 @@ var packagePlacements = map[string]placement{
 	"streamnative":  {layerRealization, target},
 	"entropynative": {layerRealization, target},
 	"pagesnative":   {layerRealization, target},
-	"net/stream":    {layerRealization, target},
-	"net/tcp":       {layerRealization, target},
-	"net/udp":       {layerRealization, target},
-	"net/quic":      {layerRealization, target},
-	"net/http":      {layerRealization, target},
-	"net/grpc":      {layerRealization, target},
+	// regex binds the host's regular-expression engine (oak_regex_*) and
+	// declares Memory.Allocate: a target realization, not a pure text
+	// package, although nothing in the library imports it.
+	"regex": {layerRealization, target},
+	// net is the shared address, endpoint and resolver surface of the
+	// transports; its resolver binds host symbols.
+	"net":        {layerRealization, target},
+	"net/stream": {layerRealization, target},
+	"net/tcp":    {layerRealization, target},
+	"net/udp":    {layerRealization, target},
+	"net/quic":   {layerRealization, target},
+	"net/http":   {layerRealization, target},
+	"net/grpc":   {layerRealization, target},
 
 	// Verification: the testing module, the simulated realizations it
 	// drives, and the network test servers.
@@ -188,7 +204,15 @@ var bootstrapPlacements = map[string]placement{
 
 // foundationLeaves import nothing: they build on the core prelude alone, the
 // way Go's unicode/utf8 and internal/byteorder have no dependencies.
-var foundationLeaves = []string{"bytes", "endian", "utf8"}
+var foundationLeaves = []string{"bytes", "endian", "utf8", "bits", "cmp", "strconv", "atomic"}
+
+// contractLeaves are service contracts that import nothing: the pure half of
+// a service, which its realizations import from above. `stream` is the
+// byte-stream contract (docs/spec/122-stream.md section 1); streamnative and
+// streamsim realize it.
+var contractLeaves = map[string][]string{
+	"stream": {"streamnative", "streamsim"},
+}
 
 // portPaths are import paths a program names for a service whose
 // realization the build selects with a `replace` directive
@@ -447,6 +471,23 @@ func TestLayeringFoundationLeavesImportNothing(t *testing.T) {
 		}
 		if imports := graph[name]; len(imports) != 0 {
 			t.Errorf("%s must be a leaf over the core prelude but imports %s", name, strings.Join(imports, ", "))
+		}
+	}
+	for _, name := range sortedKeys(contractLeaves) {
+		if placed, ok := packagePlacements[name]; !ok || placed.layer != layerService || placed.environment != freestanding {
+			t.Errorf("%s is listed as a contract leaf but is not placed as a freestanding service contract", name)
+		}
+		if imports := graph[name]; len(imports) != 0 {
+			t.Errorf("%s must be a leaf over the core prelude but imports %s", name, strings.Join(imports, ", "))
+		}
+		for _, realization := range contractLeaves[name] {
+			imported := false
+			for _, to := range graph[realization] {
+				imported = imported || to == name
+			}
+			if !imported {
+				t.Errorf("%s is recorded as a realization of %s but does not import it", realization, name)
+			}
 		}
 	}
 	// The core prelude under them imports nothing either.
