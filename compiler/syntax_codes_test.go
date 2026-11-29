@@ -281,7 +281,8 @@ func TestPackageSyntaxErrorsNameTheirFiles(t *testing.T) {
 // parser makes of a truncated source, each error it reports names the file
 // and a line and column that exist in the text: a token required beyond the
 // end of the input is reported at the end, never on a line 0
-// (docs/spec/15-diagnostics.md section 10).
+// (docs/spec/15-diagnostics.md section 10). And no message of a source file
+// names the REPL (docs/spec/10-syntax.md section 1).
 func TestSyntaxErrorsNameAPlaceInTheSource(t *testing.T) {
 	root := filepath.Join("testdata", "syntax")
 	prefixes, rejections := 0, 0
@@ -318,6 +319,9 @@ func TestSyntaxErrorsNameAPlaceInTheSource(t *testing.T) {
 				ordered := endLine > line || endLine == line && endColumn >= column
 				if d.File != name || !inSource(line, column) || !inSource(endLine, endColumn) || !ordered {
 					t.Errorf("%s cut at byte %d: %s at %s:%d:%d-%d:%d is not a place in the source: %s", name, end, d.Code, d.File, line, column, endLine, endColumn, d.Message)
+				}
+				if strings.Contains(d.Message, "REPL") {
+					t.Errorf("%s cut at byte %d: the message names the REPL: %s", name, end, d.Message)
 				}
 			}
 		}

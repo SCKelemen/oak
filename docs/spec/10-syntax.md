@@ -31,8 +31,8 @@ for compatibility with older source. Function types use `->`.
 A `:` never begins a statement. The REPL's directives (`:help`,
 `:typeof(x)`; `83-modules.md` §10) are input to the REPL, not Oak source.
 Only the REPL's parser reads one, and only at the top level of an input,
-never inside a block. A source file that holds one is rejected with a
-syntax error at the colon (`OAK-P1003`, `15-diagnostics.md` §2), worded
+never inside a block. In a source file a `:` where a statement would begin
+is a syntax error at the colon (`OAK-P1003`, `15-diagnostics.md` §2), worded
 like any other token that cannot begin a statement.
 
 ## 2. Declarations

@@ -443,8 +443,9 @@ func Start(in io.Reader, out io.Writer) {
 			continue
 		}
 
-		// Parse and evaluate. Directives are statements for this parser only
-		// (parser.NewREPL); the session compiles what is left as Oak source.
+		// Parse and evaluate. Only this parser reads directives
+		// (parser.NewREPL); the session compiles everything else as Oak
+		// source.
 		lxr := scanner.New(input)
 		p := parser.NewREPL(lxr)
 		program := p.ParseProgram()
