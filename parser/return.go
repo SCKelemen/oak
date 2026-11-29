@@ -67,16 +67,18 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
-	dynamicNames map[string]bool
-	sourceDefers map[*ast.BlockStatement]bool
-	nextValue    int
-	cellSuffix   string
-	p            *Parser
-	returnType   ast.Expression // nil: unannotated (a literal), the type inferred
-	unit         bool
-	usesCell     bool
-	usesFlag     bool
-	returnTok    token.Token
+	stableGuardParameters map[string]bool
+	joinExit              func(*ast.ReturnStatement) []ast.Statement
+	dynamicNames          map[string]bool
+	sourceDefers          map[*ast.BlockStatement]bool
+	nextValue             int
+	cellSuffix            string
+	p                     *Parser
+	returnType            ast.Expression // nil: unannotated (a literal), the type inferred
+	unit                  bool
+	usesCell              bool
+	usesFlag              bool
+	returnTok             token.Token
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
@@ -121,12 +123,12 @@ func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
 	}
 	lr.protectReturnBindings(body)
 	lr.unwindSourceReturns(body, nil)
-	lr.prepareReturnBlock(body)
+	lr.prepareReturnBlockTail(body, lr.returnType)
 	if !blockReturns(body, true) {
 		return
 	}
 	lr.loops(body)
-	lr.nest(body, nil)
+	lr.nest(body)
 	lr.declare(body)
 	flattenReturnTails(body)
 }
@@ -326,10 +328,27 @@ func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferred
 // leaves (innermost first), `break`. A propagated return (an inner loop's)
 // has set both already.
 func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnDeferFrame) []ast.Statement {
+	out := lr.saveReturn(ret)
+
+	for k := len(deferred) - 1; k >= 0; k-- {
+		frame := deferred[k]
+		for i, d := range deferredOf(frame.block) {
+			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
+				continue
+			}
+			out = append(out, cloneStatement(d))
+		}
+	}
+	return append(out, &ast.BreakStatement{Token: ret.Token})
+}
+
+// saveReturn records the result and the fact that the function has exited.
+// A propagated exit from a nested operation already set both.
+func (lr *returnLowering) saveReturn(ret *ast.ReturnStatement) []ast.Statement {
 	var out []ast.Statement
 	if !ret.Propagated {
 		if !lr.checkValue(ret) {
-			return []ast.Statement{&ast.BreakStatement{Token: ret.Token}}
+			return nil
 		}
 		if ret.Value != nil {
 			if lr.returnType == nil {
@@ -341,16 +360,7 @@ func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnD
 		lr.usesFlag = true
 		out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnFlag, ret.Token), Value: &ast.Boolean{Token: token.Token{TokenKind: token.TRUE, Literal: "true", Line: ret.Token.Line, Column: ret.Token.Column}, Value: true}})
 	}
-	for k := len(deferred) - 1; k >= 0; k-- {
-		frame := deferred[k]
-		for i, d := range deferredOf(frame.block) {
-			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
-				continue
-			}
-			out = append(out, cloneStatement(d))
-		}
-	}
-	return append(out, &ast.BreakStatement{Token: ret.Token})
+	return out
 }
 
 // propagatedReturn is the statement after a loop that returned:
@@ -368,10 +378,15 @@ func (lr *returnLowering) propagatedReturn(tok token.Token) ast.Statement {
 
 // ---- pass 2: returns in conditionals, outside loops --------------------
 
-// nest rewrites the returns of a block outside any loop, with k the
-// statements a path that does not return runs after the block (a copy per
-// path). The block's deferred statements stay at its end.
-func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
+// nest rewrites returns outside loops, retaining each block's deferred exits.
+func (lr *returnLowering) nest(block *ast.BlockStatement) {
+	lr.nestBlock(block, nil, false)
+}
+
+// k belongs to this path. When owned is true the block also came from a
+// deep copy, so its suffix can move to one normal successor. Additional
+// normal successors get independent nodes for later per-node type checking.
+func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement, owned bool) {
 	if block == nil {
 		return
 	}
@@ -393,7 +408,9 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 		switch s := stmt.(type) {
 		case *ast.ReturnStatement:
 			kept := append([]ast.Statement{}, block.Statements[:i]...)
-			if lr.checkValue(s) && s.Value != nil {
+			if lr.joinExit != nil {
+				kept = append(kept, lr.joinExit(s)...)
+			} else if lr.checkValue(s) && s.Value != nil {
 				kept = append(kept, &ast.ExpressionStatement{Token: s.Token, Expression: s.Value})
 			}
 			relayout(kept)
@@ -402,8 +419,12 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 			if !statementReturns(stmt, false) {
 				continue
 			}
-			rest := cloneStatements(append(append([]ast.Statement{}, block.Statements[i+1:end]...), k...))
-			lr.nestInStatement(stmt, rest)
+			rest := block.Statements[i+1 : end : end]
+			if !owned {
+				rest = cloneStatements(rest)
+			}
+			rest = append(rest, k...)
+			lr.nestInStatement(stmt, rest, owned)
 			relayout(append([]ast.Statement{}, block.Statements[:i+1]...))
 			return
 		}
@@ -413,51 +434,77 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 		// loop's propagated return) are lowered in their new place.
 		// The source block finishes, including its cleanup, before k.
 		// Its normal value is discarded in this statement position.
-		block.Statements = append(block.Statements, cloneStatements(k)...)
+		pending := k
+		if len(deferred) > 0 {
+			actions := deferred[:len(deferred):len(deferred)]
+			if !owned {
+				actions = cloneStatements(actions)
+			}
+			pending = append(actions, k...)
+		}
+		tail := &ast.BlockStatement{Statements: pending}
+		lr.nestBlock(tail, nil, true)
+		block.Statements = append(block.Statements[:end:end], tail.Statements...)
 		block.DeferredFrom = 0
 		block.DeferredAt = nil
-		lr.nest(block, nil)
 	}
 }
 
-func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement) {
+func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement, owned bool) {
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
-		lr.nest(s, k)
+		lr.nestBlock(s, k, owned)
 	case *ast.UnsafeBlock:
-		lr.nest(s.Body, k)
+		lr.nestBlock(s.Body, k, owned)
 	case *ast.IfStatement:
-		lr.nest(s.Consequence, k)
+		yes := k
+		if s.Alternative != nil && len(k) > 0 {
+			if endsInReturn(s.Consequence) {
+				yes = nil
+			} else {
+				yes = cloneStatements(k)
+			}
+		}
+		lr.nestBlock(s.Consequence, yes, owned)
 		if s.Alternative != nil {
-			lr.nestInStatement(s.Alternative, k)
+			lr.nestInStatement(s.Alternative, k, owned)
 		}
 	case *ast.ExpressionStatement:
-		lr.nestInExpression(s.Expression, k, &s.Expression)
+		lr.nestInExpression(s.Expression, k, &s.Expression, owned)
 	}
 }
 
 // nestInExpression threads k into every arm of a conditional: an arm block
 // gets nest (its own returns, or k appended), a chained conditional its
 // arms, a bare expression arm becomes a block running it and then k.
-func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statement, slot *ast.Expression) {
+func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statement, slot *ast.Expression, owned bool) {
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		if e.Block == nil {
 			e.Block = &ast.BlockStatement{Token: e.Token}
 		}
-		lr.nest(e.Block, k)
+		lr.nestBlock(e.Block, k, owned)
 	case *ast.MatchExpression:
-		for _, arm := range e.Arms {
+		for i, arm := range e.Arms {
 			if arm == nil {
 				continue
 			}
-			lr.nestInExpression(arm.Body, k, &arm.Body)
+			next := k
+			if len(k) > 0 && i < len(e.Arms)-1 {
+				if branch, ok := arm.Body.(*ast.BlockExpression); ok && endsInReturn(branch.Block) {
+					next = nil
+				} else {
+					next = cloneStatements(k)
+				}
+			}
+			lr.nestInExpression(arm.Body, next, &arm.Body, owned)
 		}
 	default:
 		if len(k) > 0 && slot != nil {
-			block := &ast.BlockStatement{Statements: append([]ast.Statement{&ast.ExpressionStatement{Expression: expr}}, cloneStatements(k)...)}
-			lr.nest(block, nil)
-			*slot = &ast.BlockExpression{Block: block}
+			tail := &ast.BlockStatement{Statements: k}
+			lr.nestBlock(tail, nil, true)
+			tail.Statements = append([]ast.Statement{&ast.ExpressionStatement{Expression: expr}}, tail.Statements...)
+			*slot = &ast.BlockExpression{Block: tail}
 		}
 	}
 }
@@ -481,11 +528,26 @@ func (lr *returnLowering) checkValue(ret *ast.ReturnStatement) bool {
 	return true
 }
 
+// Generated return names end in a letter or a digit. Appending underscores
+// until the spelling is free keeps different generated names distinct even
+// when a source parameter, local or global already uses the preferred name.
+func (p *Parser) freshReturnName(name string) string {
+	for p.returnSourceNames[name] {
+		name += "_"
+	}
+	return name
+}
+
 func (lr *returnLowering) ident(name string, tok token.Token) *ast.Identifier {
 	if name == returnCell || name == returnFlag {
 		name += lr.cellSuffix
 	}
-	return &ast.Identifier{Token: token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column}, Value: name}
+	name = lr.p.freshReturnName(name)
+	return &ast.Identifier{
+		Token:  token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column},
+		Value:  name,
+		Origin: ast.GeneratedIdentifier,
+	}
 }
 
 // conditional is `cond ? { whenTrue } | { whenFalse }` in the parser's own

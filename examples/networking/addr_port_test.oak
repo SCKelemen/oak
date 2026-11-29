@@ -1,0 +1,112 @@
+package main
+
+import(testing)
+import("bytes")
+import("net")
+import("net/status")
+
+check_peer: (raw: string, expected: string, scope: string, port: u16): Result[Bool, status.Code] {
+  parsed: net.ScopedAddrPort = try net.parse_scoped_addr_port(raw)
+  src: []u8 = str_bytes(raw)
+  part: []u8 = src[parsed.zone_start:parsed.zone_end]
+  zone: string = str_from_utf8(part)
+  dst: [96]u8
+  n: u32 = try net.format_scoped_addr_port(parsed.peer, zone, span(&dst))
+  data: []u8 = view(&dst)
+  plain: Bool = net.parse_addr_port(raw) ? | .Ok(p) => p.port == port && len(part) == u32(0)
+    | .Err(e) => e == .InvalidArgument && len(part) > u32(0)
+  .Ok(plain && parsed.peer.port == port && bytes.equal(part, str_bytes(scope)) &&
+    bytes.equal(data[u32(0):n], str_bytes(expected)))
+}
+
+expect_peer: (raw: string, expected: string, zone: string, port: u16): () {
+  ok: Bool = check_peer(raw, expected, zone, port) ? | .Ok(v) => v | .Err(e) => false
+  test_check(ok, u32(380))
+}
+
+invalid_peer: (raw: string): Bool =
+  net.parse_scoped_addr_port(raw) ? | .Err(e) => e == .InvalidArgument | _ => false
+
+check_peer_buffers: (): Result[Bool, status.Code] {
+  p: net.AddrPort = try net.parse_addr_port("[::1]:0")
+  guard: [11]u8
+  bytes.fill(span(&guard), u8(165))
+  true ? {
+    all: [*]u8 = span(&guard)
+    short: Bool = net.format_scoped_addr_port(p, "en0", all[u32(1):u32(10)]) ? | .Err(e) => e == .ResourceExhausted | _ => false
+    test_check(short, u32(381))
+  }
+  i: u32 = u32(0)
+  while i < len(guard) { test_check(guard[i] == u8(165), u32(382)); i = i + u32(1) }
+  true ? {
+    all: [*]u8 = span(&guard)
+    n: u32 = net.format_scoped_addr_port(p, "en0", all[u32(0):u32(11)]) ? | .Ok(count) => count | _ => u32(0)
+    test_check(n == u32(11), u32(383))
+  }
+  v4: net.AddrPort = try net.parse_addr_port("127.0.0.1:0")
+  mismatch: Bool = net.format_scoped_addr_port(v4, "en0", span(&guard)) ? | .Err(e) => e == .InvalidArgument | _ => false
+  zero: [1]net.AddrPort
+  invalid: Bool = net.format_addr_port(zero[0], span(&guard)) ? | .Err(e) => e == .InvalidArgument | _ => false
+  .Ok(mismatch && invalid && bytes.equal(view(&guard), str_bytes("[::1%en0]:0")))
+}
+
+TestAddrPort: (): () {
+  expect_peer("127.0.0.1:000000", "127.0.0.1:0", "", u16(0))
+  expect_peer("[0:0:0:0:0:0:0:1]:00080", "[::1]:80", "", u16(80))
+  expect_peer("[::ffff:192.0.2.1]:65535", "[::ffff:192.0.2.1]:65535", "", u16(65535))
+  expect_peer("[FE80:0::1%en0]:00443", "[fe80::1%en0]:443", "en0", u16(443))
+  expect_peer("[fe80::1%3]:7", "[fe80::1%3]:7", "3", u16(7))
+  expect_peer("[fe80::1%a:%β]]:9", "[fe80::1%a:%β]]:9", "a:%β]", u16(9))
+  test_check(invalid_peer("[::1]:65536") && invalid_peer("[::1]:00065536") && invalid_peer("127.0.0.1:") &&
+    invalid_peer("[::1]:+1") && invalid_peer("[::1]:-1") && invalid_peer("[::1]:8a"), u32(384))
+  test_check(invalid_peer("[127.0.0.1]:8") && invalid_peer("::1:8") && invalid_peer("127.0.0.1%en0:8") &&
+    invalid_peer("[::1%]:8") && invalid_peer("[::1:8") && invalid_peer("localhost:8") &&
+    invalid_peer(":8") && invalid_peer("127.0.0.1:http"), u32(385))
+  ok: Bool = check_peer_buffers() ? | .Ok(v) => v | .Err(e) => false
+  test_check(ok, u32(386))
+}
+
+peer_roundtrip: (ip: net.IP, port: u16, zone: string): Result[Bool, status.Code] {
+  peer: net.AddrPort = net.AddrPort { ip: ip, port: port }
+  text: [96]u8
+  n: u32 = try net.format_scoped_addr_port(peer, zone, span(&text))
+  buf: []u8 = view(&text)
+  written: []u8 = buf[u32(0):n]
+  raw: string = str_from_utf8(written)
+  parsed: net.ScopedAddrPort = try net.parse_scoped_addr_port(raw)
+  original: [16]u8
+  decoded: [16]u8
+  n1: u32 = try net.ip_to_bytes(peer.ip, span(&original))
+  n2: u32 = try net.ip_to_bytes(parsed.peer.ip, span(&decoded))
+  .Ok(n1 == n2 && bytes.equal(view(&original), view(&decoded)) && parsed.peer.port == port &&
+    bytes.equal(written[parsed.zone_start:parsed.zone_end], str_bytes(zone)))
+}
+
+FuzzAddrPort: (sample: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  family: u32 = test_range(choices, sample, u32(0), u32(1))
+  port: u16 = u16_trunc_u32(test_range(choices, sample, u32(0), u32(65535)))
+  wire: [16]u8
+  n: u32 = family == u32(0) ? u32(4) | u32(16)
+  i: u32 = u32(0)
+  while i < n {
+    wire[i] = u8_trunc_u32(test_range(choices, sample, u32(0), u32(255)))
+    i = i + u32(1)
+  }
+  name: [32]u8
+  count: u32 = family == u32(0) ? u32(0) | test_range(choices, sample, u32(0), u32(32))
+  i = u32(0)
+  while i < count {
+    name[i] = u8_trunc_u32(test_range(choices, sample, u32(32), u32(126)))
+    i = i + u32(1)
+  }
+  data: []u8 = view(&name)
+  used: []u8 = data[u32(0):count]
+  zone: string = str_from_utf8(used)
+  octets: []u8 = view(&wire)
+  ok: Bool = net.ip_from_bytes(octets[u32(0):n]) ? | .Err(e) => false | .Ok(ip) => {
+    peer_roundtrip(ip, port, zone) ? | .Ok(v) => v | .Err(e) => false
+  }
+  test_check(ok, u32(387))
+}

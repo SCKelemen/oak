@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"github.com/SCKelemen/oak/token"
+	"math"
 	"math/big"
 	"strconv"
 	"sync"
@@ -314,7 +315,7 @@ type Environment struct {
 	// result type of an arithmetic or negation token, so the interpreter
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
-	variantResolution func(*ast.VariantExpression) (string, bool)
+	variantResolution func(*ast.VariantExpression) (string, string, bool)
 }
 
 func NewEnvironment() *Environment {
@@ -724,14 +725,29 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	VariantResolution(*ast.VariantExpression) (string, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
-	e.variantResolution = checker.VariantResolution
+	if generics, ok := checker.(interface {
+		VariantNames(*ast.VariantExpression) (string, string, bool)
+	}); ok {
+		e.variantResolution = generics.VariantNames
+	} else {
+		e.variantResolution = func(expr *ast.VariantExpression) (string, string, bool) {
+			name, ok := checker.VariantResolution(expr)
+			return name, "", ok
+		}
+	}
 }
 
 func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {
 	if e.variantResolution == nil {
 		return "", false
 	}
-	return e.variantResolution(expr)
+	symbol, declaration, ok := e.variantResolution(expr)
+	if ok && declaration != "" {
+		if _, concrete := e.GetADTType(symbol); !concrete {
+			return declaration, true
+		}
+	}
+	return symbol, ok
 }
 
 // ArithmeticWidth reports the recorded fixed-width type of a token, if an
@@ -748,6 +764,13 @@ func (e *Environment) ArithmeticWidth(tok token.Token) (string, bool) {
 // Float is a floating-point value of one width (docs/spec/20-types.md
 // section 11.3): Bits is 32 or 64, and Value holds the exactly representable
 // number of that width (an f32 value is stored widened, which is exact).
+//
+// An f32 NaN is stored as the binary64 NaN with the same sign and quiet bit
+// and the 23-bit fraction at the top of the binary64 fraction
+// (Float32FromBits), so a signaling NaN stays signaling: the machine's own
+// float32-to-float64 conversion is an IEEE operation and quiets it.
+// Float32Bits is the inverse. Code that only copies or reinterprets an f32
+// goes through that pair, never through a Go float32 conversion.
 type Float struct {
 	Value float64
 	Bits  int
@@ -755,6 +778,32 @@ type Float struct {
 	// or "f8e5m2" when Bits is 8); Value then holds the exactly representable
 	// widened number.
 	Format string
+}
+
+// Float32FromBits widens a binary32 bit pattern to the float64 a Float of
+// 32 bits holds. Numbers widen exactly; a NaN keeps its sign, its quiet bit,
+// and its payload.
+func Float32FromBits(bits uint32) float64 {
+	if bits&0x7F800000 == 0x7F800000 && bits&0x007FFFFF != 0 {
+		return math.Float64frombits(uint64(bits>>31)<<63 | 0x7FF0000000000000 | uint64(bits&0x007FFFFF)<<29)
+	}
+	return float64(math.Float32frombits(bits))
+}
+
+// Float32Bits is the binary32 bit pattern of the float64 a Float of 32 bits
+// holds: the inverse of Float32FromBits. A NaN whose payload lies wholly
+// below the binary32 fraction (never one Float32FromBits made) becomes the
+// quiet NaN of its sign, as the conversion would make it.
+func Float32Bits(value float64) uint32 {
+	if value != value {
+		bits := math.Float64bits(value)
+		fraction := uint32(bits>>29) & 0x007FFFFF
+		if fraction == 0 {
+			fraction = 0x00400000
+		}
+		return uint32(bits>>63)<<31 | 0x7F800000 | fraction
+	}
+	return math.Float32bits(float32(value))
 }
 
 func (f *Float) Kind() ObjectKind { return FLOAT }

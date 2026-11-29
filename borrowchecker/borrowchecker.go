@@ -79,10 +79,6 @@ type BorrowChecker struct {
 	// ownerStates maps owned array variable names to their current borrow state
 	ownerStates map[string]BorrowState
 
-	// ownerOf maps borrow variable names (views/spans) to their owner variable names
-	// This is kept for backward compatibility and quick lookups
-	ownerOf map[string]string
-
 	// activeBorrows tracks all active borrows with their metadata
 	activeBorrows map[string]borrowInfo
 
@@ -126,7 +122,6 @@ type BorrowChecker struct {
 func New() *BorrowChecker {
 	return &BorrowChecker{
 		ownerStates:   make(map[string]BorrowState),
-		ownerOf:       make(map[string]string),
 		activeBorrows: make(map[string]borrowInfo),
 		diagnostics:   newDiagnosticsState(),
 	}
@@ -153,7 +148,6 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.ClearErrors()
 	bc.ownerStates = make(map[string]BorrowState)
 	bc.bufferOwners = make(map[string]bool)
-	bc.ownerOf = make(map[string]string)
 	bc.activeBorrows = make(map[string]borrowInfo)
 	bc.currentBlockDepth = 0
 	bc.custodyLoop = nil
@@ -281,10 +275,6 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	for k, v := range bc.activeBorrows {
 		savedActiveBorrows[k] = v
 	}
-	savedOwnerOf := make(map[string]string)
-	for k, v := range bc.ownerOf {
-		savedOwnerOf[k] = v
-	}
 	savedBufferOwners := make(map[string]bool)
 	for k, v := range bc.bufferOwners {
 		savedBufferOwners[k] = v
@@ -385,7 +375,6 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	// Restore outer state
 	bc.ownerStates = savedOwnerStates
 	bc.activeBorrows = savedActiveBorrows
-	bc.ownerOf = savedOwnerOf
 	bc.bufferOwners = savedBufferOwners
 	bc.consumedOwners = savedConsumedOwners
 	bc.custodyLoop, bc.custodyStopped = savedLoop, savedStopped
@@ -574,7 +563,6 @@ func (bc *BorrowChecker) dropBorrow(name string) {
 		}
 	}
 	delete(bc.activeBorrows, name)
-	delete(bc.ownerOf, name)
 	if info.backing != nil {
 		for _, backing := range *info.backing {
 			bc.dropBorrow(backing)
@@ -1891,7 +1879,6 @@ func (bc *BorrowChecker) createViewBorrowWithRegion(ownerName, borrowName string
 
 	// Transition to SharedRead if not already.
 	bc.ownerStates[ownerName] = SharedRead
-	bc.ownerOf[borrowName] = ownerName
 
 	// Track this borrow with metadata.
 	bc.activeBorrows[borrowName] = borrowInfo{
@@ -1957,7 +1944,6 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 				}
 				d.AddNote("Oak cannot prove the writable regions are disjoint; this unsafe block takes responsibility for that fact")
 			}
-			bc.ownerOf[borrowName] = ownerName
 			bc.activeBorrows[borrowName] = borrowInfo{
 				owner:      ownerName,
 				kind:       BorrowSpan,
@@ -1996,7 +1982,6 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 	if admitSpanBorrowCore(state) {
 		bc.ownerStates[ownerName] = UniqueWrite
 	}
-	bc.ownerOf[borrowName] = ownerName
 	bc.activeBorrows[borrowName] = borrowInfo{
 		owner:      ownerName,
 		kind:       BorrowSpan,
@@ -2067,7 +2052,6 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 		sourceInfo.reborrows = append(sourceInfo.reborrows, subsliceName)
 		bc.activeBorrows[sourceBorrowName] = sourceInfo
 	}
-	bc.ownerOf[subsliceName] = sourceInfo.owner
 	bc.activeBorrows[subsliceName] = borrowInfo{
 		owner:      sourceInfo.owner,
 		origins:    sourceInfo.origins,
