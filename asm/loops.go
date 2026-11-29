@@ -6930,6 +6930,17 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 		}
 		return false, true
 	}
+	// A successful split proves the equality under both possible guard
+	// values. Unsettled cases leave the ordinary proof search available.
+	if depth == 0 && branching && budget.loop && !budget.optimistic {
+		if guard := loopMemoryReadGuard(a); guard != nil {
+			if holds, decided := budget.bounded(optimisticNodeBudget, func(attempt *nodeBudget) (bool, bool) {
+				return splitDecideOn(premise, a, b, guard, widthOf, attempt, depth)
+			}); holds && decided {
+				return true, true
+			}
+		}
+	}
 	if premise.kind != termConst && termSize(a, map[*term]int{})+termSize(b, map[*term]int{}) <= smallSides {
 		// Small sides may agree without any premise (`g < n` against
 		// `¬(g ≥ n)`, a loop's continue conditions): decided on their own
@@ -8185,6 +8196,23 @@ func laneTests(t *term) (lanes []*term, negated bool, ok bool) {
 		return nil, false, false
 	}
 	return lanes, negated, true
+}
+
+const loopReadChoiceNodeLimit = 512
+
+// A loop that reads values through a second memory read can carry both the
+// entry and loop memories under the same input test. Splitting this small
+// predicate avoids a separate alias decision for each possible combination
+// of nested reads. Limit the search to modest terms and a plain input test.
+func loopMemoryReadGuard(t *term) *term {
+	if _, large := dagNodes(loopReadChoiceNodeLimit, t); large {
+		return nil
+	}
+	guard := premiseSelectCondition(canonical(t))
+	if guard == nil || guard.kind != termCmp || guard.left.kind != termParam || guard.right.kind != termConst {
+		return nil
+	}
+	return guard
 }
 
 // splitCondition chooses the truth value of the smaller whole side for two
