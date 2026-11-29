@@ -153,6 +153,35 @@ for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
 `)
 }
 
+func TestWasmDirectLiteralCrossingCounts(t *testing.T) {
+	const short = `"aaa", "aaaa", "aaab", "aab", "aba"`
+	source := "package main\nHits: literals = { " + short + ", \"" + strings.Repeat("a", 63) + "b\" }\n"
+	runStorageModule(t, source, `
+const pats=["aaa","aaaa","aaab","aab","aba","a".repeat(63)+"b"];
+const text="a".repeat(64)+"baababa"+"a".repeat(63)+"baaa";
+const bytes=new Uint8Array(e.memory.buffer), at=base+96;
+bytes.set(new TextEncoder().encode(text),at);
+const ends=Array(text.length+1).fill(0);
+for(let i=0;i<text.length;i++) for(const p of pats) if(text.startsWith(p,i)) ends[i+p.length]++;
+function run(sizes) {
+  const empty=e.hits_carry();
+  bytes.copyWithin(base,empty,empty+68);
+  let pos=0;
+  for(const size of sizes) {
+    const stop=Math.min(text.length,pos+size);
+    const want=ends.slice(pos+1,stop+1).reduce((sum,n)=>sum+n,0);
+    const got=e.hits_feed(base,1,at+pos,stop-pos);
+    if(got!==want) throw Error("crossing count "+[pos,stop,got,want]);
+    pos=stop;
+  }
+  if(pos!==text.length) throw Error("incomplete fixture");
+}
+for(let split=0;split<=text.length;split++) run([split,0,text.length]);
+run(Array(text.length).fill(1));
+run([0,1,63,0,1,2,0,63,text.length]);
+`)
+}
+
 // Exercise the first multi-group case and the maximum supported pattern count.
 func TestWasmDirectLiteralGroups(t *testing.T) {
 	for _, count := range []int{17, 256} {

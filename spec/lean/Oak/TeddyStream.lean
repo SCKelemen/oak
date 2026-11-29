@@ -104,6 +104,13 @@ theorem start_in_carry (s : LitSet L) (t : List UInt8) (lo hi longest : Nat) (i 
   have := h.2.1
   omega
 
+/-- The carry overlaps considered by `joined_count` cover exactly the starts
+in the carry whose literal ends in the new chunk. -/
+theorem crossing_overlap (saved chunkLen litLen q : Nat) (hq : q ≤ saved) :
+    (max 1 (litLen - chunkLen) ≤ saved - q ∧ saved - q ≤ min saved (litLen - 1)) ↔
+      q < saved ∧ saved < q + litLen ∧ q + litLen ≤ saved + chunkLen := by
+  omega
+
 /-- Taking the newest bytes of the chunk first and filling the remaining room
 from the old carry gives exactly the suffix of their concatenation. The
 implementation only needs offsets into the two original buffers. -/

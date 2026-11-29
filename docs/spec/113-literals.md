@@ -124,11 +124,14 @@ of two adjacent chunks count what one feed of their union counts
 (`countEndsIn_split`), a chunk holding the whole input counts exactly the
 occurrences (`endsIn_whole`), and an occurrence ending in a chunk starts
 within `longest - 1` bytes before it (`start_in_carry`), which is why a
-carry of that many bytes joined with the chunk holds it whole. Not
-modeled: that `feed`'s loop over the carried positions computes
-`countEndsIn`; the differential tests (`compiler/e2e_literals_test.go`,
-compiled and interpreted against a scalar reference, chunked feeds
-against the whole count) cover it.
+carry of that many bytes joined with the chunk holds it whole.
+For each literal the kernel checks only overlaps from
+`max(1, length - chunkLength)` through `min(saved, length - 1)`.
+`crossing_overlap` proves these bounds select every start in the carry
+whose literal could end in this chunk. A first-byte comparison filters
+those starts before full verification. Differential tests compare the
+executable kernel with an independent occurrence count for each chunk,
+including empty chunks, overlapping literals, and a 64-byte literal.
 
 The theorems are per group: each group is a `LitSet` of at most sixteen
 literals with its own tables, and a literal is verified against its own

@@ -46,7 +46,10 @@ node benchmarks/scanning/scan_wasm.mjs "$tmp/scanner.wasm" "$tmp/input.bin"
 ```
 
 The runner checks the module's self-test and the count on every scan. It times
-only the exported `http_count` call and reports the median of five warm scans.
+the exported `http_count` call and reports the median of five warm scans.
+Append `--stream` to also measure `http_feed` on the first 256 KiB in
+16-, 64-, and 1024-byte chunks. Each pass starts with an empty carry and
+must return all 64 matches in that prefix.
 
 ## What the numbers say
 
