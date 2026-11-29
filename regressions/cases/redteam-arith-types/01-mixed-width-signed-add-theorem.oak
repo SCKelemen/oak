@@ -1,0 +1,18 @@
+// A signed operand widens by sign extension (docs/spec/20-types.md section
+// 11.1): i64(0) + i32(-1) is -1, so `nonneg` is false at b = -1. The review
+// found the bit-level decider zero-extending the narrow operand and deciding
+// the theorem. The C lane computed the sum correctly.
+// finding: redteam-arith-types F1
+// roadmap: B4
+// probe: redteam-arith-types/repro/r27_native_signed_mixed.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: refuted|open nonneg
+pub add: (a: i64, b: i32): i64 = a + b
+
+pub less: (a: i32, b: i64): Bool = a < b
+
+nonneg: theorem (b: i32) { add(i64(0), b) >= i64(0) }
+
+main: (): i32 = (add(i64(0), i32(-1)) == i64(-1) ? 0 | 1) + (less(i32(0), i64(9223372036854775807)) ? 0 | 2)

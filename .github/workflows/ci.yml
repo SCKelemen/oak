@@ -88,6 +88,11 @@ jobs:
         # The packages-rest shard installed the RISC-V GNU toolchain above; the
         # rv64 translation validation must run there, not skip.
         OAK_REQUIRE_RV64_GCC: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+        # The packages-rest shard runs the review's regression corpus
+        # (regressions/README.md). Its build, sanitizer and prove lanes need
+        # cc and a clang with both sanitizer runtimes, which the runner image
+        # has; a lane that cannot run must fail there, not skip.
+        OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
       run: |
         case "${{ matrix.shard }}" in
           root-*|packages-rest) python3 .github/scripts/package_shards.py "${{ matrix.shard }}" ;;

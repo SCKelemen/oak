@@ -1,0 +1,21 @@
+// A global initializer has the value the same expression has in a function:
+// `wrapped` is 0, `lmin` is the least i64 and `bits` is the bit pattern of
+// -4294967297. The theorem holds and the program exits 0; the exit status has
+// one bit per wrong global. The review found the C lane computing `wrapped` in
+// int and folding `bits` at 32 bits.
+// finding: redteam-arith-types F4; c-backend F4
+// roadmap: A4
+// probe: redteam-arith-types/repro/r04_global.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: decided globals_ok
+wrapped: u64 = u64(u8(255) + u8(1))
+
+lmin: i64 = i64(-9223372036854775807) - i64(1)
+
+bits: u64 = u64_bits_i64(i64(-4294967297))
+
+globals_ok: theorem () { wrapped == u64(0) && lmin < i64(0) && bits == u64(18446744069414584319) }
+
+main: (): i32 = (wrapped == u64(0) ? 0 | 1) + (lmin < i64(0) ? 0 | 2) + (bits == u64(18446744069414584319) ? 0 | 4)

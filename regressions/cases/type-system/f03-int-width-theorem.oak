@@ -1,0 +1,20 @@
+// `oak prove` and the built program use one width for `int`, 32 bits on every
+// target (docs/spec/90-backend.md section 2a): `x + 1` wraps, so the program
+// exits 7 and the theorem is false. The review found the prover evaluating
+// `int` at 64 bits and deciding the theorem.
+// finding: type-system F3; language-design-freeze F5
+// roadmap: B2
+// probe: type-system/prove1/intw2.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: refuted|open no_wrap
+no_wrap: theorem () {
+  x := 2147483647
+  x + 1 > x
+}
+
+main: (): i32 = {
+  x := 2147483647
+  x + 1 > x ? 0 | 7
+}

@@ -1,0 +1,23 @@
+// A comparison of a u32 with a u64 is made at 64 bits: every u32 is below
+// 4294967296 and none equals it, so `never_less` and `same` are false and
+// `always_less` is true. The review found the bit-level decider comparing at
+// the width of the left operand: it decided the two false theorems and refuted
+// the true one.
+// finding: redteam-arith-types F1
+// roadmap: B4
+// probe: redteam-arith-types/repro/r25_mixed_compare.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: refuted|open never_less
+// prove: decided always_less
+// prove: refuted|open same
+pub less: (a: u32, b: u64): Bool = a < b
+
+never_less: theorem (a: u32, b: u64) { b != u64(4294967296) || !less(a, b) }
+
+always_less: theorem (a: u32, b: u64) { b != u64(4294967296) || less(a, b) }
+
+same: theorem (a: u32, b: u64) { b != u64(4294967296) || a != u32(0) || a == b }
+
+main: (): i32 = never_less(u32(5), u64(4294967296)) ? 1 | 0

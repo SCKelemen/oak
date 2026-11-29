@@ -1,0 +1,7 @@
+// A malformed array length is a parse error. The review found the parser
+// panicking on it; that was fixed before the verifiers' run.
+// finding: syntax-frontend F3
+// roadmap: A14
+// probe: verify-language/sf/a.oak
+// frontend: reject
+x: [0b]u8

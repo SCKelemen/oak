@@ -1,0 +1,17 @@
+// A payload binder may have the name of the declaration the match initializes:
+// `n` is 41 + 1. The review found the arm declaring a second `n` in C and the
+// result assigned to that inner one.
+// finding: dogfood-systems F1
+// roadmap: A2
+// probe: dogfood-systems/bugs/match-shadow/shadow_same_type.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Got: type = Ok: u32 | Err: u32
+
+get: (x: u32): Got = x > u32(100) ? .Err(x) | .Ok(x)
+
+main: (): i32 {
+  n: u32 = get(u32(41)) ? | .Ok(n) => n + u32(1) | .Err(e) => u32(0)
+  n == u32(42) ? 42 | 1
+}

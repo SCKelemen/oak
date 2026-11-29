@@ -1,0 +1,36 @@
+// A deferred refinement construction keeps its check on the exit no guard
+// dominates. `Slot(i)` is cloned before the `break` (under `i < u16(4)`) and
+// at the end of the loop body; with i = 999 only the second copy runs, and the
+// construction traps. The review found the proof for the guarded copy
+// discharging both, and TABLE[999] read unchecked.
+// finding: redteam-memory-safety MS-3
+// roadmap: A5, A6
+// probe: redteam-memory-safety/p/r17.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+Slot: type = u16 where value < u16(4)
+
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+
+get: (i: Slot): u8 = TABLE[i]
+
+IDX: u16 = 999
+
+SINK: u32 = 0
+
+note: (s: Slot): () { SINK = SINK + u32(get(s)) }
+
+peek: (i: u16): () {
+  n: u32 = 0
+  while n < u32(1) {
+    defer note(Slot(i))
+    i < u16(4) ? { break }
+    n = n + u32(1)
+  }
+}
+
+main: (): i32 {
+  peek(IDX)
+  i32_bits_u32(SINK)
+}

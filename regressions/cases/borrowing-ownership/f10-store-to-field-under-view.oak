@@ -1,0 +1,16 @@
+// A store into an array field is rejected while a read-only view of that field
+// is live (OAK-B0103). The review found this accepted at its snapshot and
+// fixed before the verifiers' run.
+// finding: borrowing-ownership F10
+// roadmap: A7
+// probe: borrowing-ownership/p/p12.oak
+// frontend: reject OAK-B0103
+Rec: type = struct { arr: [4]u8, n: u32 }
+
+main: (): i32 {
+  rec: Rec = Rec { arr: [4]u8{ 1, 2, 3, 4 }, n: 0 }
+  v: []u8 = view(&rec.arr)
+  before: u8 = v[0]
+  rec.arr[0] = 9
+  i32(v[0]) - i32(before)
+}

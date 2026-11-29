@@ -1,0 +1,16 @@
+// Arithmetic over literals takes the type of the typed operand and wraps in it
+// (docs/spec/25-type-inference.md section 3a): `255 + 1` beside a u8 is 0. So
+// `n < 255 + 1` is never true, the theorem holds, half() is 0 and the program
+// exits 0. The review found the sum emitted as C int arithmetic, 256.
+// finding: redteam-arith-types F3; c-backend F4
+// roadmap: A4
+// probe: redteam-arith-types/repro/r03_literal.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: decided below
+below: theorem (n: u8) { !(n < 255 + 1) }
+
+half: (): u8 = (255 + 1) / 2
+
+main: (): i32 = (below(u8(7)) ? 0 | 1) + (half() == u8(0) ? 0 | 2)

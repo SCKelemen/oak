@@ -1,0 +1,9 @@
+// A shift count that reaches the operand width traps under a quantifier too:
+// `y >> x` on a u8 traps for x from 8 to 63, which the guard admits, so the
+// theorem is not settled. The review found it decided.
+// finding: prove-engine F2; redteam-arith-types F7
+// roadmap: B1
+// probe: verify-prover-tooling/pe/qfa.oak
+// frontend: accept
+// prove: refuted|open q_fa_shift8
+q_fa_shift8: theorem (y: u8) { forall (x: u8) { x >= u8(64) || (y >> x) <= y } }

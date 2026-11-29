@@ -1,0 +1,16 @@
+// `^x` on a u8 used as an index stays in 0..255: ^u8(5) is 250. The review
+// found the complement untruncated, the index 4294967290, and the checked
+// access trapping.
+// finding: c-backend F5; redteam-arith-types F2
+// roadmap: A4
+// probe: verify-backends/cb/f5c.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+look: (table: []u8, x: u8): u8 = table[u32(^x)]
+
+main: (): i32 {
+  t: [256]u8
+  t[250] = u8(42)
+  i32(look(view(&t), u8(5)))
+}

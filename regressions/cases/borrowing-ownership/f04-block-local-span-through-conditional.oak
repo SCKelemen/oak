@@ -1,0 +1,20 @@
+// A span of an owner local to a conditional arm cannot leave the arm
+// (OAK-B0109). The review found this accepted at its snapshot and fixed before
+// the verifiers' run.
+// finding: borrowing-ownership F4
+// roadmap: A7
+// probe: borrowing-ownership/p/p10.oak
+// frontend: reject OAK-B0109
+fill: (flag: Bool): i32 {
+  s: [*]u8 = flag ? {
+    a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    span(&a)
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    span(&b)
+  }
+  s[0] = 77
+  i32(s[0])
+}
+
+main: (): i32 { fill(true) }

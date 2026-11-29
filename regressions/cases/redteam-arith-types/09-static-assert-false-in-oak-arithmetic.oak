@@ -1,0 +1,11 @@
+// `static_assert` is evaluated with Oak's arithmetic: u8(200) + u8(100) is 44,
+// so the claim is false and the program is rejected. The review found the
+// claim evaluated only as a C constant expression, where the sum is 300 and
+// the build succeeded.
+// finding: redteam-arith-types F9; types-as-proofs F3
+// roadmap: B6
+// probe: redteam-arith-types/h9/sa_wrap2.oak
+// frontend: reject
+static_assert(u8(200) + u8(100) > u8(250))
+
+main: (): i32 = 7

@@ -1,0 +1,19 @@
+// Arithmetic on a refined value drops the refinement (docs/spec/20-types.md
+// section 12), so an index `s + s` is an ordinary u16: 14 is checked against
+// the eight-element table and the access traps. The review found the sum
+// keeping the refined type and the access unchecked.
+// finding: type-system F2
+// roadmap: A6
+// probe: type-system/refine/rf_arith_direct.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+Slot: type = u16 where value < u16(8)
+
+P: type = struct { table: [8]u8, secret: [8]u8 }
+
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0, 0, 0, 0, 0], secret: [61, 62, 63, 64, 65, 66, 67, 68] }
+  s: Slot = Slot(7)
+  i32(p.table[s + s])
+}

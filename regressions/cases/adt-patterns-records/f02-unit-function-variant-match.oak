@@ -1,0 +1,27 @@
+// A unit function whose body ends in an exhaustive match over a sum type
+// returns after the selected arm: 5 + 9. The review found the emitted C
+// falling through every `if` into a trap.
+// finding: adt-patterns-records F2
+// roadmap: A2
+// probe: adt-patterns-records/p/w1.oak
+// frontend: accept
+// build: exit 14
+// sanitize: clean
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+note: (s: Shape, out: [*]i32): () {
+  s ?
+    | .Circle(r) => { out[0] = out[0] + r }
+    | .Square(w) => { out[0] = out[0] + w * w }
+    | .Empty => { out[0] = out[0] + 1000 }
+}
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  note(.Circle(5), span(&acc))
+  note(.Square(3), span(&acc))
+  acc[0]
+}

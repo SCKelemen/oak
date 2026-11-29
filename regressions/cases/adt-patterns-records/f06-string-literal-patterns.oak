@@ -1,0 +1,17 @@
+// String literal patterns compare contents: 1, 2 and 3 for "a", "b" and "zz".
+// The review found the emitted C comparing two `string` structs with `==`,
+// which the C compiler rejected.
+// finding: adt-patterns-records F6
+// roadmap: A2
+// probe: adt-patterns-records/p/b4.oak
+// frontend: accept
+// build: exit 123
+// sanitize: clean
+f: (s: string): i32 = s ?
+  | "a" -> 1
+  | "b" -> 2
+  | _ -> 3
+
+main: (): i32 {
+  f("a") * 100 + f("b") * 10 + f("zz")
+}

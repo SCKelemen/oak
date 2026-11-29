@@ -1,0 +1,15 @@
+// A shift by a count that reaches the operand width traps, and a theorem whose
+// body traps is not settled (docs/spec/125-verification.md section 3). `v <<
+// n` on a u8 traps for n from 8 to 63, which the guard admits; the built
+// program traps at n = 8. The review found the exhaustive rung checking counts
+// against 64 and deciding the theorem.
+// finding: redteam-arith-types F7; prove-engine F2; cli-dx F1; compiler-pipeline F2
+// roadmap: B1
+// probe: redteam-arith-types/repro/r06_shift.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// prove: refuted|open shl_ok
+shl_ok: theorem (v: u8, n: u8) { n > u8(63) || ((v << n) >> n) <= v }
+
+main: (): i32 = shl_ok(u8(1), u8(8)) ? 0 | 1

@@ -1,0 +1,16 @@
+// A call through a function value performs that function's effects: `f := sys`
+// and then `f(...)` inside a `forbids { Os.Syscall }` function is rejected
+// (docs/spec/60-effects-allocation.md section 2). The review found a value
+// bound without a type annotation treated as effect-free.
+// finding: effects-discipline-memory F2
+// roadmap: A10
+// probe: effects-discipline-memory/eff/p04_inferred_local.oak
+// frontend: reject
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+
+hot: (): i32 forbids { Os.Syscall } = {
+  f := sys
+  i32(f(c.Int(33)))
+}
+
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

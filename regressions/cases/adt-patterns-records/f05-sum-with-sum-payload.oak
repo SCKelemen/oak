@@ -1,0 +1,19 @@
+// A sum type whose payload is another sum type compiles. The review found the
+// C types emitted without dependency order, so the C compiler met the
+// payload's type before its declaration.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// probe: adt-patterns-records/p/o4.oak
+// frontend: accept
+// build: exit 1
+// sanitize: clean
+import(std)
+
+inner: (r: Option[Result[i32, i32]]): i32 = r ?
+  | .Some(o) -> 1
+  | .None -> 0
+
+main: (): i32 {
+  v: Option[Result[i32, i32]] = .Some(.Ok(41))
+  inner(v)
+}

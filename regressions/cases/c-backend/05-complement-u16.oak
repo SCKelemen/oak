@@ -1,0 +1,14 @@
+// `^x` on a u16 stays a u16: ^u16(1) is 65534, so the sum is 65535. The review
+// found the complement emitted as C `~( x )`, which promotes the operand to
+// int first.
+// finding: c-backend F5; redteam-arith-types F2
+// roadmap: A4
+// probe: verify-backends/cb/f5b.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+w16: (b: u16): u32 = u32(^b) + u32(1)
+
+main: (): i32 {
+  w16(u16(1)) == u32(65535) ? 0 | 1
+}

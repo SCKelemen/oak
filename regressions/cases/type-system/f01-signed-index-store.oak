@@ -1,0 +1,20 @@
+// A store through a signed index guarded only from above keeps its check: with
+// i = -1, p.b[i] traps. The review found the store unchecked and the last byte
+// of p.a overwritten. (The report reads a signed index as a type error; the
+// specification allows one and requires the access to be checked.)
+// finding: type-system F1; redteam-memory-safety MS-5
+// roadmap: A5
+// probe: type-system/intmodel/oob_write.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+P: type = struct { a: [4]u8, b: [4]u8 }
+
+minus: (k: i32): i32 = k - 2
+
+main: (): i32 = {
+  p: P
+  i: i32 = minus(1)
+  i < 4 ? { p.b[i] = 99 } | {}
+  i32(p.a[3])
+}

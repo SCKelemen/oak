@@ -1,0 +1,11 @@
+// A false `static_assert` is an Oak error: "a false claim fails the build"
+// (docs/spec/40-records.md section 6b). The review found the claim evaluated
+// only by the C compiler, so `oak vet` accepted the file and the lanes that do
+// not go through C built it.
+// finding: types-as-proofs F3; redteam-arith-types F9
+// roadmap: B6
+// probe: types-as-proofs/p04/sa2.oak
+// frontend: reject
+static_assert(u32(1) == u32(2))
+
+main: (): i32 = 0

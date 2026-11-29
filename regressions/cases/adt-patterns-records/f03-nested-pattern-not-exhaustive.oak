@@ -1,0 +1,26 @@
+// A match with one nested arm over a payload spelled as a type application is
+// not exhaustive: `.Wrap(.Put(false))`, `.Wrap(.Nil)` and `.Other(_)` are
+// uncovered (OAK-T0201). The review found the match accepted.
+// finding: adt-patterns-records F3
+// roadmap: A9
+// probe: adt-patterns-records/p/u5.oak
+// frontend: reject OAK-T0201
+Box[T]: type =
+  | Put: T
+  | Nil
+
+Envelope[T]: type =
+  | Wrap: Box[Bool]
+  | Other: T
+
+f: (e: Envelope[i32]): i32 {
+  r: i32 = 0
+  e ?
+    | .Wrap(.Put(true)) -> { r = 1 }
+  r
+}
+
+main: (): i32 {
+  a: Envelope[i32] = .Wrap(.Nil)
+  f(a) + 40
+}

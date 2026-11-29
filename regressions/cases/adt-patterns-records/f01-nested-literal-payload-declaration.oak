@@ -1,0 +1,25 @@
+// A nested payload pattern tests the payload, not only the outer tag:
+// `.Some(false)` selects the second arm. The review found the C lane testing
+// the tag alone, so the first arm with that tag ran.
+// finding: adt-patterns-records F1; prove-engine F5
+// roadmap: A2
+// probe: adt-patterns-records/p/n4.oak
+// frontend: accept
+// build: exit 2
+// sanitize: clean
+Opt[T]: type =
+  | Some: T
+  | None
+
+f: (w: Opt[Bool]): i32 {
+  r: i32 = w ?
+    | .Some(true) -> 1
+    | .Some(false) -> 2
+    | .None -> 3
+  r
+}
+
+main: (): i32 {
+  b: Opt[Bool] = .Some(false)
+  f(b)
+}

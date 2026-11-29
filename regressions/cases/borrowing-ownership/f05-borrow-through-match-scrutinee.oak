@@ -1,0 +1,25 @@
+// A borrow carried by a call that is a match scrutinee is live in the arm:
+// `f.payload` views `data`, so a writable span of `data` there is rejected.
+// The review found the program accepted and the read-only view observing the
+// write.
+// finding: borrowing-ownership F5
+// roadmap: A7
+// probe: borrowing-ownership/p/p35.oak
+// frontend: reject
+Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+
+FrameError: type = | Short | Bad
+
+Res[T, E]: type = Good: T | Fail: E
+
+parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { .Fail(.Short) } | { .Good(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  parse(view(&data)) ? | .Good(f) => {
+    before: u8 = f.payload[0]
+    s: [*]u8 = span(&data)
+    s[1] = 99
+    i32(f.payload[0]) - i32(before)
+  } | .Fail(e) => 0
+}

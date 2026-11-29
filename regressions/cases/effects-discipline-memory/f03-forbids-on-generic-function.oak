@@ -1,0 +1,12 @@
+// A `forbids` clause on a generic function is checked like one on any
+// function: the direct call to `sys` is OAK-E0101. The review found the clause
+// dropped when the function was specialized.
+// finding: effects-discipline-memory F3
+// roadmap: A10
+// probe: effects-discipline-memory/eff/p21_generic_forbids.oak
+// frontend: reject OAK-E0101
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+
+ghot[T]: (x: T): i32 forbids { Os.Syscall } = i32(sys(c.Int(33)))
+
+main: (): i32 = ghot(u32(1)) == i32(33) ? i32(0) | i32(1)

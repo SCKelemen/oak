@@ -1,0 +1,22 @@
+// A view returned through a function-typed parameter cannot outlive the local
+// it borrows: `g` is called with a span of `local` and its result leaves
+// `launder`. The review found region elision applied to the function type, the
+// program accepted, and main reading a dead frame.
+// finding: borrowing-ownership F3
+// roadmap: A7
+// probe: borrowing-ownership/p/p05b.oak
+// frontend: reject
+Ring: type = struct { slots: [4]u8, n: u32 }
+
+run[R]: (s: Span[Ring, R], v: []u8): View[u8, R] = view(&s[0].slots)
+
+launder: (v: []u8, g: ([*]Ring, []u8) -> []u8): []u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  g(span(&local), v)
+}
+
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = launder(view(&data), run)
+  i32(r[0])
+}

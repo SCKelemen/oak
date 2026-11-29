@@ -1,0 +1,20 @@
+// `n <= 9223372036854775807` bounds nothing useful: n = 6 passes the guard and
+// table[6] of four elements traps. The review found the bounds prover
+// computing the exclusive bound K + 1 in int64, where it wrapped negative and
+// removed the check.
+// finding: types-as-proofs F1
+// roadmap: A5
+// probe: types-as-proofs/p11/nat_overflow.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+Pair: type = struct { table: [4]u32, secret: [4]u32 }
+
+read: (p: [*]Pair, n: u64): u32 = n <= u64(9223372036854775807) ? p[0].table[n] | u32(0)
+
+pick: (): u64 = u64(6)
+
+main: (): i32 = {
+  box: [1]Pair = [1]Pair{ Pair { table: [4]u32{ 1, 2, 3, 4 }, secret: [4]u32{ 11, 22, 33, 44 } } }
+  i32_bits_u32(read(span(&box), pick()))
+}

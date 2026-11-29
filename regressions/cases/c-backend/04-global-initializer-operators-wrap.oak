@@ -1,0 +1,21 @@
+// Shift, multiply and subtract in a global initializer wrap in the width of
+// their operands: u8(255) << u8(4) is 240, u16(65535) * u16(65535) is 1 and
+// u8(3) - u8(5) is 254. The exit status has one bit per wrong global. The
+// review found all three computed in C int.
+// finding: c-backend F4; redteam-arith-types F4
+// roadmap: A4
+// probe: verify-backends/cb/f4b.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+g1: u16 = u16(u8(255) << u8(4))
+g2: u32 = u32(u16(65535) * u16(65535))
+g3: u32 = u32(u8(3) - u8(5))
+
+main: (): i32 {
+  bad: i32 = 0
+  bad = g1 == u16(240) ? bad | bad + 1
+  bad = g2 == u32(1) ? bad | bad + 2
+  bad = g3 == u32(254) ? bad | bad + 4
+  bad
+}

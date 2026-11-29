@@ -1,0 +1,13 @@
+// `v := view(&a)` declares a view. The review found `v` declared as C i32 and
+// the file rejected by the C compiler.
+// finding: c-backend F12; c-backend F7
+// roadmap: A4, A13
+// probe: verify-backends/cb/f12c1.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  a: [4]u32 = [10, 20, 30, 42]
+  v := view(&a)
+  i32_bits_u32(v[3])
+}

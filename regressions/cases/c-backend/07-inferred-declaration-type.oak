@@ -1,0 +1,13 @@
+// `x := expr` has the type of its initializer, here u64. The review found the
+// binding declared as C i32 and the value above 2^32 truncated.
+// finding: c-backend F7
+// roadmap: A4
+// probe: verify-backends/cb/f7.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+main: (): i32 {
+  a: u64 = 1099511627776
+  x := a + u64(3)
+  x == u64(1099511627779) ? 0 | 1
+}

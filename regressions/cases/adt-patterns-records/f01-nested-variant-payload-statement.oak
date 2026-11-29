@@ -1,0 +1,30 @@
+// Two levels of payload patterns in statement position select by the whole
+// pattern: the four values give 1, 2, 3 and 4, and the exit status is 1234 mod
+// 256. The review found the C lane testing the outer tag alone.
+// finding: adt-patterns-records F1
+// roadmap: A2
+// probe: adt-patterns-records/p/n2.oak
+// frontend: accept
+// build: exit 210
+// sanitize: clean
+Opt[T]: type =
+  | Some: T
+  | None
+
+f: (w: Opt[Opt[Bool]]): i32 {
+  r: i32 = 0
+  w ?
+    | .Some(.Some(true)) -> { r = 1 }
+    | .Some(.Some(false)) -> { r = 2 }
+    | .Some(.None) -> { r = 3 }
+    | .None -> { r = 4 }
+  r
+}
+
+main: (): i32 {
+  a: Opt[Opt[Bool]] = .Some(.Some(true))
+  b: Opt[Opt[Bool]] = .Some(.Some(false))
+  c: Opt[Opt[Bool]] = .Some(.None)
+  d: Opt[Opt[Bool]] = .None
+  f(a) * 1000 + f(b) * 100 + f(c) * 10 + f(d)
+}

@@ -1,0 +1,16 @@
+// A global initializer wraps in the width of its operands, like the same
+// expression in a function (docs/spec/20-types.md section 11.1): u8(200) +
+// u8(100) is 44. The review found it emitted as a C constant expression,
+// promoted to int, and the global reading 300.
+// finding: c-backend F4; redteam-arith-types F4
+// roadmap: A4
+// probe: verify-backends/cb/f4.oak
+// frontend: accept
+// build: exit 44
+// sanitize: clean
+g: u16 = u16(u8(200) + u8(100))
+
+main: (): i32 {
+  l: u16 = u16(u8(200) + u8(100))
+  g == l && g == u16(44) ? 44 | 1
+}

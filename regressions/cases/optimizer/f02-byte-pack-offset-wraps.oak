@@ -1,0 +1,21 @@
+// The offsets of a four-byte load wrap in u32: with o = 4294967292 the indexes
+// o + 4 .. o + 7 are 0 .. 3, so the low byte is data[0]. The review found
+// byte-pack recognition computing the offsets without the wrap and the load
+// trapping.
+// finding: optimizer F2
+// roadmap: A4
+// probe: optimizer/probes/bp1.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+pack4: (v: []u8, o: u32): u32 {
+  u32(v[o + u32(4)]) | (u32(v[o + u32(5)]) << u32(8)) | (u32(v[o + u32(6)]) << u32(16)) | (u32(v[o + u32(7)]) << u32(24))
+}
+
+main: (): u32 {
+  data: [8]u8
+  data[0] = u8(7)
+  v: []u8 = view(&data)
+  off: u32 = u32(4294967292)
+  pack4(v, off) & u32(255)
+}

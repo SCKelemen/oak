@@ -1,0 +1,16 @@
+// `i32_trunc_f64` traps outside the i32 range, and a theorem whose body traps
+// is not settled (docs/spec/125-verification.md section 3): `cut(1.0e10)`
+// traps in the built program. The review found the bit-level decider recording
+// no trap obligation for the conversion and deciding the theorem.
+// finding: redteam-arith-types F7
+// roadmap: B1
+// probe: redteam-arith-types/repro/r23_trunc_trap_theorem.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// prove: refuted|open total
+pub cut: (x: f64): i32 = i32_trunc_f64(x)
+
+total: theorem (x: f64) { cut(x) == cut(x) }
+
+main: (): i32 = total(1.0e10) ? 0 | 1

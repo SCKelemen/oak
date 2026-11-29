@@ -1,0 +1,29 @@
+// The facts remembered for a Bool binding do not carry into another function
+// that has a parameter of the same name. `honest` binds `ok: Bool = i <
+// len(v)`; `evil` takes an unrelated `ok`, so its `ok ? v[i]` with i = 6
+// traps. The review found the facts kept across functions and the access
+// unchecked.
+// finding: redteam-memory-safety MS-8
+// roadmap: A5
+// probe: redteam-memory-safety/p/n04.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: u32 = 6
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+honest: (v: []u8, i: u32): u8 {
+  ok: Bool = i < len(v)
+  ok ? v[i] | u8(0)
+}
+
+evil: (v: []u8, i: u32, ok: Bool): u8 {
+  z: u32 = spin(u32(1))
+  ok ? v[i] | u8_trunc_u32(z)
+}
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  i32(honest(view(&a), u32(1))) + i32(evil(view(&a), IDX, true))
+}

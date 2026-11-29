@@ -1,0 +1,12 @@
+// An integer constructor does not take a floating-point operand: the moves
+// from float to integer are trunc, saturating and checked
+// (docs/spec/20-types.md section 11.3.4). The review found `u8(x)` accepted
+// and lowered to a C cast that is undefined for 300.7 and gave different
+// values at -O0 and -O3.
+// finding: redteam-arith-types F5
+// roadmap: A13
+// probe: redteam-arith-types/repro/r05_floatcast.oak
+// frontend: reject
+pub cast: (x: f64): u8 = u8(x)
+
+main: (): i32 = i32(cast(300.7))

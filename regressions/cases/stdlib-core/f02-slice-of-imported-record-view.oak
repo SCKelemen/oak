@@ -1,0 +1,18 @@
+// A view of records declared in another package can be sliced. The review
+// found the slice helper emitted with a type name the C file never declares.
+// finding: stdlib-core F2
+// roadmap: A17
+// probe: verify-stdlib/core/f2/a.oak
+// frontend: accept
+// build: exit 2
+// sanitize: clean
+package main
+
+import("hash_table")
+
+main: (): i32 {
+  slots: [4]hash_table.HashSetSlot
+  whole: []hash_table.HashSetSlot = view(&slots)
+  part: []hash_table.HashSetSlot = whole[u32(0):u32(2)]
+  i32_bits_u32(len(part))
+}

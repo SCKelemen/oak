@@ -1,0 +1,24 @@
+// A literal match in statement position evaluates its scrutinee once: `next`
+// returns 1 the first time, so the second arm runs and COUNTER is 1, 20 + 1.
+// The review found the call made once per arm: the default arm ran after two
+// calls, 30 + 2.
+// finding: redteam-memory-safety MS-2; c-backend F6
+// roadmap: A1, A2
+// probe: redteam-memory-safety/p/y02.oak
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+COUNTER: u32 = 0
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+next: (): u32 {
+  COUNTER = COUNTER + u32(1) + spin(u32(2))
+  COUNTER == u32(1) ? u32(1) | u32(0)
+}
+
+main: (): i32 {
+  r: i32 = 0
+  next() ? | 0 => { r = 10 } | 1 => { r = 20 } | _ => { r = 30 }
+  r + i32_bits_u32(COUNTER)
+}

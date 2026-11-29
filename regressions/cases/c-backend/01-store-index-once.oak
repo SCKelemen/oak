@@ -1,0 +1,26 @@
+// An indexed store reads its index once, before the stored value is computed:
+// the value's call moves the global cursor past the array, and the byte still
+// goes to buf[0]. The review found the index read again after the bounds check
+// and the byte written out of bounds.
+// finding: c-backend F1; redteam-memory-safety MS-1
+// roadmap: A1
+// probe: verify-backends/cb/f1.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+cursor: u32 = 0
+
+next_byte: (): u8 {
+  i: u32 = 0
+  while i < u32(1) {
+    cursor = cursor + u32(1000)
+    i = i + u32(1)
+  }
+  u8(7)
+}
+
+main: (): i32 {
+  buf: [4]u8
+  buf[cursor] = next_byte()
+  i32(buf[0])
+}
