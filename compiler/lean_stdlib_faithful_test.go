@@ -11,14 +11,31 @@ import (
 	"unicode/utf8"
 )
 
+// These are also the imports of the generated comparison driver.
+var faithfulLeanModules = []string{
+	"Oak.Stdlib.SortU32Extracted",
+	"Oak.Stdlib.VarintExtracted",
+	"Oak.Stdlib.EncodingExtracted",
+	"Oak.Stdlib.RandomExtracted",
+	"Oak.Stdlib.HashExtracted",
+	"Oak.Stdlib.FloatExtracted",
+	"Oak.Stdlib.FloatKernelsExtracted",
+	"Oak.Stdlib.MathExtracted",
+	"Oak.Stdlib.StringsExtracted",
+	"Oak.Stdlib.GraphemeExtracted",
+	"Oak.Stdlib.NormalizeExtracted",
+	"Oak.Stdlib.UrlExtracted",
+	"Oak.Stdlib.PathExtracted",
+}
+
 // TestLeanStdlibFaithful runs the committed Lean extractions and the
 // compiled Oak programs on one fixed corpus and compares their output byte
 // for byte (docs/spec/95-extraction.md section 6). The drift test only
 // checks that the committed text is current; this is the executable check
 // that the text means what the compiled code does — it is what would have
 // caught oak #186, where the heap sort's heapify loop lost its array. It
-// needs the Lean toolchain (`lake` on PATH or under ~/.elan/bin) and the
-// `spec/lean` library built; the Formal Verification workflow runs it.
+// needs the Lean toolchain (`lake` on PATH or under ~/.elan/bin) and builds
+// the modules imported by its driver. The Formal Verification workflow runs it.
 func TestLeanStdlibFaithful(t *testing.T) {
 	skipInShort(t)
 	lake := findLake()
@@ -49,7 +66,7 @@ func TestLeanStdlibFaithful(t *testing.T) {
 	}
 
 	// Lean: a driver over the extracted modules, run in the interpreter.
-	build := exec.Command(lake, "build")
+	build := exec.CommandContext(t.Context(), lake, append([]string{"build"}, faithfulLeanModules...)...)
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("lake build: %v\n%s", err, out)
@@ -58,7 +75,7 @@ func TestLeanStdlibFaithful(t *testing.T) {
 	if err := os.WriteFile(driver, []byte(corpus.leanProgram()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run := exec.Command(lake, "env", "lean", "--run", driver)
+	run := exec.CommandContext(t.Context(), lake, "env", "lean", "--run", driver)
 	run.Dir = root
 	leanOut, err := run.CombinedOutput()
 	if err != nil {
@@ -657,20 +674,10 @@ put_url: (r: Result[url.Url, url.UrlError]): () {
 // any loop bound here, so `none` prints as a visible disagreement.
 func (c *faithfulCorpus) leanProgram() string {
 	var b strings.Builder
-	b.WriteString(`import Oak.Stdlib.SortU32Extracted
-import Oak.Stdlib.VarintExtracted
-import Oak.Stdlib.EncodingExtracted
-import Oak.Stdlib.RandomExtracted
-import Oak.Stdlib.HashExtracted
-import Oak.Stdlib.FloatExtracted
-import Oak.Stdlib.FloatKernelsExtracted
-import Oak.Stdlib.MathExtracted
-import Oak.Stdlib.StringsExtracted
-import Oak.Stdlib.GraphemeExtracted
-import Oak.Stdlib.NormalizeExtracted
-import Oak.Stdlib.UrlExtracted
-import Oak.Stdlib.PathExtracted
-
+	for _, module := range faithfulLeanModules {
+		fmt.Fprintf(&b, "import %s\n", module)
+	}
+	b.WriteString(`
 set_option maxRecDepth 65536
 
 def fuel : Nat := 1000000
