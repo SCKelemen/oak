@@ -4,6 +4,7 @@ package wasm
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"unicode/utf8"
@@ -13,7 +14,8 @@ import (
 	"github.com/SCKelemen/oak/wasm/encoding"
 )
 
-const Profile = "oak.wasm.scalar.v2"
+const Profile = check.Profile
+const TailCallProfile = check.TailCallProfile
 
 // Export retains Oak types: Wasm's i32 alone cannot distinguish Bool/u32/i32.
 // Aggregate parameters and results arrive flattened to their scalar leaves
@@ -65,6 +67,7 @@ type function struct {
 	types      map[optir.ValueID]optir.Type
 	localTypes []byte
 	blocks     map[optir.BlockID]int
+	tailCalls  map[optir.ValueID]bool
 
 	stackDefinitions map[optir.ValueID]optir.Operation
 	stackActive      map[optir.ValueID]bool
@@ -253,6 +256,9 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	exports.u(uint64(len(functions)))
 	code.u(uint64(len(functions)))
 	out := Module{Profile: Profile}
+	if planTailCalls(functions) {
+		out.Profile = TailCallProfile
+	}
 	for _, f := range functions {
 		types.op(0x60)
 		types.u(uint64(len(f.entry.Parameters)))
@@ -299,10 +305,10 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 // Never trust a stored ByteValidation report after mutation. Carrier matching
 // cannot distinguish Bool/u32/i32, or prove that a named function implements Oak.
 func (m Module) ValidateBytes() (check.Report, error) {
-	if m.Profile != Profile || m.TranslationVerified {
+	if (m.Profile != Profile && m.Profile != TailCallProfile) || m.TranslationVerified {
 		return check.Report{}, fmt.Errorf("wasm: unsupported profile or translation-verification claim")
 	}
-	report, err := check.Validate(m.Bytes)
+	report, err := check.ValidateProfile(m.Bytes, m.Profile)
 	if err != nil {
 		return check.Report{}, err
 	}
@@ -716,6 +722,14 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 			if err := f.emitValue(b, id, functions); err != nil {
 				return err
 			}
+		}
+		if f.tailCalls[r.ID] {
+			if !slices.Equal(f.cfg.Results, callee.cfg.Results) {
+				return fmt.Errorf("tail-call result type mismatch")
+			}
+			b.op(0x12) // return_call transfers the arguments and releases the caller's frame
+			b.u(uint64(callee.index))
+			return nil
 		}
 		b.op(0x10)
 		b.u(uint64(callee.index))

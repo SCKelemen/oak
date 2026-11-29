@@ -26,7 +26,7 @@ declaration of the same ordering type.
 
 ## Networking
 
-Use `import("net")` for IP values, host/port formatting, and name resolution,
+Use `import("net")` for IP values, CIDR prefixes, host/port formatting, and name resolution,
 `import("net/http")` for HTTP clients and servers, and
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
@@ -42,6 +42,39 @@ Import `"regex"` to compile a pattern once and search multiple strings. `regex.m
 Run `make -C lib/net test-text` for the compiled reference comparisons, race checks, Oak properties, simulation and pattern fuzz campaign. Application tests can use the same choice-tape API. For example, `build/oak test --sim '^SimUrlNavigation$' --seed 42 --runs 100 examples/text` replays a client following relative links. Changing the seed explores other histories. The regex example uses real native handles and compares their behavior with two independent open/closed flags. [Navigation simulation](../examples/text/path_url_contract_test.oak) · [Regex properties](../examples/text/regex/regex_test.oak) · [Pattern fuzz test](../examples/networking/pattern_test.oak)
 
 Run `make -C lib/net formal` to check the extracted Lean laws and the finite TLA+ models. The verification ledger identifies the exact claims and remaining proof gaps for each package. [Verification ledger](VERIFICATION.md)
+
+## Email addresses and mailto URIs
+
+Import `"net/mail"` for email syntax. `mail.parse_address(text, dst)` reads one
+mailbox. `mail.parse_address_list(text, rows, dst)` reads a recipient header
+and returns the number of mailboxes, including members of groups in input order.
+Each `mail.Address` has `name` and `address` byte ranges into `dst`. The
+display name is decoded and the mailbox follows Go's `Address.Address`
+representation, which removes quoting from the local part. Both destinations
+retain their contents on an invalid list or insufficient capacity. Plain
+comma-separated dot-atom addresses go directly into caller storage without
+heap allocation. Parsing groups, display names or quoted addresses uses
+temporary storage. [Go mail address syntax](https://pkg.go.dev/net/mail)
+
+```oak
+rows: [8]mail.Address
+text: [256]u8
+n: u32 = try mail.parse_address_list("Team: Jo <jo@localhost>, lee@example.org;", span(&rows), span(&text))
+```
+
+`mail.validate_mailto(uri)` returns the total number of recipients in the
+path and the To, Cc, and Bcc fields, counting repeated addresses. An empty
+`mailto:` is valid and has zero recipients. Escapes are decoded once, a plus
+sign stays literal, and body line breaks use `%0D%0A`. The validator accepts
+a fragment-free URI, rejects control bytes in ordinary header values, and
+checks for repeated singleton fields. It validates syntax without looking
+up DNS or contacting a mail server. The generic `url.url_parse` also accepts
+relative references such as `a@localhost`. Use `net/mail` when the input
+has to be an address or a mailto link. [RFC 6068](https://datatracker.ietf.org/doc/html/rfc6068) · [Runnable Oak tests](../examples/text/mail/mail_test.oak)
+
+Run `build/oak test --seed 42 --runs 100 examples/text/mail` to replay
+recipient edits with valid, malformed and oversized lists. The example keeps
+the last valid recipients in caller-owned buffers after a failed edit.
 
 ## Values and generic functions
 
@@ -182,6 +215,158 @@ exclusive or LSE forms on AArch64 and the fences and `lr`/`sc`/`amoswap.aqrl`
 forms on RISC-V (`compiler/e2e_rings_targets_test.go`), and the threaded
 harness cross-builds for both Linux targets.
 
+## Synchronization (`import("sync")`, `syncnative`, `syncsim`)
+
+`sync` is Go's `sync` and `sync/atomic` in Oak's terms: a mutex, a counting
+semaphore, a reader-writer mutex, a once cell, a wait group, a manual-reset
+event, a spin lock, a sequence lock and a striped counter, written — like
+the rings — as consumers of the language's atomics over storage the caller
+owns. A primitive is a record of `Atomic[T]` cells borrowed as a span; the
+primitive is element 0 of the span, its zero value is ready to use, nothing
+allocates. Library package only (qualified import), three packages:
+
+| Package | What it is | Needs |
+| --- | --- | --- |
+| `sync` | the portable core: every non-blocking operation, and every waiting operation as a *step machine* | atomics only — interpreter, `oak test`, freestanding |
+| `syncnative` | drives the step machines on operating-system threads; the blocking calls (`mutex_lock`, `sem_acquire`, …) | the parking shim `stdlib/native/oak_sync_host.c`, linked automatically (`Thread.Block`, `Os.Syscall`) |
+| `syncsim` | drives them one instruction at a time under the testing module's choice tape | `import(testing)` |
+
+```oak
+import("sync")
+import("syncnative")
+
+// record is what each thread runs; the caller owns the lock and the count.
+pub record: (m: [*]sync.Mutex, hits: [*]u64): () {
+  syncnative.mutex_lock(m)
+  hits[0] = hits[0] + u64(1)
+  syncnative.mutex_unlock(m)
+}
+
+main: (): i32 {
+  lock: [1]sync.Mutex
+  count: [1]u64
+  record(span(&lock), span(&count))
+  i32_bits_u32(u32_trunc_u64(count[0]))
+}
+```
+
+Oak has no way to start a thread: the platform layer (C, today) creates
+the threads and usually owns the primitives, handing them in as spans, as
+the test and benchmark harnesses do. A primitive declared in a function
+and lent down works as above. A primitive in a
+*top-level* array can be lent to the non-blocking `sync` functions
+(`mutex_try_lock`, `mutex_unlock`, the step functions), but not to a
+function that can block: everything in `syncnative` reaches a host shim
+declared with `c.extern`, and the borrow checker charges a caller of an
+external function with every global owner (`OAK-B0102`,
+`borrowchecker/global_effects.go`), so storage lent to a blocking call must
+be local. Whether an extern with a declared effect clause may be assumed
+not to touch Oak globals is an open language question
+(`docs/notes/library-language-requests-2026-11.md`).
+
+**The split.** An operation that cannot wait is a plain function of `sync`.
+An operation that may wait is a step machine: `mutex_lock_step(m, w)` and
+its siblings take a thread-private `[*]Waiter`, perform at most one
+read-modify-write of the state word, and answer a `Step` — `Done`, `Again`
+(spin), `Prepare` (take a parking ticket), `Commit` (park with it), `Wake`.
+A release answers what its caller must wake. `syncnative` and `syncsim` are
+the two drivers of the same machines, so the code whose interleavings the
+simulation explores is the code that runs on threads. This is the port and
+realization pattern of `time`/`timenative`/`timesim` rather than `replace
+io => …`: a simulated park cannot have a blocking signature in a
+single-threaded simulator without coroutines (`120-io.md` section 6), so
+the shared surface is the step protocol, not a function that blocks.
+
+**Parking is an event count, not a futex**, and the reason is the FFI:
+`futex(2)` and `__ulock_wait` compare a word at an address, and
+`92-ffi.md` section 2.5.1 admits no span of `Atomic[T]` at the boundary, so
+the state word's address cannot reach a system call. The port is three
+operations on a 64-bit key — `prepare(key)` reads the key's wake epoch,
+`commit(key, ticket)` sleeps unless a wake came after the prepare,
+`wake(key, n)` advances the epoch and wakes up to `n` sleepers — which is
+Drepper's futex contract ("Futexes Are Tricky", sections 2–3) with the
+kernel's compare replaced by the epoch comparison. A waiter re-reads the
+state between `prepare` and `commit`; a waker changes the state before
+`wake`. A key is drawn once per primitive, at its first contended
+operation, so an uncontended primitive never calls the shim. The shim is
+256 buckets of a pthread mutex and an intrusive, doubly linked queue of
+sleepers — each node is the sleeping thread's own thread-local record, so
+parking allocates nothing and unlinking is O(1) — with one condition
+variable per thread (one file for Linux, macOS and the BSDs); a wake that
+finds nobody queued takes no lock. If the FFI later admits cell addresses, a futex realization can
+replace the shim without touching `sync`.
+
+| Primitive | Operations (`sync`) | Blocking (`syncnative`) | Notes |
+| --- | --- | --- | --- |
+| `Mutex` (16 bytes) | `mutex_try_lock`, `mutex_unlock` → wake one?, `mutex_is_locked`, `mutex_lock_step` | `mutex_lock`, `mutex_unlock` | Drepper's three-state lock: 0 free, 1 locked, 2 locked with a possible sleeper. Uncontended lock is one compare-exchange, unlock one exchange |
+| `Semaphore` (16) | `sem_init`, `sem_try_acquire(s, n)`, `sem_release(s, n)` → wake all?, `sem_available`, `sem_acquire_step` | `sem_acquire(s, n)`, `sem_release(s, n)` | permits and the waiter count in one 64-bit word, so registering and releasing cannot miss each other; n permits move in one atomic step; a release wakes every registered waiter (waking only n is unsound with mixed wants — model-checked) |
+| `RwMutex` (128, its own line) | `rw_try_read`, `rw_read_enter`, `rw_read_unlock` → wake a writer?, `rw_try_write`, `rw_write_unlock` → flags to wake, `rw_readers`, `rw_is_write_locked`, `rw_read_lock_step`, `rw_write_lock_step` | `rw_read_lock`/`rw_read_unlock`, `rw_write_lock`/`rw_write_unlock` | **writer-preferring**: once a writer waits, arriving readers queue behind it (no reader enters while a writer holds or waits); a writer's unlock wakes one writer and every reader. Readers cannot starve a writer; a steady stream of writers can starve readers. The read fast path is one fetch-add (Go's shape); `rw_read_enter` is that fast path, for the drivers |
+| `Once` (16) | `once_is_done`, `once_try_begin` → `Run`/`Ready`/`Busy`, `once_complete`, `once_wait_step` | `once_enter` (true to exactly one caller, which runs the initializer and calls `once_leave`) | Oak has no closure to pass, so the initializer sits between two calls |
+| `WaitGroup` (16) | `wg_add`, `wg_done` → wake all?, `wg_count`, `wg_wait_step` | `wg_done`, `wg_wait` | as in Go, an add from zero must be ordered before the wait it holds back |
+| `Event` (16) | `event_set` → wake all?, `event_reset`, `event_is_set`, `event_wait_step` | `event_set`, `event_wait` | manual reset (Zig's `ResetEvent`); shipped in place of a condition variable |
+| `SpinLock` (4) | `spin_try_lock`, `spin_lock`, `spin_unlock` | — | test-and-test-and-set, backoff doubling to 64 reads; the lock for a target with no parking realization. It never yields, and collapses when holders can be preempted (measured) |
+| `SeqLock` (4) | `seq_write_begin`/`seq_write_end`, `seq_read_begin`/`seq_read_valid` | — | readers never write; the payload must be `Atomic[T]` cells (release stores, relaxed loads), writers serialized by the caller |
+| `Counter` (128 per stripe) | `counter_add(c, stripe, n)`, `counter_sum(c)` | — | a striped statistics counter (LongAdder's shape): one cache line per stripe; the sum is a reduction, not a snapshot |
+| — | — | `relax`, `yield` | the spin hint and `sched_yield`, for a caller's own retry loop (a sequence-lock reader) |
+
+There is one way to do each thing: the non-blocking operations live in
+`sync` only (`syncnative` does not repeat them), and `syncnative` adds only
+what blocks. Sizes, alignments and offsets are listed in `sync.oak` and
+pinned by the tests. The small records are deliberately unpadded; the two
+whose word every participant writes (`RwMutex`, `Counter`) sit on a line of
+their own, 128 bytes because Apple's arm64 cores report a 128-byte line
+and Oak has no target constant for it.
+
+**Misuse.** The locks are not recursive, a primitive must not be copied
+(the language refuses), and unlocking is not checked against the locking
+thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
+or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
+count below zero, completing a once that is not running, an unbalanced
+sequence write. There is no poisoning.
+
+**Under contention.** No primitive is fair: a running thread may take a
+lock ahead of the waiter that was just woken, so progress is guaranteed
+for the group (some waiter always gets the lock — model-checked) and not
+for each thread (a waiter can starve — TLC prints the run). Nothing
+donates priority to a holder, as `os_unfair_lock` does: the port knows
+keys, not owners. There are no timeouts and no cancellation. Waiters spin
+briefly on a mutex (a mutex is held for a few instructions) and not at all
+on a semaphore or a reader-writer mutex, then park, so an oversubscribed
+machine does not burn its cores in spin loops.
+
+**Orderings.** The acquiring read-modify-write is `acquire`, the releasing
+one `release` (`acq_rel` where it must also see a key a waiter installed),
+advisory loads that only choose between retrying and spinning are
+`relaxed`; each non-`seq_cst` ordering is justified where it is used in
+`sync.oak`. No operation in `sync` needs `seq_cst`; the one store/load pair
+that does is inside the shim.
+
+**Evidence**, in four layers that are not interchangeable
+(`stdlib/VERIFICATION.md` has the detail). Tests of the compiled code:
+`compiler/e2e_stdlib_sync_test.go` walks every state machine through its
+transitions on one thread, checks the misuse traps and the layouts, and
+stresses every primitive on pthreads — a plain counter under the mutex,
+the spin lock and a binary semaphore; a counting semaphore's bound;
+readers never seeing a torn pair; 2000 once cells raced by eight threads;
+a wait group's and an event's waiters reading plain data written before
+the release; sequence-lock snapshots — plain and under ThreadSanitizer.
+Simulation of the Oak code: `examples/sync` (`oak test`) runs the same
+machines under `syncsim`, the tape choosing the thread at every step,
+checking exclusion, no lost wakeup and completion; seventeen seeded
+defects in `sync.oak` each fail it (`examples/sync/mutate.py`). Model
+checking of the algorithms: `spec/tla/sync`, one TLA+ module per
+primitive — TLC for safety and for liveness under fairness at two to four
+threads, Apalache for inductive invariants, and seeded defects TLC must
+refute; it found a lost wakeup in an earlier semaphore release that the
+tests had not. Proof: `Oak.Sync` (Lean, a hand model) proves mutual
+exclusion and no lost wakeup for the mutex, exclusion for the
+reader-writer mutex, conservation for the semaphore, at-most-once for the
+once cell and the wait group's count, for any number of threads, and the
+publication facts under the chosen orderings. None of the last three is a
+proof about the compiled code, and the parking shim is covered by the
+stress tests only. Costs are measured in
+[`benchmarks/sync/`](../benchmarks/sync/RESULTS.md).
+
 ## Reductions (`import("reduce")`)
 
 Reductions whose grouping is a language fact (`docs/spec/55-parallelism.md`
@@ -207,6 +392,76 @@ non-empty input (`Oak.Reduce.tree_assoc`), and `tree` is lowered to
 combine performs no effects, which is what lets a kernel body call
 `reduce.tree` (`56-kernels.md` §7) and what a regrouping backend relies on.
 
+## The canonical order's rules (`import("canon")`)
+
+The policy of the canonical reduction order, lifted from the `canon`
+package of the ml tensor compiler (ml RFC 0006 item 3). The order itself is
+the language's: `reduce.lanes`, lane-strided partial accumulators combined
+through the xor butterfly (`docs/spec/55-parallelism.md` §4). This package
+picks its parameters: how many lanes a reduction gets, when a matmul runs
+tiled, how many ways its inner axis is split. The numbers were measured on
+ml's harness and each constant's comment names the ml design log entry;
+they are policy under a name, not a claim about every machine, which is
+why the two machine-dependent targets are measured constants
+(`docs/spec/60-effects-allocation.md` §10b). It is a sibling of `reduce`
+rather than a section of it so that `reduce` stays mechanism and a program
+that only wants `reduce.tree` does not inherit a load-time question.
+
+| Function | Meaning |
+| --- | --- |
+| `canon.reduce_lanes(extent, outputs, axis_contiguous)` | The lane count of a reduction over `extent` elements into `outputs` outputs: 256 for at most 16 outputs over 512 or more elements, and for a contiguous reduction of 4096 or more elements into 4096 or more outputs; 32 for fewer than 4096 outputs over 512 or more; 1 for 4096 or more outputs read strided; otherwise 32, 8, 4 or 1 by extent (256, 64, 16). Always 1, 4, 8, 32 or 256. |
+| `canon.matvec_lanes(extent, outputs, axis_contiguous)` | The same rule without the wide-row case: the lane count of an untiled matmul's reduction. |
+| `canon.tile_rows(rows)`, `canon.matmul_tiles(rows, cols)` | The tiled kernel's tile height (16, 32 or 64) and the number of output tiles, `tile_rows` high and `TILE` wide. |
+| `canon.matmul_tiled(rows, inner, cols)`, `canon.matmul_tiled_split(rows, chunk, cols, splits)` | Whether the matmul, or its split form, runs as the tiled kernel: at least 4096 outputs, 16 rows, an inner axis of 16, and `TILE_MIN_TILES` threadgroups. |
+| `canon.matmul_lanes(rows, inner, cols, axis_contiguous)`, `canon.matmul_split_lanes(rows, chunk, cols, splits, axis_contiguous)` | One lane on a tiled shape (the tiled kernel accumulates sequentially), `matvec_lanes` otherwise. |
+| `canon.matmul_splits(rows, inner, cols, b_k_contiguous)` | How many partial products the inner axis is split into: the smallest power of two up to 64 that reaches `TILE_GROUPS` threadgroups (tiled) or `SPLIT_THREADS` threads (weight strided along k), while the chunks stay whole and at least 32 elements (64 tiled); otherwise 1. |
+| `canon.WIDE_LANES`, `MID_LANES`, `TILE`, `TILE_MIN_TILES`, `TILE_MIN_ROWS` | 256, 32, 64, 16, 16. |
+| `canon.TILE_GROUPS`, `canon.SPLIT_THREADS` | Measured constants: 16..1024 pinned 128, and 4096..1048576 pinned 65536; supplied at load through `OAK_MEASURED_TILE_GROUPS` / `OAK_MEASURED_SPLIT_THREADS` or the host's hook. |
+| `canon.plus(a, b)` | `f32` addition declaring `laws { associative, commutative, identity(0.0) }`. |
+| `canon.canonical_sum(values, count, run)` | `reduce.lanes(values, 0.0, plus, count, run)`: the one definition of "the sum" the kernels package implements. `count` a power of two up to 256 and `run` at least one, asserted by `reduce.lanes`; every count the rules return qualifies. |
+
+The algebraic contract is Futhark's, stated in Oak's vocabulary: a
+reduction that may be regrouped needs an associative operator with a
+neutral element (Futhark's `reduce`), and one that may also reorder needs
+a commutative one (`reduce_comm`). The lane rule does both, so its operator
+declares all three laws, and under them the lane count and run are
+immaterial (`Oak.Stdlib.Canon.sum_grouping_immaterial`). Oak differs in
+that the permission is never taken silently: `canonical_sum` computes the
+grouping it names on every backend, bit for bit.
+
+Extents are `u32` and products of extents saturate at `2^32 - 1` rather
+than wrapping, so every rule answers as unbounded arithmetic would. Not
+lifted from ml: `lane_of` (it is `reduce.lane_of`) and `butterfly` (it is
+the second half of `reduce.lanes`).
+
+## GPU kernels in the canonical order (`import("kernels")`)
+
+Three kernel declarations (`docs/spec/56-kernels.md`) lifted from the
+`kernels` package of the ml tensor compiler (ml RFC 0006 item 2). They are
+the specification faster kernels are checked against, not the fastest
+spelling of their forms: each is the shortest Oak that computes its form
+in the declared order, so the host realization (plain C, on any machine)
+and the device realization (the emitted Metal) are the same bits, and both
+equal `canon.canonical_sum`. ml measured them behind its hand-written
+emitter text for the same forms (ml design log 0114); nothing was
+re-measured here.
+
+| Kernel | Computes |
+| --- | --- |
+| `kernels.matvec32(gid, w, x, out, k, steps)` | `out[gid]` is the inner product of row `gid` of the row-major weight `w` (rows of `k = 128 * steps`) and `x`: a threadgroup of 32 lanes per row, runs of 4, the xor butterfly. `canonical_sum` of the row's products at `(32, 4)`. |
+| `kernels.rowsum256(gid, x, out, cols)` | `out[gid]` is the sum of row `gid` of `x`: `reduce.group_lanes` at 256 lanes and runs of 4. `canonical_sum` of the row at `(256, 4)`. |
+| `kernels.layer_norm256(gid, x, sq, gamma, beta, out, cols, eps)` | Row `gid` of `out` is `(x - mean) * rstd * gamma + beta`, the mean and variance from the canonical sums of the row and of `sq` (the squares, a second input because the kernel subset has no mapped reduction), `rstd = 1 / sqrt(max(variance, 0) + eps)`; `cols` a multiple of 256. |
+| `kernels.add_f32(a, b)` | The addition the reductions are of, declaring `laws { associative, commutative, identity(0.0) }`; it is `canon.plus` under a name the emitted Metal does not already use. |
+
+Every result leaves through an exclusive span the caller owns (`out`);
+nothing is allocated or returned. The host realization runs the positions,
+and the lanes of each position, sequentially in order; the device runs
+them in any order, and the two agree because the positions are
+independent (`Oak.Kernel.run_perm`) and the lanes compute one declared
+grouping (`Oak.Reduce.lanes`). `examples/kernels` holds each kernel to
+`canonical_sum` as a `Launch` target, which replays every launch on the
+GPU where the runner finds one and compares the spans bit for bit.
+
 ## Shape in the type (`import("shape")`)
 
 Matrices whose dimensions are const parameters (`docs/spec/56-kernels.md`
@@ -221,6 +476,7 @@ mismatch is a type error at the call.
 | `mat_matvec(w: Mat[R, N, K], x: [K]f32, out: [*]f32)` | `out[i] = Σₖ w[i, k] · x[k]`, left to right from 0; the vector's length is `K` by type. |
 | `mat_matmul(a: Mat[A, N, K], b: Mat[B, K, M], out: [*]f32)` | `a · b` row major into `out` (`N * M` elements); the shared `K` is the type equation. |
 | `mat_row_major`, `mat_tensor` | The layout-typed `RowMajor2` and the strided `Tensor2` of the tensor package over the same storage. |
+| `mat_view(m)` | The matrix as a `strided.Strided`: rank two and the extents `N`, `K` from the type, row-major strides, checked against the storage; `Extent` only when `N` or `K` is zero. The entry to the strided package's movement operations for a sized caller. |
 
 ## Tensors (`import("tensor")`)
 
@@ -240,6 +496,7 @@ caller-owned span, so nothing allocates.
 | `tensor_sum(t)` | Every element in row-major order, left to right, from 0. |
 | `tensor_matmul(a, b, out)` | `out[i, j]` is the inner product of row `i` of `a` and column `j` of `b`, accumulated left to right from 0; shapes `m x k`, `k x n`, `m x n` asserted. |
 | `tensor_relu(x, out)`, `tensor_add(a, b, out)`, `tensor_scale(x, s, out)`, `tensor_fill(t, v)` | Elementwise into `out`, shapes asserted. |
+| `tensor_view(t)`, `tensor_of_view(data, v)` | The bridge to the `strided` package: the tensor's layout as a checked rank-2 `strided.Strided` (`Extent` for a tensor with no rows or no columns), and a rank-2 view paired with its storage (rank and fit asserted). `Oak.Stdlib.Tensor.at_of_view`, `view_of_view`, `view_transpose`. |
 
 A kernel (`56-kernels.md`) computes the same element function per grid
 position over `t.data` and the shape scalars, since kernels take no
@@ -247,6 +504,96 @@ records. `Oak.Stdlib.TensorLaws` proves the transposition laws over the
 extraction, that `tensor_sum` is the row-major left fold from zero
 (`tensor_sum_spec`), and that `tensor_matmul` into a contiguous output
 writes the inner product at every `(i, j)` in shape (`tensor_matmul_spec`).
+
+## Strided views (`import("strided")`)
+
+The strided view algebra, rank 1 through 4: a shape, one stride per axis and
+an offset over a flat buffer. A view maps a multi-index to the flat position
+`offset + i0*t0 + i1*t1 + i2*t2 + i3*t3`; the movement operations build new
+views from old ones and never move an element. Lifted from the `view`
+package of the ml tensor compiler (ml RFC 0006 item 1), where it is the
+index algebra under the lazy graph and the kernel emitters.
+
+The package is named `strided`, not `view` as in ml, because `view` is the
+builtin that borrows a view of an array.
+
+A view is a plain value, `strided.Strided`: ten `u32` fields (`rank`,
+`s0..s3`, `t0..t3`, `offset`), 40 bytes, alignment 4, no array inside, so
+it is passed and returned in registers and every operation but `reshape`
+is straight-line code with no loop, no division and no allocation. Axes at
+or beyond the rank are kept in one normal form, extent one and stride
+zero. ml kept its views in a package-global arena of 16384 slots addressed
+by `u32` ids; here there is no package state and no arena. A program that
+wants ids as edges keeps `Strided` values in an `array_list` over its own
+storage. An id-addressed form of the operations was built and measured
+during the lift, cost 1.9 times the value form on the same chain
+(`benchmarks/stdlib/RESULTS.md`), and was removed.
+
+| Operation | Result |
+| --- | --- |
+| `strided.contiguous(rank, d0, d1, d2, d3)` | The row-major view of a shape; extents beyond the rank are ignored. `Rank` unless `1 <= rank <= 4`, `Extent` for a zero extent, `Overflow` when the element count exceeds `2^32 - 1`. |
+| `strided.checked(v, len)` | Admits a view written by hand against a buffer of `len` elements and normalizes the axes beyond its rank: `Rank`, `Extent`, `Overflow`, or `Bounds` when the last addressed position is at or past `len`. The overflow cases are decided in `u64`; nothing wraps. |
+| `strided.address(v, i0, i1, i2, i3)` | The flat position of an element; checks nothing. For a view this package built and an index within the shape it is below the length the view was checked against and does not wrap (`Oak.Stdlib.Strided.address_spec`). |
+| `strided.in_shape(v, i0, i1, i2, i3)` | Whether the index is within the shape on every axis. |
+| `strided.shape_at(v, d)`, `strided.stride_at(v, d)` | The extent and stride of an axis chosen at run time; one and zero at or beyond the rank. |
+| `strided.numel(v)`, `strided.required_len(v)` | The element count, and the smallest buffer length the view fits (one past its last position). |
+| `strided.contiguous_like(v)`, `strided.same_shape(a, b)` | The row-major view of the same shape (the layout of an output buffer), and shape equality. |
+| `strided.is_contiguous(v)` | Offset zero and row-major strides, ignoring axes of extent one. True exactly when the view addresses its elements in row-major order (`is_contiguous_iff`). |
+| `strided.permute(v, p0, p1, p2, p3)` | Axis `d` of the result is axis `p_d` of the source; arguments beyond the rank are ignored. `Axis` unless the first `rank` arguments are a permutation of `0..rank-1`. |
+| `strided.expand(v, d0, d1, d2, d3)` | An axis of extent one grows to any extent with stride zero; every other axis keeps its extent. `Extent` otherwise or for a zero extent, `Overflow` when the count no longer fits. |
+| `strided.shrink(v, axis, lo, hi)` | Keeps `[lo, hi)` along one axis: only the offset and that extent change. `Axis` for an axis at or beyond the rank, `Range` for an empty window or one past the extent. |
+| `strided.reshape(v, rank, d0, d1, d2, d3)` | The same elements in the same row-major order under a new shape, with no copy: extent-one axes come and go freely, adjacent axes that are contiguous among themselves merge, an axis splits. `Rank`, `Extent`, `Count` for a different element count, `Copy` when no single view expresses the result (materialize, then reshape the contiguous copy, which always succeeds). |
+| `strided.reduce_shape(v, axis)` | The contiguous shape of a reduction over `axis`: the source's shape with extent one there. |
+
+Every fallible operation returns `Result[strided.Strided, strided.Error]` and, the
+view being a value, a failed call changes nothing. The invariant the
+operations keep is `Oak.Stdlib.Strided.Wf`: the rank is 1 through 4, the axes
+beyond it are in normal form, every extent is at least one, the element
+count fits in `u32`, and the last addressed position is below the buffer
+length. A view that came from `contiguous` or `checked` and then through
+any chain of `permute`, `expand`, `shrink` and `reshape` satisfies it over
+the same buffer, so reading `data[strided.address(v, ...)]` under `in_shape`
+is in bounds.
+
+**Cost.** Movement operations are free in the size of the data: each is a
+few register operations (under four nanoseconds measured, with its checks
+and its `Result`). A chain of them is already one view, so there is
+nothing to compose afterwards. A consumer must materialize in two cases
+only: `reshape` answered `Copy`, or it needs contiguous storage and
+`is_contiguous` is false. What is not free is the order of traversal.
+Walking a transposed matrix in the order of the view's shape costs the
+same as memory order while the data fits the first-level cache, about
+four to seven times more at 4 MiB, and twelve to sixteen times more at
+64 MiB on the machine in `RESULTS.md`: iterate with the smallest-stride
+axis innermost wherever the result allows it, and tile when it does not.
+
+**Checks.** Every precondition is a run-time check, because a `Strided`
+carries its rank and extents at run time. A caller holding a
+`shape.Mat[R, N, K]` has its rank and extents in the type, and
+`shape.mat_view(m)` gives the view with only non-emptiness left to check.
+The type system cannot carry strides, state a permutation, or equate
+products of const parameters, so there is no sized form of the movement
+operations.
+
+**Sharing.** A view is an immutable value: no operation writes through its
+argument, so views are copied and shared between threads freely.
+
+`strided` and `tensor` are one stride model: a `tensor.Tensor2` is a rank-2
+view paired with its storage. `tensor.tensor_view(t)` is the tensor's
+layout as a checked `strided.Strided`, and `tensor.tensor_of_view(data, v)`
+pairs a rank-2 view with storage, so a movement operation the tensor
+package does not spell (a shrink, an expand, a reshape) is the strided
+package's on the description:
+
+```oak
+sv := import("strided")
+t := import("tensor")
+
+// The last two columns of a 2 x 3 matrix, with no copy.
+last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) ?
+  | .Ok(v) => sv.shrink(v, u32(1), u32(1), u32(3))
+  | .Err(reason) => .Err(reason)
+```
 
 ## UTF-8 validation (`import("utf8")`)
 
@@ -524,7 +871,324 @@ transfer is performed. Removal and clear leave stale bytes outside the live pref
 The old `ArrayListCursor`, `CollectionError`, and `array_list_*` names remain as
 derived `import(std)` compatibility spellings. See `docs/spec/81-array-list.md`.
 
+## Intrusive containers (`import("intrusive")`)
+
+`intrusive` is the library's vocabulary for linked and ordered structures:
+doubly and singly linked lists, a FIFO queue, a red-black tree, a chained
+hash set, an addressable heap, and a timer wheel, all in the style of Boost.Intrusive and
+the Linux kernel's `list_head`, `hlist` and `rbtree`. A container never
+owns, allocates or copies an element. The caller owns the element array;
+the links live in a hook array the caller also owns, indexed by the same
+element index. New code should prefer this package to the prelude's
+`slist_*`/`dlist_*`/`min_heap_*` (which stay as they are): it unlinks by
+handle in O(1) without a search, lets one element be in several containers,
+has a safe mode, and its lists are proved against the extraction.
+
+The package imports nothing beyond the core prelude, so any package can
+build on it. It keeps no global state.
+
+### The design in one paragraph
+
+Links are `u32` element indices into a hook array, not pointers, and the
+hooks sit in an array of their own beside the elements (structure of
+arrays), not inside the element record. Element `i`'s membership in a
+container is hook `i` of that container's hook array; an element joins
+several containers by having one hook array per membership. A container is
+named by one index of its hook array set aside as its head (a list's
+sentinel, a tree's header), so a container costs one hook and several
+containers share one hook array. The reasons, in the order the library's
+goals rank them: every stored link is a bounds-checked index, so misuse
+cannot touch memory outside the hook array; the hook array is a plain value
+the Lean extraction models exactly; a hook is half the size of a pointer
+hook; a traversal or a rebalance reads only the dense hook array and never
+pulls element payload into the cache; and hook arrays can be copied, mapped
+or written to disk unchanged. Oak's generics can reach a hook inside an
+element record only by a fixed field name (`nodes[i].dlist`, as the prelude
+does), which allows one membership per record type; the parallel array has
+no such limit and measured faster wherever the payload is not read on
+every visit (the measurements are under "Choosing a structure").
+
+```oak
+import("intrusive")
+
+Task: type = struct { id: u32, deadline: u64 }
+
+main: (): i32 {
+  tasks: [4]Task
+  run_hooks: [5]intrusive.Link          // one hook per task, plus the sentinel at 4
+  links: [*]intrusive.Link = span(&run_hooks)
+  intrusive.links_init(links)
+  intrusive.list_push_back(links, u32(4), u32(0))
+  intrusive.list_push_back(links, u32(4), u32(2))
+  intrusive.list_unlink(links, u32(0))  // O(1), knowing only the task's index
+  next: u32 = intrusive.list_pop_front(links, u32(4))
+  next == u32(2) ? 42 | 1
+}
+```
+
+### Two modes
+
+Every container has the same single axis (Boost's safe hooks):
+
+- **Normal mode** (`list_push_back`, `rb_insert_equal`, `hash_insert`,
+  `heap_push`, ...): no checks beyond Oak's own bounds checks. Each
+  function states its preconditions. Violating one cannot reach memory
+  outside the hook array (an out-of-range index traps), but the container's
+  shape is then unspecified.
+- **Safe mode** (`list_try_push_back`, `rb_try_insert_equal`,
+  `hash_try_insert`, `heap_try_push`, ...): returns
+  `Result[u32, intrusive.Error]`. An index out of range is `OutOfBounds`,
+  inserting a hook that is already linked is `AlreadyLinked`, erasing one
+  that is not is `NotLinked`, popping an empty container is `Empty`, a
+  unique insert of a present key is `Duplicate`, a push into a full heap is
+  `Full`. An `Err` leaves every hook unchanged.
+
+The unlinked state of every hook is a self-reference written by the
+`*_init` functions (a `Link` whose next is itself, a `TreeNode` whose parent
+is itself, a `HashNode` whose prev is itself; a heap position of 0), so
+`*_is_linked` is one load and one compare. Tree, hash and heap erases always
+restore it. For lists, `list_unlink` restores it and `list_erase` does not
+(two stores instead of three); use `list_unlink` wherever `list_is_linked`
+or safe mode will look at the hook again.
+
+### Containers
+
+| Container | Hook | Head | Operations |
+| --- | --- | --- | --- |
+| Doubly linked list | `Link { next, prev }`, 8 bytes | a sentinel hook | `links_init`, `list_init`, `list_push_front/back`, `list_insert_before/after`, `list_erase`, `list_unlink`, `list_pop_front/back`, `list_front/back`, `list_next/prev`, `list_is_linked`, `list_is_empty`, `list_size`, `list_splice`, `list_splice_range`, `list_erase_range`, `list_reverse`, `list_merge`, `list_sort`, `list_is_sorted`, `list_clear`, `list_clear_unlink`, `list_validate`, `list_try_*` |
+| Counted list | the same `Link` | `Counted { sentinel, size }` | `counted_init`, `counted_size`, `counted_push_front/back`, `counted_insert_before/after`, `counted_erase`, `counted_pop_front/back`, `counted_splice` |
+| Singly linked list | one `u32` | a sentinel hook | `forward_links_init`, `forward_init`, `forward_push_front`, `forward_insert_after`, `forward_erase_after`, `forward_pop_front`, `forward_erase`, `forward_previous`, `forward_reverse`, `forward_splice_after`, `forward_front`, `forward_next`, `forward_size`, `forward_validate`, `forward_try_*` |
+| FIFO queue | one `u32` | `Queue { head, tail }` | `queue_init`, `queue_push_back`, `queue_push_front`, `queue_pop_front`, `queue_append`, `queue_front/back`, `queue_size`, `queue_validate`, `queue_try_*` |
+| Red-black tree | `TreeNode { key, parent, left, right, meta }`, 24 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
+| Hash set / multiset | `HashNode { hash, next, prev }`, 16 bytes | a `[*]u32` bucket array | `hash_buckets_init`, `hash_node_init`, `hash_mix`, `hash_insert`, `hash_insert_unique`, `hash_erase`, `hash_find`, `hash_find_next`, `hash_count`, `hash_rehash_step`, `hash_rehash_all`, `hash_split_find/insert/insert_unique/erase`, `hash_validate`, `hash_try_*` |
+| Timer wheel | the same `Link`, plus `deadlines: [*]u64` | `Wheel { now, base }` and 257 sentinel hooks | `wheel_init`, `wheel_add`, `wheel_cancel`, `wheel_tick`, `wheel_now` |
+| Addressable min-heap | one `u32` position | `[*]HeapSlot { key, node }`, slot 0 the header | `heap_init`, `heap_push`, `heap_pop`, `heap_top`, `heap_key`, `heap_erase`, `heap_update`, `heap_decrease_key`, `heap_build`, `heap_contains`, `heap_size`, `heap_validate`, `heap_try_*` |
+
+Lists are circular with a sentinel, as `list_head` is: every hook always has
+two neighbors, so insertion and removal are four and two stores with no
+branch and no test for an end, and an element unlinks itself knowing only
+its own index (Boost's auto-unlink). Iteration is `i = list_next(links, s)`
+while `i != s`. `list_sort` is the stable bottom-up merge sort of Linux
+`lib/list_sort.c` over the links: no element moves, no storage beyond the
+hooks, no recursion. Sorting and merging order by `keys[index]` over a
+`[]u64` view.
+
+Trees order by a `u64` key stored in the hook, so a descent reads one array.
+Oak's function parameters cannot capture the caller's element array, so
+there is no comparator: a caller with a richer order stores a
+caller-computed 64-bit key and resolves equal keys by walking the equal run
+(`rb_insert_equal` keeps equal keys in insertion order). The header caches
+the minimum (`tree_first` is O(1)) and the size, and stands in for every
+missing child, so the color of a missing child reads as black with no test.
+Erase is by index with no search and never moves another element, so
+handles stay valid. In-order iteration uses the parent links: no recursion,
+no stack. Height is at most `2 * log2(n + 1)`.
+
+The hash set stores the 64-bit hash in the hook and compares hashes only.
+For `u64` keys that makes it an exact map with no comparison step:
+`hash_mix` is a bijection, so `hash_find(buckets, hooks,
+intrusive.hash_mix(key))` is the element with that key or `NIL`, and the
+element index is the handle to the caller's value array. For wider keys,
+walk the candidates with `hash_find` / `hash_find_next` and compare. The
+bucket array's length is a power of two. `hash_rehash_step` moves a bounded
+number of buckets into a new array per call; while it runs the `hash_split_*`
+functions keep lookups, inserts and erases exact.
+
+The heap keeps `(key, element)` pairs in its array, so a sift compares keys
+in contiguous memory, and each element's hook is its position, which makes
+erase and re-keying of a known element O(log n). Slot 0 is the header;
+capacity is `len(slots) - 1`.
+
+The timer wheel is lists of lists: four levels of 64 slot lists over the
+same `Link` array as the timers (Varghese and Lauck; the cascading wheel of
+the Linux kernel). Arming and cancelling are O(1), cancelling is
+`list_unlink` on the timer's own hook, and `wheel_tick` splices the due
+slot onto a list the caller drains.
+
+Bulk forms each mean the fold of the single operation and cost less:
+`rb_build_sorted` builds a balanced tree from a sorted run in O(n) with no
+comparisons or rotations, `rb_insert_after` inserts next to a known
+neighbor without a descent, `heap_build` is O(n), `list_splice`,
+`list_splice_range`, `list_erase_range` and `list_clear` are O(1),
+`hash_rehash_all` moves a whole table.
+
+### Choosing a structure
+
+Oak prefers intrusive structures; the containers that own a dense array
+remain available where they measure better.
+
+| Need | Use | Instead of |
+| --- | --- | --- |
+| FIFO, LIFO, deque with removal from the middle | `list_*` (or `queue_*` / `forward_*` when 4 bytes per element matter and removal is from the front) | prelude `slist_*`, `dlist_*`, `intrusive_queue_*`, the circular deque |
+| Ordered map or set by `u64`, range queries, erase by handle | `rb_*` + `tree_*` | sorting a span and binary-searching it, when the set changes |
+| Lookup by key with erase by handle, or a set that must grow without a pause | `hash_*` | `hash_table` |
+| Priority queue with cancel or re-key | `heap_*` | prelude `min_heap_*` |
+| Many timers that are mostly cancelled | `wheel_*` | a heap of deadlines |
+| Least-recently-used cache | `hash_*` + `list_*` over the same indices | — |
+| Node storage | `slab` hands out the element index; the hook arrays are parallel to its payload array | — |
+
+The dense forms are still the right tool in these cases, and the numbers
+say so:
+
+- A key set that does not change: a sorted span with binary search
+  (`sort_lower_bound`) or an Eytzinger array beats `tree_find` at every
+  size measured: 10.8 and 10.0 ns against 17.3 ns at 1k keys, and 3 to 11
+  times at 100k and 1M (rows that exceed L2 were noisy on the loaded
+  machine). The tree earns its links when the set changes or elements are
+  erased by handle.
+- A priority queue that is only pushed and popped: a plain binary heap of
+  keys with no back-references pops in 79.8 ns against 152.4 ns for the
+  addressable heap (C reference, 1M elements). The position array pays for
+  itself only when elements are erased or re-keyed by handle; against the
+  prelude's `min_heap_*` the addressable heap is level (143.9 against
+  145.5 ns).
+- Small copyable values with single membership that are scanned in order:
+  `array_list` or a plain array; there is nothing to link.
+
+The intrusive forms measured ahead where they are meant to be used: list
+push and pop 1.99 ns against 15.43 ns for the prelude's `dlist_*` and 3.10
+ns for a pointer `list_head` in C; erase by handle 19.3 ns against 57.4
+(prelude) and 36.9 (C); chained hash find level with a C `hlist` and Go's
+map at 1M (30.7 ns) while insert plus erase is 12 times faster than the
+map; a timer wheel event 16.5 ns against 37.5 ns through the heap. The
+red-black tree is the exception: a pointer-linked C tree of the same
+algorithm is 1.9 times faster in L1 (find 9.8 against 18.9 ns) and 1.3 to
+1.5 times at 1M, from the multiply by the 24-byte hook size on each link
+and one bounds check per level (`benchmarks/stdlib/RESULTS.md`, "Intrusive
+containers", has every row and the experiments).
+
+`ring_push`/`ring_pop` (and `rings` between threads) remain the tool for a
+bounded FIFO of small copyable values: they store the values themselves and
+need no hook. The legacy prelude lists remain for existing code.
+
+### Building on intrusive
+
+Declare one hook array per membership, sized to the element array plus one
+hook per container head, and initialize it once.
+
+- **LRU cache** (`examples/intrusive_lru`): `HashNode` hooks find an entry
+  by key, `Link` hooks order entries by recency. A hit is `list_unlink` +
+  `list_push_front`; an eviction is `list_pop_back` + `hash_erase`.
+- **Wait queue with timeouts** (`examples/intrusive_wait_queue`): waiters
+  queue on a list and, with a deadline, in the heap. A wake is
+  `list_pop_front` + `heap_erase`; a timeout is `heap_pop` + `list_unlink`;
+  a cancel is `list_unlink` + `heap_erase`, all by the waiter's index.
+- **FIFO with O(1) removal of any member**: `list_push_back`,
+  `list_pop_front`, `list_unlink`.
+- **Worklist stack**: `forward_push_front`, `forward_pop_front` over a `[*]u32`.
+- **Ordered map by `u64`**: `tree_node_init(nodes, i, key)`,
+  `rb_insert_unique`, `tree_find`, `tree_lower_bound`, `tree_next`,
+  `rb_erase`; values live in the caller's array at the same index.
+- **Slab plus hooks**: `slab_alloc` returns a slot; use `handle.slot` as the
+  element index into the payload array and into every hook array.
+
+Both examples are compiled, interpreted and run by
+`TestE2EStdlibIntrusiveExamples`.
+
+### Layout and memory
+
+| Record | Size | Align | Offsets | Per 128-byte line |
+| --- | --- | --- | --- | --- |
+| `Link` | 8 | 4 | next 0, prev 4 | 16 |
+| forward list / queue hook, heap position | 4 | 4 | — | 32 |
+| `TreeNode` | 24 | 8 | key 0, parent 8, left 12, right 16, meta 20 | 5.3 |
+| `HashNode` | 16 | 8 | hash 0, next 8, prev 12 | 8 |
+| `HeapSlot` | 16 | 8 | key 0, node 8 | 8 |
+
+`TestE2EStdlibIntrusiveLayout` pins these with `static_assert` over
+`size_of`, `align_of` and `offset_of`. Overhead per element against the
+pointer designs on a 64-bit target: list 8 bytes (Linux `list_head` and
+Boost `list_member_hook` 16), singly linked 4 (8), tree links and color 16
+(Linux `rb_node` 24, Boost `set_member_hook` 24 or 32), hash chain 8 plus
+the cached 8-byte hash (`hlist_node` 16), heap handle 4. The tree hook
+keeps the color in its own word: the `u64` key aligns the hook to 8 bytes,
+so packing the color into a link bit would not shrink it. A tree descent
+reads one hook per level and nothing else; with the key beside the links a
+level is one cache line at most. Keep payload that is not needed during
+traversal in the element array, and split rarely used payload fields into
+a second element array; the hook arrays are already separate.
+
+Parallel hook arrays against hooks embedded in the element record
+(`intrusive_layout/*` in `benchmarks/stdlib/RESULTS.md`, 1M elements in
+random order): walking a list is 3.3 times slower embedded with 16-byte
+payloads (80.6 against 24.5 ns per element), 6.2 times with 64 bytes and
+5.4 times with 256, and still 1.6 to 2.8 times slower when the walk reads
+a payload field; erase-and-push churn is 1.3, 2.5 and 3.3 times slower
+embedded. For the tree the gap is smaller because a descent reads only
+keys and links either way: level in L1, 15% slower embedded at 1M with
+16-byte payloads and 39% with 64. That is why the package offers the
+parallel layout only.
+
+Lines touched per operation, from the layout (not from hardware counters,
+which were not practical on this machine): a list insert or unlink writes
+three hooks, at most three lines and usually one or two when neighbors
+were allocated together; a hash find reads one bucket word and one hook
+per chain element, two lines at a load factor near one; a tree find reads
+one hook per level, about `log2 n` lines when cold, and the top levels
+stay cached. The size sweep shows the steps: tree find 18.9 ns at 1k (hooks
+fit L1), 112 ns at 100k (fit L2), 270 ns at 1M (24 MiB of hooks, past the
+16 MiB L2); hash find 1.5, 14.1 and 30.7 ns. `tree_find_batch` runs eight
+descents side by side so their misses overlap: 65 against 248 ns per key
+at 100k and 189 against 392 ns at 1M; in L1 it is no faster, so use it for
+large trees only. Oak has no prefetch primitive and no target constant for
+the cache-line size; the table assumes the 128-byte line of the benchmark
+machine (most other targets have 64).
+
+### Concurrency
+
+No function takes a lock or uses an atomic, and there is no hidden shared
+state. The contract, the same for every container:
+
+- one writer at a time per hook array (all containers sharing a hook array
+  share its writer);
+- any number of readers of a hook array while nobody writes it (the
+  read-only functions store nothing);
+- different hook arrays are independent, so two threads may each write a
+  different membership of the same elements (one the run list, another the
+  timer tree), and per-thread containers need no coordination.
+
+`TestE2EStdlibIntrusiveThreadSanitizer` runs exactly these patterns on
+pthreads under ThreadSanitizer. To share one container between writers,
+hold a lock around each operation (the operations are short and bounded),
+or give each thread its own list and hand batches over with `list_splice`
+under the lock, which moves any number of elements in O(1). For a lock-free
+multi-producer queue use the Vyukov intrusive queue in `rings`
+(`intrusive_push` / `intrusive_pop`), which has its own race-freedom model;
+this package does not duplicate it.
+
+### What does not map from Boost.Intrusive
+
+- Pointer hooks and `iterator_to(value)`: links are indices and the handle
+  is the element index, so there is nothing to convert.
+- Base hooks, member hooks and tags: one hook array per membership replaces
+  all three.
+- Comparator, hasher and equality function objects: ordering is by a `u64`
+  key and hashing by a caller-supplied `u64`.
+- `auto_unlink` on destruction: Oak has no destructors; `list_unlink` is the
+  explicit form, total on initialized hooks.
+- `link_mode` per hook type and `constant_time_size` as type options: the
+  mode is the function called (`list_push_back` or `list_try_push_back`),
+  and the counted list is a header type.
+- Dispose-and-clone callbacks, `void_pointer` customization, and the
+  option matrix in general: left out on purpose.
+
+### Verification
+
+See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
+the doubly linked list's loop-free operations are proved for every hook
+array against the Lean extraction (the ring invariant is preserved; push,
+insert, unlink, pop and splice refine the sequence operation; the frame;
+safe mode); the list loops, the tree and the heap are decided on the
+extraction for every order of up to five elements (not proved for every
+input); everything is tested
+against independent models with `validate` after every operation.
+
 ## Intrusive lists and queues
+
+These are the prelude's original embedded-hook lists, kept as they are for
+existing code. New code should prefer `import("intrusive")` ("Intrusive
+containers" above): O(1) unlink by handle, several memberships per element,
+a safe mode, and proofs.
 
 Embed `slist: SListHook` and/or `dlist: DListHook` in a concrete node record.
 Algorithms specialize for that record type and update its embedded hooks in place;
@@ -627,6 +1291,8 @@ synchronization. For an executable scheduler-style batch transfer, see
 ## Bounded min-priority heap
 
 The `min_heap_*` functions implement a binary min-heap in caller-owned storage.
+For a heap whose elements can be erased or re-keyed by handle, use the
+addressable heap of `import("intrusive")`.
 Entries are initialized, copyable records with a `priority: u64` field; other
 fields carry the payload. The smallest priority is returned first. Calls
 specialize for the concrete entry type, with direct comparisons and inline values.
@@ -2250,3 +2916,164 @@ counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
+
+## The `testing/*` packages
+
+`import(testing)` is the root: checks, the choice tape, typed commands, the
+event queue, the simulated disk, crashes and the fair scheduler
+(`docs/spec/110-testing.md`). Seven library packages build on it, each
+imported by quoted path beside it. Nothing existing moved or changed.
+
+| Package | Reach for it when | Size |
+| --- | --- | --- |
+| `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
+| `testing/differential` | two implementations must agree | eight comparison helpers |
+| `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |
+| `testing/emulation` | the code depends on a service | toolkit (log, fault plan, conformance) and a message queue emulator |
+| `testing/hypothesis` | a stateful API has a model | two functions over the runner's command histories |
+| `testing/fuzz` | a `Fuzz` target assembles structured input | two functions |
+| `testing/stress` | the interleavings must be the machine's | the Oak half of a C or Go thread harness |
+
+**Boundaries.** `property` is values from a tape and laws about pure
+functions. `differential` is comparison: it generates nothing. `hypothesis`
+is stateful sequences — commands, a model, an implementation — and is thin
+because the runner owns generation, shrinking with preconditions, the
+discard budget, pinned examples and replay. `fuzz` is thin because fuzzer
+bytes under a cursor are a choice tape, so `property`'s generators are the
+structured decoder and one harness body serves `Property` and `Fuzz`
+targets. `simulation` is everything deterministic about concurrency and
+distribution; `stress` is its complement on real threads and is separate
+because it needs atomics, which a package with `Sim` targets may not
+import. `emulation` is for dependencies: realizations of a port, held to
+the real one by conformance.
+
+### Three lines each
+
+```oak
+// property: a generated value and a law
+x: u32 = property.any_u32(choices, data)
+property.law_idempotent[u32](x, clamp, u32(1))
+
+// differential: batch result equals the scalar function mapped
+simd_square(xs, out)
+differential.check_batch_map[u32, u32](xs, got, square, u32(2))
+
+// simulation, network: three nodes, faults from the tape
+net: [1]simulation.Net[3, 32, 16]
+simulation.net_init(span(&net), test_swarm_mask(choices, data, simulation.NET_KINDS))
+event: simulation.Event = simulation.net_step(span(&net), choices, data, span(&inbox))
+
+// simulation, schedules: which thread steps next
+simulation.sched_init(sched, u32(2), u32(2))
+t: u32 = simulation.sched_pick(sched, choices, data, runnable(world))
+
+// simulation, linearizability: record, then check against a model
+op: u32 = simulation.invoke(h, thread, PUSH, value)
+simulation.respond(h, op, result)
+simulation.check_linearizable(h, lin, u64(0), stack_model, u32(100000), u32(3))
+
+// emulation: two realizations, one script, equal logs
+result: u64 = emulation.record(log, OP_PUT, key, value, status)
+emulation.check_conforms(emulator_log, reference_log, u32(4))
+
+// hypothesis: generator companion and target
+hypothesis.emit[Model](span(&tape), data, empty, propose, legal, advance, u32(20))
+hypothesis.check[Ring, Model](data, span(&ring), empty, legal, advance, expect, apply, u32(5))
+
+// fuzz: a dictionary token, then the raw remainder
+n: u32 = fuzz.token(choices, data, view(&dictionary), u8(32), dst)
+m: u32 = fuzz.rest(choices, data, tail)
+
+// stress: per-thread log around one operation, on a real thread
+op: u32 = stress.begin(logs, thread, INC, u64(0), now())
+stress.end(logs, thread, op, result, now())
+```
+
+Working tests of each are under `examples/testing/<package>/`.
+
+### API
+
+`testing/property` — draws: `word`, `wide` (ordered, all or nothing),
+`scale`, `range`, `range_u64`, `range_i32`, `range_i64`, `biased(bits)`,
+`any_u8/u16/u32/u64/i32/i64`, `any_f64`, `any_f32`, `chance(num, den)`,
+`weighted(weights)`, `scalar`. Fills: `fill_bytes`, `fill_range`, `ascii`,
+`utf8`, `utf8_damaged`, `permutation`, `shuffle[T]`, `subset[T]`,
+`ascending`, `nearly_ascending`. Sizing and labels: `budget`, `classify`.
+Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
+`law_associative`, `law_monotone`.
+
+`testing/differential` — `first_mismatch[T]`, `check_equal[T]`,
+`check_agree[A, R]`, `check_batch_map[A, R]`, `check_bulk_fold[A, S]`,
+`unordered_equal[T]`, `check_ulps_f64`, `check_ulps_f32`.
+
+`testing/simulation` — network: `Net[N, CAP, W]`, `net_init`,
+`net_set_loss`, `net_send`, `net_timer`, `net_step`, `net_quiesce`,
+`net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
+`sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
+`explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
+`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
+`linearizable`, `check_linearizable`, `witness_valid`.
+
+`testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
+`replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
+`faults_random`, `fault`; the queue `Queue[CAP, W]`, `queue_init`,
+`queue_send`, `queue_receive`, `queue_ack`.
+
+`testing/hypothesis` — `emit[M]`, `check[S, M]`.
+`testing/fuzz` — `rest`, `token`.
+`testing/stress` — `Gate`, `gate_reset`, `gate_arrive`, `gate_release`;
+`ThreadLog`, `log_reset`, `begin`, `end`, `jitter`, `collect`.
+
+Layout assertions for code under test need no library: `static_assert`
+over `size_of[T]()`, `align_of[T]()` and `offset_of[T](field)`
+(`docs/spec/40-records.md` §6b), and `struct(align: 128)` for a cache line
+of its own.
+
+### Planted bugs
+
+`testrunner/testing_packages_test.go` sets the `PLANT` constant of each
+example directory and requires the bug found within the budget, with the
+stated signature, minimized as stated, and reproduced from its artifact.
+"Case" is where seed 1 found it; the last column is ten seeds
+(`OAK_TESTING_FIND_RATES=1`), tapes of up to 1,024 bytes. Cases 1 to 4 are
+the runner's fixed seeds (empty, zeros, all ones, ascending): a bug found
+at case 3 is found by the all-ones tape, whatever the seed.
+
+| Bug | Found by | Budget | Minimized to | Ten seeds |
+| --- | --- | ---: | --- | --- |
+| bucket overflows above 1000 | `property`: `PropertyBucketBounded` | 200 | exactly 1001 | 10/10, case 3 |
+| two equal neighbors miscounted | `property`: `PropertyRunsCounted` | 200 | `[0, 0]` | 10/10, case 3 |
+| sort drops duplicates | `differential`: `check_equal` vs `sort` | 200 | `[1, 0, 0]` (smallest tape; see the specification) | 10/10, case 3 |
+| batch form skips its tail | `differential`: `check_batch_map` | 200 | one element | 10/10, case 3 |
+| ring buffer accepts a fifth element | `hypothesis`: `check` | 200 | five pushes of 0 | 10/10, case 1 |
+| emulator hides a message a tick too long | `emulation`: `check_conforms` | 400 | — | 10/10, cases 5–11 |
+| consumer not idempotent | `emulation`: queue with early redelivery | 400 | — | 10/10, case 3 |
+| planted divergence in `iosim` (dropped writes, bit flips) | `emulation`: `check_conforms` vs `ionative` | 300 | — | seed 1: case 5 |
+| register never resends after a heal | `simulation`: network, liveness after quiescence | 400 | — | 10/10, case 4 |
+| storage acknowledges before fsync | `simulation`: network with crashes, simulated disk | 400 | — | 10/10, cases 5–12 |
+| counter loses an update | `simulation`: bounded preemption / PCT / exhaustive | 400 / 400 / 1 | — | 10/10 case 3; 10/10 cases 5–25; always |
+| mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
+| Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
+| double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+
+Every correct twin passes the same targets. The lost wakeup needs PCT
+depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
+
+### Limits, stated
+
+- No targeted search, no in-source required distribution (the runner's
+  `--cover id:count` is the only coverage requirement), no size parameter
+  that grows over a campaign (`budget` sizes by the tape instead).
+- Shrinking is the runner's and is minimal in tape order: coupled equal
+  draws keep their value.
+- Atomics cannot be intercepted, so schedule exploration runs step-machine
+  transcriptions; the real code runs under `stress`.
+- A history holds 64 operations and a model state is one `u64`.
+- The network's next-event scan is linear in the slots in use.
+- `law_*` and `check_agree` take pure functions over scalars and named
+  types; laws over storage compute both sides and call `check_equal`.
+- A library package's parameter and local names share a namespace with
+  the importing package's top-level names (a root function named `pick`
+  collided with a local of `testing/simulation`); until the compiler
+  scopes them, rename the root declaration.

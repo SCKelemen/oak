@@ -4,6 +4,11 @@ These implementations live in Oak source and are included by `import(std)`.
 The host Go code only embeds the source. All storage is supplied by the caller;
 the libraries allocate nothing and provide no synchronization.
 
+For linked and ordered structures the library's default is the intrusive
+package (`import("intrusive")`, README "Intrusive containers" and "Choosing
+a structure"; policy in `docs/spec/75-standard-library.md` section 9.1). The
+ports below remain available where a dense array measures better.
+
 ## Filters
 
 New code should prefer the qualified package `probabilistic/filters`

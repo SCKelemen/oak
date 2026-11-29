@@ -8587,7 +8587,7 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 	}
 	pBits := bl.blast(premise)
 	stage("the premise")
-	if pBits == nil {
+	if pBits == nil || bl.bdd.exceeded {
 		if trace && bl.bdd.exceeded && os.Getenv("OAK_VERIFY_PREMISE_PROBE") != "" {
 			// Which conjunct of the premise the diagrams cannot hold:
 			// each alone, under a fresh diagram of the decision's budget.
@@ -8616,6 +8616,11 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 		}
 		return false, false
 	}
+	// A completed false premise has no satisfying assignments, regardless
+	// of the size of the terms being compared.
+	if pBits[0] == bddFalse {
+		return true, true
+	}
 	if pBits[0] != bddTrue {
 		bl.assume, bl.assumed = pBits[0], true // the premise settles the branches it decides
 	}
@@ -8626,7 +8631,7 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 	}
 	bBits := bl.blast(b)
 	stage("b")
-	if pBits == nil || aBits == nil || bBits == nil || bl.bdd.exceeded {
+	if aBits == nil || bBits == nil || bl.bdd.exceeded {
 		return false, false
 	}
 	allEqual := bddTrue

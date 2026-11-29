@@ -1,0 +1,157 @@
+package intrusive
+
+// Intrusive containers in the spirit of Boost.Intrusive and the Linux
+// kernel's list_head, hlist and rbtree, over storage the caller owns
+// (stdlib/README.md, "Intrusive containers"). A container never owns or
+// allocates an element. The caller owns an element array; the links (the
+// hooks) live in a hook array the caller also owns, indexed by the same
+// element index, so element i's membership in a container is hook i of
+// that container's hook array. One element joins several containers at
+// once by having one hook array per membership: a `[N]Link` for a run
+// queue, a `[N]TreeNode` for a timer tree, a `[N]HashNode` for a lookup
+// table, all beside one `[N]Task`.
+//
+// Links are u32 element indices, not pointers: half the size of a pointer
+// link on a 64-bit target, relocatable (a hook array can be copied, mapped
+// or serialized and stays valid), bounds-checked, and a value the Lean
+// extraction models exactly. NIL (the largest u32) is "no element" where a
+// structure needs one.
+//
+// Two modes, as Boost has (Boost.Intrusive, "Safe hooks"):
+//   - Normal mode (`list_push_back`, `rb_insert_equal`, ...): no checks
+//     beyond Oak's own bounds checks, the fastest path. The preconditions
+//     are stated on each function; violating one cannot touch memory
+//     outside the hook array, but the container's shape is then undefined.
+//   - Safe mode (`list_try_push_back`, `rb_try_insert_equal`, ...): an
+//     index out of range, inserting a hook that is already linked, and
+//     erasing a hook that is not linked are reported as an `Error` and
+//     leave every hook unchanged. Safe-mode erase resets the hook to the
+//     unlinked state, so `*_is_linked` is exact.
+// The unlinked state of every hook kind is a self-reference (a Link whose
+// next is its own index, a TreeNode whose parent is its own index, a
+// HashNode whose prev is its own index, a heap position of NIL), written by
+// the `*_init` functions; mixing the modes on one hook array is sound as
+// long as normal-mode erases of hooks later tested by `*_is_linked` use the
+// `*_unlink` forms, which reset.
+
+pub NIL: u32 = 4294967295
+
+pub Error: type = OutOfBounds | AlreadyLinked | NotLinked | Empty | Duplicate | Full
+
+// ---------------------------------------------------------------------------
+// Doubly linked circular list with a sentinel (Linux include/linux/list.h;
+// Boost.Intrusive `list` with a circular node algorithm).
+//
+// A list is named by its sentinel: one hook of the hook array the caller
+// sets aside as the list head. The sentinel's next is the first element,
+// its prev the last, and the last element's next is the sentinel again, so
+// insertion and removal never test for an end of the list: every node
+// always has two neighbors. An empty list is a sentinel linked to itself,
+// which is also the unlinked state of an element hook. Several lists share
+// one hook array, each with its own sentinel; a hook is in at most one of
+// them at a time, and moves between them in O(1).
+// ---------------------------------------------------------------------------
+
+pub Link: type = struct { next: u32, prev: u32 }
+
+// links_init puts every hook in the unlinked state: each is an empty list
+// of its own. O(len(links)).
+pub links_init: (links: [*]Link): () {
+  n: u32 = len(links)
+  i: u32 = 0
+  while i < n {
+    links[i] = Link { next: i, prev: i }
+    i = i + u32(1)
+  }
+}
+
+// list_init makes hook s an empty list (or resets element hook s to
+// unlinked). Precondition: s < len(links).
+pub list_init: (links: [*]Link, s: u32): () {
+  links[s] = Link { next: s, prev: s }
+}
+
+// list_is_linked: hook i is in some list (for a sentinel: its list is not
+// empty). Exact when hooks start from links_init and leave lists through
+// list_unlink, list_pop_* or the safe-mode functions.
+pub list_is_linked: (links: [*]Link, i: u32): Bool = links[i].next != i
+
+pub list_is_empty: (links: [*]Link, s: u32): Bool = links[s].next == s
+
+// list_next / list_prev step a cursor. Iteration from the front is
+// `i = list_next(links, s)` while `i != s`; from the back with list_prev.
+pub list_next: (links: [*]Link, i: u32): u32 = links[i].next
+pub list_prev: (links: [*]Link, i: u32): u32 = links[i].prev
+
+// list_front / list_back: the first and last element, or NIL when empty.
+pub list_front: (links: [*]Link, s: u32): u32 {
+  f: u32 = links[s].next
+  f == s ? NIL | f
+}
+pub list_back: (links: [*]Link, s: u32): u32 {
+  b: u32 = links[s].prev
+  b == s ? NIL | b
+}
+
+// list_insert_after links hook i directly after hook pos (an element or a
+// sentinel). O(1), four stores. Preconditions: pos is in a list (or is a
+// sentinel), i is not in any list, i != pos.
+pub list_insert_after: (links: [*]Link, pos: u32, i: u32): () {
+  after: u32 = links[pos].next
+  links[i] = Link { next: after, prev: pos }
+  links[after].prev = i
+  links[pos].next = i
+}
+
+// list_insert_before links hook i directly before hook pos.
+pub list_insert_before: (links: [*]Link, pos: u32, i: u32): () {
+  before: u32 = links[pos].prev
+  links[i] = Link { next: pos, prev: before }
+  links[before].next = i
+  links[pos].prev = i
+}
+
+pub list_push_front: (links: [*]Link, s: u32, i: u32): () {
+  list_insert_after(links, s, i)
+}
+
+pub list_push_back: (links: [*]Link, s: u32, i: u32): () {
+  list_insert_before(links, s, i)
+}
+
+// list_erase removes hook i from whatever list holds it, knowing only the
+// hook: no sentinel, no search (Boost's auto-unlink; Linux __list_del).
+// The hook's own links are left stale. Precondition: i is in a list and is
+// not its sentinel.
+pub list_erase: (links: [*]Link, i: u32): () {
+  node: Link = links[i]
+  links[node.prev].next = node.next
+  links[node.next].prev = node.prev
+}
+
+// list_unlink is list_erase followed by resetting the hook to unlinked
+// (Linux list_del_init). On an unlinked hook it is a no-op, so it is total
+// on initialized hooks: the auto-unlink operation.
+pub list_unlink: (links: [*]Link, i: u32): () {
+  node: Link = links[i]
+  links[node.prev].next = node.next
+  links[node.next].prev = node.prev
+  links[i] = Link { next: i, prev: i }
+}
+
+// list_pop_front / list_pop_back unlink and return the first or last
+// element, or return NIL and change nothing on an empty list.
+pub list_pop_front: (links: [*]Link, s: u32): u32 {
+  f: u32 = links[s].next
+  f == s ? NIL | {
+    list_unlink(links, f)
+    f
+  }
+}
+pub list_pop_back: (links: [*]Link, s: u32): u32 {
+  b: u32 = links[s].prev
+  b == s ? NIL | {
+    list_unlink(links, b)
+    b
+  }
+}
