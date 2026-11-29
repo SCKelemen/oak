@@ -812,12 +812,7 @@ validates every component against its grammar: scheme characters (§3.1),
 userinfo, reg-name or bracketed IP-literal host, digits-only port (§3.2),
 path, query and fragment character classes with `%XX` escapes needing two hex
 digits (§3.3–§3.5), and no `:` in a relative reference's first segment
-(§4.2). A bracketed host is an IPvFuture or an `IPv6address` in one of the
-three text forms of RFC 4291 §2.2: eight groups of one to four hexadecimal
-digits, one `::` in place of one or more groups, and the last two groups
-optionally as an IPv4 address whose octets are 0 to 255 without leading
-zeros; anything else, a zone identifier included, is `InvalidHost`. Errors
-are the closed `UrlError` (`InvalidScheme`, `InvalidHost`,
+(§4.2). Errors are the closed `UrlError` (`InvalidScheme`, `InvalidHost`,
 `InvalidPort`, `InvalidCharacter`, `InvalidPercentEncoding`,
 `DestinationTooSmall`). Nothing is allocated or copied: callers slice the
 source themselves (`src[range.start:range.end]`), since a function may not
