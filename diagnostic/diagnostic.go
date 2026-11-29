@@ -423,6 +423,8 @@ func NodeToRange(node ast.Node) lsp.Range {
 		return TokenToRange(&n.Token)
 	case *ast.IntegerLiteral:
 		return TokenToRange(&n.Token)
+	case *ast.FloatLiteral:
+		return TokenToRange(&n.Token)
 	case *ast.StringLiteral:
 		return TokenToRange(&n.Token)
 	case *ast.Boolean:
