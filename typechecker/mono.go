@@ -10,11 +10,13 @@ package typechecker
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -33,6 +35,35 @@ func (inst Instantiation) MangledName() string {
 		return inst.ADT
 	}
 	return inst.ADT + "_" + strings.Join(inst.Args, "_")
+}
+
+// chosenName keeps the customary spelling whenever it identifies this tuple.
+// If another tuple already owns it, separators between escaped components
+// preserve every boundary, including underscores inside declaration names.
+// See Oak.Monomorphization.encodeArgs_injective.
+func (inst Instantiation) chosenName(known map[string]Instantiation) (name string, cached bool) {
+	name = inst.MangledName()
+	previous, found := known[name]
+	if !found || (previous.ADT == inst.ADT && slices.Equal(previous.Args, inst.Args)) {
+		return name, found
+	}
+
+	var out strings.Builder
+	out.WriteString("__oak_spec__")
+	writeComponent := func(component string) {
+		out.WriteString(modules.Escape(component))
+		out.WriteString(modules.Separator)
+	}
+	writeComponent(inst.ADT)
+	for _, atom := range inst.Args {
+		writeComponent(atom)
+	}
+	name = out.String()
+	previous, found = known[name]
+	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {
+		return "", false
+	}
+	return name, found
 }
 
 // ConstIntType is a compile-time integer used as a type argument — a const
@@ -168,6 +199,9 @@ func ArgumentSpelling(arg Type) (ast.Expression, bool) {
 func typeAtom(argType Type) (string, bool) {
 	switch t := argType.(type) {
 	case *PrimitiveType:
+		if t.Refinement != "" {
+			return t.Refinement, true
+		}
 		return normalizePrimitiveName(t.Name), true
 	case *BoolType:
 		return "Bool", true

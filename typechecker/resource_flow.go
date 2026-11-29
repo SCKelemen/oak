@@ -1798,7 +1798,7 @@ func (a *typedResourceAnalysis) contractOperation(identity string) (ResourceOper
 	}
 	if a.tc != nil {
 		if template, specialized := a.tc.instantiationTemplates[identity]; specialized {
-			return a.model.operationByName(template)
+			return a.model.operationByName(template.ADT)
 		}
 	}
 	return ResourceOperation{}, false

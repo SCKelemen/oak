@@ -339,7 +339,7 @@ cnf_solve_formula: (formula: []u32, conflict_budget: u32, text_proof: Bool): Boo
 
 // Validate framing before parse_files or solve_stream can form a view. The
 // source parser and problem validator retain their separate semantic duties.
-stream_frame_valid: (data: []u32, count: u32, max_terms: u32): Bool {
+stream_theorems_offset: (data: []u32, count: u32, max_terms: u32): u32 {
   ok: Bool = len(data) >= u32(2)
   off: u32 = 2
   files: u32 = ok ? { data[u32(1)] } | { u32(0) }
@@ -357,6 +357,7 @@ stream_frame_valid: (data: []u32, count: u32, max_terms: u32): Bool {
     } | { }
     f = f + u32(1)
   }
+  theorems_at: u32 = off
   i: u32 = 0
   while i < count && ok {
     ok = off < len(data)
@@ -388,7 +389,7 @@ stream_frame_valid: (data: []u32, count: u32, max_terms: u32): Bool {
     } | { }
     i = i + u32(1)
   }
-  ok && off == len(data)
+  ok && off == len(data) ? { theorems_at } | { NONE }
 }
 
 // Header admission precedes every data-dependent allocation and layout.
@@ -400,7 +401,7 @@ stream_header_valid: (h: []u32): Bool {
 
 // Called only after both framing checks; all raw allocations are admitted
 // together before creating owners, and every successful allocation is freed.
-stream_solve_admitted: (data: []u32, count: u32, max_terms: u32, budget: u32, slot: u32): i32 {
+stream_solve_source: (data: []u32, count: u32, max_terms: u32, budget: u32, slot: u32): i32 {
   lowered_terms: u32 = 131072
   terms_cap: u32 = max_terms > lowered_terms ? { max_terms } | { lowered_terms }
   l: Layout = layout_for(budget, terms_cap)
@@ -420,7 +421,7 @@ stream_solve_admitted: (data: []u32, count: u32, max_terms: u32, budget: u32, sl
     unsafe {
       tables: Buffer[u32] = c.own[u32](arena_raw, arena_words)
       theorems_at: u32 = parse_files(par, par_raw, data, span(&tables))
-      solve_stream(l, lw, ser, ser_raw, out_raw, data, view(&tables), theorems_at, table_raw, work_raw, built_raw, count, slot, budget)
+      solve_source_rows(l, lw, ser, ser_raw, out_raw, data, view(&tables), theorems_at, table_raw, work_raw, built_raw, count, slot, budget)
       released: c.Ptr = c.disown(tables)
       code = i32(0)
     }
@@ -465,8 +466,16 @@ stream_main: (): i32 {
             code = i32(2)
             words_ok ? {
               words_of(view(&problem_bytes), span(&stream), total)
-              stream_frame_valid(view(&stream), h[u32(0)], h[u32(1)]) ? {
-                code = stream_solve_admitted(view(&stream), h[u32(0)], h[u32(1)], h[u32(2)], slot)
+              data: []u32 = view(&stream)
+              rows_at: u32 = stream_theorems_offset(data, h[u32(0)], h[u32(1)])
+              rows_at != NONE ? {
+                has_files: Bool = data[u32(1)] != u32(0)
+                code = has_files && slot < u32(3) ? {
+                  stream_solve_source(data, h[u32(0)], h[u32(1)], h[u32(2)], slot)
+                } | {
+                  variant: u32 = has_files ? { slot - u32(3) } | { slot }
+                  stream_solve_serialized(data, h[u32(0)], h[u32(1)], h[u32(2)], rows_at, variant)
+                }
               } | { }
             } | { }
             released_words: c.Ptr = c.disown(stream)
@@ -482,42 +491,71 @@ stream_main: (): i32 {
   code
 }
 
-// solve_stream walks the theorems of the stream (from theorems_at, after
-// the files): per theorem the Go-lowered variants and the theorem's name.
-// With source files parsed, slots 0, 1, and 2 find the theorem in a
-// file's tree, serialize it, lower the syntax table in Oak under the
-// interleaved, blocked, and control-first orders, and solve, and slot k
-// solves Go-lowered variant k - 3; without files, slot k solves variant k.
-solve_stream: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, data: []u32, arena: []u32, theorems_at: u32, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, count: u32, slot: u32, budget: u32): () {
-  off: u32 = theorems_at
+// Both worker kinds consume the same admitted row. A serialized worker
+// selects one variant while walking to the name. Source workers use the name.
+StreamRow: type = struct { problem_at: u32, problem_words: u32, name_at: u32, name_bytes: u32, end: u32 }
+
+stream_row: (data: []u32, start: u32, want: u32): StreamRow {
+  variants: u32 = data[start]
+  at: u32 = start + u32(1)
+  row: StreamRow
+  k: u32 = 0
+  while k < variants {
+    words: u32 = data[at]
+    at = at + u32(1)
+    k == want ? {
+      row.problem_at = at
+      row.problem_words = words
+    } | { }
+    at = at + words
+    k = k + u32(1)
+  }
+  row.name_bytes = data[at]
+  row.name_at = at + u32(1)
+  row.end = row.name_at + (row.name_bytes + u32(3)) / u32(4)
+  row
+}
+
+stream_begin_row: (index: u32): Bool {
+  stream_cancel_index = index
+  stream_cancelled = false
+  stream_cancel_ticks = u32(0)
+  !cancel_poll()
+}
+
+// Serialized variants already carry their term table. Their workers need
+// only the BDD arena sized to the admitted header's maximum term count.
+stream_solve_serialized: (data: []u32, count: u32, max_terms: u32, budget: u32, start: u32, variant: u32): i32 {
+  l: Layout = layout_for(budget, max_terms)
+  table: c.Ptr = malloc(c.Size(l.total * u32(4)))
+  table == c.null() ? { i32(3) } | {
+    at: u32 = start
+    i: u32 = 0
+    while i < count {
+      row: StreamRow = stream_row(data, at, variant)
+      stream_begin_row(i) && row.problem_words != u32(0) ? {
+        solve_variant(l, table, subslice(data, row.problem_at, row.problem_words), i)
+      } | { }
+      write_flush()
+      at = row.end
+      i = i + u32(1)
+    }
+    free(table)
+    i32(0)
+  }
+}
+
+// Slots 0 through 2 lower the parsed source in their respective orders.
+solve_source_rows: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, data: []u32, arena: []u32, theorems_at: u32, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, count: u32, slot: u32, budget: u32): () {
+  at: u32 = theorems_at
   cases: u32 = data[u32(0)]
-  nfiles: u32 = arena[u32(0)]
   i: u32 = 0
   while i < count {
-    variants: u32 = data[off]
-    off = off + u32(1)
-    variant_start: u32 = off
-    j: u32 = 0
-    while j < variants {
-      words: u32 = data[off]
-      off = off + u32(1)
-      off = off + words
-      j = j + u32(1)
-    }
-    name_bytes: u32 = data[off]
-    off = off + u32(1)
-    name_words: u32 = (name_bytes + u32(3)) / u32(4)
-    name_start: u32 = off
-    off = off + name_words
-    stream_cancel_index = i
-    stream_cancelled = false
-    stream_cancel_ticks = u32(0)
-    !cancel_poll() ? {
-    shift: u32 = nfiles > u32(0) ? { u32(3) } | { u32(0) }
-    (nfiles > u32(0) && slot < u32(3)) ? {
+    row: StreamRow = stream_row(data, at, NONE)
+    stream_begin_row(i) ? {
       where: [4]u32
       none: [1]u32
-      find_theorem(arena, subslice(data, name_start, name_words), name_bytes, span(&where)) ? {
+      find_theorem(arena, subslice(data, row.name_at, row.end - row.name_at), row.name_bytes, span(&where)) ? {
         n_syn: u32 = serialize_in_oak(ser, ser_raw, out_raw, subslice(arena, where[u32(0)], where[u32(1)]), where[u32(2)])
         n_syn < u32(0x80000000) ? { lower_serialized(l, lw, ser, ser_raw, table_raw, work_raw, built_raw, out_raw, n_syn, budget, slot, i, cases) } | {
           report(i, STATUS_UNSUPPORTED, NONE - n_syn, u32(1), view(&none), u32(0))
@@ -527,21 +565,9 @@ solve_stream: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, d
         // a file outside the parser's subset: its reason, else 400).
         report(i, STATUS_UNSUPPORTED, where[u32(3)] == u32(0) ? { u32(400) } | { where[u32(3)] }, u32(1), view(&none), u32(0))
       }
-    } | {
-      want: u32 = slot - shift
-      k: u32 = 0
-      at: u32 = variant_start
-      while k < variants {
-        words_k: u32 = data[at]
-        at = at + u32(1)
-        k == want ? { solve_variant(l, table_raw, subslice(data, at, words_k), i) } | { }
-        at = at + words_k
-        k = k + u32(1)
-      }
-    }
     } | { }
-    // A winner must reach the parent before this slot starts the next job.
     write_flush()
+    at = row.end
     i = i + u32(1)
   }
 }

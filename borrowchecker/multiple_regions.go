@@ -130,14 +130,12 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 	if name, ok := fieldPath(expr); ok {
 		name = withPrefix(name, path)
 		if info, tracked := bc.activeBorrows[name]; tracked {
-			return map[string]bool{info.owner: true}, true
+			owners := make(map[string]bool)
+			info.addOrigins(owners)
+			return owners, true
 		}
 		if names := bc.aggregateBorrowNames(name); len(names) != 0 {
-			owners := make(map[string]bool)
-			for _, child := range names {
-				owners[bc.activeBorrows[child].owner] = true
-			}
-			return owners, true
+			return bc.aggregateOrigins(names), true
 		}
 	}
 	switch e := expr.(type) {

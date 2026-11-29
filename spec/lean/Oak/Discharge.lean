@@ -15,6 +15,22 @@ in Oak and `oak prove` decides them at the bit level.
 
 namespace Oak.Discharge
 
+/-- The word normalization in the constant predicate evaluator. Signed
+results are sign-extended before a containing expression widens them. -/
+def normalizeWord (width : Nat) (signed : Bool) (v : BitVec 64) : BitVec 64 :=
+  let shift := 64 - width
+  if signed then (v <<< shift).sshiftRight shift else (v <<< shift) >>> shift
+
+/-- Normalizing a host-word result implements exact truncation to the
+checked operand width followed by the signed or unsigned widening. -/
+theorem normalizeWord_eq (width : Nat)
+    (hw : width = 8 ∨ width = 16 ∨ width = 32 ∨ width = 64)
+    (signed : Bool) (v : BitVec 64) :
+    normalizeWord width signed v =
+      if signed then (v.truncate width).signExtend 64
+      else (v.truncate width).zeroExtend 64 := by
+  rcases hw with rfl | rfl | rfl | rfl <;> cases signed <;> unfold normalizeWord <;> bv_decide
+
 /-- A shift by at least log2 K leaves a multiple of K. -/
 theorem shift_multiple (e : BitVec 32) : (e <<< 12) % 4096 = 0 := by bv_decide
 

@@ -123,6 +123,9 @@ type Function struct {
 	// (docs/spec/94-assembler.md §9). Set by the native backend; nil when
 	// there are none.
 	FrameObjects []FrameObject
+	// LoweringMetadata is the producing backend's private, per-candidate
+	// statistics. The assembler and proof checker do not consume it.
+	LoweringMetadata any `json:"-"`
 	// ResultSlot names the record local the backend built in the caller's
 	// result area itself (nativegen's return slot: the body's tail is the
 	// local, declared once with the result type), "" when the result is

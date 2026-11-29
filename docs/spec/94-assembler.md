@@ -3436,8 +3436,12 @@ covers; the verifier leaves a body with stack parameters trusted (the
 incoming area is not in its model yet). Alongside, a call no longer holds
 every argument in a scratch register until the moves: a constant is
 materialized into its place at the move, a variable whose home is no
-argument register is read there at the move, and a stack-bound argument
-is stored as soon as it is computed — which took `main`'s calls with nine
+argument register can be read there at the move if later arguments
+preserve its value, and a computed stack argument
+can go straight to its ABI slot once later arguments no longer need the
+outgoing area. Before a nested call that uses stack arguments, the caller
+saves the value in its own frame and copies it to its ABI slot after
+argument evaluation. Early release of the scratch registers took `main`'s calls with nine
 arguments out of "an expression deeper than the scratch registers", and
 which the checker corrected once on the way (a variable so deferred is
 read after every call among the later arguments, so the liveness
@@ -4066,7 +4070,7 @@ a pair as two loads (`asm/pair_loads_test.go`).
 The fifty-fifth increment is the register budget (§9 "The register
 budget"): a single-use span local is forwarded into its call, and the
 loop invariants' reserve yields to a declaration that would otherwise
-refuse the body (`Oak.SpanForward.let_forward`).
+refuse the body (`Oak.SpanForward.forward_after_stable_reads`).
 
 The fifty-sixth increment is constant conditions (§9 "Constant
 conditions"): a literal scrutinee lowers as its arm alone, and the
@@ -6412,7 +6416,10 @@ u32(1)` reads and writes `[x21, #96]`, and the return copies nothing
 argument whose callee only reads it — the callee's body never assigns,
 borrows, or addresses the parameter (`recordParamTouched`), is a body and
 not an extern or a unit, and no parameter of the callee is a writable
-span, through which it could reach the caller's storage — is passed as
+span, through which it could reach the caller's storage — can use the
+original address if later argument expressions preserve its value. A
+potential write takes a by-value copy while evaluating this argument.
+With stable storage it is passed as
 the address of the caller's own storage, `add x9, sp, #off` for a frame
 record or `add x9, xR, #off` for one behind a register, where before a
 temp was filled and its address passed (`sha256_compress(next.h,
@@ -7203,11 +7210,15 @@ u32(4)); total = total + sum4(w)` — is forwarded: the declaration goes and
 the argument is the span expression itself, which the call evaluates into
 a fresh pair for the call alone (`forwardSingleUseSpans`), so no
 callee-saved pair is taken for the local's whole scope (a span local's
-pair is never returned to the pool). The expression is pure — an address,
-a length, a subslice's guard — so `let x = a in f x` is `f a`
-(`Oak.SpanForward.let_forward`); a lowering the rewrite makes unsupported
-falls back to the body before it, and the verifier reads the body as
-written. And the callee-saved registers the second lowering pass reserves
+pair is never returned to the pool). The call must be unconditional in the
+next statement. Earlier operands must be literals or identifier reads
+whose values the initializer preserves. A subslice can trap, and its
+bounds can read or change state. The original declaration stays in place
+when a conditional could skip the use or an earlier call could change
+a bound. `Oak.SpanForward.forward_after_stable_reads` proves this rule
+for an initializer and a continuation with state and trapping outcomes.
+The source verifier separately checks the body's returning inputs.
+And the callee-saved registers the second lowering pass reserves
 for the loop invariants (as many as it wanted, of those left after the
 parameters) yield to a declaration that would
 otherwise refuse the body or fall to a slot: a span local's pair, an
@@ -7286,8 +7297,10 @@ binding of its own there: a body of at most eight statements and no loop,
 every parameter a scalar, record, owned array, span, or view, the result a
 scalar, record, owned array, or unit, no dispatch and no effects row
 (`aggregateHelper`). The call's argument copies, the callee's prologue,
-epilogue, and result copy go with the `bl`. Binding: an identifier
-argument to a parameter the callee never assigns substitutes as before; a
+epilogue, and result copy go with the `bl`. An argument whose later
+arguments might write its storage is copied at its original evaluation
+point. A stable caller-local identifier can substitute for a parameter
+the callee only reads. A
 field-path argument — `next.h`, `acc.h` — to a parameter the callee never
 assigns, borrows, or addresses (`recordParamTouched`), when no parameter of
 the callee is a writable span (through which it could reach the path's
@@ -7302,7 +7315,10 @@ the callees taken at their Oak bodies. The theorem is the substitution
 lemma over a small expression language: evaluating the body with the
 parameter replaced by the argument equals evaluating it in the environment
 that binds the parameter to the argument's value, the declared copy
-(`Oak.Inlining.eval_subst`). `TestNativeShapesAggregateInline` pins
+(`Oak.Inlining.eval_subst`). `Oak.Inlining.delayed_read_iff_stable`
+proves that equality for every helper body is equivalent to the
+argument's value staying stable until the body starts.
+`TestNativeShapesAggregateInline` pins
 `absorb`, whose loop drives `acc.h = step(acc.h, k)` and `fold(acc.h)`
 with no `bl`; `TestE2ENativeAggregateInline` agrees with the C backend.
 On the SHA-256 path, `sha256_compress` and `sha256_block` fold into
