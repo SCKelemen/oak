@@ -744,7 +744,7 @@ func runStrconvProgram(t *testing.T, interpreted, compiled string) {
 			t.Fatalf("check failed: %v", err)
 		}
 		env := object.NewEnvironment()
-		env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+		env.SetCheckedTypes(model.TypeChecker)
 		if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 			if evalErr, isErr := result.(*object.Error); isErr {
 				t.Fatalf("interpreter error evaluating strconv package: %s", evalErr.Message)
