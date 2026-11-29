@@ -418,10 +418,11 @@ func TestInlineUnitHelperShapes(t *testing.T) {
 
 // Whole programs on the lanes: the interpreter over both trees and the C
 // backend for each, the native backend for four. The first two are the
-// review's reproductions as it wrote them; the rest are helpers a matrix
-// of `bump` does not reach: one that writes through a span parameter, one
-// that takes a record, one that writes a field, a helper that calls unit
-// helpers, and Bool helpers used as conditions.
+// review's reproductions as it wrote them; the rest are what a matrix of
+// `bump` does not reach: a helper that writes through a span parameter,
+// one that takes a record, one that writes a field, one that calls unit
+// helpers, calls in the arms of a match over a sum type, and Bool helpers
+// used as conditions.
 func TestInlineHelperPrograms(t *testing.T) {
 	for _, test := range []struct {
 		name, source string
@@ -531,6 +532,30 @@ top: (n: i32): () = outer(n)
 
 main: (): i32 {
   top(3)
+  total - 7
+}
+`},
+		// The arms of a match over a sum type, as a unit function's whole
+		// body and as a statement.
+		{name: "variant_match_arms", source: `
+total: i32 = 0
+
+Maybe: type = Some: i32 | None
+
+bump: (n: i32): () {
+  total = total + n
+}
+
+apply: (m: Maybe): () = m ?
+  | .Some(v) => bump(v)
+  | .None => bump(100)
+
+main: (): i32 {
+  apply(Maybe.Some(3))
+  m: Maybe = Maybe.None
+  m ?
+    | .Some(v) => bump(v)
+    | .None => bump(4)
   total - 7
 }
 `},
