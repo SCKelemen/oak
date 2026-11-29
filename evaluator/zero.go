@@ -60,15 +60,23 @@ func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 }
 
 // zeroValue is the interpreter's zero for a value-less typed declaration
-// (`regs: [4]u64`), mirroring the backend's zero-initialized storage: fixed
-// integers are 0, Bool is false, owned arrays are N zero elements, declared
-// records zero every field. Unknown shapes report no value (the caller
-// keeps the declaration unbound rather than inventing one).
+// (`regs: [4]u64`), mirroring the backend's zero-initialized storage
+// (docs/spec/10-syntax.md section 2): integers are 0, Bool is false, owned
+// arrays are N zero elements, declared records zero every field by its own
+// type, a sum starts at its first variant, and an atomic cell is a new cell
+// holding zero. Unknown shapes report no value (the caller keeps the
+// declaration unbound rather than inventing one).
+//
+// This is the one routine for zero-initialized storage, with or without
+// atomic cells: a record that holds a cell is built field by field like any
+// other record, so its other fields have the zero of their own types, and
+// every cell is its own object, so a storage path resolves to one identity
+// (docs/spec/65-machine-memory.md section 1).
 func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object, bool) {
 	switch t := typeExpr.(type) {
 	case *ast.Identifier:
 		switch t.Value {
-		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "int", "uint", "byte", "rune":
+		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "int", "uint", "ptr", "uptr", "byte", "rune":
 			return &object.Integer{Value: 0}, true
 		case "u128":
 			return &object.U128{}, true
@@ -119,6 +127,11 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 			return value, true
 		}
 	case *ast.IndexExpression:
+		// An atomic cell: `Atomic[T]` as a record field's type or an array's
+		// element type (a named cell is declared in evalVariableDeclaration).
+		if isAtomicTypeExpression(t) {
+			return newAtomicCell(t), true
+		}
 		// A generic record instantiation (Idx[Thread], Ring[u8, 4]) zeroes the
 		// template's fields under the argument bindings; the template
 		// registry disambiguates it from an owned array [4]Thread, which
@@ -142,6 +155,31 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 					record.Fields[field.Name] = value
 				}
 				return record, true
+			}
+			// A generic sum instantiation (Option[u32]) starts, like any sum,
+			// at its first variant with a zero payload
+			// (docs/spec/30-adts-patterns.md section 2); a payload that is a
+			// type parameter has the zero of its argument. The parameter
+			// count disambiguates it from an owned array [4]Option[u32].
+			if adt, isSum := env.GetADTType(name); isSum && len(adt.Variants) > 0 && len(adt.TypeParams) > 0 && len(adt.TypeParams) == len(args) {
+				if _, isRecord := env.GetRecordDecl(name); !isRecord {
+					first := adt.Variants[0]
+					value := &object.ADTValue{TypeName: name, Variant: first.Name}
+					if first.Payload != "" {
+						var payloadType ast.Expression = &ast.Identifier{Value: first.Payload}
+						for i, param := range adt.TypeParams {
+							if param == first.Payload {
+								payloadType = args[i]
+							}
+						}
+						payload, known := zeroValue(payloadType, env)
+						if !known {
+							return nil, false
+						}
+						value.Value = payload
+					}
+					return value, true
+				}
 			}
 		}
 		// A const-arithmetic length ([M*N]T inside a generic body) evaluates

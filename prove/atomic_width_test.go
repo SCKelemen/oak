@@ -212,3 +212,98 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// A record that holds a cell is zero-initialized like every other record:
+// each of its other fields starts at the zero of its own type
+// (docs/spec/10-syntax.md section 2). The interpreter once gave those fields
+// the integer 0 whatever their type, so the exhaustive rung refuted
+// `!r.ready` for a zero-initialized Bool beside a cell — true in the compiled
+// program — and could not decide its negation ("the statement evaluated to
+// 0, not a Bool").
+func TestCellRecordFieldsStartAtTheirOwnZero(t *testing.T) {
+	src := `
+Color: type = Red | Green | Blue
+Shape: type = Box: u8 | Dot
+Option[T]: type = Some: T | None
+
+Inner: type = struct {
+  count: u32
+  set: Bool
+}
+
+Rec: type = struct {
+  hits: Atomic[u8]
+  ready: Bool
+}
+
+Wide: type = struct {
+  hits: Atomic[u8]
+  ready: Bool
+  ratio: f32
+  inner: Inner
+  words: [2]u32
+  color: Color
+  shape: Shape
+  maybe: Option[u32]
+}
+
+starts_not_ready: theorem () {
+  r: Rec
+  !r.ready
+}
+
+starts_ready: theorem () {
+  r: Rec
+  r.ready
+}
+
+array_starts_not_ready: theorem () {
+  recs: [2]Rec
+  !recs[0].ready && !recs[1].ready
+}
+
+fields_start_at_zero: theorem () {
+  w: Wide
+  shape_zero: Bool = w.shape ? | .Box(v) => v == u8(0) | .Dot => false
+  maybe_zero: Bool = w.maybe ? | .Some(v) => v == u32(0) | .None => false
+  !w.ready && w.ratio == f32(0.0) && w.inner.count == u32(0) && !w.inner.set && w.words[1] == u32(0) && w.color == .Red && shape_zero && maybe_zero
+}
+
+cell_and_fields_are_independent: theorem (v: u8) {
+  w: Wide
+  atomic_store_relaxed(w.hits, v)
+  w.words[0] = u32(v)
+  w.ready = v > u8(127)
+  atomic_load_relaxed(w.hits) == v && w.words[0] == u32(v) && w.words[1] == u32(0) && w.ready == (v > u8(127))
+}
+
+main: (): i32 = 0
+`
+	results, err := Theorems(check(t, src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct {
+		status Status
+		detail string
+	}{
+		"starts_not_ready":                {Decided, "all 1 cases"},
+		"starts_ready":                    {Refuted, "counterexample (no parameters)"},
+		"array_starts_not_ready":          {Decided, "all 1 cases"},
+		"fields_start_at_zero":            {Decided, "all 1 cases"},
+		"cell_and_fields_are_independent": {Decided, "all 256 cases"},
+	}
+	if len(results) != len(want) {
+		t.Fatalf("got %d results, want %d: %+v", len(results), len(want), results)
+	}
+	for _, r := range results {
+		expected, known := want[r.Name]
+		if !known {
+			t.Errorf("unexpected theorem %s", r.Name)
+			continue
+		}
+		if r.Status != expected.status || r.Detail != expected.detail {
+			t.Errorf("%s: %s (%s), want %s (%s)", r.Name, r.Status, r.Detail, expected.status, expected.detail)
+		}
+	}
+}

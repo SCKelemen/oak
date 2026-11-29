@@ -347,6 +347,15 @@ and a fetch-add wraps where the compiled cell wraps (§4). The evaluator's
 integers are otherwise 64 bits wide, so a cell without a carrier would hold
 `2^32 + 8` where a `u32` cell holds 8.
 
+Storage that holds cells is zero-initialized by the evaluator's one
+zero-value routine (`evaluator/zero.go`), the routine that builds every other
+declaration without an initializer. A record that holds a cell therefore
+starts its other fields at the zero of their own types (`10-syntax.md` §2):
+`false` for a `Bool`, the first variant with a zero payload for a sum
+(`30-adts-patterns.md` §2), and every element of an owned array at its own
+zero. An array of such records and a global of such a record type are built
+the same way, and every cell is its own object.
+
 Go atomics over-strengthen several Oak order variants, so the evaluator is not
 a weak-memory oracle. Exact order behavior belongs to generated-C/ISA tests and
 the formal memory model.
