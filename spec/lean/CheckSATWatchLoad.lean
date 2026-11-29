@@ -47,7 +47,6 @@ example : (sat_read_clause l m #[2,2,2,3,2,2,2,2] 0 8 9).map (fun p =>
 
 open Lean in
 run_cmd do
-  
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained, ``nonmalformed_frame,
       ``appended, ``Appended.represented, ``Appended.installed] do
