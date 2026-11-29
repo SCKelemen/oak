@@ -125,6 +125,19 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let state_at : UInt32 := (record_at + record_cap)
   pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, probe_at := probe_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
+def sat_watch (l : SatLayout) (mem : Array UInt32) (c : UInt32) (k : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let lit : UInt32 := (mem.getD ((l.store_at + (mem.getD (l.starts_at + c).toNat (0 : UInt32))) + k).toNat (0 : UInt32))
+  let node : UInt32 := (((2 : UInt32) * c) + k)
+  let mem ← (if (k == (0 : UInt32)) then (do
+      let mem := mem.setIfInBounds (l.remap_at + c).toNat (2 : UInt32)
+      pure mem)
+    else (do
+      pure mem))
+  let mem := mem.setIfInBounds (l.watch_next_at + node).toNat (mem.getD (l.watch_head_at + lit).toNat (0 : UInt32))
+  let mem := mem.setIfInBounds (l.watch_head_at + lit).toNat node
+  let mem := mem.setIfInBounds (l.watch_block_at + node).toNat (mem.getD ((l.store_at + (mem.getD (l.starts_at + c).toNat (0 : UInt32))) + ((1 : UInt32) - k)).toNat (0 : UInt32))
+  pure ((), mem)
+
 def sat_state (l : SatLayout) (mem : Array UInt32) (k : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   pure ((mem.getD (l.state_at + k).toNat (0 : UInt32)), mem)
 
