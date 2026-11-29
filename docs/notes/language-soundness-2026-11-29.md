@@ -305,6 +305,214 @@ Two profile limits were also reproduced on the clean specification branch.
 Loading a measured global needs the C startup path. The Darwin fixture now
 checks refusal from the all-native linker and runs the same system-linked
 image with defaults (40), valid overrides (84), and an invalid override
-that aborts before main. The verifier still lacks the guarded induction
-summary for the SIMD search helper `literal_at`. The assertions in
-`TestE2ENativeLiteralsVerdicts` also fail on the baseline at `8027e22e`.
+that aborts before main. At `8027e22e` the verifier lacked the guarded
+induction summary for the SIMD search helper `literal_at`, and the
+assertions in `TestE2ENativeLiteralsVerdicts` failed.
+
+## Follow-up on finite proofs, scalar storage and guarded calls
+
+The Go finite prover could certify that a scalar view of a record with two
+byte fields was always empty. Its record enumerator omitted field order. It
+could also omit the only inhabitant of a unit payload. The regressions
+compare the interpreter with compiled C, refute the empty-view theorem and
+verify declaration order over all 65,536 byte pairs. A record literal still
+evaluates each initializer in source order. The evaluator places the results
+in declaration order for a subsequent storage read.
+`Oak.SolverDomain.decode_encode` and `decode_in_range` prove coverage and
+the rank round trip for the mixed-radix model, including empty factors and
+zero-field records.
+
+Compiled witnesses keep calls to the original `main` intact through a
+separate `--entry` driver. The Go and self-hosted drivers also preserve
+parameter bindings and stop on the first failing valuation, including when
+a later valuation would trap. The selected-entry executable was exercised
+on Darwin/ARM64.
+
+A writable cast could turn a field refined to positive bytes into an
+unrestricted byte span. Either cast could reveal a public opaque record's
+fields. The checker now enforces representation visibility,
+base scalar targets, and base fields for writes. A read can erase a field
+refinement. The review retained the base-target rule adopted in #876.
+`Oak.ViewRefinement.scalar_base_cast` proves that every field can flow to
+a base read and that two-way flow at a base target requires a base field,
+under all interpretations of the refinement names.
+`scalar_flat_fits` and `scalar_flat_get` prove the u32 result-length guard
+and each row/lane read for every fixed-width row projection.
+The C tests exercise writes into the original storage, checked descriptor
+length, base alignment, and a zero-length control. The generated Lean for
+read-only casts models logically aligned storage. Writable aliases and C
+pointer provenance are outside that proof.
+
+The interpreter and C now agree on high-word `u128` patterns and contextual
+literal widths. `Oak.ArithmeticRefinement.U128` proves literal matching,
+carry and borrow in the two-word model. The Go implementation agreed with an
+independent arbitrary-precision oracle on 9,442 boundary and randomized
+arithmetic results. The arithmetic correspondence assumes the specified
+semantics of Go's word primitives.
+
+| Measured workload | Before | After |
+| --- | ---: | ---: |
+| Enumerate an eight-Boolean record, 256 values | 107.9 µs, 1,584 allocations | 40.9 µs, 778 allocations |
+| Interpret the checked `u128` branch-and-add workload | 928 ns, 22 allocations | 410 ns, 6 allocations |
+| ARM64 rotate by a named constant, per call | 0.764 ns | 0.650 ns |
+| ARM64 variable `u16` right shift, per call | 1.263 ns | 1.019 ns |
+
+The record figures are medians of nine alternating samples, 300 enumerations
+per sample. Allocated memory fell from 205,873 to 99,521 bytes. The `u128`
+figures are medians of eight interleaved samples. Under concurrent load the
+unchanged `u64` control also moved from 567 to 495 ns. The ARM64 measurements
+are from twelve interleaved runs of 32 million calls on the review host. For
+28 functions the instruction text shrank from 736 to 696 bytes. Executing
+the C and verified object versions produced 580,672 correct result checks
+and 26 expected traps. `Oak.Shifts.shr_zero_extend` establishes when the
+post-shift mask can be omitted.
+
+Generated C again uses the checked word packs in the JSON reader. The
+sequencer keeps the lanes together and evaluates their first offset at
+Oak's arithmetic width. A wrap from the greatest `u32` to zero reads the
+first byte. `Oak.ViewRefinement.pack_bounds_iff` proves the packed guard
+accepts exactly when every modular lane index is in range. A source call
+through a function pointer also retains its complete C declarator across
+self and mutual tail backedges.
+
+Across nine alternating samples on the review host, the median time to
+scan a 19-digit unsigned JSON integer moved from 8.79 to 8.31 ns. Each
+sample parsed 1,024 distinct inputs 3,000 times through a separately
+compiled C bridge. Every magnitude and the accumulated sum were checked.
+
+The ARM64 verifier accepted two machine-only traps on paths where Oak
+skipped a call or never entered the loop. The regression for one rotated
+loop passed 342 sampled inputs before the fix. Both negative controls
+now prevent a `Proven` verdict. The verifier also checks callee traps in
+the induction phase where the calls execute. In the trap model,
+`Oak.TrapDomainAdmission.guard_coverage` proves the case-split admission
+rule and `admit_extra_machine_entry` accounts for the extra header.
+`Oak.Uninterpreted.instantiate_shared` justifies abstracting a shared
+expression under a fresh universally quantified input. The selector and
+Go-to-model translation remain implementation assumptions.
+
+The complete literal-scanner gate proved the 3-, 13-, and 32-loop
+functions, including `step_first`, `count`, and `find_from`. Its isolated
+cache run took 176.45 s cold and 7.63 s warm on this host. An earlier
+version of the guarded proof search was stopped after 11 min 49 s. The
+timings include the entire gate.
+
+The real-thread increment stress fixture occasionally exhausted its
+linearization search budget even when hundreds of other histories showed
+the lost update. An independent check for two completed increments with
+the same return value can decide those histories. The kernel proves
+`Oak.Linearizability.duplicate_increment_refutes` from the sequential
+counter model. The fixture continues to require a counterexample found by
+the generic search and a verdict for every round.
+
+An ordinary loop header could change a loop-carried value where a proof
+treated the condition as a pure test. At input 1,234 the Oak program
+returned 1,235 and the assembled ARM64 returned 1,233. Nineteen concrete
+inputs had agreed. The verifier now declines induction for that pair.
+The same machine code paired with the read-only source still proves.
+Concrete unrolling evaluates the header on each iteration. The updated
+verdict cache invalidates earlier induction results. The literal scanner
+passed again in 151.05 s with an empty cache after the header fix.
+
+The stage-two page-table test now proves all eight native units and runs
+the resulting executable to exit 42 on Darwin/ARM64. On one worker the
+previous proof search took 334.24 s and left two units unproved. The same
+gate took 23.53 s after factoring the shared expression and preserving its
+high bit. A separate run on the combined branch took 62.91 s. The
+pool-store change removed three instructions from a 36-instruction case.
+`Oak.BitwiseCanonical.comparison_and_high_mask` covers masking a comparison
+result. An arbitrary 64-bit value retains its top bit.
+
+### Checking source before inlining
+
+A direct call could supply the same writable span for both parameters.
+The source checker rejected it, but a build could erase the call before
+the loan check. The compiler now validates the original call before
+inlining. It records how the checker resolved the callee, including when
+a declaration shares an intrinsic's spelling. Disjoint writable spans
+still compile. A proposal declined after checking reuses that analysis.
+
+Seven alternating source-to-C samples on a shared M5 Max gave the following
+medians. The kernel and module workloads emitted byte-identical C in the two
+compared revisions. Host contention limits interpretation of timing changes.
+
+| Compilation workload | Before | After source validation |
+| --- | ---: | ---: |
+| Small program with no proposed inline | 0.104 ms | 0.110 ms |
+| Disjoint spans | 0.886 ms | 1.420 ms |
+| Guarded helpers | 2.561 ms | 2.934 ms |
+| Project modules | 2.604 ms | 3.089 ms |
+| Project kernels | 496.5 ms | 472.1 ms |
+
+For modules, allocated bytes rose from 649,468 to 864,256. For kernels,
+allocation moved from 420.6 to 431.2 MB. In a separate nine-pair run,
+reusing the first check when every proposal was declined reduced the
+median for that case from 570 to 368 µs and allocations from 1,570 to
+1,392 per compile.
+
+Lowering now distinguishes generated indexing and slicing from ordinary
+functions and callbacks with the same names. An Oak function named
+`core_index` used to return a byte from its argument instead of its
+declared result. The regressions call the package functions, call a local
+function pointer, and index and slice the same values. For an open upper
+bound, generated code now takes the length from the receiver it already
+evaluated. A side-effecting receiver previously appeared twice in the
+generated C, which also gave the length temporary the wrong type.
+
+### Integration evidence
+
+The base-target refinement check agreed with the specification branch on
+72 generated sources spanning ordinary fields, fixed arrays and generic
+records. Sixteen were admitted and 56 were rejected. The Go and Lean
+frontend checks also agreed on 1,408 parsed scalar functions and 4,224
+valuations. The borrow-storage comparison covered 12,288 record graph
+roots.
+
+On the combined tree, Lean built all 495 jobs in `spec/lean` and all 100
+jobs in the ARM Sail bridge project under `spec/sail/lean`. The new kernel
+lemmas concern the modeled operations. Translation of arbitrary Oak
+programs through the complete frontend, optimizer, linker and runtime is
+still outside the end-to-end theorem.
+
+After merging the specification branch's v1 regression corpus at
+`190366df`, the Darwin/ARM64 run executed all 102 cases and all 281 lane
+checks, including the native and sanitizer lanes that those cases specify.
+259 passed and 22 reproduced failures already recorded in
+`regressions/ledger.txt`. There were no new failures or skipped lanes.
+
+Two 75-second fuzz runs exercised 217,669 parser inputs and 62,195 checker
+inputs without a failure. The checker compares acceptance and diagnostics
+across two runs of each input. The WASI CLI build and execution tests ran
+with the repository's Zig 0.15.2 and Wasmtime 51.0.0 versions.
+
+The standard ARM64 CI solver configuration checks nine native functions.
+It passed the complete 17-file solver-agreement corpus in 302.96 s on a
+shared host with two Go workers. Building the executable took 46.76 s cold,
+14.87 s from 17 restored verdict files, and 0.17 s for an executable-cache
+hit. The CI retry check now reads the same directory used to save and
+restore those verdicts. Full native solver qualification is substantially
+more expensive. Three candidates for `failure_rows` alone consumed 146 s
+in the verifier and exhausted the loop-diagram budget. All three remained
+witness-checked on seven inputs.
+
+### Wide sequence bounds
+
+A two-byte view accepted a slice ending at `2^64 + 1` after the generated
+C converted that endpoint to one. The interpreter also refused an in-range
+`u128` operand. Checked lowering now saturates wide operands to `UINT64_MAX`
+before the ordinary bounds check. That value exceeds every Oak descriptor
+length, even when the length is `UINT32_MAX`. The interpreter tests the
+high word before consuming the low word. Both paths still evaluate later
+operands before the operation's range trap. Tests exercise element reads
+and writes, explicit and omitted endpoints, named subslices, and empty
+windows. The broad `u128` fixture runs through the C fallback on ARM64.
+
+`Oak.ViewRefinement.wide_bound_cast` and `wide_bound_words` relate the
+emitted unsigned conversion and the interpreter's two-word representation
+to the same saturation function. `wide_bound_comparisons` and
+`wide_slice_bounds` prove its equivalence to checking the original
+mathematical values, including the inclusive slice endpoint. The ordinary
+`u32` workload emitted byte-identical C and object code. Seventeen
+interleaved samples measured a median of 2.45 µs before and 2.42 µs after
+for lowering, and 529.5 µs before and 518.9 µs after for source-to-C
+compilation. The sample ranges overlapped.

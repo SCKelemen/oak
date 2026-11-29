@@ -141,6 +141,49 @@ theorem suffix_guard_iff (v : View) (low : Nat) :
   rw [subslice_guard_iff]
   omega
 
+/-- Unsigned C narrowing keeps the low 64 bits. Checking the range first
+    gives the exact saturation used by the bounds comparisons below. -/
+theorem wide_bound_cast (i : Nat) :
+    (if i > 2 ^ 64 - 1 then 2 ^ 64 - 1 else i % 2 ^ 64) = min i (2 ^ 64 - 1) := by
+  split <;> rename_i h
+  · exact (Nat.min_eq_right (by omega)).symm
+  · rw [Nat.mod_eq_of_lt (by omega), Nat.min_eq_left (by omega)]
+
+/-- Testing the high word implements the same conversion in the interpreter. -/
+theorem wide_bound_words (hi lo : Nat) (hlo : lo < 2 ^ 64) :
+    (if hi = 0 then lo else 2 ^ 64 - 1) = min (hi * 2 ^ 64 + lo) (2 ^ 64 - 1) := by
+  split <;> rename_i h
+  · subst hi
+    simp [Nat.min_eq_left (by omega : lo ≤ 2 ^ 64 - 1)]
+  · exact (Nat.min_eq_right (by omega)).symm
+
+/-- Saturating a wide index to u64 preserves both the strict element guard
+    and the inclusive endpoint guard for every representable u32 length. -/
+theorem wide_bound_comparisons (i len : Nat) (hlen : len < 2 ^ 32) :
+    ((min i (2 ^ 64 - 1) < len) ↔ i < len) ∧
+    ((min i (2 ^ 64 - 1) ≤ len) ↔ i ≤ len) := by
+  omega
+
+/-- Clamping both operands preserves the whole low/high slice guard and
+    the start/count subslice guard even if both exceed the u64 range. -/
+theorem wide_slice_bounds (a b len : Nat) (hlen : len < 2 ^ 32) :
+    ((min a (2 ^ 64 - 1) ≤ min b (2 ^ 64 - 1) ∧ min b (2 ^ 64 - 1) ≤ len) ↔
+      (a ≤ b ∧ b ≤ len)) ∧
+    ((min a (2 ^ 64 - 1) + min b (2 ^ 64 - 1) ≤ len) ↔ a + b ≤ len) := by
+  omega
+
+/-- The self-hosted solver uses a 32-bit array selector after checking
+    that the original operand fits. The two obligations are equivalent to
+    checking the original index against the array length. -/
+theorem solver_index_guard (k len : Nat) (hlen : len ≤ 2 ^ 32) :
+    k < len ↔ k < 2 ^ 32 ∧ k % 2 ^ 32 < len := by
+  constructor
+  · intro h
+    have fits := Nat.lt_of_lt_of_le h hlen
+    exact ⟨fits, by rwa [Nat.mod_eq_of_lt fits]⟩
+  · rintro ⟨fits, h⟩
+    rwa [Nat.mod_eq_of_lt fits] at h
+
 /-- The narrowing `(u32)n` in the helper is exact: under the guard `n` fits
     the parent's `u32` length. -/
 theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) (hlen : v.len < 2 ^ 32) :
