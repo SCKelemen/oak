@@ -1151,6 +1151,13 @@ func unsignedZeroComparison(code string, left, right *term) (uint64, bool) {
 }
 
 func cmpTerm(code string, left, right *term) *term {
+	// For EQ and NE, adding a constant sets Z exactly when subtracting
+	// its modular negation does. Keep both spellings of a loop guard in
+	// the same form (Oak.AssemblerSemantics.cmn_neg_eq_cmp_zero).
+	if right.kind == termConst && (code == "add:eq" || code == "add:ne") {
+		code = code[len("add:"):]
+		right = constTerm(-right.value, left.width)
+	}
 	// Unsigned zero is the least value at every width. Fold these before
 	// either operand is traversed: a loop bound can be a large conditional
 	// memory expression, while `0 <= bound` is still unconditionally true.
