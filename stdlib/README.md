@@ -1572,6 +1572,24 @@ including invalid UTF-8, long arguments — and decides set or unset for a
 named variable with a word, empty, long, raw or `=`-holding value. A zero
 tape is the name alone and nothing set.
 
+### `stream`: the byte-stream contract (`import("stream")`)
+
+`stdlib/stream.oak` is what one read or one write reports
+(`docs/spec/122-stream.md`): a `Transfer` of a count, a `Status` (`Ready`,
+`End`, `Blocked`, `Canceled`, `Failed`, `Stalled`) and a cause, with the
+count and the status together on every outcome. It is freestanding — no
+import, no effect, no allocation — and the two edges below depend on it.
+`read(position, src, dst)` and `write(length, dst, src)` are the in-memory
+realization: a reader over a byte view and a writer into a byte span, each
+with one `u32` of caller state. `Progress` (`begin`, `pending`, `rest`,
+`advance`, `resume`) is the bounded machine behind `read_full(from, dst)`
+and `write_all(into, src)`: it never waits, keeps the exact prefix on every
+stop, cannot overflow, and names a zero-progress answer `Stalled` so no
+loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
+`copy_request`, `copy_took`, `copy_gave`) is the same for a copy of at most
+`limit` bytes through scratch the consumer owns. A function literal that
+captures its realization is specialized into a direct call.
+
 ### `streamnative`: the byte-stream edge (`import("streamnative")`)
 
 `stdlib/streamnative.oak` fills a `buffer.Cursor`'s free tail from a
@@ -1583,6 +1601,10 @@ Reads use the generated `oak_host_read` shim, read(2) with EINTR retried
 behind a weak hook; writes use the host boundary's write hook. A
 freestanding build reads through the firmware's hook or sees end of input.
 The code between parses and formats bytes in the buffers, sans-I/O.
+`streamnative_read(fd, dst)` and `streamnative_write(fd, src)` are the same
+two hooks reported as a `stream.Transfer`: `End` at the end of the input,
+`Failed` with the hook's negative result as the cause, `Stalled` when the
+host took nothing.
 
 ### `streamsim`: simulated streams (`import("streamsim")`)
 
@@ -1591,6 +1613,9 @@ tape-drawn chunks and captures drained output into caller storage, with
 faults from the tape — short reads and writes, EIO, an early end of input —
 one roll in eight among the kinds the mask enables, counted in the
 `StreamSim` ledger. A zero tape delivers whole chunks with no faults.
+`streamsim_read` and `streamsim_write` are the same simulation reported as
+a `stream.Transfer`, with the same draws and ledger; a full capture is
+`End` with the bytes that still fit.
 
 ### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
 

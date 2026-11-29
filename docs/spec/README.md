@@ -90,6 +90,9 @@ Use these terms precisely:
 - [94-rv64-comparison-proofs.md](94-rv64-comparison-proofs.md) — decoded i64/u64 comparison producers composed with successor routing
 - `112-protocols.md` — protocol declarations: machines, guards, projections, lowering, typestate, model checking
 - `113-literals.md` — literal sets: the `literals` declaration and the Teddy scanner it projects
+- `120-io.md` — the `io` port: completion rings over positioned storage, its simulated and native realizations, and how the port path resolves
+- `121-object-store.md` — the object-store port: keyed objects with generation preconditions
+- `122-stream.md` — byte streams: the transfer contract, the freestanding in-memory realization, and the bounded `read_full`, `write_all` and copy machines
 - `STATUS.md` — implementation and proof coverage matrix
 - `../targets.md` — per-target code generation, formal verification and optimization maturity
 

@@ -63,6 +63,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `buffer`: contiguous byte queue cursor and value-state builder": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_buffer_package_test.go"},
 	},
+	"Qualified `stream`: byte-stream transfers, in-memory reader and writer, `read_full`/`write_all`, progress and copy machines": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_stream_package_test.go"},
+	},
 	"Qualified `array_list`: bounded generic vectors over caller storage": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_array_list_package_test.go"},
 	},
