@@ -1264,17 +1264,18 @@ Facts (`typechecker/extents.go`, laws in `Oak.Extents`):
   (`subtraction_under_bounds`; against `i < len(v)`,
   `subtraction_under_length`), and the subtraction cannot wrap. A lower
   bound survives a following loop whose only write to `i` is the trailing
-  `i = i + c` (`c` a literal) when the loop's own condition keeps `i` far
-  enough below the top of its type that the sum cannot wrap. One of the
-  condition's comparisons must put `i` at or below a number `M`: `i < K`
-  with a literal `K` (`M` is `K - 1`), `i < len(v)` (`M` is the declared
-  extent of an owned array less one, and `2^32 - 2` for a view or span,
-  whose length is a `u32`), or `i < n` with `n` a binding of `i`'s
-  signedness (`M` is the largest value of `n`'s type less one). With `<=`
-  in place of `<`, `M` is one larger, and `K > i` and `K >= i` read as
-  `i < K` and `i <= K`. `M + c` must be a value of `i`'s type: at most
-  `2^w - 1` for an unsigned `w`-bit type and `2^(w-1) - 1` for a signed
-  one (`increment_without_wrap`). The increment then only raises `i`
+  `i = i + c` (`c` a literal) under an upper bound on `i` from the loop's
+  own condition (a literal bound or an index bound, above), provided the
+  sum cannot wrap: one of the condition's comparisons must put `i` at or
+  below a number `M` such that `M + c` is a value of `i`'s type. `M` is
+  `K - 1` for `i < K` with a literal `K`; for `i < len(v)` it is the
+  declared extent of an owned array less one, and `2^32 - 2` for a view
+  or span, whose length is a `u32`; for `i < n` with `n` a binding of
+  `i`'s signedness it is the largest value of `n`'s type less one. With
+  `<=` in place of `<`, `M` is one larger, and `K > i` and `K >= i` read
+  as `i < K` and `i <= K`. A value of `i`'s type is at most `2^w - 1` for
+  an unsigned `w`-bit type and `2^(w-1) - 1` for a signed one
+  (`increment_without_wrap`). The increment then only raises `i`
   (`increment_keeps_lower_bound`). So `i: u8 = 16` under
   `while i < u8(64)` keeps `16 <= i` through `i = i + u8(1)` and loses it
   through `i = i + u8(255)`, which takes `i` from 16 to 15; a `u32`
