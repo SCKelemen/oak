@@ -165,8 +165,8 @@ Three limits are recorded rather than hidden:
   `-O1` as at `-O2`.
 - **`mul_wide_u64`** reaches `umulh` only on a C compiler that recognizes
   the by-parts product (LLVM 23 does; Apple clang 21 does not). On the
-  older compiler a dependent chain of 64-bit products measured two to
-  four times slower than `umulh` (`benchmarks/stdlib/RESULTS.md`).
+  older compiler a dependent chain of 64-bit products measured about twice
+  as slow as `umulh` (`benchmarks/stdlib/RESULTS.md`).
 - **The native backend** (`nativegen/`) lowers every body and proves each
   emitted AArch64 unit equal to its Oak body, but performs no idiom
   recognition: it emits the shift-and-mask sequence as written.
@@ -196,7 +196,9 @@ for the 64-bit product and no realization is admitted for it.
   lowered program, pins the AArch64 instruction selection, and runs the
   committed Lean extraction on 148 cases against `math/bits`.
   `benchmarks/stdlib` (`bits/*`) refuses to time a workload whose Oak and Go
-  checksums differ.
+  checksums differ; against Go's `math/bits` the six workloads measured
+  0.33× to 1.24× of Go's time with Apple clang 21 at `-O2`, except the
+  64-bit product at 1.96× (0.92× with LLVM 23).
 - **Modeled:** `spec/lean/Oak/Stdlib/BitsExtracted.lean` is generated from the
   checked Oak package and held by the extraction drift test.
 - **Proved:** `BitsLaws.lean` proves 133 theorems, each for every operand:
