@@ -474,7 +474,7 @@ number; larger parsers use it to consume a field and continue at `end`.
 Formatting a value below 2^32 uses only 32-bit division by a constant, and
 parsing uses none, so the package suits 32-bit freestanding targets. The
 `strconv_*`, `Strconv*`, and `STRCONV_*` names are the derived `import(std)`
-compatibility spellings. See `docs/spec/74-strconv.md` for the normative
+compatibility spellings. See `docs/spec/73-strconv.md` for the normative
 contract, the differences from the other digit routines in the library, and
 the proofs.
 

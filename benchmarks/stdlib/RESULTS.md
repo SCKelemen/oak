@@ -209,7 +209,7 @@ vectorizes to `umax.4s; umin.4s`.
 ## Integer text, 2026-11-29: strconv
 
 Measured Oak revision: `b531e488fc9f2d67f01486d80db2762dbcc8e756`, with the
-`strconv` package (`docs/spec/74-strconv.md`) and `strings.append_u64` /
+`strconv` package (`docs/spec/73-strconv.md`) and `strings.append_u64` /
 `text_parse_u64` derived from it. Same machine and toolchain as the earlier
 sections (Apple M4 Max, Apple clang 21.0.0 `-O2`, Go 1.27.1), scale 1.0.
 

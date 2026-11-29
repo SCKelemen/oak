@@ -48,7 +48,7 @@ var endianSource string
 var bitsSource string
 
 // strconv converts machine integers to and from ASCII text in caller-owned
-// byte storage (docs/spec/74-strconv.md). It depends on the core only, so the
+// byte storage (docs/spec/73-strconv.md). It depends on the core only, so the
 // text packages above it share one digit engine. The compatibility flat
 // import is derived below.
 //

@@ -18,7 +18,7 @@ import (
 	"github.com/SCKelemen/oak/scanner"
 )
 
-// The strconv package tests (docs/spec/74-strconv.md) generate Oak programs
+// The strconv package tests (docs/spec/73-strconv.md) generate Oak programs
 // whose expectations come from two independent sources: Go's strconv, and a
 // direct statement of the chapter's parse contract in arbitrary precision
 // (strconvModel*). The two are themselves compared wherever Go's grammar

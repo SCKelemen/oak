@@ -1,7 +1,7 @@
 // Machine integers to and from ASCII text in caller-owned byte storage.
 // Width, signedness, and radix are part of every name; nothing allocates,
 // nothing has an effect beyond the named destination, and every failure
-// leaves the destination unchanged (docs/spec/74-strconv.md).
+// leaves the destination unchanged (docs/spec/73-strconv.md).
 package strconv
 
 pub FormatError: type = | BufferTooSmall
