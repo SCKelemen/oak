@@ -253,13 +253,14 @@ compositions are ordinary functions; the C backend inlines them at `-O2`
 (`fetch_max_u64_seq_cst` is `ldr; cmp; csel; casal; cmp; b.ne` with LSE),
 and the native backend calls them.
 
-An acquire **load** on a processor with FEAT_LRCPC — the default for Apple
-silicon builds — is emitted by clang as `ldapr`, not `ldar`. That is correct
-for C11 acquire and for the memory model of chapters 66–67, but
-`69-aarch64-memory-refinement.md` §2 does not admit `ldapr` for the OS
-profile; the C backend does nothing to prevent it outside the baseline
-build that chapter gates. This is recorded in §9 and is not introduced by
-this package.
+An acquire **load** is `ldar` on every AArch64 processor, as the seq_cst
+load is. A C compiler would implement a C11 acquire load as `ldapr` on a
+processor with FEAT_LRCPC — the default for Apple silicon builds — and
+`69-aarch64-memory-refinement.md` §2 does not admit `ldapr`, so the C
+backend spells an Oak acquire load as the seq_cst load on AArch64
+(`OAK_ORDER_LOAD_ACQUIRE`). That chapter's §3a gates it on the processors
+that have the instruction and on the build path, and §3b records the
+measured cost (none visible on an Apple M4 Max).
 
 ## 8. Evidence
 
@@ -326,22 +327,21 @@ of a multi-field record element.
 
 ## 9. Gaps and follow-ups
 
-- **A located admission diagnostic.** `75-standard-library.md` §3.1 asks for
-  a located explanation. The target and processor are known when the C is
-  emitted, where `compiler/section_spelling.go` already reports a
-  target-dependent rule against a declaration. The same stage should reject
-  an `Atomic[T]` declaration whose carrier §6 rejects for the build's target
-  and processor, under the strict profile (the default profile's opt-out is
-  a C define the compiler cannot see), with the static assertion kept as the
-  backstop for processors the table does not name.
+- **A located admission diagnostic, beyond RISC-V.**
+  `75-standard-library.md` §3.1 asks for a located explanation. It exists
+  for one case: a RISC-V processor known to lack the A extension is refused
+  against each `Atomic[T]` declaration as `OAK-R0402`
+  (`compiler/atomic_extension.go`; `69-riscv-memory-refinement.md` §3), in
+  both profiles, with the default profile's opt-out read from the build
+  environment. The other rejections of §6 — a 64-bit carrier on a 32-bit
+  target, any carrier on a Cortex-M0 — still reach the user as the C
+  compiler's static assertion, which also remains the backstop for
+  processors whose names do not spell their extensions.
 - **The freestanding RISC-V defaults admit no atomic.** `generic_rv64+m` and
-  `generic_rv32+m` lack the A extension, so every program with a cell fails
-  its C build on the default freestanding RISC-V processor until `--cpu`
-  names `+a`.
-- **`ldapr` on processors with FEAT_LRCPC** (§7): either chapter 69 §2's
-  requirement is scoped to the freestanding baseline it gates, or the C
-  backend should select the seq_cst load for an acquire load on AArch64 as
-  it does on RISC-V.
+  `generic_rv32+m` lack the A extension, so every program with a cell is
+  refused for the default freestanding RISC-V processor (`OAK-R0402`) until
+  `--cpu` names `+a`. Whether those defaults should carry A is an open
+  decision (`69-riscv-memory-refinement.md` §3).
 - **Weak compare-exchange.** Only strong exists. On exclusive-pair targets a
   loop around a strong compare-exchange nests two loops; a weak form would
   let the compositions and the rings be one.
@@ -353,8 +353,19 @@ of a multi-field record element.
 - **A spin hint.** There is no `pause`/`yield` operation; a busy-wait cannot
   tell the processor it is one.
 - **Cache-line padding.** There is no padded cell type or line-size
-  constant. `rings.SpscCursor` pads to 64 bytes by hand; Apple silicon's
-  line is 128 bytes, so its two cursors can still share a line there.
+  constant: `align:` takes an integer literal and a field's array length a
+  literal or the record's own parameter, so a record cannot name a target's
+  line size. The
+  standard library therefore pads to 128 bytes, the largest line of any
+  supported target, by hand, where a measurement or the record's use calls
+  for it: `sync.RwMutex`, `sync.Counter`, and `rings.SpscCursor`, whose
+  64-byte sides shared a line on Apple silicon and measurably slowed the
+  ring (`65-machine-memory.md` §1, "Line size"). The other `rings` cursors
+  and `rings.SeqCell` are still 64 bytes: the MPSC cursor measured no
+  difference, the others are unmeasured, and `SeqCell` is per slot, so the
+  larger line would double a ring's sequence array on every target. A named
+  target constant, usable in `align:` and in a field's array length, is the
+  language ask that would let each of these be the target's own size.
 - **Native lowering.** Named and local cells, LSE instructions, and the
   RV64 lane are outside the native backend's atomics.
 - **`rings` has not been respelled** with the qualified names. The respelling

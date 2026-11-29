@@ -232,8 +232,18 @@ race-free under the release/acquire pairs (`spsc_payload_race_free`,
 `intrusive_payload_race_free`).
 Each SPSC side caches the other's index and refreshes it only when the cache
 says stop, so an uncontended push or pop touches one cache line of the
-cursor; the two indices live on separate 64-byte lines, and each MPSC/MPMC
-sequence cell on its own (`SeqCell`). Costs are measured in
+cursor. `SpscCursor` is 256 bytes aligned to 128, its two sides 128 bytes
+apart, so they share no cache line with each other or a neighbor on any
+supported target — 128 because Apple's arm64 cores have 128-byte lines and
+Oak has no target constant for the line size, the same choice `sync` makes;
+with 64-byte sides the SPSC ring ran about 1.5 times slower at the median on
+an Apple M4 Max whenever the cursor began in the first half of a 128-byte
+line
+(`docs/spec/65-machine-memory.md` §1, "Line size"). The other cursor
+records keep 64-byte sides (the MPSC ring measured no difference; the MPMC
+and intrusive cursors were not measured), and each MPSC/MPMC sequence cell
+is on its own 64-byte line (`SeqCell`), which on a 128-byte-line target it
+shares with one neighbor. Costs are measured in
 [`benchmarks/rings/`](../benchmarks/rings/RESULTS.md): about 10 ns per item
 through the SPSC ring, 60 through the intrusive queue with four producers,
 150–220 through the compare-exchange rings at four producers (claim
