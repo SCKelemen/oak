@@ -352,4 +352,24 @@ def sat_backtrack (l : SatLayout) (mem : Array UInt32) (to : UInt32) (fuel : Nat
       pure mem))
   pure ((), mem)
 
+def sat_remap_reasons_pass.loop1 (l : SatLayout) (mem : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < n)) then do
+      let v : UInt32 := ((mem.getD (l.trail_at + i).toNat (0 : UInt32)) / (2 : UInt32))
+      let reason : UInt32 := (mem.getD (l.reason_at + v).toNat (0 : UInt32))
+      let mem ← (if (reason != SAT_NONE) then (do
+          let mem := mem.setIfInBounds (l.reason_at + v).toNat (mem.getD (l.remap_at + reason).toNat (0 : UInt32))
+          pure mem)
+        else (do
+          pure mem))
+      let i := (i + (1 : UInt32))
+      sat_remap_reasons_pass.loop1 l mem n i fuel
+    else pure (mem, i)
+
+def sat_remap_reasons_pass (l : SatLayout) (mem : Array UInt32) (n : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← sat_remap_reasons_pass.loop1 l mem n i fuel
+  pure ((), mem)
+
 end Oak.SATPropagation

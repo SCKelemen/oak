@@ -9,13 +9,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/codegen/lean"
 	"github.com/SCKelemen/oak/compiler"
 )
 
 // Extract the production layout constructor alongside propagation, backtracking and the record writers.
 func TestOakSATPropagationExtraction(t *testing.T) {
-	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate", "sat_record_word", "sat_record_words", "sat_backtrack", "sat_layout"}).Get()
+	model, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The full deletion routine also prints through the host I/O boundary.
+	// Extract its checked reason loop directly alongside the other arena operations.
+	tree := withReasonRemapPass(t, model.Tree.Root)
+	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
+		"sat_propagate": true, "sat_record_word": true, "sat_record_words": true,
+		"sat_backtrack": true, "sat_layout": true, "sat_remap_reasons_pass": true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
