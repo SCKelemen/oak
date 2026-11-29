@@ -128,6 +128,7 @@ by seed. From the repository root, run the example with these commands.
 ```sh
 make -C lib/net
 ./build/oak test examples/networking
+./build/oak test --run '^TestUDPConnectedEcho$' examples/networking
 ./build/oak test --run '^PropertyChatPreservesMessages$' --seed 42 --runs 100 examples/networking
 ```
 
@@ -137,6 +138,7 @@ make -C lib/net
 | Unary gRPC handler | `grpctest.unary(handler, method, message, dst)` checks that a successful handler returned exactly one reply and propagates the final RPC status. |
 | Streaming gRPC handler | Create an exchange with `grpctest.stream(method)`, `enqueue` each input message, then `run` the handler. The input ends after the last queued message. Call `receive` to inspect each reply and its final status. |
 | Unary gRPC client | Pass the channel from `grpctest.stub_unary(method, expected, reply, code)` to your own client function or generated binding. The stub checks the method and request bytes on every call. Release it with `grpc.close`. |
+| UDP client | Bind a loopback server on port zero, dial its assigned port, and echo one datagram using the returned sender. [Runnable Oak test](../../examples/networking/udp_test.oak) |
 | Live clients and servers | Bind to `127.0.0.1:0`, get the assigned port from the listener, and connect a peer using the desired protocol. The integration suite demonstrates this for streaming gRPC, protocol negotiation, certificate validation and sockets. |
 
 Call the fixture package’s `close` when finished with a manually created exchange. The
@@ -154,6 +156,7 @@ single-call handler helpers release their exchanges automatically.
 | `grpc.connect(target)` / `grpc.connect_tls(target, roots)` | Reusable gRPC channel over authenticated TLS. `connect_plaintext` selects cleartext HTTP/2 |
 | `tcp.listen` / `tcp.dial` | TCP byte streams. `listen_tls` and `dial_tls` add TLS |
 | `udp.bind` | Datagram socket. `receive_from` returns payload and sender-address lengths. Pass the numeric sender address to `send_to` to reply |
+| `udp.dial` | Datagram socket for one peer. Use `send` and `receive` with caller-owned buffers |
 | `quic.listen` / `quic.dial` | QUIC connection with a caller-selected ALPN identifier and TLS 1.3. Open or accept bidirectional streams |
 | `stream.read` / `stream.write` | Shared TCP and QUIC stream I/O. Check the byte count for short reads and writes. A zero-byte read into a nonempty buffer signals EOF |
 
@@ -219,6 +222,30 @@ The example substitutes a resolver that supplies a fixed address or a
 assigned by the OS. [Oak application tests](../../examples/networking/address_test.oak) · [TCP, UDP and QUIC example](native/testdata/sockets.oak)
 
 ### Numeric socket endpoints
+
+A client that talks to one UDP server can select its peer once. `udp.dial`
+accepts a hostname or numeric endpoint, including bracketed IPv6 with an
+interface zone. Its timeout covers name resolution and local socket setup.
+The first datagram goes on the wire when the client calls `udp.send`.
+
+```oak
+ping: (address: string, dst: [*]u8): Result[u32, status.Code] {
+  socket: udp.Socket = try udp.dial(address, u32(1000))
+  reply: Result[u32, status.Code] = udp.send(socket, str_bytes("ping"), u32(1000)) ?
+    | .Ok(sent) => udp.receive(socket, dst, u32(1000))
+    | .Err(e) => .Err(e)
+  udp.close(socket)
+  reply
+}
+```
+
+The OS filters incoming datagrams by peer on a dialed socket. On a bound
+socket, `udp.receive` accepts a datagram from any sender. Each successful
+receive consumes one packet, including a zero-byte packet. An oversized packet
+is consumed and returns `.ResourceExhausted` with the destination intact.
+Calling `send` on a bound socket or `send_to` on a dialed socket returns
+`.FailedPrecondition`. The compiled loopback example runs both socket modes.
+[Oak example](native/testdata/sockets.oak) · [Go UDP connections](https://pkg.go.dev/net#DialUDP) · [Rust UDP peer selection](https://doc.rust-lang.org/std/net/struct.UdpSocket.html#method.connect)
 
 `net.AddrPort` holds a `net.IP` and a `u16` port. Parse a numeric peer once,
 then pass it directly to UDP on every send. This example uses a bound socket.
@@ -416,9 +443,10 @@ benchmarks time one million Oak endpoint joins and compare compiled Oak with
 Go on CIDR membership. `bench-udp` compares Oak and Go on 20,000 four-byte
 UDP exchanges per sample and includes a C reference on POSIX. It measures individual sends
 and receives on one socket, 16-packet bursts, and requests to a separate Go
-echo server. Each sample includes process startup. The clients rotate order
-over five timed samples. The native
-benchmark also reports Go heap allocations per exchange.
+echo server using both addressed and connected sockets. Each sample includes process
+startup. The clients rotate order over five timed samples. The native benchmarks
+report Go heap allocations per exchange. `fuzz-net` also varies UDP payloads and
+receive capacities and checks the next datagram after each read.
 
 ## API influences
 

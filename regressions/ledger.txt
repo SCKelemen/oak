@@ -42,7 +42,6 @@ diagnostics/f02-inline-unit-helper-assignment                            sanitiz
 
 
 redteam-arith-types/05-integer-constructor-of-float                      frontend  redteam-arith-types F5
-redteam-arith-types/07-float-trunc-trap-theorem                          prove     redteam-arith-types F7
 
 
 

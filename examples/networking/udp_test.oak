@@ -1,0 +1,40 @@
+package main
+
+import(testing)
+import("bytes")
+import("net")
+import("net/status")
+import("net/udp")
+
+echo_datagram: (server: udp.Socket, client: udp.Socket): Result[Bool, status.Code] {
+  sent: u32 = try udp.send(client, str_bytes("ping"), u32(1000))
+  packet: [4]u8
+  zone: [1]u8
+  req: udp.PeerPacket = try udp.receive_from_addr_port(server, span(&packet), span(&zone), u32(1000))
+  data: []u8 = view(&packet)
+  echoed: u32 = try udp.send_to_addr_port(server, req.peer, data[u32(0):req.size], u32(1000))
+  reply: [4]u8
+  received: u32 = try udp.receive(client, span(&reply), u32(1000))
+  .Ok(received == sent && echoed == sent && bytes.equal(view(&reply), str_bytes("ping")))
+}
+
+dial_loopback_udp: (server: udp.Socket): Result[udp.Socket, status.Code] {
+  port: u32 = try udp.port(server)
+  endpoint: [32]u8
+  n: u32 = try net.join_port("127.0.0.1", port, span(&endpoint))
+  data: []u8 = view(&endpoint)
+  used: []u8 = data[u32(0):n]
+  address: string = str_from_utf8(used)
+  udp.dial(address, u32(1000))
+}
+
+TestUDPConnectedEcho: (): () {
+  ok: Bool = udp.bind("127.0.0.1:0") ? | .Err(e) => false | .Ok(server) => {
+    defer udp.close(server)
+    dial_loopback_udp(server) ? | .Err(e) => false | .Ok(client) => {
+      defer udp.close(client)
+      echo_datagram(server, client) ? | .Err(e) => false | .Ok(value) => value
+    }
+  }
+  test_check(ok, u32(390))
+}

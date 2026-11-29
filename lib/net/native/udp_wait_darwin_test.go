@@ -74,7 +74,7 @@ func TestUDPReadWaitDrainsQueue(t *testing.T) {
 	dst := [1]byte{'!'}
 	var peer addrPortValue
 	for _, data := range packets {
-		n, err := s.receive(dst[:], nil, &peer, 1000)
+		n, err := s.receive(dst[:], &udpSource{peer: &peer}, 1000)
 		if data == "oversized" {
 			if err != tooLarge || dst[0] != '!' {
 				t.Fatalf("short receive: data=%q err=%v", dst, err)
@@ -98,7 +98,7 @@ func TestUDPReadAfterKernelWait(t *testing.T) {
 			var sender addrPortValue
 			result := make(chan error, 1)
 			go func() {
-				_, err := s.receive(dst[:], nil, &sender, 30_000)
+				_, err := s.receive(dst[:], &udpSource{peer: &sender}, 30_000)
 				result <- err
 			}()
 			select {

@@ -2718,10 +2718,11 @@ therefore consists of one branch. Both the system linker and the Oak linker acce
 requires constant stack and a recursive call still needs a new frame, the
 mixed native build uses the portable C trampoline.
 
-For scalar AArch64 bodies, the native verifier can prove an unconditional
-transfer to one named peer, or a Boolean choice between a return and that
-transfer. The supported signatures use Bool and 32- or 64-bit integers. The
-guard, return and arguments must be total scalar expressions. On every path
+For scalar AArch64 bodies, the native verifier can prove a transfer to a
+named peer or a tree of Boolean choices whose leaves return a value or
+transfer to a peer. Different leaves can enter the same peer with different
+arguments. The supported signatures use Bool and 32- or 64-bit integers.
+Guards, return values and arguments must be total scalar expressions. On every path
 through the forward machine code the verifier proves the
 choice of exit, the full ABI return word or every outgoing argument in order.
 It models the upper 32 bits of incoming word registers as unspecified and
@@ -2731,7 +2732,7 @@ offsets. At each return and tail transfer the verifier checks the entry stack
 pointer, the full values of x19–x29 and the caller's return address in x30.
 An ordinary call inside the frame can invoke a scalar integer helper whose
 Oak body is a single total expression over its parameters and constants.
-The verdict records the peer and each summarized helper as dependencies.
+The verdict records every peer and each summarized helper as dependencies.
 Closing these dependencies in the verified profile proves each successive
 transition, including in a cycle, without a termination assumption.
 

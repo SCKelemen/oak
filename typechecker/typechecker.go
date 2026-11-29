@@ -679,6 +679,9 @@ type TypeChecker struct {
 	// declares it ("" for the root), so the no-shadowing rule is checked
 	// against the declaring package's scope (docs/spec/83-modules.md section 7).
 	globalOwners map[string]string
+	// templateBarriers holds, per package-level function, the barriers that
+	// fix a generic function's own type parameters (resolveTemplateBarriers).
+	templateBarriers map[string]GeneralizationBarrier
 	// externFunctions names the extern bindings (docs/spec/92-ffi.md section 2.3),
 	// whose calls may carry boundary spans (section 2.5).
 	externFunctions        map[string]bool
@@ -1600,6 +1603,8 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		}
 	}
 
+	tc.resolveTemplateBarriers(program)
+
 	// Forward callers run before the declaration's full check. Barred generic
 	// schemes must therefore share one persistent substitution now; retaining
 	// quantified TypeVars here would freshen every forward use independently.
@@ -1611,6 +1616,12 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		scheme, ok := tc.env.Get(fn.Name.Value)
 		if !ok || scheme == nil || scheme.GeneralizationBarriers == 0 ||
 			len(scheme.TypeVars) == 0 || scheme.Monomorphic != nil {
+			continue
+		}
+		// The barriers stay on the scheme for callers; a barrier that comes
+		// only from package-level bindings leaves the type parameters free
+		// (resolveTemplateBarriers).
+		if tc.templateBarriers[fn.Name.Value] == 0 {
 			continue
 		}
 		wanted := make(map[string]bool, len(scheme.TypeVars))
