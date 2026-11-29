@@ -114,7 +114,7 @@ pub path_clean: (dst: [*]u8, src: []u8): Result[u32, PathError] {
 // path. The destination must hold `len(a) + 1 + len(b)`.
 pub path_join: (dst: [*]u8, a: []u8, b: []u8): Result[u32, PathError] {
   len(a) == u32(0) && len(b) == u32(0) ? { .Ok(u32(0)) } |
-  len(dst) < len(a) + u32(1) + len(b) ? { .Err(.DestinationTooSmall) } | {
+  u64(len(dst)) < u64(len(a)) + u64(1) + u64(len(b)) ? { .Err(.DestinationTooSmall) } | {
     path_copy(dst, u32(0), a, u32(0), len(a))
     n: u32 = len(a)
     len(a) > u32(0) && len(b) > u32(0) ? { dst[n] = u8(47); n = n + u32(1) }
@@ -412,7 +412,10 @@ path_component_end: (src: []u8, at: u32): u32 {
 
 path_component_next: (src: []u8, at: u32): u32 = path_component_end(src, at) + u32(1)
 
-path_is_double_star: (pattern: []u8, at: u32): Bool = path_component_end(pattern, at) == at + u32(2) && pattern[at] == u8(42) && pattern[at + u32(1)] == u8(42)
+path_is_double_star: (pattern: []u8, at: u32): Bool =
+  at <= len(pattern) && len(pattern) - at >= u32(2) &&
+  pattern[at] == u8(42) && pattern[at + u32(1)] == u8(42) &&
+  (len(pattern) - at == u32(2) || pattern[at + u32(2)] == u8(47))
 
 // path_match_glob_code: 1 match, 0 mismatch, 2 malformed, as path_match_code.
 // Components are compared pairwise with path_match; a component that is
@@ -434,10 +437,13 @@ pub path_match_glob_code: (pattern: []u8, name: []u8): u32 {
     stepped: Bool = false
     p <= pn ? {
       path_is_double_star(pattern, p) ? {
-        star_p = path_component_next(pattern, p)
-        star_s = s
-        has_star = true
-        p = star_p
+        // A final ** consumes every remaining component, including zero.
+        pn - p == u32(2) ? { result = u32(1) } | {
+          star_p = p + u32(3)
+          star_s = s
+          has_star = true
+          p = star_p
+        }
         stepped = true
       } | s <= nn ? {
         part: u32 = path_match_code(pattern[p:path_component_end(pattern, p)], name[s:path_component_end(name, s)])

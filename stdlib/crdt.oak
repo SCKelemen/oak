@@ -1,0 +1,729 @@
+// Conflict-free replicated data types: state-based (convergent) primitives
+// whose merge is the join of a semilattice, with delta mutators for the dot
+// based types. Storage is always supplied by the caller as fixed arrays
+// exposed through views `[]T` and spans `[*]T`; nothing here allocates, reads
+// a clock, or keeps global state. Timestamps and actor ids are arguments.
+//
+// The replica universe is fixed: `n` actors indexed `0 .. n-1`, exactly as
+// in `causal_frontier`, whose vectors are this package's version vectors
+// (G-Counter payloads and the contiguous part of a causal context).
+//
+// Sources, cited by section where implemented:
+//   [SPBZ11] Shapiro, Preguica, Baquero, Zawirski. "A comprehensive study of
+//            Convergent and Commutative Replicated Data Types", INRIA RR-7506,
+//            2011.
+//   [ASB18]  Almeida, Shoker, Baquero. "Delta State Replicated Data Types",
+//            JPDC 111, 2018.
+//   [BZPBDB12] Bieniusa, Zawirski, Preguica, Shapiro, Baquero, Balegas,
+//            Duarte. "An optimized conflict-free replicated set", INRIA
+//            RR-8083, 2012.
+//   [KDMA14] Kulkarni, Demirbas, Madappa, Avva, Leone. "Logical Physical
+//            Clocks", OPODIS 2014.
+//   [BSDFSNP15] Balegas, Serra, Duarte, Ferreira, Shapiro, Najafzadeh,
+//            Preguica. "Extending Eventually Consistent Cloud Services with
+//            Numeric Invariants", SRDS 2015 (arXiv:1503.09052).
+//   [WK25]   Weidner, Kleppmann. "The Art of the Fugue: Minimizing
+//            Interleaving in Collaborative Text Editing", IEEE TPDS 36(11),
+//            2025 (arXiv:2305.00583v3). The sequence, crdt_seq.oak.
+//
+// Every merge accepts any state of the right shape. A state received from a
+// replica that is not trusted must be authenticated by the caller and, for
+// the sorted types, passed through the matching `*_valid` function first
+// (docs/spec/106-crdt.md section 8, "Security").
+package crdt
+
+import("causal_frontier")
+
+// ShapeMismatch: operand lengths disagree (replica counts, record sizes).
+// ActorOutOfRange: the actor id is not below the replica count.
+// Overflow: a counter, sequence number, or clock would pass its maximum.
+// Full: the destination cannot hold the result. Invalid: an argument is
+// outside the operation's domain (a zero timestamp, an absent element).
+// Insufficient: a bounded counter's actor holds fewer rights than asked.
+// A call that returns an error has written nothing.
+pub Error: type = ShapeMismatch | ActorOutOfRange | Overflow | Full | Invalid | Insufficient
+
+U64_MAX: u64 = 18446744073709551615
+I64_MAX_U64: u64 = 9223372036854775807
+
+// ---------------------------------------------------------------------------
+// Version vectors: pointwise maximum over u64 words.
+// ---------------------------------------------------------------------------
+
+// vv_merge joins `src` into `dst` in place: dst[i] = max(dst[i], src[i]).
+// One pass, one compare-and-select per word and no data-dependent branch, so
+// the backend vectorizes it. Returns the word count.
+pub vv_merge: (dst: [*]u64, src: []u64): Result[u32, Error] {
+  len(src) == len(dst) ? {
+    i: u32 = 0
+    while i < len(dst) {
+      dst[i] = dst[i] < src[i] ? src[i] | dst[i]
+      i = i + u32(1)
+    }
+    .Ok(len(dst))
+  } | {
+    .Err(.ShapeMismatch)
+  }
+}
+
+// vv_join writes the join of two vectors into a third
+// (causal_frontier_join_into with this package's error type).
+pub vv_join: (dst: [*]u64, left: []u64, right: []u64): Result[u32, Error] {
+  causal_frontier.causal_frontier_join_into(dst, left, right) ?
+    | .Ok(n) => .Ok(n)
+    | .Err(e) => .Err(.ShapeMismatch)
+}
+
+// vv_le is the pointwise order (causal_frontier_le).
+pub vv_le: (left: []u64, right: []u64): Result[Bool, Error] {
+  causal_frontier.causal_frontier_le(left, right) ?
+    | .Ok(v) => .Ok(v)
+    | .Err(e) => .Err(.ShapeMismatch)
+}
+
+// vv_sum is the saturating sum of the words: min(sum, 2^64 - 1).
+pub vv_sum: (state: []u64): u64 {
+  total: u64 = 0
+  i: u32 = 0
+  while i < len(state) {
+    total = state[i] > U64_MAX - total ? U64_MAX | total + state[i]
+    i = i + u32(1)
+  }
+  total
+}
+
+// ---------------------------------------------------------------------------
+// G-Counter [SPBZ11 section 3.1.1, specification 6]: one u64 per actor, the
+// value is the sum, merge is the pointwise maximum.
+// ---------------------------------------------------------------------------
+
+// gcounter_inc adds `amount` to the actor's word. Checked: an increment that
+// would pass 2^64 - 1 is Err(.Overflow) and the counter is unchanged.
+// Returns the actor's new word, which is also the delta of this increment
+// (gcounter_apply_delta).
+pub gcounter_inc: (state: [*]u64, actor: u32, amount: u64): Result[u64, Error] {
+  actor >= len(state) ? {
+    .Err(.ActorOutOfRange)
+  } | {
+    amount > U64_MAX - state[actor] ? {
+      .Err(.Overflow)
+    } | {
+      state[actor] = state[actor] + amount
+      .Ok(state[actor])
+    }
+  }
+}
+
+// gcounter_value is the saturating sum of the per-actor words: the exact
+// sum when it is below 2^64, otherwise 2^64 - 1. Saturation keeps the query
+// monotone on the lattice.
+pub gcounter_value: (state: []u64): u64 = vv_sum(state)
+
+// gcounter_merge joins `src` into `dst` in place.
+pub gcounter_merge: (dst: [*]u64, src: []u64): Result[u32, Error] = vv_merge(dst, src)
+
+// gcounter_apply_delta merges the delta of one increment [ASB18 section 3,
+// figure 2a]: the single-entry state {actor: word}. Returns true exactly
+// when the state advanced (causal_frontier_observe).
+pub gcounter_apply_delta: (state: [*]u64, actor: u32, word: u64): Result[Bool, Error] {
+  causal_frontier.causal_frontier_observe(state, actor, word) ?
+    | .Ok(v) => .Ok(v)
+    | .Err(e) => .Err(.ActorOutOfRange)
+}
+
+// ---------------------------------------------------------------------------
+// PN-Counter [SPBZ11 section 3.1.2, specification 7]: two G-Counters in one
+// array of 2n words, increments in [0, n) and decrements in [n, 2n).
+// ---------------------------------------------------------------------------
+
+// pncounter_actors is the replica count of a PN-Counter array, or an error
+// when its length is odd.
+pub pncounter_actors: (state: []u64): Result[u32, Error] {
+  len(state) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | { .Ok(len(state) / u32(2)) }
+}
+
+// pncounter_inc adds to the actor's increment word; pncounter_dec adds to
+// its decrement word. Both are checked like gcounter_inc and return the new
+// word, the delta for pncounter_apply_delta (with `negative` set for dec).
+pub pncounter_inc: (state: [*]u64, actor: u32, amount: u64): Result[u64, Error] {
+  len(state) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | {
+    actor >= len(state) / u32(2) ? { .Err(.ActorOutOfRange) } | { gcounter_inc(state, actor, amount) }
+  }
+}
+
+pub pncounter_dec: (state: [*]u64, actor: u32, amount: u64): Result[u64, Error] {
+  len(state) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | {
+    actor >= len(state) / u32(2) ? { .Err(.ActorOutOfRange) } | { gcounter_inc(state, len(state) / u32(2) + actor, amount) }
+  }
+}
+
+pub pncounter_apply_delta: (state: [*]u64, actor: u32, negative: Bool, word: u64): Result[Bool, Error] {
+  len(state) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | {
+    actor >= len(state) / u32(2) ? { .Err(.ActorOutOfRange) } | {
+      gcounter_apply_delta(state, negative ? len(state) / u32(2) + actor | actor, word)
+    }
+  }
+}
+
+// pn_difference is p - n clamped to the i64 range.
+pub pn_difference: (p: u64, n: u64): i64 {
+  p >= n ? {
+    p - n > I64_MAX_U64 ? i64_bits_u64(I64_MAX_U64) | i64_bits_u64(p - n)
+  } | {
+    n - p > I64_MAX_U64 ? i64_bits_u64(I64_MAX_U64 + u64(1)) | i64_bits_u64(u64(0) - (n - p))
+  }
+}
+
+// pncounter_value is P - N clamped to the i64 range, where P and N are the
+// saturating sums of the two halves. It is the exact difference whenever
+// both sums are below 2^64 and the difference fits an i64.
+pub pncounter_value: (state: []u64): Result[i64, Error] {
+  len(state) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | {
+    half: u32 = len(state) / u32(2)
+    .Ok(pn_difference(vv_sum(state[u32(0):half]), vv_sum(state[half:len(state)])))
+  }
+}
+
+// pncounter_merge joins `src` into `dst` in place; both must have the same
+// even length.
+pub pncounter_merge: (dst: [*]u64, src: []u64): Result[u32, Error] {
+  len(dst) % u32(2) != u32(0) ? { .Err(.ShapeMismatch) } | { vv_merge(dst, src) }
+}
+
+// ---------------------------------------------------------------------------
+// Bounded (escrow) counter [BSDFSNP15 section III-B, figure 2] with the
+// bound K = 0: the value never goes below zero, and no replica coordinates
+// to decrement. The state for n actors is one array of n*n + n words: the
+// rights matrix R, row-major, then the vector U.
+//   R[i][i]  state[i*n + i]  rights actor i created by increments
+//   R[i][j]  state[i*n + j]  rights actor i transferred to actor j (i != j)
+//   U[i]     state[n*n + i]  rights actor i consumed by decrements
+// Row i of R and U[i] are written by actor i only, and only grow, so merge
+// is the pointwise maximum. The local rights of actor i are
+//   L(i) = R[i][i] + sum_{j != i} R[j][i] - sum_{j != i} R[i][j] - U[i]
+// and the value is sum_i R[i][i] - sum_i U[i]. A decrement or a transfer by
+// actor i spends at most L(i), which actor i never overestimates: its own
+// row is exact and the rows of the others only grow.
+//
+// The delta of each mutation is its single changed word, at the index given
+// above with the word the mutation returns; gcounter_apply_delta(state,
+// index, word) on the same array applies it. A replica that applies deltas
+// must apply an actor's delta after the deltas that actor had applied, or
+// merge full states; otherwise the queries can meet a state that has
+// consumed more than it created and report Err(.Invalid).
+//
+// Every sum is checked: a sum that would pass 2^64 - 1 is Err(.Overflow),
+// in the queries and in the mutations that need the local rights.
+// ---------------------------------------------------------------------------
+
+// bcounter_shape is the replica count n of an array of `words` words, the n
+// with n*n + n == words, or an error when there is none. The products are
+// taken in u64, where they cannot wrap.
+bcounter_shape: (words: u32): Result[u32, Error] {
+  n: u32 = 0
+  while u64(n) * (u64(n) + u64(1)) < u64(words) {
+    n = n + u32(1)
+  }
+  u64(n) * (u64(n) + u64(1)) == u64(words) ? { .Ok(n) } | { .Err(.ShapeMismatch) }
+}
+
+// bcounter_actors is the replica count of a bounded counter array.
+pub bcounter_actors: (state: []u64): Result[u32, Error] = bcounter_shape(len(state))
+
+// bcounter_difference is plus - minus for two checked sums: Err(.Overflow)
+// when either sum passed 2^64 - 1, Err(.Invalid) when minus exceeds plus.
+bcounter_difference: (plus: u64, minus: u64, over: Bool): Result[u64, Error] {
+  over ? { .Err(.Overflow) } | {
+    minus > plus ? { .Err(.Invalid) } | { .Ok(plus - minus) }
+  }
+}
+
+// bcounter_rights is L(actor) for a state of n actors and actor < n: the
+// rights held (created and received) minus the rights spent (given and
+// consumed). bcounter_rights_span is the same over a span.
+bcounter_rights: (state: []u64, n: u32, actor: u32): Result[u64, Error] {
+  held: u64 = state[actor * n + actor]
+  spent: u64 = state[n * n + actor]
+  over: Bool = false
+  j: u32 = 0
+  while j < n {
+    j != actor ? {
+      received: u64 = state[j * n + actor]
+      given: u64 = state[actor * n + j]
+      over = over || received > U64_MAX - held || given > U64_MAX - spent
+      held = received > U64_MAX - held ? U64_MAX | held + received
+      spent = given > U64_MAX - spent ? U64_MAX | spent + given
+    }
+    j = j + u32(1)
+  }
+  bcounter_difference(held, spent, over)
+}
+
+bcounter_rights_span: (state: [*]u64, n: u32, actor: u32): Result[u64, Error] {
+  held: u64 = state[actor * n + actor]
+  spent: u64 = state[n * n + actor]
+  over: Bool = false
+  j: u32 = 0
+  while j < n {
+    j != actor ? {
+      received: u64 = state[j * n + actor]
+      given: u64 = state[actor * n + j]
+      over = over || received > U64_MAX - held || given > U64_MAX - spent
+      held = received > U64_MAX - held ? U64_MAX | held + received
+      spent = given > U64_MAX - spent ? U64_MAX | spent + given
+    }
+    j = j + u32(1)
+  }
+  bcounter_difference(held, spent, over)
+}
+
+// bcounter_local is the local rights L(actor): what the actor may still
+// decrement or transfer.
+pub bcounter_local: (state: []u64, actor: u32): Result[u64, Error] {
+  bcounter_shape(len(state)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => actor >= n ? { .Err(.ActorOutOfRange) } | { bcounter_rights(state, n, actor) }
+}
+
+// bcounter_value is the rights created minus the rights consumed. Both sums
+// are checked, so a state whose created rights pass 2^64 - 1 in total is
+// Err(.Overflow) even when the difference would fit.
+pub bcounter_value: (state: []u64): Result[u64, Error] {
+  bcounter_shape(len(state)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => {
+      created: u64 = 0
+      consumed: u64 = 0
+      over: Bool = false
+      i: u32 = 0
+      while i < n {
+        made: u64 = state[i * n + i]
+        used: u64 = state[n * n + i]
+        over = over || made > U64_MAX - created || used > U64_MAX - consumed
+        created = made > U64_MAX - created ? U64_MAX | created + made
+        consumed = used > U64_MAX - consumed ? U64_MAX | consumed + used
+        i = i + u32(1)
+      }
+      bcounter_difference(created, consumed, over)
+    }
+}
+
+// bcounter_inc creates `amount` rights at the actor: R[actor][actor] grows.
+// Checked like gcounter_inc; returns the new word.
+pub bcounter_inc: (state: [*]u64, actor: u32, amount: u64): Result[u64, Error] {
+  bcounter_shape(len(state)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => actor >= n ? { .Err(.ActorOutOfRange) } | { gcounter_inc(state, actor * n + actor, amount) }
+}
+
+// bcounter_dec consumes `amount` of the actor's local rights: U[actor]
+// grows. Err(.Insufficient) when amount > L(actor); the caller may then ask
+// another actor for a transfer. Returns the new word.
+pub bcounter_dec: (state: [*]u64, actor: u32, amount: u64): Result[u64, Error] {
+  bcounter_shape(len(state)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => actor >= n ? { .Err(.ActorOutOfRange) } | {
+      bcounter_rights_span(state, n, actor) ?
+        | .Err(e) => .Err(e)
+        | .Ok(rights) => amount > rights ? { .Err(.Insufficient) } | { gcounter_inc(state, n * n + actor, amount) }
+    }
+}
+
+// bcounter_transfer moves `amount` of the local rights of `from` to `to`:
+// R[from][to] grows. Err(.Invalid) when from == to, Err(.Insufficient) when
+// amount > L(from). Returns the new word.
+pub bcounter_transfer: (state: [*]u64, from: u32, to: u32, amount: u64): Result[u64, Error] {
+  bcounter_shape(len(state)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => from >= n || to >= n ? { .Err(.ActorOutOfRange) } | {
+      from == to ? { .Err(.Invalid) } | {
+        bcounter_rights_span(state, n, from) ?
+          | .Err(e) => .Err(e)
+          | .Ok(rights) => amount > rights ? { .Err(.Insufficient) } | { gcounter_inc(state, from * n + to, amount) }
+      }
+    }
+}
+
+// bcounter_merge joins `src` into `dst` in place: the pointwise maximum of
+// R and U. Both must be bounded counter arrays of one length.
+pub bcounter_merge: (dst: [*]u64, src: []u64): Result[u32, Error] {
+  bcounter_shape(len(dst)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(n) => vv_merge(dst, src)
+}
+
+// ---------------------------------------------------------------------------
+// Max and min registers: the lattices (u64, max) and (u64, min).
+// ---------------------------------------------------------------------------
+
+pub max_merge: (a: u64, b: u64): u64 = a < b ? b | a
+
+pub min_merge: (a: u64, b: u64): u64 = b < a ? b | a
+
+// ---------------------------------------------------------------------------
+// LWW-Register [SPBZ11 section 3.2.1, specification 8]. The register is a
+// value record; merge keeps the greater under the total order
+//   (ts, actor, value) lexicographic.
+// The tie-break is documented and total: equal timestamps resolve to the
+// higher actor id; an equal (ts, actor) pair, which a correct actor never
+// produces for two different values, resolves to the higher value, so merge
+// is a semilattice join on every input, including forged ones.
+// ---------------------------------------------------------------------------
+
+pub Lww: type = struct { ts: u64, actor: u64, value: u64 }
+
+pub lww_new: (): Lww = Lww { ts: u64(0), actor: u64(0), value: u64(0) }
+
+// lww_less is the strict total order.
+pub lww_less: (a: Lww, b: Lww): Bool {
+  a.ts < b.ts || (a.ts == b.ts && (a.actor < b.actor || (a.actor == b.actor && a.value < b.value)))
+}
+
+// lww_merge is the maximum under lww_less.
+pub lww_merge: (a: Lww, b: Lww): Lww = lww_less(a, b) ? b | a
+
+// lww_set is the register after a local write: the join of the state with
+// the written record, so a write stamped below the current state loses.
+pub lww_set: (state: Lww, ts: u64, actor: u64, value: u64): Lww {
+  lww_merge(state, Lww { ts: ts, actor: actor, value: value })
+}
+
+// ---------------------------------------------------------------------------
+// Hybrid logical clock [KDMA14 section 3, figure 5]. A timestamp is one u64:
+// the physical time (48 bits, caller's unit, typically milliseconds) above a
+// 16-bit logical counter, so timestamps compare as integers and serve as
+// LWW timestamps directly. The paper's (l, c) update
+//   l' = max(l, pt); c' = (l' == l) ? c + 1 : 0
+// is max(state + 1, pt << 16) on the packed word; a counter that would pass
+// 65535 carries into the physical field, which keeps strict monotonicity
+// and bounds the drift by one unit per 65536 events in one physical tick.
+// ---------------------------------------------------------------------------
+
+HLC_PHYSICAL_LIMIT: u64 = 281474976710656
+
+// hlc_pack is the timestamp of physical time `physical` and counter 0.
+pub hlc_pack: (physical: u64): Result[u64, Error] {
+  physical >= HLC_PHYSICAL_LIMIT ? { .Err(.Overflow) } | { .Ok(physical << u64(16)) }
+}
+
+pub hlc_physical: (ts: u64): u64 = ts >> u64(16)
+
+pub hlc_logical: (ts: u64): u64 = ts & u64(65535)
+
+// hlc_now is the timestamp of a local or send event: strictly above
+// `state` and at least the physical time.
+pub hlc_now: (state: u64, physical: u64): Result[u64, Error] {
+  physical >= HLC_PHYSICAL_LIMIT || state == U64_MAX ? { .Err(.Overflow) } | {
+    .Ok(max_merge(state + u64(1), physical << u64(16)))
+  }
+}
+
+// hlc_recv is the timestamp of a receive event: strictly above both `state`
+// and the message's timestamp `remote`, and at least the physical time.
+pub hlc_recv: (state: u64, remote: u64, physical: u64): Result[u64, Error] {
+  hlc_now(max_merge(state, remote), physical)
+}
+
+// ---------------------------------------------------------------------------
+// G-Set [SPBZ11 section 3.3.1, specification 11]: a grow-only set of u64
+// elements, kept strictly increasing in the live prefix of caller storage.
+// Sorted storage is the canonical form: two replicas holding the same set
+// hold the same words, and merge is one two-pointer pass.
+// ---------------------------------------------------------------------------
+
+// gset_lower is the first index whose element is not below `key`.
+gset_lower: (items: []u64, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = len(items)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    items[mid] < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// The same search over the live prefix of a span.
+gset_lower_span: (items: [*]u64, count: u32, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = count
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    items[mid] < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// words_shift_up opens one slot at `at` by moving items[at:count) up by one;
+// words_shift_down closes `gap` slots by moving items[from:count) down.
+// Both restate their callers' preconditions as guards and walk a window
+// whose length bounds every index, so the element accesses carry no
+// run-time check: the one-slot close compiles to a block move and the open
+// to a check-free loop. In the open loop k counts down and the decrement
+// past zero wraps, which ends the loop.
+words_shift_up: (items: [*]u64, at: u32, count: u32): () {
+  at < count && count < len(items) ? {
+    w: [*]u64 = items[at:count + u32(1)]
+    len(w) >= u32(2) ? {
+      k: u32 = len(w) - u32(2)
+      while k < len(w) - u32(1) {
+        w[k + u32(1)] = w[k]
+        k = k - u32(1)
+      }
+    }
+  }
+}
+
+words_shift_down: (items: [*]u64, from: u32, count: u32, gap: u32): () {
+  gap != u32(0) && gap <= from && from < count && count <= len(items) ? {
+    gap == u32(1) ? {
+      w: [*]u64 = items[from - u32(1):count]
+      len(w) >= u32(1) ? {
+        i: u32 = 0
+        while i < len(w) - u32(1) {
+          w[i] = w[i + u32(1)]
+          i = i + u32(1)
+        }
+      }
+    } | {
+      i: u32 = from
+      while i < count {
+        items[i - gap] = items[i]
+        i = i + u32(1)
+      }
+    }
+  }
+}
+
+// gset_valid holds when the view is strictly increasing: the shape every
+// G-Set operation produces and every merge expects.
+pub gset_valid: (items: []u64): Bool {
+  ok: Bool = true
+  i: u32 = u32(1)
+  while ok && i < len(items) {
+    ok = items[i - u32(1)] < items[i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+pub gset_contains: (items: []u64, key: u64): Bool {
+  at: u32 = gset_lower(items, key)
+  at < len(items) && items[at] == key
+}
+
+// gset_add inserts `key` into the live prefix `items[0:count]` and returns
+// the new count (the old one when the key is present). Err(.Full) when the
+// key is absent and count is the capacity. Adding is also how the delta of
+// an add, the singleton {key}, is applied [ASB18 section 3].
+pub gset_add: (items: [*]u64, count: u32, key: u64): Result[u32, Error] {
+  count > len(items) ? { .Err(.ShapeMismatch) } | {
+    at: u32 = gset_lower_span(items, count, key)
+    at < count && items[at] == key ? { .Ok(count) } | {
+      count == len(items) ? { .Err(.Full) } | {
+        words_shift_up(items, at, count)
+        items[at] = key
+        .Ok(count + u32(1))
+      }
+    }
+  }
+}
+
+// gset_union_count is the size of the union of two valid sets.
+gset_union_count: (a: []u64, b: []u64): u64 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u64 = 0
+  while i < len(a) && j < len(b) {
+    x: u64 = a[i]
+    y: u64 = b[j]
+    i = i + (x <= y ? u32(1) | u32(0))
+    j = j + (y <= x ? u32(1) | u32(0))
+    k = k + u64(1)
+  }
+  k + u64(len(a) - i) + u64(len(b) - j)
+}
+
+// The merge pass: the smaller head is stored and every head equal to it
+// advances, so the loop body has no data-dependent branch.
+gset_union_into: (dst: [*]u64, a: []u64, b: []u64): u32 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u32 = 0
+  while i < len(a) && j < len(b) {
+    x: u64 = a[i]
+    y: u64 = b[j]
+    dst[k] = x < y ? x | y
+    i = i + (x <= y ? u32(1) | u32(0))
+    j = j + (y <= x ? u32(1) | u32(0))
+    k = k + u32(1)
+  }
+  while i < len(a) {
+    dst[k] = a[i]
+    i = i + u32(1)
+    k = k + u32(1)
+  }
+  while j < len(b) {
+    dst[k] = b[j]
+    j = j + u32(1)
+    k = k + u32(1)
+  }
+  k
+}
+
+// gset_merge writes the union of two valid sets into `dst` and returns its
+// size. Err(.Full), with `dst` untouched, when the union does not fit; the
+// size is counted first only when len(a) + len(b) exceeds the capacity.
+pub gset_merge: (dst: [*]u64, a: []u64, b: []u64): Result[u32, Error] {
+  u64(len(a)) + u64(len(b)) <= u64(len(dst)) || gset_union_count(a, b) <= u64(len(dst)) ? {
+    .Ok(gset_union_into(dst, a, b))
+  } | {
+    .Err(.Full)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2P-Set [SPBZ11 section 3.3.2, specification 12]: a G-Set of added elements
+// and a G-Set of removed ones (tombstones); an element is present when added
+// and not removed, and a removed element never returns. Add is gset_add on
+// the added set and merge is gset_merge on each half.
+// ---------------------------------------------------------------------------
+
+pub twopset_contains: (added: []u64, removed: []u64, key: u64): Bool {
+  gset_contains(added, key) && !gset_contains(removed, key)
+}
+
+// twopset_remove records the removal of an element of the added set and
+// returns the new count of the removed set. Err(.Invalid) when the element
+// was never added [SPBZ11 specification 12, precondition of remove].
+pub twopset_remove: (added: []u64, removed: [*]u64, removed_count: u32, key: u64): Result[u32, Error] {
+  gset_contains(added, key) ? { gset_add(removed, removed_count, key) } | { .Err(.Invalid) }
+}
+
+// ---------------------------------------------------------------------------
+// LWW-Element-Set [SPBZ11 section 3.3.3]: per element the greatest add and
+// remove timestamps, sorted by element. An element is present when it has
+// been added and its add timestamp is not below its remove timestamp: a tie
+// is biased toward add. Timestamps are nonzero; zero means "never".
+// ---------------------------------------------------------------------------
+
+pub LwwElem: type = struct { key: u64, add: u64, rm: u64 }
+
+lwwset_lower: (items: []LwwElem, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = len(items)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    items[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+lwwset_lower_span: (items: [*]LwwElem, count: u32, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = count
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    items[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// lwwset_valid: strictly increasing keys and no entry with both timestamps
+// zero.
+pub lwwset_valid: (items: []LwwElem): Bool {
+  ok: Bool = true
+  i: u32 = 0
+  while ok && i < len(items) {
+    ok = (items[i].add != u64(0) || items[i].rm != u64(0)) && (i == u32(0) || items[i - u32(1)].key < items[i].key)
+    i = i + u32(1)
+  }
+  ok
+}
+
+pub lwwset_contains: (items: []LwwElem, key: u64): Bool {
+  at: u32 = lwwset_lower(items, key)
+  at < len(items) && items[at].key == key && items[at].add != u64(0) && items[at].add >= items[at].rm
+}
+
+// lwwset_touch raises the add (or, with `remove`, the remove) timestamp of
+// `key` to at least `ts`, inserting the element's entry when absent.
+lwwset_touch: (items: [*]LwwElem, count: u32, key: u64, ts: u64, remove: Bool): Result[u32, Error] {
+  count > len(items) ? { .Err(.ShapeMismatch) } | {
+    ts == u64(0) ? { .Err(.Invalid) } | {
+      at: u32 = lwwset_lower_span(items, count, key)
+      at < count && items[at].key == key ? {
+        remove ? { items[at].rm = max_merge(items[at].rm, ts) } | { items[at].add = max_merge(items[at].add, ts) }
+        .Ok(count)
+      } | {
+        count == len(items) ? { .Err(.Full) } | {
+          i: u32 = count
+          while i > at {
+            items[i] = items[i - u32(1)]
+            i = i - u32(1)
+          }
+          items[at] = LwwElem { key: key, add: remove ? u64(0) | ts, rm: remove ? ts | u64(0) }
+          .Ok(count + u32(1))
+        }
+      }
+    }
+  }
+}
+
+// lwwset_add and lwwset_remove stamp an element and return the new count.
+// Each is also the application of its own delta, the single-entry state.
+// Err(.Invalid) for a zero timestamp, Err(.Full) when a new entry does not
+// fit; a removal of an element never seen still records its timestamp, so a
+// concurrent older add loses.
+pub lwwset_add: (items: [*]LwwElem, count: u32, key: u64, ts: u64): Result[u32, Error] = lwwset_touch(items, count, key, ts, false)
+
+pub lwwset_remove: (items: [*]LwwElem, count: u32, key: u64, ts: u64): Result[u32, Error] = lwwset_touch(items, count, key, ts, true)
+
+lwwset_union_count: (a: []LwwElem, b: []LwwElem): u64 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u64 = 0
+  while i < len(a) && j < len(b) {
+    x: u64 = a[i].key
+    y: u64 = b[j].key
+    i = i + (x <= y ? u32(1) | u32(0))
+    j = j + (y <= x ? u32(1) | u32(0))
+    k = k + u64(1)
+  }
+  k + u64(len(a) - i) + u64(len(b) - j)
+}
+
+lwwset_union_into: (dst: [*]LwwElem, a: []LwwElem, b: []LwwElem): u32 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u32 = 0
+  while i < len(a) && j < len(b) {
+    x: LwwElem = a[i]
+    y: LwwElem = b[j]
+    dst[k] = x.key < y.key ? x | (y.key < x.key ? y | LwwElem { key: x.key, add: max_merge(x.add, y.add), rm: max_merge(x.rm, y.rm) })
+    i = i + (x.key <= y.key ? u32(1) | u32(0))
+    j = j + (y.key <= x.key ? u32(1) | u32(0))
+    k = k + u32(1)
+  }
+  while i < len(a) {
+    dst[k] = a[i]
+    i = i + u32(1)
+    k = k + u32(1)
+  }
+  while j < len(b) {
+    dst[k] = b[j]
+    j = j + u32(1)
+    k = k + u32(1)
+  }
+  k
+}
+
+// lwwset_merge writes the join of two valid sets into `dst`: the union of
+// the elements with the pointwise maximum of both timestamps. Err(.Full),
+// with `dst` untouched, when the union does not fit.
+pub lwwset_merge: (dst: [*]LwwElem, a: []LwwElem, b: []LwwElem): Result[u32, Error] {
+  u64(len(a)) + u64(len(b)) <= u64(len(dst)) || lwwset_union_count(a, b) <= u64(len(dst)) ? {
+    .Ok(lwwset_union_into(dst, a, b))
+  } | {
+    .Err(.Full)
+  }
+}

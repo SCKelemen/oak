@@ -121,6 +121,9 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if unsigned := evalUnsignedInfix(node.Operator, left, right, node.Token, env); unsigned != nil {
 			return unsigned
 		}
+		if trap := shiftCountTrap(node.Operator, right, node.Token, env); trap != nil {
+			return trap
+		}
 		return wrapToWidth(evalInfixExpression(node.Operator, left, right), node.Token, env)
 
 	case *ast.IndexAssignmentStatement:
@@ -735,13 +738,13 @@ func evalBangOperatorExpression(right object.Object) object.Object {
 	}
 }
 
-// evalUnsignedInfix evaluates division, modulo, and ordering in the
+// evalUnsignedInfix evaluates division, modulo, shifts, and ordering in the
 // unsigned width the checker recorded for the operator, so u64 values above
 // 2^63 divide and compare as the compiled code does; it returns nil when the
 // operator or the recorded width does not call for it.
 func evalUnsignedInfix(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
 	switch operator {
-	case "/", "%", "<", ">", "<=", ">=":
+	case "/", "%", "<", ">", "<=", ">=", "<<", ">>":
 	default:
 		return nil
 	}
@@ -760,6 +763,17 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 	}
 	a, b := uint64(l.Value)&widthMask(bits), uint64(r.Value)&widthMask(bits)
 	switch operator {
+	case "<<", ">>":
+		// The count retains its own checked value. Narrowing it to the
+		// left operand's width before testing would hide oversized counts.
+		count := uint64(r.Value)
+		if count >= uint64(bits) {
+			return newError("shift count out of range: %s", r.Inspect())
+		}
+		if operator == "<<" {
+			return &object.Integer{Value: int64((a << count) & widthMask(bits))}
+		}
+		return &object.Integer{Value: int64(a >> count)}
 	case "/":
 		if b == 0 {
 			return newError("division by zero")
@@ -779,6 +793,35 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 	default:
 		return nativeBoolToBooleanObject(a >= b)
 	}
+}
+
+// shiftCountTrap traps a shift whose count reaches the operand width the
+// checker recorded for the operator, as the compiled helpers do
+// (`oak_shl_u8` traps on a count of 8; docs/spec/10-syntax.md section 3b).
+// The untyped evaluator otherwise trapped only at 64, so a u8 shift by 8
+// that traps when compiled evaluated to a value here, and the prover's
+// exhaustive rung, which runs this evaluator, decided a theorem the program
+// refutes by trapping.
+func shiftCountTrap(operator string, right object.Object, tok token.Token, env *object.Environment) object.Object {
+	if operator != "<<" && operator != ">>" {
+		return nil
+	}
+	count, isInt := right.(*object.Integer)
+	if !isInt {
+		return nil
+	}
+	width, known := env.ArithmeticWidth(tok)
+	if !known {
+		return nil
+	}
+	bits, ok := primitiveWidthBits(width)
+	if !ok {
+		return nil
+	}
+	if count.Value < 0 || uint64(count.Value) >= uint64(bits) {
+		return newError("shift count out of range: %d (operand width %d)", count.Value, bits)
+	}
+	return nil
 }
 
 // wrapToWidth folds an integer result into the fixed width the checker

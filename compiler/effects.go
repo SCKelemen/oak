@@ -12,6 +12,8 @@ package compiler
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -60,10 +62,9 @@ type effectFacts struct {
 	// known: its own undeclared foreign body, or calls through values.
 	unknownSites []string
 	callees      []string
-	// valueNames are the names holding function values in the body;
-	// valueRows are the rows of those whose declared type carries one.
-	valueNames map[string]bool
-	valueRows  map[string]effectSet
+	// localRows records the binding at each use of a local function value.
+	// A present nil row is an unbounded callback.
+	localRows map[*ast.Identifier]effectSet
 }
 
 // rowOf returns the effect row of a function type, if it declares one.
@@ -119,25 +120,30 @@ func applySteadyEntries(program *ast.Program, steady map[string]string) map[stri
 	return found
 }
 
+// Use the same receiver-qualified identity as type checking and code emission.
+func effectFunctions(program *ast.Program) (map[string]*ast.FunctionStatement, []string) {
+	functions := map[string]*ast.FunctionStatement{}
+	var order []string
+	for _, stmt := range program.Statements {
+		fn, _ := stmt.(*ast.FunctionStatement)
+		name := fn.BindingName()
+		if name != "" && functions[name] == nil {
+			functions[name] = fn
+			order = append(order, name)
+		}
+	}
+	return functions, order
+}
+
 // analyzeEffects checks every forbids clause in the program. `steady` names
 // the entry points whose Memory.Allocate clause the manifest implied; their
 // findings carry the steady-state diagnostic and spelling.
 func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
-	functions := map[string]*ast.FunctionStatement{}
-	var order []string
 	anyForbids := false
 	for _, stmt := range program.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil || fn.Receiver != nil {
-			continue
-		}
-		if _, seen := functions[fn.Name.Value]; seen {
-			continue
-		}
-		functions[fn.Name.Value] = fn
-		order = append(order, fn.Name.Value)
-		if len(fn.Forbids) > 0 {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.Forbids) > 0 {
 			anyForbids = true
+			break
 		}
 	}
 	anyRows := false
@@ -149,9 +155,10 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 	if !anyForbids && !anyRows {
 		return nil
 	}
+	functions, order := effectFunctions(program)
 	facts := map[string]*effectFacts{}
 	for _, name := range order {
-		facts[name] = collectEffectFacts(functions[name], functions)
+		facts[name] = collectEffectFacts(functions[name], functions, tc)
 	}
 	var diags []*diagnostic.Diagnostic
 	report := func(code string, node ast.Node, format string, args ...interface{}) {
@@ -164,6 +171,7 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 		}
 		own := facts[name]
 		label, isSteady := steady[name]
+		reachable := reachableEffects(name, own, facts)
 		for _, forbidden := range fn.Forbids {
 			key := effectKey(forbidden)
 			if own.declared[key] {
@@ -178,10 +186,11 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 				report(CodeEffectForbidden, forbidden, "%s forbids %s, which it may perform through the function value %s (its type allows it)", name, key, value)
 				continue
 			}
-			if path := effectPath(name, key, facts); path != nil {
-				last := path[len(path)-1]
+			if origin, ok := reachable.effects[key]; ok {
+				last := origin.function
+				path := reachable.path(last)
 				performs := fmt.Sprintf("which %s performs", last)
-				if value := facts[last].carried[key]; value != "" && !facts[last].declared[key] {
+				if value := origin.through; value != "" {
 					performs = fmt.Sprintf("which %s may perform through the function value %s", last, value)
 				}
 				if isSteady && key == allocateEffect {
@@ -191,7 +200,8 @@ func analyzeEffects(program *ast.Program, steady map[string]string, tc *typechec
 				}
 			}
 		}
-		if site, path := unknownPath(name, facts); site != "" {
+		if site := reachable.unknownSite; site != "" {
+			path := reachable.path(reachable.unknownFunction)
 			if isSteady {
 				report(CodeSteadyAllocation, fn.Name, "steady-state entry point %s (oak.mod: steady %s) reaches %s (%s), whose effects the compiler cannot know; declare them with an effects clause", name, label, site, strings.Join(path, " -> "))
 			} else {
@@ -266,12 +276,20 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 	return ""
 }
 
-// checkEffectRows checks every function value that flows into a rowed
-// function type — an argument for a parameter of that type, or the
-// initializer of a declaration with that type — against the row
-// (docs/spec/60-effects-allocation.md section 2a): the value's reachable
-// effects must be known and inside the row. Assignment positions beyond
-// these two are not checked and are documented as such.
+// A uniform free call has already been rewritten to an identifier. A
+// receiver method keeps its dot syntax and its resolved declaration key.
+func effectCallee(call *ast.InvocationExpression) string {
+	if call.ResolvedMethod != "" {
+		return call.ResolvedMethod
+	}
+	if id, ok := call.Function.(*ast.Identifier); ok {
+		return id.Value
+	}
+	return ""
+}
+
+// checkEffectRows validates the function values supplied to rowed parameters,
+// locals, and fields at initialization and on reassignment.
 func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionStatement, order []string, facts map[string]*effectFacts, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	rc := &rowContext{tc: tc, records: recordFieldSyntax(program)}
 	var diags []*diagnostic.Diagnostic
@@ -316,11 +334,8 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 		walkNodes(fn.Body, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
-				callee, ok := v.Function.(*ast.Identifier)
-				if !ok {
-					return
-				}
-				target := functions[callee.Value]
+				callee := effectCallee(v)
+				target := functions[callee]
 				if target == nil {
 					return
 				}
@@ -329,7 +344,7 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 						continue
 					}
 					if row, rowed := rowOf(param.Type); rowed {
-						check(v.Arguments[i], v.Arguments[i], row, fmt.Sprintf("parameter %s of %s", param.Name.Value, callee.Value))
+						check(v.Arguments[i], v.Arguments[i], row, fmt.Sprintf("parameter %s of %s", param.Name.Value, callee))
 					}
 				}
 			case *ast.VariableDeclaration:
@@ -338,6 +353,17 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				}
 				if row, rowed := rowOf(v.Type); rowed {
 					check(v, v.Value, row, "the declaration of "+v.Name.Value)
+				}
+			case *ast.AssignmentStatement:
+				if row := own.localRows[v.Name]; row != nil {
+					check(v, v.Value, row, "the assignment to "+v.Name.Value)
+				}
+			case *ast.IndexAssignmentStatement:
+				if field, ok := v.Target.Index.(*ast.Identifier); ok && v.Target.Dot {
+					recordName := rc.recordTypeName(v.Target.Left)
+					if row, rowed, _ := rc.fieldRow(recordName, field.Value); rowed {
+						check(v, v.Value, row, fmt.Sprintf("field %s of %s", field.Value, modules.DemangleText(recordName)))
+					}
 				}
 			case *ast.RecordLiteral:
 				// A function value stored in a rowed record field (a
@@ -364,7 +390,7 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 	switch v := value.(type) {
 	case *ast.IndexExpression:
 		// A function value read from a record field: its row is the fact,
-		// established where the record was built.
+		// enforced on construction and field assignment.
 		field, isField := v.Index.(*ast.Identifier)
 		if !v.Dot || !isField {
 			return nil, "the expression " + v.String() + " is not a function value the analysis can follow", nil
@@ -386,9 +412,8 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		}
 		return effects, "", nil
 	case *ast.Identifier:
-		if own.valueNames[v.Value] {
-			row, rowed := own.valueRows[v.Value]
-			if !rowed {
+		if row, local := own.localRows[v]; local {
+			if row == nil {
 				return nil, "the function value " + v.Value + " has no effect row", nil
 			}
 			effects := map[string][]string{}
@@ -405,13 +430,8 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		if v.Body == nil {
 			return nil, "the function literal has no body to analyze", nil
 		}
-		lit := &effectFacts{declared: effectSet{}, carried: map[string]string{}, valueNames: map[string]bool{}, valueRows: map[string]effectSet{}}
-		for _, arg := range v.Arguments {
-			if arg != nil {
-				lit.valueNames[arg.Value] = true
-			}
-		}
-		collectBodyFacts(lit, v.Parameters, v.Body, functions)
+		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows}
+		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
 	return nil, "the expression is not a function name, a rowed value, or a literal", nil
@@ -422,50 +442,86 @@ func closureEffects(start string, facts map[string]*effectFacts) (map[string][]s
 	return closureFrom(start, facts[start], facts)
 }
 
-// closureFrom walks the call graph from a root's facts, collecting every
-// declared or carried effect with the path that first reaches it, and the
-// first unknown site.
-func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFacts) (map[string][]string, string, []string) {
-	type item struct {
-		f    *effectFacts
-		path []string
-	}
-	effects := map[string][]string{}
-	visited := map[string]bool{root: true}
-	queue := []item{{rootFacts, []string{root}}}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		if cur.f == nil {
+type effectOrigin struct {
+	function string
+	through  string // nonempty when a call through a function value carries this effect
+}
+
+type effectReachability struct {
+	parent          map[string]string
+	effects         map[string]effectOrigin
+	unknownFunction string
+	unknownSite     string
+}
+
+// One breadth-first traversal records the first witness of each effect and
+// unknown site. Keep only predecessor links until a diagnostic needs a path.
+func reachableEffects(root string, rootFacts *effectFacts, facts map[string]*effectFacts) effectReachability {
+	r := effectReachability{parent: map[string]string{root: ""}, effects: map[string]effectOrigin{}}
+	queue := []string{root}
+	for i := 0; i < len(queue); i++ {
+		name := queue[i]
+		f := facts[name]
+		if i == 0 {
+			f = rootFacts // a function literal has no entry in the named graph
+		}
+		if f == nil {
 			continue
 		}
-		if len(cur.f.unknownSites) > 0 {
-			return nil, cur.f.unknownSites[0], cur.path
+		if r.unknownSite == "" && len(f.unknownSites) != 0 {
+			r.unknownSite = f.unknownSites[0]
+			r.unknownFunction = name
 		}
-		for key := range cur.f.declared {
-			if _, seen := effects[key]; !seen {
-				effects[key] = cur.path
+		for key := range f.declared {
+			if _, seen := r.effects[key]; !seen {
+				r.effects[key] = effectOrigin{function: name}
 			}
 		}
-		for key, value := range cur.f.carried {
-			if _, seen := effects[key]; !seen {
-				effects[key] = append(append([]string{}, cur.path...), "the function value "+value)
+		for key, value := range f.carried {
+			if _, seen := r.effects[key]; !seen {
+				r.effects[key] = effectOrigin{function: name, through: value}
 			}
 		}
-		for _, callee := range cur.f.callees {
-			if !visited[callee] {
-				visited[callee] = true
-				queue = append(queue, item{facts[callee], append(append([]string{}, cur.path...), callee)})
+		for _, callee := range f.callees {
+			if _, seen := r.parent[callee]; !seen {
+				r.parent[callee] = name
+				queue = append(queue, callee)
 			}
 		}
+	}
+	return r
+}
+
+func (r effectReachability) path(name string) []string {
+	var path []string
+	for name != "" {
+		path = append(path, name)
+		name = r.parent[name]
+	}
+	slices.Reverse(path)
+	return path
+}
+
+func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFacts) (map[string][]string, string, []string) {
+	r := reachableEffects(root, rootFacts, facts)
+	if r.unknownSite != "" {
+		return nil, r.unknownSite, r.path(r.unknownFunction)
+	}
+	effects := make(map[string][]string, len(r.effects))
+	for key, origin := range r.effects {
+		path := r.path(origin.function)
+		if origin.through != "" {
+			path = append(path, "the function value "+origin.through)
+		}
+		effects[key] = path
 	}
 	return effects, "", nil
 }
 
 // collectEffectFacts gathers a function's declared effects, its callees by
 // name, and the sites whose effects cannot be known.
-func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) *effectFacts {
-	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}, valueNames: map[string]bool{}, valueRows: map[string]effectSet{}}
+func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, tc *typechecker.TypeChecker) *effectFacts {
+	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}}
 	for _, e := range fn.Effects {
 		f.declared[effectKey(e)] = true
 	}
@@ -475,12 +531,13 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 		if fn.AsmBacked || (fn.ExternSymbol == "" && fn.Body == nil) {
 			kind = "an asm-backed declaration"
 		}
-		f.unknownSites = append(f.unknownSites, kind+" "+fn.Name.Value)
+		f.unknownSites = append(f.unknownSites, kind+" "+fn.BindingName())
 	}
 	if fn.Body == nil {
 		return f
 	}
-	collectBodyFacts(f, fn.Parameters, fn.Body, functions)
+	f.localRows = localEffectRows(fn, tc)
+	collectBodyFacts(f, fn.Body, functions)
 	// A dispatched function may run any of its realizations
 	// (docs/spec/93-simd.md section 6): each is a callee, so the effects
 	// reachable from the function are the union over the body and every
@@ -503,49 +560,85 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 	return f
 }
 
-// collectBodyFacts walks one body — a function's or a literal's — for its
-// callees by name, the sites whose effects cannot be known, and the effects
-// carried by calls through rowed function values.
-func collectBodyFacts(f *effectFacts, params []*ast.FunctionParameter, body ast.Node, functions map[string]*ast.FunctionStatement) {
-	// Names that hold function values in this body: parameters of function
-	// type and locals bound to function types or literals. A declared row
-	// makes a call through the name a known fact; no row leaves it unknown.
-	valueNames := f.valueNames
-	for _, p := range params {
-		if p == nil || p.Name == nil {
-			continue
-		}
-		if _, isFn := p.Type.(*ast.FunctionTypeExpression); isFn {
-			valueNames[p.Name.Value] = true
-			if row, rowed := rowOf(p.Type); rowed {
-				f.valueRows[p.Name.Value] = row
-			}
-		}
+// localEffectRows resolves a callback at its use site. Sibling blocks may
+// reuse the same spelling with different rows. Literal bodies inherit the
+// enclosing bindings and introduce their own parameters.
+func localEffectRows(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) map[*ast.Identifier]effectSet {
+	type binding struct {
+		name  string
+		row   effectSet
+		outer *binding
 	}
-	seen := map[string]bool{}
-	walkNodes(body, func(n ast.Node) {
-		switch v := n.(type) {
-		case *ast.VariableDeclaration:
-			if v.Name == nil {
-				return
+	parameters := func(scope *binding, params []*ast.FunctionParameter) *binding {
+		for _, p := range params {
+			if p == nil || p.Name == nil {
+				continue
 			}
-			if _, isFn := v.Type.(*ast.FunctionTypeExpression); isFn {
-				valueNames[v.Name.Value] = true
-				if row, rowed := rowOf(v.Type); rowed {
-					f.valueRows[v.Name.Value] = row
+			_, oakFn := p.Type.(*ast.FunctionTypeExpression)
+			_, foreign := typechecker.CFnTypeExpression(p.Type)
+			if oakFn || foreign {
+				row, _ := rowOf(p.Type)
+				scope = &binding{p.Name.Value, row, scope}
+			}
+		}
+		return scope
+	}
+
+	var uses map[*ast.Identifier]effectSet
+	var walk func(reflect.Value, *binding)
+	walk = func(v reflect.Value, scope *binding) {
+		walkSyntax(v, func(node any) bool {
+			switch n := node.(type) {
+			case *ast.BlockStatement:
+				// The statements share this block's bindings in source order.
+				walk(reflect.ValueOf(n.Statements), scope)
+				return false
+			case *ast.FunctionLiteral:
+				inner := parameters(scope, n.Parameters)
+				if len(n.Parameters) == 0 {
+					for _, arg := range n.Arguments {
+						inner = &binding{arg.Value, nil, inner}
+					}
+				}
+				walk(reflect.ValueOf(n.Body), inner)
+				return false
+			case *ast.VariableDeclaration:
+				if n.Name == nil {
+					return true
+				}
+				_, oakFn := n.Type.(*ast.FunctionTypeExpression)
+				_, foreign := typechecker.CFnTypeExpression(n.Type)
+				_, literal := n.Value.(*ast.FunctionLiteral)
+				if !oakFn && !foreign && !literal && tc != nil && n.Type == nil {
+					_, oakFn = tc.Env().CheckedExpressionType(n.Value).(*typechecker.FunctionType)
+				}
+				if oakFn || foreign || literal {
+					walk(reflect.ValueOf(n.Value), scope)
+					row, _ := rowOf(n.Type)
+					scope = &binding{n.Name.Value, row, scope}
+					return false
+				}
+			case *ast.Identifier:
+				for b := scope; b != nil; b = b.outer {
+					if b.name == n.Value {
+						if uses == nil {
+							uses = make(map[*ast.Identifier]effectSet)
+						}
+						uses[n] = b.row
+						break
+					}
 				}
 			}
-			// A foreign function pointer (docs/spec/92-ffi.md section
-			// 2.10) is a function value whose effects nothing declares:
-			// a call through it fails closed like any other.
-			if _, isForeign := typechecker.CFnTypeExpression(v.Type); isForeign {
-				valueNames[v.Name.Value] = true
-			}
-			if _, isLit := v.Value.(*ast.FunctionLiteral); isLit {
-				valueNames[v.Name.Value] = true
-			}
-		}
-	})
+			return true
+		})
+	}
+	walk(reflect.ValueOf(fn.Body), parameters(nil, fn.Parameters))
+	return uses
+}
+
+// collectBodyFacts walks one body for direct callees and calls through values.
+func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
+	seen := map[string]bool{}
 	walkNodes(body, func(n ast.Node) {
 		inv, ok := n.(*ast.InvocationExpression)
 		if !ok {
@@ -558,28 +651,33 @@ func collectBodyFacts(f *effectFacts, params []*ast.FunctionParameter, body ast.
 		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") {
 			return
 		}
-		switch callee := inv.Function.(type) {
-		case *ast.Identifier:
-			if valueNames[callee.Value] {
-				if row, rowed := f.valueRows[callee.Value]; rowed {
-					for key := range row {
-						if _, have := f.carried[key]; !have {
-							f.carried[key] = callee.Value
-						}
-					}
-					return
+		if id, ok := inv.Function.(*ast.Identifier); ok {
+			if row, local := f.localRows[id]; local {
+				if row == nil {
+					f.unknownSites = append(f.unknownSites, "a call through the function value "+id.Value)
 				}
-				f.unknownSites = append(f.unknownSites, "a call through the function value "+callee.Value)
+				for key := range row {
+					if _, have := f.carried[key]; !have {
+						f.carried[key] = id.Value
+					}
+				}
 				return
 			}
-			if _, known := functions[callee.Value]; known && !seen[callee.Value] {
-				seen[callee.Value] = true
-				f.callees = append(f.callees, callee.Value)
+		}
+		if name := effectCallee(inv); name != "" {
+			if functions[name] != nil {
+				if !seen[name] {
+					seen[name] = true
+					f.callees = append(f.callees, name)
+				}
+			} else if inv.ResolvedMethod != "" {
+				f.unknownSites = append(f.unknownSites, "the method "+name)
 			}
-			// Builtins and conversions (assert, span, u32, ...) carry no effect.
+			// Plain builtins and conversions (assert, span, u32, ...) carry no effect.
+			return
+		}
+		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
-			// c.UInt32(x) and friends are conversions; anything else spelled
-			// as a member call is a value the analysis cannot follow.
 			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
 				return
 			}
@@ -591,63 +689,6 @@ func collectBodyFacts(f *effectFacts, params []*ast.FunctionParameter, body ast.
 		}
 	})
 	sort.Strings(f.callees)
-}
-
-// effectPath finds a call path from start to a function that declares the
-// effect, or nil.
-func effectPath(start, effect string, facts map[string]*effectFacts) []string {
-	type item struct {
-		name string
-		path []string
-	}
-	visited := map[string]bool{start: true}
-	queue := []item{{start, []string{start}}}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		f := facts[cur.name]
-		if f == nil {
-			continue
-		}
-		if cur.name != start && (f.declared[effect] || f.carried[effect] != "") {
-			return cur.path
-		}
-		for _, callee := range f.callees {
-			if !visited[callee] {
-				visited[callee] = true
-				queue = append(queue, item{callee, append(append([]string{}, cur.path...), callee)})
-			}
-		}
-	}
-	return nil
-}
-
-// unknownPath finds the first reachable site whose effects are unknown.
-func unknownPath(start string, facts map[string]*effectFacts) (string, []string) {
-	type item struct {
-		name string
-		path []string
-	}
-	visited := map[string]bool{start: true}
-	queue := []item{{start, []string{start}}}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		f := facts[cur.name]
-		if f == nil {
-			continue
-		}
-		if len(f.unknownSites) > 0 {
-			return f.unknownSites[0], cur.path
-		}
-		for _, callee := range f.callees {
-			if !visited[callee] {
-				visited[callee] = true
-				queue = append(queue, item{callee, append(append([]string{}, cur.path...), callee)})
-			}
-		}
-	}
-	return "", nil
 }
 
 // walkNodes visits every syntax node under root, depth first.

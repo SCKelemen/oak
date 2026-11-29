@@ -1,0 +1,884 @@
+# 106 — Replicated data types
+
+Status: specified, implemented (`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`,
+`stdlib/crdt_seq.oak`),
+tested against independent models, and proved in part: the counters,
+registers and clocks over the Lean extraction of the Oak source, the sorted
+sets, the dot store and the sequence's state as hand-written models. Section 9 says exactly which
+is which.
+
+## 1. Purpose
+
+`import("crdt")` provides state-based (convergent) replicated data types:
+values that replicas mutate independently and reconcile with a `merge` that
+is the join of a semilattice, so replicas that have seen the same updates
+hold the same state whatever the order or duplication of deliveries
+(Shapiro, Preguiça, Baquero, Zawirski, "A comprehensive study of Convergent
+and Commutative Replicated Data Types", 2011, section 2.3). The package is
+the first consumer of [bounded causal frontiers](105-causal-frontier.md):
+a frontier is its version vector, G-Counter payload, and the contiguous
+part of its causal contexts.
+
+The package is a library of pure functions over caller-owned storage. It
+does not allocate, read a clock, send a message, or keep global state.
+Transport, persistence, membership, and authentication are the caller's.
+
+## 2. Common contract
+
+- **Replica universe.** `n` actors indexed `0 .. n-1`, fixed for the life of
+  a value, as in a causal frontier. Dot-based types additionally require
+  `n <= 65536`.
+- **Storage.** State lives in arrays the caller owns, passed as views `[]T`
+  (read) and spans `[*]T` (write). Sorted types keep a live prefix whose
+  length the caller holds and the operations return.
+- **Errors.** `Error = ShapeMismatch | ActorOutOfRange | Overflow | Full |
+  Invalid | Insufficient`. A call that returns an error has written nothing. A merge into a
+  separate destination checks every capacity before its first store.
+- **No silent wrap.** A counter word, a sequence number, or a clock that
+  would pass its maximum is `Overflow`; a counter *value* saturates
+  (section 3).
+- **Canonical representation.** Every layout is determined by the abstract
+  state: sorted arrays have one order, causal contexts are compact. Equal
+  states are equal words, so states can be compared, hashed, and
+  deduplicated bytewise, and a merge result does not depend on the history
+  of the storage it was written into.
+- **Cost.** Every merge is one pass over its inputs. Counter and vector
+  joins are one compare-and-select per word with no data-dependent branch.
+  Sorted merges are two-pointer walks; no merge searches per element, except
+  the cloud lookup of section 6.
+
+## 3. Counters
+
+A **G-Counter** (Shapiro et al. 2011, specification 6) is `[n]u64`, one word
+per actor. `gcounter_inc(state, actor, amount)` adds to the actor's word and
+is checked: an addition that would pass `2^64 - 1` is `Overflow`. The value
+`gcounter_value` is the sum of the words saturated at `2^64 - 1`; saturation
+keeps the query monotone. Merge is the pointwise maximum (`gcounter_merge`
+in place; `vv_join` into a third vector; `vv_le` is the order).
+
+A **PN-Counter** (specification 7) is `[2n]u64`: increments in the first
+half, decrements in the second. `pncounter_value` is `P - N` clamped to the
+`i64` range, with `P` and `N` the saturating sums of the halves; it is the
+exact difference whenever both sums are below `2^64` and the difference
+fits. Merge is the pointwise maximum over all `2n` words.
+
+The delta of an increment is the single-entry state `{actor: word}`, where
+`word` is the value `gcounter_inc` returns; `gcounter_apply_delta` and
+`pncounter_apply_delta` merge it (Almeida, Shoker, Baquero, "Delta State
+Replicated Data Types", 2018, figure 2a).
+
+### 3.1 Bounded counter
+
+A **bounded (escrow) counter** (Balegas et al., "Extending Eventually
+Consistent Cloud Services with Numeric Invariants", 2015, section III-B,
+figure 2, with the bound `K = 0`) keeps the invariant `value >= 0` without
+coordination: the right to decrement is itself replicated state, and an
+actor decrements only against rights it holds. The state for `n` actors is
+one array `[n*n + n]u64`: the rights matrix `R`, row-major, then the vector
+`U`.
+
+| Word | Index | Meaning |
+| --- | --- | --- |
+| `R[i][i]` | `i*n + i` | rights actor `i` created by increments |
+| `R[i][j]`, `i != j` | `i*n + j` | rights actor `i` transferred to actor `j` |
+| `U[i]` | `n*n + i` | rights actor `i` consumed by decrements |
+
+Row `i` of `R` and `U[i]` are written by actor `i` only and only grow, so
+merge is the pointwise maximum (`bcounter_merge`). The local rights of an
+actor and the value are
+
+```
+L(i)  = R[i][i] + sum(j != i) R[j][i] - sum(j != i) R[i][j] - U[i]
+value = sum(i) R[i][i] - sum(i) U[i]
+```
+
+`bcounter_inc(state, actor, amount)` adds to `R[actor][actor]`;
+`bcounter_dec(state, actor, amount)` adds to `U[actor]` and is
+`Insufficient` when `amount > L(actor)`; `bcounter_transfer(state, from, to,
+amount)` adds to `R[from][to]` under the same guard on `L(from)`, and is
+`Invalid` when `from == to`. Each returns the new word.
+`bcounter_local(state, actor)` and `bcounter_value(state)` are the two
+queries, and `bcounter_actors(state)` is the `n` with `n*n + n ==
+len(state)` (`ShapeMismatch` when there is none). An actor never
+overestimates its own rights: its row is exact, and the rights it has
+received from others only grow. A decrement that fails for lack of rights
+is not retried by the library; the caller asks another actor for a
+transfer.
+
+Arithmetic is checked throughout: a word, the rights an actor holds or has
+spent, the rights created, or the rights consumed passing `2^64 - 1` is
+`Overflow` — in the queries too, which do not saturate. In particular
+`bcounter_value` is `Overflow` when the created rights pass `2^64 - 1` in
+total, even if the difference would fit.
+
+The delta of each mutation is its single changed word, at the index of the
+table, and `gcounter_apply_delta(state, index, word)` on the same array
+applies it; there is no separate entry point. Full-state merges always keep
+the invariant. Single-word deltas keep it only if a replica applies an
+actor's delta after the deltas that actor had applied before producing it
+(causal delivery); otherwise a replica can transiently hold a decrement
+without the increment or transfer that paid for it, and the queries report
+`Invalid` for that state rather than a negative number. The actor's own
+decisions are unaffected.
+
+## 4. Registers and clocks
+
+**LWW-Register** (specification 8). `Lww = { ts, actor, value }`, all `u64`.
+`lww_merge` keeps the greater under the strict total order
+
+```
+(ts, actor, value)  lexicographic
+```
+
+so equal timestamps resolve to the higher actor id. A correct actor never
+issues one `(ts, actor)` for two values; if a faulty one does, the higher
+value wins, so merge is a semilattice join on every input and replicas
+still converge. `lww_set` is the join with the written record: a write
+stamped below the current state loses.
+
+**Hybrid logical clock** (Kulkarni, Demirbas, Madappa, Avva, Leone, "Logical
+Physical Clocks", 2014, section 3). A timestamp is one `u64`: 48 bits of
+physical time (the caller's unit) above a 16-bit logical counter, so it
+orders as an integer and is an LWW timestamp directly. `hlc_now(state,
+physical)` returns `max(state + 1, physical << 16)`, which is the paper's
+send/local rule on the packed word; `hlc_recv(state, remote, physical)` is
+`hlc_now(max(state, remote), physical)`. Issued timestamps strictly increase
+per actor, are strictly above every timestamp received, and are never behind
+the physical time read. One deviation from the paper: a counter that would
+pass 65535 within one physical tick carries into the physical field instead
+of failing, so the logical time can run one tick ahead per 65536 events in
+one tick. The clock is an argument; the package never reads one. The `time`
+package's `Instant` is not used: the unit and epoch are the caller's.
+
+**Max and min registers**: `max_merge`, `min_merge` on `u64`.
+
+**Multi-value register**: section 6.
+
+## 5. Sorted sets
+
+**G-Set** (specification 11): strictly increasing `u64` elements.
+`gset_add` inserts into the live prefix (`Full` when the element is new and
+the storage is full); `gset_merge(dst, a, b)` writes the union and counts it
+first only when `len(a) + len(b)` exceeds the capacity. Elements are `u64`;
+a set of larger values stores their identifiers or digests and keeps the
+values in a table of the caller's.
+
+**2P-Set** (specification 12): a G-Set of added elements and a G-Set of
+removed ones. `twopset_contains` is "added and not removed";
+`twopset_remove` requires the element to have been added (`Invalid`
+otherwise). A removed element never returns. Add and merge are the G-Set
+operations on each half.
+
+**LWW-Element-Set** (section 3.3.3): records `{ key, add, rm }` strictly
+increasing by key, holding the greatest add and remove timestamps; zero
+means "never" and is not a valid timestamp (`Invalid`). An element is
+present when `add != 0 && add >= rm`: a tie is biased toward add. Merge is
+the union with the pointwise maximum of both timestamps. A removal of an
+element never seen is recorded, so an older concurrent add loses.
+
+## 6. The dot store: observed-remove set, multi-value register, flags
+
+A **dot** names one event, `(actor, seq)` with `seq >= 1`, packed in a `u64`
+as the actor in the high 16 bits and the sequence in the low 48
+(`dot_pack`, `dot_actor`, `dot_seq`). A **causal context** is the set of
+dots a replica has observed: a version vector for the contiguous prefix per
+actor plus a *cloud*, a strictly increasing array of the dots beyond it. A
+context is **compact** when no cloud dot is covered by or adjacent to the
+vector; every operation returns a compact context, and compact contexts are
+canonical (Almeida et al. 2018, section 7.2).
+
+A **dot store** is entries `(key, dot)` strictly increasing by key then dot,
+with a context. An entry is one event that no observed removal has
+cancelled; the context remembers every event seen, so no tombstones are
+kept (Bieniusa et al., "An optimized conflict-free replicated set", 2012,
+section 4). The join `dots_merge` keeps an entry held by both sides, or held
+by one side and not in the other side's context, and unites the contexts.
+It needs no search while both contexts are vectors; an entry one side lacks
+whose dot the other side's vector does not cover is looked up in that
+side's cloud by binary search.
+
+- **Add-wins observed-remove set** (`awset_*`; Almeida et al. 2018, section
+  7.4 "AWORSet"). `awset_add` replaces the element's observed entries by one
+  entry under the actor's next dot; `awset_remove` drops the element's
+  observed entries and leaves the context alone. A removal therefore cancels
+  exactly the adds it had observed, and an add concurrent with a removal
+  survives the merge.
+- **Remove-wins observed-remove set** (`rwset_*`; Almeida et al. 2018,
+  section 7, figure 16 "RWSet", `Causal<DotMap<E, DotMap<B, DotSet>>>`,
+  flattened onto the same dot store as in Baquero's reference
+  implementation). An element `e < 2^63` (`Invalid` otherwise) owns two
+  adjacent keys: `2e` for its remove events and `2e + 1` for its add
+  events. `rwset_add` and `rwset_remove` each replace every entry of the
+  element the replica has observed, of either polarity, by one entry under
+  the actor's next dot; `rwset_contains` is "an add entry and no remove
+  entry". A remove concurrent with an add has not been observed by it, so
+  both entries survive the merge and the element is absent at every replica
+  that has both; an add that has observed the remove replaces it and
+  restores the element; other elements are untouched. The join and the
+  delta application are `dots_merge` and `dots_apply_delta`, unchanged. The
+  cost is that a remove is an event, not an absence: it consumes a dot, may
+  need a free slot, and an element that was ever added or removed keeps at
+  least one entry from then on (section 11).
+- **Multi-value register** (`mvreg_*`; section 7.4 "MVRegister"). A dot
+  store keyed by value: a write replaces every sibling the writer has
+  observed, concurrent writes survive as siblings sorted by value. There is
+  at most one sibling per actor.
+- **Flags** (`ewflag_*`, `dwflag_*`; section 7.4). The one-key instances:
+  enable-wins is enabled while an enable event survives; disable-wins is
+  enabled while no disable event survives.
+- **Observed-remove map** (`ormap_*`; Almeida et al. 2018, section 7,
+  figure 17 "ORMap", `Causal<DotMap<K, V>>` with one causal context shared
+  by the map and every embedded value, flattened onto the same dot store).
+  A map key `k` is a `u32` and occupies the high 32 bits of an entry's
+  key; the low 32 bits belong to the embedded value. The entries of `k`
+  are one contiguous range `[k << 32, (k + 1) << 32)` of the sorted store
+  (`ormap_range`), a key is present while an entry of its range survives
+  (`ormap_contains`), and the join and the delta application are
+  `dots_merge` and `dots_apply_delta`, unchanged: the `DotMap` join is the
+  dot-store join key by key. `ormap_remove` clears the entries of the
+  range the replica has observed and leaves the context alone. It is an
+  observed-remove: it cancels exactly what it observed, so an update of
+  `k` concurrent with the removal survives the merge (update-wins), the
+  key then holds only what the remover had not observed, and other keys
+  are untouched. The shared context is never reset, so a key that is
+  removed and created again is not confused with its earlier incarnation.
+  Oak's generics cannot express "a map of any CRDT" (templates are
+  first-order: no type class of lattices, no constant parameters), so the
+  map ships as the compositions that are sound, over the one store. Only
+  values that are themselves dot stores embed soundly, because a removal
+  works by covering dots. **One map holds one kind of value**: the caller
+  keeps to one family of mutators per store.
+  - *Register-valued* (`ormap_put`): a multi-value register per key. A put
+    replaces the observed entries of the key's range by one entry with
+    key `(k << 32) + value` under the actor's next dot; concurrent puts
+    survive as siblings, the entries of the range, at most one per actor.
+  - *Set-valued* (`ormap_set_add`, `ormap_set_remove`): an add-wins set
+    per key. The mutators are the add-wins set's on the packed key
+    `(k << 32) + e`, and membership is `awset_contains` on that key. A key
+    whose set is empty is absent.
+  - *Counter-valued* (`ormap_counter_inc`, `ormap_counter_value`): the
+    causal counter, a `DotFun` (Almeida et al. 2018, section 7.2) from
+    dots to counts, as the `ccounter` of the authors' reference
+    implementation (Baquero, delta-enabled-crdts). A key holds one entry
+    per actor whose low 32 bits are that actor's accumulated count; the
+    value is the sum over the range. An increment replaces the actor's own
+    observed entry by one with the increased count under a fresh dot; the
+    new entry's key differs from the old one's, so the operation removes
+    the old entry and inserts the new one at its own place, atomically
+    (every check first), and returns one `Delta` (new entry live, old
+    entry dead). The 32-bit count is checked: `Overflow`, nothing written.
+    A G-Counter or PN-Counter under a key is not offered: those have no
+    dots, so a key removal cannot cover them; the removal would drop the
+    vector and the next merge with a replica that still holds it would
+    bring every old count back (the reset anomaly of counters embedded in
+    maps, documented in the module comment of riak_dt's `riak_dt_map.erl`).
+    Here a removal covers the dots of the contributions it observed and
+    they stay removed everywhere. The limit of this design, stated: what
+    survives a removal is the entries the remover had not observed, and an
+    entry is an actor's accumulated count. If actor A increments
+    concurrently with a removal, A's new entry carries A's whole count
+    since A last observed a removal, not only the concurrent amount, while
+    every other actor's observed contribution is reset. Resetting A's
+    earlier part too needs one retained dot per increment (or the
+    operation-based counter of Weidner and Almeida 2022, which needs FIFO
+    delivery); neither is provided.
+
+  Keys and embedded values are `u32` because an entry is 16 bytes, 64 bits
+  of key and 64 of dot. `u64` keys or values need a wider entry, which is
+  a language ask: a dot store generic in its record type.
+
+### 6.1 Sequence
+
+A **sequence** (a list; text when the values are characters) is Fugue
+(Weidner and Kleppmann, "The Art of the Fugue: Minimizing Interleaving in
+Collaborative Text Editing", 2025, arXiv:2305.00583v3, section 4,
+Algorithm 1), in `stdlib/crdt_seq.oak`. It is not a dot store; it uses the
+dots of this section as element ids.
+
+**Algorithm.** The state is a tree. A node is one inserted element; its
+parent is another node or the root, and it is a left or a right child. The
+document is the in-order traversal: a node's left children (each with its
+subtree, in increasing id order), the node, then its right children the
+same way. Ids order as `(actor, sequence number)`, which is the integer
+order of the packed dot. An insert between the visible element `left` (or
+the root, at position 0) and the node `right` that follows `left` in the
+traversal that includes deleted nodes becomes a right child of `left` when
+`left` has no right child, and a left child of `right` otherwise. A delete
+marks the node; the node stays, because it may be the parent of live nodes
+and of nodes that other replicas are inserting.
+
+What the algorithm gives, in the paper's terms: the strong list
+specification (an element stays between the neighbors it was inserted
+between, at every replica), and forward non-interleaving: a run typed
+forward is a chain of right children, so nothing concurrent can come
+between two of its characters. For runs typed backward (each character
+in front of the previous one) the paper's statement (Definition 4) has
+the exception of its Lemma 5, and holds in full only for FugueMax
+(section 5.3 of the paper; the unique order that satisfies all three of
+the paper's statements, Theorems 9 and 10). Plain Fugue, which this
+version is, differs from FugueMax only when elements share a left origin
+and have different right origins, where the paper notes that some
+interleaving is unavoidable for any algorithm: FugueMax orders such
+siblings by their right origins, this version by id. The regression
+traces of section 9 include the backward runs that RGA and Yjs
+interleave, which do not interleave here, and the one trace (Fugue's
+figure 7) on which the two orders differ. The right origin is stored in
+every node so that FugueMax can be adopted without a change of format.
+
+**Layout.** `SeqNode = { id, parent, right, value, flags }`, five `u64`,
+40 bytes: `id` a dot, `parent` the parent's id (0 for the root), `right`
+the right origin (the id of `right` above, 0 at the end; a left child's
+right origin is its parent), `value` the element, `flags` bit 0 for a
+right child and bit 1 for deleted. The CRDT state is the nodes, strictly
+increasing by id in the live prefix of the caller's array, and a version
+vector `[n]u64` holding the greatest sequence number per actor. The join
+`seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` is the two-pointer union by id
+with the deleted bits OR-ed and the vectors' pointwise maximum, the shape
+of `lwwset_merge`, with the same count-first capacity rule and an
+untouched destination on `Full`.
+
+**Canonical statement.** The node array and the vector are canonical:
+two replicas that hold the same nodes and the same deletions hold the same
+bytes. The document order is a function of the node set alone, so they
+read the same document. The index below is derived: it is not part of the
+state, it is never merged or shipped, and equal node arrays have equal
+indexes. Runs of consecutive elements are not merged into one record in
+memory: where a run is split would depend on the editing history, and
+equal states would no longer be equal bytes. Run-length coding belongs in
+a wire format, as a function of the id-sorted array.
+
+**The state is closed.** Every node's parent and right origin are
+present. Local operations and merges keep it so. For deltas the decision
+is to refuse rather than to store an orphan: `seq_apply_insert` returns
+`Invalid`, with nothing written, for a node whose parent or right origin
+has not arrived, and `seq_apply_delete` does the same for the id of a node
+that has not arrived; the caller delivers the delta again later. Delivery
+in causal order never meets the case, and a full-state `seq_merge` always
+recovers. Storing orphans would be sound for the join (it is a union) but
+every reader of the order would then need a rule for nodes that hang from
+nothing; refusing keeps one invariant that `seq_valid` can check.
+
+**Index.** The document order is kept in a `[*]u32` of `4 * capacity + 2`
+words (`seq_index_words`) that the caller owns: the node count and the
+visible length; per order slot the node's array index with a deleted bit,
+and two depths (of the nearest ancestor-or-self that is a right child,
+and of the nearest that is a left child); and the number of visible slots
+per block of 256. The two depth columns are what makes the index
+maintainable without walking the tree: the subtree of a node at depth `d`
+ends at the first later slot whose right-child depth is at most `d` and
+starts after the last earlier slot whose left-child depth is at most `d`,
+and a new leaf changes no other slot's depths. The columns are stored
+backward so that an insert closes its tail toward lower addresses, which
+the backend compiles to a block move. `seq_index(nodes, index, scratch)`
+rebuilds the index from the nodes, in `O(n log n)` comparisons in the
+worst case and `O(n)` when parents precede their children in the array
+(typed text), with `6n + 2` words of scratch (`seq_scratch_words`) and
+neither recursion nor a stack: the child links are threaded. It is
+`Invalid`, with the index untouched, when the nodes are not a tree (a
+parent is absent, or the parent links form a cycle). After a `seq_merge`
+the destination's index is stale and the caller rebuilds it; the mutators
+check the node count recorded in the index and report `ShapeMismatch`
+when it does not match.
+
+**Operations.** `seq_insert(nodes, count, vv, index, actor, position,
+value)` inserts at a position among the visible elements and returns the
+new node, which is the insert's delta; `seq_delete(nodes, count, index,
+position)` returns the deleted id, which is the delete's delta;
+`seq_len(nodes, index)` and `seq_read(nodes, index, out)` (`Full`, nothing
+written, when `out` is short) read the document;
+`seq_apply_insert(nodes, count, vv, index, node)` and
+`seq_apply_delete(nodes, count, index, id)` apply deltas, in any order
+and any number of times subject to the rule above; `seq_valid(nodes, vv)`
+checks the shape.
+
+**Complexity, in this version.** The arrays are dense, as for the other
+types. Finding a visible position reads `O(n / 256 + 256)` words, from the
+nearer end. An insert, local or by delta, moves `O(n)` words: the three
+index words of every slot after the new position and, when the new id is
+not the greatest of the array, the 40-byte records above it and a
+renumbering pass over the order. Typing at the end by the actor whose ids
+sort last moves nothing. Applying a delta also scans the order for one
+node, and the subtrees of the new node's concurrent siblings when it has
+any. A delete moves nothing. `seq_merge` is one pass; `seq_index` as
+above.
+
+**Tombstones are permanent.** A node costs 40 bytes from its insertion
+on, deleted or not, and nothing reclaims it: dropping a deleted node is
+sound only when no replica can still insert next to it (causal stability),
+which needs a stability frontier over a known membership that the caller
+would have to supply. `Full` is back-pressure.
+
+**Tested, model-checked, proved.** The state lattice is proved as a model
+(section 9). The order — that an element stays between its neighbors, and
+non-interleaving — is tested against an independent model and
+model-checked on bounded instances (sections 9 and 10); it is **not
+proved** here. The paper proves it on paper; no mechanized proof of
+Fugue's non-interleaving was found (section 13, rows 12 to 14).
+
+**Not provided** (follow-ups): an order-statistic tree over a slab with
+`u32` links, for positions and inserts in `O(log n)`; the FugueMax order;
+a run-length wire format; tombstone reclamation under causal stability;
+rich-text marks; a move operation; a JSON document type.
+
+## 7. Deltas
+
+Every mutator has a delta: a small state whose join with the pre-state is
+the mutator's result, and which another replica can join instead of the
+full state (Almeida et al. 2018, sections 3 and 4). For the counters,
+registers, and sorted sets the delta is a single entry and its application
+is an existing operation (`gcounter_apply_delta`, `lww_merge`, `gset_add`,
+`lwwset_add`, `lwwset_remove`). For the dot store the `_delta` mutators
+return a `Delta`: the new entry, if any, and the entries the mutator
+removed, written to a buffer of the caller's. It denotes the state whose
+entries are the new entry and whose context is the dots of the new and the
+removed entries. `dots_apply_delta` joins it into a state in place, in
+`O((1 + removed) log n)` comparisons plus the element moves. The delta of
+a remove of the add-wins set has no new entry; the delta of a remove of
+the remove-wins set (`rwset_remove_delta`) has one, the remove event. The
+delta of a map key removal (`ormap_remove_delta`) has no new entry and
+lists every entry of the key it cleared; the delta of a counter increment
+(`ormap_counter_inc_delta`) is the new entry and the actor's one replaced
+entry.
+
+The sequence's deltas are the node an insert created
+(`seq_apply_insert`) and the id a delete marked (`seq_apply_delete`); both
+are idempotent, and a delta whose node, parent or right origin has not
+arrived is refused with `Invalid` and delivered again later (section 6.1).
+
+Deltas may be delivered in any order and any number of times. A delta that
+arrives before its causal predecessors leaves its dots in the cloud until
+the gap closes (for the sequence, it is refused until they arrive). A replica that may have lost deltas recovers with a
+full-state `dots_merge` (anti-entropy).
+
+## 8. Security
+
+A merge accepts any state of the right shape: convergence is a property of
+the lattice, not a statement about who may write. A faulty or malicious
+replica that can submit states can therefore
+
+- inflate a counter to any value, including one whose sum saturates;
+- write a bounded counter's row for another actor, creating rights from
+  nothing or spending that actor's;
+- write under another actor's index, or forge dots for another actor, which
+  cancels that actor's future events with those dots at replicas that
+  merge the forgery;
+- claim a context that covers entries it never saw, removing them
+  everywhere;
+- stamp an LWW write or an element with the maximum timestamp, after which
+  no honest write wins, or drag a hybrid logical clock to its maximum, after
+  which `hlc_now` reports `Overflow` forever;
+- insert sequence nodes under another actor's ids, delete any element, or
+  submit nodes whose parent links form a cycle.
+
+What the library checks:
+
+- shapes: vector lengths, sizes against storage, PN parity;
+- actor range on every mutation and on every delta dot;
+- overflow of words, sequence numbers and clocks;
+- on request, structure: `gset_valid`, `lwwset_valid`, `dots_valid`
+  (strict order, real dots within the context, a compact context), and
+  `seq_valid` (strict order, real dots within the vector, well-formed
+  nodes whose parent and right origin are present). `seq_valid` does not
+  walk the tree; a cycle of parent links is refused by `seq_index`
+  (`Invalid`), which every reader of the order goes through.
+  `dots_merge` and `dots_apply_delta` assume valid inputs; on invalid input
+  they stay memory-safe — every access is bounds-checked and an
+  out-of-range access is a trap, never undefined behavior — but the result
+  is unspecified. Validate first.
+
+What the caller must do:
+
+- authenticate the sender of every state and delta, and reject entries
+  under an actor index the sender does not own (per-actor signatures or
+  MACs over deltas, or a transport that binds a peer to its index);
+- bound timestamps against the local clock before merging LWW state
+  (`hlc_recv` does not), and treat a clock near its maximum as an incident;
+- treat `Full` as back-pressure, not as a reason to truncate a state.
+
+None of the operations is constant-time; element values, counts, and
+timestamps influence timing.
+
+## 9. Verification
+
+Tests: `compiler/e2e_stdlib_crdt_test.go`, `…_basic_test.go`,
+`…_bcounter_test.go`, `…_rwset_test.go`, `…_ormap_test.go`, `…_seq_test.go`, `…_unit_test.go` run every operation of generated traces over 3 to 5
+replicas — random merge orders, late, duplicated and reordered deltas,
+capacity limits — against Go models with the textbook semantics, comparing
+the whole state after each operation; `examples/crdt/crdt_test.oak` holds
+the choice-tape properties and a gossip simulation over a lossy network.
+`compiler/lean_crdt_faithful_test.go` runs the Lean extraction and the
+compiled package on one generated corpus — the sorted merges, the dot
+store and the sequence included — and compares the output line for line.
+
+The sequence (`TestE2EStdlibCrdtSeq`) is compared with a Go model of Fugue
+written from the paper: a set of nodes, children lists rebuilt and sorted
+for every answer, and the recursive traversal. The model keeps no index,
+no depths and no sorted array. Ten generated traces (roomy, tight and
+delta-only "gossip" traces over 3 to 5 replicas, and one of 3,200
+operations whose documents span several index blocks) compare the node
+array, the vector, the order and the visible values after every
+operation, and the driver asserts after every operation that the
+incrementally maintained index equals a rebuild, word for word. The model
+also checks, state by state, that every element lies between the
+neighbors it was inserted between. Scripted traces with written-out
+answers cover the interleaving examples of the papers (forward and
+backward runs, the multi-replica backward case, Fugue's figures 6 and 7,
+and figures 2 and 4 of Kleppmann et al. 2019), idempotent and commuting
+deletes, deltas refused before their origins, and every error path with a
+comparison of the whole state before and after. `PropertyCrdtSeq`
+(`examples/crdt`) checks the merge laws, the two delivery routes and the
+index on tape-built states.
+
+Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
+
+1. **Abstract, for every type**: `Semilattice.converges` — replicas that
+   apply the same set of updates in any order with any duplication are
+   equal — for any commutative, associative, idempotent merge.
+2. **Over the extraction of the Oak source** (`CrdtExtracted.lean`):
+   `vv_merge` (the G-Counter and PN-Counter merge) computes the pointwise
+   maximum and refines `Oak.CausalFrontier.join`; `gcounter_inc`,
+   `vv_sum`, `gcounter_apply_delta`, `pn_difference`; the LWW order and
+   merge; the max and min registers; the hybrid logical clock; and the
+   failure frames of `gset_merge`, `lwwset_merge`, `dots_merge`,
+   `bcounter_inc`, `bcounter_dec` and `bcounter_transfer`.
+3. **Hand models**: the G-Set, 2P-Set and LWW-Element-Set lattices; the
+   canonical sorted and compact layouts; the dot store with add-wins,
+   removal of observed dots only, the multi-value register's maximal
+   antichain, and the delta laws. The two-pointer loops of
+   `gset_merge`, `lwwset_merge`, `dots_merge`, the context compaction and
+   `dots_apply_delta` are related to these models by the differential
+   tests (compiled package against the Go model of these definitions) and
+   the faithfulness test (extraction against compiled package), not by a
+   theorem. The remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
+   store over keys `(element, polarity)`, an abstract model that does not
+   mention the `2e + polarity` packing: add and remove are `assign` and
+   so equal the join with their delta (`rwAdd_eq_join_delta`,
+   `rwRemove_eq_join_delta`); a concurrent add and remove from one state
+   merge, in either order, to a state without the element (`remove_wins`);
+   an add that has observed the remove restores the element and keeps it
+   after merging with the remover again (`add_after_remove_restores`);
+   other elements are untouched (`rwAdd_frame`, `rwRemove_frame`,
+   `concurrent_frame`); convergence is `DotStore.lattice`'s
+   (`rw_converges`). The observed-remove map (`CrdtMapLaws.lean`), all of
+   it at the level of an abstract model that does not mention the 32-bit
+   packing or the range searches. Generic composition: a map as a function
+   from keys into a semilattice, merged key by key, is a semilattice
+   whenever the value type is (`Semilattice.map_lattice`, by
+   `Semilattice.pi`). The map itself is the dot store over keys `(map key,
+   embedded value)` (namespace `OrMap`): its join seen key by key is the
+   join of the per-key stores under the shared context (`slice_join`);
+   key removal is `clear` and put is `assign`, each equal to the join with
+   its delta (`remove_eq_join_delta`, `put_eq_join_delta`); a put and a
+   removal of one key from one valid state merge, in either order, to a
+   state where the key is present with exactly the new entry
+   (`update_wins`; `update_survives` for any `assign` under the key,
+   `set_update_wins` for the set-valued map); a removal cancels exactly
+   the entries it observed (`remove_observed_only`); other keys are
+   untouched (`put_frame`, `remove_frame`, `concurrent_frame`); for the
+   counter-valued map the value after the merge of a concurrent increment
+   and removal is the count of the incrementer's new entry
+   (`counter_update_wins`) and the value after a removal is zero
+   (`counter_remove_value`); convergence is `DotStore.lattice`'s
+   (`OrMap.converges`). The bounded counter (`CrdtBoundedLaws.lean`, namespace
+   `Bounded`): the pointwise maximum is a semilattice, the mutators are
+   inflationary, and the invariant `Valid` (no actor has spent more than
+   it holds) holds initially, is preserved by increment, by decrement and
+   transfer under their guards, and by the merge of two valid states that
+   are row-consistent, and implies `value >= 0` (`valid_value`). That
+   replicas' states are row-consistent is the single-writer discipline,
+   checked by TLC on bounded instances (section 10), not proved. The
+   sequence (`CrdtSeqLaws.lean`, namespace `Seq`), as a set of nodes with
+   a set of deletions, a node standing for its whole immutable record:
+   the join is a semilattice (`Seq.lattice`, so `Seq.converges`, and
+   `Seq.read_converges` for any function of the state); insert and delete
+   are joins with their deltas and inflationary (`insert_inflationary`,
+   `delete_inflationary`); a delete is idempotent (`delete_idem`),
+   commutes with every join (`delete_join`, `delete_join_right`), with
+   other deletes and with inserts (`delete_comm`, `delete_insert_comm`),
+   and a deleted element is never visible again (`deleted_stays`); the
+   mutators keep "deleted nodes are held" (`join_wf`, `insert_wf`,
+   `delete_wf`) and closure under the origins a node needs (`join_closed`,
+   `insert_closed`, `delete_closed`); and two node arrays strictly
+   increasing by id that represent one state are equal
+   (`layout_canonical`, by `Sorted.ext`). Over the extraction: a failed
+   `seq_merge` leaves the destination nodes and vector unchanged
+   (`seq_merge_failure_frame`).
+
+Not proved: the refinement of the sorted merge loops and of the in-place
+mutators to the models; the remove-wins set's key packing, range search
+and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
+replace of `ormap_counter_inc` against its model, an increment's effect on
+the counter value at one replica, and that the model's value relation
+`CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
+sums; the bounded counter's sums and guards (`bcounter_local`,
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — and the sequence's index (the depth columns, the block counts, the slot search of `seq_apply_insert`, `seq_index`) and in-place mutators against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+frontiers).
+
+## 10. The replication protocols, model-checked
+
+The Lean laws are about the algebra. They do not exercise a protocol:
+replicas, a network that loses, duplicates, reorders and delays, delta
+buffers and acknowledgements. Those are specified in TLA+ under
+`spec/tla/crdt/` and checked with TLC and Apalache. The Oak protocol
+declarations of [112-protocols.md](112-protocols.md) were not used: a
+protocol's data is a flat record of scalars, and these machines need
+per-replica vectors, sets of messages, and fairness, so the modules are
+hand-written and there is no projection to conform against.
+
+Division of labor, and its limits:
+
+- **Lean** proves the lattice laws for every input (section 9).
+- **TLC** checks, on bounded instances, that the protocols built on those
+  joins are safe and converge: every reachable state of the instance, and
+  the liveness property under the stated fairness.
+- **Apalache** checks inductive invariants (`Init => IndInv`,
+  `IndInv /\ Next => IndInv'`, `IndInv => Safety`), which covers every
+  reachable state of the instance without bounding the run length. Only
+  `CausalContext` and `Hlc` carry type annotations and inductive
+  invariants; the anti-entropy and delta modules are generic over operator
+  constants and were checked with TLC only.
+- **The Go and Oak tests** tie the compiled package to the same
+  definitions. Nothing in TLA+ is a statement about the compiled code.
+
+| Module | What it specifies | Safety | Liveness |
+| --- | --- | --- | --- |
+| `AntiEntropy` (generic over a join) | local delta-mutators, full-state messages in a set (free duplication and reordering), loss | `NoInvention` (a state is exactly the join of the mutations delivered), `SEC` (equal delivered sets, equal states), `TypeProperty`, `Monotone` | `Converges` under weak fairness of delivery |
+| `AEGCounter`, `AEPNCounter` | counters | value equals increments (minus decrements) delivered | as above |
+| `AEBCounter` | bounded counter: increment, guarded decrement and transfer | value equals increments minus decrements delivered, `value >= 0`, and every local right `>= 0`, at every replica | as above (3 replicas with 3 operations: safety only) |
+| `AELww` | LWW register, Lamport stamps | the register is the maximum `(ts, actor, value)` delivered | as above |
+| `AEOrSet` (`TOrSet`) | add-wins set over dots and a context | an element is present exactly when a delivered add of it was not observed by any delivered event: add-wins and no resurrection | as above |
+| `AERwSet` | remove-wins set over the same dots and context; add and remove are both dotted events | an element is present exactly when a delivered add of it is unobserved by every delivered event and no delivered remove of it is: remove-wins, and a later add restores | as above (3 replicas with 3 operations: safety only) |
+| `AEMvReg` | multi-value register | the siblings are exactly the delivered writes no delivered write observed | as above |
+| `AESeq` | sequence (Fugue): nodes `[id, parent, side]` and deleted ids; inserts at every visible position, deletes of every visible element; the document order as the recursive traversal | every delivered element is in the order exactly once; the document is exactly the delivered elements no delivered delete names; every element lies after the neighbor it was inserted after and before the one it was inserted before (intention preservation); `NonInterleaving` (forward: the earliest element with a given left origin directly follows it) | as above (2 replicas with 4 operations and 3 replicas with 3: safety only) |
+| `AEOrMap` | observed-remove map with register values over the same dots and context; a put is a dotted event, a key removal is not | a key is present exactly when a delivered put of it is unobserved by every delivered put and removal, and its siblings are exactly those puts: observed-remove, update-wins, other keys untouched | as above (3 replicas with 3 operations: safety only) |
+| `DeltaReplication` (`DRGCounter`, `DROrSet`) | Almeida et al. 2018, Algorithm 2: buffer, sequence numbers, acks, garbage collection, crash of volatile state, full-state fallback | the three above, and `AckSound` (what was buffered below an acknowledged number has reached the acknowledger) | `Converges` under weak fairness of sending and strong fairness of receipt, G-Counter with one operation only |
+| `CausalContext` | vector plus cloud, compaction | `Exact` (covered dots are the observed dots), `CompactPreserves` | — |
+| `Hlc` | Kulkarni et al. 2014, figure 5, clocks within a skew | `BoundedDrift` (`l - pt <= Skew`), `CounterBounded`, `Dominates`, `Increases` | — |
+
+Correspondence of the three layers (the TLA+ joins are written clause for
+clause after the Lean definitions):
+
+| Oak | Lean | TLA+ |
+| --- | --- | --- |
+| `vv_merge`, `gcounter_merge` | `vvJoin`, `CausalFrontier.join` | `TGCounter!Join` |
+| `gcounter_inc` and its delta, `gcounter_apply_delta` | `singleton`, `gcounter_apply_delta_spec` | `TGCounter!Deltas` |
+| `pncounter_merge` | `pnLattice` | `AEPNCounter!Join` |
+| `bcounter_merge`, `bcounter_inc`, `bcounter_dec`, `bcounter_transfer` | `Bounded.lattice`, `inc`, `dec`, `transfer` | `AEBCounter!Join`, `Deltas` |
+| `bcounter_local`, `bcounter_value` | `Bounded.localRights`, `value`, `Valid` | `AEBCounter!Local`, `Value`, `Agrees` |
+| `lww_less`, `lww_merge` | `lwwLess`, `lwwJoin` | `AELww!Less`, `Join` |
+| `dots_merge` | `DotStore.join` | `TOrSet!Join` |
+| `awset_add_delta`, `awset_remove_delta` | `assignDelta`, `clearDelta` | `TOrSet!AddDelta`, `RemoveDelta` |
+| `rwset_add_delta`, `rwset_remove_delta` | `assignDelta` dropping both keys of the element (`rwAdd`, `rwRemove`) | `AERwSet!AddDelta`, `RemoveDelta` |
+| `rwset_contains` | `rwHas` | `AERwSet!Elements`, `Agrees` |
+| `ormap_put_delta`, `ormap_remove_delta` | `assignDelta`, `clearDelta` dropping the entries of the map key (`OrMap.put`, `OrMap.remove`) | `AEOrMap!PutDelta`, `RemoveDelta` |
+| `ormap_contains`, `ormap_range` | `OrMap.has`, `OrMap.slice` | `AEOrMap!Present`, `Agrees` |
+| `ormap_set_add_delta`, `ormap_counter_inc_delta`, `ormap_counter_value` | `OrMap.setAdd`, `OrMap.counterInc`, `OrMap.CounterValue` | — (not modeled) |
+| `mvreg_write_delta` | `assignDelta` dropping everything, `register_write` | `AEMvReg!Deltas` |
+| `seq_merge` | `Seq.lattice` | `AESeq!Join` |
+| `seq_insert`, `seq_delete` and their deltas | `Seq.insert`, `Seq.delete` | `AESeq!InsertDelta`, `DeleteDelta` |
+| `seq_index`, `seq_read` (the document order) | — (not modeled) | `AESeq!Order`, `Visible`, `Agrees`, `NonInterleaving` |
+| `ctx_add`, `ctx_compact` | `Context`, `compact_ext` | `CausalContext!Observe`, `Compact` |
+| `hlc_now`, `hlc_recv` (packed word) | `hlc_now_spec`, `hlc_recv_dominates` | `Hlc!Send`, `Recv` (the pair) |
+
+TLC 1.8.0 (the jar pinned in `experiments/verification-poc/tools.lock.json`),
+`spec/tla/crdt/check.sh`, on the machine of the benchmark section, under
+load:
+
+| Module | Constants | Checked | Result | Distinct states | Time |
+| --- | --- | --- | --- | --- | --- |
+| AEGCounter | Replicas = {1, 2},MaxOps = 3 | NoInvention SEC TypeProperty Monotone Converges | ok | 2002 | 2s |
+| AEPNCounter | Replicas = {1, 2},MaxOps = 3 | NoInvention SEC TypeProperty Monotone Converges | ok | 15266 | 5s |
+| AEBCounter | Replicas = {1, 2},MaxOps = 3 | NoInvention SEC TypeProperty Monotone Converges | ok | 6130 | 3s |
+| AELww | Replicas = {1, 2},MaxOps = 3,Values = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 20770 | 4s |
+| AEOrSet | Replicas = {1, 2},MaxOps = 3,Elems = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 16798 | 5s |
+| AERwSet | Replicas = {1, 2},MaxOps = 3,Elems = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 23330 | 4s |
+| AEOrMap | Replicas = {1, 2},MaxOps = 3,Keys = {1},Values = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 63134 | 22s |
+| AEMvReg | Replicas = {1, 2},MaxOps = 3,Values = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 23330 | 5s |
+| AESeq | Replicas = {1, 2},MaxOps = 3 | NoInvention SEC TypeProperty NonInterleaving Monotone Converges | ok | 13218 | 6s |
+| CausalContext | Actors = {1, 2},MaxSeq = 4 | TypeOK Exact Disjoint CompactPreserves | ok | 961 | 1s |
+| Hlc | Nodes = {1, 2},MaxPt = 3,Skew = 1,MaxEvents = 5 | TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane Increases | ok | 61588 | 4s |
+| DRGCounter | Replicas = {1, 2},MaxOps = 1 | NoInvention SEC TypeProperty AckSound Monotone Converges | ok | 521 | 4s |
+| AEGCounter | Replicas = {1, 2, 3},MaxOps = 3 | NoInvention SEC TypeProperty Monotone Converges | ok | 87482 | 31s |
+| AEPNCounter | Replicas = {1, 2, 3},MaxOps = 2 | NoInvention SEC TypeProperty Monotone Converges | ok | 6530 | 6s |
+| AEBCounter | Replicas = {1, 2, 3},MaxOps = 2 | NoInvention SEC TypeProperty Monotone Converges | ok | 2306 | 1s |
+| AEBCounter | Replicas = {1, 2, 3},MaxOps = 3 | NoInvention SEC TypeProperty Monotone | ok | 193538 | 27s |
+| AELww | Replicas = {1, 2, 3},MaxOps = 2,Values = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 7682 | 8s |
+| AEOrSet | Replicas = {1, 2, 3},MaxOps = 3,Elems = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 638918 | 335s |
+| AEOrSet | Replicas = {1, 2},MaxOps = 3,Elems = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 115962 | 23s |
+| AERwSet | Replicas = {1, 2, 3},MaxOps = 2,Elems = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 7682 | 2s |
+| AERwSet | Replicas = {1, 2, 3},MaxOps = 3,Elems = {1} | NoInvention SEC TypeProperty Monotone | ok | 1032194 | 68s |
+| AEOrMap | Replicas = {1, 2},MaxOps = 3,Keys = {1, 2},Values = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 115962 | 56s |
+| AEOrMap | Replicas = {1, 2, 3},MaxOps = 2,Keys = {1, 2},Values = {1} | NoInvention SEC TypeProperty Monotone Converges | ok | 19034 | 9s |
+| AEOrMap | Replicas = {1, 2, 3},MaxOps = 3,Keys = {1},Values = {1} | NoInvention SEC TypeProperty Monotone | ok | 638918 | 92s |
+| AEMvReg | Replicas = {1, 2, 3},MaxOps = 2,Values = {1, 2} | NoInvention SEC TypeProperty Monotone Converges | ok | 7682 | 3s |
+| AESeq | Replicas = {1, 2},MaxOps = 4 | NoInvention SEC TypeProperty NonInterleaving Monotone | ok | 724098 | 77s |
+| AESeq | Replicas = {1, 2, 3},MaxOps = 2 | NoInvention SEC TypeProperty NonInterleaving Monotone Converges | ok | 2786 | 3s |
+| AESeq | Replicas = {1, 2, 3},MaxOps = 3 | NoInvention SEC TypeProperty NonInterleaving Monotone | ok | 327650 | 31s |
+| Hlc | Nodes = {1, 2, 3},MaxPt = 2,Skew = 1,MaxEvents = 4 | TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane Increases | ok | 35564 | 2s |
+| DRGCounter | Replicas = {1, 2},MaxOps = 2 | NoInvention SEC TypeProperty AckSound Monotone | ok | 670017 | 33s |
+| DROrSet | Replicas = {1, 2},MaxOps = 2,Elems = {1} | NoInvention SEC TypeProperty AckSound Monotone | ok | 1016273 | 65s |
+
+Apalache 0.47.2 (`check_apalache.sh`): for `CausalContext` (2 actors and 4
+sequence numbers; 3 actors and 3) and `Hlc` (2 nodes, physical time to 4,
+skew 1, 6 events; 3 nodes, time to 3, skew 2, 5 events), all three
+obligations hold in each configuration.
+
+Mutation test (`check_mutations.sh`): TLC finds a violation for a counter
+merged by sum, a bounded counter decremented without checking the local
+rights, a remove that kills concurrent adds (remove-wins tombstone),
+an OR-Set delta without its context, a remove-wins add that does not
+cover the removes it observed, a remove-wins membership that ignores
+remove entries, a map key removal that covers updates it has not observed
+(remove-wins on keys), an LWW join without the tie-break, a
+register write that forgets what it observed, a sequence insert that is
+always a right child of its left neighbor (a naive RGA-style rule: the
+element is no longer between its neighbors), a sequence ordered by dense
+identifiers compared by sequence number before actor, without the tree
+(two concurrent runs interleave; caught by `NonInterleaving` alone), a delta-interval sent without
+the contiguity check, and a full-state fallback taken only on an empty
+buffer. One seeded bug survives, and is reported rather than hidden:
+collecting an unacknowledged delta does not break safety in Algorithm 2,
+because the fallback then sends the full state; it costs bandwidth, not
+correctness, and is caught as soon as the fallback is weakened too.
+
+A note on the delta format: the package's deltas carry their context as an
+exact set of dots (a cloud), not as a version vector, so joining a
+non-contiguous delta is safe at the level of the lattice. The contiguity
+condition of Algorithm 2 protects the acknowledgement protocol (`AckSound`),
+which is what the mutation shows.
+
+## 11. Memory
+
+| Type | State | Grows with | Never reclaimed |
+| --- | --- | --- | --- |
+| G-Counter, version vector | 8 bytes per actor | actors | — |
+| PN-Counter | 16 bytes per actor | actors | — |
+| Bounded counter | `8 * (n*n + n)` bytes for `n` actors | actors, quadratically | — |
+| LWW-Register | 24 bytes | — | — |
+| G-Set | 8 bytes per element | elements ever added | everything (grow-only) |
+| 2P-Set | 8 bytes per element added plus 8 per element removed | elements ever added | tombstones |
+| LWW-Element-Set | 24 bytes per element ever touched | elements ever touched | removed elements keep their record |
+| OR-Set | 16 bytes per entry, 8 per actor, 8 per cloud dot | live elements; at most one entry per actor per element | nothing: a removal frees its entries |
+| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element | one entry per element ever touched: a removal is an entry |
+| MV-Register | 16 bytes per sibling (at most one per actor), 8 per actor | concurrent writers | nothing |
+| OR-Map | 16 bytes per entry, 8 per actor, 8 per cloud dot, for the whole map (one shared context) | live keys times: concurrent writers (register), live elements times concurrent adders (set), contributing actors (counter); at most one entry per actor per key, or per key and element | nothing: a key removal frees the key's entries |
+| Sequence | 40 bytes per node, 8 per actor; derived, not state: an index of 16 bytes per node of capacity plus 8, and 24 bytes per node of scratch during a rebuild | elements ever inserted | every node: a deleted element keeps its 40 bytes (tombstone) |
+
+The observed-remove set keeps no tombstones: a removed element costs
+nothing, where a tombstone OR-Set (Shapiro et al. 2011, specification 15)
+keeps every removed dot forever. Its metadata over a `u64` payload is one
+dot, 8 bytes per entry (1:1), plus the vector. The context does not grow
+with operations: contiguous dots are folded into the vector, and the cloud
+holds only dots that arrived out of order, emptying when the gap closes.
+The roomy traces of `TestE2EStdlibCrdtDots` churn adds and removes over 7
+elements for 500 operations in a store of `elements * actors + 2` entries
+and assert that no operation reports `Full`; that is the bounded-growth
+check. A delta is one entry plus the entries it replaced (16 bytes each),
+against the whole state for a full merge.
+
+The remove-wins set pays for its policy: a remove is recorded as an entry
+under its own dot, so that it can defeat adds it has not observed. A
+removed element therefore holds 16 bytes, where it holds nothing in the
+add-wins set, until a later add replaces the remove; an element is never
+below one entry once touched, and the store is bounded by `elements ever
+touched * actors`, not by the live elements (the roomy traces of
+`TestE2EStdlibCrdtRWSet` assert that bound the same way). There is no
+operation that forgets an element.
+
+The observed-remove map keeps no per-key context and no per-key tombstone:
+a removed key holds nothing, and the one context is the map's. Its
+metadata is the dot of each entry, as for the add-wins set; the map key
+costs no extra word because it shares the entry's key with the embedded
+value, which is why both are 32 bits. A register-valued or counter-valued
+key holds at most one entry per actor, a set-valued key at most one per
+actor and element (the roomy traces of `TestE2EStdlibCrdtORMap`, over
+three keys and three elements, run in `9 * actors + 2` entries without a
+`Full`).
+
+The sequence pays 32 bytes of metadata per 8-byte element (the id, the
+parent, the right origin and the flags), 4:1, for every element ever
+inserted: a document that was typed and then deleted still holds all of
+its nodes. That is the price of keeping one fixed-size record per element
+in canonical order with no reclamation; a run-length wire format and
+tombstone reclamation are the two follow-ups that address it (section
+6.1). The index adds 16 bytes per node of capacity and is derived: it can
+be dropped and rebuilt.
+
+A merge reads each source once, in order, and writes the destination once,
+in order: three sequential streams, 16 bytes per entry, so eight entries
+per 128-byte cache line on the benchmark machine (40 bytes per node and
+three nodes per line for the sequence).
+
+## 12. Threads
+
+Replication concurrency — updates at different replicas — is the subject of
+this chapter. Thread concurrency within one process is not: the package has
+no atomics and no locks. The contract for every type: a state has one
+writer at a time; readers may share it only while nobody writes; a merge
+reads its sources and writes its destination, which must be distinct
+storage. The lock-free pattern the types make possible — one replica per
+thread, each thread mutating only its own state, a reader merging
+periodically — follows from that contract and is not packaged or
+stress-tested here.
+
+## 13. Design sources and what we took
+
+| # | Source (exact citation) | The idea | Status | One-line reason |
+|---|---|---|---|---|
+| 1 | Balegas, Serra, Duarte, Ferreira, Rodrigues, Preguiça, Shapiro, Najafzadeh. "Extending Eventually Consistent Cloud Databases for Enforcing Numeric Invariants." arXiv:1503.09052 (2015), §III, Fig. 2. (Lead cites SRDS 2015; venue not confirmed at source, and the arXiv title differs from the lead's wording.) | Bounded Counter: rights matrix R[n][n], used vector U[n], constant K; pointwise-max merge; local-rights precondition | **Adopted** | Fixed-size dense state, trivially canonical, lattice is pointwise max (reuses G-Counter proofs) |
+| 2 | O'Neil. "The Escrow Transactional Method." ACM TODS 11(4):405–430, 1986. (Abstract read in full text PDF; body not studied.) | Escrow: reserve a share of an aggregate so updates commit without blocking | Not adopted (background) | Transactional/locking setting; Balegas et al. is the CRDT form of it |
+| 3 | Almeida, Baquero. "Scalable Eventually Consistent Counters over Unreliable Networks." arXiv:1307.3207 (2013), abstract. | Handoff Counters: avoid per-actor identity growth by handing counts between tiers | Not adopted | Solves identity explosion, not numeric invariants; protocol state is not a fixed-size array |
+| 4 | Weidner, Almeida. "An Oblivious Observed-Reset Embeddable Replicated Counter." PaPoC '22, doi:10.1145/3517209.3524084, abstract and §1. | Embedded counters: state-based designs give reset-wins and lose increments; op-based ones need causal stability; this one is op-based with FIFO delivery | Follow-up | Op-based with FIFO delivery; our library is state/delta-based. Documents why an embedded counter is hard |
+| 5 | Almeida, Shoker, Baquero. "Delta State Replicated Data Types." arXiv:1603.01529 (JPDC, doi:10.1016/j.jpdc.2017.08.003), §7.2, Fig. 11–12. | Dot stores (DotSet, DotFun, DotMap) and the Causal⟨T⟩ join | **Adopted** (already the library's basis) | Exact join used for additions 2 and 3 |
+| 6 | Same paper, Fig. 16. | Remove-wins set: Causal⟨DotMap⟨E, DotMap⟨B, DotSet⟩⟩⟩ (named "RWSet" in the paper, not "RWORSet") | **Adopted** | Same join as add-wins; only a polarity bit is added |
+| 7 | Same paper, Fig. 17 and surrounding text. | ORMap⟨K, Causal⟨V⟩⟩ = Causal⟨DotMap⟨K, V⟩⟩ with one shared causal context that is never reset | **Adopted** | Only sound way to get remove + re-create without per-key tombstones |
+| 8 | Baquero. delta-enabled-crdts, file `delta-crdts.cc`, branch `master` (classes `rworset`, `bcounter`, `ccounter`, `ormap`). github.com/CBaquero/delta-enabled-crdts | `rworset` is one flat `dotkernel<pair<E,bool>,K>` (dot → (element, polarity)); `bcounter` = `pncounter` + grow-only map (from,to)→amount; `ccounter` = dot → accumulated value | **Adopted** (flat layout for RW set); noted (sparse bcounter) | Shows the nested DotMap flattens onto the existing sorted (key, dot) store |
+| 9 | Basho. riak_dt, `src/riak_dt_map.erl`, branch `develop`, module doc comment. | "Observed-Remove-Reset-Remove": concurrent field remove + update keeps the field with only the concurrent update; embedded counter anomaly | **Adopted** (rule and documented anomaly) | Matches the DotMap join; tells us what to document for counters |
+| 10 | Bieniusa, Zawirski, Preguiça, Shapiro, Baquero, Balegas, Duarte. "An Optimized Conflict-free Replicated Set." INRIA RR-8083, arXiv:1210.3368 (2012), §4, Fig. 3. | OptORSet: triples (e, c, r) plus version vector, no tombstones | Already in library; **not a remove-wins source** | The report is add-wins only; "remove wins" appears only as a named policy option |
+| 11 | Baquero, Almeida, Shoker. "Pure Operation-Based Replicated Data Types." arXiv:1710.04469 (2017), §5.2, §8.2.2, Fig. 17–19. | RWSet over a PO-Log; compaction via causal stability | Not adopted | Requires Tagged Causal Stable Broadcast and a stability oracle; removes stay in the log until stable |
+| 12 | Weidner, Kleppmann. "The Art of the Fugue: Minimizing Interleaving in Collaborative Text Editing." IEEE TPDS 36(11):2425–2437, 2025, doi:10.1109/TPDS.2025.3611880; arXiv:2305.00583v3, §4, Algorithm 1, Theorem 1. | Fugue: tree with left/right children; insert as right child of left origin, else left child of right origin | **Adopted** | Fixed-size node (id, parent, side); order is a function of the node set; strong list spec proven on paper |
+| 13 | Same paper, §5.2–5.5, Definition 4, Lemma 5, Definition 6, Theorems 9–10. | FugueMax: right-side siblings ordered by reverse order of right origins, then ID; maximal non-interleaving, unique order | Follow-up | Needs a list-order comparison of right origins at integrate time; paper itself judges Fugue's simplicity to outweigh it |
+| 14 | Kleppmann, Gomes, Mulligan, Beresford. "Interleaving anomalies in collaborative text editors." PaPoC 2019, §2–3, Fig. 2–5. | Concrete interleaving traces for Logoot/LSEQ and the lesser RGA anomaly | **Adopted as regression traces only** | Fugue §3.2 and Appendix A.3 show its definition is unsatisfiable and its RGA fix does not converge |
+| 15 | Gentle, Kleppmann. "Collaborative Text Editing with Eg-walker: Better, Faster, Smaller." EuroSys '25, doi:10.1145/3689031.3696076; arXiv:2409.14252, §3.1–3.8. | Keep only text in steady state; replay the event graph through a transient CRDT; critical versions; order-statistic B-trees; columnar event storage | Not adopted (core); ideas noted | Needs the full event graph and transient B-trees of unbounded size; worst case replays everything |
+| 16 | Yjs. `INTERNALS.md`, branch `main`. github.com/yjs/yjs | One `Item` per run of consecutive same-client inserts, split on interruption; `origin` + `originRight`; struct store per client; 80-entry position cache; deletes as a state-based set | Follow-up (runs, position cache) | Run splitting makes in-memory layout history-dependent; see Decision 4 |
+| 17 | Nicolaescu, Jahns, Derntl, Klamma. "Near Real-Time Peer-to-Peer Shared Editing on Extensible Data Types." GROUP '16, pp. 39–49, doi:10.1145/2957276.2957310. (**Abstract only.**) | YATA | Not adopted | Yjs shows multi-replica backward interleaving (Fugue A.1.9); the paper's pseudocode is reported incorrect (row 31) |
+| 18 | Roh, Jeon, Kim, Lee. "Replicated abstract data types: Building blocks for collaborative applications." JPDC 71(3):354–368, 2011. (**Not accessed**; behavior taken from Fugue A.1.8 and row 14.) | RGA | Not adopted | Backward interleaving (trace in Decision 4) |
+| 19 | Briot, Urso, Shapiro. "High Responsiveness for Group Editing CRDTs." GROUP '16, doi:10.1145/2957276.2957300, HAL hal-01343941, §3. | Weighted (subtree-size) identifier tree for index↔id lookup; block-wise variants | Follow-up | A derived, non-canonical position index is the right place for this |
+| 20 | Weiss, Urso, Molli. "Logoot." ICDCS 2009 (inria-00432368); Nédelec, Molli, Mostefaoui, Desmontils. "LSEQ." DocEng 2013 (hal-00921633); Preguiça, Marquès, Shapiro, Leția. "A commutative replicated data type for cooperative editing" (Treedoc). ICDCS 2009 (inria-00445975). (Titles and venues verified; behavior per Fugue §2.2 and row 14.) | Dense, totally ordered position identifiers; no tombstones | Not adopted | Character-level interleaving; identifiers are variable-length, which breaks fixed-size slab records |
+| 21 | Mechaoui, Imine. "ESBT: A Scalable and Deterministic Sequence CRDT for Distributed Collaborative Editing." arXiv:2607.28101 (2026), abstract. | Stern–Brocot identifiers with bounded growth plus a red-black tree | Not adopted | Dense-identifier family, evaluated against Logoot/LSEQ; text does not discuss non-interleaving (the word occurs only as "interleaved insertions" workload) |
+| 22 | Gentle. diamond-types, `README.md` and `INTERNALS.md`, branch `master`; and "5000x faster CRDTs: An Adventure in Optimization," josephg.com, 31 Jul 2021. | RLE spans; local u32 "order" per (agent, seq); count-indexed B-tree ("range tree") with 32-entry leaves; content kept separately; frontier | Follow-up (index); **adopted** (u32 local numbering, content separate from structure) | Fits u32 slab links; the tree itself is a derived cache |
+| 23 | Gentle. jumprope-rs, `README.md`, branch `master`. | Skip list whose leaves are gap buffers | Not adopted | Text storage belongs to the caller; structure only in our library |
+| 24 | Loro. `README.md` (branch `main`) and blog source `pages/blog/v1.0.mdx` in loro-dev/loro-docs. | Text/list CRDT "based on the Fugue algorithm"; architecture "inspired by Eg-walker" but "differs from the Eg-walker described in the paper" | Not adopted (corroborates row 12) | Production evidence for Fugue; no details usable for a bounded slab |
+| 25 | Litt, Lim, Kleppmann, van Hardenberg. "Peritext: A CRDT for Collaborative Rich Text Editing." PACMHCI (CSCW 2022); web version at inkandswitch.com/peritext. | Marks anchored before/after characters, op-based, built on RGA/Causal Trees | Not adopted | Rich text is out of scope; anchor idea only needs stable element ids, which Fugue provides |
+| 26 | Automerge contributors. "Automerge binary format specification," automerge.org/automerge-binary-format-spec (sections Chunks, Column Specification, Run Length Encoding, Delta/Boolean Column, Ordering of operations). | Columnar chunks: uLEB/LEB128, RLE, delta+RLE, alternating-run booleans, sorted actor table, sorted column specs | **Adopted** (encodings, sorted tables) | Streamable over a caller buffer; see section 3 for what to change |
+| 27 | Automerge. "Introducing Automerge 2.0," automerge.org/blog/automerge-2 (Jan 2023). | Rust core; binary format gives ~30% overhead on the paper trace | Noted | Figures in section 4 |
+| 28 | Automerge. "Automerge 3.0," automerge.org/blog/automerge-3 (Jul 2025); `rust/hexane/README.md` and `rust/automerge/src/op_set2/op_set.rs`, branch `main` (crate version 0.12.0). | Use the compressed columnar form at runtime; hexane: splice into compressed columns in O(log n + affected bytes), per-slab sums in a B-tree | Follow-up | Same-format-at-rest-and-in-memory matches our "canonical bytes" goal; the editable-column machinery is heavy |
+| 29 | Kleppmann, Howard. "Byzantine Eventual Consistency and the Fundamental Limits of Peer-to-Peer Databases." arXiv:2012.00472 (2020), §5.2–5.3, Algorithms 1–2; Automerge `rust/automerge/src/sync.rs`, `sync/bloom.rs`, branch `main`. | Exchange heads; Bloom filter of changes since last shared heads; 10 bits/entry, 7 probes (~1% false positives) | Follow-up | Designed for hash DAGs of changes; our state is a version vector + dot cloud (section 3) |
+| 30 | Kleppmann, Beresford. "A Conflict-Free Replicated JSON Datatype." IEEE TPDS 28(10):2733–2746, 2017; arXiv:1608.03960. (Abstract and citation verified.) | JSON CRDT; source of the editing trace | Not adopted | Op-based nested document model; out of scope |
+| 31 | Kleppmann, Mulligan, Gomes, Beresford. "A highly-available move operation for replicated trees." (author PDF, martin.kleppmann.com/papers/move-op.pdf; the lead dates it 2021, venue not confirmed at source), §3, Fig. 4. Da, Kleppmann. "Extending JSON CRDTs with Move Operations." arXiv:2311.14007 (PaPoC 2024). | Move via timestamp-ordered log with undo/redo; cycle check; Isabelle/HOL proof | Not adopted | Needs an unbounded operation log; no move in the four additions |
+| 32 | Meyer. "Range-Based Set Reconciliation." arXiv:2212.13567v2 (2023), §1–2. | Recursively compare fingerprints of ranges of a sorted set | Follow-up | Works directly on a sorted array of (key, dot) with a monoid fingerprint; no extra structure |
+| 33 | Auvolat, Taïani. "Merkle Search Trees: Efficient State-Based CRDTs in Open Networks." SRDS 2019, doi:10.1109/SRDS.2019.00032, hal-02303490, §III. | Deterministic, probabilistically balanced Merkle tree with unique shape per item set | Not adopted | Needs content-addressed node storage |
+| 34 | DoltHub. "Prolly Trees," docs.dolthub.com/architecture/storage-engine/prolly-tree. | History-independent probabilistic B-tree with structural sharing | Not adopted | Same reason as row 33 |
+| 35 | Eppstein, Goodrich, Uyeda, Varghese. "What's the Difference? Efficient Set Reconciliation without Prior Context." SIGCOMM 2011, abstract. | Difference Digest (IBLT): one round, size proportional to the difference | Not adopted | Probabilistic decode failure; version-vector diff already gives exact deltas |
+| 36 | Gomes, Kleppmann, Mulligan, Beresford. "Verifying Strong Eventual Consistency in Distributed Systems." PACMPL 1(OOPSLA), article 109, 2017; arXiv:1707.01747, abstract. | Isabelle/HOL framework with network model; abstract convergence theorem; RGA, OR-Set, counter proofs | Follow-up (proof structure) | Model for an op-level proof of the sequence type |
+| 37 | Nair, Petri, Shapiro. "Proving the Safety of Highly-Available Distributed Objects." ESOP 2020, doi:10.1007/978-3-030-44914-8_20 (PMC7702238; **abstract and references read**). | Proof rules for invariants of state-based objects, per-operation; Boogie tool Soteria | Follow-up | Right shape for the bounded-counter invariant proof |
+| 38 | Liu, Parker, Redmond, Kuper, Hicks, Vazou. "Verifying Replicated Data Types with Typeclass Refinements in Liquid Haskell." OOPSLA 2020, doi:10.1145/3428284. (**Abstract only.**) | A typeclass whose laws imply convergence; instances proven | Follow-up | Same pattern as a Lean structure of lattice laws |
+| 39 | iasakura. lean-yjs, `README.md`, branch `main`; Yjs forum thread "Lean-yjs: formally proving the Yjs conflict resolution algorithms." | Lean 4 proof that Yjs integration converges under causal delivery (`YjsOperationNetwork_converge'`); found the YATA paper's pseudocode wrong (confirmed in the thread by the Yjs author) | Follow-up | Closest existing Lean 4 template for a sequence CRDT (order is total → convergence) |
+| 40 | Ramesh, Soundarapandian, Sivaramakrishnan. "Sal: Multi-modal Verification of Replicated Data Types." arXiv:2603.27202 (2026), abstract and §1. | Lean workflow for RA-linearizability of state-based CRDTs/MRDTs; 13 types; counterexamples via property testing | Follow-up | Uses SMT and other dependencies; we stay mathlib-free |
+| 41 | Städing Dominguez, Zakhour, Weisenburger, Salvaneschi. "Composing CRDTs: Convergent by Construction." OOPSLA 2026, doi:10.1145/3839478. (**Conference abstract only.**) | Five combinators for op-based CRDTs with convergence by construction, all in Lean 4 (Crdtlib) | Follow-up | Relevant to OR-Map composition proofs; op-based, not read in full |
+| 42 | automerge/automerge-perf, `README.md`, branch `master`; josephg/editing-traces, `sequential_traces/README.md`. | Character-level editing trace of a paper | **Adopted** (benchmark input) | CC BY 4.0; 259,778 edits; the common yardstick |
+| 43 | Jahns. crdt-benchmarks, `README.md`, branch `main`. github.com/dmonad/crdt-benchmarks | Benchmark B4 and published results | Noted | Figures in section 4 |
+
+---
+
+The full survey — the design decision for each planned addition, what
+Automerge's encoding and sync do today, the benchmark figures other
+projects publish (not measured here), and the access log saying which
+sources were read in full, in abstract only, or could not be fetched — is
+[docs/notes/crdt-research-2026-11.md](../notes/crdt-research-2026-11.md).
+The remove-wins set and the OR-Map it decides on are implemented (section
+6), the map with the embedded causal counter and its documented limit;
+the sequence type is implemented (section 6.1) as plain Fugue over dense
+arrays, with the slab, the order-statistic index, FugueMax and tombstone
+reclamation of Decision 4 left as follow-ups.
+

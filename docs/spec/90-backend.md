@@ -636,6 +636,18 @@ first record, union, global, or prototype that names them, and a type that
 first appears inside a function body fails closed with an `OAK_UNSUPPORTED`
 marker rather than emitting a typedef where C forbids one.
 
+A view `[]T` and a span `[*]T` are the structs `oak_view_<T>` and
+`oak_span_<T>`, where `<T>` is the element's C spelling under the same
+mangling, and every helper over one (`oak_view_index_<T>`,
+`oak_span_store_<T>`, `oak_view_subslice_<T>`) is named from that fragment
+and takes or returns the struct by that name. `v[lo:hi]` over a view or a
+span calls `oak_view_slice_<T>` or `oak_span_slice_<T>`: each operand is
+evaluated once, the helper traps unless `lo <= hi <= len`, and the result
+is the same struct, so the slice keeps its access mode
+(`50-borrowing.md` §7) whatever the element is: a scalar, a record or a
+tagged union of another package (`oak_slab__SlabSlot`), an atomic cell
+(`_Atomic u32`), a foreign pointer (`void *`).
+
 ## 13. Methods on ADT receivers
 
 A method `fn (h: Handle) merge(other: Handle)` on an ADT receiver lowers to

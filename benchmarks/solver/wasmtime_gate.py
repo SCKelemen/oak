@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import tempfile
 
@@ -40,7 +41,9 @@ def measure(engine, linker, module, frame, expected, argv, fuel, memory_limit, e
         except wasmtime.ExitTrap as error:
             if error.code:
                 raise
-        if output.read_bytes() != expected:
+        reply = output.read_bytes()
+        matches = reply == expected if isinstance(expected, bytes) else expected.fullmatch(reply)
+        if not matches:
             raise ValueError("solver output differs from the checked verdict or certificate")
         return {
             "fuel": fuel - store.get_fuel(),
@@ -48,6 +51,25 @@ def measure(engine, linker, module, frame, expected, argv, fuel, memory_limit, e
             "guest_memory_bytes": exports["memory"].data_len(store),
             "guest_memory_limit": memory_limit,
         }
+
+
+def counted_bytes(data):
+    size = (len(data) + 3) // 4
+    return [len(data), *struct.unpack(f"<{size}I", data.ljust(size * 4, b"\0"))]
+
+
+def repeated_utf8_frame():
+    # A run of one repeated byte is valid UTF-8 precisely for ASCII. Send
+    # only Oak source, with enumeration disabled and no serialized problem.
+    source = (
+        b"repeated: (x: u8): Bool { bytes: [32]u8 = [32]u8{"
+        + b", ".join([b"x"] * 32)
+        + b"}; is_valid_utf8(view(&bytes)) }\n"
+        + b"repeated_32: theorem (x: u8) { repeated(x) == (x <= u8(127)) }"
+    )
+    body = [0, 1, *counted_bytes(source), 0, *counted_bytes(b"repeated_32")]
+    words = [1, 1, 4096, len(body), *body]
+    return struct.pack(f"<{len(words)}I", *words)
 
 
 def main():
@@ -85,9 +107,20 @@ def main():
         frame.write_bytes(struct.pack(f"<{len(words)}I", *words))
         metrics = measure(
             engine, linker, module, frame, b"0 0 1 0 0\n", ["solver", "bdd"],
-            500_000, 24 << 20, env=[("OAK_SOLVER_VARIANT", "0")],
+            250_000, 24 << 20, env=[("OAK_SOLVER_VARIANT", "0")],
         )
         print(json.dumps({"case": "serialized-constant-true", **metrics}), flush=True)
+
+        frame = Path(temp) / "source-utf8.frame"
+        frame.write_bytes(repeated_utf8_frame())
+        # The proof must be affirmative, source-lowered and name its input.
+        # The exact positive BDD node count may change with simplification.
+        proof = re.compile(rb"0 0 [1-9][0-9]* 1 0 x\n")
+        metrics = measure(
+            engine, linker, module, frame, proof, ["solver", "bdd"],
+            115_000_000, 80 << 20, env=[("OAK_SOLVER_VARIANT", "0")],
+        )
+        print(json.dumps({"case": "source-utf8-repeated-byte", **metrics}), flush=True)
 
 
 if __name__ == "__main__":

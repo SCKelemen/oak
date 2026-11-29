@@ -42,18 +42,10 @@ const (
 // analyzeKernels checks every kernel in the specialized program.
 func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	var kernels []*ast.FunctionStatement
-	functions := map[string]*ast.FunctionStatement{}
-	var order []string
 	for _, stmt := range program.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil {
 			continue
-		}
-		if fn.Receiver == nil {
-			if _, seen := functions[fn.Name.Value]; !seen {
-				functions[fn.Name.Value] = fn
-				order = append(order, fn.Name.Value)
-			}
 		}
 		if fn.Kernel {
 			kernels = append(kernels, fn)
@@ -68,9 +60,10 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 	}
 	// Reach and effects come from the effect analysis' call facts, so the
 	// loop and effect rules are reported even when the emitter rejects.
+	functions, order := effectFunctions(program)
 	facts := map[string]*effectFacts{}
 	for _, name := range order {
-		facts[name] = collectEffectFacts(functions[name], functions)
+		facts[name] = collectEffectFacts(functions[name], functions, tc)
 	}
 	reach := map[string]string{} // function -> kernel that reaches it
 	for _, fn := range kernels {

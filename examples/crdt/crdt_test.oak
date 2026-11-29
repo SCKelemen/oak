@@ -1,0 +1,1314 @@
+// Property tests and a deterministic simulation for the standard library's
+// crdt package, run with `oak test examples/crdt`. Library packages resolve
+// through the module loader, so this directory is a module root (oak.mod).
+//
+// Properties of the crdt package (stdlib/crdt.oak, stdlib/crdt_dots.oak,
+// stdlib/crdt_seq.oak) on
+// states built from the choice tape: merge is commutative, associative and
+// idempotent, mutators are inflationary, queries are monotone, an add
+// concurrent with a remove wins in the add-wins set and loses in the
+// remove-wins set, an update of a map key concurrent with its removal
+// survives, replicas of a sequence read the same document and keep an
+// index equal to a rebuild, and applying deltas in any order with any
+// duplication reaches the state a full merge reaches. SimCrdtGossip runs
+// three replicas of an observed-remove set over a network that drops,
+// duplicates, delays and reorders deltas, and checks that anti-entropy
+// makes the replicas byte-equal.
+package main
+
+import("crdt")
+import(testing)
+
+same_words: (a: []u64, b: []u64): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i] == b[i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+same_dotted: (a: []crdt.Dotted, b: []crdt.Dotted): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i].key == b[i].key && a[i].dot == b[i].dot
+    i = i + u32(1)
+  }
+  ok
+}
+
+copy_words: (dst: [*]u64, doff: u32, src: []u64, soff: u32, n: u32): () {
+  i: u32 = 0
+  while i < n {
+    dst[doff + i] = src[soff + i]
+    i = i + u32(1)
+  }
+}
+
+copy_dotted: (dst: [*]crdt.Dotted, doff: u32, src: []crdt.Dotted, soff: u32, n: u32): () {
+  i: u32 = 0
+  while i < n {
+    dst[doff + i] = src[soff + i]
+    i = i + u32(1)
+  }
+}
+
+ok_u32: (r: Result[u32, crdt.Error], id: u32): u32 {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      u32(0)
+    }
+}
+
+ok_size: (r: Result[crdt.DotSize, crdt.Error], id: u32): crdt.DotSize {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.DotSize { count: u32(0), cloud: u32(0) }
+    }
+}
+
+// 9300 merge commutes, 9301 associates, 9302 is idempotent, 9303 the value
+// never decreases under merge, 9304 an increment is inflationary and adds
+// exactly its amount, 9305 applying the delta of an increment is merging
+// the single-entry state, 9306 the PN value is P minus N.
+PropertyCrdtCounters: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: [4]u64
+  b: [4]u64
+  c: [4]u64
+  i: u32 = 0
+  while i < u32(4) {
+    a[i] = u64(test_range(choices, data, u32(0), u32(1000)))
+    b[i] = u64(test_range(choices, data, u32(0), u32(1000)))
+    c[i] = u64(test_range(choices, data, u32(0), u32(1000)))
+    i = i + u32(1)
+  }
+  ab: [4]u64 = a
+  ba: [4]u64 = b
+  left: [4]u64 = a
+  right: [4]u64 = b
+  aa: [4]u64 = a
+  test_check(ok_u32(crdt.gcounter_merge(span(&ab), view(&b)), u32(9300)) == u32(4), u32(9300))
+  test_check(ok_u32(crdt.gcounter_merge(span(&ba), view(&a)), u32(9300)) == u32(4), u32(9300))
+  test_check(same_words(view(&ab), view(&ba)), u32(9300))
+  left = ab
+  test_check(ok_u32(crdt.gcounter_merge(span(&left), view(&c)), u32(9301)) == u32(4), u32(9301))
+  test_check(ok_u32(crdt.gcounter_merge(span(&right), view(&c)), u32(9301)) == u32(4), u32(9301))
+  bc: [4]u64 = right
+  right = a
+  test_check(ok_u32(crdt.gcounter_merge(span(&right), view(&bc)), u32(9301)) == u32(4), u32(9301))
+  test_check(same_words(view(&left), view(&right)), u32(9301))
+  test_check(ok_u32(crdt.gcounter_merge(span(&aa), view(&a)), u32(9302)) == u32(4), u32(9302))
+  test_check(same_words(view(&aa), view(&a)), u32(9302))
+  test_check(crdt.gcounter_value(view(&a)) <= crdt.gcounter_value(view(&ab)), u32(9303))
+  test_check(crdt.gcounter_value(view(&b)) <= crdt.gcounter_value(view(&ab)), u32(9303))
+  // Increment, then replicate it as a delta and as a full state.
+  actor: u32 = test_range(choices, data, u32(0), u32(3))
+  amount: u64 = u64(test_range(choices, data, u32(0), u32(500)))
+  before: u64 = crdt.gcounter_value(view(&a))
+  grown: [4]u64 = a
+  word: u64 = u64(0)
+  crdt.gcounter_inc(span(&grown), actor, amount) ?
+    | .Ok(w) => { word = w }
+    | .Err(e) => { testing_fail(u32(9304)) }
+  test_check(crdt.gcounter_value(view(&grown)) == before + amount && word == a[actor] + amount, u32(9304))
+  by_delta: [4]u64 = b
+  by_state: [4]u64 = b
+  crdt.gcounter_apply_delta(span(&by_delta), actor, word) ?
+    | .Ok(advanced) => { test_check(advanced == (b[actor] < word), u32(9305)) }
+    | .Err(e) => { testing_fail(u32(9305)) }
+  single: [4]u64
+  single[actor] = word
+  test_check(ok_u32(crdt.gcounter_merge(span(&by_state), view(&single)), u32(9305)) == u32(4), u32(9305))
+  test_check(same_words(view(&by_delta), view(&by_state)), u32(9305))
+  // PN-Counter: P in the first half, N in the second.
+  pn: [8]u64
+  i = u32(0)
+  while i < u32(4) {
+    pn[i] = a[i]
+    pn[u32(4) + i] = b[i]
+    i = i + u32(1)
+  }
+  crdt.pncounter_value(view(&pn)) ?
+    | .Ok(v) => { test_check_eq_i64(v, i64_bits_u64(crdt.gcounter_value(view(&a))) - i64_bits_u64(crdt.gcounter_value(view(&b))), u32(9306)) }
+    | .Err(e) => { testing_fail(u32(9306)) }
+}
+
+ok_u64: (r: Result[u64, crdt.Error], id: u32): u64 {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      u64(0)
+    }
+}
+
+is_insufficient: (e: crdt.Error): Bool {
+  e ?
+    | .ShapeMismatch => false
+    | .ActorOutOfRange => false
+    | .Overflow => false
+    | .Full => false
+    | .Invalid => false
+    | .Insufficient => true
+}
+
+insufficient: (r: Result[u64, crdt.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => is_insufficient(e)
+
+// The invariant of a bounded counter of three actors: the value and every
+// local right are defined (not negative), and the local rights add up to
+// the value.
+bounded_invariant: (state: []u64, id: u32): () {
+  total: u64 = ok_u64(crdt.bcounter_value(state), id)
+  rights: u64 = u64(0)
+  i: u32 = 0
+  while i < u32(3) {
+    rights = rights + ok_u64(crdt.bcounter_local(state, i), id)
+    i = i + u32(1)
+  }
+  test_check(rights == total, id)
+}
+
+// Three replicas, one actor each, of a bounded counter (12 words). 9360 an
+// increment creates exactly its amount of value and local rights, 9361 a
+// decrement or a transfer beyond the local rights is Insufficient and
+// changes nothing, 9362 a decrement within them consumes exactly its
+// amount, 9363 a transfer conserves the value and moves the rights, 9364
+// the invariant (value >= 0, local rights >= 0) holds after every operation
+// and merge, 9365 merge commutes, associates and is idempotent, 9366 the
+// merged state satisfies the invariant, 9367 applying the words of a state
+// as deltas is merging it.
+PropertyCrdtBoundedCounter: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  st: [36]u64
+  w: [12]u64
+  s: [12]u64
+  before: [12]u64
+  step: u32 = 0
+  while step < u32(24) {
+    r: u32 = test_range(choices, data, u32(0), u32(2))
+    other: u32 = (r + u32(1) + test_range(choices, data, u32(0), u32(1))) % u32(3)
+    kind: u32 = test_range(choices, data, u32(0), u32(3))
+    amount: u64 = u64(test_range(choices, data, u32(0), u32(20)))
+    copy_words(span(&w), u32(0), view(&st), r * u32(12), u32(12))
+    copy_words(span(&s), u32(0), view(&st), other * u32(12), u32(12))
+    before = w
+    rights: u64 = ok_u64(crdt.bcounter_local(view(&w), r), u32(9364))
+    theirs: u64 = ok_u64(crdt.bcounter_local(view(&w), other), u32(9364))
+    total: u64 = ok_u64(crdt.bcounter_value(view(&w)), u32(9364))
+    kind == u32(0) ? {
+      word: u64 = ok_u64(crdt.bcounter_inc(span(&w), r, amount), u32(9360))
+      test_check(word == before[r * u32(3) + r] + amount, u32(9360))
+      test_check(ok_u64(crdt.bcounter_value(view(&w)), u32(9360)) == total + amount, u32(9360))
+      test_check(ok_u64(crdt.bcounter_local(view(&w), r), u32(9360)) == rights + amount, u32(9360))
+    }
+    kind == u32(1) ? {
+      res: Result[u64, crdt.Error] = crdt.bcounter_dec(span(&w), r, amount)
+      amount > rights ? {
+        test_check(insufficient(res) && same_words(view(&w), view(&before)), u32(9361))
+      } | {
+        test_check(ok_u64(res, u32(9362)) == before[u32(9) + r] + amount, u32(9362))
+        test_check(ok_u64(crdt.bcounter_value(view(&w)), u32(9362)) + amount == total, u32(9362))
+        test_check(ok_u64(crdt.bcounter_local(view(&w), r), u32(9362)) + amount == rights, u32(9362))
+      }
+    }
+    kind == u32(2) ? {
+      res: Result[u64, crdt.Error] = crdt.bcounter_transfer(span(&w), r, other, amount)
+      amount > rights ? {
+        test_check(insufficient(res) && same_words(view(&w), view(&before)), u32(9361))
+      } | {
+        test_check(ok_u64(res, u32(9363)) == before[r * u32(3) + other] + amount, u32(9363))
+        test_check(ok_u64(crdt.bcounter_value(view(&w)), u32(9363)) == total, u32(9363))
+        test_check(ok_u64(crdt.bcounter_local(view(&w), r), u32(9363)) + amount == rights, u32(9363))
+        test_check(ok_u64(crdt.bcounter_local(view(&w), other), u32(9363)) == theirs + amount, u32(9363))
+      }
+    }
+    kind == u32(3) ? {
+      test_check(ok_u32(crdt.bcounter_merge(span(&w), view(&s)), u32(9364)) == u32(12), u32(9364))
+    }
+    bounded_invariant(view(&w), u32(9364))
+    copy_words(span(&st), r * u32(12), view(&w), u32(0), u32(12))
+    step = step + u32(1)
+  }
+  a: [12]u64
+  b: [12]u64
+  c: [12]u64
+  copy_words(span(&a), u32(0), view(&st), u32(0), u32(12))
+  copy_words(span(&b), u32(0), view(&st), u32(12), u32(12))
+  copy_words(span(&c), u32(0), view(&st), u32(24), u32(12))
+  ab: [12]u64 = a
+  ba: [12]u64 = b
+  left: [12]u64 = a
+  right: [12]u64 = b
+  aa: [12]u64 = a
+  test_check(ok_u32(crdt.bcounter_merge(span(&ab), view(&b)), u32(9365)) == u32(12), u32(9365))
+  test_check(ok_u32(crdt.bcounter_merge(span(&ba), view(&a)), u32(9365)) == u32(12), u32(9365))
+  test_check(same_words(view(&ab), view(&ba)), u32(9365))
+  left = ab
+  test_check(ok_u32(crdt.bcounter_merge(span(&left), view(&c)), u32(9365)) == u32(12), u32(9365))
+  test_check(ok_u32(crdt.bcounter_merge(span(&right), view(&c)), u32(9365)) == u32(12), u32(9365))
+  bc: [12]u64 = right
+  right = a
+  test_check(ok_u32(crdt.bcounter_merge(span(&right), view(&bc)), u32(9365)) == u32(12), u32(9365))
+  test_check(same_words(view(&left), view(&right)), u32(9365))
+  test_check(ok_u32(crdt.bcounter_merge(span(&aa), view(&a)), u32(9365)) == u32(12), u32(9365))
+  test_check(same_words(view(&aa), view(&a)), u32(9365))
+  bounded_invariant(view(&ab), u32(9366))
+  bounded_invariant(view(&left), u32(9366))
+  by_delta: [12]u64 = a
+  i: u32 = 0
+  while i < u32(12) {
+    crdt.gcounter_apply_delta(span(&by_delta), i, b[i]) ?
+      | .Ok(advanced) => { test_check(advanced == (a[i] < b[i]), u32(9367)) }
+      | .Err(e) => { testing_fail(u32(9367)) }
+    i = i + u32(1)
+  }
+  test_check(same_words(view(&by_delta), view(&ab)), u32(9367))
+}
+
+pick_lww: (choices: [*]TestChoices, data: []u8): crdt.Lww {
+  // Small ranges, so equal timestamps and equal actors are common.
+  crdt.Lww { ts: u64(test_range(choices, data, u32(0), u32(3))), actor: u64(test_range(choices, data, u32(0), u32(2))), value: u64(test_range(choices, data, u32(0), u32(2))) }
+}
+
+same_lww: (a: crdt.Lww, b: crdt.Lww): Bool = a.ts == b.ts && a.actor == b.actor && a.value == b.value
+
+// 9310 lww_merge commutes, 9311 associates, 9312 is idempotent, 9313 the
+// order is total (exactly one of less, equal, greater), 9314 the merge is
+// one of its arguments and not below either, 9315 a hybrid logical clock
+// strictly increases and dominates what it receives, 9316 max and min.
+PropertyCrdtRegisters: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: crdt.Lww = pick_lww(choices, data)
+  b: crdt.Lww = pick_lww(choices, data)
+  c: crdt.Lww = pick_lww(choices, data)
+  ab: crdt.Lww = crdt.lww_merge(a, b)
+  test_check(same_lww(ab, crdt.lww_merge(b, a)), u32(9310))
+  test_check(same_lww(crdt.lww_merge(ab, c), crdt.lww_merge(a, crdt.lww_merge(b, c))), u32(9311))
+  test_check(same_lww(crdt.lww_merge(a, a), a), u32(9312))
+  ways: u32 = (crdt.lww_less(a, b) ? u32(1) | u32(0)) + (same_lww(a, b) ? u32(1) | u32(0)) + (crdt.lww_less(b, a) ? u32(1) | u32(0))
+  test_check(ways == u32(1), u32(9313))
+  test_check((same_lww(ab, a) || same_lww(ab, b)) && !crdt.lww_less(ab, a) && !crdt.lww_less(ab, b), u32(9314))
+  a.ts == b.ts ? { testing_classify(u32(190)) } | { testing_classify(u32(191)) }
+  // Clocks: a state, a remote timestamp, and a physical time behind, level
+  // with, or ahead of both.
+  state: u64 = (u64(test_range(choices, data, u32(0), u32(50))) << u64(16)) | u64(test_range(choices, data, u32(0), u32(65535)))
+  remote: u64 = (u64(test_range(choices, data, u32(0), u32(50))) << u64(16)) | u64(test_range(choices, data, u32(0), u32(65535)))
+  physical: u64 = u64(test_range(choices, data, u32(0), u32(60)))
+  crdt.hlc_now(state, physical) ?
+    | .Ok(t) => { test_check(t > state && crdt.hlc_physical(t) >= physical, u32(9315)) }
+    | .Err(e) => { testing_fail(u32(9315)) }
+  crdt.hlc_recv(state, remote, physical) ?
+    | .Ok(t) => { test_check(t > state && t > remote && crdt.hlc_physical(t) >= physical, u32(9315)) }
+    | .Err(e) => { testing_fail(u32(9315)) }
+  x: u64 = u64(test_u32(choices, data))
+  y: u64 = u64(test_u32(choices, data))
+  test_check(crdt.max_merge(x, y) == crdt.max_merge(y, x) && crdt.max_merge(x, y) >= x && crdt.min_merge(x, y) == crdt.min_merge(y, x) && crdt.min_merge(x, y) <= x, u32(9316))
+}
+
+// 9320 G-Set merge commutes, 9321 associates, 9322 is idempotent, 9323
+// membership is monotone under merge and add, 9324 every result is valid;
+// 9325 the same three laws for the LWW-Element-Set, 9326 its add bias on a
+// tie, 9327 a 2P-Set removal is permanent.
+PropertyCrdtSets: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: [8]u64
+  b: [8]u64
+  c: [8]u64
+  na: u32 = 0
+  nb: u32 = 0
+  nc: u32 = 0
+  la: [8]crdt.LwwElem
+  lb: [8]crdt.LwwElem
+  lc: [8]crdt.LwwElem
+  lna: u32 = 0
+  lnb: u32 = 0
+  lnc: u32 = 0
+  i: u32 = 0
+  while i < u32(6) {
+    key: u64 = u64(test_range(choices, data, u32(1), u32(8)))
+    ts: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+    which: u32 = test_range(choices, data, u32(0), u32(2))
+    remove: Bool = test_bool(choices, data)
+    which == u32(0) ? {
+      na = ok_u32(crdt.gset_add(span(&a), na, key), u32(9324))
+      lna = ok_u32(remove ? crdt.lwwset_remove(span(&la), lna, key, ts) | crdt.lwwset_add(span(&la), lna, key, ts), u32(9324))
+    }
+    which == u32(1) ? {
+      nb = ok_u32(crdt.gset_add(span(&b), nb, key), u32(9324))
+      lnb = ok_u32(remove ? crdt.lwwset_remove(span(&lb), lnb, key, ts) | crdt.lwwset_add(span(&lb), lnb, key, ts), u32(9324))
+    }
+    which == u32(2) ? {
+      nc = ok_u32(crdt.gset_add(span(&c), nc, key), u32(9324))
+      lnc = ok_u32(remove ? crdt.lwwset_remove(span(&lc), lnc, key, ts) | crdt.lwwset_add(span(&lc), lnc, key, ts), u32(9324))
+    }
+    i = i + u32(1)
+  }
+  av: []u64 = view(&a)
+  bv: []u64 = view(&b)
+  cv: []u64 = view(&c)
+  ab: [16]u64
+  ba: [16]u64
+  bc: [16]u64
+  left: [24]u64
+  right: [24]u64
+  nab: u32 = ok_u32(crdt.gset_merge(span(&ab), av[u32(0):na], bv[u32(0):nb]), u32(9320))
+  nba: u32 = ok_u32(crdt.gset_merge(span(&ba), bv[u32(0):nb], av[u32(0):na]), u32(9320))
+  abv: []u64 = view(&ab)
+  bav: []u64 = view(&ba)
+  test_check(same_words(abv[u32(0):nab], bav[u32(0):nba]), u32(9320))
+  nbc: u32 = ok_u32(crdt.gset_merge(span(&bc), bv[u32(0):nb], cv[u32(0):nc]), u32(9321))
+  bcv: []u64 = view(&bc)
+  nl: u32 = ok_u32(crdt.gset_merge(span(&left), abv[u32(0):nab], cv[u32(0):nc]), u32(9321))
+  nr: u32 = ok_u32(crdt.gset_merge(span(&right), av[u32(0):na], bcv[u32(0):nbc]), u32(9321))
+  lv: []u64 = view(&left)
+  rv: []u64 = view(&right)
+  test_check(same_words(lv[u32(0):nl], rv[u32(0):nr]), u32(9321))
+  aa: [16]u64
+  naa: u32 = ok_u32(crdt.gset_merge(span(&aa), av[u32(0):na], av[u32(0):na]), u32(9322))
+  test_check(same_words(view(&aa)[u32(0):naa], av[u32(0):na]), u32(9322))
+  probe: u64 = u64(test_range(choices, data, u32(1), u32(8)))
+  test_check(!crdt.gset_contains(av[u32(0):na], probe) || crdt.gset_contains(abv[u32(0):nab], probe), u32(9323))
+  test_check(crdt.gset_contains(abv[u32(0):nab], probe) == (crdt.gset_contains(av[u32(0):na], probe) || crdt.gset_contains(bv[u32(0):nb], probe)), u32(9323))
+  test_check(crdt.gset_valid(abv[u32(0):nab]) && crdt.gset_valid(lv[u32(0):nl]), u32(9324))
+  // The LWW-Element-Set over the same operations.
+  lav: []crdt.LwwElem = view(&la)
+  lbv: []crdt.LwwElem = view(&lb)
+  lcv: []crdt.LwwElem = view(&lc)
+  lab: [16]crdt.LwwElem
+  lba: [16]crdt.LwwElem
+  lbc: [16]crdt.LwwElem
+  lleft: [24]crdt.LwwElem
+  lright: [24]crdt.LwwElem
+  lnab: u32 = ok_u32(crdt.lwwset_merge(span(&lab), lav[u32(0):lna], lbv[u32(0):lnb]), u32(9325))
+  lnba: u32 = ok_u32(crdt.lwwset_merge(span(&lba), lbv[u32(0):lnb], lav[u32(0):lna]), u32(9325))
+  lnbc: u32 = ok_u32(crdt.lwwset_merge(span(&lbc), lbv[u32(0):lnb], lcv[u32(0):lnc]), u32(9325))
+  labv: []crdt.LwwElem = view(&lab)
+  lbcv: []crdt.LwwElem = view(&lbc)
+  lnl: u32 = ok_u32(crdt.lwwset_merge(span(&lleft), labv[u32(0):lnab], lcv[u32(0):lnc]), u32(9325))
+  lnr: u32 = ok_u32(crdt.lwwset_merge(span(&lright), lav[u32(0):lna], lbcv[u32(0):lnbc]), u32(9325))
+  test_check(lnab == lnba && lnl == lnr && crdt.lwwset_valid(labv[u32(0):lnab]), u32(9325))
+  i = u32(0)
+  while i < lnab {
+    test_check(lab[i].key == lba[i].key && lab[i].add == lba[i].add && lab[i].rm == lba[i].rm, u32(9325))
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < lnl {
+    test_check(lleft[i].key == lright[i].key && lleft[i].add == lright[i].add && lleft[i].rm == lright[i].rm, u32(9325))
+    i = i + u32(1)
+  }
+  // Add bias: an add and a remove at one timestamp leave the element in.
+  tie: [2]crdt.LwwElem
+  nt: u32 = ok_u32(crdt.lwwset_remove(span(&tie), u32(0), probe, u64(7)), u32(9326))
+  nt = ok_u32(crdt.lwwset_add(span(&tie), nt, probe, u64(7)), u32(9326))
+  test_check(nt == u32(1) && crdt.lwwset_contains(view(&tie)[u32(0):nt], probe), u32(9326))
+  nt = ok_u32(crdt.lwwset_remove(span(&tie), nt, probe, u64(8)), u32(9326))
+  test_check(!crdt.lwwset_contains(view(&tie)[u32(0):nt], probe), u32(9326))
+  // 2P-Set: removed from the merged set, a later add does not bring it back.
+  gone: [16]u64
+  ng: u32 = u32(0)
+  crdt.gset_contains(abv[u32(0):nab], probe) ? {
+    ng = ok_u32(crdt.twopset_remove(abv[u32(0):nab], span(&gone), ng, probe), u32(9327))
+    test_check(!crdt.twopset_contains(abv[u32(0):nab], view(&gone)[u32(0):ng], probe), u32(9327))
+    testing_classify(u32(192))
+  }
+}
+
+// One tape-chosen mutation of an observed-remove set over keys 1..4, as
+// `actor`. Returns the new count.
+mutate: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, choices: [*]TestChoices, data: []u8): u32 {
+  key: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+  test_bool(choices, data) ? {
+    ok_u32(crdt.awset_remove(entries, count, key), u32(9339))
+  } | {
+    ok_u32(crdt.awset_add(entries, count, vv, actor, key), u32(9339))
+  }
+}
+
+// 9330 the dot-store join commutes, 9331 associates, 9332 is idempotent,
+// 9333 every join is a valid canonical state, 9334 add wins over a
+// concurrent remove, in either merge order, 9335 concurrent register writes
+// are both kept and a later write replaces them.
+PropertyCrdtDots: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u64
+  empty: []u64 = view(&none)[u32(0):u32(0)]
+  a: [16]crdt.Dotted
+  av: [3]u64
+  b: [16]crdt.Dotted
+  bv: [3]u64
+  c: [16]crdt.Dotted
+  cv: [3]u64
+  na: u32 = 0
+  // A shared history by actor 0, then three divergent continuations.
+  i: u32 = 0
+  while i < u32(4) {
+    na = mutate(span(&a), na, span(&av), u32(0), choices, data)
+    i = i + u32(1)
+  }
+  b = a
+  c = a
+  bv = av
+  cv = av
+  nb: u32 = na
+  nc: u32 = na
+  i = u32(0)
+  while i < u32(3) {
+    na = mutate(span(&a), na, span(&av), u32(0), choices, data)
+    nb = mutate(span(&b), nb, span(&bv), u32(1), choices, data)
+    nc = mutate(span(&c), nc, span(&cv), u32(2), choices, data)
+    i = i + u32(1)
+  }
+  ae: []crdt.Dotted = view(&a)
+  be: []crdt.Dotted = view(&b)
+  ce: []crdt.Dotted = view(&c)
+  ab: [32]crdt.Dotted
+  abv: [3]u64
+  ba: [32]crdt.Dotted
+  bav: [3]u64
+  bc: [32]crdt.Dotted
+  bcv: [3]u64
+  left: [48]crdt.Dotted
+  leftv: [3]u64
+  right: [48]crdt.Dotted
+  rightv: [3]u64
+  scratch: [4]u64
+  sab: crdt.DotSize = ok_size(crdt.dots_merge(span(&ab), span(&abv), span(&scratch), ae[u32(0):na], view(&av), empty, be[u32(0):nb], view(&bv), empty), u32(9330))
+  sba: crdt.DotSize = ok_size(crdt.dots_merge(span(&ba), span(&bav), span(&scratch), be[u32(0):nb], view(&bv), empty, ae[u32(0):na], view(&av), empty), u32(9330))
+  abe: []crdt.Dotted = view(&ab)
+  test_check(same_dotted(abe[u32(0):sab.count], view(&ba)[u32(0):sba.count]) && same_words(view(&abv), view(&bav)) && sab.cloud == u32(0) && sba.cloud == u32(0), u32(9330))
+  sbc: crdt.DotSize = ok_size(crdt.dots_merge(span(&bc), span(&bcv), span(&scratch), be[u32(0):nb], view(&bv), empty, ce[u32(0):nc], view(&cv), empty), u32(9331))
+  sl: crdt.DotSize = ok_size(crdt.dots_merge(span(&left), span(&leftv), span(&scratch), abe[u32(0):sab.count], view(&abv), empty, ce[u32(0):nc], view(&cv), empty), u32(9331))
+  sr: crdt.DotSize = ok_size(crdt.dots_merge(span(&right), span(&rightv), span(&scratch), ae[u32(0):na], view(&av), empty, view(&bc)[u32(0):sbc.count], view(&bcv), empty), u32(9331))
+  test_check(same_dotted(view(&left)[u32(0):sl.count], view(&right)[u32(0):sr.count]) && same_words(view(&leftv), view(&rightv)), u32(9331))
+  aa: [32]crdt.Dotted
+  aav: [3]u64
+  saa: crdt.DotSize = ok_size(crdt.dots_merge(span(&aa), span(&aav), span(&scratch), ae[u32(0):na], view(&av), empty, ae[u32(0):na], view(&av), empty), u32(9332))
+  test_check(same_dotted(view(&aa)[u32(0):saa.count], ae[u32(0):na]) && same_words(view(&aav), view(&av)), u32(9332))
+  test_check(crdt.dots_valid(abe[u32(0):sab.count], view(&abv), empty) && crdt.dots_valid(view(&left)[u32(0):sl.count], view(&leftv), empty), u32(9333))
+  // Add-wins: from the state ab, one replica re-adds a key while another
+  // removes it.
+  key: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+  adder: [32]crdt.Dotted = ab
+  adderv: [3]u64 = abv
+  remover: [32]crdt.Dotted = ab
+  nadd: u32 = ok_u32(crdt.awset_add(span(&adder), sab.count, span(&adderv), u32(1), key), u32(9334))
+  nrem: u32 = ok_u32(crdt.awset_remove(span(&remover), sab.count, key), u32(9334))
+  test_check(!crdt.awset_contains(view(&remover)[u32(0):nrem], key), u32(9334))
+  won: [48]crdt.Dotted
+  wonv: [3]u64
+  won2: [48]crdt.Dotted
+  won2v: [3]u64
+  sw: crdt.DotSize = ok_size(crdt.dots_merge(span(&won), span(&wonv), span(&scratch), view(&adder)[u32(0):nadd], view(&adderv), empty, view(&remover)[u32(0):nrem], view(&abv), empty), u32(9334))
+  sw2: crdt.DotSize = ok_size(crdt.dots_merge(span(&won2), span(&won2v), span(&scratch), view(&remover)[u32(0):nrem], view(&abv), empty, view(&adder)[u32(0):nadd], view(&adderv), empty), u32(9334))
+  test_check(crdt.awset_contains(view(&won)[u32(0):sw.count], key) && same_dotted(view(&won)[u32(0):sw.count], view(&won2)[u32(0):sw2.count]), u32(9334))
+  crdt.awset_contains(abe[u32(0):sab.count], key) ? { testing_classify(u32(193)) } | { testing_classify(u32(194)) }
+  // Multi-value register: two writers from one state, then a third write.
+  p: [4]crdt.Dotted
+  pv: [3]u64
+  q: [4]crdt.Dotted
+  qv: [3]u64
+  m: [8]crdt.Dotted
+  mv: [3]u64
+  np: u32 = ok_u32(crdt.mvreg_write(span(&p), u32(0), span(&pv), u32(0), u64(test_range(choices, data, u32(1), u32(9)))), u32(9335))
+  q = p
+  qv = pv
+  nq: u32 = np
+  np = ok_u32(crdt.mvreg_write(span(&p), np, span(&pv), u32(1), u64(test_range(choices, data, u32(1), u32(9)))), u32(9335))
+  nq = ok_u32(crdt.mvreg_write(span(&q), nq, span(&qv), u32(2), u64(test_range(choices, data, u32(1), u32(9)))), u32(9335))
+  sm: crdt.DotSize = ok_size(crdt.dots_merge(span(&m), span(&mv), span(&scratch), view(&p)[u32(0):np], view(&pv), empty, view(&q)[u32(0):nq], view(&qv), empty), u32(9335))
+  test_check(np == u32(1) && nq == u32(1) && sm.count == u32(2) && m[0].key <= m[1].key, u32(9335))
+  nm: u32 = ok_u32(crdt.mvreg_write(span(&m), sm.count, span(&mv), u32(0), u64(5)), u32(9335))
+  test_check(nm == u32(1) && m[0].key == u64(5), u32(9335))
+}
+
+is_invalid: (e: crdt.Error): Bool {
+  e ?
+    | .ShapeMismatch => false
+    | .ActorOutOfRange => false
+    | .Overflow => false
+    | .Full => false
+    | .Invalid => true
+    | .Insufficient => false
+}
+
+invalid_u32: (r: Result[u32, crdt.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => is_invalid(e)
+
+ok_delta: (r: Result[crdt.Delta, crdt.Error], id: u32): crdt.Delta {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.Delta { count: u32(0), live: crdt.Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: u32(0) }
+    }
+}
+
+// One tape-chosen mutation of a remove-wins set over elements 1..4, as
+// `actor`. Returns the new count.
+rw_mutate: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, choices: [*]TestChoices, data: []u8): u32 {
+  elem: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+  test_bool(choices, data) ? {
+    ok_u32(crdt.rwset_remove(entries, count, vv, actor, elem), u32(9379))
+  } | {
+    ok_u32(crdt.rwset_add(entries, count, vv, actor, elem), u32(9379))
+  }
+}
+
+// The remove-wins set. From a common state, replica 1 adds an element and
+// replica 2 removes it, concurrently. 9370 the delta mutators leave the
+// state the plain mutators leave, 9371 the two states merge to the same
+// valid bytes in either order and the element is absent: the remove wins,
+// 9372 a third replica that applies the two deltas, in either order,
+// reaches those bytes, 9373 every other element answers as it did before,
+// 9374 an add that has observed the remove restores the element, and the
+// restored state absorbs both earlier states, 9375 an element of 2^63 or
+// more is Invalid, is not a member, and the failed call writes nothing.
+PropertyCrdtRemoveWins: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u64
+  empty: []u64 = view(&none)[u32(0):u32(0)]
+  base: [16]crdt.Dotted
+  basev: [3]u64
+  nbase: u32 = 0
+  i: u32 = 0
+  while i < u32(5) {
+    nbase = rw_mutate(span(&base), nbase, span(&basev), u32(0), choices, data)
+    i = i + u32(1)
+  }
+  elem: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+  was: Bool = crdt.rwset_contains(view(&base)[u32(0):nbase], elem)
+  adder: [16]crdt.Dotted = base
+  adderv: [3]u64 = basev
+  remover: [16]crdt.Dotted = base
+  removerv: [3]u64 = basev
+  twin: [16]crdt.Dotted = base
+  twinv: [3]u64 = basev
+  dead_add: [4]crdt.Dotted
+  dead_rm: [4]crdt.Dotted
+  da: crdt.Delta = ok_delta(crdt.rwset_add_delta(span(&adder), nbase, span(&adderv), u32(1), elem, span(&dead_add)), u32(9370))
+  dr: crdt.Delta = ok_delta(crdt.rwset_remove_delta(span(&remover), nbase, span(&removerv), u32(2), elem, span(&dead_rm)), u32(9370))
+  nt: u32 = ok_u32(crdt.rwset_add(span(&twin), nbase, span(&twinv), u32(1), elem), u32(9370))
+  test_check(same_dotted(view(&adder)[u32(0):da.count], view(&twin)[u32(0):nt]) && same_words(view(&adderv), view(&twinv)), u32(9370))
+  twin = base
+  twinv = basev
+  nt = ok_u32(crdt.rwset_remove(span(&twin), nbase, span(&twinv), u32(2), elem), u32(9370))
+  test_check(same_dotted(view(&remover)[u32(0):dr.count], view(&twin)[u32(0):nt]) && same_words(view(&removerv), view(&twinv)), u32(9370))
+  test_check(crdt.rwset_contains(view(&adder)[u32(0):da.count], elem) && !crdt.rwset_contains(view(&remover)[u32(0):dr.count], elem), u32(9370))
+  // The merge, both ways.
+  ab: [32]crdt.Dotted
+  abv: [3]u64
+  ba: [32]crdt.Dotted
+  bav: [3]u64
+  scratch: [4]u64
+  sab: crdt.DotSize = ok_size(crdt.dots_merge(span(&ab), span(&abv), span(&scratch), view(&adder)[u32(0):da.count], view(&adderv), empty, view(&remover)[u32(0):dr.count], view(&removerv), empty), u32(9371))
+  sba: crdt.DotSize = ok_size(crdt.dots_merge(span(&ba), span(&bav), span(&scratch), view(&remover)[u32(0):dr.count], view(&removerv), empty, view(&adder)[u32(0):da.count], view(&adderv), empty), u32(9371))
+  abe: []crdt.Dotted = view(&ab)
+  test_check(same_dotted(abe[u32(0):sab.count], view(&ba)[u32(0):sba.count]) && same_words(view(&abv), view(&bav)) && sab.cloud == u32(0) && sba.cloud == u32(0), u32(9371))
+  test_check(crdt.dots_valid(abe[u32(0):sab.count], view(&abv), empty), u32(9371))
+  test_check(!crdt.rwset_contains(abe[u32(0):sab.count], elem), u32(9371))
+  // A third replica holding the common state receives the two deltas.
+  order: u32 = 0
+  while order < u32(2) {
+    third: [16]crdt.Dotted = base
+    thirdv: [3]u64 = basev
+    cloud: [4]u64
+    size: crdt.DotSize = crdt.DotSize { count: nbase, cloud: u32(0) }
+    step: u32 = 0
+    while step < u32(3) {
+      // Add then remove, or remove then add; the third delivery is a
+      // duplicate of the first.
+      adding: Bool = (step == u32(1)) != (order == u32(0))
+      size = adding ? ok_size(crdt.dots_apply_delta(span(&third), size, span(&thirdv), span(&cloud), da.has_live, da.live, view(&dead_add)[u32(0):da.dead]), u32(9372)) | ok_size(crdt.dots_apply_delta(span(&third), size, span(&thirdv), span(&cloud), dr.has_live, dr.live, view(&dead_rm)[u32(0):dr.dead]), u32(9372))
+      step == u32(0) ? { test_check(crdt.rwset_contains(view(&third)[u32(0):size.count], elem) == adding, u32(9372)) }
+      step = step + u32(1)
+    }
+    test_check(same_dotted(view(&third)[u32(0):size.count], abe[u32(0):sab.count]) && same_words(view(&thirdv), view(&abv)) && size.cloud == u32(0), u32(9372))
+    order = order + u32(1)
+  }
+  // The other elements.
+  x: u64 = 1
+  while x <= u64(4) {
+    x != elem ? {
+      test_check(crdt.rwset_contains(abe[u32(0):sab.count], x) == crdt.rwset_contains(view(&base)[u32(0):nbase], x), u32(9373))
+    }
+    x = x + u64(1)
+  }
+  // An add at a replica that has observed the remove.
+  later: [32]crdt.Dotted = ab
+  laterv: [3]u64 = abv
+  nl: u32 = ok_u32(crdt.rwset_add(span(&later), sab.count, span(&laterv), u32(0), elem), u32(9374))
+  test_check(crdt.rwset_contains(view(&later)[u32(0):nl], elem), u32(9374))
+  back: [48]crdt.Dotted
+  backv: [3]u64
+  sb: crdt.DotSize = ok_size(crdt.dots_merge(span(&back), span(&backv), span(&scratch), view(&remover)[u32(0):dr.count], view(&removerv), empty, view(&later)[u32(0):nl], view(&laterv), empty), u32(9374))
+  test_check(same_dotted(view(&back)[u32(0):sb.count], view(&later)[u32(0):nl]) && same_words(view(&backv), view(&laterv)), u32(9374))
+  sb = ok_size(crdt.dots_merge(span(&back), span(&backv), span(&scratch), view(&later)[u32(0):nl], view(&laterv), empty, view(&adder)[u32(0):da.count], view(&adderv), empty), u32(9374))
+  test_check(same_dotted(view(&back)[u32(0):sb.count], view(&later)[u32(0):nl]) && same_words(view(&backv), view(&laterv)), u32(9374))
+  test_check(crdt.rwset_contains(view(&back)[u32(0):sb.count], elem), u32(9374))
+  // The domain.
+  outside: u64 = (u64(1) << u64(63)) + u64(test_range(choices, data, u32(0), u32(9)))
+  kept: [32]crdt.Dotted = later
+  keptv: [3]u64 = laterv
+  test_check(invalid_u32(crdt.rwset_add(span(&later), nl, span(&laterv), u32(0), outside)), u32(9375))
+  test_check(invalid_u32(crdt.rwset_remove(span(&later), nl, span(&laterv), u32(0), outside)), u32(9375))
+  test_check(same_dotted(view(&later), view(&kept)) && same_words(view(&laterv), view(&keptv)), u32(9375))
+  test_check(!crdt.rwset_contains(view(&later)[u32(0):nl], outside), u32(9375))
+  was ? { testing_classify(u32(200)) } | { testing_classify(u32(201)) }
+}
+
+is_overflow: (e: crdt.Error): Bool {
+  e ?
+    | .ShapeMismatch => false
+    | .ActorOutOfRange => false
+    | .Overflow => true
+    | .Full => false
+    | .Invalid => false
+    | .Insufficient => false
+}
+
+overflow_u32: (r: Result[u32, crdt.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => is_overflow(e)
+
+// One tape-chosen mutation of a map of counters over keys 1..3, as
+// `actor`: a key removal or an increment. Returns the new count.
+map_mutate: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, choices: [*]TestChoices, data: []u8): u32 {
+  k: u32 = test_range(choices, data, u32(1), u32(3))
+  test_range(choices, data, u32(0), u32(3)) == u32(0) ? {
+    ok_u32(crdt.ormap_remove(entries, count, k), u32(9389))
+  } | {
+    ok_u32(crdt.ormap_counter_inc(entries, count, vv, actor, k, test_range(choices, data, u32(0), u32(9))), u32(9389))
+  }
+}
+
+// The low 32 bits of an entry's key: the value embedded under a map key.
+map_low: (entry: crdt.Dotted): u64 = entry.key & u64(4294967295)
+
+// The observed-remove map. A map of counters is built by actors 0 and 1;
+// then, from that common state, replica 1 increments a key and replica 2
+// removes it, concurrently. 9380 the delta mutators leave the state the
+// plain mutators leave, 9381 the two states merge to the same valid bytes
+// in either order and the update survives: the key is present with exactly
+// the incrementer's new entry, whose count is its earlier count plus the
+// amount, and the value is that entry's count, 9382 a third replica that
+// applies the two deltas, in either order, reaches those bytes, 9383 every
+// other key answers as it did before, 9384 a removal that has observed the
+// increment removes the key, and the removed state absorbs both earlier
+// states, 9385 the value is the sum of the low 32 bits of the key's range,
+// 9386 a count that would pass 2^32 - 1 is Overflow and the failed call
+// writes nothing, 9387 in a map of registers a put concurrent with a
+// removal leaves exactly the new sibling and the other key as it was, 9388
+// in a map of sets membership is awset_contains on the packed key, and a
+// key whose last element is removed is absent.
+PropertyCrdtORMap: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u64
+  empty: []u64 = view(&none)[u32(0):u32(0)]
+  base: [16]crdt.Dotted
+  basev: [3]u64
+  nbase: u32 = 0
+  i: u32 = 0
+  while i < u32(6) {
+    nbase = map_mutate(span(&base), nbase, span(&basev), i % u32(2), choices, data)
+    i = i + u32(1)
+  }
+  k: u32 = test_range(choices, data, u32(1), u32(3))
+  amount: u32 = test_range(choices, data, u32(0), u32(9))
+  // Replica 1's own count of the key in the common state.
+  rb: crdt.Range = crdt.ormap_range(view(&base)[u32(0):nbase], k)
+  own: u64 = 0
+  total: u64 = 0
+  i = rb.lo
+  while i < rb.hi {
+    crdt.dot_actor(base[i].dot) == u32(1) ? { own = map_low(base[i]) }
+    total = total + map_low(base[i])
+    i = i + u32(1)
+  }
+  test_check(crdt.ormap_counter_value(view(&base)[u32(0):nbase], k) == total && crdt.ormap_contains(view(&base)[u32(0):nbase], k) == (rb.lo != rb.hi), u32(9385))
+  adder: [16]crdt.Dotted = base
+  adderv: [3]u64 = basev
+  remover: [16]crdt.Dotted = base
+  removerv: [3]u64 = basev
+  twin: [16]crdt.Dotted = base
+  twinv: [3]u64 = basev
+  dead_inc: [4]crdt.Dotted
+  dead_rm: [8]crdt.Dotted
+  da: crdt.Delta = ok_delta(crdt.ormap_counter_inc_delta(span(&adder), nbase, span(&adderv), u32(1), k, amount, span(&dead_inc)), u32(9380))
+  dr: crdt.Delta = ok_delta(crdt.ormap_remove_delta(span(&remover), nbase, k, span(&dead_rm)), u32(9380))
+  nt: u32 = ok_u32(crdt.ormap_counter_inc(span(&twin), nbase, span(&twinv), u32(1), k, amount), u32(9380))
+  test_check(same_dotted(view(&adder)[u32(0):da.count], view(&twin)[u32(0):nt]) && same_words(view(&adderv), view(&twinv)), u32(9380))
+  twin = base
+  twinv = basev
+  nt = ok_u32(crdt.ormap_remove(span(&twin), nbase, k), u32(9380))
+  test_check(same_dotted(view(&remover)[u32(0):dr.count], view(&twin)[u32(0):nt]) && same_words(view(&removerv), view(&twinv)), u32(9380))
+  test_check(da.has_live && !dr.has_live && dr.dead == rb.hi - rb.lo && same_words(view(&removerv), view(&basev)), u32(9380))
+  test_check(crdt.ormap_counter_value(view(&adder)[u32(0):da.count], k) == total + u64(amount) && !crdt.ormap_contains(view(&remover)[u32(0):dr.count], k), u32(9380))
+  // The merge, both ways.
+  ab: [32]crdt.Dotted
+  abv: [3]u64
+  ba: [32]crdt.Dotted
+  bav: [3]u64
+  scratch: [4]u64
+  sab: crdt.DotSize = ok_size(crdt.dots_merge(span(&ab), span(&abv), span(&scratch), view(&adder)[u32(0):da.count], view(&adderv), empty, view(&remover)[u32(0):dr.count], view(&removerv), empty), u32(9381))
+  sba: crdt.DotSize = ok_size(crdt.dots_merge(span(&ba), span(&bav), span(&scratch), view(&remover)[u32(0):dr.count], view(&removerv), empty, view(&adder)[u32(0):da.count], view(&adderv), empty), u32(9381))
+  abe: []crdt.Dotted = view(&ab)
+  test_check(same_dotted(abe[u32(0):sab.count], view(&ba)[u32(0):sba.count]) && same_words(view(&abv), view(&bav)) && sab.cloud == u32(0) && sba.cloud == u32(0), u32(9381))
+  test_check(crdt.dots_valid(abe[u32(0):sab.count], view(&abv), empty), u32(9381))
+  rm: crdt.Range = crdt.ormap_range(abe[u32(0):sab.count], k)
+  test_check(crdt.ormap_contains(abe[u32(0):sab.count], k) && rm.hi - rm.lo == u32(1), u32(9381))
+  test_check(ab[rm.lo].key == da.live.key && ab[rm.lo].dot == da.live.dot && da.live.key == ((u64(k) << u64(32)) | (own + u64(amount))), u32(9381))
+  test_check(crdt.ormap_counter_value(abe[u32(0):sab.count], k) == own + u64(amount), u32(9381))
+  // A third replica holding the common state receives the two deltas.
+  order: u32 = 0
+  while order < u32(2) {
+    third: [16]crdt.Dotted = base
+    thirdv: [3]u64 = basev
+    cloud: [4]u64
+    size: crdt.DotSize = crdt.DotSize { count: nbase, cloud: u32(0) }
+    step: u32 = 0
+    while step < u32(3) {
+      // Increment then removal, or removal then increment; the third
+      // delivery is a duplicate of the first.
+      adding: Bool = (step == u32(1)) != (order == u32(0))
+      size = adding ? ok_size(crdt.dots_apply_delta(span(&third), size, span(&thirdv), span(&cloud), da.has_live, da.live, view(&dead_inc)[u32(0):da.dead]), u32(9382)) | ok_size(crdt.dots_apply_delta(span(&third), size, span(&thirdv), span(&cloud), dr.has_live, dr.live, view(&dead_rm)[u32(0):dr.dead]), u32(9382))
+      step == u32(0) ? { test_check(crdt.ormap_contains(view(&third)[u32(0):size.count], k) == adding, u32(9382)) }
+      step = step + u32(1)
+    }
+    test_check(same_dotted(view(&third)[u32(0):size.count], abe[u32(0):sab.count]) && same_words(view(&thirdv), view(&abv)) && size.cloud == u32(0), u32(9382))
+    order = order + u32(1)
+  }
+  // The other keys.
+  x: u32 = 1
+  while x <= u32(3) {
+    x != k ? {
+      test_check(crdt.ormap_counter_value(abe[u32(0):sab.count], x) == crdt.ormap_counter_value(view(&base)[u32(0):nbase], x), u32(9383))
+      test_check(crdt.ormap_contains(abe[u32(0):sab.count], x) == crdt.ormap_contains(view(&base)[u32(0):nbase], x), u32(9383))
+    }
+    x = x + u32(1)
+  }
+  // A removal at a replica that has observed the increment.
+  gone: [32]crdt.Dotted = ab
+  gonev: [3]u64 = abv
+  ng: u32 = ok_u32(crdt.ormap_remove(span(&gone), sab.count, k), u32(9384))
+  test_check(!crdt.ormap_contains(view(&gone)[u32(0):ng], k) && crdt.ormap_counter_value(view(&gone)[u32(0):ng], k) == u64(0), u32(9384))
+  back: [48]crdt.Dotted
+  backv: [3]u64
+  sb: crdt.DotSize = ok_size(crdt.dots_merge(span(&back), span(&backv), span(&scratch), view(&adder)[u32(0):da.count], view(&adderv), empty, view(&gone)[u32(0):ng], view(&gonev), empty), u32(9384))
+  test_check(same_dotted(view(&back)[u32(0):sb.count], view(&gone)[u32(0):ng]) && same_words(view(&backv), view(&gonev)), u32(9384))
+  sb = ok_size(crdt.dots_merge(span(&back), span(&backv), span(&scratch), view(&gone)[u32(0):ng], view(&gonev), empty, view(&remover)[u32(0):dr.count], view(&removerv), empty), u32(9384))
+  test_check(same_dotted(view(&back)[u32(0):sb.count], view(&gone)[u32(0):ng]) && same_words(view(&backv), view(&gonev)), u32(9384))
+  // The 32-bit count of one actor.
+  nl: u32 = ok_u32(crdt.ormap_counter_inc(span(&gone), ng, span(&gonev), u32(0), u32(9), u32(4294967295)), u32(9386))
+  kept: [32]crdt.Dotted = gone
+  keptv: [3]u64 = gonev
+  test_check(overflow_u32(crdt.ormap_counter_inc(span(&gone), nl, span(&gonev), u32(0), u32(9), amount + u32(1))), u32(9386))
+  test_check(same_dotted(view(&gone), view(&kept)) && same_words(view(&gonev), view(&keptv)), u32(9386))
+  test_check(crdt.ormap_counter_value(view(&gone)[u32(0):nl], u32(9)) == u64(4294967295), u32(9386))
+  // A map of registers: keys k and k + 1 hold `amount`; a put of k
+  // concurrent with a removal of k.
+  reg: [8]crdt.Dotted
+  regv: [3]u64
+  nr: u32 = ok_u32(crdt.ormap_put(span(&reg), u32(0), span(&regv), u32(0), k, amount), u32(9387))
+  nr = ok_u32(crdt.ormap_put(span(&reg), nr, span(&regv), u32(0), k + u32(1), amount), u32(9387))
+  writer: [8]crdt.Dotted = reg
+  writerv: [3]u64 = regv
+  eraser: [8]crdt.Dotted = reg
+  eraserv: [3]u64 = regv
+  nw: u32 = ok_u32(crdt.ormap_put(span(&writer), nr, span(&writerv), u32(1), k, amount + u32(1)), u32(9387))
+  ne: u32 = ok_u32(crdt.ormap_remove(span(&eraser), nr, k), u32(9387))
+  both: [16]crdt.Dotted
+  bothv: [3]u64
+  sm: crdt.DotSize = ok_size(crdt.dots_merge(span(&both), span(&bothv), span(&scratch), view(&eraser)[u32(0):ne], view(&eraserv), empty, view(&writer)[u32(0):nw], view(&writerv), empty), u32(9387))
+  rr: crdt.Range = crdt.ormap_range(view(&both)[u32(0):sm.count], k)
+  test_check(rr.hi - rr.lo == u32(1) && both[rr.lo].key == ((u64(k) << u64(32)) | u64(amount + u32(1))), u32(9387))
+  rr = crdt.ormap_range(view(&both)[u32(0):sm.count], k + u32(1))
+  test_check(rr.hi - rr.lo == u32(1) && map_low(both[rr.lo]) == u64(amount) && sm.count == u32(2), u32(9387))
+  // A map of sets: elements `amount` and `amount + 1` under k.
+  bag: [8]crdt.Dotted
+  bagv: [3]u64
+  packed: u64 = (u64(k) << u64(32)) | u64(amount)
+  nb: u32 = ok_u32(crdt.ormap_set_add(span(&bag), u32(0), span(&bagv), u32(0), k, amount), u32(9388))
+  nb = ok_u32(crdt.ormap_set_add(span(&bag), nb, span(&bagv), u32(0), k, amount + u32(1)), u32(9388))
+  test_check(nb == u32(2) && crdt.awset_contains(view(&bag)[u32(0):nb], packed) && crdt.awset_contains(view(&bag)[u32(0):nb], packed + u64(1)), u32(9388))
+  nb = ok_u32(crdt.ormap_set_remove(span(&bag), nb, k, amount), u32(9388))
+  test_check(!crdt.awset_contains(view(&bag)[u32(0):nb], packed) && crdt.ormap_contains(view(&bag)[u32(0):nb], k), u32(9388))
+  nb = ok_u32(crdt.ormap_set_remove(span(&bag), nb, k, amount + u32(1)), u32(9388))
+  test_check(nb == u32(0) && !crdt.ormap_contains(view(&bag)[u32(0):nb], k), u32(9388))
+  own != u64(0) ? { testing_classify(u32(210)) } | { testing_classify(u32(211)) }
+}
+
+// 9340 a delta mutator leaves the state the plain mutator leaves, 9341
+// every state reached by applying deltas is valid, 9342 applying a
+// replica's deltas in any order, with duplicates, then all of them, equals
+// merging the replica's full state, 9343 with an empty cloud.
+PropertyCrdtDeltas: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u64
+  empty: []u64 = view(&none)[u32(0):u32(0)]
+  base: [16]crdt.Dotted
+  basev: [3]u64
+  nbase: u32 = 0
+  i: u32 = 0
+  while i < u32(4) {
+    nbase = mutate(span(&base), nbase, span(&basev), u32(0), choices, data)
+    i = i + u32(1)
+  }
+  // The sender: six mutations as actor 1, each recorded as a delta, and
+  // the same mutations through the plain mutators on a twin.
+  sender: [16]crdt.Dotted = base
+  senderv: [3]u64 = basev
+  twin: [16]crdt.Dotted = base
+  twinv: [3]u64 = basev
+  ns: u32 = nbase
+  nt: u32 = nbase
+  lives: [6]crdt.Dotted
+  has: [6]u32
+  dead: [24]crdt.Dotted
+  dn: [6]u32
+  work: [4]crdt.Dotted
+  i = u32(0)
+  while i < u32(6) {
+    key: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+    adding: Bool = test_bool(choices, data)
+    result: Result[crdt.Delta, crdt.Error] = adding ? crdt.awset_add_delta(span(&sender), ns, span(&senderv), u32(1), key, span(&work)) | crdt.awset_remove_delta(span(&sender), ns, key, span(&work))
+    result ?
+      | .Ok(d) => {
+        ns = d.count
+        lives[i] = d.live
+        has[i] = d.has_live ? u32(1) | u32(0)
+        dn[i] = d.dead
+        copy_dotted(span(&dead), i * u32(4), view(&work), u32(0), d.dead)
+      }
+      | .Err(e) => { testing_fail(u32(9340)) }
+    nt = adding ? ok_u32(crdt.awset_add(span(&twin), nt, span(&twinv), u32(1), key), u32(9340)) | ok_u32(crdt.awset_remove(span(&twin), nt, key), u32(9340))
+    i = i + u32(1)
+  }
+  test_check(ns == nt && same_dotted(view(&sender)[u32(0):ns], view(&twin)[u32(0):nt]) && same_words(view(&senderv), view(&twinv)), u32(9340))
+  // The receiver: the base plus its own mutations as actor 2.
+  receiver: [32]crdt.Dotted
+  receiverv: [3]u64 = basev
+  cloud: [24]u64
+  copy_dotted(span(&receiver), u32(0), view(&base), u32(0), nbase)
+  size: crdt.DotSize = crdt.DotSize { count: nbase, cloud: u32(0) }
+  i = u32(0)
+  while i < u32(3) {
+    size.count = mutate(span(&receiver), size.count, span(&receiverv), u32(2), choices, data)
+    i = i + u32(1)
+  }
+  full: [48]crdt.Dotted
+  fullv: [3]u64
+  scratch: [4]u64
+  sf: crdt.DotSize = ok_size(crdt.dots_merge(span(&full), span(&fullv), span(&scratch), view(&receiver)[u32(0):size.count], view(&receiverv), empty, view(&sender)[u32(0):ns], view(&senderv), empty), u32(9342))
+  // Twelve deliveries in tape order (reordered, duplicated, some never),
+  // then one in-order sweep so that every delta has arrived.
+  step: u32 = 0
+  while step < u32(18) {
+    id: u32 = step < u32(12) ? test_range(choices, data, u32(0), u32(5)) | step - u32(12)
+    pool: []crdt.Dotted = view(&dead)
+    size = ok_size(crdt.dots_apply_delta(span(&receiver), size, span(&receiverv), span(&cloud), has[id] != u32(0), lives[id], pool[id * u32(4):id * u32(4) + dn[id]]), u32(9342))
+    test_check(crdt.dots_valid(view(&receiver)[u32(0):size.count], view(&receiverv), view(&cloud)[u32(0):size.cloud]), u32(9341))
+    size.cloud != u32(0) ? { testing_classify(u32(195)) }
+    step = step + u32(1)
+  }
+  test_check(same_dotted(view(&receiver)[u32(0):size.count], view(&full)[u32(0):sf.count]) && same_words(view(&receiverv), view(&fullv)), u32(9342))
+  test_check(size.cloud == u32(0) && sf.cloud == u32(0), u32(9343))
+}
+
+same_nodes: (a: []crdt.SeqNode, b: []crdt.SeqNode): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i].id == b[i].id && a[i].parent == b[i].parent && a[i].right == b[i].right && a[i].value == b[i].value && a[i].flags == b[i].flags
+    i = i + u32(1)
+  }
+  ok
+}
+
+// The words of two indexes of capacity 16 that describe n nodes: the
+// header, slot i of each of the three columns (stored backward from words
+// 17, 33 and 49), and the one block count.
+same_index: (a: []u32, b: []u32, n: u32): Bool {
+  ok: Bool = a[0] == n && b[0] == n && a[1] == b[1] && (n == u32(0) || a[50] == b[50])
+  i: u32 = 0
+  while ok && i < n {
+    ok = a[u32(17) - i] == b[u32(17) - i] && a[u32(33) - i] == b[u32(33) - i] && a[u32(49) - i] == b[u32(49) - i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+ok_seq_node: (r: Result[crdt.SeqNode, crdt.Error], id: u32): crdt.SeqNode {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.SeqNode { id: u64(0), parent: u64(0), right: u64(0), value: u64(0), flags: u64(0) }
+    }
+}
+
+ok_seq_id: (r: Result[u64, crdt.Error], id: u32): u64 {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      u64(0)
+    }
+}
+
+// One tape-chosen mutation of a sequence as `actor`: a delete of a visible
+// element one time in four, otherwise an insert at a position from the
+// front to the end. The delta is written to log[at]: the node of an
+// insert, or the id of a delete under the marker flags == 4. Returns the
+// new node count.
+seq_mutate: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, actor: u32, log: [*]crdt.SeqNode, at: u32, choices: [*]TestChoices, data: []u8): u32 {
+  shown: u32 = index[1]
+  shown != u32(0) && test_range(choices, data, u32(0), u32(3)) == u32(0) ? {
+    id: u64 = ok_seq_id(crdt.seq_delete(nodes, count, index, test_range(choices, data, u32(0), shown - u32(1))), u32(9390))
+    log[at] = crdt.SeqNode { id: id, parent: u64(0), right: u64(0), value: u64(0), flags: u64(4) }
+    count
+  } | {
+    position: u32 = test_range(choices, data, u32(0), shown)
+    log[at] = ok_seq_node(crdt.seq_insert(nodes, count, vv, index, actor, position, u64(actor * u32(100) + at)), u32(9390))
+    count + u32(1)
+  }
+}
+
+// seq_deliver applies one logged delta. With `strict` it must succeed;
+// otherwise it may also be refused as Invalid (an origin has not arrived).
+seq_deliver: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, entry: crdt.SeqNode, strict: Bool, id: u32): u32 {
+  entry.flags == u64(4) ? {
+    fine: Bool = crdt.seq_apply_delete(nodes, count, index, entry.id) ?
+      | .Ok(changed) => true
+      | .Err(e) => !strict && is_invalid(e)
+    test_check(fine, id)
+    count
+  } | {
+    crdt.seq_apply_insert(nodes, count, vv, index, entry) ?
+      | .Ok(n) => n
+      | .Err(e) => {
+        test_check(!strict && is_invalid(e), id)
+        count
+      }
+  }
+}
+
+// seq_rebuilt: the index kept by the mutators is the index seq_index
+// builds from the nodes, and the state is valid.
+seq_rebuilt: (nodes: []crdt.SeqNode, vv: []u64, index: []u32, id: u32): () {
+  fresh: [66]u32
+  scratch: [98]u32
+  test_check(crdt.seq_valid(nodes, vv), id)
+  test_check(ok_u32(crdt.seq_index(nodes, span(&fresh), span(&scratch)), id) == index[1], id)
+  test_check(same_index(index, view(&fresh), len(nodes)), id)
+}
+
+// The sequence. Three replicas start from a common document of four
+// mutations and make four more each, concurrently. 9390 every mutation
+// succeeds, leaves a valid state, and keeps the index equal to a rebuild,
+// 9391 merge commutes, to the same bytes, 9392 associates, 9393 is
+// idempotent, 9394 the two merge orders read the same document, and a
+// replica that receives the other's deltas in order holds the merged
+// bytes and an index equal to the merged state's rebuilt one, 9395 the
+// same deltas delivered in reverse order (some refused until their
+// origins arrive), then in order, then again, reach those bytes, 9396 a
+// delete commutes with the merge and applying it twice changes nothing,
+// 9397 an insert into the merged document reads back at its position and
+// moves nothing else.
+PropertyCrdtSeq: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  scratch: [98]u32
+  base: [16]crdt.SeqNode
+  basev: [3]u64
+  basex: [66]u32
+  unused: [8]crdt.SeqNode
+  nbase: u32 = 0
+  i: u32 = 0
+  while i < u32(4) {
+    nbase = seq_mutate(span(&base), nbase, span(&basev), span(&basex), u32(0), span(&unused), i, choices, data)
+    i = i + u32(1)
+  }
+  a: [16]crdt.SeqNode = base
+  av: [3]u64 = basev
+  ax: [66]u32 = basex
+  na: u32 = nbase
+  b: [16]crdt.SeqNode = base
+  bv: [3]u64 = basev
+  bx: [66]u32 = basex
+  nb: u32 = nbase
+  c: [16]crdt.SeqNode = base
+  cv: [3]u64 = basev
+  cx: [66]u32 = basex
+  nc: u32 = nbase
+  logb: [4]crdt.SeqNode
+  i = u32(0)
+  while i < u32(4) {
+    na = seq_mutate(span(&a), na, span(&av), span(&ax), u32(1), span(&unused), i, choices, data)
+    nb = seq_mutate(span(&b), nb, span(&bv), span(&bx), u32(2), span(&logb), i, choices, data)
+    nc = seq_mutate(span(&c), nc, span(&cv), span(&cx), u32(0), span(&unused), i + u32(4), choices, data)
+    i = i + u32(1)
+  }
+  seq_rebuilt(view(&a)[u32(0):na], view(&av), view(&ax), u32(9390))
+  seq_rebuilt(view(&b)[u32(0):nb], view(&bv), view(&bx), u32(9390))
+  seq_rebuilt(view(&c)[u32(0):nc], view(&cv), view(&cx), u32(9390))
+  // Commutes.
+  ab: [16]crdt.SeqNode
+  abv: [3]u64
+  ba: [16]crdt.SeqNode
+  bav: [3]u64
+  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9391))
+  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9391))
+  test_check(same_nodes(view(&ab)[u32(0):nab], view(&ba)[u32(0):nba]) && same_words(view(&abv), view(&bav)), u32(9391))
+  test_check(crdt.seq_valid(view(&ab)[u32(0):nab], view(&abv)), u32(9391))
+  // Associates: (a join b) join c against a join (b join c).
+  left: [16]crdt.SeqNode
+  leftv: [3]u64
+  bc: [16]crdt.SeqNode
+  bcv: [3]u64
+  right: [16]crdt.SeqNode
+  rightv: [3]u64
+  nleft: u32 = ok_u32(crdt.seq_merge(span(&left), span(&leftv), view(&ab)[u32(0):nab], view(&abv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
+  nbc: u32 = ok_u32(crdt.seq_merge(span(&bc), span(&bcv), view(&b)[u32(0):nb], view(&bv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
+  nright: u32 = ok_u32(crdt.seq_merge(span(&right), span(&rightv), view(&a)[u32(0):na], view(&av), view(&bc)[u32(0):nbc], view(&bcv)), u32(9392))
+  test_check(same_nodes(view(&left)[u32(0):nleft], view(&right)[u32(0):nright]) && same_words(view(&leftv), view(&rightv)), u32(9392))
+  // Idempotent.
+  aa: [16]crdt.SeqNode
+  aav: [3]u64
+  naa: u32 = ok_u32(crdt.seq_merge(span(&aa), span(&aav), view(&a)[u32(0):na], view(&av), view(&a)[u32(0):na], view(&av)), u32(9393))
+  test_check(same_nodes(view(&aa)[u32(0):naa], view(&a)[u32(0):na]) && same_words(view(&aav), view(&av)), u32(9393))
+  // The merged document, and the same state reached by deltas.
+  abx: [66]u32
+  bax: [66]u32
+  oab: [16]u64
+  oba: [16]u64
+  shown: u32 = ok_u32(crdt.seq_index(view(&ab)[u32(0):nab], span(&abx), span(&scratch)), u32(9394))
+  test_check(ok_u32(crdt.seq_index(view(&ba)[u32(0):nba], span(&bax), span(&scratch)), u32(9394)) == shown, u32(9394))
+  test_check(ok_u32(crdt.seq_read(view(&ab)[u32(0):nab], view(&abx), span(&oab)), u32(9394)) == shown, u32(9394))
+  test_check(ok_u32(crdt.seq_read(view(&ba)[u32(0):nba], view(&bax), span(&oba)), u32(9394)) == shown, u32(9394))
+  test_check(same_words(view(&oab), view(&oba)) && same_index(view(&abx), view(&bax), nab), u32(9394))
+  d: [16]crdt.SeqNode = a
+  dv: [3]u64 = av
+  dx: [66]u32 = ax
+  nd: u32 = na
+  i = u32(0)
+  while i < u32(4) {
+    nd = seq_deliver(span(&d), nd, span(&dv), span(&dx), logb[i], true, u32(9394))
+    i = i + u32(1)
+  }
+  test_check(same_nodes(view(&d)[u32(0):nd], view(&ab)[u32(0):nab]) && same_words(view(&dv), view(&abv)) && same_index(view(&dx), view(&abx), nab), u32(9394))
+  // Reverse order, then in order, then duplicates.
+  e: [16]crdt.SeqNode = a
+  ev: [3]u64 = av
+  ex: [66]u32 = ax
+  ne: u32 = na
+  i = u32(0)
+  while i < u32(4) {
+    ne = seq_deliver(span(&e), ne, span(&ev), span(&ex), logb[u32(3) - i], false, u32(9395))
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < u32(8) {
+    ne = seq_deliver(span(&e), ne, span(&ev), span(&ex), logb[i % u32(4)], true, u32(9395))
+    i = i + u32(1)
+  }
+  test_check(same_nodes(view(&e)[u32(0):ne], view(&ab)[u32(0):nab]) && same_words(view(&ev), view(&abv)) && same_index(view(&ex), view(&abx), nab), u32(9395))
+  // A delete at a, before or after the merge with b.
+  ax[1] != u32(0) ? {
+    f: [16]crdt.SeqNode = a
+    fx: [66]u32 = ax
+    gone: u64 = ok_seq_id(crdt.seq_delete(span(&f), na, span(&fx), test_range(choices, data, u32(0), ax[1] - u32(1))), u32(9396))
+    fb: [16]crdt.SeqNode
+    fbv: [3]u64
+    nfb: u32 = ok_u32(crdt.seq_merge(span(&fb), span(&fbv), view(&f)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9396))
+    g: [16]crdt.SeqNode = ab
+    gx: [66]u32 = abx
+    ng: u32 = seq_deliver(span(&g), nab, span(&abv), span(&gx), crdt.SeqNode { id: gone, parent: u64(0), right: u64(0), value: u64(0), flags: u64(4) }, true, u32(9396))
+    test_check(nfb == nab && same_nodes(view(&fb)[u32(0):nfb], view(&g)[u32(0):ng]), u32(9396))
+    once: [16]crdt.SeqNode = g
+    oncex: [66]u32 = gx
+    twice: Bool = crdt.seq_apply_delete(span(&g), ng, span(&gx), gone) ?
+      | .Ok(changed) => changed
+      | .Err(e) => true
+    test_check(!twice && same_nodes(view(&g), view(&once)) && same_index(view(&gx), view(&oncex), ng), u32(9396))
+    seq_rebuilt(view(&g)[u32(0):ng], view(&abv), view(&gx), u32(9396))
+  }
+  // An insert into the merged document, when there is room.
+  nab < u32(16) ? {
+    position: u32 = test_range(choices, data, u32(0), shown)
+    _ = ok_seq_node(crdt.seq_insert(span(&ab), nab, span(&abv), span(&abx), u32(1), position, u64(7777)), u32(9397))
+    after: [17]u64
+    test_check(ok_u32(crdt.seq_read(view(&ab)[u32(0):nab + u32(1)], view(&abx), span(&after)), u32(9397)) == shown + u32(1), u32(9397))
+    test_check(after[position] == u64(7777), u32(9397))
+    i = u32(0)
+    while i < shown {
+      test_check(after[i < position ? i | i + u32(1)] == oab[i], u32(9397))
+      i = i + u32(1)
+    }
+    seq_rebuilt(view(&ab)[u32(0):nab + u32(1)], view(&abv), view(&abx), u32(9397))
+    testing_classify(u32(210))
+  } | { testing_classify(u32(211)) }
+}
+
+// Three replicas of an observed-remove set gossip deltas over a network
+// that drops, duplicates, delays and reorders them, with occasional
+// full-state anti-entropy. Event kinds: 1 a local mutation at replica
+// `value`, 2 the delivery of delta `value >> 8` to replica `value & 255`,
+// 3 a full-state merge of replica `value >> 8` into replica `value & 255`.
+// 9350 no operation fails, 9351 every state on the way is valid, 9352
+// after a final round of anti-entropy the replicas hold the same bytes.
+SimCrdtGossip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  q: [1]SimQueue
+  ev: [96]SimEvent
+  k: [1]SimClock
+  queue: [*]SimQueue = span(&q)
+  events: [*]SimEvent = span(&ev)
+  clock: [*]SimClock = span(&k)
+  ents: [72]crdt.Dotted
+  vvs: [9]u64
+  clds: [72]u64
+  cnt: [3]u32
+  ccn: [3]u32
+  lives: [24]crdt.Dotted
+  has: [24]u32
+  dead: [96]crdt.Dotted
+  dn: [24]u32
+  deltas: u32 = 0
+  we: [24]crdt.Dotted
+  wv: [3]u64
+  wc: [24]u64
+  se: [24]crdt.Dotted
+  sv: [3]u64
+  sc: [24]u64
+  de: [24]crdt.Dotted
+  dv: [3]u64
+  dc: [24]u64
+  wdead: [4]crdt.Dotted
+  r: u32 = 0
+  while r < u32(3) {
+    ignored: Bool = sim_schedule(queue, events, clock, SimEvent { at: u64(test_range(choices, data, u32(0), u32(3))), kind: u32(1), value: r })
+    r = r + u32(1)
+  }
+  steps: u32 = 0
+  // After the scripted events drain, `closing` counts the final
+  // anti-entropy merges: every ordered pair, twice.
+  closing: u32 = 0
+  while queue[0].count > u32(0) || closing < u32(12) {
+    event: SimEvent = SimEvent { at: clock[0].now, kind: u32(3), value: u32(0) }
+    queue[0].count > u32(0) ? {
+      event = sim_next(queue, events, clock, choices, data)
+    } | {
+      pair: u32 = closing % u32(6)
+      src: u32 = pair / u32(2)
+      dst: u32 = (src + u32(1) + pair % u32(2)) % u32(3)
+      event.value = (src << u32(8)) | dst
+      closing = closing + u32(1)
+    }
+    target: u32 = event.kind == u32(1) ? event.value | event.value & u32(255)
+    source: u32 = event.kind == u32(3) ? event.value >> u32(8) | u32(0)
+    c: u32 = cnt[target]
+    cc: u32 = ccn[target]
+    true ? {
+      copy_dotted(span(&we), u32(0), view(&ents), target * u32(24), u32(24))
+      copy_words(span(&wv), u32(0), view(&vvs), target * u32(3), u32(3))
+      copy_words(span(&wc), u32(0), view(&clds), target * u32(24), u32(24))
+      copy_dotted(span(&se), u32(0), view(&ents), source * u32(24), u32(24))
+      copy_words(span(&sv), u32(0), view(&vvs), source * u32(3), u32(3))
+      copy_words(span(&sc), u32(0), view(&clds), source * u32(24), u32(24))
+    }
+    event.kind == u32(1) && deltas < u32(24) ? {
+      key: u64 = u64(test_range(choices, data, u32(1), u32(4)))
+      result: Result[crdt.Delta, crdt.Error] = test_bool(choices, data) ? crdt.awset_remove_delta(span(&we), c, key, span(&wdead)) | crdt.awset_add_delta(span(&we), c, span(&wv), target, key, span(&wdead))
+      result ?
+        | .Ok(d) => {
+          c = d.count
+          lives[deltas] = d.live
+          has[deltas] = d.has_live ? u32(1) | u32(0)
+          dn[deltas] = d.dead
+          copy_dotted(span(&dead), deltas * u32(4), view(&wdead), u32(0), d.dead)
+        }
+        | .Err(e) => { testing_fail(u32(9350)) }
+      // Gossip the delta to the two peers: each copy may be dropped,
+      // delayed, or sent twice.
+      peer: u32 = 0
+      while peer < u32(3) {
+        peer != target ? {
+          fate: u32 = test_range(choices, data, u32(0), u32(3))
+          fate != u32(0) ? {
+            sent: Bool = sim_schedule(queue, events, clock, SimEvent { at: clock[0].now + u64(test_range(choices, data, u32(0), u32(6))), kind: u32(2), value: (deltas << u32(8)) | peer })
+          }
+          fate == u32(3) ? {
+            again: Bool = sim_schedule(queue, events, clock, SimEvent { at: clock[0].now + u64(test_range(choices, data, u32(0), u32(9))), kind: u32(2), value: (deltas << u32(8)) | peer })
+            testing_classify(u32(196))
+          }
+          fate == u32(0) ? { testing_classify(u32(197)) }
+        }
+        peer = peer + u32(1)
+      }
+      deltas = deltas + u32(1)
+      // The next local mutation, and now and then an anti-entropy merge.
+      next: Bool = sim_schedule(queue, events, clock, SimEvent { at: clock[0].now + u64(test_range(choices, data, u32(1), u32(4))), kind: u32(1), value: target })
+      test_range(choices, data, u32(0), u32(4)) == u32(0) ? {
+        from: u32 = (target + test_range(choices, data, u32(1), u32(2))) % u32(3)
+        merge: Bool = sim_schedule(queue, events, clock, SimEvent { at: clock[0].now + u64(test_range(choices, data, u32(0), u32(5))), kind: u32(3), value: (from << u32(8)) | target })
+      }
+    }
+    event.kind == u32(2) ? {
+      id: u32 = event.value >> u32(8)
+      pool: []crdt.Dotted = view(&dead)
+      size: crdt.DotSize = ok_size(crdt.dots_apply_delta(span(&we), crdt.DotSize { count: c, cloud: cc }, span(&wv), span(&wc), has[id] != u32(0), lives[id], pool[id * u32(4):id * u32(4) + dn[id]]), u32(9350))
+      c = size.count
+      cc = size.cloud
+    }
+    event.kind == u32(3) && source != target ? {
+      size: crdt.DotSize = crdt.DotSize { count: c, cloud: cc }
+      true ? {
+        a: []crdt.Dotted = view(&we)
+        ac: []u64 = view(&wc)
+        b: []crdt.Dotted = view(&se)
+        bc: []u64 = view(&sc)
+        size = ok_size(crdt.dots_merge(span(&de), span(&dv), span(&dc), a[u32(0):c], view(&wv), ac[u32(0):cc], b[u32(0):cnt[source]], view(&sv), bc[u32(0):ccn[source]]), u32(9350))
+      }
+      c = size.count
+      cc = size.cloud
+      copy_dotted(span(&we), u32(0), view(&de), u32(0), u32(24))
+      copy_words(span(&wv), u32(0), view(&dv), u32(0), u32(3))
+      copy_words(span(&wc), u32(0), view(&dc), u32(0), u32(24))
+    }
+    true ? {
+      a: []crdt.Dotted = view(&we)
+      ac: []u64 = view(&wc)
+      test_check(crdt.dots_valid(a[u32(0):c], view(&wv), ac[u32(0):cc]), u32(9351))
+      copy_dotted(span(&ents), target * u32(24), view(&we), u32(0), u32(24))
+      copy_words(span(&vvs), target * u32(3), view(&wv), u32(0), u32(3))
+      copy_words(span(&clds), target * u32(24), view(&wc), u32(0), u32(24))
+    }
+    cnt[target] = c
+    ccn[target] = cc
+    steps = steps + u32(1)
+  }
+  all: []crdt.Dotted = view(&ents)
+  vectors: []u64 = view(&vvs)
+  r = u32(1)
+  while r < u32(3) {
+    test_check(cnt[r] == cnt[0] && ccn[r] == u32(0) && ccn[0] == u32(0), u32(9352))
+    test_check(same_dotted(all[u32(0):cnt[0]], all[r * u32(24):r * u32(24) + cnt[r]]), u32(9352))
+    test_check(same_words(vectors[u32(0):u32(3)], vectors[r * u32(3):r * u32(3) + u32(3)]), u32(9352))
+    r = r + u32(1)
+  }
+  deltas >= u32(12) ? { testing_classify(u32(198)) } | { testing_classify(u32(199)) }
+}
