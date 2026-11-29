@@ -95,3 +95,31 @@ func TestNegatedLiteralUnderAConstructorIsRecordedAtItsType(t *testing.T) {
 		}
 	}
 }
+
+// A binding inferred as the default `int` is recorded at the width of `int`
+// under its declaration, which is where the interpreter reads the width it
+// stores the value at (docs/spec/90-backend.md §2a). A binding the
+// programmer typed, or one inferred at another type, has no such record.
+func TestInferredIntBindingIsRecordedAtTheWidthOfInt(t *testing.T) {
+	const source = "a := 5\nb := u64(5)\nc: int = 5\nd := a\ne: i64 = 5\nf := e"
+	for _, intSize := range []int{32, 64} {
+		tc := setupTypeChecker(source)
+		tc.SetIntSize(intSize)
+		program := parseProgram(source)
+		tc.CheckProgram(program)
+		if errs := tc.Errors(); len(errs) != 0 {
+			t.Fatalf("unexpected errors: %v", errs)
+		}
+		want := map[string]string{"a": fmt.Sprintf("i%d", intSize), "d": fmt.Sprintf("i%d", intSize)}
+		for _, stmt := range program.Statements {
+			decl, ok := stmt.(*ast.VariableDeclaration)
+			if !ok {
+				t.Fatalf("%s is not a declaration", stmt)
+			}
+			width, recorded := tc.ArithmeticType(decl.Token)
+			if expected, inferredInt := want[decl.Name.Value]; inferredInt != recorded || width != expected {
+				t.Errorf("%s with a %d-bit int: recorded %q (%v), want %q (%v)", decl.Name.Value, intSize, width, recorded, expected, inferredInt)
+			}
+		}
+	}
+}

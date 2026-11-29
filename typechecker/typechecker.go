@@ -4710,6 +4710,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 		}
 	}()
+	defer tc.recordInferredIntBinding(stmt)
 	beforeDeclaration := len(tc.Errors())
 	tc.beginMonomorphicTransaction()
 	defer func() {

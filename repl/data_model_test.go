@@ -31,6 +31,15 @@ func TestSessionEvaluatesAtTheHostDataModel(t *testing.T) {
 	if err != nil || outcome.Value == nil || outcome.Value.Inspect() != "false" {
 		t.Fatalf("x + 1 > x at the largest %d-bit int: %+v %v, want false", intBits, outcome, err)
 	}
+	// A binding inferred from a literal past the range holds an int too: the
+	// checker does not reject it, and the built program stores it wrapped.
+	if _, err := session.Submit(fmt.Sprintf("past := %d", uint64(last)+1)); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err = session.Submit("past")
+	if err != nil || outcome.Value == nil || outcome.Value.Inspect() != fmt.Sprint(-last-1) {
+		t.Fatalf("past, a binding of %d: %+v %v, want %d", uint64(last)+1, outcome, err, -last-1)
+	}
 	// The literal range is the build's too.
 	if _, err := session.Submit(fmt.Sprintf("fits: int = %d", last)); err != nil {
 		t.Fatalf("the largest %d-bit int was rejected: %v", intBits, err)

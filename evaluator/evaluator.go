@@ -1477,6 +1477,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 			if isAbrupt(val) {
 				return val
 			}
+			val = narrowInferredInt(val, vd, env)
 			env.Set(vd.Name.Value, val)
 			return val
 		}
@@ -1490,6 +1491,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		if isAbrupt(val) {
 			return val
 		}
+		val = narrowInferredInt(val, vd, env)
 		if vd.Measured != nil {
 			// A measured constant (docs/spec/60-effects-allocation.md
 			// section 10b) takes the environment's value when one is set,
