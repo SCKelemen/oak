@@ -1,0 +1,136 @@
+// A two-key store with put-if-absent under schedule exploration: the
+// keyed, outcome-carrying history of testing/simulation on a step machine.
+// put-if-absent stores a value when the key is empty and answers OK, and
+// otherwise fails, changing nothing. Two planted bugs (plant.oak): the
+// emptiness test and the store are separate steps, so two puts both
+// succeed (PLANT 14); and a put that fails stores its value anyway, so a
+// later get observes a failed operation (PLANT 15). The history is checked
+// key by key against a one-key model.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+KV_PUT: u32 = 0
+KV_GET: u32 = 1
+
+// The two threads' programs, three operations each: the operation, its
+// key, and for a put its value.
+kv_kind: (thread: u32, round: u32): u32 =
+  thread == u32(0) ? (round == u32(0) ? KV_PUT | KV_GET) | (round < u32(2) ? KV_PUT | KV_GET)
+
+kv_key: (thread: u32, round: u32): u64 =
+  thread == u32(0) ? (round == u32(2) ? u64(1) | u64(0)) | (round == u32(1) ? u64(1) | u64(0))
+
+kv_value: (thread: u32, round: u32): u64 = thread == u32(0) ? u64(1) | (u64(2) + u64(round))
+
+Store: type = struct { slots: [2]u64, round: [2]u32, phase: [2]u32, op: [2]u32, seen: [2]u64 }
+
+store_init: (s: [*]Store): () {
+  s[0].slots[0] = u64(0)
+  s[0].slots[1] = u64(0)
+  t: u32 = u32(0)
+  while t < u32(2) {
+    s[0].round[t] = u32(0)
+    s[0].phase[t] = u32(0)
+    t = t + u32(1)
+  }
+}
+
+kv_runnable: (s: [*]Store): u64 =
+  (s[0].round[0] < u32(3) ? u64(1) | u64(0)) | (s[0].round[1] < u32(3) ? u64(2) | u64(0))
+
+// One atomic step of thread t.
+kv_step: (s: [*]Store, h: [*]simulation.History, t: u32): () {
+  round: u32 = s[0].round[t]
+  key: u64 = kv_key(t, round)
+  slot: u32 = u32_trunc_u64(key)
+  value: u64 = kv_value(t, round)
+  finished: Bool = true
+  kv_kind(t, round) == KV_GET ? {
+    op: u32 = simulation.invoke_key(h, t, KV_GET, key, u64(0))
+    simulation.respond(h, op, s[0].slots[slot])
+  } | {
+    s[0].phase[t] == u32(0) ? {
+      s[0].op[t] = simulation.invoke_key(h, t, KV_PUT, key, value)
+      s[0].seen[t] = s[0].slots[slot]
+    }
+    PLANT == u32(14) && s[0].phase[t] == u32(0) ? {
+      // The test was one step; the store is the next.
+      s[0].phase[t] = u32(1)
+      finished = false
+    } | {
+      empty: Bool = PLANT == u32(14) ? s[0].seen[t] == u64(0) | s[0].slots[slot] == u64(0)
+      empty ? {
+        s[0].slots[slot] = value
+        simulation.respond(h, s[0].op[t], u64(0))
+      } | {
+        PLANT == u32(15) ? { s[0].slots[slot] = value }
+        simulation.respond_failed(h, s[0].op[t])
+      }
+      s[0].phase[t] = u32(0)
+    }
+  }
+  finished ? { s[0].round[t] = round + u32(1) }
+}
+
+// One key's model: 0 is empty; a put that answered OK found it empty; a
+// get returns the value. Failed puts are never shown to a model.
+kv_model: (state: u64, op: simulation.Op): Option[u64] {
+  allowed: Bool = op.kind == KV_PUT ? state == u64(0) | op.ret == state
+  next: u64 = op.kind == KV_PUT ? op.arg | state
+  allowed ? { .Some(next) } | { .None }
+}
+
+// 8460 the store's history is linearizable key by key.
+PropertyKvSchedules: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]Store
+  s: [*]Store = span(&store)
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  sched_store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&sched_store)
+  store_init(s)
+  simulation.history_init(h)
+  simulation.sched_init(sched, u32(2), u32(2))
+  t: u32 = simulation.sched_pick(sched, choices, data, kv_runnable(s))
+  while t != simulation.NO_THREAD {
+    kv_step(s, h, t)
+    t = simulation.sched_pick(sched, choices, data, kv_runnable(s))
+  }
+  simulation.check_linearizable_per_key(h, span(&linearizer), u64(0), kv_model, u32(100000), u32(8460))
+}
+
+// 8460 on every schedule with at most two preemptions; 8461 the
+// enumeration was complete and not trivial.
+TestKvAllSchedules: (): () {
+  store: [1]Store
+  s: [*]Store = span(&store)
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  sched_store: [1]simulation.Sched
+  sched: [*]simulation.Sched = span(&sched_store)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  simulation.explore_init(ex)
+  more: Bool = true
+  while more {
+    store_init(s)
+    simulation.history_init(h)
+    simulation.sched_init(sched, u32(2), u32(2))
+    t: u32 = simulation.sched_pick_all(sched, ex, kv_runnable(s))
+    while t != simulation.NO_THREAD {
+      kv_step(s, h, t)
+      t = simulation.sched_pick_all(sched, ex, kv_runnable(s))
+    }
+    simulation.check_linearizable_per_key(h, lin, u64(0), kv_model, u32(100000), u32(8460))
+    more = simulation.explore_next(ex)
+  }
+  test_check(!ex[0].truncated && ex[0].runs > u32(10), u32(8461))
+}
