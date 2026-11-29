@@ -643,7 +643,7 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	}
 	decl, isRecord := g.recordDecls[name]
 	if !isRecord {
-		if adt, isADT := g.adtDecls[name]; isADT {
+		if adt, isADT := g.taggedUnion(name); isADT {
 			return g.adtLayoutOf(name, adt)
 		}
 		return nil, unsupported("the type %s is not a declared record", name)
@@ -1274,8 +1274,21 @@ func (g *generator) recordTypeName(expr ast.Expression) (string, bool) {
 	if _, isRecord := g.recordDecls[name]; isRecord {
 		return name, true
 	}
-	_, isADT := g.adtDecls[name]
+	_, isADT := g.taggedUnion(name)
 	return name, isADT
+}
+
+// A refinement declaration also uses ADTType syntax. When it names a
+// native scalar, annotations like (n: u8) keep their primitive ABI even
+// though a call u8(n) constructs the declared refinement.
+func (g *generator) taggedUnion(name string) (*ast.ADTType, bool) {
+	decl := g.adtDecls[name]
+	if decl != nil && decl.Refinement != nil {
+		if _, scalar := scalars[name]; scalar || name == "rune" {
+			return nil, false
+		}
+	}
+	return decl, decl != nil
 }
 
 // Unsupported reports why a function is left to the C backend.
@@ -1953,6 +1966,9 @@ func CompileFor(lane Lane, fn *ast.FunctionStatement, functions map[string]*ast.
 // CompileFor lowers a candidate, reusing identical allocation inputs within
 // this session. A nil session retains the standalone, uncached path.
 func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
+	if name := asm.NativePrimitiveRefinement(fn, functions, adts); name != "" {
+		return nil, unsupported("the refinement %s shadows a native primitive", name)
+	}
 	if lane.UnrollConstant && lane.UnrollSmall {
 		return nil, fmt.Errorf("native lane cannot combine full and small constant unrolling")
 	}
