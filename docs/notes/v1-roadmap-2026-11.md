@@ -189,7 +189,7 @@ this note's; the Sources column gives the reports' IDs.
 | A16 | Memory model: coherence and an irreflexive happens-before; one `acquire` mapping across the spec and both lanes. | CS-01, CS-02 | M, S |
 | A17 | Library and target defects the review confirmed: one-slot rings, `host_write` reporting success on failure, the WASI page shim, `SimWalRecovery`, `float_parse`, slice helpers of imported records, the linux/riscv64 dispatch probe, tail calls in Core Wasm, a WASI link that fails closed. | SC-07, SC-08, hosted H1, H5, H10, TXT-10, targets T3, WASM-03, WASM-04, DS-08, AR-08 | S each |
 | A18 | The standing gates: emitted C under both sanitizers at `-O0` and `-O2`; a lane differential on values and output over the corpus and generated programs; a build mode that keeps and asserts every elided check; the review's probe sets committed as regression suites; a lane harness that compares output and keeps every program. | CB-11, MS-W11, MS-W12, BO-7, BO-8, BO-10, APR-5, optimizer W3, N-03, SH-08, TS-16, AR-14 | M each |
-| A19 | Defects found after the review: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given, so a global array of cells can be lent; an unannotated integer binding on the C lane, broken by #835. | [requests](library-language-requests-2026-11.md) D1–D3, SC-20 | S each |
+| A19 | Defects and regressions found after the review, D1–D9 of the requests note: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given; three regressions from #835 and #845 (an unannotated integer binding on the C lane, `oak prove` on functions that return an instance of a generic type, two stale golden files); a signed atomic load read as unsigned on the native lane; a panic on a zero-length array of records that hold a cell; atomic cells of alias and refined carriers that reach C as `void`. | [requests](library-language-requests-2026-11.md) D1–D9, SC-20 | S each |
 
 A18 is what keeps the rest fixed. Without it the same classes of defect
 return with the next hundred commits.
@@ -417,7 +417,9 @@ gate's sentence stops being true. A finding is closed when its reproduction is
 in a regression suite and passes on `specification`. Until the review's probe
 sets are committed (A18), "re-run" means the reviewer's program was run again
 by hand with a compiler built from the named commit, which shows one shape and
-not the whole item.
+not the whole item. "Corpus of #854" means the regression corpus proposed in
+that pull request was run against a compiler built from the named commit and
+the lanes of the finding's cases passed.
 
 ### Landed since the review
 
@@ -426,7 +428,7 @@ not the whole item.
 | A1 | CB-01, a store whose index is a global | The index is read once, before the value. An index that is a call is still evaluated twice. | #835 | re-run at `1086c07e` |
 | A3 | optimizer W1, a global passed to an inlined callee that writes it | The argument is evaluated before the callee's write. | #835 | re-run at `1086c07e` |
 | A4 | CB-05, inferred declarations | The C lane takes the declared type from the checker. That broke unannotated integer bindings (A19). | #835 | re-run at `1086c07e` |
-| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | #835 | re-run at `1086c07e` |
+| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | `b0137e6d` | re-run at `1086c07e` |
 | A12 | CP-01, instance names | `pick[u8, u16]` and `pick_u8[u16]` no longer collide. | #835 | re-run at `1086c07e` |
 | A13 | CP-04 and DG-04, duplicate top-level names | A coded error, `OAK-T1003`, without a file name. A missing or ill-shaped `main` still reaches the linker. | #835 | re-run at `1086c07e` |
 | B3 | PE-01, obligations folded by name | A false theorem beside `<name>__base` and `<name>__step` is `refuted`. | #835 | re-run at `1086c07e` |
@@ -434,3 +436,7 @@ not the whole item.
 | A5 | TP-01, bound arithmetic that wraps | The reviewer's program traps. | #835 | reported at `82645c09`, not re-run |
 | B1 | PE-03, traps under a quantifier binder | The Oak enumerator refuses such bodies, so guarded ones (`x == 0 \|\| y / x <= y`) are `open` on that path. | #835 | reported at `82645c09`, not re-run |
 | B5 | PE-07, a Lean binary that checks nothing | `--lean-binary /usr/bin/true` gives `open`. | #835 | reported at `82645c09`, not re-run |
+| A2 | `c-backend` F6 and `redteam-memory-safety` MS-2, the scrutinee of a scalar or literal match | The scrutinee is evaluated once. | #845 | corpus of #854 against `297d02fd` |
+| A2 | `c-backend` F12, an ADT match used as an operand or a call argument | It builds; it failed in the C compiler. | #845 | corpus of #854 against `297d02fd` |
+| A12 | `compiler-pipeline` F1, instances of generic types | Two instances whose names collided are distinct. A generic function at an instance of a generic type (F3) is still rejected. | #845 | corpus of #854 against `297d02fd` |
+| B1 | `prove-engine` F2 and `redteam-arith-types` F7, a shift count at or past the width | The theorem is no longer `decided`. | #845 | corpus of #854 against `297d02fd` |
