@@ -37,6 +37,11 @@ func buildAndRunOutput(t *testing.T, name, src string, ccFlags ...string) (stdou
 // through cc and executes the result.
 func buildAndRunFrom(t *testing.T, name string, comp Compilation, ccFlags ...string) (stdout string, exitCode int, abnormal bool) {
 	t.Helper()
+	return runE2EBinary(t, buildE2EBinary(t, name, comp, ccFlags...))
+}
+
+func buildE2EBinary(t *testing.T, name string, comp Compilation, ccFlags ...string) string {
+	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler on PATH")
@@ -81,6 +86,12 @@ func buildAndRunFrom(t *testing.T, name string, comp Compilation, ccFlags ...str
 		t.Fatalf("cc failed: %v\n%s\n--- generated C ---\n%s", err, combined, output)
 	}
 
+	return binPath
+}
+
+func runE2EBinary(t *testing.T, binPath string) (stdout string, exitCode int, abnormal bool) {
+	t.Helper()
+	name := filepath.Base(binPath)
 	// A program that does not finish within the deadline is a hang, reported
 	// as such rather than stalling the whole package's test binary.
 	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
@@ -89,7 +100,7 @@ func buildAndRunFrom(t *testing.T, name string, comp Compilation, ccFlags ...str
 	var captured, capturedStderr strings.Builder
 	run.Stdout = &captured
 	run.Stderr = &capturedStderr
-	err = run.Run()
+	err := run.Run()
 	if err != nil && capturedStderr.Len() != 0 {
 		t.Logf("compiled program %s stderr:\n%s", name, capturedStderr.String())
 	}
