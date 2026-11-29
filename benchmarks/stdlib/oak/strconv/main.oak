@@ -1,0 +1,80 @@
+// Benchmark entry points for the strconv package: decimal parsing of
+// newline-separated numbers and decimal formatting at an offset, unsigned
+// and signed, over the corpus the strings workloads use.
+package main
+
+import("strconv")
+
+parsed_u64_or_zero: (result: Result[u64, strconv.ParseError]): u64 = result ? | .Ok(v) => v | .Err(e) => u64(0)
+parsed_i64_or_zero: (result: Result[i64, strconv.ParseError]): i64 = result ? | .Ok(v) => v | .Err(e) => i64(0)
+written_or_stop: (result: Result[u32, strconv.FormatError]): u32 = result ? | .Ok(n) => n | .Err(e) => u32(0)
+
+// FNV-1a over the numbers in `src`, one decimal per line.
+pub bench_parse_u64: (src: []u8): u64 {
+  acc: u64 = u64(14695981039346656037)
+  start: u32 = u32(0)
+  at: u32 = u32(0)
+  while at < len(src) {
+    src[at] == u8(10) ? {
+      value: u64 = parsed_u64_or_zero(strconv.parse_u64(src[start:at]))
+      acc = (acc ^ value) * u64(1099511628211)
+      start = at + u32(1)
+    }
+    at = at + u32(1)
+  }
+  acc
+}
+
+// The same lines as signed numbers: a line above the i64 maximum is out of
+// range and contributes zero.
+pub bench_parse_i64: (src: []u8): u64 {
+  acc: u64 = u64(14695981039346656037)
+  start: u32 = u32(0)
+  at: u32 = u32(0)
+  while at < len(src) {
+    src[at] == u8(10) ? {
+      value: i64 = parsed_i64_or_zero(strconv.parse_i64(src[start:at]))
+      acc = (acc ^ u64_bits_i64(value)) * u64(1099511628211)
+      start = at + u32(1)
+    }
+    at = at + u32(1)
+  }
+  acc
+}
+
+// Formats every value in decimal followed by a newline; returns bytes written,
+// 0 on failure.
+pub bench_format_u64: (values: []u64, dst: [*]u8): u32 {
+  at: u32 = u32(0)
+  failed: Bool = false
+  i: u32 = u32(0)
+  while i < len(values) && !failed {
+    written: u32 = written_or_stop(strconv.format_u64(dst, at, values[i]))
+    failed = written == u32(0) || at + written >= len(dst)
+    !failed ? {
+      dst[at + written] = u8(10)
+      at = at + written + u32(1)
+    }
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+// The same values reinterpreted as i64, so about one in forty is negative.
+pub bench_format_i64: (values: []u64, dst: [*]u8): u32 {
+  at: u32 = u32(0)
+  failed: Bool = false
+  i: u32 = u32(0)
+  while i < len(values) && !failed {
+    written: u32 = written_or_stop(strconv.format_i64(dst, at, i64_bits_u64(values[i])))
+    failed = written == u32(0) || at + written >= len(dst)
+    !failed ? {
+      dst[at + written] = u8(10)
+      at = at + written + u32(1)
+    }
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+main: (): i32 = 0
