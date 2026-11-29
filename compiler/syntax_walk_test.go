@@ -135,6 +135,86 @@ func TestWalkSyntaxConcurrentPlans(t *testing.T) {
 	wg.Wait()
 }
 
+func TestCloneTransformAndStampPreserveExactSemantics(t *testing.T) {
+	p := parser.New(layout.New(scanner.New(`
+Pair: type = struct { left: u32, right: u32 }
+f: (a: Pair): u32 {
+  x: u32 = a.left + u32(1)
+  x + a.right
+}
+`)))
+	orig := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	cloned := cloneSyntax(reflect.ValueOf(orig)).Interface().(*ast.Program)
+	if cloned == orig || cloned.String() != orig.String() {
+		t.Fatal("cloneSyntax did not produce an equal independent copy")
+	}
+	stampSemanticContext(reflect.ValueOf(cloned), "pkg#file.oak")
+	var origStamped, cloneUnstamped int
+	var checkTokens func(v reflect.Value, want string, mismatches *int)
+	checkTokens = func(v reflect.Value, want string, mismatches *int) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				checkTokens(v.Elem(), want, mismatches)
+			}
+		case reflect.Struct:
+			if tok, ok := v.Interface().(token.Token); ok {
+				if tok.SemanticContext != want {
+					*mismatches++
+				}
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				checkTokens(v.Field(i), want, mismatches)
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				checkTokens(v.Index(i), want, mismatches)
+			}
+		case reflect.Map:
+			iter := v.MapRange()
+			for iter.Next() {
+				checkTokens(iter.Value(), want, mismatches)
+			}
+		}
+	}
+	checkTokens(reflect.ValueOf(orig), "", &origStamped)
+	checkTokens(reflect.ValueOf(cloned), "pkg#file.oak", &cloneUnstamped)
+	if origStamped != 0 || cloneUnstamped != 0 {
+		t.Fatalf("token stamping mismatch: origStamped=%d cloneUnstamped=%d", origStamped, cloneUnstamped)
+	}
+	if err := transformSyntax(reflect.ValueOf(cloned), func(e ast.Expression) (ast.Expression, error) {
+		if id, ok := e.(*ast.Identifier); ok && id.Value == "x" {
+			return &ast.Identifier{Token: id.Token, Value: "y"}, nil
+		}
+		return e, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := cloned.String(); !containsAll(s, "a.left", "a.right", "y") {
+		t.Fatalf("unexpected transformed program:\n%s", s)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) {
 	call := &ast.InvocationExpression{Function: &ast.Identifier{Value: "pick"}, Arguments: []ast.Expression{}}
 	record := &ast.RecordLiteral{Fields: map[string]ast.Expression{"value": call},

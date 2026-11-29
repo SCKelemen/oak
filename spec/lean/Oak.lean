@@ -260,6 +260,7 @@ import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BitsLaws
+import Oak.Stdlib.BitsRealization
 import Oak.Stdlib.BitsInstructions
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws

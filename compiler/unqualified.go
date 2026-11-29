@@ -212,18 +212,20 @@ func typeSlots(v reflect.Value, visit func(reflect.Value)) {
 			slot("Variants")
 			return
 		}
-		for i := 0; i < v.NumField(); i++ {
-			if t.Field(i).IsExported() {
-				typeSlots(v.Field(i), visit)
-			}
+		for _, i := range syntaxFields(t) {
+			typeSlots(v.Field(i), visit)
 		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
 			typeSlots(v.Index(i), visit)
 		}
 	case reflect.Map:
-		for _, key := range v.MapKeys() {
-			typeSlots(v.MapIndex(key), visit)
+		if v.Len() == 0 {
+			return
+		}
+		iter := v.MapRange()
+		for iter.Next() {
+			typeSlots(iter.Value(), visit)
 		}
 	}
 }
@@ -249,18 +251,20 @@ func typeParameterNames(program *ast.Program) map[string]bool {
 					names[name.Value] = true
 				}
 			}
-			for i := 0; i < v.NumField(); i++ {
-				if t.Field(i).IsExported() {
-					walk(v.Field(i))
-				}
+			for _, i := range syntaxFields(t) {
+				walk(v.Field(i))
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
 				walk(v.Index(i))
 			}
 		case reflect.Map:
-			for _, key := range v.MapKeys() {
-				walk(v.MapIndex(key))
+			if v.Len() == 0 {
+				return
+			}
+			iter := v.MapRange()
+			for iter.Next() {
+				walk(iter.Value())
 			}
 		}
 	}
