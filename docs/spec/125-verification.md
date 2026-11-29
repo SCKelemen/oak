@@ -56,7 +56,11 @@ separate proposition language: the outer `∀` is the parameter list, a
 quantifier inside the body is an ordinary `Bool` expression the program
 can evaluate, and an existential over a wider type is stated by the
 function that produces the witness. In the exhaustive rung a quantifier
-is the interpreter's enumeration; at the bit level each binder is a fresh
+uses the interpreter's ordered enumeration. The symbolic rung requires the
+body and its reachable calls to be free of observable writes and possible
+traps before eliminating the binder. If the symbolic rule cannot apply,
+ordered execution can still settle a finite claim within budget. At the
+bit level each admitted binder is a fresh
 leaf of the blast and the quantifier is eliminated from the body's
 diagram bit by bit — `forall` the conjunction and `exists` the disjunction
 of the two cofactors at each of the binder's variables (Shannon's

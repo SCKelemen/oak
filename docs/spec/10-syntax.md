@@ -598,9 +598,11 @@ ascending (`false` before `true`, variants in declaration order), the
 last binder fastest, stopping at the first assignment that decides the
 result — a false body under `forall`, a true one under `exists`. The
 body's effects happen for the assignments visited, in that order, so a
-body that traps for an assignment past the deciding one does not trap;
-in the theorem decider (`125-verification.md` §2), whose bit level has no
-order, a trap under any assignment of a binder is the quantifier's trap.
+body that traps for an assignment past the deciding one does not trap.
+The theorem decider may summarize a quantifier symbolically when it can
+establish that the body and its calls preserve state and evaluate without
+trapping. Otherwise it uses ordered execution when available. A claim
+that exceeds the supported execution or proof budget stays open.
 The C backend realizes the enumeration as a loop per binder around the
 body; the native lanes leave a body with a quantifier to C. A quantifier
 compiles as the loop it is — over `u16` that is 65536 evaluations of the
