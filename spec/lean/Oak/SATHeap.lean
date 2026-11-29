@@ -128,6 +128,41 @@ theorem position_word (i : UInt32) (within : i.toNat + 1 < 2^32) :
 def satBefore (activity : Nat → Nat) (a b : Nat) : Bool :=
   decide (activity a > activity b ∨ (activity a = activity b ∧ a < b))
 
+/-- A single unsigned comparison can combine activity with the reversed variable ID. -/
+def packedRank (score id : UInt32) : UInt64 :=
+  (score.toUInt64 <<< 32) ||| ((0xffffffff : UInt32) - id).toUInt64
+
+private theorem packedRank_toNat (score id : UInt32) :
+    (packedRank score id).toNat = score.toNat * 2^32 + (0xffffffff - id.toNat) := by
+  have scoreBound : score.toNat < 2^32 := score.toNat_lt
+  have idBound : id.toNat < 2^32 := id.toNat_lt
+  have idLe : id ≤ (0xffffffff : UInt32) := UInt32.le_iff_toNat_le.mpr (by
+    change id.toNat ≤ 0xffffffff
+    omega)
+  rw [packedRank, UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64,
+    UInt32.toNat_toUInt64, UInt32.toNat_sub_of_le _ _ idLe]
+  change ((score.toNat <<< 32) % 2^64 ||| (0xffffffff - id.toNat)) = _
+  rw [Nat.mod_eq_of_lt (by rw [Nat.shiftLeft_eq]; omega),
+    ← Nat.shiftLeft_add_eq_or_of_lt (by omega), Nat.shiftLeft_eq]
+
+/-- For all four input words the rank compares exactly as the source's two comparisons. -/
+theorem packedRank_gt_iff (sa a sb b : UInt32) :
+    packedRank sa a > packedRank sb b ↔ sa > sb ∨ (sa = sb ∧ a < b) := by
+  change packedRank sb b < packedRank sa a ↔ sb < sa ∨ (sa = sb ∧ a < b)
+  rw [UInt64.lt_iff_toNat_lt, packedRank_toNat, packedRank_toNat,
+    UInt32.lt_iff_toNat_lt, UInt32.lt_iff_toNat_lt, ← UInt32.toNat_inj]
+  have aBound : a.toNat < 2^32 := a.toNat_lt
+  have bBound : b.toNat < 2^32 := b.toNat_lt
+  omega
+
+/-- Connect each packed machine comparison to the comparator in the sift proofs
+    when the activity lookup supplies the two score words. -/
+theorem packedRank_satBefore (activity : Nat → Nat) (sa a sb b : UInt32)
+    (ha : activity a.toNat = sa.toNat) (hb : activity b.toNat = sb.toNat) :
+    decide (packedRank sa a > packedRank sb b) = satBefore activity a.toNat b.toNat := by
+  simp only [packedRank_gt_iff, satBefore, ha, hb, UInt32.lt_iff_toNat_lt,
+    UInt32.toNat_inj]
+
 theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) :
     swapUp (satBefore activity) at_ s = heldUp (satBefore activity) at_ s :=
   sift_agrees _ (by intro v; simp [satBefore]) at_ s
