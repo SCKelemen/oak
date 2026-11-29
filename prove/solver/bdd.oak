@@ -57,6 +57,15 @@ KIND_FLOAT: u32 = 6
 // Oak enumerates the domain (lower.oak eval_terms).
 KIND_QUANT: u32 = 7
 
+// Comparison family 3 consumes two IEEE binary32 or binary64 bit patterns.
+// The first three families retain their integer NZCV condition codes.
+FCMP_EQ: u32 = 48
+FCMP_NE: u32 = 49
+FCMP_LT: u32 = 50
+FCMP_LE: u32 = 51
+FCMP_GT: u32 = 52
+FCMP_GE: u32 = 53
+
 FOP_FADD: u32 = 0
 FOP_FSUB: u32 = 1
 FOP_FMUL: u32 = 2
@@ -987,6 +996,50 @@ all_ones: (w: u32): Bits {
   out
 }
 
+// A NaN has every exponent bit set and at least one fraction bit set.
+float_nan_gate: (l: Layout, mem: [*]u32, a: Bits, w: u32): u32 {
+  fraction: u32 = w == u32(32) ? { u32(23) } | { u32(52) }
+  exponent_ones: u32 = BDD_TRUE
+  fraction_set: u32 = BDD_FALSE
+  i: u32 = w - u32(1)
+  while i > u32(0) && !exceeded(l, mem) {
+    i = i - u32(1)
+    i >= fraction ? { exponent_ones = apply(l, mem, OP_AND, exponent_ones, a.at[i]) } | {
+      fraction_set = apply(l, mem, OP_OR, fraction_set, a.at[i])
+    }
+  }
+  apply(l, mem, OP_AND, exponent_ones, fraction_set)
+}
+
+// Bit-level IEEE comparison, shared by the BDD and CNF engines. Unsigned
+// pattern order reverses when either sign is set, except for equal values.
+float_condition: (l: Layout, mem: [*]u32, code: u32, x: Bits, y: Bits, w: u32): u32 {
+  ordered: u32 = bdd_not(l, mem, apply(l, mem, OP_OR, float_nan_gate(l, mem, x, w), float_nan_gate(l, mem, y, w)))
+  zero: Bits
+  msb: u32 = w - u32(1)
+  both_zero: u32 = apply(l, mem, OP_AND, bit_equality(l, mem, u32(0), x, zero, msb), bit_equality(l, mem, u32(0), y, zero, msb))
+  eq: u32 = apply(l, mem, OP_OR, both_zero, bit_equality(l, mem, u32(0), x, y, w))
+  (code == FCMP_EQ || code == FCMP_NE) ? {
+    same: u32 = apply(l, mem, OP_AND, ordered, eq)
+    code == FCMP_EQ ? { same } | { bdd_not(l, mem, same) }
+  } | {
+    // Each more significant difference overrides all preceding bits.
+    raw_less: u32 = BDD_FALSE
+    i: u32 = 0
+    while i < w && !exceeded(l, mem) {
+      different: u32 = apply(l, mem, OP_XOR, x.at[i], y.at[i])
+      raw_less = bdd_ite(l, mem, different, y.at[i], raw_less)
+      i = i + u32(1)
+    }
+    negative: u32 = apply(l, mem, OP_OR, x.at[msb], y.at[msb])
+    less: u32 = apply(l, mem, OP_AND, bdd_not(l, mem, eq), apply(l, mem, OP_XOR, raw_less, negative))
+    le: u32 = apply(l, mem, OP_OR, less, eq)
+    relation: u32 = code == FCMP_LT ? { less } | { code == FCMP_LE ? { le } | {
+      code == FCMP_GT ? { bdd_not(l, mem, le) } | { bdd_not(l, mem, less) } } }
+    apply(l, mem, OP_AND, ordered, relation)
+  }
+}
+
 // condition is a condition code over the NZCV flags: of left - right by
 // default, of left + right for the `add:` codes, of left & right for the
 // `and:` codes (code = kind * 16 + bare; bare: eq ne hs lo mi pl vs vc hi
@@ -1183,7 +1236,13 @@ problem_shape_valid: (l: Layout, p: []u32): Bool {
       kind == KIND_PARAM ? { ok = ok && a < leaves } | {
       kind == KIND_CONST ? { } | {
       kind == KIND_BINARY ? { ok = ok && a < t && op <= BOP_CLS && (op >= BOP_REV || b < t) } | {
-      kind == KIND_CMP ? { ok = ok && a < t && b < t && op / u32(16) <= u32(2) && op % u32(16) < u32(14) } | {
+      kind == KIND_CMP ? {
+        ok = ok && a < t && b < t
+        ok && op >= FCMP_EQ && op <= FCMP_GE ? {
+          ow: u32 = term_width(p, a)
+          ok = (ow == u32(32) || ow == u32(64)) && ow == term_width(p, b)
+        } | { ok = ok && op / u32(16) <= u32(2) && op % u32(16) < u32(14) }
+      } | {
       kind == KIND_ITE ? { ok = ok && a < t && b < t && c < t } | {
       kind == KIND_SELECT ? { ok = ok && a < t } | {
       kind == KIND_FLOAT ? { ok = ok && a < t && op <= FOP_RV_SDIV && (fop_arity(op) < u32(2) || b < t) && (fop_arity(op) < u32(3) || c < t) } | {
@@ -1322,7 +1381,8 @@ blast_term: (l: Layout, mem: [*]u32, p: []u32, t: u32): Bool {
     ow: u32 = term_width(p, term_a(p, t))
     left: Bits = operand(l, mem, p, t, u32(0), ow)
     right: Bits = operand(l, mem, p, t, u32(1), ow)
-    out.at[u32(0)] = condition(l, mem, term_op(p, t), left, right, ow)
+    op: u32 = term_op(p, t)
+    out.at[u32(0)] = op >= FCMP_EQ ? { float_condition(l, mem, op, left, right, ow) } | { condition(l, mem, op, left, right, ow) }
   } | {
   kind == KIND_ITE ? {
     c: u32 = term_c(p, t)

@@ -27,8 +27,9 @@ binary from a clean tagged checkout (Go 1.24 and later), and
   [Checkpoint application](../.github/workflows/checkpoint.yml).
 - The excluded and known-failure lists in `tools/hosttests` are empty, or the
   release notes name each entry.
-- The repository has a license. It has none yet; the first public release
-  needs one.
+- The owner chose to omit a repository license and a project copyright notice
+  from the first release. Include the existing Unicode data license in each
+  compiler archive.
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
