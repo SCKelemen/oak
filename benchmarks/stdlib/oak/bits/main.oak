@@ -1,0 +1,86 @@
+// Benchmark entry points for the bits package: each folds one operation
+// over a corpus of u64 words of mixed bit lengths.
+package main
+
+import("bits")
+
+// Sum of the population counts.
+pub bench_bits_count_ones: (values: []u64): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(values) {
+    total = total + u64(bits.count_ones_u64(values[i]))
+    i = i + u32(1)
+  }
+  total
+}
+
+// Sum of the leading and trailing zero counts and the bit lengths.
+pub bench_bits_zeros: (values: []u64): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(values) {
+    v: u64 = values[i]
+    total = total + u64(bits.leading_zeros_u64(v)) + (u64(bits.trailing_zeros_u64(v)) << 8) + (u64(bits.bit_len_u64(v)) << 16)
+    i = i + u32(1)
+  }
+  total
+}
+
+// A hash chain through both reversals; each step depends on the last.
+pub bench_bits_reverse: (values: []u64): u64 {
+  acc: u64 = u64(14695981039346656037)
+  i: u32 = u32(0)
+  while i < len(values) {
+    acc = bits.reverse_bits_u64(acc ^ values[i]) + bits.reverse_bytes_u64(acc)
+    i = i + u32(1)
+  }
+  acc
+}
+
+// A hash chain through both rotations by data-dependent counts, which
+// reach and pass the width.
+pub bench_bits_rotate: (values: []u64): u64 {
+  acc: u64 = u64(14695981039346656037)
+  i: u32 = u32(0)
+  while i < len(values) {
+    v: u64 = values[i]
+    count: u32 = u32_trunc_u64(v)
+    acc = bits.rotate_left_u64(acc ^ v, count) + u64(bits.rotate_right_u32(u32_trunc_u64(acc), count >> 7))
+    i = i + u32(1)
+  }
+  acc
+}
+
+// One multiword addition and one subtraction over the corpus, the carry
+// and the borrow propagating from word to word.
+pub bench_bits_carry: (values: []u64): u64 {
+  acc: u64 = u64(14695981039346656037)
+  carry: Bool = false
+  borrow: Bool = false
+  i: u32 = u32(0)
+  while i < len(values) {
+    v: u64 = values[i]
+    sum: bits.SumU64 = bits.add_carry_u64(acc, v, carry)
+    difference: bits.DifferenceU64 = bits.sub_borrow_u64(v, sum.sum, borrow)
+    carry = sum.carry
+    borrow = difference.borrow
+    acc = sum.sum ^ (difference.difference >> 1)
+    i = i + u32(1)
+  }
+  acc + (carry ? u64(1) | u64(0)) + (borrow ? u64(2) | u64(0))
+}
+
+// A multiplicative hash chain through the double-width product.
+pub bench_bits_mul_wide: (values: []u64): u64 {
+  acc: u64 = u64(14695981039346656037)
+  i: u32 = u32(0)
+  while i < len(values) {
+    product: bits.ProductU64 = bits.mul_wide_u64(acc | 1, values[i] ^ 11400714819323198485)
+    acc = product.high ^ product.low
+    i = i + u32(1)
+  }
+  acc
+}
+
+main: (): i32 = 0
