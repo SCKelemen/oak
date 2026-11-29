@@ -14,9 +14,9 @@ import (
 // yields no more records than were appended. The log cannot keep that. It
 // truncates after a crash by writing blank records over the tail and syncing
 // them, and the device may acknowledge either without completing it, which
-// leaves the old record valid in its block. The ledger marks that block, so
-// the invariant now reads like its neighbors: no record past the last append
-// unless its block is untrusted. Such a run is counted in class 97.
+// can leave the old record valid in its block. The ledger marks that block,
+// so the invariant now reads like its neighbors: no record past the last
+// append unless its block is untrusted. Such a run is counted in class 97.
 
 // walExample reads the two scenario files for a fixture. A failing run saves
 // its artifact under the package directory, which must not be the source
