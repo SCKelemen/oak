@@ -74,7 +74,7 @@ func newBuildCommand() *clix.Command {
 	boolean(&o.lines, "lines", "emit #line directives so C diagnostics point at Oak source")
 	boolean(&o.debug, "debug", "write DWARF debug information that maps the executable to Oak source lines, for lldb and gdb: absolute #line directives and the C compiler's -g; on macOS the debug map is the .dSYM beside the executable (implies --lines; docs/spec/90-backend.md section 10)")
 	boolean(&o.native, "native", "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)")
-	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache under the temporary directory (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
+	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
 	// OAK_OPT_REPORT is the compiler's own switch (any value turns the
 	// report on, for every compilation), so the flag does not read it.
 	boolean(&o.optReport, "opt-report", "print the native lane's optimization report: what the candidate search tried, kept, and set aside for each body, with the facts that licensed it (OAK_OPT_REPORT=1 does the same; docs/notes/optimizer-search-2026-09.md)")

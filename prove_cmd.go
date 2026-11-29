@@ -66,6 +66,9 @@ func newProveCommand() *clix.Command {
 		Value:       &target,
 	})
 	cmd.Run = func(ctx *clix.Context) error {
+		// A solver built for this run alone, the solver cache being off or
+		// unusable, goes when the run ends (oakSolverBinary).
+		defer removeOakSolverPrivateDir()
 		return cliapp.Status(proveCommand(o, target, ctx.App.Out, ctx.App.Err))
 	}
 	return cmd

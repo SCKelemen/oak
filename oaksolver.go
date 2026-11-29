@@ -9,15 +9,18 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/buildcache"
@@ -154,6 +157,15 @@ var oakSolverDriverSource string
 // oakSolverBinary caches the host solver by the contents of its inputs.
 // This is a development cache, not signed release provenance: system headers,
 // libraries, and the C compiler's own subordinate tools remain build inputs.
+//
+// The cache is the solver/ directory of the proof-cache directory
+// (docs/spec/115-tooling.md §3.2), one directory per key: under the cache
+// root $OAKCACHE unless $OAKPROOFCACHE names another place, created for the
+// current user alone. With the proof caches off, or when the cache cannot
+// be used — a directory that someone else owns or may write, a directory
+// that cannot be created — the solver is built into a directory private to
+// this process (oakSolverPrivateDir), which the command removes when it
+// ends.
 func oakSolverBinary() (string, error) {
 	compilerIdentity, err := buildcache.ExecutableDigest()
 	if err != nil {
@@ -164,7 +176,7 @@ func oakSolverBinary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ccIdentity, err := buildcache.FileDigest(drv.Path)
+	ccIdentity, err := oakSolverCCIdentity(drv.Path)
 	if err != nil {
 		return "", fmt.Errorf("oak solver C compiler identity: %w", err)
 	}
@@ -174,8 +186,7 @@ func oakSolverBinary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(os.TempDir(), "oak-solver-"+key)
-	return oakSolverCachedBinary(dir, key, func(work, binary string) error {
+	return oakSolverCached(key, func(work, binary string) error {
 		for name, text := range sources {
 			if err := os.WriteFile(filepath.Join(work, name), []byte(text), 0o600); err != nil {
 				return err
@@ -190,6 +201,127 @@ func oakSolverBinary() (string, error) {
 		}
 		return nil
 	})
+}
+
+// oakSolverCached returns the solver for the key from the solver cache,
+// building it there on a miss, or from this process's private directory
+// when the cache is off or cannot be used. A failed build is the command's
+// failure; any other failure of the cache is a miss, said once on standard
+// error.
+func oakSolverCached(key string, build func(work, binary string) error) (string, error) {
+	var buildErr error
+	tracked := func(work, binary string) error {
+		buildErr = build(work, binary)
+		return buildErr
+	}
+	cache, err := buildcache.ProofCacheDir(buildcache.ProofSolver)
+	if err == nil {
+		var binary string
+		if binary, err = oakSolverCachedBinary(filepath.Join(cache, key), key, tracked); err == nil || buildErr != nil {
+			return binary, err
+		}
+	}
+	if !errors.Is(err, buildcache.ErrDisabled) {
+		buildcache.Notice("solver cache", err.Error(), err, "the solver is built in a private directory for this run")
+	}
+	private, err := oakSolverPrivateDir()
+	if err != nil {
+		return "", err
+	}
+	return oakSolverCachedBinary(filepath.Join(private, key), key, tracked)
+}
+
+// oakSolverPrivate is where solvers are built when the solver cache is off
+// or unusable: a directory under the system temporary directory that
+// os.MkdirTemp makes for this process alone, once, and that
+// removeOakSolverPrivateDir removes when the command ends. A process asks
+// for the solver many times (once per certificate obligation), so the
+// directory is kept for the run and holds one entry per key, laid out as
+// the cache's.
+var oakSolverPrivate struct {
+	sync.Mutex
+	dir string
+}
+
+func oakSolverPrivateDir() (string, error) {
+	oakSolverPrivate.Lock()
+	defer oakSolverPrivate.Unlock()
+	if oakSolverPrivate.dir == "" {
+		dir, err := os.MkdirTemp("", "oak-solver-")
+		if err != nil {
+			return "", err
+		}
+		oakSolverPrivate.dir = dir
+	}
+	return oakSolverPrivate.dir, nil
+}
+
+// removeOakSolverPrivateDir removes the solvers built for this process
+// alone, when the command that built them ends.
+func removeOakSolverPrivateDir() {
+	oakSolverPrivate.Lock()
+	defer oakSolverPrivate.Unlock()
+	if oakSolverPrivate.dir != "" {
+		_ = os.RemoveAll(oakSolverPrivate.dir)
+		oakSolverPrivate.dir = ""
+	}
+}
+
+// oakSolverCCIdentity identifies the C compiler a solver build runs: the
+// contents of the driver's executable, and for a driver that only launches
+// a compiler installed elsewhere, what that compiler reports about itself.
+// On macOS the compilers under /usr/bin are such launchers: one small stub
+// under many names, which starts the tool of the active developer
+// directory, so its contents are the same before and after a toolchain
+// update.
+func oakSolverCCIdentity(driver string) (string, error) {
+	digest, err := buildcache.FileDigest(driver)
+	if err != nil {
+		return "", err
+	}
+	if !oakSolverCCLauncher(driver) {
+		return digest, nil
+	}
+	report, err := oakSolverCCReport(driver)
+	if err != nil {
+		return "", err
+	}
+	return digest + "\n" + report, nil
+}
+
+// oakSolverCCLauncher reports whether the driver is one of macOS's
+// /usr/bin stubs.
+func oakSolverCCLauncher(driver string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(driver)
+	return err == nil && filepath.Dir(resolved) == "/usr/bin"
+}
+
+// oakSolverCCReports keeps each launcher's report for the process: the
+// solver's key is computed once per obligation, the compiler is asked
+// once. The developer directory and toolchain the stub selects by are part
+// of the question.
+var oakSolverCCReports sync.Map
+
+// oakSolverCCReport is the selected compiler's `--version` report (its
+// version, target, and installation directory), asked through the
+// launcher with a fixed argument list.
+func oakSolverCCReport(driver string) (string, error) {
+	question := strings.Join([]string{driver, os.Getenv("DEVELOPER_DIR"), os.Getenv("TOOLCHAINS"), os.Getenv("SDKROOT")}, "\x00")
+	if report, ok := oakSolverCCReports.Load(question); ok {
+		return report.(string), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, driver, "--version").Output()
+	if err != nil {
+		return "", fmt.Errorf("%s --version: %w", driver, err)
+	}
+	report := string(out)
+	oakSolverCCReports.Store(question, report)
+	return report, nil
 }
 
 func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Target, drv toolchain.Driver, native bool, sources map[string]string) (string, error) {
@@ -233,27 +365,63 @@ type oakSolverCacheManifest struct {
 // or a competing publication can therefore never expose a partial binary.
 var oakSolverCacheMu sync.Mutex
 
+// oakSolverCacheEntry returns the executable the entry directory's
+// manifest names for the key, when the manifest and the executable are
+// the current user's alone and the executable has the recorded digest.
+func oakSolverCacheEntry(dir, key string) (string, bool) {
+	refused := func(err error) bool {
+		var untrusted *buildcache.UntrustedError
+		if errors.As(err, &untrusted) {
+			buildcache.Notice("cached solver", dir, err, "the solver is rebuilt")
+		}
+		return err != nil
+	}
+	data, err := buildcache.ReadPrivateFile(filepath.Join(dir, "manifest.json"))
+	if refused(err) {
+		return "", false
+	}
+	var manifest oakSolverCacheManifest
+	if json.Unmarshal(data, &manifest) != nil || manifest.Key != key {
+		return "", false
+	}
+	digest, err := hex.DecodeString(manifest.Digest)
+	if err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != manifest.Digest {
+		return "", false
+	}
+	binary := filepath.Join(dir, "solver-"+manifest.Digest)
+	if refused(buildcache.CheckPrivateFile(binary)) {
+		return "", false
+	}
+	if info, err := os.Lstat(binary); err != nil || info.Mode().Perm()&0o111 == 0 {
+		return "", false
+	}
+	if actual, err := buildcache.FileDigest(binary); err != nil || actual != manifest.Digest {
+		return "", false
+	}
+	return binary, true
+}
+
+// oakSolverCachedBinary returns the solver executable of the entry
+// directory dir, building and publishing it on a miss. The solver is run
+// as found, so an entry is taken only from a directory, a manifest, and an
+// executable that the current user owns and that neither group nor others
+// may write (buildcache.CheckPrivateDir, CheckPrivateFile): a directory
+// that fails is an *buildcache.UntrustedError and nothing in it is read,
+// executed, or written; a file that fails is a miss, reported once, and
+// the rebuilt solver replaces it.
 func oakSolverCachedBinary(dir, key string, build func(string, string) error) (string, error) {
 	oakSolverCacheMu.Lock()
 	defer oakSolverCacheMu.Unlock()
-	manifestPath := filepath.Join(dir, "manifest.json")
-	if data, err := os.ReadFile(manifestPath); err == nil {
-		var manifest oakSolverCacheManifest
-		if json.Unmarshal(data, &manifest) == nil && manifest.Key == key {
-			digest, err := hex.DecodeString(manifest.Digest)
-			if err == nil && len(digest) == sha256.Size && hex.EncodeToString(digest) == manifest.Digest {
-				binary := filepath.Join(dir, "solver-"+manifest.Digest)
-				if info, err := os.Lstat(binary); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-					if actual, err := buildcache.FileDigest(binary); err == nil && actual == manifest.Digest {
-						return binary, nil
-					}
-				}
-			}
-		}
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	if err := buildcache.CheckPrivateDir(dir); err != nil {
+		return "", err
+	}
+	if binary, ok := oakSolverCacheEntry(dir, key); ok {
+		return binary, nil
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
 	work, err := os.MkdirTemp(dir, "build-")
 	if err != nil {
 		return "", err
@@ -269,6 +437,11 @@ func oakSolverCachedBinary(dir, key string, build func(string, string) error) (s
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("oak solver: build did not produce an executable file")
+	}
+	// The C compiler created the file under the user's umask; the entry is
+	// the current user's alone, whatever that is.
+	if err := os.Chmod(staging, 0o700); err != nil {
+		return "", err
 	}
 	digest, err := buildcache.FileDigest(staging)
 	if err != nil {

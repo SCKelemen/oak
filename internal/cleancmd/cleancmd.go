@@ -1,9 +1,11 @@
 // Package cleancmd implements `oak clean` (docs/spec/115-tooling.md): it
-// removes the build cache or the module cache, and only an explicit cache
-// location — the tool never guesses a directory to delete.
+// removes the build cache with the proof caches, or the module cache, and
+// only an explicit cache location — the tool never guesses a directory to
+// delete.
 package cleancmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,11 +20,11 @@ import (
 // NewCommand returns `oak clean`.
 func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("clean")
-	cmd.Short = "remove the build cache or the module cache"
+	cmd.Short = "remove the build and proof caches or the module cache"
 	cmd.Usage = "oak clean [--cache] [--modcache]"
 	var buildCache, modcache bool
 	cmd.Flags.BoolVar(clix.BoolVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "cache", Usage: "remove the build cache ($OAKCACHE)", CommandLineOnly: true},
+		FlagOptions: clix.FlagOptions{Name: "cache", Usage: "remove the build cache ($OAKCACHE) and the proof caches: native verdicts and the oak prove solver (under $OAKCACHE, or $OAKPROOFCACHE)", CommandLineOnly: true},
 		Value:       &buildCache,
 	})
 	cmd.Flags.BoolVar(clix.BoolVarOptions{
@@ -36,16 +38,38 @@ func NewCommand() *clix.Command {
 	return cmd
 }
 
-// clean removes the build cache and empties $OAKMODCACHE, as asked; only a
-// $OAKMODCACHE that is a directory is emptied.
+// clean removes the build cache and the proof caches and empties
+// $OAKMODCACHE, as asked; only a $OAKMODCACHE that is a directory is
+// emptied.
 func clean(stdout, stderr io.Writer, buildCache, modcache bool) int {
 	if buildCache {
-		dir, err := buildcache.Clean()
-		if err != nil {
-			fmt.Fprintf(stderr, "oak clean: %v\n", err)
+		// --cache covers every cache under the cache root
+		// (docs/spec/115-tooling.md §3.1, §3.2). OAKCACHE=off leaves the
+		// proof caches to remove when OAKPROOFCACHE names their directory.
+		build, buildErr := buildcache.Clean()
+		proof, proofErr := buildcache.CleanProof()
+		buildOff := errors.Is(buildErr, buildcache.ErrDisabled)
+		proofOff := errors.Is(proofErr, buildcache.ErrDisabled)
+		if buildOff && proofOff {
+			fmt.Fprintf(stderr, "oak clean: %v\n", buildErr)
 			return 1
 		}
-		fmt.Fprintf(stdout, "removed build cache %s\n", dir)
+		if !buildOff {
+			if buildErr != nil {
+				fmt.Fprintf(stderr, "oak clean: %v\n", buildErr)
+				return 1
+			}
+			fmt.Fprintf(stdout, "removed build cache %s\n", build)
+		}
+		if !proofOff {
+			if proofErr != nil {
+				fmt.Fprintf(stderr, "oak clean: %v\n", proofErr)
+				return 1
+			}
+			for _, dir := range proof {
+				fmt.Fprintf(stdout, "removed proof cache %s\n", dir)
+			}
+		}
 	}
 	if !modcache {
 		return 0

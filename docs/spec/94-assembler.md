@@ -8274,10 +8274,11 @@ calls (the summaries inline them), the program's type, global, and
 constant declarations, the record layouts and addressed globals of the
 unit, the lane and its stack convention, and the compiler executable
 itself — and `compiler/verdict_cache.go` keys a verdict on all of it and
-keeps it under `$TMPDIR/oak-verify-cache`. A rebuild of an unchanged
+keeps it in the proof-cache directory (`115-tooling.md` §3.2; under the
+temporary directory until 2026-11). A rebuild of an unchanged
 program takes every verdict from the cache; an edit re-verifies the
 edited function and the functions that reach it, no other; a changed
-compiler (its size and modification time, as the solver caches key)
+compiler (the SHA-256 of its executable's contents)
 invalidates everything. The build reports `N of M verdicts from the
 verdict cache`; `oak build --verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
 it for the full check. `TestVerdictCache` pins the cold build, the warm
@@ -8826,7 +8827,7 @@ rebuilt every node of a term they walked, changed or not, so each inner
 loop event of each inlined callee copied the whole graph once more.
 Both now return the node itself when no child changed; `add_carry`
 verifies in a second a candidate. Two pitfalls from the same afternoon:
-the tests read the verdict cache (`$TMPDIR/oak-verify-cache`) unless
+the tests read the verdict cache (then `$TMPDIR/oak-verify-cache`) unless
 `OAK_VERIFY_CACHE=0`, so a proof cached by an earlier verifier can hide
 a regression until the cache is bypassed — the vectorized maps of
 `TestE2ENativeVectorMap` are witnessed, not proven, since 63a6a47b

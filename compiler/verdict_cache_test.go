@@ -97,7 +97,9 @@ func TestVerdictCache(t *testing.T) {
 		t.Fatalf("a second build of the same program must take every verdict from the cache, got %d of %d", warm, again)
 	}
 	t.Run("shards warm an unrestricted build", func(t *testing.T) {
-		t.Setenv("TMPDIR", t.TempDir())
+		// An empty proof-cache directory of the shards' own, named as CI
+		// names it (docs/spec/115-tooling.md §3.2).
+		t.Setenv("OAKPROOFCACHE", t.TempDir())
 		t.Setenv("OAK_VERIFY_CACHE", "")
 		verified := 0
 		for shard := 0; shard < 2; shard++ {

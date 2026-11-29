@@ -6,7 +6,8 @@ package main
 // built on clix. Flags are `--long`, a few with a one-letter `-s` short.
 // Every command is offline unless it says otherwise (`oak mod download`),
 // external programs are invoked with fixed argument lists and no shell,
-// and nothing is written outside the paths a command names.
+// and nothing is written outside the paths a command names, the caches,
+// and scratch files it removes (section 1).
 //
 // Each command's constructor sits with its implementation: in this
 // package for the commands that share the C toolchain helpers with the

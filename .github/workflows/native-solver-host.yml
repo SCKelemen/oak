@@ -19,6 +19,13 @@ defaults:
 env:
   GOMEMLIMIT: ${{ inputs.runner == 'macos-15' && '4GiB' || '8GiB' }}
 
+# The verdicts that travel between jobs are the verdict/ directory of the
+# proof-cache directory, which OAKPROOFCACHE names for each job while
+# OAKCACHE=off keeps the build cache out (docs/spec/115-tooling.md section 3.2).
+# The compiler reads a verdict only from a directory and a file that the
+# runner's user owns and that neither group nor others may write, so each job
+# clears those bits on what it restored or downloaded.
+
 jobs:
   prepare:
     runs-on: ${{ inputs.runner }}
@@ -46,7 +53,7 @@ jobs:
         id: full
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/agreement/oak-verify-cache
+          path: ${{ runner.temp }}/agreement/verdict
           key: ${{ steps.build.outputs.cache-key }}-all
       - name: Bundle the executable and any restored verdicts
         id: bundle
@@ -55,8 +62,8 @@ jobs:
         run: |
           files=(oak.test)
           warm=false
-          if [[ "$CACHE_HIT" == true ]] && compgen -G "$RUNNER_TEMP/agreement/oak-verify-cache/*.verdict" >/dev/null; then
-            files+=(agreement/oak-verify-cache)
+          if [[ "$CACHE_HIT" == true ]] && compgen -G "$RUNNER_TEMP/agreement/verdict/*.verdict" >/dev/null; then
+            files+=(agreement/verdict)
             warm=true
           fi
           tar -czf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP" "${files[@]}"
@@ -92,7 +99,7 @@ jobs:
         id: shard-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/shard/oak-verify-cache
+          path: ${{ runner.temp }}/shard/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-complete
           restore-keys: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-partial-
       - name: Verify this shard of native solver functions
@@ -102,27 +109,28 @@ jobs:
           OAK_NATIVE_ONLY: shard:${{ matrix.shard }}/${{ strategy.job-total }}
           OAK_NATIVE_TIMING: '1'
           OAKCACHE: 'off'
-          TMPDIR: ${{ runner.temp }}/shard
+          OAKPROOFCACHE: ${{ runner.temp }}/shard
         run: |
-          mkdir -p "$TMPDIR"
+          mkdir -p "$OAKPROOFCACHE"
+          chmod -R go-w "$OAKPROOFCACHE"
           tar -xzf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestPrepareNativeSolver$' -test.timeout 330m
       - name: Save completed shard verdicts
         if: success() && steps.shard-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/shard/oak-verify-cache
+          path: ${{ runner.temp }}/shard/verdict
           key: ${{ steps.shard-cache.outputs.cache-primary-key }}
       - name: Preserve completed candidates after a shard failure
         if: failure() && steps.check.outcome == 'failure'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/shard/oak-verify-cache
+          path: ${{ runner.temp }}/shard/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         with:
           name: solver-verdicts-${{ inputs.runner }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/shard/oak-verify-cache/*.verdict
+          path: ${{ runner.temp }}/shard/verdict/*.verdict
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -147,25 +155,26 @@ jobs:
         if: needs.prepare.outputs.warm != 'true'
         with:
           pattern: solver-verdicts-${{ inputs.runner }}-*
-          path: ${{ runner.temp }}/agreement/oak-verify-cache
+          path: ${{ runner.temp }}/agreement/verdict
           merge-multiple: true
       - name: Build the unrestricted native solver from the verified candidates
         env:
-          TMPDIR: ${{ runner.temp }}/agreement
+          OAKPROOFCACHE: ${{ runner.temp }}/agreement
           OAK_CI_PREPARE_NATIVE_SOLVER: '1'
           OAK_NATIVE_TIMING: '1'
         run: |
           tar -xzf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP"
-          compgen -G "$TMPDIR/oak-verify-cache/*.verdict" >/dev/null
+          compgen -G "$OAKPROOFCACHE/verdict/*.verdict" >/dev/null
+          chmod -R go-w "$OAKPROOFCACHE"
           "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestPrepareNativeSolver$' -test.timeout 140m
       - name: Run the full agreement corpus
         env:
-          TMPDIR: ${{ runner.temp }}/agreement
+          OAKPROOFCACHE: ${{ runner.temp }}/agreement
         run: |
           "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestOakShellAgreesNative$' -test.timeout 45m
       - name: Save the verdicts from the qualified unrestricted build
         if: success() && needs.prepare.outputs.warm != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/agreement/oak-verify-cache
+          path: ${{ runner.temp }}/agreement/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-all

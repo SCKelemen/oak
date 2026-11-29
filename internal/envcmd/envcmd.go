@@ -44,8 +44,15 @@ type variable struct {
 var variables = []variable{
 	{"OAKMODCACHE", "module cache; unset means dependencies resolve only through replace directives", func() string { return os.Getenv("OAKMODCACHE") }},
 	{"OAKBIN", "where oak install puts executables (default $HOME/.oak/bin)", BinDir},
-	{"OAKCACHE", "build cache of compiled executables (default: the user cache directory, oak/; off disables)", func() string {
+	{"OAKCACHE", "cache root: compiled executables (build/) and the proof caches (proof/) (default: the user cache directory, oak/; off disables both)", func() string {
 		dir, err := buildcache.Dir()
+		if err != nil {
+			return "off"
+		}
+		return dir
+	}},
+	{"OAKPROOFCACHE", "proof caches, private to the current user: native verdicts (verdict/) and the solver oak prove builds (solver/) (default: proof/ under OAKCACHE; a directory keeps them when OAKCACHE=off; off verifies every body and builds the solver for each run)", func() string {
+		dir, err := buildcache.ProofDir()
 		if err != nil {
 			return "off"
 		}

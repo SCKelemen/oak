@@ -731,5 +731,9 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	// A test that asks for the solver with the solver cache off builds it
+	// for this process alone (oakSolverBinary).
+	removeOakSolverPrivateDir()
+	os.Exit(code)
 }

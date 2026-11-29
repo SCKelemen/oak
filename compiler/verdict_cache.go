@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,30 +49,56 @@ type decodedVerdict struct {
 // reach (the call summaries inline them), the program's type and global
 // declarations, and the compiler itself. A build recomputes none of it
 // when a verdict for the same key is on disk — an edit to one function
-// re-verifies that function and its callers, not the program. The cache
-// lives beside the solver caches under the temporary directory;
-// OAK_VERIFY_CACHE=0 turns it off.
+// re-verifies that function and its callers, not the program. The cache is
+// the verdict/ directory of the proof-cache directory, beside the solver
+// cache (docs/spec/115-tooling.md §3.2): under the cache root $OAKCACHE
+// unless $OAKPROOFCACHE names another place, created for the current user
+// alone. A verdict is read only from a directory and a file that the
+// current user owns and that neither group nor others may write; anything
+// else is passed over, reported once, and the body is verified.
+// OAK_VERIFY_CACHE=0 turns the cache off, as do OAKCACHE=off and
+// OAKPROOFCACHE=off.
 
-// verdictCacheDir is the directory of cached verdicts, "" when disabled.
+// verdictCacheNotice is what a build does in place of a refused cache.
+const verdictCacheNotice = "the bodies are verified"
+
+// verdictCacheDir is the directory of cached verdicts, "" when the cache
+// is off or its directory cannot be trusted.
 func verdictCacheDir() string {
 	if os.Getenv("OAK_VERIFY_CACHE") == "0" || os.Getenv("OAK_VERIFY_ONLY") != "" || os.Getenv("OAK_VERIFY_OFF") != "" {
 		return ""
 	}
-	return filepath.Join(os.TempDir(), "oak-verify-cache")
+	dir, err := buildcache.ProofCacheDir(buildcache.ProofVerdicts)
+	if err != nil {
+		if !errors.Is(err, buildcache.ErrDisabled) {
+			buildcache.Notice("verdict cache", err.Error(), err, verdictCacheNotice)
+		}
+		return ""
+	}
+	return dir
 }
 
-// verdictCacheKey hashes everything a verdict depends on.
+// verdictCacheKey hashes everything a verdict depends on. The compiler is
+// identified by the SHA-256 of its executable's contents, read once per
+// process (buildcache.ExecutableDigest): two builds of the compiler never
+// share a verdict, whatever their sizes and modification times.
 func verdictCacheKey(asmFn *asm.Function, fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, declarations string) string {
+	compiler, err := buildcache.ExecutableDigest()
+	if err != nil {
+		return "" // no identity means no cached verdict
+	}
+	return verdictCacheKeyFor(compiler, asmFn, fn, functions, declarations)
+}
+
+// verdictCacheKeyFor is verdictCacheKey for the compiler whose executable
+// has the given content digest.
+func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, declarations string) string {
 	h := sha256.New()
 	write := func(parts ...string) {
 		for _, part := range parts {
 			h.Write([]byte(part))
 			h.Write([]byte{0})
 		}
-	}
-	compiler, err := buildcache.ExecutableDigest()
-	if err != nil {
-		return "" // no identity means no cached verdict
 	}
 	write("compiler-sha256", compiler)
 	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), nativegen.Describe(asmFn), fn.String(), declarations)
@@ -196,13 +223,29 @@ func programDeclarations(root *ast.Program) string {
 	return b.String()
 }
 
-// cachedVerdict reads a verdict for the key, if one is on disk.
+// trustedVerdictDir reports whether verdicts may be read from and written
+// to dir (buildcache.CheckPrivateDir), saying once why not.
+func trustedVerdictDir(dir string) bool {
+	err := buildcache.CheckPrivateDir(dir)
+	var untrusted *buildcache.UntrustedError
+	if errors.As(err, &untrusted) {
+		buildcache.Notice("verdict cache", dir, err, verdictCacheNotice)
+	}
+	return err == nil
+}
+
+// cachedVerdict reads a verdict for the key, if one is on disk in a
+// directory and a file that only the current user can have written.
 func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement) (asm.Verdict, bool) {
-	if dir == "" || !validVerdictCacheKey(key) {
+	if dir == "" || !validVerdictCacheKey(key) || !trustedVerdictDir(dir) {
 		return asm.Verdict{}, false
 	}
-	data, err := os.ReadFile(filepath.Join(dir, key+".verdict"))
+	data, err := buildcache.ReadPrivateFile(filepath.Join(dir, key+".verdict"))
 	if err != nil {
+		var untrusted *buildcache.UntrustedError
+		if errors.As(err, &untrusted) {
+			buildcache.Notice("cached verdict", dir, err, "its body is verified (reported once for this directory)")
+		}
 		return asm.Verdict{}, false
 	}
 	var stored decodedVerdict
@@ -243,7 +286,7 @@ func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil || !trustedVerdictDir(dir) {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, key+".*.tmp")
