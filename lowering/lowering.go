@@ -384,7 +384,9 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 	// statement-position match whose arm bodies end in an assignment of
 	// each arm's trailing value; the backend emits tag-guarded statement
 	// blocks with payload bindings intact.
-	if !matchNeedsHoist(match) {
+	// A payload with the destination name would capture the synthesized
+	// assignment. Keep a value match so codegen uses a fresh result temporary.
+	if !matchNeedsHoist(match) || match.BindsPayload(name.Value) {
 		return nil, false
 	}
 	rewritten := &ast.MatchExpression{
@@ -490,6 +492,10 @@ func branchAssignBlock(name *ast.Identifier, body ast.Expression, tc *typechecke
 		}
 		result.BaseNode, result.Token = block.Block.BaseNode, block.Block.Token
 		for _, inner := range statements[:len(statements)-1] {
+			if decl, ok := inner.(*ast.VariableDeclaration); ok && decl.Name.Value == name.Value {
+				// This arm shadows the target of the synthesized assignment.
+				return nil, false
+			}
 			result.Statements = appendLoweredStatement(result.Statements, inner, tc)
 		}
 		body = trailing.Expression

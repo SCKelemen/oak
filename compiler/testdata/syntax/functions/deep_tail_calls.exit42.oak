@@ -1,5 +1,8 @@
 sum_to: (n: u64, acc: u64): u64 = n == u64(0) ? acc | sum_to(n - u64(1), acc + n)
 
+even: (n: u32): Bool = n == u32(0) ? true | odd(n - u32(1))
+odd: (n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
+
 main: (): i32 {
-  sum_to(u64(1000000), u64(0)) == u64(500000500000) ? i32(42) | i32(1)
+  sum_to(u64(1000000), u64(0)) == u64(500000500000) && odd(u32(1000001)) ? i32(42) | i32(1)
 }

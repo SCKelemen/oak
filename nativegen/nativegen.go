@@ -33,6 +33,7 @@ import (
 	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1290,8 +1291,10 @@ func unsupported(format string, args ...interface{}) Unsupported {
 type generator struct {
 	// rvLane marks the rv64 lane's embedding: the AArch64-only lowerings
 	// (the atomics) leave the function to the C backend there.
-	rvLane bool
-	fn     *ast.FunctionStatement
+	rvLane         bool
+	recursiveGroup []string
+	tailExits      map[string]string // callee symbol to frame-restoring exit label
+	fn             *ast.FunctionStatement
 	// scalarEligibilityReference is the immutable pre-unroll placement reference.
 	// It may only refuse scalar replacement otherwise admitted by fn.
 	scalarEligibilityReference ast.Expression
@@ -1573,6 +1576,9 @@ const vecCalleeLow, vecCalleeHigh = 8, 15
 // Lane names the assembler lane a body is lowered on and the target facts
 // the lowering depends on beyond the architecture.
 type Lane struct {
+	// RecursiveGroup is the sorted multi-function call graph component
+	// containing this body, or the single member a direct entry wrapper calls.
+	RecursiveGroup []string
 	// OptIR is the verified optimized SSA candidate available to the native
 	// selectors. UseOptIR is the candidate-search toggle;
 	// OptIRFingerprint and OptIRChanges make the materialization recipe and
@@ -1961,6 +1967,9 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 	}
 	switch native.Arch() {
 	case asm.ArchArm64:
+		if lane.RecursiveGroup == nil {
+			lane.RecursiveGroup = standaloneSiblingTargets(fn, functions)
+		}
 		var out *asm.Function
 		var err error
 		if lane.UseOptIR {
@@ -1977,8 +1986,11 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			// The ordinary lowering supplies only checked signature/ABI metadata.
 			// Its executable items are discarded by the selector.
 			var template *asm.Function
-			template, err = session.compileArm64(fn, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+			template, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
 			if err == nil {
+				if factsOf(template).siblingJumps {
+					return nil, unsupported("the OptIR selector does not preserve recursive sibling jumps")
+				}
 				template.Callees = functions
 				if lane.OptIRMemory == nil {
 					out, err = machine.LowerOptIRArm64(*lane.OptIR, template)
@@ -2001,10 +2013,13 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
-			out, err = session.compileArm64(fn, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall)
+			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall)
 		}
 		if err != nil {
 			return out, err
+		}
+		if err := checkSiblingCalls(out, lane.RecursiveGroup, functions); err != nil {
+			return nil, err
 		}
 		if lane.Cleanup {
 			// Late copy and branch cleanup (nativegen/cleanup.go).
@@ -2175,7 +2190,15 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
-	return (*CompileSession)(nil).compileArm64(fn, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+	group := standaloneSiblingTargets(fn, functions)
+	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+	if err == nil {
+		err = checkSiblingCalls(out, group, functions)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // scheduleLane applies the machine scheduler under Lane.Schedule; a lift
@@ -2364,7 +2387,7 @@ func Rotated(fn *asm.Function) int { return factsOf(fn).rotatedOps }
 // pressured marks a lowering in which some scalar variable had to take a
 // caller-saved home or a frame slot: the second pass is worth its cost.
 
-func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool) (*asm.Function, error) {
+func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursiveGroup []string, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool) (*asm.Function, error) {
 	if fn.Body == nil || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 || fn.AsmBacked {
 		return nil, unsupported("not an ordinary function body")
 	}
@@ -2377,7 +2400,7 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, functions
 		}
 		expanded := *fn
 		expanded.Body = stage.body
-		if out, err := compileArm64Body(&expanded, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects); err == nil {
+		if out, err := compileArm64Body(&expanded, recursiveGroup, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects); err == nil {
 			if stage.judged {
 				out.Body = stage.body
 			}
@@ -2396,7 +2419,7 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, functions
 			fmt.Fprintf(os.Stderr, "// stage fallback in %s after %s: %v\n", fn.Name.Value, strings.Join(names, ", "), err)
 		}
 	}
-	return compileArm64Body(fn, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects)
+	return compileArm64Body(fn, recursiveGroup, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects)
 }
 
 // compileArm64Body lowers one function body as given — twice: the first
@@ -2407,8 +2430,8 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, functions
 // in registers instead of frame slots. A second pass the lowering refuses
 // (it should not: a variable in a register needs no temporary a slot did)
 // leaves the first pass's code.
-func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool) (*asm.Function, error) {
-	first, peak, wanted, err := compileArm64Pass(fn, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0)
+func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool) (*asm.Function, error) {
+	first, peak, wanted, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2423,11 +2446,16 @@ func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	// every other taker (variables, field homes, span pairs, overflow
 	// scratch: reclaimReserve), so it only ever holds what would sit idle.
 	reserve := wanted
-	if spare == 0 && reserve == 0 {
+	// A cycle with only sibling jumps can keep its parameters in the incoming
+	// argument registers and leave the link register alone. Inspect actual
+	// instructions so ordinary calls nested in conditions or arguments keep
+	// their normal calling convention.
+	tailLeaf := first.Frame != 0 && onlySiblingJumps(first)
+	if spare == 0 && reserve == 0 && !tailLeaf {
 		return first, nil
 	}
-	second, _, _, err := compileArm64Pass(fn, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve)
-	if err != nil {
+	second, _, _, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve, tailLeaf)
+	if err != nil || (tailLeaf && !onlySiblingJumps(second)) {
 		return first, nil
 	}
 	return second, nil
@@ -2437,14 +2465,14 @@ func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 // registers, from x15 down, serve as variable homes instead of
 // temporaries. It reports the peak number of integer scratch registers
 // live at once.
-func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int) (*asm.Function, int, int, error) {
-	g := &generator{fn: fn, scalarEligibilityReference: scalarEligibilityReference, tc: tc, functions: functions, slots: map[string]int64{}, types: map[string]scalar{}, spans: map[string]span{}, arrays: map[string]*arrayLocal{}, recordDecls: records, adtDecls: adts, layouts: map[string]*recordLayout{}, records: map[string]*recordLocal{}, recordParams: map[string]*recordParam{}, regs: map[string]int{}, spill: map[int]int64{}, defined: map[int]bool{}, constants: constants, globals: globals, aggregates: aggregates, usedGlobals: map[string]asm.Global{}, tables: tables, line: fn.Token.Line, elide: elide, guardLines: guardLines, fillBlocks: map[string]fillBlockState{}, strength: strength, vectorHomes: vhomes, homesUsedV: map[int]bool{}, loopArrayHomesEnabled: arrayHomes, loopResultHomesEnabled: resultHomes, reuseFlags: reuse, flagsTo: map[string]string{}, packedStack: packed, bottomTest: rotate, fuseMultiplies: fuse, valueSelect: selects, stackParams: map[string]asm.ArgPlace{}, vecArgs: map[string]int{}}
+func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int, tailLeaf bool) (*asm.Function, int, int, error) {
+	g := &generator{fn: fn, recursiveGroup: recursiveGroup, scalarEligibilityReference: scalarEligibilityReference, tc: tc, functions: functions, slots: map[string]int64{}, types: map[string]scalar{}, spans: map[string]span{}, arrays: map[string]*arrayLocal{}, recordDecls: records, adtDecls: adts, layouts: map[string]*recordLayout{}, records: map[string]*recordLocal{}, recordParams: map[string]*recordParam{}, regs: map[string]int{}, spill: map[int]int64{}, defined: map[int]bool{}, constants: constants, globals: globals, aggregates: aggregates, usedGlobals: map[string]asm.Global{}, tables: tables, line: fn.Token.Line, elide: elide, guardLines: guardLines, fillBlocks: map[string]fillBlockState{}, strength: strength, vectorHomes: vhomes, homesUsedV: map[int]bool{}, loopArrayHomesEnabled: arrayHomes, loopResultHomesEnabled: resultHomes, reuseFlags: reuse, flagsTo: map[string]string{}, packedStack: packed, bottomTest: rotate, fuseMultiplies: fuse, valueSelect: selects, stackParams: map[string]asm.ArgPlace{}, vecArgs: map[string]int{}}
 	// A span pair parked in callee-saved registers survives a call, and a
 	// result: the result leaves in x0 (and x1), where a span parameter's
 	// pair is bound, and the checker's span facts flow in text order — a
 	// result placed in one arm would end the span before a later arm
 	// walks it.
-	g.hasCalls = mentionsCall(fn.Body)
+	g.hasCalls = !tailLeaf && mentionsCall(fn.Body)
 	g.argHomes = map[string]int{}
 	g.homesUsed = map[int]bool{}
 	g.loopHomes = map[string]map[int]bool{}
@@ -2956,6 +2984,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	out.Constants = constants
 	out.StackArgs, out.PackedStackArgs = g.stackArgs, g.packedStack
 	out.OutgoingArgs = g.outgoing
+	facts.siblingJumps = len(g.tailExits) != 0
 	facts.pressured = g.pressure
 	spell := func(expr ast.Expression) {
 		if expr == nil {
@@ -3418,7 +3447,9 @@ func (g *generator) lowerMatch(match *ast.MatchExpression, arm func(body ast.Exp
 			g.usedTrap = true
 			g.emit("b", asm.Symbol{Name: g.trap})
 		}
-		g.label(end)
+		if g.reachesJoin(end) {
+			g.label(end)
+		}
 		g.release(tag)
 		g.releaseTemps(rec.temps)
 		return nil
@@ -3483,7 +3514,9 @@ func (g *generator) lowerMatch(match *ast.MatchExpression, arm func(body ast.Exp
 		g.usedTrap = true
 		g.emit("b", asm.Symbol{Name: g.trap})
 	}
-	g.label(end)
+	if g.reachesJoin(end) {
+		g.label(end)
+	}
 	if !fixed {
 		g.release(value)
 	}
@@ -3670,7 +3703,7 @@ func (g *generator) callRecord(e *ast.InvocationExpression) (*recordLocal, error
 		return nil, unsupported("a call to %s returning a record holding a vector", ident.Value)
 	}
 	dst := g.tempRecord(layout)
-	if _, err := g.callWith(e, dst); err != nil {
+	if _, err := g.callWith(e, dst, false); err != nil {
 		return nil, err
 	}
 	return dst, nil
@@ -4416,8 +4449,13 @@ func (g *generator) label(name string) {
 }
 
 func (g *generator) newLabel(hint string) string {
-	g.labels++
-	return fmt.Sprintf("%s_%d", hint, g.labels)
+	for {
+		g.labels++
+		name := fmt.Sprintf("%s_%d", hint, g.labels)
+		if !slices.Contains(g.recursiveGroup, name) {
+			return name
+		}
+	}
 }
 
 // reg spells scratch register r at the type's width.
@@ -5197,7 +5235,7 @@ func (g *generator) lowerRecordDeclarationInto(s *ast.VariableDeclaration, typeN
 		if s.Name.Value == g.returnSlot && layout == g.resultRecord {
 			rec = &recordLocal{inReg: true, reg: g.resultAreaReg, layout: layout}
 		}
-		if _, err := g.callWith(call, rec); err != nil {
+		if _, err := g.callWith(call, rec, false); err != nil {
 			return err
 		}
 		g.bindRecord(s.Name.Value, rec)
@@ -5994,8 +6032,12 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 		}
 		return g.items, nil
 	}
-	g.label(retLabel)
-	g.epilogue()
+	if g.reachesJoin(retLabel) {
+		g.label(retLabel)
+		g.releaseFrame()
+		g.emit("ret")
+	}
+	g.emitSiblingExits()
 	if g.usedTrap {
 		g.label(trapLabel)
 		g.emit("brk", imm(1))
@@ -6003,7 +6045,7 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 	return g.items, nil
 }
 
-func (g *generator) epilogue() {
+func (g *generator) releaseFrame() {
 	frame := g.frameSize()
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
@@ -6027,7 +6069,6 @@ func (g *generator) epilogue() {
 	if frame > 0 {
 		g.emit("add", sp(), sp(), imm(frame))
 	}
-	g.emit("ret")
 }
 
 // moveResult places a value in the result register.
@@ -6159,7 +6200,7 @@ func (g *generator) lowerStatement(stmt ast.Statement, last bool, retLabel strin
 				// where it cannot observe that the result area is also its
 				// argument (aliasSafeCall; docs/spec/94-assembler.md §9
 				// "Copies at the boundary", destination passing).
-				if _, err := g.callWith(call, dst); err != nil {
+				if _, err := g.callWith(call, dst, false); err != nil {
 					return err
 				}
 				return g.reloadPromoted(s.Name.Value)
@@ -8297,13 +8338,13 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 // call evaluates a call: arguments into x0–x7, live scratch spilled around
 // the bl, the result (if any) into a fresh scratch register (-1 for unit).
 func (g *generator) call(e *ast.InvocationExpression) (int, error) {
-	return g.callWith(e, nil)
+	return g.callWith(e, nil, false)
 }
 
 // callWith lowers a call; recordResult, when the callee returns a record,
 // is the temp that receives it (chunks stored from x0/x1, or written by
 // the callee through x8).
-func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLocal) (int, error) {
+func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLocal, tail bool) (int, error) {
 	ident := e.Function.(*ast.Identifier)
 	callee, ok := g.functions[g.calleeName(ident)]
 	if !ok {
@@ -8519,12 +8560,18 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 	}
 	// Variables in caller-saved homes: saved before the argument registers
 	// are written (a home may be one of them) and restored after the call.
-	homes := g.callerHomesLive(e)
+	var homes []int
+	if !tail {
+		homes = g.callerHomesLive(e)
+	}
 	for _, r := range homes {
 		g.emit("str", spillReg(r), g.slotMem(g.spillSlot(r)))
 	}
 	for i, arg := range args {
 		place := places[i]
+		if tail && !g.hasCalls {
+			g.homesUsed[place.Reg] = true
+		}
 		if arg.stored {
 			continue
 		}
@@ -8592,6 +8639,19 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		} else {
 			g.emit("add", xr(8), sp(), imm(g.slotMem(recordResult.offset).Offset))
 		}
+	}
+	if tail {
+		target := callee.Name.Value
+		if g.tailExits == nil {
+			g.tailExits = make(map[string]string)
+		}
+		label := g.tailExits[target]
+		if label == "" {
+			label = g.newLabel("tail")
+			g.tailExits[target] = label
+		}
+		g.emit("b", asm.Symbol{Name: label})
+		return -1, nil
 	}
 	// Spill the live scratch registers that hold a value: the callee owns
 	// x9–x15 and v16–v23 (one allocated for an enclosing expression's
@@ -8896,35 +8956,7 @@ func constantArm(match *ast.MatchExpression) (ast.Expression, bool) {
 }
 
 func boolConditional(match *ast.MatchExpression) (whenTrue, whenFalse ast.Expression, ok bool) {
-	if match.Scrutinee == nil || len(match.Arms) != 2 {
-		return nil, nil, false
-	}
-	for i, arm := range match.Arms {
-		switch pattern := arm.Pattern.(type) {
-		case *ast.LiteralPattern:
-			lit, isBool := pattern.Value.(*ast.Boolean)
-			if !isBool {
-				return nil, nil, false
-			}
-			if lit.Value {
-				whenTrue = arm.Body
-			} else {
-				whenFalse = arm.Body
-			}
-		case *ast.WildcardPattern:
-			if i != 1 {
-				return nil, nil, false
-			}
-			if whenTrue == nil {
-				whenTrue = arm.Body
-			} else {
-				whenFalse = arm.Body
-			}
-		default:
-			return nil, nil, false
-		}
-	}
-	return whenTrue, whenFalse, whenTrue != nil && whenFalse != nil
+	return match.BoolBranches()
 }
 
 // statementConditional recognizes `cond ? a` and `cond ? a | b` in
@@ -10116,6 +10148,10 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == g.fn.Name.Value && len(g.spans) == 0 {
 			return g.tailCall(e)
 		}
+		if g.siblingTailCall(e) {
+			_, err := g.callWith(e, nil, true)
+			return err
+		}
 	case *ast.MatchExpression:
 		if g.valueSelect && g.result != nil && !g.result.isFloat {
 			// One compare and one conditional select, no branch and no
@@ -10188,7 +10224,9 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 			if err := g.resultExpr(whenFalse); err != nil {
 				return err
 			}
-			g.label(end)
+			if g.reachesJoin(end) {
+				g.label(end)
+			}
 			return nil
 		}
 	case *ast.BlockExpression:
@@ -10237,7 +10275,7 @@ func (g *generator) valueOnly(expr ast.Expression) bool {
 		last, ok := e.Block.Statements[len(e.Block.Statements)-1].(*ast.ExpressionStatement)
 		return ok && !last.Discard && g.valueOnly(last.Expression)
 	case *ast.InvocationExpression:
-		if g.isTailCall(e) {
+		if g.isTailCall(e) || g.siblingTailCall(e) {
 			return false
 		}
 		if ident, ok := e.Function.(*ast.Identifier); ok {

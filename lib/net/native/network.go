@@ -226,7 +226,6 @@ type byteStream interface {
 
 var byteStreams handles[byteStream]
 var tcpListeners handles[net.Listener]
-var udpSockets handles[*net.UDPConn]
 var quicListeners handles[*quic.Listener]
 var quicConns handles[*quic.Conn]
 

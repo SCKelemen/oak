@@ -260,6 +260,45 @@ func (g *CallGraph) Components() [][]string {
 	return components
 }
 
+// MutualGroups indexes the multi-function components by member. An entry
+// shares the component's sorted list with the other members.
+func (g *CallGraph) MutualGroups() map[string][]string {
+	groups := make(map[string][]string, len(g.Nodes))
+	for _, component := range g.Components() {
+		if len(component) > 1 {
+			for _, name := range component {
+				groups[name] = component
+			}
+		}
+	}
+	return groups
+}
+
+// SiblingTargets includes the members of each recursive group and direct
+// entry wrappers whose entire result is a call to one member. A singleton
+// names an entry target, never a recursive component.
+func (g *CallGraph) SiblingTargets() map[string][]string {
+	targets := g.MutualGroups()
+	for name, node := range g.Nodes {
+		if len(targets[name]) != 0 {
+			continue
+		}
+		body := node.Fn.Body
+		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil && len(block.Block.Statements) == 1 {
+			body = block.Result()
+		}
+		call, ok := body.(*ast.InvocationExpression)
+		if !ok || call.ResolvedMethod != "" {
+			continue
+		}
+		id, ok := call.Function.(*ast.Identifier)
+		if ok && len(targets[id.Value]) > 1 {
+			targets[name] = []string{id.Value}
+		}
+	}
+	return targets
+}
+
 // Recursive reports the functions in a cycle of the graph.
 func (g *CallGraph) Recursive() map[string]bool {
 	out := map[string]bool{}

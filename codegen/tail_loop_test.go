@@ -91,6 +91,18 @@ fn pong( n: i32 ) -> i32 {
 	}
 }
 
+// A computed Boolean is evaluated once at a return-position conditional.
+func TestBooleanConditionProducesTailTrampoline(t *testing.T) {
+	output := generateC(t, `
+even(n: u32): Bool = n == u32(0) ? true | odd(n - u32(1))
+odd(n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
+`)
+	if !strings.Contains(output, "switch (__oak_state)") ||
+		strings.Contains(output, "return oak_even(") || strings.Contains(output, "return oak_odd(") {
+		t.Fatalf("expected both recursive edges to stay in the trampoline:\n%s", output)
+	}
+}
+
 // Non-recursive functions keep the plain return shape.
 func TestNonRecursiveFunctionKeepsPlainReturn(t *testing.T) {
 	output := generateC(t, `
