@@ -21,7 +21,15 @@ inductive UuidError where
   | InvalidCharacter
   | DestinationTooSmall
   | TimestampOutOfRange
+  | CounterOverflow
+  | RandomUnavailable
   deriving Repr, Inhabited, BEq, DecidableEq
+
+structure UuidV7State where
+  millis : UInt64
+  counter : UInt64
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited UuidV7State := ⟨{ millis := (0 : UInt64), counter := (0 : UInt64) }⟩
 
 inductive Option_u32 where
   | Some (payload : UInt32)
@@ -48,6 +56,24 @@ def UUID_SIZE : UInt32 := (16 : UInt32)
 
 def UUID_TEXT_SIZE : UInt32 := (36 : UInt32)
 
+def UUID_SIMPLE_SIZE : UInt32 := (32 : UInt32)
+
+def UUID_URN_SIZE : UInt32 := (45 : UInt32)
+
+def UUID_BRACED_SIZE : UInt32 := (38 : UInt32)
+
+def UUID_V7_MILLIS_MAX : UInt64 := (281474976710655 : UInt64)
+
+def UUID_TICKS_MAX : UInt64 := (1152921504606846975 : UInt64)
+
+def UUID_V7_COUNTER_MAX : UInt64 := (4398046511103 : UInt64)
+
+def UUID_V7_COUNTER_SEED_MASK : UInt64 := (2199023255551 : UInt64)
+
+def UUID_MD5_K : Array UInt32 := (#[(3614090360 : UInt32), (3905402710 : UInt32), (606105819 : UInt32), (3250441966 : UInt32), (4118548399 : UInt32), (1200080426 : UInt32), (2821735955 : UInt32), (4249261313 : UInt32), (1770035416 : UInt32), (2336552879 : UInt32), (4294925233 : UInt32), (2304563134 : UInt32), (1804603682 : UInt32), (4254626195 : UInt32), (2792965006 : UInt32), (1236535329 : UInt32), (4129170786 : UInt32), (3225465664 : UInt32), (643717713 : UInt32), (3921069994 : UInt32), (3593408605 : UInt32), (38016083 : UInt32), (3634488961 : UInt32), (3889429448 : UInt32), (568446438 : UInt32), (3275163606 : UInt32), (4107603335 : UInt32), (1163531501 : UInt32), (2850285829 : UInt32), (4243563512 : UInt32), (1735328473 : UInt32), (2368359562 : UInt32), (4294588738 : UInt32), (2272392833 : UInt32), (1839030562 : UInt32), (4259657740 : UInt32), (2763975236 : UInt32), (1272893353 : UInt32), (4139469664 : UInt32), (3200236656 : UInt32), (681279174 : UInt32), (3936430074 : UInt32), (3572445317 : UInt32), (76029189 : UInt32), (3654602809 : UInt32), (3873151461 : UInt32), (530742520 : UInt32), (3299628645 : UInt32), (4096336452 : UInt32), (1126891415 : UInt32), (2878612391 : UInt32), (4237533241 : UInt32), (1700485571 : UInt32), (2399980690 : UInt32), (4293915773 : UInt32), (2240044497 : UInt32), (1873313359 : UInt32), (4264355552 : UInt32), (2734768916 : UInt32), (1309151649 : UInt32), (4149444226 : UInt32), (3174756917 : UInt32), (718787259 : UInt32), (3951481745 : UInt32)] : Array UInt32)
+
+def UUID_MD5_S : Array UInt32 := (#[(7 : UInt32), (12 : UInt32), (17 : UInt32), (22 : UInt32), (7 : UInt32), (12 : UInt32), (17 : UInt32), (22 : UInt32), (7 : UInt32), (12 : UInt32), (17 : UInt32), (22 : UInt32), (7 : UInt32), (12 : UInt32), (17 : UInt32), (22 : UInt32), (5 : UInt32), (9 : UInt32), (14 : UInt32), (20 : UInt32), (5 : UInt32), (9 : UInt32), (14 : UInt32), (20 : UInt32), (5 : UInt32), (9 : UInt32), (14 : UInt32), (20 : UInt32), (5 : UInt32), (9 : UInt32), (14 : UInt32), (20 : UInt32), (4 : UInt32), (11 : UInt32), (16 : UInt32), (23 : UInt32), (4 : UInt32), (11 : UInt32), (16 : UInt32), (23 : UInt32), (4 : UInt32), (11 : UInt32), (16 : UInt32), (23 : UInt32), (4 : UInt32), (11 : UInt32), (16 : UInt32), (23 : UInt32), (6 : UInt32), (10 : UInt32), (15 : UInt32), (21 : UInt32), (6 : UInt32), (10 : UInt32), (15 : UInt32), (21 : UInt32), (6 : UInt32), (10 : UInt32), (15 : UInt32), (21 : UInt32), (6 : UInt32), (10 : UInt32), (15 : UInt32), (21 : UInt32)] : Array UInt32)
+
 def uuid_ok (result : Result_u32_UuidError) (fuel : Nat) : Option (Bool) := do
   pure (match result with | (.Ok n) => true | (.Err e) => false)
 
@@ -55,7 +81,7 @@ def uuid_written (result : Result_u32_UuidError) (fuel : Nat) : Option (UInt32) 
   pure (match result with | (.Ok n) => n | (.Err e) => (0 : UInt32))
 
 def uuid_error_code (reason : UuidError) (fuel : Nat) : Option (UInt32) := do
-  pure (match reason with | .InvalidLength => (1 : UInt32) | .InvalidCharacter => (2 : UInt32) | .DestinationTooSmall => (3 : UInt32) | .TimestampOutOfRange => (4 : UInt32))
+  pure (match reason with | .InvalidLength => (1 : UInt32) | .InvalidCharacter => (2 : UInt32) | .DestinationTooSmall => (3 : UInt32) | .TimestampOutOfRange => (4 : UInt32) | .CounterOverflow => (5 : UInt32) | .RandomUnavailable => (6 : UInt32))
 
 def uuid_failure (result : Result_u32_UuidError) (fuel : Nat) : Option (UInt32) := do
   let r1 ← (match result with
@@ -66,24 +92,48 @@ def uuid_failure (result : Result_u32_UuidError) (fuel : Nat) : Option (UInt32) 
       pure r2))
   pure r1
 
-def uuid_put_be.loop1 (dst : Array UInt8) (at_ : UInt32) (value : UInt64) (count : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
+def uuid_get_be.loop1 (src : Array UInt8) (at_ : UInt32) (count : UInt32) (value : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < count)) then do
-      let shift : UInt64 := ((8 : UInt64) * (((count - (1 : UInt32)) - i).toUInt64))
-      let dst := dst.setIfInBounds (at_ + i).toNat (((value >>> shift) &&& (255 : UInt64)).toUInt8)
+      let value := ((value <<< (8 : UInt64)) ||| ((src.getD (at_ + i).toNat (0 : UInt8)).toUInt64))
       let i := (i + (1 : UInt32))
-      uuid_put_be.loop1 dst at_ value count i fuel
-    else pure (dst, i)
+      uuid_get_be.loop1 src at_ count value i fuel
+    else pure (value, i)
 
-def uuid_put_be (dst : Array UInt8) (at_ : UInt32) (value : UInt64) (count : UInt32) (fuel : Nat) : Option (Unit × Array UInt8) := do
+def uuid_get_be (src : Array UInt8) (at_ : UInt32) (count : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let value : UInt64 := (0 : UInt64)
   let i : UInt32 := (0 : UInt32)
-  let (dst, i) ← uuid_put_be.loop1 dst at_ value count i fuel
-  pure ((), dst)
+  let (value, i) ← uuid_get_be.loop1 src at_ count value i fuel
+  pure value
 
-def uuid_stamp (dst : Array UInt8) (version : UInt8) (fuel : Nat) : Option (Unit × Array UInt8) := do
-  let dst := dst.setIfInBounds 6 (((dst.getD 6 (0 : UInt8)) &&& (15 : UInt8)) ||| (version <<< (4 : UInt8)))
-  let dst := dst.setIfInBounds 8 (((dst.getD 8 (0 : UInt8)) &&& (63 : UInt8)) ||| (128 : UInt8))
+def uuid_version_bits (high : UInt64) (version : UInt64) (fuel : Nat) : Option (UInt64) := do
+  pure ((high &&& (18446744073709490175 : UInt64)) ||| (version <<< (12 : UInt64)))
+
+def uuid_variant_bits (low : UInt64) (fuel : Nat) : Option (UInt64) := do
+  pure ((low &&& (4611686018427387903 : UInt64)) ||| (9223372036854775808 : UInt64))
+
+def uuid_put_words (dst : Array UInt8) (high : UInt64) (low : UInt64) (fuel : Nat) : Option (Unit × Array UInt8) := do
+  let dst ← (if (decide ((dst.size.toUInt32) >= (16 : UInt32))) then (do
+      let dst := dst.setIfInBounds 0 ((high >>> (56 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 1 ((high >>> (48 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 2 ((high >>> (40 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 3 ((high >>> (32 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 4 ((high >>> (24 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 5 ((high >>> (16 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 6 ((high >>> (8 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 7 (high.toUInt8)
+      let dst := dst.setIfInBounds 8 ((low >>> (56 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 9 ((low >>> (48 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 10 ((low >>> (40 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 11 ((low >>> (32 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 12 ((low >>> (24 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 13 ((low >>> (16 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 14 ((low >>> (8 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds 15 (low.toUInt8)
+      pure dst)
+    else (do
+      pure dst))
   pure ((), dst)
 
 def rotl64 (x : UInt64) (k : UInt32) (fuel : Nat) : Option (UInt64) := do
@@ -110,12 +160,32 @@ def uuid_v4 (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat) : Option (R
       pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), state, dst))
     else (do
       let (r2, state) ← random_next state fuel
-      let (r3, dst) ← uuid_put_be dst (0 : UInt32) r2 (8 : UInt32) fuel
-      let (r4, state) ← random_next state fuel
-      let (r5, dst) ← uuid_put_be dst (8 : UInt32) r4 (8 : UInt32) fuel
-      let (r6, dst) ← uuid_stamp dst (4 : UInt8) fuel
+      let high : UInt64 := r2
+      let (r3, state) ← random_next state fuel
+      let low : UInt64 := r3
+      let r4 ← uuid_version_bits high (4 : UInt64) fuel
+      let r5 ← uuid_variant_bits low fuel
+      let (r6, dst) ← uuid_put_words dst r4 r5 fuel
       pure ((Result_u32_UuidError.Ok UUID_SIZE), state, dst)))
   pure (r1, state, dst)
+
+def uuid_v4_from_bytes (rand : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((rand.size.toUInt32) != UUID_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let r3 ← uuid_get_be rand (0 : UInt32) (8 : UInt32) fuel
+          let r4 ← uuid_version_bits r3 (4 : UInt64) fuel
+          let r5 ← uuid_get_be rand (8 : UInt32) (8 : UInt32) fuel
+          let r6 ← uuid_variant_bits r5 fuel
+          let (r7, dst) ← uuid_put_words dst r4 r6 fuel
+          pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
 
 def uuid_v7 (unix_millis : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array Xoshiro × Array UInt8) := do
   let (r1, state, dst) ← (
@@ -123,18 +193,554 @@ def uuid_v7 (unix_millis : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (
       pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), state, dst))
     else (do
       let (r2, state, dst) ← (
-        if (decide (unix_millis >= (281474976710656 : UInt64))) then (do
+        if (decide (unix_millis > UUID_V7_MILLIS_MAX)) then (do
           pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), state, dst))
         else (do
-          let (r3, dst) ← uuid_put_be dst (0 : UInt32) unix_millis (6 : UInt32) fuel
+          let (r3, state) ← random_next state fuel
+          let first : UInt64 := r3
           let (r4, state) ← random_next state fuel
-          let (r5, dst) ← uuid_put_be dst (6 : UInt32) r4 (8 : UInt32) fuel
-          let (r6, state) ← random_next state fuel
-          let (r7, dst) ← uuid_put_be dst (14 : UInt32) r6 (2 : UInt32) fuel
-          let (r8, dst) ← uuid_stamp dst (7 : UInt8) fuel
+          let second : UInt64 := r4
+          let r5 ← uuid_version_bits ((unix_millis <<< (16 : UInt64)) ||| (first >>> (48 : UInt64))) (7 : UInt64) fuel
+          let r6 ← uuid_variant_bits ((first <<< (16 : UInt64)) ||| (second &&& (65535 : UInt64))) fuel
+          let (r7, dst) ← uuid_put_words dst r5 r6 fuel
           pure ((Result_u32_UuidError.Ok UUID_SIZE), state, dst)))
       pure (r2, state, dst)))
   pure (r1, state, dst)
+
+def uuid_v7_from_bytes (unix_millis : UInt64) (rand : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((rand.size.toUInt32) != (10 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let (r3, dst) ← (
+            if (decide (unix_millis > UUID_V7_MILLIS_MAX)) then (do
+              pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), dst))
+            else (do
+              let r4 ← uuid_get_be rand (0 : UInt32) (2 : UInt32) fuel
+              let r5 ← uuid_version_bits ((unix_millis <<< (16 : UInt64)) ||| r4) (7 : UInt64) fuel
+              let r6 ← uuid_get_be rand (2 : UInt32) (8 : UInt32) fuel
+              let r7 ← uuid_variant_bits r6 fuel
+              let (r8, dst) ← uuid_put_words dst r5 r7 fuel
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+          pure (r3, dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_v7_state  (fuel : Nat) : Option (UuidV7State) := do
+  pure ({ millis := (0 : UInt64), counter := (0 : UInt64) } : UuidV7State)
+
+def uuid_v7_exhausted (last : UInt64) (counter : UInt64) (unix_millis : UInt64) (fuel : Nat) : Option (Bool) := do
+  pure ((decide (unix_millis <= last)) && ((decide (last > (281474976710655 : UInt64))) || ((last == (281474976710655 : UInt64)) && (decide (counter >= (4398046511103 : UInt64))))))
+
+def uuid_v7_emit (gen : Array UuidV7State) (unix_millis : UInt64) (seed : UInt64) (tail : UInt64) (dst : Array UInt8) (fuel : Nat) : Option (Unit × Array UuidV7State × Array UInt8) := do
+  let last : UInt64 := (gen.getD 0 (default : UuidV7State)).millis
+  let counter : UInt64 := (gen.getD 0 (default : UuidV7State)).counter
+  let stale : Bool := (decide (unix_millis <= last))
+  let carry : Bool := (stale && (decide (counter >= UUID_V7_COUNTER_MAX)))
+  let millis : UInt64 := (if stale then (if carry then (last + (1 : UInt64)) else last) else unix_millis)
+  let next : UInt64 := (if (stale && (!carry)) then (counter + (1 : UInt64)) else (seed &&& UUID_V7_COUNTER_SEED_MASK))
+  let gen := gen.setIfInBounds 0 ({ millis := millis, counter := next } : UuidV7State)
+  let (r1, dst) ← uuid_put_words dst (((millis <<< (16 : UInt64)) ||| (28672 : UInt64)) ||| (next >>> (30 : UInt64))) (((9223372036854775808 : UInt64) ||| ((next &&& (1073741823 : UInt64)) <<< (32 : UInt64))) ||| (tail &&& (4294967295 : UInt64))) fuel
+  pure ((), gen, dst)
+
+def uuid_v7_monotonic (gen : Array UuidV7State) (unix_millis : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UuidV7State × Array Xoshiro × Array UInt8) := do
+  let () ← (if ((gen.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let (r1, gen, state, dst) ← (
+    if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), gen, state, dst))
+    else (do
+      let (r2, gen, state, dst) ← (
+        if (decide (unix_millis > UUID_V7_MILLIS_MAX)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), gen, state, dst))
+        else (do
+          let r3 ← uuid_v7_exhausted (gen.getD 0 (default : UuidV7State)).millis (gen.getD 0 (default : UuidV7State)).counter unix_millis fuel
+          let (r4, gen, state, dst) ← (
+            if r3 then (do
+              pure ((Result_u32_UuidError.Err UuidError.CounterOverflow), gen, state, dst))
+            else (do
+              let (r5, state) ← random_next state fuel
+              let seed : UInt64 := r5
+              let (r6, state) ← random_next state fuel
+              let tail : UInt64 := r6
+              let (r7, gen, dst) ← uuid_v7_emit gen unix_millis seed (tail >>> (32 : UInt64)) dst fuel
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), gen, state, dst)))
+          pure (r4, gen, state, dst)))
+      pure (r2, gen, state, dst)))
+  pure (r1, gen, state, dst)
+
+def uuid_v7_monotonic_from_bytes (gen : Array UuidV7State) (unix_millis : UInt64) (rand : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UuidV7State × Array UInt8) := do
+  let () ← (if ((gen.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let (r1, gen, dst) ← (
+    if ((rand.size.toUInt32) != (10 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), gen, dst))
+    else (do
+      let (r2, gen, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), gen, dst))
+        else (do
+          let (r3, gen, dst) ← (
+            if (decide (unix_millis > UUID_V7_MILLIS_MAX)) then (do
+              pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), gen, dst))
+            else (do
+              let r4 ← uuid_v7_exhausted (gen.getD 0 (default : UuidV7State)).millis (gen.getD 0 (default : UuidV7State)).counter unix_millis fuel
+              let (r5, gen, dst) ← (
+                if r4 then (do
+                  pure ((Result_u32_UuidError.Err UuidError.CounterOverflow), gen, dst))
+                else (do
+                  let r6 ← uuid_get_be rand (0 : UInt32) (6 : UInt32) fuel
+                  let r7 ← uuid_get_be rand (6 : UInt32) (4 : UInt32) fuel
+                  let (r8, gen, dst) ← uuid_v7_emit gen unix_millis r6 r7 dst fuel
+                  pure ((Result_u32_UuidError.Ok UUID_SIZE), gen, dst)))
+              pure (r5, gen, dst)))
+          pure (r3, gen, dst)))
+      pure (r2, gen, dst)))
+  pure (r1, gen, dst)
+
+def uuid_v1 (ticks : UInt64) (clock_seq : UInt32) (node : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((node.size.toUInt32) != (6 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let (r3, dst) ← (
+            if (decide (ticks > UUID_TICKS_MAX)) then (do
+              pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), dst))
+            else (do
+              let high : UInt64 := ((((ticks &&& (4294967295 : UInt64)) <<< (32 : UInt64)) ||| (((ticks >>> (32 : UInt64)) &&& (65535 : UInt64)) <<< (16 : UInt64))) ||| (ticks >>> (48 : UInt64)))
+              let r4 ← uuid_get_be node (0 : UInt32) (6 : UInt32) fuel
+              let low : UInt64 := ((((clock_seq &&& (16383 : UInt32)).toUInt64) <<< (48 : UInt64)) ||| r4)
+              let r5 ← uuid_version_bits high (1 : UInt64) fuel
+              let r6 ← uuid_variant_bits low fuel
+              let (r7, dst) ← uuid_put_words dst r5 r6 fuel
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+          pure (r3, dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_v6 (ticks : UInt64) (clock_seq : UInt32) (node : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((node.size.toUInt32) != (6 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let (r3, dst) ← (
+            if (decide (ticks > UUID_TICKS_MAX)) then (do
+              pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), dst))
+            else (do
+              let high : UInt64 := (((ticks >>> (12 : UInt64)) <<< (16 : UInt64)) ||| (ticks &&& (4095 : UInt64)))
+              let r4 ← uuid_get_be node (0 : UInt32) (6 : UInt32) fuel
+              let low : UInt64 := ((((clock_seq &&& (16383 : UInt32)).toUInt64) <<< (48 : UInt64)) ||| r4)
+              let r5 ← uuid_version_bits high (6 : UInt64) fuel
+              let r6 ← uuid_variant_bits low fuel
+              let (r7, dst) ← uuid_put_words dst r5 r6 fuel
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+          pure (r3, dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_v8 (custom : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((custom.size.toUInt32) != UUID_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let r3 ← uuid_get_be custom (0 : UInt32) (8 : UInt32) fuel
+          let r4 ← uuid_version_bits r3 (8 : UInt64) fuel
+          let r5 ← uuid_get_be custom (8 : UInt32) (8 : UInt32) fuel
+          let r6 ← uuid_variant_bits r5 fuel
+          let (r7, dst) ← uuid_put_words dst r4 r6 fuel
+          pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_rotl32 (x : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure ((x <<< n) ||| (x >>> ((32 : UInt32) - n)))
+
+def uuid_name_block.loop1 (block : Array UInt8) (namespace_ : Array UInt8) (name : Array UInt8) (index : UInt64) (big_endian : Bool) (total : UInt64) (last : Bool) (j : UInt32) : Nat → Option (Array UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < (64 : UInt32))) then do
+      let at_ : UInt64 := ((index * (64 : UInt64)) + (j.toUInt64))
+      let unit : UInt8 := (0 : UInt8)
+      let unit ← (if (decide (at_ < (16 : UInt64))) then (do
+          let unit := (namespace_.getD (at_.toUInt32).toNat (0 : UInt8))
+          pure unit)
+        else (do
+          let unit ← (if (decide (at_ < total)) then (do
+              let unit := (name.getD ((at_ - (16 : UInt64)).toUInt32).toNat (0 : UInt8))
+              pure unit)
+            else (do
+              let unit ← (if (at_ == total) then (do
+                  let unit := (128 : UInt8)
+                  pure unit)
+                else (do
+                  pure unit))
+              pure unit))
+          pure unit))
+      let unit ← (if (last && (decide (j >= (56 : UInt32)))) then (do
+          let shift : UInt64 := (if big_endian then ((8 : UInt64) * (((63 : UInt32) - j).toUInt64)) else ((8 : UInt64) * ((j - (56 : UInt32)).toUInt64)))
+          let unit := ((((total * (8 : UInt64)) >>> shift) &&& (255 : UInt64)).toUInt8)
+          pure unit)
+        else (do
+          pure unit))
+      let block := block.setIfInBounds j.toNat unit
+      let j := (j + (1 : UInt32))
+      uuid_name_block.loop1 block namespace_ name index big_endian total last j fuel
+    else pure (block, j)
+
+def uuid_name_block (block : Array UInt8) (namespace_ : Array UInt8) (name : Array UInt8) (index : UInt64) (big_endian : Bool) (fuel : Nat) : Option (Unit × Array UInt8) := do
+  let total : UInt64 := ((16 : UInt64) + ((name.size.toUInt32).toUInt64))
+  let last : Bool := (decide (((index + (1 : UInt64)) * (64 : UInt64)) >= (total + (9 : UInt64))))
+  let j : UInt32 := (0 : UInt32)
+  let (block, j) ← uuid_name_block.loop1 block namespace_ name index big_endian total last j fuel
+  pure ((), block)
+
+def uuid_name_blocks (name : Array UInt8) (fuel : Nat) : Option (UInt64) := do
+  pure (((((name.size.toUInt32).toUInt64) + (24 : UInt64)) / (64 : UInt64)) + (1 : UInt64))
+
+def uuid_md5_block.loop1 (block : Array UInt8) (m : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (16 : UInt32))) then do
+      let m := m.setIfInBounds i.toNat (((((block.getD (i * (4 : UInt32)).toNat (0 : UInt8)).toUInt32) ||| (((block.getD ((i * (4 : UInt32)) + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (8 : UInt32))) ||| (((block.getD ((i * (4 : UInt32)) + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (16 : UInt32))) ||| (((block.getD ((i * (4 : UInt32)) + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (24 : UInt32)))
+      let i := (i + (1 : UInt32))
+      uuid_md5_block.loop1 block m i fuel
+    else pure (m, i)
+
+def uuid_md5_block.loop2 (m : Array UInt32) (a : UInt32) (b : UInt32) (c : UInt32) (d : UInt32) (j : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < (64 : UInt32))) then do
+      let f : UInt32 := (0 : UInt32)
+      let g : UInt32 := (0 : UInt32)
+      let (f, g) ← (if (decide (j < (16 : UInt32))) then (do
+          let f := ((b &&& c) ||| ((~~~b) &&& d))
+          let g := j
+          pure (f, g))
+        else (do
+          let (f, g) ← (if (decide (j < (32 : UInt32))) then (do
+              let f := ((d &&& b) ||| ((~~~d) &&& c))
+              let g := ((((5 : UInt32) * j) + (1 : UInt32)) % (16 : UInt32))
+              pure (f, g))
+            else (do
+              let (f, g) ← (if (decide (j < (48 : UInt32))) then (do
+                  let f := ((b ^^^ c) ^^^ d)
+                  let g := ((((3 : UInt32) * j) + (5 : UInt32)) % (16 : UInt32))
+                  pure (f, g))
+                else (do
+                  let f := (c ^^^ (b ||| (~~~d)))
+                  let g := (((7 : UInt32) * j) % (16 : UInt32))
+                  pure (f, g)))
+              pure (f, g)))
+          pure (f, g)))
+      let f := (((f + a) + (UUID_MD5_K.getD j.toNat (0 : UInt32))) + (m.getD g.toNat (0 : UInt32)))
+      let a := d
+      let d := c
+      let c := b
+      let r1 ← uuid_rotl32 f (UUID_MD5_S.getD j.toNat (0 : UInt32)) fuel
+      let b := (b + r1)
+      let j := (j + (1 : UInt32))
+      uuid_md5_block.loop2 m a b c d j fuel
+    else pure (a, b, c, d, j)
+
+def uuid_md5_block (h : Array UInt32) (block : Array UInt8) (fuel : Nat) : Option (Array UInt32) := do
+  let m : Array UInt32 := Array.replicate 16 (0 : UInt32)
+  let i : UInt32 := (0 : UInt32)
+  let (m, i) ← uuid_md5_block.loop1 block m i fuel
+  let a : UInt32 := (h.getD 0 (0 : UInt32))
+  let b : UInt32 := (h.getD 1 (0 : UInt32))
+  let c : UInt32 := (h.getD 2 (0 : UInt32))
+  let d : UInt32 := (h.getD 3 (0 : UInt32))
+  let j : UInt32 := (0 : UInt32)
+  let (a, b, c, d, j) ← uuid_md5_block.loop2 m a b c d j fuel
+  pure (#[((h.getD 0 (0 : UInt32)) + a), ((h.getD 1 (0 : UInt32)) + b), ((h.getD 2 (0 : UInt32)) + c), ((h.getD 3 (0 : UInt32)) + d)] : Array UInt32)
+
+def uuid_sha1_block.loop1 (block : Array UInt8) (w : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (16 : UInt32))) then do
+      let w := w.setIfInBounds i.toNat ((((((block.getD (i * (4 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (24 : UInt32)) ||| (((block.getD ((i * (4 : UInt32)) + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (16 : UInt32))) ||| (((block.getD ((i * (4 : UInt32)) + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) <<< (8 : UInt32))) ||| ((block.getD ((i * (4 : UInt32)) + (3 : UInt32)).toNat (0 : UInt8)).toUInt32))
+      let i := (i + (1 : UInt32))
+      uuid_sha1_block.loop1 block w i fuel
+    else pure (w, i)
+
+def uuid_sha1_block.loop2 (w : Array UInt32) (t : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (t < (80 : UInt32))) then do
+      let r1 ← uuid_rotl32 ((((w.getD (t - (3 : UInt32)).toNat (0 : UInt32)) ^^^ (w.getD (t - (8 : UInt32)).toNat (0 : UInt32))) ^^^ (w.getD (t - (14 : UInt32)).toNat (0 : UInt32))) ^^^ (w.getD (t - (16 : UInt32)).toNat (0 : UInt32))) (1 : UInt32) fuel
+      let w := w.setIfInBounds t.toNat r1
+      let t := (t + (1 : UInt32))
+      uuid_sha1_block.loop2 w t fuel
+    else pure (w, t)
+
+def uuid_sha1_block.loop3 (w : Array UInt32) (a : UInt32) (b : UInt32) (c : UInt32) (d : UInt32) (e : UInt32) (r : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (r < (80 : UInt32))) then do
+      let f : UInt32 := (0 : UInt32)
+      let k : UInt32 := (0 : UInt32)
+      let (f, k) ← (if (decide (r < (20 : UInt32))) then (do
+          let f := ((b &&& c) ||| ((~~~b) &&& d))
+          let k := (1518500249 : UInt32)
+          pure (f, k))
+        else (do
+          let (f, k) ← (if (decide (r < (40 : UInt32))) then (do
+              let f := ((b ^^^ c) ^^^ d)
+              let k := (1859775393 : UInt32)
+              pure (f, k))
+            else (do
+              let (f, k) ← (if (decide (r < (60 : UInt32))) then (do
+                  let f := (((b &&& c) ||| (b &&& d)) ||| (c &&& d))
+                  let k := (2400959708 : UInt32)
+                  pure (f, k))
+                else (do
+                  let f := ((b ^^^ c) ^^^ d)
+                  let k := (3395469782 : UInt32)
+                  pure (f, k)))
+              pure (f, k)))
+          pure (f, k)))
+      let r2 ← uuid_rotl32 a (5 : UInt32) fuel
+      let next : UInt32 := ((((r2 + f) + e) + k) + (w.getD r.toNat (0 : UInt32)))
+      let e := d
+      let d := c
+      let r3 ← uuid_rotl32 b (30 : UInt32) fuel
+      let c := r3
+      let b := a
+      let a := next
+      let r := (r + (1 : UInt32))
+      uuid_sha1_block.loop3 w a b c d e r fuel
+    else pure (a, b, c, d, e, r)
+
+def uuid_sha1_block (h : Array UInt32) (block : Array UInt8) (fuel : Nat) : Option (Array UInt32) := do
+  let w : Array UInt32 := Array.replicate 80 (0 : UInt32)
+  let i : UInt32 := (0 : UInt32)
+  let (w, i) ← uuid_sha1_block.loop1 block w i fuel
+  let t : UInt32 := (16 : UInt32)
+  let (w, t) ← uuid_sha1_block.loop2 w t fuel
+  let a : UInt32 := (h.getD 0 (0 : UInt32))
+  let b : UInt32 := (h.getD 1 (0 : UInt32))
+  let c : UInt32 := (h.getD 2 (0 : UInt32))
+  let d : UInt32 := (h.getD 3 (0 : UInt32))
+  let e : UInt32 := (h.getD 4 (0 : UInt32))
+  let r : UInt32 := (0 : UInt32)
+  let (a, b, c, d, e, r) ← uuid_sha1_block.loop3 w a b c d e r fuel
+  pure (#[((h.getD 0 (0 : UInt32)) + a), ((h.getD 1 (0 : UInt32)) + b), ((h.getD 2 (0 : UInt32)) + c), ((h.getD 3 (0 : UInt32)) + d), ((h.getD 4 (0 : UInt32)) + e)] : Array UInt32)
+
+def uuid_swap32 (x : UInt32) (fuel : Nat) : Option (UInt64) := do
+  pure ((((((x &&& (255 : UInt32)) <<< (24 : UInt32)) ||| (((x >>> (8 : UInt32)) &&& (255 : UInt32)) <<< (16 : UInt32))) ||| (((x >>> (16 : UInt32)) &&& (255 : UInt32)) <<< (8 : UInt32))) ||| (x >>> (24 : UInt32))).toUInt64)
+
+def uuid_v5.loop1 (namespace_ : Array UInt8) (name : Array UInt8) (h : Array UInt32) (blocks : UInt64) (block : Array UInt8) (index : UInt64) : Nat → Option (Array UInt32 × Array UInt8 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (index < blocks)) then do
+      let (r4, block) ← uuid_name_block block namespace_ name index true fuel
+      let r5 ← uuid_sha1_block h block fuel
+      let h := r5
+      let index := (index + (1 : UInt64))
+      uuid_v5.loop1 namespace_ name h blocks block index fuel
+    else pure (h, block, index)
+
+def uuid_v5 (namespace_ : Array UInt8) (name : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((namespace_.size.toUInt32) != UUID_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let h : Array UInt32 := (#[(1732584193 : UInt32), (4023233417 : UInt32), (2562383102 : UInt32), (271733878 : UInt32), (3285377520 : UInt32)] : Array UInt32)
+          let r3 ← uuid_name_blocks name fuel
+          let blocks : UInt64 := r3
+          let block : Array UInt8 := Array.replicate 64 (0 : UInt8)
+          let index : UInt64 := (0 : UInt64)
+          let (h, block, index) ← uuid_v5.loop1 namespace_ name h blocks block index fuel
+          let r6 ← uuid_version_bits ((((h.getD 0 (0 : UInt32)).toUInt64) <<< (32 : UInt64)) ||| ((h.getD 1 (0 : UInt32)).toUInt64)) (5 : UInt64) fuel
+          let r7 ← uuid_variant_bits ((((h.getD 2 (0 : UInt32)).toUInt64) <<< (32 : UInt64)) ||| ((h.getD 3 (0 : UInt32)).toUInt64)) fuel
+          let (r8, dst) ← uuid_put_words dst r6 r7 fuel
+          pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_v3.loop1 (namespace_ : Array UInt8) (name : Array UInt8) (h : Array UInt32) (blocks : UInt64) (block : Array UInt8) (index : UInt64) : Nat → Option (Array UInt32 × Array UInt8 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (index < blocks)) then do
+      let (r4, block) ← uuid_name_block block namespace_ name index false fuel
+      let r5 ← uuid_md5_block h block fuel
+      let h := r5
+      let index := (index + (1 : UInt64))
+      uuid_v3.loop1 namespace_ name h blocks block index fuel
+    else pure (h, block, index)
+
+def uuid_v3 (namespace_ : Array UInt8) (name : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((namespace_.size.toUInt32) != UUID_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let h : Array UInt32 := (#[(1732584193 : UInt32), (4023233417 : UInt32), (2562383102 : UInt32), (271733878 : UInt32)] : Array UInt32)
+          let r3 ← uuid_name_blocks name fuel
+          let blocks : UInt64 := r3
+          let block : Array UInt8 := Array.replicate 64 (0 : UInt8)
+          let index : UInt64 := (0 : UInt64)
+          let (h, block, index) ← uuid_v3.loop1 namespace_ name h blocks block index fuel
+          let r6 ← uuid_swap32 (h.getD 0 (0 : UInt32)) fuel
+          let r7 ← uuid_swap32 (h.getD 1 (0 : UInt32)) fuel
+          let r8 ← uuid_version_bits ((r6 <<< (32 : UInt64)) ||| r7) (3 : UInt64) fuel
+          let r9 ← uuid_swap32 (h.getD 2 (0 : UInt32)) fuel
+          let r10 ← uuid_swap32 (h.getD 3 (0 : UInt32)) fuel
+          let r11 ← uuid_variant_bits ((r9 <<< (32 : UInt64)) ||| r10) fuel
+          let (r12, dst) ← uuid_put_words dst r8 r11 fuel
+          pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_namespace (dst : Array UInt8) (kind : UInt64) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+    else (do
+      let (r2, dst) ← uuid_put_words dst ((7757371195953844689 : UInt64) ||| (kind <<< (32 : UInt64))) (9274038358635720904 : UInt64) fuel
+      pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+  pure (r1, dst)
+
+def uuid_namespace_dns (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← uuid_namespace dst (16 : UInt64) fuel
+  pure (r1, dst)
+
+def uuid_namespace_url (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← uuid_namespace dst (17 : UInt64) fuel
+  pure (r1, dst)
+
+def uuid_namespace_oid (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← uuid_namespace dst (18 : UInt64) fuel
+  pure (r1, dst)
+
+def uuid_namespace_x500 (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← uuid_namespace dst (20 : UInt64) fuel
+  pure (r1, dst)
+
+def uuid_put_words_at (dst : Array UInt8) (at_ : UInt32) (high : UInt64) (low : UInt64) (fuel : Nat) : Option (Unit × Array UInt8) := do
+  let dst ← (if ((decide ((dst.size.toUInt32) >= (16 : UInt32))) && (decide (at_ <= ((dst.size.toUInt32) - (16 : UInt32))))) then (do
+      let dst := dst.setIfInBounds at_.toNat ((high >>> (56 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (1 : UInt32)).toNat ((high >>> (48 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (2 : UInt32)).toNat ((high >>> (40 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (3 : UInt32)).toNat ((high >>> (32 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (4 : UInt32)).toNat ((high >>> (24 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (5 : UInt32)).toNat ((high >>> (16 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (6 : UInt32)).toNat ((high >>> (8 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (7 : UInt32)).toNat (high.toUInt8)
+      let dst := dst.setIfInBounds (at_ + (8 : UInt32)).toNat ((low >>> (56 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (9 : UInt32)).toNat ((low >>> (48 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (10 : UInt32)).toNat ((low >>> (40 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (11 : UInt32)).toNat ((low >>> (32 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (12 : UInt32)).toNat ((low >>> (24 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (13 : UInt32)).toNat ((low >>> (16 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (14 : UInt32)).toNat ((low >>> (8 : UInt64)).toUInt8)
+      let dst := dst.setIfInBounds (at_ + (15 : UInt32)).toNat (low.toUInt8)
+      pure dst)
+    else (do
+      pure dst))
+  pure ((), dst)
+
+def uuid_v4_batch.loop1 (dst : Array UInt8) (held : Array Xoshiro) (local_ : Array Xoshiro) (at_ : UInt32) : Nat → Option (Array UInt8 × Array Xoshiro × Array Xoshiro × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (at_ < (dst.size.toUInt32))) then do
+      let (r2, local_) ← random_next local_ fuel
+      let high : UInt64 := r2
+      let (r3, local_) ← random_next local_ fuel
+      let low : UInt64 := r3
+      let r4 ← uuid_version_bits high (4 : UInt64) fuel
+      let r5 ← uuid_variant_bits low fuel
+      let (r6, dst) ← uuid_put_words_at dst at_ r4 r5 fuel
+      let at_ := (at_ + UUID_SIZE)
+      uuid_v4_batch.loop1 dst held local_ at_ fuel
+    else pure (dst, held, local_, at_)
+
+def uuid_v4_batch (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array Xoshiro × Array UInt8) := do
+  let () ← (if ((state.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let (r1, state, dst) ← (
+    if (((dst.size.toUInt32) % UUID_SIZE) != (0 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), state, dst))
+    else (do
+      let held : Array Xoshiro := Array.replicate 1 (default : Xoshiro)
+      let held := held.setIfInBounds 0 (state.getD 0 (default : Xoshiro))
+      let local_ : Array Xoshiro := held
+      let at_ : UInt32 := (0 : UInt32)
+      let (dst, held, local_, at_) ← uuid_v4_batch.loop1 dst held local_ at_ fuel
+      let held := local_
+      let state := state.setIfInBounds 0 (local_.getD 0 (default : Xoshiro))
+      pure ((Result_u32_UuidError.Ok (dst.size.toUInt32)), state, dst)))
+  pure (r1, state, dst)
+
+def uuid_v7_monotonic_batch.loop1 (unix_millis : UInt64) (dst : Array UInt8) (millis : UInt64) (counter : UInt64) (held : Array Xoshiro) (local_ : Array Xoshiro) (at_ : UInt32) : Nat → Option (Array UInt8 × UInt64 × UInt64 × Array Xoshiro × Array Xoshiro × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (at_ < (dst.size.toUInt32))) then do
+      let (r4, local_) ← random_next local_ fuel
+      let seed : UInt64 := r4
+      let (r5, local_) ← random_next local_ fuel
+      let tail : UInt64 := (r5 >>> (32 : UInt64))
+      let fresh : Bool := (decide (unix_millis > millis))
+      let carry : Bool := ((!fresh) && (decide (counter >= UUID_V7_COUNTER_MAX)))
+      let millis := (if fresh then unix_millis else (if carry then (millis + (1 : UInt64)) else millis))
+      let counter := (if (fresh || carry) then (seed &&& UUID_V7_COUNTER_SEED_MASK) else (counter + (1 : UInt64)))
+      let (r6, dst) ← uuid_put_words_at dst at_ (((millis <<< (16 : UInt64)) ||| (28672 : UInt64)) ||| (counter >>> (30 : UInt64))) (((9223372036854775808 : UInt64) ||| ((counter &&& (1073741823 : UInt64)) <<< (32 : UInt64))) ||| (tail &&& (4294967295 : UInt64))) fuel
+      let at_ := (at_ + UUID_SIZE)
+      uuid_v7_monotonic_batch.loop1 unix_millis dst millis counter held local_ at_ fuel
+    else pure (dst, millis, counter, held, local_, at_)
+
+def uuid_v7_monotonic_batch (gen : Array UuidV7State) (unix_millis : UInt64) (state : Array Xoshiro) (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UuidV7State × Array Xoshiro × Array UInt8) := do
+  let () ← (if ((gen.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let () ← (if ((state.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let count : UInt64 := (((dst.size.toUInt32) / UUID_SIZE).toUInt64)
+  let millis : UInt64 := (gen.getD 0 (default : UuidV7State)).millis
+  let counter : UInt64 := (gen.getD 0 (default : UuidV7State)).counter
+  let stale : Bool := (decide (unix_millis <= millis))
+  let short : Bool := ((decide (counter >= UUID_V7_COUNTER_MAX)) || (decide ((UUID_V7_COUNTER_MAX - counter) < count)))
+  let (r1, gen, state, dst, millis, counter) ← (
+    if (((dst.size.toUInt32) % UUID_SIZE) != (0 : UInt32)) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), gen, state, dst, millis, counter))
+    else (do
+      let (r2, gen, state, dst, millis, counter) ← (
+        if (decide (unix_millis > UUID_V7_MILLIS_MAX)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.TimestampOutOfRange), gen, state, dst, millis, counter))
+        else (do
+          let (r3, gen, state, dst, millis, counter) ← (
+            if (((count != (0 : UInt64)) && stale) && ((decide (millis > UUID_V7_MILLIS_MAX)) || ((millis == UUID_V7_MILLIS_MAX) && short))) then (do
+              pure ((Result_u32_UuidError.Err UuidError.CounterOverflow), gen, state, dst, millis, counter))
+            else (do
+              let held : Array Xoshiro := Array.replicate 1 (default : Xoshiro)
+              let held := held.setIfInBounds 0 (state.getD 0 (default : Xoshiro))
+              let local_ : Array Xoshiro := held
+              let at_ : UInt32 := (0 : UInt32)
+              let (dst, millis, counter, held, local_, at_) ← uuid_v7_monotonic_batch.loop1 unix_millis dst millis counter held local_ at_ fuel
+              let held := local_
+              let state := state.setIfInBounds 0 (local_.getD 0 (default : Xoshiro))
+              let gen := gen.setIfInBounds 0 ({ millis := millis, counter := counter } : UuidV7State)
+              pure ((Result_u32_UuidError.Ok (dst.size.toUInt32)), gen, state, dst, millis, counter)))
+          pure (r3, gen, state, dst, millis, counter)))
+      pure (r2, gen, state, dst, millis, counter)))
+  pure (r1, gen, state, dst)
 
 def uuid_nil.loop1 (dst : Array UInt8) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
@@ -174,6 +780,46 @@ def uuid_max (dst : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × 
       pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
   pure (r1, dst)
 
+def uuid_is_nil.loop1 (src : Array UInt8) (acc : UInt8) (i : UInt32) : Nat → Option (UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < UUID_SIZE)) then do
+      let acc := (acc ||| (src.getD i.toNat (0 : UInt8)))
+      let i := (i + (1 : UInt32))
+      uuid_is_nil.loop1 src acc i fuel
+    else pure (acc, i)
+
+def uuid_is_nil (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if ((src.size.toUInt32) != UUID_SIZE) then (do
+      pure false)
+    else (do
+      let acc : UInt8 := (0 : UInt8)
+      let i : UInt32 := (0 : UInt32)
+      let (acc, i) ← uuid_is_nil.loop1 src acc i fuel
+      pure (acc == (0 : UInt8))))
+  pure r1
+
+def uuid_is_max.loop1 (src : Array UInt8) (acc : UInt8) (i : UInt32) : Nat → Option (UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < UUID_SIZE)) then do
+      let acc := (acc &&& (src.getD i.toNat (0 : UInt8)))
+      let i := (i + (1 : UInt32))
+      uuid_is_max.loop1 src acc i fuel
+    else pure (acc, i)
+
+def uuid_is_max (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if ((src.size.toUInt32) != UUID_SIZE) then (do
+      pure false)
+    else (do
+      let acc : UInt8 := (255 : UInt8)
+      let i : UInt32 := (0 : UInt32)
+      let (acc, i) ← uuid_is_max.loop1 src acc i fuel
+      pure (acc == (255 : UInt8))))
+  pure r1
+
 def uuid_version (src : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
   pure (if ((src.size.toUInt32) != UUID_SIZE) then Option_u32.None else (Option_u32.Some (((src.getD 6 (0 : UInt8)) >>> (4 : UInt8)).toUInt32)))
 
@@ -206,28 +852,23 @@ def uuid_v7_millis (src : Array UInt8) (fuel : Nat) : Option (Option_u64) := do
       pure (Option_u64.Some value)))
   pure r1
 
+def uuid_gregorian_ticks (src : Array UInt8) (fuel : Nat) : Option (Option_u64) := do
+  let r1 ← (
+    if ((src.size.toUInt32) != UUID_SIZE) then (do
+      pure Option_u64.None)
+    else (do
+      let version : UInt8 := ((src.getD 6 (0 : UInt8)) >>> (4 : UInt8))
+      let r2 ← uuid_get_be src (0 : UInt32) (4 : UInt32) fuel
+      let low : UInt64 := r2
+      let r3 ← uuid_get_be src (4 : UInt32) (2 : UInt32) fuel
+      let mid : UInt64 := r3
+      let r4 ← uuid_get_be src (6 : UInt32) (2 : UInt32) fuel
+      let high : UInt64 := (r4 &&& (4095 : UInt64))
+      pure (if (version == (1 : UInt8)) then (Option_u64.Some (((high <<< (48 : UInt64)) ||| (mid <<< (32 : UInt64))) ||| low)) else (if (version == (6 : UInt8)) then (Option_u64.Some (((low <<< (28 : UInt64)) ||| (mid <<< (12 : UInt64))) ||| high)) else Option_u64.None))))
+  pure r1
+
 def hex_digit (value : UInt8) (upper : Bool) (fuel : Nat) : Option (UInt8) := do
   pure (if upper then (HEX_UPPER_SYMBOLS.getD ((value &&& (15 : UInt8)).toUInt32).toNat (0 : UInt8)) else (HEX_LOWER_SYMBOLS.getD ((value &&& (15 : UInt8)).toUInt32).toNat (0 : UInt8)))
-
-def uuid_format.loop1 (dst : Array UInt8) (src : Array UInt8) (upper : Bool) (out : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if (decide (i < UUID_SIZE)) then do
-      let unit : UInt8 := (src.getD i.toNat (0 : UInt8))
-      let r3 ← hex_digit (unit >>> (4 : UInt8)) upper fuel
-      let dst := dst.setIfInBounds out.toNat r3
-      let r4 ← hex_digit (unit &&& (15 : UInt8)) upper fuel
-      let dst := dst.setIfInBounds (out + (1 : UInt32)).toNat r4
-      let out := (out + (2 : UInt32))
-      let (dst, out) ← (if ((((i == (3 : UInt32)) || (i == (5 : UInt32))) || (i == (7 : UInt32))) || (i == (9 : UInt32))) then (do
-          let dst := dst.setIfInBounds out.toNat (45 : UInt8)
-          let out := (out + (1 : UInt32))
-          pure (dst, out))
-        else (do
-          pure (dst, out)))
-      let i := (i + (1 : UInt32))
-      uuid_format.loop1 dst src upper out i fuel
-    else pure (dst, out, i)
 
 def uuid_format (dst : Array UInt8) (src : Array UInt8) (upper : Bool) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
   let (r1, dst) ← (
@@ -235,51 +876,86 @@ def uuid_format (dst : Array UInt8) (src : Array UInt8) (upper : Bool) (fuel : N
       pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
     else (do
       let (r2, dst) ← (
-        if (decide ((dst.size.toUInt32) < UUID_TEXT_SIZE)) then (do
-          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        if ((decide ((dst.size.toUInt32) >= (36 : UInt32))) && (decide ((src.size.toUInt32) >= (16 : UInt32)))) then (do
+          let r3 ← hex_digit ((src.getD 0 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 0 r3
+          let r4 ← hex_digit ((src.getD 0 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 1 r4
+          let r5 ← hex_digit ((src.getD 1 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 2 r5
+          let r6 ← hex_digit ((src.getD 1 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 3 r6
+          let r7 ← hex_digit ((src.getD 2 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 4 r7
+          let r8 ← hex_digit ((src.getD 2 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 5 r8
+          let r9 ← hex_digit ((src.getD 3 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 6 r9
+          let r10 ← hex_digit ((src.getD 3 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 7 r10
+          let dst := dst.setIfInBounds 8 (45 : UInt8)
+          let r11 ← hex_digit ((src.getD 4 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 9 r11
+          let r12 ← hex_digit ((src.getD 4 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 10 r12
+          let r13 ← hex_digit ((src.getD 5 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 11 r13
+          let r14 ← hex_digit ((src.getD 5 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 12 r14
+          let dst := dst.setIfInBounds 13 (45 : UInt8)
+          let r15 ← hex_digit ((src.getD 6 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 14 r15
+          let r16 ← hex_digit ((src.getD 6 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 15 r16
+          let r17 ← hex_digit ((src.getD 7 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 16 r17
+          let r18 ← hex_digit ((src.getD 7 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 17 r18
+          let dst := dst.setIfInBounds 18 (45 : UInt8)
+          let r19 ← hex_digit ((src.getD 8 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 19 r19
+          let r20 ← hex_digit ((src.getD 8 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 20 r20
+          let r21 ← hex_digit ((src.getD 9 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 21 r21
+          let r22 ← hex_digit ((src.getD 9 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 22 r22
+          let dst := dst.setIfInBounds 23 (45 : UInt8)
+          let r23 ← hex_digit ((src.getD 10 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 24 r23
+          let r24 ← hex_digit ((src.getD 10 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 25 r24
+          let r25 ← hex_digit ((src.getD 11 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 26 r25
+          let r26 ← hex_digit ((src.getD 11 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 27 r26
+          let r27 ← hex_digit ((src.getD 12 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 28 r27
+          let r28 ← hex_digit ((src.getD 12 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 29 r28
+          let r29 ← hex_digit ((src.getD 13 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 30 r29
+          let r30 ← hex_digit ((src.getD 13 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 31 r30
+          let r31 ← hex_digit ((src.getD 14 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 32 r31
+          let r32 ← hex_digit ((src.getD 14 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 33 r32
+          let r33 ← hex_digit ((src.getD 15 (0 : UInt8)) >>> (4 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 34 r33
+          let r34 ← hex_digit ((src.getD 15 (0 : UInt8)) &&& (15 : UInt8)) upper fuel
+          let dst := dst.setIfInBounds 35 r34
+          pure ((Result_u32_UuidError.Ok UUID_TEXT_SIZE), dst))
         else (do
-          let out : UInt32 := (0 : UInt32)
-          let i : UInt32 := (0 : UInt32)
-          let (dst, out, i) ← uuid_format.loop1 dst src upper out i fuel
-          pure ((Result_u32_UuidError.Ok UUID_TEXT_SIZE), dst)))
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst)))
       pure (r2, dst)))
   pure (r1, dst)
 
+def uuid_hex_pair (high : UInt32) (low : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (((high <<< (4 : UInt32)) ||| low) ||| (((high ||| low) &&& (16 : UInt32)) <<< (4 : UInt32)))
+
 def hex_value (unit : UInt8) (fuel : Nat) : Option (UInt32) := do
   pure ((HEX_VALUES.getD (unit.toUInt32).toNat (0 : UInt8)).toUInt32)
-
-def uuid_parse.loop1 (src : Array UInt8) (valid : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < UUID_TEXT_SIZE)) && valid) then do
-      let hyphen : Bool := ((((i == (8 : UInt32)) || (i == (13 : UInt32))) || (i == (18 : UInt32))) || (i == (23 : UInt32)))
-      let r3 ← (
-        if hyphen then (do
-          pure ((src.getD i.toNat (0 : UInt8)) == (45 : UInt8)))
-        else (do
-          let r4 ← hex_value (src.getD i.toNat (0 : UInt8)) fuel
-          pure (decide (r4 < (16 : UInt32)))))
-      let valid := r3
-      let i := (i + (1 : UInt32))
-      uuid_parse.loop1 src valid i fuel
-    else pure (valid, i)
-
-def uuid_parse.loop2 (dst : Array UInt8) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if (decide (out < UUID_SIZE)) then do
-      let at_ ← (if ((src.getD at_.toNat (0 : UInt8)) == (45 : UInt8)) then (do
-          let at_ := (at_ + (1 : UInt32))
-          pure at_)
-        else (do
-          pure at_))
-      let r6 ← hex_value (src.getD at_.toNat (0 : UInt8)) fuel
-      let r7 ← hex_value (src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) fuel
-      let dst := dst.setIfInBounds out.toNat (((r6 <<< (4 : UInt32)) ||| r7).toUInt8)
-      let at_ := (at_ + (2 : UInt32))
-      let out := (out + (1 : UInt32))
-      uuid_parse.loop2 dst src at_ out fuel
-    else pure (dst, at_, out)
 
 def uuid_parse (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
   let (r1, dst) ← (
@@ -287,22 +963,211 @@ def uuid_parse (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Re
       pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
     else (do
       let (r2, dst) ← (
+        if ((decide ((src.size.toUInt32) >= (36 : UInt32))) && (decide ((dst.size.toUInt32) >= (16 : UInt32)))) then (do
+          let r3 ← hex_value (src.getD 0 (0 : UInt8)) fuel
+          let r4 ← hex_value (src.getD 1 (0 : UInt8)) fuel
+          let r5 ← uuid_hex_pair r3 r4 fuel
+          let b0 : UInt32 := r5
+          let r6 ← hex_value (src.getD 2 (0 : UInt8)) fuel
+          let r7 ← hex_value (src.getD 3 (0 : UInt8)) fuel
+          let r8 ← uuid_hex_pair r6 r7 fuel
+          let b1 : UInt32 := r8
+          let r9 ← hex_value (src.getD 4 (0 : UInt8)) fuel
+          let r10 ← hex_value (src.getD 5 (0 : UInt8)) fuel
+          let r11 ← uuid_hex_pair r9 r10 fuel
+          let b2 : UInt32 := r11
+          let r12 ← hex_value (src.getD 6 (0 : UInt8)) fuel
+          let r13 ← hex_value (src.getD 7 (0 : UInt8)) fuel
+          let r14 ← uuid_hex_pair r12 r13 fuel
+          let b3 : UInt32 := r14
+          let r15 ← hex_value (src.getD 9 (0 : UInt8)) fuel
+          let r16 ← hex_value (src.getD 10 (0 : UInt8)) fuel
+          let r17 ← uuid_hex_pair r15 r16 fuel
+          let b4 : UInt32 := r17
+          let r18 ← hex_value (src.getD 11 (0 : UInt8)) fuel
+          let r19 ← hex_value (src.getD 12 (0 : UInt8)) fuel
+          let r20 ← uuid_hex_pair r18 r19 fuel
+          let b5 : UInt32 := r20
+          let r21 ← hex_value (src.getD 14 (0 : UInt8)) fuel
+          let r22 ← hex_value (src.getD 15 (0 : UInt8)) fuel
+          let r23 ← uuid_hex_pair r21 r22 fuel
+          let b6 : UInt32 := r23
+          let r24 ← hex_value (src.getD 16 (0 : UInt8)) fuel
+          let r25 ← hex_value (src.getD 17 (0 : UInt8)) fuel
+          let r26 ← uuid_hex_pair r24 r25 fuel
+          let b7 : UInt32 := r26
+          let r27 ← hex_value (src.getD 19 (0 : UInt8)) fuel
+          let r28 ← hex_value (src.getD 20 (0 : UInt8)) fuel
+          let r29 ← uuid_hex_pair r27 r28 fuel
+          let b8 : UInt32 := r29
+          let r30 ← hex_value (src.getD 21 (0 : UInt8)) fuel
+          let r31 ← hex_value (src.getD 22 (0 : UInt8)) fuel
+          let r32 ← uuid_hex_pair r30 r31 fuel
+          let b9 : UInt32 := r32
+          let r33 ← hex_value (src.getD 24 (0 : UInt8)) fuel
+          let r34 ← hex_value (src.getD 25 (0 : UInt8)) fuel
+          let r35 ← uuid_hex_pair r33 r34 fuel
+          let b10 : UInt32 := r35
+          let r36 ← hex_value (src.getD 26 (0 : UInt8)) fuel
+          let r37 ← hex_value (src.getD 27 (0 : UInt8)) fuel
+          let r38 ← uuid_hex_pair r36 r37 fuel
+          let b11 : UInt32 := r38
+          let r39 ← hex_value (src.getD 28 (0 : UInt8)) fuel
+          let r40 ← hex_value (src.getD 29 (0 : UInt8)) fuel
+          let r41 ← uuid_hex_pair r39 r40 fuel
+          let b12 : UInt32 := r41
+          let r42 ← hex_value (src.getD 30 (0 : UInt8)) fuel
+          let r43 ← hex_value (src.getD 31 (0 : UInt8)) fuel
+          let r44 ← uuid_hex_pair r42 r43 fuel
+          let b13 : UInt32 := r44
+          let r45 ← hex_value (src.getD 32 (0 : UInt8)) fuel
+          let r46 ← hex_value (src.getD 33 (0 : UInt8)) fuel
+          let r47 ← uuid_hex_pair r45 r46 fuel
+          let b14 : UInt32 := r47
+          let r48 ← hex_value (src.getD 34 (0 : UInt8)) fuel
+          let r49 ← hex_value (src.getD 35 (0 : UInt8)) fuel
+          let r50 ← uuid_hex_pair r48 r49 fuel
+          let b15 : UInt32 := r50
+          let digits : UInt32 := (((((((((((((((b0 ||| b1) ||| b2) ||| b3) ||| b4) ||| b5) ||| b6) ||| b7) ||| b8) ||| b9) ||| b10) ||| b11) ||| b12) ||| b13) ||| b14) ||| b15)
+          let hyphens : UInt32 := ((((((src.getD 8 (0 : UInt8)).toUInt32) ^^^ (45 : UInt32)) ||| (((src.getD 13 (0 : UInt8)).toUInt32) ^^^ (45 : UInt32))) ||| (((src.getD 18 (0 : UInt8)).toUInt32) ^^^ (45 : UInt32))) ||| (((src.getD 23 (0 : UInt8)).toUInt32) ^^^ (45 : UInt32)))
+          let (r51, dst) ← (
+            if ((decide (digits > (255 : UInt32))) || (hyphens != (0 : UInt32))) then (do
+              pure ((Result_u32_UuidError.Err UuidError.InvalidCharacter), dst))
+            else (do
+              let dst := dst.setIfInBounds 0 (b0.toUInt8)
+              let dst := dst.setIfInBounds 1 (b1.toUInt8)
+              let dst := dst.setIfInBounds 2 (b2.toUInt8)
+              let dst := dst.setIfInBounds 3 (b3.toUInt8)
+              let dst := dst.setIfInBounds 4 (b4.toUInt8)
+              let dst := dst.setIfInBounds 5 (b5.toUInt8)
+              let dst := dst.setIfInBounds 6 (b6.toUInt8)
+              let dst := dst.setIfInBounds 7 (b7.toUInt8)
+              let dst := dst.setIfInBounds 8 (b8.toUInt8)
+              let dst := dst.setIfInBounds 9 (b9.toUInt8)
+              let dst := dst.setIfInBounds 10 (b10.toUInt8)
+              let dst := dst.setIfInBounds 11 (b11.toUInt8)
+              let dst := dst.setIfInBounds 12 (b12.toUInt8)
+              let dst := dst.setIfInBounds 13 (b13.toUInt8)
+              let dst := dst.setIfInBounds 14 (b14.toUInt8)
+              let dst := dst.setIfInBounds 15 (b15.toUInt8)
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+          pure (r51, dst))
+        else (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_parse_simple.loop1 (src : Array UInt8) (digits : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (16 : UInt32))) then do
+      let r3 ← hex_value (src.getD (i * (2 : UInt32)).toNat (0 : UInt8)) fuel
+      let r4 ← hex_value (src.getD ((i * (2 : UInt32)) + (1 : UInt32)).toNat (0 : UInt8)) fuel
+      let r5 ← uuid_hex_pair r3 r4 fuel
+      let digits := (digits ||| r5)
+      let i := (i + (1 : UInt32))
+      uuid_parse_simple.loop1 src digits i fuel
+    else pure (digits, i)
+
+def uuid_parse_simple.loop2 (dst : Array UInt8) (src : Array UInt8) (j : UInt32) : Nat → Option (Array UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < (16 : UInt32))) then do
+      let r7 ← hex_value (src.getD (j * (2 : UInt32)).toNat (0 : UInt8)) fuel
+      let r8 ← hex_value (src.getD ((j * (2 : UInt32)) + (1 : UInt32)).toNat (0 : UInt8)) fuel
+      let r9 ← uuid_hex_pair r7 r8 fuel
+      let dst := dst.setIfInBounds j.toNat (r9.toUInt8)
+      let j := (j + (1 : UInt32))
+      uuid_parse_simple.loop2 dst src j fuel
+    else pure (dst, j)
+
+def uuid_parse_simple (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((src.size.toUInt32) != UUID_SIMPLE_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if ((decide ((src.size.toUInt32) >= (32 : UInt32))) && (decide ((dst.size.toUInt32) >= (16 : UInt32)))) then (do
+          let digits : UInt32 := (0 : UInt32)
+          let i : UInt32 := (0 : UInt32)
+          let (digits, i) ← uuid_parse_simple.loop1 src digits i fuel
+          let (r6, dst) ← (
+            if (decide (digits > (255 : UInt32))) then (do
+              pure ((Result_u32_UuidError.Err UuidError.InvalidCharacter), dst))
+            else (do
+              let j : UInt32 := (0 : UInt32)
+              let (dst, j) ← uuid_parse_simple.loop2 dst src j fuel
+              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
+          pure (r6, dst))
+        else (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_parse_urn (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((src.size.toUInt32) != UUID_URN_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
         if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
           pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
         else (do
-          let valid : Bool := true
-          let i : UInt32 := (0 : UInt32)
-          let (valid, i) ← uuid_parse.loop1 src valid i fuel
-          let (r5, dst) ← (
-            if (!valid) then (do
+          let prefix_ : UInt32 := ((((((((((((src.getD 0 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (117 : UInt32)) ||| ((((src.getD 1 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (114 : UInt32))) ||| ((((src.getD 2 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (110 : UInt32))) ||| (((src.getD 3 (0 : UInt8)).toUInt32) ^^^ (58 : UInt32))) ||| ((((src.getD 4 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (117 : UInt32))) ||| ((((src.getD 5 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (117 : UInt32))) ||| ((((src.getD 6 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (105 : UInt32))) ||| ((((src.getD 7 (0 : UInt8)).toUInt32) ||| (32 : UInt32)) ^^^ (100 : UInt32))) ||| (((src.getD 8 (0 : UInt8)).toUInt32) ^^^ (58 : UInt32)))
+          let (r3, dst) ← (
+            if (prefix_ != (0 : UInt32)) then (do
               pure ((Result_u32_UuidError.Err UuidError.InvalidCharacter), dst))
             else (do
-              let at_ : UInt32 := (0 : UInt32)
-              let out : UInt32 := (0 : UInt32)
-              let (dst, at_, out) ← uuid_parse.loop2 dst src at_ out fuel
-              pure ((Result_u32_UuidError.Ok UUID_SIZE), dst)))
-          pure (r5, dst)))
+              let (r4, dst) ← uuid_parse dst (src.extract (9 : UInt32).toNat (45 : UInt32).toNat) fuel
+              pure (r4, dst)))
+          pure (r3, dst)))
       pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_parse_braced (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((src.size.toUInt32) != UUID_BRACED_SIZE) then (do
+      pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide ((dst.size.toUInt32) < UUID_SIZE)) then (do
+          pure ((Result_u32_UuidError.Err UuidError.DestinationTooSmall), dst))
+        else (do
+          let (r3, dst) ← (
+            if (((src.getD 0 (0 : UInt8)) != (123 : UInt8)) || ((src.getD 37 (0 : UInt8)) != (125 : UInt8))) then (do
+              pure ((Result_u32_UuidError.Err UuidError.InvalidCharacter), dst))
+            else (do
+              let (r4, dst) ← uuid_parse dst (src.extract (1 : UInt32).toNat (37 : UInt32).toNat) fuel
+              pure (r4, dst)))
+          pure (r3, dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def uuid_parse_any (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_UuidError × Array UInt8) := do
+  let (r1, dst) ← (
+    if ((src.size.toUInt32) == UUID_TEXT_SIZE) then (do
+      let (r2, dst) ← uuid_parse dst src fuel
+      pure (r2, dst))
+    else (do
+      let (r3, dst) ← (
+        if ((src.size.toUInt32) == UUID_SIMPLE_SIZE) then (do
+          let (r4, dst) ← uuid_parse_simple dst src fuel
+          pure (r4, dst))
+        else (do
+          let (r5, dst) ← (
+            if ((src.size.toUInt32) == UUID_URN_SIZE) then (do
+              let (r6, dst) ← uuid_parse_urn dst src fuel
+              pure (r6, dst))
+            else (do
+              let (r7, dst) ← (
+                if ((src.size.toUInt32) == UUID_BRACED_SIZE) then (do
+                  let (r8, dst) ← uuid_parse_braced dst src fuel
+                  pure (r8, dst))
+                else (do
+                  pure ((Result_u32_UuidError.Err UuidError.InvalidLength), dst)))
+              pure (r7, dst)))
+          pure (r5, dst)))
+      pure (r3, dst)))
   pure (r1, dst)
 
 def uuid_equal.loop1 (a : Array UInt8) (b : Array UInt8) (same : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)

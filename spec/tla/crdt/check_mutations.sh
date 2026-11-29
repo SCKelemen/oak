@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Mutation test of the crdt specifications: each seeded bug is applied to a
+# copy of the modules and TLC must report a violation. A specification that
+# cannot tell these bugs from the real protocol proves nothing. One seeded
+# bug is expected to survive, and says something about Algorithm 2: garbage
+# collecting an unacknowledged delta is masked by the full-state fallback
+# (it costs a full-state send, not correctness); it is caught as soon as the
+# fallback is weakened as well.
+#
+#   spec/tla/crdt/check_mutations.sh
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_tlc
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+# mutate NAME FILE PYTHON-REPLACEMENT MODULE CONSTANTS INVARIANTS EXPECT
+mutate() {
+  local name=$1 file=$2 old=$3 new=$4 module=$5 constants=$6 invariants=$7 expect=$8 dir result status
+  dir="$work/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_')"
+  mkdir -p "$dir"
+  cp "$here"/*.tla "$dir"/
+  OLD="$old" NEW="$new" python3 -c '
+import os, sys
+p = sys.argv[1]
+s = open(p).read()
+old, new = os.environ["OLD"], os.environ["NEW"]
+if s.count(old) != 1:
+    sys.exit("mutation site not found exactly once: " + old)
+open(p, "w").write(s.replace(old, new))
+' "$dir/$file"
+  result=$(run_tlc "$dir" "$module" "$constants" "$invariants" "")
+  status=${result%% *}
+  if [ "$status" = "$expect" ]; then verdict="as expected"; else verdict="UNEXPECTED"; failures=$((failures + 1)); fi
+  printf '| %s | %s | %s | %s | %s |\n' "$name" "$module" "$expect" "$status" "$verdict"
+}
+
+echo "| Seeded bug | Checked with | Expected | TLC | Verdict |"
+echo "| --- | --- | --- | --- | --- |"
+mutate "counter merge by sum instead of max" TGCounter.tla \
+  'IF a[r] < b[r] THEN b[r] ELSE a[r]' 'a[r] + b[r]' \
+  AEGCounter "Replicas = {1, 2};MaxOps = 3" "NoInvention SEC TypeProperty" violated
+mutate "decrement without checking local rights" AEBCounter.tla \
+  'IF Local(s, r) >= 1 THEN DecDeltas(r, s) ELSE {}' 'DecDeltas(r, s)' \
+  AEBCounter "Replicas = {1, 2};MaxOps = 3" "NoInvention SEC TypeProperty" violated
+mutate "remove-wins tombstone in the add-wins set" TOrSet.tla \
+  '[delta |-> [e |-> {}, c |-> DotsOf(s, x)],' '[delta |-> [e |-> {}, c |-> Replicas \X (1..MaxOps)],' \
+  AEOrSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "NoInvention SEC TypeProperty" violated
+mutate "causal context dropped from an OR-Set delta" TOrSet.tla \
+  '[delta |-> [e |-> {}, c |-> DotsOf(s, x)],' '[delta |-> [e |-> {}, c |-> {}],' \
+  AEOrSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "NoInvention SEC TypeProperty" violated
+mutate "remove-wins add that does not cover the removes it observed" AERwSet.tla \
+  '[delta |-> [e |-> {<<x, TRUE, NextDot(r, s)>>}, c |-> {NextDot(r, s)} \cup DotsOf(s, x)],' '[delta |-> [e |-> {<<x, TRUE, NextDot(r, s)>>}, c |-> {NextDot(r, s)}],' \
+  AERwSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "NoInvention SEC TypeProperty" violated
+mutate "remove-wins membership that ignores remove entries" AERwSet.tla \
+  '(\E p \in s.e : p[1] = x /\ p[2]) /\ ~(\E p \in s.e : p[1] = x /\ ~p[2])' '(\E p \in s.e : p[1] = x /\ p[2])' \
+  AERwSet "Replicas = {1, 2};MaxOps = 3;Elems = {1}" "NoInvention SEC TypeProperty" violated
+mutate "map key removal that covers unobserved updates (remove-wins on keys)" AEOrMap.tla \
+  '[delta |-> [e |-> {}, c |-> DotsOf(s, k)],' '[delta |-> [e |-> {}, c |-> Replicas \X (1..MaxOps)],' \
+  AEOrMap "Replicas = {1, 2};MaxOps = 3;Keys = {1};Values = {1, 2}" "NoInvention SEC TypeProperty" violated
+mutate "LWW without the actor tie-break" AELww.tla \
+  'Join(a, b) == IF Less(a, b) THEN b ELSE a' 'Join(a, b) == IF a.ts < b.ts THEN b ELSE a' \
+  AELww "Replicas = {1, 2};MaxOps = 3;Values = {1, 2}" "NoInvention SEC TypeProperty" violated
+mutate "MV-Register write that forgets what it observed" AEMvReg.tla \
+  'c |-> {NextDot(r, s)} \cup Dots(s)],' 'c |-> {NextDot(r, s)}],' \
+  AEMvReg "Replicas = {1, 2};MaxOps = 3;Values = {1, 2}" "NoInvention SEC TypeProperty" violated
+mutate "sequence insert always a right child of its left neighbor (naive RGA-style rule)" AESeq.tla \
+  'IF Kids(s, left, "R") = <<>> THEN' 'IF TRUE THEN' \
+  AESeq "Replicas = {1, 2};MaxOps = 3" "NoInvention SEC TypeProperty" violated
+mutate "sequence ordered by dense identifiers, sequence number before actor, without the tree (interleaving)" AESeq.tla \
+  'Order(s) == Walk(s, Root)' 'RECURSIVE ByCounter(_)
+ByCounter(I) ==
+  IF I = {} THEN <<>>
+  ELSE LET m == CHOOSE x \in I : \A y \in I : y = x \/ x[2] < y[2] \/ (x[2] = y[2] /\ x[1] < y[1])
+       IN <<m>> \o ByCounter(I \ {m})
+Order(s) == ByCounter({n.id : n \in s.nodes})' \
+  AESeq "Replicas = {1, 2};MaxOps = 3" "NonInterleaving" violated
+mutate "non-contiguous delta interval applied" DeltaReplication.tla \
+  'Contiguous(i, j) == D[i] # {} /\ Min({e.n : e \in D[i]}) <= A[i][j]' 'Contiguous(i, j) == TRUE' \
+  DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" violated
+mutate "full-state fallback only on an empty buffer" DeltaReplication.tla \
+  'Contiguous(i, j) == D[i] # {} /\ Min({e.n : e \in D[i]}) <= A[i][j]' 'Contiguous(i, j) == D[i] # {}' \
+  DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" violated
+mutate "unacknowledged delta collected (masked by the fallback)" DeltaReplication.tla \
+  'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n >= low}]' 'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n > low}]' \
+  DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" ok
+[ "$failures" -eq 0 ] || { echo "$failures mutations behaved unexpectedly" >&2; exit 1; }

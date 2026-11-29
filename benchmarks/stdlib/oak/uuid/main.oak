@@ -1,11 +1,13 @@
-// Benchmark entry point for the uuid package: `count` version 7 values at
-// consecutive milliseconds, each formatted as 36 lowercase characters into
-// `dst` back to back. Returns the bytes written, 0 on failure.
+// Benchmark entry points for the uuid package.
 package main
 
 import("random")
 import("uuid")
+import("uuidsimd")
 
+// `count` version 7 values at consecutive milliseconds, each formatted as 36
+// lowercase characters into `dst` back to back. Returns the bytes written, 0
+// on failure.
 pub bench_uuid_v7_format: (seed: u64, start_millis: u64, count: u32, dst: [*]u8): u32 {
   states: [1]random.Xoshiro
   states[0] = random.random_seed(seed)
@@ -28,5 +30,105 @@ pub bench_uuid_v7_format: (seed: u64, start_millis: u64, count: u32, dst: [*]u8)
   }
   failed ? u32(0) | at
 }
+
+// `count` values of sixteen bytes in `src`, each formatted as 36 lowercase
+// characters into `dst` back to back. Returns the bytes written, 0 on failure.
+pub bench_uuid_format: (src: []u8, count: u32, dst: [*]u8): u32 {
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  failed: Bool = false
+  while i < count && !failed {
+    piece: [*]u8 = dst[at:at + u32(36)]
+    uuid.uuid_written(uuid.uuid_format(piece, src[i * u32(16):i * u32(16) + u32(16)], false)) != u32(36) ? { failed = true }
+    at = at + u32(36)
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+// `count` canonical 36-character texts in `src`, each parsed into sixteen
+// bytes of `dst` back to back. Returns the bytes written, 0 on failure.
+pub bench_uuid_parse: (src: []u8, count: u32, dst: [*]u8): u32 {
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  failed: Bool = false
+  while i < count && !failed {
+    piece: [*]u8 = dst[at:at + u32(16)]
+    uuid.uuid_written(uuid.uuid_parse(piece, src[i * u32(36):i * u32(36) + u32(36)])) != u32(16) ? { failed = true }
+    at = at + u32(16)
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+// `count` version 4 values written into `dst` back to back. Returns the
+// bytes written, 0 on failure.
+pub bench_uuid_v4: (seed: u64, count: u32, dst: [*]u8): u32 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  state: [*]random.Xoshiro = span(&states)
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  failed: Bool = false
+  while i < count && !failed {
+    piece: [*]u8 = dst[at:at + u32(16)]
+    uuid.uuid_written(uuid.uuid_v4(state, piece)) != u32(16) ? { failed = true }
+    at = at + u32(16)
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+// `count` monotonic version 7 values from one generator, eight per
+// millisecond, written into `dst` back to back. Returns the bytes written,
+// 0 on failure.
+pub bench_uuid_v7_monotonic: (seed: u64, start_millis: u64, count: u32, dst: [*]u8): u32 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  state: [*]random.Xoshiro = span(&states)
+  gens: [1]uuid.UuidV7State
+  gens[0] = uuid.uuid_v7_state()
+  gen: [*]uuid.UuidV7State = span(&gens)
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  failed: Bool = false
+  while i < count && !failed {
+    piece: [*]u8 = dst[at:at + u32(16)]
+    uuid.uuid_written(uuid.uuid_v7_monotonic(gen, start_millis + u64(i / u32(8)), state, piece)) != u32(16) ? { failed = true }
+    at = at + u32(16)
+    i = i + u32(1)
+  }
+  failed ? u32(0) | at
+}
+
+// The batch forms of the workloads above: one call over the whole buffer.
+pub bench_uuid_v4_batch: (seed: u64, count: u32, dst: [*]u8): u32 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  uuid.uuid_written(uuid.uuid_v4_batch(span(&states), dst[u32(0):count * u32(16)]))
+}
+
+// Eight values per millisecond, as bench_uuid_v7_monotonic: one batch of
+// eight per clock reading.
+pub bench_uuid_v7_monotonic_batch: (seed: u64, start_millis: u64, count: u32, dst: [*]u8): u32 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  state: [*]random.Xoshiro = span(&states)
+  gens: [1]uuid.UuidV7State
+  gens[0] = uuid.uuid_v7_state()
+  gen: [*]uuid.UuidV7State = span(&gens)
+  at: u32 = u32(0)
+  failed: Bool = false
+  while at < count * u32(16) && !failed {
+    size: u32 = count * u32(16) - at < u32(128) ? { count * u32(16) - at } | { u32(128) }
+    piece: [*]u8 = dst[at:at + size]
+    uuid.uuid_written(uuid.uuid_v7_monotonic_batch(gen, start_millis + u64(at / u32(128)), state, piece)) != size ? { failed = true }
+    at = at + size
+  }
+  failed ? u32(0) | at
+}
+
+// bench_uuid_format over the vector formatter: one call for the buffer.
+pub bench_uuid_format_simd: (src: []u8, count: u32, dst: [*]u8): u32 = uuid.uuid_written(uuidsimd.uuidsimd_format(dst, src[u32(0):count * u32(16)], false))
 
 main: (): i32 = 0

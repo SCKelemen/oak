@@ -3418,8 +3418,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist.
+		// unary ^ does not exist. C promotes a u8 or u16 operand to int
+		// before complementing, so `~x` is negative and widens to
+		// 2^64 - 1: the result is narrowed back to the operand's type,
+		// where Oak's complement is total (the checker recorded it).
 		if operator == "^" {
+			width, known := "", false
+			if tc != nil {
+				width, known = tc.ArithmeticType(e.Token)
+			}
+			if known && (width == "u8" || width == "u16") {
+				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
+				cg.emitExpressionFragment(e.Right, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
 			operator = "~"
 		}
 		cg.output.WriteString(operator)
@@ -5011,12 +5024,14 @@ func (cg *CodeGenerator) emitArrayInitializer(expr *ast.ArrayLiteral, tc *typech
 
 // emitRecordLiteral emits a record literal
 func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechecker.TypeChecker) {
-	// C99 designated initializers in declaration order (deterministic
-	// output; layout-significant order is the struct's own).
+	// A named record needs a C99 compound literal when used as an
+	// expression, including when Oak inferred its name from context.
+	name := expr.CheckedTypeName
 	if expr.TypeName != nil {
-		// Typed construction is a compound literal usable in any
-		// expression position: ((oak_Point){ .x = ..., .y = ... }).
-		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(expr.TypeName.Value)))
+		name = expr.TypeName.Value
+	}
+	if name != "" {
+		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(name)))
 	}
 	cg.output.WriteString("{ ")
 	first := true
@@ -5029,7 +5044,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		first = false
 	}
 	cg.output.WriteString(" }")
-	if expr.TypeName != nil {
+	if name != "" {
 		cg.output.WriteString(")")
 	}
 }

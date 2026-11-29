@@ -1,0 +1,56 @@
+// Property test for the uuidsimd package (stdlib/uuidsimd.oak), run with
+// `oak test examples/uuidsecure`: the vector formatter writes the bytes
+// uuid.uuid_format writes, for every count of values and either case.
+package main
+
+import("uuid")
+import("uuidsimd")
+import(testing)
+
+// 7266 the vector text equals the scalar text and nothing past it is
+// written, 7267 a source that is not whole values or a destination that is
+// too short is refused and nothing is written.
+PropertyUuidSimdFormat: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  values: [64]u8
+  i: u32 = u32(0)
+  while i < u32(64) {
+    values[i] = test_byte(choices, data)
+    i = i + u32(1)
+  }
+  count: u32 = test_range(choices, data, u32(0), u32(4))
+  upper: Bool = test_bool(choices, data)
+  fast: [160]u8
+  slow: [160]u8
+  fill_bytes(span(&fast), u8(90))
+  fill_bytes(span(&slow), u8(90))
+  true ? {
+    whole: []u8 = view(&values)
+    test_check(uuid.uuid_written(uuidsimd.uuidsimd_format(span(&fast), whole[u32(0):count * u32(16)], upper)) == count * u32(36), u32(7266))
+  }
+  j: u32 = u32(0)
+  while j < count {
+    true ? {
+      whole: []u8 = view(&values)
+      room: [*]u8 = span(&slow)
+      test_check(uuid.uuid_written(uuid.uuid_format(room[j * u32(36):j * u32(36) + u32(36)], whole[j * u32(16):j * u32(16) + u32(16)], upper)) == u32(36), u32(7266))
+    }
+    j = j + u32(1)
+  }
+  same: Bool = true
+  k: u32 = u32(0)
+  while k < u32(160) {
+    same = same && fast[k] == slow[k]
+    k = k + u32(1)
+  }
+  test_check(same, u32(7266))
+  fill_bytes(span(&fast), u8(90))
+  true ? {
+    whole: []u8 = view(&values)
+    room: [*]u8 = span(&fast)
+    test_check(uuid.uuid_failure(uuidsimd.uuidsimd_format(room, whole[u32(0):u32(33)], upper)) == u32(1), u32(7267))
+    test_check(uuid.uuid_failure(uuidsimd.uuidsimd_format(room[u32(0):u32(71)], whole[u32(0):u32(32)], upper)) == u32(3), u32(7267))
+  }
+  test_check(all_bytes(view(&fast), u8(90)), u32(7267))
+}

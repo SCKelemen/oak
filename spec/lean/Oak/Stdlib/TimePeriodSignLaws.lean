@@ -13,25 +13,6 @@ def period_positive (p : Period) : Bool :=
 def period_sign_coherent (p : Period) : Prop :=
   ¬((period_negative p && period_positive p) = true)
 
-theorem magnitude_time_with_sign (n : Int64) (negative : Bool) (fuel : Nat)
-    (hn : negative = true → n ≤ 0) (hp : negative = false → 0 ≤ n) :
-    ∃ m, magnitude_i64 n fuel = some m ∧
-      m ≤ (if negative then 9223372036854775808 else 9223372036854775807) ∧
-      signed_time_component negative m = n := by
-  refine ⟨if n < 0 then 0-n.toUInt64 else n.toUInt64, by simp [magnitude_i64], ?_⟩
-  unfold signed_time_component
-  bv_decide
-
-theorem magnitude_calendar_with_sign (n : Int32) (negative : Bool) (fuel : Nat)
-    (hn : negative = true → n ≤ 0) (hp : negative = false → 0 ≤ n) :
-    ∃ m, magnitude_i64 n.toInt64 fuel = some m ∧
-      m ≤ (if negative then 2147483648 else 2147483647) ∧
-      signed_calendar_component negative m = n := by
-  refine ⟨if n.toInt64 < 0 then 0-n.toInt64.toUInt64 else n.toInt64.toUInt64,
-    by simp [magnitude_i64], ?_⟩
-  unfold signed_calendar_component
-  bv_decide
-
 /-- For every period accepted by the formatter's sign check, the unsigned
     magnitudes and the parser's sign conversions recover every original field.
     This is a component contract, not yet a serialized-text round-trip theorem. -/
@@ -48,9 +29,9 @@ theorem period_components_roundtrip (p : Period) (fuel : Nat) (hc : period_sign_
         ⟨signed_time_component (period_negative p) nanos⟩⟩ : Period) = p := by
   have hs : (period_negative p = true → p.months ≤ 0 ∧ p.days ≤ 0 ∧ p.time.nanos ≤ 0) ∧
       (period_negative p = false → 0 ≤ p.months ∧ 0 ≤ p.days ∧ 0 ≤ p.time.nanos) := by
-    rcases p with ⟨months, days, ⟨nanos⟩⟩
-    unfold period_sign_coherent period_negative period_positive at *
-    bv_decide
+    simp [period_sign_coherent, period_negative, period_positive, Int32.lt_iff_toInt_lt,
+      Int32.le_iff_toInt_le, Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le] at hc ⊢
+    omega
   obtain ⟨months, hm, hmb, hmr⟩ := magnitude_calendar_with_sign p.months (period_negative p) fuel
     (fun h => (hs.1 h).1) (fun h => (hs.2 h).1)
   obtain ⟨days, hd, hdb, hdr⟩ := magnitude_calendar_with_sign p.days (period_negative p) fuel

@@ -108,7 +108,14 @@ over storage the caller owns and borrows as spans — a cursor record whose
 atomic cells are named through the span, plus an element array. Capacity is
 the storage span's length and must be a power of two no larger than 2^31;
 positions are monotone `u32` counters that wrap, and the slot is the
-position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`).
+position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`). The SPSC
+ring admits a single slot. The MPSC and MPMC rings need at least two, in
+both claim styles: a sequence cell that reads `pos + 1` holds an item, and
+with one slot that is also `pos + capacity`, the value that means free for
+the next round, so a full ring would accept a push over the item it holds.
+Their checks refuse a one-slot ring instead
+(`docs/spec/65-machine-memory.md` §1; the laws are in
+`spec/oak/stdlib_rings`).
 
 ```oak
 package main
@@ -133,7 +140,7 @@ produce: (n: u32): () {
 | `spsc_push[T](cursor, storage, item)` | producer only; `true` appends, `false` leaves a full ring unchanged; the slot write is released by the store of `tail` |
 | `spsc_pop[T](cursor, storage)` | consumer only; `Some(T)` removes the oldest item, `None` leaves an empty ring unchanged; the slot read precedes the release of `head` |
 | `spsc_count(cursor)` | items between the indices as this thread sees them |
-| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line |
+| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line, `N` at least two |
 | `mpsc_push[T](cursor, seqs, storage, item)` | any producer, concurrently; claims a position by compare-exchange on `tail`, publishes with a release of the slot's sequence; `false` when full |
 | `mpsc_pop[T](cursor, seqs, storage)` | the single consumer; `Some(T)` for the oldest published item, `None` otherwise; recycles the slot with a release of `seq = pos + capacity` |
 
@@ -830,27 +837,175 @@ percent-encoded — decode them with the `encoding` package's
 reference parses back to the ranges it was built from, and dot-segment
 removal is idempotent and leaves no `.` or `..` segment.
 
+Bracketed hosts accept IPv6 and IPvFuture literals. For IPv6, a single
+`::` can supply one or more missing groups, and a final dotted IPv4 address
+counts as two groups. For example, `//[::ffff:192.0.2.1]:80` parses with
+the brackets in the host range. `//[1:2:3]` and `//[::ffff:192.0.02.1]`
+return `.InvalidHost`. Run `build/oak test --fuzz '^FuzzUrlIPv4Octet$' --seed 42 --runs 1000 examples/text`
+to replay the dotted-tail checks. [RFC 3986 §3.2.2](https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2)
+
 ## UUIDs
 
 `stdlib/uuid.oak` (`import("uuid")`, also in the flat prelude) makes and
 reads RFC 9562 values in caller storage: a UUID is sixteen bytes of a span or
-view. `uuid_v4(state, dst)` draws 122 random bits from a `random` generator
-and stamps version 4 and the RFC variant; `uuid_v7(unix_millis, state, dst)`
-writes the 48-bit millisecond timestamp big-endian, version 7, 74 random
-bits, and the variant, so version 7 values sort by time under
-`uuid_compare` (bytewise). `uuid_nil`/`uuid_max` write the two constants,
-`uuid_version`/`uuid_variant`/`uuid_v7_millis` read the fields as `Option`
-(None unless the view is sixteen bytes and, for the timestamp, version 7).
-`uuid_format(dst, src, upper)` writes the 8-4-4-4-12 form (`UUID_TEXT_SIZE`
-bytes, lowercase unless asked) and `uuid_parse(dst, src)` accepts exactly
-that form in either case, validating the whole input before the first store;
-braces, the URN prefix, and the 32-digit form are rejected. Errors are the
-closed `UuidError = InvalidLength | InvalidCharacter | DestinationTooSmall |
-TimestampOutOfRange` with `uuid_ok`, `uuid_written`, `uuid_failure`
-unwrappers. The `random` generator is xoshiro256** and not cryptographic, so
-a version 4 value from this package identifies things but must not serve as
-a secret or a capability token; version 3 and 5 (MD5/SHA-1) are absent
-because the `hash` package carries neither digest.
+view, text goes into a caller-owned span, and nothing allocates. Every
+length and range check precedes the first store, so a failed call leaves the
+destination and every generator state unchanged. Errors are the closed
+`UuidError = InvalidLength | InvalidCharacter | DestinationTooSmall |
+TimestampOutOfRange | CounterOverflow | RandomUnavailable` with `uuid_ok`,
+`uuid_written`, `uuid_failure` unwrappers.
+
+| Version | Entry point | Inputs | Notes |
+| --- | --- | --- | --- |
+| 1 | `uuid_v1(ticks, clock_seq, node, dst)` | 60-bit count of 100 ns since 1582-10-15, 14-bit clock sequence, six node bytes | RFC 9562 §5.1; the caller owns uniqueness of the triple |
+| 3 | `uuid_v3(namespace, name, dst)` | sixteen namespace bytes, any name | §5.3, MD5; deterministic |
+| 4 | `uuid_v4(state, dst)`, `uuid_v4_batch(state, dst)`, `uuid_v4_from_bytes(rand, dst)` | a `random.Xoshiro`, or sixteen random bytes | §5.4, 122 random bits |
+| 5 | `uuid_v5(namespace, name, dst)` | sixteen namespace bytes, any name | §5.5, SHA-1; deterministic |
+| 6 | `uuid_v6(ticks, clock_seq, node, dst)` | as version 1 | §5.6; version 1 reordered so values sort by time |
+| 7 | `uuid_v7(unix_millis, state, dst)`, `uuid_v7_from_bytes(unix_millis, rand, dst)` | 48-bit Unix milliseconds; a generator or ten random bytes | §5.7, 74 random bits; sorts by millisecond |
+| 7, monotonic | `uuid_v7_monotonic(gen, unix_millis, state, dst)`, `uuid_v7_monotonic_batch(gen, unix_millis, state, dst)`, `uuid_v7_monotonic_from_bytes(gen, unix_millis, rand, dst)` | a `UuidV7State` record, the clock, a generator or ten random bytes | §6.2 method 1; strictly increasing per generator |
+| 8 | `uuid_v8(custom, dst)` | sixteen bytes | §5.8; version and variant overwritten, 122 bits kept |
+| nil, max | `uuid_nil(dst)`, `uuid_max(dst)` | — | §5.9, §5.10 |
+
+**The monotonic generator** (`UuidV7State { millis, counter }`, initially
+`uuid_v7_state()`) lays a value out as timestamp 48 bits, version, counter
+high 12 bits, variant, counter low 30 bits, 32 random bits, so the order of
+(timestamp, counter) is the bytewise order. A clock reading past the last
+timestamp adopts it and seeds the 42-bit counter with 41 random bits (the
+top bit is the rollover guard). Any other reading — the same millisecond, or
+a clock that was set back — keeps the last timestamp and increments the
+counter, so the generator never goes backward and its values never repeat;
+a full counter carries into the timestamp, which then runs a millisecond
+ahead of the clock. The only refusals are a destination under sixteen
+bytes, a clock reading that does not fit in 48 bits (`TimestampOutOfRange`),
+and `CounterOverflow` when the timestamp is 2^48 − 1 with an exhausted
+counter and no clock advance (or the record holds a timestamp no generator
+produced). The record is plain data: persist it and restore it to keep the
+order across restarts.
+
+**Batches.** `uuid_v4_batch` and `uuid_v7_monotonic_batch` fill a buffer of
+N values (16·N bytes, else `InvalidLength`) with the bytes N single calls
+would write, the monotonic one at a single clock reading. They read the
+generator and the monotonic record once and write them back once, which
+measures about 1.5 times faster per value than the single calls
+(`benchmarks/stdlib/RESULTS.md`, "UUID, 2026-11-29"). A monotonic batch is
+all or nothing: where single calls would produce a prefix and then hit
+`CounterOverflow`, the batch refuses and writes nothing. Formatting and
+parsing have no scalar batch form because a loop over the single call
+measured the same or faster.
+
+**Which values are unpredictable.** The package reads no entropy; the caller
+picks the source.
+
+- `uuid_v4`, `uuid_v7`, `uuid_v7_monotonic` and the batches draw from
+  xoshiro256**, which is not a cryptographic generator: a few outputs reveal
+  its state and with it every other value. Use them for identifiers, never
+  for a secret, a session identifier, or a capability or reset token.
+- The `_from_bytes` forms are as unpredictable as the bytes they are given.
+  `stdlib/uuidsecure.oak` (`import("uuidsecure")`) feeds them from a
+  `crypto/drbg` generator: `uuidsecure_v4(state, dst)`,
+  `uuidsecure_v7(unix_millis, state, dst)`,
+  `uuidsecure_v7_monotonic(gen, unix_millis, state, dst)`, each returning
+  `RandomUnavailable` and writing nothing when the generator is not
+  instantiated or must be reseeded. The platform layer seeds the generator
+  once (`entropynative_drbg`); a test or a simulation seeds it from the tape
+  (`entropysim_drbg`), so the same code is unpredictable in production and
+  reproducible under test. `crypto/drbg` is experimental
+  ([CRYPTO.md](CRYPTO.md)); no constant-time or erasure claim is made.
+- A version 7 value discloses its creation time, and two values of one
+  monotonic generator disclose how many were made between them: only the
+  random bits (74, or in the monotonic layout the 32-bit tail and each
+  millisecond's 41-bit counter start) are unpredictable even from a
+  cryptographic source. Versions 1, 6 and 8 carry no secrecy.
+- Versions 3 and 5 are functions of the namespace and the name over MD5 and
+  SHA-1, neither of which is collision resistant; the digests are private to
+  the package and exist only for these two versions. Where collisions
+  matter, hash with `hash.sha256` and pass the first sixteen bytes to
+  `uuid_v8` (RFC 9562 Appendix B.2). `uuid_namespace_dns`, `_url`, `_oid`,
+  `_x500` write the namespaces of §6.6.
+- A UUID is an identifier. RFC 9562 §8 advises against using one as a
+  bearer credential; use a dedicated random token compared with
+  `crypto/subtle`.
+
+**Reading.** `uuid_version`, `uuid_variant` (0 NCS, 1 RFC, 2 Microsoft, 3
+reserved), `uuid_v7_millis` and `uuid_gregorian_ticks` (versions 1 and 6;
+subtract `UUID_GREGORIAN_UNIX_TICKS` and divide by 10,000 for Unix
+milliseconds) return `Option`, None for a view that is not sixteen bytes or
+a version without the field. `uuid_is_nil`, `uuid_is_max`, `uuid_equal` and
+`uuid_compare` (bytewise −1, 0, 1: time order for versions 6 and 7,
+generation order for one monotonic generator) are total.
+
+**Text.** `uuid_format(dst, src, upper)` writes the 8-4-4-4-12 form
+(`UUID_TEXT_SIZE` = 36 bytes, lowercase unless asked) and `uuid_parse(dst,
+src)` accepts exactly that form in either case: no braces, no URN prefix, no
+32-digit form. `uuid_parse_any(dst, src)` is the one lenient parser, for
+text other libraries produce: by length it takes the hyphenated form (36,
+exactly `uuid_parse`), thirty-two digits, `urn:uuid:` before the hyphenated
+form (45; the prefix in either case, RFC 8141 §2) or the hyphenated form in
+braces (38, both required), and nothing else. There are no formatters for
+those three: the digits alone are `encoding.hex_encode`, and a prefix or
+braces are the caller's bytes around `uuid_format`. Format and parse are
+straight-line: two reads of a 16-byte or 256-byte table per byte at
+constant positions (272 bytes of tables in all, so they stay in L1; a 64 KiB
+pair table was not tried), the digit flags and hyphen positions folded into
+one test, and no store before it.
+
+`stdlib/uuidsimd.oak` (`import("uuidsimd")`) has one function,
+`uuidsimd_format(dst, src, upper)`: the hyphenated text of every value in a
+buffer (16·N bytes in, 36·N out) over the portable 128-bit vectors of
+`docs/spec/93-simd.md`. It writes the bytes `uuid_format` writes and
+measures about four times faster per value on AArch64 (2.1 ns against
+8.5 ns), which is why it exists; it is outside the Lean extraction, so its
+evidence is a differential test under both the NEON and the portable
+lowering and a property test, not a proof. Use `uuid_format` unless
+formatting is a measured cost. A vector parser built from the same
+vocabulary was within 15% of `uuid_parse` and was not kept.
+
+**Memory.** A value is 16 bytes, eight to a 128-byte cache line on Apple
+silicon (four to a 64-byte line); batches and the vector formatter walk
+their buffers front to back once. `UuidV7State` is two 64-bit words (16
+bytes, pinned by a `_Static_assert` in `benchmarks/stdlib/bridge_uuid.c`)
+and `random.Xoshiro` four (32 bytes), so one generator's whole state is 48
+bytes and fits a line.
+
+**Concurrency.** Nothing in these packages is shared or synchronized.
+
+- Readers, `uuid_format`, `uuid_parse`, `uuid_parse_any`,
+  `uuidsimd_format`, `uuid_compare`, `uuid_equal`, and the constructors that
+  take all their inputs as arguments (versions 1, 3, 5, 6, 8, the
+  `_from_bytes` forms of 4 and 7, nil, max, the namespaces) are functions of
+  their arguments: safe from any number of threads, each writing its own
+  destination (Oak's borrowing already makes a destination span exclusive).
+- `uuid_v4`, `uuid_v4_batch` and `uuid_v7` advance the `random.Xoshiro`
+  they are given: one writer per generator.
+- The monotonic entry points advance a `UuidV7State` and, except the
+  `_from_bytes` form, a generator: one writer per record. `uuidsecure`
+  likewise for its `drbg.Drbg`.
+
+For monotonic values on several threads, give each thread its own
+`UuidV7State` and its own generator, seeded independently. The guarantee is
+then per generator: each thread's values are strictly increasing, values
+of different threads are ordered by millisecond only, and uniqueness across
+threads rests on the random bits. Two generators can only collide inside
+one millisecond, on the same 42-bit counter value and the same 32-bit tail;
+with independent seeds and n values in a millisecond across all generators
+that is on the order of n²/2⁷⁴. A single generator shared by several
+threads must be guarded by the caller's lock (the record and the generator
+are plain data). A lock-free shared generator, timestamp and counter in one
+atomic word advanced by compare-exchange, is not provided: it needs its own
+layout (the 48-bit timestamp leaves 16 bits of counter in a 64-bit word)
+and its own stress and model checking, and has not been built.
+
+Evidence, per layer (`VERIFICATION.md` has the row): Go end-to-end tests
+compare a compiled program with the RFC 9562 Appendix A and B vectors and
+with a Go implementation written from the RFC
+(`compiler/e2e_stdlib_uuid_test.go`, `e2e_stdlib_uuid_diff_test.go`); Oak
+properties in `examples/testing/uuid_test.oak` and
+`examples/uuidsecure/`; laws about the extraction in
+`spec/lean/Oak/Stdlib/UuidLaws.lean`, among them that successive values of
+a monotonic generator are strictly increasing for every state, clock
+reading and draw (`uuid_v7_monotonic_increasing`, `run_increasing`).
+
 ## Paths and glob patterns
 
 `stdlib/path.oak` (`import("path")`, also in the flat prelude) is Go's `path`
@@ -1766,3 +1921,139 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
   a failed linked request cancels exactly the rest of its chain, a
   completed fsync covers every write completed before its submission and
   claims nothing else, and a read of a written range sees the write.
+
+## `crdt`: replicated data types (`import("crdt")`)
+
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak` and `stdlib/crdt_seq.oak` (one
+package; qualified import only) are state-based replicated data types: values that replicas change
+independently and reconcile with a `merge` that is the join of a
+semilattice, so replicas that have seen the same updates hold the same
+bytes whatever the order or duplication of deliveries. The semantics, the
+layouts and the security notes are in
+[docs/spec/106-crdt.md](../docs/spec/106-crdt.md); this is the API.
+
+The replica universe is fixed, `n` actors indexed `0 .. n-1`, and the
+package builds on `causal_frontier`: a frontier is its version vector.
+State lives in arrays the caller owns; the sorted types keep a live prefix
+whose length the caller holds and each operation returns. Errors are
+`Error = ShapeMismatch | ActorOutOfRange | Overflow | Full | Invalid`, and a
+call that returns one has written nothing.
+
+- **Version vectors**: `vv_merge(dst, src)` (in-place pointwise maximum),
+  `vv_join(dst, left, right)`, `vv_le`, `vv_sum` (saturating).
+- **G-Counter** over `[n]u64`: `gcounter_inc(state, actor, amount)` (checked:
+  `Overflow` instead of a wrap; returns the actor's new word),
+  `gcounter_value` (the sum, saturated at `2^64 - 1`), `gcounter_merge`,
+  `gcounter_apply_delta(state, actor, word)`.
+- **PN-Counter** over `[2n]u64` (increments, then decrements):
+  `pncounter_inc`, `pncounter_dec`, `pncounter_value` (`P - N` clamped to
+  `i64`), `pncounter_merge`, `pncounter_apply_delta`, `pncounter_actors`.
+- **Bounded (escrow) counter** over `[n*n + n]u64` (a rights matrix, then
+  the consumed vector), which keeps `value >= 0` without coordination:
+  `bcounter_inc(state, actor, amount)`, `bcounter_dec(state, actor,
+  amount)` (`Insufficient` beyond the actor's local rights),
+  `bcounter_transfer(state, from, to, amount)`, `bcounter_local(state,
+  actor)`, `bcounter_value` (checked, not saturating), `bcounter_merge`,
+  `bcounter_actors`. A delta is the changed word, applied with
+  `gcounter_apply_delta` at its index.
+- **LWW-Register** as the record `Lww { ts, actor, value }`: `lww_merge`
+  keeps the greater under `(ts, actor, value)`, so ties on the timestamp go
+  to the higher actor; `lww_set`, `lww_less`, `lww_new`.
+- **Hybrid logical clock** in one `u64` (48-bit physical time above a 16-bit
+  counter): `hlc_now(state, physical)`, `hlc_recv(state, remote, physical)`,
+  `hlc_pack`, `hlc_physical`, `hlc_logical`. The physical time is an
+  argument; the package reads no clock.
+- **Max/min registers**: `max_merge`, `min_merge`.
+- **G-Set** of `u64`, strictly increasing: `gset_add(items, count, key)`,
+  `gset_contains`, `gset_merge(dst, a, b)`,
+  `gset_valid`. **2P-Set** as two G-Sets: `twopset_contains(added, removed,
+  key)`, `twopset_remove`.
+- **LWW-Element-Set** of `LwwElem { key, add, rm }` sorted by key:
+  `lwwset_add(items, count, key, ts)`, `lwwset_remove`, `lwwset_contains`
+  (add wins a tie), `lwwset_merge`, `lwwset_valid`.
+- **Dot store** — entries `Dotted { key, dot }` sorted by key then dot, with
+  a causal context (a version vector plus a sorted cloud of dots beyond
+  it): `dots_merge(dst, dst_vv, dst_cloud, a, a_vv, a_cloud, b, b_vv,
+  b_cloud)` returns `DotSize { count, cloud }`; `dots_apply_delta(entries,
+  size, vv, cloud, has_live, live, dead)` merges one delta in place;
+  `dots_valid`, `ctx_contains`, `dot_pack`, `dot_actor`, `dot_seq`.
+  - **Add-wins observed-remove set**, without tombstones: `awset_add`,
+    `awset_remove`, `awset_contains`, `awset_cardinality`, and
+    `awset_add_delta` / `awset_remove_delta`, which also return the
+    `Delta { count, live, has_live, dead }` to ship.
+  - **Remove-wins observed-remove set**: `rwset_add`, `rwset_remove`,
+    `rwset_contains`, and `rwset_add_delta` / `rwset_remove_delta`. A
+    remove concurrent with an add wins; an add that has observed the remove
+    restores the element. Elements are below `2^63` (`Invalid` otherwise):
+    an element `e` owns the keys `2e` (removes) and `2e + 1` (adds) of the
+    same dot store. A remove is an entry, so an element ever touched keeps
+    at least one entry (16 bytes).
+  - **Multi-value register**: `mvreg_write`, `mvreg_write_delta`; the
+    siblings are the live entries, sorted by value.
+  - **Flags**: `ewflag_enable`, `ewflag_disable`, `ewflag_value`,
+    `dwflag_disable`, `dwflag_enable`, `dwflag_value`.
+  - **Observed-remove map**, one causal context for the map and its
+    values: a `u32` map key `k` is the high 32 bits of an entry's key and
+    the embedded value the low 32, so the entries of `k` are one range of
+    the same dot store. `ormap_contains`, `ormap_range` (the `Range { lo,
+    hi }` of a key's entries), `ormap_remove` / `ormap_remove_delta`: a
+    removal clears what it has observed, so an update of the key concurrent
+    with it survives, alone. One map holds one kind of value:
+    - registers: `ormap_put` / `ormap_put_delta`; concurrent puts are
+      siblings, the entries of the key's range;
+    - add-wins sets: `ormap_set_add` / `ormap_set_add_delta`,
+      `ormap_set_remove` / `ormap_set_remove_delta`; membership is
+      `awset_contains` on the key `(k << 32) + e`;
+    - causal counters: `ormap_counter_inc` / `ormap_counter_inc_delta`
+      (`Overflow` past `2^32 - 1` per actor and key), `ormap_counter_value`.
+      A removal resets the contributions it observed; an increment
+      concurrent with it survives as the incrementing actor's accumulated
+      count, not only the concurrent amount.
+- **Sequence** (list, text) — Fugue: nodes `SeqNode { id, parent, right,
+  value, flags }` sorted by id, with a version vector; the id is a dot, the
+  value a `u64`, and a deleted node stays as a tombstone (40 bytes per
+  element ever inserted). Concurrent runs typed at one place do not
+  interleave. The document order is kept in a derived index, a `[*]u32` of
+  `seq_index_words(capacity)` words that the caller owns and that
+  `seq_index(nodes, index, scratch)` rebuilds from the nodes
+  (`seq_scratch_words(count)` words of scratch).
+  `seq_insert(nodes, count, vv, index, actor, position, value)` inserts at
+  a visible position and returns the new node, which is its delta;
+  `seq_delete(nodes, count, index, position)` returns the deleted id, its
+  delta; `seq_len(nodes, index)`, `seq_read(nodes, index, out)`;
+  `seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` joins two states, after which
+  the caller rebuilds the destination's index;
+  `seq_apply_insert(nodes, count, vv, index, node)` and
+  `seq_apply_delete(nodes, count, index, id)` apply deltas in any order
+  and any number of times, except that a delta whose parent, right origin
+  or target node has not arrived is `Invalid` and must be delivered again;
+  `seq_valid(nodes, vv)`. Inserts and delta applications move O(n) words
+  in this version (dense arrays); typing at the end by the actor whose ids
+  sort last moves none.
+
+Elements and register values are `u64`, map keys and the values embedded
+in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
+generic in its record type); larger values are kept in a table of the
+caller's and referred to by identifier or digest. Not provided: a map
+generic in its value type (Oak's templates are first-order), a G- or
+PN-Counter embedded in a map (a key removal cannot cover a state without
+dots, so old counts would return: the reset anomaly); for the sequence, an
+order-statistic tree (positions in O(log n)), the FugueMax order,
+tombstone reclamation, a run-length wire format, rich-text marks, a move
+operation and a JSON document type.
+
+Security: a merge accepts any well-formed state, so a replica that can
+submit states can inflate a counter, forge another actor's dots, or pin an
+LWW register with the maximum timestamp. The library checks shapes, actor
+ranges, and overflow, and `gset_valid`, `lwwset_valid`, `dots_valid` and
+`seq_valid` check structure on request; authenticating the sender, binding it to its
+actor index, and bounding timestamps are the caller's
+([106-crdt.md](../docs/spec/106-crdt.md) section 8).
+
+Evidence: differential tests against Go models over generated traces
+(`compiler/e2e_stdlib_crdt*_test.go`), choice-tape properties and a gossip
+simulation (`examples/crdt`), and Lean proofs — over the extraction for the
+counters, registers and clocks, as hand models for the sorted sets, the
+dot store and the sequence's state (the sequence's order is tested and
+model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
+not proved.
