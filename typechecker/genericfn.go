@@ -82,7 +82,15 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		}
 		facts := functionStatementCaptureFacts(stmt, factsEnv)
 		facts.Barriers |= scheme.GeneralizationBarriers
-		if !facts.Safe() && len(scheme.TypeVars) > 0 {
+		// Callers still see every barrier (facts, recorded below); what
+		// fixes a package-level template's own parameters is narrower
+		// (resolveTemplateBarriers). A template the forward pass did not
+		// analyze keeps every barrier.
+		blocking := facts
+		if barriers, analyzed := tc.templateBarriers[stmt.Name.Value]; analyzed && tc.globalEnv != nil && tc.env == tc.globalEnv {
+			blocking = GeneralizationFacts{Barriers: barriers}
+		}
+		if !blocking.Safe() && len(scheme.TypeVars) > 0 {
 			scheme = makeMonomorphicScheme(scheme.Type, scheme.Constraints)
 		}
 		scheme.GeneralizationBarriers = facts.Barriers

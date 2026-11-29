@@ -18,12 +18,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     int burst = 1;
+    int connected = argc == 3 && strcmp(argv[1], "--connected") == 0;
     if (argc == 2 && strcmp(argv[1], "--burst") == 0) {
         burst = 16;
-    } else if (argc == 2) {
+    } else if (argc == 2 || connected) {
+        const char *address = argv[argc - 1];
         const char loopback[] = "127.0.0.1:";
-        if (strncmp(argv[1], loopback, sizeof(loopback) - 1) != 0) return 2;
-        const char *port = argv[1] + sizeof(loopback) - 1;
+        if (strncmp(address, loopback, sizeof(loopback) - 1) != 0) return 2;
+        const char *port = address + sizeof(loopback) - 1;
         char *end;
         long n = strtol(port, &end, 10);
         if (end == port || *end != '\0' || n < 1 || n > 65535) return 2;
@@ -37,6 +39,15 @@ int main(int argc, char **argv) {
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
         perror("UDP timeout");
         return 1;
+    }
+    if (connected) {
+        if (connect(fd, (struct sockaddr *)&target, sizeof(target)) < 0) return 1;
+        for (int i = 0; i < 20000; i++) {
+            char data[5];
+            if (send(fd, "ping", 4, 0) != 4 || recv(fd, data, sizeof(data), 0) != 4 ||
+                memcmp(data, "ping", 4) != 0) return 1;
+        }
+        return close(fd) != 0;
     }
     for (int i = 0; i < 20000; i += burst) {
         for (int j = 0; j < burst; j++) {
