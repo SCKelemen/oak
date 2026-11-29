@@ -69,6 +69,48 @@ connected_exchange: (socket: udp.Socket, burst: u32): Bool {
   true
 }
 
+batch_exchange: (socket: udp.Socket): Bool {
+  data: []u8 = str_bytes("pingpingpingpingpingpingpingpingpingpingpingpingpingpingpingping")
+  lengths: [16]u32
+  j: u32 = u32(0)
+  while j < u32(16) {
+    lengths[j] = u32(4)
+    j = j + u32(1)
+  }
+  sizes: []u32 = view(&lengths)
+  reply: [64]u8
+  received: [16]u32
+  i: u32 = u32(0)
+  while i < u32(20000) {
+    at: u32 = u32(0)
+    while at < u32(16) {
+      n: u32 = udp.send_batch(socket, data[at*u32(4):u32(64)], u32(4), sizes[at:u32(16)], u32(1000)) ?
+        | .Ok(count) => count | .Err(e) => u32(0)
+      n == u32(0) ? { return false }
+      at = at + n
+    }
+    at = u32(0)
+    while at < u32(16) {
+      slots: [*]u8 = span(&reply)
+      result_sizes: [*]u32 = span(&received)
+      dst: [*]u8 = subslice(slots, at*u32(4), (u32(16)-at)*u32(4))
+      out: [*]u32 = subslice(result_sizes, at, u32(16)-at)
+      n: u32 = udp.receive_batch(socket, dst, u32(4), out, u32(1000)) ?
+        | .Ok(count) => count | .Err(e) => u32(0)
+      n == u32(0) ? { return false }
+      at = at + n
+    }
+    j = u32(0)
+    while j < u32(16) {
+      received[j] != u32(4) ? { return false }
+      j = j + u32(1)
+    }
+    !bytes.equal(view(&reply), data) ? { return false }
+    i = i + u32(16)
+  }
+  true
+}
+
 main: (): i32 {
   inputs: [1]process.Inputs = [process.inputs_empty()]
   args: [*]process.Inputs = span(&inputs)
@@ -85,11 +127,12 @@ main: (): i32 {
     flag: []u8 = process.inputs_arg(args, data, u32(1))
     burst: u32 = bytes.equal(flag, str_bytes("--connected")) ? u32(1) |
       bytes.equal(flag, str_bytes("--connected-burst")) ? u32(16) | u32(0)
-    burst == u32(0) ? { return i32(2) }
+    batch: Bool = bytes.equal(flag, str_bytes("--batch"))
+    !batch && burst == u32(0) ? { return i32(2) }
     raw: []u8 = process.inputs_arg(args, data, u32(2))
     address: string = str_from_utf8(raw)
     udp.dial(address, u32(1000)) ? | .Err(e) => i32(2) | .Ok(socket) => {
-      ok: Bool = connected_exchange(socket, burst)
+      ok: Bool = batch ? batch_exchange(socket) | connected_exchange(socket, burst)
       udp.close(socket)
       ok ? i32(0) | i32(1)
     }

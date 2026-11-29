@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/internal/wasmtest"
@@ -9,7 +10,7 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-func TestDirectWasmByteViews(t *testing.T) {
+func TestWasmDirectByteViews(t *testing.T) {
 	const source = `
 at: (s: []u8, i: u64): u8 = s[i]
 len_of: (s: []u8): u32 = len(s)
@@ -49,5 +50,113 @@ if (sum(65536,1)!==77) throw Error("wrong limit after growth");
 `
 	if out, err := engine.Command(t.Context(), script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func runStorageModule(t *testing.T, source, script string) {
+	t.Helper()
+	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.StorageProfile || module.TranslationVerified || module.ByteValidation == nil {
+		t.Fatalf("unexpected storage module %s", module.Profile)
+	}
+	if _, err := check.ValidateProfile(module.Bytes, wasm.MemoryProfile); err == nil {
+		t.Fatal("byte-view profile admitted storage module")
+	}
+	const setup = `
+const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
+const mod = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
+if (WebAssembly.Module.imports(mod).length) throw Error("unexpected import");
+const e = new WebAssembly.Instance(mod).exports;
+const base = e.__heap_base.value;
+function trap(f) {
+  try { f() } catch (err) { if (err instanceof WebAssembly.RuntimeError) return; throw err }
+  throw Error("expected Wasm trap");
+}
+`
+	engine := wasmtest.Require(t)
+	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Run the same full standard-library fixture as the native backend, then
+// independently check the exported API on unaligned host-owned input.
+func TestWasmDirectLiteralsScanner(t *testing.T) {
+	runStorageModule(t, "package main\n"+literalsProgram, `
+if (e.main() !== 0) throw Error("count/find/stream disagreement in Oak fixture");
+const text = "x".repeat(63) + "GET POST PUT DELETE Host: User-Agent Content-Length Content-Type " +
+  "Accept: Cookie: HTTP/1.1 Connection Referer: Location: Set-Cookie X-Forwarded";
+const patterns = ["GET ", "POST ", "PUT ", "DELETE ", "Host: ", "User-Agent", "Content-Length",
+  "Content-Type", "Accept: ", "Cookie: ", "HTTP/1.1", "Connection", "Referer: ", "Location: ",
+  "Set-Cookie", "X-Forwarded"];
+const at = base + 97;
+const bytes = new Uint8Array(e.memory.buffer);
+bytes.set(new TextEncoder().encode(text),at);
+for (let n=0;n<=text.length;n++) {
+  const prefix=text.slice(0,n);
+  const hits=patterns.flatMap(p=>{const i=prefix.indexOf(p);return i<0?[]:[i]}).sort((a,b)=>a-b);
+  if (e.http_count(at,n)!==hits.length) throw Error("prefix count "+n);
+  const i=hits[0] ?? n;
+  if (e.http_find(at,n,0)!==i) throw Error("first match "+n);
+}
+for (let chunk of [1,15,16,17,63,64,65]) {
+  const empty=e.http_carry();
+  bytes.copyWithin(base,empty,empty+68);
+  let total=0;
+  for(let i=0;i<text.length;i+=chunk) total+=e.http_feed(base,1,at+i,Math.min(chunk,text.length-i));
+  if(total!==patterns.length) throw Error("streaming chunks of "+chunk);
+}
+trap(()=>e.http_count(base-1,2));
+if(e.http_count(0,0)!==0 || e.main()!==0) throw Error("invalid result after a trap");
+`)
+}
+
+func TestWasmStorageValuesAndBounds(t *testing.T) {
+	const source = `Pair: type = struct { value: u32 }
+make: (x: u32): Pair = Pair { value: x }
+mix: (a: Pair, b: Pair): u32 = a.value * u32(10) + b.value
+change: (a: Pair): u32 { a.value = u32(99); a.value }
+owned: (): u32 {
+  p: Pair = make(u32(4))
+  n: u32 = change(p)
+  n + p.value + mix(make(u32(2)), make(u32(3)))
+}
+wide: (v: []u32, index: u64): u32 = v[index]
+part: (v: []u32, start: u32, size: u32): u32 = len(subslice(v,start,size))
+fill16: (s: [*]u8, off: u32, shift: u32): () = simd.store_u8x16(s,off,simd.shr_u8x16(simd.splat_u8x16(u8(240)),shift))
+`
+	runStorageModule(t, source, `
+const a=new Uint8Array(e.memory.buffer);
+const end=a.length;
+new DataView(a.buffer).setUint32(base+1,0xedadbab1,true);
+if(e.wide(base+1,1,0n)>>>0 !== 0xedadbab1) throw Error("unaligned read");
+if(e.owned()!==126 || e.part(end-4,1,1,0)!==0) throw Error("copy or empty suffix");
+for (const f of [()=>e.wide(base,1,1n<<32n),()=>e.part(end-4,2,0,0),
+    ()=>e.part(base,3,4,0),()=>e.part(base,3,2,2),()=>e.change(base-1),
+    ()=>e.change(end-1),()=>e.fill16(end-16,15,0,0),()=>e.fill16(end-16,16,0xffffffff,0),
+    ()=>e.fill16(end-16,16,0,8)]) trap(f);
+if (a[end-1]!==0) throw Error("trapping store modified memory");
+e.fill16(end-16,16,0,4);
+if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
+`)
+}
+
+func TestWasmStorageRefusals(t *testing.T) {
+	for _, test := range []struct{ src, want string }{
+		{`recur: (n: u32): u32 {
+           data: [1]u32 = [n]
+           v: []u32 = view(&data)
+           n == u32(0) ? v[u32(0)] | recur(n - u32(1))
+       }`, "recursive function"},
+		{`Pair: type = struct(packed) { small: u8, wide: u32 }
+          first: (s: []Pair): u32 = s[u32(0)].wide`, "no supported linear-memory layout"},
+	} {
+		_, err := New().WithSource("refuse.oak", test.src).EmitWasm().Get()
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("expected %q, got %v", test.want, err)
+		}
 	}
 }

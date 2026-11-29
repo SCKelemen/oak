@@ -104,7 +104,13 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 			if err != nil {
 				return err
 			}
-			v.Set(reflect.ValueOf(replacement))
+			value := reflect.ValueOf(replacement)
+			// Visitors usually retain the node. Compare with the slot after
+			// the visit: a callback may also have rebound it. Pointer identity
+			// includes the dynamic type, even for typed nils.
+			if value.Kind() != reflect.Pointer || v.Interface() != replacement || !v.CanSet() {
+				v.Set(value)
+			}
 		}
 		return transformSyntax(v.Elem(), visit)
 	}

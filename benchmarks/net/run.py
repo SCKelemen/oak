@@ -26,9 +26,10 @@ def benchmark(binary, label, operations):
     print(f"median {median(samples):.2f} ns/op")
 
 
-def compare_udp(binaries, workloads):
+def compare_udp(binaries, workloads, extra=None):
     commands = {(name, label): [binary, *args] for name, binary in binaries.items()
                 for label, args in workloads.items()}
+    commands.update(extra or {})
     timings = {key: [] for key in commands}
     cpu_times = {key: [] for key in commands}
     switches = {key: [] for key in commands}
@@ -77,8 +78,10 @@ def bench_udp(oak, package, directory):
             address = peer.stdout.readline().strip()
             if not address:
                 raise RuntimeError("UDP echo peer did not publish its address")
+            batches = {(name, "connected UDP batch API (16 packets)"): [binary, "--batch", address]
+                       for name, binary in clients.items() if name != "C" or sys.platform.startswith("linux")}
             compare_udp(clients, {"UDP echo": [address], "connected UDP echo": ["--connected", address],
-                                  "connected UDP echo (16-packet bursts)": ["--connected-burst", address]})
+                                  "connected UDP echo (16-packet bursts)": ["--connected-burst", address]}, batches)
         finally:
             peer.terminate()
 
