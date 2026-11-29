@@ -97,6 +97,7 @@ import Oak.Escape
 import Oak.ReturnedMatchBorrow
 import Oak.RegionResultOrigins
 import Oak.BorrowPathCoverage
+import Oak.BorrowPresence
 import Oak.Unsafe
 import Oak.Discipline
 import Oak.Utf8Validity
