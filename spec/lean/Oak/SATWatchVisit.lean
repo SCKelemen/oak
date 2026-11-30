@@ -1,4 +1,4 @@
-import Oak.SATEnqueue
+import Oak.SATSignedLookup
 import Oak.SATWatchSearch
 
 /-! One step of the production watch-list loop. The four branches use the cached
@@ -23,7 +23,7 @@ def readWatch (l : SatLayout) (mem : Array UInt32) (circular : Bool) (node : UIn
   let c := node >>> (1 : UInt32)
   let other := mem.getD (l.watch_block_at + node).toNat 0
   { clause := c, slot := node &&& 1, next := mem.getD (l.watch_next_at + node).toNat 0,
-    other := other, value := mem.getD (l.assign_at + (other >>> (1 : UInt32))).toNat 0,
+    other := other, value := SignedLookup.decode (mem.getD (l.literal_state_at + other).toNat 0) other,
     start := mem.getD (l.starts_at + c).toNat 0, width := mem.getD (l.lengths_at + c).toNat 0,
     cursor := if circular then mem.getD (l.remap_at + c).toNat 0 else 2 }
 
@@ -53,7 +53,7 @@ theorem blocked (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UI
   subst w
   simp [readWatch] at satisfied
   rw [sat_propagate.loop2]
-  simp [readWatch, live, sat_lit_true, satisfied]
+  simp [readWatch, live, satisfied]
 
 /-- A replacement moves the watch, saves the next search cursor and continues
 with the predecessor of the removed node. -/
@@ -73,7 +73,7 @@ theorem moved (l : SatLayout) (m : Array UInt32) (count hits f prev node : UInt3
   subst w
   simp [readWatch] at scan unsatisfied
   rw [sat_propagate.loop2]
-  simp [readWatch, live, sat_lit_true, unsatisfied, scan]
+  simp [readWatch, live, unsatisfied, scan]
 
 /-- The watch-list loop resumes at its saved successor with the exact arena
 returned by the extracted enqueue. -/
@@ -85,16 +85,10 @@ theorem unit_of_run {out : Array UInt32} (l : SatLayout) (m : Array UInt32) (vis
     sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
       sat_propagate.loop2 l out SAT_NONE (visits + 1) hits circular f node w.next fuel := by
   have doneScan := exhausted_run l m f prev node w fuel closed enough
-  have miss (lit : UInt32) : (0 : UInt32) ≠ 1 + (lit &&& 1) := by
-    have code := (Oak.SATEnqueue.literal_true lit 0).1
-    change some (1 + (lit &&& 1)) = some _ at code
-    rw [Option.some.inj code]
-    unfold Oak.SATEnqueue.assignedValue
-    split <;> decide
   subst w
   simp [readWatch] at doneScan added unassigned
   rw [sat_propagate.loop2]
-  simp [readWatch, live, sat_lit_true, miss, doneScan, unassigned, added]
+  simp [readWatch, live, doneScan, unassigned, added]
 
 /-- A unit watch enqueues its other literal, then continues at the saved
 successor. The enqueue theorem gives the exact trail, reason and memory frame. -/
@@ -133,6 +127,6 @@ theorem conflict (l : SatLayout) (m : Array UInt32) (visits hits f prev node : U
     subst w
     simp [readWatch] at doneScan assigned unsatisfied
     rw [sat_propagate.loop2]
-    simp [readWatch, live, sat_lit_true, unsatisfied, assigned, doneScan, sat_propagate.loop2, clause_index_ne_none]
+    simp [readWatch, live, unsatisfied, assigned, doneScan, sat_propagate.loop2, clause_index_ne_none]
 
 end Oak.SATPropagation.WatchVisit

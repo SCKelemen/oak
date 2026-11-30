@@ -92,9 +92,12 @@ theorem enqueue {l m out installed lists word reason fuel} (old : State l m inst
     have scratch := layout.scratch; have state := layout.state
     have inside : l.watch_head_at.toNat ≤ p.addr l ∧ p.addr l < l.watch_block_at.toNat := by
       cases p <;> simp only [Pointer.valid,Pointer.addr] at * <;> omega
+    have signedBefore := layout.blocksSigned
+    have outside : p.addr l < l.literal_state_at.toNat := by omega
+    have cache := SignedLookup.protectedCells varOk (Or.inl outside)
     have fr := enq.frame (p.addr l) (by dsimp [SATEnqueue.assignSlot]; omega)
       (by dsimp [SATEnqueue.levelSlot]; omega) (by dsimp [SATEnqueue.reasonSlot]; omega)
-      (by dsimp [SATEnqueue.trailSlot]; omega) (by change p.addr l ≠ l.state_at.toNat+3; omega)
+      (by dsimp [SATEnqueue.trailSlot]; omega) (by change p.addr l ≠ l.state_at.toNat+3; omega) cache.1 cache.2
     simp only [Pointer.read, Array.getD_eq_getD_getElem?,fr]
 
 /-- Finite sentinel-terminated physical lists are determined by their head.
@@ -176,7 +179,10 @@ theorem replacement {l s circ ns node w fuel out left cursor installed lists}
     rw [UInt32.toNat_add,WatchCache.index]; unfold SATEnqueue.varIndex at *; rw [Nat.mod_eq_of_lt (by dsimp [f]; omega)]
   have no := opposite_false atNode.onTrail
   change AssignedFalse l s.mem f at no
-  have different := replacement_ne l s.mem f w.start j (by rw [ai]; exact no.1) (by rw [ai]; exact no.2) eligible
+  have unavailable : ¬ SignedLookup.read l s.mem f < 2 := by
+    rw [atNode.clause.signed _ varBound, SignedLookup.open_iff]
+    exact fun h => h.elim no.1 no.2
+  have different := replacement_ne l s.mem f w.start j unavailable eligible
   have vd : (Pointer.head (literal l s.mem w.start j)).valid l := ok.newHead
   refine ⟨j,t,tail,first,original,next,different,?_,resume⟩
   apply moveState old vf vd different cut

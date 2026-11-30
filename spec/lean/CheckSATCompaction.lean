@@ -1,6 +1,8 @@
 import Oak.SATCompaction
 import Lean
 
+set_option maxRecDepth 2048
+
 open Oak Oak.SATPropagation Oak.SATPropagation.Backtrack Oak.SATPropagation.WatchVisit.Semantics
 open Oak.SATPropagation.Compaction
 
@@ -9,7 +11,7 @@ private def l : SatLayout :=
     vars := 3, clause_cap := 5, store_cap := 15,
     reason_at := 3, phase_at := 6, heap_at := 9, heap_pos_at := 12,
     trail_at := 15, lim_at := 18, starts_at := 24, lengths_at := 29, ids_at := 34,
-    store_at := 39, remap_at := 54, lock_at := 59, cact_at := 64, state_at := 69 }
+    store_at := 39, literal_state_at := 54, remap_at := 60, lock_at := 65, cact_at := 70, state_at := 75 }
 
 -- Clause 1 implies x1 from x0, and clause 4 implies x2 from x1.
 -- Clauses 0 and 3 are eligible for reduction, with activities 0 and 20.
@@ -17,10 +19,11 @@ private def original : Array UInt32 :=
   #[2,2,2, SAT_NONE,1,4, 0,0,0, 0,0,0, 0,0,0, 1,3,5, 0,0,0,0,0,0,
     0,3,9,10,13, 3,5,0,3,2, 10,121,39,78,9,
     5,2,1,0,3,0,0,0,71,72,1,3,4,2,5, -- literal store, with gaps at 8 and 9
+    2,1,2,1,2,1, -- signed states for the three assigned variables
     80,81,82,83,84, 0,0,0,0,0, 0,9,8,20,13,
     5,15,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
 
-private def marked := ((original.setIfInBounds 59 2).setIfInBounds 60 1).setIfInBounds 63 1
+private def marked := ((original.setIfInBounds 65 2).setIfInBounds 66 1).setIfInBounds 69 1
 
 -- The first move overlaps: [3,8) moves to [0,5). The empty kept row
 -- retains certificate ID 39. The old literal-store tail is left intact.
@@ -28,6 +31,7 @@ private def expected : Array UInt32 :=
   #[2,2,2, SAT_NONE,1,4, 0,0,0, 0,0,0, 0,0,0, 1,3,5, 0,0,0,0,0,0,
     0,5,5,8,13, 5,0,3,2,2, 121,39,78,9,9,
     0,3,0,0,0,1,3,4,2,5,1,3,4,2,5,
+    2,1,2,1,2,1,
     SAT_NONE,0,1,2,3, 2,1,0,0,1, 4,4,10,6,13,
     4,10,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
 
@@ -75,9 +79,7 @@ private theorem ready : Compaction.Ready l marked 5 := by
 
 private theorem compactRun : sat_compact_clauses_pass l marked 5 21=some ((),expected) := by decide +kernel
 
-private theorem rows : Compacted l marked expected 5 := by
-  obtain ⟨a,h,p⟩ := compact ready 21 (by decide +kernel)
-  rw [compactRun] at h; cases h; exact p
+private theorem rows : Compacted l marked expected 5 := compacted_of_run ready compactRun
 
 -- Insufficient fuel is observable inside the overlapping copy, even
 -- though there are just five clause rows in total.
@@ -122,20 +124,20 @@ example : ReasonsOrdered l finalArena := by
 -- A zero-clause pass publishes zero sizes. A single surviving clause at
 -- offset zero copies onto itself and retains its certificate ID.
 example : sat_compact_clauses_pass l original 0 1 =
-    some ((),(original.setIfInBounds 69 0).setIfInBounds 70 0) := by decide +kernel
+    some ((),(original.setIfInBounds 75 0).setIfInBounds 76 0) := by decide +kernel
 example : (sat_compact_clauses_pass l original 1 5).map (fun v =>
     (read l v.2 .ids 0, read l v.2 .literals 0, state l v.2 0, state l v.2 1)) = some (10,5,1,3) := by decide +kernel
 
 -- A running solver with pending clause zero retains the original rows. The
 -- same arena admits preprocessing once the pending slot holds SAT_NONE.
 example : sat_preprocessing_open l original 0 = some (false, original) := by decide +kernel
-example : let clear := original.setIfInBounds 71 SAT_NONE
+example : let clear := original.setIfInBounds 77 SAT_NONE
           sat_preprocessing_open l clear 0 = some (true, clear) := by decide +kernel
-example : let stopped := (original.setIfInBounds 71 SAT_NONE).setIfInBounds 77 1
+example : let stopped := (original.setIfInBounds 77 SAT_NONE).setIfInBounds 83 1
           sat_preprocessing_open l stopped 0 = some (false, stopped) := by decide +kernel
 
 run_cmd do
-  for name in [``preprocessing_guard, ``pending_preserves_arena, ``Compaction.allocated, ``copy_loop, ``compact, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
+  for name in [``preprocessing_guard, ``pending_preserves_arena, ``Compaction.allocated, ``copy_loop, ``compact, ``compacted_of_run, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

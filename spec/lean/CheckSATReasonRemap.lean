@@ -9,7 +9,7 @@ private def l : SatLayout :=
     vars := 4, clause_cap := 3, store_cap := 5,
     reason_at := 4, phase_at := 8, heap_at := 12, heap_pos_at := 16, trail_at := 20,
     lim_at := 24, starts_at := 28, lengths_at := 31, store_at := 34,
-    remap_at := 39, state_at := 42 }
+    literal_state_at := 39, remap_at := 47, state_at := 50 }
 
 private def put (a : Array UInt32) (base : UInt32) (off : Nat) (v : UInt32) :=
   a.setIfInBounds (base.toNat + off) v
@@ -18,13 +18,13 @@ private def put (a : Array UInt32) (base : UInt32) (off : Nat) (v : UInt32) :=
 -- implies x2 from x1. Variable 3 is off the trail and has a canary reason.
 private def historic : Array UInt32 :=
   #[2,2,2,0, SAT_NONE,2,1,19, 0,0,0,0, 0,0,0,0, 0,0,0,0,
-    1,3,5,0, 0,0,0,0, 0,1,3, 1,2,2, 7,2,5,0,3, 0,0,0,
+    1,3,5,0, 0,0,0,0, 0,1,3, 1,2,2, 7,2,5,0,3, 2,1,2,1,2,1,0,0, 0,0,0,
     0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
 
 -- Clause 0 was deleted, 1 moved to 0, and 2 moved to 1.
 private def compacted : Array UInt32 :=
   #[2,2,2,0, SAT_NONE,2,1,19, 0,0,0,0, 0,0,0,0, 0,0,0,0,
-    1,3,5,0, 0,0,0,0, 0,2,3, 2,2,2, 2,5,0,3,3, SAT_NONE,0,1,
+    1,3,5,0, 0,0,0,0, 0,2,3, 2,2,2, 2,5,0,3,3, 2,1,2,1,2,1,0,0, SAT_NONE,0,1,
     0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
 
 private def finalArena := put (put compacted l.reason_at 1 1) l.reason_at 2 0
