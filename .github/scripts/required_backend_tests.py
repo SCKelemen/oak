@@ -688,6 +688,7 @@ SUITES = {
         "TestRingsCrossTargets",
         "TestRingsCrossTargets/linux/riscv64",
         "TestRingsCrossTargets/linux/arm64",
+        "TestCrossDispatchProbeLinuxRISCV64",
     )),
     "cross-testrunner": Suite("./testrunner", "10m", (
         "TestForeignTargetRunsUnderEmulator",
