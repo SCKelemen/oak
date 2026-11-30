@@ -1632,9 +1632,18 @@ invariant and the cached first element, leaves hooks outside the tree
 untouched and the element unlinked, and reports the position and the
 color the fix-up needs.
 
-Not proved for every tree: the erase fix-up (`rb_erase_fixup`, and with it
-that `rb_erase` restores the red-black coloring), which is decided for
-every order of up to five elements and tested beyond.
+`IntrusiveTreeEraseFixup.lean` proves the second half for every hook
+array: `rb_erase_fixup`, started at a position that is one black hook
+short of the rest of a colored tree, returns a tree with the same in-order
+sequence and the red-black coloring, and keeps well-formedness, keys,
+weights, the cached first element, the count invariant and the hooks
+outside the tree.
+
+Not proved for every tree: that the two halves meet, that is, that
+`rb_erase` as a whole restores the red-black coloring (the position
+`tree_unlink` reports after removing a black hook is such a position);
+that is decided for every order of up to five elements and tested
+beyond.
 
 ## Intrusive lists and queues
 

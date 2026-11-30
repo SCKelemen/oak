@@ -54,12 +54,14 @@ position is `y`'s old one, in the context `cy ++ .R ZL y :: c`).
   place; `midB_finish`, `midB1`, `midB2`, `midB_spec`; and
   `unlink_two_assemble`.
 
-## What is not proved
+## What is not proved here
 
-`rb_erase_fixup` and `rb_erase`: that the fix-up, run at the position and
-with the color `tree_unlink_spec` reports, restores the red-black
-coloring. For those the decided instances of `IntrusiveTreeLaws.lean` and
-the tests are the evidence.
+`rb_erase_fixup` is proved in `IntrusiveTreeEraseFixup.lean`: started at a
+position that is one black hook short, it restores the red-black
+coloring. Not proved: `rb_erase` as a whole, that is, that the position
+and the color `tree_unlink_spec` reports are such a state. For that the
+decided instances of `IntrusiveTreeLaws.lean` and the tests are the
+evidence.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeErase

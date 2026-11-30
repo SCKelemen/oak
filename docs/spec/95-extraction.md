@@ -1319,9 +1319,27 @@ most; the kernel-decided facts use no axioms.
   invariant and cached leftmost element kept), and the returned `child`,
   `parent` and `meta` are the root index of the subtree now at the removed
   position, the hook above it, and the old color of the one hook whose
-  color may have changed. Not proved: `rb_erase_fixup` and `rb_erase`
-  (that the fix-up restores the coloring); for them the decided theorems
-  above are the evidence.
+  color may have changed.
+- `Oak/Stdlib/IntrusiveTreeEraseFixup.lean`: `rb_erase_fixup` restores
+  the coloring, for every hook array. The start state is a position one
+  black hook short: the hole of a context `C` colored for a black-rooted
+  hole of black height `n + 1`, holding a colored subtree `S` of black
+  height `n`, under a black header and (unless `S` is the whole tree) a
+  black root. `loop_succ` splits an iteration into verbatim parts
+  (`normL`/`normR` for a red sibling, `caseL`/`caseR` for a black one).
+  `Short` is the loop invariant; `move_spec` (both nephews black),
+  `nearL`/`nearR` (far nephew black), `farL`/`farR` (far nephew red) and
+  `normL_red`/`normR_red` (red sibling, a normalizing step) are the cases,
+  each with the explicit result shape of `rotL_tree`/`rotR_tree`;
+  `loop_spec` is the induction. `rb_erase_fixup_spec`: with fuel above
+  the depth of the position plus one the fix-up returns a well-formed
+  tree with the same in-order sequence that is `RedBlack`, and `Trans`
+  holds: the array size, every key and weight, the header's cached
+  leftmost element and count, the count invariant and every hook outside
+  the tree other than the header are kept. Not proved: `rb_erase` as a
+  whole (that the state `tree_unlink` leaves after removing a black hook
+  is that start state); for it the decided theorems above are the
+  evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
