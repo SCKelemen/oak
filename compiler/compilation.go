@@ -172,6 +172,11 @@ type Compilation struct {
 	// topLevelStatements admits statements at the top level of the source,
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
+	// importsBeforeUse waives the unused-import rule for a session's own
+	// sources, and joinedFiles the import placement rule for a source that
+	// is several files joined (compiler/import_rules.go).
+	importsBeforeUse bool
+	joinedFiles      bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -562,6 +567,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 	return comp.Parse().Then(func(tree *SyntaxTree) (*SemanticModel, error) {
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
+		if tree.Modules == nil && !comp.joinedFiles {
+			// A file that compiles alone is held to the place of its
+			// imports as each file of a package is (docs/spec/83-modules.md
+			// section 3.2, compiler/import_rules.go). The rule is read off
+			// the file as written, before a driver's rewrites add to it.
+			if err := comp.gate("modules", lateImportDiagnostics(tree.Root, tree.Source.Path), nil); err != nil {
+				return nil, err
+			}
+		}
 		for _, rewrite := range comp.syntaxRewrites {
 			if err := rewrite(tree); err != nil {
 				return nil, err

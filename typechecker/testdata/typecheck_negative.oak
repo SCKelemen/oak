@@ -49,9 +49,12 @@ fn bad7(x: i32): string = {
 // EXPECT_TYPE_ERROR: match arm: expected type string
 
 // 10. Shadowing (banned)
-outer: i32 = 10
-{
-    outer: i32 = 20
+fn shadows_outer(): i32 = {
+    outer: i32 = 10
+    {
+        outer: i32 = 20
+    }
+    outer
 }
 // EXPECT_TYPE_ERROR: variable outer already declared
 
@@ -101,6 +104,9 @@ bad15: []u8 = view(arr2)
 
 // 20. Writing through a read-only view
 arr3: [4]u8
-v: []u8 = view(&arr3)
-v[0] = 1
+fn writes_through_view(): u8 = {
+    v: []u8 = view(&arr3)
+    v[0] = 1
+    v[0]
+}
 // EXPECT_TYPE_ERROR: cannot write through a read-only view

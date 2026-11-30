@@ -53,7 +53,10 @@ command takes `file.oak`: a file whose only imports are `import(std)` and
 `import(testing)` compiles alone, and a file that imports a package by path
 (`import("host")`) compiles as a root package of that one file, its imports
 resolved through the module enclosing its directory and the standard
-library; sibling files are not part of it. **The data model** of a
+library; sibling files are not part of it. Either way it is a file under
+the import rules of `83-modules.md` §3, as the same file in a directory is:
+its imports precede its declarations (`OAK-M0111`), and an import it does
+not use is an error (`OAK-M0107`). **The data model** of a
 command that checks, evaluates or documents a program is its target's
 (`90-backend.md` §2a): `int`, `uint`, `ptr`, and `uptr` have the widths of
 the target `--target` names where the command has the flag, and the

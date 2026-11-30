@@ -158,7 +158,11 @@ import(std)                                     // bootstrap, unqualified (secti
 `import(...)` is legal only as a top-level import statement or as the entire
 initializer of a top-level binding; anywhere else it is rejected
 (`OAK-M0111`). Imports precede declarations in a file (`OAK-M0111`). One path
-per import statement.
+per import statement. The placement rule is a file's, whichever import it is
+(a bootstrap import of section 9 included) and however the file is given: a
+file of a package directory, and a single file that a command compiles on
+its own or as a one-file package (`115-tooling.md` §1). The diagnostic
+stands at the import and names the file, the line and the column.
 
 ### 3.3 Aliases
 
@@ -173,6 +177,12 @@ error (`OAK-M0107`) when
 - an alias is used as a value or redeclared anywhere in the package — a
   package is not a value and aliases are never shadowed;
 - an import is unused.
+
+An unused import is reported at the import, in a single file as in a
+directory (`115-tooling.md` §1). A REPL session alone may import before it
+uses (section 10). A bootstrap import (section 9) binds no alias, and no
+form reports one whose names are all unused; whether that should be an
+unused import is not settled.
 
 ### 3.4 Qualified references
 
@@ -964,11 +974,14 @@ into a package stops being reserved.
   statement that calls it. How a session reads its input, prints a value,
   reports an error, exits and answers a signal is `115-tooling.md` §1 ("The
   session"). Two rules are specific to a session. An import may be
-  submitted before it is used. And an input may be a statement, such as an
-  assignment or a loop, which a source file cannot hold (section 2): the
-  session keeps it in its source (`Compilation.WithTopLevelStatements`),
-  and the evaluator runs that source in order each time an expression is
-  evaluated. The packages a session imports are files, under the file's
+  submitted before it is used: the unused-import rule of section 3.3 is
+  waived for the session's own source (`Compilation.WithImportsBeforeUse`)
+  and for nothing else, the packages it imports included. And an input may
+  be a statement, such as an assignment or a loop, which a source file
+  cannot hold (section 2): the session keeps it in its source
+  (`Compilation.WithTopLevelStatements`), and the evaluator runs that
+  source in order each time an expression is evaluated. The packages a
+  session imports are files, under the file's
   rule. The session's machine-sized types have the
   host target's data model (`90-backend.md` §2a), so an expression
   evaluates to what the built program computes; `:intsize` and `:ptrsize`

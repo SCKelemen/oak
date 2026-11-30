@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/compiler"
 )
 
 func writeFiles(t *testing.T, files map[string]string) string {
@@ -48,6 +50,31 @@ func TestSessionEvaluatesExpressionsAndKeepsDeclarations(t *testing.T) {
 	typ, err := session.TypeOf("twice(1)")
 	if err != nil || typ.String() != "i32" {
 		t.Fatalf("typeof = %v %v", typ, err)
+	}
+}
+
+// A session imports a package in one input and uses it in a later one, or
+// never, and takes an import after a declaration: its imports are kept
+// ahead of its declarations whatever order they were entered in. Both are
+// a session's alone (docs/spec/83-modules.md section 10). A file is held
+// to the import rules of a file, and a single file with a package import
+// is compiled through the session's in-memory route, so the session asks
+// for the first (compiler.Compilation.WithImportsBeforeUse).
+func TestSessionImportsBeforeItUsesAndAfterItDeclares(t *testing.T) {
+	session := NewSession(t.TempDir())
+	for _, input := range []string{`import("host")`, "f: (): i32 = 1", "import(std)"} {
+		if _, err := session.Submit(input); err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+	}
+	outcome, err := session.Submit("f() + i32_bits_u32(option_or[u32](.None, u32(41)))")
+	if err != nil || outcome.Value == nil || outcome.Value.Inspect() != "42" {
+		t.Fatalf("an expression after the imports: %+v %v", outcome, err)
+	}
+	// The session's source as a file would be refused: nothing uses host.
+	_, err = compiler.New().WithSessionSources(t.TempDir(), map[string]string{"repl.oak": session.Source()}).Check().Get()
+	if err == nil || !strings.Contains(err.Error(), `error[OAK-M0107]: repl.oak:1:1: import "host" is unused`) {
+		t.Fatalf("the same source without the session's request: %v", err)
 	}
 }
 

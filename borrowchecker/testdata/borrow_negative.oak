@@ -24,11 +24,14 @@ x_ns3: u8 = arr_ns3[0]
 // EXPECT_BORROW_ERROR: cannot use owner 'arr_ns3' while it has an active writable span
 
 // 4. Writing to owner while it has active read-only views
-arr_ns4: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+fn write_under_view(): u8 = {
+    arr_ns4: [4]u8 = [4]u8{ 1, 2, 3, 4 }
 
-v_ns4: []u8 = view(&arr_ns4)
-arr_ns4 = [4]u8{ 0, 0, 0, 0 }
-// EXPECT_BORROW_ERROR: cannot write to owner 'arr_ns4' while it has active read-only views
+    v_ns4: []u8 = view(&arr_ns4)
+    arr_ns4 = [4]u8{ 0, 0, 0, 0 }
+    // EXPECT_BORROW_ERROR: cannot write to owner 'arr_ns4' while it has active read-only views
+    0
+}
 
 // 5. view(): wrong number of arguments
 arr_ns5: [4]u8 = [4]u8{ 1, 2, 3, 4 }
@@ -129,23 +132,29 @@ s12b: [*]u8 = span(&arr_ns12)
 // EXPECT_BORROW_ERROR: cannot create span 's12b' from 'arr_ns12': owner has active span borrows
 
 // 18. View + span + owner write all tangled together
-arr_ns13: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+fn view_span_and_write(): u8 = {
+    arr_ns13: [4]u8 = [4]u8{ 1, 2, 3, 4 }
 
-v13: []u8 = view(&arr_ns13)
-s13: [*]u8 = span(&arr_ns13)
-// EXPECT_BORROW_ERROR (span creation as in case 1)
-// Even if span were allowed, the following would also be bad:
-arr_ns13 = [4]u8{ 0, 0, 0, 0 }
-// EXPECT_BORROW_ERROR: cannot write to owner 'arr_ns13' while it has active read-only views
+    v13: []u8 = view(&arr_ns13)
+    s13: [*]u8 = span(&arr_ns13)
+    // EXPECT_BORROW_ERROR (span creation as in case 1)
+    // Even if span were allowed, the following would also be bad:
+    arr_ns13 = [4]u8{ 0, 0, 0, 0 }
+    // EXPECT_BORROW_ERROR: cannot write to owner 'arr_ns13' while it has active read-only views
+    0
+}
 
 // 19. Owner use inside while loop with active span
-arr_ns14: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+fn owner_in_loop_under_span(): u8 = {
+    arr_ns14: [4]u8 = [4]u8{ 1, 2, 3, 4 }
 
-s14: [*]u8 = span(&arr_ns14)
+    s14: [*]u8 = span(&arr_ns14)
 
-i_ns14: i32 = 0
-while i_ns14 < 4 {
-    x_ns14: u8 = arr_ns14[i_ns14]
-    // EXPECT_BORROW_ERROR: cannot use owner 'arr_ns14' while it has an active writable span
-    i_ns14 = i_ns14 + 1
+    i_ns14: i32 = 0
+    while i_ns14 < 4 {
+        x_ns14: u8 = arr_ns14[i_ns14]
+        // EXPECT_BORROW_ERROR: cannot use owner 'arr_ns14' while it has an active writable span
+        i_ns14 = i_ns14 + 1
+    }
+    0
 }

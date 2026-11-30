@@ -138,19 +138,37 @@ func expectUnqualifiedMember(t *testing.T, files map[string]string, phase string
 // (`oak run main.oak` exited 42). It must be rejected, located, and told what
 // to write.
 func TestE2EModulesQualifiedImportBindsOnlyTheAlias(t *testing.T) {
-	// The single-file route of `oak run` and `oak build` (internal/pkgargs):
-	// a session root, where an import nothing uses is not yet an error.
+	// The single-file route of `oak run` and `oak build` (internal/pkgargs)
+	// is a one-file package under a package's import rules. Nothing in the
+	// reproduction uses the import through its qualifier, so it stops at
+	// the unused import, as a package directory that holds it does
+	// (import_rules.go).
 	const reproduction = `package main
 import("bytes")
 main: (): i32 { range_fits(u32(4), u32(1), u32(2)) ? 42 | 1 }
 `
 	_, err := New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": reproduction}).EmitC().Get()
 	var session *DiagnosticError
-	if !errors.As(err, &session) || findDiagnostic(session, CodeUnqualifiedMember) == nil {
-		t.Fatalf("the reproduction must be rejected with %s, got: %v", CodeUnqualifiedMember, err)
+	if !errors.As(err, &session) || findDiagnostic(session, CodeImportAlias) == nil {
+		t.Fatalf("the reproduction must be rejected with %s, got: %v", CodeImportAlias, err)
 	}
 	if _, err := New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": reproduction}).Check().Get(); err == nil {
 		t.Fatal("the reproduction passed the checker the interpreter runs behind")
+	}
+	// A session imports before it uses, and there the bare name is what is
+	// wrong with the reproduction.
+	_, err = New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": reproduction}).WithImportsBeforeUse().EmitC().Get()
+	if !errors.As(err, &session) || findDiagnostic(session, CodeUnqualifiedMember) == nil {
+		t.Fatalf("in a session the reproduction must be rejected with %s, got: %v", CodeUnqualifiedMember, err)
+	}
+	// And so it is on the single-file route once the import is used
+	// through its qualifier.
+	_, err = New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": `package main
+import("bytes")
+main: (): i32 { range_fits(u32(4), u32(1), u32(2)) ? 42 | (bytes.range_fits(u32(4), u32(1), u32(2)) ? 1 | 2) }
+`}).EmitC().Get()
+	if !errors.As(err, &session) || findDiagnostic(session, CodeUnqualifiedMember) == nil {
+		t.Fatalf("with the import in use, the bare name must be rejected with %s, got: %v", CodeUnqualifiedMember, err)
 	}
 
 	// A package build, where the import is used through its qualifier.
@@ -451,7 +469,10 @@ main: (): i32 { 42 }
 // No standard library package relies on another package's members being in
 // scope unqualified: imported alone, each package checks without an unbound
 // name. (A package that needs a target or a realization may fail for its own
-// reasons; only unbound-name diagnostics are asserted here.)
+// reasons; only unbound-name diagnostics are asserted here.) The program
+// imports the package and uses nothing of it, which only a session may do
+// (WithImportsBeforeUse): without the waiver each program would stop at its
+// unused import, before the package is checked.
 func TestE2EStdlibPackagesQualifyTheirReferences(t *testing.T) {
 	paths := make([]string, 0, len(stdlib.Packages))
 	for path := range stdlib.Packages {
@@ -460,7 +481,7 @@ func TestE2EStdlibPackagesQualifyTheirReferences(t *testing.T) {
 	sort.Strings(paths)
 	for _, path := range paths {
 		source := "package main\nimport(\"" + path + "\")\nmain: (): i32 { 42 }\n"
-		_, err := New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).Check().Get()
+		_, err := New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithImportsBeforeUse().Check().Get()
 		if err == nil {
 			continue
 		}

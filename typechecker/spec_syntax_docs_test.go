@@ -38,12 +38,35 @@ func syntaxSpecBlock(t *testing.T, name, contains string) string {
 	return matches[0]
 }
 
+// parseSyntaxSpec parses source with the parser's own grammar, in which a
+// statement may stand at the top level: the grammar of a block and of a
+// REPL session (docs/spec/83-modules.md sections 2 and 10). The unit tests
+// of this package hand the checker an assignment, a bare expression or a
+// block that way, without a function around each. It is not how a file is
+// read: a file's rule (OAK-P1007) is applied by whoever reads one
+// (parser.RejectTopLevelStatements), and a case of a fixture file goes
+// through parseFixtureCase.
 func parseSyntaxSpec(t *testing.T, source string) *ast.Program {
 	t.Helper()
 	p := parser.New(scanner.New(source))
 	program := p.ParseProgram()
 	if errs := p.Errors(); len(errs) != 0 {
 		t.Fatalf("documented source rejected by parser: %v\n%s", errs, source)
+	}
+	return program
+}
+
+// parseFixtureCase parses one case of a fixture file under testdata as the
+// source file it is: a statement at its top level is a syntax error
+// (OAK-P1007), as in a file a compilation reads, so a case cannot hold
+// one that a build would leave out of the program.
+func parseFixtureCase(t *testing.T, source string) *ast.Program {
+	t.Helper()
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	p.RejectTopLevelStatements(program)
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatalf("fixture case rejected by parser: %v\n%s", errs, source)
 	}
 	return program
 }
