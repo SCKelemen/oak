@@ -726,6 +726,9 @@ func mathCorpus(rng *rand.Rand) []mathCase {
 		add("cosh", width, hyperbolicPoints...)
 		add("asinh", width, 0, negZero, 1e-10, -1e-10, 1e-20, 0.1, 0.125, 0.3, 0.5, -0.5, 1, -1, 1.5, 2, 3, 10, 67108864, 67108863, 1e10, 1e300, -1e300, inf, -inf, nan, 5e-324, 1.4901161193847656e-08)
 		add("acosh", width, 1, 1.0000001, 1.0000000000000002, 1.05, 1.125, 1.126, 1.5, 2, 3, 10, 67108864, 67108863, 1e10, 1e300, inf, 0.5, 0, -1, -inf, nan)
+		// Cancellation in the positive-input formula used to yield a finite
+		// result or negative infinity for negative inputs of moderate magnitude.
+		add("acosh", width, -8192, -12000000, -0x1p26, math.Nextafter(1, 0), float64(math.Nextafter32(1, 0)))
 		add("atanh", width, 0, negZero, 1e-10, -1e-10, 1e-20, 0.1, 0.25, 0.4999999, 0.5, 0.5000001, 0.75, 0.9, 0.999, 0.9999999, 0.9999999999999999, 1, -1, 1.5, -1.5, inf, nan, 5e-324, 2.3283064365386963e-10)
 		for i := 0; i < 40; i++ {
 			// log-uniform magnitudes with random sign
@@ -793,7 +796,7 @@ func mathCorpus(rng *rand.Rand) []mathCase {
 			add("sinh", width, mag*math.Min(1, 700/math.Abs(mag)))
 			add("cosh", width, mag*math.Min(1, 700/math.Abs(mag)))
 			add("asinh", width, mag)
-			add("acosh", width, 1+math.Abs(mag))
+			add("acosh", width, 1+math.Abs(mag), -math.Abs(mag))
 		}
 	}
 	return cases

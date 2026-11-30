@@ -477,3 +477,26 @@ func TestLeanStdlibExtract(t *testing.T) {
 		})
 	}
 }
+
+func TestLeanImportedMathNotices(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		math         bool
+	}{
+		{"math", "package main\nimport(\"math\")\npub value: (x: f64): f64 = math.exp(x)\n", true},
+		{"local", "package main\npub value: (x: f64): f64 = x\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": tc.source})
+			out, err := New().WithPackageDir(dir).EmitLean("Oak.TestMathNotice").Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, credit := range []string{"1993 by Sun Microsystems", "2005-2020 Rich Felker"} {
+				if present := strings.Contains(out, credit); present != tc.math {
+					t.Errorf("math attribution %q present = %t, want %t", credit, present, tc.math)
+				}
+			}
+		})
+	}
+}

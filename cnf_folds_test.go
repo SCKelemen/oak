@@ -161,7 +161,64 @@ case: (mux: Bool, op: u32, c: u32, t: u32, e: u32): () {
  i = l.unique_at
  while i < l.stack_at { assert(mem[i] == u32(0)); i = i + u32(1) }
 }
+// The complete-scan reference starts at the declared width in both modes.
+untrimmed: (l: Layout, mem: [*]u32, bare: u32, a: Bits, b: Bits, w: u32): u32 {
+ eq: u32 = BDD_TRUE
+ i: u32 = w
+ stop: Bool = false
+ while i > u32(0) && !stop {
+   i = i - u32(1)
+   eq = apply(l, mem, OP_AND, eq, bdd_not(l, mem, apply(l, mem, OP_XOR, a.at[i], b.at[i])))
+   stop = exceeded(l, mem)
+ }
+ stop ? { eq } | { bare == u32(1) ? { bdd_not(l, mem, eq) } | { eq } }
+}
+
+equality_case: (w: u32, differ: u32, clauses: Bool, exhausted: Bool, bare: u32): () {
+  l: Layout = layout_for_clauses(u32(16),u32(1),u32(128))
+  first: [4096]u32
+  previous: [4096]u32
+  assert(l.total <= len(first))
+  solver_init_mode(l,span(&first),clauses)
+  x: u32 = variable_node(l,span(&first),u32(0))
+  y: u32 = variable_node(l,span(&first),u32(1))
+  a: Bits
+  b: Bits
+  i: u32 = 0
+  while i < w {
+    a.at[i] = (i & u32(2)) != u32(0) ? { x ^ (i & u32(1)) } | { i & u32(1) }
+    b.at[i] = i == differ ? { y } | { a.at[i] }
+    i = i + u32(1)
+  }
+  exhausted ? { first[l.state_at+STATE_EXCEEDED] = u32(1) } | { }
+  i = 0
+  while i < len(first) { previous[i] = first[i]; i = i + u32(1) }
+  actual: u32 = bit_equality(l,span(&first),bare,a,b,w)
+  wanted: u32 = untrimmed(l,span(&previous),bare,a,b,w)
+  assert(actual == wanted)
+  i = 0
+  while i < len(first) { assert(first[i] == previous[i]); i = i + u32(1) }
+}
+check_equality_prefix: (): () {
+  widths: [8]u32 = [8]u32{0,1,2,7,31,32,63,64}
+  mode: u32 = 0
+  while mode < u32(8) {
+    wi: u32 = 0
+    while wi < len(widths) {
+      w: u32 = widths[wi]
+      // A mismatch at every position; i == w is the entirely equal case.
+      i: u32 = 0
+      while i <= w {
+        equality_case(w,i,(mode & u32(1)) != u32(0),(mode & u32(2)) != u32(0),mode >> u32(2))
+        i = i + u32(1)
+      }
+      wi = wi + u32(1)
+    }
+    mode = mode + u32(1)
+  }
+}
 main: (): i32 {
+check_equality_prefix()
 `)
 	edges := []uint32{0, 1, 2, 3, 4, 5, 0x7ffffffe, 0x7fffffff, 0xfffffffc, 0xfffffffd}
 	ops := []uint32{0, 1, 2, 17, 0xffffffff}
