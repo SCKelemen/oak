@@ -81,6 +81,7 @@ type Manifest struct {
 var AdmissibleAssumptions = map[string]string{
 	"OAK-B0110": "an unsafe block's writable-disjointness or foreign-buffer assumption",
 	"OAK-B0122": "an unsafe block's foreign-function-pointer assumption (c.fn_at)",
+	"OAK-B0123": "an unsafe block's machine-register assumption (arm64.mmio_unsafe_*)",
 	"OAK-D0102": "a tail-recursion obligation",
 	"OAK-D0103": "a loop without a static iteration bound",
 }
