@@ -27,5 +27,6 @@ main: (): i32 {
   records: Bool = x == y && x != z
   sums: Bool = raw != other && raw != parsed && parsed == Frame.Parsed(x)
   arrays: Bool = x.buf == y.buf && x.buf != z.buf
-  (records && sums && arrays) ? 42 | 1
+  ok: Bool = records && sums && arrays
+  ok ? 42 | 1
 }

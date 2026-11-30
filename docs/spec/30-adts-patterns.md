@@ -326,24 +326,26 @@ type, and on no other:
 | a `c.*` value | as C compares that scalar or pointer (`92-ffi.md` §2.1 withholds arithmetic and ordering, not equality) |
 
 Every other operand type is refused at the operator (`OAK-T0601`), so no
-backend is asked to compare it: a view or span (a borrow has no equality
-of its own; compare the elements), a fixed array of anything but integers
-or `Bool` (floats, storage floats, records, sum types, arrays), an
-anonymous record shape, an instantiation of a generic sum type or record,
-a `()` operand (it has one value, so there is nothing to compare), a
-function value, a vector (`93-simd.md` has the lane comparisons). A
-storage float has no comparison at all (`20-types.md` §11.3.1). A `c.*`
-value is an operand type only: it is not among the payload and field
-types. A declared record or sum type may bind `==` to a function of its
-own (`10-syntax.md` §14), and the operator is then that call.
+backend is asked to compare it. Among them are a view or span (a borrow
+has no equality of its own; compare the elements), a fixed array of
+anything but integers or `Bool` (floats, storage floats, records, sum
+types, arrays), an anonymous record shape, an instantiation of a generic
+sum type or record, a `()` operand (it has one value, so there is nothing
+to compare), a function value, and a vector (`93-simd.md` has the lane
+comparisons). A storage float has no comparison at all (`20-types.md`
+§11.3.1). A `c.*` value is an operand type only: it is not among the
+payload and field types. A declared record or sum type may bind `==` to a
+function of its own (`10-syntax.md` §14), and the operator is then that
+call.
 
 The C backend emits one equality function per compared type, at file scope
-and ahead of every function that calls it: `oak_eq_T` for a sum type or
-record, `oak_eq_oak_arr_E_N` for a fixed array, whether it is compared
-directly or held in an aggregate, and `oak_eq_string`, which compares
-lengths, then bytes. The interpreter compares the same way, and the native
-backend leaves a body that compares a sum type, a record, a string or a
-fixed array to the C backend, so the realizations agree by construction.
+and ahead of every function that calls it. The function is `oak_eq_T` over
+the C name `T` of the type: `oak_eq_oak_Point` for a sum type or record,
+`oak_eq_oak_arr_u8_4` for a fixed array, whether the array is compared
+directly or held in an aggregate. `oak_eq_string` compares lengths, then
+bytes. The interpreter compares the same way, and the native backend leaves
+a body that compares a sum type, a record, a string or a fixed array to the
+C backend, so the realizations agree by construction.
 `compiler/differential_equality_test.go` holds the three to one reference
 on every admitted type.
 

@@ -13,5 +13,6 @@ Opt[T]: type =
 main: (): i32 {
   a: Opt[i32] = .Some(1)
   b: Opt[i32] = .Some(1)
-  (a == b) ? 42 | 1
+  same: Bool = a == b
+  same ? 42 | 1
 }

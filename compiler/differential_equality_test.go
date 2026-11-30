@@ -4,7 +4,8 @@ package compiler
 // section 14, docs/spec/40-records.md section 16). `==` and `!=` are
 // defined on machine integers, Bool, f32 and f64, strings, concrete sum
 // types, declared records and owned arrays of integers or Bool, and on
-// nothing else.
+// nothing else but the C scalars of the `c` library, which the interpreter
+// cannot build and this test leaves out.
 //
 // Every case is one Bool expression that must hold: a comparison of two
 // values, or its negation, whichever a reference written in Go says, with
@@ -12,7 +13,10 @@ package compiler
 // The cases are packed into programs whose main returns zero, or the number
 // of the first case that does not hold, and each program runs through the
 // interpreter, the C backend and the native backend. A lane that disagrees
-// with the reference, or with another lane, names the comparison.
+// with the reference, or with another lane, names the comparison. The
+// native backend lowers the scalar bodies itself and leaves a body that
+// compares an aggregate, a string or an array to the C backend; the native
+// lane logs which.
 //
 // The review found two shapes the checker accepted and the C compiler
 // refused (adt-patterns-records F9): a record with an owned array field,
