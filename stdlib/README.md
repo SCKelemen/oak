@@ -1958,7 +1958,16 @@ insertion_point: (rows: []Entry, key: u32): u32 = sort.sort_lower_bound_by(rows,
 
 Both return indices relative to the supplied view and work on a writable span
 through `view(s)`. The insertion point is `len(rows)` when every row precedes
-the key. Each probe halves the interval and uses constant auxiliary space.
+the key. Use `sort_upper_bound_by` to insert after the last match. To borrow
+every revision of an ID, take the half-open range from `sort_equal_range_by`.
+
+```oak
+bounds: sort.SortRange = sort.sort_equal_range_by(rows, key, by_id)
+revisions: []Entry = rows[bounds.start:bounds.end]
+```
+
+A missing ID yields an empty slice at its insertion position. All four
+searches use constant auxiliary space and take O(log n) comparisons.
 For a runnable example using a phantom-tagged account ID, see
 [the record-search tests](../examples/sort/search_test.oak). Run them with
 `oak test examples/sort`.

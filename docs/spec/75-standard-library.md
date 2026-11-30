@@ -224,6 +224,15 @@ The lower bound performs at most 32 comparisons for a `u32` view length,
 and zero for an empty view. Search can perform one more comparison at the
 insertion point. Both operations use constant auxiliary space.
 
+`sort.sort_upper_bound_by(items, key, compare)` returns the first index in
+the `.Greater` group, or `len(items)` when that group is empty. It takes at
+most 32 comparisons. To find all occurrences in one call, use
+`sort.sort_equal_range_by(items, key, compare)`. Its `SortRange` result has
+`u32` fields `start` and `end`, the lower and upper insertion positions.
+`items[r.start:r.end]` is precisely the matching run. For a miss, both
+fields equal the insertion position. These operations accept the same pure
+comparator, use constant auxiliary space, and allocate no storage.
+
 `slices.move_within(storage, dst, src, count)` copies elements between two
 ranges of one writable span. Offsets and count are in elements, relative
 to that span. A successful move returns `.Ok(count)`. Every destination

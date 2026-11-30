@@ -68,6 +68,39 @@ static uint64_t run_lower_bound(int backend) {
   return bench_fnv_u32(sort_work, sort_count);
 }
 
+/* Project sorted IDs into duplicate groups. Odd query keys fall in gaps. */
+static uint64_t group_key(uint32_t id) { return (uint64_t)(id >> 17) * 2; }
+
+static uint32_t group_bound(uint32_t low, uint32_t high, uint64_t key, int upper) {
+  while (low < high) {
+    uint32_t mid = low + (high - low) / 2;
+    uint64_t group = group_key(sort_sorted[mid]);
+    if (upper ? group <= key : group < key) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+static uint64_t c_equal_range(uint32_t n, uint64_t key) {
+  uint32_t first = group_bound(0, n, key, 0), end = first;
+  uint32_t limit = n - first <= 8 ? n : first + 8;
+  while (end < limit && group_key(sort_sorted[end]) == key) ++end;
+  if (end == limit && end < n) end = group_bound(end, n, key, 1);
+  return ((uint64_t)first << 32) | end;
+}
+
+static uint64_t run_equal_range(int backend) {
+  oak_view_u32 items = { sort_sorted, (u32)sort_count };
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (size_t i = 0; i < sort_count; ++i) {
+    uint64_t key = group_key(sort_random[i]) + (i & 1u);
+    uint64_t range = backend == 0 ? oak_bench_equal_range_by(items, key)
+                                  : c_equal_range((uint32_t)sort_count, key);
+    hash = (hash ^ range) * UINT64_C(1099511628211);
+  }
+  return hash;
+}
+
 static void teardown(void) {
   free(sort_random); free(sort_sorted); free(sort_reversed); free(sort_work);
   sort_random = sort_sorted = sort_reversed = sort_work = NULL;
@@ -78,5 +111,6 @@ BenchWorkload bench_workloads[] = {
   { "sort/sorted", { "oak", "c_qsort" }, 2, setup_all, run_sorted, teardown, 0, 0 },
   { "sort/reversed", { "oak", "c_qsort" }, 2, setup_all, run_reversed, teardown, 0, 0 },
   { "sort/lower_bound_by", { "oak", "c_lower_bound" }, 2, setup_all, run_lower_bound, teardown, 0, 0 },
+  { "sort/equal_range_by", { "oak", "c_equal_range" }, 2, setup_all, run_equal_range, teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

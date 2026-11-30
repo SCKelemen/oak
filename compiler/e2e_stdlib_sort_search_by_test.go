@@ -8,13 +8,14 @@ import (
 	"math/rand/v2"
 	"os/exec"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/stdlib"
 )
 
-// Every run writes both indices for each query. Reporting a mismatching
+// Every run writes all five result indices for each query. Reporting a mismatching
 // answer kills a mutant. A failed build, trap or truncated output fails the test.
 const recordSearchDriver = `package main
 import("sort")
@@ -35,9 +36,14 @@ main: (): i32 {
       j: u32 = 0
       while j < len(view(&keys)) {
         at: u32 = sort.sort_lower_bound_by(window, keys[j], compare_key)
-        result[u32(2)*j] = u8_trunc_u32(at)
+        base: u32 = u32(5)*j
+        result[base] = u8_trunc_u32(at)
         hit: Option[u32] = sort.sort_search_by(window, keys[j], compare_key)
-        result[u32(2)*j+u32(1)] = hit ? | .Some(i) => u8_trunc_u32(i) | .None => u8(255)
+        result[base+u32(1)] = hit ? | .Some(i) => u8_trunc_u32(i) | .None => u8(255)
+        result[base+u32(2)] = u8_trunc_u32(sort.sort_upper_bound_by(window, keys[j], compare_key))
+        bounds: sort.SortRange = sort.sort_equal_range_by(window, keys[j], compare_key)
+        result[base+u32(3)] = u8_trunc_u32(bounds.start)
+        result[base+u32(4)] = u8_trunc_u32(bounds.end)
         j = j + u32(1)
       }
       !host.host_write_all(host.host_stdout(), view(&result)) ? { return i32(1) }
@@ -51,7 +57,10 @@ main: (): i32 {
 func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 	rng := rand.New(rand.NewPCG(53, 19))
 	ids := []uint32{0, 65534, 65535, 65535, 65536, 1<<32 - 1}
-	for range 126 {
+	for range 16 {
+		ids = append(ids, 42)
+	}
+	for range 110 {
 		ids = append(ids, 2*rng.Uint32N(32))
 	}
 	slices.Sort(ids)
@@ -67,7 +76,7 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 		queries = append(queries, fmt.Sprint(key))
 	}
 	driver := fmt.Sprintf(recordSearchDriver, len(ids), len(ids), strings.Join(values, ", "),
-		len(keys), len(keys), strings.Join(queries, ", "), 2*len(keys))
+		len(keys), len(keys), strings.Join(queries, ", "), 5*len(keys))
 	var want []byte
 	for start := 0; start <= len(ids); start += 4 {
 		for end := start; end <= len(ids); end++ {
@@ -79,14 +88,18 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 				if found {
 					hit = byte(at)
 				}
-				want = append(want, byte(at), hit)
+				upper := sort.Search(end-start, func(i int) bool { return ids[start+i] > uint32(key) })
+				want = append(want, byte(at), hit, byte(upper), byte(at), byte(upper))
 			}
 		}
 	}
 
 	for _, tc := range []struct{ name, old, replacement string }{
 		{name: "library"},
-		{"skip_equals", "compare(items[mid], key) == Ordering.Less", "compare(items[mid], key) != Ordering.Greater"},
+		{"skip_equals", "| order == Ordering.Less", "| order != Ordering.Greater"},
+		{"upper_stops_at_equal", "upper ? order != Ordering.Greater", "upper ? order == Ordering.Less"},
+		{"skip_short_tail", "while end < limit && compare(items[end]", "while end < limit && end + u32(1) < limit && compare(items[end]"},
+		{"omit_long_tail", "end = sort_bound_from[T, K](items, key, end, true, compare)", "end = limit"},
 		{"accept_greater", "compare(items[at], key) == Ordering.Equal", "compare(items[at], key) != Ordering.Less"},
 		{"miss_first", "at < len(items) && compare", "at > u32(0) && at < len(items) && compare"},
 	} {
@@ -116,10 +129,10 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 			}
 			for i := range want {
 				if got[i] != want[i] {
-					t.Fatalf("query %d, result byte %d: got %d, want %d", i/2, i%2, got[i], want[i])
+					t.Fatalf("query %d, result byte %d: got %d, want %d", i/5, i%5, got[i], want[i])
 				}
 			}
-			t.Logf("matched Go on %d queries", len(want)/2)
+			t.Logf("matched Go on %d queries", len(want)/5)
 		})
 	}
 }
@@ -134,7 +147,7 @@ Entry: type = struct { id: Id[Account] }
 by_id: (row: Entry, key: Id[Account]): Ordering =
   row.id.raw < key.raw ? .Less | (row.id.raw == key.raw ? .Equal | .Greater)
 `
-	for _, api := range []string{"sort_lower_bound_by", "sort_search_by"} {
+	for _, api := range []string{"sort_lower_bound_by", "sort_search_by", "sort_upper_bound_by", "sort_equal_range_by"} {
 		for _, tag := range []string{"Account", "Invoice"} {
 			t.Run(api+"/"+tag, func(t *testing.T) {
 				src := base + fmt.Sprintf(`main: (): i32 {
