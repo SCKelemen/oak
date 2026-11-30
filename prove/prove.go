@@ -468,8 +468,9 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 // whether a result is a NaN is settled; one that reads the sign, the quiet
 // bit, or the payload of an operation's NaN is not, unless an operand
 // decides it (a NaN is signaling only if an operand is). Where the body is
-// outside the lowering's subset, the interpreter counts the operations
-// that yield a NaN, and a case in which one does leaves the theorem open.
+// outside the lowering's subset, the interpreter holds each NaN an
+// operation yields as some NaN and counts the uses that depend on which:
+// a case with one leaves the theorem open (evaluator/nan_observation.go).
 
 // nanRung is how enumerate answers for the NaN of an operation.
 type nanRung struct {
@@ -489,12 +490,6 @@ func nanRungFor(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *as
 	}
 	return nanRung{cases: cases}
 }
-
-// nanEvaluations orders the evaluations that count NaN results
-// (evaluator.NaNResults is the process's): the enumerations run together
-// under the read lock, and one that must attribute a NaN to a case runs
-// alone under the write lock.
-var nanEvaluations sync.RWMutex
 
 // nanOpen is the open result for a case that depends on an operation's NaN.
 func nanOpen(name, at string) Result {
@@ -537,58 +532,78 @@ func enumerate(name string, fn object.Object, domains []domain, total int, nan n
 			}
 		}
 	}
-	nanEvaluations.RLock()
-	before := evaluator.NaNResults()
-	result, failed := enumerateCases(name, fn, domains, total, nan, lowered, false)
-	moved := evaluator.NaNResults() != before
-	nanEvaluations.RUnlock()
-	if lowered || !moved {
-		return result, failed
-	}
-	// An operation yielded a NaN somewhere in the process while this body,
-	// which the lowering does not take, was evaluated: evaluate again
-	// alone, and attribute the NaNs to their cases.
-	nanEvaluations.Lock()
-	defer nanEvaluations.Unlock()
-	return enumerateCases(name, fn, domains, total, nan, false, true)
+	// A body the lowering does not take is evaluated with its operations'
+	// NaNs tracked. The record is this enumeration's own, carried by the
+	// evaluation's scopes, so enumerations that run together do not see
+	// each other's NaNs. So is any body when a package global's
+	// initializer yielded a NaN: the lowering reads a global as the value
+	// the interpreter computed, which is one choice of that NaN.
+	return enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn))
+}
+
+// loadedSomeNaN reports whether the package fn belongs to loaded with an
+// initializer's operation yielding a NaN (proofEnvironment).
+func loadedSomeNaN(fn object.Object) bool {
+	function, ok := fn.(*object.Function)
+	return ok && function.Env.NaNs() != nil
+}
+
+// applyTracked evaluates one case with the NaNs of its operations held as
+// some NaN (object.SomeNaN): nans counts every use that depends on which
+// NaN one is. Code that compares one by identity or asserts it to be a
+// Float panics, by the representation; that is a use nobody classified,
+// counted as an observation, and the case's evaluation has failed.
+func applyTracked(fn object.Object, args []object.Object, nans *object.NaNs) (outcome object.Object) {
+	defer func() {
+		if stopped := recover(); stopped != nil {
+			message := fmt.Sprint(stopped)
+			if !strings.Contains(message, "object.SomeNaN") {
+				panic(stopped)
+			}
+			nans.Observe()
+			outcome = &object.Error{Message: "the interpreter has no rule for an operation's NaN here: " + message}
+		}
+	}()
+	return evaluator.ApplyTrackingNaNs(fn, args, nans)
 }
 
 // enumerateCases is one pass over the cases. With lowered set the theorem
 // is in the bit-level subset: the interpreter stands where the claim reads
 // no operation's NaN, and otherwise every case is settled on the lowered
 // claim, which the interpreter must agree with where the case does not
-// depend on the NaN. With counted set the interpreter's NaN results are
-// attributed to cases, and a case with one leaves the theorem open. failed
-// reports that the body's evaluation failed at the result's input: the
-// bit-level rung then settles the trap, for every NaN (prepared.exhaust).
-func enumerateCases(name string, fn object.Object, domains []domain, total int, nan nanRung, lowered, counted bool) (r Result, failed bool) {
+// depend on the NaN. With tracked set the interpreter holds each NaN an
+// operation yields as some NaN and counts the uses that depend on which
+// (evaluator/nan_observation.go): a case with one leaves the theorem open,
+// and a case without one holds or fails for every NaN. failed reports that
+// the body's evaluation failed at the result's input: the bit-level rung
+// then settles the trap, for every NaN (prepared.exhaust).
+func enumerateCases(name string, fn object.Object, domains []domain, total int, nan nanRung, lowered, tracked bool) (r Result, failed bool) {
 	args := make([]object.Object, len(domains))
 	indices := make([]int, len(domains))
 	settle := lowered && nan.cases.SomeNaN()
+	var nans *object.NaNs
+	if tracked {
+		nans = &object.NaNs{}
+	}
 	var open *Result
 	for {
 		for i, d := range domains {
 			args[i] = d.values[indices[i]]
 		}
-		before := evaluator.NaNResults()
-		outcome := evaluator.Apply(fn, args)
+		var outcome object.Object
 		depends := false
-		if counted && evaluator.NaNResults() != before {
-			// The interpreter is deterministic: a NaN result that is this
-			// case's recurs when the case is evaluated again, and one that
-			// came from elsewhere in the process does not.
-			depends = true
-			for retry := 0; retry < 2 && depends; retry++ {
-				again := evaluator.NaNResults()
-				evaluator.Apply(fn, args)
-				depends = evaluator.NaNResults() != again
-			}
+		if tracked {
+			before := nans.Observed()
+			outcome = applyTracked(fn, args, nans)
+			depends = nans.Observed() != before
+		} else {
+			outcome = evaluator.Apply(fn, args)
 		}
 		verdict := asm.CaseHolds
 		if settle {
 			env, _ := scalarCase(domains, args)
 			verdict = nan.cases.At(env)
-			depends = verdict == asm.CaseDepends
+			depends = depends || verdict == asm.CaseDepends
 		}
 		switch v := outcome.(type) {
 		case *object.Boolean:
@@ -606,6 +621,11 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 		case *object.Error:
 			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("evaluation failed at %s: %s", assignment(domains, args), v.Message)}, true
 		default:
+			if depends {
+				// The value is an operation's NaN, or holds one: printing
+				// it would be the interpreter's choice.
+				return Result{Name: name, Status: Open, Detail: "the statement did not evaluate to a Bool"}, false
+			}
 			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("the statement evaluated to %s, not a Bool", outcome.Inspect())}, false
 		}
 		// Advance the odometer.

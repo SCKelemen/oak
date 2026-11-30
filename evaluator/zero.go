@@ -26,7 +26,7 @@ func copyValue(obj object.Object) object.Object {
 		return &object.Record{Fields: fields, Order: v.Order}
 	case *object.ADTValue:
 		// Tags are immutable. Copy any owned storage carried by the tag.
-		if payload := copyValue(v.Value); payload != v.Value {
+		if payload := copyValue(v.Value); isCopy(payload, v.Value) {
 			clone := *v
 			clone.Value = payload
 			return &clone
@@ -39,6 +39,16 @@ func copyValue(obj object.Object) object.Object {
 		return &object.Array{Elements: elements}
 	}
 	return obj
+}
+
+// isCopy reports whether copyValue made copied rather than returned the
+// original: a scalar is its own copy. An operation's NaN is a scalar, and
+// is not comparable by identity (object.SomeNaN).
+func isCopy(copied, original object.Object) bool {
+	if _, some := copied.(object.SomeNaN); some {
+		return false
+	}
+	return copied != original
 }
 
 // flattenApplication decodes Name[A][B] into (Name, [A, B]).
@@ -218,6 +228,10 @@ func zeroObjectValue(obj object.Object) object.Object {
 		return &object.U128{}
 	case *object.Float:
 		return &object.Float{Value: 0, Bits: v.Bits, Format: v.Format}
+	case object.SomeNaN:
+		// Zero whichever NaN it was (nan_observation.go, useZero).
+		f := v.Carried()
+		return &object.Float{Value: 0, Bits: f.Bits, Format: f.Format}
 	case *object.Boolean:
 		return FALSE
 	case *object.Array:

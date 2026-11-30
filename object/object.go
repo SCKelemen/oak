@@ -325,6 +325,11 @@ type Environment struct {
 	// passed from a caller to its callee rather than taken from the
 	// callee's closure: what a call observes depends on who calls it.
 	observer any
+	// nans, when set, is the record of the evaluation this scope belongs to
+	// of the NaNs its operations yield (NaNs). Inherited through enclosures
+	// and passed from a caller to its callee, like observer: an evaluation
+	// is its entry call and everything that call reaches.
+	nans *NaNs
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -354,6 +359,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 		env.variantResolution = outer.variantResolution
 		env.scalarViewLayout = outer.scalarViewLayout
 		env.observer = outer.observer
+		env.nans = outer.nans
 	}
 	return env
 }
@@ -389,6 +395,38 @@ func (e *Environment) Observer() any {
 // SetObserver makes observer receive the memory operations evaluated in the
 // scope, in the scopes opened inside it and in the calls made from them.
 func (e *Environment) SetObserver(observer any) { e.observer = observer }
+
+// Evaluation is what a scope carries of the evaluation it belongs to, and
+// what a caller hands its callee: the memory observer and the record of
+// the NaNs the evaluation's operations yield. The zero value is an
+// evaluation nobody observes, the interpreter's ordinary run.
+type Evaluation struct {
+	Observer any
+	NaNs     *NaNs
+}
+
+// Evaluation returns what the scope carries of its evaluation.
+func (e *Environment) Evaluation() Evaluation {
+	if e == nil {
+		return Evaluation{}
+	}
+	return Evaluation{Observer: e.observer, NaNs: e.nans}
+}
+
+// SetEvaluation makes the scope, the scopes opened inside it and the calls
+// made from them part of evaluation.
+func (e *Environment) SetEvaluation(evaluation Evaluation) {
+	e.observer, e.nans = evaluation.Observer, evaluation.NaNs
+}
+
+// NaNs returns the scope's record of operation NaNs, or nil: nil is the
+// ordinary run, in which an operation's NaN is a Float like any other.
+func (e *Environment) NaNs() *NaNs {
+	if e == nil {
+		return nil
+	}
+	return e.nans
+}
 
 // envPool holds scopes whose bodies have ended uncaptured, so a block, a
 // call or a match arm reuses a frame instead of allocating one.
@@ -908,6 +946,105 @@ func Float32Bits(value float64) uint32 {
 	}
 	return math.Float32bits(float32(value))
 }
+
+// NaNs is one evaluation's record of the NaNs its operations yielded
+// (docs/spec/20-types.md section 11.3.3: the NaN result of an operation is
+// some NaN, its sign, quiet bit, and payload the implementation's). Under
+// a record, an operation's NaN result is a SomeNaN rather than a Float, and
+// the record counts every use of one that could tell which NaN it is. An
+// evaluation whose count stayed at zero computed a result that is the
+// language's for every NaN its operations may yield; any other rests on
+// this interpreter's choice (prove/prove.go, the exhaustive rung).
+//
+// The count is atomic because a SomeNaN names its record and can outlive
+// the evaluation in shared storage; the record itself belongs to the one
+// goroutine that evaluates under it.
+type NaNs struct {
+	observed atomic.Uint64
+	yielded  atomic.Uint64
+}
+
+// Yielded is the number of NaNs the record's operations have yielded.
+func (n *NaNs) Yielded() uint64 { return n.yielded.Load() }
+
+// Observed is the number of observations so far.
+func (n *NaNs) Observed() uint64 { return n.observed.Load() }
+
+// Observe counts one observation: a use whose outcome depends on which NaN
+// an operation yielded, or on a choice the language leaves beside a NaN.
+func (n *NaNs) Observe() {
+	if n != nil {
+		n.observed.Add(1)
+	}
+}
+
+// Some is the result of an operation: f itself when it is a number or the
+// record is nil, and otherwise the NaN held as a SomeNaN of this record.
+func (n *NaNs) Some(f *Float) Object {
+	if n == nil || f.Value == f.Value {
+		return f
+	}
+	n.yielded.Add(1)
+	return SomeNaN{choice: f, nans: n}
+}
+
+// SomeNaN is the NaN an operation yielded, in an evaluation that tracks
+// them (NaNs): a float value known to be a NaN and nothing else. It is
+// deliberately not a *Float, and the pattern this interpreter chose is not
+// reachable except through Observe, which counts. So the default for code
+// that meets one is the safe one:
+//
+//   - code that asks for a *Float does not get one, and takes whatever path
+//     it has for a value that is not a float (an error, in the evaluator);
+//   - Inspect is "NaN", the text of every NaN;
+//   - comparing two by Go identity, or hashing one, panics (the type is
+//     not comparable), where a silent answer would be the interpreter's
+//     and not the language's. The prover's enumeration recovers the panic
+//     as an observation.
+//
+// Only the operations whose result is the same for every NaN take the
+// pattern without counting, through Carried: they are the allowlist of
+// evaluator/nan_observation.go, each checked by execution over a spread
+// of NaNs (TestNaNAllowlistIsNaNIndependent).
+type SomeNaN struct {
+	choice *Float
+	nans   *NaNs
+	// Not comparable: an identity comparison must not answer.
+	_ [0]func()
+}
+
+func (n SomeNaN) Kind() ObjectKind { return FLOAT }
+func (n SomeNaN) Type() ObjectType { return FLOAT_OBJ }
+
+// Inspect is the text of a NaN, which Float.Inspect prints for every NaN
+// alike: no sign, no payload.
+func (n SomeNaN) Inspect() string { return "NaN" }
+
+// Observe is the pattern this interpreter chose for the NaN, counted as an
+// observation: everything that reads the value's bits goes through it.
+// The count is the NaN's own record's, and also in's when the reader runs
+// in another evaluation (a package global's initializer yielded the NaN,
+// and a later evaluation reads it); in may be nil.
+func (n SomeNaN) Observe(in *NaNs) *Float {
+	n.nans.Observe()
+	if in != n.nans {
+		in.Observe()
+	}
+	return n.choice
+}
+
+// Carried is the interpreter's choice without a count. It is for the
+// allowlisted operations only (evaluator/nan_observation.go), whose result
+// does not depend on which NaN this is, and which hand a NaN result back
+// to Record().Some.
+func (n SomeNaN) Carried() *Float { return n.choice }
+
+// Record is the record the NaN belongs to.
+func (n SomeNaN) Record() *NaNs { return n.nans }
+
+// Bits is the value's width (32 or 64, or a storage format's 16 or 8),
+// which is its type's and not the NaN's.
+func (n SomeNaN) Bits() int { return n.choice.Bits }
 
 func (f *Float) Kind() ObjectKind { return FLOAT }
 func (f *Float) Type() ObjectType { return FLOAT_OBJ }
