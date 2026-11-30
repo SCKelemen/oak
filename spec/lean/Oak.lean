@@ -405,7 +405,13 @@ import Oak.Stdlib.IntrusiveHashSet
 import Oak.Stdlib.IntrusiveHashWalk
 import Oak.Stdlib.IntrusiveHashRehash
 import Oak.Stdlib.IntrusiveForward
+import Oak.Stdlib.IntrusiveForwardWalk
 import Oak.Stdlib.IntrusiveCounted
+import Oak.Stdlib.IntrusiveWheelPlace
+import Oak.Stdlib.IntrusiveWheelSlots
+import Oak.Stdlib.IntrusiveWheelModel
+import Oak.Stdlib.IntrusiveWheel
+import Oak.Stdlib.IntrusiveWheelTick
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate
