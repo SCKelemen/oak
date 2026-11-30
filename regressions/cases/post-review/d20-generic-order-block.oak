@@ -1,0 +1,28 @@
+// The order a block declares for its reductions holds in a generic function
+// (docs/spec/55-parallelism.md section 4): `order left` folds from the left,
+// and `combine` is not associative, so only the left fold gives `left5` and
+// the program exits 42. Found after the review: the specialization lost the
+// block's order, the reduction ran in the default tree order, and the
+// program exited 1 without a diagnostic.
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+r := import("reduce")
+
+combine: (a: u32, b: u32): u32 = a * 31 + b
+
+fold[T]: (x: T): u32 {
+  xs: [5]u32 = [1, 2, 3, 4, 5]
+  folded: u32 = 0
+  order left {
+    folded = r.reduce(view(&xs), u32(0), combine)
+  }
+  folded
+}
+
+main: (): i32 = {
+  left5: u32 = ((((0 * 31 + 1) * 31 + 2) * 31 + 3) * 31 + 4) * 31 + 5
+  fold[u8](u8(1)) == left5 ? 42 | 1
+}

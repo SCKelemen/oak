@@ -834,6 +834,18 @@ expected return type i32, got ()`. An error that has a cause of its own is
 still reported: a body with no value at all, a value of the wrong type
 beside an unrelated mistake.
 
+A generic function is one text. Every phase after the parser walks its
+specializations (`20-types.md` §11.2) and meets a line of the template once
+in each, and what is wrong with that line is one diagnostic however often
+the function is instantiated. Two diagnostics that agree in severity, code,
+file, range, message, labels, notes, help and data are one: the gate of
+every phase applies this to what the phase found, and the semantic model to
+the list a command prints for a program it accepts
+(`compiler/diagnostic_once.go`). A diagnostic that depends on the
+specialization says which one it is about (`static_assert in claim[u8]
+failed`) and is reported for each. A diagnostic without a position names no
+text and is never taken for another.
+
 ## 10. Exact locations and links
 
 Diagnostics use Oak's canonical UTF-8 byte spans and source identity internally.

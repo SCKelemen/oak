@@ -712,6 +712,12 @@ func (tc *TypeChecker) reportTypeArguments(head *ast.Identifier, node ast.Node, 
 		at = head
 	}
 	if site, written := typeArgumentSiteOf(at); written {
+		// The tokens of a specialization in a single-source build carry
+		// its name where a package would stand (token.Token.Origin), and
+		// every specialization of one template is the same site.
+		if !tc.packagePaths[site.pkg] {
+			site.pkg = ""
+		}
 		if tc.typeArguments.reported[site] {
 			return false
 		}

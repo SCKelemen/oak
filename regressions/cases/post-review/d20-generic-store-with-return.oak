@@ -1,0 +1,18 @@
+// A store whose value can return stores into the array itself in a generic
+// function (docs/spec/10-syntax.md section 2e): `xs[0]` is 7 after the
+// store, and the program exits 7. Found after the review: the return
+// lowering marks the binding that stands for the destination, the
+// specialization lost the mark, and the store went to a copy of `xs`. The
+// program exited 1 without a diagnostic.
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+set[T]: (x: T, flag: Bool): u32 {
+  xs: [2]u32 = [1, 2]
+  xs[0] = flag ? { return u32(99) } | { u32(7) }
+  xs[0]
+}
+
+main: (): i32 = i32_bits_u32(set[u8](u8(1), false))
