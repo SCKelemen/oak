@@ -1,0 +1,24 @@
+// A theorem whose evaluation would build a value of more than 2^24 scalar
+// elements is open, with that reason, and `oak prove` returns at once: the
+// interpreter and the Go lowering count the zero value of a type before
+// they build it (docs/spec/125-verification.md section 4.3). Found after
+// the review, with #1104: both built the value leaf by leaf, whatever its
+// type said its size was, and `oak prove` on this program allocated until
+// it was stopped. The theorem beside it, which makes no such value, is
+// decided as before. The local is over the size limit of every target, so
+// `oak vet` refuses the program for the compiled lanes (OAK-R0306).
+// finding: library-language-requests-2026-11 D26
+// roadmap: A13
+// frontend: reject OAK-R0306
+// prove: open zero
+// prove: decided same
+probe: (): u8 {
+  a: [65536][65536][65536][65536]u8
+  a[0][0][0][0]
+}
+
+zero: theorem (x: u8) { probe() + x == x }
+
+same: theorem (x: u8) { x + u8(0) == x }
+
+main: (): i32 = 0

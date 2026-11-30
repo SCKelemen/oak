@@ -7,13 +7,15 @@ import (
 	"testing"
 )
 
-// The interpreter builds no zero value of more than 2^24 leaves
-// (docs/spec/125-verification.md section 4.3). Found after #1104: it built
-// the zero value of any type, leaf by leaf, so `oak prove` on a program
-// with a global of 2^60 bytes held 15.9 GB after 49 seconds, and the REPL
-// did the same at the first expression typed after such a declaration. The
-// commands are run in this process, so a value that were built would be
-// built here.
+// `oak prove` and the REPL build no zero value of more than 2^24 leaves
+// (docs/spec/125-verification.md section 4.3). Found after #1104: the Go
+// lowering of a theorem built the value of a sum with the payload of every
+// variant, and the interpreter the zero value of any type, leaf by leaf. A
+// theorem that makes `Big.Not`, where Big has a variant with a payload of
+// 2^64 bytes, held 22 GB after twelve seconds and did not finish; a program
+// with a huge global did the same, and so did the REPL at the first
+// expression typed after such a declaration. The commands are run in this
+// process, so a value that were built would be built here.
 
 const hugeValue = "[65536][65536][65536][65536]u8"
 
@@ -24,6 +26,29 @@ func TestProveBuildsNoValueOverTheBound(t *testing.T) {
 		status    int
 		rows      []string
 	}{
+		{
+			// The lowering declines the sum, and the exhaustive rung
+			// decides: the interpreter's `Big.Not` carries no payload.
+			name: "a variant of a sum with a huge payload",
+			src: "Big: type =\n  | Has: " + hugeValue + "\n  | Not\n\n" +
+				"empty: (b: Big): u8 = b ?\n  | .Has(cells) => u8(0)\n  | .Not => u8(1)\n\n" +
+				"not_is_empty: theorem (x: u8) { empty(Big.Not) + x == x + u8(1) }\n\nmain: (): i32 = 0\n",
+			status: 0,
+			rows:   []string{"decided   not_is_empty: all 256 cases"},
+		},
+		{
+			// Neither part builds the local: the theorem is open with both
+			// reasons, and the theorem beside it is decided.
+			name: "a local a theorem reaches",
+			src: "probe: (): u8 {\n  a: " + hugeValue + "\n  a[0][0][0][0]\n}\n\n" +
+				"zero: theorem (x: u8) { probe() + x == x }\n\nsame: theorem (x: u8) { x + u8(0) == x }\n\nmain: (): i32 = 0\n",
+			status: 1,
+			rows: []string{
+				"open      zero: evaluation failed at x = 0: " + interpreterSays,
+				"a value of " + hugeValue + " with more than 16777216 leaves",
+				"decided   same: all 256 cases",
+			},
+		},
 		{
 			// The global is a name without a value: the theorem that
 			// reads it is open with the reason, and the theorem beside it
