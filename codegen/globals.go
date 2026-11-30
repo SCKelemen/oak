@@ -143,6 +143,12 @@ func measuredHookName(name string) string {
 func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker, inlineTable bool) {
 	name := cg.cVariable(decl.Name.Value)
 
+	// A global of type `()` or of an anonymous record shape has no storage
+	// to place, as a local of either has none (refuseBindingWithoutStorage).
+	if cg.refuseBindingWithoutStorage(decl) {
+		return
+	}
+
 	// Declarator. Owned arrays are wrapper-struct values (codegen/arrays.go),
 	// so they take the ordinary type-then-name form.
 	if decl.Type == nil {

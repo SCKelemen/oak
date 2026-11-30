@@ -20,6 +20,10 @@ type inferredBindingCase struct {
 	want int
 	// refused is the Oak diagnostic a build reports instead of emitting C.
 	refused string
+	// foreign marks a program that calls an extern binding: the
+	// interpreter has no foreign code to call, so only the compiled lanes
+	// run it.
+	foreign bool
 }
 
 // inferredIntegerBindings are programs around a binding inferred from an
@@ -262,12 +266,15 @@ func TestInferredAliasBindingsTakeTheirCarrier(t *testing.T) {
 	runInferredBindings(t, inferredAliasBindings("rune", "u32", "u64", "4000000000"))
 }
 
-// runInferredBindings compiles each program as `oak build` does and holds
-// the C lane, the native lane and the interpreter to its result.
+// runInferredBindings compiles each program as `oak build` does, as an
+// executable for a target, and holds the C lane, the native lane and the
+// interpreter to its result. In an executable the native backend lowers
+// the bodies main reaches, so a program that imports std does not lower
+// and verify the library.
 func runInferredBindings(t *testing.T, cases []inferredBindingCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			comp := New().WithSource("inferred_int.oak", tc.src).WithTarget(target.Host())
+			comp := New().WithSource("inferred_int.oak", tc.src).WithTarget(target.Host()).WithEntryReachable()
 			native := comp.WithNativeBodies().WithNativeAsm()
 			if tc.refused != "" {
 				_, cErr := comp.EmitC().Get()
@@ -297,6 +304,9 @@ func runInferredBindings(t *testing.T, cases []inferredBindingCase) {
 				}
 			})
 			t.Run("interpreter", func(t *testing.T) {
+				if tc.foreign {
+					t.Skip("the program calls an extern binding")
+				}
 				if got := interpretCompilation(t, comp); got != int64(tc.want) {
 					t.Fatalf("main() = %d, want %d", got, tc.want)
 				}

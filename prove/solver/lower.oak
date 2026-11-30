@@ -236,6 +236,13 @@ LS_GUARD_PRIVATE_DEPTH: u32 = 18
 LS_SYMBOL_LIMIT: u32 = 19
 // One plus the innermost branch snapshot's call depth, or zero outside a branch.
 LS_BRANCH_DEPTH: u32 = 20
+// A theorem's quantifier traps (close_quantifier_traps): the pass's mode
+// (LOWER_MAIN, LOWER_REACH, LOWER_DISCHARGED), how many quantifiers
+// closed over traps outside any other, and, lowering for the check, their
+// disjunction.
+LS_REACH_MODE: u32 = 25
+LS_REACH_N: u32 = 26
+LS_REACH: u32 = 27
 
 lower_layout: (max_terms: u32, leaves: u32): Lower {
   sym_at: u32 = 0
@@ -1096,9 +1103,69 @@ add_trap: (lw: Lower, w: [*]u32, b: [*]u32, t: u32): () {
     c: u32 = t_truncate(lw, w, b, t, u32(1))
     p: u32 = current_path(lw, w)
     trap: u32 = p == NONE ? { c } | { t_binary(lw, w, b, BOP_AND, p, c) }
-    (state(lw, w, LS_QUANT_DEPTH) > u32(0) && (!is_const(lw, w, b, trap) || tvalue(lw, w, b, trap) != u64(0))) ? { fail_at(lw, w, u32(55)) } | { }
+    // Under a quantifier the trap is the body's (close_quantifier_traps);
+    // only a theorem's are proved impossible, so elsewhere it is refused.
+    (state(lw, w, LS_QUANT_DEPTH) > u32(0) && !in_theorem(lw, w) && (!is_const(lw, w, b, trap) || tvalue(lw, w, b, trap) != u64(0))) ? { fail_at(lw, w, u32(55)) } | { }
     w[lw.traps_at + n] = trap
     set_state(lw, w, LS_TRAPS, n + u32(1))
+  }
+}
+
+// The lowering's modes for a theorem whose quantifier bodies may trap
+// (close_quantifier_traps). LOWER_MAIN lowers the theorem and stops with
+// REASON_QUANT_REACH at the end when a body recorded a trap; LOWER_REACH
+// builds the check instead, the claim that no quantifier traps at any
+// assignment of its binders; LOWER_DISCHARGED lowers the theorem with the
+// check proved, every quantifier term standing for its quantifier.
+LOWER_MAIN: u32 = 0
+LOWER_REACH: u32 = 1
+LOWER_DISCHARGED: u32 = 2
+REASON_QUANT_REACH: u32 = 59
+
+// close_quantifier_traps takes the trap conditions a quantifier body
+// recorded, from the count at its entry. The quantifier term is the body
+// over every assignment of the binder, and the enumeration stops at the
+// deciding assignment (docs/spec/10-syntax.md section 3e): a trap past it
+// never runs, one before it is the quantifier's trap, so the term stands
+// for the quantifier only where no assignment traps, and the conditions
+// refute nothing as trap roots (asm/verify.go lowerQuantifier). A
+// constant false condition stays a root, as before. Lowering the check,
+// the others' disjunction is closed over the binder by exists: an
+// enclosing quantifier's body records it as a condition of its own (each
+// condition carries its path), and outside any it joins the theorem's
+// (LS_REACH). The other modes only count them: a quantifier term over
+// the same leaf inside another's restart range would disturb the
+// evaluator's enumeration (eval_terms).
+close_quantifier_traps: (lw: Lower, w: [*]u32, b: [*]u32, from: u32, param: u32, leaf: u32): () {
+  reach_mode: Bool = state(lw, w, LS_REACH_MODE) == LOWER_REACH
+  n: u32 = state(lw, w, LS_TRAPS)
+  kept: u32 = from
+  acc: u32 = NONE
+  r: u32 = from
+  while r < n {
+    trap: u32 = w[lw.traps_at + r]
+    (is_const(lw, w, b, trap) && tvalue(lw, w, b, trap) == u64(0)) ? {
+      w[lw.traps_at + kept] = trap
+      kept = kept + u32(1)
+    } | {
+      acc = (acc == NONE || !reach_mode) ? { trap } | { t_binary(lw, w, b, BOP_OR, acc, trap) }
+    }
+    r = r + u32(1)
+  }
+  set_state(lw, w, LS_TRAPS, kept)
+  acc == NONE ? { } | {
+    reach_mode ? {
+      reach: u32 = term_new(lw, w, b, KIND_QUANT, u32(1), u32(1), t_bit(lw, w, b, acc), param, NONE, leaf, u32(0))
+      state(lw, w, LS_QUANT_DEPTH) > u32(0) ? {
+        w[lw.traps_at + kept] = reach
+        set_state(lw, w, LS_TRAPS, kept + u32(1))
+      } | {
+        set_state(lw, w, LS_REACH, state(lw, w, LS_REACH_N) == u32(0) ? { reach } | { t_binary(lw, w, b, BOP_OR, state(lw, w, LS_REACH), reach) })
+        set_state(lw, w, LS_REACH_N, state(lw, w, LS_REACH_N) + u32(1))
+      }
+    } | {
+      set_state(lw, w, LS_REACH_N, state(lw, w, LS_REACH_N) + u32(1))
+    }
   }
 }
 
@@ -2085,6 +2152,8 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         param: u32 = t_param(lw, w, b, leaf, qw)
         bind_scalar(lw, w, node_a(sx, node), param, node_vhi(sx, node))
         w[f + u32(4)] = param
+        // The body's trap conditions follow the ones recorded before it.
+        w[f + u32(5)] = state(lw, w, LS_TRAPS)
         set_state(lw, w, LS_QUANT_DEPTH, state(lw, w, LS_QUANT_DEPTH) + u32(1))
         w[f + u32(3)] = u32(1)
         push_frame_l(lw, w, F_EXPR, node_b(sx, node), u32(1))
@@ -2093,6 +2162,7 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       set_state(lw, w, LS_QUANT_DEPTH, state(lw, w, LS_QUANT_DEPTH) - u32(1))
       qop: u32 = node_c(sx, node) != u32(0) ? { u32(0) } | { u32(1) }
       q: u32 = term_new(lw, w, b, KIND_QUANT, qop, u32(1), t_bit(lw, w, b, ret), w[f + u32(4)], NONE, leaf, u32(0))
+      close_quantifier_traps(lw, w, b, w[f + u32(5)], w[f + u32(4)], leaf)
       set_state(lw, w, LS_RET, t_adapt(lw, w, b, q, width))
       pop_frame_l(lw, w)
     }
@@ -3786,11 +3856,13 @@ probe_out: (lw: Lower, w: [*]u32, b: [*]u32, k: u32): u64 = term_value(lw, w, b[
 // after the trap obligations as the roots, and the select slots'
 // variables; the word count of the problem, or 0 when the theorem is
 // outside the lowering's subset or the order does not apply (reason 28).
-lower_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32): u32 {
+// The mode says which problem a theorem whose quantifier bodies may trap
+// gets (LOWER_MAIN, LOWER_REACH, LOWER_DISCHARGED).
+lower_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32, mode: u32): u32 {
   // Without NaN leaves first, so a theorem that needs none is lowered as
   // it always was; with them when an operation asked for one.
-  n: u32 = lower_theorem_pass(lw, w, b, sx, budget, order, u32(0))
-  (n == u32(0) && lower_reason(lw, w) == REASON_SOME_NAN) ? { lower_theorem_pass(lw, w, b, sx, budget, order, nan_reserve(sx)) } | { n }
+  n: u32 = lower_theorem_pass(lw, w, b, sx, budget, order, u32(0), mode)
+  (n == u32(0) && lower_reason(lw, w) == REASON_SOME_NAN) ? { lower_theorem_pass(lw, w, b, sx, budget, order, nan_reserve(sx), mode) } | { n }
 }
 
 // nan_reserve is how many NaN leaves fit after the syntax table's.
@@ -3799,7 +3871,7 @@ nan_reserve: (sx: []u32): u32 {
   taken + NAN_LEAVES <= MAX_LEAVES ? { NAN_LEAVES } | { taken < MAX_LEAVES ? { MAX_LEAVES - taken } | { u32(0) } }
 }
 
-lower_theorem_pass: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32, reserve: u32): u32 {
+lower_theorem_pass: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32, reserve: u32, mode: u32): u32 {
   leaves: u32 = syn_leaves(sx) + reserve
   // The interleaved order's stride: the parameters beside the eight
   // interleaved select slots (the Go blaster's stride).
@@ -3821,6 +3893,7 @@ lower_theorem_pass: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, or
   set_state(lw, w, LS_NAN_BASE, syn_leaves(sx))
   set_state(lw, w, LS_NAN_LIMIT, leaves > MAX_LEAVES ? { u32(0) } | { reserve })
   set_state(lw, w, LS_NAN_THEOREM, u32(1))
+  set_state(lw, w, LS_REACH_MODE, mode)
   nl: u32 = syn_leaves(sx)
   while nl < leaves && leaves <= MAX_LEAVES {
     b[HEADER_WORDS + nl * LEAF_WORDS] = u32(1)
@@ -3857,11 +3930,20 @@ lower_theorem_pass: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, or
   }
   push_frame_l(lw, w, F_EXPR, fn_body(sx, theorem), u32(1))
   run_machine(lw, w, b, sx)
+  // A quantifier body that recorded a trap: the theorem is lowered again
+  // for the check first (lower_in_oak, discharge_quantifier_traps).
+  (!failed(lw, w) && mode == LOWER_MAIN && state(lw, w, LS_REACH_N) != u32(0)) ? { fail_at(lw, w, REASON_QUANT_REACH) } | { }
   failed(lw, w) ? { u32(0) } | {
-    body_claim: u32 = t_truncate(lw, w, b, state(lw, w, LS_RET), u32(1))
+    // The check's claim is that no quantifier traps at any assignment of
+    // its binders, under the same hypotheses, with no trap roots of its
+    // own (the Go lowering's dischargeQuantifierTraps).
+    checking: Bool = mode == LOWER_REACH
+    body_claim: u32 = checking ? {
+      state(lw, w, LS_REACH_N) == u32(0) ? { t_const(lw, w, b, u32(1), u32(1)) } | { t_not1(lw, w, b, state(lw, w, LS_REACH)) }
+    } | { t_truncate(lw, w, b, state(lw, w, LS_RET), u32(1)) }
     assumed: Bool = is_const(lw, w, b, assume) && tvalue(lw, w, b, assume) == u64(1)
     full_claim: u32 = assumed ? { body_claim } | { t_binary(lw, w, b, BOP_OR, t_binary(lw, w, b, BOP_XOR, assume, t_const(lw, w, b, u32(1), u32(1))), body_claim) }
-    ntraps: u32 = state(lw, w, LS_TRAPS)
+    ntraps: u32 = checking ? { u32(0) } | { state(lw, w, LS_TRAPS) }
     nterms: u32 = compact_terms(lw, w, b, state(lw, w, LS_TERMS), ntraps, full_claim)
     claim: u32 = state(lw, w, LS_RET)
     root_base: u32 = term_base + nterms * TERM_WORDS

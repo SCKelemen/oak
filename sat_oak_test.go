@@ -361,6 +361,40 @@ func TestOakSATSubsumption(t *testing.T) {
 	checkBoth(t, "subsumption", cnf, outcome.Certificate)
 }
 
+// A late match completes the first two candidate actions. Missing two
+// matches must leave the neighboring row untouched.
+func TestOakSATSubsumptionSuffix(t *testing.T) {
+	rows := [][]int{
+		{1, 2, 3, 4, 5, 6, 7, 8},
+		{9, 8, 7, 6, 5, 4, 3, 2, 1},
+		{-2, 9, 8, 7, 6, 5, 4, 3, 1},
+		{1, -2, -3, 4, 5, 6, 7, 8},
+		{-10, 11}, {-11, 12}, {-12, -10}, {10, 13}, {-13, 14}, {-14, 10},
+	}
+	variables, clauses := padded(rows, 14, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+	cnf := cnfOf(variables, clauses)
+	outcome, err := runOakSAT(cnf)
+	if err != nil || !outcome.Unsatisfiable {
+		t.Fatalf("expected a checked refutation: %v, UNSAT %v", err, outcome.Unsatisfiable)
+	}
+	steps := certificateSteps(outcome.Certificate)
+	if len(steps) == 0 || !slices.Equal(steps[0].hints, []int{3, 1}) ||
+		!slices.Equal(steps[0].literals, []int{9, 8, 7, 6, 5, 4, 3, 1}) {
+		t.Fatalf("missing one-flip strengthening at the last possible match: %v", steps)
+	}
+	for _, line := range strings.Split(outcome.Certificate, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[1] == "d" {
+			if !slices.Contains(fields[2:], "2") || !slices.Contains(fields[2:], "3") || slices.Contains(fields[2:], "4") {
+				t.Fatalf("wrong original rows deleted: %s", line)
+			}
+			checkBoth(t, "wide subsumption", cnf, outcome.Certificate)
+			return
+		}
+	}
+	t.Fatal("missing preprocessing deletion")
+}
+
 // padded appends, for each listed variable, eleven clauses holding it
 // positively beside two of twelve frame variables, and every three-literal
 // positive clause over the frame, so bounded variable elimination (at most

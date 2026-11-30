@@ -1,0 +1,113 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/prove"
+)
+
+func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "proof.json")
+	for _, tc := range []struct {
+		file, name string
+		exit       int
+		detail     string
+	}{
+		{"scalar-widening", "no_wrap", 1, "4294967295"},
+		{"scalar-widening", "widen_add", 0, "checked scalar proof"},
+		{"scalar-widening", "wide", 0, "checked scalar proof"},
+		{"scalar-shifts", "guarded_shift", 0, "checked scalar proof"},
+		{"scalar-shifts", "boundary_shift", 1, "k=8 (shift count out of range: 8)"},
+		{"scalar-shifts", "guarded_assert", 0, "checked scalar proof"},
+		{"scalar-shifts", "boundary_assert", 1, "k=8 (assertion failed)"},
+		{"scalar-conversions", "signed_roundtrip", 0, "checked scalar proof"},
+		{"scalar-conversions", "signed_boundary", 1, "x=-128"},
+		{"scalar-conversions", "signed_add", 1, "x=127"},
+		{"scalar-conversions", "unsigned_roundtrip", 0, "checked scalar proof"},
+	} {
+		file := filepath.Join("prove", "testdata", tc.file+".oak")
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OAK_SAT_SOLVER", "oak")
+			var output, diagnostics bytes.Buffer
+			code := oakCLI(&output, &diagnostics, "prove", "--certify", tc.name, file)
+			var evidence prove.Evidence
+			if code != tc.exit || json.Unmarshal(output.Bytes(), &evidence) != nil || len(evidence.Obligations) != 2 {
+				t.Fatalf("generation: exit %d, %s", code, diagnostics.String())
+			}
+			if err := os.WriteFile(saved, output.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("OAK_SAT_SOLVER", "unavailable-evidence-producer")
+			output.Reset()
+			code = oakCLI(&output, &diagnostics, "prove", "--certify", tc.name, "--replay", saved, file)
+			if code != tc.exit || !strings.Contains(output.String(), tc.detail) {
+				t.Fatal(code, output.String(), diagnostics.String())
+			}
+			evidence.Obligations[1].FormulaSHA256 = strings.Repeat("0", 64)
+			changed, err := json.Marshal(evidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(saved, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			output.Reset()
+			if code = oakCLI(&output, &diagnostics, "prove", "--certify", tc.name, "--replay", saved, file); code != 2 || output.Len() != 0 {
+				t.Fatal("accepted altered obligation")
+			}
+		})
+	}
+}
+
+func TestScalarSATDisplaysSignedWitness(t *testing.T) {
+	for _, solver := range []string{"oak", "cadical"} {
+		t.Run(solver, func(t *testing.T) {
+			if solver != "oak" {
+				if _, err := exec.LookPath(solver); err != nil {
+					t.Skip("external LRAT producer unavailable")
+				}
+			}
+			t.Setenv("OAK_SAT_SOLVER", solver)
+			status, out := oak(t, "prove", "--solver", "sat", "prove/testdata/scalar-conversions.oak")
+			if status != 1 || !strings.Contains(out, "counterexample x=-128") || strings.Contains(out, "counterexample x=128") {
+				t.Fatalf("exit %d: %s", status, out)
+			}
+		})
+	}
+}
+
+func TestSelfProtocolBudgetAndReplay(t *testing.T) {
+	file := "prove/testdata/unreachable-cycle.oak"
+	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", file)
+	if code != 1 || !strings.Contains(out, "open      bounded:") || strings.Contains(out, "disagrees") {
+		t.Fatal(code, out)
+	}
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writeTree(t, map[string]string{"broken.oak": strings.Replace(string(body), "n <= u8(2)", "n < u8(2)", 1)})
+	code, out = oak(t, "prove", "--solver", "self", "--cases", "1", filepath.Join(dir, "broken.oak"))
+	if code != 1 || !strings.Contains(out, "refuted   bounded:") || !strings.Contains(out, "replayed action ranks [0]") || strings.Contains(out, "disagrees") {
+		t.Fatal(code, out)
+	}
+	const initialViolation = `Machine: protocol = {
+  initial Start
+  stamp(value: u32): Start -> Start
+}
+safe: theorem (s: MachineState) { false }
+main: (): i32 = 0
+`
+	dir = writeTree(t, map[string]string{"initial.oak": initialViolation})
+	code, out = oak(t, "prove", "--solver", "self", "--cases", "1", filepath.Join(dir, "initial.oak"))
+	if code != 1 || !strings.Contains(out, "refuted   safe:") || !strings.Contains(out, "replayed action ranks []") || strings.Contains(out, "disagrees") {
+		t.Fatal(code, out)
+	}
+}

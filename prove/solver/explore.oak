@@ -665,10 +665,10 @@ fold_invariants: (le: Lem, ew: [*]u32): () {
       } | {
       bk == ROW_REFUTED ? {
         sb_begin(le, ew)
-        ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x20736C6961662074), u32(16))  // invariant fails initially: 
-        ap_lits(le, ew, u64(0x6C6C616974696E69), u64(0x203A79), u32(11))
+        ap_lits(le, ew, u64(0x6f69746375646e69), u64(0x662065736162206e), u32(16))  // induction base failed
+        ap_lits(le, ew, u64(0x203a64656c6961), u64(0), u32(7))
         sb_str(le, ew, bd)
-        set_row(le, ew, i, ROW_REFUTED, sb_end(le, ew))
+        set_row(le, ew, i, ROW_OPEN, sb_end(le, ew))
       } | {
       sk == ROW_REFUTED ? {
         // A counterexample to induction need not be a state any run
@@ -875,6 +875,7 @@ Exp: type = struct {
   sedge_at: u32,
   edges_at: u32,
   hash_at: u32,
+  parent_at: u32,
   pred_at: u32,
   tj_index_at: u32,
   tj_low_at: u32,
@@ -896,7 +897,8 @@ exp_layout: (): Exp {
   sedge_at: u32 = sv_at + EX_STATES * EX_SLEAVES * u32(2)
   edges_at: u32 = sedge_at + EX_STATES * u32(2)
   hash_at: u32 = edges_at + EX_EDGES * u32(3)
-  pred_at: u32 = hash_at + EX_HASH
+  parent_at: u32 = hash_at + EX_HASH
+  pred_at: u32 = parent_at + EX_STATES * u32(2)
   tj_index_at: u32 = pred_at + EX_PREDS * EX_SETW
   tj_low_at: u32 = tj_index_at + EX_STATES
   tj_on_at: u32 = tj_low_at + EX_STATES
@@ -914,6 +916,7 @@ exp_layout: (): Exp {
     sedge_at: sedge_at,
     edges_at: edges_at,
     hash_at: hash_at,
+    parent_at: parent_at,
     pred_at: pred_at,
     tj_index_at: tj_index_at,
     tj_low_at: tj_low_at,
@@ -1080,6 +1083,20 @@ probe_set_state: (lw: Lower, w: [*]u32, sx: []u32, pr: Probe, ex: Exp, xw: [*]u3
   }
 }
 
+// Initialization and safety predicates have no step argument in the source.
+// An unenumerable payload still allows these fields of the probe to be read.
+probe_state_outputs: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u64): Bool {
+  start: u32 = param_leaf_start(sx, pr.step_p)
+  pr.nsteps == DOMAIN_INFINITE ? {
+    j: u32 = 0
+    while j < type_leaves(sx, pr.step_t) {
+      probe_set_leaf(lw, w, leaf_index_at(sx, start + j), u64(0))
+      j = j + u32(1)
+    }
+    probe_eval(lw, w, b)
+  } | { set_param_value(lw, w, sx, dom, pr.step_t, start, u64(0)) && probe_eval(lw, w, b) }
+}
+
 // step_variant_of: the variant index of the k-th step value (the
 // enumeration order of set_param_value: variants in order, each payload's
 // values in order).
@@ -1121,25 +1138,22 @@ explore_graph: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u
     xw[ex.pred_at + k] = u32(0)
     k = k + u32(1)
   }
-  (pr.nsteps == DOMAIN_INFINITE || pr.nsteps > u64(cases)) ? { reason = XR_STEPS } | { }
-  // The initial state: every leaf zero, the probe's init fields read.
-  reason == u32(0) ? {
-    li: u32 = 0
-    while li < syn_leaves(sx) {
-      probe_set_leaf(lw, w, li, u64(0))
-      li = li + u32(1)
+  // Read initialization before applying the bound on legal action enumeration.
+  li: u32 = 0
+  while li < syn_leaves(sx) {
+    probe_set_leaf(lw, w, li, u64(0))
+    li = li + u32(1)
+  }
+  !probe_state_outputs(lw, w, b, sx, pr, dom) ? { reason = XR_EVAL } | {
+    sv_set(ex, xw, u32(0), u32(0), probe_out(lw, w, b, pr.off_init))
+    j: u32 = 0
+    while j < pr.data_leaves {
+      sv_set(ex, xw, u32(0), u32(1) + j, probe_out(lw, w, b, pr.off_idata + j))
+      j = j + u32(1)
     }
-    assigned: Bool = set_param_value(lw, w, sx, dom, pr.step_t, param_leaf_start(sx, pr.step_p), u64(0))
-    (!assigned || !probe_eval(lw, w, b)) ? { reason = XR_EVAL } | {
-      sv_set(ex, xw, u32(0), u32(0), probe_out(lw, w, b, pr.off_init))
-      j: u32 = 0
-      while j < pr.data_leaves {
-        sv_set(ex, xw, u32(0), u32(1) + j, probe_out(lw, w, b, pr.off_idata + j))
-        j = j + u32(1)
-      }
-      first: u32 = add_state(ex, xw, nleaves)
-    }
-  } | { }
+    first: u32 = add_state(ex, xw, nleaves)
+    (pr.nsteps == DOMAIN_INFINITE || pr.nsteps > u64(cases)) ? { reason = XR_STEPS } | { }
+  }
   at: u32 = 0
   while at < xst(ex, xw, XS_NSTATES) && reason == u32(0) {
     // A state's edges are appended while it is processed, so its range
@@ -1168,6 +1182,10 @@ explore_graph: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u
               j = j + u32(1)
             }
             tgt: u32 = add_state(ex, xw, nleaves)
+            tgt == n ? {
+              xw[ex.parent_at + tgt * u32(2)] = at
+              xw[ex.parent_at + tgt * u32(2) + u32(1)] = u32_trunc_u64(ks)
+            } | { }
             xst(ex, xw, XS_NSTATES) > cases ? { reason = XR_STATES } | {
               ne: u32 = xst(ex, xw, XS_NEDGES)
               ne >= EX_EDGES ? { reason = XR_STATES } | {
@@ -1799,9 +1817,27 @@ explore_lowered: (le: Lem, ew: [*]u32, sx: []u32, lw: Lower, w: [*]u32, b: [*]u3
           nq = nq + (rl_item(rx, raw, llist, k * u32(2)) == NONE ? { u32(1) } | { u32(2) })
           k = k + u32(1)
         }
-        reason = explore_graph(lw, w, b, sx, pr, span(&dom), ex, xw, cases, nq + ncand)
+        reason = nq + ncand > EX_PREDS ? { XR_SHAPE } | { explore_graph(lw, w, b, sx, pr, span(&dom), ex, xw, cases, nq + ncand) }
         (reason == u32(0) && trace_env()) ? { dump_graph(le, ew, sx, pr, ex, xw, rx, raw, pi) } | { }
-        reason == u32(0) ? { explore_rows(le, ew, sx, pr, span(&dom), ex, xw, rx, raw, pi, cases, ncand) } | { }
+        complete: Bool = reason == u32(0)
+        // Read the predicates on discovered states of a budget-limited graph.
+        // Such a prefix can supply paths only. Liveness still needs closure.
+        usable: Bool = complete
+        (reason == XR_STATES || reason == XR_STEPS) && xst(ex, xw, XS_NSTATES) > u32(0) ? {
+          usable = true
+          at: u32 = 0
+          while at < xst(ex, xw, XS_NSTATES) && usable {
+            probe_set_state(lw, w, sx, pr, ex, xw, at)
+            usable = probe_state_outputs(lw, w, b, sx, pr, span(&dom))
+            q: u32 = nq
+            while q < nq + ncand && usable {
+              set_pred_bit(ex, xw, q, at, probe_out(lw, w, b, pr.off_q + q) == u64(1))
+              q = q + u32(1)
+            }
+            at = at + u32(1)
+          }
+        } | { }
+        usable ? { explore_rows(le, ew, lw, w, b, sx, pr, span(&dom), ex, xw, rx, raw, pi, complete) } | { }
       }
     }
   }
@@ -1884,9 +1920,57 @@ dump_graph: (le: Lem, ew: [*]u32, sx: []u32, pr: Probe, ex: Exp, xw: [*]u32, rx:
   }
 }
 
+// Re-evaluate the source probe along the BFS predecessor chain. queue_at holds
+// the path in reverse order and is free until the liveness pass.
+replay_violation: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, xw: [*]u32, target: u32, q: u32): u32 {
+  at: u32 = target
+  depth: u32 = 0
+  valid: Bool = q < EX_PREDS
+  while at != u32(0) && valid {
+    parent: u32 = xw[ex.parent_at + at * u32(2)]
+    valid = parent < at
+    xw[ex.queue_at + depth] = at
+    depth = depth + u32(1)
+    at = parent
+  }
+  li: u32 = 0
+  while li < syn_leaves(sx) {
+    probe_set_leaf(lw, w, li, u64(0))
+    li = li + u32(1)
+  }
+  start: u32 = param_leaf_start(sx, pr.step_p)
+  valid = valid && probe_state_outputs(lw, w, b, sx, pr, dom)
+  valid = valid && probe_out(lw, w, b, pr.off_init) == sv_get(ex, xw, at, u32(0))
+  j: u32 = 0
+  while j < pr.data_leaves && valid {
+    valid = probe_out(lw, w, b, pr.off_idata + j) == sv_get(ex, xw, at, j + u32(1))
+    j = j + u32(1)
+  }
+  remaining: u32 = depth
+  while remaining > u32(0) && valid {
+    remaining = remaining - u32(1)
+    dst: u32 = xw[ex.queue_at + remaining]
+    action: u64 = u64(xw[ex.parent_at + dst * u32(2) + u32(1)])
+    probe_set_state(lw, w, sx, pr, ex, xw, at)
+    valid = action < pr.nsteps && set_param_value(lw, w, sx, dom, pr.step_t, start, action) && probe_eval(lw, w, b)
+    valid = valid && probe_out(lw, w, b, pr.off_legal) == u64(1) && probe_out(lw, w, b, pr.off_nxt) == sv_get(ex, xw, dst, u32(0))
+    j = u32(0)
+    while j < pr.data_leaves && valid {
+      valid = probe_out(lw, w, b, pr.off_data + j) == sv_get(ex, xw, dst, j + u32(1))
+      j = j + u32(1)
+    }
+    at = dst
+  }
+  valid ? {
+    probe_set_state(lw, w, sx, pr, ex, xw, at)
+    valid = probe_state_outputs(lw, w, b, sx, pr, dom) && probe_out(lw, w, b, pr.off_q + q) == u64(0)
+  } | { }
+  valid ? { depth } | { NONE }
+}
+
 // explore_rows writes the verdicts over an explored graph: the pending
 // candidates, then the liveness entries.
-explore_rows: (le: Lem, ew: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, xw: [*]u32, rx: []u32, raw: Raw, pi: u32, cases: u32, ncand: u32): () {
+explore_rows: (le: Lem, ew: [*]u32, lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, xw: [*]u32, rx: []u32, raw: Raw, pi: u32, complete: Bool): () {
   nstates: u32 = xst(ex, xw, XS_NSTATES)
   nlive: u32 = rproto_word(rx, raw, pi, u32(12))
   llist: u32 = rproto_word(rx, raw, pi, u32(13))
@@ -1912,32 +1996,51 @@ explore_rows: (le: Lem, ew: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, 
         }
         prior: u32 = row_detail(le, ew, ri)
         failing == NONE ? {
-          sb_begin(le, ew)
-          ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x73646C6F68203A74), u32(16))  // invariant: holds on all 
-          ap_lits(le, ew, u64(0x206C6C61206E6F20), u64(0x0), u32(8))
-          sb_dec(le, ew, u64(nstates))
-          ap_lits(le, ew, u64(0x6261686361657220), u64(0x657461747320656C), u32(16))  //  reachable states (
-          ap_lits(le, ew, u64(0x282073), u64(0x0), u32(3))
-          sb_str(le, ew, prior)
-          sb_byte(le, ew, u32(41))
-          set_row(le, ew, ri, ROW_DECIDED, sb_end(le, ew))
+          complete ? {
+            sb_begin(le, ew)
+            ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x73646C6F68203A74), u32(16))  // invariant: holds on all
+            ap_lits(le, ew, u64(0x206C6C61206E6F20), u64(0x0), u32(8))
+            sb_dec(le, ew, u64(nstates))
+            ap_lits(le, ew, u64(0x6261686361657220), u64(0x657461747320656C), u32(16))  //  reachable states (
+            ap_lits(le, ew, u64(0x282073), u64(0x0), u32(3))
+            sb_str(le, ew, prior)
+            sb_byte(le, ew, u32(41))
+            set_row(le, ew, ri, ROW_DECIDED, sb_end(le, ew))
+          } | { }
         } | {
-          desc: u32 = describe_state(le, ew, rx, raw, sx, pi, pr, ex, xw, failing)
-          sb_begin(le, ew)
-          ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x20736C6961662074), u32(16))  // invariant fails at the reachable state 
-          ap_lits(le, ew, u64(0x7220656874207461), u64(0x656C626168636165), u32(16))
-          ap_lits(le, ew, u64(0x20657461747320), u64(0x0), u32(7))
-          sb_str(le, ew, desc)
-          ap_lits(le, ew, u64(0x2820), u64(0x0), u32(2))  //  (
-          sb_str(le, ew, prior)
-          sb_byte(le, ew, u32(41))
-          set_row(le, ew, ri, ROW_REFUTED, sb_end(le, ew))
+          depth: u32 = replay_violation(lw, w, b, sx, pr, dom, ex, xw, failing, q)
+          depth == NONE ? {
+            set_row(le, ew, ri, ROW_OPEN, prior)
+          } | {
+            desc: u32 = describe_state(le, ew, rx, raw, sx, pi, pr, ex, xw, failing)
+            sb_begin(le, ew)
+            ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x20736C6961662074), u32(16))  // invariant fails at the reachable state
+            ap_lits(le, ew, u64(0x7220656874207461), u64(0x656C626168636165), u32(16))
+            ap_lits(le, ew, u64(0x20657461747320), u64(0x0), u32(7))
+            sb_str(le, ew, desc)
+            ap_lits(le, ew, u64(0x2820), u64(0x0), u32(2))  //  (
+            sb_str(le, ew, prior)
+            sb_byte(le, ew, u32(41))
+            // The zero-based step ranks include each action's payload.
+            ap_lits(le, ew, u64(0x79616c706572203b), u64(0x6f69746361206465), u32(16))
+            ap_lits(le, ew, u64(0x20736b6e6172206e), u64(0x5b), u32(9))
+            while depth > u32(0) {
+              depth = depth - u32(1)
+              node: u32 = xw[ex.queue_at + depth]
+              sb_dec(le, ew, u64(xw[ex.parent_at + node * u32(2) + u32(1)]))
+              depth > u32(0) ? { sb_byte(le, ew, u32(32)) } | { }
+            }
+            sb_byte(le, ew, u32(93))
+            set_row(le, ew, ri, ROW_REFUTED, sb_end(le, ew))
+          }
         }
-        // The obligation rows no longer count on their own.
-        bi: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x657361625F5F), u64(0x0), u32(6))))
-        si: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x706574735F5F), u64(0x0), u32(6))))
-        (bi != NONE && row_flags(le, ew, bi) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, bi, ROW_DROPPED, row_detail(le, ew, bi)) } | { }
-        (si != NONE && row_flags(le, ew, si) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, si, ROW_DROPPED, row_detail(le, ew, si)) } | { }
+        row_kind(le, ew, ri) != ROW_OPEN ? {
+          // The obligation rows no longer count on their own.
+          bi: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x657361625F5F), u64(0x0), u32(6))))
+          si: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x706574735F5F), u64(0x0), u32(6))))
+          (bi != NONE && row_flags(le, ew, bi) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, bi, ROW_DROPPED, row_detail(le, ew, bi)) } | { }
+          (si != NONE && row_flags(le, ew, si) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, si, ROW_DROPPED, row_detail(le, ew, si)) } | { }
+        } | { }
       } | { }
       q = q + u32(1)
     } | { }
@@ -1949,7 +2052,7 @@ explore_rows: (le: Lem, ew: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, 
   fair: Fair = Fair { weak: masks[u32(0)], strong: masks[u32(1)] }
   q = u32(0)
   k = u32(0)
-  while k < nlive {
+  while complete && k < nlive {
     has_from: Bool = rl_item(rx, raw, llist, k * u32(2)) != NONE
     q_from: u32 = has_from ? { q } | { NONE }
     q_to: u32 = has_from ? { q + u32(1) } | { q }

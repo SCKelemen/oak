@@ -1,0 +1,14 @@
+// A binding of `()` has no storage on a compiled lane
+// (docs/spec/90-backend.md section 5b). The interpreter binds the unit
+// value; a compilation that generates code refuses the binding before C
+// emission.
+total: i32 = 0
+
+note: (): () {
+  total = total + 1
+}
+
+main: (): i32 {
+  done := note()
+  total
+}

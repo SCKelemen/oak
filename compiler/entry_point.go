@@ -19,6 +19,7 @@ package compiler
 // checking and before any backend runs.
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,82 @@ func (comp Compilation) checkEntryPoint(tree *SyntaxTree, source *ast.Program, t
 		check.missing(source)
 	}
 	return comp.gate("entry", check.diagnostics, tree.Modules)
+}
+
+// entryPointFirst gives the entry-point check the first word on the one
+// declaration that it and a restriction of the compiled lanes both refuse:
+// a variable of type `()` that takes the name main, which is how
+// `main: () { ... }` begins. The check says what the author meant
+// (OAK-C0201, "main is a variable here", with the spelling of the
+// function); the restriction on a binding of `()` (OAK-C0302,
+// docs/spec/90-backend.md §5b) says only that the variable has no storage.
+// The type check runs first and its rejection would hide the entry point's,
+// so the rejection passes through here.
+//
+// A rejection by the values phase that consists of that one refusal becomes
+// the entry point's. One that holds other restrictions as well keeps them
+// and loses that refusal: the entry-point check reports the declaration
+// when they are gone. Every other rejection is returned as it is, and so is
+// this one where no entry-point check reports the variable: a compilation
+// that links no executable of its own (`oak vet`, emitted C, an object), a
+// named entry function, the declaration of another package. The binding is
+// therefore refused by one check or the other in every compilation held to
+// the code generator. A diagnostic sink has seen the refusal by then, as it
+// sees what every gate sees.
+func (comp Compilation) entryPointFirst(rejection error, tree *SyntaxTree, source *ast.Program) error {
+	var values *DiagnosticError
+	if !errors.As(rejection, &values) || values.Phase != valueTypesPhase {
+		return rejection
+	}
+	variable := comp.entryVariable(tree)
+	if variable == nil {
+		return rejection
+	}
+	// The checker reports the binding at its name, as this does.
+	at := diagnostic.NewDiagnosticFromNodeWithCode(variable.Name, "compiler", CodeEntryPointMissing, "")
+	var others []*diagnostic.Diagnostic
+	for _, d := range values.Diagnostics {
+		if d != nil && d.Code == typechecker.CodeUnitBinding && d.Range == at.Range && d.File == at.File && d.Package == at.Package {
+			continue
+		}
+		others = append(others, d)
+	}
+	switch {
+	case len(others) == len(values.Diagnostics):
+		return rejection
+	case len(others) != 0:
+		return &DiagnosticError{Phase: values.Phase, Diagnostics: others}
+	}
+	check := entryCheck{comp: comp, tree: tree, code: comp.entryPoint()}
+	check.missing(source)
+	if err := comp.gate("entry", check.diagnostics, tree.Modules); err != nil {
+		return err
+	}
+	return rejection
+}
+
+// entryVariable finds the root package's top-level variable named main
+// when the entry-point check of this compilation reports it: the build
+// links an executable that starts at main, and no function has the name.
+// The root package is the one whose declarations keep their source names
+// (entryFunction).
+func (comp Compilation) entryVariable(tree *SyntaxTree) *ast.VariableDeclaration {
+	if tree == nil || tree.Root == nil || tree.EntryFunction != "" {
+		return nil
+	}
+	if code := comp.entryPoint(); code == entryNone || code == entryWrapperCompiled {
+		return nil
+	}
+	if entryFunction(tree.Root, "main") != nil {
+		return nil
+	}
+	var variable *ast.VariableDeclaration
+	for _, statement := range tree.Root.Statements {
+		if decl, ok := statement.(*ast.VariableDeclaration); ok && decl.Name != nil && decl.Name.Value == "main" {
+			variable = decl
+		}
+	}
+	return variable
 }
 
 // entryFunction finds a top-level function without a receiver, as the

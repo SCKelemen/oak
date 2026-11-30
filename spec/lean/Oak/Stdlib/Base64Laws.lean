@@ -191,20 +191,19 @@ theorem encSize_lt (n : Nat) (pad : Bool) (hn : n ≤ 3221225469) : encSize n pa
   unfold encSize
   split <;> (try split) <;> omega
 
-theorem encoded_size_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 3221225469) :
+theorem encoded_size_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ (if pad then 3221225469 else 3221225471)) :
     base64_encoded_size n.toUInt32 pad fuel = some (.Ok (encSize n pad).toUInt32) := by
+  have hraw : n ≤ 3221225471 := by cases pad <;> simp_all <;> omega
   have hn' : (n.toUInt32).toNat = n := toUInt32_toNat_of_lt _ (by omega)
-  have hnot : decide (n.toUInt32 > (3221225469 : UInt32)) = false := by
+  have hnot : decide (n.toUInt32 > (if pad then 3221225469 else 3221225471 : UInt32)) = false := by
     apply decide_eq_false
-    intro h
-    have := UInt32.lt_iff_toNat_lt.mp h
-    rw [hn', show (3221225469 : UInt32).toNat = 3221225469 by decide] at this
-    omega
+    cases pad <;> simp_all [UInt32.lt_iff_toNat_lt] <;> omega
   have hgroups : (n.toUInt32 / 3).toNat = n / 3 := by
     rw [UInt32.toNat_div, hn', show (3 : UInt32).toNat = 3 by decide]
   have hrest : (n.toUInt32 % 3).toNat = n % 3 := by
     rw [UInt32.toNat_mod, hn', show (3 : UInt32).toNat = 3 by decide]
-  have hsize := encSize_lt n pad hn
+  have hsize : encSize n pad < 2 ^ 32 := by
+    unfold encSize; cases pad <;> simp_all <;> split <;> omega
   unfold base64_encoded_size
   simp only [hnot, Bool.false_eq_true, ↓reduceIte, Option.pure_def, Option.some.injEq,
     Result_u32_EncodingError.Ok.injEq]
@@ -223,7 +222,7 @@ theorem encoded_size_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 322122
       rw [beq_eq_false_iff_ne]; intro h
       have := congrArg UInt32.toNat h; rw [hrest, show (0 : UInt32).toNat = 0 by decide] at this; exact h0 this
     simp only [hb, Bool.false_eq_true, ↓reduceIte, if_neg h0]
-    cases pad
+    cases pad <;> simp only [↓reduceIte, Bool.false_eq_true] at hn
     · simp only [Bool.false_eq_true, ↓reduceIte]
       rw [UInt32.toNat_add, UInt32.toNat_mul, hgroups, show (4 : UInt32).toNat = 4 by decide, UInt32.toNat_add,
         hrest, show (1 : UInt32).toNat = 1 by decide]
@@ -233,6 +232,21 @@ theorem encoded_size_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 322122
       rw [UInt32.toNat_add, UInt32.toNat_mul, hgroups, show (4 : UInt32).toNat = 4 by decide]
       rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
       omega
+
+/-- On every u32 input, sizing succeeds exactly when the requested output fits. -/
+theorem base64_size_exact (length : UInt32) (pad : Bool) (fuel : Nat) :
+    base64_encoded_size length pad fuel = some (if encSize length.toNat pad < 2 ^ 32
+      then .Ok (encSize length.toNat pad).toUInt32 else .Err .SizeOverflow) := by
+  have fits : encSize length.toNat pad < 2 ^ 32 ↔
+      length.toNat ≤ (if pad then 3221225469 else 3221225471) := by
+    unfold encSize
+    cases pad <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> omega
+  by_cases h : encSize length.toNat pad < 2 ^ 32
+  · rw [if_pos h]
+    simpa using encoded_size_spec length.toNat pad fuel (fits.mp h)
+  · rw [if_neg h]
+    have over := mt fits.mpr h
+    cases pad <;> simp_all [base64_encoded_size, UInt32.lt_iff_toNat_lt]
 
 /-- A read past the end of a source is the default. -/
 theorem getD_past (src : Array UInt8) (k : Nat) (h : src.size ≤ k) : src.getD k 0 = 0 := by
@@ -285,7 +299,7 @@ theorem b64_encode_spec (src dst : Array UInt8) (url pad : Bool) (fuel : Nat)
   have hout1' : out1 = (4 * g).toUInt32 := by
     apply UInt32.toNat.inj; rw [hout1, toUInt32_toNat_of_lt _ (by omega)]
   unfold base64_encode
-  rw [encoded_size_spec src.size pad fuel hsrc]
+  rw [encoded_size_spec src.size pad fuel (by cases pad <;> simp_all <;> omega)]
   simp only [Option.pure_def, Option.bind_some, hfits, Bool.false_eq_true, ↓reduceIte, hsym, hloop,
     Option.bind_eq_bind]
   -- the tail
@@ -653,20 +667,21 @@ def AllSymbols (enc values : Array UInt8) (body : Nat) : Prop :=
 theorem or_lt64 {a b : Nat} (ha : a < 64) (hb : b < 64) : a ||| b < 64 :=
   Nat.or_lt_two_pow (n := 6) ha hb
 
-theorem b64_scan_loop1 (enc values : Array UInt8) (body : UInt32) (hsize : body.toNat + 4 < 2 ^ 32)
+theorem b64_scan_loop1 (enc values : Array UInt8) (body : UInt32)
     (hv : AllSymbols enc values body.toNat) (fuel : Nat) :
-    ∀ (acc i : UInt32), acc.toNat < 64 → i.toNat ≤ body.toNat → body.toNat - i.toNat < fuel →
-      ∃ acc' i', base64_scan.loop1 enc body values acc i fuel = some (acc', i') ∧
+    ∀ (acc i : UInt32), i.toNat % 4 = 0 → acc.toNat < 64 → i.toNat ≤ body.toNat → body.toNat - i.toNat < fuel →
+      ∃ acc' i', base64_scan.loop1 enc values acc i (body &&& ~~~3) fuel = some (acc', i') ∧
         acc'.toNat < 64 ∧ i'.toNat ≤ body.toNat := by
+  have := body.toNat_lt
   induction fuel with
-  | zero => intro acc i _ _ hf; omega
+  | zero => intro acc i halign _ _ hf; omega
   | succ fuel ih =>
-    intro acc i hacc hi hf
+    intro acc i halign hacc hi hf
     unfold base64_scan.loop1
-    have hi4 : (i + 4).toNat = i.toNat + 4 := uadd i 4 4 (by decide) (by omega)
     by_cases hle : i.toNat + 4 ≤ body.toNat
-    · have hc : decide (i + 4 ≤ body) = true := by
-        apply decide_eq_true; rw [UInt32.le_iff_toNat_le, hi4]; exact hle
+    · have hc : decide (i < (body &&& ~~~3)) = true := by
+        apply decide_eq_true; rw [four_byte_group_fits halign]; omega
+      have hi4 : (i + 4).toNat = i.toNat + 4 := uadd i 4 4 (by decide) (by omega)
       simp only [hc, ↓reduceIte]
       have hi1 : (i + 1).toNat = i.toNat + 1 := uadd i 1 1 (by decide) (by omega)
       have hi2 : (i + 2).toNat = i.toNat + 2 := uadd i 2 2 (by decide) (by omega)
@@ -676,18 +691,19 @@ theorem b64_scan_loop1 (enc values : Array UInt8) (body : UInt32) (hsize : body.
       have v2 := hv (i.toNat + 2) (by omega)
       have v3 := hv (i.toNat + 3) (by omega)
       rw [← hi1] at v1; rw [← hi2] at v2; rw [← hi3] at v3
-      apply ih _ (i + 4) _ (by rw [hi4]; exact hle) (by omega)
+      apply ih _ (i + 4) (by rw [hi4]; omega) _ (by rw [hi4]; exact hle) (by omega)
       simp only [UInt32.toNat_or, UInt8.toNat_toUInt32]
       exact or_lt64 (or_lt64 (or_lt64 (or_lt64 hacc v0) v1) v2) v3
-    · have hc : decide (i + 4 ≤ body) = false := by
-        apply decide_eq_false; rw [UInt32.le_iff_toNat_le, hi4]; exact hle
+    · have hc : decide (i < (body &&& ~~~3)) = false := by
+        apply decide_eq_false; rw [four_byte_group_fits halign]; omega
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl, hacc, hi⟩
 
-theorem b64_scan_loop2 (enc values : Array UInt8) (body : UInt32) (hsize : body.toNat + 4 < 2 ^ 32)
+theorem b64_scan_loop2 (enc values : Array UInt8) (body : UInt32)
     (hv : AllSymbols enc values body.toNat) (fuel : Nat) :
     ∀ (acc i : UInt32), acc.toNat < 64 → i.toNat ≤ body.toNat → body.toNat - i.toNat < fuel →
       ∃ acc' i', base64_scan.loop2 enc body values acc i fuel = some (acc', i') ∧ acc'.toNat < 64 := by
+  have := body.toNat_lt
   induction fuel with
   | zero => intro acc i _ _ hf; omega
   | succ fuel ih =>
@@ -707,11 +723,11 @@ theorem b64_scan_loop2 (enc values : Array UInt8) (body : UInt32) (hsize : body.
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl, hacc⟩
 
-theorem b64_scan_spec (enc : Array UInt8) (url : Bool) (body : UInt32) (hsize : body.toNat + 4 < 2 ^ 32)
+theorem b64_scan_spec (enc : Array UInt8) (url : Bool) (body : UInt32)
     (hv : AllSymbols enc (b64values url) body.toNat) (fuel : Nat) (hf : body.toNat < fuel) :
     ∃ acc, base64_scan enc body url fuel = some acc ∧ acc.toNat < 64 := by
-  obtain ⟨acc1, i1, h1, hacc1, hi1⟩ := b64_scan_loop1 enc (b64values url) body hsize hv fuel 0 0 (by decide) (by simp) (by simp; omega)
-  obtain ⟨acc2, i2, h2, hacc2⟩ := b64_scan_loop2 enc (b64values url) body hsize hv fuel acc1 i1 hacc1 hi1 (by omega)
+  obtain ⟨acc1, i1, h1, hacc1, hi1⟩ := b64_scan_loop1 enc (b64values url) body hv fuel 0 0 (by decide) (by decide) (by simp) (by simp; omega)
+  obtain ⟨acc2, i2, h2, hacc2⟩ := b64_scan_loop2 enc (b64values url) body hv fuel acc1 i1 hacc1 hi1 (by omega)
   refine ⟨acc2, ?_, hacc2⟩
   unfold base64_scan
   have : (if url then BASE64_URL_VALUES else BASE64_STD_VALUES) = b64values url := rfl
@@ -738,9 +754,8 @@ theorem decoded_size_spec (src enc : Array UInt8) (url pad : Bool) (he : Encoded
   have hcount : symCount src.size < 2 ^ 32 := by omega
   have hcount' : ((symCount src.size).toUInt32).toNat = symCount src.size := toUInt32_toNat_of_lt _ hcount
   have hcount_le : symCount src.size ≤ 4 * (src.size / 3) + 4 := by rw [symCount_eq]; split <;> omega
-  have hcount4 : symCount src.size + 4 < 2 ^ 32 := by omega
   have hfuel : symCount src.size < fuel := by omega
-  obtain ⟨acc, hscan, hacc⟩ := b64_scan_spec enc url (symCount src.size).toUInt32 (by simpa [hcount'] using hcount4)
+  obtain ⟨acc, hscan, hacc⟩ := b64_scan_spec enc url (symCount src.size).toUInt32
     (by rw [hcount']; exact encoded_symbols_valid src enc url pad he) fuel (by simpa [hcount'] using hfuel)
   have hnot : decide (acc ≥ (64 : UInt32)) = false := by
     apply decide_eq_false; intro h
@@ -851,22 +866,23 @@ def decByte3 (enc values : Array UInt8) (k : Nat) : UInt8 :=
   else (decWord enc values (k / 3)).toUInt8
 
 theorem b64_decode_loop (enc values : Array UInt8) (g : Nat) (body : UInt32) (hbody : body.toNat / 4 = g)
-    (hsmall : body.toNat + 4 < 2 ^ 32) (fuel : Nat) :
+    (fuel : Nat) :
     ∀ (dst : Array UInt8) (i out : UInt32),
       3 * g ≤ dst.size → dst.size < 2 ^ 32 → i.toNat ≤ 4 * g → i.toNat % 4 = 0 → out.toNat = 3 * (i.toNat / 4) →
       g - i.toNat / 4 < fuel →
-      ∃ dst' i' out', base64_decode.loop1 dst enc values body i out fuel = some (dst', i', out') ∧
+      ∃ dst' i' out', base64_decode.loop1 dst enc values i out (body &&& ~~~3) fuel = some (dst', i', out') ∧
         dst'.size = dst.size ∧ i'.toNat = 4 * g ∧ out'.toNat = 3 * g ∧
         ∀ k, dst'.getD k 0 = if out.toNat ≤ k ∧ k < 3 * g then decByte3 enc values k else dst.getD k 0 := by
+  have := body.toNat_lt
   induction fuel with
   | zero => intro dst i out _ _ _ _ _ hf; omega
   | succ fuel ih =>
     intro dst i out hdst hsmall' hi hi4 hout hf
     unfold base64_decode.loop1
-    have hi4' : (i + 4).toNat = i.toNat + 4 := uadd i 4 4 (by decide) (by omega)
     by_cases hlt : i.toNat / 4 < g
-    · have hc : decide (i + 4 ≤ body) = true := by
-        apply decide_eq_true; rw [UInt32.le_iff_toNat_le, hi4']; omega
+    · have hc : decide (i < (body &&& ~~~3)) = true := by
+        apply decide_eq_true; rw [four_byte_group_fits hi4]; omega
+      have hi4' : (i + 4).toNat = i.toNat + 4 := uadd i 4 4 (by decide) (by omega)
       simp only [hc, ↓reduceIte]
       have hi1 : (i + 1).toNat = i.toNat + 1 := uadd i 1 1 (by decide) (by omega)
       have hi2 : (i + 2).toNat = i.toNat + 2 := uadd i 2 2 (by decide) (by omega)
@@ -916,8 +932,8 @@ theorem b64_decode_loop (enc values : Array UInt8) (g : Nat) (body : UInt32) (hb
             by_cases h0 : out.toNat = k
             · rw [if_pos h0, if_pos (by omega), Option.getD_some, if_pos ⟨by omega, by omega⟩, hkj 0 (by omega) h0.symm]; rfl
             · rw [if_neg h0, ← Array.getD_eq_getD_getElem?, if_neg (by omega)]
-    · have hc : decide (i + 4 ≤ body) = false := by
-        apply decide_eq_false; rw [UInt32.le_iff_toNat_le, hi4']; omega
+    · have hc : decide (i < (body &&& ~~~3)) = false := by
+        apply decide_eq_false; rw [four_byte_group_fits hi4]; omega
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       refine ⟨dst, i, out, rfl, rfl, by omega, by rw [hout]; omega, ?_⟩
       intro k
@@ -1004,7 +1020,7 @@ theorem base64_decode_encoded (src enc dst : Array UInt8) (url pad : Bool) (fuel
   have hvalues : (if url then BASE64_URL_VALUES else BASE64_STD_VALUES) = b64values url := rfl
   obtain ⟨dst1, i1, out1, hloop, hsize1, hi1, hout1, hget1⟩ :=
     b64_decode_loop enc (b64values url) g (symCount src.size).toUInt32 (by rw [hcount, symCount_eq]; split <;> omega)
-      (by rw [hcount]; omega) fuel dst 0 0 (by omega) hdst_small (by simp) (by simp) (by simp) (by simp; omega)
+      fuel dst 0 0 (by omega) hdst_small (by simp) (by simp) (by simp) (by simp; omega)
   have hrest : ((symCount src.size).toUInt32 - i1).toNat = symCount src.size - 4 * g := by
     rw [UInt32.toNat_sub_of_le, hcount, hi1]
     rw [UInt32.le_iff_toNat_le, hcount, hi1]; rw [symCount_eq]; split <;> omega

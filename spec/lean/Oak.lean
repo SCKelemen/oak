@@ -188,6 +188,8 @@ import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
 import Oak.Stdlib.CrdtDotsMutatorRefinement
 import Oak.Stdlib.CrdtDotsAssignRefinement
+import Oak.Stdlib.CrdtWrapperRefinement
+import Oak.Stdlib.CrdtMapCounterRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -287,6 +289,7 @@ import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
+import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
@@ -406,6 +409,8 @@ import Oak.SATHeapDown
 import Oak.SATHeapRebuild
 import Oak.SATReduceLocks
 import Oak.SATCompaction
+import Oak.SATSubsumption
+import Oak.SATSubsumptionScan
 import Oak.SATDeleteTrace
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
@@ -420,6 +425,8 @@ import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
 import Oak.SATLoadedReduction
+import Oak.SATRawModels
+import Oak.SATInsertAssignments
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
@@ -430,6 +437,7 @@ import Oak.CNFClauseTrace
 import Oak.CNFClauseCertificate
 import Oak.CNFFinalObligation
 import Oak.CNFTermRoot
+import Oak.ScalarTranslation
 import Oak.CNFBitwiseWordRoot
 import Oak.CNFReplayApply
 import Oak.CNFReplayMemo

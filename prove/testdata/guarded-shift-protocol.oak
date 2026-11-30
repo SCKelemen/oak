@@ -1,0 +1,11 @@
+Bits: protocol = {
+  data { bits: u8, copy: u8 }
+  init { bits: u8(1), copy: u8(1) }
+  initial Run
+  select(k: u8): Run -> Run when k < u8(8) then {
+    data.bits = u8(1) << k
+    data.copy = data.bits
+  }
+}
+consistent: theorem (s: BitsState, d: BitsData) { d.bits == d.copy }
+main: (): i32 = 0

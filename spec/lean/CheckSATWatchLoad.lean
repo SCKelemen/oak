@@ -1,4 +1,5 @@
 import Oak.SATLoadState
+import Oak.SATReadNormalization
 import Lean
 open Oak.SATPropagation Oak.SATPropagation.WatchLoad
 
@@ -65,11 +66,67 @@ private def chained : Option (List UInt32) := do
 
 example : chained = some [0,1,2,SAT_NONE,3,4,1,0,2,1,0,2,3,0,1,4,2,4,2,2,2,2,4] := by decide +kernel
 
+-- Use an actual admitted allocation and carry the seen table through three
+-- consecutive row reads. The conflicting polarity appears after a duplicate;
+-- the final row repeats one of the variables involved in that skip.
+set_option maxRecDepth 8192
+
+private def readLayout : SatLayout := (sat_layout 3 2 6 0 1).getD default
+private def readArena : Array UInt32 := Array.replicate readLayout.total.toNat 0
+private def duplicateInput : Array UInt32 := #[99,4,0,4,2,0,2,2]
+private def skippedInput : Array UInt32 := #[4,4,1,5,0]
+private def readOne (a words : Array UInt32) (at_ n fuel : UInt32) :=
+  (sat_read_clause readLayout a words at_ n fuel.toNat).getD (SAT_NONE,#[])
+private def dup := readOne readArena duplicateInput 1 7 8
+private def skipRow := readOne dup.2 skippedInput 0 5 6
+
+private theorem readPhysical : Layout readLayout readArena :=
+  allocated (vars:=3) (clauses:=2) (store:=6) (record:=0) (f:=1) readArena
+    (by decide +kernel) (by decide +kernel) (by simp [readArena])
+
+private theorem cleanStart : SeenClear readLayout readArena := by
+  intro v _
+  by_cases h : addr readLayout .seen v < readLayout.total.toNat <;>
+    simp [WatchLoad.get,readArena,Array.getD_eq_getD_getElem?,h]
+
+private theorem duplicateResult : Normalized readLayout dup.2 duplicateInput 1 7 dup.1 :=
+  read_normalized readPhysical cleanStart (by decide +kernel) (by decide +kernel :
+    sat_read_clause readLayout readArena duplicateInput 1 7 8=some dup) (.inl (by decide +kernel))
+
+private theorem skippedResult : Normalized readLayout skipRow.2 skippedInput 0 5 skipRow.1 := by
+  have sz : dup.2.size=readArena.size := by decide +kernel
+  exact read_normalized (readPhysical.of_size sz) duplicateResult.clear (by decide +kernel)
+    (by decide +kernel : sat_read_clause readLayout dup.2 skippedInput 0 5 6=some skipRow) (.inr (by decide +kernel))
+
+example (a : Oak.RupCheck.Assignment) : Oak.RupCheck.SatisfiesClause a
+    ((Oak.SATModel.rawClause dup.2 readLayout.learnt_at.toNat dup.1.toNat).map Oak.SATModel.literal) ↔
+    Oak.RupCheck.SatisfiesClause a ((Oak.SATModel.rawClause duplicateInput 1 7).map Oak.SATModel.literal) :=
+  duplicateResult.satisfies (by decide +kernel) a
+
+example : Complementary (Oak.SATModel.rawClause skippedInput 0 5) :=
+  skippedResult.skips.mp (by decide +kernel)
+
+example (a : Oak.RupCheck.Assignment) :
+    Oak.RupCheck.SatisfiesClause a ((Oak.SATModel.rawClause skippedInput 0 5).map Oak.SATModel.literal) :=
+  skippedResult.tautology (by decide +kernel) a
+
+example : (let after := readOne skipRow.2 #[5,1,5] 0 3 4
+    (dup.1, Oak.SATModel.rawClause dup.2 readLayout.learnt_at.toNat dup.1.toNat, skipRow.1,
+      after.1, Oak.SATModel.rawClause after.2 readLayout.learnt_at.toNat after.1.toNat,
+      (List.range 3).map (get readLayout after.2 .seen))) =
+    (3,[4,0,2],SAT_NONE,2,[5,1],[0,0,0]) := by decide +kernel
+
+-- Even a previously seen complementary pair cannot bypass a malformed
+-- variable later in the same row.
+example : (let bad := readOne readArena #[2,3,6] 0 3 4
+    (bad.1,get readLayout bad.2 .state 8)) = (SAT_NONE,SAT_MALFORMED) := by decide +kernel
+
 open Lean in
 run_cmd do
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained, ``nonmalformed_frame,
-      ``appended, ``Appended.represented, ``Appended.installed, ``LoaderState.admitted, ``LoaderState.insert] do
+      ``appended, ``Appended.represented, ``Appended.installed, ``LoaderState.admitted, ``LoaderState.insert,
+      ``read_normalized, ``Complementary.satisfies] do
     let axioms ← collectAxioms theoremName
     for a in axioms do
       unless allowed.contains a do throwError "{theoremName} depends on {a}"

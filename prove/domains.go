@@ -25,6 +25,9 @@ func newFiniteDomains(tc *typechecker.TypeChecker, env *object.Environment) *fin
 }
 
 func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
+	if typ == nil {
+		return 0, "the finite domain type does not resolve"
+	}
 	// A recursive product or sum is outside this enumerator.
 	var name string
 	switch t := typ.(type) {
@@ -55,17 +58,12 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 	case *typechecker.BoolType:
 		return 2, ""
 	case *typechecker.PrimitiveType:
-		var base int64
-		switch t.Name {
-		case "u8", "i8":
-			base = 256
-		case "u16", "i16":
-			base = 65536
-		default:
+		low, high, ok := enumerableInteger(t.Name)
+		if !ok {
 			return 0, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
 		}
 		if t.Refinement == "" {
-			return base, ""
+			return high - low + 1, ""
 		}
 		values, reason := d.values(typ)
 		if reason != "" {
@@ -155,17 +153,8 @@ func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 	case *typechecker.BoolType:
 		return []object.Object{evaluator.Bool(false), evaluator.Bool(true)}, ""
 	case *typechecker.PrimitiveType:
-		var low, high int64
-		switch t.Name {
-		case "u8":
-			high = 255
-		case "i8":
-			low, high = -128, 127
-		case "u16":
-			high = 65535
-		case "i16":
-			low, high = -32768, 32767
-		default:
+		low, high, ok := enumerableInteger(t.Name)
+		if !ok {
 			return nil, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
 		}
 		if t.Refinement == "" {
@@ -270,6 +259,77 @@ func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 		return values, ""
 	}
 	return nil, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
+}
+
+// valueAt decodes one action in the same source order used by values.
+// Only scalar refinements need a membership table. A product uses space
+// proportional to its fields even if its cardinality is in the billions.
+func (d *finiteDomains) valueAt(typ typechecker.Type, rank int64) (object.Object, string) {
+	size, why := d.size(typ)
+	if why != "" {
+		return nil, why
+	}
+	if rank < 0 || rank >= size {
+		return nil, fmt.Sprintf("rank %d outside domain of size %d", rank, size)
+	}
+	switch t := typ.(type) {
+	case *typechecker.UnitType:
+		return evaluator.NULL, ""
+	case *typechecker.BoolType:
+		return evaluator.Bool(rank == 1), ""
+	case *typechecker.PrimitiveType:
+		if t.Refinement != "" {
+			// size populated and checked this exact membership table.
+			return d.refined[t.Refinement][rank], ""
+		}
+		low, _, _ := enumerableInteger(t.Name)
+		return &object.Integer{Value: low + rank}, ""
+	case *typechecker.ADTType:
+		variants, _ := d.tc.ADTVariants(t.Name)
+		for _, variant := range variants {
+			n := int64(1)
+			if variant.Payload != nil {
+				n, _ = d.size(variant.Payload)
+			}
+			if rank < n {
+				v := &object.ADTValue{TypeName: t.Name, Variant: variant.Name}
+				if variant.Payload != nil {
+					v.Value, why = d.valueAt(variant.Payload, rank)
+				}
+				return v, why
+			}
+			rank -= n
+		}
+	case *typechecker.RecordType:
+		order, fields, _ := d.tc.RecordFields(t.Name)
+		v := &object.Record{Fields: make(map[string]object.Object, len(order)), Order: order}
+		for i := len(order) - 1; i >= 0; i-- {
+			field := order[i]
+			// The checked product is positive, so every factor is positive.
+			n, _ := d.size(fields[field])
+			v.Fields[field], why = d.valueAt(fields[field], rank%n)
+			if why != "" {
+				return nil, why
+			}
+			rank /= n
+		}
+		return v, ""
+	}
+	return nil, fmt.Sprintf("no value at rank %d for %s", rank, typ)
+}
+
+func enumerableInteger(name string) (int64, int64, bool) {
+	switch name {
+	case "u8":
+		return 0, math.MaxUint8, true
+	case "i8":
+		return math.MinInt8, math.MaxInt8, true
+	case "u16":
+		return 0, math.MaxUint16, true
+	case "i16":
+		return math.MinInt16, math.MaxInt16, true
+	}
+	return 0, 0, false
 }
 
 func integers(low, high int64) []object.Object {
