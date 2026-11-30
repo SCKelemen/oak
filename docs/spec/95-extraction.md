@@ -962,8 +962,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   1321 and FIPS 180-4 functions on every input; that a batch equals its
   single calls for every length (the induction over the batch loop is not
   written; differential and property tests cover it); `uuidsecure`, which
-  imports `crypto/drbg`, and `uuidsimd`, which uses the vector library, are
-  not extracted. The `bv_decide` steps
+  imports `crypto/drbg`, is not extracted, and of `uuidsimd` only the
+  vector kernel is (below). The `bv_decide` steps
   depend on that tactic's certificate-checking axioms (`#print axioms` lists
   them), as they did before this round.
 - `Oak/Stdlib/UuidTextLaws.lean`, `UuidFormsLaws.lean`,
@@ -1002,6 +1002,23 @@ the compiler compiles, up to the extractor and the compiler being correct:
   lengths below `2^32` (an Oak length is a `u32`; the extraction reads
   `Array.size` through `toUInt32`), and a destination of exactly sixteen
   bytes where the code accepts sixteen or more.
+- `Oak/Stdlib/UuidSimdLaws.lean`, over `UuidSimdExtracted.lean`: the
+  extraction of `uuidsimd`'s vector kernel `chunk`, of its lookup tables,
+  and of three drivers (`drive_chunk_a`, `_b`, `_c`, in
+  `compiler/lean_stdlib_extract_test.go`) that make the three calls of the
+  loop body with those tables; the vector operations are the lane-wise
+  model `Oak.Simd.Bytes16`. `chunk_eq` gives every lane of `chunk` for any
+  operands. `drive_chunk_a_eq`, `drive_chunk_b_eq`, `drive_chunk_c_eq`: for
+  every sixteen-byte value and either case the three vectors are
+  characters 0..15, 16..31 and 20..35 of `textOf upper x`, the text
+  `uuid_format` writes; `chunks_cover` and `kernel_is_scalar`: stored at
+  offsets 0, 16 and 20 they are that text byte for byte. Each lane is one
+  of three kinds (high digit, low digit, hyphen), decided over every byte
+  in the kernel (`lane_hi`, `lane_lo`, `lane_hy`). Not proved:
+  `uuidsimd_format` itself, whose loop stores through `simd.store_u8x16`
+  (outside the extracted subset) and is excluded; its loads, store offsets,
+  length checks and behavior on more than one value are covered by the
+  differential and property tests only.
 
 - `Oak/Stdlib/TestingPropertyLaws.lean` (over `TestingPropertyExtracted.lean`,
   the generators of `testing/property`; `110-testing.md`, "Generators"): for
