@@ -198,17 +198,20 @@ extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL(s
 
 `OAK_EXTERN_LABEL` spells the symbol as a string, after the target's
 `__USER_LABEL_PREFIX__` (`_` on Darwin, nothing on Linux and Wasm). The
-reason is what else is in the unit.
-The generated C includes the C library's headers for its own runtime
-(`<stdio.h>`, `<stdlib.h>`, `<string.h>` in every hosted unit, `<math.h>`
-where the program uses floats) and a target constant's header where the
-program names one (§2.11). Declared under the symbol's own name, a binding
-was held against whatever those headers declare: `printf` and `puts` were
-"conflicting types", `strlen` returning `c.UInt64` an "incompatible
-redeclaration" on Darwin and nothing on Linux, and a name a header defines
-as a macro was expanded inside the declaration. Under Oak's identifier the
-binding meets no declaration, on any target, and the label still binds the
-call to the one symbol. What follows from that:
+reason is what else is in the unit. The generated C includes the C
+library's headers for its own runtime (`<stdio.h>` in every hosted unit;
+`<stdlib.h>`, `<string.h>`, `<unistd.h>`, `<math.h>` and others where the
+program reaches the host boundary or uses floats, `90-backend.md` §2a) and
+a target constant's header where the program names one (§2.11), and the C
+compiler knows the standard library's functions by name. Declared under
+the symbol's own name, a binding was held against all of that: `printf`
+and `puts` were "conflicting types" beside `<stdio.h>`, `strlen` returning
+`c.UInt64` an "incompatible redeclaration of library function" where
+`size_t` is another type than `uint64_t` (Darwin) and nothing where it is
+the same (Linux), and a name a header defines as a function-like macro
+was expanded inside the declaration. Under Oak's identifier the binding
+meets no declaration, on any target, and the label still binds the call
+to the one symbol. What follows from that:
 
 - **Nothing checks the binding.** No header's declaration is compared with
   it. A mismatch between the binding and the true symbol is a

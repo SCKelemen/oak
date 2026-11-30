@@ -766,12 +766,15 @@ const externLabelPrelude = `/* extern bindings (docs/spec/92-ffi.md section 2.3)
 // asserts (docs/spec/92-ffi.md section 2.3): the binding's own signature
 // under an identifier of Oak's (externCallee), bound to the symbol by an
 // assembler label. The C library's headers are in scope in a hosted unit
-// (<stdio.h>, <stdlib.h>, <string.h>, <math.h> with floats, a target
-// constant's header), and a second declaration of `printf`, `puts` or
-// `strlen` under its own name is checked against the header's: a conflict
-// where the two spell a type differently, a macro expansion where the
-// header defines the name as one. Under Oak's identifier the declaration
-// meets none of that, and the label still binds the call to the one symbol.
+// (<stdio.h> always; <stdlib.h>, <string.h>, <unistd.h> and <math.h> where
+// the program reaches the host boundary or uses floats; a target
+// constant's header), and the C compiler knows the standard library's
+// functions by name. A second declaration of `printf`, `puts` or `strlen`
+// under its own name is checked against all of that: a conflict where the
+// two spell a type differently, a macro expansion where a header defines
+// the name as a function-like macro. Under Oak's identifier the
+// declaration meets none of it, and the label still binds the call to the
+// one symbol.
 // The identifier is the binding's, not the symbol's, so two bindings of one
 // symbol are two declarations that never meet each other either.
 //
