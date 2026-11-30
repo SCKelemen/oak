@@ -173,8 +173,9 @@ type Compilation struct {
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
 	// codegenChecks holds the program to what the code generator lowers
-	// (compiler/match_lowering.go, docs/spec/90-backend.md §5a): set by
-	// Lower, and by WithCodegenChecks for a check that generates nothing.
+	// (compiler/match_lowering.go, compiler/value_types.go,
+	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
+	// for a check that generates nothing.
 	codegenChecks bool
 	// checkerObserver is handed each type checker the check stage makes,
 	// before it checks anything. A rejection returns diagnostics and no
@@ -299,6 +300,13 @@ type SemanticModel struct {
 	// Optimizations records passed, missed, and analyzed candidates with their
 	// checked basis. It is output-only: no remark can authorize a transform.
 	Optimizations OptimizationReport
+	// TailGroups are the tail cycles of two or more functions that the
+	// discipline analysis accepted without a record, because the C backend
+	// merges each into one engine (discipline.Result.TrampolineGroups). The
+	// backend is given these and merges exactly these, so the analysis that
+	// decides what is recorded also decides what is lowered
+	// (docs/spec/85-discipline.md section 2).
+	TailGroups [][]string
 }
 
 // LoweredProgram is the executable-oriented AST plus its semantic model.
@@ -679,6 +687,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if comp.checkerObserver != nil {
 				comp.checkerObserver(tc)
 			}
+			// The compiled lanes' restrictions on value types apply to a
+			// compilation held to what the code generator lowers, and to no
+			// other (compiler/value_types.go).
+			comp.holdToCompiledLanes(tc)
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -713,7 +725,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
 			explainUnqualifiedNames(tree, tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
-			if err := comp.gate("typecheck", typeDiagnostics, tree.Modules); err != nil {
+			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
 		}
@@ -838,7 +850,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 
 		ice.Enter(ice.Analyze)
-		disciplineDiagnostics := discipline.AnalyzeProgramWithTypes(tree.Root, tc).Diagnostics()
+		analysis := discipline.AnalyzeProgramWithTypes(tree.Root, tc)
+		model.TailGroups = analysis.TrampolineGroups
+		disciplineDiagnostics := analysis.Diagnostics()
 		model.Diagnostics = append(model.Diagnostics, disciplineDiagnostics...)
 		if err := comp.gate("discipline", disciplineDiagnostics, tree.Modules); err != nil {
 			return nil, err
@@ -967,7 +981,8 @@ func (comp Compilation) SemanticModel() Stage[*SemanticModel] {
 
 // Lower parses, checks, and lowers high-level operations to the core AST.
 // What it returns is for the code generator, so the check holds the program
-// to what the generator lowers (compiler/match_lowering.go).
+// to what the generator lowers (compiler/match_lowering.go,
+// compiler/value_types.go).
 func (comp Compilation) Lower() Stage[*LoweredProgram] {
 	comp.codegenChecks = true
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {
@@ -1002,6 +1017,7 @@ func (comp Compilation) EmitC() Stage[string] {
 		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(comp.options.NativeAsm)
+		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)
@@ -1066,6 +1082,7 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(true)
+		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)

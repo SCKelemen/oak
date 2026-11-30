@@ -48,18 +48,27 @@ type Session struct {
 	control object.Control
 }
 
-// maxCallDepth bounds the calls in progress in a session's evaluation. The
-// interpreter runs each call on its own stack, about 8 KB of it for a
-// function of one conditional, and the process ends when a gigabyte is
-// spent: a recursion without an end ended the session with Go's `fatal
-// error: stack overflow`. The bound keeps the stack under a tenth of that.
+// maxCallDepth bounds the calls in progress in a session's evaluation: the
+// calls that have not returned and were not made in tail position. The
+// interpreter runs such a call on its own stack, about 8 KB of it for a
+// function of one conditional, and the process ends with Go's `fatal
+// error: stack overflow` when a gigabyte is spent. The bound keeps the
+// stack under a tenth of that. A call in tail position takes no stack and
+// is not counted, so a tail recursion of any length runs
+// (docs/spec/85-discipline.md section 2).
+//
+// The bound is a backstop. The discipline gate, which every input passes,
+// admits no recursion outside tail position (OAK-D0101), so the calls in
+// progress of a checked session are no more than its functions; only a
+// recursion that gate did not see would reach the bound, and it is then an
+// error and not the end of the session.
 const maxCallDepth = 10_000
 
 // Interrupt asks the evaluation in progress to stop: Submit then returns
 // ErrInterrupted. A loop without an end stops at its next iteration and a
-// recursion at its next call (object.Control). It may be called from any
-// goroutine. The Submit it stops takes it, and the next one starts without
-// it; with no Submit in progress it stops the next.
+// recursion at its next call, a tail call too (object.Control). It may be
+// called from any goroutine. The Submit it stops takes it, and the next
+// one starts without it; with no Submit in progress it stops the next.
 func (s *Session) Interrupt() {
 	s.control.Interrupt()
 }

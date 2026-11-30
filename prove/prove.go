@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -492,7 +493,12 @@ func nanRungFor(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *as
 }
 
 // nanOpen is the open result for a case that depends on an operation's NaN.
-func nanOpen(name, at string) Result {
+// global names the derived package global the case read, when it read one.
+func nanOpen(name, at, global string) Result {
+	if global != "" {
+		global = modules.DemangleText(global)
+		return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s the claim reads %s, computed at load from which NaN an operation yielded: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at, global)}
+	}
 	return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s an operation yields a NaN and the claim depends on which: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at)}
 }
 
@@ -537,8 +543,11 @@ func enumerate(name string, fn object.Object, domains []domain, total int, nan n
 	// evaluation's scopes, so enumerations that run together do not see
 	// each other's NaNs. So is any body when a package global's
 	// initializer yielded a NaN: the lowering reads a global as the value
-	// the interpreter computed, which is one choice of that NaN.
-	return enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn))
+	// the interpreter computed, which is one choice of that NaN. And so is
+	// a body whose lowered claim reads an operation's NaN: where the claim
+	// leaves a case to which NaN it is, an evaluation that read nothing
+	// of it settles the case (enumerateCases).
+	return enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn) || nan.cases.SomeNaN())
 }
 
 // loadedSomeNaN reports whether the package fn belongs to loaded with an
@@ -575,6 +584,7 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 	args := make([]object.Object, len(domains))
 	indices := make([]int, len(domains))
 	settle := lowered && nan.cases.SomeNaN()
+	globalsLoaded := loadedSomeNaN(fn)
 	var nans *object.NaNs
 	if tracked {
 		nans = &object.NaNs{}
@@ -586,10 +596,12 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 		}
 		var outcome object.Object
 		depends := false
+		global := ""
 		if tracked {
 			before := nans.Observed()
 			outcome = applyTracked(fn, args, nans)
 			depends = nans.Observed() != before
+			global = nans.TakeGlobal()
 		} else {
 			outcome = evaluator.Apply(fn, args)
 		}
@@ -597,14 +609,35 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 		if settle {
 			env, _ := scalarCase(domains, args)
 			verdict = nan.cases.At(env)
-			depends = depends || verdict == asm.CaseDepends
+			truth, isBool := outcome.(*object.Boolean)
+			switch {
+			case verdict != asm.CaseDepends:
+				// The lowered claim settles the case for every NaN: what
+				// the interpreter read of its own NaN does not matter,
+				// except where the package loaded one (loadedSomeNaN),
+				// which is held to both as before.
+				depends = depends && globalsLoaded
+			case tracked && !depends && isBool:
+				// The lowered claim with the NaN unknown leaves the case
+				// to which NaN it is, and the claim's evaluation read
+				// nothing of which: its outcome is the language's for
+				// every NaN (a NaN carried through a record or an array,
+				// which the lowered evaluation does not follow, among
+				// them).
+				verdict = asm.CaseFails
+				if truth.Value {
+					verdict = asm.CaseHolds
+				}
+			default:
+				depends = true
+			}
 		}
 		switch v := outcome.(type) {
 		case *object.Boolean:
 			switch {
 			case depends:
 				if open == nil {
-					dependent := nanOpen(name, assignment(domains, args))
+					dependent := nanOpen(name, assignment(domains, args), global)
 					open = &dependent
 				}
 			case settle && (verdict == asm.CaseTraps || (verdict == asm.CaseHolds) != v.Value):

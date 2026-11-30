@@ -439,6 +439,64 @@ generates no code and does not ask for the rule keeps the pattern:
 one the backend's guard makes (`discipline.NestedBinding`), so the two
 cannot disagree. The rule goes when the backend lowers the shape.
 
+## 5b. Values the compiled lanes do not represent yet
+
+The language says which types are value types (`20-types.md` §3.2), and
+what it rules out there it rules out for every command. Five kinds of value
+are not ruled out and still have no representation in the C backend. The
+checker types them and the interpreter runs them: `oak prove` decides
+theorems that use them and the REPL evaluates them. Before this restriction
+`oak vet` accepted them and a build that reached one stopped in the C
+compiler.
+
+In this section the **compiled lanes** are the lanes that lower for the
+code generator: the C backend, and the native lanes, which build beside it
+and leave to it what they do not lower. A compilation that lowers for the
+code generator (emitted C, a native build, an object, an executable)
+refuses these values, while it checks types and before any backend runs:
+
+| Value | Code | What the C backend lacks |
+| --- | --- | --- |
+| A record value at a position of another declared record: a struct, or a declared shape, where the type is a declared shape (`sum(x)` with `sum: (v: u8_ab): u8` and `x: AB`) | `OAK-T1101` | A conversion between the two representations, or a specialization of the function for the record. |
+| `==` or `!=` between values of two declared records | `OAK-T1103` | An equality over two representations: it compares through the equality function of one declared type (`30-adts-patterns.md` §14.1). |
+| An anonymous record value: a shape no declaration names as the type of a value, and a literal whose field is read before any position types it | `OAK-T0901` | A layout: field order is not part of a shape (`40-records.md` §1). |
+| An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
+| A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
+| A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
+
+Each diagnostic names what every lane runs instead: the constraint form
+`sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the
+record as a phantom type argument. `20-types.md` §3.2 lists the same values
+beside the rule, with what the language has left undecided about each.
+
+`oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
+accepts is not one `oak build` then refuses for one of these values. A check
+that generates no code and does not ask for the restriction keeps them:
+`Compilation.Check`, `oak prove`, the REPL, the language server. The checker
+makes the decision with one switch, which the compilation sets for every
+checker it makes from whether it is held to what the code generator lowers
+(`compiler/value_types.go`, `typechecker.SetCompiledLaneChecks`).
+
+Two lanes lower a record to its fields and do not need the first row. The
+native lane linked by the Oak assembler alone (`oak build --link oak`) built
+and ran a record flow into a declared shape before this restriction; it
+lowers for the code generator, so it is held to the restriction now and
+refuses the flow with the rest. The core/wasm32 lane (`91-wasm.md`) is not
+held to it: it has its own admission, builds that flow, and refuses the
+other rows in its own words. Both facts bear on the decision of
+`20-types.md` §5.1.
+
+The rejection names its phase. A program whose only errors are these fails
+the `values` phase. A program the language refuses fails `typecheck` for
+every command, and for a compilation held to the code generator the list
+carries these as well, in the order the checker found them. `oak vet`,
+`oak build`, its `--emit-c` and `--native` forms and `oak run` print the
+same lines for one program.
+
+A restriction goes when the lanes represent the value, or when the language
+decides against it: `20-types.md` §5.1 holds the open decision for the
+first two rows.
+
 ## 6. Records and structs
 
 A binding declared without a value is the zero of its type in every
@@ -702,8 +760,8 @@ lifted literals (`oak_0lit_<n>`), the labels of addressed globals
 device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
 
-- the helpers and built-in types with a fixed name: `assert`, `index`,
-  `store`, `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
+- the helpers and built-in types with a fixed name: `assert`, `store`,
+  `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
   `Comparison`, `cstr_len`, `cpu_init`, and the rest of that list in the
   source;
 - the total-arithmetic helpers `<op>_<integer type>` for `add`, `sub`,
@@ -804,7 +862,12 @@ identifier may (`83-modules.md` §7); a lifted literal and a method begin
 with a digit. Oak keywords (`struct`, `type`) cannot be identifiers at all.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
-are never mapped. The C stage refuses one the generated C already uses
+are never mapped. An export's wrapper is defined under its symbol. An
+extern binding's symbol stands only in the assembler label of Oak's own
+declaration of it, `oak_extern_` and the binding's name, which every call
+names: no declaration of the unit is spelled with a foreign symbol, so none
+meets a header's or a local of that spelling. The C stage refuses a symbol
+the generated C already uses
 (`OAK-F0102` for an extern binding, `OAK-F0108` and `OAK-F0109` for an
 export): a C keyword, a name the unit defines, a spelling it keeps for
 itself under `oak_`, or the C name of a top-level binding.
@@ -826,9 +889,6 @@ translation unit:
   global `close` in a program whose host shims include `<unistd.h>`, a
   global named like an intrinsic of `<arm_neon.h>`. Which programs these
   are depends on the target's libc;
-- a local spelled like the foreign symbol of an extern binding, in a
-  function that calls the binding: the call is written under the foreign
-  name;
 - names the emitter composes from two declarations (a trampoline
   `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
   the constructor of a variant `tag_V` beside the tag of a variant `V`):
@@ -1049,6 +1109,11 @@ into one program.
 - the entry function (§3a), because the start code of a freestanding image
   calls `oak_main` by name, past the C `main` that wraps it; and that C
   `main`;
+- a function of the program that an extern binding names by its C name
+  (`again: (x: c.Int32): c.Int32 = c.extern("oak_twice")` beside a
+  `twice`): the binding's declaration reaches it through the symbol, by an
+  assembler label, and not through the C identifier (`92-ffi.md` §2.3), so
+  the function keeps the symbol whether or not it is `pub`;
 - the weak hooks of the host boundary (§2a) and of the measured constants
   (`60-effects-allocation.md` §10b): `oak_host_write`, `oak_host_read`,
   `oak_host_entropy`, `oak_host_pages_map`, `oak_host_pages_unmap`,

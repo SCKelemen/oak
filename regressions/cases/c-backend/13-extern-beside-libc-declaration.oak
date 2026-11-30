@@ -1,0 +1,25 @@
+// An extern binding is Oak's own declaration, bound to its symbol by an
+// assembler label, so it stands beside what the C library's headers declare
+// under the same name in the generated C: `puts` twice, with a `c.String`
+// and with the `c.Ptr` the review gave it, and `strlen` returning
+// `c.UInt64` as the specification's own example does. The calls reach the
+// library: the line printed is `puts`'s and the exit status is `strlen`'s
+// count. The review found `puts` refused by the C compiler as "conflicting
+// types" and `strlen` built with a warning on the targets whose headers
+// spell `size_t` otherwise.
+// finding: c-backend F13
+// roadmap: A13
+// probe: verify-backends/cb/f13/b.oak
+// probe: verify-backends/cb/f13/c.oak
+// frontend: accept
+// build: exit 5 stdout "hello\n"
+// sanitize: clean
+c_puts: (s: c.String): c.Int = c.extern("puts")
+c_puts_raw: (s: c.Ptr): c.Int = c.extern("puts")
+c_strlen: (s: c.String): c.UInt64 = c.extern("strlen")
+
+main: (): i32 {
+  printed: c.Int = c_puts(c.String("hello"))
+  n: u64 = u64(c_strlen(c.String("hello")))
+  i32(printed) >= i32(0) ? i32_trunc_i64(i64_bits_u64(n)) | 1
+}

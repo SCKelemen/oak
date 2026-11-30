@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// spin is a function whose loop has no end, and forever one whose
+// spin is a function whose loop has no end, and forever one whose tail
 // recursion has none.
 const (
 	spin    = "spin: (): i32 { i: u32 = 0\n  while i < 10 { i = 0 }\n  0 }"
@@ -46,10 +46,14 @@ func evaluation(t *testing.T, submit func() (Outcome, error)) (Outcome, error) {
 // finding 7).
 func TestInterruptStopsAnEvaluation(t *testing.T) {
 	session := NewSession(t.TempDir())
-	if _, err := session.Submit(spin); err != nil {
-		t.Fatal(err)
+	for _, declaration := range []string{spin, forever} {
+		if _, err := session.Submit(declaration); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, expression := range []string{"spin()", "forall (a: u16) { forall (b: u16) { forall (c: u16) { a + b + c == c + b + a } } }"} {
+	// A loop, a tail recursion, which takes no stack and so ends no other
+	// way, and an enumeration.
+	for _, expression := range []string{"spin()", "forever(0)", "forall (a: u16) { forall (b: u16) { forall (c: u16) { a + b + c == c + b + a } } }"} {
 		go func() {
 			time.Sleep(50 * time.Millisecond)
 			session.Interrupt()
@@ -64,24 +68,43 @@ func TestInterruptStopsAnEvaluation(t *testing.T) {
 	}
 }
 
-// A recursion without an end is an error, not the end of the process. The
-// interpreter runs a tail call as a call, and a session that spent its
-// whole stack on them ended with Go's `fatal error: stack overflow`.
-func TestRecursionWithoutAnEndIsAnError(t *testing.T) {
+// A tail recursion of any length runs in a session: a call in tail
+// position takes no frame of the interpreter's stack and is not among the
+// calls in progress that a session bounds (docs/spec/115-tooling.md section
+// 1, "The session"; docs/spec/85-discipline.md section 2). Made as calls,
+// a hundred thousand of them ended the session with Go's `fatal error:
+// stack overflow`.
+//
+// A recursion outside tail position is what the bound is for, and a session
+// cannot hold one: the discipline gate refuses it when it is declared. The
+// bound itself is tested where a program runs without that gate
+// (evaluator/control_test.go).
+func TestTailRecursionOfAnyLengthRuns(t *testing.T) {
 	session := NewSession(t.TempDir())
-	for _, declaration := range []string{forever, "count: (n: u32, acc: u32): u32 = n == 0 ? acc | count(n - 1, acc + 1)"} {
+	for _, declaration := range []string{
+		"count: (n: u32, acc: u32): u32 = n == 0 ? acc | count(n - 1, acc + 1)",
+		"is_even: (n: u32): Bool = n == 0 ? true | is_odd(n - 1)\n\nis_odd: (m: u32): Bool = m == 0 ? false | is_even(m - 1)",
+	} {
 		if _, err := session.Submit(declaration); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, expression := range []string{"forever(0)", "count(1000000, 0)"} {
-		_, err := evaluation(t, func() (Outcome, error) { return session.Submit(expression) })
-		if err == nil || !strings.Contains(err.Error(), "recursion is more than 10000 calls deep") {
-			t.Errorf("%s: %v, want the recursion refused", expression, err)
+	for _, tc := range []struct{ expression, want string }{
+		{"count(1000000, 0)", "1000000"},
+		{"is_even(3000000)", "true"},
+		{"is_even(3000001)", "false"},
+	} {
+		outcome, err := evaluation(t, func() (Outcome, error) { return session.Submit(tc.expression) })
+		if err != nil || outcome.Text != tc.want {
+			t.Errorf("%s: %+v %v, want %s", tc.expression, outcome, err, tc.want)
 		}
 	}
+	_, err := session.Submit("sum: (n: u32): u32 = n == 0 ? 0 | n + sum(n - 1)")
+	if err == nil || !strings.Contains(err.Error(), "OAK-D0101") {
+		t.Errorf("a recursion outside tail position: %v, want it refused by the discipline gate", err)
+	}
 	if outcome, err := session.Submit("count(9000, 0)"); err != nil || outcome.Text != "9000" {
-		t.Errorf("count(9000, 0): %+v %v, want 9000", outcome, err)
+		t.Errorf("after the refusal: %+v %v, want 9000", outcome, err)
 	}
 }
 

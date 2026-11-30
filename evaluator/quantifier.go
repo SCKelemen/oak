@@ -32,7 +32,7 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 			if control.Interrupted() {
 				return newError(interruptedMessage)
 			}
-			result := evalBlockStatement(node.Body.Block, scope)
+			result := evalBlockStatement(node.Body.Block, scope, false)
 			if isAbrupt(result) {
 				return result
 			}

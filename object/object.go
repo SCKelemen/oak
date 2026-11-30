@@ -354,17 +354,21 @@ type Environment struct {
 
 // Control is what a session holds over the evaluation under a scope
 // (docs/spec/115-tooling.md section 1, "The session"). The evaluation can
-// be asked to stop: a loop asks before each iteration, a call before its
-// body and a quantifier before each assignment. And the calls in progress
-// are bounded, because the interpreter runs every call on its own stack,
-// a tail call too: a recursion without an end would otherwise end the
-// process when that stack is spent.
+// be asked to stop: a loop asks before each iteration, a call before each
+// body it runs and a quantifier before each assignment. And the calls in
+// progress are bounded, because the interpreter runs a call on its own
+// stack: a recursion without an end would otherwise end the process when
+// that stack is spent. A call in tail position runs in place of the body
+// that made it and takes no stack (docs/spec/85-discipline.md section 2),
+// so it is not counted: the bound is on the calls that have not returned
+// and were not made in tail position.
 //
 // One goroutine evaluates under a controlled scope at a time; Interrupt
 // may be called from any.
 type Control struct {
 	stop atomic.Bool
-	// MaxDepth bounds the calls in progress; 0 is no bound.
+	// MaxDepth bounds the calls in progress, tail calls apart; 0 is no
+	// bound.
 	MaxDepth int
 	depth    int
 }
@@ -383,8 +387,10 @@ func (c *Control) Begin() {
 	c.depth = 0
 }
 
-// Enter records a call about to run its body and reports whether the bound
-// admits it; an admitted call is ended with Leave.
+// Enter records a call about to run, one that was not made in tail
+// position, and reports whether the bound admits it; an admitted call is
+// ended with Leave, once it and the tail calls that ran in its place have
+// returned.
 func (c *Control) Enter() bool {
 	if c.MaxDepth != 0 && c.depth >= c.MaxDepth {
 		return false
@@ -1072,6 +1078,25 @@ func Float32Bits(value float64) uint32 {
 type NaNs struct {
 	observed atomic.Uint64
 	yielded  atomic.Uint64
+	// global is the first derived package global read since TakeGlobal.
+	global atomic.Pointer[string]
+}
+
+// ObserveGlobal counts the read of a package global derived from which
+// NaN an operation yielded (Environment.MarkDerivedGlobal) and remembers
+// the first such name for the reader's report.
+func (n *NaNs) ObserveGlobal(name string) {
+	n.global.CompareAndSwap(nil, &name)
+	n.observed.Add(1)
+}
+
+// TakeGlobal returns the first derived global read since the last call,
+// or "", and forgets it.
+func (n *NaNs) TakeGlobal() string {
+	if name := n.global.Swap(nil); name != nil {
+		return *name
+	}
+	return ""
 }
 
 // Yielded is the number of NaNs the record's operations have yielded.

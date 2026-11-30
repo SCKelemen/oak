@@ -211,7 +211,7 @@ var mathFunctions = strings.Fields(`
 // wrapper.
 var emitterSymbols = names(`
 	active argv_u8 assert bounds_trap claimed dispatch_divergence eq_string
-	fn_at index is_valid_utf8 lv_idx meant never overflow_trap report
+	fn_at is_valid_utf8 lv_idx meant never overflow_trap report
 	riscv_hwprobe store str_bytes str_from_utf8 string
 	Bool Bool_False Bool_True
 	Comparison Comparison_Less Comparison_Equal Comparison_Greater

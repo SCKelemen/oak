@@ -7,9 +7,10 @@
 // across tail calls — Oak.Discipline (spec/lean/Oak/Discipline.lean) proves
 // this certificate bounds stack depth by the start's rank and forces every
 // call cycle to be tail-only, hence eliminable. Self tail recursion in
-// loop-lowerable position compiles to a loop in the backend; remaining
-// tail-only cycles are accepted with a recorded obligation (OAK-D0102);
-// stack-consuming cycles are rejected (OAK-D0101).
+// loop-lowerable position compiles to a loop in the backend, and mutual tail
+// recursion between functions that agree by position and type to a
+// trampoline; remaining tail-only cycles are accepted with a recorded
+// obligation (OAK-D0102); stack-consuming cycles are rejected (OAK-D0101).
 package discipline
 
 import (
@@ -29,8 +30,10 @@ const (
 	// no static stack bound.
 	CodeStackRecursion diagnostic.Code = "OAK-D0101"
 	// CodeTailRecursionObligation records tail-only cycles the backend does
-	// not yet lower to loops (mutual tail recursion, tail calls inside match
-	// arms): safe only once tail-call elimination is guaranteed.
+	// not lower (docs/spec/85-discipline.md section 2 lists them): their
+	// tail calls stay calls, so the stack they use is bounded only where a
+	// later stage eliminates them. `oak vet` lists the record and a build
+	// prints it.
 	CodeTailRecursionObligation diagnostic.Code = "OAK-D0102"
 )
 
@@ -57,8 +60,9 @@ type Result struct {
 	// LoopLowered names functions whose recursion is exactly self tail calls
 	// in loop-lowerable position; the C backend compiles these to loops.
 	LoopLowered map[string]bool
-	// TrampolineGroups are all-tail cycles of two or more functions with
-	// identical signatures whose member calls all sit in result position;
+	// TrampolineGroups are all-tail cycles of two or more functions that
+	// take the same parameter types in the same order and return the same
+	// type, whose member calls all sit in result position;
 	// the C backend merges each group into one state-machine loop, so the
 	// whole cycle runs in a single frame. Members are sorted.
 	TrampolineGroups [][]string
@@ -99,6 +103,28 @@ func AnalyzeProgram(program *ast.Program) *Result {
 // AnalyzeProgramWithTypes checks bounded-execution discipline using checked
 // expression types and resolved call bindings when available.
 func AnalyzeProgramWithTypes(program *ast.Program, tc *typechecker.TypeChecker) *Result {
+	result := analyzeCalls(program, tc)
+	if program != nil {
+		result.analyzeLoops(program, tc)
+	}
+	return result
+}
+
+// TrampolineGroups returns the tail cycles the C backend merges into one
+// engine each (Result.TrampolineGroups). The backend asks with the checker's
+// types, as the compile pipeline's gate does (AnalyzeProgramWithTypes): the
+// call graph drawn without them gives a call through a function value an
+// edge to every function of the right arity that is used as a value, which
+// can join a cycle to functions that never reach it and keep the backend
+// from lowering a cycle the gate accepted without a record
+// (docs/spec/85-discipline.md section 2).
+func TrampolineGroups(program *ast.Program, tc *typechecker.TypeChecker) [][]string {
+	return analyzeCalls(program, tc).TrampolineGroups
+}
+
+// analyzeCalls ranks the call graph and applies the recursion policy to
+// each of its cycles.
+func analyzeCalls(program *ast.Program, tc *typechecker.TypeChecker) *Result {
 	result := &Result{
 		Ranks:       make(map[string]int),
 		LoopLowered: make(map[string]bool),
@@ -123,8 +149,6 @@ func AnalyzeProgramWithTypes(program *ast.Program, tc *typechecker.TypeChecker) 
 	for _, component := range components {
 		result.classifyComponent(component, graph.functions, graph.edges)
 	}
-
-	result.analyzeLoops(program, tc)
 	return result
 }
 
@@ -205,17 +229,45 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 		fmt.Sprintf("tail recursion through %v relies on tail-call elimination the backend does not guarantee yet", sorted))
 	d.Severity = diagnostic.SeverityWarning
 	d.AddNote("every call in this cycle is a tail call, so the cycle is eliminable; direct self tail recursion in result position already compiles to a loop")
-	help := "restructure into direct self tail recursion or an explicit loop until mutual tail-call lowering lands"
+	help := "restructure into direct self tail recursion, a cycle of package functions that take and return the same types, or an explicit loop"
+	explained := false
 	for _, name := range sorted {
 		if variadicParameter(functions[name]) {
 			d.AddNote(fmt.Sprintf("%s takes a variadic parameter: its trailing arguments are a stack array of the calling frame, which a loop that reuses the frame cannot hold, so a tail call to it stays a call", name))
 			help = fmt.Sprintf("write the iteration as an explicit loop, or give %s a fixed parameter list", name)
+			explained = true
 			break
 		}
 		if fn := functions[name]; fn != nil && tailCallBorrowsFrame(fn, lowerableTailInvocations(fn.Body)) {
 			d.AddNote(fmt.Sprintf("%s passes a borrow of its own stack frame into a tail call, which a loop that reuses the frame would overwrite before the next iteration reads it, so the call stays a call", name))
 			help = fmt.Sprintf("pass caller-owned storage or values by copy instead of borrowing a local of %s into the tail call", name)
+			explained = true
 			break
+		}
+	}
+	if !explained {
+		for _, name := range sorted {
+			if fn := functions[name]; fn != nil && fn.Receiver != nil {
+				d.AddNote(fmt.Sprintf("%s is a method: its own call is the dotted form, which would rebind the receiver too, so a tail call to it stays a call", name))
+				help = "write the iteration as an explicit loop, or as package functions that take the receiver as a parameter"
+				explained = true
+				break
+			}
+		}
+	}
+	// Functions of one cycle share a loop when they agree by position and
+	// type (sameSignature); what they call their parameters is their own.
+	if reference := functions[sorted[0]]; !explained && reference != nil {
+		for _, name := range sorted[1:] {
+			other := functions[name]
+			if other == nil {
+				continue
+			}
+			if difference := signatureDifference(reference, other); difference != "" {
+				d.AddNote(fmt.Sprintf("%s, so one loop cannot hold both: the functions of a cycle share a loop when they take the same parameter types in the same order and return the same type, whatever they name the parameters", difference))
+				help = "give the functions of the cycle the same parameter types and the same result type, or write the iteration as an explicit loop"
+				break
+			}
 		}
 	}
 	d.AddHelp(help)
@@ -364,8 +416,9 @@ func SelfTailLoop(fn *ast.FunctionStatement) bool {
 
 // TrampolineLowerable reports whether a group of mutually tail-recursive
 // functions can be merged into one state-machine loop by the backend: every
-// member exists, all signatures are syntactically identical (equal syntax
-// implies equal type), none takes a variadic parameter (variadicParameter),
+// member exists, all take the same parameter types in the same order and
+// return the same type (sameSignature; the names of the parameters are each
+// member's own), none takes a variadic parameter (variadicParameter),
 // and each member's calls to group members are exactly
 // one invocation in its body's result position. This is the single decision
 // procedure shared by the analyzer and the backend, so no cycle is accepted
@@ -414,26 +467,54 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 	return true
 }
 
-// sameSignature compares parameter lists and return types syntactically.
-// Parameter names must also match: the trampoline engine shares one set of
-// parameter slots across all members' bodies.
+// sameSignature compares two functions by position and type: the same number
+// of parameters, at each position the same type as written (equal syntax
+// implies equal type) and the same variadic marker, and the same result
+// type. The names of the parameters take no part. The trampoline engine
+// keeps one slot for each position, and a member whose names differ from
+// another's reads the slots under its own (codegen emitTrampolineGroup;
+// docs/spec/85-discipline.md section 2), so two functions that differ only
+// in what they call a parameter are lowered alike.
 func sameSignature(a, b *ast.FunctionStatement) bool {
+	return signatureDifference(a, b) == ""
+}
+
+// signatureDifference names the first thing that keeps two functions of a
+// tail cycle from sharing one engine, in the words of the note OAK-D0102
+// carries, or "" when sameSignature holds.
+func signatureDifference(a, b *ast.FunctionStatement) string {
+	first, second := functionName(a), functionName(b)
 	if len(a.Parameters) != len(b.Parameters) {
-		return false
+		return fmt.Sprintf("%s and %s take different numbers of parameters (%d and %d)", first, second, len(a.Parameters), len(b.Parameters))
 	}
 	for i := range a.Parameters {
-		if typeSyntax(a.Parameters[i].Type) != typeSyntax(b.Parameters[i].Type) {
-			return false
+		mine, theirs := a.Parameters[i], b.Parameters[i]
+		if mine == nil || theirs == nil || mine.Name == nil || theirs.Name == nil {
+			return fmt.Sprintf("parameter %d of %s or of %s has no name", i+1, first, second)
 		}
-		if a.Parameters[i].Name == nil || b.Parameters[i].Name == nil ||
-			a.Parameters[i].Name.Value != b.Parameters[i].Name.Value {
-			return false
-		}
-		if a.Parameters[i].Variadic != b.Parameters[i].Variadic {
-			return false
+		if typeSyntax(mine.Type) != typeSyntax(theirs.Type) || mine.Variadic != theirs.Variadic {
+			return fmt.Sprintf("parameter %d is %s in %s and %s in %s", i+1,
+				parameterTypeSyntax(mine), first, parameterTypeSyntax(theirs), second)
 		}
 	}
-	return typeSyntax(a.ReturnType) == typeSyntax(b.ReturnType)
+	if typeSyntax(a.ReturnType) != typeSyntax(b.ReturnType) {
+		return fmt.Sprintf("%s returns %s and %s returns %s", first, typeSyntax(a.ReturnType), second, typeSyntax(b.ReturnType))
+	}
+	return ""
+}
+
+func functionName(fn *ast.FunctionStatement) string {
+	if fn == nil || fn.Name == nil {
+		return "a function"
+	}
+	return fn.Name.Value
+}
+
+func parameterTypeSyntax(param *ast.FunctionParameter) string {
+	if param.Variadic {
+		return "..." + typeSyntax(param.Type)
+	}
+	return typeSyntax(param.Type)
 }
 
 func typeSyntax(expr ast.Expression) string {

@@ -24,6 +24,20 @@ var (
 )
 
 func Eval(node ast.Node, env *object.Environment) object.Object {
+	return eval(node, env, false)
+}
+
+// eval evaluates node in env. tail says that node's value is the result of
+// the function body being run by applyFunction, with nothing left to do in
+// that body once node has its value: node is the body's result expression,
+// the trailing expression of a block there, or the body of a match arm
+// there (docs/spec/85-discipline.md section 2). A call to an Oak function
+// in that position is not made here: it is handed back to applyFunction as
+// a tailCall, and runs after this body's scopes are released, so a chain of
+// tail calls of any length uses no more of the interpreter's stack than one
+// call does. Everything else ignores tail, and no caller but applyFunction
+// passes it.
+func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 	if env == nil {
 		env = object.NewEnvironment()
 	}
@@ -43,7 +57,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			}
 			return NULL
 		}
-		return Eval(node.Expression, env)
+		return eval(node.Expression, env, tail)
 
 	case *ast.IntegerLiteral:
 		if node.CheckedU128 {
@@ -137,13 +151,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		return evalSliceExpression(node, env)
 
 	case *ast.BlockStatement:
-		return evalBlockStatement(node, env)
+		return evalBlockStatement(node, env, tail)
 
 	case *ast.BlockExpression:
 		if node.Block == nil {
 			return NULL
 		}
-		return evalBlockStatement(node.Block, env)
+		return evalBlockStatement(node.Block, env, tail)
 
 	case *ast.VariableDeclaration:
 		return evalVariableDeclaration(node, env)
@@ -263,7 +277,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
 			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
 				// This is a method call: recv.method(args)
-				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env)
+				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env, tail)
 			}
 		}
 		// The checker selects some intrinsics (such as len) before lexical
@@ -284,7 +298,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
-		return applyFunction(function, args, env.Evaluation())
+		return call(function, args, env.Evaluation(), tail)
 
 	case *ast.IndexExpression:
 		return evalIndexExpression(node, env)
@@ -294,7 +308,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(scrutinee) {
 			return scrutinee
 		}
-		return evalMatchExpression(scrutinee, node.Arms, env)
+		return evalMatchExpression(scrutinee, node.Arms, env, tail)
 
 	case *ast.QuantifierExpression:
 		return evalQuantifierExpression(node, env)
@@ -412,15 +426,27 @@ func patternBinds(pattern ast.Pattern) bool {
 	return false
 }
 
-func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
+// evalBlockStatement runs the block's statements in order. In tail position
+// (eval) the block's trailing expression is in tail position too: the last
+// statement, when it is an expression whose value is the block's. It is not
+// when deferred statements follow the block's value (ast.BlockStatement
+// DeferredFrom), since the function still has those to run, and no other
+// kind of last statement is, since its value is not the block's.
+func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail bool) object.Object {
 	// A block that declares nothing binds nothing and needs no new scope.
 	if blockDeclares(block) {
 		env = object.NewEnclosedEnvironment(env)
 		defer object.ReleaseEnvironment(env)
 	}
+	trailing := -1
+	if tail && block.DeferredFrom == 0 && len(block.Statements) > 0 {
+		if _, expression := block.Statements[len(block.Statements)-1].(*ast.ExpressionStatement); expression {
+			trailing = len(block.Statements) - 1
+		}
+	}
 	var result object.Object = NULL
-	for _, statement := range block.Statements {
-		result = Eval(statement, env)
+	for i, statement := range block.Statements {
+		result = eval(statement, env, i == trailing)
 		if isAbrupt(result) {
 			return result
 		}
@@ -505,7 +531,7 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 			// The global's value was computed from which NaN an
 			// operation yielded: reading it observes that NaN, in the
 			// reader's record (object.Environment.MarkDerivedGlobal).
-			nans.Observe()
+			nans.ObserveGlobal(node.Value)
 		}
 		return value
 	}
@@ -1193,12 +1219,16 @@ func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
 // Used by the protocol explorer to receive a transition's updated local record
 // without a redundant write-back copy through the span.
 func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
+	return applyNoCopyCapture(fnObj, args, localName, object.Evaluation{})
+}
+
+func applyNoCopyCapture(fnObj object.Object, args []object.Object, localName string, evaluation object.Evaluation) (object.Object, object.Object) {
 	fn, ok := fnObj.(*object.Function)
 	if !ok {
-		return applyFunction(fnObj, args, object.Evaluation{}), nil
+		return applyFunction(fnObj, args, evaluation), nil
 	}
 	if realization, selected := selectRealization(fn); selected {
-		return ApplyNoCopyCapture(realization, args, localName)
+		return applyNoCopyCapture(realization, args, localName, evaluation)
 	}
 	fixed := len(fn.Parameters)
 	if fn.Variadic {
@@ -1207,7 +1237,7 @@ func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
 	}
-	extendedEnv := extendFunctionEnv(fn, args, object.Evaluation{})
+	extendedEnv := extendFunctionEnv(fn, args, evaluation)
 	var result object.Object = NULL
 	for _, stmt := range fn.Body.Statements {
 		result = Eval(stmt, extendedEnv)
@@ -1268,35 +1298,85 @@ func snapshotArguments(args []object.Object) []object.Object {
 	return args
 }
 
+// tailCall is a call in tail position that has been decided and not yet
+// made: the Oak function, its evaluated arguments, and what the scope the
+// call was written in carries of its evaluation. Only eval makes one, only
+// for a node in tail position, and only applyFunction, which asked for that
+// position, receives it; it is never an Oak value.
+type tailCall struct {
+	function   *object.Function
+	args       []object.Object
+	evaluation object.Evaluation
+}
+
+func (*tailCall) Type() object.ObjectType { return "TAIL_CALL" }
+func (*tailCall) Inspect() string         { return "tail call" }
+
+// call applies function to args, or, in tail position (eval), hands the call
+// of an Oak function back to the applyFunction that is running the body.
+func call(function object.Object, args []object.Object, evaluation object.Evaluation, tail bool) object.Object {
+	if tail {
+		if callee, isFunction := function.(*object.Function); isFunction {
+			return &tailCall{function: callee, args: args, evaluation: evaluation}
+		}
+	}
+	return applyFunction(function, args, evaluation)
+}
+
 // applyFunction calls fn with args. evaluation is the caller's: its memory
 // observer, which the callee's scope reports to, and its record of
 // operation NaNs.
+//
+// A tail call costs no frame (docs/spec/85-discipline.md section 2). The
+// body is evaluated in tail position; when its last action is a call to an
+// Oak function, the body hands that call back instead of making it, its
+// scopes are released, and the loop here runs the callee in their place,
+// in the evaluation of the scope the call was written in. Self recursion,
+// a cycle through several functions, a method and a call through a
+// function value are all the same to it. The arguments were evaluated in
+// the caller's scopes before those were released, and an interpreted value
+// never points into a scope: a view holds its array, and a function value
+// keeps the scope it closed over out of the pool
+// (object.ReleaseEnvironment).
 func applyFunction(fn object.Object, args []object.Object, evaluation object.Evaluation) object.Object {
 	switch fn := fn.(type) {
 	case *object.Function:
-		if realization, selected := selectRealization(fn); selected {
-			return applyFunction(realization, args, evaluation)
-		}
-		fixed := len(fn.Parameters)
-		if fn.Variadic {
-			fixed--
-		}
-		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
-			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
-		}
-		if control := fn.Env.Control(); control != nil {
-			if control.Interrupted() {
-				return newError(interruptedMessage)
-			}
+		// Under a session's Control (object.Control) this call takes one
+		// of the frames the session admits and keeps it until it returns,
+		// whatever chain of tail calls runs in it: the bound is on the
+		// interpreter's stack, which a tail call does not use. And each
+		// body is a point where the evaluation can be asked to stop, so
+		// a tail recursion without an end stops as a loop does.
+		control := fn.Env.Control()
+		if control != nil {
 			if !control.Enter() {
 				return newError("%s", recursionMessage(control.MaxDepth))
 			}
 			defer control.Leave()
 		}
-		extendedEnv := extendFunctionEnv(fn, args, evaluation)
-		evaluated := Eval(fn.Body, extendedEnv)
-		object.ReleaseEnvironment(extendedEnv)
-		return unwrapReturnValue(evaluated)
+		for {
+			if control.Interrupted() {
+				return newError(interruptedMessage)
+			}
+			if realization, selected := selectRealization(fn); selected {
+				return applyFunction(realization, args, evaluation)
+			}
+			fixed := len(fn.Parameters)
+			if fn.Variadic {
+				fixed--
+			}
+			if len(args) < fixed || !fn.Variadic && len(args) != fixed {
+				return newError("function expects %d fixed arguments, got %d", fixed, len(args))
+			}
+			extendedEnv := extendFunctionEnv(fn, args, evaluation)
+			evaluated := eval(fn.Body, extendedEnv, true)
+			object.ReleaseEnvironment(extendedEnv)
+			next, pending := evaluated.(*tailCall)
+			if !pending {
+				return unwrapReturnValue(evaluated)
+			}
+			fn, args, evaluation = next.function, next.args, next.evaluation
+		}
 	case *object.Builtin:
 		return fn.Fn(args...)
 	case *object.FieldAccessor:
@@ -1319,15 +1399,16 @@ func applyFunction(fn object.Object, args []object.Object, evaluation object.Eva
 
 // A session holds a Control over what it evaluates (object.Control). The
 // evaluation can be asked to stop: a loop asks before each iteration, a
-// call before its body and a quantifier before each assignment, so that a
-// loop without an end and an enumeration of a wide domain stop. And calls
-// nest only so deep: every call runs on the interpreter's own stack, a tail
-// call too, where a build runs a tail call as a loop. Both end the
-// evaluation with an error like any other, and it unwinds.
+// call before each body it runs, a tail call's included, and a quantifier
+// before each assignment, so that a loop or a tail recursion without an end
+// and an enumeration of a wide domain stop. And calls nest only so deep: a
+// call that is not in tail position runs on the interpreter's own stack
+// (applyFunction), and the calls in progress there are bounded. Both end
+// the evaluation with an error like any other, and it unwinds.
 const interruptedMessage = "interrupted"
 
 func recursionMessage(depth int) string {
-	return fmt.Sprintf("recursion is more than %d calls deep: the interpreter runs a tail call as a call, where a build runs it as a loop", depth)
+	return fmt.Sprintf("recursion is more than %d calls deep, not counting the calls in tail position, which take no stack", depth)
 }
 
 func extendFunctionEnv(fn *object.Function, args []object.Object, evaluation object.Evaluation) *object.Environment {
@@ -1356,17 +1437,19 @@ func unwrapReturnValue(obj object.Object) object.Object {
 	return obj
 }
 
-func evalMatchExpression(scrutinee object.Object, arms []*ast.MatchArm, env *object.Environment) object.Object {
+// evalMatchExpression evaluates the body of the first arm whose pattern
+// matches. The arm's body is in tail position when the match is (eval).
+func evalMatchExpression(scrutinee object.Object, arms []*ast.MatchArm, env *object.Environment, tail bool) object.Object {
 	for _, arm := range arms {
 		if matchesPattern(scrutinee, arm.Pattern) {
 			// The arm's bindings live in their own scope; an arm that binds
 			// nothing evaluates in the enclosing one.
 			if !patternBinds(arm.Pattern) {
-				return Eval(arm.Body, env)
+				return eval(arm.Body, env, tail)
 			}
 			matchEnv := object.NewEnclosedEnvironment(env)
 			bindPattern(scrutinee, arm.Pattern, matchEnv)
-			result := Eval(arm.Body, matchEnv)
+			result := eval(arm.Body, matchEnv, tail)
 			object.ReleaseEnvironment(matchEnv)
 			return result
 		}
@@ -1621,7 +1704,7 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 }
 
 // evalMethodCall evaluates a method call: recv.method(args)
-func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment) object.Object {
+func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment, tail bool) object.Object {
 	// Evaluate receiver
 	recv := Eval(recvExpr, env)
 	if isAbrupt(recv) {
@@ -1653,7 +1736,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args 
 	allArgs := append([]object.Object{recv}, methodArgs...)
 
 	// Call the method
-	return applyFunction(method, allArgs, env.Evaluation())
+	return call(method, allArgs, env.Evaluation(), tail)
 }
 
 // Evaluate while statement

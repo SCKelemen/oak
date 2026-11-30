@@ -1,0 +1,25 @@
+// A composed record as a value is refused where the code generator lowers:
+// record composition defines members and selects no representation
+// (docs/spec/40-records.md section 10), and no compiled lane stores one
+// (docs/spec/90-backend.md section 5b). The interpreter carries the value,
+// so `oak prove` decides the theorem. The review found the binding and the
+// construction accepted, the emitted type holding a tag and no field, and
+// the C compiler refusing the field designators.
+// finding: adt-patterns-records F8; type-system F8
+// roadmap: A13
+// probe: adt-patterns-records/p/r3.oak
+// probe: type-system/probes/a/k12_composition.oak
+// frontend: reject OAK-T0901
+// prove: decided made
+Point2: type = struct { x: u8, y: u8 }
+Point3: type = Point2 & { z: u8 }
+
+made: theorem (v: u8) {
+  p: Point3 = Point3 { x: v, y: 2, z: 3 }
+  p.x == v
+}
+
+main: (): i32 {
+  p: Point3 = Point3 { x: 1, y: 2, z: 3 }
+  i32(p.x) + i32(p.y) + i32(p.z)
+}
