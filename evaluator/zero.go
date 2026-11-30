@@ -82,9 +82,10 @@ func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 // the elements the source wrote, and a copy has the elements of a value
 // that exists. A type is not bounded that way. `oak prove` on a program
 // with a global of 2^60 bytes held 15.9 GB after 49 seconds and did not
-// finish, and the REPL did the same for a declaration typed at it. Past
-// the bound the declaration is an error that says so, and nothing is
-// allocated.
+// finish, and the REPL did the same at the first expression typed after
+// such a declaration. Past the bound nothing is allocated: a local's
+// declaration is the error that says so, and a global is a name that
+// holds it (evalVariableDeclaration).
 //
 // The number is sixteen times the largest value any program of this
 // repository makes (two buffers of 2^20 bytes, benchmarks/http). At the
