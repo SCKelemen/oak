@@ -261,13 +261,21 @@ func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error)
 // buildOne builds a single package or file. o.asm is already resolved for
 // the target; asmGiven reports whether --asm named it, fromPattern that no
 // argument named the package itself: a pattern reached it.
-func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) int {
+func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) (status int) {
 	comp, err := pkgargs.Compilation(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
 	}
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt).WithEntryFunction(o.entry)
+	// A build that succeeds says which tail calls it left as calls
+	// (buildReports; docs/spec/85-discipline.md section 2).
+	notes := newBuildReports(stderr)
+	defer func() {
+		if status == 0 {
+			notes.flush()
+		}
+	}()
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink).WithTarget(tgt).WithEntryFunction(o.entry)
 	output := o.output
 	if tgt.CoreWasm() {
 		module, err := comp.WithWasmExports(o.wasmExports...).EmitWasm().Get()

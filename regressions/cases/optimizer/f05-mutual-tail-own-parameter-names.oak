@@ -1,0 +1,21 @@
+// Two functions that tail-call each other run in one frame, whatever each
+// calls its parameter: the three million steps here finish at every
+// optimization level. The review found the cycle lowered to one loop only
+// when both functions used the same parameter name. With `n` and `m` the
+// emitted C kept the calls, the stack overflowed wherever the C compiler
+// eliminated none of them (`--opt 0`, and the sanitizer lane, which builds
+// at -O0), and `oak build` printed nothing.
+// finding: optimizer F5
+// roadmap: A11
+// probe: optimizer/probes/tc1.oak
+// probe: verify-backends/op/tc1.oak
+// frontend: accept
+// build: exit 64
+// sanitize: clean
+// native: exit 64
+is_even: (n: u32): Bool = n == u32(0) ? true | is_odd(n - u32(1))
+is_odd: (m: u32): Bool = m == u32(0) ? false | is_even(m - u32(1))
+
+main: (): i32 {
+  is_even(u32(3000000)) ? 64 | 1
+}

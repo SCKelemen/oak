@@ -110,10 +110,11 @@ Rules (diagnostics `OAK-F01xx`):
   to a runtime shim, both without a pointer.
 - **F0102** — the symbol must be a single string literal that is a valid C
   identifier (`[A-Za-z_][A-Za-z0-9_]*`). This is load-bearing for the C
-  backend: the symbol is emitted into generated source, and the identifier
-  grammar is what makes that emission injection-free. The symbol keeps its
-  spelling in the generated C, so it also may not be one the generated C
-  already uses (`90-backend.md`, "C identifier mangling"): a C keyword
+  backend: the symbol is emitted into generated source, in the assembler
+  label of the binding's declaration, and the identifier grammar is what
+  makes that emission injection-free. A symbol names something foreign, so
+  it also may not be a name the generated C already uses (`90-backend.md`,
+  "C identifier mangling"): a C keyword
   (`register` has the identifier's grammar and is not one), a name the unit
   defines without a prefix (`u8`, `string`, `core_slice`), a spelling it
   keeps for itself under `oak_` (a helper such as `oak_add_u8`, an escaped
@@ -121,12 +122,62 @@ Rules (diagnostics `OAK-F01xx`):
   or the C name of a top-level binding of the program. The host boundary's
   shims (`oak_host_…`, `oak_test_host_…`, `oak_time_native_…`) are the
   exception: they exist to be bound. The C stage reports these; a function
-  of the program may be bound under its own C name, where the prototype
-  only redeclares the definition.
+  of the program may be bound under its own C name, where the label names
+  the definition's symbol, which the function then keeps (`90-backend.md`
+  §9a).
 - **F0103** — `c.extern` is only a definition; it cannot appear as an
   expression anywhere else.
 - Extern bindings take no variadic parameter, no generic parameters, and no
   receiver in v1.
+- **F0117** — a function C declares with a variable argument list is bound
+  by exactly its fixed parameters, or not at all:
+
+  ```oak
+  open: (path: c.String, flags: c.Int): c.Int = c.extern("open")                 // admitted
+  open: (path: c.String, flags: c.Int, mode: c.Int): c.Int = c.extern("open")    // OAK-F0117
+  ```
+
+  C passes a variable argument by another convention than a fixed one: on
+  darwin/arm64 on the stack where a fixed parameter goes in a register, on
+  x86-64 with a count of the vector registers used, on wasm32 behind one
+  extra pointer. A binding that spells one as a parameter puts it where the
+  function does not read it: `open(path, flags, 0644)` created its file
+  with the mode the stack happened to hold. No binding can pass a variable
+  argument, since a binding takes no variadic parameter, so such a binding
+  cannot be called correctly and is refused; so is one that leaves a fixed
+  parameter out. The diagnostic gives the function's C declaration and the
+  two ways on: bind the fixed parameters alone where the call needs no
+  variable argument (`open` without `O_CREAT`, `fcntl(fd, F_GETFD)`,
+  `printf` of a plain string), or bind a C function of fixed arity that
+  makes the variadic call (`creat` takes the mode as a parameter; a shim in
+  a C file the manifest links takes any other).
+
+  A binding of the fixed parameters is declared with its `...` in the
+  generated C, and called through a wrapper of the binding's own type, so
+  the call it makes, with no variable argument, is the call C makes.
+  Whether a call needs one is the caller's to know, as it is in C: `open`
+  with `O_CREAT` reads a mode nobody passed.
+
+  `execl`, `execle` and `execlp` take a variable argument on every call,
+  the null pointer that ends the argument list, so no binding of them
+  stands; `execv`, `execve` and `execvp` take the list as an array.
+
+  Oak sees no C declaration, so it knows a function is variadic from a
+  table (`typechecker/ffi_variadic.go`): the variadic functions of the C
+  standard library (the `printf` and `scanf` families of `<stdio.h>` and
+  `<wchar.h>`) and of POSIX (`open`, `openat`, `fcntl`, `ioctl`, `execl`,
+  `execle`, `execlp`, `dprintf`, `syslog`, `sem_open`, `mq_open`, `semctl`,
+  `ulimit`, `strfmon`, `strfmon_l`), glibc's large-file spellings of three
+  of them, and `asprintf` and `syscall`. The checker does not know the
+  target, so the rule holds on every target and lane: a freestanding
+  program whose own `open` takes a third parameter is refused as well, and
+  renames it. A variadic function outside the table is not known to be
+  one: a third-party library's, one that only some platforms declare so
+  (`shm_open` on Darwin, `ptrace` on Linux), or one that only Linux has
+  (`prctl`, `mremap`, `clone`). Its binding is the author's assertion, like
+  the rest of the signature, and a fixed-arity binding of it is still
+  mis-called where the conventions differ: `shm_open(name, flags, mode)`
+  on darwin/arm64.
 
 Calling an extern binding is ordinary safe Oak. **The declaration is the
 trust boundary**: by writing the binding, the author asserts the foreign
@@ -136,11 +187,77 @@ assumption is *not* checked by Oak and is recorded here as the FFI trust rule
 declaration site instead of every call site). Discipline profiles may later
 require an audit manifest of extern bindings; the strict profile does not yet.
 
-The C backend emits its own `extern` prototype derived from the binding — it
-does not include foreign headers (the one exception, a target constant's
-header, §2.11, is why a program with target constants declares its externs
-through asm labels). A mismatch between the binding and the true symbol is a
-foreign-contract violation, exactly like a wrong prototype in C.
+The C backend emits its own declaration, derived from the binding, and
+includes no header for it. The declaration is not spelled under the symbol:
+it is an identifier of Oak's, `oak_extern_` and the binding's name, bound to
+the symbol by an assembler label, and every call names that identifier:
+
+```c
+extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL(strlen));
+```
+
+`OAK_EXTERN_LABEL` spells the symbol as a string, after the target's
+`__USER_LABEL_PREFIX__` (`_` on Darwin, nothing on Linux and Wasm). The
+reason is what else is in the unit. The generated C includes the C
+library's headers for its own runtime (`<stdio.h>` in every hosted unit;
+`<stdlib.h>`, `<string.h>`, `<unistd.h>`, `<math.h>` and others where the
+program reaches the host boundary or uses floats, `90-backend.md` §2a) and
+a target constant's header where the program names one (§2.11), and the C
+compiler knows the standard library's functions by name. Declared under
+the symbol's own name, a binding was held against all of that: `printf`
+and `puts` were "conflicting types" beside `<stdio.h>`, `strlen` returning
+`c.UInt64` an "incompatible redeclaration of library function" where
+`size_t` is another type than `uint64_t` (Darwin) and nothing where it is
+the same (Linux), and a name a header defines as a function-like macro
+was expanded inside the declaration. Under Oak's identifier the binding
+meets no declaration, on any target, and the label still binds the call
+to the one symbol. What follows from that:
+
+- **Nothing checks the binding.** No header's declaration is compared with
+  it. A mismatch between the binding and the true symbol is a
+  foreign-contract violation, exactly like a wrong prototype in C, and no
+  C compiler reports it.
+- **The call reaches the symbol.** An inline function or a function-like
+  macro a header provides under the same name is never used, so `putchar`
+  is the library's function and not a header's macro for it. A function
+  that exists only as such a macro (`isnan`, `major`) has no symbol and
+  cannot be bound. A header's renaming of a function to another symbol by
+  a label of its own is not applied either: on darwin/amd64 `<sys/stat.h>`
+  declares `stat` as the symbol `stat$INODE64`, and a binding of `stat` is
+  the older function of that name. And the C compiler may not recognize a
+  library function it knows by name: on Darwin a call of `strlen` or
+  `sqrt` is made where C's own would have been folded or expanded in
+  place.
+- **An object-like macro of the symbol's name still applies**, as it does
+  to any identifier of the unit: the label is the symbol after macro
+  replacement. None of the C libraries Oak targets renames a function
+  with one in the headers the generated C includes. A build can:
+  `-Dread=oak_solver_read` on the C compiler's command line binds every
+  `read` of the program to the host's own function, which is how the WASI
+  solver is given its `read` (`tools/solver-wasi/build.sh`).
+- **Two bindings of one symbol are two declarations**, each under its own
+  binding's name, so `puts` taking `c.String` and `puts` taking `c.Ptr`
+  stand in one program.
+- **The linker sees what it saw.** The object references `strlen`
+  (`_strlen` on Mach-O) and no `oak_extern_` name, so the C library and
+  every native input resolve it as before. The native lane leaves a body
+  that calls an extern binding to the C backend, so every such call is the
+  C backend's on every lane, and `--link oak`, which has no C to make it,
+  refuses a program with an extern binding (`94-assembler.md` §9).
+  `export`ed functions and the generated header are definitions under
+  their own symbols and do not change.
+- **A debugger shows Oak's name at the call** (`oak_extern_c_strlen`, with
+  `strlen` as its linkage name) and the library's own name in the callee's
+  frames. A variadic function bound by its fixed parameters is called
+  through its wrapper, one more frame where the C compiler does not inline
+  it.
+- **It needs assembler labels**, which GCC and Clang share: the recorded C
+  targets (`90-backend.md` §2a). The unit stops at an `#error` under a
+  compiler that does not define `__USER_LABEL_PREFIX__`.
+
+A shim the generated C defines itself (`oak_host_write_call` and the other
+`hostBoundaryShims` of `codegen/ffi.go`) is called under its own name: it
+is a definition of the unit, not a foreign symbol.
 
 ### 2.4 Target model (recorded assumption)
 
@@ -1180,21 +1297,19 @@ prefix keeps the binding clear of the identifier itself, which on Darwin is a
 macro over an enumerator.
 
 A foreign header may declare functions the program also binds with
-`c.extern` — `<time.h>` declares `clock_gettime` — and Oak's own prototype
-for that binding would then be a conflicting redeclaration. So **in a program
-with target constants every extern binding is declared under Oak's own
-identifier bound to the symbol by an asm label**:
+`c.extern` — `<time.h>` declares `clock_gettime`, `<fcntl.h>` declares
+`open` — with its own types. The binding's declaration never meets the
+header's: **every extern binding is declared under Oak's own identifier,
+bound to the symbol by an assembler label** (§2.3), in a program with
+target constants as in any other:
 
 ```c
-extern int oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_ASM_SYMBOL("clock_gettime"));
+extern int oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL(clock_gettime));
 ```
 
-with `OAK_ASM_SYMBOL` prepending the target's `__USER_LABEL_PREFIX__`
-(`_` on Darwin, nothing on Linux), and every call names
-`oak_extern_clock_gettime`. The prototype Oak asserts is unchanged, the
-header's declaration stands beside it untouched, and the linker still binds
-the one symbol. A program without target constants emits the plain
-prototype it always did, so no other program's C changes.
+Every call names `oak_extern_clock_gettime`. The prototype Oak asserts is
+unchanged, the header's declaration stands beside it untouched, and the
+linker still binds the one symbol.
 
 #### 2.11.3 Elsewhere
 
