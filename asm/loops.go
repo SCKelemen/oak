@@ -4489,6 +4489,12 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// trapping inputs are not the same on the two sides.
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}, true
 		}
+		if okA && asmValue != trapPath && concrete.witnessTrapped {
+			// The other direction: the Oak body traps on this input (its
+			// witness run noted a trap of its own on a live path) and the
+			// machine ran to a value.
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnv(names, env))}, true
+		}
 		if !okA || !okO || asmValue == trapPath || concrete.witnessTrapped {
 			// Beyond the unrolling budget on this input, or an input on
 			// which both bodies trap (an element read past a length the
@@ -5461,6 +5467,30 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			if entry, known := oakEv.entryCondition(); known && entry != nil {
 				oakRuns := binaryTerm("and", oakReached, truncate(substitute(entry, sigma), 1))
 				equal, decided = implies(premise, oakRuns, asmReached)
+				if decided && equal && oakEv.headerTrap != nil {
+					// The other direction of the extra machine entry below:
+					// the source evaluates its header on the zero-trip entry
+					// the machine skips. The per-iteration trap proof speaks
+					// of the iterations the machine loop reaches, so a trap
+					// of this first source header is discharged apart: it
+					// holds nowhere there, or the machine traps around the
+					// loop on the same inputs (its rotated entry test).
+					headerTrap, known := oakEv.entryPredicate(oakEv.headerTrap)
+					extra := conjoin(premise, conjoin(oakReached, notTerm(asmReached)))
+					covered := false
+					if known {
+						trap := truncate(substitute(headerTrap, sigma), 1)
+						holds, settled := implies(extra, trap, constTerm(0, 1))
+						covered = settled && holds
+						if !covered && exec.trap != nil {
+							holds, settled = implies(conjoin(extra, trap), truncate(substitute(exec.trap, sigma), 1), constTerm(1, 1))
+							covered = settled && holds
+						}
+					}
+					if !covered {
+						return evidence(fmt.Sprintf("loop %d may trap in a source header the machine skips", k+1))
+					}
+				}
 			}
 		}
 		if !decided || !equal {
@@ -5844,7 +5874,8 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	if asmTerm == nil {
 		witnessNote = ""
 	}
-	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level — %s (%s)%s%s%s", fn.Name, loopsNote, strings.Join(pairs, ", "), invariantNote, memoryNote, witnessNote)}
+	// decideLoopTrapDomains above decided both directions in every scope.
+	return Verdict{Kind: VerdictProven, trapsAdmitted: true, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level — %s (%s)%s%s%s", fn.Name, loopsNote, strings.Join(pairs, ", "), invariantNote, memoryNote, witnessNote)}
 }
 
 // logicalConjuncts flattens only genuine one-bit conjunctions. In particular,

@@ -1123,7 +1123,8 @@ func verifyVectorResult(fn *Function, sig *ast.FunctionStatement, oakBody ast.Ex
 	}
 	if verdicts[0].Kind == VerdictProven && verdicts[1].Kind == VerdictProven {
 		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (128-bit vector result, both halves)", fn.Name)},
+			Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (128-bit vector result, both halves)", fn.Name),
+				trapsAdmitted: verdicts[0].trapsAdmitted && verdicts[1].trapsAdmitted},
 			verdicts[0].Callees, verdicts[1].Callees,
 		)
 	}

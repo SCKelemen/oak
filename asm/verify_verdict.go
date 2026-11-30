@@ -1,5 +1,7 @@
 package asm
 
+import "fmt"
+
 // This file owns verifier outcomes, not the decision procedures that produce
 // them. A witnessed match is never promoted to a proof by this layer.
 
@@ -26,6 +28,27 @@ type Verdict struct {
 	// without such a trusted part (compiler.verifiedProfile) holds the
 	// body back. Empty for every other verdict.
 	SystemEffects []string
+	// trapsAdmitted records that the two-way trap-domain obligation was
+	// decided for every execution this verdict rests on: on every
+	// well-typed input the machine reaches a trap end exactly where the Oak
+	// body traps (asm/trap_domain.go; docs/spec/94-assembler.md §8,
+	// "Two-way trap-domain admission"). It is set only where that obligation
+	// is decided and is lost by any verdict built without it, so a proof
+	// path that never decided the obligation cannot report proof
+	// (requireTrapAdmission, the last gate of Verify).
+	trapsAdmitted bool
+}
+
+// requireTrapAdmission is the last gate of the trap-domain rule: a verdict
+// of proof that does not carry the two-way admission decided nothing about
+// the inputs on which the Oak body traps, and "unknown" is not proof. The
+// value/effect comparison stands as evidence.
+func requireTrapAdmission(name string, verdict Verdict) Verdict {
+	if verdict.Kind != VerdictProven || verdict.trapsAdmitted {
+		return verdict
+	}
+	return Verdict{Kind: VerdictWitnessed, Callees: verdict.Callees, Rules: verdict.Rules,
+		Message: fmt.Sprintf("asm unit %s: value/effect comparison proven (evidence, not proof: this proof path does not decide the two-way trap-domain obligation, that the machine traps exactly where Oak traps)", name)}
 }
 
 // verdictWithCallees attaches the exact dependency union accumulated by

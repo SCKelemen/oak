@@ -26,6 +26,112 @@ theorem admit_on_source_returns {Input Observation : Type}
     exact returns (collectedSound i hi (covered i hi traps))
   exact ⟨noMachineTrap, values i hi noMachineTrap⟩
 
+/-! ## Two-way admission
+
+The one-way rule above leaves the inputs on which the source traps without
+any obligation: a machine body that drops an assert satisfies every premise
+of `admit_on_source_returns`. The two-way rule adds the converse coverage,
+and needs the collector to be complete as well as sound. -/
+
+/-- The one-way premises do not exclude a machine that returns where the
+source traps: a source that always traps, a machine that never does, and an
+empty collector satisfy all three of them. -/
+theorem one_way_admits_a_dropped_guard :
+    ∃ (machineTrap collectedTrap sourceTrap : Nat → Prop) (machine source : Nat → Nat),
+      (∀ i, collectedTrap i → sourceTrap i) ∧
+      (∀ i, machineTrap i → collectedTrap i) ∧
+      (∀ i, ¬ machineTrap i → machine i = source i) ∧
+      ∃ i, sourceTrap i ∧ ¬ machineTrap i :=
+  ⟨fun _ => False, fun _ => False, fun _ => True, fun i => i, fun i => i,
+    fun _ h => h.elim, fun _ h => h, fun _ _ => rfl, 0, trivial, fun h => h⟩
+
+/-- Two-way admission: with a collector that is sound and complete, machine
+traps covered by collected traps, and collected traps covered by machine
+traps, the machine traps exactly where the source traps, and where neither
+does the observations agree. No machine-trap exclusion is allowed in
+`covered`; `coveredBack` is the converse and may be decided however the
+implication is decided, since assuming the machine does not trap is the
+contrapositive of the claim and not a circular premise there. -/
+theorem admit_two_way {Input Observation : Type}
+    (typed machineTrap collectedTrap sourceTrap : Input → Prop)
+    (machine source : Input → Observation)
+    (collectedSound : ∀ i, typed i → collectedTrap i → sourceTrap i)
+    (collectedComplete : ∀ i, typed i → sourceTrap i → collectedTrap i)
+    (covered : ∀ i, typed i → machineTrap i → collectedTrap i)
+    (coveredBack : ∀ i, typed i → collectedTrap i → machineTrap i)
+    (values : ∀ i, typed i → ¬ machineTrap i → machine i = source i) :
+    ∀ i, typed i →
+      (sourceTrap i ↔ machineTrap i) ∧ (¬ sourceTrap i → machine i = source i) := by
+  intro i hi
+  have forward : machineTrap i → sourceTrap i :=
+    fun traps => collectedSound i hi (covered i hi traps)
+  have backward : sourceTrap i → machineTrap i :=
+    fun traps => coveredBack i hi (collectedComplete i hi traps)
+  exact ⟨⟨backward, forward⟩, fun returns => values i hi (fun traps => returns (forward traps))⟩
+
+/-- What the two-way admission is worth, as outcomes: a run is `none` when
+it traps and `some` observation when it returns. If the trap predicates are
+exact for their runs, the two coverage obligations and equality on the
+machine-returning domain make the outcomes equal on every well-typed input.
+The trap kind and the stores made before a trap are not part of `none`:
+they are not claimed. -/
+theorem two_way_outcomes_equal {Input Observation : Type}
+    (typed machineTrap collectedTrap : Input → Prop)
+    (machineRun sourceRun : Input → Option Observation)
+    (collectedExact : ∀ i, typed i → (collectedTrap i ↔ sourceRun i = none))
+    (machineExact : ∀ i, typed i → (machineTrap i ↔ machineRun i = none))
+    (covered : ∀ i, typed i → machineTrap i → collectedTrap i)
+    (coveredBack : ∀ i, typed i → collectedTrap i → machineTrap i)
+    (values : ∀ i, typed i → ¬ machineTrap i → machineRun i = sourceRun i) :
+    ∀ i, typed i → machineRun i = sourceRun i := by
+  intro i hi
+  cases h : machineRun i with
+  | none =>
+    have traps : machineTrap i := (machineExact i hi).mpr h
+    exact ((collectedExact i hi).mp (covered i hi traps)).symm
+  | some o =>
+    have returns : ¬ machineTrap i := by
+      intro traps
+      have none := (machineExact i hi).mp traps
+      rw [h] at none
+      cases none
+    rw [← h]
+    exact values i hi returns
+
+/-- The comparison is of trap sets, never of individual guards. A source
+guard whose trap lies inside an earlier guard's trap (the bound of `s[0]`
+after `assert(len(s) >= 1)`) may be dropped by the machine: the union is
+unchanged, so the converse coverage still holds. -/
+theorem elided_guard_inside_trap_set {Input : Type}
+    (typed kept elided machineTrap : Input → Prop)
+    (inside : ∀ i, typed i → elided i → kept i)
+    (keptCovered : ∀ i, typed i → kept i → machineTrap i) :
+    ∀ i, typed i → (kept i ∨ elided i) → machineTrap i := by
+  intro i hi trap
+  cases trap with
+  | inl k => exact keptCovered i hi k
+  | inr e => exact keptCovered i hi (inside i hi e)
+
+/-- A fact from outside the body can stand in for a dropped guard only as a
+premise that holds on every well-typed input. Coverage proved under a fact
+transfers to the well-typed inputs exactly when the fact is established
+there; nothing weaker is admitted. -/
+theorem coverage_under_established_fact {Input : Type}
+    (typed fact sourceTrap machineTrap : Input → Prop)
+    (established : ∀ i, typed i → fact i)
+    (coveredUnderFact : ∀ i, typed i → fact i → sourceTrap i → machineTrap i) :
+    ∀ i, typed i → sourceTrap i → machineTrap i :=
+  fun i hi traps => coveredUnderFact i hi (established i hi) traps
+
+/-- One well-typed input on which the source traps and the machine returns
+refutes the converse coverage, whatever fact the elision relied on. -/
+theorem uncovered_source_trap_refutes {Input : Type}
+    (typed sourceTrap machineTrap : Input → Prop)
+    (witness : Input) (wellTyped : typed witness)
+    (traps : sourceTrap witness) (machineReturns : ¬ machineTrap witness) :
+    ¬ (∀ i, typed i → sourceTrap i → machineTrap i) :=
+  fun coveredBack => machineReturns (coveredBack witness wellTyped traps)
+
 /-- Header guards execute even on the exiting iteration. A body trap is
 covered only under the source continue condition. `State` is the selected
 coupled symbolic state; soundness of that coupling is not established here. -/
@@ -122,6 +228,72 @@ theorem admit_extra_machine_entry {State : Type}
   · cases n with
     | zero => exact extraHeader s hm hs
     | succ n => exact ⟨extraHeader s hm hs, fun h => False.elim (extraStops s hm hs h)⟩
+
+/-- The converse phase obligations of one coupled iteration: a source
+header trap is a machine header trap, and under the source continue
+condition a source body trap is a machine header or body trap. With them a
+machine-safe iteration is a source-safe one. -/
+theorem admit_loop_iteration_back {State : Type}
+    (reached continues machineHeader machineBody : State → Prop)
+    (collectedHeader collectedBody sourceHeader sourceBody : State → Prop)
+    (headerComplete : ∀ s, reached s → sourceHeader s → collectedHeader s)
+    (bodyComplete : ∀ s, reached s → continues s → sourceBody s → collectedBody s)
+    (headerBack : ∀ s, reached s → collectedHeader s → machineHeader s)
+    (bodyBack : ∀ s, reached s → continues s → collectedBody s →
+      machineHeader s ∨ machineBody s) :
+    ∀ s, reached s → ¬ machineHeader s →
+      ¬ sourceHeader s ∧
+        (continues s → ¬ machineBody s → ¬ sourceBody s) := by
+  intro s hr noHeader
+  constructor
+  · intro traps
+    exact noHeader (headerBack s hr (headerComplete s hr traps))
+  · intro hc noBody traps
+    cases bodyBack s hr hc (bodyComplete s hr hc traps) with
+    | inl header => exact noHeader header
+    | inr body => exact noBody body
+
+/-- With both phase directions, the source and the machine are trap-free on
+exactly the same finite prefixes of the coupled trajectory: the first
+iteration in which one side traps is the first in which the other does.
+This is `admit_loop_prefix` used once in each direction. Termination and
+the soundness of the coupling remain separate obligations. -/
+theorem admit_loop_prefix_two_way {State : Type}
+    (reached continues machineHeader machineBody sourceHeader sourceBody : State → Prop)
+    (next : State → State)
+    (reachStep : ∀ s, reached s → continues s → reached (next s))
+    (phases : ∀ s, reached s → ¬ sourceHeader s →
+      ¬ machineHeader s ∧ (continues s → ¬ sourceBody s → ¬ machineBody s))
+    (phasesBack : ∀ s, reached s → ¬ machineHeader s →
+      ¬ sourceHeader s ∧ (continues s → ¬ machineBody s → ¬ sourceBody s)) :
+    ∀ n s, reached s →
+      (LoopTrapFree sourceHeader sourceBody continues next n s ↔
+        LoopTrapFree machineHeader machineBody continues next n s) :=
+  fun n s hr =>
+    ⟨admit_loop_prefix reached continues machineHeader machineBody sourceHeader sourceBody
+        next reachStep phases n s hr,
+      admit_loop_prefix reached continues sourceHeader sourceBody machineHeader machineBody
+        next reachStep phasesBack n s hr⟩
+
+/-- The mirror of `admit_extra_machine_entry`: a rotated machine loop is
+entered only where its first test passes, so the source evaluates a header
+on the zero-trip entry the machine loop never reaches. A machine-safe
+prefix transfers to the source only if that header is total there (or the
+machine traps around the loop on the same inputs, which makes the entry
+unreachable for a machine that does not trap). -/
+theorem admit_extra_source_entry {State : Type}
+    (sourceReached machineReached continues machineHeader machineBody sourceHeader sourceBody : State → Prop)
+    (next : State → State)
+    (extraStops : ∀ s, sourceReached s → ¬ machineReached s → ¬ continues s)
+    (extraHeader : ∀ s, sourceReached s → ¬ machineReached s → ¬ sourceHeader s)
+    (both : ∀ n s, sourceReached s → machineReached s →
+      LoopTrapFree machineHeader machineBody continues next n s →
+      LoopTrapFree sourceHeader sourceBody continues next n s) :
+    ∀ n s, sourceReached s →
+      (machineReached s → LoopTrapFree machineHeader machineBody continues next n s) →
+      LoopTrapFree sourceHeader sourceBody continues next n s :=
+  admit_extra_machine_entry machineReached sourceReached continues sourceHeader sourceBody
+    machineHeader machineBody next extraStops extraHeader both
 
 /-- The positive Boolean connectives distributed by the native trap checker.
 An atom denotes the low bit of an arbitrary machine term. -/

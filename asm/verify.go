@@ -11491,6 +11491,10 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 		verdict = Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
 			Message: fmt.Sprintf("asm unit %s: not verified (system instructions on a path the system-effect model does not decide) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
+	if fn != nil {
+		// No proof path stands without the two-way trap-domain admission.
+		verdict = requireTrapAdmission(fn.Name, verdict)
+	}
 	if verdict.Kind == VerdictProven {
 		verdict.Message += rulesNote(verdict.Rules)
 	}
@@ -11558,8 +11562,9 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 		if first.Kind != VerdictProven {
 			return first
 		}
+		// Each chunk's run decided the trap domain of the one body.
 		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)"},
+			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", trapsAdmitted: first.trapsAdmitted && second.trapsAdmitted},
 			first.Callees, second.Callees,
 		)
 	}

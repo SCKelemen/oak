@@ -224,6 +224,55 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		}
 		return true
 	}
+	// covered is the other direction (docs/spec/94-assembler.md §8, "Two-way
+	// trap-domain admission"): under the same source-only premise, every
+	// source trap of the scope implies a machine trap of the scope. Each
+	// source trap is its path and its condition, decided on its own as a
+	// machine end is above: the trap's path is the premise under which some
+	// machine end must hold. A source trap that holds nowhere under the
+	// premise (a bound the loop condition or an earlier trap of the path
+	// already establishes) is covered by no machine guard at all, which is
+	// how a guard the body itself justifies is elided.
+	covered := func(premise, oakTrap, machineTrap *term) bool {
+		oak := trapOrFalse(oakTrap)
+		machine := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma)))
+		if equalTerms(machine, oak) || termsEquivalent(machine, oak, 1) {
+			return true
+		}
+		if len(source.projectedTraps) != 0 {
+			// A first-iteration trap projected to the enclosing scope is
+			// the inner loop's own trap said twice: that loop's obligations
+			// cover it, and the machine need not hoist it.
+			oak = trapOrFalse(omitProjectedTraps(oak, source.projectedTraps, map[*term]*term{}))
+		}
+		if oak.kind == termConst && oak.value&1 == 0 {
+			return true
+		}
+		proof := sourceTrapProof{source: machine}
+		never := machine.kind == termConst && machine.value&1 == 0
+		for k, trap := range disjunctsOf(oak) {
+			if trap.kind == termConst && trap.value&1 == 0 {
+				continue
+			}
+			path := binaryTerm("and", premise, truncate(trap, 1))
+			if !never && proof.onPath(path, 0) {
+				continue
+			}
+			if !never {
+				if holds, decided := newImplies()(path, machine, constTerm(1, 1)); decided && holds {
+					continue
+				}
+			}
+			if holds, decided := implies(premise, binaryTerm("and", truncate(trap, 1), notTerm(machine)), constTerm(0, 1)); decided && holds {
+				continue
+			}
+			if trace {
+				fmt.Fprintf(os.Stderr, "verify loop trap domain: source trap %d not covered; premise=%s oak=%s machine=%s\n", k, premise, trap, machine)
+			}
+			return false
+		}
+		return true
+	}
 	for k, machine := range exec.loops {
 		oak := source.loops[k]
 		premise := typed
@@ -239,15 +288,28 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if !check(premise, machine.headerTrap, oak.headerTrap) {
 			return fmt.Sprintf("loop %d header trap-domain obligation is not proven", k+1), false
 		}
+		if !covered(premise, oak.headerTrap, machine.headerTrap) {
+			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
+		}
 		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
 		// A source header trap also prevents this iteration from returning.
 		oakTrap := binaryTerm("or", trapOrFalse(oak.headerTrap), trapOrFalse(oak.bodyTrap))
 		if !check(bodyPremise, machine.bodyTrap, oakTrap) {
 			return fmt.Sprintf("loop %d body trap-domain obligation is not proven", k+1), false
 		}
+		// A machine header trap likewise ends the iteration the source
+		// body traps in.
+		machineTrap := binaryTerm("or", trapOrFalse(machine.headerTrap), trapOrFalse(machine.bodyTrap))
+		if !covered(bodyPremise, oak.bodyTrap, machineTrap) {
+			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
+		}
 	}
-	if !check(typed, exec.trap, disjoinTraps(source.traps)) {
+	rootTraps := disjoinTraps(source.traps)
+	if !check(typed, exec.trap, rootTraps) {
 		return "root trap-domain obligation around the loops is not proven", false
+	}
+	if !covered(typed, rootTraps, exec.trap) {
+		return "root trap-domain obligation around the loops is not proven: Oak may trap where the machine does not", false
 	}
 	return "", true
 }
@@ -329,7 +391,8 @@ const smallTrapNodes = 4096
 // check their root and per-iteration scopes in decideLoopTrapDomains after
 // selecting the coupling, before admitting any value/effect proof.
 func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, result Verdict) Verdict {
-	if result.Kind != VerdictProven || exec == nil || exec.trap == nil || len(exec.loops) != 0 {
+	if result.Kind != VerdictProven || exec == nil || len(exec.loops) != 0 {
+		// A loop proof carries its own admission (decideLoopTrapDomains).
 		return result
 	}
 	unproven := func(reason string) Verdict {
@@ -378,11 +441,31 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	for _, trap := range source.traps {
 		oakTrap = binaryTerm("or", oakTrap, truncate(trap, 1))
 	}
-	machineTrap := dropUnreachableTraps(truncate(exec.trap, 1))
-	if (machineTrap.kind == termConst && machineTrap.value&1 == 0) ||
-		equalTerms(machineTrap, oakTrap) ||
-		termsEquivalent(machineTrap, oakTrap, 1) {
+	machineTrap := dropUnreachableTraps(trapOrFalse(exec.trap))
+	if equalTerms(machineTrap, oakTrap) || termsEquivalent(machineTrap, oakTrap, 1) {
+		result.trapsAdmitted = true
 		return result
+	}
+	// The other direction, decided after the first: every source trap
+	// implies a machine trap (oakTrapsCovered).
+	admit := func() Verdict {
+		reason, covered := oakTrapsCovered(fn, source, machineTrap)
+		if covered {
+			result.trapsAdmitted = true
+			return result
+		}
+		if _, isVector := vectorShape(sig.ReturnType); !isVector {
+			if env, found := oakTrapsWhereMachineYields(fn, sig, oakBody, exec.resultChunk, exec.hasResult); found {
+				return verdictWithCallees(Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnvSorted(env))}, result.Callees)
+			}
+		}
+		return verdictWithCallees(Verdict{
+			Kind:    VerdictWitnessed,
+			Message: fmt.Sprintf("asm unit %s: value/effect comparison proven (evidence, not proof: the Oak trap-domain obligation is not proven, Oak may trap where the machine does not; %s)", fn.Name, reason),
+		}, result.Callees)
+	}
+	if machineTrap.kind == termConst && machineTrap.value&1 == 0 {
+		return admit()
 	}
 	bad := binaryTerm("and", machineTrap, notTerm(oakTrap))
 	// source.machineTrap is nil. Only well-typed input restrictions (union
@@ -433,7 +516,101 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			return unproven(proof.Message)
 		}
 	}
-	return result
+	return admit()
+}
+
+// oakTrapsCovered decides the second direction of the two-way trap-domain
+// obligation for a body without summarized loops: on every well-typed
+// input, a source trap implies a machine trap. With the first direction
+// (verifyTrapDomain) the two trap sets are equal, which is the claim: the
+// machine reaches a trap end exactly where the Oak body traps
+// (docs/spec/94-assembler.md §8, "Two-way trap-domain admission";
+// Oak.TrapDomainAdmission.admit_two_way).
+//
+// The comparison is of trap sets, never of individual guards: a source
+// trap that an earlier source trap's failure already excludes (the bound
+// of `s[0]` after `assert(len(s) >= 1)`) carries the earlier guard's
+// negation in its path and holds nowhere, or lies inside the machine's
+// trap for the earlier guard, so a guard the body itself justifies
+// eliding costs nothing. A fact from outside the body is no premise here:
+// the only premise is a well-typed input (source.domainCondition, with
+// source.machineTrap nil).
+//
+// Each source trap is its path and its condition, decided on its own: the
+// trap is a premise under which some machine end must hold.
+func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (string, bool) {
+	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
+	never := machineTrap.kind == termConst && machineTrap.value&1 == 0
+	proof := sourceTrapProof{source: machineTrap}
+	missed := notTerm(machineTrap)
+	for k, trap := range source.traps {
+		trap = truncate(trap, 1)
+		if trap.kind == termConst && trap.value&1 == 0 {
+			continue
+		}
+		if !never {
+			if proof.onPath(trap, 0) {
+				if trace {
+					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered on its path\n", fn.Name, k)
+				}
+				continue
+			}
+			if holds, decided := impliesEqual(trap, machineTrap, constTerm(1, 1), source.declaredWidth); decided && holds {
+				if trace {
+					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered by implication\n", fn.Name, k)
+				}
+				continue
+			}
+		}
+		decision := decideEqual(fn, source, binaryTerm("and", trap, missed), constTerm(0, 1), 1, " (Oak trap-domain obligation)")
+		if trace {
+			fmt.Fprintf(os.Stderr, "verify %s: source trap %d: %s\n", fn.Name, k, decision.Message)
+		}
+		if decision.Kind != VerdictProven {
+			return fmt.Sprintf("source trap %d of %d: %s", k+1, len(source.traps), decision.Message), false
+		}
+	}
+	return "", true
+}
+
+// oakTrapsWhereMachineYields is machineTrapsWhereOakYields in the other
+// direction: the Oak body's witness run on a witness input, and, where it
+// notes a trap of its own (addTrap on a witness run: a failed bounds
+// check, a zero divisor, a shift count at the width, a failed assert),
+// the machine run concretely on the same input. A machine run that
+// completes with a value is the mismatch. It runs only after the symbolic
+// obligation was left undecided or refuted, to tell a definite difference
+// from an undecided one; an input on which either run fails for another
+// reason says nothing.
+func oakTrapsWhereMachineYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool) (map[string]uint64, bool) {
+	evaluated := 0
+	for _, env := range loopWitnessInputs(fn, sig) {
+		if evaluated >= trapWitnessBudget {
+			break
+		}
+		concrete := prepareLowering(fn, sig, env)
+		concrete.resultChunk = chunk
+		if !concrete.inDomain(env) {
+			continue
+		}
+		evaluated++
+		if hasResult {
+			concrete.resultTerm(fn, sig, oakBody)
+		} else {
+			concrete.lowerUnitBody(oakBody)
+		}
+		if !concrete.witnessTrapped {
+			continue
+		}
+		asmValue, _, _, okA := executeBodyChunk(fn, sig, env, 0, chunk)
+		if os.Getenv("OAK_VERIFY_TRACE") != "" {
+			fmt.Fprintf(os.Stderr, "trap witness %s %s: Oak traps; machine ok=%v trapped=%v\n", fn.Name, describeEnvSorted(env), okA, asmValue == trapPath)
+		}
+		if okA && asmValue != trapPath {
+			return env, true
+		}
+	}
+	return nil, false
 }
 
 // sourceTrapOnPath decides, without a diagram, that some source trap
