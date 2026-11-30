@@ -42,7 +42,7 @@ main: (): i32 {
 	// In safe code the constructor is an error under either profile.
 	for _, arguments := range [][]string{{"vet", safe}, {"vet", "--profile", "strict", safe}} {
 		code, out := oak(t, arguments...)
-		if code != 1 || !strings.Contains(out, "error[OAK-F0107]") || !strings.Contains(out, "arm64.mmio_unsafe_rw_u64 makes a register from an address on trust and is admitted only inside an unsafe block") || strings.Contains(out, clean) {
+		if code != 1 || !strings.Contains(out, "error[OAK-B0124]") || !strings.Contains(out, "arm64.mmio_unsafe_rw_u64 makes a register from an address on trust and is admitted only inside an unsafe block") || strings.Contains(out, clean) {
 			t.Fatalf("%v: %d\n%s", arguments, code, out)
 		}
 	}

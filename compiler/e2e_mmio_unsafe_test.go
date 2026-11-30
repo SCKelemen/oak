@@ -36,8 +36,8 @@ main: (): i32 {
 		t.Fatalf("want one diagnostic, got %v", err)
 	}
 	d := rejected.Diagnostics[0]
-	if d.Code != typechecker.CodeForeignBorrowPlacement {
-		t.Errorf("code = %s, want %s", d.Code, typechecker.CodeForeignBorrowPlacement)
+	if d.Code != typechecker.CodeMmioConstructionPlacement {
+		t.Errorf("code = %s, want %s", d.Code, typechecker.CodeMmioConstructionPlacement)
 	}
 	if want := "arm64.mmio_unsafe_rw_u64 makes a register from an address on trust and is admitted only inside an unsafe block"; !strings.Contains(d.Message, want) {
 		t.Errorf("message lacks %q: %s", want, d.Message)

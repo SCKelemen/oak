@@ -54,6 +54,13 @@ func init() {
 	}
 }
 
+// CodeMmioConstructionPlacement rejects a register constructor,
+// arm64.mmio_unsafe_*, outside an unsafe block
+// (docs/spec/96-aarch64-mmio.md section 2). It pairs with OAK-B0123, the
+// assumption the borrow checker records for the same call inside a block:
+// the construction is refused outside and recorded inside.
+const CodeMmioConstructionPlacement = "OAK-B0124"
+
 // MmioConstructionCall recognizes a call of an assumption-bearing register
 // constructor, `arm64.mmio_unsafe_<access>_<carrier>(address)`
 // (docs/spec/96-aarch64-mmio.md section 2), for the borrow checker, which
@@ -73,16 +80,16 @@ func MmioConstructionCall(call *ast.InvocationExpression) (semir.MmioSpec, bool)
 }
 
 // checkMmioConstruction admits a register constructor only inside an unsafe
-// block (docs/spec/96-aarch64-mmio.md section 2). Construction asserts what
-// Oak cannot derive from the address: the checker types the call as before,
-// and the borrow checker records the assumption (OAK-B0123) where every
-// other unsafe assumption is recorded.
+// block (docs/spec/96-aarch64-mmio.md section 2): outside one the call is
+// OAK-B0124. Construction asserts what Oak cannot derive from the address:
+// the checker types the call as before, and the borrow checker records the
+// assumption (OAK-B0123) where every other unsafe assumption is recorded.
 func (tc *TypeChecker) checkMmioConstruction(expr *ast.InvocationExpression) {
 	spec, constructs := MmioConstructionCall(expr)
 	if !constructs || tc.unsafeDepth != 0 {
 		return
 	}
-	d := tc.addTypeDiagnostic(expr, CodeForeignBorrowPlacement,
+	d := tc.addTypeDiagnostic(expr, CodeMmioConstructionPlacement,
 		fmt.Sprintf("arm64.%s makes a register from an address on trust and is admitted only inside an unsafe block", spec.Member))
 	d.AddNote("the program asserts that the address is the intended device register, that the translation regime maps it as device memory, that the caller has authority over the device, and that the register has the declared access direction (docs/spec/96-aarch64-mmio.md section 2)")
 	d.AddHelp("wrap the construction and the accesses through the register in unsafe { ... }")

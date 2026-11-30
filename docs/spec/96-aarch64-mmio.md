@@ -58,7 +58,7 @@ The `unsafe_` spelling names the assumption at the operation, and the
 operation is admitted only where assumptions are: inside an `unsafe` block, the
 same structured assumption block used elsewhere (`92-ffi.md` §2.7,
 `85-discipline.md` §7). A constructor outside one is rejected where it is
-written (`OAK-F0107`). The block is lexical: a function the block calls is not
+written (`OAK-B0124`). The block is lexical: a function the block calls is not
 inside it.
 
 ```oak

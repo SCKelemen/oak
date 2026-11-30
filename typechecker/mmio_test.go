@@ -99,10 +99,20 @@ func TestMmioConstructionNeedsUnsafe(t *testing.T) {
 		}
 		constructors++
 		call := "arm64." + spec.Member + "(addr)"
-		outside := checkMmioSource(t, "package main\nfn make(addr: u64) -> () {\n  _ = "+call+"\n}\n")
+		safe := "package main\nfn make(addr: u64) -> () {\n  _ = " + call + "\n}\n"
+		outside := checkMmioSource(t, safe)
 		requireMmioError(t, outside, "arm64."+spec.Member+" makes a register from an address on trust and is admitted only inside an unsafe block")
 		if len(outside) != 1 {
 			t.Errorf("%s outside unsafe: want one error, got %v", spec.Member, outside)
+		}
+		// The refusal has a code of its own, OAK-B0124, beside OAK-B0123
+		// for the assumption recorded inside a block. It is not the
+		// placement rule of the c forms (OAK-F0107), which also requires
+		// a named binding.
+		tc := setupTypeChecker(safe)
+		tc.CheckProgram(parseProgram(safe))
+		if findDiagnosticByCode(tc, CodeMmioConstructionPlacement) == nil || findDiagnosticByCode(tc, CodeForeignBorrowPlacement) != nil {
+			t.Errorf("%s outside unsafe: want %s alone, got %v", spec.Member, CodeMmioConstructionPlacement, tc.Diagnostics())
 		}
 		if inside := checkMmioSource(t, "package main\nfn make(addr: u64) -> () {\n  unsafe { _ = "+call+" }\n}\n"); len(inside) != 0 {
 			t.Errorf("%s inside unsafe is rejected: %v", spec.Member, inside)

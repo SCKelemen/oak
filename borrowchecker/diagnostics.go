@@ -33,7 +33,8 @@ const (
 	CodeForeignFunctionAssumption diagnostic.Code = "OAK-B0122"
 	// CodeMachineRegisterAssumption records what an unsafe block assumes
 	// when it makes a register from an address with arm64.mmio_unsafe_*
-	// (docs/spec/96-aarch64-mmio.md section 2).
+	// (docs/spec/96-aarch64-mmio.md section 2). The type checker refuses
+	// the same constructor outside a block (OAK-B0124).
 	CodeMachineRegisterAssumption diagnostic.Code = "OAK-B0123"
 )
 

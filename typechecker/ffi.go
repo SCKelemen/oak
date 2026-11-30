@@ -41,10 +41,7 @@ const (
 	CodeCStringNotLiteral = "OAK-F0106"
 	// CodeForeignBorrowPlacement rejects c.borrow/c.borrow_mut outside an
 	// unsafe block or anywhere but the initializer of a named binding
-	// (docs/spec/92-ffi.md section 2.7). It is the code of every operation
-	// that takes something on trust and is written outside an unsafe
-	// block: c.own, c.fn_at, and the register constructors
-	// arm64.mmio_unsafe_* (docs/spec/96-aarch64-mmio.md section 2).
+	// (docs/spec/92-ffi.md section 2.7).
 	CodeForeignBorrowPlacement = "OAK-F0107"
 	// CodeExportSymbolConflict rejects two C ABI exports that would share
 	// one symbol, an explicit `export("...")` colliding with another export

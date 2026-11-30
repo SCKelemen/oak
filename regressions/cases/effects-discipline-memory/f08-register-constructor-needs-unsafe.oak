@@ -6,7 +6,7 @@
 // finding: effects-discipline-memory F8
 // roadmap: A10
 // probe: effects-discipline-memory/unsafe/u01_mmio_arbitrary_write.oak
-// frontend: reject OAK-F0107
+// frontend: reject OAK-B0124
 poke: (addr: u64, value: u64): () forbids { Memory.Allocate, Os.Syscall } {
   reg := arm64.mmio_unsafe_rw_u64(addr)
   arm64.mmio_write_rw_u64(reg, value)
