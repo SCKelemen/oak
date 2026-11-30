@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/SCKelemen/oak/ast"
 )
 
 // distinctSpellings prepares the format arguments of one diagnostic: every
@@ -199,16 +201,152 @@ func (tc *TypeChecker) spellingOrigin(root Type, whole string) string {
 
 // instanceSpelling is the source spelling of a record instance: the
 // template applied to its arguments (docs/spec/20-types.md §11.2), with
-// an argument that is itself an instance spelled the same way.
+// each argument spelled as the source writes it (SourceSpelling).
 func (tc *TypeChecker) instanceSpelling(instance RecordInstantiation) string {
 	args := make([]string, len(instance.Args))
 	for i, arg := range instance.Args {
-		args[i] = fmt.Sprint(arg)
-		if record, isRecord := arg.(*RecordType); isRecord && record != nil && record.Name != "" {
-			if nested, isInstance := tc.recordInstantiationArgs[record.Name]; isInstance {
-				args[i] = tc.instanceSpelling(nested)
+		args[i] = tc.SourceSpelling(arg)
+	}
+	return instance.Template + "[" + strings.Join(args, ", ") + "]"
+}
+
+// SourceSpelling spells a type as the source writes it, for a diagnostic
+// that names one type (docs/spec/15-diagnostics.md §4): an instance of a
+// generic record or sum type is the application of its template, Box[u8],
+// where the type itself prints the symbol of its specialization, Box_u8.
+// The arguments of an application are spelled the same way, and so is the
+// element of an array, a view, a span, an atomic cell and a buffer. Any
+// other type is spelled as it prints.
+//
+// The checker's record of its instances decides what is an instance, never
+// the text of a name: Box_u8 can also be a type the program declares.
+func (tc *TypeChecker) SourceSpelling(typ Type) string {
+	switch t := typ.(type) {
+	case *RecordType:
+		if t != nil && t.Name != "" {
+			// An instance is its application whatever it prints as; any
+			// other record prints its name only when it is a nominal one.
+			if spelling := tc.SourceSpellingOfName(t.Name); spelling != t.Name || t.Struct {
+				return spelling
+			}
+		}
+	case *ADTType:
+		if t != nil {
+			return tc.SourceSpellingOfName(t.Name)
+		}
+	case *PrimitiveType:
+		if t != nil && t.Refinement != "" {
+			return tc.SourceSpellingOfName(t.Refinement)
+		}
+	case *GenericType:
+		if t != nil && len(t.TypeArgs) != 0 {
+			args := make([]string, len(t.TypeArgs))
+			for i, arg := range t.TypeArgs {
+				args[i] = tc.SourceSpelling(arg)
+			}
+			return t.Name + "[" + strings.Join(args, ", ") + "]"
+		}
+	case *ArrayType:
+		if t != nil && t.ElementType != nil {
+			// Everything before the element is the array's own: its
+			// length, its marker, its alignment fact.
+			return strings.TrimSuffix(t.String(), t.ElementType.String()) + tc.SourceSpelling(t.ElementType)
+		}
+	case *AtomicType:
+		if t != nil && t.Element != nil {
+			return "Atomic[" + tc.SourceSpelling(t.Element) + "]"
+		}
+	case *BufferType:
+		if t != nil && t.Element != nil {
+			opening := "Buffer[" + t.Element.String()
+			return "Buffer[" + tc.SourceSpelling(t.Element) + strings.TrimPrefix(t.String(), opening)
+		}
+	}
+	return fmt.Sprint(typ)
+}
+
+// SourceSpellingOfName spells a type that is known by its name in the
+// checked program, as a backend knows a record or a tagged union: the
+// symbol the checker chose for an instance is the application the source
+// writes (Opt_u8 is Opt[u8], and Opt_Box_u8 is Opt[Box[u8]]), and any other
+// name is itself. A specialization of a generic function is spelled the
+// same way, f[u64].
+func (tc *TypeChecker) SourceSpellingOfName(name string) string {
+	if instance, isInstance := tc.recordInstantiationArgs[name]; isInstance {
+		return tc.instanceSpelling(instance)
+	}
+	if instance, isInstance := tc.specializationNames[name]; isInstance && len(instance.Args) != 0 {
+		// The arguments are names too: a primitive, a declared type, a
+		// constant, or the symbol of another instance.
+		args := make([]string, len(instance.Args))
+		for i, arg := range instance.Args {
+			args[i] = tc.SourceSpellingOfName(arg)
+		}
+		return instance.ADT + "[" + strings.Join(args, ", ") + "]"
+	}
+	return name
+}
+
+// SourceSpellingOfTypeExpression spells a type expression of the checked
+// program the same way, for a stage that reads the declarations: there the
+// field of an instance is typed by the symbol of another (the payload of
+// Opt[Box[u8]] is Box_u8), with an array, a view or a span written around
+// it. A name is spelled by SourceSpellingOfName, an application by the
+// instance the checker recorded for it, and the element of an array, a
+// view or a span and the arguments of any other application by this
+// function. Everything else is printed as the expression prints.
+func (tc *TypeChecker) SourceSpellingOfTypeExpression(expr ast.Expression) string {
+	switch node := expr.(type) {
+	case nil:
+		return ""
+	case *ast.Identifier:
+		if node == nil {
+			return ""
+		}
+		return tc.SourceSpellingOfName(node.Value)
+	case *ast.IndexExpression:
+		if node == nil {
+			return ""
+		}
+		if node.Dot || node.Left == nil || node.Index == nil {
+			break
+		}
+		if node.TypeForm == ast.IndexArrayType {
+			// [N]T, []T and [*]T. Everything before the element is the
+			// array's own: its length, its marker, its alignment fact.
+			return strings.TrimSuffix(node.String(), node.Left.String()) + tc.SourceSpellingOfTypeExpression(node.Left)
+		}
+		if symbol, isInstance := tc.ADTApplicationName(node); isInstance {
+			return tc.SourceSpellingOfName(symbol)
+		}
+		if symbol, isRefinement := tc.RefinementApplicationName(node); isRefinement {
+			return tc.SourceSpellingOfName(symbol)
+		}
+		if node.TypeForm == ast.IndexGenericType {
+			if name, args, isApplication := lenientFlattenApplication(node); isApplication {
+				spelled := make([]string, len(args))
+				for i, arg := range args {
+					spelled[i] = tc.SourceSpellingOfTypeExpression(arg)
+				}
+				return name + "[" + strings.Join(spelled, ", ") + "]"
 			}
 		}
 	}
-	return instance.Template + "[" + strings.Join(args, ", ") + "]"
+	return expr.String()
+}
+
+// InstanceSymbols lists every symbol the checker chose for an instance of a
+// generic declaration, with the application the source writes for it. A
+// diagnostic prints the application (docs/spec/15-diagnostics.md §4).
+func (tc *TypeChecker) InstanceSymbols() map[string]string {
+	symbols := make(map[string]string, len(tc.recordInstantiationArgs)+len(tc.specializationNames))
+	for symbol := range tc.recordInstantiationArgs {
+		symbols[symbol] = tc.SourceSpellingOfName(symbol)
+	}
+	for symbol, instance := range tc.specializationNames {
+		if len(instance.Args) != 0 {
+			symbols[symbol] = tc.SourceSpellingOfName(symbol)
+		}
+	}
+	return symbols
 }

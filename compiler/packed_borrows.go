@@ -75,7 +75,7 @@ func checkPackedBorrows(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 		if err == nil && placement.guaranteed >= placement.required {
 			continue
 		}
-		diag := packedBorrowDiagnostic(borrow, placement, err)
+		diag := packedBorrowDiagnostic(tc, borrow, placement, err)
 		key := fmt.Sprintf("%s\x00%s\x00%d:%d\x00%s", diag.Package, diag.File, diag.Range.Start.Line, diag.Range.Start.Character, diag.Title)
 		if reported[key] {
 			continue
@@ -119,7 +119,7 @@ func (m *layoutModel) packedPlacement(path []typechecker.PackedBorrowStep) (pack
 		}
 		declaration, declared := m.records[step.Record]
 		if !declared {
-			return placement, fmt.Errorf("%s is not a declared record of this program", step.Record)
+			return placement, fmt.Errorf("%s is not a declared record of this program", m.spelling(step.Record))
 		}
 		found := false
 		for _, field := range layout.Fields {
@@ -140,7 +140,7 @@ func (m *layoutModel) packedPlacement(path []typechecker.PackedBorrowStep) (pack
 			}
 		}
 		if !found || fieldType == nil {
-			return placement, fmt.Errorf("%s has no field %s", step.Record, step.Field)
+			return placement, fmt.Errorf("%s has no field %s", m.spelling(step.Record), step.Field)
 		}
 	}
 	// The borrowed array is the last field selected, or an element of it
@@ -166,8 +166,11 @@ func alignmentOfOffset(offset uint32) uint32 {
 
 // packedBorrowDiagnostic words one refused borrow: what was borrowed, the
 // alignment the record leaves it and the alignment its elements need, and
-// the two ways to write the program.
-func packedBorrowDiagnostic(borrow typechecker.PackedBorrow, placement packedPlacement, placing error) *diagnostic.Diagnostic {
+// the two ways to write the program. The record, the array and its element
+// are spelled as the source writes them (docs/spec/15-diagnostics.md
+// section 4): an instance of a generic record is the application Wire[u32],
+// where the path the checker recorded names it by its symbol.
+func packedBorrowDiagnostic(tc *typechecker.TypeChecker, borrow typechecker.PackedBorrow, placement packedPlacement, placing error) *diagnostic.Diagnostic {
 	place := placeSpelling(borrow.Place)
 	kind := "view"
 	if borrow.Form == "span" {
@@ -175,12 +178,13 @@ func packedBorrowDiagnostic(borrow typechecker.PackedBorrow, placement packedPla
 	}
 	array, element := "the array's type", "its"
 	if borrow.Array != nil && borrow.Array.ElementType != nil {
-		array, element = borrow.Array.String(), "its "+borrow.Array.ElementType.String()
+		array, element = tc.SourceSpelling(borrow.Array), "its "+tc.SourceSpelling(borrow.Array.ElementType)
 	}
 	record := placement.record
 	if record == "" && len(borrow.Path) != 0 {
 		record = borrow.Path[0].Record
 	}
+	record = tc.SourceSpellingOfName(record)
 	var title string
 	if placing != nil {
 		title = fmt.Sprintf("cannot take a %s of %s: it is inside the packed record %s, and the layout model cannot show it aligned for its elements: %v", kind, place, record, placing)

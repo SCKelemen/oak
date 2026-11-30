@@ -75,6 +75,14 @@ halt: (): never {
 		{"generic sum instance, !=", "x: Opt[i32] = .Some(1)\n  y: Opt[i32] = .None\n  ok: Bool = x != y", "Opt[i32] is a generic instantiation"},
 		{"generic sum instance inside a sum type", "x: Maybe = .Gone\n  ok: Bool = x == x", "variant Held: Opt[i32] is a generic instantiation"},
 		{"generic record instance", "x: Box[u8]\n  y: Box[u8]\n  ok: Bool = x == y", "Box[u8] is a generic instantiation"},
+		// An instance is spelled as the source applies its template, at any
+		// nesting and under an array (docs/spec/15-diagnostics.md §4): the
+		// type itself prints the symbol of its specialization, and the
+		// refusal read "[2]Box_u8" and "Opt[Box_u8]".
+		{"generic record instance of a generic sum instance", "x: Box[Opt[u8]]\n  y: Box[Opt[u8]]\n  ok: Bool = x == y", "operator == is not defined on Box[Opt[u8]]: Box[Opt[u8]] is a generic instantiation"},
+		{"generic sum instance of a generic record instance", "x: Opt[Box[u8]] = .None\n  ok: Bool = x == x", "operator == is not defined on Opt[Box[u8]]: Opt[Box[u8]] is a generic instantiation"},
+		{"owned array of generic record instances", "x: [2]Box[u8]\n  y: [2]Box[u8]\n  ok: Bool = x == y", "operator == is not defined on [2]Box[u8]: arrays compare element by element only over integers and Bool"},
+		{"owned array of nested instances", "x: [2]Opt[Box[u8]]\n  y: [2]Opt[Box[u8]]\n  ok: Bool = x != y", "operator != is not defined on [2]Opt[Box[u8]]: arrays compare element by element only over integers and Bool"},
 		{"view", "a: [4]u8\n  v: []u8 = view(&a)\n  ok: Bool = v == v", "a view or span is a borrow"},
 		{"span", "a: [4]u8\n  s: [*]u8 = span(&a)\n  ok: Bool = s != s", "a view or span is a borrow"},
 		{"view field", "a: [4]u8\n  x: Viewed = Viewed { v: view(&a), n: 4 }\n  ok: Bool = x == x", "field v: a view or span is a borrow"},
