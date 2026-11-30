@@ -4,20 +4,23 @@
 // does not build is a name without a value, which fails what reads it and
 // nothing else (docs/spec/125-verification.md section 4.3). Found after
 // the review, with #1104: the interpreter built the value leaf by leaf,
-// whatever its type said its size was. `oak prove` held 855 MB for the
+// whatever its type said its size was. `oak prove` held 0.9 GB for the
 // 32 MB of this global, and for a larger one it allocated until it was
-// stopped. The compiled lanes are not held to the bound: the program
-// builds and runs.
+// stopped. The global has two dimensions so that it is the interpreter
+// that reads it: an array of integers in one dimension that nothing writes
+// is a constant table, which the theorem decider reads by value (section
+// 3). The compiled lanes are not held to the bound: the program builds and
+// runs.
 // finding: library-language-requests-2026-11 D24
 // roadmap: A13
 // frontend: accept
 // build: exit 42
 // prove: open reads
 // prove: decided same
-big: [33554432]u8
+big: [8192][4096]u8
 
-reads: theorem (x: u8) { big[0] + x == x }
+reads: theorem (x: u8) { big[0][0] + x == x }
 
 same: theorem (x: u8) { x + u8(0) == x }
 
-main: (): i32 = i32(big[33554431]) + 42
+main: (): i32 = i32(big[8191][4095]) + 42
