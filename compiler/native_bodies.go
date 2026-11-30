@@ -1034,13 +1034,32 @@ func ConstantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 	return constantGlobals(root, tc)
 }
 
+// ProofConstantGlobals is ConstantGlobals for the prover: without the
+// constants whose value was computed from which NaN an operation yielded
+// (docs/spec/20-types.md section 11.3.3: the sign, quiet bit, and payload
+// are the implementation's, and a constant the compiler folds may be
+// another NaN than the running program's). `u64_bits_f64(0.0 / 0.0)` folds
+// to this interpreter's pattern; a theorem is a claim about every
+// conforming lane and may not read it as a value. The initializers are
+// evaluated with NaNs tracked: one that observes an operation's NaN, or
+// reads a global that did, is left out, and so is every later constant
+// that names it. What the compiler folds for the program it emits is
+// ConstantGlobals, unchanged.
+func ProofConstantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]asm.Constant {
+	return constantGlobalsUnder(root, tc, &object.NaNs{})
+}
+
 func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]asm.Constant {
+	return constantGlobalsUnder(root, tc, nil)
+}
+
+func constantGlobalsUnder(root *ast.Program, tc *typechecker.TypeChecker, nans *object.NaNs) map[string]asm.Constant {
 	out := map[string]asm.Constant{}
 	if root == nil || tc == nil {
 		return out
 	}
 	eligible := codegen.ConstantScalarGlobals(root)
-	visitFoldedGlobals(root, tc, func(decl *ast.VariableDeclaration, value object.Object) {
+	visitFoldedGlobalsUnder(root, tc, nans, func(decl *ast.VariableDeclaration, value object.Object) {
 		if c, ok := foldedScalarGlobal(eligible, decl, value); ok {
 			out[decl.Name.Value] = c
 		}
@@ -1051,7 +1070,20 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 // visitFoldedGlobals evaluates static initializers in declaration order at
 // their checked widths. Each consumer selects the storage it can represent.
 func visitFoldedGlobals(root *ast.Program, tc *typechecker.TypeChecker, visit func(*ast.VariableDeclaration, object.Object)) {
+	visitFoldedGlobalsUnder(root, tc, nil, visit)
+}
+
+// visitFoldedGlobalsUnder is visitFoldedGlobals, and with a record the
+// initializers are evaluated with NaNs tracked: a global whose
+// initializer observed which NaN an operation yielded, or read such a
+// global, is bound for the initializers after it and marked derived, but
+// is neither visited nor a constant a later initializer may name.
+func visitFoldedGlobalsUnder(root *ast.Program, tc *typechecker.TypeChecker, nans *object.NaNs, visit func(*ast.VariableDeclaration, object.Object)) {
 	env := evaluator.NewConstantEnvironment(root, tc)
+	if nans != nil {
+		env.TrackDerivedGlobals()
+		env.SetEvaluation(object.Evaluation{NaNs: nans})
+	}
 	folded := map[string]bool{}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
@@ -1061,7 +1093,18 @@ func visitFoldedGlobals(root *ast.Program, tc *typechecker.TypeChecker, visit fu
 		if !typechecker.IsConstantInitializerIn(decl.Value, folded) {
 			continue
 		}
-		if result := evaluator.Eval(decl, env); result == nil {
+		var result object.Object
+		if nans == nil {
+			result = evaluator.Eval(decl, env)
+		} else {
+			before := nans.Observed()
+			result, _ = evaluator.GuardSomeNaN(nans, func() object.Object { return evaluator.Eval(decl, env) })
+			if nans.Observed() != before {
+				env.MarkDerivedGlobal(decl.Name.Value)
+				continue
+			}
+		}
+		if result == nil {
 			continue
 		} else if _, isErr := result.(*object.Error); isErr {
 			continue

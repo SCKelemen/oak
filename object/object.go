@@ -330,6 +330,11 @@ type Environment struct {
 	// and passed from a caller to its callee, like observer: an evaluation
 	// is its entry call and everything that call reaches.
 	nans *NaNs
+	// derived, when set, names the package globals whose value was
+	// computed from which NaN an operation yielded (MarkDerivedGlobal).
+	// The root holds it and every scope opened under the root shares it,
+	// whatever evaluation the scope belongs to.
+	derived *derivedGlobals
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -360,6 +365,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 		env.scalarViewLayout = outer.scalarViewLayout
 		env.observer = outer.observer
 		env.nans = outer.nans
+		env.derived = outer.derived
 	}
 	return env
 }
@@ -417,6 +423,44 @@ func (e *Environment) Evaluation() Evaluation {
 // made from them part of evaluation.
 func (e *Environment) SetEvaluation(evaluation Evaluation) {
 	e.observer, e.nans = evaluation.Observer, evaluation.NaNs
+}
+
+// derivedGlobals is the set of package globals derived from an operation's
+// NaN. It is written while the package loads, on one goroutine, and only
+// read afterwards.
+type derivedGlobals struct{ names map[string]bool }
+
+// TrackDerivedGlobals gives a root scope its set of derived globals, empty.
+// It is called before anything is evaluated in the root, so that every
+// scope opened under it shares the set.
+func (e *Environment) TrackDerivedGlobals() {
+	e.derived = &derivedGlobals{names: map[string]bool{}}
+}
+
+// MarkDerivedGlobal records that the package global name holds a value
+// computed from which NaN an operation yielded: its initializer's
+// evaluation observed one, or read a global that is derived. Such a value
+// is an ordinary integer, Bool, or aggregate — the bits of a NaN, a
+// comparison of them — so nothing in it says that it is the interpreter's
+// choice; the name does. An evaluation that tracks NaNs counts a read of
+// the global as an observation, in the reader's record. For the loading
+// goroutine only, on a scope that tracks (TrackDerivedGlobals).
+func (e *Environment) MarkDerivedGlobal(name string) {
+	e.derived.names[name] = true
+}
+
+// AnyDerivedGlobal reports whether the scope's package marked a global.
+func (e *Environment) AnyDerivedGlobal() bool {
+	return e != nil && e.derived != nil && len(e.derived.names) != 0
+}
+
+// DerivedGlobal reports whether name, read in this scope, is a package
+// global marked by MarkDerivedGlobal. A local of the same spelling is not.
+func (e *Environment) DerivedGlobal(name string) bool {
+	if e == nil || e.derived == nil || !e.derived.names[name] {
+		return false
+	}
+	return e.ScopeOf(name).IsRoot()
 }
 
 // NaNs returns the scope's record of operation NaNs, or nil: nil is the
