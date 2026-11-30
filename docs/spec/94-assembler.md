@@ -8803,7 +8803,35 @@ realization that is not equal on trapping inputs and never was:
 only because the one-way rule said nothing there. It is now a mismatch
 at `n = 0` and the function keeps its body as written. A rotation meant
 to be total is spelled with `bits.rotate_right_u32`, which has no
-trapping count and is still realized.
+trapping count.
+
+Measured on the standard-library prelude lowered whole as an object
+(`examples/stdlib_builder.oak`, AArch64, 591 bodies, verdict cache off,
+the parent revision and this one run side by side on a loaded machine):
+473 proven, 44 witness-checked, 94 trusted before; 472, 45, 94 after;
+2,695 s and 2,694 s. Of the six realizations four remain: `rotl64` and
+`uuid_rotl32` are the rotations above, each a mismatch at a count of
+zero, and their callers hold the as-written helper again. One candidate
+of `uuid_name_block` loses its proof (a loop body trap not re-derived).
+`utf16_to_utf8` differs between runs of the parent alone (§9.as). In the
+compiler's fixtures the bodies that lose a proof are the page-table
+walkers `map_page` (the root scope around its loops) and `unmap_page`
+(one source trap in 27 past the diagram budget), the binary search with
+`(hi - lo) / 3`, and a `main` whose trap-collecting lowering declines an
+untyped comparison; the same walker's `alloc_table` and `walk_leaf`, the
+binary search with `/ 2`, and the asserting `main` over an inlined
+callee keep theirs through the decisions above.
+
+*Callees.* A caller's verdict takes each callee it calls at the callee's
+Oak body (`Verdict.Callees`), in both directions of this obligation: the
+caller's claim that it traps exactly where Oak traps assumes the callee's
+machine body traps exactly where the callee's Oak body does. That is the
+callee's own verdict to earn. A caller over a callee that is
+witness-checked, trusted, or left to C is therefore proven *relative to*
+that callee and no more; the verified profile closes over the dependency
+and refuses it ("caller (via callee)"), and `opt.Search.RequireProven`
+selects on the relative verdict as before. The label of such a caller is
+unchanged by this section.
 
 The verdict-cache namespace changes (`verdict-cache-15-two-way-traps`):
 a proof stored under the one-way rule is not read. Adversarial cases are
