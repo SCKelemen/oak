@@ -180,6 +180,9 @@ MAX_TRAPS: u32 = 4096
 MAX_ARGV: u32 = 4096
 MAX_LEAFSTORE: u32 = 262144
 MAX_LEAVES: u32 = 64
+// Four header words, up to 64 set bits and two marks per lowered leaf,
+// and three race statistics: 4 + MAX_LEAVES * 66 + 3 words.
+WitnessWords: type = struct { words: [4231]u32 }
 LOOP_BUDGET: u32 = 4096
 SELECT_SLOTS_OUT: u32 = 16
 // The quantifiers the evaluator may have open at once (nested binders;
@@ -3699,24 +3702,28 @@ witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim:
   verdict
 }
 
-// witness_bits lists the set bits of the witness's leaf values as
-// leaf * 64 + bit into out (word 0 the count).
-witness_bits: (lw: Lower, w: [*]u32, leaves: u32, out: [*]u32): () {
+// List all set leaf bits, publishing the count only for a complete witness.
+witness_bits: (lw: Lower, w: [*]u32, leaves: u32, out: [*]u32): Bool {
+  len(out) == u32(0) ? { return false }
+  out[u32(0)] = u32(0)
   count: u32 = 0
   li: u32 = 0
   while li < leaves {
     v: u64 = leaf_value(lw, w, li)
     bit: u32 = 0
-    while bit < u32(64) && count + u32(1) < len(out) {
-      ((v >> u64(bit)) & u64(1)) != u64(0) ? {
-        out[count + u32(1)] = li * u32(64) + bit
+    while v != u64(0) {
+      (v & u64(1)) != u64(0) ? {
+        count + u32(1) == len(out) ? { return false }
         count = count + u32(1)
-      } | { }
+        out[count] = li * u32(64) + bit
+      }
+      v = v >> u64(1)
       bit = bit + u32(1)
     }
     li = li + u32(1)
   }
   out[u32(0)] = count
+  true
 }
 
 // --- the exhaustive rung ---------------------------------------------------

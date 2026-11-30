@@ -7,6 +7,8 @@
 
 static size_t sort_count;
 static uint32_t *sort_random, *sort_sorted, *sort_reversed, *sort_work, *sort_linear;
+static uint32_t *sort_records, *sort_ordered_records, *sort_scratch;
+static uint32_t sort_scratch_len;
 
 static int compare_u32(const void *a, const void *b) {
   uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -124,7 +126,37 @@ static uint64_t run_dedup(int backend, int grouped) {
 static uint64_t run_dedup_unique(int backend) { return run_dedup(backend, 0); }
 static uint64_t run_dedup_groups(int backend) { return run_dedup(backend, 1); }
 
+static void setup_stable(double scale) {
+  sort_setup(scale);
+  sort_records = bench_alloc(sort_count * sizeof *sort_records);
+  sort_ordered_records = bench_alloc(sort_count * sizeof *sort_ordered_records);
+  sort_scratch_len = oak_bench_stable_scratch_len((u32)sort_count);
+  sort_scratch = bench_alloc(sort_scratch_len * sizeof *sort_scratch);
+  for (size_t i = 0; i < sort_count; ++i)
+    sort_records[i] = (sort_random[i] & UINT32_C(0xffc00000)) | (uint32_t)i;
+  memcpy(sort_ordered_records, sort_records, sort_count * sizeof *sort_records);
+  qsort(sort_ordered_records, sort_count, sizeof *sort_ordered_records, compare_u32);
+}
+
+static uint64_t run_stable(const uint32_t *input, int backend) {
+  memcpy(sort_work, input, sort_count * sizeof *sort_work);
+  if (backend == 0) {
+    oak_span_u32 items = {sort_work, (u32)sort_count};
+    oak_span_u32 scratch = {sort_scratch, sort_scratch_len};
+    if (oak_bench_stable(items, scratch) != sort_count) abort();
+  } else {
+    /* The low bits are the original position, an explicit tie-breaker for libc. */
+    qsort(sort_work, sort_count, sizeof *sort_work, compare_u32);
+  }
+  return bench_fnv_u32(sort_work, sort_count);
+}
+
+static uint64_t run_stable_random(int backend) { return run_stable(sort_records, backend); }
+static uint64_t run_stable_sorted(int backend) { return run_stable(sort_ordered_records, backend); }
+
 static void teardown(void) {
+  free(sort_records); free(sort_ordered_records); free(sort_scratch);
+  sort_records = sort_ordered_records = sort_scratch = NULL;
   free(sort_random); free(sort_sorted); free(sort_reversed); free(sort_work); free(sort_linear);
   sort_random = sort_sorted = sort_reversed = sort_work = sort_linear = NULL;
 }
@@ -136,6 +168,8 @@ BenchWorkload bench_workloads[] = {
   { "sort/lower_bound_by", { "oak", "c_lower_bound" }, 2, setup_all, run_lower_bound, teardown, 0, 0 },
   { "sort/dedup_unique", { "oak", "c" }, 2, setup_all, run_dedup_unique, teardown, 0, 0 },
   { "sort/dedup_groups", { "oak", "c" }, 2, setup_all, run_dedup_groups, teardown, 0, 0 },
+  { "sort/stable_random", { "oak", "c_qsort_ordinal" }, 2, setup_stable, run_stable_random, teardown, 0, 0 },
+  { "sort/stable_sorted", { "oak", "c_qsort_ordinal" }, 2, setup_stable, run_stable_sorted, teardown, 0, 0 },
   { "sort/equal_range_by", { "oak", "c_equal_range" }, 2, setup_all, run_equal_range, teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

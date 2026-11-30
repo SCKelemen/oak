@@ -151,6 +151,7 @@ reassociation; these functions are the executable check of such a claim.
 | `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
 | `law_equal_range_by(items, key, bounds, compare, id)` | ordered, in-bounds endpoints and the expected ordering before, within and after the half-open range |
 | `law_dedup_by(before, prefix, same_run, same_value, id)` | the prefix contains exactly the first original value from each adjacent run |
+| `law_stable_sort_by(before, after, compare, same_value, id)` | every original record occurs at its stable rank in the output |
 | `law_connex(a, b, rel, id)` | `rel(a, b)` or `rel(b, a)` |
 
 For `law_total_order_views[T]`, both callbacks receive two complete
@@ -176,6 +177,14 @@ the compacted prefix. Use `same_run` to compare adjacent input keys and
 wrong representative reports `CLAUSE_RESULT` and the input index where the
 run began. Extra output reports `CLAUSE_BOUND`. The checker makes one
 forward pass and uses constant space. [Record and batch examples](../../examples/sort/dedup_test.oak)
+
+For `law_stable_sort_by`, take a snapshot before sorting. The checker
+counts the records that precede each input record, including equal-key
+records at earlier input positions. It checks full-record equality at that
+rank. An incorrect output length reports `CLAUSE_BOUND`. An incorrect
+record reports `CLAUSE_RESULT` and its original input index. The checker
+uses constant space and O(n²) comparisons, so use it on small generated
+batches. [Stable sort example](../../examples/sort/stable_test.oak)
 
 ### 3.3 Semilattices and lattices
 

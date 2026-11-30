@@ -91,14 +91,54 @@ TestExtraRun: (): () {
 		"TestMissingRun": {{ID: lawInputTrace, A: 2}, {ID: lawTrace, A: 29, B: 12}},
 		"TestExtraRun":   {{ID: lawTrace, A: 29, B: 16}},
 	}
+	checkLawFailures(t, dir, "invariant:7300", want)
+}
+
+func TestStableSortLawRejectsIncorrectRecords(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/stable-law\n",
+		"laws_test.oak": `package main
+import("testing/laws")
+key_order: (a: u32, b: u32): Ordering {
+  x: u32 = a >> u32(8)
+  y: u32 = b >> u32(8)
+  x < y ? .Less | (x == y ? .Equal | .Greater)
+}
+same_record: (a: u32, b: u32): Bool = a == b
+check: (out: []u32): () {
+  before: [3]u32 = [513, 257, 514]
+  laws.law_stable_sort_by(view(&before), out, key_order, same_record, u32(7301))
+}
+TestTiesReversed: (): () {
+  rows: [3]u32 = [257, 514, 513]
+  check(view(&rows))
+}
+TestLostPayload: (): () {
+  rows: [3]u32 = [257, 513, 513]
+  check(view(&rows))
+}
+TestShortOutput: (): () {
+  rows: [2]u32 = [257, 513]
+  check(view(&rows))
+}`,
+	})
+	checkLawFailures(t, dir, "invariant:7301", map[string][]TraceEvent{
+		"TestTiesReversed": {{ID: lawInputTrace, A: 0}, {ID: lawTrace, A: 33, B: 12}},
+		"TestLostPayload":  {{ID: lawInputTrace, A: 2}, {ID: lawTrace, A: 33, B: 12}},
+		"TestShortOutput":  {{ID: lawTrace, A: 33, B: 16}},
+	})
+}
+
+func checkLawFailures(t *testing.T, dir, failure string, want map[string][]TraceEvent) {
+	t.Helper()
 	code, results, stderr := runCLI(t, dir)
 	if code != 1 || len(results) != len(want) {
-		t.Fatalf("expected three failing law checks, got exit %d: %+v\n%s", code, results, stderr)
+		t.Fatalf("expected %d failing law checks, got exit %d: %+v\n%s", len(want), code, results, stderr)
 	}
 	for _, result := range results {
 		trace, ok := want[result.Name]
-		if !ok || result.Failure != "invariant:7300" || !reflect.DeepEqual(result.Trace, trace) {
-			t.Errorf("%s: got %s, trace %+v, want invariant:7300, trace %+v", result.Name, result.Failure, result.Trace, trace)
+		if !ok || result.Failure != failure || !reflect.DeepEqual(result.Trace, trace) {
+			t.Errorf("%s: got %s, trace %+v, want %s, trace %+v", result.Name, result.Failure, result.Trace, failure, trace)
 		}
 		delete(want, result.Name)
 	}

@@ -69,6 +69,9 @@ LN_RECURSIVE: u32 = 21
 LN_NTORDER: u32 = 22
 LN_HAS_THEOREM: u32 = 23
 LN_NROWS: u32 = 30
+// The mark generation of the constants a projection reads (markc_at,
+// emit_constants), fresh per projection.
+LN_CGEN: u32 = 31
 
 // Frame kinds.
 LF_EXPR: u32 = 0
@@ -122,6 +125,7 @@ Lem: type = struct {
   markw_at: u32,
   markd_at: u32,
   markm_at: u32,
+  markc_at: u32,
   funcs_at: u32,
   forder_at: u32,
   ordered_at: u32,
@@ -151,7 +155,8 @@ lem_layout: (): Lem {
   markw_at: u32 = rnames_at + LE_RSTRS
   markd_at: u32 = markw_at + LE_RSTRS
   markm_at: u32 = markd_at + LE_RSTRS
-  funcs_at: u32 = markm_at + LE_RSTRS
+  markc_at: u32 = markm_at + LE_RSTRS
+  funcs_at: u32 = markc_at + LE_RSTRS
   forder_at: u32 = funcs_at + LE_FUNCS * LE_FUNC_WORDS
   ordered_at: u32 = forder_at + LE_FUNCS
   clist_at: u32 = ordered_at + LE_FUNCS
@@ -177,6 +182,7 @@ lem_layout: (): Lem {
     markw_at: markw_at,
     markd_at: markd_at,
     markm_at: markm_at,
+    markc_at: markc_at,
     funcs_at: funcs_at,
     forder_at: forder_at,
     ordered_at: ordered_at,
@@ -1700,7 +1706,12 @@ step_expr_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   kind == RAW_FLOATLIT ? { le_fail(le, ew, u32(941)) } | {
   kind == RAW_IDENT ? {
     t: u32 = scope_lookup(le, ew, rx, raw, rn_a(rx, raw, node))
-    t == NONE ? { le_fail(le, ew, u32(942)) } | { lx_deliver_expr(le, ew, rx, raw, node, ident(le, ew, rx, raw, rn_a(rx, raw, node)), want) }
+    // A name that is no local or parameter is the file's constant of that
+    // name (syntax.oak raw_constant): its name, its definition written
+    // after the types (emit_constants), as the Go extractor writes it.
+    constant: Bool = t == NONE && raw_constant(rx, raw, rn_a(rx, raw, node)) != NONE
+    constant ? { set_mark(le, ew, le.markc_at, rn_a(rx, raw, node), lst(le, ew, LN_CGEN)) } | { }
+    (t == NONE && !constant) ? { le_fail(le, ew, u32(942)) } | { lx_deliver_expr(le, ew, rx, raw, node, ident(le, ew, rx, raw, rn_a(rx, raw, node)), want) }
   } | {
   kind == RAW_PREFIX ? {
     nm: Name16 = rs_name(rx, raw, rn_a(rx, raw, node))
@@ -1826,7 +1837,7 @@ step_expr_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           fname: u32 = ident(le, ew, rx, raw, rl_item(rx, raw, pairs, (i - u32(1)) * u32(2)))
           sb_begin(le, ew)
           sb_str(le, ew, fname)
-          ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+          ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
           sb_str(le, ew, ret)
           acc_push_l(le, ew, sb_end(le, ew))
         } | { }
@@ -3078,7 +3089,7 @@ step_while_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
     // The helper's head.
     ew[at + u32(3)] = lst(le, ew, LN_LINE_SP)
     sb_begin(le, ew)
-    ap_lits(le, ew, u64(0x20666564), u64(0x0), u32(4))  // def 
+    ap_lits(le, ew, u64(0x20666564), u64(0x0), u32(4))  // "def "
     sb_str(le, ew, name)
     sb_byte(le, ew, u32(32))
     sb_str(le, ew, params)
@@ -3155,7 +3166,7 @@ let_line: (le: Lem, ew: [*]u32, name: u32, typ: u32, term: u32): u32 {
     ap_lits(le, ew, u64(0x203A20), u64(0x0), u32(3))  //  : 
     sb_str(le, ew, typ)
   }
-  ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+  ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
   sb_str(le, ew, term)
   sb_end(le, ew)
 }
@@ -3310,7 +3321,7 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
       sb_str(le, ew, lst(le, ew, LN_INDENT))
       ap_lits(le, ew, u64(0x2074656C), u64(0x0), u32(4))  // let 
       sb_str(le, ew, base)
-      ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+      ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
       shape == IA_ELEMENT ? {
         sb_str(le, ew, base)
         ap_lits(le, ew, u64(0x6E4966497465732E), u64(0x2073646E756F42), u32(15))  // .setIfInBounds 
@@ -3323,7 +3334,7 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         sb_str(le, ew, base)
         ap_lits(le, ew, u64(0x206874697720), u64(0x0), u32(6))  //  with 
         sb_str(le, ew, fld)
-        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
         sb_str(le, ew, ret)
         ap_lits(le, ew, u64(0x7D20), u64(0x0), u32(2))  //  }
       } | {
@@ -3339,7 +3350,7 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         sb_str(le, ew, ew[at + u32(7)])
         ap_lits(le, ew, u64(0x20687469772029), u64(0x0), u32(7))  // ) with 
         sb_str(le, ew, fld)
-        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
         sb_str(le, ew, ret)
         ap_lits(le, ew, u64(0x7D20), u64(0x0), u32(2))  //  }
       } | {
@@ -3347,7 +3358,7 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         sb_str(le, ew, base)
         ap_lits(le, ew, u64(0x206874697720), u64(0x0), u32(6))  //  with 
         sb_str(le, ew, fld)
-        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
         sb_str(le, ew, base)
         sb_byte(le, ew, u32(46))
         sb_str(le, ew, fld)
@@ -3738,7 +3749,7 @@ emit_function: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, fi: u32): () {
     p: u32 = lst(le, ew, LN_LINE_SP)
     // The head.
     sb_begin(le, ew)
-    ap_lits(le, ew, u64(0x20666564), u64(0x0), u32(4))  // def 
+    ap_lits(le, ew, u64(0x20666564), u64(0x0), u32(4))  // "def "
     sb_str(le, ew, name)
     sb_byte(le, ew, u32(32))
     sb_str(le, ew, params)
@@ -3958,7 +3969,7 @@ emit_type: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, t: u32): () {
         init: u32 = initial_value(le, ew, rx, raw, texpr, typ)
         sb_begin(le, ew)
         sb_str(le, ew, fname)
-        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  //  := 
+        ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
         sb_str(le, ew, init)
         acc_push_l(le, ew, sb_end(le, ew))
       }
@@ -4162,6 +4173,7 @@ le_init: (le: Lem, ew: [*]u32, raw: Raw): () {
     ew[le.markw_at + k] = u32(0)
     ew[le.markd_at + k] = u32(0)
     ew[le.markm_at + k] = u32(0)
+    ew[le.markc_at + k] = u32(0)
     k = k + u32(1)
   }
   k = u32(0)
@@ -4177,6 +4189,7 @@ le_init: (le: Lem, ew: [*]u32, raw: Raw): () {
 // the types, the header; false with the reason in the state on failure.
 project: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw): Bool {
   le_reset(le, ew, raw)
+  set_lst(le, ew, LN_CGEN, mark_gen(le, ew))
   (raw.nfuncs > LE_FUNCS || ntdecls(raw) > LE_TYPES || rx[u32(3)] > LE_NODES || rx[u32(0)] > LE_RSTRS) ? { le_fail(le, ew, u32(983)) } | { }
   le_failed(le, ew) ? { } | { collect_functions(le, ew, rx, raw) }
   le_failed(le, ew) ? { } | { order_functions(le, ew, rx, raw) }
@@ -4196,11 +4209,53 @@ project: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw): Bool {
     emit_type(le, ew, rx, raw, ew[le.torder_at + i])
     i = i + u32(1)
   }
+  le_failed(le, ew) ? { } | { emit_constants(le, ew, rx, raw) }
   set_lst(le, ew, LN_T1, lst(le, ew, LN_LINE_SP))
   set_lst(le, ew, LN_H0, lst(le, ew, LN_LINE_SP))
   le_failed(le, ew) ? { } | { emit_header(le, ew) }
   set_lst(le, ew, LN_H1, lst(le, ew, LN_LINE_SP))
   !le_failed(le, ew)
+}
+
+// emit_constants writes the definitions of the file's constants the
+// projected functions read (marked by step_expr_l), in declaration order,
+// after the types and before the functions, as the Go extractor writes
+// them (codegen/lean emitGlobals): `def NAME : T := term` and an empty
+// line, the term the literal at the type, `(0 - lit)` for a negated one,
+// a Bool its literal.
+emit_constants: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw): () {
+  g: u32 = lst(le, ew, LN_CGEN)
+  i: u32 = 0
+  while i < raw.nglobals && !le_failed(le, ew) {
+    decl: u32 = rl_item(rx, raw, raw.globals, i)
+    name: u32 = rn_kind(rx, raw, decl) == RAW_VARDECL ? { rn_a(rx, raw, decl) } | { NONE }
+    (name != NONE && has_mark(le, ew, le.markc_at, name, g) && raw_constant(rx, raw, name) == decl) ? {
+      typ: u32 = lean_type(le, ew, rx, raw, rn_b(rx, raw, decl))
+      value: u32 = rn_c(rx, raw, decl)
+      vkind: u32 = rn_kind(rx, raw, value)
+      term: u32 = vkind == RAW_BOOLLIT ? { lc(le, ew, rn_a(rx, raw, value) != u32(0) ? { LC_TRUE } | { LC_FALSE }) } | {
+        vkind == RAW_PREFIX ? {
+          inner: u32 = literal_term(le, ew, node_value(rx, raw, rn_b(rx, raw, value)), typ)
+          sb_begin(le, ew)
+          ap_lits(le, ew, u64(0x202D203028), u64(0x0), u32(5))  // "(0 - "
+          sb_str(le, ew, inner)
+          sb_byte(le, ew, u32(41))
+          sb_end(le, ew)
+        } | { literal_term(le, ew, node_value(rx, raw, value), typ) }
+      }
+      dname: u32 = ident(le, ew, rx, raw, name)
+      sb_begin(le, ew)
+      ap_lits(le, ew, u64(0x20666564), u64(0x0), u32(4))  // "def "
+      sb_str(le, ew, dname)
+      ap_lits(le, ew, u64(0x203A20), u64(0x0), u32(3))  // " : "
+      sb_str(le, ew, typ)
+      ap_lits(le, ew, u64(0x203D3A20), u64(0x0), u32(4))  // " := "
+      sb_str(le, ew, term)
+      line_push(le, ew, sb_end(le, ew))
+      line_push(le, ew, lc(le, ew, LC_EMPTY))
+    } | { }
+    i = i + u32(1)
+  }
 }
 
 // --- the output file -----------------------------------------------------------------------------------------
