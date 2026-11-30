@@ -1236,57 +1236,175 @@ scalar_text: (le: Lem, ew: [*]u32, v: u64, width: u32, signed: Bool): u32 {
 }
 
 // describe_state spells a graph state: the state name, and with data
-// ` with {field: value, ...}` (fields in name order, the Go command's
-// canonical key).
+// ` with ` and the data record's value (value_text: fields in name order,
+// the Go command's canonical key).
 describe_state: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, sx: []u32, pi: u32, pr: Probe, ex: Exp, xw: [*]u32, at: u32): u32 {
   name: u32 = state_name(le, ew, rx, raw, sx, pi, pr.state_t, sv_get(ex, xw, at, u32(0)))
   pr.data_t == NONE ? { name } | {
-    rec: u32 = rproto_word(rx, raw, pi, u32(14))
-    fstart: u32 = rrec_word(rx, raw, rec, u32(1))
-    nfields: u32 = rrec_word(rx, raw, rec, u32(2))
-    // Field indices sorted by name.
-    order: [64]u32
-    n: u32 = nfields < u32(64) ? { nfields } | { u32(64) }
-    i: u32 = 0
-    while i < n {
-      order[i] = i
-      i = i + u32(1)
-    }
-    a: u32 = 1
-    while a < n {
-      bq: u32 = a
-      while bq > u32(0) && rname_less(rx, raw, rfield_word(rx, raw, fstart + order[bq], u32(0)), rfield_word(rx, raw, fstart + order[bq - u32(1)], u32(0))) {
-        tmp: u32 = order[bq]
-        order[bq] = order[bq - u32(1)]
-        order[bq - u32(1)] = tmp
-        bq = bq - u32(1)
-      }
-      a = a + u32(1)
-    }
-    // The pieces: "name: value" per field, then the text.
-    base: u32 = lst(le, ew, LN_ACC_SP)
-    i = u32(0)
-    while i < n {
-      fi: u32 = order[i]
-      off: u32 = field_offset(sx, pr.data_t, fi)
-      fname: u32 = rstr(le, ew, rx, raw, rfield_word(rx, raw, fstart + fi, u32(0)))
-      value: u32 = scalar_text(le, ew, sv_get(ex, xw, at, u32(1) + off), type_leaf_width(sx, pr.data_t, off), type_leaf_signed(sx, pr.data_t, off))
-      sb_begin(le, ew)
-      sb_str(le, ew, fname)
-      ap_lits(le, ew, u64(0x203A), u64(0x0), u32(2))  // : 
-      sb_str(le, ew, value)
-      acc_push_l(le, ew, sb_end(le, ew))
-      i = i + u32(1)
-    }
-    sep: u32 = lstr(le, ew, u64(0x202C), u64(0x0), u32(2))
-    fields: u32 = join_acc(le, ew, base, sep)
+    data: u32 = value_text(le, ew, rx, raw, sx, ex, xw, at, pr.data_t, NONE, rproto_word(rx, raw, pi, u32(14)))
     sb_begin(le, ew)
     sb_str(le, ew, name)
-    ap_lits(le, ew, u64(0x7B206874697720), u64(0x0), u32(7))  //  with {
-    sb_str(le, ew, fields)
-    sb_byte(le, ew, u32(125))
+    ap_lits(le, ew, u64(0x206874697720), u64(0x0), u32(6))  // " with "
+    sb_str(le, ew, data)
     sb_end(le, ew)
   }
+}
+
+// field_by_rank is the index of the record field whose name is the
+// rank-th in name order (canonicalKey sorts the fields; names are
+// distinct), or NONE.
+field_by_rank: (rx: []u32, raw: Raw, fstart: u32, nfields: u32, rank: u32): u32 {
+  found: u32 = NONE
+  k: u32 = 0
+  while k < nfields && found == NONE {
+    below: u32 = 0
+    j: u32 = 0
+    while j < nfields {
+      rname_less(rx, raw, rfield_word(rx, raw, fstart + j, u32(0)), rfield_word(rx, raw, fstart + k, u32(0))) ? { below = below + u32(1) } | { }
+      j = j + u32(1)
+    }
+    below == rank ? { found = k } | { }
+    k = k + u32(1)
+  }
+  found
+}
+
+// The frames of value_text: the type in the problem's table, its raw
+// type expression (NONE when the declaration is given), the leaf offset
+// in the state's data leaves, the next step, the accumulator base, the
+// raw record or sum declaration, and the field or variant at hand.
+VT_FRAME: u32 = 7
+VT_DEPTH: u32 = 24
+
+// vt_push opens a frame for the value of type t at leaf offset off.
+vt_push: (le: Lem, ew: [*]u32, fr: [*]u32, sp: u32, t: u32, rt: u32, off: u32, decl: u32): u32 {
+  sp >= VT_DEPTH ? { le_fail(le, ew, u32(913)) } | {
+    f: u32 = sp * VT_FRAME
+    fr[f] = t
+    fr[f + u32(1)] = rt
+    fr[f + u32(2)] = off
+    fr[f + u32(3)] = u32(0)
+    fr[f + u32(4)] = lst(le, ew, LN_ACC_SP)
+    fr[f + u32(5)] = decl
+    fr[f + u32(6)] = NONE
+  }
+  sp >= VT_DEPTH ? { sp } | { sp + u32(1) }
+}
+
+// vt_named resolves a frame's raw declaration from its type expression:
+// a record (records) or a sum type's declaration by its name.
+vt_named: (rx: []u32, raw: Raw, rt: u32, records: Bool): u32 {
+  named: Bool = rt != NONE && rt_kind(rx, raw, rt) == RAW_TYPE_NAME
+  !named ? { NONE } | { records ? { raw_find_record(rx, raw, rt_a(rx, raw, rt)) } | { raw_find_adt(rx, raw, rt_a(rx, raw, rt)) } }
+}
+
+// value_text spells the value of type t at leaf offset off of state at as
+// the Go command's canonicalKey does (prove/liveness.go): a scalar by
+// scalar_text, an array as `[e0, e1]`, a record as `{name: value, ...}`
+// in name order, a sum's value as its variant's name with the payload in
+// parentheses. The names come from the raw declarations, walked beside
+// the problem's types: the serializer lays a record's fields and a sum's
+// variants out in declaration order (syntax.oak ts_record, ts_sum). A
+// value whose declaration is not found is `?`. An explicit stack of frames
+// replaces recursion.
+value_text: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, sx: []u32, ex: Exp, xw: [*]u32, at: u32, t0: u32, rt0: u32, decl0: u32): u32 {
+  fr: [168]u32
+  sp: u32 = vt_push(le, ew, span(&fr), u32(0), t0, rt0, u32(0), decl0)
+  out: u32 = NONE
+  while sp > u32(0) && !le_failed(le, ew) {
+    f: u32 = (sp - u32(1)) * VT_FRAME
+    t: u32 = fr[f]
+    rt: u32 = fr[f + u32(1)]
+    off: u32 = fr[f + u32(2)]
+    i: u32 = fr[f + u32(3)]
+    kind: u32 = type_kind(sx, t)
+    done: u32 = NONE
+    kind == TY_SCALAR ? {
+      done = scalar_text(le, ew, sv_get(ex, xw, at, u32(1) + off), scalar_width(sx, t), scalar_signed(sx, t))
+    } | {
+    kind == TY_ARRAY ? {
+      elem: u32 = type_elem(sx, t)
+      i < type_length(sx, t) ? {
+        fr[f + u32(3)] = i + u32(1)
+        ert: u32 = (rt != NONE && rt_kind(rx, raw, rt) == RAW_TYPE_ARRAY) ? { rt_a(rx, raw, rt) } | { NONE }
+        sp = vt_push(le, ew, span(&fr), sp, elem, ert, off + i * type_leaves(sx, elem), NONE)
+      } | {
+        items: u32 = join_acc(le, ew, fr[f + u32(4)], lstr(le, ew, u64(0x202C), u64(0x0), u32(2)))
+        sb_begin(le, ew)
+        sb_byte(le, ew, u32(91))
+        sb_str(le, ew, items)
+        sb_byte(le, ew, u32(93))
+        done = sb_end(le, ew)
+      }
+    } | {
+    kind == TY_RECORD ? {
+      i == u32(0) && fr[f + u32(5)] == NONE ? { fr[f + u32(5)] = vt_named(rx, raw, rt, true) } | { }
+      rec: u32 = fr[f + u32(5)]
+      rec == NONE ? { done = lstr(le, ew, u64(0x3F), u64(0x0), u32(1)) } | {
+        fstart: u32 = rrec_word(rx, raw, rec, u32(1))
+        nfields: u32 = rrec_word(rx, raw, rec, u32(2))
+        k: u32 = i < nfields ? { field_by_rank(rx, raw, fstart, nfields, i) } | { NONE }
+        k != NONE ? {
+          fr[f + u32(3)] = i + u32(1)
+          fr[f + u32(6)] = k
+          sp = vt_push(le, ew, span(&fr), sp, field_type(sx, t, k), rfield_word(rx, raw, fstart + k, u32(1)), off + field_offset(sx, t, k), NONE)
+        } | {
+          items: u32 = join_acc(le, ew, fr[f + u32(4)], lstr(le, ew, u64(0x202C), u64(0x0), u32(2)))
+          sb_begin(le, ew)
+          sb_byte(le, ew, u32(123))
+          sb_str(le, ew, items)
+          sb_byte(le, ew, u32(125))
+          done = sb_end(le, ew)
+        }
+      }
+    } | {
+    kind == TY_SUM ? {
+      i == u32(0) && fr[f + u32(5)] == NONE ? { fr[f + u32(5)] = vt_named(rx, raw, rt, false) } | { }
+      adt: u32 = fr[f + u32(5)]
+      tag: u64 = sv_get(ex, xw, at, u32(1) + off)
+      v: u32 = NONE
+      n: u32 = type_field_count(sx, t)
+      j: u32 = 0
+      while j < n && v == NONE {
+        u64(variant_tag(sx, t, j)) == tag ? { v = j } | { }
+        j = j + u32(1)
+      }
+      (adt == NONE || v == NONE || v >= radt_word(rx, raw, adt, u32(2))) ? { done = lstr(le, ew, u64(0x3F), u64(0x0), u32(1)) } | {
+        rv: u32 = radt_word(rx, raw, adt, u32(1)) + v
+        vname: u32 = rstr(le, ew, rx, raw, rvar_word(rx, raw, rv, u32(0)))
+        payload: u32 = variant_payload(sx, t, v)
+        (i == u32(0) && payload != NONE) ? {
+          fr[f + u32(3)] = u32(1)
+          sp = vt_push(le, ew, span(&fr), sp, payload, rvar_word(rx, raw, rv, u32(2)), off + variant_offset(sx, t, v), NONE)
+        } | {
+          payload == NONE ? { done = vname } | {
+            inner: u32 = join_acc(le, ew, fr[f + u32(4)], lstr(le, ew, u64(0x202C), u64(0x0), u32(2)))
+            sb_begin(le, ew)
+            sb_str(le, ew, vname)
+            sb_byte(le, ew, u32(40))
+            sb_str(le, ew, inner)
+            sb_byte(le, ew, u32(41))
+            done = sb_end(le, ew)
+          }
+        }
+      }
+    } | { done = lstr(le, ew, u64(0x3F), u64(0x0), u32(1)) } } } }
+    done != NONE ? {
+      sp = sp - u32(1)
+      sp == u32(0) ? { out = done } | {
+        p: u32 = (sp - u32(1)) * VT_FRAME
+        type_kind(sx, fr[p]) == TY_RECORD ? {
+          fname: u32 = rstr(le, ew, rx, raw, rfield_word(rx, raw, rrec_word(rx, raw, fr[p + u32(5)], u32(1)) + fr[p + u32(6)], u32(0)))
+          sb_begin(le, ew)
+          sb_str(le, ew, fname)
+          ap_lits(le, ew, u64(0x203A), u64(0x0), u32(2))  // ": "
+          sb_str(le, ew, done)
+          acc_push_l(le, ew, sb_end(le, ew))
+        } | { acc_push_l(le, ew, done) }
+      }
+    } | { }
+  }
+  out == NONE ? { lstr(le, ew, u64(0x3F), u64(0x0), u32(1)) } | { out }
 }
 
 // describe_set spells a component (ascending state indices): the first
