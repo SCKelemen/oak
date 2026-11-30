@@ -68,6 +68,8 @@ def SAT_MALFORMED : UInt32 := (4 : UInt32)
 
 def SAT_EXCEEDED_STORE : UInt32 := (5 : UInt32)
 
+def SAT_ELIMINATED : UInt32 := (3 : UInt32)
+
 def ST_CLAUSES : UInt32 := (0 : UInt32)
 
 def ST_STORE_USED : UInt32 := (1 : UInt32)
@@ -452,6 +454,63 @@ def sat_push_eliminated (l : SatLayout) (mem : Array UInt32) (c : UInt32) (pivot
     else (do
       pure mem))
   pure (fits, mem)
+
+def sat_extend.loop1 (l : SatLayout) (mem : Array UInt32) (v : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (v < l.vars)) then do
+      let mem ← (if ((mem.getD (l.assign_at + v).toNat (0 : UInt32)) == SAT_ELIMINATED) then (do
+          let mem := mem.setIfInBounds (l.assign_at + v).toNat (1 : UInt32)
+          pure mem)
+        else (do
+          pure mem))
+      let mem ← (if ((mem.getD (l.assign_at + v).toNat (0 : UInt32)) == (0 : UInt32)) then (do
+          let mem := mem.setIfInBounds (l.assign_at + v).toNat (1 : UInt32)
+          pure mem)
+        else (do
+          pure mem))
+      let v := (v + (1 : UInt32))
+      sat_extend.loop1 l mem v fuel
+    else pure (mem, v)
+
+def sat_extend.loop3 (l : SatLayout) (mem : Array UInt32) (n : UInt32) (first : UInt32) (satisfied : Bool) (j : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (j < n)) && (!satisfied)) then do
+      let lit : UInt32 := (mem.getD ((l.elim_at + first) + j).toNat (0 : UInt32))
+      let r2 ← sat_lit_true lit fuel
+      let satisfied := ((mem.getD (l.assign_at + (lit / (2 : UInt32))).toNat (0 : UInt32)) == r2)
+      let j := (j + (1 : UInt32))
+      sat_extend.loop3 l mem n first satisfied j fuel
+    else pure (satisfied, j)
+
+def sat_extend.loop2 (l : SatLayout) (mem : Array UInt32) (end_ : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (end_ >= (2 : UInt32))) then do
+      let n : UInt32 := (mem.getD ((l.elim_at + end_) - (1 : UInt32)).toNat (0 : UInt32))
+      let pivot : UInt32 := (mem.getD ((l.elim_at + end_) - (2 : UInt32)).toNat (0 : UInt32))
+      let first : UInt32 := ((end_ - (2 : UInt32)) - n)
+      let satisfied : Bool := false
+      let j : UInt32 := (0 : UInt32)
+      let (satisfied, j) ← sat_extend.loop3 l mem n first satisfied j fuel
+      let mem ← (if satisfied then (do
+          pure mem)
+        else (do
+          let r3 ← sat_lit_true pivot fuel
+          let mem := mem.setIfInBounds (l.assign_at + (pivot / (2 : UInt32))).toNat r3
+          pure mem))
+      let end_ := first
+      sat_extend.loop2 l mem end_ fuel
+    else pure (mem, end_)
+
+def sat_extend (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let v : UInt32 := (0 : UInt32)
+  let (mem, v) ← sat_extend.loop1 l mem v fuel
+  let (r1, mem) ← sat_state l mem ST_ELIM_USED fuel
+  let end_ : UInt32 := r1
+  let (mem, end_) ← sat_extend.loop2 l mem end_ fuel
+  pure ((), mem)
 
 def sat_record_word (l : SatLayout) (mem : Array UInt32) (w : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let (r1, mem) ← sat_state l mem ST_RECORD_USED fuel
