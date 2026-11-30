@@ -397,6 +397,7 @@ import Oak.Sync
 import Oak.BinaryCodec
 import Oak.BddApplyReturn
 import Oak.BddComplement
+import Oak.BddCache
 import Oak.IndexCongruence
 import Oak.IndexBounds
 import Oak.SolverScheduling
