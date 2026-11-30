@@ -5,6 +5,7 @@ import("sort")
 import("cmp")
 import("strings")
 import("bytes")
+import("testing/laws")
 
 Account: type = struct { }
 Id[P]: type = struct { raw: u32 }
@@ -27,6 +28,7 @@ check_id: (entries: []Entry, raw: u32): () {
   end: u32 = first
   while end < len(entries) && entries[end].id.raw == raw { end = end + u32(1) }
   bounds: sort.SortRange = sort.sort_equal_range_by(entries, key, by_id)
+  laws.law_equal_range_by(entries, key, bounds, by_id, u32(13))
   test_check(bounds.start == first && bounds.end == end, u32(6))
   test_check_eq_u32(sort.sort_upper_bound_by(entries, key, by_id), end, u32(7))
   hit: Option[u32] = sort.sort_search_by(entries, key, by_id)
@@ -48,6 +50,7 @@ TestRecordSearch: (): () {
   writable: [*]strings.TextRange = span(&labels)
   labels_view: []strings.TextRange = view(writable)[1:5]
   accents: sort.SortRange = sort.sort_equal_range_by(labels_view, "é", by_label)
+  laws.law_equal_range_by(labels_view, "é", accents, by_label, u32(14))
   test_check(accents.start == u32(1) && accents.end == u32(3), u32(12))
   entries: [9]Entry
   i: u32 = 0
@@ -70,6 +73,7 @@ TestRecordSearch: (): () {
         matches: Bool = pos < len(window) && window[pos].revision == key
         test_check(found ? | .Some(j) => matches && j == pos | .None => !matches, u32(4))
         bounds: sort.SortRange = sort.sort_equal_range_by(window, key, newest_first)
+        laws.law_equal_range_by(window, key, bounds, newest_first, u32(15))
         after: u32 = pos
         while after < len(window) && window[after].revision == key { after = after + u32(1) }
         test_check(bounds.start == pos && bounds.end == after, u32(8))
@@ -139,6 +143,7 @@ SimRecordSearch: (tape: []u8): () {
                        | .None => latest[q] == u32(0), u32(5))
       rows: []Entry = view(&entries)[0:n]
       bounds: sort.SortRange = sort.sort_equal_range_by(rows, account_id(q), by_id)
+      laws.law_equal_range_by(rows, account_id(q), bounds, by_id, u32(16))
       revisions: []Entry = rows[bounds.start:bounds.end]
       seen: u32 = 0
       step: u32 = n

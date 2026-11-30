@@ -196,6 +196,11 @@ import Oak.Stdlib.CrdtSeqPlaceRefinement
 import Oak.Stdlib.CrdtSeqInsertRefinement
 import Oak.Stdlib.CrdtSeqApplyRefinement
 import Oak.Stdlib.CrdtSeqLocalRefinement
+import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqLinkRefinement
+import Oak.Stdlib.CrdtSeqWalkRefinement
+import Oak.Stdlib.CrdtSeqIndexRefinement
+import Oak.Stdlib.CrdtSeqMergeRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -329,6 +334,7 @@ import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
 
 import Oak.Stdlib.TestingPropertyLaws
+import Oak.Stdlib.EqualRangeCheckLaws
 import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
 import Oak.Stdlib.Blake3AbsorbLaws

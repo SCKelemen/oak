@@ -423,8 +423,9 @@ state's invariant and `seq_len` and `seq_read` to return the document
 that the traversal above defines, given an index that describes the nodes
 (section 9, item 4), and `seq_delete` and `seq_apply_delete` to keep the
 state and the index well formed and to remove exactly their element, so
-that deletes converge; that `seq_index`, `seq_insert` and
-`seq_apply_insert` produce such an index is tested, not proved. The order — that an element stays between its neighbors, and
+that deletes converge; `seq_index` to build such an index on every valid
+state whose nodes are a tree and to refuse the others; and `seq_insert`
+and `seq_apply_insert` to keep it. The order — that an element stays between its neighbors, and
 non-interleaving — is tested against an independent model and
 model-checked on bounded instances (sections 9 and 10); it is **not
 proved** here. The paper proves it on paper; no mechanized proof of
@@ -1089,8 +1090,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    over the extracted code: two replicas with the same live nodes that
    apply delete deltas of the same set of ids, in any order and any
    number of times, hold the same live nodes and read the same document
-   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` is not
-   refined yet; one precondition is known: two states that pass
+   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` has a
+   precondition `seq_valid` cannot check: two states that pass
    `seq_valid` and hold different records under one id (a right child of
    the root in one, a left child of node 1 in the other) merge into a
    state `seq_valid` refuses (`seq_merge_disagree`, kernel-checked), so
@@ -1144,7 +1145,79 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    left neighbor (`local_place_right`, `local_place_left`). The returned
    node is the delta: `seq_apply_insert` of it at a replica with the same
    live nodes answers `Ok(count + 1)` and leaves the same live nodes
-   (`seq_insert_delta`).
+   (`seq_insert_delta`). The five refusals, in the order the code tests
+   them — the header test of the index, the actor, the actor's exhausted
+   sequence, a position above the visible length the index records, full
+   storage — each return their error with the nodes, the vector and the
+   index unchanged, on any input (`seq_insert_refused`).
+   The index (`CrdtSeqShapeRefinement.lean`, `CrdtSeqLinkRefinement.lean`,
+   `CrdtSeqWalkRefinement.lean`, `CrdtSeqIndexRefinement.lean`): on a
+   state that satisfies `SeqValid`, with an index that has a header and
+   fits the nodes and a scratch of `seq_scratch_words(len(nodes))` words,
+   `seq_index` terminates; when the document order holds every node it
+   answers `Ok` with the length of `doc` and the index it writes
+   satisfies `Indexed` and `Depths` (so `IndexReads`), and otherwise it
+   answers `Invalid` and leaves the index untouched (`seq_index_spec`).
+   The condition is tree shape: `Rooted`, every node has a chain of
+   parents that ends at a child of the root, holds exactly when the order
+   has `len(nodes)` nodes (`rooted_iff`), so a valid tree is indexed
+   (`seq_index_tree`) and a valid state with a cycle is refused
+   (`seq_index_not_tree`; the forged cycle of `seq_valid_cycle` is one,
+   `forgedCycle_not_rooted`). With no header, an index that describes
+   fewer records than the nodes or too little scratch the answer is
+   `Full` and nothing is written, for any nodes (`seq_index_full`). Two
+   clauses of the invariants that the insert and delete theorems carry
+   are consequences of `SeqValid` and are no longer assumptions of their
+   own: the traversal from the root is complete at depth `len(nodes)` on
+   every valid state, a tree or not, because a node has one parent and a
+   chain of parents has no duplicates (`order_deep`, the `deep` clause of
+   `Depths`; `Depths.of_cols`), and no node occurs twice in the order
+   (`order_nodup`), so under `IndexReads` every array position is named
+   by exactly one slot (`once_of_reads`, the `once` clause of `Indexed`;
+   `Indexed.of_reads`). The code side: the two linking loops leave, for
+   every node and the root, the list of its children on each side in id
+   order, threaded through the scratch (`seq_index_links`; a valid state
+   is closed, so the loop never meets an absent parent); the walk, a
+   machine with four states, emits the subtree of a node in document
+   order with its two depth columns and returns to the node with the
+   column it had overwritten restored, in three iterations per node
+   (`walk_node`, `walk_list`, `walk_root`); the last loop copies the
+   three columns and counts the visible slots of each block
+   (`seq_index_loop4`). The walk overwrites the first-child word of each
+   node it passes, so its proof needs the subtrees of two siblings to
+   share no node, which is `order_nodup`.
+   The merge (`CrdtSeqMergeRefinement.lean`): for vectors of the
+   destination vector's length, `seq_merge` answers `Ok` with the length
+   of the two-pointer union of the nodes (`seqUnion`), stores the union at
+   the front of the destination and the pointwise maximum in the vector,
+   exactly when the union fits, and otherwise answers `Full` with both
+   destinations untouched (`seq_merge_spec`). On sorted nodes the union
+   holds, under each id, the node of the side that holds it, or
+   `seq_join` of the two (`seqUnion_refines`); it is commutative,
+   associative and idempotent with no hypothesis on the records
+   (`seqUnion_comm`, `seqUnion_assoc`, `seqUnion_idem`). When the records
+   of one id in the two states agree in everything but the deleted bit
+   (`Agree`), `seq_join` of them is the first with the deleted bits OR-ed
+   (`seqJoin_agree`), and the merge of two states that satisfy `SeqValid`
+   satisfies it for the joined vector; it is a tree when both sources are
+   (`seq_merge_valid`, `rooted_union`). Such a merge of two trees followed
+   by `seq_index` leaves a state that satisfies `SeqValid`, `Indexed` and
+   `Depths`, with the visible length of the document of the union
+   (`seq_merge_index`). The merges in the two orders leave the same live
+   nodes and the same vector, hence the same document, so replicas that
+   have exchanged their states read the same sequence (`seq_merge_comm`);
+   a state merged with itself is unchanged (`seq_merge_idem`). The
+   stale index of `seq_read_stale_index` arises from a real merge:
+   `seq_merge` of a replica that holds a node visible with one that holds
+   it deleted answers the same count, and the index built before it still
+   passes the header test of the reads (`seq_merge_stale_index`,
+   kernel-checked). Two
+   preconditions the code does not check: agreement
+   (`seq_merge_disagree`), and that the union has at most `SEQ_SLOT`
+   nodes, which `seq_valid` requires of every state and `seq_merge` does
+   not test: a larger union that fits the destination is stored with `Ok`
+   and is not a valid state (`seq_merge_oversize`; it takes sources of
+   `2^30` nodes, 40 GiB each, and no instance is constructed).
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1158,7 +1231,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — that `seq_index` establishes the index invariants `IndexReads`, `Indexed` and `Depths`, that the clause of `Indexed` that every node has exactly one order slot and the clause of `Depths` that the order is complete at depth `len(nodes)` follow from the others on a valid state, the error outcomes of `seq_insert`, and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — `seq_index` on a state that `seq_valid` refuses (an absent parent, a left child of the root; the source says `Invalid`), beyond `seq_index_full`, and associativity stated over three calls of `seq_merge` (it is `seqUnion_assoc` on the live nodes `seq_merge_spec` gives); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked

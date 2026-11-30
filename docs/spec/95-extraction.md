@@ -1219,12 +1219,35 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the position, the state stays valid and the index keeps both
   invariants; `seq_insert_delta` — the returned node replayed by
   `seq_apply_insert` at a replica with the same live nodes gives the
-  same live nodes.
+  same live nodes; `seq_insert_refused` — the five refusals write
+  nothing.
+  `Oak/Stdlib/CrdtSeqShapeRefinement.lean`, `…LinkRefinement.lean`,
+  `…WalkRefinement.lean` and `…IndexRefinement.lean` are `seq_index`:
+  `seq_index_spec` — on a valid state it terminates, answers `Ok` with
+  the length of `doc` and writes an index that satisfies `Indexed` and
+  `Depths` when the nodes are a tree under the root, and answers
+  `Invalid` with the index untouched when they are not
+  (`seq_index_tree`, `seq_index_not_tree`, `rooted_iff`);
+  `seq_index_full` — too little room answers `Full`; `order_deep`,
+  `order_nodup`, `once_of_reads` — the completeness clause of `Depths`
+  and the one-slot clause of `Indexed` follow from `SeqValid` and the
+  other clauses; `seq_index_links`, `walk_node`, `seq_index_loop4` — the
+  linking loops, the threaded walk and the copying loop.
+  `Oak/Stdlib/CrdtSeqMergeRefinement.lean` is the merge:
+  `seq_merge_spec` — the merge stores the two-pointer union `seqUnion`
+  and the pointwise maximum of the vectors when the union fits;
+  `seqUnion_refines`, `seqUnion_comm`, `seqUnion_assoc`,
+  `seqUnion_idem` — the union by id is a join; `seq_merge_valid` — two
+  valid states whose records of one id agree up to the deleted bit merge
+  into a valid state, a tree when both are; `seq_merge_index` — followed
+  by `seq_index` every invariant holds; `seq_merge_comm` — the two
+  orders give the same live nodes, vector and document;
+  `seq_merge_stale_index` — a kernel-checked merge that changes no count
+  and leaves the old index wrong.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`
-  and merge.
+  (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,

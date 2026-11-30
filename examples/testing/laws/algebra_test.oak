@@ -12,6 +12,7 @@ import(std)
 import(testing)
 import("testing/laws")
 import("slices")
+import("sort")
 
 eq_u64: (a: u64, b: u64): Bool = a == b
 le_u64: (a: u64, b: u64): Bool = a <= b
@@ -70,6 +71,20 @@ TestViewOrder: (): () {
   words: [2]u32 = [u32(10), u32(20)]
   keys: []u32 = view(&words)
   laws.law_total_order_views(keys[0:0], keys[0:1], keys, word_view_le, word_view_eq, u32(7015))
+}
+
+word_key_order: (word: u32, key: u16): Ordering =
+  word < u32(key) ? .Less | (word == u32(key) ? .Equal | .Greater)
+
+// A caller can check a range produced by any index against its stored rows.
+PropertyEqualRangeLaw: (data: []u8): () {
+  tape: [1]TestChoices
+  key: u16 = u16_trunc_u32(test_range(span(&tape), data, u32(1), u32(65535)))
+  k: u32 = u32(key)
+  words: [6]u32 = [k, k-u32(1), k, k, k+u32(1), k+u32(2)]
+  rows: []u32 = view(&words)[1:6]
+  claimed: sort.SortRange = sort.SortRange { start: 1, end: 3 }
+  laws.law_equal_range_by(rows, key, claimed, word_key_order, u32(7016))
 }
 
 // Lattices: max and min on integers, union and intersection on bit sets.
