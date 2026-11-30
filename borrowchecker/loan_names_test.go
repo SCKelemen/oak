@@ -12,7 +12,7 @@ import (
 // the index of the argument and the address of the call. A conflict with
 // that loan printed the name, so the message named nothing a reader could
 // find and differed from one run to the next. It reads "(argument 2)" now
-// (docs/spec/15-diagnostics.md sections 4 and 11).
+// (docs/spec/15-diagnostics.md sections 6 and 11).
 func TestALoanOfAnArgumentIsNamedByItsPosition(t *testing.T) {
 	for _, tt := range []struct {
 		name, source string
