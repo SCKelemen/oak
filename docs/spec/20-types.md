@@ -101,6 +101,65 @@ no expected type, incompatible arm representations are an error rather than an
 implicitly tagged join. A future dynamic `any` or first-class union feature
 must specify its representation and conversions before relaxing this rule.
 
+### 3.2 Value types
+
+A **value type** is a type whose values have a runtime representation, and
+only a value type may be the type of a binding, a parameter, a result, a
+record field, an array, view or span element, a sum-type payload, or a type
+argument that a generic declaration puts in one of those positions.
+
+**The rule.** This specification gives four kinds of type no
+representation, so none of them is a value type. The checker refuses them
+in those positions for every command, with `OAK-T0901`:
+
+| Type | The section that rules it out | What to write |
+| --- | --- | --- |
+| `any` | §2: no representation is specified for it. | The type the value has, or a sum type of the alternatives. |
+| `never` | §2: it has no values. It is the type of a result, and of a binding whose initializer does not return; it has no zero value, so such a binding needs that initializer. | The type of the value the position holds. |
+| `A & B` in an annotation | §3.1: a meet is not a runtime value. `&` composes records in a type declaration (§7) and joins constraints (§8). | A declared `struct` with the fields of both, or the constraint `[T: A & B]`. |
+| An interface | §8: it is a predicate over types. | The constraint `[T: Reader]`. |
+
+**A restriction of the compiled lanes.** Five kinds of value are not ruled
+out above. They have a meaning, and the interpreter carries every one of
+them: `oak prove` decides theorems that use them and the REPL evaluates
+them. The C backend has no representation for them, and a build that
+reached one stopped in the C compiler. So a compilation that lowers for the
+code generator refuses them, and so does `oak vet`, which is held to what
+the code generator lowers. `90-backend.md` §5b owns the restriction: its
+codes, the commands it applies to, and the lanes that are not held to it.
+It is not a rule of the language, and what the language says of each value
+is undecided:
+
+| Value | Refused as | What is undecided | What every lane runs |
+| --- | --- | --- | --- |
+| A struct, or another declared record, at a position whose type is a declared shape, and `==` or `!=` between the two | `OAK-T1101`, `OAK-T1103` | §5.1: constraint-only, or implicit specialization. | The constraint form, `sum[T: u8_ab]`. |
+| An anonymous record value: a shape that no declaration names as the type of a value (`x: { a: u8 }`, `x := { a: 1 }`), and a literal whose field is read before any position types it (`{ a: 1 }.a`) | `OAK-T0901` | Its layout: field order is not part of a shape's identity (`40-records.md` §1). | A declared record. A literal that names no type takes the type of its position, so `p: Point = { x: 1, y: 2 }` constructs a `Point`. |
+| An extensible record as the type of a binding, `e: { r \| a: u8 } = s` | `OAK-T0901` | Whether an extensible record is ever storage. `40-records.md` §15 specifies it as a constraint on the parameter of a function. | A declared record, or a function declared with that parameter. |
+| A composed record as a value, `p: Point3 = Point3 { x: 1, y: 2, z: 3 }` with `Point3: type = Point2 & { z: i32 }` | `OAK-T0901` | Which representation a composition has: §7 and `40-records.md` §10 leave it to a selection that no form makes yet. | A `struct` declared with those fields. The composed name is a constraint on every lane. |
+| A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
+
+Both tables are decided where the type is written: at each of the positions
+of the first paragraph, for the annotated and for the inferred type of a
+binding, and where a record literal makes a value before any position types
+it, which is a construction `T { ... }` and a literal whose field is read
+directly. `OAK-T0901` names the component that is refused and what to write
+instead. A value of the second table leaves the expression it is in typed
+as the language types it, so the restriction is the only error it causes.
+
+A type argument is in a value position when the generic declaration writes
+its parameter in a field or a payload: directly, as an element, in a
+function type, or as an argument that another declaration holds. A
+parameter the declaration never writes there is a phantom (§9), and its
+argument is not the type of any value: with `Fresh: type = struct { }` and
+`Segment[S]: type = struct { id: u32 }`, `Segment[Fresh]` is a value type
+with the layout of `id`. An argument in a value position is checked where
+the application is written. A type argument of a generic function that the
+rule excludes is refused where the function is instantiated. One that only
+the compiled lanes refuse is not refused there: the instantiated function is
+checked like any other, so a parameter, a result or a binding of that type
+is reported in it, and a function that makes no value of it is admitted, as
+a record with no fields is when it is a phantom.
+
 ## 4. ADTs are tagged sums, not ordinary union values
 
 An Oak declaration such as:
@@ -180,6 +239,29 @@ differ), but both flow into `u8_ab` positions. Anonymous shapes and shape
 identity. Grouped field names (`a, b: u8`) declare each name at the shared
 type, in written order.
 
+**This is the design under discussion, and the C backend does not have
+it.** The interpreter runs `sum(x)` with `x: AB`, so `oak prove` decides
+theorems that call `sum` with an `AB` and with a `BA`. Two lanes that lower
+a record to its fields build the call as well: the native lane linked by
+the Oak assembler alone, and core/wasm32. The C backend emitted `oak_AB`
+for a parameter of type `oak_u8_ab`, and the build stopped in the C
+compiler. Until the decision below is made, a compilation that lowers for
+the code generator refuses a struct at a position whose type is a declared
+shape (`OAK-T1101`), one declared shape at a position of another, which §5
+excludes and this section's "named or not" admits, and `==` between the two
+(`OAK-T1103`). It is a restriction of the compiled lanes (§3.2,
+`90-backend.md` §5b), not a rule. What every lane runs is the constraint
+form, where `sum` is specialized for each struct:
+
+```oak
+sum[T: u8_ab]: (v: T): u8 = v.a + v.b  // one sum for AB, one for BA
+```
+
+The decision is open, and it is the owner's:
+
+- **Constraint-only.** A shape is satisfied in a constraint position and nowhere else, and a position whose type is a declared shape takes values of that declaration. This is what the C backend implements.
+- **Implicit specialization.** A struct that flows to a shape-typed position specializes the function, as the constraint form does and as an extensible-record parameter does (`40-records.md` §15).
+
 ## 6. Structs select runtime product representation
 
 `struct` is the representation-bearing product form:
@@ -221,6 +303,12 @@ means “define a new record from these components,” not `Point3 <= Point2`.
 Duplicate fields are legal only when their types and required semantic attributes agree exactly; otherwise composition fails.
 
 Composition does not imply that the resulting type has the same runtime representation policy as any component. Representation composition must be established separately.
+
+No form establishes it yet. A composed record constrains a type parameter
+(`[T: Point3]`) on every lane. As a value it has a meaning that the
+interpreter runs and no compiled representation, so a compilation that
+lowers for the code generator refuses it (§3.2, `90-backend.md` §5b);
+storage for those members is a `struct` declared with them.
 
 ## 8. Interface constraints are predicates
 
@@ -264,6 +352,10 @@ Id[T]: type = u64
 can make `Id[User]` distinct from `Id[Order]` while both lower to the same machine representation.
 
 Phantom identity belongs to the type axis. It must not silently add runtime fields.
+
+The argument of a phantom parameter is not the type of any value, so it need
+not be a value type (§3.2): a marker may be a struct with no fields
+(`Fresh: type = struct { }`, `40-records.md` §11).
 
 A record template's literal takes its type arguments from the expected
 type (`Segment { ... }` against `Segment[Fresh]`), or is an error asking for

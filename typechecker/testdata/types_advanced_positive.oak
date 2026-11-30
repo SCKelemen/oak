@@ -17,10 +17,11 @@ Named: type = { label: u32 }
 Aged: type = { age: i32 }
 Person: type = Named & Aged
 label_of[T: Named]: (record: T): u32 = record.label
-person: Person = { label: 7, age: 30 }
+age_of[T: Person]: (record: T): i32 = record.age
 StoredPerson: type = struct { label: u32, age: i32 }
-stored: StoredPerson = StoredPerson { label: person.label, age: person.age }
+stored: StoredPerson = StoredPerson { label: 7, age: 30 }
 label: u32 = label_of(stored)
+age: i32 = age_of(stored)
 
 // Method constraints on a closed sum
 Reader: interface = fn (self) read() -> u32

@@ -91,6 +91,60 @@ fn pong( n: i32 ) -> i32 {
 	}
 }
 
+// Members that name their parameters differently share the engine all the
+// same (docs/spec/85-discipline.md section 2): the engine keeps one slot for
+// each position, each member's state declares that member's parameters from
+// the slots, and a tail call rebinds the slots. Here the two members
+// exchange the names, so rebinding either member's variables by name would
+// hand the next state its arguments the wrong way round.
+func TestMutualTailRecursionWithOwnParameterNamesUsesSlots(t *testing.T) {
+	output := generateC(t, `
+left(n: u32, m: u32): u32 = n == u32(0) ? m | right(n - u32(1), m + u32(2))
+right(m: u32, n: u32): u32 = m == u32(0) ? n | left(m - u32(1), n + u32(1))
+`)
+	for _, wanted := range []string{
+		"/* trampoline for mutual tail recursion: left, right */",
+		"oak_tramp_left_right_state __oak_state, u32 __oak_slot_0, u32 __oak_slot_1 ) {",
+		"case oak_tramp_left_right_left: {\n  u32 n = __oak_slot_0;\n  u32 m = __oak_slot_1;\n",
+		"case oak_tramp_left_right_right: {\n  u32 m = __oak_slot_0;\n  u32 n = __oak_slot_1;\n",
+		"__oak_slot_0 = __oak_tail_0;\n",
+		"__oak_slot_1 = __oak_tail_1;\n",
+		"__oak_state = oak_tramp_left_right_right;",
+		"__oak_state = oak_tramp_left_right_left;",
+		"u32 oak_left( u32 n, u32 m ) {\n  return oak_tramp_left_right( oak_tramp_left_right_left, n, m );",
+		"u32 oak_right( u32 m, u32 n ) {\n  return oak_tramp_left_right( oak_tramp_left_right_right, m, n );",
+	} {
+		if !strings.Contains(output, wanted) {
+			t.Fatalf("engine with slots missing %q:\n%s", wanted, output)
+		}
+	}
+	for _, unwanted := range []string{" n = __oak_tail_", " m = __oak_tail_", "__oak_tail_param_", "return oak_left(", "return oak_right("} {
+		if strings.Contains(output, unwanted) {
+			t.Fatalf("engine with slots must not contain %q:\n%s", unwanted, output)
+		}
+	}
+}
+
+// Members that agree on the names keep them as the engine's parameters: a
+// tail call rebinds the parameters themselves, and there are no slots.
+func TestMutualTailRecursionWithSharedParameterNamesKeepsThem(t *testing.T) {
+	output := generateC(t, `
+even(n: u32): Bool = n == u32(0) ? true | odd(n - u32(1))
+odd(n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
+`)
+	for _, wanted := range []string{
+		"oak_tramp_even_odd_state __oak_state, u32 n ) {",
+		" n = __oak_tail_0;\n",
+	} {
+		if !strings.Contains(output, wanted) {
+			t.Fatalf("engine with shared names missing %q:\n%s", wanted, output)
+		}
+	}
+	if strings.Contains(output, "__oak_slot_") {
+		t.Fatalf("members that share their parameter names need no slots:\n%s", output)
+	}
+}
+
 // A computed Boolean is evaluated once at a return-position conditional.
 func TestBooleanConditionProducesTailTrampoline(t *testing.T) {
 	output := generateC(t, `

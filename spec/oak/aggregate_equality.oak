@@ -1,0 +1,44 @@
+// The structural equality of records, arrays, and sum types
+// (docs/spec/40-records.md section 16, 30-adts-patterns.md section 14),
+// decided at the bit level. Both lowerings compare every leaf, a float
+// leaf by IEEE equality, and a sum's tags and, under the tag that names a
+// variant, its payloads (asm/verify.go aggregateEqual, prove/solver/
+// lower.oak agg_eq, Oak.AggregateEquality).
+
+Point: type = struct { x: u32, y: u32 }
+Sample: type = struct { v: f64, n: u8 }
+Slot: type = | Full: u32 | Empty
+Ordering: type = Less | Equal | Greater
+
+point: (x: u32, y: u32): Point = Point { x: x, y: y }
+sample: (v: f64): Sample = Sample { v: v, n: u8(1) }
+slot: (k: u32, full: Bool): Slot = full ? Slot.Full(k) | Slot.Empty
+order: (a: u32, b: u32): Ordering = a < b ? Ordering.Less | (a == b ? Ordering.Equal | Ordering.Greater)
+
+// A record equals another exactly when every field does.
+record_reflexive: theorem (a: u32, b: u32) { point(a, b) == point(a, b) }
+record_fieldwise: theorem (a: u32, b: u32, c: u32, d: u32) { (point(a, b) == point(c, d)) == (a == c && b == d) }
+record_unequal: theorem (a: u32, b: u32) { a == b || point(a, b) != point(b, a) }
+
+// An array equals another exactly when every element does.
+array_fieldwise: theorem (a: u32, b: u32) { ([2]u32{ a, b } == [2]u32{ b, a }) == (a == b) }
+
+// A float field compares by IEEE equality: a NaN equals nothing, and
+// floats that are equal (the two zeros among them) give equal records.
+record_nan_unequal: theorem (v: f64) { (sample(v) == sample(v)) == !is_nan(v) }
+record_equal_floats: theorem (v: f64, w: f64) { v != w || sample(v) == sample(w) }
+
+// Two values of a sum type are equal when their tags are and, under the
+// tag that names a variant with a payload, the payloads are.
+sum_tag_and_payload: theorem (j: u32, k: u32, s: Bool, t: Bool) { (slot(j, s) == slot(k, t)) == (s == t && (!s || j == k)) }
+sum_empty_ignores_payload: theorem (j: u32, k: u32) { slot(j, false) == slot(k, false) }
+
+// A payload-free sum compares by its tag, a local as well as a call. (A
+// bare variant, `.Less`, is typed by the other operand in the Go lowering;
+// the Go serializer takes only a qualified one, so the laws spell it.)
+order_less: theorem (a: u32, b: u32) { (order(a, b) == Ordering.Less) == (a < b) }
+order_antisymmetric: theorem (a: u32, b: u32) {
+  l: Ordering = order(a, b)
+  r: Ordering = order(b, a)
+  (l == Ordering.Less) == (r == Ordering.Greater)
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
@@ -36,6 +37,44 @@ func asmVerdicts(stderr io.Writer) func(*diagnostic.Diagnostic) {
 			fmt.Fprintf(stderr, "%s: %s\n", d.Source, d.Message)
 		}
 	}
+}
+
+// buildReports is the diagnostic sink of a build (`oak build`, `oak run`,
+// `oak install`). Besides the assembler's verdicts, a build says which tail
+// calls it left as calls. A tail-only cycle the backend does not lower is
+// recorded as OAK-D0102 (docs/spec/85-discipline.md section 2): the calls
+// stay calls, and the stack the program uses then depends on the C compiler
+// eliminating them, which it does not do at `--opt 0`. `oak vet` lists the
+// record among the recorded assumptions; the build that leaves the calls
+// prints the same lines, once for each record however often it ran the
+// gates, when it has succeeded. A build that fails prints its errors alone,
+// and a strict profile's rejection of the record is one of them.
+type buildReports struct {
+	stderr   io.Writer
+	verdicts func(*diagnostic.Diagnostic)
+	recorded []string
+}
+
+func newBuildReports(stderr io.Writer) *buildReports {
+	return &buildReports{stderr: stderr, verdicts: asmVerdicts(stderr)}
+}
+
+func (r *buildReports) sink(d *diagnostic.Diagnostic) {
+	r.verdicts(d)
+	if d.Code != string(discipline.CodeTailRecursionObligation) || d.Severity != diagnostic.SeverityWarning {
+		return
+	}
+	if text := modules.DemangleText(d.PlainText()); !slices.Contains(r.recorded, text) {
+		r.recorded = append(r.recorded, text)
+	}
+}
+
+// flush prints the records of a build that has succeeded.
+func (r *buildReports) flush() {
+	for _, text := range r.recorded {
+		fmt.Fprintln(r.stderr, text)
+	}
+	r.recorded = nil
 }
 
 // defaultAsmMode: asm units are encoded by the Oak assembler on AArch64

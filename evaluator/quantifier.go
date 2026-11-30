@@ -28,7 +28,7 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 	var walk func(i int) object.Object
 	walk = func(i int) object.Object {
 		if i == len(node.Binders) {
-			result := evalBlockStatement(node.Body.Block, scope)
+			result := evalBlockStatement(node.Body.Block, scope, false)
 			if isAbrupt(result) {
 				return result
 			}

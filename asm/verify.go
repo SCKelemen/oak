@@ -10821,6 +10821,30 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 	if !isComparison {
 		return nil, fmt.Sprintf("condition operator %s", infix.Operator), false
 	}
+	if infix.Operator == "==" || infix.Operator == "!=" {
+		// Records, arrays, and sum types compare structurally
+		// (docs/spec/40-records.md section 16, 30-adts-patterns.md section
+		// 14): the contract the lowering written in Oak builds (lower.oak
+		// agg_eq, Oak.AggregateEquality).
+		if typ, isAggregate := lo.aggregateOperandType(infix.Left, infix.Right); isAggregate {
+			left, reason, okL := lo.valueOf(infix.Left, typ)
+			if !okL {
+				return nil, reason, false
+			}
+			right, reason, okR := lo.valueOf(infix.Right, typ)
+			if !okR {
+				return nil, reason, false
+			}
+			equal, reason, ok := aggregateEqual(left, right)
+			if !ok {
+				return nil, reason, false
+			}
+			if infix.Operator == "!=" {
+				return notTerm(equal), "", true
+			}
+			return equal, "", true
+		}
+	}
 	if w, isFloat := lo.floatWidthOf(infix.Left); isFloat || func() bool { w, isFloat = lo.floatWidthOf(infix.Right); return isFloat }() {
 		// IEEE comparison over the bit patterns (asm/floats_lowering.go).
 		if w == 0 {
@@ -13295,4 +13319,89 @@ func (lo *oakLowering) saturatingConversion(target, source string, operand ast.E
 		return extendTerm(result, n, width, signed), "", true
 	}
 	return truncate(result, width), "", true
+}
+
+// aggregateOperandType is the record, array, or sum type an equality's
+// operands have, from whichever names it: an aggregate local or a path
+// into one, a call to a program function returning one, or a literal
+// spelling its type (an array literal's, a record literal's, a qualified
+// variant's). A bare variant (`.Equal`) takes the other operand's.
+func (lo *oakLowering) aggregateOperandType(left, right ast.Expression) (*oakType, bool) {
+	for _, operand := range [2]ast.Expression{left, right} {
+		if literal, isArray := operand.(*ast.ArrayLiteral); isArray && literal.Type != nil {
+			if typ, ok := lo.oakTypeOf(literal.Type); ok && typ.kind == oakArray {
+				return typ, true
+			}
+		}
+		if typ, ok := lo.aggregatePlaceType(operand); ok && typ.kind != oakScalar {
+			return typ, true
+		}
+		if typ, ok := lo.aggregateRoot(operand); ok && typ.kind != oakScalar {
+			return typ, true
+		}
+	}
+	return nil, false
+}
+
+// aggregateEqual is the structural equality of two values of one type
+// (lower.oak agg_eq, Oak.AggregateEquality): every leaf of a record or an
+// array equal, a float leaf by IEEE equality (a NaN equals nothing, and
+// +0.0 equals -0.0), and two values of a sum type equal when their tags
+// are and, for each variant with a payload, their payloads are wherever
+// the tag names that variant. Its result is one bit.
+func aggregateEqual(left, right *oakValue) (*term, string, bool) {
+	if left.hasSpan() || right.hasSpan() {
+		return nil, "an equality over an array held in span memory", false
+	}
+	both := func(acc, next *term) *term {
+		return binaryTerm("and", truncate(acc, 1), truncate(next, 1))
+	}
+	typ := left.typ
+	switch typ.kind {
+	case oakScalar:
+		if typ.float {
+			equal, ok := floatCompare("==", left.scalar, right.scalar, typ.width)
+			if !ok {
+				return nil, "a float equality", false
+			}
+			return truncate(equal, 1), "", true
+		}
+		return truncate(cmpTerm("eq", left.scalar, right.scalar), 1), "", true
+	case oakRecord:
+		acc := constTerm(1, 1)
+		for _, f := range typ.fields {
+			equal, reason, ok := aggregateEqual(left.fields[f.name], right.fields[f.name])
+			if !ok {
+				return nil, reason, false
+			}
+			acc = both(acc, equal)
+		}
+		return acc, "", true
+	case oakArray:
+		acc := constTerm(1, 1)
+		for i := range left.elems {
+			equal, reason, ok := aggregateEqual(left.elems[i], right.elems[i])
+			if !ok {
+				return nil, reason, false
+			}
+			acc = both(acc, equal)
+		}
+		return acc, "", true
+	case oakADT:
+		tag := left.fields["tag"].scalar
+		acc := truncate(cmpTerm("eq", tag, right.fields["tag"].scalar), 1)
+		for _, v := range typ.variants {
+			if v.payload == nil {
+				continue
+			}
+			equal, reason, ok := aggregateEqual(left.fields[v.name], right.fields[v.name])
+			if !ok {
+				return nil, reason, false
+			}
+			elsewhere := notTerm(truncate(cmpTerm("eq", tag, constTerm(uint64(v.tag), tag.width)), 1))
+			acc = both(acc, binaryTerm("or", elsewhere, truncate(equal, 1)))
+		}
+		return acc, "", true
+	}
+	return nil, "an equality over a value outside the subset", false
 }

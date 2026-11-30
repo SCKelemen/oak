@@ -65,7 +65,11 @@ A call is a **tail call** when it is the last action of a function body —
 the body's result expression, the trailing expression of a block body, or
 the body of a match arm in result position. Tail calls are required to cost
 no stack frame: the compiler lowers them to loops (or, for mutual recursion,
-trampolines) rather than trusting a downstream C compiler to do so.
+trampolines) rather than trusting a downstream C compiler to do so. A cycle
+of tail calls it does not lower is never left as calls in silence: it is
+recorded (`OAK-D0102`), and every command that builds the program prints
+the record. What is lowered, what is recorded, and what each lane does with
+either, is listed under "Current enforcement".
 
 Acceptance is certificate-based. The compiler ranks the call graph by
 strongly connected components: ranks must strictly decrease across every
@@ -82,17 +86,31 @@ Current enforcement:
   `continue` in a `while (1)` frame): accepted silently, genuinely
   constant-stack. Lowerable tail sites are the body result, block trailing
   expressions, both arms of a result-position Boolean conditional, and the
-  arms of result-position matches over an identifier scrutinee with
-  literal, wildcard, catch-all binding (`| m => f(m - 1)`, the binding
-  declared in its arm) and variant patterns — so terminating recursion
-  (base case + tail call) lowers, with base-case arms becoming guarded
-  returns.
-- Mutual tail recursion whose members share one signature (types and
-  parameter names) and whose member calls all sit in result position
-  **compiles to a trampoline**: one engine function with a state tag per
-  member, tail calls between members becoming state switches inside a
-  single frame, and thin wrappers preserving each member's identity. This
-  is the cooperative state-machine / superloop shape of embedded firmware.
+  arms of result-position matches with literal, wildcard, catch-all binding
+  (`| m => f(m - 1)`, the binding declared in its arm) and variant
+  patterns — so terminating recursion (base case + tail call) lowers, with
+  base-case arms becoming guarded returns. The scrutinee is evaluated
+  once, into a temporary when it is not a name. A variant pattern's payload
+  may be absent, a binding, a literal, a wildcard, or a nested variant
+  pattern that binds no name (`90-backend.md` §5a).
+- Mutual tail recursion between package functions that take the same
+  parameter types in the same order and return the same type, and whose
+  calls to each other all sit at lowerable tail sites, **compiles to a
+  trampoline**: one engine function with a state tag per member, tail calls
+  between members becoming state switches inside a single frame, and thin
+  wrappers preserving each member's identity. This is the cooperative
+  state-machine / superloop shape of embedded firmware. The functions are
+  compared by position and by type as written. What each calls its
+  parameters is its own and takes no part: `is_even(n: u32)` and
+  `is_odd(m: u32)` share an engine as `is_even(n: u32)` and
+  `is_odd(n: u32)` do, and so do two functions that exchange the names of
+  two parameters. Where the members agree on the names, the engine's
+  parameters carry them. Where they differ, the engine keeps one slot for
+  each position, each member's state begins by declaring that member's
+  parameters from the slots, and a tail call between members rebinds the
+  slots. A cycle may have any number of members, a member may also call
+  itself, and the instances of generic functions are members like any
+  other function.
 - Both lowerings evaluate every argument of the tail call into a temporary
   declared as its parameter is, and rebind the parameters only then, so an
   argument may read any parameter. A cycle through a function with a
@@ -131,14 +149,40 @@ Current enforcement:
   the package function, also when the two share a name (`83-modules.md`
   §2). A method is not lowered: its own call is the dotted form, which
   would rebind the receiver too.
-- Tail-only cycles the backend does not lower yet (mismatched signatures,
-  nested patterns, non-identifier scrutinees, a variadic parameter, a tail
-  call that borrows its caller's frame) are accepted
-  with the recorded obligation
-  `OAK-D0102` (warning): eliminable in principle, elimination not yet
-  guaranteed. Strict profile treats this as a rejection until lowering
-  lands.
-- Cycles containing any stack-consuming call are rejected: `OAK-D0101`.
+- Tail-only cycles the backend does not lower are accepted with the
+  recorded obligation `OAK-D0102` (warning): eliminable in principle,
+  elimination not guaranteed. Their tail calls stay calls. They are: a
+  cycle whose functions differ in the number of their parameters, in the
+  type of the parameter at some position, or in the result type; a cycle
+  through a method; a cycle through a function with a variadic parameter;
+  and a cycle with a tail call that borrows its caller's frame. The record
+  carries the reason in a note: the method, the first difference between
+  two functions of the cycle, the variadic parameter, or the borrow.
+  Strict profile treats the record as a rejection. (A tail call in the arm
+  of a match that binds a name under a nested variant pattern is not
+  lowered either. A build and `oak vet` refuse that match before any
+  backend runs, `OAK-C0301`, `90-backend.md` §5a, so only a check that
+  generates no code records such a cycle.)
+- Cycles containing any stack-consuming call are rejected: `OAK-D0101`,
+  whatever the functions' parameters are and in every profile.
+
+**The record is the build's statement.** A cycle the backend lowers is
+recorded nowhere, and a cycle that is recorded is not lowered. The analysis
+that makes the record decides once, on the checked program; the backend
+merges the groups of functions it is handed and applies the same procedure
+to a function's own tail calls, so the two do not disagree about a cycle.
+`oak vet` lists `OAK-D0102` among the recorded assumptions, and
+`oak build`, `oak run` and `oak install` print the same lines on standard
+error, once for each record, when the build has succeeded (a strict
+profile's rejection of the record is one of the build's errors instead).
+
+What each lane does with a tail-only cycle:
+
+| Lane | A lowered cycle | A recorded cycle (`OAK-D0102`) |
+| --- | --- | --- |
+| C backend, at every `--opt` level | A loop or an engine in the emitted C: constant stack at `--opt 0` as at `--opt 3`, and under the sanitizers. | Calls in the emitted C. Whether they cost a frame is the C compiler's choice; at `--opt 0` it eliminates none, and a deep cycle exhausts the stack. |
+| Native backend (`--native`) | A body whose tail call can be a jump (arguments in integer registers and an integer or Boolean result, `94-assembler.md`) transfers to its peer without a frame. A body that would need a call is left to the C engine. | A jump where it can be one, a call otherwise. |
+| Interpreter (`oak prove`, the REPL, concurrent tests) | No call is made: the callee runs in place of the body whose last action the call was. | The same. The interpreter does not distinguish the two: a tail call to a package function, a method or a function value costs no frame, and an interpreted view keeps its array alive without the caller's frame. |
 
 Planned extensions: declared recursion depth bounds (a semantic fact that
 converts a stack cycle into a bounded obligation with a runtime check when

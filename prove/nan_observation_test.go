@@ -18,7 +18,7 @@ import (
 // do not see each other's NaNs.
 
 // trackedFamily is a package of theorems that all take the tracked path (a
-// record comparison keeps them out of both lowerings): some hold for every
+// u128 comparison keeps them out of both lowerings): some hold for every
 // NaN, some read which NaN an operation yielded, some fail for every NaN.
 func trackedFamily(copies int) (src string, want map[string]Status) {
 	var b strings.Builder
@@ -30,7 +30,7 @@ mk: (x: f64): R {
   r.n = u8(1)
   r
 }
-keep: (): Bool = mk(f64(1.0)) == mk(f64(1.0))
+keep: (): Bool = u128(1) == u128(1)
 ratio: (k: u8, d: u8): f64 = f64_round_u8(k) / f64_round_u8(d)
 `)
 	want = map[string]Status{}
@@ -178,7 +178,7 @@ mk: (x: f64): R {
   r.n = u8(1)
   r
 }
-keep: (): Bool = mk(f64(1.0)) == mk(f64(1.0))
+keep: (): Bool = u128(1) == u128(1)
 G: f64 = f64(0.0) / f64(0.0)
 GR: R = mk(f64(0.0) / f64(0.0))
 global_sign: theorem (k: u8) { (u64_bits_f64(G) >> u64(63)) == u64(0) }
