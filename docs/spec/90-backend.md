@@ -79,13 +79,16 @@ host's component, as `GOOS`/`GOARCH` do), else the host. A command without
 language server) checks, evaluates and documents the program for the host
 under that same data model, never under one of its own (`compiler.New`;
 `115-tooling.md` §1). A **processor**
-(`--cpu`, else `OAKCPU`, else the target's default) is passed to the C
-compiler as `-mcpu`: `cortex_m0`, `cortex_m3`, `cortex_m7`, `cortex_m33`,
+(`--cpu`, else `OAKCPU`, else the target's default) is written as `zig cc`
+spells one: `cortex_m0`, `cortex_m3`, `cortex_m7`, `cortex_m33`,
 … for Cortex-M (default `cortex_m4`); `generic_rv32+m`/`generic_rv64+m` — soft
 float with the integer multiply, matching the companion object — for
 freestanding RISC-V; the toolchain baseline for hosted targets
 (`Oak.Target.defaultCPU`). A feature suffix extends a processor
-(`generic_rv64+m+v` for the vector extension, `93-simd.md` §1.4). What
+(`generic_rv64+m+v` for the vector extension, `93-simd.md` §1.4), and a
+RISC-V processor may be written as an ISA string instead (`rv64gcv`, `g`
+standing for imafd). Each C compiler is given its own spelling of the
+processor ("The processor, for each driver" below). What
 the processor does not guarantee a program may still use where it finds
 it: a function's `dispatch { sve: f_sve }` clause selects a realization
 once, before `main`, by a probe of the processor (`93-simd.md` §6).
@@ -241,6 +244,59 @@ toolchain and reports each test `built`, not run; a freestanding target is
 refused, since the test harness is hosted C. Not yet: running cross-built
 binaries under an emulator from the tooling.
 
+**The processor, for each driver.** Status: implemented
+(`toolchain.processorFlags`; `toolchain/processor_test.go`,
+`TestCrossDriversBuildOneTarget`). The object is one instruction set and
+one float ABI for a target and a processor, whichever driver `PATH` holds.
+zig takes its own spelling as written. clang and a GNU compiler spell the
+same processor otherwise, and what a spelling would leave to a compiler's
+defaults is stated:
+
+| Processor | zig | clang | GNU |
+| --- | --- | --- | --- |
+| Cortex-M (`cortex_m4`) | `-mcpu=cortex_m4` | `-mcpu=cortex-m4 -mfloat-abi=soft` | `-mcpu=cortex-m4 -mthumb -mfloat-abi=soft` |
+| RISC-V by extensions (`generic_rv64+m+v`, `rv64imv`) | `-mcpu=generic_rv64+m+v` | `-march=rv64imv -mabi=lp64d` | `-march=rv64imv -mabi=lp64d` |
+| RISC-V by name (`sifive_u74`) | `-mcpu=sifive_u74` | `-mcpu=sifive-u74` | refused |
+| AArch64 (`cortex_a53`, `generic+sve`) | `-mcpu=cortex_a53` | `-mcpu=cortex-a53` | `-mcpu=cortex-a53` |
+| x86-64 (`x86_64_v3`) | `-mcpu=x86_64_v3` | `-march=x86-64-v3` | `-march=x86-64-v3` |
+
+- **Cortex-M** is the soft-float ABI without FPU instructions, which is
+  what zig's `thumb-freestanding-eabi` selects. clang's default for a
+  `-none-eabi` triple is softfp, which uses the FPU that a Cortex-M4
+  leaves disabled at reset; a GNU compiler's default instruction set is
+  Arm, which no Cortex-M has.
+- **RISC-V.** The float ABI follows the extensions as zig's does: lp64d
+  (ilp32d) with D, or with V, which implies D; lp64f with F alone; lp64
+  with neither. A GNU compiler left to itself uses the ABI it was
+  configured with, whatever the processor. The extensions Oak reads are m,
+  a, f, d, c and v (`target.CPUFeatures`). A processor that names another
+  (`generic_rv64+m+zba`, `rv64gc_zba`) is built by zig, which is given the
+  ISA string as its generic processor with those features; the extension
+  may itself imply F or D, so Oak states no ABI for it, and clang and a
+  GNU compiler are refused. A processor named without its extensions is in
+  LLVM's processor table, which zig and clang share; a GNU compiler has
+  its own table and no ABI to go with it, and is refused. A processor of
+  the other register width is refused for every driver.
+- **x86-64** feature suffixes are flags of their own in clang and a GNU
+  compiler: zig builds such a processor, the others are refused.
+- A refusal is an error of the build, before any compiler starts, and
+  names a driver that can build the processor. It is not a diagnostic of
+  the program.
+- The host's `cc` is given the spelling clang and a GNU compiler share.
+  `OAK_CC` is given nothing: what it targets is the user's word,
+  `OAK_CFLAGS` included.
+- A hosted target without a processor is each driver's baseline. For
+  `linux/riscv64` zig's and clang's are the same, rv64imafdc and lp64d; a
+  GNU compiler's is its configuration's.
+
+Not settled here: the vocabulary. The names are zig's, as they were, and
+whether Oak should own its processor names is an open question of the
+review (`docs/notes/v1-review-2026-11/targets-rv64-cross.md`, question 8).
+Not covered: a clang without the target's backend (Apple's has none for
+RISC-V) is still taken before a GNU cross compiler and fails with its own
+error; and the companion object of a freestanding RISC-V target declares
+lp64 whatever the processor (`94-assembler.md` §9).
+
 ## 2b. The C dialect
 
 What the emitted C means is decided by one list of C compiler flags
@@ -287,6 +343,30 @@ warning flags, `-static`, `-c`, and under `oak test` the
 `OAK_CFLAGS` on the command line, so those cannot select another dialect.
 C that Oak writes for a user to compile (`--emit-c`, `oak test
 --emit-fuzz-harness`) has this meaning only under the same flags.
+
+**The C library under the dialect.** `-std=c99` with no feature-test macro
+shows a C library's ISO C declarations and withholds most of the rest,
+under glibc and musl alike. What the emitted C itself calls for a hosted
+target (not what a program binds, `92-ffi.md` §2.3) is declared so:
+
+| The emitted C calls | Declared by |
+| --- | --- |
+| `fprintf`, `fflush`, `abort`, `getenv`, `strtoll`, `free`, `memcpy`, `memset`, `memchr`, `strlen`, `strcat`, the functions of `<math.h>` | the ISO C headers |
+| `write` (the host boundary), `syscall` (the `linux/riscv64` probe, `93-simd.md` §6.1) | Oak's own identifier, bound to the symbol by an assembler label as an extern binding is; no header |
+| `getentropy` (`entropynative`), `sysctlbyname` (the Darwin probe) | a declaration under the function's own name in the emitted C |
+| `read` (the host boundary), `getauxval` (the `linux/arm64` probe) | `<unistd.h>` and `<sys/auxv.h>`, which declare them whatever the macros |
+| `clock_gettime` and its clock ids (`timenative`; a target constant's header, `92-ffi.md` §2.11) | `<time.h>` after `_POSIX_C_SOURCE 200809L` |
+| `mmap`, `munmap`, `MAP_ANONYMOUS`, and `posix_memalign` under WASI (`pagesnative`) | `<sys/mman.h>` and `<stdlib.h>` after `_DEFAULT_SOURCE`, with `_DARWIN_C_SOURCE` on Darwin |
+
+The two macros of the last rows are defined before the first header, only
+in the unit of a program that imports the package that needs them, and
+they change what every header of that unit declares. A call that needs
+neither is declared without one, so that it compiles in every unit: the
+`linux/riscv64` probe called `syscall` through `<unistd.h>` and compiled
+only beside `pagesnative`. `TestCrossEmitterLibraryCalls`
+(`compiler/e2e_cross_libc_test.go`) builds a program that reaches every row
+for the three Linux targets, and the cross-targets job runs it under an
+emulator.
 
 ## 3. No hidden runtime
 
