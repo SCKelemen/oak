@@ -48,7 +48,7 @@ type EqualityVariant struct {
 func (tc *TypeChecker) checkAggregateEquality(expr *ast.InfixExpression, typ Type) bool {
 	if reason := tc.operandEqualityReason(typ); reason != "" {
 		tc.addTypeDiagnostic(expr, CodeEqualityUndefined,
-			fmt.Sprintf("operator %s is not defined on %s: %s", expr.Operator, tc.equalitySpelling(typ), reason))
+			fmt.Sprintf("operator %s is not defined on %s: %s", expr.Operator, tc.SourceSpelling(typ), reason))
 		return false
 	}
 	if array, isArray := typ.(*ArrayType); isArray {
@@ -149,18 +149,6 @@ func (tc *TypeChecker) operandEqualityReason(typ Type) string {
 	return tc.equalityReason(typ, map[string]bool{})
 }
 
-// equalitySpelling spells a type in an equality diagnostic: an instance of
-// a record template as its application, Box[u8], where the type itself
-// prints its symbol, Box_u8.
-func (tc *TypeChecker) equalitySpelling(typ Type) string {
-	if record, isRecord := typ.(*RecordType); isRecord && record.Name != "" {
-		if inst, isInstance := tc.recordInstantiationArgs[record.Name]; isInstance {
-			return (&GenericType{Name: inst.Template, TypeArgs: inst.Args}).String()
-		}
-	}
-	return typ.String()
-}
-
 // genericEqualityReason is why an instantiation of a generic sum type or
 // record has no equality (docs/spec/30-adts-patterns.md §14).
 func genericEqualityReason(spelling string) string {
@@ -180,11 +168,11 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 		return ""
 	case *NarrowedADTVariantType:
 		if len(t.TypeArgs) != 0 {
-			return genericEqualityReason((&GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs}).String())
+			return genericEqualityReason(tc.SourceSpelling(&GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs}))
 		}
 		return tc.equalityReason(&ADTType{Name: t.ADTName}, visiting)
 	case *GenericType:
-		return genericEqualityReason(t.String())
+		return genericEqualityReason(tc.SourceSpelling(t))
 	case *ADTType:
 		if visiting[t.Name] {
 			return ""
@@ -208,7 +196,7 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 			return "an anonymous record shape has no equality; declare it as a struct"
 		}
 		if _, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance {
-			return genericEqualityReason(tc.equalitySpelling(t))
+			return genericEqualityReason(tc.SourceSpelling(t))
 		}
 		if visiting[t.Name] {
 			return ""
@@ -250,7 +238,7 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 		// Oak function value and cannot be compared.
 		return "a foreign function pointer cannot be compared"
 	}
-	return fmt.Sprintf("%s has no equality", typ.String())
+	return fmt.Sprintf("%s has no equality", tc.SourceSpelling(typ))
 }
 
 // ADTVariants lists a concrete sum type's variants with their payload

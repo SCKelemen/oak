@@ -287,7 +287,7 @@ main: (): i32 {
   b: Slot[u64]
   ok: Bool = bytes(view(&a.items)) == u32(0) && sum(view(&b.items)) == u64(0)
   ok ? 0 | 1
-}`, 1, []string{"cannot take a view of b.items: the packed record Slot_u64 aligns it to 1 byte"}},
+}`, 1, []string{"cannot take a view of b.items: the packed record Slot[u64] aligns it to 1 byte"}},
 		{"instance of a generic function", `
 Slot[T]: type = struct(packed) { tag: u8, items: [4]T }
 count[T]: (s: Slot[T]): u32 {
@@ -299,7 +299,7 @@ main: (): i32 {
   b: Slot[u64]
   ok: Bool = count[u8](a) == u32(4) && count[u64](b) == u32(4)
   ok ? 0 | 1
-}`, 1, []string{"cannot take a view of s.items: the packed record Slot_u64 aligns it to 1 byte"}},
+}`, 1, []string{"cannot take a view of s.items: the packed record Slot[u64] aligns it to 1 byte"}},
 		{"function literal", `
 P: type = struct(packed) { tag: u8, words: [4]u64 }
 apply: (f: (u64) -> u64, x: u64): u64 = f(x)

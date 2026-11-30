@@ -129,12 +129,15 @@ func (m *layoutModel) answer(query typechecker.LayoutQuery) (uint32, error) {
 		case "align_of":
 			return rep.Alignment, nil
 		}
-		return 0, fmt.Errorf("%s has no fields", query.TypeName)
+		return 0, fmt.Errorf("%s has no fields", queriedTypeSpelling(query))
 	}
 	if !query.Record {
-		rep, err := m.primitive(query.TypeName)
-		if err != nil {
-			return 0, err
+		// A primitive the table does not hold, and a type the checker
+		// could only spell (a function value, a Buffer, an anonymous
+		// record shape), have no placement.
+		rep, placed := m.primitive(query.TypeName)
+		if !placed {
+			return 0, fmt.Errorf("the type %s has no established placement", queriedTypeSpelling(query))
 		}
 		switch query.Kind {
 		case "size_of":
@@ -142,7 +145,7 @@ func (m *layoutModel) answer(query typechecker.LayoutQuery) (uint32, error) {
 		case "align_of":
 			return rep.Alignment, nil
 		}
-		return 0, fmt.Errorf("%s has no fields", query.TypeName)
+		return 0, fmt.Errorf("%s has no fields", queriedTypeSpelling(query))
 	}
 	layout, err := m.named(query.TypeName)
 	if err != nil {
@@ -160,28 +163,51 @@ func (m *layoutModel) answer(query typechecker.LayoutQuery) (uint32, error) {
 			}
 		}
 		if layout.Kind == semir.RepresentationTaggedUnion && query.Field == "payload" {
-			return 0, fmt.Errorf("tagged union %s has no payload: none of its variants carries one", query.TypeName)
+			return 0, fmt.Errorf("tagged union %s has no payload: none of its variants carries one", queriedTypeSpelling(query))
 		}
-		return 0, fmt.Errorf("%s has no field %s", query.TypeName, query.Field)
+		return 0, fmt.Errorf("%s has no field %s", queriedTypeSpelling(query), query.Field)
 	}
 	return 0, fmt.Errorf("%s is not a layout query", query.Kind)
 }
 
-// primitive places a primitive type by name. The machine-sized names take
-// the width the target's data model gives them (docs/spec/20-types.md
-// section 11; typechecker.FixedWidthName) and then the table's placement.
-func (m *layoutModel) primitive(name string) (semir.RecordFieldRepresentation, error) {
+// spelling is a name of the checked program as a diagnostic prints it: the
+// model knows an instance of a generic record or sum by the symbol of its
+// specialization, and a message spells it as the application the source
+// writes (docs/spec/15-diagnostics.md section 4,
+// typechecker.SourceSpellingOfName). Any other name is itself.
+func (m *layoutModel) spelling(name string) string {
+	if m.tc == nil {
+		return name
+	}
+	return m.tc.SourceSpellingOfName(name)
+}
+
+// typeSpelling is a field, payload or queried type expression spelled the
+// same way: in the declarations the model reads, the field of an instance
+// is typed by the symbol of another.
+func (m *layoutModel) typeSpelling(typeExpr ast.Expression) string {
+	if m.tc == nil {
+		return typeExpr.String()
+	}
+	return m.tc.SourceSpellingOfTypeExpression(typeExpr)
+}
+
+// primitive places a primitive type by name, and reports false for a name
+// the table does not hold. The machine-sized names take the width the
+// target's data model gives them (docs/spec/20-types.md section 11;
+// typechecker.FixedWidthName) and then the table's placement.
+func (m *layoutModel) primitive(name string) (semir.RecordFieldRepresentation, bool) {
 	if rep, ok := semir.FieldRepresentations[name]; ok {
-		return rep, nil
+		return rep, true
 	}
 	if m.tc != nil {
 		if fixed := m.tc.FixedWidthName(name); fixed != "" {
 			if rep, ok := semir.FieldRepresentations[fixed]; ok {
-				return rep, nil
+				return rep, true
 			}
 		}
 	}
-	return semir.RecordFieldRepresentation{}, fmt.Errorf("the type %s has no established placement", name)
+	return semir.RecordFieldRepresentation{}, false
 }
 
 // named places a declared record or tagged union once.
@@ -190,7 +216,7 @@ func (m *layoutModel) named(name string) (semir.Representation, error) {
 		return done.layout, done.err
 	}
 	if m.placing[name] {
-		return semir.Representation{}, fmt.Errorf("%s contains itself by value", name)
+		return semir.Representation{}, fmt.Errorf("%s contains itself by value", m.spelling(name))
 	}
 	m.placing[name] = true
 	var placement layoutPlacement
@@ -199,7 +225,7 @@ func (m *layoutModel) named(name string) (semir.Representation, error) {
 	} else if union, isUnion := m.unions[name]; isUnion {
 		placement.layout, placement.err = m.placeUnion(name, union)
 	} else {
-		placement.err = fmt.Errorf("%s is not a declared record or tagged union of this program", name)
+		placement.err = fmt.Errorf("%s is not a declared record or tagged union of this program", m.spelling(name))
 	}
 	delete(m.placing, name)
 	m.placed[name] = placement
@@ -211,7 +237,7 @@ func (m *layoutModel) named(name string) (semir.Representation, error) {
 // asserts it (codegen/records.go, emitRecordTypeDef).
 func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir.Representation, error) {
 	if len(record.FieldOrder) == 0 {
-		return semir.Representation{}, fmt.Errorf("record %s has no fields, and so no layout", name)
+		return semir.Representation{}, fmt.Errorf("record %s has no fields, and so no layout", m.spelling(name))
 	}
 	spec := semir.RecordLayoutSpec{}
 	if record.Layout != nil {
@@ -223,21 +249,21 @@ func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir
 	for _, field := range record.FieldOrder {
 		rep, err := m.member(field.Value)
 		if err != nil {
-			return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s: %w", name, field.Name, err)
+			return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s: %w", m.spelling(name), field.Name, err)
 		}
 		if spec.Packed {
 			// Dense placement can land an atomic cell unaligned, and a
 			// raised member alignment contradicts it (section 6a).
 			if _, isAtomic := atomicCarrierOf(field.Value); isAtomic {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot hold the atomic field %s", name, field.Name)
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot hold the atomic field %s", m.spelling(name), field.Name)
 			}
 			if field.Align != 0 {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot raise the alignment of field %s", name, field.Name)
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot raise the alignment of field %s", m.spelling(name), field.Name)
 			}
 		}
 		if field.Align != 0 {
 			if field.Align < rep.Alignment {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s declares alignment %d, below its natural alignment %d", name, field.Name, field.Align, rep.Alignment)
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s declares alignment %d, below its natural alignment %d", m.spelling(name), field.Name, field.Align, rep.Alignment)
 			}
 			rep.Alignment = field.Align
 		}
@@ -246,7 +272,7 @@ func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir
 	}
 	layout, err := semir.RecordLayoutWithSpec(fields, spec)
 	if err != nil {
-		return semir.Representation{}, fmt.Errorf("record %s has no layout: %w", name, err)
+		return semir.Representation{}, fmt.Errorf("record %s has no layout: %w", m.spelling(name), err)
 	}
 	return layout, nil
 }
@@ -262,14 +288,14 @@ func (m *layoutModel) placeUnion(name string, union *ast.ADTType) (semir.Represe
 		}
 		rep, err := m.member(variant.Payload)
 		if err != nil {
-			return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: variant %s: %w", name, variant.Name.Value, err)
+			return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: variant %s: %w", m.spelling(name), variant.Name.Value, err)
 		}
 		rep.Name = variant.Name.Value
 		payloads = append(payloads, rep)
 	}
 	layout, err := semir.TaggedUnionLayout(payloads)
 	if err != nil {
-		return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: %w", name, err)
+		return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: %w", m.spelling(name), err)
 	}
 	return layout, nil
 }
@@ -277,7 +303,7 @@ func (m *layoutModel) placeUnion(name string, union *ast.ADTType) (semir.Represe
 // member is the size and natural alignment of one field or payload type.
 func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresentation, error) {
 	unplaced := func() (semir.RecordFieldRepresentation, error) {
-		return semir.RecordFieldRepresentation{}, fmt.Errorf("the type %s has no established placement", typeExpr.String())
+		return semir.RecordFieldRepresentation{}, fmt.Errorf("the type %s has no established placement", m.typeSpelling(typeExpr))
 	}
 	of := func(layout semir.Representation, err error) (semir.RecordFieldRepresentation, error) {
 		if err != nil {
@@ -329,7 +355,7 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 			}
 			total := uint64(element.Size) * uint64(length.Value)
 			if total > uint64(^uint32(0)) {
-				return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s is larger than a u32 can count", typeExpr.String())
+				return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s is larger than a u32 can count", m.typeSpelling(typeExpr))
 			}
 			return semir.RecordFieldRepresentation{Size: uint32(total), Alignment: element.Alignment}, nil
 		}
@@ -341,7 +367,7 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 	}
 	if base, isRefinement := m.refinements[name.Value]; isRefinement {
 		if m.placing[name.Value] {
-			return semir.RecordFieldRepresentation{}, fmt.Errorf("the refinement %s is its own base", name.Value)
+			return semir.RecordFieldRepresentation{}, fmt.Errorf("the refinement %s is its own base", m.spelling(name.Value))
 		}
 		m.placing[name.Value] = true
 		rep, err := m.member(base)

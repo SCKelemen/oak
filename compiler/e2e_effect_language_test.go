@@ -210,9 +210,9 @@ func TestEffectClauseNamesAClassNotAnInstance(t *testing.T) {
 }
 
 // The two tables of section 2c list exactly the classes declared in every
-// build: each class of the language with the parameters of its instances
-// and the chapter that defines it, as the semantic IR records them, and
-// each class of the library.
+// build: each class of the language with the parameters of its instances,
+// the chapter that defines it and the operations that perform it, as the
+// semantic IR records them, and each class of the library.
 func TestDeclaredEffectsTableMatchesTheSpecification(t *testing.T) {
 	text, err := os.ReadFile(filepath.Join("..", "docs", "spec", "60-effects-allocation.md"))
 	if err != nil {
@@ -234,6 +234,13 @@ func TestDeclaredEffectsTableMatchesTheSpecification(t *testing.T) {
 		}
 		listed[match[1]] = strings.Split(match[2], " | ")
 	}
+	// The operations that perform each class, as source spells them.
+	performers := map[string][]string{}
+	for _, operation := range semir.OperationEffects() {
+		class := operation.Effect.Namespace + "." + operation.Effect.Name
+		performers[class] = append(performers[class], operation.Spelling())
+	}
+	spelled := regexp.MustCompile("`([a-z0-9_.<>]+)`")
 	for _, class := range semir.EffectClasses() {
 		name := class.String()
 		cells, ok := listed[name]
@@ -241,9 +248,41 @@ func TestDeclaredEffectsTableMatchesTheSpecification(t *testing.T) {
 			t.Errorf("section 2c does not list %s, which the language defines", name)
 			continue
 		}
-		if len(cells) != 2 {
-			t.Errorf("section 2c: the row of %s has %d cells after the name, want its instances and its chapter", name, len(cells))
+		if len(cells) != 3 {
+			t.Errorf("section 2c: the row of %s has %d cells after the name, want its instances, its chapter and what performs it", name, len(cells))
 			continue
+		}
+		// The last cell spells the operations, with `<part>` for a part
+		// that varies: each operation of the class matches a spelling and
+		// each spelling matches an operation. A class no operation
+		// performs says where it comes from instead.
+		var patterns []*regexp.Regexp
+		for _, match := range spelled.FindAllStringSubmatch(cells[2], -1) {
+			if match[1] == "effects" {
+				continue
+			}
+			pattern := regexp.MustCompile("<[a-z]+>").ReplaceAllString(regexp.QuoteMeta(match[1]), "[a-z0-9_]+")
+			patterns = append(patterns, regexp.MustCompile("^"+pattern+"$"))
+		}
+		used := make([]bool, len(patterns))
+		for _, operation := range performers[name] {
+			matched := false
+			for i, pattern := range patterns {
+				if pattern.MatchString(operation) {
+					matched, used[i] = true, true
+				}
+			}
+			if !matched {
+				t.Errorf("section 2c does not say that %s performs %s: %s", operation, name, cells[2])
+			}
+		}
+		for i, pattern := range patterns {
+			if !used[i] {
+				t.Errorf("section 2c says %s performs %s, and no operation of the semantic IR is spelled so", pattern, name)
+			}
+		}
+		if len(performers[name]) == 0 && cells[2] != "the `effects` clause of a declaration" && cells[2] != "no operation yet" {
+			t.Errorf("section 2c: no operation performs %s; its row says %q", name, cells[2])
 		}
 		instances := "none"
 		if len(class.Parameters) > 0 {

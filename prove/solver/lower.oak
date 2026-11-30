@@ -80,6 +80,15 @@ SYN_FLOATCONV: u32 = 28
 // for forall and 0 for exists, d = the binder's leaf, vlo = the leaf's
 // width, vhi = the binder's scalar type; the node is Bool.
 SYN_QUANT: u32 = 29
+// SYN_ARITH is a saturating or trapping operation of the checked
+// arithmetic family (docs/spec/20-types.md section 11.1a; asm/syntax.go
+// synArith): a = width, b = signedness, c = left, d = right, vlo = the
+// kind (ARITH_ADD, ARITH_SUB, ARITH_MUL), vhi = 1 for the trapping form.
+SYN_ARITH: u32 = 30
+// SYN_SATCONV is the saturating conversion between integers of one
+// signedness, the target narrower (asm/syntax.go synSatConv): a = target
+// width, b = signedness, c = operand.
+SYN_SATCONV: u32 = 31
 
 // An arm in the lists: pattern kind, variant index or literal node,
 // binding symbol, body node.
@@ -1335,7 +1344,7 @@ contract_of: (lw: Lower, w: [*]u32, sx: []u32, node: u32): Contract {
       // `!x` is Bool; `-x` and `^x` have their operand's contract (one
       // entry popped, one pushed: the stack cannot overflow here).
       kind == SYN_PREFIX ? { node_a(sx, n) == u32(0) ? { own = Contract { width: u32(1), signed: false, ok: true } } | { stack[sp] = node_b(sx, n) ; sp = sp + u32(1) } } | {
-      (kind == SYN_CONV || kind == SYN_FLOATCONV) ? { own = Contract { width: node_a(sx, n), signed: node_b(sx, n) != u32(0), ok: true } } | {
+      (kind == SYN_CONV || kind == SYN_FLOATCONV || kind == SYN_ARITH || kind == SYN_SATCONV) ? { own = Contract { width: node_a(sx, n), signed: node_b(sx, n) != u32(0), ok: true } } | {
       ((kind == SYN_CALL || kind == SYN_FLOATCALL) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
       kind == SYN_INSTR ? { own = Contract { width: node_b(sx, n), signed: false, ok: true } } | {
       kind == SYN_LEN ? { own = Contract { width: u32(32), signed: false, ok: true } } | {
@@ -1611,6 +1620,90 @@ step_call: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width
 }
 
 // step_infix advances an infix node in value position.
+// step_saturating_conv lowers a SYN_SATCONV (asm/verify.go
+// saturatingConversion): the operand at its own width clamped to the
+// target's range, then its low bits, then the target's value at the
+// context width. Word 4 holds the operand's width.
+step_saturating_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
+  n: u32 = node_a(sx, node)
+  signed: Bool = node_b(sx, node) != u32(0)
+  phase == u32(0) ? {
+    src: Contract = contract_of(lw, w, sx, node_c(sx, node))
+    (!src.ok || src.width <= n || src.signed != signed) ? { fail_at(lw, w, u32(58)) } | {
+      w[f + u32(4)] = src.width
+      w[f + u32(3)] = u32(1)
+      push_frame_l(lw, w, F_EXPR, node_c(sx, node), src.width)
+    }
+  } | {
+    m: u32 = w[f + u32(4)]
+    value: u32 = t_truncate(lw, w, b, ret, m)
+    clamped: u32 = signed ? {
+      most: u32 = t_extend(lw, w, b, t_const64(lw, w, b, mask64(n - u32(1)), n), n, m, true)
+      least: u32 = t_extend(lw, w, b, t_const64(lw, w, b, u64(1) << u64(n - u32(1)), n), n, m, true)
+      t_ite(lw, w, b, t_cmp(lw, w, b, CC_GT, value, most), most, t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, value, least), least, value))
+    } | {
+      most: u32 = t_const64(lw, w, b, mask64(n), m)
+      t_ite(lw, w, b, t_cmp(lw, w, b, CC_HI, value, most), most, value)
+    }
+    result: u32 = t_truncate(lw, w, b, clamped, n)
+    set_state(lw, w, LS_RET, n < width ? { t_extend(lw, w, b, result, n, width, signed) } | { t_truncate(lw, w, b, result, width) })
+    pop_frame_l(lw, w)
+  }
+}
+
+// step_arithmetic lowers a SYN_ARITH (asm/verify.go lowerArithmetic):
+// both operands at the type's width, the wrapped result, and the test
+// that the exact result left the range: an unsigned sum below an operand,
+// an unsigned subtrahend above the minuend, a sign a signed sum's
+// operands share (a difference's minuend's) that the result lost, a
+// product that its wrapped value does not extend back to at twice the
+// width. The saturating form takes the bound on the side the exact
+// result left; the trapping form records the overflow as a trap. Word 4
+// holds the left operand.
+step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
+  n: u32 = node_a(sx, node)
+  signed: Bool = node_b(sx, node) != u32(0)
+  kind: u32 = node_vlo(sx, node)
+  phase == u32(0) ? {
+    (kind == ARITH_MUL && n > u32(32)) ? { fail_at(lw, w, u32(57)) } | {
+      w[f + u32(3)] = u32(1)
+      push_frame_l(lw, w, F_EXPR, node_c(sx, node), n)
+    }
+  } | {
+  phase == u32(1) ? {
+    w[f + u32(4)] = ret
+    w[f + u32(3)] = u32(2)
+    push_frame_l(lw, w, F_EXPR, node_d(sx, node), n)
+  } | {
+    x: u32 = t_truncate(lw, w, b, w[f + u32(4)], n)
+    y: u32 = t_truncate(lw, w, b, ret, n)
+    zero: u32 = t_const(lw, w, b, u32(0), n)
+    most: u32 = signed ? { t_const64(lw, w, b, mask64(n - u32(1)), n) } | { t_const64(lw, w, b, mask64(n), n) }
+    least: u32 = signed ? { t_const64(lw, w, b, u64(1) << u64(n - u32(1)), n) } | { zero }
+    minuend_side: u32 = t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, x, zero), least, most)
+    wide: u32 = n * u32(2)
+    product: u32 = kind == ARITH_MUL ? { t_binary(lw, w, b, BOP_MUL, t_extend(lw, w, b, x, n, wide, signed), t_extend(lw, w, b, y, n, wide, signed)) } | { NONE }
+    wrapped: u32 = kind == ARITH_ADD ? { t_binary(lw, w, b, BOP_ADD, x, y) } | {
+      kind == ARITH_SUB ? { t_binary(lw, w, b, BOP_SUB, x, y) } | { t_truncate(lw, w, b, product, n) } }
+    overflow: u32 = kind == ARITH_ADD ? {
+      signed ? { t_cmp(lw, w, b, CC_LT, t_binary(lw, w, b, BOP_AND, t_binary(lw, w, b, BOP_XOR, x, wrapped), t_binary(lw, w, b, BOP_XOR, y, wrapped)), zero) } | { t_cmp(lw, w, b, CC_LO, wrapped, x) }
+    } | {
+      kind == ARITH_SUB ? {
+        signed ? { t_cmp(lw, w, b, CC_LT, t_binary(lw, w, b, BOP_AND, t_binary(lw, w, b, BOP_XOR, x, y), t_binary(lw, w, b, BOP_XOR, x, wrapped)), zero) } | { t_cmp(lw, w, b, CC_LO, x, y) }
+      } | { t_cmp(lw, w, b, CC_NE, t_extend(lw, w, b, wrapped, n, wide, signed), product) } }
+    bound: u32 = kind == ARITH_MUL ? {
+      signed ? { t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, product, t_const(lw, w, b, u32(0), wide)), least, most) } | { most }
+    } | {
+      signed ? { minuend_side } | { kind == ARITH_ADD ? { most } | { least } } }
+    result: u32 = node_vhi(sx, node) == u32(0) ? { t_ite(lw, w, b, overflow, bound, wrapped) } | {
+      add_trap(lw, w, b, overflow)
+      wrapped
+    }
+    set_state(lw, w, LS_RET, n < width ? { t_extend(lw, w, b, result, n, width, signed) } | { t_truncate(lw, w, b, result, width) })
+    pop_frame_l(lw, w)
+  } }
+}
+
 step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
   op: u32 = node_a(sx, node)
   shape_l: u32 = (is_comparison(op) || is_boolean_op(op)) ? { u32(0) } | { float_shape(sx, node_b(sx, node)) }
@@ -1953,6 +2046,8 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       pop_frame_l(lw, w)
     }
   } | {
+  kind == SYN_SATCONV ? { step_saturating_conv(lw, w, b, sx, f, node, width, phase, ret) } | {
+  kind == SYN_ARITH ? { step_arithmetic(lw, w, b, sx, f, node, width, phase, ret) } | {
   kind == SYN_BLOCK ? {
     pop_frame_l(lw, w)
     push_stmts(lw, w, sx, node, width, true, false)
@@ -1998,7 +2093,7 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       pop_frame_l(lw, w)
     }
   } | {
-  kind == SYN_FLOATCONV ? { step_float_conv(lw, w, b, sx, f, node, width, phase, ret) } | { fail_at(lw, w, u32(12)) } } } } } } } } } } } } } } } } }
+  kind == SYN_FLOATCONV ? { step_float_conv(lw, w, b, sx, f, node, width, phase, ret) } | { fail_at(lw, w, u32(12)) } } } } } } } } } } } } } } } } } } }
 }
 
 // The conversion modes of step_float_conv (word 4 of its frame).

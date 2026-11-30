@@ -1,0 +1,13 @@
+Box[T]: type = struct { v: T }
+Wire[T]: type = struct(packed) { tag: u8, words: [2]T }
+total: (v: []u32): u32 = v[0] + v[1]
+first: (v: []Box[u32]): u32 = v[0].v
+
+main: (): i32 {
+  w: Wire[u32]
+  w.tag = u8(1)
+  w.words = [u32(1), u32(2)]
+  b: Wire[Box[u32]]
+  b.words[0].v = u32(3)
+  i32_bits_u32(total(view(&w.words)) + first(view(&b.words)))
+}

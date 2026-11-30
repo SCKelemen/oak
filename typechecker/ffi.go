@@ -532,6 +532,7 @@ func (tc *TypeChecker) checkLibraryInvocation(expr *ast.InvocationExpression) (T
 	case "c":
 		return tc.checkCLibraryCall(expr, member), true
 	case "arm64":
+		tc.checkMmioConstruction(expr)
 		return tc.checkCatalogCall(expr, "arm64", member, arm64Intrinsics,
 			"the arm64 library has no instruction function arm64.%s"), true
 	case "simd":

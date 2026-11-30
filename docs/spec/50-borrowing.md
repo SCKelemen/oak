@@ -136,10 +136,13 @@ one is refused where the borrow is written (`OAK-R0304`). The diagnostic
 states the alignment the record leaves the array and the alignment its
 elements need, and names the two ways to write the program: copy the field
 into a local and borrow the local (a local that was spanned is assigned
-back), or declare the record without `packed`. The layout model decides
-(`compiler/packed_borrows.go`, over the placements of `40-records.md`
-§6a), so the offsets are the ones the emitted C asserts. Reading and
-writing the field itself — `p.words[i]`, `p.words[i] = x`,
+back), or declare the record without `packed`. It names the record, the
+array and its elements as the source writes them, an instance of a packed
+template as the application (`the packed record Wire[u32]`,
+`local: [2]Box[u32] = w.words`; `15-diagnostics.md` §4). The layout model
+decides (`compiler/packed_borrows.go`, over the placements of
+`40-records.md` §6a), so the offsets are the ones the emitted C asserts.
+Reading and writing the field itself — `p.words[i]`, `p.words[i] = x`,
 `w: [4]u64 = p.words` — is not a borrow: the access goes through the
 record, whose packing the C compiler knows, and it stays legal
 (`compiler/packed_borrows_test.go`). A base that foreign code supplies
