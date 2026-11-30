@@ -132,3 +132,68 @@ fn with_read() -> u64 {
 		}
 	}
 }
+
+// The native backend keeps a load where the source has it, and the proof
+// says so: a load before a barrier and a load after it are two different
+// bodies, each proven against its own source. A fence the source reaches
+// under a conditional is compared against no barrier, so that body is not
+// proven; an atomic access is emitted at the strength its order asks.
+func TestE2ENativeLoadsFencesAndOrderingVerdicts(t *testing.T) {
+	const source = `
+package hypervisor
+
+fn load_then_sync(v: [* align 8]u64) -> () {
+  assert(len(v) >= u32(1))
+  x: u64 = v[0]
+  arm64.isb()
+  arm64.write_hcr_el2(x)
+}
+
+fn sync_then_load(v: [* align 8]u64) -> () {
+  assert(len(v) >= u32(1))
+  arm64.isb()
+  x: u64 = v[0]
+  arm64.write_hcr_el2(x)
+}
+
+fn fence_if(c: u64) -> () {
+  c > u64(0) ? { atomic_fence_seq_cst() } | { }
+}
+
+fn fence_always() -> () {
+  atomic_fence_seq_cst()
+}
+
+fn observe(cells: [*]Atomic[u64], i: u32) -> u64 {
+  atomic_load_acquire(cells[i])
+}
+
+fn publish(cells: [*]Atomic[u64], i: u32, value: u64) -> u64 {
+  atomic_store_release(cells[i], value)
+  value
+}
+
+fn bump(cells: [*]Atomic[u64], i: u32) -> u64 {
+  atomic_fetch_add_acq_rel(cells[i], u64(1))
+}
+`
+	tgt := target.Target{OS: target.OSFreestanding, Arch: target.ArchArm64}
+	model, joined, _ := nativeModelWithTarget(t, "placed.oak", source, &tgt)
+	for _, name := range []string{"load_then_sync", "sync_then_load"} {
+		verdict := model.NativeVerdicts[name]
+		if verdict.Kind != asm.VerdictProven || !slices.Equal(verdict.SystemEffects, []string{"isb", "msr hcr_el2"}) {
+			t.Fatalf("%s verdict = %s %q (%s), want proven as isb; msr hcr_el2\n%s", name, verdict.Kind, verdict.SystemEffects, verdict.Message, joined)
+		}
+	}
+	if verdict := model.NativeVerdicts["fence_always"]; verdict.Kind != asm.VerdictProven || !slices.Equal(verdict.SystemEffects, []string{"dmb ish"}) {
+		t.Fatalf("fence_always verdict = %s %q (%s), want proven as dmb ish\n%s", verdict.Kind, verdict.SystemEffects, verdict.Message, joined)
+	}
+	if verdict, present := model.NativeVerdicts["fence_if"]; !present || verdict.Kind != asm.VerdictTrusted {
+		t.Fatalf("fence_if verdict = %s (%s), want trusted\n%s", verdict.Kind, verdict.Message, joined)
+	}
+	for _, name := range []string{"observe", "publish", "bump"} {
+		if verdict := model.NativeVerdicts[name]; verdict.Kind != asm.VerdictProven {
+			t.Fatalf("%s verdict = %s (%s), want proven: the backend emits the table's form\n%s", name, verdict.Kind, verdict.Message, joined)
+		}
+	}
+}
