@@ -459,13 +459,12 @@ nan_leaves: (b: [*]u32): u32 = b[u32(7)]
 WITNESSED: u32 = 4294967293
 
 lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, witness: [*]u32, run_witness: Bool): u32 {
-  n: u32 = 0
   witness[u32(0)] = u32(0)
+  first: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_MAIN)
+  n: u32 = first == NONE - REASON_QUANT_REACH ? { discharge_quantifier_traps(lw, work_raw, built_raw, sx, budget, order) } | { first }
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    n = lower_theorem(lw, span(&wbuf), span(&bbuf), sx, budget, order)
-    n = n == u32(0) ? { NONE - lower_reason(lw, span(&wbuf)) } | { n }
     // A theorem with NaN leaves has no witness pass here: an input that
     // fails under one NaN refutes nothing (nan_leaves).
     (n < u32(0x80000000) && run_witness && nan_leaves(span(&bbuf)) == u32(0)) ? {
@@ -483,6 +482,81 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
     released_b: c.Ptr = c.disown(bbuf)
   }
   n
+}
+
+// lower_mode_in_oak lowers the syntax table in the given mode
+// (lower.oak LOWER_MAIN, LOWER_REACH, LOWER_DISCHARGED): the problem's
+// word count, NONE minus the reason outside the subset.
+lower_mode_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, mode: u32): u32 {
+  n: u32 = 0
+  unsafe {
+    wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
+    bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+    n = lower_theorem(lw, span(&wbuf), span(&bbuf), sx, budget, order, mode)
+    n = n == u32(0) ? { NONE - lower_reason(lw, span(&wbuf)) } | { n }
+    released_w: c.Ptr = c.disown(wbuf)
+    released_b: c.Ptr = c.disown(bbuf)
+  }
+  n
+}
+
+// discharge_quantifier_traps decides that no quantifier body of the
+// theorem traps at any assignment of its binders (lower.oak
+// close_quantifier_traps; the Go lowering's dischargeQuantifierTraps):
+// the check is lowered and its diagram built. Proven, the theorem is
+// lowered with every quantifier term standing for its quantifier, in the
+// order asked for; otherwise it stays outside the lowering as a body that
+// may trap was before (reason 55): a trap at an assignment the
+// enumeration reaches would refute it, one past the deciding assignment
+// never runs, and the ordered enumeration is the Go interpreter's.
+discharge_quantifier_traps: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32): u32 {
+  check: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, ORDER_INTERLEAVED, LOWER_REACH)
+  proven: Bool = check < u32(0x80000000) && solve_bounded(lw, built_raw, check, budget) == STATUS_PROVEN
+  proven ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED) } | {
+    check >= u32(0x80000000) ? { check } | { NONE - u32(55) }
+  }
+}
+
+// solve_bounded solves the n-word problem in the built buffer in a node
+// table of its own, from 4096 nodes up to the budget, fourfold while the
+// diagram exceeds the table (race_bounded's schedule, in one order).
+solve_bounded: (lw: Lower, built_raw: c.Ptr, n: u32, budget: u32): u32 {
+  terms: u32 = 0
+  unsafe {
+    built: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+    terms = problem_terms(view(&built))
+    released: c.Ptr = c.disown(built)
+  }
+  cap: u32 = budget < u32(4096) ? { budget } | { u32(4096) }
+  status: u32 = STATUS_EXCEEDED
+  done: Bool = false
+  while !done {
+    fits: Bool = bdd_allocation_fits(cap, terms, u32(1))
+    fits ? {
+      l: Layout = layout_for(cap, terms)
+      table: c.Ptr = malloc(c.Size(l.total * u32(4)))
+      allocated: Bool = table != c.null()
+      allocated ? {
+        unsafe {
+          tab: Buffer[u32] = c.own[u32](table, l.total)
+          built: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+          status = solve_prefix_of(l, span(&tab), view(&built), n)
+          released_t: c.Ptr = c.disown(tab)
+          released_b: c.Ptr = c.disown(built)
+        }
+      } | { status = STATUS_EXCEEDED }
+      free(table)
+      done = status != STATUS_EXCEEDED || cap >= budget || !allocated
+      !done ? { cap = cap > budget / u32(4) ? { budget } | { cap * u32(4) } } | { }
+    } | { done = true }
+  }
+  status
+}
+
+// solve_prefix_of solves the problem in the first n words of whole.
+solve_prefix_of: (l: Layout, mem: [*]u32, whole: []u32, n: u32): u32 {
+  p: []u32 = subslice(whole, u32(0), n)
+  solve(l, mem, p)
 }
 
 // Copy the shared lowered graph and rewrite only its variable-order maps.
