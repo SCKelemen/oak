@@ -5304,9 +5304,8 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 	if !cg.absoluteLinePaths {
 		return file
 	}
-	context := tok.SemanticContext
-	if hash := strings.LastIndex(context, "#"); hash >= 0 && filepath.IsAbs(context[hash+1:]) {
-		return context[hash+1:]
+	if _, stamped := tok.Origin(); filepath.IsAbs(stamped) {
+		return stamped
 	}
 	if abs, err := filepath.Abs(file); err == nil {
 		return abs
@@ -5320,14 +5319,15 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 // assertion's own file rather than the root package's directory (F21); the
 // file is spelled relative to the compiled package directory when it lies
 // inside it. A token without a stamp (a single-source compilation) keeps
-// the compilation's source name.
+// the compilation's source name. The tokens of a specialization carry the
+// instance after the file (`package#file|instance`), which token.Origin
+// leaves out: an assertion in a generic function names its file, not
+// `rings.oak|rings__mpsc_upublish_u32`.
 func (cg *CodeGenerator) tokenSourceFile(tok token.Token) string {
-	context := tok.SemanticContext
-	hash := strings.LastIndex(context, "#")
-	if hash < 0 || hash == len(context)-1 {
+	_, file := tok.Origin()
+	if file == "" {
 		return cg.sourceFile
 	}
-	file := context[hash+1:]
 	if filepath.IsAbs(file) && cg.sourceFile != "" {
 		if rel, err := filepath.Rel(cg.sourceFile, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return rel

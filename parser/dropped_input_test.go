@@ -176,7 +176,7 @@ func TestFailedChildLeavesNoPartialNode(t *testing.T) {
 		{"literal pattern out of range", "f: (x: u64): i32 {\n  x ? | 99999999999999999999 => 1 | _ => 2\n}\n", "integer literal out of range"},
 		{"type argument out of range", "r: Ring[u8, 99999999999999999999] = make()\n", "integer literal out of range"},
 		{"import argument out of range", "m := import(\"a/b\")[99999999999999999999]\n", "integer literal out of range"},
-		{"tag declaration without a schema", "json: tag = ,\nmain: (): i32 = 0\n", "expected next token to be '{'"},
+		{"tag declaration without a schema", "json: tag = ,\nmain: (): i32 = 0\n", "expected '{', found ','"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

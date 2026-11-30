@@ -2886,7 +2886,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return constructorType
 		}
 		// Check if this is a narrowing function: u8_trunc_u32(x), u8_checked_u32(x), etc.
-		if narrowingType := tc.checkNarrowingFunction(ident.Value, expr.Arguments); narrowingType != nil {
+		if narrowingType := tc.checkNarrowingFunction(ident.Value, expr.Arguments, expr); narrowingType != nil {
 			return narrowingType
 		}
 		// Checked and saturating arithmetic: u32_checked_add(a, b),
@@ -2901,7 +2901,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return floatType
 		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
-		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments); castableType != nil {
+		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
 			return castableType
 		}
 	}
@@ -3483,6 +3483,20 @@ func (tc *TypeChecker) ReinterpretationAt(tok token.Token) (Reinterpretation, bo
 
 // checkPrimitiveConstructor checks if an invocation is a primitive type constructor
 // (e.g., u32(x), u64(y)) and returns the target type if valid
+// argumentCountSite is where a constructor or a conversion called with the
+// wrong number of arguments is reported: at the first argument when there
+// is one, else at the call. `u32()` has no argument to point at, and was
+// reported with no node, and so with no position.
+func argumentCountSite(args []ast.Expression, call *ast.InvocationExpression) ast.Node {
+	if len(args) > 0 {
+		return args[0]
+	}
+	if call != nil {
+		return call
+	}
+	return nil
+}
+
 func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Expression, call *ast.InvocationExpression) Type {
 	switch typeName {
 	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
@@ -3494,11 +3508,7 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 
 	// Constructors take exactly one argument
 	if len(args) != 1 {
-		var node ast.Node
-		if len(args) > 0 {
-			node = args[0]
-		}
-		tc.addCodedError(node, CodeArgumentCount, "primitive constructor %s expects 1 argument, got %d", typeName, len(args))
+		tc.addCodedError(argumentCountSite(args, call), CodeArgumentCount, "primitive constructor %s expects 1 argument, got %d", typeName, len(args))
 		return nil
 	}
 
@@ -3766,7 +3776,7 @@ func (tc *TypeChecker) isSignedType(typeName string) bool {
 // (e.g., u8_trunc_u32(x), u8_checked_u32(x), u8_saturating_u32(x))
 // Pattern: {target}_{operation}_{source}
 // Operations: trunc, checked, saturating
-func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expression) Type {
+func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expression, call *ast.InvocationExpression) Type {
 	// Parse function name: target_operation_source
 	// Examples: u8_trunc_u32, u16_checked_u64, i8_saturating_i32
 	targetType, operation, sourceType, ok := splitNarrowingFunctionName(funcName)
@@ -3802,11 +3812,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 
 	// Narrowing functions take exactly one argument
 	if len(args) != 1 {
-		var node ast.Node
-		if len(args) > 0 {
-			node = args[0]
-		}
-		tc.addCodedError(node, CodeArgumentCount, "narrowing function %s expects 1 argument, got %d", funcName, len(args))
+		tc.addCodedError(argumentCountSite(args, call), CodeArgumentCount, "narrowing function %s expects 1 argument, got %d", funcName, len(args))
 		return nil
 	}
 
@@ -3875,7 +3881,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 // checkCastableConstructor checks if an invocation is a Castable constructor
 // (e.g., string(x), byte(x)) where x implements Castable[target]
 // Castable[T]: interface = fn (self) into() -> T
-func (tc *TypeChecker) checkCastableConstructor(typeName string, args []ast.Expression) Type {
+func (tc *TypeChecker) checkCastableConstructor(typeName string, args []ast.Expression, call *ast.InvocationExpression) Type {
 	// Check if it's a type that supports Castable constructors
 	castableTypes := map[string]bool{
 		"string": true,
@@ -3887,11 +3893,7 @@ func (tc *TypeChecker) checkCastableConstructor(typeName string, args []ast.Expr
 
 	// Constructors take exactly one argument
 	if len(args) != 1 {
-		var node ast.Node
-		if len(args) > 0 {
-			node = args[0]
-		}
-		tc.addCodedError(node, CodeArgumentCount, "Castable constructor %s expects 1 argument, got %d", typeName, len(args))
+		tc.addCodedError(argumentCountSite(args, call), CodeArgumentCount, "Castable constructor %s expects 1 argument, got %d", typeName, len(args))
 		return nil
 	}
 
@@ -4599,9 +4601,28 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			return nil
 		}
 		expectedPayload := tc.instantiatedVariantPayload(adtTypeName, variant, bindings)
+		reportedBefore := len(tc.Diagnostics())
 		actualPayload := tc.checkExpression(expr.Payload, expectedPayload)
+		if actualPayload == nil && tc.hasErrorsSince(reportedBefore) {
+			// The payload did not check and has said why. A mismatch
+			// against the type it does not have is a second report of
+			// that cause (docs/spec/15-diagnostics.md section 9), and it
+			// printed the missing type as a formatting verb without its
+			// value: "expected Fail, got %!s(<nil>)".
+			return nil
+		}
 		if expectedPayload == nil || actualPayload == nil || !tc.isAssignable(actualPayload, expectedPayload) {
-			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expectedPayload, actualPayload)
+			// Either type can be missing here without an error of its
+			// own: the declared payload type did not resolve, or the
+			// payload has no type. Each is named by what the source says.
+			var expected, actual interface{} = variant.Payload, "an expression without a type"
+			if expectedPayload != nil {
+				expected = expectedPayload
+			}
+			if actualPayload != nil {
+				actual = actualPayload
+			}
+			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expected, actual)
 			return nil
 		}
 	} else if variant.Payload != "" {
