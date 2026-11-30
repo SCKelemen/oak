@@ -341,6 +341,9 @@ import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
 import Oak.Stdlib.UuidSharedLaws
+import Oak.Stdlib.UuidBytesLaws
+import Oak.Stdlib.UuidTextLaws
+import Oak.Stdlib.UuidFormsLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant

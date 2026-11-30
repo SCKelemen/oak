@@ -966,6 +966,42 @@ the compiler compiles, up to the extractor and the compiler being correct:
   not extracted. The `bv_decide` steps
   depend on that tactic's certificate-checking axioms (`#print axioms` lists
   them), as they did before this round.
+- `Oak/Stdlib/UuidTextLaws.lean`, `UuidFormsLaws.lean`,
+  `UuidBytesLaws.lean`: the converse half of the text laws and the order,
+  for every input. `WellFormed s` is the grammar of RFC 9562 section 4
+  (thirty-six characters, `-` at 8, 13, 18 and 23, a hexadecimal digit of
+  either case elsewhere). `uuid_parse_ok_iff`: `uuid_parse` accepts exactly
+  the well-formed texts; `uuid_parse_ok`, `uuid_parse_malformed`,
+  `uuid_parse_length`, `uuid_parse_short` give the result on every input
+  (the bytes the digits spell; InvalidCharacter; InvalidLength;
+  DestinationTooSmall, which is tested before any character).
+  `uuid_parse_format`: parse then format is the text with its letters in the
+  requested case, so with `uuid_format_parse` the two are inverse up to
+  case; `uuid_parse_case`: two well-formed texts parse to one value exactly
+  when they are equal up to case. `uuid_parse_any_ok_iff`: the lenient
+  parser accepts exactly `WellFormed`, `SimpleForm` (thirty-two digits),
+  `UrnForm` (`urn:uuid:` in any case, then the hyphenated form) and
+  `BracedForm`, with `_ok` and `_malformed` laws per form and
+  `uuid_parse_any_length`. `uuid_compare_eq`: on operands of any lengths
+  `uuid_compare` is shorter-first, then `cmpFrom`, the first differing
+  byte; hence `uuid_compare_eq_zero_iff`, `uuid_compare_lt_iff`,
+  `uuid_compare_gt_iff`, `uuid_compare_cases`, `uuid_compare_swap`,
+  `uuid_compare_trans` (a strict total order, the bytewise one on values).
+  `uuid_equal_eq`, `uuid_equal_other`, `uuid_equal_iff_compare`;
+  `uuid_is_nil_iff`, `uuid_is_max_iff`. `uuid_v4_from_bytes_bytes`,
+  `uuid_v7_from_bytes_bytes`: the exact sixteen bytes of RFC 9562 sections
+  5.4 and 5.7 for every input (only the version nibble of byte 6 and the
+  top two bits of byte 8 differ from the caller's bytes; the timestamp is
+  big-endian in bytes 0..5); `uuid_v4_eq`, `uuid_v7_eq` for the package's
+  generator. `exhausted_wf_iff`: on reachable states the monotonic
+  generator's CounterOverflow is the single state at timestamp `2^48 - 1`
+  with counter `2^42 - 1`. The loops of `uuid_compare`, `uuid_equal` and
+  `uuid_is_max` are handled by induction over the extracted loop functions
+  (`compare_loop`, `equal_loop`, `is_max_loop`), with fuel above the
+  length. Preconditions the proofs carry that the code does not check:
+  lengths below `2^32` (an Oak length is a `u32`; the extraction reads
+  `Array.size` through `toUInt32`), and a destination of exactly sixteen
+  bytes where the code accepts sixteen or more.
 
 - `Oak/Stdlib/TestingPropertyLaws.lean` (over `TestingPropertyExtracted.lean`,
   the generators of `testing/property`; `110-testing.md`, "Generators"): for
