@@ -1285,7 +1285,7 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	held := map[string][]string{}
 	total := 0
 	for name, verdict := range lowered.Model.NativeVerdicts {
-		if verdict.Kind == asm.VerdictProven {
+		if verdict.Kind == asm.VerdictProven && len(verdict.SystemEffects) == 0 {
 			continue
 		}
 		held[verdictReason(verdict)] = append(held[verdictReason(verdict)], name)
@@ -1335,7 +1335,9 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 func provenRestingOnUnproven(verdicts map[string]asm.Verdict) map[string]string {
 	accepted := map[string]bool{}
 	for name, verdict := range verdicts {
-		if verdict.Kind == asm.VerdictProven {
+		// A body proven only as system effects is held back under its
+		// own reason (verifiedProfile); it is no accepted callee either.
+		if verdict.Kind == asm.VerdictProven && len(verdict.SystemEffects) == 0 {
 			accepted[name] = true
 		}
 	}
@@ -1362,6 +1364,13 @@ func provenRestingOnUnproven(verdicts map[string]asm.Verdict) map[string]string 
 func verdictReason(verdict asm.Verdict) string {
 	message := verdict.Message
 	switch verdict.Kind {
+	case asm.VerdictProven:
+		if len(verdict.SystemEffects) > 0 {
+			// The order, operands and place of the system instructions are
+			// proven; what they do is not, and the profile admits no such
+			// trusted part.
+			return "trusted: what its system instructions do (proven only as an ordered sequence of system effects)"
+		}
 	case asm.VerdictTrusted:
 		if i := strings.Index(message, "not verified ("); i >= 0 {
 			rest := message[i+len("not verified ("):]

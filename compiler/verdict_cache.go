@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-12-sound-native-model"
-	verdictCacheFormatVersion = 3 // 3: the spelling rules a verdict used
+	verdictCacheNamespace     = "verdict-cache-13-system-effects"
+	verdictCacheFormatVersion = 4 // 4: the system effects a proof is relative to
 )
 
 type storedVerdict struct {
@@ -33,6 +33,11 @@ type storedVerdict struct {
 	Callees []string        `json:"callees"`
 	// Rules are the spelling rules the verdict used (asm.Verdict.Rules).
 	Rules []string `json:"rules"`
+	// SystemEffects are the system instructions a proof under the
+	// system-effect model names (asm.Verdict.SystemEffects). Dropping them
+	// would turn that proof into one without a trusted part, so every
+	// entry states the list, empty or not.
+	SystemEffects []string `json:"system_effects"`
 }
 
 // decodedVerdict uses pointers so a missing or null field cannot silently
@@ -44,6 +49,7 @@ type decodedVerdict struct {
 	Message *string          `json:"message"`
 	Callees *[]string        `json:"callees"`
 	Rules   *[]string        `json:"rules"`
+	Effects *[]string        `json:"system_effects"`
 }
 
 // The verdict cache (docs/spec/94-assembler.md §9). A body's verdict is a
@@ -320,15 +326,17 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 	}
 	if stored.Version == nil || *stored.Version != verdictCacheFormatVersion ||
 		stored.Kind == nil || !validVerdictKind(*stored.Kind) ||
-		stored.Message == nil || stored.Callees == nil || stored.Rules == nil ||
-		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) {
+		stored.Message == nil || stored.Callees == nil || stored.Rules == nil || stored.Effects == nil ||
+		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) ||
+		!asm.ValidSystemEffects(*stored.Kind, *stored.Effects) {
 		return asm.Verdict{}, false
 	}
 	return asm.Verdict{
-		Kind:    *stored.Kind,
-		Message: *stored.Message,
-		Callees: append([]string(nil), (*stored.Callees)...),
-		Rules:   append([]string(nil), (*stored.Rules)...),
+		Kind:          *stored.Kind,
+		Message:       *stored.Message,
+		Callees:       append([]string(nil), (*stored.Callees)...),
+		Rules:         append([]string(nil), (*stored.Rules)...),
+		SystemEffects: append([]string(nil), (*stored.Effects)...),
 	}, true
 }
 
@@ -336,15 +344,17 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 // into place, so a concurrent build never reads a partial one).
 func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if dir == "" || !validVerdictCacheKey(key) || !validVerdictKind(verdict.Kind) ||
-		!validVerdictCallees(verdict.Callees, nil, false) || !validVerdictRules(verdict.Rules) {
+		!validVerdictCallees(verdict.Callees, nil, false) || !validVerdictRules(verdict.Rules) ||
+		!asm.ValidSystemEffects(verdict.Kind, verdict.SystemEffects) {
 		return
 	}
 	data, err := json.Marshal(storedVerdict{
-		Version: verdictCacheFormatVersion,
-		Kind:    verdict.Kind,
-		Message: verdict.Message,
-		Callees: append([]string{}, verdict.Callees...),
-		Rules:   append([]string{}, verdict.Rules...),
+		Version:       verdictCacheFormatVersion,
+		Kind:          verdict.Kind,
+		Message:       verdict.Message,
+		Callees:       append([]string{}, verdict.Callees...),
+		Rules:         append([]string{}, verdict.Rules...),
+		SystemEffects: append([]string{}, verdict.SystemEffects...),
 	})
 	if err != nil {
 		return
