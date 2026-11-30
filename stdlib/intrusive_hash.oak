@@ -468,6 +468,8 @@ pub Wheel: type = struct { now: u64, base: u32 }
 
 // wheel_init makes links[base .. base + WHEEL_SENTINELS) the empty slot
 // lists of a wheel whose current tick is `now`.
+// Precondition: base + WHEEL_SENTINELS <= len(links), and none of those
+// hooks is linked into a list.
 pub wheel_init: (w: [*]Wheel, links: [*]Link, base: u32, now: u64): () {
   k: u32 = 0
   while k < WHEEL_SENTINELS {
@@ -495,7 +497,9 @@ wheel_slot: (base: u32, now: u64, deadline: u64): u32 {
 }
 
 // wheel_add arms unlinked timer hook i for an absolute deadline. O(1).
-// Precondition: i is in no list, and is not one of the wheel's sentinels.
+// Precondition: i is in no list, is not one of the wheel's sentinels, and
+// i < len(deadlines). deadlines[i] must not change while the timer is
+// armed: wheel_cascade places the timer again by it.
 pub wheel_add: (w: [*]Wheel, links: [*]Link, deadlines: [*]u64, i: u32, deadline: u64): () {
   deadlines[i] = deadline
   list_insert_before(links, wheel_slot(w[0].base, w[0].now, deadline), i)
@@ -503,6 +507,8 @@ pub wheel_add: (w: [*]Wheel, links: [*]Link, deadlines: [*]u64, i: u32, deadline
 
 // wheel_cancel disarms timer i. O(1); a no-op on a timer that is not
 // armed. It needs only the hook: this is list_unlink.
+// Precondition: i is not one of the wheel's sentinels (unlinking a slot's
+// sentinel leaves the slot's timers in a ring no tick reaches).
 pub wheel_cancel: (links: [*]Link, i: u32): () {
   list_unlink(links, i)
 }
