@@ -2332,9 +2332,12 @@ one test, and no store before it.
 buffer (16·N bytes in, 36·N out) over the portable 128-bit vectors of
 `docs/spec/93-simd.md`. It writes the bytes `uuid_format` writes and
 measures about four times faster per value on AArch64 (2.1 ns against
-8.5 ns), which is why it exists; it is outside the Lean extraction, so its
-evidence is a differential test under both the NEON and the portable
-lowering and a property test, not a proof. Use `uuid_format` unless
+8.5 ns), which is why it exists. Its per-value vector kernel is extracted and
+proved equal to `uuid_format` for every value
+(`spec/lean/Oak/Stdlib/UuidSimdLaws.lean`); the loop around it stores
+through `simd.store_u8x16`, which is outside the Lean extraction, so the
+evidence for the function as a whole is a differential test under both
+the NEON and the portable lowering and a property test, not a proof. Use `uuid_format` unless
 formatting is a measured cost. A vector parser built from the same
 vocabulary was within 15% of `uuid_parse` and was not kept.
 
