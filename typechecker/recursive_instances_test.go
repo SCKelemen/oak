@@ -8,8 +8,9 @@ import (
 
 // A generic record that names itself is built once (docs/spec/20-types.md
 // §11.2). An instance was kept only after its fields were resolved, so a
-// field that names the instance, behind a view, a span or a function type,
-// began the instantiation again and the compiler overflowed its stack.
+// field that names the instance, through a typed index or behind a view, a
+// span or a function type, began the instantiation again and the compiler
+// overflowed its stack.
 
 const recursiveRecordDeclarations = `
 Box[T]: type = Put: T | Nil
@@ -161,17 +162,9 @@ Box[T]: type = Put: T | Nil
 Grow[T]: type = struct { value: T, more: []Grow[Box[T]] }
 start: (g: Grow[u8]): u8 = u8(0)
 `)
-	reported, cascade := 0, 0
-	for _, message := range tc.Errors() {
-		if strings.Contains(message, "cannot instantiate Grow: an instance's fields name a larger instance of it") {
-			reported++
-		}
-		if strings.Contains(message, "cannot instantiate Grow with these arguments") {
-			cascade++
-		}
-	}
-	if reported != 1 || cascade != 0 {
-		t.Fatalf("reported %d times with %d follow-on errors, want once with none:\n%s", reported, cascade, strings.Join(tc.Errors(), "\n"))
+	errors := tc.Errors()
+	if want := "cannot instantiate Grow: an instance's fields name a larger instance of it"; len(errors) != 1 || !strings.Contains(errors[0], want) {
+		t.Fatalf("want the one error %q, got:\n%s", want, strings.Join(errors, "\n"))
 	}
 }
 

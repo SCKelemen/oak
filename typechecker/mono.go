@@ -600,59 +600,61 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 		return nil, false
 	}
 	args := make([]Type, 0, len(argExprs))
+	open := false
 	for _, argExpr := range argExprs {
 		arg := tc.parseTypeExpression(argExpr)
 		if arg == nil {
 			return nil, true
 		}
+		if _, isVar := arg.(*TypeVar); isVar {
+			open = true
+		}
 		args = append(args, arg)
 	}
-	return tc.applyRecordTemplate(expr, template, args), true
-}
-
-// applyRecordTemplate resolves the application expr of a record template
-// to args: the instance, or a reference to it by name where the
-// application stands in a field of that very instance. It is nil, with the
-// error reported, when there is no such instance.
-func (tc *TypeChecker) applyRecordTemplate(expr ast.Expression, template *ast.ADTType, args []Type) Type {
+	// The application may stand in a field of the instance it names.
 	if reference := tc.recordInstanceReference(template, args); reference != nil {
-		return reference
+		return reference, true
 	}
 	if instantiated := tc.instantiateRecordTemplate(template, args); instantiated != nil {
-		return instantiated
+		return instantiated, true
 	}
-	for _, arg := range args {
-		if _, isVar := arg.(*TypeVar); isVar {
-			// An application over a generic function's own parameters
-			// (Ring[T, N] in a template signature) instantiates per call, once
-			// the arguments are known; nothing to report here.
-			return nil
-		}
+	if open {
+		// An application over a generic function's own parameters
+		// (Ring[T, N] in a template signature) instantiates per call, once
+		// the arguments are known; nothing to report here.
+		return nil, true
 	}
-	// A template with no last instance was reported as that, once.
-	if !tc.sums.unbounded[template.Name.Value] {
-		tc.addError(expr, "cannot instantiate %s with these arguments", template.Name.Value)
-	}
-	return nil
+	tc.addError(expr, "cannot instantiate %s with these arguments", name)
+	return nil, true
 }
 
 // recordInstanceReference is what a record template applied to args means
-// while that instance is being built: one of its own fields names it, as
-// in Tree[T]: type = struct { value: T, kids: []Tree[T] }. The field holds a
-// reference to the instance by name, which is what a plain record's
-// reference to itself is (Node: type = struct { kids: []Node }), and the
-// instantiation ends there instead of starting again. A reference that is
-// not behind a view, span or function type is the declaration's infinite
-// size, reported for the template (checkRecursiveValueTypes).
+// inside the instance it names: a field of that instance applies the
+// template again, as in Node[T]: type = struct { next: Idx[Node[T]], val: T
+// } or in kids: []Tree[T]. The field holds a reference to the instance by
+// name, which is what a plain record's reference to itself is (Node: type =
+// struct { kids: []Node }), and the instantiation ends there instead of
+// starting again. A template whose fields name a larger instance of it
+// each time has no instance to end at; it is reported, and the reference
+// ends that as well (docs/spec/20-types.md section 11.2). A record that
+// stores the reference by value has infinite size, which is reported for
+// its declaration (checkRecursiveValueTypes). Any other application is
+// nil here: it is the instance.
 func (tc *TypeChecker) recordInstanceReference(template *ast.ADTType, args []Type) Type {
 	if len(tc.recordsInstantiating) == 0 || template == nil || len(template.TypeParams) != len(args) {
 		return nil
 	}
 	symbol, ok := tc.recordADTInstantiation(template.Name.Value, args)
-	if !ok || !tc.recordsInstantiating[symbol] {
+	if !ok {
 		return nil
 	}
-	return &ADTType{Name: symbol}
+	if _, built := tc.recordInstantiationCache[symbol]; built {
+		return nil
+	}
+	if tc.recordsInstantiating[symbol] || tc.hasNoLastInstance(template, "fields") {
+		return &ADTType{Name: symbol}
+	}
+	return nil
 }
 
 // instantiateRecordTemplate builds the nominal record type for one
@@ -676,7 +678,7 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		return cached
 	}
 	// A field of this instance names it and it is not built yet: type
-	// syntax gets a reference by name instead (recordInstanceReference).
+	// syntax holds a reference by name instead (recordInstanceReference).
 	if tc.recordsInstantiating[mangled] {
 		return nil
 	}
@@ -694,10 +696,9 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 	}
 
 	// The fields are resolved with the instance marked as being built, so
-	// a field that names it (kids: []Tree[T]) ends there, and a template
-	// whose fields name a larger instance of it each time is reported
-	// (docs/spec/20-types.md section 11.2). The arguments are known from
-	// here on: a reference by name mentions what they mention.
+	// a field that names it ends there (recordInstanceReference). The
+	// arguments are known from here on: a reference by name mentions what
+	// they mention.
 	if !tc.enterInstance(template, "fields") {
 		return nil
 	}

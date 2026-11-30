@@ -340,26 +340,36 @@ func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string,
 	}
 }
 
-// enterInstance counts one more instance of template being instantiated
-// inside another instance of it; parts names what an instance holds
-// (payloads, fields). It reports false for a template with no last
-// instance, and says so once.
-func (tc *TypeChecker) enterInstance(template *ast.ADTType, parts string) bool {
+// hasNoLastInstance reports a template that already has
+// maxInstanceNesting instances being instantiated one inside another, and
+// says so the first time. parts names what an instance holds (payloads,
+// fields).
+func (tc *TypeChecker) hasNoLastInstance(template *ast.ADTType, parts string) bool {
 	name := template.Name.Value
-	if tc.sums.nesting[name] >= maxInstanceNesting {
-		if !tc.sums.unbounded[name] {
-			if tc.sums.unbounded == nil {
-				tc.sums.unbounded = make(map[string]bool)
-			}
-			tc.sums.unbounded[name] = true
-			tc.addError(template.Name, "cannot instantiate %s: an instance's %s name a larger instance of it, %d deep, so there is no last one to lay out (docs/spec/20-types.md §11.2)", name, parts, maxInstanceNesting)
+	if tc.sums.nesting[name] < maxInstanceNesting {
+		return false
+	}
+	if !tc.sums.unbounded[name] {
+		if tc.sums.unbounded == nil {
+			tc.sums.unbounded = make(map[string]bool)
 		}
+		tc.sums.unbounded[name] = true
+		tc.addError(template.Name, "cannot instantiate %s: an instance's %s name a larger instance of it, %d deep, so there is no last one to lay out (docs/spec/20-types.md §11.2)", name, parts, maxInstanceNesting)
+	}
+	return true
+}
+
+// enterInstance counts one more instance of template being instantiated
+// inside another instance of it. It reports false for a template with no
+// last instance (hasNoLastInstance).
+func (tc *TypeChecker) enterInstance(template *ast.ADTType, parts string) bool {
+	if tc.hasNoLastInstance(template, parts) {
 		return false
 	}
 	if tc.sums.nesting == nil {
 		tc.sums.nesting = make(map[string]int)
 	}
-	tc.sums.nesting[name]++
+	tc.sums.nesting[template.Name.Value]++
 	return true
 }
 

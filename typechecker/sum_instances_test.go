@@ -187,9 +187,9 @@ Box[T]: type = Put: T | Nil
 Grow[T]: type = More: []Grow[Box[T]] | Done
 start: (g: Grow[u8]): u8 = u8(0)
 `)
-	want := "cannot instantiate Grow"
-	if errors := tc.Errors(); !slices.ContainsFunc(errors, func(message string) bool { return strings.Contains(message, want) }) {
-		t.Fatalf("want %q among:\n%s", want, strings.Join(errors, "\n"))
+	errors := tc.Errors()
+	if want := "cannot instantiate Grow: an instance's payloads name a larger instance of it"; len(errors) != 1 || !strings.Contains(errors[0], want) {
+		t.Fatalf("want the one error %q, got:\n%s", want, strings.Join(errors, "\n"))
 	}
 	// The recursion that names the same instance again ends there.
 	regular := checkedSource(t, `
