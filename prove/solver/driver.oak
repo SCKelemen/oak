@@ -607,8 +607,9 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
 }
 
 // solve_lowered solves the problem the Oak lowering built (n words at the
-// built buffer's memory) and reports it as lowered in Oak.
-solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr): () {
+// built buffer's memory) from the theorem's syntax sx and reports it as
+// lowered in Oak, a refutation with its leaves' type marks.
+solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr, sx: []u32): () {
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     tbuf: Buffer[u32] = c.own[u32](table_raw, l.total)
@@ -624,7 +625,7 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // abstraction's alone.
     status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
     kept: u32 = confirmed ? { solved.kept } | { u32(0) }
-    kept = status == STATUS_REFUTED ? { mentioned_marks_of(view(&bbuf), n, span(&vars), kept) } | { kept }
+    kept = status == STATUS_REFUTED ? { signed_marks(sx, span(&vars), mentioned_marks_of(view(&bbuf), n, span(&vars), kept)) } | { kept }
     report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(&vars), kept, ser, ser_raw)
     released_w: c.Ptr = c.disown(wbuf)
     released_t: c.Ptr = c.disown(tbuf)
@@ -693,12 +694,17 @@ enumerate_cases: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total
   verdict
 }
 
-// SIGNED marks, in a refutation's variable list, a signed leaf with its
-// width (SIGNED + leaf * 64 + width): the counterexample prints it as
-// the interpreter would, from its least value.
+// SIGNED and FLOAT mark, in a refutation's variable list, a signed or a
+// floating-point leaf with its width (MARK + leaf * 64 + width - 1, so a
+// 64-bit leaf stays in its own slot): the counterexample prints a signed
+// leaf as the interpreter would, from its least value, and a float as an
+// IEEE value (shell.oak, ap_float). Go reads the same marks
+// (prove.leafCounterexample).
 SIGNED: u32 = 1073741824
+FLOAT: u32 = 536870912
 
-// signed_marks appends the SIGNED marks of the theorem's signed leaves.
+// signed_marks appends the SIGNED marks of the theorem's signed leaves and
+// the FLOAT marks of its floating-point parameters.
 signed_marks: (sx: []u32, out: [*]u32, start: u32): u32 {
   count: u32 = start
   f: u32 = syn_theorem(sx)
@@ -707,14 +713,21 @@ signed_marks: (sx: []u32, out: [*]u32, start: u32): u32 {
   while i < nparams {
     pi: u32 = fn_param_start(sx, f) + i
     t: u32 = param_type(sx, pi)
-    nleaves: u32 = type_leaves(sx, t)
-    k: u32 = 0
-    while k < nleaves && count < len(out) {
-      (type_leaf_signed(sx, t, k)) ? {
-        out[count] = SIGNED + leaf_index_at(sx, param_leaf_start(sx, pi) + k) * u32(64) + type_leaf_width(sx, t, k)
+    (is_scalar_type(sx, t) && is_float_type(sx, t)) ? {
+      count < len(out) ? {
+        out[count] = FLOAT + leaf_index_at(sx, param_leaf_start(sx, pi)) * u32(64) + scalar_width(sx, t) - u32(1)
         count = count + u32(1)
       } | { }
-      k = k + u32(1)
+    } | {
+      nleaves: u32 = type_leaves(sx, t)
+      k: u32 = 0
+      while k < nleaves && count < len(out) {
+        (type_leaf_signed(sx, t, k)) ? {
+          out[count] = SIGNED + leaf_index_at(sx, param_leaf_start(sx, pi) + k) * u32(64) + type_leaf_width(sx, t, k) - u32(1)
+          count = count + u32(1)
+        } | { }
+        k = k + u32(1)
+      }
     }
     i = i + u32(1)
   }
