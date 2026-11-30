@@ -58,11 +58,14 @@ structure Storage (l : SatLayout) (size : Nat) : Prop where
   trailState : l.trail_at.toNat + l.vars.toNat ≤ l.state_at.toNat
   levelFits : decisionSlot l < size
   stateNoWrap : l.state_at.toNat + ST_BLOCK_HITS.toNat < 2^32
+  trailSigned : l.trail_at.toNat + l.vars.toNat ≤ l.literal_state_at.toNat
+  signedState : l.literal_state_at.toNat + 2*l.vars.toNat ≤ l.state_at.toNat
 
 theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayout} (m : Array UInt32)
     (ok : CNFEmission.sat_allocation_fits vars clauses store record fuel = some true)
     (made : sat_layout vars clauses store record fuel = some l) (size : l.total.toNat ≤ m.size) :
     Storage l m.size := by
+  have signed := SignedLookup.allocated ok made
   have budget := (SolverAllocation.sat_admitted vars clauses store record fuel).mp ok
   obtain ⟨back,stateEnd⟩ := Backtrack.regions budget made
   have before := back.trailLimit
@@ -84,7 +87,7 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
       Nat.reducePow, Nat.mod_eq_of_lt]
     omega
   exact ⟨bounds.1,bounds.2,by omega,by omega,by change l.state_at.toNat + 5 < _; omega,
-    by change l.state_at.toNat + 37 < _; omega⟩
+    by change l.state_at.toNat + 37 < _; omega,signed.trailSigned,signed.signedState⟩
 
 theorem Coherent.ready {l m w} (h : Coherent l m) (storage : Storage l m.size)
     (valid : varIndex w < l.vars.toNat) (free : value l m (varIndex w) = 0) : Ready l m w :=
@@ -93,7 +96,7 @@ theorem Coherent.ready {l m w} (h : Coherent l m) (storage : Storage l m.size)
       have noWrap := storage.stateNoWrap
       change l.state_at.toNat + 37 < _ at noWrap
       change l.state_at.toNat + 5 < _
-      omega⟩
+      omega,storage.trailSigned,storage.signedState⟩
 
 private theorem prior_reason {l m out w c} (ready : Ready l m w) (step : Enqueued l m out w c)
     (old : UInt32) (valid : varIndex old < l.vars.toNat) (other : varIndex old ≠ varIndex w) :

@@ -1,5 +1,6 @@
 import Oak.SATWatchReplacement
 import Oak.SATCompaction
+import Oak.SATSignedStorage
 
 /-! Satisfying completions of the active clause database during propagation. -/
 namespace Oak.SATPropagation.ActiveDB
@@ -28,6 +29,8 @@ structure Layout (l : SatLayout) (m : Array UInt32) : Prop extends WatchReplacem
   trailLengths : l.trail_at.toNat + l.vars.toNat ≤ l.lengths_at.toNat
   state : l.remap_at.toNat + l.clause_cap.toNat ≤ l.state_at.toNat
   allocated : l.state_at.toNat < m.size
+  blocksSigned : l.watch_block_at.toNat + 2*l.clause_cap.toNat ≤ l.literal_state_at.toNat
+  signedRemap : l.literal_state_at.toNat + 2*l.vars.toNat ≤ l.remap_at.toNat
 
 /-- The extracted production allocator supplies all static separation and
 address bounds once its word budget and returned allocation size are met. -/
@@ -35,6 +38,7 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
     (ok : Oak.CNFEmission.sat_allocation_fits vars clauses store record fuel = some true)
     (made : sat_layout vars clauses store record fuel = some l) (size : l.total.toNat ≤ m.size) :
     Layout l m := by
+  have signed := SignedLookup.allocated ok made
   have memSize := (Backtrack.allocated m ok made size).2
   unfold Backtrack.heapCountAt at memSize
   have fields :
@@ -57,11 +61,11 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
   obtain ⟨store,heads,links,blocks,scratch,state,starts,lengths,assign,ts,tl⟩ := fields
   have word := l.state_at.toNat_lt
   exact ⟨⟨⟨store,heads,links,blocks,by omega⟩,starts,lengths,scratch,⟨by omega,by omega⟩⟩,
-    assign,ts,tl,state,by omega⟩
+    assign,ts,tl,state,by omega,signed.blocksSigned,signed.signedRemap⟩
 
 theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
-  obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
-  exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room⟩
+  obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room,blocksSigned,signedRemap⟩ := layout
+  exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room,blocksSigned,signedRemap⟩
 
 /-- Active descriptors fit in the tables and their literal spans are pairwise
 disjoint. The spans may appear in any order and may have zero length. -/
