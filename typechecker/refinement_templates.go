@@ -32,6 +32,10 @@ type refinementTemplateSet struct {
 	templates map[string]*ast.ADTType   // name -> template (nil when the declaration was rejected)
 	instances map[string][]*ast.ADTType // template name -> specializations, in first-use order
 	seen      map[string]bool           // mangled names already specialized
+	// refused holds the shorter applications inside an argument list of
+	// the wrong length (`IrqId[4]` inside `IrqId[4, 4]`): the list was
+	// reported whole and no part of it is specialized.
+	refused map[*ast.IndexExpression]bool
 	// live marks the set after the initial pass: an application found
 	// later — a record template's substituted field, a generic
 	// function's specialized clone — is specialized on demand, registered
@@ -229,13 +233,33 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 	if template == nil {
 		return nil // the declaration was rejected; one diagnostic is enough
 	}
+	if set.refused[node] {
+		return nil // part of an argument list already reported whole
+	}
 	if len(args) > len(template.TypeParams) {
 		// `[4]IrqId[4]` flattens to two arguments: the array (or arrays)
 		// of an application. The application sits at the depth of the
 		// extra indices; it is rewritten in place and the outer nodes stay
-		// array syntax.
+		// array syntax. Written as an argument list, `IrqId[4, 4]`, the
+		// extra indices are arguments and the count is wrong: this is not
+		// the array `[4]IrqId[4]` (docs/spec/20-types.md section 12.1).
+		extra := len(args) - len(template.TypeParams)
+		for level, outer := 0, node; level < extra && outer != nil; level++ {
+			if outer.TypeForm == ast.IndexGenericType {
+				if set.refused == nil {
+					set.refused = map[*ast.IndexExpression]bool{}
+				}
+				for inner, isIndex := node.Left.(*ast.IndexExpression); isIndex; inner, isIndex = inner.Left.(*ast.IndexExpression) {
+					set.refused[inner] = true
+				}
+				tc.reportTypeArguments(typeApplicationHead(node), node, CodeRefinementShape,
+					"refinement %s takes %d constant argument(s), got %d", name, len(template.TypeParams), len(args))
+				return nil
+			}
+			outer, _ = outer.Left.(*ast.IndexExpression)
+		}
 		parent := node
-		for depth := len(args) - len(template.TypeParams); depth > 1; depth-- {
+		for depth := extra; depth > 1; depth-- {
 			next, isIndex := parent.Left.(*ast.IndexExpression)
 			if !isIndex {
 				return nil
@@ -250,8 +274,8 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 		return nil
 	}
 	if len(args) < len(template.TypeParams) {
-		tc.addTypeDiagnostic(node, CodeRefinementShape,
-			fmt.Sprintf("refinement %s takes %d constant argument(s), got %d", name, len(template.TypeParams), len(args)))
+		tc.reportTypeArguments(typeApplicationHead(node), node, CodeRefinementShape,
+			"refinement %s takes %d constant argument(s), got %d", name, len(template.TypeParams), len(args))
 		return nil
 	}
 	bindings := make(map[string]ast.Expression, len(args))
@@ -266,8 +290,8 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 				// resolve. Left to the checker.
 				return nil
 			}
-			tc.addTypeDiagnostic(node, CodeRefinementShape,
-				fmt.Sprintf("refinement %s: argument %s for %s must be an integer literal", name, arg.String(), param.Name.Value))
+			tc.reportTypeArguments(typeApplicationHead(node), node, CodeRefinementShape,
+				"refinement %s: argument %s for %s must be an integer literal", name, arg.String(), param.Name.Value)
 			return nil
 		}
 		kind := constParameterKind(param)

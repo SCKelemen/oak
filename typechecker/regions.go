@@ -225,7 +225,12 @@ func countRegionUses(expr ast.Expression, name string, records map[string]Region
 func eraseRegionType(expr ast.Expression, regions map[string]bool, records map[string]RegionRecord) (ast.Expression, string) {
 	switch e := expr.(type) {
 	case *ast.IndexExpression:
-		if isArrayTypeSyntax(e) {
+		// An array written with a symbolic or arithmetic length, `[K]f32`
+		// or `[M*K]f32`, is array syntax like `[4]f32`: only its element can
+		// carry a region. Read as an application it was rebuilt below as
+		// `f32[K]`, the element applied to its own length
+		// (type_arguments.go holds that to f32's declaration).
+		if e.TypeForm == ast.IndexArrayType || isArrayTypeSyntax(e) {
 			left, _ := eraseRegionType(e.Left, regions, records)
 			e.Left = left
 			return e, ""
