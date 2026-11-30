@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
@@ -56,7 +57,24 @@ func TestNativeSpanStoreOperands(t *testing.T) {
 			if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictMismatch {
 				t.Fatalf("incorrect stored value: %s", v.Message)
 			}
-
 		})
+	}
+}
+
+func TestNativeSpanStoreKeepsIntegerConversions(t *testing.T) {
+	requireArm64Host(t)
+	t.Setenv("OAK_NATIVE_ONLY", "put")
+	const source = `
+put: (dst: [*]u32): () {
+  dst[0] = u32(u8_trunc_u32(u32(257))) - u32(257)
+}
+main: (): i32 {
+  words: [1]u32
+  put(span(&words))
+  words[0] == u32(4294967040) ? i32(42) | i32(1)
+}`
+	code, verdicts := nativeLowered(t, "span_store_conversion", source)
+	if code != 42 || !strings.Contains(verdicts, "asm unit put: proven") {
+		t.Fatalf("span store with a narrowing conversion returned %d\n%s", code, verdicts)
 	}
 }
