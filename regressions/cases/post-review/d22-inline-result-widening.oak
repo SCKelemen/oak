@@ -5,7 +5,7 @@
 // the argument, a u8. The sum wrapped to 144 and the program exited 1 on the
 // C lane at every optimization level and on the native lane, while
 // `oak prove` decided the theorem below.
-// finding: library-language-requests-2026-11 D21
+// finding: library-language-requests-2026-11 D22
 // roadmap: A3, A4
 // probe: fixes/probes/batch5/w1-inline-result-type.oak
 // probe: fixes/probes/batch5/w2-theorem.oak

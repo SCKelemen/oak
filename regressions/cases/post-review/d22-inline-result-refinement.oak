@@ -6,7 +6,7 @@
 // stood, so the first binding was a Slot and the second an int, and
 // `oak build` refused a program `oak vet` accepts: `variable n has type
 // Slot, cannot assign u16` and `argument 1: expected Slot, got int`.
-// finding: library-language-requests-2026-11 D21
+// finding: library-language-requests-2026-11 D22
 // roadmap: A3, A4
 // frontend: accept
 // build: exit 7

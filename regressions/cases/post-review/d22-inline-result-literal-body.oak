@@ -6,7 +6,7 @@
 // took the type of its new place. `x := one()` declared an int and the
 // program was refused (`literal 4294967295 does not fit in type int`);
 // `k: u64 = sum()` and `wider()` held 300 with no diagnostic.
-// finding: library-language-requests-2026-11 D21
+// finding: library-language-requests-2026-11 D22
 // roadmap: A3, A4
 // frontend: accept
 // build: exit 7

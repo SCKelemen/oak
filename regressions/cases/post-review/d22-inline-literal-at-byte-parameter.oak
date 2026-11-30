@@ -6,7 +6,7 @@
 // then refused the sum it had accepted in the function. `oak vet` passed
 // and `oak build` gave `OAK-T1103 operator + requires numeric types or
 // strings, got byte and byte`.
-// finding: library-language-requests-2026-11 D21
+// finding: library-language-requests-2026-11 D22
 // roadmap: A3, A4
 // frontend: accept
 // build: exit 0
