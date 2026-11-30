@@ -189,3 +189,40 @@ main: (): i32 {
 		})
 	}
 }
+
+// A payload that does not check has said why. The mismatch of the payload
+// against the variant's type was reported after it all the same, with the
+// type the payload does not have printed as a formatting verb without its
+// value: "variant Err payload: expected Fail, got %!s(<nil>)". One cause is
+// one diagnostic (docs/spec/15-diagnostics.md section 9), and a payload of
+// another type is still a mismatch.
+func TestFailedPayloadIsReportedOnce(t *testing.T) {
+	const types = "Result[T, E]: type = | Ok: T | Err: E\nFail: type = | Bad | Worse\n"
+	for _, tt := range []struct {
+		name, payload string
+		want          []string // code and title of each diagnostic
+	}{
+		{"payload that names no variant", ".Missing", []string{"OAK-T1401 [type error] variant Missing not found in ADT Fail"}},
+		{"payload that names nothing", "missing", []string{"OAK-T1001 [type error] undefined variable: missing"}},
+		{"payload of another type", "u32(7)", []string{"OAK-T1101 [type error] variant Err payload: expected Fail, got u32"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := types + "half: (x: u32): Result[u32, Fail] = x % 2 == 0 ? .Ok(x / 2) | .Err(" + tt.payload + ")\n\nmain: (): i32 = 0\n"
+			_, err := New().WithSource("payload.oak", src).Check().Get()
+			var rejected *DiagnosticError
+			if !errors.As(err, &rejected) || rejected.Phase != "typecheck" {
+				t.Fatalf("Check = %v, want a rejection by the type checker", err)
+			}
+			var got []string
+			for _, d := range rejected.Diagnostics {
+				got = append(got, d.Code+" "+d.Title)
+				if !d.HasPosition() || d.Range.Start.Line != 2 {
+					t.Errorf("%s is not on line 3: %s", d.Code, d.PlainText())
+				}
+			}
+			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") || internalText(rejected.Error()) != "" {
+				t.Fatalf("diagnostics:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
+			}
+		})
+	}
+}

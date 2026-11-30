@@ -257,6 +257,11 @@ another package's generic declaration (`sort__sort_upartition_Key` for
 `sort.sort_partition` at `Key`), which decodes only with the checker's
 table of instances.
 
+A message has words for whatever it names. A value the compiler does not
+have, such as the type of an expression that did not check, is not handed
+to the formatter: `expected Fail, got %!s(<nil>)` is the formatter's text,
+not a diagnostic's (§9 has the rule for that case).
+
 ## 5. Inference diagnostics
 
 Because Oak intentionally minimizes routine annotations, inference failures are a
@@ -450,6 +455,11 @@ only if it is independently actionable or explains a distinct cause.
 The quality target is not "maximum number of detected inconsistencies". It is
 "minimum set of diagnostics that lets the programmer understand and repair the
 program".
+
+A mismatch is not reported against a type that did not check. The payload of
+`.Err(.Missing)`, where the payload type has no variant `Missing`, is one
+error at the payload; "variant Err payload: expected Fail, got ..." after it
+would report the same cause again, with no type to print.
 
 ## 10. Exact locations and links
 

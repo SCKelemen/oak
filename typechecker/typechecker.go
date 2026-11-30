@@ -4595,9 +4595,28 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			return nil
 		}
 		expectedPayload := tc.instantiatedVariantPayload(adtTypeName, variant, bindings)
+		reportedBefore := len(tc.Diagnostics())
 		actualPayload := tc.checkExpression(expr.Payload, expectedPayload)
+		if actualPayload == nil && tc.hasErrorsSince(reportedBefore) {
+			// The payload did not check and has said why. A mismatch
+			// against the type it does not have is a second report of
+			// that cause (docs/spec/15-diagnostics.md section 9), and it
+			// printed the missing type as a formatting verb without its
+			// value: "expected Fail, got %!s(<nil>)".
+			return nil
+		}
 		if expectedPayload == nil || actualPayload == nil || !tc.isAssignable(actualPayload, expectedPayload) {
-			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expectedPayload, actualPayload)
+			// Either type can be missing here without an error of its
+			// own: the declared payload type did not resolve, or the
+			// payload has no type. Each is named by what the source says.
+			var expected, actual interface{} = variant.Payload, "an expression without a type"
+			if expectedPayload != nil {
+				expected = expectedPayload
+			}
+			if actualPayload != nil {
+				actual = actualPayload
+			}
+			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expected, actual)
 			return nil
 		}
 	} else if variant.Payload != "" {
