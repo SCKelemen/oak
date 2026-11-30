@@ -2,6 +2,7 @@ package wasm
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/SCKelemen/oak/optir"
 )
@@ -77,6 +78,16 @@ func (f *function) narrowGuard(b *binary, p optir.Value) {
 	b.op(0x4b, 0x04, 0x40, 0x00, 0x0b) // i32.gt_u; if; unreachable; end
 }
 
+// validShiftLiteral checks the actual SSA definition against its Oak width.
+func validShiftLiteral(op optir.Operation) bool {
+	if op.Code != optir.OpConstInt || len(op.Results) != 1 || len(op.Attributes) != 1 || op.Attributes[0].Name != optir.AttributeValue {
+		return false
+	}
+	bits, signed, ok := integerShape(op.Results[0].Type)
+	count, err := strconv.ParseUint(op.Attributes[0].Value, 10, 64)
+	return ok && !signed && err == nil && count < uint64(bits)
+}
+
 // shift lowers Oak's checked shifts (docs/spec/10-syntax.md section 3b): both
 // operands have one unsigned type, the right shift is logical, and a count
 // that reaches the width traps. Wasm takes shift counts modulo the carrier
@@ -85,9 +96,9 @@ func (f *function) narrowGuard(b *binary, p optir.Value) {
 // bare shl/shr_u would silently turn `x << 8` on u8 or `x << 32` on u32 into a
 // smaller shift. The explicit guard runs first and traps; after it the count
 // is below the Oak width, hence below the carrier width, and Wasm's shift is
-// exact. A narrow left shift then drops the bits shifted past N. Both operands
-// are locals (planStackExpressions keeps shift operands out of expressions),
-// so reading the count twice re-evaluates nothing.
+// exact. A single-use literal below the Oak width needs no guard. Other
+// counts stay in locals so the guard never re-evaluates their definitions.
+// A narrow left shift drops the bits shifted past N.
 func (f *function) shift(b *binary, op optir.Operation, functions map[string]*function) error {
 	if len(op.Operands) != 2 {
 		return fmt.Errorf("malformed %s in %s", op.Code, Profile)
@@ -97,18 +108,20 @@ func (f *function) shift(b *binary, op optir.Operation, functions map[string]*fu
 	if !ok || signed || f.types[op.Operands[0]] != t || f.types[op.Operands[1]] != t {
 		return fmt.Errorf("%s on %s is outside Oak's unsigned same-width shift rule", op.Code, t)
 	}
-	if err := f.emitValue(b, op.Operands[1], functions); err != nil {
-		return err
+	if !validShiftLiteral(f.stackDefinitions[op.Operands[1]]) {
+		if err := f.emitValue(b, op.Operands[1], functions); err != nil {
+			return err
+		}
+		if bits == 64 {
+			b.op(0x42)
+			b.s(64)
+			b.op(0x5a) // i64.ge_u
+		} else {
+			b.i32(int32(bits))
+			b.op(0x4f) // i32.ge_u
+		}
+		b.op(0x04, 0x40, 0x00, 0x0b) // if; unreachable; end
 	}
-	if bits == 64 {
-		b.op(0x42)
-		b.s(64)
-		b.op(0x5a) // i64.ge_u
-	} else {
-		b.i32(int32(bits))
-		b.op(0x4f) // i32.ge_u
-	}
-	b.op(0x04, 0x40, 0x00, 0x0b) // if; unreachable; end
 	if err := f.emitValue(b, op.Operands[0], functions); err != nil {
 		return err
 	}

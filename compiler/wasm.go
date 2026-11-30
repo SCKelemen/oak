@@ -15,7 +15,7 @@ import (
 )
 
 // v20 emits i8x16.eq in the storage profile.
-const wasmEncodeRevision = "oak.wasm.encode.v20/" + wasm.StorageProfile
+const wasmEncodeRevision = "oak.wasm.encode.v21/" + wasm.StorageProfile
 
 const wasmAdmissionRevision = "oak.wasm.manifest-admission.v3/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 

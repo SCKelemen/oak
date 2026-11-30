@@ -236,10 +236,11 @@ Shifts take two operands of one unsigned type, shift logically, and trap when a
 variable count reaches the width ([shift operators](10-syntax.md#3b-bitwise-and-shift-operators)).
 Wasm reduces shift counts modulo the carrier width
 ([Core numerics](https://webassembly.github.io/spec/core/exec/numerics.html#op-ishl)),
-so the emitter never relies on that: it first traps when `count >=u N` (8, 16,
-32 or 64), and only then executes `shl`/`shr_u`, whose count is now exact; a
-narrow left shift then drops the bits shifted past N. Shift operands stay in
-locals, so the guard re-evaluates nothing. Prefix `^` is exclusive-or with the
+so the emitter checks a dynamic count against the Oak width before executing
+`shl` or `shr_u`. A single-use unsigned literal in the same block can go
+directly on the operand stack when its value is below the width. Other counts
+stay in locals so the guard evaluates their definitions once. A narrow left
+shift drops the bits shifted past its declared width. Prefix `^` is exclusive-or with the
 width's all-ones value; signed bitwise operators remain outside Oak.
 
 Widening (`u32(x)`, `i64(x)`, unsigned into a strictly wider signed type) is the
