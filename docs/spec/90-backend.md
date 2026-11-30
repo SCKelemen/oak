@@ -711,6 +711,12 @@ A family is as narrow as its generator allows: `simd_valid`, `view_sum`,
 they stay `oak_<name>`. That matters to a root `pub` function, whose C
 name a C caller writes by hand (`92-ffi.md` §2.9).
 
+A function of the root package declared under a builtin's name is compiled
+under the internal spelling `0fn_<name>` (`83-modules.md` §3.4). Its symbol
+is the one of the name the program wrote: `len` is `oak_len` and `assert`
+is `oak_0_assert`. A binding of function type that carries the spelling is
+emitted as the value name the program wrote.
+
 A function's symbol depends on its package and its name and on nothing
 else: the native lanes and the test runner name a function without having
 emitted the unit. A **type** is placed per translation unit, because a sum
@@ -810,12 +816,15 @@ Naming an operation must not cost a call. A private (not `pub`), named,
 non-generic, non-method function with an Oak body that calls no user-defined
 function, contains no loop, is used only by direct calls, and spans at most
 twelve source lines is emitted
-as a forced-inline helper (`OAK_INLINE`: C99 `extern inline` with the
+as a forced-inline helper (`OAK_INLINE`: `static inline` with the
 always-inline attribute) in both its prototype and definition. The C
 compiler then inlines every call at every optimization level, including
-`-O0`, rather than by heuristic, while the external definition is still
-emitted so the symbol remains available to linkers and assembly inspection. Exported, extern, and asm-backed functions
-keep external linkage; recursive and looping functions are never marked, so
+`-O0`, rather than by heuristic, and the object keeps no symbol for the
+helper (§9a). In a unit that carries assembly `OAK_INLINE` is C99
+`extern inline` with the same attribute: the external definition is still
+emitted there, because assembly names a function by its symbol. Exported,
+extern, and asm-backed functions are never marked; recursive and looping
+functions are never marked, so
 the C compiler is never asked to inline what it cannot. A function used as
 a value (its address is taken, including as an argument, local initializer,
 or aggregate member) is not forced inline: an indirect call need not have a
@@ -993,6 +1002,70 @@ must add an admission-negative test, a semantics test, and a generated-code or
 instruction-count test. Cross-language speed claims require named benchmark
 corpora, target/toolchain versions, and statistical results; an optimization
 remark alone is never such a claim.
+
+## 9a. Linkage
+
+Status: implemented (`codegen.linkage`, `asm.ObjectOptions.Exported`;
+`compiler/e2e_c_linkage_test.go`).
+
+An object holds, as symbols other objects can name, what the program
+exports and nothing else it defines. Two Oak libraries built apart, each
+with a private `helper`, a global of one name and the same prelude, link
+into one program.
+
+**External** in the emitted C are:
+
+- the root package's `pub` functions without an export marker, under their
+  C names, and the forwarding function of every `export("symbol")` marker
+  (`92-ffi.md` §2.9);
+- the entry function (§3a), because the start code of a freestanding image
+  calls `oak_main` by name, past the C `main` that wraps it; and that C
+  `main`;
+- the weak hooks of the host boundary (§2a) and of the measured constants
+  (`60-effects-allocation.md` §10b): `oak_host_write`, `oak_host_read`,
+  `oak_host_entropy`, `oak_host_pages_map`, `oak_host_pages_unmap`,
+  `oak_measured_value`. Each object that needs one defines it weak, the
+  linker keeps one, and a host's own definition replaces them all;
+- on a freestanding target, the two functions a C host without an Oak
+  `main` calls before its first call into Oak: `oak_cpu_init` of a program
+  that dispatches (`93-simd.md` §6.1) and `oak_measured_init` of a program
+  with measured constants. A hosted object runs both as constructors and
+  keeps them internal. Two freestanding objects that both dispatch, or both
+  declare measured constants, therefore still collide on that one name:
+  each has its own state to initialize, and a host can only call a name it
+  knows.
+
+**Internal** (`static`) is everything else the unit defines: a function
+that is not `pub`; a `pub` function with an export marker, whose wrapper
+is the export; every function of an imported package and of the prelude;
+methods and dispatch realizations; the forced-inline helpers of §9;
+top-level bindings and constant tables (§8a); string literals (§8b); and
+the runtime helpers. The emitted C spells the storage class of such a
+function `OAK_PRIVATE`, a macro it defines as `static`. A build that needs
+every function as a symbol compiles the C with `-DOAK_ALL_SYMBOLS`, under
+which `OAK_PRIVATE` is empty and `OAK_INLINE` is `extern inline`: a test
+that reads the assembly the C compiler writes for a private function,
+which is no code at all once nothing calls it, and a C host that enters an
+object through its private functions (`tools/solver-wasi`). Two objects
+built that way collide as they did.
+
+**A unit that carries assembly** keeps every function external, and its
+`OAK_INLINE` is `extern inline`. An asm unit, or a body the native backend
+lowered (`--native`, `--asm native`), is assembled apart from the C text,
+in the companion object or in a top-level `__asm__` block, and names the
+functions it calls and the ones it defines by symbol (`94-assembler.md`
+§9). Two such objects with a private function of one name do not link.
+
+**The Oak assembler's object** (`--link oak` for a freestanding target,
+`94-assembler.md` §9) holds a whole module without C. Its `pub` functions
+and its entry function are global symbols, and every other function and
+constant table is a local symbol. That object defines no forwarding
+function, so a function with an export marker is a global symbol under its
+own C name there.
+
+A C host that called a private function of an Oak object by its symbol
+does not link against it: declare the function `pub`, give it an export
+marker, or build that object with `-DOAK_ALL_SYMBOLS`.
 
 ## 10. Owned arrays as values
 

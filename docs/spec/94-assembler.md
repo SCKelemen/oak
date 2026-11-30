@@ -5503,12 +5503,17 @@ partial link (`-r`) joins it with the Oak companion object, so the pilot
 links one file as before while some bodies stay with C. `--link oak` on a
 freestanding target writes the Oak object alone (`EmitNativeObject`: every
 body native, no globals, no extern bindings, `main` not required — a
-module exports its `pub` functions); `--link oak-image` writes the
+module exports its `pub` functions, which with the entry function are the
+object's global symbols; every other function and constant table is a
+local symbol, so two modules with a private function of one name link,
+`90-backend.md` §9a); `--link oak-image` writes the
 standalone image with the start stub; on Linux `--link oak` is the static
 executable, on darwin/arm64 the signed Mach-O one (above). Checked
 (`compiler/e2e_native_object_test.go`): the native
 object of the integer corpus for both lanes with every function a symbol,
-the refusal by name, and the partially linked mixed module.
+the refusal by name, and the partially linked mixed module; and
+(`compiler/e2e_c_linkage_test.go`) two modules' objects, their private
+functions local, linked into one.
 
 **Check elision under the checker's own facts (landed, AArch64 lane).**
 An element access the typechecker proved in range (`IndexProven`, the

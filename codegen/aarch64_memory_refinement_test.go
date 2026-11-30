@@ -108,7 +108,7 @@ _Static_assert(__atomic_always_lock_free(sizeof(u64), 0), "u64 atomics must be l
 		processor,
 		"-std=c11", "-O2", "-ffreestanding",
 		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-		"-S", cPath, "-o", sPath,
+		keepPrivateSymbols, "-S", cPath, "-o", sPath,
 	}
 	cmd := exec.Command(clang, args...)
 	if output, err := cmd.CombinedOutput(); err != nil {

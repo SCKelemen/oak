@@ -550,6 +550,22 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := comp.gate("source", issues, tree.Modules); err != nil {
 			return nil, err
 		}
+		if tree.Modules == nil {
+			// A single file is the root package: its functions spelled like
+			// a builtin take their internal names before any stage reads
+			// the tree (compiler/builtin_shadow.go). The module loader does
+			// the same for the root of a package build.
+			refused := shadowBuiltinFunctions(tree.Root)
+			for _, d := range refused {
+				if d.File == "" {
+					// The first line of a file is a position too.
+					d.File = tree.Source.Path
+				}
+			}
+			if err := comp.gate("typecheck", refused, nil); err != nil {
+				return nil, err
+			}
+		}
 		publicSource := tree.Root
 		if tree.Modules != nil && tree.Modules.Public != nil {
 			publicSource = tree.Modules.Public
@@ -1117,7 +1133,17 @@ func (comp Compilation) EmitNativeObject(format asm.ObjectFormat) Stage[[]byte] 
 		if err != nil {
 			return nil, fmt.Errorf("asm: %w", err)
 		}
-		return asm.WriteObjectFor(comp.options.Target.AsmArch(), format, encoded, comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName)))
+		options := comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName))
+		if format == asm.ELF && comp.options.Target.Freestanding() {
+			// The object of a freestanding module is a library its user
+			// links (`oak build --link oak`): what it exports, and the
+			// entry function, are the symbols other objects see; every
+			// other function and table is local, so two modules with a
+			// private function of one name link
+			// (docs/spec/90-backend.md section 9a).
+			options.Exported = codegen.ExportedSymbols(lowered.Root, comp.options.PackageName, lowered.Model.Tree.entryName())
+		}
+		return asm.WriteObjectFor(comp.options.Target.AsmArch(), format, encoded, options)
 	})
 }
 

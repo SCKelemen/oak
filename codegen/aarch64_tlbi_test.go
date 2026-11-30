@@ -31,7 +31,7 @@ func compileTLBIAArch64Assembly(t *testing.T, source string) (generated, assembl
 		"--target=aarch64-none-elf", "-march=armv8-a",
 		"-std=c11", "-O2", "-ffreestanding",
 		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-		"-S", cPath, "-o", sPath,
+		keepPrivateSymbols, "-S", cPath, "-o", sPath,
 	)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cross-compile generated TLBI C: %v\n%s\n--- C ---\n%s", err, output, generated)

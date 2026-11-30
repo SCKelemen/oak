@@ -38,15 +38,22 @@ main: (): i32 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The guard names what the header declares (docs/spec/92-ffi.md
+	// section 2.6): two headers of two libraries are included together
+	// (compiler/e2e_c_linkage_test.go).
+	guard := headerGuardLine.FindStringSubmatch(header)
+	if guard == nil {
+		t.Fatalf("the header's guard is not OAK_MAIN_<digest>_H:\n%s", header)
+	}
 	for _, want := range []string{
-		"#ifndef OAK_MAIN_H",
+		"#define " + guard[1] + "\n",
 		"typedef struct oak_Point {",
 		"typedef struct oak_Effect {",
 		"typedef struct oak_arr_u32_2 { u32 v[ 2 ]; } oak_arr_u32_2;",
 		"oak_Point oak_make_point( i32 x, i32 y );",
 		"u32 oak_total( oak_Point p, oak_arr_u32_2 d );",
 		"oak_Effect oak_next_effect( u32 n );",
-		"#endif /* OAK_MAIN_H */",
+		"#endif /* " + guard[1] + " */",
 	} {
 		if !strings.Contains(header, want) {
 			t.Fatalf("header lacks %q:\n%s", want, header)
@@ -95,7 +102,10 @@ func TestGeneratedHeaderForPackageDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"#ifndef OAK_MAIN_H", "typedef struct oak_Box {", "oak_Box oak_boxed( i32 v );"} {
+	if !headerGuardLine.MatchString(header) {
+		t.Fatalf("the header's guard is not OAK_MAIN_<digest>_H:\n%s", header)
+	}
+	for _, want := range []string{"typedef struct oak_Box {", "oak_Box oak_boxed( i32 v );"} {
 		if !strings.Contains(header, want) {
 			t.Fatalf("header lacks %q:\n%s", want, header)
 		}

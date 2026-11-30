@@ -342,6 +342,12 @@ func decimal(text string) bool {
 // cIdent is not the variable its uses name in a unit that escapes the
 // name, and they would read the top-level binding instead.
 func cIdent(name string) string {
+	// A binding of function type declared under a builtin's name is
+	// compiled under an internal spelling (ast.BuiltinShadowName); in C it
+	// is the value the program named.
+	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		name = user
+	}
 	if compilerName(name) || !reservedValue(name) {
 		return name
 	}
@@ -453,6 +459,12 @@ func cSymbol(packageName, name string) string {
 // step zero. A type takes the first step at which neither its name nor a
 // name derived from it is in use (prepareNames).
 func cSymbolAt(packageName, name string, further int) string {
+	// A root function declared under a builtin's name is compiled under an
+	// internal spelling (ast.BuiltinShadowName); its C name is the one the
+	// program's spelling gives.
+	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		name = user
+	}
 	// Judged before the package joins it: `_f` in package p would read
 	// p__f, the spelling of a package-qualified name.
 	reserved := !compilerName(name) && strings.HasPrefix(name, "_")
