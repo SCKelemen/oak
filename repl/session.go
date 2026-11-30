@@ -43,6 +43,34 @@ type Session struct {
 
 	imports      []string
 	declarations []string
+	// control is what the session holds over the evaluation in progress:
+	// it can be asked to stop, and its calls nest only so deep.
+	control object.Control
+}
+
+// maxCallDepth bounds the calls in progress in a session's evaluation: the
+// calls that have not returned and were not made in tail position. The
+// interpreter runs such a call on its own stack, about 8 KB of it for a
+// function of one conditional, and the process ends with Go's `fatal
+// error: stack overflow` when a gigabyte is spent. The bound keeps the
+// stack under a tenth of that. A call in tail position takes no stack and
+// is not counted, so a tail recursion of any length runs
+// (docs/spec/85-discipline.md section 2).
+//
+// The bound is a backstop. The discipline gate, which every input passes,
+// admits no recursion outside tail position (OAK-D0101), so the calls in
+// progress of a checked session are no more than its functions; only a
+// recursion that gate did not see would reach the bound, and it is then an
+// error and not the end of the session.
+const maxCallDepth = 10_000
+
+// Interrupt asks the evaluation in progress to stop: Submit then returns
+// ErrInterrupted. A loop without an end stops at its next iteration and a
+// recursion at its next call, a tail call too (object.Control). It may be
+// called from any goroutine. The Submit it stops takes it, and the next
+// one starts without it; with no Submit in progress it stops the next.
+func (s *Session) Interrupt() {
+	s.control.Interrupt()
 }
 
 // NewSession starts an empty session rooted at moduleDir. Its machine-sized
@@ -68,6 +96,10 @@ type Outcome struct {
 	Type typechecker.Type
 	// Committed reports whether the input was added to the session.
 	Committed bool
+	// Text is Value as the session prints it: read at its checked type, so
+	// that an unsigned integer is unsigned wherever it stands in the value
+	// (display.go).
+	Text string
 }
 
 // Submit checks one input against the session. An input is import
@@ -76,7 +108,7 @@ type Outcome struct {
 // gate join the session; the expression is checked, evaluated, and reported
 // without being kept.
 func (s *Session) Submit(input string) (Outcome, error) {
-	program, err := parseInput(input)
+	program, err := parseSource(input)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -140,11 +172,20 @@ func (s *Session) Submit(input string) (Outcome, error) {
 	}
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
-	if result := evaluator.Eval(model.Tree.Root, env); result != nil && result.Type() == object.ERROR_OBJ {
+	s.control.MaxDepth = maxCallDepth
+	env.SetControl(&s.control)
+	result := evaluator.Eval(model.Tree.Root, env)
+	if s.control.Interrupted() {
+		// The interrupt was for this input.
+		s.control.Begin()
+		return outcome, ErrInterrupted
+	}
+	if result != nil && result.Type() == object.ERROR_OBJ {
 		return outcome, fmt.Errorf("%s", result.Inspect())
 	}
 	if value, ok := env.Get(resultBinding); ok {
 		outcome.Value = value
+		outcome.Text = display(value, outcome.Type, model.TypeChecker, s.IntSize, s.PtrSize)
 	}
 	return outcome, nil
 }
@@ -187,11 +228,18 @@ func (s *Session) compose(imports, declarations []string, expression string) str
 	return out.String()
 }
 
-func parseInput(input string) (*ast.Program, error) {
+// parseSource parses an input as Oak source: a directive is not source.
+func parseSource(input string) (*ast.Program, error) {
 	p := parser.New(scanner.New(input))
 	program := p.ParseProgram()
-	if errs := p.Errors(); len(errs) != 0 {
-		return nil, fmt.Errorf("%s", strings.Join(errs, "\n"))
+	var errs []*diagnostic.Diagnostic
+	for _, d := range p.Diagnostics() {
+		if d.Severity == diagnostic.SeverityError {
+			errs = append(errs, d)
+		}
+	}
+	if len(errs) != 0 {
+		return nil, syntaxErrors(errs)
 	}
 	return program, nil
 }

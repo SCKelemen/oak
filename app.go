@@ -57,7 +57,7 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	root.Run = func(ctx *clix.Context) error {
 		switch {
 		case file == "":
-			return replcmd.Start(ctx.App.In, ctx.App.Out)
+			return replcmd.Start(ctx.App.In, ctx.App.Out, ctx.App.Err)
 		case strings.HasSuffix(file, ".oak"):
 			return cliapp.Status(compileFile(ctx.App.Out, ctx.App.Err, file))
 		}
@@ -141,7 +141,8 @@ const exitCodesTopic = `oak exits with one of these statuses:
   0    Success.
   1    A failed check or build: a compilation error, a refuted or open
        theorem (oak prove), a failing test (oak test), a file oak fmt
-       leaves alone.
+       leaves alone, an input that failed in an oak repl session that
+       reads a pipe or a file.
   2    A usage error: an unknown command or flag, a single-dash long flag
        (write --target, not -target), a bad flag value from the command
        line or from the flag's environment variable, unexpected or missing
@@ -164,7 +165,13 @@ and the state of a campaign, are results and stay.
 oak run exits with the status of the program it ran. When a signal ended
 the program, that is 128 plus the signal's number (133 for SIGTRAP, a
 failed runtime check on arm64), and oak run names the signal on standard
-error.`
+error.
+
+oak repl at a terminal is not ended by Ctrl-C: the key drops the input
+being typed, or stops the evaluation in progress, and the session goes on
+and exits 0 when it is left. A second Ctrl-C before the first has stopped
+anything ends it with 130. A session that reads a pipe or a file ends on a
+signal as the other commands do.`
 
 // compileFile is the original single-file mode: `oak file.oak` emits C
 // beside the source.

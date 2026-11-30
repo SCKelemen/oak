@@ -94,7 +94,7 @@ asks to keep stays).
 | `oak mod <subcommand>` | `go mod` | Module maintenance, section 2; `oak mod` alone lists the subcommands. |
 | `oak clean [--cache] [--modcache]` | `go clean -cache/-modcache` | `--cache` removes the build cache and the proof caches (sections 3.1 and 3.2); `--modcache` empties the module cache; one of the two is required. Only an explicit `$OAKMODCACHE` that is a directory is touched; the tool never guesses a location to delete. |
 | `oak env [NAME...]` | `go env` | Print the environment oak reads (section 3) with the value each resolves to, and the derived `OAKROOT` (the module root of the working directory); `oak help environment` describes them. |
-| `oak repl` | — | The interactive session (`83-modules.md` section 10). |
+| `oak repl` | — | The session (`83-modules.md` section 10; "The session" below): interactive at a terminal, a line at a time from a pipe or a file. |
 | `oak lsp` | `gopls` | The language server over stdio (section 4). |
 | `oak version`, `oak --version` | `go version` | The module version, VCS revision and time, and Go version the Go toolchain recorded in the binary; `--version` prints `oak version <version>` alone. |
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
@@ -151,6 +151,44 @@ either.
 **A time limit.** `oak prove --timeout d` ends the command as a signal
 does, after the duration `d`: with exit status 124, one line on standard
 error, and no verdict for what was undecided (`125-verification.md` §4).
+
+**The session.** `oak repl` reads its input a line at a time and answers
+each input on standard output: the value of an expression, the type of what
+a declaration binds, the lines of a directive. An input is one line, or
+several when a line ends in a backslash or stops inside a construct: a
+block that is still open, a string that is not closed, an operator without
+its operand. An input that does not parse or check, and an expression that
+does not evaluate, is reported once, on standard error. It changes nothing
+in the session, and the next line starts a new input. A declaration or a
+statement that passes the checks joins the session without being run: the
+session's program runs from its start for each expression (`83-modules.md`
+§10), so an error in running one is reported by every expression entered
+after it, until `:reset`. A line is read whole up to 1 MiB; a longer one is
+one error. A value is printed as its type reads it, which is how the built
+program computes it: an unsigned integer is unsigned at its width wherever
+it stands in the value (a field, an element, a payload), and a float is
+spelled as `float_format` spells it. What traps in the built program is an
+error in a session. A call in tail position takes no frame of the
+interpreter's stack (`85-discipline.md` §2), so a tail recursion of any
+length runs. A session admits 10,000 calls in progress beside those, the
+calls that have not returned and were not made in tail position, and an
+evaluation that would exceed the bound is an error. The discipline gate
+admits no recursion outside tail position (`OAK-D0101`), so the bound is a
+backstop behind it.
+
+A session is **interactive** when standard input is a terminal. An
+interactive session exits 0 when it ends, by `:exit`, `:quit` or the
+end-of-input key on an empty line: each error was shown to the person who
+made it. Any other session reads on after an error and exits 1 if an input
+failed. At an interactive prompt the interrupt key drops the input typed so
+far, a continuation included. While an input is being checked and evaluated
+the key is SIGINT: the evaluation stops, the session says `interrupted` and
+prompts again. A second SIGINT that comes before the first has stopped
+anything ends the session with 130, as a second signal hurries the other
+commands. SIGTERM and SIGHUP end an interactive session with 143 and 129,
+the terminal left as it was found. A session that is not interactive ends
+on SIGINT, SIGTERM or SIGHUP as the other commands do, with 128 plus the
+signal's number.
 
 ### 1a. Sanitizers
 
