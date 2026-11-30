@@ -1195,11 +1195,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   document `doc`, the values of the nodes of the Fugue traversal `order`
   that are not deleted. `seq_read_stale_index` is a kernel-checked
   instance in which the header test of the reads passes on a stale index.
+  `seq_apply_delete_spec`, `seq_apply_delete_doc` — a remote delete
+  keeps `SeqValid` and the mutators' index invariant `Indexed` and
+  removes exactly its element from `doc`; `applyDeletes_converges` —
+  deletes converge.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`,
-  mutators and merge.
+  `seq_delete`, inserts and merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
