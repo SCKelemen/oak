@@ -6,21 +6,33 @@ import (
 	"strings"
 )
 
-type TokenKind int
+// TokenKind is the kind of a token. It is 32 bits wide so that it shares
+// one word of a Token with Synthetic (see Token).
+type TokenKind int32
 
+// Token is one token of the source, or of syntax a compiler pass built.
+//
+// Every syntax node holds a token by value, most of them several, so the
+// size of a Token is paid for by every node of every program: it is 96
+// bytes, and TestTokenSize holds it there. A field more pushes a node into
+// the next allocation class (an identifier of 112 bytes is allocated as
+// 128), which measured as 6% of the peak memory of a compile. TokenKind
+// and Synthetic therefore share the word after SemanticContext, and
+// Generated takes the word they leave. A new field has to find its room
+// the same way.
 type Token struct {
 	// Distinguishes imported/specialized syntax at identical source positions.
 	// Lowering copies it with the token; it never changes diagnostic locations.
 	SemanticContext string `json:",omitempty"`
 	TokenKind       TokenKind
-	Literal         string
-	Line            int  // 1-based line number
-	Column          int  // 1-based UTF-16 column (VS Code/LSP compatible + 1)
-	EndLine         int  // 1-based line immediately after the token
-	EndColumn       int  // 1-based UTF-16 column immediately after the token
-	ByteStart       int  // UTF-8 byte offset where token starts
-	ByteEnd         int  // UTF-8 byte offset where token ends (exclusive)
 	Synthetic       bool // true when introduced by normalization rather than source text
+	Literal         string
+	Line            int // 1-based line number
+	Column          int // 1-based UTF-16 column (VS Code/LSP compatible + 1)
+	EndLine         int // 1-based line immediately after the token
+	EndColumn       int // 1-based UTF-16 column immediately after the token
+	ByteStart       int // UTF-8 byte offset where token starts
+	ByteEnd         int // UTF-8 byte offset where token ends (exclusive)
 	// Generated is set on the tokens of syntax the compiler generated for a
 	// clause of the program: a derived body, a codec, the machine of a
 	// protocol, the tables of a literal set. Such a token has no place of
