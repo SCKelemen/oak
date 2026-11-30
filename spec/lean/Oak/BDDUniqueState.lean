@@ -272,4 +272,21 @@ theorem State.exhaust {l a b} (s : State l a b) :
         store_cell s.geo (c:=.exceeded) trivial (d:=.low _) valid s.space,
         store_cell s.geo (c:=.exceeded) trivial (d:=.high _) valid s.space,reduceCtorEq,if_false]
 
+/-- A concrete initialized table for every allocation. Production initialization
+also sets scratch and metadata; State.initial allows arbitrary contents there. -/
+def zeroTable (l : Layout) := store l (Array.replicate l.total.toNat 0) .count 1
+
+theorem State.zeroTable {l : Layout} (g : Geometry l) : State l (zeroTable l) (zeroTable l) := by
+  let m := Array.replicate l.total.toNat (0:UInt32)
+  have size : l.total.toNat ≤ m.size := by simp [m]
+  apply State.initial g
+  · change l.total.toNat ≤ (store l m .count 1).size
+    simpa only [size_store] using size
+  · exact (store_cell g (m:=m) (c:=.count) (d:=.count) trivial trivial size 1).trans (if_pos rfl)
+  · intro h idx
+    change readCell l (store l m .count 1) (.slot h) = 0
+    rw [store_cell g (c:=.count) (d:=.slot h) trivial idx size]
+    simp only [reduceCtorEq,if_false,readCell,m,Array.getD_eq_getD_getElem?,Array.getElem?_replicate]
+    split <;> rfl
+
 end Oak.BDDUnique
