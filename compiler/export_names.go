@@ -3,11 +3,14 @@ package compiler
 // FFI symbols against the names of the generated C (docs/spec/92-ffi.md
 // sections 2.3 and 2.9, docs/spec/90-backend.md "C identifier mangling").
 // A symbol the FFI binds is C's own spelling and is emitted as written: an
-// `export("symbol")` wrapper is defined under it, an extern binding is
-// declared under it. Every other name of the unit is the backend's to
-// choose, so when the two meet, the FFI symbol is the one that cannot
-// move, and cc would report the meeting as a redefinition or a syntax
-// error. The C stage reports it at the declaration instead:
+// `export("symbol")` wrapper is defined under it, and an extern binding's
+// declaration is bound to it by an assembler label (section 2.3). Every
+// other name of the unit is the backend's to choose, so when the two meet,
+// the FFI symbol is the one that cannot move. For an export cc would
+// report the meeting as a redefinition or a syntax error; for an extern
+// binding it would report nothing, and the binding would name something of
+// the unit's own where it means something foreign. The C stage reports
+// both at the declaration instead:
 //
 //   - a symbol that is a C keyword, a name the generated C defines, or a
 //     name it keeps for itself under oak_ (codegen.FFISymbolClaim);
@@ -48,14 +51,14 @@ func checkExportInternalNames(root *ast.Program, packageName string) error {
 			case claim != "":
 				d := diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "compiler", typechecker.CodeExternSymbolInvalid,
 					fmt.Sprintf("extern symbol %q is %s", symbol, claim))
-				d.AddHelp("an extern binding is declared in the generated C under the foreign symbol itself; bind a symbol the generated C does not use")
+				d.AddHelp("an extern binding names a foreign symbol, and this one is the generated C's own; bind a symbol the generated C does not use")
 				diags = append(diags, d)
 			case taken && !strings.HasPrefix(owner, "the function "):
-				// A function of the program may be bound: the prototype
-				// redeclares the definition, which C allows when they agree.
+				// A function of the program may be bound: the declaration's
+				// label names the definition's symbol.
 				d := diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "compiler", typechecker.CodeExternSymbolInvalid,
 					fmt.Sprintf("extern symbol %q is the C name Oak gives %s", symbol, owner))
-				d.AddHelp(fmt.Sprintf("the binding and the declaration would both declare %s; rename the top-level binding", symbol))
+				d.AddHelp(fmt.Sprintf("the extern binding would name %s, which the program's own top-level binding defines and no foreign function does; rename the top-level binding", symbol))
 				diags = append(diags, d)
 			}
 		case fn.ExportSymbol != "":

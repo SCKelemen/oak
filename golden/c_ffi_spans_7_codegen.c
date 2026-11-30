@@ -494,8 +494,17 @@ static inline oak_view_u8 oak_str_bytes(string value) {
 #define OAK_INLINE static inline __attribute__((always_inline))
 #endif
 #endif
-extern long write( int fd, void * data, size_t count );
-extern int puts( const char * s );
+/* extern bindings (docs/spec/92-ffi.md section 2.3): each is declared under
+   Oak's own identifier and bound to its foreign symbol by an assembler
+   label, so what a header declares under the symbol's name stands beside it */
+#ifndef __USER_LABEL_PREFIX__
+#error "extern bindings (c.extern) need assembler labels: build the emitted C with GCC or Clang"
+#endif
+#define OAK_EXTERN_LABEL__(x) #x
+#define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
+#define OAK_EXTERN_LABEL(symbol) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) OAK_EXTERN_LABEL_(symbol)
+extern long oak_extern_write( int fd, void * data, size_t count ) __asm__(OAK_EXTERN_LABEL(write));
+extern int oak_extern_puts( const char * s ) __asm__(OAK_EXTERN_LABEL(puts));
 OAK_PRIVATE void oak_emit( oak_view_u8 bytes );
 i32 oak_main( void );
 
@@ -505,7 +514,7 @@ i32 oak_main( void );
 // @identifier: emit
 // @signature: fn emit(bytes: /* type */) -> ()
 OAK_PRIVATE void oak_emit( oak_view_u8 bytes ) {
-write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
+(void)( oak_extern_write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len ) )  ;
 }
 
 // @source: unknown.oak:8:0-13:1
@@ -516,7 +525,7 @@ write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
 i32 oak_main(  ) {
     oak_view_u8 text   = oak_str_bytes( ( (string) { .data = (u8*)str_lit_2, .len = 2 } ) )  ;
 oak_emit( text )  ;
-puts( ((const char *)str_lit_3) )  ;
+(void)( oak_extern_puts( ((const char *)str_lit_3) ) )  ;
     return 0  ;
 }
 

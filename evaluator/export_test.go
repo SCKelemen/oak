@@ -6,6 +6,8 @@ var (
 	NaNUses        = nanUses
 	FloatUses      = floatUses
 	FloatOperators = floatOperators
+	NaNMints       = nanMints
+	NaNCopies      = nanCopies
 )
 
 const (
@@ -28,6 +30,7 @@ const (
 	UseAssert             = useAssert
 	UseSimdLane           = useSimdLane
 	UseInspect            = useInspect
+	UseNoFloat            = useNoFloat
 )
 
 type NaNUse = nanUse

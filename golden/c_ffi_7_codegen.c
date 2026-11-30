@@ -486,7 +486,16 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
 #define OAK_INLINE static inline __attribute__((always_inline))
 #endif
 #endif
-extern int putchar( int ch );
+/* extern bindings (docs/spec/92-ffi.md section 2.3): each is declared under
+   Oak's own identifier and bound to its foreign symbol by an assembler
+   label, so what a header declares under the symbol's name stands beside it */
+#ifndef __USER_LABEL_PREFIX__
+#error "extern bindings (c.extern) need assembler labels: build the emitted C with GCC or Clang"
+#endif
+#define OAK_EXTERN_LABEL__(x) #x
+#define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
+#define OAK_EXTERN_LABEL(symbol) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) OAK_EXTERN_LABEL_(symbol)
+extern int oak_extern_putchar( int ch ) __asm__(OAK_EXTERN_LABEL(putchar));
 i32 oak_main( void );
 
 // @source: unknown.oak:3:0-7:1
@@ -495,8 +504,8 @@ i32 oak_main( void );
 // @identifier: main
 // @signature: fn main() -> i32
 i32 oak_main(  ) {
-putchar( ((int)( 79 )) )  ;
-putchar( ((int)( 10 )) )  ;
+(void)( oak_extern_putchar( ((int)( 79 )) ) )  ;
+(void)( oak_extern_putchar( ((int)( 10 )) ) )  ;
     return 0  ;
 }
 

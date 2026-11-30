@@ -802,6 +802,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if err := comp.gate("patterns", checkMatchLowering(tree.Root), tree.Modules); err != nil {
 				return nil, err
 			}
+			// Records without a layout (compiler/record_layouts.go): a
+			// backend emits a struct for every record, so one the layout
+			// model cannot place is refused here, with its field and the
+			// reason, instead of stopping the C compiler on the emitter's
+			// marker (docs/spec/40-records.md section 6). The interpreter
+			// and `oak prove` need no layout and do not ask.
+			if err := comp.gate("layout", checkRecordLayouts(tree.Root, tc), tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		// The native backend lowers the ordinary functions it reaches into
@@ -984,7 +993,7 @@ func (comp Compilation) SemanticModel() Stage[*SemanticModel] {
 // Lower parses, checks, and lowers high-level operations to the core AST.
 // What it returns is for the code generator, so the check holds the program
 // to what the generator lowers (compiler/match_lowering.go,
-// compiler/value_types.go).
+// compiler/value_types.go) and lays out (compiler/record_layouts.go).
 func (comp Compilation) Lower() Stage[*LoweredProgram] {
 	comp.codegenChecks = true
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {

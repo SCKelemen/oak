@@ -53,9 +53,9 @@ A release gate that checks a built archive runs
 | Lane | What runs | Passes when |
 | --- | --- | --- |
 | `frontend` | `oak vet` | `accept`: exit status 0. `reject`: exit status 1; with a code, that diagnostic is among the errors. A panic or any other exit status is neither. |
-| `build` | `oak build` at its defaults, then the program | The build succeeds and the program gives the stated exit status (and standard output, when the header states one), or stops in Oak's trap. |
+| `build` | `oak build` at its defaults, then the program | The build succeeds, the C compiler prints nothing, and the program gives the stated exit status (and standard output, when the header states one), or stops in Oak's trap. |
 | `sanitize` | `oak build --emit-c`, then clang at `-O0` with AddressSanitizer and UndefinedBehaviorSanitizer, then the program | No sanitizer reports, and the program gives the result of the `build` line. |
-| `native` | `oak build --native`, then the program | The build succeeds and the program gives the result of the `native` line, judged like `build`. A build the native backend refuses fails the lane with its own message. |
+| `native` | `oak build --native`, then the program | The build succeeds, the C compiler prints nothing, and the program gives the result of the `native` line, judged like `build`. A build the native backend refuses fails the lane with its own message. |
 | `prove` | `oak prove` with its default solver | The row of each named theorem has one of the stated statuses. |
 
 The sanitizer flags are the review's recipe (`sanitizerFlags` in
@@ -67,6 +67,12 @@ lanes need `cc`.
 
 A trap is a process ended by `SIGTRAP` or `SIGILL`, which is how
 `__builtin_trap` ends one on AArch64 and on x86.
+
+A build that succeeds and passes a line of the C compiler through, a warning
+for one, fails the `build` and `native` lanes: the emitted C of a program Oak
+accepts compiles without a diagnostic under the flags `oak build` passes
+(road map gate G12). The `sanitize` lane compiles with `-w` and does not
+look.
 
 The `native` lane runs only for a case that states a `native:` line. The
 native backend checks each body it lowers against the Oak body and fails the
@@ -211,6 +217,7 @@ in the same shape, so the corpus does not repeat them.
 | cli-dx F6, a signal to `oak build`, `oak run`, `oak prove` or `oak test` while a program it started runs, which no lane here can send | `child_signals_cli_test.go`, `TestRunForwardsSignalsAndCleansUp`, `TestBuildEndsTheCompilerOnASignal`, `TestProveEndsTheSolverOnASignal`; `test_signals_cli_test.go`, `TestTestEndsItsProgramsOnASignal` |
 | cli-dx F8, `oak doc` and `oak list` for the standard library, which no lane here runs | `internal/doccmd/doccmd_test.go`, `TestStandardLibraryPackageFromAnyDirectory`, `TestEveryPublicDeclarationOfTheStandardLibraryIsShown`; `internal/listcmd/listcmd_test.go`, `TestStandardLibraryFromAnyDirectory` |
 | compiler-pipeline F1, two generic functions whose instance names collide | `compiler/generic_identity_test.go`, `TestGenericFunctionSpecializationIdentity` |
+| compiler-pipeline F5 and diagnostics F4, the shapes the cases here do not hold: each kind of field that leaves a record without a layout, on `EmitC`, `EmitNative` and `oak vet`, and the verdict of that check against the emitter's marker for every record shape; each statement and comparison that made the C compiler warn, at `--opt 3` and with `--native` | `compiler/record_layouts_test.go`, `TestRecordWithoutALayoutIsRefusedBeforeAnyBackend`, `TestRecordLayoutVerdictIsTheEmittersMarker`; `c_compiler_output_cli_test.go`, `TestBuildOfAValidProgramPrintsNoCCompilerOutput`, `TestRecordWithoutALayoutIsOneOakDiagnostic` |
 | compiler-pipeline F4 and c-backend F11, the names the three cases here do not hold: every C keyword, every identifier of the generated C and every helper name, as a local, a top-level binding, a binder, a parameter, a function, a field, a type, a variant and a generic function | `codegen/reserved_names_e2e_test.go`, `TestReservedNamesBuildAndRun`; `compiler/e2e_c_identifiers_test.go`, `TestE2ENamesOfTheGeneratedC` |
 | c-backend F11, the name of a builtin declared in every position: each family of builtin as a function, an extern binding, a binding of function type, a local, a parameter, a top-level binding, a field and a type, and as a member of a package | `compiler/builtin_names_test.go`, `TestBuiltinNamesAsDeclarations`, `TestBuiltinNamesInPackages` |
 | c-backend F14, which takes two libraries and a C program: two libraries built apart, each with a private `helper`, a global and a dispatched function, linked into one C program that includes both headers; and two freestanding objects of the Oak assembler | `compiler/e2e_c_linkage_test.go`, `TestE2ETwoLibrariesLinkIntoOneCProgram`, `TestE2ETwoFreestandingObjectsLink` |

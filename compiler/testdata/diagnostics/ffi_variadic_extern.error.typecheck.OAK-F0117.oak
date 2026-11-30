@@ -1,0 +1,1 @@
+c_open: (path: c.String, flags: c.Int, mode: c.Int): c.Int = c.extern("open")

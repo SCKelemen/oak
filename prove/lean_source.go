@@ -30,6 +30,7 @@ func CheckProgramWithLean(model *compiler.SemanticModel, leanBinary, path, proje
 	}
 	var decls *asm.Declarations
 	var loaded *object.Environment
+	var globals map[string]ast.Expression
 	for i, r := range checked {
 		if r.Status != Proved || results[i].Status != Open {
 			continue
@@ -51,6 +52,19 @@ func CheckProgramWithLean(model *compiler.SemanticModel, leanBinary, path, proje
 		if global := nanGlobalReached(fn, functions, loaded); global != "" {
 			checked[i] = results[i]
 			checked[i].Detail += fmt.Sprintf(" (Lean checked the projection, but %s is computed at load from an operation's NaN, and which NaN is the implementation's: Lean's is one)", modules.DemangleText(global))
+			continue
+		}
+		// The same for a NaN the theorem's own code makes: Lean's floats
+		// give it a pattern, and a use that can read which NaN it is
+		// reads Lean's (prove/lean_nan.go). The reading is of the source
+		// and claims no precision; the projection-level remedy, a free
+		// value for each application's NaN, is pending.
+		if globals == nil {
+			globals = globalInitializers(model.Tree.Root)
+		}
+		if reading := nanReadingOf(fn, functions, globals, model.TypeChecker); reading.reads() {
+			checked[i] = results[i]
+			checked[i].Detail += fmt.Sprintf(" (Lean checked the projection, but the claim can read which NaN `%s` yields, through `%s`: its sign, quiet bit, and payload are the implementation's, and Lean's is one)", modules.DemangleText(reading.mints), modules.DemangleText(reading.observes))
 			continue
 		}
 		operation := projectionRequiresTotality(fn, functions, model)
