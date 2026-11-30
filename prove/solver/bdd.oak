@@ -217,6 +217,20 @@ work_tick_polled: (state_at: u32, mem: [*]u32): Bool {
 work_tick: (state_at: u32, mem: [*]u32): Bool =
   (stream_cancel_enabled || stream_cancelled) ? { work_tick_polled(state_at, mem) } | { charge_quantum(state_at, mem) }
 
+// A fresh binary call that folds at its root needs exactly one stack transition.
+// Publish the initial frame before polling so a zero-fuel call can resume it.
+scheduled_binary: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32): u32 {
+  folded: u32 = terminal_case(op, x, y)
+  (folded != NONE && mem[l.state_at + STATE_SP] == u32(0)) ? {
+    push_frame(l, mem, u32(0), op, x, y)
+    stepped: Bool = work_tick(l.state_at, mem)
+    result: u32 = (stepped && !exceeded(l, mem)) ? { folded } | { BDD_FALSE }
+    mem[l.state_at + STATE_SP] = (stepped || stream_cancelled) ? { u32(0) } | { u32(1) }
+    mem[l.state_at + STATE_RESULT] = result
+    result
+  } | { bdd_apply(l, mem, op, x, y) }
+}
+
 // Dispatch through a per-term transcript. Completed calls replay without
 // touching the node/cache/stack state; the first unfinished call resumes.
 // Calls after a pause are inert, and blast_term does not publish their bits.
@@ -234,7 +248,7 @@ scheduled_op: (l: Layout, mem: [*]u32, kind: u32, a: u32, b: u32, c: u32): u32 {
         mem[l.state_at + STATE_EXCEEDED] = u32(1)
       } | {
         result = kind == u32(3) ? { diagram_ite(l, mem, a, b, c) } | {
-          kind == u32(4) ? { restrict_run(l, mem, a, b, c) } | { bdd_apply(l, mem, kind, a, b) }
+          kind == u32(4) ? { restrict_run(l, mem, a, b, c) } | { scheduled_binary(l, mem, kind, a, b) }
         }
         (scheduled && !paused(l, mem) && !exceeded(l, mem)) ? {
           mem[l.total + cursor] = result
@@ -500,7 +514,8 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
       result = BDD_FALSE
     } | {
       phase == u32(0) ? {
-        t: u32 = terminal_case(op, x, y)
+        // Separate nonterminal node IDs cannot trigger a Boolean terminal fold.
+        t: u32 = (x > BDD_TRUE && y > BDD_TRUE && (x ^ y) > u32(1)) ? { NONE } | { terminal_case(op, x, y) }
         t != NONE ? {
           sp = sp - u32(1)
           result = t
@@ -520,11 +535,20 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
             py: u32 = cy & u32(1)
             vx: u32 = mem[l.var_at + nx]
             vy: u32 = mem[l.var_at + ny]
-            v: u32 = vy < vx ? { vy } | { vx }
-            xl: u32 = vx == v ? { mem[l.low_at + nx] ^ px } | { cx }
-            xh: u32 = vx == v ? { mem[l.high_at + nx] ^ px } | { cx }
-            yl: u32 = vy == v ? { mem[l.low_at + ny] ^ py } | { cy }
-            yh: u32 = vy == v ? { mem[l.high_at + ny] ^ py } | { cy }
+            v: u32 = vx
+            xl: u32 = cx
+            xh: u32 = cx
+            yl: u32 = cy
+            yh: u32 = cy
+            // Expand both edges when their top variable is the same.
+            vx <= vy ? {
+              xl = mem[l.low_at + nx] ^ px
+              xh = mem[l.high_at + nx] ^ px
+            } | { v = vy }
+            vy <= vx ? {
+              yl = mem[l.low_at + ny] ^ py
+              yh = mem[l.high_at + ny] ^ py
+            } | { }
             mem[f + u32(1)] = cx
             mem[f + u32(2)] = cy
             mem[f + u32(3)] = u32(1)

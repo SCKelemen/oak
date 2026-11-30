@@ -991,3 +991,76 @@ hosted-protocol executables to the replay script.
 python3 benchmarks/solver/bdd_boolean_differential.py /path/to/baseline-solver \
   /path/to/candidate-solver
 ```
+
+## Cost of emitting individual BDD workers on ARM64
+
+On the same Oak source at `2679a3c4`, four solver builds shared eleven native
+SAT and certificate workers. The other workers compiled through C. Each row
+adds the named BDD functions to Oak's ARM64 emitter. The table gives the
+median paired increase against the eleven-worker build on an Apple M5 Max.
+
+| Additional Oak-native functions | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `mk` | +1.73% | +1.16% | +3.31% | +3.25% |
+| `bdd_apply` | +18.68% | +24.16% | +22.95% | +27.73% |
+| Both | +21.52% | +27.37% | +26.08% | +30.87% |
+
+Each law ran in 16 balanced four-build rounds. Selecting `bdd_apply` alone
+increased CPU in all 16 rounds for each law. Every timed public verdict
+matched. All four builds also reproduced the exact proof records from the
+shell's SAT fallback, and the independent Go checker verified 12,773 LRAT
+steps for completeness and 13,713 for soundness against the captured formulas.
+[Build selections, checked certificates and individual samples](bdd-worker-placement-arm64-2026-11-30.json).
+
+## Terminal folds and cofactor selection in BDD apply
+
+The original completeness proof reached the BDD apply loop body 22,966,225
+times. Of 2,052,768 worker entries, 2,034,244 folded on the root operands.
+A fresh, foldable scheduled operation now publishes its initial frame and
+charges one ordinary scheduler tick before returning. Inside the iterative
+worker, distinct nonterminal node IDs bypass terminal classification, and
+each top-variable comparison selects both children of its operand.
+
+| Fixed compiler and ARM64 placement | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Oak compiled through C, 20 pairs | −4.21% | −3.53% | −2.72% | −3.61% |
+| Oak compiled through C with the updated shell, 20 pairs | −2.58% | −3.59% | −2.95% | −3.63% |
+| 13 Oak-native workers including apply and interning, 16 pairs | −3.19% | −4.08% | −6.35% | −7.90% |
+
+Each pair varies only the Oak solver source. All three comparisons use compiler
+`2679a3c4`. The updated-shell pair stages the remaining solver files from
+`66e271eb`. The 13-worker build retired fewer instructions in all
+16 pairs per law and used less CPU time in 15 of those pairs for each law. The
+Go checker accepted both exact certificates and rejected their truncated forms.
+[Source and binary identities, raw measurements and paired intervals](bdd-phase-zero-arm64-2026-11-30.json).
+
+Changing the solver and the compiler together reduced CPU by 5.69% for
+completeness and 7.45% for soundness in a separate 16-pair run on the original
+13-worker package. The linked ARM64 body of `bdd_apply` shrank from 524 to 479
+instructions and its stack frame from 560 to 352 bytes. Eight builds spanning
+the source, compiler, shell and worker placements reproduced the same public
+verdicts, checked proof bytes, and truth-table results at five node budgets
+with cancellation enabled and disabled.
+
+The cofactor projection checks the folded value, child edges, the order of
+arena reads, and the first out-of-bounds index. Run it from the repository root
+with the project's Lean toolchain on PATH.
+
+```sh
+python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak /path/to/oak
+```
+
+The scheduled-operation proof compares the complete extracted `scheduled_binary`
+and `bdd_apply` functions. It assumes four initial frame words before the
+sixteen scheduler words, with the scheduler area in bounds and no index
+wraparound. It preserves the result, arena, cancellation latch, polling
+cadence and read count for every runtime fuel value. A completed iteration
+and its empty-stack exit require two units of extraction recursion capacity.
+A pending frame or nonterminal request has fallback equivalence at every
+extraction fuel. The compiled checks run all 768 operator/operand pairs on
+two-variable Boolean functions under seven schedules, including a real
+cancellation bitmap on file descriptor 3.
+
+```sh
+python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak /path/to/oak --native
+```
