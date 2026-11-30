@@ -33,7 +33,7 @@ import (
 // trace counts as a borrow of the frame.
 func (bc *BorrowChecker) recordFrameBorrow(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) {
 	callee, named := call.Function.(*ast.Identifier)
-	if !named || call.CheckedBinding == ast.CallIntrinsic {
+	if !named || call.CheckedBinding == ast.CallIntrinsic || call.CheckedBinding == ast.CallRefinement {
 		return // no declared function is called: nothing gives this call a frame
 	}
 	signature := functionType(callee.Value, env)

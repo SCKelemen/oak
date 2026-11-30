@@ -106,6 +106,7 @@ func TestCalleeIsWhatTheCheckerResolved(t *testing.T) {
 		{ast.CallPackageBinding, true},
 		{ast.CallValue, false},
 		{ast.CallIntrinsic, false},
+		{ast.CallRefinement, false},
 	} {
 		program := parseForAnalysis(t, "fn f(n: u32) -> u32 { f(n) }")
 		f := declaration(t, program, "f")

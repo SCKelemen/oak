@@ -14,7 +14,8 @@ import "github.com/SCKelemen/oak/ast"
 //
 //   - a dotted call the checker bound to a method is that method's, which is
 //     no package function;
-//   - an identifier the checker bound as an intrinsic names no declaration;
+//   - an identifier the checker bound as an intrinsic, or as the checked
+//     construction of a refinement, names no declaration;
 //   - an identifier the checker bound as a value in scope is a parameter, a
 //     local or a binder that holds a function, whatever it is called;
 //   - an identifier the checker bound to a package-level declaration, or to
@@ -30,7 +31,7 @@ func declaredCallee(inv *ast.InvocationExpression) string {
 		return ""
 	}
 	switch inv.CheckedBinding {
-	case ast.CallIntrinsic, ast.CallValue:
+	case ast.CallIntrinsic, ast.CallRefinement, ast.CallValue:
 		return ""
 	}
 	return ident.Value
