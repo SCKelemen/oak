@@ -33,14 +33,14 @@ func (s SysRegSpec) ReadEffect() (Effect, error) {
 	if !s.Legal() || !s.Access.CanRead() {
 		return Effect{}, fmt.Errorf("system register %q is not readable", s.Name)
 	}
-	return Effect{Namespace: "Machine", Name: "SysRegRead", Parameters: []string{s.Name}}, nil
+	return effectMachineSysRegRead.Effect(s.Name), nil
 }
 
 func (s SysRegSpec) WriteEffect() (Effect, error) {
 	if !s.Legal() || !s.Access.CanWrite() {
 		return Effect{}, fmt.Errorf("system register %q is not writable", s.Name)
 	}
-	return Effect{Namespace: "Machine", Name: "SysRegWrite", Parameters: []string{s.Name}}, nil
+	return effectMachineSysRegWrite.Effect(s.Name), nil
 }
 
 // Keep this catalog intentionally small and explicit. Adding a register is a

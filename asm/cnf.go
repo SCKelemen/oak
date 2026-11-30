@@ -252,9 +252,10 @@ type CNF struct {
 	// confirming a model on the terms themselves (Confirms).
 	claim *term
 	traps []*term
-	// formats spells each parameter leaf in a counterexample (FormatLeaf);
-	// nil spells every leaf unsigned.
-	formats map[string]LeafFormat
+	// lowered is the theorem the clauses encode, when they encode one: a
+	// model refutes it only when the claim is false there for every NaN an
+	// operation may yield (asm/floats_nan.go).
+	lowered *loweredTheorem
 }
 
 // ExportCNF lowers a theorem to its obligation clauses. The reason names
@@ -265,9 +266,9 @@ func ExportCNF(sig *ast.FunctionStatement, functions map[string]*ast.FunctionSta
 		return CNF{}, undecided.Message, false
 	}
 	simplified := simplifyLowered(lowered)
-	cnf, reason, ok := exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
-	cnf.formats = simplified.formats
-	return cnf, reason, ok
+	out, reason, ok := exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
+	out.lowered = simplified
+	return out, reason, ok
 }
 
 // exportTermCNF is the one clause authority shared by theorem and native
@@ -372,12 +373,23 @@ func (c CNF) Confirms(params map[string]uint64) bool {
 		return true // a settled obligation has no terms to evaluate
 	}
 	evaluator := newTermEvaluator(append([]*term{c.claim}, c.traps...)...)
+	// A model assigns the NaN of every operation too, and that is one
+	// lane's choice: it is a counterexample only when the claim is false,
+	// or a trap fires, whichever NaN the operations yield.
+	settled := func(root *term) (uint64, bool) {
+		concrete := evaluator.evaluate(root, params)
+		if c.lowered == nil {
+			return concrete, true
+		}
+		return c.lowered.settled(root, params, concrete)
+	}
 	for _, trap := range c.traps {
-		if evaluator.evaluate(trap, params) != 0 {
+		if fires, known := settled(trap); known && fires != 0 {
 			return true
 		}
 	}
-	return evaluator.evaluate(c.claim, params) != 1
+	holds, known := settled(c.claim)
+	return known && holds != 1
 }
 
 // Counterexample reads a model (positive literals of the input variables)
@@ -392,7 +404,7 @@ func (c CNF) Counterexample(model []int) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeTyped(c.Names, env, c.formats)
+	return describeTyped(c.Names, env, c.lowered.leafFormats())
 }
 
 // Evaluate decides the obligation clause under one parameter assignment by

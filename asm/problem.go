@@ -33,12 +33,14 @@ type Problem struct {
 	// failing root) reads as a counterexample over the parameters.
 	Owners map[uint32]VariableOwner
 	names  []string
-	// formats spells each parameter leaf in a counterexample (FormatLeaf).
-	formats map[string]LeafFormat
 	// claim and traps are the lowered terms the words encode, for
 	// confirming a reported path on the terms themselves (Confirms).
 	claim *term
 	traps []*term
+	// lowered is the theorem the problem was serialized from: a path
+	// refutes only when the claim is false on it for every NaN an
+	// operation may yield there (asm/floats_nan.go).
+	lowered *loweredTheorem
 }
 
 // Confirms evaluates the lowered claim and traps at the assignment a
@@ -55,12 +57,20 @@ func (p Problem) Confirms(setVars []uint32) bool {
 	}
 	env := p.Params(setVars)
 	evaluator := newTermEvaluator(append([]*term{p.claim}, p.traps...)...)
+	settled := func(root *term) (uint64, bool) {
+		concrete := evaluator.evaluate(root, env)
+		if p.lowered == nil {
+			return concrete, true
+		}
+		return p.lowered.settled(root, env, concrete)
+	}
 	for _, trap := range p.traps {
-		if evaluator.evaluate(trap, env) != 0 {
+		if fires, known := settled(trap); known && fires != 0 {
 			return true
 		}
 	}
-	return evaluator.evaluate(p.claim, env) != 1
+	holds, known := settled(p.claim)
+	return known && holds != 1
 }
 
 // VariableOwner is the parameter bit a diagram variable stands for.
@@ -78,7 +88,7 @@ func (p Problem) Counterexample(setVars []uint32) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeTyped(p.names, env, p.formats)
+	return describeTyped(p.names, env, p.lowered.leafFormats())
 }
 
 // Params reads the variables set on a failing path as the parameter
@@ -113,7 +123,7 @@ func ExportProblems(sig *ast.FunctionStatement, functions map[string]*ast.Functi
 	var problems []Problem
 	for _, bl := range simplified.blasters() {
 		problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label])
-		problem.formats = simplified.formats
+		problem.lowered = simplified
 		problems = append(problems, problem)
 	}
 	return problems, "", true
@@ -175,7 +185,7 @@ func ExportProblem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 		bl = newBlaster(simplified.names, simplified.widths)
 	}
 	problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, order)
-	problem.formats = simplified.formats
+	problem.lowered = simplified
 	return problem, "", true
 }
 

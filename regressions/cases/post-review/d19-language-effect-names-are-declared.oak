@@ -1,0 +1,18 @@
+// A forbids clause can name an effect the language itself defines.
+// `Memory.MMIOWrite` is the class of an MMIO write (96-aarch64-mmio.md
+// section 4) and the other three are classes of the semantic IR too, so
+// each clause is accepted, and it holds because neither function performs
+// anything: the program exits 42. Found after the review: the classes
+// declared in every build were a list of the names in the standard
+// library's clauses, so every name here was rejected with OAK-E0106 as
+// "not a declared effect".
+// finding: library-language-requests-2026-11 D19
+// roadmap: A10
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+quiet: (n: u32): u32 forbids { Memory.MMIOWrite } = n + u32(1)
+
+still: (n: u32): u32 forbids { Memory.MMIORead, Memory.VolatileWrite, Machine.SysRegWrite } = n + u32(1)
+
+main: (): i32 = i32_bits_u32(still(quiet(u32(40))))

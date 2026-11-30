@@ -2368,7 +2368,9 @@ prefix operand carries its contract (`f64_round_i64(-n)` converts a
 signed 64-bit source); `-diff(a, b)` against `bl diff`/`fneg` is proven
 naming the callee, `-diff(b, a)` and the un-negated call are mismatches,
 on both lanes (`asm/float_call_test.go`; `spec/oak/floats.oak`
-`neg_of_call`, `call_is_its_body`, `from_signed_of_neg`). Floats in loop
+`neg_of_call`, `call_is_its_body`, `from_signed_of_neg` — the first two
+up to the NaN, since a theorem's two calls are two evaluations and each
+operation yields a NaN of its own, `125-verification.md` §3). Floats in loop
 bodies: an f32 span's element loads through the `s` view (`ldr sN, [xB,
 wI, uxtw #2]`, the element into the low lane, the rest of the register
 zero as every scalar write leaves it) and an f32/f64 element through
@@ -2496,7 +2498,14 @@ rely on it), so a unit that yields one operand's NaN where the body's
 its exponent bits forced and a nonzero fraction (`floatSomeNaN`) so the
 decider knows it is a NaN and nothing else about it — not its sign, its
 quiet bit, or its payload, which `20-types.md` §11.3.3 leaves open — and
-the witness value is unchanged.
+the witness value is unchanged. This is the verifier's model: a unit and
+its body apply the same operation terms, so one function on both sides
+is what is compared, and a machine's NaN is one the language allows. A
+theorem is a claim about every lane and has no second side, so its
+lowering replaces the NaN of every operation application by a fresh
+parameter instead (`asm/floats_nan.go`, `125-verification.md` §3): the
+operation terms of this section are then functions of their operand bits
+for the numbers only.
 *An operation over operands whose every bit is known folds to its IEEE
 value when the term is built* (`floatTerm`, by a known-bits analysis over
 the term DAG — constants; and, or, xor; shifts by a constant; the width
