@@ -83,6 +83,25 @@ countdown: theorem (x: u32) {
   y == u32(0)
 }
 
+search4: (xs: [4]u32, key: u32): u32 = {
+  lo: u32 = 0
+  hi: u32 = 4
+  found: u32 = 4
+  while lo < hi {
+    mid: u32 = lo + ((hi - lo) >> u32(1))
+    v: u32 = xs[mid]
+    v == key ? {
+      found = mid
+      lo = hi
+    } | {
+      v < key ? { lo = mid + u32(1) } | { hi = mid }
+    }
+  }
+  found
+}
+
+search4_range: theorem (a: [4]u32, key: u32) { search4(a, key) <= u32(4) }
+
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -95,6 +114,11 @@ main: (): i32 = 0
 		// It exits for every x, past 64 iterations for most: the bit
 		// level cannot show it, so the row is open there.
 		"countdown": Open,
+		// It exits within three iterations, but the check that it has by
+		// four exceeds the node budget; more iterations would only enlarge
+		// the check, so the loop is not unrolled further and the row is
+		// open after one attempt.
+		"search4_range": Open,
 	}
 	if len(results) != len(want) {
 		t.Fatalf("got %d results, want %d: %+v", len(results), len(want), results)
@@ -116,6 +140,10 @@ main: (): i32 = 0
 		case "countdown":
 			if !strings.Contains(r.Detail, "a loop may run more than 64 iterations") {
 				t.Errorf("%s: detail %q, want the unwinding named", r.Name, r.Detail)
+			}
+		case "search4_range":
+			if !strings.Contains(r.Detail, "could not show that every loop exits within 4 iterations") || !strings.Contains(r.Detail, "node budget") {
+				t.Errorf("%s: detail %q, want the check's budget at 4 iterations", r.Name, r.Detail)
 			}
 		default:
 			if !strings.Contains(r.Detail, "bit level") {
