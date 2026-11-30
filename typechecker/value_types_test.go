@@ -7,10 +7,20 @@ import (
 	"github.com/SCKelemen/oak/diagnostic"
 )
 
-// checkValueTypes checks one program and returns its error diagnostics.
+// checkValueTypes checks one program as every command does today, with
+// the restrictions of the compiled lanes on, and returns its error
+// diagnostics.
 func checkValueTypes(t *testing.T, source string) []*diagnostic.Diagnostic {
 	t.Helper()
+	return checkValueTypesWith(t, source, true)
+}
+
+// checkValueTypesWith checks one program with the restrictions of the
+// compiled lanes on or off (SetCompiledLaneChecks).
+func checkValueTypesWith(t *testing.T, source string, compiledLaneChecks bool) []*diagnostic.Diagnostic {
+	t.Helper()
 	tc := setupTypeChecker(source)
+	tc.SetCompiledLaneChecks(compiledLaneChecks)
 	tc.CheckProgram(parseSyntaxSpec(t, source))
 	var errors []*diagnostic.Diagnostic
 	for _, d := range tc.Diagnostics() {
@@ -238,10 +248,104 @@ func TestEmptyStructsKeepTheirIdentity(t *testing.T) {
 	if len(errors) != 1 || errors[0].Code != CodeTypeMismatch || !strings.Contains(text, "argument 1: expected Idx_Thread, got Idx_Timer") {
 		t.Fatalf("want one mismatch between the two instances, got:\n%s", text)
 	}
+}
 
-	// A layout query has no storage to describe.
-	errors = checkValueTypes(t, "Marker: type = struct { }\nmain: (): i32 = i32_bits_u32(size_of[Marker]())\n")
-	if text := diagnosticTexts(errors); !strings.Contains(text, "Marker has no fields and is not a value type") {
-		t.Fatalf("size_of of a record with no fields: got:\n%s", text)
+// A record literal that is refused keeps its type, so the expression
+// around it is checked as written and the refusal is the only error. A
+// field read of an untyped literal used to leave its expression without a
+// type, and a theorem whose body was that comparison was reported a second
+// time, without a position, for not returning Bool.
+func TestRefusedRecordLiteralIsTheOnlyError(t *testing.T) {
+	const composed = "Point2: type = struct { x: i32, y: i32 }\nPoint3: type = Point2 & { z: i32 }\n"
+	for _, source := range []string{
+		"anon: theorem (x: u8) { { code: 42 }.code == 42 }\n",
+		"main: (): i32 = i32({ a: u8(5) }.a)\n",
+		composed + "main: (): i32 = Point3 { x: 1, y: 2, z: 3 }.z\n",
+		composed + "main: (): i32 = { p := Point3 { x: 1, y: 2, z: 3 }; p.x + p.y + p.z }\n",
+		"Marker: type = struct { }\nmain: (): i32 = { m := Marker { }; 7 }\n",
+	} {
+		errors := checkValueTypes(t, source)
+		if len(errors) != 1 || errors[0].Code != CodeNotValueType {
+			t.Errorf("want %s alone for\n%s\ngot:\n%s", CodeNotValueType, source, diagnosticTexts(errors))
+		}
+	}
+}
+
+// The judgment has two parts (docs/spec/20-types.md section 3.2). What the
+// language rules out is refused whatever the switch says. What has a
+// meaning and no compiled representation is refused while the switch is
+// on, which is the default, and admitted with it off, as the checker
+// admitted it before the restriction existed: that is how the interpreter
+// behind `oak prove` and the REPL runs these programs.
+func TestCompiledLaneChecksAreOneSwitch(t *testing.T) {
+	const shapes = "u8_ab: type = { a, b: u8 }\nAB: type = struct { a: u8, b: u8 }\nBA: type = struct { b: u8, a: u8 }\nsum: (v: u8_ab): u8 = v.a + v.b\n"
+	const composed = "Point2: type = struct { x: u8, y: u8 }\nPoint3: type = Point2 & { z: u8 }\n"
+	const marker = "Marker: type = struct { }\n"
+	compiledLanes := []struct {
+		name, source, code string
+	}{
+		{"struct at a declared shape", shapes + "sums_ab: theorem (x: u8) { sum(AB { a: 40, b: 2 }) == u8(42) }\nsums_ba: theorem (x: u8) { sum(BA { b: 2, a: 40 }) == u8(42) }\n", CodeTypeMismatch},
+		{"declared shape at another", "Meters: type = { v: u8 }\nFeet: type = { v: u8 }\nalt: (m: Meters): u8 = m.v\nfeet: theorem (x: u8) { alt(Feet { v: x }) == x }\n", CodeTypeMismatch},
+		{"struct bound to a declared shape", shapes + "main: (): i32 = { x: AB = AB { a: 1, b: 2 }; v: u8_ab = x; i32(v.a) }\n", CodeTypeMismatch},
+		{"anonymous record literal", "anon: theorem (x: u8) { { code: 42 }.code == 42 }\n", CodeNotValueType},
+		{"anonymous record binding", "anon: theorem (x: u8) {\n  r := { code: x }\n  r.code == x\n}\n", CodeNotValueType},
+		{"anonymous record annotation", "main: (): i32 = { r: { code: i32 } = { code: 200 }; r.code }\n", CodeNotValueType},
+		{"extensible record binding", "S: type = struct { a: u8 }\next: theorem (x: u8) {\n  s: S = S { a: x }\n  e: { r | a: u8 } = s\n  e.a == x\n}\n", CodeNotValueType},
+		{"composed record value", composed + "made: theorem (v: u8) {\n  p: Point3 = Point3 { x: v, y: 2, z: 3 }\n  p.x == v\n}\n", CodeNotValueType},
+		{"composed record construction", composed + "main: (): i32 = i32(Point3 { x: 1, y: 2, z: 3 }.z)\n", CodeNotValueType},
+		{"zero-sized binding", marker + "zero: theorem (x: u8) {\n  m: Marker\n  x == x\n}\n", CodeNotValueType},
+		{"zero-sized parameter and construction", marker + "keep: (m: Marker, x: u8): u8 = x\nmade: theorem (x: u8) { keep(Marker { }, x) == x }\n", CodeNotValueType},
+	}
+	for _, tt := range compiledLanes {
+		t.Run(tt.name, func(t *testing.T) {
+			refused := checkValueTypesWith(t, tt.source, true)
+			if len(refused) == 0 {
+				t.Fatalf("accepted with the compiled-lane checks on:\n%s", tt.source)
+			}
+			for _, d := range refused {
+				if d.Code != tt.code {
+					t.Errorf("with the checks on: want %s alone, got %s: %s", tt.code, d.Code, d.Title)
+				}
+			}
+			if admitted := checkValueTypesWith(t, tt.source, false); len(admitted) != 0 {
+				t.Fatalf("refused with the compiled-lane checks off:\n%s\n%s", tt.source, diagnosticTexts(admitted))
+			}
+		})
+	}
+
+	language := []struct {
+		name, source string
+	}{
+		{"any", "top: theorem (x: u8) {\n  t: any\n  x == x\n}\n"},
+		{"never parameter", "f: (n: never): u32 = 1\n"},
+		{"meet in an annotation", "A: type = struct { x: u8 }\nB: type = struct { y: u8 }\nmain: (): i32 = { v: A & B; 0 }\n"},
+		{"interface", "Reader: interface = fn (self) read() -> u32\nmain: (): i32 = { r: Reader; 0 }\n"},
+		// Nominal identity is the language as well (section 5.1): a struct
+		// position takes its own declaration, and an empty struct is
+		// neither Unit nor another empty struct (docs/spec/40-records.md
+		// section 11).
+		{"declared shape at a struct", shapes + "main: (): i32 = { v: u8_ab = { a: 1, b: 2 }; x: AB = v; i32(x.a) }\n"},
+		{"unit at an empty struct", marker + "g: (): () = {}\nmain: (): i32 = { m: Marker = g(); 0 }\n"},
+		{"one empty struct at another", marker + "Other: type = struct { }\nf: (m: Marker): i32 = 1\nmain: (): i32 = { o: Other; f(o) }\n"},
+	}
+	for _, tt := range language {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, on := range []bool{true, false} {
+				if errors := checkValueTypesWith(t, tt.source, on); len(errors) == 0 {
+					t.Fatalf("accepted with the compiled-lane checks on=%v:\n%s", on, tt.source)
+				}
+			}
+		})
+	}
+
+	// The message for a flow that only the compiled lanes refuse says so.
+	// A mismatch that the language makes does not.
+	text := diagnosticTexts(checkValueTypesWith(t, compiledLanes[2].source, true))
+	if !strings.Contains(text, "no compiled lane converts one to the other") || !strings.Contains(text, "[T: u8_ab]") {
+		t.Fatalf("a flow the compiled lanes refuse is not explained:\n%s", text)
+	}
+	text = diagnosticTexts(checkValueTypesWith(t, language[4].source, true))
+	if strings.Contains(text, "no compiled lane") || !strings.Contains(text, "expected type AB, got u8_ab") {
+		t.Fatalf("a nominal mismatch is explained as a restriction of the compiled lanes:\n%s", text)
 	}
 }

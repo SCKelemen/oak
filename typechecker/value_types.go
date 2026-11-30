@@ -8,14 +8,24 @@ package typechecker
 // argument that the generic declaration puts in one of those positions.
 // This file holds the judgment and the one diagnostic that reports it, and
 // the checker calls it at each of those positions, where the type is
-// written. A type the specification gives no representation is therefore
-// refused before any backend is asked to lay it out: `oak vet` and
-// `oak build` agree on it.
+// written.
 //
-// The same boundary decides which record values flow where
-// (declaredRecordFlowRefused): a value of one declared record type is not a
-// value of another, whatever their fields, because the two are separate
-// representations.
+// The judgment has two parts, and section 3.2 keeps them apart.
+//
+// The first is the language. The specification gives these no
+// representation, so they are refused for every command: any, never
+// outside a result, a meet in an annotation, an interface.
+//
+// The second is a restriction of the compiled lanes. These have a meaning,
+// and the interpreter runs them; no compiled lane represents them yet, and
+// what the language says of them is undecided: an anonymous record value,
+// an extensible record as the type of a binding, a composed record as a
+// value, a zero-sized value, and a record value at a position of another
+// declared record (compiledLanesRefuseFlow; section 5.1 has the open
+// decision). They are refused so that no backend is asked to lay out what
+// it cannot, which is what makes `oak vet` and `oak build` agree. The whole
+// second part is behind one switch, SetCompiledLaneChecks, so that a
+// command that generates no code can run without it.
 
 import (
 	"fmt"
@@ -41,15 +51,36 @@ type valueTypeState struct {
 	// payload (typeParameterHoldsValue).
 	declarations map[string]*ast.ADTType
 	held         map[string][]bool
+	// admitUncompiled turns the restrictions of the compiled lanes off
+	// (SetCompiledLaneChecks). The zero value keeps them on.
+	admitUncompiled bool
+}
+
+// SetCompiledLaneChecks sets whether the checker refuses what has a
+// meaning and no compiled representation yet: the second table of
+// docs/spec/20-types.md section 3.2. It is on unless a caller turns it
+// off. With it off the checker admits those values as the interpreter
+// runs them, and refuses only what the language rules out.
+func (tc *TypeChecker) SetCompiledLaneChecks(on bool) {
+	tc.valueTypes.admitUncompiled = !on
+}
+
+// CompiledLaneChecks reports whether the restrictions of the compiled
+// lanes are on (SetCompiledLaneChecks).
+func (tc *TypeChecker) CompiledLaneChecks() bool {
+	return !tc.valueTypes.admitUncompiled
 }
 
 type valueTypeDefectKind int
 
 const (
+	// The language: refused for every command.
 	defectAny valueTypeDefectKind = iota
 	defectNever
 	defectIntersection
 	defectInterface
+	// The compiled lanes: refused while CompiledLaneChecks is on. Every
+	// one of these is a record, and recordValueTypeDefect reports them.
 	defectAnonymousRecord
 	defectExtensibleRecord
 	defectComposedRecord
@@ -161,12 +192,14 @@ func (tc *TypeChecker) valueTypeDefect(typ Type, admitNever bool) *valueTypeDefe
 	return nil
 }
 
-// recordValueTypeDefect is the record part of the judgment. A declared
-// record with fields is a value type: a struct by its declared layout, a
-// named semantic record by the natural layout it receives when it crosses
-// into runtime. Its fields were checked where the record was declared.
+// recordValueTypeDefect is the record part of the judgment, and all of it
+// is a restriction of the compiled lanes: the interpreter runs every record
+// value. A declared record with fields is a value type on every lane: a
+// struct by its declared layout, a named semantic record by the natural
+// layout it receives when it crosses into runtime. Its fields were checked
+// where the record was declared.
 func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefect {
-	if record == nil {
+	if record == nil || !tc.CompiledLaneChecks() {
 		return nil
 	}
 	if name, composed := tc.valueTypes.composed[record]; composed {
@@ -175,7 +208,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: name,
-			reason:    "it is a record composition, which defines members and selects no representation (docs/spec/40-records.md section 10)",
+			reason:    "it is a record composition, which selects no representation, and no compiled lane stores one (docs/spec/20-types.md section 3.2)",
 			help:      fmt.Sprintf("declare the storage as a struct with those fields, `%s`; a composition is a constraint, [T: %s]", structDeclarationSpelling(name, record), name),
 		}
 	}
@@ -185,7 +218,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: "the extensible record " + shapeSpelling(record),
-			reason:    "an extensible record is a constraint, which only the parameter of a function declaration states (docs/spec/40-records.md section 15)",
+			reason:    "no compiled lane stores an extensible record; it constrains the parameter of a function declaration (docs/spec/20-types.md section 3.2)",
 			help:      "name a declared record, or take the value through a function declared with this parameter type",
 		}
 	}
@@ -198,7 +231,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: "the record shape " + shapeSpelling(record),
-			reason:    "a shape that no declaration names has no layout (docs/spec/40-records.md section 1)",
+			reason:    "no compiled lane lays out a shape that no declaration names (docs/spec/20-types.md section 3.2)",
 			help:      fmt.Sprintf("declare it and use the name, `%s`; to accept any record with these fields, constrain a type parameter with the declared shape", structDeclarationSpelling("Name", record)),
 		}
 	}
@@ -207,7 +240,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			kind:      defectEmptyRecord,
 			whole:     true,
 			component: record.Name,
-			reason:    "it has no fields, and no backend represents a zero-sized value (docs/spec/40-records.md section 11)",
+			reason:    "it has no fields, and no compiled lane represents a zero-sized value (docs/spec/20-types.md section 3.2)",
 			help:      fmt.Sprintf("use %s as a phantom type argument, write () for the unit value, or give the record a field", record.Name),
 		}
 	}
@@ -287,9 +320,14 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", CodeNotValueType, title)
 	}
-	// A type position the checker resolves more than once is reported once.
+	// One written type is reported once: a position the checker resolves
+	// more than once, and a literal that is reported where it is
+	// constructed and is then the type of the binding it initializes.
 	for _, earlier := range tc.Diagnostics() {
-		if earlier.Code == CodeNotValueType && earlier.Range == d.Range && earlier.Title == d.Title {
+		if earlier.Code != CodeNotValueType || earlier.Range != d.Range {
+			continue
+		}
+		if earlier.Title == d.Title || d.Range != (lsp.Range{}) {
 			return
 		}
 	}
@@ -299,11 +337,11 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 
 // requireFieldType is requireValueType for a record's field, with one
 // difference: a field may have a record type that has no fields. Such a
-// field is a zero-sized field, which the layout model places in no bytes
-// (docs/spec/40-records.md section 6), and the record that holds it is a
-// record of one fewer stored member. The interpreter and the prover carry
-// it; the C backend has no placement for it and fails the record closed,
-// as section 6 says of every field it cannot place.
+// field is the zero-sized field of the layout laws (docs/spec/40-records.md
+// section 6). The interpreter and the prover carry a record that has one.
+// No compiled lane places it: the layout model gives the record no layout
+// (a layout builtin over it is OAK-R0303), and the C backend fails the
+// record closed, as section 6 says of every field it cannot place.
 func (tc *TypeChecker) requireFieldType(node ast.Node, subject string, typ Type) bool {
 	defect := tc.valueTypeDefect(typ, false)
 	if defect == nil || (defect.kind == defectEmptyRecord && defect.whole) {
@@ -352,7 +390,8 @@ func (tc *TypeChecker) requireValueTypeArguments(node ast.Node, name string, arg
 // noteComposedRecord remembers that record is what the composition
 // declared as name evaluates to. Composition forms a semantic record and
 // selects no representation (docs/spec/40-records.md section 10), so the
-// record is a constraint and never the type of a value.
+// record is a constraint on every lane, and as the type of a value it has
+// no compiled representation.
 func (tc *TypeChecker) noteComposedRecord(name string, record *RecordType) {
 	if record == nil {
 		return
@@ -482,14 +521,10 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 }
 
 // declaredRecordFlowRefused reports a record value offered to a position
-// of a different declared record type. Each declared record is its own
-// representation, so the flow would need a conversion that the
-// specification does not define (docs/spec/20-types.md sections 5 and 5.1):
-// a record satisfies a shape in a constraint position, where the function
-// is specialized for it, and a value position admits its own type alone.
-// An extensible-record requirement is such a constraint, and a record
-// literal that no declaration names takes the type of its position, so
-// neither is a flow between two declarations.
+// of a different declared record type: two declarations, both closed. An
+// extensible-record requirement is a constraint, and a record literal that
+// no declaration names takes the type of its position, so neither is a
+// flow between two declarations.
 func declaredRecordFlowRefused(valueType, targetType Type) bool {
 	value, valueIsRecord := valueType.(*RecordType)
 	target, targetIsRecord := targetType.(*RecordType)
@@ -499,11 +534,43 @@ func declaredRecordFlowRefused(valueType, targetType Type) bool {
 	return !target.Open && !value.Open && value.Name != "" && target.Name != "" && value.Name != target.Name
 }
 
-// refusedRecordFlowPair finds the two declared records of a diagnostic
-// that reports a refused record flow, in the order the message names them.
-// A struct against a struct is an ordinary nominal mismatch and is not one
-// of these.
-func refusedRecordFlowPair(args []interface{}) (first, second *RecordType, found bool) {
+// compiledLanesRefuseFlow is the restriction of the compiled lanes on
+// record flow. Each declared record is its own representation, and no
+// compiled lane converts one to another or specializes the function that
+// receives it, so while CompiledLaneChecks is on a record value is refused
+// at a position of another declared record. The interpreter runs the flow
+// into a declared shape, and whether the language has it is undecided
+// (docs/spec/20-types.md section 5.1: constraint-only, or implicit
+// specialization). The form every lane runs is the constraint, where the
+// function is specialized for the record. A struct position refuses every
+// other record with the switch off as well: that is the language (section
+// 5.1, nominal identity).
+func (tc *TypeChecker) compiledLanesRefuseFlow(valueType, targetType Type) bool {
+	return tc.CompiledLaneChecks() && declaredRecordFlowRefused(valueType, targetType)
+}
+
+// shapeFlowWithoutRestriction reports whether value would flow to target
+// if the compiled lanes had no restriction: target is a declared shape and
+// value lists exactly its fields at its types, in any order. It is the
+// flow the restriction refuses and the language may come to admit.
+func shapeFlowWithoutRestriction(value, target *RecordType) bool {
+	if target.Struct || len(value.Fields) != len(target.Fields) {
+		return false
+	}
+	for name, required := range target.Fields {
+		actual, present := value.Fields[name]
+		if !present || !latticeAtomIdentical(actual, required) {
+			return false
+		}
+	}
+	return true
+}
+
+// mismatchedRecordPair finds the two declared records of a diagnostic
+// that reports one where the other is required, in the order the message
+// names them. A struct against a struct is an ordinary nominal mismatch
+// and is not one of these.
+func mismatchedRecordPair(args []interface{}) (first, second *RecordType, found bool) {
 	var records []*RecordType
 	for _, arg := range args {
 		if record, isRecord := arg.(*RecordType); isRecord && record != nil {
@@ -519,13 +586,13 @@ func refusedRecordFlowPair(args []interface{}) (first, second *RecordType, found
 	return records[0], records[1], true
 }
 
-// declaredRecordSpellings spells the two records of a refused flow by the
+// declaredRecordSpellings spells the two records of a mismatch by the
 // names of their declarations. A semantic record prints as its shape, which
 // two declarations with the same fields share, and a message that says the
 // two differ must not spell them alike (docs/spec/15-diagnostics.md
 // section 4).
 func declaredRecordSpellings(args []interface{}) []interface{} {
-	first, second, found := refusedRecordFlowPair(args)
+	first, second, found := mismatchedRecordPair(args)
 	if !found {
 		return args
 	}
@@ -539,27 +606,30 @@ func declaredRecordSpellings(args []interface{}) []interface{} {
 	return out
 }
 
-// explainRecordFlow adds, to a diagnostic that reports a refused record
-// flow, what to write instead. A mismatch says what its position expects,
-// naming the position's type before the value's, or what cannot be
-// assigned to it, naming the value first when it reads "cannot assign V
-// to"; a message of another kind that happens to name two records is left
-// as it is.
-func explainRecordFlow(d *diagnostic.Diagnostic, format string, args []interface{}) {
+// explainRecordFlow adds, to a diagnostic that reports a flow the compiled
+// lanes refuse, that it is their restriction and what to write instead. A
+// mismatch says what its position expects, naming the position's type
+// before the value's, or what cannot be assigned to it, naming the value
+// first when it reads "cannot assign V to"; a message of another kind that
+// happens to name two records is left as it is, and so is a mismatch the
+// language makes, such as any record at a struct position.
+func (tc *TypeChecker) explainRecordFlow(d *diagnostic.Diagnostic, format string, args []interface{}) {
+	if !tc.CompiledLaneChecks() {
+		return
+	}
 	if !strings.Contains(format, "expect") && !strings.Contains(format, "cannot assign") {
 		return
 	}
-	target, value, found := refusedRecordFlowPair(args)
+	target, value, found := mismatchedRecordPair(args)
 	if !found {
 		return
 	}
 	if strings.Contains(format, "cannot assign %s to") {
 		target, value = value, target
 	}
-	d.AddNote(fmt.Sprintf("%s and %s are separate declared records: a record value flows only to a position of its own type (docs/spec/20-types.md section 5)", value.Name, target.Name))
-	help := fmt.Sprintf("build the %s from the fields, `%s { ... }`", target.Name, target.Name)
-	if !target.Struct {
-		help += fmt.Sprintf(", or accept every record with those fields through a constraint on a type parameter, [T: %s]", target.Name)
+	if !shapeFlowWithoutRestriction(value, target) {
+		return
 	}
-	d.AddHelp(help)
+	d.AddNote(fmt.Sprintf("%s and %s are separate declared records: no compiled lane converts one to the other, and the flow is refused where code is generated until the language decides it (docs/spec/20-types.md section 5.1)", value.Name, target.Name))
+	d.AddHelp(fmt.Sprintf("build the %s from the fields, `%s { ... }`, or accept every record with those fields through a constraint on a type parameter, [T: %s]", target.Name, target.Name, target.Name))
 }

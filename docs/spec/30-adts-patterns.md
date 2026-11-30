@@ -33,8 +33,9 @@ preserves the variant count and every tag in order — so the tag-guarded
 dispatch laws of `Oak.ADTSemantics` transfer to every instantiation — and
 that payloads are substituted exactly; both models are restated in Oak and decided by `oak prove` (`spec/oak/adts.oak`, `spec/oak/mono.oak`; `125-verification.md` §6.3). Templates themselves are never
 emitted; instantiations whose arguments cannot be named (views, functions)
-fail closed, and an argument a payload stores that is not a value type, an
-anonymous shape for one, is refused by the checker (`20-types.md` §3.2).
+fail closed. An anonymous shape as an argument that a payload stores has
+no compiled representation either, and is refused where code is generated
+(`20-types.md` §3.2).
 The C shape of every emitted union — a
 fixed-width `u32` tag holding the declaration index, then the payload union,
 with its layout asserted at C compile time — is specified in `92-ffi.md`

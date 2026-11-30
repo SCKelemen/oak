@@ -51,6 +51,12 @@ func TestTypesWithoutRepresentationStopBeforeC(t *testing.T) {
 		{"empty struct", "OAK-T0901",
 			"Marker: type = struct { }\nOther: type = struct { }\nf: (m: Marker): i32 = 1\nmain: (): i32 = {\n  o: Other\n  f(o)\n}\n",
 			3, 8, "parameter m of f: Marker is not a value type"},
+		// A layout builtin is the layout model's to answer
+		// (docs/spec/40-records.md section 6b): it has no layout for a
+		// record with no fields, and says so in its own code.
+		{"layout of an empty struct", "OAK-R0303",
+			"Marker: type = struct { }\nmain: (): i32 = i32_bits_u32(size_of[Marker]())\n",
+			2, 45, "record Marker has no fields, and so no layout"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,6 +78,25 @@ func TestTypesWithoutRepresentationStopBeforeC(t *testing.T) {
 			}
 			t.Fatalf("no %s saying %q among:\n%v", tc.code, tc.message, err)
 		})
+	}
+}
+
+// A refused record literal is the only error of its program: the literal
+// keeps its type, so a theorem whose body compares a field of one is not
+// reported a second time for returning nothing.
+func TestRefusedRecordLiteralStopsWithOneDiagnostic(t *testing.T) {
+	for _, source := range []string{
+		"anon: theorem (x: u8) { { code: 42 }.code == 42 }\nmain: (): i32 = 0\n",
+		"Point2: type = struct { x: i32, y: i32 }\nPoint3: type = Point2 & { z: i32 }\nmain: (): i32 = Point3 { x: 1, y: 2, z: 3 }.z\n",
+	} {
+		_, err := New().WithSource("value_types.oak", source).Check().Get()
+		var rejected *DiagnosticError
+		if !errors.As(err, &rejected) {
+			t.Fatalf("want a diagnostic rejection, got %v for\n%s", err, source)
+		}
+		if len(rejected.Diagnostics) != 1 || string(rejected.Diagnostics[0].Code) != "OAK-T0901" {
+			t.Errorf("want OAK-T0901 alone for\n%s\ngot:\n%v", source, err)
+		}
 	}
 }
 

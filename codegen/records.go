@@ -198,8 +198,8 @@ func (cg *CodeGenerator) emitUnsupportedRecordLayout(cName string) {
 }
 
 // emitPhantomRecord stands in the emitted C for a record declared with no
-// fields. Such a record is not a value type: the checker admits it as a
-// phantom type argument and nowhere a value is declared
+// fields. Where code is generated the checker admits such a record as a
+// phantom type argument and refuses every value of it
 // (docs/spec/20-types.md section 3.2, docs/spec/40-records.md section 11).
 // No C object has its type, so there is no struct to emit, and C has no
 // struct without members to emit it as.

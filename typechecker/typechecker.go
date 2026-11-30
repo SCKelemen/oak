@@ -929,7 +929,7 @@ func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{
 			message,
 		)
 	}
-	explainRecordFlow(d, format, args)
+	tc.explainRecordFlow(d, format, args)
 	tc.diagnostics.AddDiagnostic(d)
 }
 
@@ -4656,10 +4656,10 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		// ADT types with a single record variant are also stored as RecordType
 		if recordType, ok := namedType.(*RecordType); ok {
 			// Constructing a record makes a value of its type
-			// (docs/spec/20-types.md section 3.2).
-			if !tc.requireValueType(expr, "record literal "+typeName, recordType, false) {
-				return nil
-			}
+			// (docs/spec/20-types.md section 3.2). The literal keeps that
+			// type after the report, so what reads it is not reported a
+			// second time for having no type.
+			tc.requireValueType(expr, "record literal "+typeName, recordType, false)
 			// Direct record type
 			expectedType = []Type{recordType}
 		}
@@ -4845,10 +4845,12 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		// A record literal that takes no type from its position is a value
-		// of an anonymous shape, and there is no representation to read
-		// the field from (docs/spec/20-types.md section 3.2).
-		if _, literal := expr.Left.(*ast.RecordLiteral); literal && !tc.requireValueType(expr.Left, "record literal", recordType, false) {
-			return nil
+		// of an anonymous shape, which no compiled lane represents
+		// (docs/spec/20-types.md section 3.2). The field keeps its type
+		// after the report, so the expression around it is checked as
+		// written and this is the one error.
+		if _, literal := expr.Left.(*ast.RecordLiteral); literal {
+			tc.requireValueType(expr.Left, "record literal", recordType, false)
 		}
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
@@ -5243,9 +5245,11 @@ func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
 // directional and recursive; Type.Equals is broader and cannot safely decide
 // lattice identity or nested value flow.
 func (tc *TypeChecker) representationPreservingAssignable(valueType, targetType Type) bool {
-	// Two declared records are two representations, whatever their fields
-	// (docs/spec/20-types.md sections 5 and 5.1; value_types.go).
-	if declaredRecordFlowRefused(valueType, targetType) {
+	// Two declared records are two representations, and no compiled lane
+	// converts between them: a restriction of the compiled lanes, until
+	// the language decides the flow (docs/spec/20-types.md section 5.1;
+	// value_types.go).
+	if tc.compiledLanesRefuseFlow(valueType, targetType) {
 		return false
 	}
 	if latticeAtomIdentical(valueType, targetType) {
@@ -5733,8 +5737,9 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 					if recordType != nil {
 						// Composition forms a semantic record and selects no
 						// representation (docs/spec/40-records.md section
-						// 10): the name is a constraint, never the type of a
-						// value (value_types.go).
+						// 10): the name is a constraint on every lane, and
+						// no compiled lane stores a value of it
+						// (value_types.go).
 						tc.noteComposedRecord(stmt.Name.Value, recordType)
 						recordScheme := Generalize(recordType, tc.env)
 						tc.env.Set(stmt.Name.Value, recordScheme)
@@ -5953,8 +5958,8 @@ func (tc *TypeChecker) parseRecordTypeFromLiteral(recordLit *ast.RecordLiteral) 
 	// A declaration with no fields keeps its record type: a named empty
 	// struct is nominally distinct from Unit and from every other empty
 	// struct (docs/spec/40-records.md section 11, docs/spec/20-types.md
-	// section 2), which is what lets it serve as a phantom marker. It is
-	// not a value type (value_types.go), so no backend stores one.
+	// section 2), which is what lets it serve as a phantom marker. No
+	// compiled lane stores a value of it (value_types.go).
 	//
 	// The struct keyword commits the declaration to concrete ordered
 	// representation — and, once named, to nominal identity. A plain
