@@ -460,8 +460,14 @@ WITNESSED: u32 = 4294967293
 
 lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, witness: [*]u32, run_witness: Bool): u32 {
   witness[u32(0)] = u32(0)
-  first: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_MAIN)
-  n: u32 = first == NONE - REASON_QUANT_REACH ? { discharge_quantifier_traps(lw, work_raw, built_raw, sx, budget, order) } | { first }
+  // The data-dependent loops unrolled to 4, 16, then 64 iterations, until
+  // the check proves every loop exited by then (the Go lowering's
+  // theoremUnwindings); past the last, a loop stays outside the lowering
+  // (reason 24).
+  n: u32 = lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(4))
+  n = n == NONE - REASON_UNWIND ? { lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(16)) } | { n }
+  n = n == NONE - REASON_UNWIND ? { lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(64)) } | { n }
+  n = n == NONE - REASON_UNWIND ? { NONE - u32(24) } | { n }
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
@@ -485,14 +491,15 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
 }
 
 // lower_mode_in_oak lowers the syntax table in the given mode
-// (lower.oak LOWER_MAIN, LOWER_REACH, LOWER_DISCHARGED): the problem's
-// word count, NONE minus the reason outside the subset.
-lower_mode_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, mode: u32): u32 {
+// (lower.oak LOWER_MAIN, LOWER_REACH, LOWER_DISCHARGED) with the
+// data-dependent loops unrolled to unwind iterations: the problem's word
+// count, NONE minus the reason outside the subset.
+lower_mode_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, mode: u32, unwind: u32): u32 {
   n: u32 = 0
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    n = lower_theorem(lw, span(&wbuf), span(&bbuf), sx, budget, order, mode)
+    n = lower_theorem(lw, span(&wbuf), span(&bbuf), sx, budget, order, mode, unwind)
     n = n == u32(0) ? { NONE - lower_reason(lw, span(&wbuf)) } | { n }
     released_w: c.Ptr = c.disown(wbuf)
     released_b: c.Ptr = c.disown(bbuf)
@@ -500,20 +507,35 @@ lower_mode_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, bud
   n
 }
 
-// discharge_quantifier_traps decides that no quantifier body of the
-// theorem traps at any assignment of its binders (lower.oak
-// close_quantifier_traps; the Go lowering's dischargeQuantifierTraps):
-// the check is lowered and its diagram built. Proven, the theorem is
-// lowered with every quantifier term standing for its quantifier, in the
-// order asked for; otherwise it stays outside the lowering as a body that
-// may trap was before (reason 55): a trap at an assignment the
-// enumeration reaches would refute it, one past the deciding assignment
-// never runs, and the ordered enumeration is the Go interpreter's.
-discharge_quantifier_traps: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32): u32 {
-  check: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, ORDER_INTERLEAVED, LOWER_REACH)
+// lower_unwound lowers the theorem with its data-dependent loops unrolled
+// to unwind iterations, through the check when the main pass asks for it:
+// the problem's word count, NONE minus REASON_UNWIND when the check does
+// not hold and a loop was unrolled (more iterations may lift it), else
+// NONE minus the reason.
+lower_unwound: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, unwind: u32): u32 {
+  first: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_MAIN, unwind)
+  (first == NONE - REASON_QUANT_REACH || first == NONE - REASON_UNWIND) ? {
+    discharge_obligations(lw, work_raw, built_raw, sx, budget, order, unwind, first == NONE - REASON_UNWIND)
+  } | { first }
+}
+
+// discharge_obligations decides what the main pass left for the check
+// (lower.oak close_quantifier_traps, record_unwound; the Go lowering's
+// dischargeObligations): that no quantifier body traps at any assignment
+// of its binders, and every unrolled loop has exited. The check is
+// lowered and its diagram built. Proven, the theorem is lowered with
+// every quantifier term standing for its quantifier and every unrolled
+// loop for its loop, in the order asked for. Otherwise a theorem with an
+// unrolled loop comes back as REASON_UNWIND for more iterations, and one
+// whose quantifier body may trap stays outside the lowering as such a
+// body was before (reason 55): a trap at an assignment the enumeration
+// reaches would refute it, one past the deciding assignment never runs,
+// and the ordered enumeration is the Go interpreter's.
+discharge_obligations: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, unwind: u32, looping: Bool): u32 {
+  check: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, ORDER_INTERLEAVED, LOWER_REACH, unwind)
   proven: Bool = check < u32(0x80000000) && solve_bounded(lw, built_raw, check, budget) == STATUS_PROVEN
-  proven ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED) } | {
-    check >= u32(0x80000000) ? { check } | { NONE - u32(55) }
+  proven ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED, unwind) } | {
+    check >= u32(0x80000000) ? { check } | { looping ? { NONE - REASON_UNWIND } | { NONE - u32(55) } }
   }
 }
 
