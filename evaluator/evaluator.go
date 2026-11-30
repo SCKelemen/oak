@@ -486,7 +486,7 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 			// The global's value was computed from which NaN an
 			// operation yielded: reading it observes that NaN, in the
 			// reader's record (object.Environment.MarkDerivedGlobal).
-			nans.Observe()
+			nans.ObserveGlobal(node.Value)
 		}
 		return value
 	}
@@ -1174,12 +1174,16 @@ func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
 // Used by the protocol explorer to receive a transition's updated local record
 // without a redundant write-back copy through the span.
 func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
+	return applyNoCopyCapture(fnObj, args, localName, object.Evaluation{})
+}
+
+func applyNoCopyCapture(fnObj object.Object, args []object.Object, localName string, evaluation object.Evaluation) (object.Object, object.Object) {
 	fn, ok := fnObj.(*object.Function)
 	if !ok {
-		return applyFunction(fnObj, args, object.Evaluation{}), nil
+		return applyFunction(fnObj, args, evaluation), nil
 	}
 	if realization, selected := selectRealization(fn); selected {
-		return ApplyNoCopyCapture(realization, args, localName)
+		return applyNoCopyCapture(realization, args, localName, evaluation)
 	}
 	fixed := len(fn.Parameters)
 	if fn.Variadic {
@@ -1188,7 +1192,7 @@ func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
 	}
-	extendedEnv := extendFunctionEnv(fn, args, object.Evaluation{})
+	extendedEnv := extendFunctionEnv(fn, args, evaluation)
 	var result object.Object = NULL
 	for _, stmt := range fn.Body.Statements {
 		result = Eval(stmt, extendedEnv)
