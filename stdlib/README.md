@@ -1620,9 +1620,15 @@ exactly when the keys are non-decreasing along the sequence;
 sort of its sequence: sorted by key, a permutation of the input, equal
 keys in input order; the ring invariant is kept and hooks outside the
 list are untouched; for a list of any length, with only the sentinel's
-`prev` link read; `IntrusiveListSortLoops.lean`); the heap is decided
-on the extraction for every order of up to five elements (not proved for
-every input);
+`prev` link read; `IntrusiveListSortLoops.lean`); the addressable heap is
+proved for every heap array and hook array (`IntrusiveHeap.lean` and the
+three modules after it): push, pop, erase by handle, update and
+decrease-key keep the invariant (size below the array length, slots and
+hooks inverse to each other, heap order) and change the key of the one
+element as stated, pop returns an element with a least key,
+`heap_validate` returns true exactly when the invariant holds,
+`heap_build` gives a heap of exactly the items, and the safe-mode forms
+are total on a heap; the hash set is not proved for every input;
 everything is tested against independent models with `validate` after
 every operation.
 

@@ -1825,6 +1825,44 @@ most; the kernel-decided facts use no axioms.
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
   up to five elements.
+- `Oak/Stdlib/IntrusiveHeap.lean`: the addressable heap. The reads are
+  `K`, `Nd` (key and element of a slot) and `Pn` (the hook of an element,
+  as a number); the invariants are stated over these three functions, so
+  a store is a pointwise update (`upd`, `K_set`, `Nd_set`, `Pn_set`).
+  `Heap slots pos`: the size in the header slot is below the array length,
+  the slots `1..size` and the nonzero hooks are inverse to each other
+  (`Links`), and no slot has a key smaller than its parent's (`Ord`). The
+  abstract value is `val slots pos i`, the key of element `i` or `none`.
+  A sift is proved with a hole (`Hole`: `Linked`, the links with one slot
+  empty and one element in transit, and `HoleOrd`, the order around the
+  hole): `up_loop`/`sift_up_spec` when the children of the hole are not
+  below the key, `down_loop`/`sift_down_spec` when its parent is not above
+  it, with fuel `h < 2 ^ fuel` and `n < h * 2 ^ fuel` for a hole at `h`.
+  `heap_push_spec`, `heap_pop_spec`, `heap_erase_spec`,
+  `heap_update_spec` and `heap_decrease_key_spec` return with fuel 32,
+  keep `Heap` and change `val` at one element; `heap_pop_spec` also
+  states that no key of the heap is below the key of the returned
+  element.
+- `Oak/Stdlib/IntrusiveHeapValidate.lean`: `heap_validate_decides` (sizes
+  that fit `u32`, fuel above their sum: true exactly when `Heap` holds;
+  the validator counts nonzero hooks, and `links_iff_count` shows that the
+  count equals the size exactly when every nonzero hook names its slot),
+  and the multiset form of the operations over `entries` with `List.Perm`
+  (`heap_push_perm`, `heap_pop_perm`, `heap_erase_perm`,
+  `heap_update_perm`, `heap_decrease_key_perm`).
+- `Oak/Stdlib/IntrusiveHeapBuild.lean`: `heap_build_spec` and
+  `heap_build_perm` (an empty heap, distinct items in range, fuel at least
+  their number plus 34). `sift_down_spec` is used with heap order assumed
+  only for parents after the current slot. Keys are read as 0 past the
+  end of `keys`.
+- `Oak/Stdlib/IntrusiveHeapSafe.lean`: `heap_try_push_heap`,
+  `heap_try_pop_heap`, `heap_try_erase_heap`, `heap_try_update_heap` (on a
+  `Heap`, every argument: an error and unchanged arrays, or `Ok` and the
+  normal-mode effect), and kernel-evaluated witnesses that the unchecked
+  preconditions are needed: a larger key in `heap_decrease_key` and a
+  present element in `heap_push` give arrays `heap_validate` rejects;
+  `heap_erase` and `heap_update` of an element that is not in the heap do
+  not return.
 
 ## 7. Next
 

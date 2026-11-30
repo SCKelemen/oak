@@ -378,6 +378,10 @@ import Oak.Stdlib.IntrusiveTreeBuild
 import Oak.Stdlib.IntrusiveTreeBulk
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
+import Oak.Stdlib.IntrusiveHeap
+import Oak.Stdlib.IntrusiveHeapValidate
+import Oak.Stdlib.IntrusiveHeapBuild
+import Oak.Stdlib.IntrusiveHeapSafe
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate
