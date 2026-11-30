@@ -15,7 +15,7 @@ private def l : SatLayout :=
     vars := 5, clause_cap := 2, store_cap := 7,
     level_at := 5, reason_at := 10, phase_at := 15, activity_at := 20,
     heap_at := 25, heap_pos_at := 30, trail_at := 35, lim_at := 40,
-    starts_at := 45, lengths_at := 47, store_at := 49, state_at := 56 }
+    starts_at := 45, lengths_at := 47, store_at := 49, literal_state_at := 56, state_at := 66 }
 
 private def before : Array UInt32 :=
   #[2,2,1,2,0,                     -- assignments of variables 0 through 4
@@ -29,6 +29,7 @@ private def before : Array UInt32 :=
     1,2,3,4,0,                     -- decision boundaries
     0,2, 2,2,                      -- starts, lengths
     0,3,2,4,0,0,0,                 -- clauses [¬x0,x1] and [¬x1,¬x2]
+    2,1,2,1,1,2,2,1,0,0,             -- signed cache pairs for the five variables
     0,0,0,4,1,3,0,0,0,0,           -- count, qhead, current level
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0] -- heap length at +34
 
@@ -36,8 +37,9 @@ private def after : Array UInt32 := Id.run do
   -- x3 was absent, so it moves ahead of x4; x2 already had a heap position.
   let a := (((before.setIfInBounds 25 3).setIfInBounds 27 4).setIfInBounds 33 1).setIfInBounds 34 3
   let a := (((a.setIfInBounds 3 0).setIfInBounds 18 1).setIfInBounds 2 0).setIfInBounds 17 0
-  let a := (a.setIfInBounds 12 SAT_NONE).setIfInBounds 90 3
-  return ((a.setIfInBounds 59 2).setIfInBounds 60 2).setIfInBounds 61 1
+  let a := (((a.setIfInBounds 60 0).setIfInBounds 61 0).setIfInBounds 62 0).setIfInBounds 63 0
+  let a := (a.setIfInBounds 12 SAT_NONE).setIfInBounds 100 3
+  return ((a.setIfInBounds 69 2).setIfInBounds 70 2).setIfInBounds 71 1
 
 private theorem four {p : Nat → Prop} (z : p 0) (one : p 1) (two : p 2) (three : p 3) (i : Nat) (hi : i < 4) : p i := by
   have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
@@ -71,11 +73,24 @@ example : sat_backtrack l before 3 0 = some ((), before) := by decide +kernel
 example : sat_backtrack l before 4 0 = some ((), before) := by decide +kernel
 example : sat_backtrack l before 1 1 = none := by decide +kernel
 
+-- Neither a popped literal nor its complement may retain its previous lookup.
+example : sat_backtrack l before 1 6 ≠ some ((),after.setIfInBounds 60 1) ∧
+    sat_backtrack l before 1 6 ≠ some ((),after.setIfInBounds 63 1) := by decide +kernel
+
 -- Dropping no entries while lowering the level still resets qhead to the limit.
 private def emptyCut := before.setIfInBounds 42 4
-example : sat_backtrack l emptyCut 2 1 = some ((), (emptyCut.setIfInBounds 60 4).setIfInBounds 61 2) := by decide +kernel
+example : sat_backtrack l emptyCut 2 1 = some ((), (emptyCut.setIfInBounds 70 4).setIfInBounds 71 2) := by decide +kernel
 
 private theorem rollback : Backtracked l before after 1 := active ready (by decide +kernel) run
+
+private theorem initial_lookup : SignedLookup.Coherent l before := by
+  have checked : ∀ q : Fin 10, SignedLookup.read l before q.val.toUInt32 =
+      SignedLookup.encode (value l before (SATEnqueue.varIndex q.val.toUInt32)) q.val.toUInt32 := by decide +kernel
+  intro p hp
+  change p.toNat/2<5 at hp
+  simpa only [UInt32.ofNat_toNat,value] using checked ⟨p.toNat,by omega⟩
+
+example : SignedLookup.Coherent l after := signed_lookup ready initial_lookup run
 
 example : SATEnqueue.trail l after = [1,3] := trail_prefix ready rollback
 
@@ -97,13 +112,14 @@ example : TrailCovers l after := trail_covers ready rollback covered
 private def fullHeap : Array UInt32 := Id.run do
   let a := ((((before.setIfInBounds 25 3).setIfInBounds 26 4).setIfInBounds 27 2).setIfInBounds 28 0).setIfInBounds 29 1
   let a := (((a.setIfInBounds 30 4).setIfInBounds 31 5).setIfInBounds 32 3).setIfInBounds 33 1
-  return (a.setIfInBounds 34 2).setIfInBounds 90 5
+  return (a.setIfInBounds 34 2).setIfInBounds 100 5
 
 example : needed l fullHeap 2 2 = 0 ∧ (heapCount l fullHeap).toNat = 5 := by decide +kernel
 example : sat_backtrack l fullHeap 1 3 = some ((), Id.run do
     let a := (((fullHeap.setIfInBounds 3 0).setIfInBounds 18 1).setIfInBounds 2 0).setIfInBounds 17 0
-    let a := (a.setIfInBounds 12 SAT_NONE).setIfInBounds 59 2
-    return (a.setIfInBounds 60 2).setIfInBounds 61 1) := by decide +kernel
+    let a := (((a.setIfInBounds 60 0).setIfInBounds 61 0).setIfInBounds 62 0).setIfInBounds 63 0
+    let a := (a.setIfInBounds 12 SAT_NONE).setIfInBounds 69 2
+    return (a.setIfInBounds 70 2).setIfInBounds 71 1) := by decide +kernel
 
 private theorem ordered : ReasonsOrdered l before := by
   apply four <;> dsimp only
@@ -133,7 +149,7 @@ private theorem ordered : ReasonsOrdered l before := by
 example : ReasonsOrdered l after := reasons_ordered ready rollback ordered
 
 run_cmd do
-  for name in [``Backtrack.insert, ``insert_total, ``inactive, ``active, ``completes, ``trail_prefix, ``trail_covers, ``retained_variable, ``reasons_ordered] do
+  for name in [``Backtrack.insert, ``insert_total, ``inactive, ``active, ``completes, ``trail_prefix, ``trail_covers, ``retained_variable, ``signed_lookup, ``reasons_ordered] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

@@ -45,7 +45,7 @@ jobs:
         run: |
           lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATBlockedWatchList Oak.SATFirstWatchMiss Oak.SATWatchReplacement Oak.SATActivePropagation Oak.SATPropagationTrail Oak.SATWatchCache Oak.SATRecordCopy Oak.SATHeap
           lake build Oak.SATBacktrack Oak.SATBacktrackLayout Oak.SATReasonRemap Oak.SATHeapDown Oak.SATHeapRebuild Oak.SATReduceLocks Oak.SATCompaction Oak.SATDeleteTrace
-          lake build Oak.SATLoadedReduction Oak.SATRawModels Oak.SATInsertAssignments
+          lake build Oak.SATLoadedReduction Oak.SATRawModels Oak.SATInsertAssignments Oak.SATSignedElimination Oak.SATSignedFixture
           lake env lean CheckSATReasonRemap.lean
           lake env lean CheckSATBacktrackLayout.lean
           lake env lean CheckSATBacktrack.lean
@@ -76,6 +76,7 @@ jobs:
           lake env lean CheckSATWatchRebuild.lean
           lake env lean CheckSATWatchLoad.lean
           lake env lean CheckSATLoadInitialization.lean
+          lake env lean CheckSATSignedLoader.lean
           lake env lean CheckSATWatchTraversal.lean
           lake env lean CheckSATLoadedPropagation.lean
           lake env lean CheckSATReductionHandoff.lean
@@ -91,7 +92,7 @@ jobs:
       - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack)' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack|ProbingReusedWorkspace)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance

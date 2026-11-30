@@ -298,9 +298,9 @@ set_option maxHeartbeats 8000000 in
 /-- `sort_span_budget_u32.loop1` keeps `Ord` and `Disj` while working and
 returns a sorted array. The bounds hypotheses are those of `span_loop_perm`. -/
 theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a b limit : UInt32)
-    (balanced partitioned working : Bool) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool),
-    sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel =
-      some (ys, stack', d', a', b', l', bl', pt', w') →
+    (balanced partitioned working : Bool) (hints : UInt64) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool) (hints' : UInt64),
+    sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working hints fuel =
+      some (ys, stack', d', a', b', l', bl', pt', w', hints') →
     items.size < 2 ^ 32 → stack.size = 87 → depth.toNat ≤ 29 →
     a.toNat ≤ b.toNat → b.toNat ≤ items.size → (b.toNat - a.toNat) * 2 ^ depth.toNat ≤ items.size →
     StackInv stack depth.toNat items.size →
@@ -309,10 +309,10 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
     SortedPrefix ys ys.size := by
   induction fuel with
   | zero =>
-    intro items stack depth a b limit balanced partitioned working ys stack' d' a' b' l' bl' pt' w' h
+    intro items stack depth a b limit balanced partitioned working hints ys stack' d' a' b' l' bl' pt' w' hints' h
     simp [sort_span_budget_u32.loop1] at h
   | succ fuel ih =>
-    intro items stack depth a b limit balanced partitioned working ys stack' d' a' b' l' bl' pt' w' h hsmall hs hd hab hb hlen hinv hw1 hw0
+    intro items stack depth a b limit balanced partitioned working hints ys stack' d' a' b' l' bl' pt' w' hints' h hsmall hs hd hab hb hlen hinv hw1 hw0
     unfold sort_span_budget_u32.loop1 at h
     cases working with
     | false =>
@@ -322,8 +322,8 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
     | true =>
       obtain ⟨hord, hdisj⟩ := hw1 rfl
       simp only [↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨⟨items2, stack2, depth2, a2, b2, limit2, bal2, part2, done2⟩, hbody,
-        ⟨depth3, a3, b3, limit3, bal3, part3, w3⟩, hpop, hrec⟩ := h
+      obtain ⟨⟨items2, stack2, depth2, a2, b2, limit2, bal2, part2, hints2, done2⟩, hbody,
+        ⟨depth3, a3, b3, limit3, bal3, part3, w3, hints3⟩, hpop, hrec⟩ := h
       simp only at hpop hrec
       have hlenNat : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
       -- Step 1: the body keeps the invariant on (items2, stack2, depth2, a2, b2).
@@ -337,7 +337,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
           simp only [Option.bind_eq_some_iff] at hbody
           obtain ⟨items', ⟨⟨u, short'⟩, hins, hwb⟩, hbody⟩ := hbody
           simp only [Option.some.injEq, Prod.mk.injEq] at hwb hbody
-          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbody
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbody
           have hshort := insertion_perm _ fuel short' hins (by rw [Array.size_extract]; omega)
           have hssz : short'.size = b.toNat - a.toNat := by rw [hshort.size_eq, Array.size_extract]; omega
           have hsorted := insertion_sorted_partial _ fuel short' hins (by rw [Array.size_extract]; omega)
@@ -350,11 +350,11 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
         · split at hbody
           · -- heap sort of the window
             simp only [Option.bind_eq_some_iff] at hbody
-            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, done4⟩,
+            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, hints4, done4⟩,
               ⟨items', ⟨⟨u, short'⟩, hheap, hwb⟩, hmid⟩, hfin⟩ := hbody
             simp only [Option.some.injEq, Prod.mk.injEq] at hwb hmid hfin
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmid
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmid
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
             have hshort := heap_perm _ fuel short' hheap (by rw [Array.size_extract]; omega)
             have hssz : short'.size = b.toNat - a.toNat := by rw [hshort.size_eq, Array.size_extract]; omega
             have hsorted := heap_sorted_partial _ fuel short' hheap (by rw [Array.size_extract]; omega)
@@ -373,18 +373,18 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
               simp at h1
               omega
             simp only [Option.bind_eq_some_iff] at hbody
-            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, done4⟩,
+            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, hints4, done4⟩,
               ⟨⟨items5, limit5⟩, hbreak, ⟨chosen, items6⟩, hchoose, ⟨items7, pivot7, hint7⟩, hrev,
                 ⟨items8, done8, handled8⟩, hpi, ⟨items9, a9, handled9⟩, hpe,
-                ⟨items10, stack10, depth10, a10, b10, bal10, part10⟩, hpt, hlast⟩, hfin⟩ := hbody
+                ⟨items10, stack10, depth10, a10, b10, bal10, part10, hints10⟩, hpt, hlast⟩, hfin⟩ := hbody
             simp only at hchoose
             simp only at hrev
             simp only at hpi
             simp only at hpe
-            simp only at hpt
+            simp only [sort_push_hints, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at hpt
             simp only [Option.some.injEq, Prod.mk.injEq] at hlast hfin
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hlast
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hlast
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
             -- (a) pattern breaking
             have hw5 : WinPerm a.toNat b.toNat items items5 := by
               split at hbreak
@@ -500,7 +500,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                 simp only [Option.bind_eq_some_iff] at hpt
                 obtain ⟨⟨sp, items10'⟩, hpart, ⟨na, nb, nbal, pa, pb⟩, hsides, hpt⟩ := hpt
                 simp only [Option.some.injEq, Prod.mk.injEq] at hpt
-                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
+                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
                 obtain ⟨hw10, hmid_a, hmid_b, hle10, hmidv, hge10⟩ :=
                   partition_post items8 a b pivot7 fuel sp items10' hpart (by rw [hsize8]; omega) (by omega)
                     (by rw [hsize8]; exact hb) hpiv7_a hpiv7_b
@@ -589,7 +589,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                   revert hnh
                   cases handled9 <;> simp
                 simp only [Option.some.injEq, Prod.mk.injEq] at hpt
-                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
+                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
                 refine ⟨hsize9, hs, hd, ha9b, hb, Nat.le_trans (Nat.mul_le_mul_right _ (by omega)) hlen, hinv, ?_, ?_⟩
                 · intro hd8
                   rcases hh9t hh9 with ⟨-, hi9, ha9⟩ | ⟨hh8f, -, -⟩
@@ -619,7 +619,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
             have hz' : depth2 = 0 := beq_iff_eq.mp hz
             subst hz'
             simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hpop
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
             obtain ⟨hord2, -⟩ := hdone2 hdone
             have h0 : (0 : UInt32).toNat = 0 := rfl
             rw [h0] at hord2
@@ -631,7 +631,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
               intro hz
               exact h0 (UInt32.toNat_inj.mp hz)
             simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hpop
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
             have hd1 : (depth2 - 1).toNat = depth2.toNat - 1 := uint32_toNat_sub_one depth2 hpos
             obtain ⟨hi0, hi1, -⟩ := stack_index_toNat (depth2 - 1) (by rw [hd1]; omega)
             obtain ⟨hk1, hk2, hk3⟩ := hinv2 (depth2.toNat - 1) (by omega)
@@ -644,10 +644,10 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
         · rename_i hnd
           have hnd' : done2 = false := Bool.eq_false_iff.mpr hnd
           simp only [Option.some.injEq, Prod.mk.injEq] at hpop
-          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
           exact ⟨hd2, hab2, hb2, hlen2, hinv2, fun _ => hndone2 hnd', fun hf => Bool.noConfusion hf⟩
       obtain ⟨hd3, hab3, hb3, hlen3, hinv3, hw3t, hw3f⟩ := hpop'
-      exact ih items2 stack2 depth3 a3 b3 limit3 bal3 part3 w3 ys stack' d' a' b' l' bl' pt' w' hrec
+      exact ih items2 stack2 depth3 a3 b3 limit3 bal3 part3 w3 hints3 ys stack' d' a' b' l' bl' pt' w' hints' hrec
         (by rw [hsize2]; exact hsmall) hs2 hd3 hab3 (by rw [hsize2]; exact hb3) (by rw [hsize2]; exact hlen3)
         (by rw [hsize2]; exact hinv3) hw3t hw3f
 
@@ -672,12 +672,12 @@ theorem sort_span_budget_sorted (xs : Array UInt32) (limit : UInt32) (fuel : Nat
     subst hz
     exact insertion_sorted_partial xs fuel zs hins (by omega)
   · simp only [Option.bind_eq_some_iff] at hbranch
-    obtain ⟨⟨zs, stack', d', a', b', l', bl', pt', w'⟩, hloop, hz⟩ := hbranch
+    obtain ⟨⟨zs, stack', d', a', b', l', bl', pt', w', hints'⟩, hloop, hz⟩ := hbranch
     simp only [Option.some.injEq] at hz
     subst hz
     have h0 : (0 : UInt32).toNat = 0 := rfl
-    refine span_loop_sorted fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true
-      zs stack' d' a' b' l' bl' pt' w' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
+    refine span_loop_sorted fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true 0
+      zs stack' d' a' b' l' bl' pt' w' hints' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
       (Nat.le_of_eq hn) (by rw [hn]; simp) (fun k hk => absurd hk (Nat.not_lt_zero k)) (fun _ => ⟨?_, ?_⟩)
       (fun hf => Bool.noConfusion hf)
     · rw [h0, hn]

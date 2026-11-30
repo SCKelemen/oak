@@ -1,0 +1,119 @@
+{
+  "platform": "Apple M5 Max, darwin/arm64, macOS 26.6 (25G72), shared host, Go 1.27.3",
+  "compiler": {
+    "revision": "ba3fba5f3e4333df8eb616ff6c588483cfae2bdd",
+    "sha256": "086abc13ca6e6386cdf70b49a3dc1946b661b5b9afebd57896c775ba2102d333"
+  },
+  "variants": [
+    {
+      "name": "baseline",
+      "solver_revision": "3d7d507aa386a49c920739030cb1154ab1fb5ef7",
+      "binary_sha256": "ac8c0b3c8bb82403291d92339274ed92b591a7b5c962847eeab0448e6f76860a"
+    },
+    {
+      "name": "BDD offset",
+      "solver_revision": "ba3fba5f3e4333df8eb616ff6c588483cfae2bdd",
+      "binary_sha256": "5bee7dca8ecb68c186be4c4e4d4bd39300d268f3b6ab56aa04891011d8649c5e"
+    },
+    {
+      "name": "BDD offset and signed SAT cache",
+      "solver_revision": "4bb7112b77430d73c926411b0fea7f74cccba9f3",
+      "binary_sha256": "060f93043377e50df108f22291c576f24c400c5ec47139093d2c44516bb3cc53"
+    }
+  ],
+  "build": "For each solver revision, stage prove/solver/*.oak and *.oakasm and use hosted/main.oak as main.oak with module oak.prove.solver, Oak 0.1.0. Use the same compiler, oak build --native with OAKCACHE=off OAKPROOFCACHE=off OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume.",
+  "sources": "From spec/oak/lattice.oak retain every line except the one-line theorem declarations for other laws. Use OAK_SOLVER_MODE=prove OAK_PROVE_CASES=65536 and OAK_PROVE_FILE set to the selected source. Each timed binary must print the same public verdict and certificate statistics as oak prove --solver self --cross go on that input. Each process starts from source; no cached verdict is timed.",
+  "design": "Three-way randomized blocks, seed 573821. For each law, all six permutations occur three times. Randomize law order each round. Warm up each binary before sampling. Pair changes within the same block and report their median.",
+  "units": "CPU is child user plus system time. CPU and monotonic wall observations are in microseconds. Negative changes indicate lower time.",
+  "columns": [
+    "order (variant indices)",
+    "baseline CPU",
+    "baseline wall",
+    "BDD CPU",
+    "BDD wall",
+    "combined CPU",
+    "combined wall"
+  ],
+  "cases": {
+    "is_subtype_sound": {
+      "source_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "changes": {
+        "0_to_1": {
+          "median_cpu_change_pct": -1.7,
+          "median_wall_change_pct": 0.09,
+          "lower_cpu_pairs": 13
+        },
+        "1_to_2": {
+          "median_cpu_change_pct": -0.68,
+          "median_wall_change_pct": -1.12,
+          "lower_cpu_pairs": 10
+        },
+        "0_to_2": {
+          "median_cpu_change_pct": -2.89,
+          "median_wall_change_pct": -3.54,
+          "lower_cpu_pairs": 16
+        }
+      },
+      "observations": [
+        ["102", 619210, 689715, 634733, 770418, 605452, 870110],
+        ["102", 616606, 704770, 584845, 650402, 605160, 656576],
+        ["210", 587641, 635569, 590439, 655805, 584579, 626312],
+        ["120", 656330, 871276, 587065, 625373, 613423, 686390],
+        ["021", 596351, 635650, 588584, 718154, 603626, 702643],
+        ["021", 648632, 864430, 599994, 698638, 641379, 1000638],
+        ["210", 665461, 1053775, 626265, 797822, 649043, 979300],
+        ["120", 629547, 685899, 596315, 686905, 602309, 726247],
+        ["012", 686332, 1103388, 667355, 1274423, 651767, 850418],
+        ["201", 656677, 921359, 659258, 1244594, 644657, 973955],
+        ["021", 588335, 617559, 581439, 617764, 558323, 584999],
+        ["120", 604210, 645342, 606037, 668768, 580864, 612685],
+        ["102", 575053, 605868, 583659, 620996, 556036, 588800],
+        ["201", 594965, 649797, 584071, 633584, 543361, 576455],
+        ["201", 583888, 613486, 555406, 583992, 562268, 587372],
+        ["012", 560012, 594269, 550583, 579918, 565244, 594613],
+        ["012", 563434, 581915, 555622, 580327, 553602, 579859],
+        ["210", 618054, 690506, 607444, 740918, 558308, 585434]
+      ]
+    },
+    "is_subtype_complete": {
+      "source_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "changes": {
+        "0_to_1": {
+          "median_cpu_change_pct": -3.55,
+          "median_wall_change_pct": -5.52,
+          "lower_cpu_pairs": 14
+        },
+        "1_to_2": {
+          "median_cpu_change_pct": 0.78,
+          "median_wall_change_pct": 2.83,
+          "lower_cpu_pairs": 6
+        },
+        "0_to_2": {
+          "median_cpu_change_pct": -2.46,
+          "median_wall_change_pct": -3.69,
+          "lower_cpu_pairs": 14
+        }
+      },
+      "observations": [
+        ["120", 1208833, 1342175, 1245301, 1527124, 1207612, 1371422],
+        ["210", 1278206, 1770102, 1178571, 1311713, 1183958, 1295487],
+        ["021", 1251556, 1605067, 1205042, 1413757, 1229614, 1650875],
+        ["012", 1229124, 1504778, 1212784, 1386260, 1229645, 1505275],
+        ["201", 1253243, 1617993, 1296233, 1826979, 1261443, 1879546],
+        ["012", 1267021, 1622483, 1224206, 1570129, 1167598, 1401840],
+        ["102", 1289576, 1869138, 1221607, 1547683, 1231739, 1498808],
+        ["102", 1177123, 1270571, 1194438, 1288508, 1264032, 2065976],
+        ["201", 1314269, 2100595, 1240327, 1954362, 1281127, 1788716],
+        ["210", 1294712, 1744162, 1216112, 1348692, 1212043, 1464422],
+        ["201", 1284403, 1923331, 1217013, 1533985, 1252118, 1664726],
+        ["120", 1180591, 1270081, 1189422, 1441430, 1198203, 1350786],
+        ["120", 1155136, 1215231, 1128384, 1190871, 1133446, 1223899],
+        ["021", 1175004, 1228605, 1126719, 1178408, 1161296, 1264433],
+        ["021", 1194393, 1312457, 1123307, 1176260, 1148996, 1227863],
+        ["102", 1169434, 1225081, 1142382, 1254798, 1141190, 1181320],
+        ["210", 1156053, 1212069, 1073675, 1101317, 1111430, 1154657],
+        ["012", 1146736, 1202124, 1118421, 1166850, 1111880, 1156310]
+      ]
+    }
+  }
+}

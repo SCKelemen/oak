@@ -1,5 +1,8 @@
 import Oak.SATPropagationTrail
+import Oak.SATSignedFixture
 import Lean
+
+set_option maxRecDepth 8192
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchVisit
 open Oak.SATPropagation.WatchVisit.Semantics Oak.SATPropagation.WatchSearch
@@ -11,7 +14,7 @@ private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 4, clause_cap := 3, store_cap := 9, level_at := 5, reason_at := 10, trail_at := 15,
     starts_at := 20, lengths_at := 23, store_at := 26, watch_head_at := 35, watch_next_at := 45,
-    watch_block_at := 51, learnt_at := 57, remap_at := 57, state_at := 60 }
+    watch_block_at := 51, learnt_at := 57, literal_state_at := 57, remap_at := 65, state_at := 68 }
 
 /-- Node 0 hits. Node 2 moves from the middle of [0,2,4] to the empty list
 for literal 7. Node 4 is another hit and must still be visited. -/
@@ -23,7 +26,8 @@ private def input : Array UInt32 :=
     0,3, 0,4,2,7, 0,5,2,                      -- middle clause is [¬x0,¬x2,¬x1,x3]
     0,SAT_NONE,SAT_NONE,1,3,5,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
     2,SAT_NONE,4,SAT_NONE,SAT_NONE,SAT_NONE,   -- next links
-    3,0,4,0,5,0, 2,3,2,                       -- blockers and cursors
+    3,0,4,0,5,0,                               -- blockers
+    2,1,2,1,2,1,0,0, 2,3,2,                   -- signed literals and cursors
     3,0,0,3,1,0,0,0,0,0,                      -- three live clauses
     0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,4294967294,4294967293,1,0]
@@ -41,7 +45,7 @@ private theorem reached : FirstWatchMiss.Reached l s true [0] 2 w := by
     have eq := List.mem_singleton.mp hn; subst n; unfold BlockedWatchList.Hit; decide +kernel
   · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals first | (unfold Fits; decide +kernel) | (intro; unfold Fits; decide +kernel)
-  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_, SignedLookup.of_checks (by decide +kernel)⟩
     intro i hi
     have bound : i.toNat < 4 := UInt32.lt_iff_toNat_lt.mp hi
     have split : i.toNat = 0 ∨ i.toNat = 1 ∨ i.toNat = 2 ∨ i.toNat = 3 := by omega
@@ -56,7 +60,7 @@ private def moved : Array UInt32 := Id.run do
   let m := ((input.setIfInBounds 31 0).setIfInBounds 28 7).setIfInBounds 54 7
   return ((m.setIfInBounds 45 4).setIfInBounds 47 SAT_NONE).setIfInBounds 42 2
 
-private def after := moved.setIfInBounds 58 2
+private def after := moved.setIfInBounds 66 2
 
 -- The first attempt succeeds with less fuel than a complete two-slot circuit.
 private theorem scan : sat_propagate.loop3 l input 0 0 2 4 false 0 2 4 2 3 2 = some (moved,true,1,2) := by
@@ -79,12 +83,12 @@ example : sat_propagate.loop2 l after SAT_NONE 0 4294967294 true 0 0
     (after.getD 47 0) 2 = some (after, SAT_NONE, 0, 4294967294, 0, SAT_NONE) := by decide +kernel
 
 -- When x3 is false as well, neither suffix literal is available.
-private def unavailable := input.setIfInBounds 3 1
+private def unavailable := SignedLookup.fixture l (input.setIfInBounds 3 1)
 example : sat_propagate.loop3 l unavailable 0 0 2 4 false 0 2 4 2 3 3 =
     some (unavailable,false,0,3) := by decide +kernel
 
-private theorem physicalDB : ActiveDB.Layout l input :=
-  ⟨layout,by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel⟩
+private theorem physicalDB : ActiveDB.Layout l input := by
+  refine ⟨layout, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 private theorem three {c : UInt32} (hc : c.toNat < 3) : c = 0 ∨ c = 1 ∨ c = 2 := by
   have cases : c.toNat = 0 ∨ c.toNat = 1 ∨ c.toNat = 2 := by omega
@@ -113,7 +117,7 @@ private theorem siblingReached : FirstWatchMiss.Reached l nextState true [] 3 si
   · refine ⟨by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals first | (unfold Fits; decide +kernel) | (intro; unfold Fits; decide +kernel)
   · unfold readWatch sibling; rw [Watch.mk.injEq]; decide +kernel
-  · refine ⟨by decide +kernel,by decide +kernel,by decide +kernel,?_⟩
+  · refine ⟨by decide +kernel,by decide +kernel,by decide +kernel,?_,SignedLookup.of_checks (by decide +kernel)⟩
     intro i hi
     have bound : i.toNat < 4 := UInt32.lt_iff_toNat_lt.mp hi
     by_cases last : i.toNat = 3
@@ -123,7 +127,9 @@ private theorem siblingReached : FirstWatchMiss.Reached l nextState true [] 3 si
 private theorem closed : FirstWatchMiss.NoMove l after 4 SAT_NONE 3 sibling 3 :=
   ⟨after,0,2,by decide +kernel⟩
 private theorem room : SATEnqueue.Ready l after 7 := by constructor <;> decide +kernel
-private def enqueued := (((after.setIfInBounds 3 2).setIfInBounds 13 1).setIfInBounds 18 7).setIfInBounds 63 4
+private def enqueued :=
+  let assigned := ((after.setIfInBounds 3 2).setIfInBounds 64 1).setIfInBounds 63 2
+  ((assigned.setIfInBounds 13 1).setIfInBounds 18 7).setIfInBounds 71 4
 private theorem runEnqueue : sat_enqueue l after 7 1 3 = some ((),enqueued) := by decide +kernel
 
 private theorem twoSteps : ActiveDB.Steps l input enqueued :=
@@ -147,7 +153,6 @@ private theorem storage : PropagationTrail.Storage l input.size := by
 -- The two observed visits carry each older reason through to a full trail.
 example : PropagationTrail.Coherent l enqueued := (coherent.steps physicalDB storage database twoSteps).1
 
-set_option maxRecDepth 4096 in
 example : ∃ out, sat_enqueue l after 7 1 3 = some ((),out) ∧ PropagationTrail.Coherent l out := by
   have move : ActiveDB.Steps l input after := .snoc .nil (.replacement reached (by decide +kernel) scan)
   obtain ⟨h,sz⟩ := coherent.steps physicalDB storage database move
@@ -157,7 +162,6 @@ example : ∃ out, sat_enqueue l after 7 1 3 = some ((),out) ∧ PropagationTrai
   obtain ⟨out,ran,ok,_,_⟩ := PropagationTrail.unit_visit siblingReached physical st db h live closed rfl
   exact ⟨out,ran,ok⟩
 
-set_option maxRecDepth 4096 in
 example : PropagationTrail.Coherent l (Queue.publish l ⟨enqueued,SAT_NONE,4,2,4294967295⟩) := by
   obtain ⟨h,sz⟩ := coherent.steps physicalDB storage database twoSteps
   have st : PropagationTrail.Storage l enqueued.size := by rw [sz]; exact storage
@@ -186,7 +190,7 @@ example : sat_propagate l input 10 = some (SAT_NONE,Queue.publish l ⟨enqueued,
 -- succeeds and the watched clause still has exactly its original literals.
 private def aliasBefore := (input.setIfInBounds 22 5).setIfInBounds 25 1
 private def aliasMoved := (moved.setIfInBounds 22 5).setIfInBounds 25 1
-private def aliasAfter := aliasMoved.setIfInBounds 58 2
+private def aliasAfter := aliasMoved.setIfInBounds 66 2
 
 example : sat_propagate.loop3 l aliasBefore 0 0 2 4 false 0 2 4 2 3 2 =
     some (aliasMoved,true,1,2) := by decide +kernel
@@ -210,8 +214,8 @@ example : ActiveDB.Models l aliasBefore (fun _ => true) ∧ ¬ ActiveDB.Models l
 
 -- A descriptor can still fit in the tables after its clause has left the
 -- active prefix. Using such a reason here would remove a satisfying completion.
-private def inactive := after.setIfInBounds 60 1
-private def inactiveOut := enqueued.setIfInBounds 60 1
+private def inactive := after.setIfInBounds 68 1
+private def inactiveOut := enqueued.setIfInBounds 68 1
 private def threeTrue (v : Nat) := decide (v < 3)
 
 example : sat_propagate.loop3 l inactive 4 SAT_NONE 3 SAT_NONE false 1 2 4 2 2 3 =

@@ -54,6 +54,10 @@ main: (): i32 = 0
 		{"grpc.send forbids Host.Write", `import("net/grpc")`, "s: grpc.Stream", "Host.Write", `grpc.send(s, str_bytes("hi"))`},
 		{"http.listen_tls forbids Memory.Allocate", `import("net/http")`, "", "Memory.Allocate", `http.listen_tls("127.0.0.1:0", "c.pem", "k.pem")`},
 		{"http.listen_tls forbids Host.Read", `import("net/http")`, "", "Host.Read", `http.listen_tls("127.0.0.1:0", "c.pem", "k.pem")`},
+		{"httptest.request forbids Memory.Allocate", `import("net/http/httptest")`, "", "Memory.Allocate", `httptest.request("GET", "/", str_bytes(""))`},
+		{"httptest.request forbids Host.Write", `import("net/http/httptest")`, "", "Host.Write", `httptest.request("GET", "/", str_bytes(""))`},
+		{"grpctest.stream forbids Memory.Allocate", `import("net/grpc/grpctest")`, "", "Memory.Allocate", `grpctest.stream("/svc/m")`},
+		{"grpctest.stream forbids Host.Write", `import("net/grpc/grpctest")`, "", "Host.Write", `grpctest.stream("/svc/m")`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
