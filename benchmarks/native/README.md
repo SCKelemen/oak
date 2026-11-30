@@ -33,6 +33,25 @@ GOMAXPROCS=4 go test . -run '^$' -bench '^BenchmarkOakNativeSolverBuild$' -bench
 `TestOakShellAgreesNative` exercises the unrestricted native build and
 checks the resulting solver on the specification corpus.
 
+### Verifier memory on arithmetic proofs and shared expressions
+
+Packing the decision diagram's unique table reduced allocations for the
+12-bit multiplication proof from 228.2 to 196.5 MiB. Both builds produced
+the same 1,063,805 nodes and satisfying assignments. Compiling the solver
+with `leaf_slot_matches` and `leaf_bit_of` selected produced byte-identical
+C and ARM64 assembly. Median compiler CPU time over five pairs went from
+10.53 to 10.20 seconds on macOS and from 12.92 to 12.60 seconds on Linux.
+
+The verifier also caches bit-width bounds on shared expressions. On a
+cold walk of 32,768 conditionals, removing duplicate memo entries saved
+273 allocations totaling 2,364,792 bytes per walk on both ARM64 hosts.
+The timed loop includes clearing the term caches before each walk.
+[Paired samples, revisions, and cross-checks](results/verifier-tables-and-widths-arm64-2026-11-30.json).
+
+```sh
+go test ./asm -run '^$' -bench '^Benchmark(BDDMul12|SignificantBitsSharedDAG)$' -benchtime=300ms -benchmem -cpu=1
+```
+
 ### Verifier cost on the solver's UTF-8 function
 
 One cold build per revision on the same macOS ARM64 host selected
