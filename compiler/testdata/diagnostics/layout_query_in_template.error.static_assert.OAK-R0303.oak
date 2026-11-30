@@ -1,0 +1,5 @@
+Box[T]: type = struct { v: T }
+size[T]: (x: T): u32 = size_of[T]()
+boxed[T]: (x: T): u32 = size_of[Box[T]]()
+
+main: (): i32 = i32_bits_u32(size("hello") + boxed("hello"))

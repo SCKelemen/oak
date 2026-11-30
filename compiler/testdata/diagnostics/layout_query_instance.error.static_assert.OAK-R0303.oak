@@ -1,0 +1,4 @@
+Opt[T]: type = Some: T | None
+Box[T]: type = struct { v: T }
+
+main: (): i32 = i32_bits_u32(size_of[Opt[string]]() + size_of[[2]Box[Opt[string]]]())
