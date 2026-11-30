@@ -5661,10 +5661,16 @@ type oakLowering struct {
 	// arch is the lane an asm unit's Oak body is lowered against ("" for
 	// the theorem decider): the RV64 lane's quotients are its own
 	// operations (asm/floats_ops.go rv.udiv, rv.sdiv).
-	arch               string
-	quantifiers        int   // quantifier binders minted (lowerQuantifier)
-	quantifierTrap     *bool // points to the active body’s potential ordered trap
-	conditionalOperand bool  // a nonconstant short-circuit guard controls this operand
+	arch        string
+	quantifiers int // quantifier binders minted (lowerQuantifier)
+	// quantifierTraps collects the trap conditions of the quantifier body
+	// being lowered (nil outside one); reach the theorem's quantifier
+	// traps, each closed over its binders (lowerQuantifier), which the
+	// decider proves impossible before a quantifier term stands for its
+	// quantifier (lowerTheorem, dischargeQuantifierTraps).
+	quantifierTraps    *[]*term
+	reach              []*term
+	conditionalOperand bool // a nonconstant short-circuit guard controls this operand
 	// resultChunk: for a record result of two register chunks, the chunk
 	// this lowering's resultTerm packs (Verify runs one chunk at a time).
 	resultChunk int
@@ -6292,10 +6298,11 @@ func (lo *oakLowering) addTrap(t *term) {
 	if lo.path != nil {
 		t = binaryTerm("and", lo.path, t)
 	}
-	if lo.quantifierTrap != nil && (t.kind != termConst || t.value != 0) {
-		// A later binder assignment may never run after an earlier answer.
-		// Its trap cannot refute the encompassing theorem.
-		*lo.quantifierTrap = true
+	if lo.quantifierTraps != nil && (t.kind != termConst || t.value != 0) {
+		// The enumeration may stop at an earlier binder assignment's
+		// answer before this one runs, so the trap alone refutes nothing:
+		// it is the body's, for lowerQuantifier.
+		*lo.quantifierTraps = append(*lo.quantifierTraps, t)
 		return
 	}
 	if lo.concrete != nil {
@@ -8405,7 +8412,7 @@ func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
 	local, isLocal := lo.locals[s.Name.Value]
 	// Local scalars and owned aggregates are copied by snapshotLocals.
 	joinedLocal := isLocal && !lo.localSpans[s.Name.Value] && (local.agg == nil || !local.agg.hasSpan())
-	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedLocal) {
+	if lo.quantifierTraps != nil || (lo.conditionalOperand && !joinedLocal) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if lo.localSpans[s.Name.Value] {
@@ -8499,7 +8506,7 @@ func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
 }
 
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
+	if lo.quantifierTraps != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
@@ -8550,7 +8557,7 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 // lowerWhile unrolls a counted loop: the condition must fold to a
 // constant before every iteration.
 func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
-	if lo.quantifierTrap != nil {
+	if lo.quantifierTraps != nil {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	form, has, reason := lo.breakForm(loop)
@@ -9232,7 +9239,7 @@ func (lo *oakLowering) inlineCall(callee *ast.FunctionStatement, call *ast.Invoc
 // their values do not reach the result, which the extern alone decides.
 // An extern outside the gate leaves the body trusted, as before.
 func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.InvocationExpression, width int) (*term, string, bool) {
-	if lo.quantifierTrap != nil || lo.conditionalOperand {
+	if lo.quantifierTraps != nil || lo.conditionalOperand {
 		return nil, "an external call under a quantifier or short-circuit guard", false
 	}
 	name := callee.Name.Value
@@ -10661,9 +10668,10 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 // lowered to its bit with the binders as locals, and the result is the
 // quantifier term over the innermost binder outward. A binder over a sum
 // type is left to the enumeration rung (the tag would need its domain
-// hypothesis inside the elimination). The symbolic fold takes pure, total
-// bodies. Sequential writes and potentially reached traps require the
-// ordered, short-circuit enumeration used by the interpreter.
+// hypothesis inside the elimination). The symbolic fold takes pure bodies
+// whose traps the theorem decider proves impossible at every assignment
+// (lo.reach); sequential writes, and traps elsewhere than in a theorem,
+// require the ordered, short-circuit enumeration used by the interpreter.
 func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, string, bool) {
 	defer lo.enterPrimitiveScope()()
 
@@ -10713,13 +10721,15 @@ func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, s
 		lo.locals[binder.Name.Value] = &oakLocal{value: param, width: width, signed: signed}
 		binders = append(binders, bound{name: binder.Name.Value, fresh: fresh, width: width, param: param, prev: prev, had: had})
 	}
-	outer := lo.quantifierTrap
-	var mayTrap bool
-	lo.quantifierTrap = &mayTrap
+	outer := lo.quantifierTraps
+	var traps []*term
+	lo.quantifierTraps = &traps
 	body, reason, ok := lo.lowerBlock(expr.Body.Block, 1)
-	lo.quantifierTrap = outer
+	lo.quantifierTraps = outer
 	restore()
-	if mayTrap {
+	if len(traps) > 0 && (!lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked) {
+		// Only the theorem decider proves a body's traps impossible
+		// (dischargeQuantifierTraps).
 		return nil, "a quantifier body may trap before or after its deciding assignment", false
 	}
 	if !ok {
@@ -10732,6 +10742,25 @@ func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, s
 	t := truncate(body, 1)
 	for i := len(binders) - 1; i >= 0; i-- {
 		t = quantTerm(op, binders[i].fresh, binders[i].width, t, binders[i].param)
+	}
+	if len(traps) > 0 {
+		// The term is the body over every assignment, and the
+		// enumeration stops at the deciding one (docs/spec/10-syntax.md
+		// section 3e): a trap past it never runs, one before it is the
+		// quantifier's trap. The term stands for the quantifier only
+		// where no assignment traps, so the traps, each under the body's
+		// own guards, are closed over the binders for the decider to
+		// prove impossible. An enclosing body closes them over its
+		// binders in turn.
+		reach := disjoinTraps(traps)
+		for i := len(binders) - 1; i >= 0; i-- {
+			reach = quantTerm("exists", binders[i].fresh, binders[i].width, reach, binders[i].param)
+		}
+		if outer != nil {
+			*outer = append(*outer, reach)
+		} else {
+			lo.reach = append(lo.reach, reach)
+		}
 	}
 	return t, "", true
 }
