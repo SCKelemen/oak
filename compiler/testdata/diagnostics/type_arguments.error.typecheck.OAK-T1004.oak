@@ -1,0 +1,5 @@
+Opt[T]: type = Some: T | None
+main: (): i32 {
+  o: Opt[u32, u32]
+  0
+}

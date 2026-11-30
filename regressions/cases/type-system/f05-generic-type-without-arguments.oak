@@ -1,0 +1,15 @@
+// The name of a generic type alone is not a type: `Option` is used as
+// `Option[u32]`. The review found `y: Option` rejected only where an
+// initializer disagreed with it: without one the checker accepted it and
+// the C compiler reported an undeclared `oak_Option`.
+// finding: type-system F5
+// roadmap: A9
+// probe: type-system/probes/s/g08_bare_generic.oak
+// frontend: reject OAK-T1004
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = {
+  y: Option
+  0
+}
