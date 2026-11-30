@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -358,6 +359,22 @@ bump: (): () {
 		return New().WithSource("probe.oak", source).WithEntryReachable()
 	}
 	linux := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+	// A module whose root package, of two files, holds the variable, and
+	// one whose root package has no main and imports a package that holds
+	// a variable of the name.
+	const module = "module example.com/app\noak 0.1.0\n"
+	const helper = "package main\n\nimport(\"example.com/app/lib\")\n\nhelper: (): i32 = lib.answer()\n"
+	root := writeModule(t, map[string]string{
+		"oak.mod":     module,
+		"a.oak":       helper,
+		"b.oak":       "package main\n\nmain: ()\n",
+		"lib/lib.oak": "package lib\n\npub answer: (): i32 = 42\n",
+	})
+	dependency := writeModule(t, map[string]string{
+		"oak.mod":     module,
+		"a.oak":       helper,
+		"lib/lib.oak": "package lib\n\nmain: ()\n\npub answer: (): i32 = 42\n",
+	})
 	for _, tc := range []struct {
 		name string
 		comp Compilation
@@ -392,6 +409,16 @@ bump: (): () {
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
 		{"an executable with a unit local", executable(bump + "main: (): i32 {\n  x := bump()\n  calls\n}\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
+		// A file that imports a package by path is a one-file root package.
+		{"an executable of a one-file package", New().WithSessionSources(t.TempDir(), map[string]string{"hello.oak": "import(\"host\")\n\nmain: ()\n"}).WithEntryReachable(), false, "entry",
+			[][2]string{{CodeEntryPointMissing, "hello.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
+		{"an executable of a package directory", New().WithPackageDir(root).WithEntryReachable(), false, "entry",
+			[][2]string{{CodeEntryPointMissing, "b.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
+		// No entry-point check reports the declaration of another package:
+		// the root package has no main, and the binding is refused first.
+		// Its help spells the name as the package's file writes it.
+		{"an executable whose dependency holds the variable", New().WithPackageDir(dependency).WithEntryReachable(), false, "values",
+			[][2]string{{typechecker.CodeUnitBinding, "lib.oak:3:1: variable example.com/app/lib.main: no compiled lane stores a binding of type (): unit has one value and no storage (docs/spec/90-backend.md section 5b)\n  = help: remove the binding: it holds nothing; a function names its result after the parameter list: `main: (): () { ... }`"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var err error
@@ -411,7 +438,8 @@ bump: (): () {
 				t.Fatalf("want %d diagnostic(s) of the %s phase, got %v", len(tc.refused), tc.phase, err)
 			}
 			for i, d := range rejected.Diagnostics {
-				if printed := d.PlainText(); d.Code != tc.refused[i][0] || !strings.Contains(printed, tc.refused[i][1]) {
+				// As the rejection prints it (DiagnosticError.Error).
+				if printed := modules.DemangleText(d.PlainText()); d.Code != tc.refused[i][0] || !strings.Contains(printed, tc.refused[i][1]) {
 					t.Errorf("diagnostic %d is %s, want %s %q", i+1, printed, tc.refused[i][0], tc.refused[i][1])
 				}
 			}

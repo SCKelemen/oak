@@ -41,6 +41,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/modules"
 )
 
 // CodeNotValueType rejects a type that has no runtime representation where
@@ -444,8 +445,14 @@ func (tc *TypeChecker) refuseUnitBinding(stmt *ast.VariableDeclaration, typ Type
 	case unit && tc.env == tc.globalEnv:
 		// `name: () { ... }` begins with this declaration, and a file
 		// holds no block: the author may have meant a function, as the
-		// entry-point check says of main (compiler/entry_point.go).
-		d.AddHelp(fmt.Sprintf("remove the binding: it holds nothing; a function names its result after the parameter list: `%s: (): () { ... }`", stmt.Name.Value))
+		// entry-point check says of main (compiler/entry_point.go). The
+		// declaration of an imported package carries its internal name;
+		// the help spells what its file writes.
+		name := stmt.Name.Value
+		if _, written, mangled := modules.Demangle(name); mangled {
+			name = written
+		}
+		d.AddHelp(fmt.Sprintf("remove the binding: it holds nothing; a function names its result after the parameter list: `%s: (): () { ... }`", name))
 	default:
 		d.AddHelp("remove the binding: it holds nothing")
 	}
