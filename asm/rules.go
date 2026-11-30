@@ -124,16 +124,40 @@ func recordRules(verify func()) []string {
 	return names
 }
 
+// currentRuleRun is the calling goroutine's verification in progress, or
+// nil outside one.
+func currentRuleRun() *ruleRun {
+	if run, running := ruleRuns.Load(goroutineNumber()); running {
+		return run.(*ruleRun)
+	}
+	return nil
+}
+
 // noteRule records that a rule fired, in the calling goroutine's
 // verification. Outside one (a test that spells a term directly) there is
 // nothing to record it in.
-func noteRule(rule int) {
-	bit := uint32(1) << uint(rule)
-	if run, running := ruleRuns.Load(goroutineNumber()); running {
-		run.(*ruleRun).bits |= bit
+func noteRule(rule int) { currentRuleRun().note(rule) }
+
+// noteRule records a rule fired while spelling through the table. Reading
+// the goroutine's number costs microseconds and the spelling rules fire
+// often, so a table finds its verification once.
+func (m *canonicalTable) noteRule(rule int) {
+	if m == nil {
+		noteRule(rule)
 		return
 	}
-	ruleStrays.Add(1)
+	if !m.runFound {
+		m.run, m.runFound = currentRuleRun(), true
+	}
+	m.run.note(rule)
+}
+
+func (run *ruleRun) note(rule int) {
+	if run == nil {
+		ruleStrays.Add(1)
+		return
+	}
+	run.bits |= uint32(1) << uint(rule)
 }
 
 // ruleStrays counts rules fired on a goroutine with no verification in

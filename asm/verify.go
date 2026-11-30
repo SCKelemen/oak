@@ -12248,6 +12248,11 @@ type canonicalTable struct {
 	done  map[*term]*term
 	bit   map[*term]*term
 	masks map[canonicalMask]map[*term]*term
+	// run is the verification the table's rules are recorded in, found
+	// the first time one fires (asm/rules.go): a table is made and used
+	// within one verification, on its goroutine.
+	run      *ruleRun
+	runFound bool
 }
 
 type canonicalMask struct {
@@ -12334,7 +12339,7 @@ func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term 
 		left, right, cond := canonicalMemo(t.left, memo, boolean), canonicalMemo(t.right, memo, boolean), canonicalMemo(t.cond, memo, boolean)
 		switch t.kind {
 		case termBinary:
-			out = canonicalBitwise(t, left, right)
+			out = canonicalBitwiseIn(memo, t, left, right)
 			if out == nil && t.op == "mul" && left.width == t.width {
 				switch {
 				case right.kind == termConst && right.value != 0 && right.value&(right.value-1) == 0:
