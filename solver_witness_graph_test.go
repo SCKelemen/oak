@@ -3,8 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -159,4 +165,44 @@ void graph_write(uint32_t n) {
 		rows = append(rows, x)
 	}
 	check(t, rows, []uint32{0, 8199, 8202, 10000, 11999, 8202}, true)
+}
+
+// Exercise first-input and subsequent-input exits through the normal source
+// worker. In each trap case the claim is false at exactly the same assignment.
+func TestOakWitnessGraphSourceOrder(t *testing.T) {
+	bin, err := oakSolverBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var src strings.Builder
+	src.WriteString("mix: (x: u32): u32 {\n  v: u32 = x\n")
+	var mask uint32
+	for i := range 600 {
+		m := uint32(i+1) * 0x9e3779b9
+		mask ^= m
+		fmt.Fprintf(&src, "  v = v ^ u32(%d)\n", m)
+	}
+	src.WriteString("  v\n}\n")
+	// The scalar comparisons retain a large graph in both forms. Its two mix
+	// calls supply shared subexpressions while preserving the original row order.
+	for _, x := range []int{0, 7} {
+		fmt.Fprintf(&src, "refute%d: theorem (x: u32) { (mix(x) == (x ^ u32(%d))) && x != u32(%d) }\n", x, mask, x)
+		fmt.Fprintf(&src, "trap%d: theorem (x: u32) { a: [1]u32 = [1]u32{0}; (mix(x) == (x ^ u32(%d))) && (x != u32(%d) || a[x + u32(1)] == mix(x)) && x != u32(%d) }\n", x, mask, x, x)
+	}
+	src.WriteString("main: (): i32 = 0\n")
+	path := filepath.Join(t.TempDir(), "witness-order.oak")
+	if err := os.WriteFile(path, []byte(src.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin)
+	cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=prove", "OAK_PROVE_FILE="+path, "OAK_PROVE_CASES=16")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("unexpected status %v: %s", err, out)
+	}
+	want := "refuted   refute0: counterexample x=0\nrefuted   trap0: the body traps at x=0\nrefuted   refute7: counterexample x=7\nrefuted   trap7: the body traps at x=7\noak prove: 4 refuted\n"
+	if string(out) != want {
+		t.Fatalf("unexpected concrete witness order:\n%s", out)
+	}
 }
