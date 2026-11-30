@@ -1,0 +1,186 @@
+{
+  "host": "Apple M5 Max, darwin/arm64, macOS 26.6 (25G72), shared host",
+  "compiler_and_baseline_revision": "2015065a00fda400f8e1a1fc6ce5a1429c9a15d4",
+  "candidate_revision": "606ab0458455f972c283961852cc82919d885b45",
+  "build": "Build the compiler with go build . using Go 1.27.3. Stage prove/solver/*.oak and *.oakasm as a package with hosted/main.oak as main.oak. Build each with the identical compiler using oak build --native. Only sat.oak differs.",
+  "native_workers": "sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume",
+  "compiler_sha256": "c3fedc20ed337ea6bd4987ae372ce346921371b6244f1495abf18507bea519b7",
+  "baseline_solver_sha256": "e51fb8f989fd50fde9bcd36a13320e9cdab0d992e66d2459c043349f577a70bd",
+  "candidate_solver_sha256": "f46401921be6cc22a5069b108a29a4fbe05b885c8428eefe053ae18661bca37d",
+  "protocol": "Launch a fresh solver with the checked binary frame on a pipe. Measure child user plus system CPU and elapsed wall time from launch through exit, excluding output comparison. Each batch warms each case and variant once. Randomize proof order and balance which variant runs first for every case. CPU and wall changes are medians of within-pair percentage differences. CPU milliseconds are separate medians across the combined batches.",
+  "sat_oracle": "BenchmarkOakSAT checks each full SAT model against the original CNF and checks UNSAT text LRAT independently in Go. Both executables match this checked stdout on every timed run.",
+  "proof_oracle": "Use the established five-law clause-engine fixtures from benchmarks/solver/true-blocker-cache-arm64-2026-11-30.json; four of them are timed here. The independent Go and Oak checkers also ran via BenchmarkOakClauseEngine. Every timed proof run matched its checked stdout and binary LRAT record.",
+  "trusted_boundary": "The native backend emits sat_subsume but labels the enclosing function trusted because its loop can call the output writer. The source guard and its u32 bounds are checked in Lean.",
+  "batches": {
+    "sat": {
+      "pair_counts": [
+        16,
+        24
+      ],
+      "order_seeds": [
+        478193,
+        9802771
+      ]
+    },
+    "proofs": {
+      "pair_counts": [
+        20,
+        24
+      ],
+      "order_seeds": [
+        81322,
+        821009
+      ]
+    }
+  },
+  "timed_processes": 1072,
+  "results": {
+    "pigeonhole-7-into-6": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 6.2165,
+      "candidate_cpu_ms": 6.389,
+      "median_paired_cpu_pct": 1.184,
+      "median_paired_wall_pct": 1.099,
+      "candidate_faster_cpu_pairs": 14,
+      "frame_sha256": "3f2470a7844d39b4912948e996aa3434df69e63de94694ec2d5b32c420c8e5f1",
+      "stdout_sha256": "f453ece00420b669f7d1a970291be9b47580c791a18fe5f0ad324a07faa2ad0e"
+    },
+    "pigeonhole-8-into-7": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 47.541,
+      "candidate_cpu_ms": 47.5875,
+      "median_paired_cpu_pct": 0.711,
+      "median_paired_wall_pct": -0.445,
+      "candidate_faster_cpu_pairs": 19,
+      "frame_sha256": "e7ad9525a4027799416071f15c58537a678855133704420ff5c313cbbbd2a202",
+      "stdout_sha256": "1cd8c604c05f5ef927469a0fca9a53a26561281ed6a6cc5fac7771ac45f6430a"
+    },
+    "pigeonhole-8-into-7-fixed-roots": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 73.463,
+      "candidate_cpu_ms": 73.0135,
+      "median_paired_cpu_pct": 0.117,
+      "median_paired_wall_pct": -0.641,
+      "candidate_faster_cpu_pairs": 19,
+      "frame_sha256": "c7ccae9d041f743e841d9ef1fe9e94edce04cb1e1bda434bfbdc11cef85e2c47",
+      "stdout_sha256": "f7de72174fc12753fad10b46102e517922a54deecbef65a378a929b0dd3473b5"
+    },
+    "pigeonhole-9-into-8": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 872.198,
+      "candidate_cpu_ms": 866.384,
+      "median_paired_cpu_pct": -0.191,
+      "median_paired_wall_pct": 0.66,
+      "candidate_faster_cpu_pairs": 21,
+      "frame_sha256": "3cd4fd899c5ec1baeb34b6a57bf18f903bd7c43eebc49c34156679f8af82ad2f",
+      "stdout_sha256": "2aa68c78929efc6c063f3936ea7f8bbc5991fd721590856d857c7de923a5be48"
+    },
+    "planted-16sat": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 21.854,
+      "candidate_cpu_ms": 9.395,
+      "median_paired_cpu_pct": -57.903,
+      "median_paired_wall_pct": -47.709,
+      "candidate_faster_cpu_pairs": 40,
+      "frame_sha256": "7f0c62296e1be70d7e0647f4d931ccdcee845dcad438dd6162f759fd595ad4b4",
+      "stdout_sha256": "709de850c3b1f8f51ace5d3f237587cc9cea144bb4e4258864cb9ad4b293236d"
+    },
+    "planted-32sat": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 22.8445,
+      "candidate_cpu_ms": 10.2775,
+      "median_paired_cpu_pct": -54.011,
+      "median_paired_wall_pct": -35.581,
+      "candidate_faster_cpu_pairs": 40,
+      "frame_sha256": "dd87b6bf274820e1901d84ad34dd21cacd862611584c6f536be1272d9267e0e3",
+      "stdout_sha256": "fc596533c937b26f8e566bc4f8f4c782fc8b4bbc5be5d5f4ca3314b23e54c20a"
+    },
+    "planted-3sat": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 3.37,
+      "candidate_cpu_ms": 3.33,
+      "median_paired_cpu_pct": -0.301,
+      "median_paired_wall_pct": -6.084,
+      "candidate_faster_cpu_pairs": 22,
+      "frame_sha256": "45890efca18deafce797c3913b403f0f7040e776758cbe144c5eea7ab7417ab0",
+      "stdout_sha256": "7be8cc20d7cda03bdbe1ed7ef13fc4656dc1058f8f5a78b247840e1869839a0a"
+    },
+    "planted-8sat": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 23.372,
+      "candidate_cpu_ms": 11.8145,
+      "median_paired_cpu_pct": -49.63,
+      "median_paired_wall_pct": -35.218,
+      "candidate_faster_cpu_pairs": 40,
+      "frame_sha256": "6e3ff954c96826560016490364014647a33b97f6851dbbe9db09f9aa7b90628b",
+      "stdout_sha256": "a2bfb5c776a31e0f8b0cabbd4d2080c0acb28d092057190fc58bad8d1beb13c9"
+    },
+    "unit-chain": {
+      "group": "sat",
+      "pairs": 40,
+      "baseline_cpu_ms": 3.1005,
+      "candidate_cpu_ms": 3.166,
+      "median_paired_cpu_pct": 2.047,
+      "median_paired_wall_pct": 3.029,
+      "candidate_faster_cpu_pairs": 14,
+      "frame_sha256": "d44d93afe328209aaf28956c640abca2aba143b680baa7adfa5d9a0902adb31d",
+      "stdout_sha256": "3a3a1eae1f4c6288124a0f7a52c4e4c92be279b8e7c3a19c21478a07186cba8c"
+    },
+    "is_subtype_complete": {
+      "group": "proofs",
+      "pairs": 44,
+      "baseline_cpu_ms": 36.2315,
+      "candidate_cpu_ms": 35.691,
+      "median_paired_cpu_pct": -1.566,
+      "median_paired_wall_pct": 13.622,
+      "candidate_faster_cpu_pairs": 27,
+      "frame_sha256": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+      "stdout_sha256": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+      "record_sha256": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527"
+    },
+    "is_subtype_sound": {
+      "group": "proofs",
+      "pairs": 44,
+      "baseline_cpu_ms": 39.309,
+      "candidate_cpu_ms": 39.936,
+      "median_paired_cpu_pct": 1.84,
+      "median_paired_wall_pct": -17.9,
+      "candidate_faster_cpu_pairs": 17,
+      "frame_sha256": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+      "stdout_sha256": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+      "record_sha256": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5"
+    },
+    "offset_under_bound": {
+      "group": "proofs",
+      "pairs": 44,
+      "baseline_cpu_ms": 129.0525,
+      "candidate_cpu_ms": 131.518,
+      "median_paired_cpu_pct": 0.279,
+      "median_paired_wall_pct": 10.429,
+      "candidate_faster_cpu_pairs": 20,
+      "frame_sha256": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+      "stdout_sha256": "ae8962ef955caaa10fc9a6f6623915e64d1210e3b6d9acf20c54dceea498a910",
+      "record_sha256": "adaf1af04e80a8ed73c1e98efb8df12333d7de5765594cdf1f88080efb760af6"
+    },
+    "subtraction_under_bounds": {
+      "group": "proofs",
+      "pairs": 44,
+      "baseline_cpu_ms": 148.724,
+      "candidate_cpu_ms": 146.791,
+      "median_paired_cpu_pct": -0.682,
+      "median_paired_wall_pct": -13.106,
+      "candidate_faster_cpu_pairs": 29,
+      "frame_sha256": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+      "stdout_sha256": "5ae836e9a77a9bb5775f0dd1b8c8a227106dd8c38acbc81c5f9f599799931352",
+      "record_sha256": "fc1394fec7c6f382cf3a65c822a89fcff9872c1086ee9985a709f6449271c357"
+    }
+  }
+}

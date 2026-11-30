@@ -608,3 +608,34 @@ allocated bytes across the three fixtures.
 ```sh
 go test ./prove -run '^$' -bench '^BenchmarkScalarTranslationPreparation$' -benchtime=300ms -count=5
 ```
+
+## Shortening unsuccessful subsumption scans
+
+The preprocessing pass now stops reading a candidate at the first mismatch
+where too few literals remain to subsume or strengthen the clause. It still
+charges the original candidate width against its work budget. The Lean proof
+covers the unsigned arithmetic, including the final possible match.
+
+Each wide workload has 10,000 planted clauses over 768 variables. The solver
+runs from a framed request to a complete model, which the benchmark checks
+against every input clause. On the Apple M5 Max, the following medians cover
+40 paired runs of each workload.
+
+| Clause width | Baseline CPU (ms) | Candidate CPU (ms) | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| 8 | 23.37 | 11.81 | −49.63% |
+| 16 | 21.85 | 9.40 | −57.90% |
+| 32 | 22.84 | 10.28 | −54.01% |
+
+The standard SAT workloads ranged from 0.30% less CPU on planted 3-SAT
+to 2.05% more on the unit chain. Across 44 pairs per proof, subtype
+completeness used 1.57% less CPU and subtype soundness used 1.84% more.
+Every timed process matched its checked model or LRAT output.
+[Build settings, corpus hashes, CPU and wall measurements](subsumption-suffix-arm64-2026-11-30.json).
+
+The wide benchmark accepts a prebuilt solver.
+
+```sh
+OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
+  -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
+```
