@@ -1160,6 +1160,8 @@ What is proven, and what is not:
 | Trusted: the names | that the register an Oak function names, and the instruction the catalog gives a function, are the ones the programmer meant; and the registers an `eret` leaves to its target beyond those the Oak body hands over |
 | Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation |
 | Not claimed | the stores that precede a trap, on an input that traps (as for every body, §8); the relative order of stores to two different spans between two events |
+| Not claimed: loads | the place of a load among the events. A load's value is the stores before it, so a body that reads a span after an event the Oak body reads it before is proven: the comparison places stores, not loads. Where a system instruction changes what a load observes (a translation change, another processor's store behind a barrier) this is a gap, not a proof |
+| Not claimed: a fence off the top level | an atomic fence the Oak body reaches under a conditional, in a loop, or through an inlined call is passed over, so a machine body that performs no barrier at all is still proven against it (as before this increment) |
 
 What stays outside the model leaves the body **trusted**, with the
 reason, never proven:
