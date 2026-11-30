@@ -1,0 +1,37 @@
+// A variadic C function bound by exactly its fixed parameters is declared
+// with its `...` in the generated C, so the call it makes, with no variable
+// argument, is the call C makes on every target: `printf` of a plain
+// string prints it, `open(path, O_RDONLY)` returns a descriptor,
+// `fcntl(fd, F_GETFD)` its flags, and the descriptor reads and closes.
+// `read` and `close` are not variadic and are bound as they are declared.
+// Before, the C compiler refused a binding of `printf` whatever its
+// parameters ("conflicting types": `<stdio.h>` declares it with `...` and
+// the binding was declared without; the review's probe gave it a second
+// parameter), and `open` and `fcntl` were declared as functions of fixed
+// arity.
+// finding: c-backend F13
+// roadmap: A13
+// probe: verify-backends/cb/f13/a.oak
+// probe: verify-backends/cb/f13/d.oak
+// frontend: accept
+// build: exit 42 stdout "fixed\n"
+// sanitize: clean
+c_printf: (fmt: c.String): c.Int = c.extern("printf")
+c_open: (path: c.String, flags: c.Int): c.Int = c.extern("open")
+c_fcntl: (fd: c.Int, cmd: c.Int): c.Int = c.extern("fcntl")
+c_read: (fd: c.Int, data: c.Ptr, count: c.Size): c.Long = c.extern("read")
+c_close: (fd: c.Int): c.Int = c.extern("close")
+
+main: (): i32 {
+  printed: c.Int = c_printf(c.String("fixed\n"))
+  fd: c.Int = c_open(c.String("/dev/null"), c.Int(i32(0)))
+  flags: c.Int = c_fcntl(fd, c.Int(i32(1)))
+  cell: [1]u8 = [u8(7)]
+  ok: Bool = i32(printed) == i32(6) && i32(fd) >= i32(3) && i32(flags) >= i32(0)
+  true ? {
+    into: [*]u8 = span(&cell)
+    got: c.Long = c_read(fd, c.span_mut_of(into))
+  }
+  closed: c.Int = c_close(fd)
+  (ok && i32(closed) == i32(0) && cell[0] == u8(7)) ? 42 | 1
+}
