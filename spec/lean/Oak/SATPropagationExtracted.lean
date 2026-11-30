@@ -122,6 +122,8 @@ def SAT_DEFAULT_CONFLICTS : UInt32 := (200000 : UInt32)
 
 def SAT_CONFLICTS_PER_CLAUSE : UInt32 := (100 : UInt32)
 
+def BVE_OCCURRENCE_CAP : UInt32 := (10 : UInt32)
+
 def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (record_cap : UInt32) (fuel : Nat) : Option (SatLayout) := do
   let v : UInt32 := (vars + (1 : UInt32))
   let assign_at : UInt32 := (0 : UInt32)
@@ -399,6 +401,9 @@ def sat_propagate (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (UI
 
 def sat_subsumption_shortfall (hits : UInt32) (width : UInt32) (index : UInt32) (needed : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (decide ((hits + (width - index)) < needed))
+
+def sat_elim_sparse (first : UInt32) (limit : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (decide ((limit - first) <= BVE_OCCURRENCE_CAP))
 
 def sat_elim_parent_end (cursor : UInt64) (length : UInt32) (fuel : Nat) : Option (UInt64) := do
   pure ((cursor + (length.toUInt64)) + (2 : UInt64))

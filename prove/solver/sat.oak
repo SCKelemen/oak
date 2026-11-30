@@ -1254,6 +1254,8 @@ sat_conflicts: (requested: u32, clauses: u32): u32 {
 BVE_OCCURRENCE_CAP: u32 = 10
 BVE_RESOLVENT_CAP: u32 = 24
 
+sat_elim_sparse: (first: u32, limit: u32): Bool = limit - first <= BVE_OCCURRENCE_CAP
+
 // sat_resolve writes the resolvent of clauses a (holding literal 2v+1 or
 // 2v) and b (the other polarity) on variable v into the learnt buffer,
 // literals distinct, and returns its length, or SAT_NONE for a tautology.
@@ -1363,7 +1365,7 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
     pos_to: u32 = mem[l.occ_start_at + pos + u32(1)]
     neg_from: u32 = mem[l.occ_count_at + neg]
     neg_to: u32 = mem[l.occ_start_at + neg + u32(1)]
-    small: Bool = pos_to - pos_from <= BVE_OCCURRENCE_CAP && neg_to - neg_from <= BVE_OCCURRENCE_CAP
+    small: Bool = sat_elim_sparse(pos_from, pos_to) && sat_elim_sparse(neg_from, neg_to)
     mem[l.assign_at + v] == u32(0) && mem[l.touched_at + v] == u32(0) && small ? {
       positives: SatPositiveParents = sat_positive_parents(l, mem, pos_from, pos_to)
       live_neg: u32 = 0

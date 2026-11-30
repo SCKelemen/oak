@@ -25,7 +25,7 @@ example : save { layout with store_cap := 7 } = some (true,false,[1,3,1,2,0,0,0,
 example : sat_elim_parent_end 4294967295 4294967295 0 = some 8589934592 := by decide +kernel
 
 run_cmd do
-  for n in [``reservation,``reserved_prefix,``push_reserved,``push_declined] do
+  for n in [``sparse_iff,``reservation,``reserved_prefix,``push_reserved,``push_declined] do
     for ax in ← Lean.collectAxioms n do
       unless [``propext,``Classical.choice,``Quot.sound].contains ax do
         throwError "{n} depends on {ax}"

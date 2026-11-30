@@ -55,7 +55,8 @@ jobs:
           lake env lean CheckSATHeapRebuild.lean
           lake env lean CheckSATReduceLocks.lean
           lake build Oak.SATSubsumptionScan
-          lake build Oak.SATEliminationExtend
+          lake build Oak.SATEliminationExtend Oak.SATEliminationSpace
+          lake env lean CheckSATEliminationSpace.lean
           lake env lean CheckSATEliminationReplay.lean
           lake env lean CheckSATEliminationExtend.lean
           lake env lean CheckSATSubsumption.lean
@@ -88,7 +89,7 @@ jobs:
       - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption)' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance

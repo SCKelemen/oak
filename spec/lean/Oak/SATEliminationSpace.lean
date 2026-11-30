@@ -88,15 +88,24 @@ private theorem scan_loop {l a limit live cursor k fuel} (n : Nat)
         · rw [rows,List.length_cons]; rw [liveNat] at ch; omega
         · rw [rows,words]; rw [endNat] at ce; omega
 
+/-- Admission of an ordered occurrence interval is exactly the bound used
+by the preflight proof and is independent of the available extraction fuel. -/
+theorem sparse_iff (first limit : UInt32) (fuel : Nat) (ordered : first≤limit) :
+    sat_elim_sparse first limit fuel=some true ↔
+    limit.toNat-first.toNat ≤ BVE_OCCURRENCE_CAP.toNat := by
+  simp only [sat_elim_sparse,Option.pure_def,Option.some.injEq,decide_eq_true_eq,
+    UInt32.le_iff_toNat_le,UInt32.toNat_sub_of_le _ _ ordered]
+
 /-- The production scan leaves the arena unchanged and counts precisely the live
 parents and their two-word trailers. A SAT candidate has at most ten occurrences
 of either sign. -/
 theorem reservation (l : SatLayout) (a : Array UInt32) (first limit : UInt32) (fuel : Nat)
-    (ordered : first ≤ limit) (bounded : limit.toNat-first.toNat ≤ 10)
+    (ordered : first ≤ limit) (bounded : limit.toNat-first.toNat ≤ BVE_OCCURRENCE_CAP.toNat)
     (enough : limit.toNat-first.toNat<fuel) :
     ∃ plan, sat_positive_parents l a first limit fuel = some (plan,a) ∧
       plan.live.toNat = (lengths l a first (limit.toNat-first.toNat)).length ∧
       plan.end_.toNat = (used l a).toNat + words (lengths l a first (limit.toNat-first.toNat)) := by
+  change limit.toNat-first.toNat ≤ 10 at bounded
   have order := UInt32.le_iff_toNat_le.mp ordered
   obtain ⟨h,e,run,hl,he⟩ := scan_loop (l:=l) (a:=a) (live:=0) (cursor:=(used l a).toUInt64)
     (k:=first) (limit:=limit) (limit.toNat-first.toNat) (by omega) enough
@@ -123,7 +132,7 @@ theorem prefix_fits {cursor capacity : Nat} {before after : List UInt32} {n : UI
 /-- Once the production plan is admitted, each saved parent fits after the
 preceding parents in the very interval that was scanned. -/
 theorem reserved_prefix {l a first limit fuel plan} (ordered : first≤limit)
-    (bounded : limit.toNat-first.toNat≤10) (enough : limit.toNat-first.toNat<fuel)
+    (bounded : limit.toNat-first.toNat≤BVE_OCCURRENCE_CAP.toNat) (enough : limit.toNat-first.toNat<fuel)
     (run : sat_positive_parents l a first limit fuel=some (plan,a))
     (admitted : plan.end_≤l.store_cap.toUInt64)
     {before after : List UInt32} {n : UInt32}

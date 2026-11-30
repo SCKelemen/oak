@@ -435,6 +435,7 @@ import Oak.SATRawModels
 import Oak.SATInsertAssignments
 import Oak.SolverLaws
 import Oak.SATEliminationExtend
+import Oak.SATEliminationSpace
 import Oak.Tseitin
 import Oak.TseitinCNF
 import Oak.CNFBuilderTrace
