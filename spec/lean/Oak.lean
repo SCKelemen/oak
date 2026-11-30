@@ -396,6 +396,7 @@ import Oak.Rings
 import Oak.Sync
 import Oak.BinaryCodec
 import Oak.BddApplyReturn
+import Oak.BDDUnique
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
