@@ -1,0 +1,17 @@
+// A record with a field that is an array of no elements has no layout, and
+// Oak says so before any backend runs: OAK-R0305, with the record, the
+// field and the reason. Found after the review: the program was accepted
+// and the C compiler rejected it, on an array of negative size named
+// `oak_record_oak_Rec_has_no_supported_C_layout`. An array of such arrays
+// is refused the same way.
+// finding: library-language-requests-2026-11 D11
+// roadmap: A13, A19
+// frontend: reject OAK-R0305
+Rec: type = struct { n: u8, none: [0]u32 }
+
+Rows: type = struct { n: u8, rows: [2][0]u8 }
+
+main: (): i32 {
+  r: Rec
+  i32(r.n) + 7
+}

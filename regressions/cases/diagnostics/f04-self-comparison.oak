@@ -1,0 +1,36 @@
+// A comparison of a name with itself is true for an integer, a Bool and a
+// field, and false under `!=`: the program builds without a line from the C
+// compiler and exits 42, and the theorem is decided. The re-run of
+// 2026-11-29 found `oak build` passing clang's "self-comparison always
+// evaluates to true" through for the theorem's body. A float is still
+// compared: 1.5 equals itself, and a NaN does not.
+// finding: diagnostics F4
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided refl
+P: type = struct { a: u8, b: u32 }
+
+refl: theorem (x: u8) { x == x }
+
+main: (): i32 {
+  n: i32 = 3
+  b: Bool = true
+  p: P = P { a: 1, b: 2 }
+  x: f64 = 1.5
+  zero: f64 = 0.0
+  nan: f64 = zero / zero
+  r: i32 = 0
+  n == n ? { r = r + 1 }
+  n != n ? { r = r + 100 }
+  n <= n ? { r = r + 2 }
+  n < n ? { r = r + 100 }
+  b == b ? { r = r + 4 }
+  p.a == p.a ? { r = r + 8 }
+  x == x ? { r = r + 16 }
+  nan == nan ? { r = r + 100 }
+  nan != nan ? { r = r + 32 }
+  true != true ? { r = r + 100 }
+  r == 63 ? 42 | r
+}

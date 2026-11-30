@@ -309,54 +309,101 @@ func (cg *CodeGenerator) unionPayloadNames(unit typeEmissionUnit) []string {
 		if variant.Payload == nil {
 			continue
 		}
-		if name, generic := cg.genericAnnotationName(variant.Payload); generic {
+		if name, named := cg.heldTypeName(variant.Payload); named {
 			names = append(names, name)
-		} else if ident, isIdent := variant.Payload.(*ast.Identifier); isIdent {
-			names = append(names, ident.Value)
 		}
 	}
 	return names
 }
 
+// heldTypeName is the declared type a field or payload type holds by
+// value: a generic application by its mangled specialization, a plain
+// type by its name, and the element of an owned array `[N]T` (of any
+// depth), which lies in the holder as N of them. A view, a span or a
+// function type holds nothing by value.
+func (cg *CodeGenerator) heldTypeName(typeExpr ast.Expression) (string, bool) {
+	for {
+		if name, generic := cg.genericAnnotationName(typeExpr); generic {
+			return name, true
+		}
+		index, isIndex := typeExpr.(*ast.IndexExpression)
+		if !isIndex {
+			break
+		}
+		if _, isFixed := index.Index.(*ast.IntegerLiteral); !isFixed {
+			return "", false
+		}
+		typeExpr = index.Left
+	}
+	if ident, isIdent := typeExpr.(*ast.Identifier); isIdent {
+		return ident.Value, true
+	}
+	return "", false
+}
+
 // emitRecordUnions emits, ahead of a stuck record, the tagged unions its
-// fields name — a nullable field's concrete Option, or any declared union —
-// provided every payload is placeable, so the union's proven layout
-// (semir.TaggedUnionLayout, asserted by emitUnionLayout) makes the record
-// placeable in turn. A union with an unplaceable payload is left for the
-// ordinary emission pass and the record fails closed as before.
+// fields hold by value — a nullable field's concrete Option, any declared
+// union, an owned array of either — provided every payload is placeable,
+// so the union's proven layout (semir.TaggedUnionLayout, asserted by
+// emitUnionLayout) makes the record placeable in turn. A union with an
+// unplaceable payload is left for the ordinary emission pass and the
+// record fails closed as before.
 func (cg *CodeGenerator) emitRecordUnions(record *ast.RecordLiteral, unions []typeEmissionUnit, emitted map[string]bool, tc *typechecker.TypeChecker) bool {
 	progressed := false
+	visiting := map[string]bool{}
 	for _, field := range record.FieldOrder {
-		name, generic := cg.genericAnnotationName(field.Value)
-		if !generic {
-			ident, isIdent := field.Value.(*ast.Identifier)
-			if !isIdent {
-				continue
-			}
-			name = ident.Value
-		}
-		if _, placed := cg.recordLayouts[name]; placed {
-			continue
-		}
-		for _, unit := range unions {
-			if unit.name != name || emitted[unit.name] {
-				continue
-			}
-			adt := unit.declared
-			if adt == nil {
-				specialized, ok := cg.specializeADT(cg.adtTypes[unit.instantiation.ADT], *unit.instantiation)
-				if !ok {
-					continue
-				}
-				adt = specialized
-			}
-			if _, ok := cg.unionPayloadRepresentations(adt); !ok {
-				continue
-			}
-			cg.emitTypeUnit(unit, tc)
-			emitted[unit.name] = true
+		if cg.emitHeldUnions(field.Value, unions, emitted, visiting, tc) {
 			progressed = true
 		}
+	}
+	return progressed
+}
+
+// emitHeldUnions emits the tagged union a field or payload type holds by
+// value, after the unions that one holds in turn: `slots: [4]Slot` needs
+// Slot's layout, and a union whose payload is another union needs that
+// one's. The record fixpoint asked only about a field that named a union
+// outright, whose payloads were already placeable, so a record with either
+// shape never became placeable and reached the C compiler as the
+// unsupported-layout marker although it has a layout
+// (compiler/layout_queries.go places it).
+func (cg *CodeGenerator) emitHeldUnions(typeExpr ast.Expression, unions []typeEmissionUnit, emitted, visiting map[string]bool, tc *typechecker.TypeChecker) bool {
+	name, named := cg.heldTypeName(typeExpr)
+	if !named {
+		return false
+	}
+	if _, placed := cg.recordLayouts[name]; placed {
+		return false
+	}
+	progressed := false
+	for _, unit := range unions {
+		if unit.name != name || emitted[unit.name] || visiting[unit.name] {
+			continue
+		}
+		adt := unit.declared
+		if adt == nil {
+			specialized, ok := cg.specializeADT(cg.adtTypes[unit.instantiation.ADT], *unit.instantiation)
+			if !ok {
+				continue
+			}
+			adt = specialized
+		}
+		visiting[unit.name] = true
+		for _, variant := range adt.Variants {
+			if variant.Payload == nil || unitVariantPayload(variant) {
+				continue
+			}
+			if cg.emitHeldUnions(variant.Payload, unions, emitted, visiting, tc) {
+				progressed = true
+			}
+		}
+		delete(visiting, unit.name)
+		if _, ok := cg.unionPayloadRepresentations(adt); !ok {
+			continue
+		}
+		cg.emitTypeUnit(unit, tc)
+		emitted[unit.name] = true
+		progressed = true
 	}
 	return progressed
 }

@@ -53,9 +53,9 @@ A release gate that checks a built archive runs
 | Lane | What runs | Passes when |
 | --- | --- | --- |
 | `frontend` | `oak vet` | `accept`: exit status 0. `reject`: exit status 1; with a code, that diagnostic is among the errors. A panic or any other exit status is neither. |
-| `build` | `oak build` at its defaults, then the program | The build succeeds and the program gives the stated exit status (and standard output, when the header states one), or stops in Oak's trap. |
+| `build` | `oak build` at its defaults, then the program | The build succeeds, the C compiler prints nothing, and the program gives the stated exit status (and standard output, when the header states one), or stops in Oak's trap. |
 | `sanitize` | `oak build --emit-c`, then clang at `-O0` with AddressSanitizer and UndefinedBehaviorSanitizer, then the program | No sanitizer reports, and the program gives the result of the `build` line. |
-| `native` | `oak build --native`, then the program | The build succeeds and the program gives the result of the `native` line, judged like `build`. A build the native backend refuses fails the lane with its own message. |
+| `native` | `oak build --native`, then the program | The build succeeds, the C compiler prints nothing, and the program gives the result of the `native` line, judged like `build`. A build the native backend refuses fails the lane with its own message. |
 | `prove` | `oak prove` with its default solver | The row of each named theorem has one of the stated statuses. |
 
 The sanitizer flags are the review's recipe (`sanitizerFlags` in
@@ -67,6 +67,12 @@ lanes need `cc`.
 
 A trap is a process ended by `SIGTRAP` or `SIGILL`, which is how
 `__builtin_trap` ends one on AArch64 and on x86.
+
+A build that succeeds and passes a line of the C compiler through, a warning
+for one, fails the `build` and `native` lanes: the emitted C of a program Oak
+accepts compiles without a diagnostic under the flags `oak build` passes
+(road map gate G12). The `sanitize` lane compiles with `-w` and does not
+look.
 
 The `native` lane runs only for a case that states a `native:` line. The
 native backend checks each body it lowers against the Oak body and fails the

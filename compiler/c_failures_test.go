@@ -11,16 +11,17 @@ import (
 	"github.com/SCKelemen/oak/target"
 )
 
-// TestUnplaceableRecordFailsClosedWithItsName checks the C a record without
-// a layout produces (docs/spec/40-records.md section 6): the record still
-// fails closed, and the C compiler's error names the Oak record instead of
-// an undeclared OAK_UNSUPPORTED_RECORD_LAYOUT.
+// TestUnplaceableRecordFailsClosedWithItsName checks the backstop behind the
+// record layout check (compiler/record_layouts.go), which refuses a record
+// without a layout (docs/spec/40-records.md section 6) before the emitter
+// runs. Handed such a record all the same, the emitter still fails closed,
+// and the C compiler's error names the Oak record instead of an undeclared
+// OAK_UNSUPPORTED_RECORD_LAYOUT.
 func TestUnplaceableRecordFailsClosedWithItsName(t *testing.T) {
 	src := "Person: type = { name: string, age: i32 }\n\nmain: (): i32 = 0\n"
-	code, err := New().WithSource("person.oak", src).EmitC().Get()
-	if err != nil {
-		t.Fatalf("EmitC: %v", err)
-	}
+	_, err := New().WithSource("person.oak", src).EmitC().Get()
+	refusedRecordLayouts(t, "EmitC", err)
+	code := emitCWithoutCodegenChecks(t, "person.oak", src)
 	if !strings.Contains(code, "#define OAK_UNSUPPORTED_RECORD_LAYOUT(T) typedef char oak_record_##T##_has_no_supported_C_layout[-1]") || !strings.Contains(code, "OAK_UNSUPPORTED_RECORD_LAYOUT(oak_Person);") {
 		t.Fatalf("the record must fail closed through the defined assertion:\n%s", code)
 	}

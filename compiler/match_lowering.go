@@ -35,8 +35,10 @@ const CodeMatchShapeNotLowered = "OAK-C0301"
 
 // WithCodegenChecks returns a compilation that is held to what the code
 // generator lowers, whether or not it generates code: Check also reports
-// the match shapes of checkMatchLowering. `oak vet` asks for it, so that it
-// accepts no program `oak build` then refuses for one of them.
+// the match shapes of checkMatchLowering and the records without a layout
+// of checkRecordLayouts (compiler/record_layouts.go). `oak vet` asks for
+// it, so that it accepts no program `oak build` then refuses for one of
+// them.
 func (comp Compilation) WithCodegenChecks() Compilation {
 	comp.codegenChecks = true
 	return comp

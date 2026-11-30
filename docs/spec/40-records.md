@@ -182,12 +182,44 @@ Required laws:
 - final size is rounded up to record alignment;
 - narrowing into fixed-width representation metadata is checked for overflow.
 
-A field without an established placement — a `string`, for one — leaves
-the record without a layout. The C backend then fails closed: it guesses
-nothing, and the emitted C stops the C compiler on a negative-size array
+A field without an established placement leaves the record without a
+layout: a `string`, a machine-sized integer (`int`, `uptr`), a foreign `c`
+type, an owned array of no elements, an owned array of more bytes than a
+`u32` counts, a tagged union one of whose payloads is any of these. So does
+a field aligned below its type (§6a), and so does having no field at all
+(§11).
+
+Code is generated for every record of a program, used or not, and a record
+is a struct there. A record without a layout is therefore refused where
+code is generated, after type checking and before any backend runs
+(`compiler/record_layouts.go`):
+
+| Code | Rule |
+| --- | --- |
+| `OAK-R0305` | Every declared record, and every instantiation of a record template, has a layout. The error is at the field and gives the record, the field and the reason: `record Person has no layout: field name: the type string has no established placement`. |
+
+`oak build`, `oak run`, `oak test` and `oak vet` apply the rule
+(`115-tooling.md` §2), so a program vet accepts is not one a build then
+cannot lay out. An instantiation is reported under the spelling it was
+written with (`Ring[u8, 0]`), at the template's field. A record that only
+holds such a record by value, in a field or in the payload of a tagged
+union field, is not reported beside it: the cause is the inner record. A
+tagged union with an unplaced payload is not refused. It is a value inside
+Oak, has no proven shape at the boundary (`92-ffi.md` §2.6), and leaves a
+record that holds it by value without a layout.
+
+A check that generates no code does not apply the rule:
+`Compilation.Check`, the interpreter and `oak prove` hold a record as its
+fields and need no layout, so a theorem may build and read a record that
+no backend can lay out.
+
+Behind the rule the C backend still fails closed: it guesses nothing, and
+C emitted for such a record stops the C compiler on a negative-size array
 whose name carries the record (`oak_record_oak_Person_has_no_supported_C_layout`).
 The array works under every C99 compiler and C library, where a
-`_Static_assert` message can be lost.
+`_Static_assert` message can be lost. No build reaches it. It is the
+backstop should the rule and the emitter ever disagree, and
+`TestRecordLayoutVerdictIsTheEmittersMarker` holds them to one verdict.
 
 This algorithm is not a claim that every target ABI uses this layout. Packed records, explicit offsets, overlays/unions, vector ABI rules, platform-specific aggregate classification, wire layouts, and FFI layouts are separate representation policies.
 
@@ -552,6 +584,8 @@ Representation does not automatically compose with semantic record composition. 
 An empty semantic record has one value and zero members. It has the same semantic cardinality as Unit, but named types remain nominally distinct.
 
 An empty natural struct has zero data bytes and alignment 1 in the natural representation profile.
+
+No backend compiles an empty record yet: C has no struct without a member, and the layout model gives a record with no fields no layout. A program that declares one is checked, interpreted and proved, and is refused where code is generated (`OAK-R0305`, §6).
 
 The canonical procedure-like return spelling is `()`.
 

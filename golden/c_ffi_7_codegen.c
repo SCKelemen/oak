@@ -484,8 +484,8 @@ i32 oak_main( void );
 // @identifier: main
 // @signature: fn main() -> i32
 i32 oak_main(  ) {
-putchar( ((int)( 79 )) )  ;
-putchar( ((int)( 10 )) )  ;
+(void)( putchar( ((int)( 79 )) ) )  ;
+(void)( putchar( ((int)( 10 )) ) )  ;
     return 0  ;
 }
 

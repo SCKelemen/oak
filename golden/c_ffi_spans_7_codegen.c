@@ -494,7 +494,7 @@ i32 oak_main( void );
 // @identifier: emit
 // @signature: fn emit(bytes: /* type */) -> ()
 void oak_emit( oak_view_u8 bytes ) {
-write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
+(void)( write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len ) )  ;
 }
 
 // @source: unknown.oak:8:0-13:1
@@ -505,7 +505,7 @@ write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
 i32 oak_main(  ) {
     oak_view_u8 text   = oak_str_bytes( ( (string) { .data = (u8*)str_lit_2, .len = 2 } ) )  ;
 oak_emit( text )  ;
-puts( ((const char *)str_lit_3) )  ;
+(void)( puts( ((const char *)str_lit_3) ) )  ;
     return 0  ;
 }
 
