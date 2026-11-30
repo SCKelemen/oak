@@ -1,5 +1,10 @@
 # Strings Encoding System Integration
 
+> **Historical design note (superseded).** For the current normative string and
+> borrowing contracts, see [`docs/spec/70-strings.md`](docs/spec/70-strings.md),
+> [`docs/spec/50-borrowing.md`](docs/spec/50-borrowing.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 ## Overview
 
 This document describes how the strings encoding system integrates with Oak's existing borrow checker, view/span system, and type system.

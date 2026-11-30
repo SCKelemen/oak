@@ -36,10 +36,11 @@ Universal theorems about the loops of `stdlib/intrusive_list.oak` that
   list with another sentinel denotes what it did. `list_reverse_twice`:
   two calls restore the hook array.
 
-## What is not proved
+## Elsewhere
 
-`list_sort`, `list_is_sorted`. `list_splice_range` is in
-`IntrusiveListRange.lean`, `list_merge` in `IntrusiveListMerge.lean`.
+`list_splice_range` is in `IntrusiveListRange.lean`, `list_merge` in
+`IntrusiveListMerge.lean`, `list_is_sorted` in `IntrusiveListSort.lean`,
+`list_sort` in `IntrusiveListSortLoops.lean`.
 -/
 
 namespace Oak.Stdlib.Intrusive.ListLoops

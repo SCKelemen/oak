@@ -1,3 +1,9 @@
+> **Historical design note (superseded).** This early draft may contain
+> superseded syntax. For the current normative ADT, tag, and phantom-type
+> rules, see [`docs/spec/30-adts-patterns.md`](docs/spec/30-adts-patterns.md),
+> [`docs/spec/20-types.md`](docs/spec/20-types.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 Here are the two “canvases” as markdown docs. I’ll keep them self-contained so you can drop them into SPEC / docs as-is.
 
 ---

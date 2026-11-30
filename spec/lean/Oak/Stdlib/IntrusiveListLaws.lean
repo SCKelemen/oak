@@ -931,8 +931,10 @@ theorem list_try_pop_back_empty {links : Array Link} (h : Ring links)
 
 /-! ## Decided on the extraction: the loops
 
-`list_reverse`, `list_sort` and `list_merge` are not proved for every
-list. These theorems evaluate the extracted functions (`native_decide`;
+`list_reverse`, `list_sort` and `list_merge` are proved for every list in
+`IntrusiveListLoops.lean`, `IntrusiveListSortLoops.lean` and
+`IntrusiveListMerge.lean`. These theorems, which predate those proofs,
+evaluate the extracted functions (`native_decide`;
 the trust boundary includes Lean's native evaluator) on every list that is
 a permutation of up to five elements, under every assignment of three key
 values, and compare with the abstract operation: reverse is `List.reverse`,

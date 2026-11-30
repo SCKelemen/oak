@@ -1,5 +1,10 @@
 # Oak Variable Syntax
 
+> **Historical design note (superseded).** This early draft may contain
+> superseded syntax. For the current normative syntax and introduction, see
+> [`docs/spec/10-syntax.md`](docs/spec/10-syntax.md) and the
+> [Tour of Oak](docs/tour/README.md).
+
 Oak uses type annotations for variable declarations, following the pattern:
 
 ## Variable Declarations

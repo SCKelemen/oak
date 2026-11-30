@@ -11,8 +11,8 @@ STATUS.md tracks *what exists*; this document tracks *what will stay*.
 
 | Mark | Commitment |
 | --- | --- |
-| **frozen** | The surface changes only with a migration note in the owning spec file's `## Changes` section, and never within a minor version of a module that depends on it. Programs written against it keep compiling. |
-| **stabilizing** | The shape is settled; details (spelling of a keyword, a diagnostic code, a bound) may still move. Changes are announced in the owning spec file and the design log, and existing programs are migrated in the same change. |
+| **frozen** | The surface changes only with a migration note in `CHANGELOG.md` (and in the owning spec file when appropriate), and never within a minor version of a module that depends on it. Programs written against it keep compiling. |
+| **stabilizing** | The shape is settled; details (spelling of a keyword, a diagnostic code, a bound) may still move. Changes are announced in `CHANGELOG.md` and the owning spec file, and existing programs are migrated in the same change. |
 | **direction** | Specified as intent only, or implemented as a first increment whose surface is expected to change. Build against it knowingly. |
 
 A mark applies to a source surface — what a program can write — not to the
@@ -42,7 +42,11 @@ compiler's internals, which move freely.
 | Qualified `atomic`: the builtin namespace, `fetch_sub`/`fetch_and`/`fetch_or`/`fetch_xor`, and fetch-max/fetch-min compositions | `89-atomic.md` | stabilizing | The namespace is the builtins of `65-machine-memory.md`; a located admission diagnostic, weak compare-exchange, pointer carriers, a spin hint, and padded cells are direction |
 | Qualified `array_list`: bounded generic vectors over caller storage | `81-array-list.md` | stabilizing | Implemented without allocation; resource-valued elements, owning/growing elevations, and the flat compatibility names are direction |
 | Core `Ordering` and qualified `cmp`: three-way comparison, `min`/`max`/`clamp`, the `Ordering` algebra, total and partial float orders | `84-cmp.md` | stabilizing | Freestanding and total; integer templates reject float operands through a literal binding until the language has a named integer constraint; branch-free three-way comparison in the native backend is direction |
-| Derived declarations (`derive.equal/hash/compare/format`) | `30-adts-patterns.md`, `compiler/derive.go` | stabilizing | |
+| Derived declarations (`derive.equal/hash/compare/format`) | `83-modules.md` §6.6 | stabilizing | |
+| CLI (`oak build`, `run`, `test`, `vet`, `prove`, `fmt`, `mod`, caches, exit codes) | `115-tooling.md` §1–§4 | stabilizing | subcommand shapes, caches, and exit status contracts |
+| `import(testing)` testing library, assertions, and generator/simulation hooks | `110-testing.md` | stabilizing | bootstrap testing prelude alongside `oak test` |
+| `oak lsp` language server and editor support (`editors/vscode`) | `115-tooling.md` §5 | stabilizing | stdio JSON-RPC server with overlay compilation; cross-package go-to-definition is direction |
+| Data model and emitted C dialect (LP64/ILP32 targets, C99/C11) | `90-backend.md` §2a–§2b | stabilizing | target widths for machine-sized integers and generated C dialect |
 | Typed test commands (`derive.test_generate/encode/decode`), `oak test` flags, artifact and campaign formats | `110-testing.md` | stabilizing | artifact schema is versioned; the runner rejects other versions |
 | Simulated storage, crashes, scheduling adapters (`SimDisk`, `SimProcess`, `SimSched`) | `110-testing.md` | stabilizing | landed 2026-09-10 |
 | Effect clauses `effects { }` / `forbids { }`, effect rows on function types and record fields | `60-effects-allocation.md` §2, §2a | stabilizing | v1 surface; parameterized effects are direction |
@@ -71,5 +75,5 @@ A surface moves from direction to stabilizing when its spec section is
 normative and an implementation exists; from stabilizing to frozen when it
 has been used by a second project (the OS and the database count) for a
 release without a change to its shape. A frozen surface is unfrozen only by
-a design-log entry that says why and what the migration is. Marks are
+a `CHANGELOG.md` entry that says why and what the migration is. Marks are
 reviewed whenever STATUS.md gains a row.

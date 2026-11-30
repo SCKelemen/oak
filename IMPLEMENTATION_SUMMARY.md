@@ -1,5 +1,10 @@
 # Oak Language Implementation Summary
 
+> **Historical snapshot (superseded).** This early summary does not reflect
+> current compiler status. The only authoritative feature and verification
+> matrix is [`docs/spec/STATUS.md`](docs/spec/STATUS.md); see
+> [`docs/spec/README.md`](docs/spec/README.md) for the specification.
+
 ## Major Accomplishments
 
 We've implemented a significant portion of the Oak programming language compiler! Here's what's been completed:
