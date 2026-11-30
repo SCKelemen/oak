@@ -570,8 +570,16 @@ func TestSpecializationCopySubstitutesEveryType(t *testing.T) {
 		for _, place := range shared(original, copied) {
 			t.Errorf("%s: %s", kind, place)
 		}
-		if binding := bindings["T"].(*ast.Identifier); binding.Token.Line != 0 || binding.Value != "u8" {
+		binding := bindings["T"].(*ast.Identifier)
+		if binding.Token.Line != 0 || binding.Value != "u8" {
 			t.Errorf("%s: the substitution wrote to the argument's spelling", kind)
+		}
+		// The spelling is one node for the whole instantiation: a place
+		// that held it would share it with every other.
+		ours := map[uintptr]string{}
+		identities(reflect.ValueOf(copied), nodeKind(copied), ours)
+		if path, held := ours[reflect.ValueOf(binding).Pointer()]; held {
+			t.Errorf("%s: %s is the argument's spelling itself", kind, path)
 		}
 	})
 }
