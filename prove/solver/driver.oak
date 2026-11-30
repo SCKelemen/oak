@@ -341,8 +341,41 @@ leaf_bit_of: (p: []u32, v: u32): u32 {
 // reporting a refutation's witness as leaf and bit.
 // MENTIONED marks, in a refutation's variable list, a leaf some parameter
 // term reads (MENTIONED + leaf): the counterexample names those leaves
-// only, as the Go decider names the parameters the claim mentions.
+// only, as the Go decider names the parameters the claim mentions. A
+// quantifier's binder is read by its own parameter term, and is not
+// marked: the body ranges over every value of it, so a counterexample
+// names the theorem's parameters only (docs/spec/125-verification.md
+// section 2; the Go decider's describeTyped).
 MENTIONED: u32 = 2147483648
+
+// named_leaf reports whether a parameter term of the problem reads the
+// leaf and no quantifier term binds it (word 6 of a KIND_QUANT term).
+named_leaf: (p: []u32, nterms: u32, leaves: u32, li: u32): Bool {
+  read: Bool = false
+  bound: Bool = false
+  t: u32 = 0
+  while t < nterms && !bound {
+    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
+    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
+    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
+    t = t + u32(1)
+  }
+  read && !bound
+}
+
+// named_leaf_s is named_leaf over the built problem's span.
+named_leaf_s: (p: [*]u32, nterms: u32, leaves: u32, li: u32): Bool {
+  read: Bool = false
+  bound: Bool = false
+  t: u32 = 0
+  while t < nterms && !bound {
+    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
+    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
+    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
+    t = t + u32(1)
+  }
+  read && !bound
+}
 
 // mentioned_marks appends the MENTIONED marks of the problem's leaves to
 // out from the given position; the new count.
@@ -352,14 +385,7 @@ mentioned_marks: (p: []u32, out: [*]u32, start: u32): u32 {
   count: u32 = start
   li: u32 = 0
   while li < leaves && count < len(out) {
-    t: u32 = 0
-    read: Bool = false
-    while t < nterms && !read {
-      at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-      read = p[at] == KIND_PARAM && p[at + u32(3)] == li
-      t = t + u32(1)
-    }
-    read ? {
+    named_leaf(p, nterms, leaves, li) ? {
       out[count] = MENTIONED + li
       count = count + u32(1)
     } | { }
@@ -375,14 +401,7 @@ mentioned_marks_s: (p: [*]u32, out: [*]u32, start: u32): u32 {
   count: u32 = start
   li: u32 = 0
   while li < leaves && count < len(out) {
-    t: u32 = 0
-    read: Bool = false
-    while t < nterms && !read {
-      at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-      read = p[at] == KIND_PARAM && p[at + u32(3)] == li
-      t = t + u32(1)
-    }
-    read ? {
+    named_leaf_s(p, nterms, leaves, li) ? {
       out[count] = MENTIONED + li
       count = count + u32(1)
     } | { }
