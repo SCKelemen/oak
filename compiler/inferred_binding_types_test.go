@@ -409,8 +409,10 @@ bump: (): () {
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
 		{"an executable with a unit local", executable(bump + "main: (): i32 {\n  x := bump()\n  calls\n}\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
-		// A file that imports a package by path is a one-file root package.
-		{"an executable of a one-file package", New().WithSessionSources(t.TempDir(), map[string]string{"hello.oak": "import(\"host\")\n\nmain: ()\n"}).WithEntryReachable(), false, "entry",
+		// A file that imports a package by path is a one-file root package,
+		// under a file's import rules: the program uses what it imports
+		// (import_rules.go), so that the entry point is what is wrong with it.
+		{"an executable of a one-file package", New().WithSessionSources(t.TempDir(), map[string]string{"hello.oak": "import(\"host\")\n\nmain: ()\n\nsay: (): i32 {\n  host.host_write_all(host.host_stdout(), text_literal(\"hello\\n\"))\n  0\n}\n"}).WithEntryReachable(), false, "entry",
 			[][2]string{{CodeEntryPointMissing, "hello.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
 		{"an executable of a package directory", New().WithPackageDir(root).WithEntryReachable(), false, "entry",
 			[][2]string{{CodeEntryPointMissing, "b.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
