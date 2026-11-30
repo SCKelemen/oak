@@ -1078,6 +1078,16 @@ condition: (l: Layout, mem: [*]u32, code: u32, left: Bits, right: Bits, w: u32):
   kind == u32(0) && bare < u32(2) ? { bit_equality(l, mem, bare, left, right, w) } | { flag_condition(l, mem, kind, bare, left, right, w) }
 }
 
+// The highest lane with distinct literal edges, plus one. Identical lanes
+// above it contribute true to clause-mode equality without touching the arena.
+cnf_equality_width: (left: Bits, right: Bits, w: u32): u32 {
+  i: u32 = w
+  while i > u32(0) && left.at[i - u32(1)] == right.at[i - u32(1)] {
+    i = i - u32(1)
+  }
+  i
+}
+
 // bit_equality is a comparison's eq or ne bit by bit, as asm/blast.go's
 // condition builds it: the difference's zero test built the subtractor's
 // borrow chain, quadratic in the width, where the conjunction of the bits'
@@ -1086,7 +1096,9 @@ condition: (l: Layout, mem: [*]u32, code: u32, left: Bits, right: Bits, w: u32):
 // same construction and requires the same node count.
 bit_equality: (l: Layout, mem: [*]u32, bare: u32, left: Bits, right: Bits, w: u32): u32 {
   eq: u32 = BDD_TRUE
-  i: u32 = w
+  // On a pre-existing budget failure the first complete-scan step sets stop
+  // and returns before the final NE complement. Diagram mode charges its own work.
+  i: u32 = mem[l.state_at + STATE_MODE] == u32(1) && !exceeded(l, mem) ? { cnf_equality_width(left, right, w) } | { w }
   stop: Bool = false
   while i > u32(0) && !stop {
     i = i - u32(1)
