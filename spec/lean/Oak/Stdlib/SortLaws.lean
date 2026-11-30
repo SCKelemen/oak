@@ -254,9 +254,8 @@ own edges, and once the hole has moved below its start the hole's parent
 bounds the hole's children (`SiftInv`). The build loop lowers the floor one
 position per iteration (`HeapFrom`), the extraction loop keeps a heap on
 `[0, end)`, a sorted tail from `end`, and the heap below the tail
-(`SortedFrom`, `Dominated`). Sizes are kept below `2^31` so that the child
-index `2 * root + 1` never wraps in `u32`, which is also where the compiled
-program would trap.
+(`SortedFrom`, `Dominated`). Only roots below `end / 2` have children. Inside this
+branch both child indices fit in a `u32`, even at the maximum span length.
 -/
 
 /-- The two stores `items[i] = items[j]; items[j] = held` are the swap of `i` and `j`. -/
@@ -324,15 +323,29 @@ theorem toNat_child (r : UInt32) (h : 2 * r.toNat + 1 < 2 ^ 32) : (r * 2 + 1).to
 theorem toNat_succ (r : UInt32) (h : r.toNat + 1 < 2 ^ 32) : (r + 1).toNat = r.toNat + 1 := by
   rw [UInt32.toNat_add, show (1 : UInt32).toNat = 1 by decide, Nat.mod_eq_of_lt h]
 
+/-- The leaf test compares before multiplying, including at full-width indices. -/
+theorem heap_leaf_iff (root end_ : UInt32) :
+    end_ / 2 ≤ root ↔ end_.toNat ≤ 2 * root.toNat + 1 := by
+  rw [UInt32.le_iff_toNat_le, UInt32.toNat_div, show (2 : UInt32).toNat = 2 by rfl]
+  omega
+
 theorem sift_loop_stop (items : Array UInt32) (end_ root : UInt32) (fuel : Nat) :
     sort_sift_down_u32.loop1 items end_ root false (fuel + 1) = some (items, root, false) := by
   unfold sort_sift_down_u32.loop1
   simp
 
+/-- A leaf exits without touching the array, even if doubling its index would overflow. -/
+theorem sift_loop_leaf (xs : Array UInt32) (end_ root : UInt32) (fuel : Nat)
+    (leaf : end_.toNat ≤ 2 * root.toNat + 1) :
+    sort_sift_down_u32.loop1 xs end_ root true (fuel + 2) = some (xs, root, false) := by
+  rw [sort_sift_down_u32.loop1]
+  simp only [↓reduceIte, (heap_leaf_iff root end_).mpr leaf, decide_true, pure_bind]
+  exact sift_loop_stop xs end_ root fuel
+
 /-- The sift loop restores the heap edges of `[0, end)` above the floor,
 permuting positions below `end` only. -/
 theorem sift_loop_spec (fuel : Nat) : ∀ (xs : Array UInt32) (end_ h : UInt32) (f : Nat),
-    xs.size < 2 ^ 31 → end_.toNat ≤ xs.size → f ≤ h.toNat → h.toNat < end_.toNat →
+    xs.size < 2 ^ 32 → end_.toNat ≤ xs.size → f ≤ h.toNat → h.toNat < end_.toNat →
     end_.toNat - h.toNat < fuel → SiftInv xs end_.toNat f h.toNat →
     ∃ xs' h', sort_sift_down_u32.loop1 xs end_ h true fuel = some (xs', h', false) ∧
       xs'.size = xs.size ∧ xs'.Perm xs ∧
@@ -345,29 +358,22 @@ theorem sift_loop_spec (fuel : Nat) : ∀ (xs : Array UInt32) (end_ h : UInt32) 
     intro xs end_ h f hsmall hend hfh hh hf hinv
     obtain ⟨hA, hC⟩ := hinv
     have hend32 := UInt32.toNat_lt end_
-    have hchild : (h * 2 + 1).toNat = 2 * h.toNat + 1 := toNat_child h (by omega)
-    have hright : (h * 2 + 1 + 1).toNat = 2 * h.toNat + 2 := by
-      rw [toNat_succ _ (by rw [hchild]; omega), hchild]
-    unfold sort_sift_down_u32.loop1
-    simp only [↓reduceIte]
     by_cases hstop : end_.toNat ≤ 2 * h.toNat + 1
     · -- no child below `end`: the loop ends and every edge is a heap edge
-      have hc : decide (h * 2 + 1 ≥ end_) = true := by
-        apply decide_eq_true; show end_ ≤ h * 2 + 1
-        rw [UInt32.le_iff_toNat_le, hchild]; exact hstop
-      simp only [hc, ↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind]
       obtain ⟨fuel', rfl⟩ : ∃ fuel', fuel = fuel' + 1 := ⟨fuel - 1, by omega⟩
-      rw [sift_loop_stop]
-      refine ⟨xs, h, rfl, rfl, Array.Perm.refl _, fun _ _ => rfl, fun v hv => hv, ?_⟩
+      refine ⟨xs, h, sift_loop_leaf xs end_ h fuel' hstop, rfl, Array.Perm.refl _,
+        fun _ _ => rfl, fun v hv => hv, ?_⟩
       intro c hc0 hc1 hfc
       by_cases hpar : par c = h.toNat
       · exfalso
         have := (par_eq_iff c h.toNat hc1).mp hpar
         omega
       · exact hA c hc0 hc1 hfc hpar
-    · have hc : decide (h * 2 + 1 ≥ end_) = false := by
-        apply decide_eq_false; show ¬ end_ ≤ h * 2 + 1
-        rw [UInt32.le_iff_toNat_le, hchild]; omega
+    · have hc := decide_eq_false (mt (heap_leaf_iff h end_).mp hstop)
+      have hchild := toNat_child h (by omega)
+      have hright : (h * 2 + 1 + 1).toNat = 2 * h.toNat + 2 := by
+        rw [toNat_succ _ (by rw [hchild]; omega), hchild]
+      rw [sort_sift_down_u32.loop1]
       simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind]
       -- the larger child
       generalize hL : (if (decide (h * 2 + 1 + 1 < end_) &&
@@ -481,7 +487,7 @@ theorem sift_loop_spec (fuel : Nat) : ∀ (xs : Array UInt32) (end_ h : UInt32) 
 /-- `sort_sift_down` on a range whose edges above the floor are heap edges,
 except at `start`, makes every edge above the floor a heap edge. -/
 theorem sift_down_spec (xs : Array UInt32) (start end_ : UInt32) (f : Nat) (fuel : Nat)
-    (hsmall : xs.size < 2 ^ 31) (hend : end_.toNat ≤ xs.size) (hfs : f = start.toNat)
+    (hsmall : xs.size < 2 ^ 32) (hend : end_.toNat ≤ xs.size) (hfs : f = start.toNat)
     (hs : start.toNat < end_.toNat) (hf : end_.toNat - start.toNat < fuel)
     (hinv : ∀ c, c < end_.toNat → c ≠ 0 → f ≤ par c → par c ≠ start.toNat →
       (xs.getD c 0).toNat ≤ (xs.getD (par c) 0).toNat) :
@@ -500,7 +506,7 @@ theorem sift_down_spec (xs : Array UInt32) (start end_ : UInt32) (f : Nat) (fuel
 /-- The build loop: from every edge with parent at least `start` being a heap
 edge, it makes every edge a heap edge. -/
 theorem heap_build_spec (fuel : Nat) : ∀ (xs : Array UInt32) (n start : UInt32),
-    xs.size < 2 ^ 31 → n.toNat = xs.size → 2 * start.toNat ≤ n.toNat → n.toNat + start.toNat + 1 < fuel →
+    xs.size < 2 ^ 32 → n.toNat = xs.size → 2 * start.toNat ≤ n.toNat → n.toNat + start.toNat + 1 < fuel →
     HeapFrom xs n.toNat start.toNat →
     ∃ xs' s', sort_heap_u32.loop1 xs n start fuel = some (xs', s') ∧
       xs'.size = xs.size ∧ xs'.Perm xs ∧ HeapFrom xs' n.toNat 0 := by
@@ -562,7 +568,7 @@ def Dominated (xs : Array UInt32) (end_ n : Nat) : Prop :=
 /-- The extraction loop: the heap shrinks by one and the sorted tail grows by
 the heap's maximum each iteration. -/
 theorem heap_extract_spec (fuel : Nat) : ∀ (xs : Array UInt32) (end_ : UInt32),
-    xs.size < 2 ^ 31 → 1 ≤ end_.toNat → end_.toNat ≤ xs.size → 2 * end_.toNat + 1 < fuel →
+    xs.size < 2 ^ 32 → 1 ≤ end_.toNat → end_.toNat ≤ xs.size → 2 * end_.toNat + 1 < fuel →
     HeapFrom xs end_.toNat 0 → SortedFrom xs end_.toNat xs.size → Dominated xs end_.toNat xs.size →
     ∃ xs' e', sort_heap_u32.loop2 xs end_ fuel = some (xs', e') ∧
       xs'.size = xs.size ∧ xs'.Perm xs ∧ SortedPrefix xs' xs.size := by
@@ -648,8 +654,8 @@ theorem heap_extract_spec (fuel : Nat) : ∀ (xs : Array UInt32) (end_ : UInt32)
       · exact hsorted a b (by omega) hab hb
 
 /-- Heap sort returns a sorted permutation of its input, for every array below
-`2^31` elements and every fuel above `3 * n + 3`. -/
-theorem sort_heap_spec (xs : Array UInt32) (hsmall : xs.size < 2 ^ 31) (fuel : Nat)
+`2^32` elements and every fuel above `3 * n + 3`. -/
+theorem sort_heap_spec (xs : Array UInt32) (hsmall : xs.size < 2 ^ 32) (fuel : Nat)
     (hf : 3 * xs.size + 3 < fuel) :
     ∃ out, sort_heap_u32 xs fuel = some ((), out) ∧ out.size = xs.size ∧ out.Perm xs ∧
       SortedPrefix out out.size := by
@@ -696,7 +702,7 @@ theorem sort_heap_spec (xs : Array UInt32) (hsmall : xs.size < 2 ^ 31) (fuel : N
     omega
 
 /-- The sortedness law in the `UInt32` order. -/
-theorem sort_heap_sorted (xs : Array UInt32) (hsmall : xs.size < 2 ^ 31) (fuel : Nat)
+theorem sort_heap_sorted (xs : Array UInt32) (hsmall : xs.size < 2 ^ 32) (fuel : Nat)
     (hf : 3 * xs.size + 3 < fuel) (out : Array UInt32) (h : sort_heap_u32 xs fuel = some ((), out))
     (a b : Nat) (hab : a < b) (hb : b < out.size) : out.getD a 0 ≤ out.getD b 0 := by
   obtain ⟨out', heq, _, _, hsorted⟩ := sort_heap_spec xs hsmall fuel hf
@@ -775,8 +781,8 @@ theorem sort_span_small (xs : Array UInt32) (fuel : Nat) (hsmall : xs.size ≤ 1
 
 /-- With the depth budget already spent, `sort_span_budget` heap sorts the
 whole span: the fallback path returns a sorted permutation for every array
-below `2^31` elements. -/
-theorem sort_span_budget_zero (xs : Array UInt32) (fuel : Nat) (hsmall : xs.size < 2 ^ 31)
+below `2^32` elements. -/
+theorem sort_span_budget_zero (xs : Array UInt32) (fuel : Nat) (hsmall : xs.size < 2 ^ 32)
     (hf : 3 * xs.size + 5 < fuel) :
     ∃ out, sort_span_budget_u32 xs 0 fuel = some ((), out) ∧ out.size = xs.size ∧ out.Perm xs ∧
       SortedPrefix out out.size := by

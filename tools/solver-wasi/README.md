@@ -2,7 +2,9 @@
 
 `solver.wasm` is a WASI Preview 1 command. The ARM64 compiler archives
 include it beside `oak`. Run a source theorem through the WASI solver and
-replay its decision in Go with Node 22 available on the host.
+replay its decision in Go with Node on the host. The solver and release CI
+jobs use Node 24.22.3. Node 22.23.5 can exit with a segmentation fault on
+valid theorem input on Linux.
 
 ```sh
 oak prove --solver wasm --cross go file.oak

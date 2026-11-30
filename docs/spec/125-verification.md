@@ -797,8 +797,8 @@ such an integer stays with the exhaustive rung or is `open`.
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
 reconciliation. The host type-checks the package, runs compiled witnesses
-when requested and replays decisions with `--cross go`. This mode requires
-Node 22 or later and uses the `solver.wasm` beside the compiler.
+when requested and replays decisions with `--cross go`. The release tests
+run this mode with Node 24.22.3 and the `solver.wasm` beside the compiler.
 `--solver-module file` selects another build.
 
 `--solver sat` runs the Go ladder and then the **certificate rung** over
@@ -812,9 +812,10 @@ tautologies skipped, then bounded variable elimination (a variable with
 at most ten occurrences on each side whose non-tautological resolvents
 are no more than the clauses they replace and at most twenty-four
 literals is resolved away; each resolvent is an LRAT addition with its
-two parents as hints, the parents are deleted, and they go on an
-elimination stack from which a model is extended back to the original
-formula) — the Tseitin gate variables are what this removes; two watched
+two parents as hints. Before deleting the parents, the solver reserves
+space for every positive parent on the reconstruction stack. Reconstruction
+starts the variable false and flips it if a saved parent requires it) —
+the Tseitin gate variables are what this removes; two watched
 literals per clause (the watch nodes
 fixed at `2c` and `2c+1`, so a watch moves without allocation), first-UIP
 learning with VSIDS activity and phase saving, the learned clause

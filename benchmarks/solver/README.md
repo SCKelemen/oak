@@ -164,6 +164,17 @@ workers. All 960 timed runs reproduced the reference responses and LRAT
 certificates. The experiment was excluded from the solver.
 [Candidate patch, counters and paired CPU samples](true-blocker-cache-arm64-2026-11-30.json).
 
+On the two subtype obligations, main-thread sampling placed 41% of completeness
+samples and 51% of soundness samples in the native Oak propagation worker.
+Across 15 search variants, all 3,144 timed processes reproduced their reference
+stdout and LRAT bytes. Skipping redundant minimization scans saved 1.12% median
+paired CPU on completeness and 0.00% on soundness in 128 held-out pairs per
+proof. Expanding the assignment-code calculation removed a call and eight
+register saves and restores from the generated propagation path. In 96 held-out
+pairs, completeness used 0.06% more CPU and soundness used 0.08% less. These
+measurements support keeping the current search routines.
+[ARM64 profile, candidate patches and paired measurements](subtype-search-arm64-2026-11-30.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.
@@ -660,3 +671,31 @@ The wide benchmark accepts a prebuilt solver.
 OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
+
+## Model reconstruction after variable elimination
+
+The solver reserves space for all positive parents before eliminating a
+variable. During model reconstruction it starts that variable false, which
+already satisfies its negative parents. The stack therefore stores only
+positive parents. If they do not fit, the solver keeps the original clauses.
+
+| Complete proof request | Previous stack (words) | New stack (words) | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| Alignment minimality | 5,914 | 2,848 | +3.24% |
+| Subtype completeness | 20,314 | 9,390 | +0.98% |
+| Subtype soundness | 19,902 | 9,208 | −0.81% |
+| Subtraction under bounds | 9,659 | 4,668 | +0.09% |
+| Offset under bound | 7,939 | 3,830 | +0.15% |
+
+The stack counts measure 32-bit words used within the solver's reserved
+arena. CPU measurements cover 32 balanced pairs of complete requests per
+proof on an Apple M5 Max. Each timed solver emitted the expected public
+result and identical LRAT bytes. Across nine standalone SAT workloads, 16 pairs each,
+CPU changes ranged from −4.18% on planted 3-SAT to +4.15% on the unit chain.
+With direct constant-shift publication also enabled, 48 further pairs per subtype
+proof gave −0.08% on completeness and +0.27% on soundness.
+
+In a separate instrumented baseline build, median SAT search took 22.12 ms
+for subtype completeness and 27.57 ms for soundness. Loading and
+preprocessing took 1.29 ms and 1.31 ms respectively. [Build settings,
+phase measurements and paired samples](elimination-parents-arm64-2026-11-30.json).

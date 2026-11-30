@@ -21,7 +21,7 @@ func TestWASISolver(t *testing.T) {
 	if module == "" {
 		t.Skip("set OAK_WASI_SOLVER to the module built by tools/solver-wasi/build.sh")
 	}
-	run := func(mode string, frame []byte) string {
+	run := func(t *testing.T, mode string, frame []byte) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "node", "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, mode)
 		cmd.Stdin = bytes.NewReader(frame)
@@ -57,7 +57,7 @@ func TestWASISolver(t *testing.T) {
 	t.Run("source and problem frames", func(t *testing.T) {
 		src := []byte("twice: (x: u32): u32 = x + x\neven: theorem (x: u32) { twice(x) == x * u32(2) }\nwrong: theorem (x: u32) { x != x }\n")
 		names := []oakTheorem{{Name: "even"}, {Name: "wrong"}}
-		lines := strings.Split(strings.TrimSpace(run("bdd", encodeProblems(names, [][]byte{src}, 0, 4096))), "\n")
+		lines := strings.Split(strings.TrimSpace(run(t, "bdd", encodeProblems(names, [][]byte{src}, 0, 4096))), "\n")
 		if len(lines) != 2 {
 			t.Fatalf("source verdicts: %q", lines)
 		}
@@ -69,18 +69,18 @@ func TestWASISolver(t *testing.T) {
 		}
 		p := cnfParameterFrame()
 		parameter := asm.Problem{Words: p[4:], Terms: 1, Leaves: 1}
-		line := run("bdd", encodeProblems([]oakTheorem{{Problems: []asm.Problem{parameter}}}, nil, 0, 64))
+		line := run(t, "bdd", encodeProblems([]oakTheorem{{Problems: []asm.Problem{parameter}}}, nil, 0, 64))
 		verdict, index, err := parseOakVerdict(line)
 		if err != nil || index != 0 || verdict.Status != 1 || verdict.Lowered {
 			t.Fatalf("serialized false parameter: %q, %v", line, err)
 		}
 		cnf := encodeSolverTestWords(p)
-		output := run("cnf", cnf)
+		output := run(t, "cnf", cnf)
 		answer, err := prove.ParseSolverOutput(output, true)
 		if err != nil || !answer.Satisfiable || !satisfies([][]int{{-1}}, answer.Model) {
 			t.Fatalf("WASI CNF model: %q, %v", output, err)
 		}
-		if invalid := run("cnf", append(cnf, 0)); invalid != "s UNKNOWN 7\n" {
+		if invalid := run(t, "cnf", append(cnf, 0)); invalid != "s UNKNOWN 7\n" {
 			t.Fatalf("overlong CNF frame: %q", invalid)
 		}
 	})
@@ -98,7 +98,7 @@ func TestWASISolver(t *testing.T) {
 			t.Fatalf("lower theorem: %s, %v", reason, err)
 		}
 		frame := append([]uint32{uint32(len(p.Words)), asm.NodeBudget, uint32(p.Terms)*6144 + 65536, OakSATBudget}, p.Words...)
-		output := run("cnf", encodeSolverTestWords(frame))
+		output := run(t, "cnf", encodeSolverTestWords(frame))
 		answer, err := prove.ParseSolverOutput(output, true)
 		if err != nil || !answer.Unsatisfiable {
 			t.Fatalf("missing UNSAT verdict: %v", err)
@@ -119,7 +119,7 @@ func TestWASISolver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := prove.ParseSolverOutput(run("sat", sat), true)
+	model, err := prove.ParseSolverOutput(run(t, "sat", sat), true)
 	if err != nil || !model.Satisfiable || !satisfies(chain, model.Model) {
 		t.Fatalf("invalid model for implication chain: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestWASISolver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := prove.ParseSolverOutput(run("sat", unsat), true)
+	result, err := prove.ParseSolverOutput(run(t, "sat", unsat), true)
 	if err != nil || !result.Unsatisfiable {
 		t.Fatalf("missing UNSAT result: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestWASISolver(t *testing.T) {
 	}
 	proof := encodeSolverTestWords(words)
 	want := fmt.Sprintf("lrat 0 %d %d\n", checked.Additions, checked.Deletions)
-	if got := run("lrat", proof); got != want {
+	if got := run(t, "lrat", proof); got != want {
 		t.Fatalf("WASI checker returned %q, want %q", got, want)
 	}
 	// A syntactically valid empty-clause step supported by only one unit
@@ -171,18 +171,18 @@ func TestWASISolver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run("lrat", encodeSolverTestWords(invalid)); got != "lrat 4 0 0\n" {
+	if got := run(t, "lrat", encodeSolverTestWords(invalid)); got != "lrat 4 0 0\n" {
 		t.Fatalf("invalid derivation: %q", got)
 	}
-	if got := run("lrat", proof[:len(proof)-1]); got != "lrat 1 0 0\n" {
+	if got := run(t, "lrat", proof[:len(proof)-1]); got != "lrat 1 0 0\n" {
 		t.Fatalf("truncated proof: %q", got)
 	}
-	if got := run("sat", append(sat, 0)); got != "s UNKNOWN 4 0\n" {
+	if got := run(t, "sat", append(sat, 0)); got != "s UNKNOWN 4 0\n" {
 		t.Fatalf("overlong SAT frame: %q", got)
 	}
 	oversized := bytes.Clone(sat)
 	binary.LittleEndian.PutUint32(oversized[6*4:], 1<<30)
-	if got := run("sat", oversized); got != "s UNKNOWN 5 0\n" {
+	if got := run(t, "sat", oversized); got != "s UNKNOWN 5 0\n" {
 		t.Fatalf("arena exceeds the wasm32 address space: %q", got)
 	}
 }

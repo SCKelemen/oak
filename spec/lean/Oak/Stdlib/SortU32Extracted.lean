@@ -111,11 +111,11 @@ def sort_sift_down_u32.loop1 (items : Array UInt32) (end_ : UInt32) (root : UInt
   | 0 => none
   | fuel + 1 => do
     if more then do
-      let child : UInt32 := ((root * (2 : UInt32)) + (1 : UInt32))
-      let (items, root, more) ← (if (decide (child >= end_)) then (do
+      let (items, root, more) ← (if (decide (root >= (end_ / (2 : UInt32)))) then (do
           let more := false
           pure (items, root, more))
         else (do
+          let child : UInt32 := ((root * (2 : UInt32)) + (1 : UInt32))
           let right : UInt32 := (child + (1 : UInt32))
           let largest : UInt32 := (if ((decide (right < end_)) && (decide ((items.getD child.toNat (0 : UInt32)) < (items.getD right.toNat (0 : UInt32))))) then right else child)
           let (items, root, more) ← (if (decide ((items.getD root.toNat (0 : UInt32)) < (items.getD largest.toNat (0 : UInt32)))) then (do

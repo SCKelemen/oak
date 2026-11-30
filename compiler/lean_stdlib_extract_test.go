@@ -438,7 +438,8 @@ func TestLeanStdlibExtract(t *testing.T) {
 				}
 				roots = kept
 			}
-			comp := New().WithSource("stdlib_"+pkg.name+".oak", source)
+			// Prelude, dependencies and driver are separate source files.
+			comp := New().WithSource("stdlib_"+pkg.name+".oak", source).WithJoinedFiles()
 			// A package's asm units ride along as the loader attaches them
 			// (stdlib.AsmUnits): their body-less declarations are dispatch
 			// realizations whose bodies the units provide.

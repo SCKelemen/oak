@@ -7674,9 +7674,10 @@ frame variables is fixed en route (the saves need a frame). Pinned by
 `compiler/e2e_native_statement_shapes_test.go`.
 
 **Constant tables (2026-09-13).** A top-level array of fixed-width
-integers with a literal initializer that no statement writes — no
-assignment, no element assignment, no mutable borrow — is a constant
-table (`nativegen.GlobalArrayOf`, `compiler.nativeGlobalArrays`). Its
+integers, `f32` or `f64` with a literal initializer that no statement writes —
+no assignment, no element assignment, no mutable borrow — is a constant
+table (`nativegen.GlobalArrayOf`, `compiler.nativeGlobalArrays`). Float literals
+round directly to the element width and preserve signed zero. The table
 bytes are a data symbol of the object (`asm.DataSymbol`, `data_<name>`
 under the backend's C symbol prefix) placed in a read-only data section
 after the text: `.rodata` in ELF, `__TEXT,__const` in Mach-O, and in the

@@ -1894,20 +1894,16 @@ func (gl GlobalArray) ElemSize() int64 {
 }
 
 // GlobalArrayOf reads a top-level declaration as a constant table: an
-// owned array `[N]T` of fixed-width integers with a literal initializer
-// (every element a literal or a conversion of one; none for all zeros),
-// returning the table and its little-endian bytes. The symbol is
-// `data_<name>` before the backend's C symbol prefix (the object names it
-// as it names the functions). Anything else — a
-// float element, a computed element, a partial literal — is not one, and
-// stays with the C backend. Whether the program writes the array is the
-// caller's question (the compiler refuses a mutated table).
+// owned array `[N]T` of fixed-width integers or floats. Float literals round
+// directly to the element width. An empty literal denotes an all-zero table.
+// The object stores little-endian bytes at data_<name> with the same symbol
+// prefix as its functions. The caller checks that the array is immutable.
 func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
 	if decl == nil || decl.Name == nil || decl.Type == nil {
 		return GlobalArray{}, nil, false
 	}
 	elem, length, isArray := arrayOf(decl.Type)
-	if !isArray || elem.isFloat || elem.isVec || elem.bits < 8 || elem.bits > 64 {
+	if !isArray || elem.isVec || elem.bits < 8 || elem.bits > 64 {
 		return GlobalArray{}, nil, false
 	}
 	width := int64(elem.bits / 8)
@@ -1921,27 +1917,48 @@ func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
 			return GlobalArray{}, nil, false
 		}
 		for i, element := range literal.Elements {
-			operand, negative := element, false
-			if prefix, isPrefix := element.(*ast.PrefixExpression); isPrefix && prefix.Operator == "-" {
-				operand, negative = prefix.Right, true
-			}
-			value, isConst := constantValue(operand)
-			if !isConst {
+			bits, ok := tableElementBits(element, elem)
+			if !ok {
 				return GlobalArray{}, nil, false
 			}
-			if negative {
-				if !elem.signed {
-					return GlobalArray{}, nil, false
-				}
-				value = -value
-			}
-			bits := uint64(value)
 			for b := int64(0); b < width; b++ {
 				bytes[int64(i)*width+b] = byte(bits >> (8 * uint(b)))
 			}
 		}
 	}
 	return GlobalArray{Symbol: "data_" + decl.Name.Value, Elem: elem.name, Length: length}, bytes, true
+}
+
+func tableElementBits(operand ast.Expression, elem scalar) (uint64, bool) {
+	negative := false
+	if prefix, ok := operand.(*ast.PrefixExpression); ok && prefix.Operator == "-" {
+		operand, negative = prefix.Right, true
+	}
+	if elem.isFloat {
+		literal, ok := operand.(*ast.FloatLiteral)
+		if !ok {
+			return 0, false
+		}
+		value, ok := typechecker.FloatLiteralValue(literal.Text, elem.name)
+		if !ok {
+			return 0, false
+		}
+		if negative {
+			value = -value
+		}
+		if elem.bits == 32 {
+			return uint64(math.Float32bits(float32(value))), true
+		}
+		return math.Float64bits(value), true
+	}
+	value, ok := constantValue(operand)
+	if !ok || (negative && !elem.signed) {
+		return 0, false
+	}
+	if negative {
+		value = -value
+	}
+	return uint64(value), true
 }
 
 // tableSizes is the checkers' and the verifier's table of the data
