@@ -720,6 +720,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			tree.Root, tc = sourceCheck.unchanged.Tree.Root, sourceCheck.unchanged.TypeChecker
 		} else {
 			tc = newTypeChecker()
+			watchInlineSeams(tc, sourceCheck.seams)
 			checkTypes(tc, tree.Root)
 			// An unbound name that an imported package exports is restated with
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
@@ -730,6 +731,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				// to report (compiler/entry_point.go).
 				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
+			// The expanded program is typed: every inlined call still has
+			// its two typed boundaries, or the compiler stops here
+			// (compiler/inline_validation.go).
+			checkInlineSeams(tc, sourceCheck.seams)
 		}
 		// A build that links an executable needs an entry point its entry
 		// code can serve; reported here, before any backend runs
