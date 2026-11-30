@@ -765,8 +765,11 @@ cancellation once per transition.
 | Subtype completeness | 1193.58 | 1168.34 | −3.11% |
 | Subtype soundness | 596.55 | 582.11 | −2.26% |
 
-The table covers 48 balanced pairs on an Apple M5 Max. The mixed ARM64
-solver builds the scheduling helper with the hosted C backend. Selecting
+The table covers 48 balanced pairs on an Apple M5 Max. A fresh build
+with the specification branch compiler reduced CPU time by 3.16% and
+2.14% in 24 additional pairs. The mixed ARM64 solver builds the
+scheduling helper with the hosted C backend. The all-hosted solver used
+1.99% and 2.89% less CPU in 16 pairs. Selecting
 the helper for Oak native code generation as well gave −3.48% and −3.54%
 over 24 pairs. Both native helper bodies use the verifier's trusted path
 for the cancellation hook. The median CPU changes for three layout and
