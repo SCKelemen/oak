@@ -44,7 +44,7 @@ main: (): i32 = ghot(u32(1)) == i32(33) ? i32(0) | i32(1)
 		t.Fatalf("want one %s, got %v", CodeEffectForbidden, found)
 	}
 	d := found[0]
-	if d.Message != "ghot_u32 forbids Os.Syscall, which sys performs: ghot_u32 -> sys" {
+	if d.Message != "ghot[u32] forbids Os.Syscall, which sys performs: ghot[u32] -> sys" {
 		t.Fatalf("message: %s", d.Message)
 	}
 	// The clause is the declaration's: the diagnostic points at its name
@@ -62,7 +62,7 @@ main: (): i32 = ghot(u32(1)) + ghot[u64](u64(1))
 	if len(found) != 2 {
 		t.Fatalf("want one diagnostic for each instantiation, got %v", found)
 	}
-	for i, want := range []string{"ghot_u32 forbids Os.Syscall", "ghot_u64 forbids Os.Syscall"} {
+	for i, want := range []string{"ghot[u32] forbids Os.Syscall", "ghot[u64] forbids Os.Syscall"} {
 		if found[i].Code != CodeEffectForbidden || !strings.HasPrefix(found[i].Message, want) {
 			t.Fatalf("diagnostic %d: want %s starting %q, got %s", i, CodeEffectForbidden, want, found[i].PlainText())
 		}
@@ -114,7 +114,7 @@ outer[T]: (x: T): i32 forbids { Os.Syscall } = inner(x)
 main: (): i32 = outer(u32(1))
 `,
 			code: CodeEffectForbidden,
-			want: "outer_u32 forbids Os.Syscall, which sys performs: outer_u32 -> inner_u32 -> sys",
+			want: "outer[u32] forbids Os.Syscall, which sys performs: outer[u32] -> inner[u32] -> sys",
 		},
 		{
 			// The effects clause is kept too: the caller of an
@@ -125,7 +125,7 @@ hot: (): i32 forbids { Os.Syscall } = i32(gdecl(u32(1), c.Int(33)))
 main: (): i32 = hot()
 `,
 			code: CodeEffectForbidden,
-			want: "hot forbids Os.Syscall, which gdecl_u32 performs: hot -> gdecl_u32",
+			want: "hot forbids Os.Syscall, which gdecl[u32] performs: hot -> gdecl[u32]",
 		},
 		{
 			name: "contradiction",
@@ -133,7 +133,7 @@ main: (): i32 = hot()
 main: (): i32 = gboth(i32(0))
 `,
 			code: CodeEffectContradiction,
-			want: "gboth_i32 declares Os.Syscall and forbids it",
+			want: "gboth[i32] declares Os.Syscall and forbids it",
 		},
 		{
 			name: "unknown callee",
@@ -142,7 +142,7 @@ id32: (x: u32): u32 = x
 main: (): i32 = i32_bits_u32(gcall(u32(0), id32))
 `,
 			code: CodeEffectUnknown,
-			want: "gcall_u32 forbids effects, but the compiler cannot know the effects of a call through the function value f (gcall_u32)",
+			want: "gcall[u32] forbids effects, but the compiler cannot know the effects of a call through the function value f (gcall[u32])",
 		},
 		{
 			name: "extensible record parameter",
@@ -154,7 +154,7 @@ main: (): i32 {
 }
 `,
 			code: CodeEffectForbidden,
-			want: "getx_P forbids Os.Syscall, which sys performs: getx_P -> sys",
+			want: "getx[P] forbids Os.Syscall, which sys performs: getx[P] -> sys",
 		},
 		{
 			name: "constrained type parameter",
@@ -167,7 +167,7 @@ main: (): i32 {
 }
 `,
 			code: CodeEffectForbidden,
-			want: "sumxy_P forbids Os.Syscall, which sys performs: sumxy_P -> sys",
+			want: "sumxy[P] forbids Os.Syscall, which sys performs: sumxy[P] -> sys",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

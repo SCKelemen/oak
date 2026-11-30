@@ -516,11 +516,33 @@ the same line and column, so a diagnostic of the layout stages that is
 about one instantiation names it: `static_assert in f[u64] failed: …`, and
 `size_of[string]() in size[string] has no value in Oak's layout model: …`.
 
-The type checker's other messages do not take it yet. A mismatch
-(`OAK-T1101`) prints the symbol, `expected type Box_u8, got u8`, with what
-tells it apart where two types are spelled alike (above), and a function
-type, a union or an anonymous record shape that mentions an instance
-prints the symbol inside it wherever it is named.
+Every other message of a check takes it in one place. The phases after
+the checker read a program in which each instance has become a declaration
+under its symbol, and a message that names what they found there carried
+the symbol: `loop in spin_u64 has no statically evident bound`, `hot ->
+gmid_u32 -> sys`, `expected Tagged_A, got Tagged_B`. For an instance of
+another package's declaration the symbol was worse than unreadable:
+`sort__sort_uspan_u64` is also the internal name that a member
+`sort_span_64` of `sort` would have, so the renderer printed a function
+that does not exist, `loop in sort.sort_span_64`. A check finishes its
+diagnostics with the checker's record of its instances
+(`compiler/diagnostic_names.go`): at each gate, and once more when the
+check returns, the symbol of an instance is replaced, wherever it stands
+as a whole name in a title, a label or a note, by the application the
+source writes:
+
+```text
+warning[OAK-D0103]: <stdlib>/sort.oak:27:3: loop in sort.sort_insertion[u64] has no statically evident bound
+error[OAK-E0101]: 5:24: hot forbids Os.Syscall, which sys performs: hot -> gmid[u32] -> sys
+error[OAK-T1101]: 9:10: [type error] argument 1: expected Tagged[A], got Tagged[B]
+```
+
+Two things are left as they are. A symbol that the program itself spells
+(a local named `Box_u8` beside `Box[u8]`, or the undeclared type name of
+the pair above) is the program's name wherever it is printed, because no
+text tells the two uses apart. And the reports of the assembler stitcher
+and of the native backend name the units they emit by the symbols the
+object file has.
 
 A declared semantic record is spelled by its shape, which another
 declaration with the same fields shares. A mismatch between two declared
@@ -552,11 +574,11 @@ argument 1: expected Idx[Thread], got Idx_Thread
 ```
 
 Here `Idx_Thread` is a record the program declares, and the instance's own
-symbol, `__oak_spec__Idx__Thread__`, is not printed. One such name is still
-printed as the compiler spells it: the customary symbol of an instance of
-another package's generic declaration (`sort__sort_upartition_Key` for
-`sort.sort_partition` at `Key`), which decodes only with the checker's
-table of instances.
+symbol, `__oak_spec__Idx__Thread__`, is not printed. The customary symbol
+of an instance of another package's generic declaration
+(`sort__sort_upartition_Key` for `sort.sort_partition` at `Key`) decodes
+only with the checker's record of its instances, and a check spells it
+from that record, as it spells every instance (above).
 
 A syntax error names a token by its text (`found '-'`) and a kind of token
 by its spelling or by what it is (`'{'`, `an identifier`, `an integer
@@ -793,6 +815,26 @@ either, never line 0. `compiler/diagnostic_hygiene_test.go` holds every
 error of the diagnostic corpus to this, apart from the codes it lists with
 their reason. The module loader's errors (`83-modules.md` §8) name their
 file in the message and do not carry a range yet.
+
+A cause inside the standard library names the library's file,
+`<stdlib>/<file>`, and the line and column of that file, whether the
+library was loaded as a package (`import("sort")`) or spliced into the
+program (`import(std)`, and the core that a library package builds on).
+The spliced text is one text made of the library's files, most of them
+with their names flattened, and it is parsed as one file. A cause inside
+it had a line of that text, under the name `stdlib.oak`, a file nobody
+has, or under no name at all, in which case the language server published
+it in the user's own document. The splice knows the file and the line each
+of its lines came from (`stdlib.Splice`), and a check places every such
+diagnostic there, with its labels (`compiler/diagnostic_names.go`):
+
+```text
+info[OAK-T0701]: <stdlib>/json.oak:753:60: unsigned `+` on u32 inside an ordering guard wraps before the comparison
+warning[OAK-D0103]: <stdlib>/std.oak:845:5: loop in id_pool_allocate has no statically evident bound
+```
+
+The message names a declaration of the prelude as the program that
+imports it does (`bytes_prefix_len` for `prefix_len` of `bytes.oak`).
 
 The parser never drops source text. A statement or an expression it cannot
 finish is a syntax error at the token where it stopped, never an absent

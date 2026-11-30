@@ -22,6 +22,7 @@ import (
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/source"
+	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -183,6 +184,11 @@ type Compilation struct {
 	// program that was rejected (compiler/diagnostic_hygiene_test.go). No
 	// command sets it.
 	checkerObserver func(*typechecker.TypeChecker)
+	// names finishes the diagnostics of the check that is running: how each
+	// names an instance of a generic declaration and where it places a
+	// cause in the spliced library (compiler/diagnostic_names.go). A check
+	// sets it for itself; gate applies it.
+	names *diagnosticNames
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -248,6 +254,11 @@ type SyntaxTree struct {
 
 	// Keep semantic diagnostics from source inspection separate from parse errors.
 	returnSourceDiagnostics []*diagnostic.Diagnostic
+
+	// library is the bootstrap library text spliced into Root, when one
+	// was (compiler/stdlib.go): it says which library file a line of that
+	// text came from.
+	library *stdlib.Splice
 }
 
 func (tree *SyntaxTree) entryName() string {
@@ -559,7 +570,13 @@ func (comp Compilation) Check() Stage[*SemanticModel] {
 }
 
 func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDeclaration) Stage[*SemanticModel] {
-	return comp.Parse().Then(func(tree *SyntaxTree) (*SemanticModel, error) {
+	return comp.Parse().Then(func(tree *SyntaxTree) (model *SemanticModel, err error) {
+		// Every diagnostic of this check is finished in one place
+		// (compiler/diagnostic_names.go): at each gate, and here for
+		// whatever the check returns by another way.
+		comp := comp
+		comp.names = &diagnosticNames{}
+		defer func() { comp.names.finishResult(model, err) }()
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
 		for _, rewrite := range comp.syntaxRewrites {
@@ -594,6 +611,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := loadStandardLibrary(tree); err != nil {
 			return nil, err
 		}
+		comp.names.library = tree.library
 		// Effect names are resolved on the program as written, where a
 		// generic function still carries its clauses whether or not it is
 		// instantiated (compiler/effect_names.go). They are reported with
@@ -669,8 +687,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := comp.gate("asm", asmDiagnostics, tree.Modules); err != nil {
 			return nil, err
 		}
+		// The names the program spells are read before a checker puts the
+		// symbol of an instance into the tree.
+		comp.names.written = writtenNames(tree.Root)
 		newTypeChecker := func() *typechecker.TypeChecker {
 			tc := typechecker.NewWithPlatformSizes(object.NewEnvironment(), comp.options.IntSize, comp.options.PtrSize)
+			comp.names.observe(tc)
 			if tree.Modules != nil {
 				tc.SetModuleContext(tree.Modules.OpaqueTypes, tree.Modules.Packages)
 				tc.SetPackageExports(tree.Modules.Exports)
@@ -724,6 +746,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// An unbound name that an imported package exports is restated with
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
 			explainUnqualifiedNames(tree, tc.Diagnostics())
+			// The source check's diagnostics were finished at its gate;
+			// the two lists are compared as they will be printed.
+			comp.names.finish(tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
 			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				// A variable of type `()` named main is the entry point's
@@ -840,14 +865,16 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		for name, verdict := range asmVerdicts {
 			native.Verdicts[name] = verdict
 		}
-		model := &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
+		model = &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
 		model.Diagnostics = append(model.Diagnostics, sourceCheck.diagnostics...)
 		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
 
 		ice.Enter(ice.BorrowCheck)
 		if sourceCheck.unchanged == nil {
-			borrowDiagnostics := additionalInlineDiagnostics(checkProgramLoans(tree.Root, tc), sourceCheck.diagnostics)
+			loans := checkProgramLoans(tree.Root, tc)
+			comp.names.finish(loans)
+			borrowDiagnostics := additionalInlineDiagnostics(loans, sourceCheck.diagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
 			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
 				return nil, err
@@ -896,6 +923,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 // (docs/spec/85-discipline.md section 1): a warning rejects when the
 // effective profile of the package owning its primary cause is strict.
 func (comp Compilation) gate(phase string, diagnostics []*diagnostic.Diagnostic, info *ModuleInfo) error {
+	// A sink and a rejection read the diagnostics as they will be printed.
+	comp.names.finish(diagnostics)
 	if comp.diagnosticSink != nil {
 		for _, d := range diagnostics {
 			if d != nil {
