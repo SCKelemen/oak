@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -33,8 +34,9 @@ import (
 // reading for TLC.
 
 type liveState struct {
-	state object.Object
-	data  object.Object // nil for a machine without data
+	state          object.Object
+	data           object.Object // nil for a machine without data
+	parent, action int           // BFS predecessor and concrete step rank
 }
 
 type liveEdge struct {
@@ -207,10 +209,8 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 		graph, reason = exploreTracked(tc, env, decl, cases, nans, &element)
 		return reason
 	})
-	if reason != "" {
-		return nil, reason
-	}
-	return graph, ""
+	// Only the state-count bound returns a partial graph. It may supply a path.
+	return graph, reason
 }
 
 // exploreTracked is the exploration under nans. element is kept naming
@@ -450,9 +450,13 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 					return nil, reason
 				}
 			}
+			prior := len(graph.states)
 			to := graph.add(next, nextData)
+			if to == prior {
+				graph.states[to].parent, graph.states[to].action = at, si
+			}
 			if len(graph.states) > cases {
-				return nil, fmt.Sprintf("more than %d reachable states (raise --cases)", cases)
+				return graph, fmt.Sprintf("more than %d reachable states (raise --cases)", cases)
 			}
 			graph.edges[at] = append(graph.edges[at], liveEdge{step: stepVariants[si], to: to, changes: to != at})
 		}
@@ -700,8 +704,21 @@ func (g *liveGraph) components(set map[int]bool) [][]int {
 	return out
 }
 
+func (g *liveGraph) trace(at int) ProtocolTrace {
+	trace := ProtocolTrace{Actions: []int64{}}
+	for at != 0 {
+		trace.Actions = append(trace.Actions, int64(g.states[at].action))
+		at = g.states[at].parent
+	}
+	slices.Reverse(trace.Actions)
+	return trace
+}
+
 func (g *liveGraph) describe(at int) string {
-	st := g.states[at]
+	return g.states[at].describe()
+}
+
+func (st liveState) describe() string {
 	if st.data == nil {
 		return canonicalKey(st.state)
 	}
@@ -1173,18 +1190,20 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 		name := decl.Name.Value
 		graph, explored := graphs[name]
 		if !explored {
-			if reason, failed := reasons[name]; failed {
-				results[i].Detail += " (reachable states: " + reason + ")"
-				continue
-			}
-			var reason string
-			graph, reason = exploreProtocol(model.TypeChecker, env, decl, cases)
-			if reason != "" {
-				reasons[name] = reason
-				results[i].Detail += " (reachable states: " + reason + ")"
-				continue
-			}
+			graph, reasons[name] = exploreProtocol(model.TypeChecker, env, decl, cases)
 			graphs[name] = graph
+		}
+		if why := reasons[name]; why != "" {
+			results[i].Detail += " (reachable states: " + why + ")"
+		}
+		// The empty path is checkable even if the action domain exceeds the budget.
+		if graph == nil {
+			trace := ProtocolTrace{Actions: []int64{}}
+			if state, err := replayProtocolTrace(model, env, decl, r.Name, trace); err == nil {
+				results[i] = traceResult(r, trace, state)
+				superseded[r.Name] = true
+			}
+			continue
 		}
 		holds, reason := graph.evaluate(env, r.Name)
 		if reason != "" {
@@ -1199,8 +1218,15 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 			}
 		}
 		if failing >= 0 {
-			results[i] = Result{Name: r.Name, Status: Refuted,
-				Detail: fmt.Sprintf("invariant fails at the reachable state %s (%s)", graph.describe(failing), r.Detail)}
+			trace := graph.trace(failing)
+			state, err := replayProtocolTrace(model, env, decl, r.Name, trace)
+			if err != nil {
+				results[i].Detail += fmt.Sprintf(" (counterexample replay: %v)", err)
+				continue
+			}
+			results[i] = traceResult(r, trace, state)
+		} else if reasons[name] != "" {
+			continue // Only a closed graph establishes an invariant.
 		} else {
 			results[i] = Result{Name: r.Name, Status: Decided,
 				Detail: fmt.Sprintf("invariant: holds on all %d reachable states (%s)", len(graph.states), r.Detail)}

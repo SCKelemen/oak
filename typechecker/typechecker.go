@@ -5152,6 +5152,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.env.SetType(stmt.Name.Value, varType)
 			return
 		}
+		tc.refuseUnitBinding(stmt, varType)
 		savedDeclared := tc.initializerDeclaredType
 		tc.initializerDeclaredType = varType
 		defer func() { tc.initializerDeclaredType = savedDeclared }()
@@ -5279,6 +5280,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 					tc.env.SetType(stmt.Name.Value, inferredType)
 					return
 				}
+				tc.refuseUnitBinding(stmt, inferredType)
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)

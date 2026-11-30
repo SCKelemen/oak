@@ -12,7 +12,7 @@ import (
 // a Buffer hold a pointer to their element, and a function type names its
 // operands. The named type may be declared before the type that names it,
 // after it, or be that type (docs/spec/40-records.md section 13a,
-// docs/spec/90-backend.md section 6a).
+// docs/spec/90-backend.md section 6b).
 //
 // The C backend emitted the container, struct and accessors together,
 // where the first type needed it. For an element declared later, for any

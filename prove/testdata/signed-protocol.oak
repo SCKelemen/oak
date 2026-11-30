@@ -1,0 +1,11 @@
+Widths: protocol = {
+  data { small: i8, copy: i64 }
+  init { small: i8(0), copy: i64(0) }
+  initial Run
+  select(value: u32): Run -> Run then {
+    data.small = i8_trunc_i32(i32_bits_u32(value))
+    data.copy = i64(data.small)
+  }
+}
+consistent: theorem (s: WidthsState, d: WidthsData) { i64(d.small) == d.copy }
+main: (): i32 = 0

@@ -35,12 +35,12 @@ THEOREMS = (
 )
 SOURCE_BINDINGS = {
     'compiler/testdata/stateful_copy/main.oak': 'b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5',
-    'stdlib/bytes.oak': 'd969aa7f9f48a191cf2c5cc65aa6eb103633d8bf3323a3de560836ea301bcdc4',
+    'stdlib/bytes.oak': '0464af222f38a2c18992fa6cefda6605c8d10f4d5dda3598155e5a608ed6d9b4',
     'stdlib/std.oak': '145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d',
-    'spec/lean/Oak/Stdlib/BytesExtracted.lean': 'b32f9bdfca48d8056f0d33bc9a2c621438382dad65e8db1db46822c8383ec783',
+    'spec/lean/Oak/Stdlib/BytesExtracted.lean': '7f30e615419658dfcc1126d8c098d27705e8515d3d381932df68234d03eca9a3',
     # This freezes the production specialization/layout observations, not their
     # unproved semantic connection to physical ABI execution.
-    'compiler/stateful_copy_contract_test.go': '2c429d071772cd002cf5fd66c33e9ef1ba969a75f97b26a8baa18956274c2b99',
+    'compiler/stateful_copy_contract_test.go': '4e89aee12b58ecd23d2c25f361e5265a674b834b470b34b465aed8c44dae9b15',
 }
 
 

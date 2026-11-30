@@ -1,0 +1,12 @@
+no_wrap: theorem (x: u32) {
+  u64(x + u32(1)) == u64(x) + u64(1)
+}
+
+widen_add: theorem (x: u16) {
+  u64(u32(x) + u32(1)) == u64(x) + u64(1)
+}
+
+wide: theorem (x: u32, y: u32) {
+  u64(x) + u64(y) >= u64(x)
+}
+main: (): i32 = 0

@@ -1110,6 +1110,12 @@ sat_strengthen: (l: SatLayout, mem: [*]u32, d: u32, c: u32, drop: u32): () {
   }
 }
 
+// After a mismatch at index, at most width - index - 1 words can still
+// match. Strengthening allows one missing match. The sum fits because
+// hits counts only matches before index.
+sat_subsumption_shortfall: (hits: u32, width: u32, index: u32, needed: u32): Bool =
+  hits + (width - index) < needed
+
 // sat_subsume runs one pass over the clauses present at entry.
 sat_subsume: (l: SatLayout, mem: [*]u32): () {
   clauses: u32 = sat_state(l, mem, ST_CLAUSES)
@@ -1166,6 +1172,7 @@ sat_subsume: (l: SatLayout, mem: [*]u32): () {
                 q: u32 = mem[l.store_at + dstart + m]
                 mark: u32 = mem[l.seen_at + q / u32(2)]
                 mark == u32(1) + q % u32(2) ? { hits = hits + u32(1) } | {
+                  sat_subsumption_shortfall(hits, dlen, m, len) ? { m = dlen - u32(1) } | { }
                   mark != u32(0) ? {
                     flips = flips + u32(1)
                     flipped = q
@@ -1173,6 +1180,7 @@ sat_subsume: (l: SatLayout, mem: [*]u32): () {
                 }
                 m = m + u32(1)
               }
+              // Charge the full candidate to preserve the preprocessing schedule.
               work = work + dlen
               hits == len ? {
                 mem[l.lock_at + d] = u32(2)

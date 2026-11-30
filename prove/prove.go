@@ -57,6 +57,8 @@ type Result struct {
 	Advisory bool
 	// Invariant rows quantify over reachable protocol states.
 	Invariant bool
+	// Trace contains the concrete action ranks from initialization to a violation.
+	Trace *ProtocolTrace
 	// Detail says how the status was reached: the number of cases decided,
 	// the counterexample, or why the deciders do not apply.
 	Detail string
@@ -273,15 +275,17 @@ func summarizeInvariants(results []Result, functions map[string]*ast.FunctionSta
 	for i, r := range results {
 		base, hasBase := obligations[r.Name+BaseSuffix]
 		step, hasStep := obligations[r.Name+StepSuffix]
-		if candidates[r.Name] == nil || !hasBase || !hasStep {
+		if candidates[r.Name] == nil {
 			continue
 		}
 		switch {
+		case !hasBase || !hasStep:
+			results[i] = Result{Name: r.Name, Status: Open, Detail: "missing invariant obligations"}
 		case base.Status == Decided && step.Status == Decided:
 			results[i] = Result{Name: r.Name, Status: Decided,
 				Detail: fmt.Sprintf("invariant: base %s, step %s", base.Detail, step.Detail)}
 		case base.Status == Refuted:
-			results[i] = Result{Name: r.Name, Status: Refuted, Detail: "invariant fails initially: " + base.Detail}
+			results[i] = Result{Name: r.Name, Status: Open, Detail: "induction base failed: " + base.Detail}
 		case step.Status == Refuted:
 			// A counterexample to induction need not be a state any run
 			// reaches, so it refutes nothing: the candidate stays open
