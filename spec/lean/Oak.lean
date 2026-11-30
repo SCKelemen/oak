@@ -416,7 +416,7 @@ import Oak.SATEnqueue
 import Oak.SATRecordCopy
 import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
-import Oak.SATEliminationPush
+import Oak.SATEliminationParent
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATHeapRebuild

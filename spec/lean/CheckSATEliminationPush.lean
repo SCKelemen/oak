@@ -1,4 +1,4 @@
-import Oak.SATEliminationPush
+import Oak.SATEliminationParent
 import Lean
 
 namespace EliminationPushChecks
@@ -36,6 +36,29 @@ example : (List.range 8).map (fun i => result.getD (l.elim_at.toNat+i) 0) = [101
 example : result.getD (l.elim_at.toNat+1) 0 = before.getD (l.elim_at.toNat+1) 0 :=
   pushed.old_stack physical 1 (by decide +kernel)
 
+-- The predecessor and current cursor, the physical scan addresses, and
+-- the copied clause all pass directly from the actual writer to its reader.
+private theorem decoded : EliminationExtend.Entry l result 3 3 1 8 := by
+  have h := pushed.entry physical (by decide +kernel) (by decide +kernel)
+  simpa only [show used l before=3 by decide +kernel,show lengthAt l before 1=3 by decide +kernel,
+    show used l result=8 by decide +kernel] using h
+
+-- Append to an empty stack, then pass the writer's actual output directly
+-- to the complete source extension routine. The same positive pivot is set
+-- if necessary, and remains false when variable 2 already satisfies the row.
+private def extend (value2 : UInt32) : Option (List UInt32) := do
+  let mut m := before.setIfInBounds (cursorAt l) 0
+  m := m.setIfInBounds l.assign_at.toNat 3
+  m := m.setIfInBounds (l.assign_at.toNat+1) 0
+  m := m.setIfInBounds (l.assign_at.toNat+2) value2
+  m := m.setIfInBounds (l.assign_at.toNat+3) 1
+  let (ok, written) ← sat_push_eliminated l m 1 1 16
+  if !ok then none else
+    let ((),out) ← sat_extend l written 16
+    pure ((List.range 4).map fun k => out.getD (l.assign_at.toNat+k) 0)
+
+example : extend 1=some [2,1,1,1] ∧ extend 2=some [1,1,2,1] := by decide +kernel
+
 -- Short by one word: the original arena and its published prefix survive.
 private def short := before.setIfInBounds (cursorAt l) 4
 example : sat_push_eliminated l short 1 1 4 = some (false,short) :=
@@ -44,7 +67,8 @@ example : sat_push_eliminated l before 1 1 3 = none := by decide +kernel
 
 run_cmd do
   for n in [``EliminationPush.allocated,``of_run,``append_reserved,``Appended.before_stack,
-      ``Appended.old_stack,``Appended.planner_reads,``Appended.planned_lengths] do
+      ``Appended.old_stack,``Appended.planner_reads,``Appended.planned_lengths,
+      ``Appended.entry,``Appended.clause,``parent_entry] do
     for ax in ← Lean.collectAxioms n do
       unless [``propext,``Classical.choice,``Quot.sound].contains ax do
         throwError "{n} depends on nonstandard axiom {ax}"
