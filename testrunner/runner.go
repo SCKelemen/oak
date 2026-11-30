@@ -33,6 +33,7 @@ type Config struct {
 	Target, CPU                         string
 	target                              target.Target
 	Runs, MaxBytes, Shrink, MaxDiscards int
+	replayHarnessMaxBytes               int
 	// Preemptions is a concurrent test's preemption bound: how many times
 	// an execution may switch away from a thread that could continue
 	// (package modelcheck). StaleReads is its stale-read bound: how many
@@ -159,10 +160,8 @@ func (r *Result) setValues(out outcome) {
 	}
 }
 
-// Main is usable without os.Exit, including by CLI integration tests.
-// Run runs the tests of the package directories (or `./...` patterns)
-// in paths with cfg, writes the report to stdout and diagnostics to
-// stderr, and returns the exit status of `oak test`: 0 when every selected
+// Run runs the tests selected by paths with cfg, writes the report to stdout
+// and diagnostics to stderr, and returns the exit status of `oak test`: 0 when every selected
 // test passes, 1 when one fails, 2 on an invalid configuration or a build
 // error. NewCommand is the command line that fills cfg.
 func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
@@ -234,6 +233,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		}
 		cfg.Timeout = time.Duration(a.TimeoutNanos)
 		cfg.MaxBytes = a.MaxBytes
+		cfg.replayHarnessMaxBytes = a.HarnessMaxBytes
 		cfg.Sanitize, cfg.Sanitizers = a.Sanitize, nil
 		if a.Sanitizers != "" {
 			if cfg.Sanitizers, err = toolchain.ParseSanitizers(a.Sanitizers); err != nil {
@@ -726,6 +726,9 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		}
 		artifact := Artifact{TimeoutNanos: int64(cfg.Timeout), Version: 1, Engine: engineVersion, Test: test.Name, Kind: test.Kind, Build: native.build, Seed: cfg.Seed, Attempt: attempt, MaxBytes: cfg.MaxBytes, Sanitize: cfg.Sanitize, Sanitizers: sanitizerRecord(cfg.sanitizers()), Signature: out.signature, Input: best, Row: result.Row}
 		artifact.InputFormat = format
+		if native.maxBytes > cfg.MaxBytes {
+			artifact.HarnessMaxBytes = native.maxBytes
+		}
 		artifact.TraceVersion, artifact.Trace, artifact.TraceTruncated = traceVersion, out.trace, out.traceTruncated
 		path, err := saveArtifact(pkg, test, artifact)
 		if err != nil {

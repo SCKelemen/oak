@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,17 +95,12 @@ func defaultAsmMode(tgt target.Target) string {
 
 // emitFor emits the C and, in native mode, the asm units' companion
 // object in the target's object format.
-func emitFor(comp compiler.Compilation, asmMode string, tgt target.Target, cpu string) (string, []byte, error) {
+func emitFor(comp compiler.Compilation, asmMode string, tgt target.Target, cpu string) (compiler.CBuildOutput, error) {
 	comp = comp.WithTarget(tgt).WithCPU(cpu).WithLockedAtomicsAccepted(toolchain.AcceptsLockedAtomics(nil))
 	if asmMode == "native" {
-		native, err := comp.EmitNative(compiler.ObjectFormat(tgt)).Get()
-		if err != nil {
-			return "", nil, err
-		}
-		return native.C, native.Object, nil
+		comp = comp.WithNativeAsm()
 	}
-	code, err := comp.EmitC().Get()
-	return code, nil, err
+	return comp.EmitCBuild().Get()
 }
 
 // compileBinary emits C for the package (and, in native asm mode, the asm
@@ -120,11 +116,7 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	// Every caller builds an executable (oak install, the Oak solver, the
 	// compiled witness): native lowering covers what main reaches.
 	comp = comp.WithTarget(tgt).WithCPU(cpu).WithEntryReachable()
-	code, object, err := emitFor(comp, asmMode, tgt, cpu)
-	if err != nil {
-		return err
-	}
-	inputs, err := comp.LinkInputs()
+	out, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		return err
 	}
@@ -133,7 +125,7 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 		return err
 	}
 	resume := phaseMark()
-	_, err = compileC(stdout, stderr, tgt, drv, code, object, inputs, binary)
+	_, err = compileC(stdout, stderr, tgt, drv, out.C, out.Object, out.Inputs.Links, binary)
 	resume()
 	return err
 }
@@ -682,46 +674,43 @@ func lookupFrontendBuild(spec frontendBuildSpec) (frontendHit, frontendLookupSta
 	}, state, true
 }
 
-// prepareFrontendManifest snapshots all files, directories, absent manifest
-// paths, cached modules, and environment variables observed by a compilation.
-// Called before invoking the C compiler to minimize any TOCTOU window.
+// prepareFrontendManifest records the source text and filenames observed by
+// code generation. Later edits are detected by VerifyFrontend on cache lookup.
 func prepareFrontendManifest(state frontendLookupState, inputs compiler.BuildInputs, defaultOutput string) (*buildcache.FrontendManifest, bool) {
-	if !state.eligible {
+	if !state.eligible || inputs.FileDigests == nil {
 		return nil, false
 	}
 	resolvedLinks, err := compiler.ResolveSDKLinks(inputs.Links, state.spec.target)
 	if err != nil {
 		return nil, false
 	}
-	fileSet := map[string]bool{}
-	for _, f := range inputs.Files {
-		if f != "" {
-			if abs, err := filepath.Abs(f); err == nil {
-				fileSet[abs] = true
-			}
-		}
-	}
+	digests := maps.Clone(inputs.FileDigests)
 	for _, link := range resolvedLinks {
 		if link.Kind == "object" && link.Path != "" {
-			if abs, err := filepath.Abs(link.Path); err == nil {
-				fileSet[abs] = true
+			path, err := filepath.Abs(link.Path)
+			if err != nil {
+				return nil, false
 			}
+			digest, err := buildcache.FileDigest(path)
+			if err != nil {
+				return nil, false
+			}
+			if source, ok := digests[path]; ok && source != digest {
+				return nil, false
+			}
+			digests[path] = digest
 		}
 	}
-	if len(fileSet) == 0 {
+	if len(digests) == 0 {
 		return nil, false
 	}
-	filePaths := make([]string, 0, len(fileSet))
-	for path := range fileSet {
+	filePaths := make([]string, 0, len(digests))
+	for path := range digests {
 		filePaths = append(filePaths, path)
 	}
 	sort.Strings(filePaths)
 	fileInputs := make([]buildcache.FrontendInput, 0, len(filePaths))
 	for _, path := range filePaths {
-		digest, err := buildcache.FileDigest(path)
-		if err != nil {
-			return nil, false
-		}
 		realPath, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil, false
@@ -729,24 +718,17 @@ func prepareFrontendManifest(state frontendLookupState, inputs compiler.BuildInp
 		fileInputs = append(fileInputs, buildcache.FrontendInput{
 			Path:     path,
 			RealPath: realPath,
-			SHA256:   digest,
+			SHA256:   digests[path],
 		})
 	}
 	// For single-file builds, confirm the input file did not change between
-	// lookupFrontendBuild and BuildInputs.
+	// lookupFrontendBuild and emission.
 	if !state.isDir {
 		absInput, err := filepath.Abs(state.spec.input)
 		if err != nil {
 			return nil, false
 		}
-		matched := false
-		for _, in := range fileInputs {
-			if in.Path == absInput && in.SHA256 == state.entryDigest {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if digests[absInput] != state.entryDigest {
 			return nil, false
 		}
 	}
@@ -756,16 +738,12 @@ func prepareFrontendManifest(state frontendLookupState, inputs compiler.BuildInp
 		if err != nil {
 			return nil, false
 		}
-		files, err := buildcache.ListSourceDir(d.Path, d.IncludeAsm, d.IncludeTests)
-		if err != nil {
-			return nil, false
-		}
 		dirInputs = append(dirInputs, buildcache.FrontendDir{
 			Path:         d.Path,
 			RealPath:     realPath,
 			IncludeAsm:   d.IncludeAsm,
 			IncludeTests: d.IncludeTests,
-			Files:        files,
+			Files:        inputs.DirFiles[d.Path],
 		})
 	}
 	cachedMods := make([]buildcache.FrontendCachedModule, 0, len(inputs.CachedModules))

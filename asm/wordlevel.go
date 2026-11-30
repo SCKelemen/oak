@@ -685,11 +685,19 @@ func (n *wordNormalizer) structural(t *term) string {
 	}
 	switch t.kind {
 	case termCmp:
+		op := normalizeCmpOp(t.op)
 		l, r := operand(t.left), operand(t.right)
-		if (t.op == "eq" || t.op == "ne") && t.left != nil && t.right != nil && t.left.width == t.right.width && r < l {
+		if (op == "eq" || op == "ne") && t.left != nil && t.right != nil && t.left.width == t.right.width && r < l {
 			l, r = r, l
 		}
-		return fmt.Sprintf("cmp:%s:%d(%s,%s)", t.op, t.width, l, r)
+		return fmt.Sprintf("cmp:%s:%d(%s,%s)", op, t.width, l, r)
+	case termIte:
+		cond, swapped := canonicalIteCond(t.cond)
+		l, r := t.left, t.right
+		if swapped {
+			l, r = r, l
+		}
+		return fmt.Sprintf("ite:%d(%s,%s,%s)", t.width, operand(cond), operand(l), operand(r))
 	case termApply:
 		parts := make([]string, len(t.args))
 		for i, a := range t.args {

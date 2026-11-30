@@ -605,9 +605,13 @@ func rebuilt(simplified, lowered *loweredTheorem) bool {
 	return false
 }
 
-// witnessEvaluationBudget bounds the quantifier body evaluations of the
-// witness pass over all its inputs.
-const witnessEvaluationBudget = uint64(1) << 20
+// witnessEvaluationBudget bounds the static quantifier-cost estimate used to
+// size witness inputs; witnessQuantifierStepBudget enforces a hard deterministic
+// runtime cap on total quantifier body iterations across a witness pass.
+const (
+	witnessEvaluationBudget     = uint64(1) << 20
+	witnessQuantifierStepBudget = int64(8192)
+)
 
 // quantifierEvaluations estimates the quantifier body evaluations one
 // evaluation of the terms costs: a quantifier is its binder's domain times
@@ -662,16 +666,13 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 	inputs := witnessInputs(lowered.programNames(), widths)
 	// A bounded quantifier is enumerated on every input: two nested u8
 	// binders are 65,536 body evaluations per input and 18 million over the
-	// fixed inputs, 13 s before the first diagram, and three binders did not
-	// finish (review: prover-performance finding 3). The pass is a filter
-	// that only refutes, and the diagrams decide alike without it, so it
-	// keeps the leading inputs (the boundary values first) that fit the
-	// budget.
-	cost := quantifierEvaluations(append([]*term{t}, traps...), map[*term]uint64{})
-	if allowed := witnessEvaluationBudget / cost; allowed < uint64(len(inputs)) {
-		inputs = inputs[:allowed]
-	}
+	// fixed inputs, and three u8 or two u16 binders hang before the first
+	// diagram (review: prover-performance finding 3). Enforce a deterministic
+	// runtime step budget across the witness pass: when exhausted, evaluation
+	// aborts inconclusively (never treated as refuted, proved, or trapped) and
+	// falls straight through to the sound word-level and BDD deciders.
 	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
+	evaluator.quantBudget = witnessQuantifierStepBudget
 	claimHasApplication := theoremHasGeneralApplication(t, nil)
 	trapHasApplication := make([]bool, len(traps))
 	for i, trap := range traps {
@@ -686,7 +687,11 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 			if trapHasApplication[i] {
 				continue
 			}
-			if fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env)); known && fires != 0 {
+			val, completed := evaluator.evaluateBounded(trap, env)
+			if !completed {
+				return Decision{}, false
+			}
+			if fires, known := lowered.settled(trap, env, val); known && fires != 0 {
 				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, true
 			}
 		}
@@ -695,7 +700,11 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 		}
 		// An input refutes when the claim is false there whichever NaN
 		// an operation yields; one that depends on the NaN is passed over.
-		if holds, known := lowered.settled(t, env, evaluator.evaluate(t, env)); known && holds != 1 {
+		val, completed := evaluator.evaluateBounded(t, env)
+		if !completed {
+			return Decision{}, false
+		}
+		if holds, known := lowered.settled(t, env, val); known && holds != 1 {
 			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, true
 		}
 	}
@@ -876,7 +885,16 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under an uninterpreted application; its evidence interpretation cannot establish a source-level trap"}, false
 			}
 			env := bl.counterexample(bits[0], bddFalse)
-			fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env))
+			evaluator.quantBudget = witnessQuantifierStepBudget
+			evaluator.quantSteps, evaluator.quantAborted = 0, false
+			val, completed := evaluator.evaluateBounded(trap, env)
+			if !completed {
+				if hasUninterpreted(trap) || lowered.dependent[trap] || termContainsSelect(trap) {
+					return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
+				}
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, false
+			}
+			fires, known := lowered.settled(trap, env, val)
 			if !known {
 				return Decision{Kind: DecisionUndecided, Message: "the body traps at the assignment the diagrams chose only for some of the NaNs an operation may yield there (docs/spec/20-types.md section 11.3.3)"}, false
 			}
@@ -901,7 +919,16 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ under an uninterpreted application; its evidence interpretation cannot establish a source-level counterexample"}, false
 	}
 	env := bl.counterexample(bits[0], bddTrue)
-	holds, known := lowered.settled(t, env, evaluator.evaluate(t, env))
+	evaluator.quantBudget = witnessQuantifierStepBudget
+	evaluator.quantSteps, evaluator.quantAborted = 0, false
+	val, completed := evaluator.evaluateBounded(t, env)
+	if !completed {
+		if hasUninterpreted(t) || lowered.dependent[t] || termContainsSelect(t) {
+			return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
+		}
+		return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, false
+	}
+	holds, known := lowered.settled(t, env, val)
 	if !known {
 		return Decision{Kind: DecisionUndecided, Message: nanDependent}, false
 	}

@@ -29,6 +29,26 @@ These pilots test whether Oak can keep executable security-protocol state machin
 - bounded per-direction message counters;
 - close/abort paths that leave no live traffic-key state.
 
+The authenticated-keys invariant tracks which evidence has arrived by
+`AwaitingAuthentication` and which traffic keys are live in `Established`.
+The delivery simulation feeds the generated monitor two verdicts in varying
+orders, including missing and repeated deliveries. After each attempt it
+compares the monitor's decision, state, refusal count, and evidence flags with
+an independent record of the expected handshake.
+
+```sh
+oak prove examples/testing/noise_security_test.oak
+oak test --sim '^SimNoiseHandshakeDelivery$' --seed 42 --runs 500 examples/testing/noise_delivery_test.oak
+```
+
+The proof file is self-contained. To save and independently replay the
+induction certificate for the authenticated-keys invariant, run
+
+```sh
+oak prove --certify noise_established_has_authenticated_keys examples/testing/noise_security_test.oak > noise-evidence.json
+oak prove --certify noise_established_has_authenticated_keys --replay noise-evidence.json examples/testing/noise_security_test.oak
+```
+
 `examples/testing/double_ratchet_security_test.oak` adds:
 
 - a fixed four-slot skipped-message-key cache rather than an unbounded dynamic map;
