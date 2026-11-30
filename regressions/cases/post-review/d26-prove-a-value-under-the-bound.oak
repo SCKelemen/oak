@@ -1,0 +1,20 @@
+// A theorem that makes a value of 2^20 scalar elements, the largest any
+// program of this repository makes, is decided as it was before the
+// interpreter and the Go lowering had a bound on the zero value they build
+// (2^24 leaves, docs/spec/125-verification.md section 4.3), and the
+// program builds and runs. Found after the review, with #1104, as the
+// control of d26-prove-a-local-over-the-bound.
+// finding: library-language-requests-2026-11 D26
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided zero
+probe: (): u8 {
+  a: [4096][256]u8
+  a[4095][255]
+}
+
+zero: theorem (x: u8) { probe() + x == x }
+
+main: (): i32 = i32(probe()) + 42

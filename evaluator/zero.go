@@ -69,6 +69,173 @@ func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 	return "", nil, false
 }
 
+// ZeroValueLeaves is the largest zero value the interpreter builds, counted
+// in leaves (docs/spec/125-verification.md section 4.3): 2^24. A leaf is one
+// scalar the value holds: an integer, a float, a Bool, an atomic cell, and
+// the tag of a sum. An array has its length times the leaves of an element
+// (an element with no leaf counts for one: it is still a value that is
+// made), a record the leaves of its fields, and a sum its tag and the
+// leaves of the payload its zero value carries, the first variant's.
+//
+// The interpreter makes the zero value of a type whole, element by element,
+// and nothing else it allocates is sized by a type: an array literal has
+// the elements the source wrote, and a copy has the elements of a value
+// that exists. A type is not bounded that way. `oak prove` on a program
+// with a global of 2^60 bytes held 15.9 GB after 49 seconds and did not
+// finish, and the REPL did the same at the first expression typed after
+// such a declaration. Past the bound nothing is allocated: a local's
+// declaration is the error that says so, and a global is a name that
+// holds it (evalVariableDeclaration).
+//
+// The number is sixteen times the largest value any program of this
+// repository makes (two buffers of 2^20 bytes, benchmarks/http). At the
+// bound one zero value costs the interpreter 0.4 GB and 0.13 seconds
+// (measured 2026-11-30, darwin/arm64).
+const ZeroValueLeaves = 1 << 24
+
+// zeroLeaves counts the leaves of the zero value of a type without
+// building it, by the cases of zeroValue. The count stops growing one past
+// ZeroValueLeaves, which is all a caller asks of it, so no product
+// overflows. It reports false for a type zeroValue has no value for.
+func zeroLeaves(typeExpr ast.Expression, env *object.Environment) (uint64, bool) {
+	sum := func(parts ...uint64) uint64 {
+		total := uint64(0)
+		for _, part := range parts {
+			total += part
+			if total > ZeroValueLeaves {
+				return ZeroValueLeaves + 1
+			}
+		}
+		return total
+	}
+	switch t := typeExpr.(type) {
+	case *ast.Identifier:
+		switch t.Value {
+		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "int", "uint", "ptr", "uptr", "byte", "rune",
+			"u128", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2", "()", "Bool":
+			return 1, true
+		}
+		if base, ok := env.GetRefinementBase(t.Value); ok {
+			return zeroLeaves(base, env)
+		}
+		if decl, ok := env.GetRecordDecl(t.Value); ok {
+			total := uint64(0)
+			for _, field := range decl.FieldOrder {
+				leaves, known := zeroLeaves(field.Value, env)
+				if !known {
+					return 0, false
+				}
+				total = sum(total, leaves)
+			}
+			return total, true
+		}
+		if adt, ok := env.GetADTType(t.Value); ok && len(adt.Variants) > 0 && len(adt.TypeParams) == 0 {
+			first := adt.Variants[0]
+			if payloadType := variantPayloadType(first); payloadType != nil {
+				leaves, known := zeroLeaves(payloadType, env)
+				if !known && first.Payload != "" {
+					return 0, false
+				}
+				return sum(1, leaves), true
+			}
+			return 1, true
+		}
+	case *ast.IndexExpression:
+		if isAtomicTypeExpression(t) {
+			return 1, true
+		}
+		if name, args, ok := flattenApplication(t); ok {
+			if params, decl, isTemplate := env.GetRecordTemplate(name); isTemplate && len(params) == len(args) {
+				bindings := make(map[string]ast.Expression, len(params))
+				for i, param := range params {
+					bindings[param] = args[i]
+				}
+				total := uint64(0)
+				for _, field := range decl.FieldOrder {
+					substituted, ok := typechecker.SubstituteTypeAST(field.Value, bindings)
+					if !ok {
+						return 0, false
+					}
+					leaves, known := zeroLeaves(substituted, env)
+					if !known {
+						return 0, false
+					}
+					total = sum(total, leaves)
+				}
+				return total, true
+			}
+			if adt, isSum := env.GetADTType(name); isSum && len(adt.Variants) > 0 && len(adt.TypeParams) > 0 && len(adt.TypeParams) == len(args) {
+				if _, isRecord := env.GetRecordDecl(name); !isRecord {
+					first := adt.Variants[0]
+					payloadType := variantPayloadType(first)
+					if payloadType == nil {
+						return 1, true
+					}
+					bindings := make(map[string]ast.Expression, len(adt.TypeParams))
+					for i, param := range adt.TypeParams {
+						bindings[param] = args[i]
+					}
+					substituted, ok := typechecker.SubstituteTypeAST(payloadType, bindings)
+					if !ok {
+						return 0, false
+					}
+					leaves, known := zeroLeaves(substituted, env)
+					if !known && first.Payload != "" {
+						return 0, false
+					}
+					return sum(1, leaves), true
+				}
+			}
+		}
+		count, fixed := zeroArrayLength(t, env)
+		if !fixed {
+			return 0, false
+		}
+		element, known := zeroLeaves(t.Left, env)
+		if !known {
+			return 0, false
+		}
+		// An element with no leaf (a record with no fields) is made all
+		// the same, once for each index.
+		element = max(1, element)
+		if count > ZeroValueLeaves/element {
+			return ZeroValueLeaves + 1, true
+		}
+		return count * element, true
+	}
+	return 0, false
+}
+
+// zeroArrayLength is the length an owned array type writes: a literal, of
+// the full u64 range, or a const-arithmetic length ([M*N]T inside a generic
+// body), which evaluates under the const parameters bound as integers in
+// the environment. It reports false for a length that is neither, or is
+// negative.
+func zeroArrayLength(t *ast.IndexExpression, env *object.Environment) (uint64, bool) {
+	if length, isFixed := t.Index.(*ast.IntegerLiteral); isFixed {
+		if length.Wide {
+			return length.Magnitude(), true
+		}
+		if length.Value < 0 {
+			return 0, false
+		}
+		return uint64(length.Value), true
+	}
+	if evaluated, isInt := Eval(t.Index, env).(*object.Integer); isInt && evaluated.Value >= 0 {
+		return uint64(evaluated.Value), true
+	}
+	return 0, false
+}
+
+// zeroValueTooLarge is the error of a value-less declaration whose zero
+// value has more leaves than the interpreter builds, or nil.
+func zeroValueTooLarge(typeExpr ast.Expression, env *object.Environment) *object.Error {
+	if leaves, known := zeroLeaves(typeExpr, env); !known || leaves <= ZeroValueLeaves {
+		return nil
+	}
+	return newError("the zero value of %s has more than %d scalar elements, and the interpreter builds no value that large (docs/spec/125-verification.md section 4.3)", ast.SourceSpelling(typeExpr.String()), uint64(ZeroValueLeaves))
+}
+
 // zeroValue is the interpreter's zero for a value-less typed declaration
 // (`regs: [4]u64`), mirroring the backend's zero-initialized storage
 // (docs/spec/10-syntax.md section 2): integers are 0, Bool is false, owned
@@ -198,17 +365,11 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 				}
 			}
 		}
-		// A const-arithmetic length ([M*N]T inside a generic body) evaluates
-		// under the const parameters bound as integers in the environment.
-		var count int64
-		if length, isFixed := t.Index.(*ast.IntegerLiteral); isFixed {
-			count = length.Value
-		} else if evaluated, isInt := Eval(t.Index, env).(*object.Integer); isInt {
-			count = evaluated.Value
-		} else {
-			return nil, false
-		}
-		if count < 0 {
+		// The elements are built one by one, so the caller asks first
+		// that there are not too many (zeroValueTooLarge). A length past
+		// the bound has no value here even when no one asked.
+		count, fixed := zeroArrayLength(t, env)
+		if !fixed || count > ZeroValueLeaves {
 			return nil, false
 		}
 		elements := make([]object.Object, count)

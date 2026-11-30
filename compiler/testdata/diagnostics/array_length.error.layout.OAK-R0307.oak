@@ -1,0 +1,3 @@
+count: (a: [4294967296]u8): u32 = len(a) + len(view(&a))
+
+main: (): i32 = 0
