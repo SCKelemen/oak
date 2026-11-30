@@ -86,8 +86,9 @@ grep -Fx 'oak prove: 9 decided' proof.log
 cp "$root/prove/testdata/solver-backends.oak" .
 "$oak" prove --solver wasm --cross go solver-backends.oak > wasi-proof.log
 cat wasi-proof.log
-grep -F 'the Go lowering and decider agree' wasi-proof.log
-grep -Fx 'oak prove: 1 decided' wasi-proof.log
+grep -E '^decided +advance_step:' wasi-proof.log
+grep -E '^decided +advance_mask_bound: .*the Go lowering and decider agree' wasi-proof.log
+grep -Fx 'oak prove: 2 decided' wasi-proof.log
 
 # Exchange a real Checkpoint record across the native executable and WASI
 # reactor built by this archive. The application workflow covers the complete

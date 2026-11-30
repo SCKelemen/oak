@@ -797,8 +797,8 @@ such an integer stays with the exhaustive rung or is `open`.
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
 reconciliation. The host type-checks the package, runs compiled witnesses
-when requested and replays decisions with `--cross go`. This mode requires
-Node 22 or later and uses the `solver.wasm` beside the compiler.
+when requested and replays decisions with `--cross go`. The release tests
+run this mode with Node 24.22.3 and the `solver.wasm` beside the compiler.
 `--solver-module file` selects another build.
 
 `--solver sat` runs the Go ladder and then the **certificate rung** over
