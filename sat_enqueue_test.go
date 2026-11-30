@@ -23,14 +23,15 @@ func TestOakSATPropagationExtraction(t *testing.T) {
 	// Project its adjacent record, compaction, reason remap and watch rebuild phases.
 	tree := withReduceMarks(t, withReasonRemapPass(t, model.Tree.Root))
 	tree = withWatchRebuild(t, withDeletionTrace(t, withClauseCompaction(t, tree)))
-	tree = withLoadPrefix(t, tree)
+	tree = withEliminationMark(t, withPositiveParentLoop(t, withLoadPrefix(t, tree)))
 	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
 		"sat_layout": true, "sat_load_formula_pass": true, "sat_read_clause": true,
 		"sat_add_learnt": true, "sat_watch": true, "sat_propagate": true, "sat_backtrack": true,
 		"sat_record_word": true, "sat_record_words": true, "sat_preprocessing_open": true,
 		"sat_subsumption_shortfall": true, "sat_extend": true,
-		"sat_push_eliminated": true, "sat_positive_parents": true, "sat_elim_sparse": true,
-		"sat_reduce_marks": true, "sat_delete_binary_trace": true, "sat_compact_clauses_pass": true,
+		"sat_elimination_mark": true, "sat_push_eliminated": true, "sat_positive_parents": true, "sat_elim_sparse": true,
+		"sat_save_positive_parents": true,
+		"sat_reduce_marks":          true, "sat_delete_binary_trace": true, "sat_compact_clauses_pass": true,
 		"sat_remap_reasons_pass": true, "sat_rebuild_watches_pass": true,
 	})
 	if err != nil {
@@ -69,17 +70,20 @@ def l : SatLayout :=
     level_at := 3
     reason_at := 6
     trail_at := 9
-    state_at := 16 }
+    literal_state_at := 12
+    state_at := 18 }
 
 def initial : Array UInt32 :=
-  (((Array.replicate 24 0).setIfInBounds 0 1).setIfInBounds 19 1).setIfInBounds 21 6
+  (((Array.replicate 26 0).setIfInBounds 0 1).setIfInBounds 21 1).setIfInBounds 23 6
 
 def written (lit value reason : UInt32) : Array UInt32 :=
   let m := initial.setIfInBounds 1 value
+  let m := m.setIfInBounds (12 + lit.toNat) 1
+  let m := m.setIfInBounds (12 + (lit ^^^ 1).toNat) 2
   let m := m.setIfInBounds 4 6
   let m := m.setIfInBounds 7 reason
   let m := m.setIfInBounds 10 lit
-  m.setIfInBounds 19 2
+  m.setIfInBounds 21 2
 
 example : Ready l initial 3 := by constructor <;> decide +kernel
 example : sat_enqueue l initial 3 9 0 = some ((), written 3 2 9) := by decide +kernel
@@ -88,9 +92,9 @@ example : sat_enqueue l initial 2 4294967295 0 = some ((), written 2 1 429496729
 -- A second enqueue appends even when the variable is already on the trail.
 example : (sat_enqueue l (written 3 2 9) 2 11 0).map (fun result =>
     (trail l result.2, result.2.getD 1 0)) = some ([0, 3, 2], 1) := by decide +kernel
-example : ¬ Ready l (initial.setIfInBounds 19 3) 3 := by
+example : ¬ Ready l (initial.setIfInBounds 21 3) 3 := by
   intro ready
-  exact (by decide +kernel : ¬ (trailCount l (initial.setIfInBounds 19 3)).toNat < l.vars.toNat) ready.trailRoom
+  exact (by decide +kernel : ¬ (trailCount l (initial.setIfInBounds 21 3)).toNat < l.vars.toNat) ready.trailRoom
 
 example (l : SatLayout) (m : Array UInt32) (lit reason : UInt32) (fuel : Nat)
     (ready : Ready l m lit) :

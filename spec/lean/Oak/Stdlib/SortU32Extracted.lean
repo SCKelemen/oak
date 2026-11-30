@@ -58,6 +58,9 @@ def sort_bit_length (n : UInt32) (fuel : Nat) : Option (UInt32) := do
   let (bits, rest) ← sort_bit_length.loop1 bits rest fuel
   pure bits
 
+def sort_push_hints (saved : UInt64) (balanced : Bool) (partitioned : Bool) (fuel : Nat) : Option (UInt64) := do
+  pure (((saved <<< (2 : UInt64)) ||| (if balanced then (1 : UInt64) else (0 : UInt64))) ||| (if partitioned then (2 : UInt64) else (0 : UInt64)))
+
 def sort_is_sorted_u32.loop1 (items : Array UInt32) (ok : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -482,13 +485,13 @@ def sort_reverse_u32 (items : Array UInt32) (fuel : Nat) : Option (Unit × Array
   let (items, i) ← sort_reverse_u32.loop1 items n i fuel
   pure ((), items)
 
-def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (depth : UInt32) (a : UInt32) (b : UInt32) (limit : UInt32) (balanced : Bool) (partitioned : Bool) (working : Bool) : Nat → Option (Array UInt32 × Array UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × Bool × Bool × Bool)
+def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (depth : UInt32) (a : UInt32) (b : UInt32) (limit : UInt32) (balanced : Bool) (partitioned : Bool) (working : Bool) (saved_hints : UInt64) : Nat → Option (Array UInt32 × Array UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × Bool × Bool × Bool × UInt64)
   | 0 => none
   | fuel + 1 => do
     if working then do
       let length : UInt32 := (b - a)
       let done : Bool := false
-      let (items, stack, depth, a, b, limit, balanced, partitioned, done) ← (if (decide (length <= (12 : UInt32))) then (do
+      let (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done) ← (if (decide (length <= (12 : UInt32))) then (do
           let items ← (if true then (do
               let short : Array UInt32 := (items.extract a.toNat b.toNat)
               let short_lo : Nat := a.toNat
@@ -498,9 +501,9 @@ def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (de
             else (do
               pure items))
           let done := true
-          pure (items, stack, depth, a, b, limit, balanced, partitioned, done))
+          pure (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done))
         else (do
-          let (items, stack, depth, a, b, limit, balanced, partitioned, done) ← (if (limit == (0 : UInt32)) then (do
+          let (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done) ← (if (limit == (0 : UInt32)) then (do
               let items ← (if true then (do
                   let fallback : Array UInt32 := (items.extract a.toNat b.toNat)
                   let fallback_lo : Nat := a.toNat
@@ -510,7 +513,7 @@ def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (de
                 else (do
                   pure items))
               let done := true
-              pure (items, stack, depth, a, b, limit, balanced, partitioned, done))
+              pure (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done))
             else (do
               let (items, limit) ← (if (!balanced) then (do
                   let (r4, items) ← sort_break_patterns_u32 items a b fuel
@@ -555,7 +558,7 @@ def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (de
                   pure (items, a, handled))
                 else (do
                   pure (items, a, handled)))
-              let (items, stack, depth, a, b, balanced, partitioned) ← (if (!handled) then (do
+              let (items, stack, depth, a, b, balanced, partitioned, saved_hints) ← (if (!handled) then (do
                   let (r9, items) ← sort_partition_u32 items a b pivot fuel
                   let split : SortSplit := r9
                   let partitioned := split.already
@@ -575,36 +578,37 @@ def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (de
                       let push_b := mid
                       let a := (mid + (1 : UInt32))
                       pure (a, b, balanced, push_a, push_b)))
-                  let flags : UInt32 := ((if balanced then (256 : UInt32) else (0 : UInt32)) + (if partitioned then (512 : UInt32) else (0 : UInt32)))
                   let stack := stack.setIfInBounds (depth * (3 : UInt32)).toNat push_a
                   let stack := stack.setIfInBounds ((depth * (3 : UInt32)) + (1 : UInt32)).toNat push_b
-                  let stack := stack.setIfInBounds ((depth * (3 : UInt32)) + (2 : UInt32)).toNat (limit + flags)
+                  let stack := stack.setIfInBounds ((depth * (3 : UInt32)) + (2 : UInt32)).toNat limit
+                  let r10 ← sort_push_hints saved_hints balanced partitioned fuel
+                  let saved_hints := r10
                   let depth := (depth + (1 : UInt32))
                   let balanced := true
                   let partitioned := true
-                  pure (items, stack, depth, a, b, balanced, partitioned))
+                  pure (items, stack, depth, a, b, balanced, partitioned, saved_hints))
                 else (do
-                  pure (items, stack, depth, a, b, balanced, partitioned)))
-              pure (items, stack, depth, a, b, limit, balanced, partitioned, done)))
-          pure (items, stack, depth, a, b, limit, balanced, partitioned, done)))
-      let (depth, a, b, limit, balanced, partitioned, working) ← (if done then (do
-          let (depth, a, b, limit, balanced, partitioned, working) ← (if (depth == (0 : UInt32)) then (do
+                  pure (items, stack, depth, a, b, balanced, partitioned, saved_hints)))
+              pure (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done)))
+          pure (items, stack, depth, a, b, limit, balanced, partitioned, saved_hints, done)))
+      let (depth, a, b, limit, balanced, partitioned, working, saved_hints) ← (if done then (do
+          let (depth, a, b, limit, balanced, partitioned, working, saved_hints) ← (if (depth == (0 : UInt32)) then (do
               let working := false
-              pure (depth, a, b, limit, balanced, partitioned, working))
+              pure (depth, a, b, limit, balanced, partitioned, working, saved_hints))
             else (do
               let depth := (depth - (1 : UInt32))
               let a := (stack.getD (depth * (3 : UInt32)).toNat (0 : UInt32))
               let b := (stack.getD ((depth * (3 : UInt32)) + (1 : UInt32)).toNat (0 : UInt32))
-              let packed : UInt32 := (stack.getD ((depth * (3 : UInt32)) + (2 : UInt32)).toNat (0 : UInt32))
-              let limit := (packed &&& (255 : UInt32))
-              let balanced := ((packed &&& (256 : UInt32)) != (0 : UInt32))
-              let partitioned := ((packed &&& (512 : UInt32)) != (0 : UInt32))
-              pure (depth, a, b, limit, balanced, partitioned, working)))
-          pure (depth, a, b, limit, balanced, partitioned, working))
+              let limit := (stack.getD ((depth * (3 : UInt32)) + (2 : UInt32)).toNat (0 : UInt32))
+              let balanced := ((saved_hints &&& (1 : UInt64)) != (0 : UInt64))
+              let partitioned := ((saved_hints &&& (2 : UInt64)) != (0 : UInt64))
+              let saved_hints := (saved_hints >>> (2 : UInt64))
+              pure (depth, a, b, limit, balanced, partitioned, working, saved_hints)))
+          pure (depth, a, b, limit, balanced, partitioned, working, saved_hints))
         else (do
-          pure (depth, a, b, limit, balanced, partitioned, working)))
-      sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel
-    else pure (items, stack, depth, a, b, limit, balanced, partitioned, working)
+          pure (depth, a, b, limit, balanced, partitioned, working, saved_hints)))
+      sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working saved_hints fuel
+    else pure (items, stack, depth, a, b, limit, balanced, partitioned, working, saved_hints)
 
 def sort_span_budget_u32 (items : Array UInt32) (depth_limit : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let n : UInt32 := (items.size.toUInt32)
@@ -612,7 +616,7 @@ def sort_span_budget_u32 (items : Array UInt32) (depth_limit : UInt32) (fuel : N
       let (r1, items) ← sort_insertion_u32 items fuel
       pure items)
     else (do
-      let stack : Array UInt32 := Array.replicate 144 (0 : UInt32)
+      let stack : Array UInt32 := Array.replicate 87 (0 : UInt32)
       let depth : UInt32 := (0 : UInt32)
       let a : UInt32 := (0 : UInt32)
       let b : UInt32 := n
@@ -620,7 +624,8 @@ def sort_span_budget_u32 (items : Array UInt32) (depth_limit : UInt32) (fuel : N
       let balanced : Bool := true
       let partitioned : Bool := true
       let working : Bool := true
-      let (items, stack, depth, a, b, limit, balanced, partitioned, working) ← sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel
+      let saved_hints : UInt64 := (0 : UInt64)
+      let (items, stack, depth, a, b, limit, balanced, partitioned, working, saved_hints) ← sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working saved_hints fuel
       pure items))
   pure ((), items)
 

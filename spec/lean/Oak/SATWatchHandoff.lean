@@ -72,11 +72,32 @@ private theorem afterReasons {l m a b n} (h : Coherent l m)
     have eq := ReasonRemap.upper r remap l.state_at.toNat ts
     simpa only [ActiveDB.count,Queue.word,ST_CLAUSES,UInt32.add_zero,eq,Compaction.state,Nat.add_zero] using rank
 
+/-- Every bounded variable assignment and both signed lookup words are identical
+in the two arenas. This describes the writes independently of the input codes. -/
+structure LookupFrame (l : SatLayout) (m out : Array UInt32) : Prop where
+  assignments : ∀ v, v<l.vars.toNat → out.getD (l.assign_at.toNat+v) 0=m.getD (l.assign_at.toNat+v) 0
+  signs : ∀ i, i<2*l.vars.toNat → out.getD (l.literal_state_at.toNat+i) 0=m.getD (l.literal_state_at.toNat+i) 0
+
+theorem LookupFrame.trans {l m a out} (ab : LookupFrame l m a) (bc : LookupFrame l a out) :
+    LookupFrame l m out :=
+  ⟨fun v hv => (bc.assignments v hv).trans (ab.assignments v hv),
+    fun i hi => (bc.signs i hi).trans (ab.signs i hi)⟩
+
+theorem LookupFrame.coherent {l m out} (fr : LookupFrame l m out) (lay : ActiveDB.Layout l m)
+    (old : SignedLookup.Coherent l m) : SignedLookup.Coherent l out := by
+  intro w hw
+  have signed := lay.signedRemap
+  have top := l.remap_at.toNat_lt
+  have addr := SignedLookup.address hw (by omega)
+  have i : w.toNat<2*l.vars.toNat := by unfold varIndex at hw; omega
+  have before := old w hw
+  simpa only [SignedLookup.read,addr,signedSlot,fr.signs _ i,fr.assignments _ hw] using before
+
 /-- From an admitted pre-compaction arena and its retained live reasons,
 the three actual Oak passes produce a coherent trail and exact watched
-lists indexed by the new clause IDs. Old cursor, next, head, and blocker
-contents are unrestricted. -/
-theorem compact_remap_rebuild {l m fuel}
+lists indexed by the new clause IDs. Both assignment representations are framed.
+Old cursor, next, head, and blocker contents are unrestricted. -/
+theorem compact_remap_rebuild_framed {l m fuel}
     (lay : ActiveDB.Layout l m) (storage : Storage l m.size)
     (physical : ReduceLocks.Physical l m.size) (r : Compaction.Ready l m (Queue.word l m ST_CLAUSES))
     (trail : Coherent l m) (bounded : BoundedWords l m) (codes : ActiveCodes l m)
@@ -87,7 +108,7 @@ theorem compact_remap_rebuild {l m fuel}
     ∃ a b out, sat_compact_clauses_pass l m (Queue.word l m ST_CLAUSES) fuel = some ((),a) ∧
       sat_remap_reasons_pass l a (trailCount l m) fuel = some ((),b) ∧
       sat_rebuild_watches_pass l b (Queue.word l a ST_CLAUSES) fuel = some ((),out) ∧
-      out.size = m.size ∧ Installed l out ∧ Coherent l out := by
+      out.size = m.size ∧ Installed l out ∧ Coherent l out ∧ LookupFrame l m out := by
   obtain ⟨a,runA,packed⟩ := Compaction.compact r fuel fuelStore
   have pre := trail.reduceReady physical r.count
   have locks := fun i hi h => And.intro (pre.liveID i hi h) (kept i hi h)
@@ -128,7 +149,40 @@ theorem compact_remap_rebuild {l m fuel}
   have size := remap.size.trans packed.size
   have store := layoutB.regions.store
   have h := frame.headers layoutB rows.db
-  exact ⟨a,b,out,runA,runB,runOut,frame.size.trans size,installed,coherent.frame layoutB (size.symm ▸ storage)
-    h.count_eq (frame.read _ (.inr (by unfold countSlot; omega))) (fun q hq => frame.read q (.inl (by omega)))⟩
+  refine ⟨a,b,out,runA,runB,runOut,frame.size.trans size,installed,coherent.frame layoutB (size.symm ▸ storage)
+    h.count_eq (frame.read _ (.inr (by unfold countSlot; omega))) (fun q hq => frame.read q (.inl (by omega))),?_,?_⟩
+  · intro v hv
+    have scope := lay.assignments
+    have reasons := physical.layout.assignReason
+    exact (frame.read _ (.inl (by omega))).trans
+      ((remap.frame _ (fun i _ => by unfold ReasonRemap.slot;omega)).trans (packed.below _ (by omega)))
+  · intro i hi
+    have block := lay.blocksSigned
+    have end_ := lay.signedRemap
+    have store' := physical.layout.storeSigned
+    have trail_ := physical.layout.trailLimit
+    have starts := physical.layout.limitStarts
+    have widths := physical.layout.startsLengths
+    have literal := physical.layout.lengthsStore
+    exact (frame.gap _ (by omega) (by omega)).trans
+      ((ReasonRemap.upper remapR remap _ (by omega)).trans (packed.gap _ (by omega) (by omega)))
+
+/-- The original installed-watch and coherent-trail handoff follows from
+the stronger physical lookup frame. -/
+theorem compact_remap_rebuild {l m fuel}
+    (lay : ActiveDB.Layout l m) (storage : Storage l m.size)
+    (physical : ReduceLocks.Physical l m.size) (r : Compaction.Ready l m (Queue.word l m ST_CLAUSES))
+    (trail : Coherent l m) (bounded : BoundedWords l m) (codes : ActiveCodes l m)
+    (kept : ∀ i, i < (trailCount l m).toNat → ReasonRemap.reason l m i ≠ SAT_NONE →
+      Compaction.keptAt l m (ReasonRemap.reason l m i).toNat)
+    (fuelStore : ActiveDB.count l m + l.store_cap.toNat < fuel)
+    (fuelHeads : WatchRebuild.headCount l < fuel) :
+    ∃ a b out, sat_compact_clauses_pass l m (Queue.word l m ST_CLAUSES) fuel = some ((),a) ∧
+      sat_remap_reasons_pass l a (trailCount l m) fuel = some ((),b) ∧
+      sat_rebuild_watches_pass l b (Queue.word l a ST_CLAUSES) fuel = some ((),out) ∧
+      out.size = m.size ∧ Installed l out ∧ Coherent l out := by
+  obtain ⟨a,b,out,compact,remap,rebuild,size,installed,coherent,_⟩ :=
+    compact_remap_rebuild_framed lay storage physical r trail bounded codes kept fuelStore fuelHeads
+  exact ⟨a,b,out,compact,remap,rebuild,size,installed,coherent⟩
 
 end Oak.SATPropagation.WatchReachability

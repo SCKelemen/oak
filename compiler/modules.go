@@ -561,17 +561,12 @@ func (l *moduleLoader) report(code string, node ast.Node, format string, args ..
 }
 
 func (l *moduleLoader) reportAt(code string, file string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
-	title := fmt.Sprintf(format, args...)
-	if file != "" {
-		title = file + ": " + title
-	}
-	return l.report(code, node, "%s", title)
+	return l.reportIn(code, file, node, format, args...)
 }
 
 // reportIn records a diagnostic at node in file. The file is the
-// diagnostic's own, so it is rendered `file:line:column` as a diagnostic of
-// a later phase is, where reportAt leaves the file in the message. The
-// import rules' two codes (OAK-M0107, OAK-M0111) are reported this way.
+// diagnostic's own, so it is rendered `file:line:column` and carried on
+// Diagnostic.File for the language server and other consumers.
 func (l *moduleLoader) reportIn(code string, file string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
 	d := l.report(code, node, format, args...)
 	d.File = file
@@ -646,14 +641,18 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 	if len(stuck) != 0 {
 		cycle := modules.ImportCycle(stuck, graph)
 		var node ast.Node
+		var file string
 		if first := l.packages[cycle[0]]; first != nil {
-			for _, binding := range first.Imports {
+			for _, alias := range sortedAliases(first.Imports) {
+				binding := first.Imports[alias]
 				if len(cycle) > 1 && binding.Path == cycle[1] || len(cycle) == 1 && binding.Path == cycle[0] {
 					node = binding.Statement
+					file = binding.File
+					break
 				}
 			}
 		}
-		d := l.report(CodeImportCycle, node, "import cycle: %s", strings.Join(append(cycle, cycle[0]), " -> "))
+		d := l.reportIn(CodeImportCycle, file, node, "import cycle: %s", strings.Join(append(cycle, cycle[0]), " -> "))
 		d.AddNote("packages form a directed acyclic graph; move the shared declarations into a package both sides import")
 		return nil, false
 	}

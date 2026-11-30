@@ -1,3 +1,4 @@
+import Oak.SATSignedFixture
 import Oak.SATWatchRebuild
 import Lean
 
@@ -9,12 +10,13 @@ namespace WatchRebuildChecks
 private def l : SatLayout := { (default : SatLayout) with
   vars := 3, clause_cap := 4, store_cap := 6, trail_at := 3, starts_at := 6, lengths_at := 10,
   store_at := 14, watch_head_at := 20, watch_next_at := 28, watch_block_at := 36,
-  learnt_at := 44, remap_at := 44, state_at := 48 }
+  learnt_at := 44, literal_state_at := 44, remap_at := 50, state_at := 54 }
 
 /-- The active rows are [], [0,2], [5], and [2,2,4]. All incoming heads,
 links, blockers and cursors contain junk. Literal 2 must receive three nodes. -/
-private def input : Array UInt32 := #[0,0,0,0,0,0, 0,0,2,3, 0,2,1,3, 0,2,5,2,2,4] ++
-  Array.replicate 28 77 ++ #[4,77,77,77,77,77,77,77]
+private def input : Array UInt32 :=
+  SignedLookup.reserve l (#[0,0,0,0,0,0, 0,0,2,3, 0,2,1,3, 0,2,5,2,2,4] ++
+  Array.replicate 28 77 ++ #[4,77,77,77,77,77,77,77])
 
 private theorem inRange {i : UInt32} {n : Nat} (h : i.toNat < n) :
     i ∈ (List.range n).map Nat.toUInt32 :=
@@ -57,7 +59,7 @@ example : Represents l rebuiltMem 0 [2] ∧ Represents l rebuiltMem 2 [7,6,3] �
   decide +kernel
 example : ([2,3,6,7] : List UInt32).map (cached l rebuiltMem) = [2,0,2,2] := by decide +kernel
 example : ([0,1,2,3] : List UInt32).map (cursorAt l rebuiltMem) = [77,2,77,2] := by decide +kernel
-example : rebuiltMem.getD 36 0 = 77 ∧ rebuiltMem.getD 40 0 = 77 ∧ rebuiltMem.getD 49 0 = 77 := by decide +kernel
+example : rebuiltMem.getD 36 0 = 77 ∧ rebuiltMem.getD 40 0 = 77 ∧ rebuiltMem.getD 55 0 = 77 := by decide +kernel
 
 -- Both extracted loops require a stop step after their final iteration.
 example : sat_rebuild_watches_pass l input 4 8 = none := by decide +kernel

@@ -1928,9 +1928,14 @@ that finishes nearly sorted ranges in five swaps, an equal-elements
 partition that makes many duplicates linear, pattern-breaking swaps after an
 unbalanced split, and heapsort once the depth budget (the bit length of the
 length) is spent, so the worst case is O(n log n) and sorted, reversed, and
-all-equal inputs are O(n). The recursion is an explicit 48-frame stack (the
-smaller side is sorted first, so one frame per halving is outstanding).
-`sort_span_budget[T](items, depth)` exposes the budget; `sort_insertion`
+all-equal inputs are O(n). Pending ranges occupy a fixed 348-byte array
+of 29 three-word frames. Each frame stores both endpoints and the full
+remaining `u32` budget. One additional `u64` holds two partition hints per
+frame. Each descent processes the smaller side first.
+A push at depth 29 would need at least 13 × 2²⁹ elements, beyond the
+largest `u32` span length.
+`sort_span_budget[T](items, depth)` accepts any `u32` budget. Zero selects
+heapsort immediately for ranges longer than twelve elements. `sort_insertion`
 (stable) and `sort_heap` are also exported. Heap sort uses constant auxiliary
 space across the full `u32` span-length range. `sort_is_sorted[T](view)` checks
 non-decreasing order, `sort_search[T](view, key)` is a binary search returning

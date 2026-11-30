@@ -695,7 +695,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   every fuel above twice its length, by induction over the two loops with
   `SortedExcept` (sorted but for one gap) as the inner invariant and the two
   stores shown to be `Array.swap`. `sort_heap_spec` — the extracted heap sort
-  returns a sorted permutation for every array below `2^31` elements and
+  returns a sorted permutation for every array below `2^32` elements and
   every fuel above `3 n + 3`: `sift_loop_spec` keeps the heap edges above a
   floor except at the hole (`SiftInv`, with the hole's parent bounding its
   children once it has moved) and only permutes positions below `end`,
@@ -706,7 +706,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `lo` and `hi`; `sort_span_small` — below thirteen elements the result is a
   sorted permutation (it is insertion sort); `sort_span_budget_zero` — with
   the depth budget spent the whole span is heap sorted, so the fallback path
-  is a sorted permutation for every array below `2^31`. The pattern-defeating
+  is a sorted permutation for every array below `2^32`. The pattern-defeating
   path beyond the threshold is also decided on twenty-four-element sorted,
   reversed, all-equal, organ-pipe, few-distinct and sawtooth inputs and a
   budget of one on the reversed sixteen; its universal laws are the two
@@ -714,13 +714,13 @@ the compiler compiles, up to the extractor and the compiler being correct:
   itself depends on the in-bounds proof of every swap).
 - `Oak/Stdlib/PdqsortLaws.lean`: `sort_span_perm`, `sort_span_budget_perm`
   and `sort_u32_span_perm` — the pattern-defeating quicksort returns a
-  permutation of its input for every array below `2^31` elements, every
+  permutation of its input for every array below `2^32` elements, every
   depth budget and every fuel (partial correctness: whenever the extraction
   returns). Every helper is shown to permute the window when its indices are
   in bounds — `swap_perm` (the two guarded stores are `Array.swap`),
   `insertion_perm`, `heap_perm`, `reverse_perm`, `break_patterns_perm` (the
-  three pattern-breaking swaps stay inside `[a, b)` because `bit_length_spec`
-  bounds the mask below twice the length), `choose_pivot_spec` (the array is
+  three pattern-breaking swaps stay inside `[a, b)` because `pattern_mask_bound`
+  bounds the mask below twice the length, including the full 32-bit mask), `choose_pivot_spec` (the array is
   untouched and the pivot lies in `[a, b)`), `partial_insertion_perm`,
   `partition_equal_spec` (the returned index lies in `[a + 1, b]`) and
   `partition_spec` (the split lies in `[a, b - 1]`) — and the main loop
@@ -729,13 +729,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `a_k ≤ b_k ≤ n` and `(b_k - a_k) · 2^k ≤ n`, the live range satisfies the
   same at the current depth, and because the loop continues with the smaller
   side and pushes only ranges of thirteen or more elements the depth never
-  exceeds 28, so no stack index wraps or leaves the 144 slots
-  (`stack_index_toNat`, `StackInv.push`).
+  exceeds 29. `partition_push_depth` establishes that a push can start at
+  depth 28 at most. `stack_index_toNat` places all three words inside the
+  87-word array and `StackInv.push` preserves the range invariant.
+  `push_hints_spec` proves that each push uses two bits and preserves
+  all older hints. `resume_saved_frame` proves that a pop after finishing
+  an empty range resumes with both saved endpoints, the entire budget word,
+  the two saved hints and the older hint stack.
 - `Oak/Stdlib/PdqsortWindows.lean`, `PdqsortHelpers.lean`,
   `PdqsortSorted.lean`: `sort_span_sorted`, `sort_span_budget_sorted`,
   `sort_u32_span_sorted` and the conjunction `sort_u32_span_correct` — the
   pattern-defeating quicksort returns a *sorted* permutation of its input
-  under the same hypotheses (every array below `2^31` elements, every depth
+  under the same hypotheses (every array below `2^32` elements, every depth
   budget, every fuel, whenever it returns). `WinPerm a b xs ys` says `ys`
   agrees with `xs` outside `[a, b)` and draws every value inside from inside;
   every helper is one (`swap_win`, `break_patterns_win`, the window
@@ -1246,8 +1251,28 @@ the compiler compiles, up to the extractor and the compiler being correct:
   orders give the same live nodes, vector and document;
   `seq_merge_stale_index` — a kernel-checked merge that changes no count
   and leaves the old index wrong.
+  `Oak/Stdlib/CrdtSyncRefinement.lean` is the log of the anti-entropy
+  layer against a model of the log of `CausalSync.tla` (`Model`, with
+  `start`, `record`, `trim`): `Refines` — the invariant of a log and its
+  abstraction; `sync_open_refines`; `sync_delta_ok_spec`;
+  `sync_room_spec` — making room is the least number of `trim` steps;
+  `sync_record_shape`, `sync_record_noop`, `sync_record_overflow`,
+  `sync_record_invalid`, `sync_record_ok` — `sync_record` is total on a
+  log with the invariant, its refusals write nothing, and a logged delta
+  is `record` followed by the least `trim` that fits the storage.
+  `sync_collect_spec` — the records numbered below the least of `next`
+  and the acknowledged counters leave, and no other.
+  `Oak/Stdlib/CrdtSyncReceiveRefinement.lean`: `sync_ack_spec`,
+  `sync_ack_advances`, `sync_ack_bounded`, `sync_ack_refusal_lowers`;
+  the guard of `sync_receive` in terms of the scanned header —
+  `sync_receive_malformed`, `sync_receive_refuses`,
+  `sync_receive_duplicate`, `sync_receive_refused_iff`;
+  `sync_receive_seen` — `seen` only advances, within the message;
+  `sync_receive_state_refines` — a full state keeps the log's invariant.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the bounded
+  and its delta law, the anti-entropy layer's joins and messages
+  (`sync_apply`, `sync_join`, `sync_relog`, `sync_send`, `sync_scan`),
+  the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 

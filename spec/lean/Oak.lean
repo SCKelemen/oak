@@ -112,6 +112,7 @@ import Oak.BorrowStateRefinement
 import Oak.GlobalBorrowEffects
 import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
+import Oak.BoundedLattice
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
@@ -183,6 +184,8 @@ import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
 import Oak.Stdlib.CrdtSyncLaws
+import Oak.Stdlib.CrdtSyncRefinement
+import Oak.Stdlib.CrdtSyncReceiveRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
@@ -255,6 +258,7 @@ import Oak.Utf8Exec
 import Oak.Stdlib.FloatExtracted
 import Oak.Stdlib.TensorExtracted
 import Oak.Stdlib.MathExtracted
+import Oak.Stdlib.MathLogReduction
 import Oak.Stdlib.FloatKernelsExtracted
 import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
@@ -416,7 +420,7 @@ import Oak.SATEnqueue
 import Oak.SATRecordCopy
 import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
-import Oak.SATEliminationParent
+import Oak.SATEliminationGroupFrame
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATHeapRebuild
@@ -438,6 +442,7 @@ import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
 import Oak.SATLoadedReduction
+import Oak.SATSignedElimination
 import Oak.SATRawModels
 import Oak.SATInsertAssignments
 import Oak.SolverLaws
@@ -502,6 +507,7 @@ import Oak.WatchSelection
 import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
+import Oak.CNFEquality
 import Oak.CNFTermBits
 import Oak.CNFShift
 import Oak.CNFNodes
