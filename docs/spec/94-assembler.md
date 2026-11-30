@@ -4486,6 +4486,11 @@ instruction already wrote its W destination in the same block. An exact
 dead-temporary scalar
 `mov rV,rS; mov wI,wzr; str rV,[rB,wI,uxtw #scale]` becomes
 `str rS,[rB]` with aliasing, width, addressing mode, and scale checked.
+Since the lowering stores a scalar span value from the register that
+already holds it (2026-12-01), the copy is usually absent, and the same rule
+has a direct form: `mov wI,wzr; str rS,[rB,wI,uxtw #scale]` becomes
+`str rS,[rB]` when wI is dead after the store, with the same checks (rS may
+be the zero register; wI is neither the base nor the value).
 `Oak.Forwarding.zero_index_store` proves the new local equality and states
 only the observed address/value pair. Every
 candidate is seam-checked, including after stale indexed facts are removed.
