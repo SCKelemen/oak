@@ -112,6 +112,7 @@ import Oak.BorrowStateRefinement
 import Oak.GlobalBorrowEffects
 import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
+import Oak.BoundedLattice
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
@@ -416,7 +417,7 @@ import Oak.SATEnqueue
 import Oak.SATRecordCopy
 import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
-import Oak.SATEliminationParent
+import Oak.SATEliminationGroupFrame
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATHeapRebuild
@@ -502,6 +503,7 @@ import Oak.WatchSelection
 import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
+import Oak.CNFEquality
 import Oak.CNFTermBits
 import Oak.CNFShift
 import Oak.CNFNodes

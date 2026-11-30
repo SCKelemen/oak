@@ -1490,6 +1490,18 @@ func (comp Compilation) EmitHeader() Stage[string] {
 	})
 }
 
+// Both package builds and the single-source standard-library extraction
+// carry the notices of the math routines they translate.
+func (comp Compilation) leanOptions(tree *SyntaxTree) lean.Options {
+	options := lean.Options{BitFloats: comp.options.LeanFloats == "bits"}
+	notice, _, found := strings.Cut(stdlib.Packages["math"], "\n\n")
+	importedMath := tree.Modules != nil && tree.Modules.StandardLibrary["math"]
+	if found && (importedMath || strings.Contains(tree.Source.Text, notice)) {
+		options.SourceNotice = notice
+	}
+	return options
+}
+
 // EmitLeanRoots extracts the named declarations and everything they reach
 // (callees, the types they mention) into Lean 4 definitions under the given
 // namespace (docs/spec/95-extraction.md section 4). The standard-library
@@ -1501,7 +1513,7 @@ func (comp Compilation) EmitLeanRoots(namespace string, roots []string) Stage[st
 		for _, root := range roots {
 			names[root] = true
 		}
-		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, lean.Options{BitFloats: comp.options.LeanFloats == "bits"})
+		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, comp.leanOptions(model.Tree))
 	})
 }
 
@@ -1539,7 +1551,7 @@ func (comp Compilation) EmitLean(namespace string) Stage[string] {
 		} else {
 			names = nil
 		}
-		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, lean.Options{BitFloats: comp.options.LeanFloats == "bits"})
+		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, comp.leanOptions(model.Tree))
 	})
 }
 

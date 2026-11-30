@@ -2,8 +2,8 @@
 //
 // The binaries in an archive redistribute other projects' code: the Go
 // runtime and the Go modules linked into oak and liboaknet.a, the C library
-// and compiler runtime Zig links into solver.wasm, and the Unicode data
-// behind the standard library's tables. Their licenses ask that the
+// and compiler runtime Zig links into solver.wasm, the Unicode data, and the
+// math routines derived from fdlibm and musl. Their licenses ask that the
 // copyright notice and the license text accompany every copy. Given the
 // staged archive directory, this command writes into it
 //
@@ -13,7 +13,7 @@
 //
 // Every text is a copy of a file that ships with the project: in the module
 // cache for a Go module, in GOROOT for Go, in Zig's installation for what Zig
-// links, in this repository for the Unicode license. Nothing is written from
+// links, in this repository for the Unicode and math notices. Nothing is written from
 // a template, so a project that ships no license file fails the run.
 //
 // What the archive contains is read from the archive and from the builds that
@@ -28,12 +28,10 @@
 //     platform with the build tags of lib/net/Makefile.
 //   - solver.wasm: the license files in the installation of the Zig that
 //     tools/solver-wasi/build.sh linked it with ($ZIG, else zig).
-//   - Go itself and the Unicode data, from GOROOT and from stdlib.
+//   - Go itself from GOROOT, and the Unicode and math notices from stdlib.
 //
 // A file in the archive that no rule here covers fails the run: a new binary
-// needs a decision about the notices it must carry. Material whose notice
-// text is not in the repository yet is listed in pending and reported on
-// standard error.
+// needs a decision about the notices it must carry.
 //
 // Usage, from the repository root:
 //
@@ -90,33 +88,6 @@ type file struct {
 	from string // the file that ships with the project, copied unchanged
 }
 
-// A gap is third-party material in the archive whose notice text is not in
-// this repository, so there is nothing to copy yet.
-type gap struct {
-	item   string                          // the road-map item that adds the notice
-	what   string                          // the material and what is missing
-	landed func(root string) (bool, error) // whether the notice is in the tree now
-}
-
-// pending lists the gaps. A gap is reported on every run and does not fail
-// it. Once its notice is in the tree the run fails until the entry here is
-// replaced by a component that copies the file holding the notice.
-var pending = []gap{
-	{
-		item: "RH-02",
-		what: "stdlib/math.oak, embedded in oak, ports fdlibm and musl routines; " +
-			"the Sun Microsystems notice and musl's copyright line are not in the tree",
-		landed: func(root string) (bool, error) {
-			source, err := os.ReadFile(filepath.Join(root, "stdlib", "math.oak"))
-			return sunNotice.Match(source), err
-		},
-	},
-}
-
-// sunNotice matches the copyright line of the fdlibm notice. The prose
-// attribution math.oak carries today names Sun Microsystems without it.
-var sunNotice = regexp.MustCompile(`(?i)copyright[^\n]*sun microsystems`)
-
 func main() {
 	root := flag.String("root", ".", "the Oak repository the archive was built from")
 	flag.Usage = func() {
@@ -128,41 +99,27 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	gaps, err := run(*root, flag.Arg(0))
-	if err != nil {
+	if err := run(*root, flag.Arg(0)); err != nil {
 		fmt.Fprintln(os.Stderr, "notices:", err)
 		os.Exit(1)
 	}
-	for _, g := range gaps {
-		fmt.Fprintf(os.Stderr, "notices: %s pending: %s\n", g.item, g.what)
-	}
 }
 
-// run writes the notices of the staged archive in dir, built from the
-// repository at root, and returns the gaps that remain.
-func run(root, dir string) ([]gap, error) {
+// run writes the notices for the staged archive in dir.
+func run(root, dir string) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	held, err := inventory(dir)
 	if err != nil {
-		return nil, err
-	}
-	for _, g := range pending {
-		landed, err := g.landed(root)
-		if err != nil {
-			return nil, err
-		}
-		if landed {
-			return nil, fmt.Errorf("%s has landed (%s): replace its entry in pending with a component that copies the file holding the notice", g.item, g.what)
-		}
+		return err
 	}
 	components, err := redistributed(root, held)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return pending, write(dir, components)
+	return write(dir, components)
 }
 
 // contents is what a staged archive holds.
@@ -286,7 +243,15 @@ func redistributed(root string, held contents) ([]component, error) {
 	if err != nil {
 		return nil, err
 	}
-	add("oak", toolchain, unicode)
+	// Versions identify the upstream copies of the notices. The Oak port
+	// incorporates routines from both projects.
+	mathDir := filepath.Join(root, "stdlib", "notices")
+	add("oak", toolchain, unicode,
+		component{name: "fdlibm notices from FreeBSD msun", version: "14.3-RELEASE", dir: "msun@14.3-RELEASE",
+			files: []file{{name: "fdlibm.txt", from: filepath.Join(mathDir, "fdlibm.txt")}}},
+		component{name: "musl math notice", version: "1.2.5", dir: "musl@1.2.5",
+			files: []file{{name: "musl-math.txt", from: filepath.Join(mathDir, "musl-math.txt")}}},
+	)
 	add("oak", compiler...)
 
 	native := filepath.Join(root, filepath.FromSlash(netModule))

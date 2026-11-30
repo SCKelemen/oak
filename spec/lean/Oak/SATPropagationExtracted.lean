@@ -1035,4 +1035,29 @@ def sat_load_formula_pass (l : SatLayout) (mem : Array UInt32) (words : Array UI
   let ok := (ok && (at_ == end_))
   pure (ok, mem)
 
+def sat_save_positive_parents.loop1 (l : SatLayout) (mem : Array UInt32) (pos : UInt32) (pos_to : UInt32) (fits : Bool) (k : UInt32) : Nat → Option (Array UInt32 × Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (k < pos_to)) && fits) then do
+      let a : UInt32 := (mem.getD (l.occ_list_at + k).toNat (0 : UInt32))
+      let (mem, fits) ← (if ((mem.getD (l.lock_at + a).toNat (0 : UInt32)) != (2 : UInt32)) then (do
+          let (r1, mem) ← sat_push_eliminated l mem a pos fuel
+          let fits := r1
+          let mem ← (if fits then (do
+              let mem := mem.setIfInBounds (l.lock_at + a).toNat (2 : UInt32)
+              pure mem)
+            else (do
+              pure mem))
+          pure (mem, fits))
+        else (do
+          pure (mem, fits)))
+      let k := (k + (1 : UInt32))
+      sat_save_positive_parents.loop1 l mem pos pos_to fits k fuel
+    else pure (mem, fits, k)
+
+def sat_save_positive_parents (l : SatLayout) (mem : Array UInt32) (pos : UInt32) (pos_from : UInt32) (pos_to : UInt32) (fits : Bool) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let k : UInt32 := pos_from
+  let (mem, fits, k) ← sat_save_positive_parents.loop1 l mem pos pos_to fits k fuel
+  pure (fits, mem)
+
 end Oak.SATPropagation

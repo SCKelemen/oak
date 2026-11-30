@@ -1,0 +1,24 @@
+package main
+
+import(testing)
+import("sort")
+
+// An odd multiplier permutes every 16-bit key. Sorting the middle span
+// exercises nested partitions and gives an exact expected value at every index.
+TestSortNestedPartitions: (): () {
+  rows: [65538]u32
+  rows[0] = u32(123456)
+  rows[65537] = u32(234567)
+  i: u32 = 0
+  while i < u32(65536) {
+    rows[i + u32(1)] = (i * u32(40503) + u32(17)) & u32(65535)
+    i = i + u32(1)
+  }
+  sort.sort_span(span(&rows)[1:65537])
+  test_check(rows[0] == u32(123456) && rows[65537] == u32(234567), u32(19))
+  i = 0
+  while i < u32(65536) {
+    test_check_eq_u32(rows[i + u32(1)], i, u32(20))
+    i = i + u32(1)
+  }
+}

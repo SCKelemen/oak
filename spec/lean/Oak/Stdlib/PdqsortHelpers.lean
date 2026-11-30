@@ -118,7 +118,7 @@ theorem break_loop_win (fuel : Nat) : ∀ (xs : Array UInt32) (a length mask : U
 
 /-- The pattern breaker is a window permutation of `[a, b)`. -/
 theorem break_patterns_win (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_break_patterns_u32 xs a b fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31)
+    (h : sort_break_patterns_u32 xs a b fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32)
     (hab : a.toNat ≤ b.toNat) (hb : b.toNat ≤ xs.size) : WinPerm a.toNat b.toNat xs ys := by
   unfold sort_break_patterns_u32 at h
   have hlen : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
@@ -131,41 +131,7 @@ theorem break_patterns_win (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys :
     obtain ⟨items, ⟨bits, hbits, ⟨xs2, r2, s2⟩, hloop, h2⟩, h1⟩ := h
     simp only [Option.some.injEq, Prod.mk.injEq, true_and] at h1 h2
     subst h1 h2
-    obtain ⟨hb32, hlt, hlow⟩ := bit_length_spec (b - a) fuel bits hbits
-    rw [hlen] at hlt hlow
-    have hbits31 : bits.toNat ≤ 31 := by
-      apply Nat.le_of_not_lt
-      intro hgt
-      have h32 : bits.toNat = 32 := by omega
-      have := hlow (by omega)
-      rw [h32] at this
-      have : 2 ^ 31 ≤ b.toNat - a.toNat := this
-      omega
-    have hmask : (if decide (bits ≥ (32 : UInt32)) = true then (4294967295 : UInt32)
-        else ((1 : UInt32) <<< bits) - 1).toNat + 1 ≤ 2 * (b.toNat - a.toNat) := by
-      have hnot : decide (bits ≥ (32 : UInt32)) = false := by
-        apply decide_eq_false
-        intro hge32
-        have := UInt32.le_iff_toNat_le.mp hge32
-        simp at this; omega
-      rw [hnot]
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      have hshift : ((1 : UInt32) <<< bits).toNat = 2 ^ bits.toNat := by
-        rw [UInt32.toNat_shiftLeft, toNat_one', Nat.shiftLeft_eq, Nat.one_mul,
-          Nat.mod_eq_of_lt (by omega : bits.toNat < 32)]
-        exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))
-      have hmask_val : ((1 : UInt32) <<< bits - 1).toNat = 2 ^ bits.toNat - 1 := by
-        rw [toNat_sub_of_le' _ 1 (by rw [hshift, toNat_one']; exact Nat.one_le_two_pow), hshift, toNat_one']
-      have hlow' := hlow (by omega)
-      have hbpos : 1 ≤ bits.toNat := by
-        apply Nat.one_le_iff_ne_zero.mpr
-        intro h0
-        rw [h0, Nat.pow_zero] at hlt
-        omega
-      have h2 : 2 ^ bits.toNat = 2 * 2 ^ (bits.toNat - 1) := by
-        rw [← Nat.pow_succ']; congr 1; omega
-      rw [hmask_val, Nat.sub_add_cancel (Nat.two_pow_pos _), h2]
-      exact Nat.mul_le_mul_left 2 hlow'
+    have hmask := pattern_mask_bound (b - a) bits fuel hbits (by omega)
     have hquarter : ((b - a) / 4).toNat = (b.toNat - a.toNat) / 4 := by
       rw [UInt32.toNat_div, hlen]; rfl
     have hq2 : (((b - a) / 4) * 2).toNat = (b.toNat - a.toNat) / 4 * 2 := by
@@ -174,7 +140,7 @@ theorem break_patterns_win (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys :
       rw [toNat_sub_of_le' _ 1 (by rw [toNat_add_of_lt _ _ (by rw [hq2]; omega), hq2, toNat_one']; omega),
         toNat_add_of_lt _ _ (by rw [hq2]; omega), hq2, toNat_one']
     have := break_loop_win fuel xs a (b - a) _ _ _ 0 xs2 r2 s2 hloop (by omega) (by rw [hlen]; omega)
-      (by rw [hlen]; exact hmask) (by rw [hmid]; omega) (by rw [hmid, hlen]; omega)
+      hmask (by rw [hmid]; omega) (by rw [hmid, hlen]; omega)
     rw [hlen] at this
     rw [show a.toNat + (b.toNat - a.toNat) = b.toNat by omega] at this
     exact this

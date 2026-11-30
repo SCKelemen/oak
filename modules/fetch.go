@@ -202,8 +202,9 @@ func (f *Fetcher) downloadRequirements(ctx context.Context, manifest Manifest, s
 				if err := f.ensureCached(ctx, requirement, target, state); err != nil {
 					return err
 				}
+				continue
 			}
-			continue
+			return fmt.Errorf("%s v%s: unpinned requirement has no URL/digest, no replace directive, and is not in cache", requirement.Path, requirement.Version)
 		}
 		if err := f.ensure(ctx, requirement, state); err != nil {
 			return err

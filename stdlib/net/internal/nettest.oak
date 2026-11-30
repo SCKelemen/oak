@@ -3,9 +3,9 @@ package nettest
 import("net/http")
 import("net/status")
 
-native_begin: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_begin")
-native_end: (id: c.Int64, req: c.Int64, code: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_end")
-native_read: (id: c.Int64, dst: c.Ptr, n: c.Size, mode: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response")
+native_begin: (id: c.Int64): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpctest_begin")
+native_end: (id: c.Int64, req: c.Int64, code: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpctest_end")
+native_read: (id: c.Int64, dst: c.Ptr, n: c.Size, mode: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall } = c.extern("oak_rpctest_response")
 native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_close")
 
 pub run: (id: i64, handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }): status.Code {
