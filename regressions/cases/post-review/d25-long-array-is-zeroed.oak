@@ -6,7 +6,7 @@
 // elements of an initializer in 32 bits and the emitter wrote `{0}`. With
 // one element more the same program built. The local is in a function that
 // is not called: a frame of 4 GiB is more than a stack holds.
-// finding: library-language-requests-2026-11 D23
+// finding: library-language-requests-2026-11 D25
 // roadmap: A13
 // probe: fixes/probes/batch6/g5-literal-length.oak
 // frontend: accept

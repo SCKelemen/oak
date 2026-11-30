@@ -4,8 +4,8 @@
 // #1104 left: the program below passed `oak vet`, built without a word
 // from the C compiler and exited 1: `a[:]` over a 4294967297-element array
 // was a view of one element. A slice between bounds that leave fewer than
-// 2^32 elements is right and stays (d23-slice-of-a-long-array-that-fits).
-// finding: library-language-requests-2026-11 D23
+// 2^32 elements is right and stays (d25-slice-of-a-long-array-that-fits).
+// finding: library-language-requests-2026-11 D25
 // roadmap: A13
 // frontend: reject OAK-R0307
 main: (): i32 {

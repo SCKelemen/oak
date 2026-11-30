@@ -11,7 +11,7 @@
 // is a constant table, which the theorem decider reads by value (section
 // 3). The compiled lanes are not held to the bound: the program builds and
 // runs.
-// finding: library-language-requests-2026-11 D24
+// finding: library-language-requests-2026-11 D26
 // roadmap: A13
 // frontend: accept
 // build: exit 42

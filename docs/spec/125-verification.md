@@ -1287,7 +1287,7 @@ size its target lays out (`90-backend.md` §6b).
 Pinned: `evaluator/zero_bound_test.go`, `prove_value_bound_cli_test.go`
 (a program with such a global under the Go ladder and the default solver,
 and the REPL), and the corpus case
-`post-review/d24-prove-a-global-over-the-bound`.
+`post-review/d26-prove-a-global-over-the-bound`.
 
 ## 5. The Lean projection
 

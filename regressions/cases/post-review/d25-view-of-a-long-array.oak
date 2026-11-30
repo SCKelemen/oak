@@ -5,7 +5,7 @@
 // `oak vet` and built, with a C compiler warning about the constant, and
 // exited 1: the view of a 4294967297-element array had the count modulo
 // 2^32 as its length, so every index but 0 would have trapped.
-// finding: library-language-requests-2026-11 D23
+// finding: library-language-requests-2026-11 D25
 // roadmap: A13
 // frontend: reject OAK-R0307
 main: (): i32 {
