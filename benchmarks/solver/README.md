@@ -1049,3 +1049,18 @@ with the project's Lean toolchain on PATH.
 ```sh
 python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak /path/to/oak
 ```
+
+The scheduled-operation proof compares the complete extracted `scheduled_binary`
+and `bdd_apply` functions. It assumes four initial frame words before the
+sixteen scheduler words, with the scheduler area in bounds and no index
+wraparound. It preserves the result, arena, cancellation latch, polling
+cadence and read count for every runtime fuel value. A completed iteration
+and its empty-stack exit require two units of extraction recursion capacity.
+A pending frame or nonterminal request has fallback equivalence at every
+extraction fuel. The compiled checks run all 768 operator/operand pairs on
+two-variable Boolean functions under seven schedules, including a real
+cancellation bitmap on file descriptor 3.
+
+```sh
+python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak /path/to/oak --native
+```
