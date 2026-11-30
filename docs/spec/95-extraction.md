@@ -1343,7 +1343,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Atomic[u64]` cells and are excluded from the extraction; their probe
   functions are extracted and `…ConcurrentLaws.lean` shows them equal to
   `bloom_add`'s probe, and a hand model of the loop body equal to
-  `bloom_add`'s step. Their behavior between threads is model-checked
+  `bloom_add`'s step. `…SharedSequential.lean` writes all four bodies out
+  by hand in the extraction's style, calling the extracted helpers, with a
+  span of atomic words read as a plain array and the fetch-or as a plain
+  or: a sequential reading, not a concurrency proof, and not a theorem
+  about an extraction. Over those hand models the shared forms equal the
+  extracted plain functions on every outcome (`bloomAddSharedSeq_eq`,
+  `bloomContainsSharedSeq_eq`, `blockedAddSharedSeq_eq`,
+  `blockedContainsSharedSeq_eq`), so on one thread a shared insert sets
+  every bit of its key and clears none (`bloomAddSharedSeq_sets_bits`,
+  `blockedAddSharedSeq_sets_bits`), a shared query after it answers
+  `.Ok(true)` (`bloomSharedSeq_no_false_negative`,
+  `blockedSharedSeq_no_false_negative`), and a shared query answers
+  `.Ok(true)` only if every probed bit is set
+  (`bloomContainsSharedSeq_sound`, `blockedContainsSharedSeq_sound`).
+  That the Oak bodies are the hand models is by reading and by the
+  sequential test. Their behavior between threads is model-checked
   (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
