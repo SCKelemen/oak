@@ -6,7 +6,7 @@
 // was refused with `undefined variable: Status`, and `bad[Status]` passed
 // `oak vet` and stopped the C compiler on `use of undeclared identifier
 // 'Status'`.
-// finding: library-language-requests-2026-11 D22
+// finding: library-language-requests-2026-11 D23
 // roadmap: A9
 // probe: fixes/probes/batch6/g4-variant-ctor-in-generic.oak
 // frontend: accept

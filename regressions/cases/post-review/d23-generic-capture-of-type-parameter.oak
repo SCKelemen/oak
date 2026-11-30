@@ -5,7 +5,7 @@
 // The refusal says so, at the literal, once for the two specializations.
 // Found after the review: the call was refused with `cannot instantiate
 // addx: type arguments must be mangleable concrete types`.
-// finding: library-language-requests-2026-11 D22
+// finding: library-language-requests-2026-11 D23
 // roadmap: A9
 // frontend: reject OAK-T1007
 apply: (f: (u32) -> u32, v: u32): u32 = f(v)

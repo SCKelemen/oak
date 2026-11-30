@@ -5,7 +5,7 @@
 // the review: the copy a specialization is made from had no case for a
 // quantifier, and the call was refused with `cannot instantiate refl: type
 // arguments must be mangleable concrete types`.
-// finding: library-language-requests-2026-11 D22
+// finding: library-language-requests-2026-11 D23
 // roadmap: A9
 // frontend: accept
 // build: exit 42
