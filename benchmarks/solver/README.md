@@ -689,6 +689,22 @@ OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
 
+## BDD unique-table fingerprints
+
+The Oak BDD interner puts a node's ID and the upper bits of its key hash in
+the same table word. On a collision it can reject a different fingerprint
+before reading the node's variable and two child edges. A matching fingerprint
+still requires checking all three fields. The table occupies the same number
+of words and probes the same slots in the same order.
+
+On an Apple M5 Max, 48 balanced pairs of complete source-to-verdict requests
+used 6.39% less CPU for subtype completeness and 6.01% less for subtype
+soundness. Selecting the interner itself for Oak's AArch64 emitter gave
+reductions of 5.71% and 4.21% across another 16 pairs per law. All pairs
+produced the exact verdict and certificate step count from the Go-cross-checked
+oracle. Three layout and extent laws ranged from 0.16% to 0.99% less CPU.
+[Build configurations, paired samples and probe counts](bdd-unique-fingerprint-arm64-2026-11-30.json)
+
 ## Signed literal state during propagation
 
 The Oak solver keeps one word per literal for its current assignment status.
