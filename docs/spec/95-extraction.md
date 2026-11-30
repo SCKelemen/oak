@@ -1482,8 +1482,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
   `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
   `gset_encode_decode`; and the counter wrappers
-  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
-  and the sequence codecs are not refined.
+  (`gcounter_encode_eq`, …, `words_shaped_total`).
+  `Oak/Stdlib/CrdtCodecLwwSetRefinement.lean` is the LWW-Element-Set the
+  same way (`encLwwSet`): `lwwset_size_spec`, `lwwset_put_spec`,
+  `lwwset_encode_spec`; `lwwset_scan_spec` — total, and what is accepted
+  is canonical and `lwwset_valid`; `lwwset_scan_encoded`;
+  `lwwset_fill_spec`, `lwwset_decode_spec`; `lwwset_encode_decode`.
+  `Oak/Stdlib/CrdtCodecShapeRefinement.lean`: `bcounter_shape_spec` —
+  `bcounter_shape` accepts exactly the lengths `n * n + n`;
+  `shaped_bcounter`. The sequence codec is not refined.
   `Oak/Stdlib/CrdtSyncStateRefinement.lean` is the full-state message
   against the byte model `stateMsg` (`01 0B hi` then `encDots` with an
   empty cloud): `sync_send_state_spec`, `sync_send_state_outcomes` —

@@ -2004,16 +2004,39 @@ three counters are the word vector under their type byte
 `words_shaped` (`pncounter_encode_eq`, `bcounter_encode_eq`;
 `shaped_gcounter`: every length; `shaped_pncounter`: an even length;
 `words_shaped_total`: it returns for every type and count from fuel
-65538 on).
+65538 on). `bcounter_shape_spec`
+(`spec/lean/Oak/Stdlib/CrdtCodecShapeRefinement.lean`): **`bcounter_shape`
+returns `Ok(n)` with `words = n * n + n` when the length has that form
+and `Err(.ShapeMismatch)` when it has it for no `n`**, for every fuel
+from 65538 on (the loop returns the least `n` with
+`words ≤ n * (n + 1)`, `shape_loop_spec`); `shaped_bcounter`: so
+`words_shaped` accepts a bounded-counter length exactly when it is
+`n * n + n`.
 
-Not proved: that the Oak loops of the LWW-Element-Set and the sequence
-compute a model's functions (their scan, fill, size and put loops are
-related to this section by the tests above, not by a theorem; the
-integers they read and write are, above), and so their round trip and
-canonicity and that a decoded state of theirs satisfies `*_valid`
-(tested on every accepted decode, compiled and under the fuzz targets);
-that `bcounter_shape` accepts exactly the lengths `n*n + n` (the bounded
-counter's theorems take its verdict as it is); the 64-bit width in the
+The LWW-Element-Set is proved the same way
+(`spec/lean/Oak/Stdlib/CrdtCodecLwwSetRefinement.lean`), against
+`encLwwSet items`: the header, the count, then per element the key gap,
+`add` and `rm` (`lflat`). `lwwset_size_spec`, `lwwset_put_spec`,
+`lwwset_encode_spec`: every outcome of the encoder — `Invalid` for an
+array `lwwset_valid` refuses, `Full` for a short destination, both with
+the destination as it was, otherwise the canonical bytes from position 0
+and nothing after them. `lwwset_scan_spec`: **the scan returns for every
+input, and what it accepts is byte for byte the canonical encoding of
+the set it holds, which `lwwset_valid` accepts** — keys strictly
+increasing with the 64-bit width included, and no element with both
+timestamps zero (`lscan_loop`, `LScan`). `lwwset_scan_encoded`: it
+accepts every canonical encoding of a valid set. `lwwset_fill_spec`,
+`lwwset_decode_spec`: every outcome of the decoder.
+`lwwset_encode_decode`: **`decode(encode(s)) = s` through the extracted
+functions.** No hypothesis beyond the `u32` lengths and the fuel was
+needed.
+
+Not proved: that the Oak loops of the sequence compute a model's
+functions (its scan, fill, size and put loops are related to this
+section by the tests above, not by a theorem; the integers they read and
+write are, above), and so its round trip and canonicity and that a
+decoded sequence satisfies `seq_valid` (tested on every accepted decode,
+compiled and under the fuzz targets); the 64-bit width in the
 hand model of `CrdtCodecLaws.lean` (the extraction theorems above have
 it); that a decoder never traps (tested, and fuzzed; the success paths read
 `src` and write the destination through bounds-checked accesses, so a
@@ -2693,8 +2716,8 @@ state** — the join being `dotsJoinState`, the one `dots_merge` is proved
 to compute. `sync_join_checked`: on two states `dots_valid` accepts the
 result is again one and denotes `DotStore.join` of the two.
 `sync_join_count_spec`: `sync_join_count` returns the number of entries of
-that join and the four arrays as given, so the `Full` it decides is
-decided before anything is written. `sync_join_checked` inherits the
+that join and the four arrays as given, so the `Full` decided on it
+leaves the store and the vector as they were. `sync_join_checked` inherits the
 three `bv_decide` axioms of `CrdtMergeRefinement.lean` through
 `dotsJoinState_checked` and `dotsJoinState_refines`; the other theorems
 depend on the three standard axioms only.
