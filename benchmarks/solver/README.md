@@ -991,3 +991,23 @@ hosted-protocol executables to the replay script.
 python3 benchmarks/solver/bdd_boolean_differential.py /path/to/baseline-solver \
   /path/to/candidate-solver
 ```
+
+## Cost of emitting individual BDD workers on ARM64
+
+On the same Oak source at `2679a3c4`, four solver builds shared eleven native
+SAT and certificate workers. The other workers compiled through C. Each row
+adds the named BDD functions to Oak's ARM64 emitter. The table gives the
+median paired increase against the eleven-worker build on an Apple M5 Max.
+
+| Additional Oak-native functions | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `mk` | +1.73% | +1.16% | +3.31% | +3.25% |
+| `bdd_apply` | +18.68% | +24.16% | +22.95% | +27.73% |
+| Both | +21.52% | +27.37% | +26.08% | +30.87% |
+
+Each law ran in 16 balanced four-build rounds. Selecting `bdd_apply` alone
+increased CPU in all 16 rounds for each law. Every timed public verdict
+matched. All four builds also reproduced the exact proof records from the
+shell's SAT fallback, and the independent Go checker verified 12,773 LRAT
+steps for completeness and 13,713 for soundness against the captured formulas.
+[Build selections, checked certificates and individual samples](bdd-worker-placement-arm64-2026-11-30.json).
