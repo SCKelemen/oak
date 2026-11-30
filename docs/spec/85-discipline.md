@@ -167,14 +167,14 @@ Current enforcement:
   whatever the functions' parameters are and in every profile.
 
 **The record is the build's statement.** A cycle the backend lowers is
-recorded nowhere, and a cycle that is recorded is not lowered: the analysis
-that makes the record decides once, on the checked program, and the
-backend merges the cycles it is handed, so the two do not disagree about a
-cycle. `oak vet` lists
-`OAK-D0102` among the recorded assumptions, and `oak build`, `oak run` and
-`oak install` print the same lines on standard error, once for each
-record, when the build has succeeded (a strict profile's rejection of the
-record is one of the build's errors instead).
+recorded nowhere, and a cycle that is recorded is not lowered. The analysis
+that makes the record decides once, on the checked program; the backend
+merges the groups of functions it is handed and applies the same procedure
+to a function's own tail calls, so the two do not disagree about a cycle.
+`oak vet` lists `OAK-D0102` among the recorded assumptions, and
+`oak build`, `oak run` and `oak install` print the same lines on standard
+error, once for each record, when the build has succeeded (a strict
+profile's rejection of the record is one of the build's errors instead).
 
 What each lane does with a tail-only cycle:
 
