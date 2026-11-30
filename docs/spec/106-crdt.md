@@ -1090,8 +1090,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    over the extracted code: two replicas with the same live nodes that
    apply delete deltas of the same set of ids, in any order and any
    number of times, hold the same live nodes and read the same document
-   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` is not
-   refined yet; one precondition is known: two states that pass
+   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` has a
+   precondition `seq_valid` cannot check: two states that pass
    `seq_valid` and hold different records under one id (a right child of
    the root in one, a left child of node 1 in the other) merge into a
    state `seq_valid` refuses (`seq_merge_disagree`, kernel-checked), so
@@ -1182,6 +1182,33 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`seq_index_loop4`). The walk overwrites the first-child word of each
    node it passes, so its proof needs the subtrees of two siblings to
    share no node, which is `order_nodup`.
+   The merge (`CrdtSeqMergeRefinement.lean`): for vectors of the
+   destination vector's length, `seq_merge` answers `Ok` with the length
+   of the two-pointer union of the nodes (`seqUnion`), stores the union at
+   the front of the destination and the pointwise maximum in the vector,
+   exactly when the union fits, and otherwise answers `Full` with both
+   destinations untouched (`seq_merge_spec`). On sorted nodes the union
+   holds, under each id, the node of the side that holds it, or
+   `seq_join` of the two (`seqUnion_refines`); it is commutative,
+   associative and idempotent with no hypothesis on the records
+   (`seqUnion_comm`, `seqUnion_assoc`, `seqUnion_idem`). When the records
+   of one id in the two states agree in everything but the deleted bit
+   (`Agree`), `seq_join` of them is the first with the deleted bits OR-ed
+   (`seqJoin_agree`), and the merge of two states that satisfy `SeqValid`
+   satisfies it for the joined vector; it is a tree when both sources are
+   (`seq_merge_valid`, `rooted_union`). Such a merge of two trees followed
+   by `seq_index` leaves a state that satisfies `SeqValid`, `Indexed` and
+   `Depths`, with the visible length of the document of the union
+   (`seq_merge_index`). The merges in the two orders leave the same live
+   nodes and the same vector, hence the same document, so replicas that
+   have exchanged their states read the same sequence (`seq_merge_comm`);
+   a state merged with itself is unchanged (`seq_merge_idem`). Two
+   preconditions the code does not check: agreement
+   (`seq_merge_disagree`), and that the union has at most `SEQ_SLOT`
+   nodes, which `seq_valid` requires of every state and `seq_merge` does
+   not test: a larger union that fits the destination is stored with `Ok`
+   and is not a valid state (`seq_merge_oversize`; it takes sources of
+   `2^30` nodes, 40 GiB each, and no instance is constructed).
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1195,7 +1222,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — `seq_index` on a state that `seq_valid` refuses (an absent parent, a left child of the root; the source says `Invalid`), beyond `seq_index_full`, the error outcomes of `seq_insert`, and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — `seq_index` on a state that `seq_valid` refuses (an absent parent, a left child of the root; the source says `Invalid`), beyond `seq_index_full`, the error outcomes of `seq_insert`, and associativity stated over three calls of `seq_merge` (it is `seqUnion_assoc` on the live nodes `seq_merge_spec` gives); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked

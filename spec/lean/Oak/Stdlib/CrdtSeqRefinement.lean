@@ -98,9 +98,9 @@ version vector and the derived index.
   That `seq_merge` keeps `SeqValid` needs the hypothesis that records of
   one id agree in everything but the deleted bit.
 
-**Not proved here:** `seq_merge` beyond `seq_merge_failure_frame`
-(`CrdtLaws.lean`); any property of the order itself (the strong list
-specification, non-interleaving). The inserts are in
+**Not proved here:** any property of the order itself (the strong list
+specification, non-interleaving). `seq_merge` is
+`CrdtSeqMergeRefinement.lean`. The inserts are in
 `CrdtSeqTreeRefinement.lean`, `CrdtSeqPlaceRefinement.lean`,
 `CrdtSeqInsertRefinement.lean`, `CrdtSeqApplyRefinement.lean` and
 `CrdtSeqLocalRefinement.lean`. That `seq_index` establishes `IndexReads`

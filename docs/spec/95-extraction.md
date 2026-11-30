@@ -1232,10 +1232,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and the one-slot clause of `Indexed` follow from `SeqValid` and the
   other clauses; `seq_index_links`, `walk_node`, `seq_index_loop4` — the
   linking loops, the threaded walk and the copying loop.
+  `Oak/Stdlib/CrdtSeqMergeRefinement.lean` is the merge:
+  `seq_merge_spec` — the merge stores the two-pointer union `seqUnion`
+  and the pointwise maximum of the vectors when the union fits;
+  `seqUnion_refines`, `seqUnion_comm`, `seqUnion_assoc`,
+  `seqUnion_idem` — the union by id is a join; `seq_merge_valid` — two
+  valid states whose records of one id agree up to the deleted bit merge
+  into a valid state, a tree when both are; `seq_merge_index` — followed
+  by `seq_index` every invariant holds; `seq_merge_comm` — the two
+  orders give the same live nodes, vector and document.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's merge.
+  (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,

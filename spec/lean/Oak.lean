@@ -200,6 +200,7 @@ import Oak.Stdlib.CrdtSeqShapeRefinement
 import Oak.Stdlib.CrdtSeqLinkRefinement
 import Oak.Stdlib.CrdtSeqWalkRefinement
 import Oak.Stdlib.CrdtSeqIndexRefinement
+import Oak.Stdlib.CrdtSeqMergeRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
