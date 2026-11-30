@@ -1070,20 +1070,55 @@ func ProofSpecializations(root *ast.Program, tc *typechecker.TypeChecker) []*ast
 	return specializedInstantiationDeclarations(tc, templates)
 }
 
+// proofTableElements bounds the constant tables the theorem decider reads
+// by value: every read builds a value per element, and a read at a
+// data-dependent index merges them all, so a larger table is left to the
+// other rungs (the interpreter's enumeration), as every table was before
+// the decider read tables. 4096 elements hold the lookup tables programs
+// verify (a CRC or an S-box is 256).
+const proofTableElements = 4096
+
 // ProofConstantTables is the program's constant tables of fixed-width
-// integers (nativeGlobalArrays: top-level arrays with literal initializers
-// that no statement writes), each with its elements' width, signedness,
-// and bit patterns, the bytes the native backend's read-only data holds:
-// the theorem decider reads a lookup into one by value
-// (docs/spec/125-verification.md section 3).
+// integers that some function or theorem reads (a top-level array with a
+// literal initializer that no statement writes, nativeGlobalArrays's
+// rule), each with its elements' width, signedness, and bit patterns, the
+// bytes the native backend's read-only data holds: the theorem decider
+// reads a lookup into one by value (docs/spec/125-verification.md section
+// 3). A table no body names, or one past proofTableElements, is never
+// built: `oak prove` on a package with a large zeroed buffer took
+// gigabytes, and one of 2^60 bytes failed to allocate, though no theorem
+// read it.
 func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
-	tables, data := nativeGlobalArrays(root)
-	bytesOf := make(map[string][]byte, len(data))
-	for _, symbol := range data {
-		bytesOf[symbol.Name] = symbol.Bytes
+	if root == nil {
+		return nil
 	}
+	named := namesInFunctions(root)
+	var mutated map[string]bool
 	out := map[string]asm.ConstantTable{}
-	for name, table := range tables {
+	for _, statement := range root.Statements {
+		decl, isDecl := statement.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Section != "" || !named[decl.Name.Value] {
+			continue
+		}
+		// The declared length, before anything is allocated for it.
+		shape, isIndex := decl.Type.(*ast.IndexExpression)
+		if !isIndex || shape.Dot {
+			continue
+		}
+		length, isLiteral := shape.Index.(*ast.IntegerLiteral)
+		if !isLiteral || length.Value <= 0 || length.Value > proofTableElements {
+			continue
+		}
+		if mutated == nil {
+			mutated = mutatedTables(root)
+		}
+		if mutated[decl.Name.Value] {
+			continue
+		}
+		table, bytes, ok := nativegen.GlobalArrayOf(decl)
+		if !ok {
+			continue
+		}
 		var signed bool
 		switch table.Elem {
 		case "u8", "u16", "u32", "u64":
@@ -1093,7 +1128,6 @@ func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
 			continue // a float or Bool table stays out
 		}
 		size := table.ElemSize()
-		bytes := bytesOf[table.Symbol]
 		if int64(len(bytes)) != table.Length*size {
 			continue
 		}
@@ -1103,9 +1137,49 @@ func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
 				values[i] |= uint64(bytes[int64(i)*size+b]) << (8 * uint(b))
 			}
 		}
-		out[name] = asm.ConstantTable{Width: int(size * 8), Signed: signed, Values: values}
+		out[decl.Name.Value] = asm.ConstantTable{Width: int(size * 8), Signed: signed, Values: values}
 	}
 	return out
+}
+
+// namesInFunctions is every identifier spelled in a function's or a
+// theorem's body: the names a theorem, or a function it calls, can read.
+func namesInFunctions(program *ast.Program) map[string]bool {
+	names := map[string]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Interface, reflect.Pointer:
+			if v.IsNil() {
+				return
+			}
+			if ident, isIdent := v.Interface().(*ast.Identifier); isIdent {
+				names[ident.Value] = true
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				walk(v.MapIndex(key))
+			}
+		}
+	}
+	for _, statement := range program.Statements {
+		if fn, isFn := statement.(*ast.FunctionStatement); isFn && fn.Body != nil {
+			walk(reflect.ValueOf(fn.Body))
+		}
+	}
+	return names
 }
 
 func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]asm.Constant {
