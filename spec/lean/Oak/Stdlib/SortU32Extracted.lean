@@ -783,31 +783,98 @@ def sort_u32_search_by (items : Array UInt32) (key : UInt16) (fuel : Nat) : Opti
   let r1 ← oak_apply__sort_usearch_uby_uu32_uu16__compare__sort_ucompare_ukey items key fuel
   pure r1
 
-def sort_dedup_u32.loop1 (items : Array UInt32) (n : UInt32) (kept : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+def sort_same_group (left : UInt32) (right : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure ((left >>> (8 : UInt32)) == (right >>> (8 : UInt32)))
+
+def oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1 (items : Array UInt32) (n : UInt32) (kept : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← sort_same_group (items.getD (kept - (1 : UInt32)).toNat (0 : UInt32)) (items.getD kept.toNat (0 : UInt32)) fuel
+    if ((decide (kept < n)) && (!r2)) then do
+      let kept := (kept + (1 : UInt32))
+      oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1 items n kept fuel
+    else pure kept
+
+def oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop2 (items : Array UInt32) (n : UInt32) (kept : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < n)) then do
-      let equal : Bool := ((!(decide ((items.getD (kept - (1 : UInt32)).toNat (0 : UInt32)) < (items.getD i.toNat (0 : UInt32))))) && (!(decide ((items.getD i.toNat (0 : UInt32)) < (items.getD (kept - (1 : UInt32)).toNat (0 : UInt32))))))
-      let (items, kept) ← (if (!equal) then (do
+      let r4 ← sort_same_group (items.getD (i - (1 : UInt32)).toNat (0 : UInt32)) (items.getD i.toNat (0 : UInt32)) fuel
+      let (items, kept) ← (if (!r4) then (do
           let items := items.setIfInBounds kept.toNat (items.getD i.toNat (0 : UInt32))
           let kept := (kept + (1 : UInt32))
           pure (items, kept))
         else (do
           pure (items, kept)))
       let i := (i + (1 : UInt32))
-      sort_dedup_u32.loop1 items n kept i fuel
+      oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop2 items n kept i fuel
+    else pure (items, kept, i)
+
+def oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup (items : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let n : UInt32 := (items.size.toUInt32)
+  let (r1, items) ← (
+    if (decide (n < (2 : UInt32))) then (do
+      pure (n, items))
+    else (do
+      let kept : UInt32 := (1 : UInt32)
+      let kept ← oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1 items n kept fuel
+      let (r3, items, kept) ← (
+        if (kept == n) then (do
+          pure (n, items, kept))
+        else (do
+          let i : UInt32 := (kept + (1 : UInt32))
+          let (items, kept, i) ← oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop2 items n kept i fuel
+          pure (kept, items, kept)))
+      pure (r3, items)))
+  pure (r1, items)
+
+def sort_u32_dedup_by_group (items : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, items) ← oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup items fuel
+  pure (r1, items)
+
+def sort_equivalent_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure ((!(decide (a < b))) && (!(decide (b < a))))
+
+def sort_dedup_u32.loop1 (items : Array UInt32) (n : UInt32) (kept : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← sort_equivalent_u32 (items.getD (kept - (1 : UInt32)).toNat (0 : UInt32)) (items.getD kept.toNat (0 : UInt32)) fuel
+    if ((decide (kept < n)) && (!r2)) then do
+      let kept := (kept + (1 : UInt32))
+      sort_dedup_u32.loop1 items n kept fuel
+    else pure kept
+
+def sort_dedup_u32.loop2 (items : Array UInt32) (n : UInt32) (kept : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < n)) then do
+      let r4 ← sort_equivalent_u32 (items.getD (kept - (1 : UInt32)).toNat (0 : UInt32)) (items.getD i.toNat (0 : UInt32)) fuel
+      let (items, kept) ← (if (!r4) then (do
+          let items := items.setIfInBounds kept.toNat (items.getD i.toNat (0 : UInt32))
+          let kept := (kept + (1 : UInt32))
+          pure (items, kept))
+        else (do
+          pure (items, kept)))
+      let i := (i + (1 : UInt32))
+      sort_dedup_u32.loop2 items n kept i fuel
     else pure (items, kept, i)
 
 def sort_dedup_u32 (items : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   let n : UInt32 := (items.size.toUInt32)
   let (r1, items) ← (
-    if (n == (0 : UInt32)) then (do
-      pure ((0 : UInt32), items))
+    if (decide (n < (2 : UInt32))) then (do
+      pure (n, items))
     else (do
       let kept : UInt32 := (1 : UInt32)
-      let i : UInt32 := (1 : UInt32)
-      let (items, kept, i) ← sort_dedup_u32.loop1 items n kept i fuel
-      pure (kept, items)))
+      let kept ← sort_dedup_u32.loop1 items n kept fuel
+      let (r3, items, kept) ← (
+        if (kept == n) then (do
+          pure (n, items, kept))
+        else (do
+          let i : UInt32 := (kept + (1 : UInt32))
+          let (items, kept, i) ← sort_dedup_u32.loop2 items n kept i fuel
+          pure (kept, items, kept)))
+      pure (r3, items)))
   pure (r1, items)
 
 def sort_u32_dedup (items : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do

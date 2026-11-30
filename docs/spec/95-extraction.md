@@ -713,6 +713,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   budget of one on the reversed sixteen; its universal laws are the two
   entries below (the extraction drops an out-of-range store, so permutation
   itself depends on the in-bounds proof of every swap).
+- [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
+  proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
+  The upper 24 bits identify a key and the low byte carries its payload.
+  For every input of length `n < 2^32`, fuel `n + 1` suffices to return
+  the exact first original record from each adjacent run in order. The
+  returned length fits the input and the backing array keeps its size.
+  `sort_u32_dedup_distinct` proves that scalar compaction returns the full
+  original array and length when neighboring values differ.
 - `Oak/Stdlib/PdqsortLaws.lean`: `sort_span_perm`, `sort_span_budget_perm`
   and `sort_u32_span_perm` — the pattern-defeating quicksort returns a
   permutation of its input for every array below `2^32` elements, every
@@ -1345,8 +1353,10 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…CuckooRemoveLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
-  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`,
+  `…QuotientCanonical.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1362,7 +1372,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
   re-check; `fuse8_build_sound` likewise for binary fuse, with
   `fuse_index_bounds` placing a key's three cells in three consecutive
-  segments) and that every failed call returns its storage unchanged. The
+  segments) and that every failed call returns its storage unchanged. A
+  cuckoo removal that returns answers `.Ok true` exactly when the key is
+  found by `cuckoo_contains` (`cuckoo_remove_ok_iff`,
+  `cuckoo_remove_stored`); that it returns is proved for an absent key
+  and for an empty stash, not through the kick loop. The
   quotient filter has bounds, failure frames, the empty-slot path and
   kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
   states its structural invariant and the abstraction to a multiset of
@@ -1383,7 +1397,21 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  `qfRun`). `…QuotientCanonical.lean` proves the layout canonical: two
+  states satisfying the invariant with the same multiset agree on the
+  slot cells and the two count cells (`qfRep_canonical`; with
+  `qfRep_unique`, `qfRep_storage_iff`: those cells and the multiset
+  determine each other; later cells are unconstrained, `qfRep_congr`).
+  Over the extracted insert and delete this gives history independence
+  (`qfRun_reset_history_independent`: two successful histories from a
+  reset filter leave the same cells exactly when every fingerprint has
+  the same net count in both; with storage of exactly `slots + 2` cells
+  the arrays are equal, `qfRun_reset_history_independent_exact`), order
+  independence (`qfRun_perm`,
+  `qfAddAll_perm`), and that an insert followed by a delete of the same
+  key, or the reverse, restores the cells
+  (`quotient_add_remove_restores`, `quotient_remove_add_restores`).
+  `…SizingLaws.lean` covers the sizing helpers for every `u32`
   input: each result equals its formula over the natural numbers, so no
   intermediate value wraps; a returned configuration is one the insert
   and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,
@@ -1797,6 +1825,57 @@ most; the kernel-decided facts use no axioms.
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
   up to five elements.
+- `Oak/Stdlib/IntrusiveHeap.lean`: the addressable heap. The reads are
+  `K`, `Nd` (key and element of a slot) and `Pn` (the hook of an element,
+  as a number); the invariants are stated over these three functions, so
+  a store is a pointwise update (`upd`, `K_set`, `Nd_set`, `Pn_set`).
+  `Heap slots pos`: the size in the header slot is below the array length,
+  the slots `1..size` and the nonzero hooks are inverse to each other
+  (`Links`), and no slot has a key smaller than its parent's (`Ord`). The
+  abstract value is `val slots pos i`, the key of element `i` or `none`.
+  A sift is proved with a hole (`Hole`: `Linked`, the links with one slot
+  empty and one element in transit, and `HoleOrd`, the order around the
+  hole): `up_loop`/`sift_up_spec` when the children of the hole are not
+  below the key, `down_loop`/`sift_down_spec` when its parent is not above
+  it, with fuel `h < 2 ^ fuel` and `n < h * 2 ^ fuel` for a hole at `h`.
+  `heap_push_spec`, `heap_pop_spec`, `heap_erase_spec`,
+  `heap_update_spec` and `heap_decrease_key_spec` return with fuel 32,
+  keep `Heap` and change `val` at one element; `heap_pop_spec` also
+  states that no key of the heap is below the key of the returned
+  element.
+- `Oak/Stdlib/IntrusiveHeapValidate.lean`: `heap_validate_decides` (sizes
+  that fit `u32`, fuel above their sum: true exactly when `Heap` holds;
+  the validator counts nonzero hooks, and `links_iff_count` shows that the
+  count equals the size exactly when every nonzero hook names its slot),
+  and the multiset form of the operations over `entries` with `List.Perm`
+  (`heap_push_perm`, `heap_pop_perm`, `heap_erase_perm`,
+  `heap_update_perm`, `heap_decrease_key_perm`).
+- `Oak/Stdlib/IntrusiveHeapBuild.lean`: `heap_build_spec` and
+  `heap_build_perm` (an empty heap, distinct items in range, fuel at least
+  their number plus 34). `sift_down_spec` is used with heap order assumed
+  only for parents after the current slot. Keys are read as 0 past the
+  end of `keys`.
+- `Oak/Stdlib/IntrusiveHeapSafe.lean`: `heap_try_push_heap`,
+  `heap_try_pop_heap`, `heap_try_erase_heap`, `heap_try_update_heap` (on a
+  `Heap`, every argument: an error and unchanged arrays, or `Ok` and the
+  normal-mode effect), and kernel-evaluated witnesses that the unchecked
+  preconditions are needed: a larger key in `heap_decrease_key` and a
+  present element in `heap_push` give arrays `heap_validate` rejects;
+  `heap_erase` and `heap_update` of an element that is not in the heap do
+  not return.
+- `Oak/Stdlib/IntrusiveHashSet.lean`: the chained hash set over one
+  bucket array. The reads are `Hs`, `Nx`, `Pv` (hash and links of a hook)
+  and `Bk` (the head of a bucket); `Chain Nx Pv m p x xs` says the chain
+  from `x` with predecessor link `p` spells `xs` and ends in `NIL`.
+  `Table buckets nodes ch` gives every bucket its chain `ch b` and puts
+  every hook in the bucket of its stored hash (`ix`). `hash_insert_eq`
+  and `hash_erase_eq` state the stores as updates of the read functions;
+  `insert_chain` and `erase_seg` are the chain arguments on those
+  functions. `hash_find_spec`, `hash_insert_spec`,
+  `hash_insert_unique_spec`, `hash_erase_spec`, `hash_buckets_init_spec`
+  and `hash_node_init_spec` are the statements on the extraction;
+  `member_insert` and `member_erase` read them as set operations.
+  `hash_validate` and the incremental rehash are not covered.
 
 ## 7. Next
 

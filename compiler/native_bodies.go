@@ -92,8 +92,12 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// The verdict cache (compiler/verdict_cache.go), the optimization
 	// report (opt.Report; printed under --opt-report or OAK_OPT_REPORT), and
 	// the lane's candidate search, shared by every body.
+	//
+	// Verified-profile builds (--verified) always verify every body fresh and
+	// never admit an executable on the strength of an unsigned .verdict file
+	// on disk (docs/notes/v1-roadmap-2026-11.md B7, cli-dx 2).
 	cacheDir := verdictCacheDir()
-	if comp.options.VerifyFresh {
+	if comp.options.VerifyFresh || comp.options.VerifiedProfile {
 		cacheDir = ""
 	}
 	report := &opt.Report{}

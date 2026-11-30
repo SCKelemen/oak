@@ -1159,6 +1159,18 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		decls.CheckedTypes = tc.Env()
 	}
 	decls.Tables = compiler.ProofConstantTables(program)
+	// The constants with a literal initializer, the ones the serializer
+	// written in Oak reads (asm.Declarations.LiteralConstants).
+	decls.LiteralConstants = map[string]bool{}
+	for _, stmt := range program.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil {
+			continue
+		}
+		if _, isConstant := decls.Constants[decl.Name.Value]; isConstant && literalInitializer(decl.Value) {
+			decls.LiteralConstants[decl.Name.Value] = true
+		}
+	}
 	declare := func(adt *ast.ADTType) {
 		if len(adt.Variants) == 1 && adt.Variants[0].Literal != nil {
 			if literal, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
@@ -1187,6 +1199,19 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		}
 	}
 	return decls
+}
+
+// literalInitializer reports an initializer that is a literal: an
+// integer, a negated integer, true or false.
+func literalInitializer(value ast.Expression) bool {
+	switch v := value.(type) {
+	case *ast.IntegerLiteral, *ast.Boolean:
+		return true
+	case *ast.PrefixExpression:
+		_, isInteger := v.Right.(*ast.IntegerLiteral)
+		return v.Operator == "-" && isInteger
+	}
+	return false
 }
 
 // The hypothesis short-circuits the entire body, including its local

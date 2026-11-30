@@ -43,15 +43,17 @@ func TestOakSolverAgrees(t *testing.T) {
 }
 
 // theoremConstantsLaws name a package constant and reason about a
-// remainder (prove/theorem_constants_test.go). The Oak lowering does not
-// take them yet, so the Oak solver decides the Go lowering's serialized
-// problem and the Go decider's replay must build the same diagram. Both
-// blasters spell a comparison's eq bit by bit from the most significant
-// bit down (asm/blast.go condition, prove/solver/bdd.oak bit_equality);
-// when the twins drifted, every row here was a disagreement.
+// remainder (prove/theorem_constants_test.go). The constants are computed:
+// the Oak lowering reads a constant with a literal initializer
+// (prove/solver/syntax.oak sr_constant) and not these, so the Oak solver
+// decides the Go lowering's serialized problem and the Go decider's replay
+// must build the same diagram. Both blasters spell a comparison's eq bit
+// by bit from the most significant bit down (asm/blast.go condition,
+// prove/solver/bdd.oak bit_equality); when the twins drifted, every row
+// here was a disagreement.
 const theoremConstantsLaws = `
-GAP: u32 = 4
-CATALOG: u32 = 5
+GAP: u32 = u32(2) * u32(2)
+CATALOG: u32 = u32(4) + u32(1)
 
 inset_len: (side: u32, gap: u32): u32 = side > gap * u32(2) ? side - gap * u32(2) | u32(0)
 

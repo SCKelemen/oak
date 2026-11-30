@@ -56,11 +56,13 @@ What is not proved: the multiset statement of item 7 (that a kick step
 preserves the multiset of (fingerprint, bucket pair) entries, with
 multiplicities), hence nothing about two entries with the same fingerprint
 and bucket pair, nor that `cuckoo_remove` removes exactly one entry; that
-`cuckoo_remove` succeeds on a stored key; that reachable storages keep the
-stash tag in range (it is a hypothesis of `cuckoo_remove_preserves_contains`);
-termination or fuel adequacy of the kick loop (all results are conditional on
-the call returning `some`); `cuckoo_sized` and `cuckoo_reset`; and any
-false-positive rate or load bound.
+reachable storages keep the stash tag in range (it is a hypothesis of
+`cuckoo_remove_preserves_contains`); termination or fuel adequacy of the
+kick loop (all results are conditional on the call returning `some`);
+`cuckoo_reset`; and any false-positive rate or load bound. That
+`cuckoo_remove` answers `.Ok true` on a stored key whenever it returns is in
+`ProbabilisticFiltersCuckooRemoveLaws.lean` (`cuckoo_remove_stored`);
+`cuckoo_sized` is in `ProbabilisticFiltersSizingLaws.lean`.
 -/
 
 namespace Oak.Stdlib.ProbabilisticFilters

@@ -314,6 +314,7 @@ import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.SortSearchLaws
+import Oak.Stdlib.SortDedupLaws
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
@@ -340,8 +341,10 @@ import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant
 import Oak.Stdlib.ProbabilisticFiltersQuotientReframe
 import Oak.Stdlib.ProbabilisticFiltersQuotientRemove
+import Oak.Stdlib.ProbabilisticFiltersQuotientCanonical
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
+import Oak.Stdlib.ProbabilisticFiltersCuckooRemoveLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
@@ -375,6 +378,11 @@ import Oak.Stdlib.IntrusiveTreeBuild
 import Oak.Stdlib.IntrusiveTreeBulk
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
+import Oak.Stdlib.IntrusiveHeap
+import Oak.Stdlib.IntrusiveHeapValidate
+import Oak.Stdlib.IntrusiveHeapBuild
+import Oak.Stdlib.IntrusiveHeapSafe
+import Oak.Stdlib.IntrusiveHashSet
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate
@@ -403,6 +411,7 @@ import Oak.BinaryCodec
 import Oak.BddApplyReturn
 import Oak.BDDUnique
 import Oak.BDDUniqueInit
+import Oak.BDDUniqueARM64Key
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
