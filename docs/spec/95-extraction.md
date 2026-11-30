@@ -1251,6 +1251,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   orders give the same live nodes, vector and document;
   `seq_merge_stale_index` — a kernel-checked merge that changes no count
   and leaves the old index wrong.
+  `Oak/Stdlib/CrdtVarintRefinement.lean` is the LEB128 integers of the
+  encoding over the extracted `enc_put`, `enc_get` and `enc_size`, at
+  any offset: `enc_get_eq` (total, fuel-independent), `enc_put_spec`,
+  `enc_get_encoded`, `enc_get_canonical` — a successful read consumed
+  exactly the shortest encoding of its value — `enc_get_congr`,
+  `enc_round_trip`, and the two counterexamples `enc_get_zero` and
+  `enc_put_short`; `varint_decode_shift` carries the offset-zero
+  theorems of `VarintLaws.lean` to the crdt extraction's copy of the
+  decoder at an offset.
   `Oak/Stdlib/CrdtSyncRefinement.lean` is the log of the anti-entropy
   layer against a model of the log of `CausalSync.tla` (`Model`, with
   `start`, `record`, `trim`): `Refines` — the invariant of a log and its
@@ -1269,9 +1278,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_receive_duplicate`, `sync_receive_refused_iff`;
   `sync_receive_seen` — `seen` only advances, within the message;
   `sync_receive_state_refines` — a full state keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncRelogRefinement.lean`: `recAt`, `recEnd` — a
+  record of a message as the model's, read with the extracted `enc_get`;
+  `sync_relog_ok` — `sync_relog` is `record` followed by the least
+  `trim` that fits; `scan_cases` — what `sync_scan` checked of a deltas
+  message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
+  `sync_apply_next`; `sync_receive_refines`, `sync_receive_keeps` —
+  every outcome of `sync_receive` keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
+  `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
+  written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's joins and messages
-  (`sync_apply`, `sync_join`, `sync_relog`, `sync_send`, `sync_scan`),
+  and its delta law, the anti-entropy layer's joins and the messages it
+  sends (`sync_apply`, `sync_join`, `sync_send`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
