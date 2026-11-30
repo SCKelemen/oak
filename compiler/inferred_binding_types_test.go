@@ -329,8 +329,12 @@ main: (): i32 {
 func TestInferredMmioHandleKeepsItsAddress(t *testing.T) {
 	requireArm64Host(t)
 	src := `peek: (addr: u64): u32 {
-  r := arm64.mmio_unsafe_rw_u32(addr)
-  arm64.mmio_read_rw_u32(r)
+  value: u32 = 0
+  unsafe {
+    r := arm64.mmio_unsafe_rw_u32(addr)
+    value = arm64.mmio_read_rw_u32(r)
+  }
+  value
 }
 
 main: (): i32 {
