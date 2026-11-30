@@ -637,8 +637,11 @@ requires an ARM64 relocatable object, one external section-defined entry at
 the section start, and no text relocations; it does not infer Mach-O function
 lengths from `RET` or discard unexpected padding. Negative tests reject changed
 metadata, extra symbols, relocations, and altered/missing/reordered instructions.
-The BBM body remains trusted and the strict verified profile must refuse its
-object on both freestanding ELF and Darwin Mach-O. These checks need neither
+The native verifier proves the BBM body only as an ordered sequence of system
+effects (`94-assembler.md` §8, "System effects": the same barriers and
+invalidation as the Oak body, in its order, each after the same stores); what
+those instructions do remains trusted, and the strict verified profile must
+refuse its object on both freestanding ELF and Darwin Mach-O. These checks need neither
 Clang nor an Apple host and never execute privileged instructions. They provide
 source-to-relocatable-byte evidence, not final linked-image correctness or a
 privileged Apple EL2 execution gate.

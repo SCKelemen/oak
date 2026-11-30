@@ -161,6 +161,11 @@ checked against a stated postcondition. Until the checker exists, the
 `arm64.*` instruction functions are the supported way to reach specific
 instructions — they need no trust beyond the compiler itself.
 
+For system instructions the checker now exists in one form: a body's
+system-register writes, barriers, maintenance instructions, and exception
+return are proven to be the Oak body's, in its order, with its operand
+values (§8, "System effects"). What those instructions do stays trusted.
+
 ## 6. Relation to the instruction-function layer
 
 The instruction functions of `92-ffi.md` §3 and `93-simd.md` are the
@@ -438,8 +443,8 @@ The catalog is `asm.Rules` (`asm/rules.go`), and
 A verdict says which of them it used. `asm.Verdict.Rules` names every rule
 that fired while the verdict was decided, and every rule a callee's
 realization was proved under (§9.as); a proven verdict's message ends
-`[using spelling rules: …]`, the verdict cache stores the list (format 3,
-and refuses an entry naming a rule the compiler does not have), and the
+`[using spelling rules: …]`, the verdict cache stores the list (since
+format 3; it refuses an entry naming a rule the compiler does not have), and the
 optimization report carries one line per rule. The pass's totals count a
 proof under a rule within the proven and say how many there are:
 `verdicts: 14 proven (7 of them using a spelling rule, 2 of those a rule
@@ -1069,8 +1074,8 @@ on the wide moves. By group, with the verifier's status:
 | memory | `ldr str ldp stp ldnp stnp ldrb ldrh strb strh ldrsb ldrsh ldrsw ldpsw ldur stur ldurb ldurh sturb sturh ldursb ldursh ldursw`, the unprivileged `ldtr sttr ldtrb ldtrh sttrb sttrh ldtrsb ldtrsh ldtrsw`, `adr adrp`, `prfm prfum rprfm` | loads through spans and the frame modeled (sign-extending loads sign-extend the element); the unprivileged forms, `adr`/`adrp`, and the prefetches checked only |
 | ordered, exclusive, atomic | `ldar ldxr ldaxr ldapr stlr stxr stlxr ldlar stllr` (+`b`/`h`), the pairs `ldxp ldaxp stxp stlxp`, the LSE set `ldadd ldclr ldeor ldset ldsmax ldsmin ldumax ldumin swp cas` × {`-`,`a`,`l`,`al`} × {`-`,`b`,`h`}, `casp` × {`-`,`a`,`l`,`al`}, the store-only `stadd stclr steor stset stsmax stsmin stumax stumin` × {`-`,`l`} × {`-`,`b`,`h`}, `clrex` | checked: a guarded writable span, one element or pair sized by the value registers, roles per operation (`stxr`/`stxp` write their status register, `cas`/`casp` read every register, the store-only forms write none); trusted by the verifier |
 | branches | `b b.cond cbz cbnz tbz tbnz bl blr br ret ret-xN` | `br`/`blr` checked as an indirect transfer/call; trusted |
-| hints, traps, exceptions | `nop wfe wfi sev sevl yield csdb esb ssbb pssbb hint brk svc hvc smc` | hints have no value semantics; `brk` ends control; `svc`/`hvc`/`smc` need `system` and clobber the caller-saved state; trusted |
-| system, barriers, maintenance | `mrs msr eret eretaa eretab dmb dsb isb dc ic tlbi at cfp cpp dvp` | checked under `system`; trusted |
+| hints, traps, exceptions | `nop wfe wfi sev sevl yield csdb esb ssbb pssbb hint brk svc hvc smc` | `wfi`/`wfe`/`sev` are system effects (below); the other hints have no value semantics and are passed over; `brk` ends control; `svc`/`hvc`/`smc` need `system` and clobber the caller-saved state; trusted |
+| system, barriers, maintenance | `mrs msr eret eretaa eretab dmb dsb isb dc ic tlbi at cfp cpp dvp` | checked under `system`. `msr`, `dsb`, `dmb`, `isb`, `tlbi`, `eret` (with `wfi`/`wfe`/`sev`) are proven as **ordered system effects** — which instruction, with which operand value, in which order, at which place among the stores — and nothing is proven of what they do ("System effects" below). `mrs`, `eretaa`/`eretab`, `dc`, `ic`, `at`, `cfp`/`cpp`/`dvp`: trusted |
 | CRC, flags | `crc32{b,h,w,x} crc32c{b,h,w,x} cfinv` | checked; trusted |
 | scalar floating point | `fmov fadd fsub fmul fdiv fnmul fmax fmin fmaxnm fminnm fneg fabs fsqrt frint{a,i,m,n,p,x,z} fmadd fmsub fnmadd fnmsub fcmp fcmpe fccmp fccmpe fcsel fcvt fcvt{z,a,m,n,p}{s,u} scvtf ucvtf frecpe frecps frecpx frsqrte frsqrts facge facgt fcvtxn` on the `h`/`s`/`d` views; `f32`/`f64` parameters bind to `s`/`d` registers, results return in `v0` | checked (forms, view widths, `fcmp` flags feed `b.cond`/`csel`/`fcsel`); trusted |
 | NEON integer | arithmetic, logical, bitwise selects (`bsl bit bif`), saturating, halving and rounding-halving forms (`shsub uhsub srhadd urhadd sqabs sqneg suqadd usqadd`), absolute differences with accumulate (`saba uaba sabal uabal sabdl uabdl`), pairwise, compares (register and against zero), min/max and reductions (`addv smaxv … uaddlv`), shifts, rounding shifts, and shift-inserts (`srshr urshr srsra ursra sqshlu sqrshl uqrshl`), saturating doubling multiplies (`sqdmulh sqrdmulh sqrdmlah sqrdmlsh sqdmull sqdmlal sqdmlsl`), widening and narrowing (`ushll xtn sqxtn sqxtun uaddl umull uaddw addhn raddhn subhn rsubhn shrn sqshrun sqrshrun …` and their `2` halves), integer reciprocal estimates (`urecpe ursqrte`), `dup ins umov smov mov ext tbl tbx zip uzp trn rev16/32/64 cnt movi mvni` | checked: arranged operands agree unless the instruction widens, narrows, or reduces; lanes bounded at parse; trusted |
@@ -1087,7 +1092,145 @@ so. What the table does not cover, by design: non-streaming SVE (the M4
 has SVE only inside streaming mode), the SME features beyond the M4's
 (SME2p1 and later, the FP8 and B16B16 products), strided multi-vector
 lists and `psel`, and the system-register namespace beyond `mrs`/`msr`
-(any register name is accepted under `system`).
+(any register name is accepted under `system`; the system-effect
+comparison reads only the names in Arm's table).
+
+**System effects: order and operands proven, meaning trusted
+(2026-11-30).** A system-register write, a barrier, a TLB invalidation, a
+wait, and an exception return have no value the bit-vector model can
+state: what they do is the processor's. The verifier therefore models
+none of it. It proves that the machine body performs **the same ordered
+sequence of them as the Oak body**, and stops there
+(`asm/system_effects.go`).
+
+Each such instruction is one uninterpreted *event*:
+
+| Part of an event | What it is |
+| --- | --- |
+| identity | the mnemonic with its register name, option, and immediate: `msr hcr_el2`, `msr daifset, #2`, `dsb ish`, `tlbi vmalls12e1is`, `isb`, `wfi`, `eret`. A system register is identified by its encoding in Arm's table (`op0, op1, CRn, CRm, op2`), so two names of one register are one identity |
+| operand values | the 64-bit value of each general-register operand: what `msr` writes, the operand of a `tlbi` that takes one; for `eret`, the registers the Oak body hands over (`arm64.eret_x0(v)`: `x0`) |
+| condition | the inputs on which the event runs: those on which no trap precedes it |
+| place | the stores made before it, span by span, in order |
+
+The machine side's events are the system instructions the executor meets,
+in program order. The Oak side's are the instruction functions in
+statement position — `arm64.write_X`, the barrier, maintenance,
+event-control, and control-transfer functions, each the instruction its
+catalog names (`semir`), and an atomic fence, which is its `dmb`
+(`65-machine-memory.md`) — in evaluation order. Two bodies agree when the
+two lists have one length and, pair by pair in order:
+
+- the identities are the same;
+- the conditions are equivalent **on every well-typed input**, not only
+  where the machine does not trap. The events that precede a trap are
+  therefore the same events on both sides: an event hoisted above a guard
+  or sunk below one is never proven;
+- the operand values are equal wherever the event runs;
+- the stores before the event are the same ordered stores to each span:
+  the same number, and pairwise equal indices and values. A store never
+  crosses an event, in either direction, even when the final memory would
+  be the same (the break of a break-before-make moved below its
+  invalidation leaves the same final descriptor and is refused).
+
+Nothing in the comparison reorders, merges, drops, or duplicates an event.
+The result, the package state, the final span memory, and the trap domain
+are proven as for every other body, before the events are compared.
+
+The verdict is `proven`, and says which kind: its message ends *"its N
+system instructions proven as an ordered sequence of system effects (…),
+in order with its stores — what each instruction does, its encoding, and
+its register name are trusted"*, `asm.Verdict.SystemEffects` lists the
+events in order, the verdict cache stores the list (format 4; an entry
+that does not state it is not read), and the pass's totals count such
+proofs within the proven and apart: `…; 1 of the proven as ordered system
+effects (what the instructions do is trusted)`. It is proof enough for the
+candidate search (`opt.Search.RequireProven`: the cleaned-up body of a
+cold-entry routine is selected on it). It is **not** enough for the
+verified profile, which admits no trusted part: such a body is held back
+as *"trusted: what its system instructions do (proven only as an ordered
+sequence of system effects)"*.
+
+What is proven, and what is not:
+
+| | |
+| --- | --- |
+| Proven | the machine body issues exactly the Oak body's system instructions, each with the Oak body's operand value, in the Oak body's order, each on the inputs the Oak body issues it on, each after exactly the stores the Oak body made before it |
+| Trusted: meaning | what any of these instructions does — that `msr hcr_el2` changes the hypervisor configuration, that `dsb` waits, that `tlbi` invalidates, that an `isb` is where a register write takes effect, that the sequence is a correct protocol. Two bodies with the same events in the same order are equal under any meaning; no meaning is claimed |
+| Trusted: encoding | that the assembler encodes each instruction as Arm specifies (§9; the cold-entry and barrier words are pinned through Arm's decoder below) |
+| Trusted: the names | that the register an Oak function names, and the instruction the catalog gives a function, are the ones the programmer meant; and the registers an `eret` leaves to its target beyond those the Oak body hands over |
+| Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation |
+| Not claimed | the stores that precede a trap, on an input that traps (as for every body, §8); the relative order of stores to two different spans between two events |
+
+What stays outside the model leaves the body **trusted**, with the
+reason, never proven:
+
+- `mrs`: the value a read delivers depends on the events before it, and
+  an unknown that depends on a trace is not a term of this model. A body
+  with a register read is trusted (`instruction mrs`).
+- A system instruction in a body with a conditional branch, a loop, or a
+  call. The paths could perform different sequences; the model reads one
+  straight path with its trap guards. (A branch to the trap block is not a
+  fork: it is the event's condition.)
+- An instruction function anywhere but among the top-level statements of
+  the verified function's own body: reached through a call, under a
+  conditional, in a loop, or in a function with a result. A caller of a
+  function that holds an `arm64.*` instruction function is trusted: its
+  summary does not carry the callee's events. (A caller of a function
+  whose only system effect is an atomic fence is decided as before this
+  increment, relative to that callee — `Verdict.Callees` — whose own
+  verdict carries the fence.) An atomic fence the Oak body reaches in any
+  of those places while the machine body performs a barrier itself leaves
+  the body trusted.
+- A body that also writes package state.
+- A spelling the model does not read: a barrier by its number or with an
+  alias operand (`dsb #11`, `isb sy`), a register by its encoding
+  (`s3_4_c1_c1_0`). Only canonical spellings are read, so that two
+  identities are two instructions.
+- A difference between the stores before an event: the body is trusted,
+  not refuted. The comparison does not tell a store moved across a barrier
+  from a dead store the memory model would allow, so it calls neither a
+  bug and proves neither.
+
+A definite difference is a **mismatch**, as for a value: another
+instruction, another count, another order, another operand value, an event
+the Oak body performs on inputs where the machine has already trapped. A
+hand-written unit with such a body is rejected. The opposite difference —
+the machine performs an event on inputs where the Oak lowering collected a
+trap before it — is what an elided guard looks like; the facts that would
+justify one are the seam checker's and are not premises here, so that body
+is trusted: not proven, and not called a bug.
+
+Before this increment the `wfi`/`wfe`/`sev` hints were passed over as
+having no value, so a unit with a stray `wfi` was proven equal to an Oak
+body without one; they are events now, and that unit is a mismatch.
+`sevl`, `yield`, `csdb`, and `esb` are still passed over.
+
+A last gate keeps the claim closed: a verdict of proof for a body that
+holds any of these instructions, on either side, stands only if this
+comparison named its events. A proof reached another way (a vector
+result, a tail step, a record result in two chunks) decided nothing about
+them and is reported trusted (`asm.Verify`).
+
+`Oak.SystemEffects` (Lean) states the comparison and proves what it is
+worth: two event lists that agree at an input perform the same steps in
+the same order there (`performed_eq_of_agree`), hence leave the same
+processor state from the same start **for every state type and every step
+function** (`same_state_under_any_meaning`) — the sense in which no
+meaning is claimed and none is needed. It also proves the comparison
+refuses another count (`length_eq_of_agree`), two different instructions
+changing places (`swap_refused`), a store crossing an event
+(`store_across_refused`), and an event moving across a trap
+(`condition_refused`). What Lean does not cover is the Go around it: that
+the executor and the lowering extract each side's events faithfully (every
+system instruction, once, in order, with its stores before it), and the
+decision procedure that discharges each pair. Pinned:
+`asm/system_effects_test.go` (each way two bodies can differ — order,
+register, value, immediate, option, a dropped, duplicated, or merged
+event, a store moved across a barrier or an invalidation in either
+direction, an event moved across a guard — is not proven) and
+`compiler/e2e_native_system_effects_test.go` (the hypervisor examples'
+verdicts, the verified profile's refusal, and the bodies beyond the
+model).
 
 **Grounding the model in the hardware and in Arm's specification.** The
 verifier's semantics are a reading of the Arm manual, transliterated into
@@ -1380,7 +1523,10 @@ context-sync and BBM slices, and both cold-entry examples. Each is emitted as a
 single-leaf object with no text relocations; no function extent is guessed from
 Mach-O symbols or `RET`. Mutants cover metadata, relocations, and instruction
 order/content, including the BBM guard and trailing trap. The strict verified
-profile still rejects the BBM object on both ELF and Mach-O. This is static
+profile still rejects the BBM object on both ELF and Mach-O: its body is now
+proven as an ordered sequence of system effects (§8, "System effects"), which
+selects the pinned eight-word form, and what its instructions do remains
+trusted, which the profile does not admit. This is static
 source-to-object evidence, not a linked-image proof or privileged Apple EL2
 execution gate (`compiler/e2e_native_macho_ordering_test.go`).
 
@@ -7745,7 +7891,10 @@ accepts a body only when every one of them is accepted too, to a fixpoint
 (`compiler.provenRestingOnUnproven`); a body that rests on a callee that
 is trusted, witnessed, left to the C backend, or outside the native lane
 is refused as "proven, resting on a callee that is not proven", naming
-the callee — the chain the profile stands on is closed, not assumed.
+the callee — the chain the profile stands on is closed, not assumed. A
+body proven only as an ordered sequence of system effects (§8, "System
+effects") is held back too, under its own reason: the order and operands
+of its system instructions are proven, what they do is not.
 
 **Entry reachability for executables (2026-11-28).** "Every body the
 program reaches" is now what the native backend lowers in an executable
