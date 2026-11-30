@@ -1632,9 +1632,29 @@ invariant and the cached first element, leaves hooks outside the tree
 untouched and the element unlinked, and reports the position and the
 color the fix-up needs.
 
-Not proved for every tree: the erase fix-up (`rb_erase_fixup`, and with it
-that `rb_erase` restores the red-black coloring), which is decided for
-every order of up to five elements and tested beyond.
+`IntrusiveTreeEraseFixup.lean` proves the second half for every hook
+array: `rb_erase_fixup`, started at a position that is one black hook
+short of the rest of a colored tree, returns a tree with the same in-order
+sequence and the red-black coloring, and keeps well-formedness, keys,
+weights, the cached first element, the count invariant and the hooks
+outside the tree; and `tree_unlink` of an element of a red-black tree
+leaves exactly such a position when it removed a black hook. Together:
+`rb_erase` of any element of a well-formed red-black tree (exact cached
+first element, zero header count) removes exactly that element and
+returns a red-black tree, with the search order and the count invariant
+kept, given fuel above `2 * log2 (n + 1)` for `n` elements.
+
+`IntrusiveTreeHistory.lean` closes the loop: the hook array after any
+sequence of `rb_insert_equal`, `rb_insert_unique` and `rb_erase` from
+`tree_init` (each with fuel at least 66; inserts of hooks that are in
+range, not the header and not already elements, with the total weight
+staying below 2^32; erases of elements) spells a tree that `rb_validate`
+accepts, of height at most `2 * log2 (n + 1)`.
+
+Not proved for every tree: `rb_try_erase`, the bulk operations, histories
+that also use the positional inserts or `tree_set_weight`, and that the
+count equations modulo 2^32 survive insert and erase when the total
+weight does not fit in 32 bits.
 
 ## Intrusive lists and queues
 

@@ -334,6 +334,8 @@ import Oak.Stdlib.IntrusiveTreeColoring
 import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeErase
+import Oak.Stdlib.IntrusiveTreeEraseFixup
+import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
