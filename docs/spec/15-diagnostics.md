@@ -767,6 +767,18 @@ A mismatch is not reported against a type that did not check. The payload of
 error at the payload; "variant Err payload: expected Fail, got ..." after it
 would report the same cause again, with no type to print.
 
+A generic function is one text. Every phase after the parser walks its
+specializations (`20-types.md` §11.2) and meets a line of the template once
+in each, and what is wrong with that line is one diagnostic however often
+the function is instantiated. Two diagnostics that agree in severity, code,
+file, range, message, labels, notes, help and data are one: the gate of
+every phase applies this to what the phase found, and the semantic model to
+the list a command prints for a program it accepts
+(`compiler/diagnostic_once.go`). A diagnostic that depends on the
+specialization says which one it is about (`static_assert in claim[u8]
+failed`) and is reported for each. A diagnostic without a position names no
+text and is never taken for another.
+
 ## 10. Exact locations and links
 
 Diagnostics use Oak's canonical UTF-8 byte spans and source identity internally.

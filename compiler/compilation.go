@@ -887,6 +887,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 
+		// What the model keeps is what a command lists for a program it
+		// accepts (`oak vet`, the REPL's :obligations): each thing once
+		// there too, as the gates say it (compiler/diagnostic_once.go).
+		model.Diagnostics = distinctDiagnostics(model.Diagnostics)
 		return model, nil
 	})
 }
@@ -896,14 +900,22 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 // (docs/spec/85-discipline.md section 1): a warning rejects when the
 // effective profile of the package owning its primary cause is strict.
 func (comp Compilation) gate(phase string, diagnostics []*diagnostic.Diagnostic, info *ModuleInfo) error {
+	// A phase walks every specialization of a generic function and finds
+	// what is wrong with one line of the template in each: that is one
+	// diagnostic, for the sink here and in the rejection below
+	// (compiler/diagnostic_once.go).
 	if comp.diagnosticSink != nil {
-		for _, d := range diagnostics {
+		for _, d := range distinctDiagnostics(diagnostics) {
 			if d != nil {
 				comp.diagnosticSink(d)
 			}
 		}
 	}
 	rejecting := diagnosticErrors(diagnostics)
+	// Every report is judged, the repeated ones too: the list a phase
+	// keeps for the semantic model holds them all until the model drops
+	// the repetitions, and two reports of one line are one there only
+	// while both say that the manifest admitted them.
 	for _, d := range diagnostics {
 		if d.Severity != diagnostic.SeverityWarning || comp.profileFor(d.Package, info) != "strict" {
 			continue
@@ -916,7 +928,7 @@ func (comp Compilation) gate(phase string, diagnostics []*diagnostic.Diagnostic,
 		}
 		rejecting = append(rejecting, d)
 	}
-	if len(rejecting) != 0 {
+	if rejecting = distinctDiagnostics(rejecting); len(rejecting) != 0 {
 		return &DiagnosticError{Phase: phase, Diagnostics: rejecting}
 	}
 	return nil
