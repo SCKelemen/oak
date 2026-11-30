@@ -1,5 +1,5 @@
 import Oak.SATWatchVisit
-import Oak.SATModelSoundness
+import Oak.SATTrailDecoding
 
 /-! The semantic reason and conflict reported at a single production watch visit.
 Clause and assignment decoding uses ordinary natural-number addresses. Only
@@ -12,9 +12,6 @@ open Oak
 
 namespace Semantics
 
-/-- Natural address of an assignment entry. A zero code leaves the variable free. -/
-def value (l : SatLayout) (m : Array UInt32) (v : Nat) := m.getD (l.assign_at.toNat + v) 0
-
 /-- A Boolean completion agrees with false (1) and true (2) in live assignment
 slots. Other codes impose no choice, including eliminated variables. -/
 def Extends (l : SatLayout) (m : Array UInt32) (a : RupCheck.Assignment) : Prop :=
@@ -24,12 +21,6 @@ theorem extension_exists (l : SatLayout) (m : Array UInt32) : ∃ a, Extends l m
   refine ⟨fun v => value l m v == 2, ?_⟩
   intro v _
   constructor <;> intro h <;> simp [h]
-
-/-- Independent decoding of the clause with this physical clause index. -/
-def clauseAt (l : SatLayout) (m : Array UInt32) (c : UInt32) : RupCheck.Clause :=
-  let start := m.getD (l.starts_at.toNat + c.toNat) 0
-  let width := m.getD (l.lengths_at.toNat + c.toNat) 0
-  (SATModel.rawClause m (l.store_at.toNat + start.toNat) width.toNat).map SATModel.literal
 
 /-- A half-open span fits both the arena and the address space without wrap. -/
 def Fits (m : Array UInt32) (base : UInt32) (len : Nat) : Prop :=
@@ -347,14 +338,6 @@ theorem enqueue_extends {l : SatLayout} {m out : Array UInt32} {word reason : UI
     by_cases same : v = SATEnqueue.varIndex word
     · subst v; rw [wrote]; exact (agrees_enqueued a word).mpr holds
     · rw [assignment_unchanged ready step v hv same]; exact before v hv
-
-/-- Every live assignment has a matching literal at a published trail index.
-Eliminated and unassigned variables impose no requirement. -/
-def TrailCovers (l : SatLayout) (m : Array UInt32) : Prop :=
-  ∀ v, v < l.vars.toNat → (value l m v = 1 ∨ value l m v = 2) →
-    ∃ i, i < (SATEnqueue.trailCount l m).toNat ∧
-      let entry := m.getD (SATEnqueue.trailSlot l i) 0
-      SATEnqueue.varIndex entry = v ∧ SATEnqueue.assignedValue entry = value l m v
 
 theorem TrailCovers.enqueue {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
     (covered : TrailCovers l m) (ready : SATEnqueue.Ready l m word)
