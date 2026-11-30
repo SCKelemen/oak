@@ -565,14 +565,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// a builtin take their internal names before any stage reads
 			// the tree (compiler/builtin_shadow.go). The module loader does
 			// the same for the root of a package build.
-			refused := shadowBuiltinFunctions(tree.Root)
-			for _, d := range refused {
-				if d.File == "" {
-					// The first line of a file is a position too.
-					d.File = tree.Source.Path
-				}
-			}
-			if err := comp.gate("typecheck", refused, nil); err != nil {
+			if err := comp.gate("typecheck", shadowBuiltinFunctions(tree.Root), nil); err != nil {
 				return nil, err
 			}
 		}

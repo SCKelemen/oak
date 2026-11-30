@@ -1,0 +1,5 @@
+assert: (a: u32, b: u32): u32 = a + b
+main: (): i32 {
+  assert(u32(1) == u32(1))
+  0
+}
