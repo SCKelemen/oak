@@ -82,6 +82,19 @@ func TestTrackedEnumerationsRunTogether(t *testing.T) {
 		if r.Status != want[r.Name] {
 			t.Errorf("%s is %s on one worker, want %s: %s", r.Name, r.Status, want[r.Name], r.Detail)
 		}
+		// The family exists to run on the tracked interpreter: every
+		// theorem that calls keep() must be one no lowering takes. (The
+		// record comparison of unequal_N is the lowerings' since they
+		// took aggregate equality.)
+		if !strings.HasPrefix(r.Name, "unequal_") && r.Exhaustive != ExhaustiveTracked {
+			t.Errorf("the family left the tracked path: %s rests on %q, want %q (is keep() still something neither lowering takes?)", r.Name, r.Exhaustive, ExhaustiveTracked)
+		}
+		// And a verdict only that path gives: min_num beside a NaN made
+		// from numbers is the number on the lowered claim, which knows
+		// the NaN is quiet; the tracked interpreter leaves it open.
+		if strings.HasPrefix(r.Name, "number_wins_") && r.Status != Open {
+			t.Errorf("the family left the tracked path: %s is %s, which only the lowered claim decides", r.Name, r.Status)
+		}
 	}
 
 	if runtime.GOMAXPROCS(0) < 4 {

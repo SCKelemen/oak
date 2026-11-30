@@ -190,6 +190,7 @@ var nanAudits = []nanAudit{
 	{evaluator.UseAggregateEqual, "sum_eq", 64, "Bool", "some(x) == some(x)"}, {evaluator.UseAggregateEqual, "sum_ne", 64, "Bool", "some(y) != some(x)"},
 	{evaluator.UseAssert, "asserted_ne", 64, "Bool", "asserted_ne(x, y)"}, {evaluator.UseAssert, "asserted_eq", 64, "Bool", "asserted_eq(x, y)"},
 	{evaluator.UseZero, "wipe", 64, "f64", "wiped(x)"},
+	{evaluator.UseNoFloat, "from_integer", 64, "f64", "f64_round_i32(i32(7))"}, {evaluator.UseNoFloat, "from_pattern", 64, "f64", "f64_bits_u64(u64(0x7FF0000000000001))"},
 
 	// Observed: an evaluation that tracks NaNs must count each.
 	{evaluator.UseBits, "bits", 64, "u64", "u64_bits_f64(x)"}, {evaluator.UseBits, "bits_single", 32, "u32", "u32_bits_f32(x)"},
@@ -474,5 +475,90 @@ func TestSomeNaNFailsClosed(t *testing.T) {
 	}
 	if number := (&object.Float{Value: 1, Bits: 64}); nans.Some(number) != object.Object(number) {
 		t.Errorf("a number under a record is not the Float itself")
+	}
+}
+
+// TestNaNRolesCoverTheTable holds the source-level view of the table
+// (NaNRoleOf, which the Lean guard reads by) to the table: every carried
+// use is a mint or a copy and not both, every mint has a row, a use with
+// no row does both, and the roles of the names a call can spell are the
+// table's.
+func TestNaNRolesCoverTheTable(t *testing.T) {
+	for use, class := range evaluator.NaNUses {
+		mints, copies := evaluator.NaNMints[use], evaluator.NaNCopies[use]
+		if class == evaluator.NaNCarried && mints == copies {
+			t.Errorf("%q is carried and is a mint: %v, a copy: %v; say which one", use, mints, copies)
+		}
+		if class == evaluator.NaNConstant && (mints || copies) {
+			t.Errorf("%q yields one value for every NaN and is listed as a mint or a copy", use)
+		}
+		role := evaluator.NaNRoleOf(use)
+		if role.Observes != (class == evaluator.NaNObserved) || role.Mints != mints {
+			t.Errorf("%q: role %+v does not follow its row", use, role)
+		}
+	}
+	for use := range evaluator.NaNMints {
+		if _, row := evaluator.NaNUses[use]; !row {
+			t.Errorf("%q is a mint with no row in nanUses", use)
+		}
+	}
+	for use := range evaluator.NaNCopies {
+		if _, row := evaluator.NaNUses[use]; !row {
+			t.Errorf("%q is a copy with no row in nanUses", use)
+		}
+	}
+	if role := evaluator.NaNRoleOf("a use nobody listed"); !role.Mints || !role.Observes {
+		t.Errorf("an unclassified use has role %+v, want both", role)
+	}
+	// Every intrinsic is a call the classification knows, with its row's
+	// role; and the spellings of conversions land on rows.
+	for _, name := range typechecker.FloatIntrinsicNames() {
+		role, known := evaluator.NaNRoleOfCall(name)
+		if !known || role != evaluator.NaNRoleOf(name) {
+			t.Errorf("the call %s has role %+v (known %v), its row says %+v", name, role, known, evaluator.NaNRoleOf(name))
+		}
+	}
+	calls := map[string]evaluator.NaNRole{
+		"u64_bits_f64":      {Observes: true},
+		"u32_bits_f32":      {Observes: true},
+		"f64_bits_u64":      {},
+		"f64_round_i32":     {},
+		"f32_round_f64":     {Mints: true},
+		"u8_saturating_f64": {},
+		"i32_checked_f32":   {},
+		"i32_trunc_f64":     {},
+		"f16_round_f32":     {Mints: true, Observes: true},
+		"u16_bits_f16":      {Observes: true},
+		"f16_bits_u16":      {},
+		"f64":               {Mints: true},
+		"u8":                {},
+		"u8_trunc_u32":      {},
+		"u8_saturating_add": {},
+		"copysign":          {Observes: true},
+		"total_order":       {Observes: true},
+		"min_num":           {Mints: true, Observes: true},
+		"abs":               {},
+		"is_nan":            {},
+		"sqrt":              {Mints: true},
+		"assert_eq":         {},
+		"len":               {},
+		"view":              {},
+		"atomic_load":       {},
+	}
+	for name, want := range calls {
+		role, known := evaluator.NaNRoleOfCall(name)
+		if !known {
+			if name == "atomic_load" {
+				continue // spelled otherwise in this toolchain
+			}
+			t.Errorf("the call %s is not one the classification knows", name)
+			continue
+		}
+		if role != want {
+			t.Errorf("the call %s has role %+v, want %+v", name, role, want)
+		}
+	}
+	if _, known := evaluator.NaNRoleOfCall("some_program_function"); known {
+		t.Errorf("a name the interpreter gives no meaning is reported as known")
 	}
 }

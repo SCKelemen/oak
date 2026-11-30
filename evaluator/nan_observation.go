@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/semir"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // Which NaN an operation yields is the implementation's (docs/spec/
@@ -98,6 +100,7 @@ var nanUses = map[string]nanUse{
 	useConstructorStorage: nanObserved,
 
 	// Aggregates and the rest.
+	useNoFloat:        nanConstant,
 	useAggregateEqual: nanConstant,
 	useZero:           nanConstant,
 	useAssert:         nanConstant,
@@ -131,11 +134,118 @@ var floatUses = []string{
 	useNegate, useConstructorCopy, useConstructorWiden, useConstructorStorage,
 	useRoundFloat, useSaturatingInteger, useCheckedInteger, useTruncInteger,
 	useBits, useStorageConversion, useAggregateEqual, useZero, useAssert,
-	useSimdLane, useInspect,
+	useSimdLane, useInspect, useNoFloat,
 }
 
 // floatOperators are the operators evalFloatInfixExpression evaluates.
 var floatOperators = []string{"+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!="}
+
+// nanMints are the uses whose result can be a NaN the use itself made:
+// the operations of docs/spec/20-types.md section 11.3.3, whose NaN result
+// is some NaN. The other carried uses are copies (nanCopies): they hand on
+// the NaN they were given, with at most its sign bit set.
+// TestNaNRolesCoverTheTable holds the two sets to nanUses.
+var nanMints = map[string]bool{
+	"+": true, "-": true, "*": true, "/": true,
+	"fma": true, "sqrt": true,
+	"floor": true, "ceil": true, "trunc": true, "round": true, "round_even": true,
+	"min": true, "max": true, "min_num": true, "max_num": true,
+	useConstructorWiden: true, useRoundFloat: true,
+	useStorageConversion: true, useConstructorStorage: true,
+	useSimdLane: true,
+}
+
+var nanCopies = map[string]bool{useNegate: true, "abs": true, useConstructorCopy: true}
+
+// NaNRole is what a use of float values does with NaNs, for a reader of
+// source rather than of values: whether it can make a NaN whose identity
+// is the implementation's, and whether its outcome can depend on which
+// NaN an operand is.
+type NaNRole struct {
+	Mints    bool
+	Observes bool
+}
+
+// NaNRoleOf is the role of the use named by a key of nanUses. A name the
+// table does not classify does both: nothing is known of it.
+func NaNRoleOf(use string) NaNRole {
+	class, classified := nanUses[use]
+	if !classified {
+		return NaNRole{Mints: true, Observes: true}
+	}
+	return NaNRole{Mints: nanMints[use], Observes: class == nanObserved}
+}
+
+// NaNRoleOfCall is the role of a call to the name the source spells, as
+// the interpreter resolves a callee that is no program binding: a float
+// intrinsic, a {target}_{op}_{source} conversion, a builtin. known is
+// false for a name the interpreter gives no meaning of its own (a program
+// function, a parameter, a constructor: the caller's to resolve). The
+// float constructors f32(x) and f64(x) are reported as the widening, which
+// mints; a caller that knows the operand's width may know better.
+func NaNRoleOfCall(name string) (role NaNRole, known bool) {
+	switch {
+	case typechecker.FloatIntrinsicName(name):
+		return NaNRoleOf(name), true
+	case typechecker.IsFloatName(name):
+		return NaNRoleOf(useConstructorWiden), true
+	case isPrimitiveConstructorType(name):
+		return NaNRole{}, true
+	case strings.HasPrefix(name, "__abstract_") || strings.HasPrefix(name, "__concrete_"):
+		return NaNRole{}, true
+	}
+	if target, op, source, ok := typechecker.ConversionParts(name); ok {
+		return NaNRoleOf(conversionUse(target, op, source)), true
+	}
+	if _, _, _, ok := typechecker.ArithmeticParts(name); ok {
+		return NaNRole{}, true // integers
+	}
+	if _, atomic := semir.LookupAtomicBuiltin(name); atomic {
+		return NaNRole{}, true // integer carriers
+	}
+	switch name {
+	case "view", "span", "view_as", "span_as", "subslice":
+		return NaNRole{}, true // borrows move values
+	case "assert_eq", "assert_ne":
+		return NaNRoleOf(useAssert), true
+	case "volatile_zero":
+		return NaNRoleOf(useZero), true
+	}
+	if _, builtin := getBuiltin(name); builtin {
+		return NaNRole{}, true
+	}
+	return NaNRole{}, false
+}
+
+// useNoFloat is the row of a conversion that reads no float value.
+const useNoFloat = "conversion of an integer"
+
+// conversionUse names the row of nanUses for the conversion
+// {target}_{op}_{source}, by the types its name spells.
+func conversionUse(target, op, source string) string {
+	floatSource := typechecker.IsFloatName(source) || typechecker.IsStorageFloatName(source)
+	storage := typechecker.IsStorageFloatName(source) || typechecker.IsStorageFloatName(target)
+	switch {
+	case !floatSource && !storage:
+		// An integer in: a number out, or the pattern the program wrote.
+		return useNoFloat
+	case op == "bits" && !floatSource:
+		return useNoFloat
+	case op == "bits":
+		return useBits
+	case storage:
+		return useStorageConversion
+	case op == "saturating":
+		return useSaturatingInteger
+	case op == "round":
+		return useRoundFloat
+	case op == "trunc":
+		return useTruncInteger
+	case op == "checked":
+		return useCheckedInteger
+	}
+	return ""
+}
 
 // floatOperand is the float a use reads from obj: the Float itself, or for
 // an operation's NaN the interpreter's choice, counted unless the use is

@@ -196,6 +196,22 @@ func TestProveNaNObservationProbes(t *testing.T) {
 	if t.Failed() {
 		t.Logf("oak prove:\n%s", out)
 	}
+	// The probes exist to exercise the tracked interpreter: keep() must
+	// still keep a theorem out of both lowerings. This package loads a
+	// NaN into a global, where a tracked observation stands on either
+	// path, so the sentinels run over the prelude without it.
+	const global = "G: f64 = f64(0.0) / f64(0.0)\n"
+	if strings.Count(nanObservationPrelude, global) != 1 {
+		t.Fatalf("the prelude no longer declares its NaN global as %q", global)
+	}
+	keepStaysOutOfTheLowerings(t, strings.Replace(nanObservationPrelude, global, "", 1))
+	// And the decided probes are the exhaustive rung's.
+	_, rows := nanReachRows(out)
+	for _, name := range decided {
+		if !strings.Contains(rows[name], "all 256 cases") {
+			t.Errorf("%s is not decided by the exhaustive rung over all 256 cases:\n%s", name, rows[name])
+		}
+	}
 
 	// Every decided probe, in every lane, at the case that makes the NaN
 	// and at two that do not.
