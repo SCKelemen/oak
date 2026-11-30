@@ -1449,7 +1449,7 @@ most; the kernel-decided facts use no axioms.
   (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
   untouched and every list with another sentinel denotes what it did;
   `list_reverse_twice`: two calls restore the hook array. Not proved:
-  `list_sort`, `list_is_sorted`.
+  `list_sort`.
 - `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
   structure. `list_splice_range_other`: the run `first :: ys` ending at
   `last` is a segment of the list `src` and `pos` is the hook after a
@@ -1488,6 +1488,13 @@ most; the kernel-decided facts use no axioms.
   function. `merge_self_empties` (evaluated by the kernel): with
   `dst = src` the list is left empty and its elements are in no list; the
   package does not check that the lists differ.
+- `Oak/Stdlib/IntrusiveListSort.lean`: `list_is_sorted_spec`: for every
+  hook array of fewer than 2^32 hooks, every keys array and every list
+  whose `next` walk from the sentinel visits the in-range hooks `xs` and
+  returns (the `prev` links are not read), with fuel above the length
+  plus one, `list_is_sorted` returns the hook array unchanged and answers
+  `true` exactly when the keys are non-decreasing along `xs`
+  (`sorted_loop`; the step bound of the loop is never reached).
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;

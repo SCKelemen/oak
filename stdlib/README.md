@@ -1614,7 +1614,9 @@ invariant is kept, hooks outside the list are untouched;
 list and enters the destination at `pos`, within one list or between two;
 `IntrusiveListRange.lean`), and `list_merge` (the destination denotes the
 stable merge of the two sequences and the source is empty, for any two
-disjoint lists; `IntrusiveListMerge.lean`); `list_sort` and the heap are decided
+disjoint lists; `IntrusiveListMerge.lean`), and `list_is_sorted` (true
+exactly when the keys are non-decreasing along the sequence;
+`IntrusiveListSort.lean`); `list_sort` and the heap are decided
 on the extraction for every order of up to five elements (not proved for
 every input);
 everything is tested against independent models with `validate` after
