@@ -1054,8 +1054,9 @@ The scheduled-operation proof compares the complete extracted `scheduled_binary`
 and `bdd_apply` functions. It assumes four initial frame words before the
 sixteen scheduler words, with the scheduler area in bounds and no index
 wraparound. It preserves the result, arena, cancellation latch, polling
-cadence and read count for every runtime fuel value. A completed iteration
-and its empty-stack exit require two units of extraction recursion capacity.
+cadence and read count for every runtime fuel value. With the batched inner
+loop, a completed terminal iteration and its empty-stack exit require three
+units of Lean extraction recursion capacity.
 A pending frame or nonterminal request has fallback equivalence at every
 extraction fuel. The compiled checks run all 768 operator/operand pairs on
 two-variable Boolean functions under seven schedules, including a real
@@ -1063,6 +1064,28 @@ cancellation bitmap on file descriptor 3.
 
 ```sh
 python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak /path/to/oak --native
+```
+
+### Batching binary BDD transitions
+
+After the first successful scheduler tick, `bdd_apply` can process frames up to
+the remaining fuel or the next bitmap read. A short operation charges only
+the transitions it used. Lean checks the production tick, window and final
+charge with the three scheduler cells projected onto independent words. The
+first tick must clear the latch. Every prefix inside the window preserves
+the scalar pause flag, latch, poll count, cadence and remaining fuel, for
+arbitrary incoming counters and an arbitrary bitmap signal at each step.
+Applying the result to the arena assumes the live frames, nodes and caches
+are within their assigned areas. The finite executable comparison checks all
+arena words at every pause.
+
+Run the scheduler proof and compiled comparison with the project's Lean
+toolchain on PATH. The optional baseline points at the previous scalar
+`bdd.oak` and checks that every frame transition is identical. The ARM64
+run uses Oak's emitter for `bdd_apply` and `mk`.
+
+```sh
+python3 benchmarks/solver/bdd_apply_batch_check.py prove/solver --oak /path/to/oak --native
 ```
 
 ## Integrated ARM64 solver after the stream changes
