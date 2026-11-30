@@ -256,16 +256,21 @@ sort_break_patterns[T]: (items: [*]T, a: u32, b: u32): () {
   }
 }
 
+// The low two bits describe the newest pending range. At most 29 ranges
+// are pending, so earlier hints fit above them.
+sort_push_hints: (saved: u64, balanced: Bool, partitioned: Bool): u64 =
+  (saved << u64(2)) | (balanced ? u64(1) | u64(0)) | (partitioned ? u64(2) | u64(0))
+
 // sort_span_budget: sort_span with an explicit depth budget: each unbalanced
 // partition spends one, and a range whose budget is exhausted falls back to
-// heapsort, which bounds the worst case at O(n log n). Ranges of at most
-// twelve elements are insertion sorted. Iterative: the smaller side of every
-// split is sorted next and the larger side waits on an explicit stack, so at
-// most one frame per halving is outstanding (33 for u32 lengths; 48 kept).
+// heapsort. The bit-length budget used by sort_span bounds the worst case
+// at O(n log n). Ranges of at most twelve elements use insertion sort.
+// The smaller side is sorted next and the larger side waits on a stack of
+// at most 29 frames. A push at depth d needs 13 * 2^d elements.
 pub sort_span_budget[T]: (items: [*]T, depth_limit: u32): () {
   n: u32 = len(items)
   n <= u32(12) ? { sort_insertion[T](items) } | {
-    stack: [144]u32
+    stack: [87]u32
     depth: u32 = u32(0)
     a: u32 = u32(0)
     b: u32 = n
@@ -273,6 +278,7 @@ pub sort_span_budget[T]: (items: [*]T, depth_limit: u32): () {
     balanced: Bool = true
     partitioned: Bool = true
     working: Bool = true
+    saved_hints: u64 = u64(0)
     while working {
       length: u32 = b - a
       done: Bool = false
@@ -322,10 +328,10 @@ pub sort_span_budget[T]: (items: [*]T, depth_limit: u32): () {
             push_b = mid
             a = mid + u32(1)
           }
-          flags: u32 = (balanced ? u32(256) | u32(0)) + (partitioned ? u32(512) | u32(0))
           stack[depth * u32(3)] = push_a
           stack[depth * u32(3) + u32(1)] = push_b
-          stack[depth * u32(3) + u32(2)] = limit + flags
+          stack[depth * u32(3) + u32(2)] = limit
+          saved_hints = sort_push_hints(saved_hints, balanced, partitioned)
           depth = depth + u32(1)
           balanced = true
           partitioned = true
@@ -336,10 +342,10 @@ pub sort_span_budget[T]: (items: [*]T, depth_limit: u32): () {
           depth = depth - u32(1)
           a = stack[depth * u32(3)]
           b = stack[depth * u32(3) + u32(1)]
-          packed: u32 = stack[depth * u32(3) + u32(2)]
-          limit = packed & u32(255)
-          balanced = (packed & u32(256)) != u32(0)
-          partitioned = (packed & u32(512)) != u32(0)
+          limit = stack[depth * u32(3) + u32(2)]
+          balanced = (saved_hints & u64(1)) != u64(0)
+          partitioned = (saved_hints & u64(2)) != u64(0)
+          saved_hints = saved_hints >> u64(2)
         }
       }
     }

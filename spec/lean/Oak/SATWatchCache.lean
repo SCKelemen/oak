@@ -219,11 +219,14 @@ theorem enqueue_frame {l m out word reason fuel} (layout : ActiveDB.Layout l m)
   have blocks := layout.regions.blocks
   have scratch := layout.scratch
   have state := layout.state
-  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat) :
+  have signedBefore := layout.blocksSigned
+  have signedEnd := layout.signedRemap
+  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q < l.literal_state_at.toNat) :
       out.getD q 0 = m.getD q 0 := by
+    have cache := SignedLookup.protectedCells varOk (Or.inl above)
     have words := enq.frame q (by dsimp [SATEnqueue.assignSlot]; omega) (by dsimp [SATEnqueue.levelSlot]; omega)
       (by dsimp [SATEnqueue.reasonSlot]; omega) (by dsimp [SATEnqueue.trailSlot]; omega)
-      (by change q ≠ l.state_at.toNat+3; omega)
+      (by change q ≠ l.state_at.toNat+3; omega) cache.1 cache.2
     simp only [Array.getD_eq_getD_getElem?,words]
   refine ⟨hdr,?_,?_⟩
   · intro q hq

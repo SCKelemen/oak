@@ -157,7 +157,10 @@ PropertySortAdversarial: (data: []u8): () {
   after: [64]u32
   count: u32 = test_range(choices, data, u32(0), u32(200))
   shape: u32 = test_range(choices, data, u32(0), u32(6))
-  budget: u32 = test_range(choices, data, u32(0), u32(3))
+  // Exercise short budgets, the former eight-bit boundary, and arbitrary u32s.
+  budgets: [8]u32 = [0, 1, 2, 3, 255, 256, 257, 4294967295]
+  choice: u32 = test_range(choices, data, u32(0), u32(8))
+  budget: u32 = choice < u32(8) ? budgets[choice] | test_u32(choices, data)
   i: u32 = u32(0)
   while i < count {
     v: u32 = u32(0)

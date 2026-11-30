@@ -493,7 +493,10 @@ feed_prepared: (c: [*]Carry, bytes: []u8, patterns: []u8, starts: []u32, total: 
   from_chunk: u32 = len(bytes) < keep ? len(bytes) | keep
   room: u32 = keep - from_chunk
   from_tail: u32 = have < room ? have | room
-  c[0] = copy_suffix(c, bytes, have, from_tail, from_chunk)
+  // Bound first: the verifier does not model a call evaluated before the
+  // store's bounds check (docs/spec/10-syntax.md, indexed assignment).
+  next: Carry = copy_suffix(c, bytes, have, from_tail, from_chunk)
+  c[0] = next
   found
 }
 

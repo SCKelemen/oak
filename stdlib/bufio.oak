@@ -1,4 +1,5 @@
-// Buffered line reading and byte writing over caller-owned storage.
+// Buffered line, token and byte reading and byte writing over caller-owned
+// storage.
 package bufio
 
 import("bytes")
@@ -84,18 +85,24 @@ pub resume_line: (src: []u8, cursor: Cursor, at_eof: Bool): Split {
 pub split_line: (src: []u8, at_eof: Bool): Split =
   resume_line(src, Cursor { searched: u32(0) }, at_eof)
 
-// Live bytes are data[start:end]. The search cursor is relative to start.
+// Live bytes are data[start:end]. The search cursor is relative to start
+// and counts the bytes already searched for the delimiter in sought.
 pub(opaque) ReaderState: type = struct {
   start: u32
   end: u32
   cursor: Cursor
   last: stream.Transfer
+  sought: u8
 }
 // Start with a zero-initialized reader. Consume a payload before advancing it.
+// One reader serves lines, delimited tokens and raw bytes in any order.
 pub LineReader[N: u32]: type = struct { data: [N]u8, state: ReaderState }
 pub Range: type = struct { start: u32, end: u32 }
 pub ReadLine: type = Token: Range | End | NeedSpace: u32 | Stopped: stream.Transfer
 pub Poll: type = Line: ReadLine | Fill: u32
+// Bytes is the whole request. Short is every byte left at the end of input.
+pub Peek: type = Bytes: Range | Short: Range | NeedSpace: u32 | Stopped: stream.Transfer
+pub PeekPoll: type = Peek: Peek | Fill: u32
 
 // The caller offers the free tail. A bad count commits no bytes.
 after_read: (s: ReaderState, capacity: u32, t: stream.Transfer): ReaderState {
@@ -135,11 +142,44 @@ relocated: (s: ReaderState): ReaderState {
   next
 }
 
+// A cursor skips only bytes searched for the same delimiter.
+seeking: (s: ReaderState, delim: u8): ReaderState {
+  next: ReaderState = s
+  s.sought != delim ? {
+    next.cursor = Cursor { searched: u32(0) }
+    next.sought = delim
+  }
+  next
+}
+
+// No token is complete. Report a pending stop once. Otherwise make room
+// for the pending prefix and ask for bytes at the returned offset.
+refill[N: u32]: (reader: [*]LineReader[N], pending: ReaderState): Poll {
+  s: ReaderState = pending
+  !stream.is_ready(s.last.status) ? {
+    stopped: stream.Transfer = s.last
+    s.last = stream.ready(u32(0))
+    reader[0].state = s
+    return .Line(.Stopped(stopped))
+  }
+  s.end == N ? {
+    s.start == u32(0) ? {
+      reader[0].state = s
+      return .Line(.NeedSpace(N))
+    }
+    live: u32 = s.end - s.start
+    _ = bytes.move_within(span(&reader[0].data), u32(0), s.start, live)
+    s = relocated(s)
+  }
+  reader[0].state = s
+  .Fill(s.end)
+}
+
 // Advance through buffered input. On Fill, offer data[offset:N] to the source
 // and call supply with its transfer before polling again.
 pub poll_line[N: u32]: (reader: [*]LineReader[N]): Poll {
   assert(len(reader) == u32(1))
-  s: ReaderState = reader[0].state
+  s: ReaderState = seeking(reader[0].state, u8(10))
   assert(s.start <= s.end && s.end <= N)
   result: Split = read_pending(s, view(&reader[0].data))
   result ? | .Token(line) => {
@@ -149,23 +189,7 @@ pub poll_line[N: u32]: (reader: [*]LineReader[N]): Poll {
     .Line(.Token(range))
   } | .End => { .Line(.End) } | .NeedMore(cursor) => {
     s.cursor = cursor
-    !stream.is_ready(s.last.status) ? {
-      stopped: stream.Transfer = s.last
-      s.last = stream.ready(u32(0))
-      reader[0].state = s
-      return .Line(.Stopped(stopped))
-    }
-    s.end == N ? {
-      s.start == u32(0) ? {
-        reader[0].state = s
-        return .Line(.NeedSpace(N))
-      }
-      live: u32 = s.end - s.start
-      _ = bytes.move_within(span(&reader[0].data), u32(0), s.start, live)
-      s = relocated(s)
-    }
-    reader[0].state = s
-    .Fill(s.end)
+    refill(reader, s)
   }
 }
 
@@ -186,6 +210,159 @@ pub next_line[N: u32]: (reader: [*]LineReader[N], from: ([*]u8) -> stream.Transf
     }
   }
   .End
+}
+
+// The byte and token forms below implement "Buffered bytes and tokens" in
+// docs/spec/75-standard-library.md#buffered-bytes-and-tokens.
+
+// Search the live bytes after the prefix already searched.
+find_pending: (data: []u8, s: ReaderState, done: u32, delim: u8): Option[u32] =
+  bytes.find(data[s.start + done:s.end], delim)
+
+copy_live: (dst: [*]u8, src: []u8, start: u32, n: u32): () {
+  _ = bytes.copy_into(dst, src[start:start + n])
+}
+
+// Split at the first delim. The token excludes it and is consumed with it.
+// The final token needs no delimiter. Results are those of poll_line.
+pub poll_until[N: u32]: (reader: [*]LineReader[N], delim: u8): Poll {
+  assert(len(reader) == u32(1))
+  s: ReaderState = seeking(reader[0].state, delim)
+  assert(s.start <= s.end && s.end <= N)
+  begin: u32 = s.start
+  live: u32 = s.end - begin
+  done: u32 = s.cursor.searched <= live ? s.cursor.searched | u32(0)
+  hit: Option[u32] = find_pending(view(&reader[0].data), s, done, delim)
+  hit ? | .Some(i) => {
+    size: u32 = done + i
+    token: Range = Range { start: begin, end: begin + size }
+    reader[0].state = after_line(s, Line { end: size, advance: size + u32(1) })
+    .Line(.Token(token))
+  } | .None => {
+    at_end: Bool = s.last.status ? | .End => true | _ => false
+    !at_end ? {
+      s.cursor = Cursor { searched: live }
+      return refill(reader, s)
+    }
+    live == u32(0) ? { return .Line(.End) }
+    rest: Range = Range { start: begin, end: begin + live }
+    reader[0].state = after_line(s, Line { end: live, advance: live })
+    .Line(.Token(rest))
+  }
+}
+
+pub next_until[N: u32]: (reader: [*]LineReader[N], from: ([*]u8) -> stream.Transfer, delim: u8): ReadLine {
+  while true {
+    poll_until(reader, delim) ? | .Line(outcome) => { return outcome } | .Fill(at) => {
+      t: stream.Transfer = read_tail(from, span(&reader[0].data), at)
+      supply(reader, t)
+    }
+  }
+  .End
+}
+
+pub buffered[N: u32]: (reader: [*]LineReader[N]): u32 {
+  assert(len(reader) == u32(1))
+  reader[0].state.end - reader[0].state.start
+}
+
+// Locate the next n bytes without consuming them. A request beyond N can
+// never fit. Fill and supply are those of poll_line.
+pub poll_peek[N: u32]: (reader: [*]LineReader[N], n: u32): PeekPoll {
+  assert(len(reader) == u32(1))
+  s: ReaderState = reader[0].state
+  assert(s.start <= s.end && s.end <= N)
+  begin: u32 = s.start
+  live: u32 = s.end - begin
+  // n is at most the live length here, so the sum cannot wrap.
+  n <= live ? {
+    next: Range = Range { start: begin, end: begin + n }
+    return .Peek(.Bytes(next))
+  }
+  n > N ? { return .Peek(.NeedSpace(N)) }
+  !stream.is_ready(s.last.status) ? {
+    stopped: stream.Transfer = s.last
+    at_end: Bool = stopped.status ? | .End => true | _ => false
+    rest: Range = Range { start: begin, end: begin + live }
+    at_end ? { return .Peek(.Short(rest)) }
+    s.last = stream.ready(u32(0))
+    reader[0].state = s
+    return .Peek(.Stopped(stopped))
+  }
+  // Move the live bytes down when the request would run past the storage.
+  N - begin < n ? {
+    _ = bytes.move_within(span(&reader[0].data), u32(0), begin, live)
+    s = relocated(s)
+    reader[0].state = s
+  }
+  .Fill(s.end)
+}
+
+pub peek[N: u32]: (reader: [*]LineReader[N], from: ([*]u8) -> stream.Transfer, n: u32): Peek {
+  while true {
+    poll_peek(reader, n) ? | .Peek(outcome) => { return outcome } | .Fill(at) => {
+      t: stream.Transfer = read_tail(from, span(&reader[0].data), at)
+      supply(reader, t)
+    }
+  }
+  .NeedSpace(N)
+}
+
+// Copy buffered bytes into the front of dst and consume them. The source
+// is never read. The count is the smaller of len(dst) and buffered(reader).
+pub take[N: u32]: (reader: [*]LineReader[N], dst: [*]u8): u32 {
+  assert(len(reader) == u32(1))
+  s: ReaderState = reader[0].state
+  assert(s.start <= s.end && s.end <= N)
+  live: u32 = s.end - s.start
+  n: u32 = len(dst) < live ? len(dst) | live
+  copy_live(dst, view(&reader[0].data), s.start, n)
+  reader[0].state = after_line(s, Line { end: n, advance: n })
+  n
+}
+
+// Consume up to n buffered bytes and return how many. The source is never read.
+pub discard[N: u32]: (reader: [*]LineReader[N], n: u32): u32 {
+  assert(len(reader) == u32(1))
+  s: ReaderState = reader[0].state
+  assert(s.start <= s.end && s.end <= N)
+  live: u32 = s.end - s.start
+  k: u32 = n < live ? n | live
+  reader[0].state = after_line(s, Line { end: k, advance: k })
+  k
+}
+
+// Fill dst from the buffer, then the source. The count is the prefix of dst
+// written. Ready means all of it. End is a short read at the end of input.
+// Any other stop is reported once and a retry continues after the prefix.
+// With the buffer empty, a request of at least N bytes reads into dst directly.
+pub read_full[N: u32]: (reader: [*]LineReader[N], from: ([*]u8) -> stream.Transfer, dst: [*]u8): stream.Transfer {
+  total: u32 = take(reader, dst)
+  // The buffer is empty whenever dst still has room.
+  while total < len(dst) {
+    s: ReaderState = reader[0].state
+    !stream.is_ready(s.last.status) ? {
+      stopped: stream.Transfer = s.last
+      at_end: Bool = stopped.status ? | .End => true | _ => false
+      !at_end ? {
+        s.last = stream.ready(u32(0))
+        reader[0].state = s
+      }
+      stopped.count = total
+      return stopped
+    }
+    part: [*]u8 = dst[total:len(dst)]
+    len(part) >= N ? {
+      t: stream.Transfer = checked_write(len(part), from(part))
+      s.last = t
+      reader[0].state = s
+      total = total + t.count
+    } | {
+      supply(reader, read_tail(from, span(&reader[0].data), u32(0)))
+      total = total + take(reader, part)
+    }
+  }
+  stream.ready(total)
 }
 
 copy_pending: (dst: [*]u8, src: []u8, s: ReaderState): () {

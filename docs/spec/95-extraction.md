@@ -695,7 +695,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   every fuel above twice its length, by induction over the two loops with
   `SortedExcept` (sorted but for one gap) as the inner invariant and the two
   stores shown to be `Array.swap`. `sort_heap_spec` — the extracted heap sort
-  returns a sorted permutation for every array below `2^31` elements and
+  returns a sorted permutation for every array below `2^32` elements and
   every fuel above `3 n + 3`: `sift_loop_spec` keeps the heap edges above a
   floor except at the hole (`SiftInv`, with the hole's parent bounding its
   children once it has moved) and only permutes positions below `end`,
@@ -706,7 +706,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `lo` and `hi`; `sort_span_small` — below thirteen elements the result is a
   sorted permutation (it is insertion sort); `sort_span_budget_zero` — with
   the depth budget spent the whole span is heap sorted, so the fallback path
-  is a sorted permutation for every array below `2^31`. The pattern-defeating
+  is a sorted permutation for every array below `2^32`. The pattern-defeating
   path beyond the threshold is also decided on twenty-four-element sorted,
   reversed, all-equal, organ-pipe, few-distinct and sawtooth inputs and a
   budget of one on the reversed sixteen; its universal laws are the two
@@ -714,13 +714,13 @@ the compiler compiles, up to the extractor and the compiler being correct:
   itself depends on the in-bounds proof of every swap).
 - `Oak/Stdlib/PdqsortLaws.lean`: `sort_span_perm`, `sort_span_budget_perm`
   and `sort_u32_span_perm` — the pattern-defeating quicksort returns a
-  permutation of its input for every array below `2^31` elements, every
+  permutation of its input for every array below `2^32` elements, every
   depth budget and every fuel (partial correctness: whenever the extraction
   returns). Every helper is shown to permute the window when its indices are
   in bounds — `swap_perm` (the two guarded stores are `Array.swap`),
   `insertion_perm`, `heap_perm`, `reverse_perm`, `break_patterns_perm` (the
-  three pattern-breaking swaps stay inside `[a, b)` because `bit_length_spec`
-  bounds the mask below twice the length), `choose_pivot_spec` (the array is
+  three pattern-breaking swaps stay inside `[a, b)` because `pattern_mask_bound`
+  bounds the mask below twice the length, including the full 32-bit mask), `choose_pivot_spec` (the array is
   untouched and the pivot lies in `[a, b)`), `partial_insertion_perm`,
   `partition_equal_spec` (the returned index lies in `[a + 1, b]`) and
   `partition_spec` (the split lies in `[a, b - 1]`) — and the main loop
@@ -729,13 +729,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `a_k ≤ b_k ≤ n` and `(b_k - a_k) · 2^k ≤ n`, the live range satisfies the
   same at the current depth, and because the loop continues with the smaller
   side and pushes only ranges of thirteen or more elements the depth never
-  exceeds 28, so no stack index wraps or leaves the 144 slots
-  (`stack_index_toNat`, `StackInv.push`).
+  exceeds 29. `partition_push_depth` establishes that a push can start at
+  depth 28 at most. `stack_index_toNat` places all three words inside the
+  87-word array and `StackInv.push` preserves the range invariant.
+  `push_hints_spec` proves that each push uses two bits and preserves
+  all older hints. `resume_saved_frame` proves that a pop after finishing
+  an empty range resumes with both saved endpoints, the entire budget word,
+  the two saved hints and the older hint stack.
 - `Oak/Stdlib/PdqsortWindows.lean`, `PdqsortHelpers.lean`,
   `PdqsortSorted.lean`: `sort_span_sorted`, `sort_span_budget_sorted`,
   `sort_u32_span_sorted` and the conjunction `sort_u32_span_correct` — the
   pattern-defeating quicksort returns a *sorted* permutation of its input
-  under the same hypotheses (every array below `2^31` elements, every depth
+  under the same hypotheses (every array below `2^32` elements, every depth
   budget, every fuel, whenever it returns). `WinPerm a b xs ys` says `ys`
   agrees with `xs` outside `[a, b)` and draws every value inside from inside;
   every helper is one (`swap_win`, `break_patterns_win`, the window
@@ -1246,15 +1251,54 @@ the compiler compiles, up to the extractor and the compiler being correct:
   orders give the same live nodes, vector and document;
   `seq_merge_stale_index` — a kernel-checked merge that changes no count
   and leaves the old index wrong.
+  `Oak/Stdlib/CrdtVarintRefinement.lean` is the LEB128 integers of the
+  encoding over the extracted `enc_put`, `enc_get` and `enc_size`, at
+  any offset: `enc_get_eq` (total, fuel-independent), `enc_put_spec`,
+  `enc_get_encoded`, `enc_get_canonical` — a successful read consumed
+  exactly the shortest encoding of its value — `enc_get_congr`,
+  `enc_round_trip`, and the two counterexamples `enc_get_zero` and
+  `enc_put_short`; `varint_decode_shift` carries the offset-zero
+  theorems of `VarintLaws.lean` to the crdt extraction's copy of the
+  decoder at an offset.
+  `Oak/Stdlib/CrdtSyncRefinement.lean` is the log of the anti-entropy
+  layer against a model of the log of `CausalSync.tla` (`Model`, with
+  `start`, `record`, `trim`): `Refines` — the invariant of a log and its
+  abstraction; `sync_open_refines`; `sync_delta_ok_spec`;
+  `sync_room_spec` — making room is the least number of `trim` steps;
+  `sync_record_shape`, `sync_record_noop`, `sync_record_overflow`,
+  `sync_record_invalid`, `sync_record_ok` — `sync_record` is total on a
+  log with the invariant, its refusals write nothing, and a logged delta
+  is `record` followed by the least `trim` that fits the storage.
+  `sync_collect_spec` — the records numbered below the least of `next`
+  and the acknowledged counters leave, and no other.
+  `Oak/Stdlib/CrdtSyncReceiveRefinement.lean`: `sync_ack_spec`,
+  `sync_ack_advances`, `sync_ack_bounded`, `sync_ack_refusal_lowers`;
+  the guard of `sync_receive` in terms of the scanned header —
+  `sync_receive_malformed`, `sync_receive_refuses`,
+  `sync_receive_duplicate`, `sync_receive_refused_iff`;
+  `sync_receive_seen` — `seen` only advances, within the message;
+  `sync_receive_state_refines` — a full state keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncRelogRefinement.lean`: `recAt`, `recEnd` — a
+  record of a message as the model's, read with the extracted `enc_get`;
+  `sync_relog_ok` — `sync_relog` is `record` followed by the least
+  `trim` that fits; `scan_cases` — what `sync_scan` checked of a deltas
+  message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
+  `sync_apply_next`; `sync_receive_refines`, `sync_receive_keeps` —
+  every outcome of `sync_receive` keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
+  `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
+  written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the bounded
+  and its delta law, the anti-entropy layer's joins and the messages it
+  sends (`sync_apply`, `sync_join`, `sync_send`),
+  the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
   `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
-  `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
   filters (`bloom_add_contains`, `blocked_add_contains`,
@@ -1290,7 +1334,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`).
+  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  input: each result equals its formula over the natural numbers, so no
+  intermediate value wraps; a returned configuration is one the insert
+  and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,
+  `counting_sized_ok`, `cuckoo_sized_ok`, `quotient_sized_ok`,
+  `xor_sized_ok`, `fuse_sized_ok`); the quotient, cuckoo and xor helpers
+  answer `.Ok` exactly up to a stated key count (`quotient_sized_ok_iff`,
+  `cuckoo_sized_ok_iff`, `xor_sized_ok_iff`; `fuse_sized_large` gives
+  `keys ≤ 3817515691` for `keys ≥ 2^31`); and a quotient filter of the
+  sized configuration takes `keys` insertions without a `.Full`
+  (`quotient_sized_no_full`). `log2_q16` is proved to return with an exact
+  integer part (`log2_q16_spec`); the accuracy of its fraction is not
+  proved.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
@@ -1299,7 +1355,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Atomic[u64]` cells and are excluded from the extraction; their probe
   functions are extracted and `…ConcurrentLaws.lean` shows them equal to
   `bloom_add`'s probe, and a hand model of the loop body equal to
-  `bloom_add`'s step. Their behavior between threads is model-checked
+  `bloom_add`'s step. `…SharedSequential.lean` writes all four bodies out
+  by hand in the extraction's style, calling the extracted helpers, with a
+  span of atomic words read as a plain array and the fetch-or as a plain
+  or: a sequential reading, not a concurrency proof, and not a theorem
+  about an extraction. Over those hand models the shared forms equal the
+  extracted plain functions on every outcome (`bloomAddSharedSeq_eq`,
+  `bloomContainsSharedSeq_eq`, `blockedAddSharedSeq_eq`,
+  `blockedContainsSharedSeq_eq`), so on one thread a shared insert sets
+  every bit of its key and clears none (`bloomAddSharedSeq_sets_bits`,
+  `blockedAddSharedSeq_sets_bits`), a shared query after it answers
+  `.Ok(true)` (`bloomSharedSeq_no_false_negative`,
+  `blockedSharedSeq_no_false_negative`), and a shared query answers
+  `.Ok(true)` only if every probed bit is set
+  (`bloomContainsSharedSeq_sound`, `blockedContainsSharedSeq_sound`).
+  That the Oak bodies are the hand models is by reading and by the
+  sequential test. Their behavior between threads is model-checked
   (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
@@ -1324,6 +1395,14 @@ most; the kernel-decided facts use no axioms.
   on every permutation of up to five elements under every assignment of
   three keys (`Decided.list_sort_is_stable_sort` and its neighbors), not
   proved universally.
+- `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
+  abstraction. `list_size_spec`: on a ring structure, for the list with
+  sentinel `s` denoting `xs` and fuel above its length, `list_size`
+  returns the length of `xs` and leaves the hook array unchanged
+  (`size_loop` walks the chain; `length_le_of_bounded` shows the step
+  bound, the size of the hook array, is never reached). Not proved:
+  `list_validate`, `list_reverse`, `list_splice_range`, `list_merge`,
+  `list_sort`, `list_is_sorted`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
@@ -1501,10 +1580,66 @@ most; the kernel-decided facts use no axioms.
   error and the unchanged array, or the normal-mode operation and a
   `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
   of a tree under another header of the same hook array passes the check
-  and does not return within fuel 66 (kernel evaluation). Not steps of
-  `Reach`: the bulk operations, `tree_set_weight` and `rb_try_erase` on a
-  hook linked under another header, and any step that takes the total
-  weight to `2 ^ 32` or more.
+  and does not return within fuel 66 (kernel evaluation).
+  `good_build_sorted`: `rb_build_sorted` on an empty `Good` tree and a
+  run of distinct hooks in range, none the header, with non-decreasing
+  keys and total weight below `2 ^ 32`, gives a `Good` tree whose
+  in-order sequence is the run; it is a step of `Reach` (fuel `n + 34`).
+  `build_overflow_accepted`, `build_header_rejected` and
+  `build_duplicate_stuck` evaluate in the kernel what happens without
+  the weight bound, with the header in the run, and with a repeated hook.
+  `good_clear_unlink`: `tree_clear_unlink` on a well-formed tree gives
+  the empty `Good` tree; `tree_clear` and `tree_clear_unlink` (fuel at
+  least twice the size of the hook array) are steps of `Reach`.
+  Not steps of `Reach`: `tree_set_weight` and `rb_try_erase` on a hook
+  linked under another header, and any step that takes the total weight
+  to `2 ^ 32` or more.
+- `Oak/Stdlib/IntrusiveTreeBuild.lean`: the bulk build. `build order lo m`
+  is the median-split tree of the run `order[lo .. lo + m)` and
+  `inorder_build` its in-order sequence, the run. `painted_colored`: with
+  `2 ^ k ≤ m + 1 ≤ 2 ^ (k + 1)`, painting the hooks deeper than `k`
+  levels red gives a red-black subtree of black height `k`.
+  `tree_bits_spec`: `tree_bits m` is the bit length of `m`. The loop is
+  cut into `step_two`, `step_left`, `step_leaf` (one iteration at a hook
+  with two children, a left child, no child) and `up` (the step after a
+  finished subtree: its count joins its parent's, then the climb;
+  `up_stop`, `up_step`, `up_top`). `walk`, by strong induction on the
+  length of the run: started at a pending hook (run bounds in its child
+  fields, depth in its balance word) the loop builds the subtree of the
+  run in one iteration per hook and continues with `up`.
+  `rb_build_sorted_spec`: for every hook array and nonempty run of
+  distinct hooks in range, none the header, with total weight below
+  `2 ^ 32`, and fuel `n + 34`, the result spells `build order 0 n` with
+  exact cached first element, size and counts and the red-black
+  coloring; keys and weights are kept and hooks outside the run other
+  than the header are untouched. The hooks of the run need not be
+  unlinked. Evaluation: raw stores are folded into `upd` by `set_parent`,
+  `set_left`, `set_right`, `set_meta`, `set_cw` inside the same `simp
+  only` that rewrites the conditions; without the fold the twelve stores
+  of one iteration make a term on which `rfl` does not terminate.
+- `Oak/Stdlib/IntrusiveTreeBulk.lean`: `tree_clear_unlink`. `clear_eq`
+  is one iteration of the loop as a four-way case; `detach` the two
+  stores that remove a leaf. `clear_loop`, by induction on the fuel: the
+  walk is at the root of a subtree `S` in a context `c` (`Shape`,
+  `Path`), descends while `S` has a child and detaches the leaf
+  otherwise, moving to the parent with the smaller tree `plug c' S'`;
+  `2 * n < fuel + |c|` is kept by every iteration. `clear_finish` is the
+  bookkeeping of one detached leaf. `tree_clear_unlink_spec`: the count
+  returned, the header `tree_init` writes, every former element with its
+  parent link at itself and its child links at the header and its other
+  fields kept, every other hook untouched. `tree_find_batch`: `fstep` is
+  one step of the descent for a key and `Done` its stopping condition;
+  `find_char` shows `tree_find` returns where the iterated `fstep` stops
+  (`tree_find_unique`: for any fuel that suffices). The five loops of the
+  batch are `init_loop` (the lanes are set to the root), `pass_loop` (one
+  `fstep` in every lane, the number of lanes that moved), `passes_loop`
+  (passes until none moves: every lane is where its descent stops),
+  `out_loop` (the results are written) and `batch_loop` (the groups of
+  eight). `tree_find_batch_spec`: for every hook array, if `tree_find`
+  returns for each key with fuel `d`, the batch with fuel
+  `keys.size + d + 13` writes those results to `out[0 .. keys.size)` and
+  changes nothing else, given `keys.size ≤ out.size`;
+  `tree_find_batch_tree` is the instance on a sorted tree.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

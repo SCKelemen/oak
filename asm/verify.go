@@ -5627,6 +5627,9 @@ type oakLowering struct {
 	// arrays, whose lengths also live in tableLens. Tables may additionally
 	// have Globals entries retained for source declaration provenance.
 	declaredTables map[string]bool
+	// constantTables are the program's constant tables handed to the
+	// theorem decider (Declarations.Tables), read by value (constantTable).
+	constantTables map[string]ConstantTable
 	locals         map[string]*oakLocal // statement-body locals, in declaration scope
 	concrete       map[string]uint64    // a witness run: parameters are these constants
 	// work counts the loop iterations this lowering has run, its inlined
@@ -6179,6 +6182,9 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 				return lo.inlineCallValue(callee, e, typ)
 			}
 		}
+		if _, _, isChecked := lo.checkedForm(e); isChecked {
+			return lo.checkedValue(e, typ)
+		}
 		return nil, fmt.Sprintf("the call %s as an aggregate value", e.String()), false
 	case *ast.BlockExpression:
 		defer lo.enterPrimitiveScope()()
@@ -6575,6 +6581,9 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 		if !isLocal || local.agg == nil {
 			if read && lo.declaredTables[e.Value] {
 				return lo.tableValue(e)
+			}
+			if table, isTable := lo.constantTable(e.Value); isTable && read {
+				return table, "", true
 			}
 			return nil, fmt.Sprintf("%s is not an aggregate local", e.Value), false
 		}
@@ -7795,6 +7804,9 @@ func (lo *oakLowering) aggregateRoot(expr ast.Expression) (*oakType, bool) {
 		}
 		callee, known := lo.functions[ident.Value]
 		if !known || callee.ReturnType == nil {
+			if _, result, isChecked := lo.checkedForm(e); isChecked {
+				return lo.checkedResultType(result) // its Result[T, Overflow]
+			}
 			return nil, false
 		}
 		typ, ok := lo.oakTypeOf(callee.ReturnType)
@@ -7829,6 +7841,9 @@ func (lo *oakLowering) aggregatePlaceType(expr ast.Expression) (*oakType, bool) 
 		if local := lo.locals[e.Value]; local != nil && local.agg != nil {
 			return local.agg.typ, true
 		}
+		if typ, isTable := lo.constantTableType(e.Value); isTable {
+			return typ, true
+		}
 	case *ast.IndexExpression:
 		base, ok := lo.aggregatePlaceType(e.Left)
 		if !ok {
@@ -7853,6 +7868,9 @@ func (lo *oakLowering) aggregateChain(expr ast.Expression) bool {
 		if _, isView := lo.views[e.Value]; isView {
 			return true
 		}
+		if _, isTable := lo.constantTableType(e.Value); isTable {
+			return true
+		}
 		return lo.aggregateLocal(e.Value)
 	case *ast.IndexExpression:
 		if lo.aggregateChain(e.Left) {
@@ -7862,6 +7880,45 @@ func (lo *oakLowering) aggregateChain(expr ast.Expression) bool {
 		return isRoot
 	}
 	return false
+}
+
+// constantTableType is the array type of the program's constant table a
+// name reads (Declarations.Tables), when no local, parameter, span, or view
+// of that name shadows it.
+func (lo *oakLowering) constantTableType(name string) (*oakType, bool) {
+	table, isTable := lo.constantTables[name]
+	if !isTable || len(table.Values) == 0 {
+		return nil, false
+	}
+	if _, isLocal := lo.locals[name]; isLocal {
+		return nil, false
+	}
+	if _, isParam := lo.params[name]; isParam {
+		return nil, false
+	}
+	if _, isSpan := lo.spans[name]; isSpan {
+		return nil, false
+	}
+	if _, isView := lo.views[name]; isView {
+		return nil, false
+	}
+	elem := &oakType{kind: oakScalar, width: table.Width, signed: table.Signed}
+	return &oakType{kind: oakArray, elem: elem, length: int64(len(table.Values))}, true
+}
+
+// constantTable reads a constant table (constantTableType) as the array
+// of its element values, built afresh so that no write into a copy reaches
+// the table.
+func (lo *oakLowering) constantTable(name string) (*oakValue, bool) {
+	typ, isTable := lo.constantTableType(name)
+	if !isTable {
+		return nil, false
+	}
+	out := &oakValue{typ: typ}
+	for _, v := range lo.constantTables[name].Values {
+		out.elems = append(out.elems, &oakValue{typ: typ.elem, scalar: constTerm(v, typ.elem.width)})
+	}
+	return out, true
 }
 
 // aggregateLocal reports a local holding an aggregate.
@@ -11206,7 +11263,10 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 				// when this call has exactly one scalar argument.
 				return contractBits(callee.ReturnType)
 			}
-			if target, _, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
+			if target, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
+				if op == "checked" {
+					return 0, false, false // a Result[target, Overflow] (checkedValue)
+				}
 				if w, signed, ok := contractBits(&ast.Identifier{Value: target}); ok {
 					return w, signed, true
 				}
@@ -13299,32 +13359,53 @@ func verifyOnlyNames(only, name string) bool {
 
 // lowerArithmetic lowers a saturating or trapping form of the checked
 // arithmetic family (docs/spec/20-types.md section 11.1a), name spelling
-// prim, op and kind, at the context width. Both operands have the named
-// type. The wrapped result is the operator's; the overflow test says the
-// exact result left the type's range: for an unsigned sum, a sum below an
-// operand; for an unsigned difference, a subtrahend above the minuend; for
-// a signed sum or difference, a sign the operands share (or, for a
-// difference, the minuend's) that the result lost (Warren, Hacker's
-// Delight, section 2-13); for a product, a wrapped value that does not
-// extend back to the product at twice the width, which holds the exact
-// product of two operands of up to 32 bits. A saturating form takes the
-// bound on the side the exact result left (an unsigned sum or product
-// leaves above, a difference below; a signed sum or difference leaves on
-// the minuend's side, a product on the side of its exact sign), and a
+// prim, op and kind, at the context width. A saturating form takes the
+// bound on the side the exact result left (arithmeticOutcome), and a
 // trapping form records the overflow as a trap obligation.
 func (lo *oakLowering) lowerArithmetic(name, prim, op, kind string, e *ast.InvocationExpression, width int) (*term, string, bool) {
+	wrapped, overflow, bound, n, signed, reason, ok := lo.arithmeticOutcome(name, prim, kind, e.Arguments)
+	if !ok {
+		return nil, reason, false
+	}
+	result := wrapped
+	if op == "saturating" {
+		result = iteTerm(overflow, bound, wrapped)
+	} else {
+		lo.addTrap(overflow)
+	}
+	if n < width {
+		return extendTerm(result, n, width, signed), "", true
+	}
+	return truncate(result, width), "", true
+}
+
+// arithmeticOutcome lowers the two operands of a form of the checked
+// arithmetic family at the named type's width n, both of that type, and
+// returns the wrapped result, the overflow test, and the bound a
+// saturating form takes. The wrapped result is the operator's; the
+// overflow test says the exact result left the type's range: for an
+// unsigned sum, a sum below an operand; for an unsigned difference, a
+// subtrahend above the minuend; for a signed sum or difference, a sign the
+// operands share (or, for a difference, the minuend's) that the result
+// lost (Warren, Hacker's Delight, section 2-13); for a product, a wrapped
+// value that does not extend back to the product at twice the width,
+// which holds the exact product of two operands of up to 32 bits. The
+// bound is on the side the exact result left: an unsigned sum or product
+// leaves above, a difference below; a signed sum or difference leaves on
+// the minuend's side, a product on the side of its exact sign.
+func (lo *oakLowering) arithmeticOutcome(name, prim, kind string, args []ast.Expression) (wrapped, overflow, bound *term, n int, signed bool, reason string, ok bool) {
 	n, signed, known := contractBits(&ast.Identifier{Value: prim})
-	if !known {
-		return nil, fmt.Sprintf("call to %s", name), false
+	if !known || len(args) != 2 {
+		return nil, nil, nil, 0, false, fmt.Sprintf("call to %s", name), false
 	}
 	if kind == "mul" && 2*n > 64 {
-		return nil, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", name, n), false
+		return nil, nil, nil, 0, false, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", name, n), false
 	}
 	operands := [2]*term{}
-	for i, arg := range e.Arguments {
+	for i, arg := range args {
 		operand, reason, ok := lo.lower(arg, n)
 		if !ok {
-			return nil, reason, false
+			return nil, nil, nil, 0, false, reason, false
 		}
 		operands[i] = truncate(operand, n)
 	}
@@ -13335,7 +13416,6 @@ func (lo *oakLowering) lowerArithmetic(name, prim, op, kind string, e *ast.Invoc
 		most, least = constTerm(mask(n-1), n), constTerm(uint64(1)<<uint(n-1), n)
 	}
 	minuendSide := iteTerm(cmpTerm("lt", a, zero), least, most)
-	var wrapped, overflow, bound *term
 	switch kind {
 	case "add":
 		wrapped = binaryTerm("add", a, b)
@@ -13365,18 +13445,9 @@ func (lo *oakLowering) lowerArithmetic(name, prim, op, kind string, e *ast.Invoc
 			bound = iteTerm(cmpTerm("lt", product, constTerm(0, wide)), least, most)
 		}
 	default:
-		return nil, fmt.Sprintf("call to %s", name), false
+		return nil, nil, nil, 0, false, fmt.Sprintf("call to %s", name), false
 	}
-	result := wrapped
-	if op == "saturating" {
-		result = iteTerm(overflow, bound, wrapped)
-	} else {
-		lo.addTrap(overflow)
-	}
-	if n < width {
-		return extendTerm(result, n, width, signed), "", true
-	}
-	return truncate(result, width), "", true
+	return wrapped, overflow, bound, n, signed, "", true
 }
 
 // saturatingConversion lowers {target}_saturating_{source} between integer
@@ -13408,6 +13479,124 @@ func (lo *oakLowering) saturatingConversion(target, source string, operand ast.E
 		return extendTerm(result, n, width, signed), "", true
 	}
 	return truncate(result, width), "", true
+}
+
+// checkedForm reports a call to a form of the checked family that yields
+// Result[T, Overflow] (docs/spec/20-types.md sections 11.1 and 11.1a):
+// `{prim}_checked_{add,sub,mul}` over two operands, or the checked
+// conversion `{target}_checked_{source}` between integer types over one;
+// result is T. A program function of the same spelling is that function.
+func (lo *oakLowering) checkedForm(e *ast.InvocationExpression) (name, result string, ok bool) {
+	ident, isIdent := e.Function.(*ast.Identifier)
+	if !isIdent {
+		return "", "", false
+	}
+	if _, isFunction := lo.functions[ident.Value]; isFunction {
+		return "", "", false
+	}
+	if prim, op, _, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op == "checked" && len(e.Arguments) == 2 {
+		return ident.Value, prim, true
+	}
+	if target, op, source, isConversion := typechecker.ConversionParts(ident.Value); isConversion && op == "checked" && len(e.Arguments) == 1 {
+		if _, _, isInteger := integerBits(target); isInteger {
+			if _, _, isInteger := integerBits(source); isInteger {
+				return ident.Value, target, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// integerBits is the width and signedness of a fixed-width integer type
+// name of up to 64 bits.
+func integerBits(name string) (bits int, signed bool, ok bool) {
+	if typechecker.IsFloatName(name) || typechecker.IsStorageFloatName(name) || name == "Bool" {
+		return 0, false, false
+	}
+	return contractBits(&ast.Identifier{Value: name})
+}
+
+// checkedResultType is Result[T, Overflow], the instantiation the checker
+// records for a checked form (typechecker.checkArithmeticFunction), under
+// its name: Ok over T, Err over the Overflow union.
+func (lo *oakLowering) checkedResultType(result string) (*oakType, bool) {
+	n, _, known := integerBits(result)
+	if !known {
+		return nil, false
+	}
+	typ, ok := lo.namedType(typechecker.Instantiation{ADT: "Result", Args: []string{result, "Overflow"}}.MangledName())
+	if !ok || typ.kind != oakADT {
+		return nil, false
+	}
+	okVariant, hasOk := typ.variant("Ok")
+	errVariant, hasErr := typ.variant("Err")
+	if !hasOk || !hasErr || okVariant.payload == nil || okVariant.payload.kind != oakScalar || okVariant.payload.width != n ||
+		errVariant.payload == nil || errVariant.payload.kind != oakADT || len(errVariant.payload.variants) == 0 {
+		return nil, false
+	}
+	return typ, true
+}
+
+// checkedValue lowers a checked form (checkedForm) to its
+// Result[T, Overflow]: Err(.Overflow) when the exact result is outside T,
+// otherwise Ok of the result, which is then exact. The overflow tests are
+// the saturating and trapping forms' (arithmeticOutcome) and the checked
+// conversion's (checkedConversion). Under the Err tag the Ok payload holds
+// the wrapped value, which no match reads.
+func (lo *oakLowering) checkedValue(e *ast.InvocationExpression, typ *oakType) (*oakValue, string, bool) {
+	name, result, _ := lo.checkedForm(e)
+	want, ok := lo.checkedResultType(result)
+	if !ok || typ == nil || typ.name != want.name {
+		return nil, fmt.Sprintf("%s without its Result[%s, Overflow]", name, result), false
+	}
+	var value, overflow *term
+	var reason string
+	if prim, _, kind, isArithmetic := typechecker.ArithmeticParts(name); isArithmetic {
+		value, overflow, _, _, _, reason, ok = lo.arithmeticOutcome(name, prim, kind, e.Arguments)
+	} else {
+		target, _, source, _ := typechecker.ConversionParts(name)
+		value, overflow, reason, ok = lo.checkedConversion(name, target, source, e.Arguments[0])
+	}
+	if !ok {
+		return nil, reason, false
+	}
+	okVariant, _ := want.variant("Ok")
+	errVariant, _ := want.variant("Err")
+	out := zeroValue(want)
+	out.fields["tag"].scalar = iteTerm(overflow, constTerm(uint64(errVariant.tag), 32), constTerm(uint64(okVariant.tag), 32))
+	out.fields[okVariant.name] = &oakValue{typ: okVariant.payload, scalar: truncate(value, okVariant.payload.width)}
+	// .Overflow, the union's one variant, as the interpreter builds it.
+	out.fields[errVariant.name].fields["tag"].scalar = constTerm(uint64(errVariant.payload.variants[0].tag), 32)
+	return out, "", true
+}
+
+// checkedConversion lowers the operand of the checked conversion
+// {target}_checked_{source} and returns the operand's low bits at the
+// target's width and whether its value is outside the target's range
+// (evaluator/conversions.go evalCheckedConversion, the C helper). The
+// checker admits the conversion between integer types of one signedness,
+// the target narrower (docs/spec/20-types.md section 11.1); in range, the
+// low bits are the value. The bounds are saturatingConversion's.
+func (lo *oakLowering) checkedConversion(name, target, source string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
+	n, signed, knownTarget := integerBits(target)
+	m, sourceSigned, knownSource := integerBits(source)
+	if !knownTarget || !knownSource || signed != sourceSigned || n >= m {
+		return nil, nil, fmt.Sprintf("call to %s", name), false
+	}
+	v, reason, ok := lo.lower(operand, m)
+	if !ok {
+		return nil, nil, reason, false
+	}
+	v = truncate(v, m)
+	var outside *term
+	if signed {
+		most := extendTerm(constTerm(mask(n-1), n), n, m, true)
+		least := extendTerm(constTerm(uint64(1)<<uint(n-1), n), n, m, true)
+		outside = binaryTerm("or", truncate(cmpTerm("gt", v, most), 1), truncate(cmpTerm("lt", v, least), 1))
+	} else {
+		outside = cmpTerm("hi", v, constTerm(mask(n), m))
+	}
+	return truncate(v, n), outside, "", true
 }
 
 // aggregateOperandType is the record, array, or sum type an equality's

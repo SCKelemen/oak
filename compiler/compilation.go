@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SCKelemen/oak/target"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -231,6 +232,43 @@ func (comp Compilation) LinkInputs() ([]LinkInput, error) {
 		return nil, nil
 	}
 	return tree.Modules.Links, nil
+}
+
+// BuildInputs resolves the compilation's native link inputs together with
+// every source file, manifest, package directory, and module-cache entry
+// consulted while loading it.
+func (comp Compilation) BuildInputs() (BuildInputs, error) {
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		return BuildInputs{}, err
+	}
+	if tree.Modules != nil {
+		return BuildInputs{
+			Files:         append([]string(nil), tree.Modules.SourceFiles...),
+			Dirs:          append([]SourceDirInput(nil), tree.Modules.SourceDirs...),
+			AbsentFiles:   append([]string(nil), tree.Modules.AbsentFiles...),
+			NoSourceDirs:  append([]string(nil), tree.Modules.NoSourceDirs...),
+			CachedModules: append([]CachedModuleInput(nil), tree.Modules.CachedModules...),
+			Links:         append([]LinkInput(nil), tree.Modules.Links...),
+			RootPackage:   tree.Modules.RootPackage,
+			RootModule:    tree.Modules.RootModule,
+		}, nil
+	}
+	var out BuildInputs
+	if comp.source.Path != "" {
+		if abs, err := filepath.Abs(comp.source.Path); err == nil {
+			out.Files = append(out.Files, abs)
+		}
+	}
+	for _, unit := range comp.options.AsmUnits {
+		if unit.Path != "" {
+			if abs, err := filepath.Abs(unit.Path); err == nil {
+				out.Files = append(out.Files, abs)
+			}
+		}
+	}
+	sort.Strings(out.Files)
+	return out, nil
 }
 
 // SyntaxTree is a parsed Oak source file.
@@ -756,6 +794,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			tree.Root, tc = sourceCheck.unchanged.Tree.Root, sourceCheck.unchanged.TypeChecker
 		} else {
 			tc = newTypeChecker()
+			watchInlineSeams(tc, sourceCheck.seams)
 			checkTypes(tc, tree.Root)
 			// An unbound name that an imported package exports is restated with
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
@@ -769,6 +808,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				// to report (compiler/entry_point.go).
 				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
+			// The expanded program is typed: every inlined call still has
+			// its two typed boundaries, or the compiler stops here
+			// (compiler/inline_validation.go).
+			checkInlineSeams(tc, sourceCheck.seams)
 		}
 		// A build that links an executable needs an entry point its entry
 		// code can serve; reported here, before any backend runs
@@ -1483,6 +1526,18 @@ func (comp Compilation) EmitHeader() Stage[string] {
 	})
 }
 
+// Both package builds and the single-source standard-library extraction
+// carry the notices of the math routines they translate.
+func (comp Compilation) leanOptions(tree *SyntaxTree) lean.Options {
+	options := lean.Options{BitFloats: comp.options.LeanFloats == "bits"}
+	notice, _, found := strings.Cut(stdlib.Packages["math"], "\n\n")
+	importedMath := tree.Modules != nil && tree.Modules.StandardLibrary["math"]
+	if found && (importedMath || strings.Contains(tree.Source.Text, notice)) {
+		options.SourceNotice = notice
+	}
+	return options
+}
+
 // EmitLeanRoots extracts the named declarations and everything they reach
 // (callees, the types they mention) into Lean 4 definitions under the given
 // namespace (docs/spec/95-extraction.md section 4). The standard-library
@@ -1494,7 +1549,7 @@ func (comp Compilation) EmitLeanRoots(namespace string, roots []string) Stage[st
 		for _, root := range roots {
 			names[root] = true
 		}
-		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, lean.Options{BitFloats: comp.options.LeanFloats == "bits"})
+		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, comp.leanOptions(model.Tree))
 	})
 }
 
@@ -1532,7 +1587,7 @@ func (comp Compilation) EmitLean(namespace string) Stage[string] {
 		} else {
 			names = nil
 		}
-		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, lean.Options{BitFloats: comp.options.LeanFloats == "bits"})
+		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, comp.leanOptions(model.Tree))
 	})
 }
 

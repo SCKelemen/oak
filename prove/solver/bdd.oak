@@ -192,18 +192,18 @@ paused: (l: Layout, mem: [*]u32): Bool = mem[l.state_at + STATE_PAUSED] != u32(0
 
 // A quantum counts explicit BDD stack transitions, not completed terms.
 // The bounded bit-vector scaffold is reconstructed from its result tape.
-work_tick: (l: Layout, mem: [*]u32): Bool {
+work_tick: (state_at: u32, mem: [*]u32): Bool {
   available: Bool = true
-  mem[l.state_at + STATE_SCHEDULED] != u32(0) ? {
-    fuel: u32 = mem[l.state_at + STATE_FUEL]
+  mem[state_at + STATE_SCHEDULED] != u32(0) ? {
+    fuel: u32 = mem[state_at + STATE_FUEL]
     available = fuel > u32(0)
-    available ? { mem[l.state_at + STATE_FUEL] = fuel - u32(1) } | {
-      mem[l.state_at + STATE_PAUSED] = u32(1)
+    available ? { mem[state_at + STATE_FUEL] = fuel - u32(1) } | {
+      mem[state_at + STATE_PAUSED] = u32(1)
     }
   } | { }
   cancel_tick() ? {
     available = false
-    mem[l.state_at + STATE_PAUSED] = u32(1)
+    mem[state_at + STATE_PAUSED] = u32(1)
   } | { }
   available
 }
@@ -484,7 +484,7 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
   } | {
   push_frame(l, mem, u32(0), op, x0, y0)
   }
-  while sp > u32(0) && work_tick(l, mem) {
+  while sp > u32(0) && work_tick(l.state_at, mem) {
     exceeded_now: Bool = mem[l.state_at + STATE_EXCEEDED] != u32(0)
     f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
     phase: u32 = mem[f + u32(3)]
@@ -596,7 +596,7 @@ diagram_ite: (l: Layout, mem: [*]u32, c0: u32, t0: u32, e0: u32): u32 {
   } | {
   ite_push(l, mem, u32(0), c0, t0, e0)
   }
-  while sp > u32(0) && work_tick(l, mem) {
+  while sp > u32(0) && work_tick(l.state_at, mem) {
     exceeded(l, mem) ? { sp = u32(0)
       result = BDD_FALSE } | {
       f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
@@ -708,7 +708,7 @@ restrict_run: (l: Layout, mem: [*]u32, e0: u32, v: u32, value: u32): u32 {
   mem[l.stack_at] = e0
   mem[l.stack_at + u32(1)] = u32(0)
   }
-  while sp > u32(0) && work_tick(l, mem) {
+  while sp > u32(0) && work_tick(l.state_at, mem) {
     f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
     e: u32 = mem[f]
     phase: u32 = mem[f + u32(1)]
@@ -1078,6 +1078,16 @@ condition: (l: Layout, mem: [*]u32, code: u32, left: Bits, right: Bits, w: u32):
   kind == u32(0) && bare < u32(2) ? { bit_equality(l, mem, bare, left, right, w) } | { flag_condition(l, mem, kind, bare, left, right, w) }
 }
 
+// The highest lane with distinct literal edges, plus one. Identical lanes
+// above it contribute true to clause-mode equality without touching the arena.
+cnf_equality_width: (left: Bits, right: Bits, w: u32): u32 {
+  i: u32 = w
+  while i > u32(0) && left.at[i - u32(1)] == right.at[i - u32(1)] {
+    i = i - u32(1)
+  }
+  i
+}
+
 // bit_equality is a comparison's eq or ne bit by bit, as asm/blast.go's
 // condition builds it: the difference's zero test built the subtractor's
 // borrow chain, quadratic in the width, where the conjunction of the bits'
@@ -1086,7 +1096,9 @@ condition: (l: Layout, mem: [*]u32, code: u32, left: Bits, right: Bits, w: u32):
 // same construction and requires the same node count.
 bit_equality: (l: Layout, mem: [*]u32, bare: u32, left: Bits, right: Bits, w: u32): u32 {
   eq: u32 = BDD_TRUE
-  i: u32 = w
+  // On a pre-existing budget failure the first complete-scan step sets stop
+  // and returns before the final NE complement. Diagram mode charges its own work.
+  i: u32 = mem[l.state_at + STATE_MODE] == u32(1) && !exceeded(l, mem) ? { cnf_equality_width(left, right, w) } | { w }
   stop: Bool = false
   while i > u32(0) && !stop {
     i = i - u32(1)

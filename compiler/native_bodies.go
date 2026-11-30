@@ -1053,6 +1053,65 @@ func ProofConstantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[st
 	return constantGlobalsUnder(root, tc, &object.NaNs{})
 }
 
+// ProofSpecializations is every generic type instantiation the checker
+// recorded (Option[u32], Result[u32, Overflow], Pair[u8]) as a monomorphic
+// declaration under its mangled name: the declarations the native backend
+// and the verifier lower (specializedInstantiationDeclarations), handed to
+// the theorem decider so a local, a callee's result, or a match scrutinee
+// of an instantiated type is an aggregate of leaves like a declared one
+// (docs/spec/30-adts-patterns.md section 1a).
+func ProofSpecializations(root *ast.Program, tc *typechecker.TypeChecker) []*ast.ADTType {
+	if root == nil || tc == nil {
+		return nil
+	}
+	templates := map[string]*ast.ADTType{}
+	for _, statement := range root.Statements {
+		declaration, isADT := statement.(*ast.ADTType)
+		if isADT && declaration.Name != nil && len(declaration.TypeParams) > 0 {
+			templates[declaration.Name.Value] = declaration
+		}
+	}
+	return specializedInstantiationDeclarations(tc, templates)
+}
+
+// ProofConstantTables is the program's constant tables of fixed-width
+// integers (nativeGlobalArrays: top-level arrays with literal initializers
+// that no statement writes), each with its elements' width, signedness,
+// and bit patterns, the bytes the native backend's read-only data holds:
+// the theorem decider reads a lookup into one by value
+// (docs/spec/125-verification.md section 3).
+func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
+	tables, data := nativeGlobalArrays(root)
+	bytesOf := make(map[string][]byte, len(data))
+	for _, symbol := range data {
+		bytesOf[symbol.Name] = symbol.Bytes
+	}
+	out := map[string]asm.ConstantTable{}
+	for name, table := range tables {
+		var signed bool
+		switch table.Elem {
+		case "u8", "u16", "u32", "u64":
+		case "i8", "i16", "i32", "i64":
+			signed = true
+		default:
+			continue // a float or Bool table stays out
+		}
+		size := table.ElemSize()
+		bytes := bytesOf[table.Symbol]
+		if int64(len(bytes)) != table.Length*size {
+			continue
+		}
+		values := make([]uint64, table.Length)
+		for i := range values {
+			for b := int64(0); b < size; b++ {
+				values[i] |= uint64(bytes[int64(i)*size+b]) << (8 * uint(b))
+			}
+		}
+		out[name] = asm.ConstantTable{Width: int(size * 8), Signed: signed, Values: values}
+	}
+	return out
+}
+
 func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]asm.Constant {
 	return constantGlobalsUnder(root, tc, nil)
 }

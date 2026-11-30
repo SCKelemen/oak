@@ -108,7 +108,8 @@ var leanStdlibPackages = []struct {
 	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes", "stream"},
 		// The buffer state transitions extract directly. Compiled tests exercise
 		// the generic storage and I/O callbacks.
-		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail",
+		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail", "refill",
+			"poll_until", "next_until", "buffered", "poll_peek", "peek", "take", "discard", "read_full",
 			"write", "flush", "pending_bytes", "stage", "acknowledge"}},
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
@@ -308,7 +309,7 @@ check_orders: (items: []Ordering, bounds: SortRange): RangeCheck = check_equal_r
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
 var leanDepRenames = map[string]map[string][]string{
 	"crdt":           {"bytes": {"order"}},
-	"bufio":          {"stream": {"advance", "write"}},
+	"bufio":          {"stream": {"advance", "read_full", "write"}},
 	"testing/iotest": {"stream": {"read", "write"}},
 }
 
@@ -473,6 +474,29 @@ func TestLeanStdlibExtract(t *testing.T) {
 			}
 			if string(committed) != extracted {
 				t.Fatalf("%s is out of date with the library sources; rerun with OAK_LEAN_EXTRACT_UPDATE=1", target)
+			}
+		})
+	}
+}
+
+func TestLeanImportedMathNotices(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		math         bool
+	}{
+		{"math", "package main\nimport(\"math\")\npub value: (x: f64): f64 = math.exp(x)\n", true},
+		{"local", "package main\npub value: (x: f64): f64 = x\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": tc.source})
+			out, err := New().WithPackageDir(dir).EmitLean("Oak.TestMathNotice").Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, credit := range []string{"1993 by Sun Microsystems", "2005-2020 Rich Felker"} {
+				if present := strings.Contains(out, credit); present != tc.math {
+					t.Errorf("math attribution %q present = %t, want %t", credit, present, tc.math)
+				}
 			}
 		})
 	}

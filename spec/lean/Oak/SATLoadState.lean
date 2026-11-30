@@ -70,7 +70,7 @@ theorem LoaderState.admitted {l m n id fuel added out} (s : LoaderState l m)
 literal scratch, including when inactive slots contain arbitrary data. -/
 private theorem watchReaderFrame {l a out c k fuel} (p : Layout l a) (r : WatchRebuild.Ready l a)
     (live : c.toNat < ActiveDB.count l a) (wide : 2 ≤ ActiveDB.width l a c) (side : k≤1)
-    (run : sat_watch l a c k fuel = some ((),out)) (key : Region) (kind : key=.scratch ∨ key=.seen)
+    (run : sat_watch l a c k fuel = some ((),out)) (key : Region) (kind : key=.scratch ∨ key=.seen ∨ key=.signed)
     (i : Nat) (hi : i < cap l key) :
     get l out key i = get l a key i := by
   let node := 2*c+k
@@ -90,10 +90,10 @@ private theorem watchReaderFrame {l a out c k fuel} (p : Layout l a) (r : WatchR
   have neq (reg : Region) (j : UInt32) (hj : j.toNat < cap l reg) (other : reg ≠ key) :
       (base l reg+j).toNat ≠ addr l key i := by
     rw [address p reg hj]; exact p.apart _ _ _ _ other hj hi
-  have nb := neq .blockers node hnode (by rcases kind with rfl | rfl <;> decide)
-  have nh := neq .heads lit hl (by rcases kind with rfl | rfl <;> decide)
-  have nl := neq .links node hnode (by rcases kind with rfl | rfl <;> decide)
-  have nc := neq .cursors c hrow (by rcases kind with rfl | rfl <;> decide)
+  have nb := neq .blockers node hnode (by rcases kind with rfl | rfl | rfl <;> decide)
+  have nh := neq .heads lit hl (by rcases kind with rfl | rfl | rfl <;> decide)
+  have nl := neq .links node hnode (by rcases kind with rfl | rfl | rfl <;> decide)
+  have nc := neq .cursors c hrow (by rcases kind with rfl | rfl | rfl <;> decide)
   simp only [base] at nb nh nl nc
   change out.getD (addr l key i) 0 = _
   rw [rep,Backtrack.readAway _ nb,
@@ -164,7 +164,7 @@ private theorem observedRow {l a out} {c n added : UInt32} {fuel} (p : Layout l 
         pure (c,endMem)
       else pure (c,a)) = some (added,out)) :
     added=c ∧ WatchRebuild.Rows l (c+1) c a out ∧
-      ∀ key : Region, key=.scratch ∨ key=.seen → ∀ i, i<cap l key → get l out key i=get l a key i := by
+      ∀ key : Region, key=.scratch ∨ key=.seen ∨ key=.signed → ∀ i, i<cap l key → get l out key i=get l a key i := by
   have cap := l.clause_cap.toNat_lt
   have inc : (c+1).toNat=c.toNat+1 := Backtrack.addAddr c 1 (by change c.toNat+1<2^32; omega)
   have next : c<c+1 := UInt32.lt_iff_toNat_lt.mpr (by omega)
@@ -263,6 +263,10 @@ private theorem LoaderState.insert_result {l m n id fuel added out} (s : LoaderS
     · exact (fr.read _ (.inl (by change l.trail_at.toNat+i < _; omega))).trans (prior .trail (by simp) i hi)
     · exact (fr.read _ (.inl (by change l.reason_at.toNat+i < _; omega))).trans (prior .reason (by simp) i hi)
     · exact (fr.read _ (.inl (by change l.assign_at.toNat+i < _; omega))).trans (prior .assign (by simp) i hi)
+  have signed := signed_frame s.layout s.world.signed (stable .assign (by simp)) (fun i hi => by
+    have after := stays .signed (Or.inr (Or.inr rfl)) i hi
+    have before := rd .signed i hi
+    exact after.trans (by simpa [wordAt,headerWord] using before))
   have count := hdr.count_eq.trans h.count
   have trLen : trailCount l out=trailCount l m := by
     change get l out .state 3 = _
@@ -275,7 +279,7 @@ private theorem LoaderState.insert_result {l m n id fuel added out} (s : LoaderS
     simp [wordAt]
   have usedNat : (used l out).toNat=u.toNat+n.toNat := by
     rw [endUsed,Backtrack.addAddr _ _ (by have := l.store_cap.toNat_lt; omega)]
-  refine ⟨⟨⟨lay.of_size fr.size,allSize.symm ▸ s.world.storage,coherent,inOut,complete.lists,complete.cache,?_⟩,
+  refine ⟨⟨⟨lay.of_size fr.size,allSize.symm ▸ s.world.storage,coherent,⟨inOut,complete.lists,complete.cache,?_⟩,signed⟩,
     layoutOut,?_,usedNat ▸ space,?_,complete.cursors,?_,(h.ordered s.ordered s.packed).headers hdr⟩,?_,?_⟩
   · intro d hd long
     change 2 ≤ WatchRebuild.cursorAt l out d ∧ (WatchRebuild.cursorAt l out d).toNat < _
@@ -293,7 +297,7 @@ private theorem LoaderState.insert_result {l m n id fuel added out} (s : LoaderS
     · exact stable .assign (by simp)
     · intro v hv
       have same := rd .seen v hv
-      simpa [wordAt,headerWord] using (stays .seen (Or.inr rfl) v hv).trans same
+      simpa [wordAt,headerWord] using (stays .seen (Or.inr (Or.inl rfl)) v hv).trans same
     · intro i hi
       exact (stays .scratch (Or.inl rfl) i (by omega)).trans (prior .scratch (by simp) i (by omega))
 

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Oak Module",
+  "scopeName": "source.oak-mod",
+  "patterns": [
+    { "name": "comment.line.double-slash.oak-mod", "match": "//.*$" },
+    { "name": "keyword.control.directive.oak-mod", "match": "^\\s*(module|oak|version|require|replace|link|framework|profile|admit|steady)\\b" },
+    { "name": "constant.other.digest.oak-mod", "match": "\\bsha256:[0-9a-fA-F]{64}\\b" },
+    { "name": "constant.numeric.version.oak-mod", "match": "\\b[0-9]+\\.[0-9]+\\.[0-9]+\\b" },
+    { "name": "constant.other.code.oak-mod", "match": "\\bOAK-[A-Z][0-9]{4}\\b" },
+    { "name": "markup.underline.link.oak-mod", "match": "https://[^\\s]+" },
+    { "name": "keyword.operator.oak-mod", "match": "=>" }
+  ]
+}
