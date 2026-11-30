@@ -1187,7 +1187,8 @@ func isLowMask(m uint64) bool { return m&(m+1) == 0 }
 // significantBits bounds the position of a term's highest set bit: its
 // width, or less for a masked, compared, or selected value. Terms are
 // DAGs (a value read through a chain of summarized stores shares its
-// subterms many times over), so the walk is memoized per call.
+// subterms many times over). The term caches bounds through 64 bits.
+// Other bounds use a per-call map so shared subterms are visited once.
 func significantBits(t *term) int {
 	return significantBitsMemo(t, map[*term]int{})
 }
@@ -1221,9 +1222,10 @@ func significantBitsMemo(t *term, memo map[*term]int) int {
 			n = min(t.width, max(significantBitsMemo(t.left, memo), significantBitsMemo(t.right, memo)))
 		}
 	}
-	memo[t] = n
 	if n >= 0 && n <= 64 {
 		t.sigBits = uint8(n) + 1
+	} else {
+		memo[t] = n
 	}
 	return n
 }

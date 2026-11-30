@@ -225,7 +225,9 @@ Raw: type = struct {
   nfuncs: u32,
   theorem: u32,
   protos_at: u32,
-  nprotos: u32
+  nprotos: u32,
+  globals: u32,
+  nglobals: u32
 }
 
 raw_layout: (rx: []u32): Raw {
@@ -247,6 +249,10 @@ raw_layout: (rx: []u32): Raw {
   // The protocols section follows the lists (tree.oak px_write_table).
   protos_at: u32 = lists_at + rx[u32(4)]
   nprotos: u32 = rx[u32(12)]
+  // The top-level statements past the functions, types and protocols, the
+  // global declarations among them: a list (tree.oak PS_GLOBALS).
+  globals: u32 = rx[u32(13)]
+  nglobals: u32 = rx[u32(14)]
   Raw {
     strings_at: strings_at,
     pool_at: pool_at,
@@ -264,7 +270,9 @@ raw_layout: (rx: []u32): Raw {
     nfuncs: nfuncs,
     theorem: theorem_fn,
     protos_at: protos_at,
-    nprotos: nprotos
+    nprotos: nprotos,
+    globals: globals,
+    nglobals: nglobals
   }
 }
 
@@ -1622,6 +1630,93 @@ step_literal_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: 
   }
 }
 
+// raw_written reports whether a statement may write the named global: the
+// target of an assignment, the root of an element assignment, or the
+// operand of a borrow `&name`. The Go serializer reads only the constants
+// no statement assigns, index-assigns or borrows
+// (codegen.ConstantScalarGlobals), so this side reads no more.
+raw_written: (rx: []u32, raw: Raw, name: u32): Bool {
+  nnodes: u32 = rx[u32(3)]
+  found: Bool = false
+  n: u32 = 0
+  while n < nnodes && !found {
+    kind: u32 = rn_kind(rx, raw, n)
+    kind == RAW_ASSIGN ? { found = rn_a(rx, raw, n) == name } | {
+    kind == RAW_INDEXASSIGN ? {
+      root: u32 = rn_a(rx, raw, n)
+      while root != NONE && rn_kind(rx, raw, root) == RAW_INDEX {
+        root = rn_a(rx, raw, root)
+      }
+      found = root != NONE && rn_kind(rx, raw, root) == RAW_IDENT && rn_a(rx, raw, root) == name
+    } | {
+    kind == RAW_PREFIX ? {
+      borrowed: u32 = rn_b(rx, raw, n)
+      found = is_name(rs_name(rx, raw, rn_a(rx, raw, n)), u64(0x26), u64(0), u32(1)) && borrowed != NONE &&
+        rn_kind(rx, raw, borrowed) == RAW_IDENT && rn_a(rx, raw, borrowed) == name
+    } | { } } }
+    n = n + u32(1)
+  }
+  found
+}
+
+// raw_constant finds the file's constant of a name: a global declared with
+// an integer type of up to 64 bits (the Go command's constant scalar
+// types: u8 to u64, i8 to i64, byte) or Bool, whose initializer is a
+// literal (an integer, a negated integer, true or false) and which no
+// statement writes; the declaration node, or NONE. A measured or placed
+// declaration does not parse (reason 391), and an untyped one has no type
+// node, so neither is found.
+raw_constant: (rx: []u32, raw: Raw, name: u32): u32 {
+  decl: u32 = NONE
+  i: u32 = 0
+  while i < raw.nglobals && decl == NONE {
+    g: u32 = rl_item(rx, raw, raw.globals, i)
+    (rn_kind(rx, raw, g) == RAW_VARDECL && rn_a(rx, raw, g) == name) ? { decl = g } | { }
+    i = i + u32(1)
+  }
+  ok: Bool = decl != NONE
+  t: u32 = ok ? { rn_b(rx, raw, decl) } | { NONE }
+  value: u32 = ok ? { rn_c(rx, raw, decl) } | { NONE }
+  ok = t != NONE && value != NONE && rt_kind(rx, raw, t) == RAW_TYPE_NAME
+  nm: Name16 = ok ? { rs_name(rx, raw, rt_a(rx, raw, t)) } | { Name16 { lo: u64(0), hi: u64(0), n: u32(0) } }
+  ct: Contract = scalar_name_contract(nm)
+  ok = ok && ct.ok && !is_float_name(nm) && !is_name(nm, u64(0x656E7572), u64(0), u32(4))
+  vk: u32 = ok ? { rn_kind(rx, raw, value) } | { NONE }
+  literal: Bool = ct.width == u32(1) ? { vk == RAW_BOOLLIT } | {
+    vk == RAW_INTLIT || (vk == RAW_PREFIX && ct.signed && is_name(rs_name(rx, raw, rn_a(rx, raw, value)), u64(0x2D), u64(0), u32(1)) &&
+      rn_b(rx, raw, value) != NONE && rn_kind(rx, raw, rn_b(rx, raw, value)) == RAW_INTLIT)
+  }
+  (ok && literal && !raw_written(rx, raw, name)) ? { decl } | { NONE }
+}
+
+// sr_constant serializes a name that is no local or parameter as the
+// file's constant of that name (raw_constant): its literal at the declared
+// type, the nodes `T(v)` writes, a negative value as its two's-complement
+// pattern at the width; a Bool as its literal. The Go serializer reads the
+// same constants alike (asm/syntax.go constant,
+// asm.Declarations.LiteralConstants). Any other name stays outside the
+// subset (reason 101).
+sr_constant: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, name: u32): () {
+  decl: u32 = raw_constant(rx, raw, name)
+  decl == NONE ? { sr_fail(s, w, u32(101)) } | {
+    ct: Contract = scalar_name_contract(rs_name(rx, raw, rt_a(rx, raw, rn_b(rx, raw, decl))))
+    value: u32 = rn_c(rx, raw, decl)
+    ct.width == u32(1) ? {
+      sr_deliver(s, w, sr_emit(s, w, SYN_BOOLLIT, rn_a(rx, raw, value), u32(0), u32(0), u32(0), u32(0), u32(0), sr_bool_type(s, w)))
+    } | {
+      negated: Bool = rn_kind(rx, raw, value) == RAW_PREFIX
+      lit: u32 = negated ? { rn_b(rx, raw, value) } | { value }
+      v: u64 = (u64(rn_vhi(rx, raw, lit)) << u64(32)) | u64(rn_vlo(rx, raw, lit))
+      v = negated ? { u64(0) - v } | { v }
+      v = ct.width < u32(64) ? { v & ((u64(1) << u64(ct.width)) - u64(1)) } | { v }
+      signed: u32 = ct.signed ? { u32(1) } | { u32(0) }
+      node: u32 = sr_emit(s, w, SYN_INTLIT, u32(0), u32(0), u32(0), u32(0), u32_trunc_u64(v), u32_trunc_u64(v >> u64(32)), NONE)
+      typ: u32 = sr_scalar_type(s, w, ct.width, signed, u32(0))
+      sr_deliver(s, w, sr_emit(s, w, SYN_CONV, ct.width, signed, node, u32(0), u32(0), u32(0), typ))
+    }
+  }
+}
+
 step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   node: u32 = w[at + u32(1)]
   phase: u32 = w[at + u32(2)]
@@ -1640,7 +1735,7 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   } | {
   kind == RAW_IDENT ? {
     sym: u32 = sr_find_symbol(s, w, f, rn_a(rx, raw, node))
-    sym == NONE ? { sr_fail(s, w, u32(101)) } | {
+    sym == NONE ? { sr_constant(s, w, rx, raw, rn_a(rx, raw, node)) } | {
       sr_deliver(s, w, sr_emit(s, w, SYN_SYM, sym, u32(0), u32(0), u32(0), u32(0), u32(0), sr_symbol_type(s, w, f, sym)))
     }
   } | {

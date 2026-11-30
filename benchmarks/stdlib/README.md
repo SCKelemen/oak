@@ -17,6 +17,28 @@ scan reaches its limit. On an Apple M5 Max the median over 31 samples was
 93.99 for Go 1.27.3. Run
 `python3 benchmarks/stdlib/run.py --only sort/equal_range_by --samples 31 --output /tmp/ranges.json`.
 
+The two `sort/dedup` workloads copy 100,000 words, compact them in place
+and checksum the retained prefix. On an Apple M5 Max, medians over 31
+samples were 1.35 ns/input for Oak, 1.53 for C and 1.44 for Go on distinct
+words. With groups of eight they were 0.66 for Oak, 0.46 for C and 1.78
+for Go. Go's `slices.CompactFunc` also clears the discarded tail. Run
+`python3 benchmarks/stdlib/run.py --only sort/dedup --samples 31 --output /tmp/dedup.json`.
+
+The stable-sort workloads use 100,000 records with 1,024 possible keys.
+Oak reuses the 34,464-word workspace reported by `sort_stable_scratch_len`,
+saving 62,144 bytes over a half-length array. Go uses `slices.SortStableFunc`.
+The libc `qsort` comparator breaks ties by original position. All three
+time the input copy, sort and checksum of every key and payload. The table
+gives the range of medians from two 31-sample runs on an M5 Max, in
+nanoseconds per input record.
+
+| Input | Oak | Go | libc with position tie-breaker |
+| --- | ---: | ---: | ---: |
+| Random key order | 45.52–64.98 | 183.89–186.49 | 65.8–86.3 |
+| Already ordered | 1.41–1.73 | 3.39–4.08 | 3.8–4.6 |
+
+Run `python3 benchmarks/stdlib/run.py --only sort/stable --samples 31 --output /tmp/stable.json`.
+
 `slices/match_u32` compares a 32-element pattern against 40-element rows at
 nine offsets. Half the rows match, one quarter differ at the first element,
 and one quarter differ at the last. The runner checks the same corpus through
@@ -143,7 +165,9 @@ of Oak's median time to Go's.
 | `url/parse_ipv6` | `url_parse` with IPv6 validation | `net/url.Parse` + `netip.ParseAddr` | — | 65,536 references, one quarter each compressed, IPv4-embedded, expanded, and invalid double compression |
 | `bitset/count` | `bitset.count_ones` | `math/bits.OnesCount8` | — | 1 MiB of bytes with three high padding bits set in the final byte |
 | `bitset/find_set`, `bitset/find_clear` | Repeated `bitset_find_next` | Sum matching positions with `math/bits.TrailingZeros8` | — | 1 MiB with one match per 4 KiB and three matching padding bits outside the logical width |
-| `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
+| `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (pdqsort) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
+| `sort/dedup_unique`, `sort/dedup_groups` | `sort_dedup` on distinct words and `sort_dedup_by` on groups of eight | `slices.Compact` and `slices.CompactFunc` | in-place compaction loop | 100,000 consecutive u32. All backends time the input copy, compaction and checksum of the retained prefix. Go also clears the discarded tail on the grouped workload. |
+| `sort/stable_random`, `sort/stable_sorted` | `sort_stable_by` with reusable scratch | `slices.SortStableFunc` | libc `qsort` with ordinal tie-breaker | 100,000 words with a 10-bit key and the original position in the low bits |
 | `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
 | `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |
 | `cmp/clamp` | `cmp.clamp` over a span | `min(max(x, low), high)` loop | plain C loop | 4,000,000 u32 |

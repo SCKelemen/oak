@@ -47,34 +47,17 @@ const maxNodeBudget = 1 << 29
 // over the node ids (docs/notes/formal-methods-performance-2026-09.md,
 // item 2): flat slices of fixed-width entries, linear probing, a load
 // factor of at most one half, growth by rehashing into twice the capacity.
-// Node ids fit in 32 bits (maxNodeBudget). Go maps keyed by the same
-// triples were the engine's measured cost — the diagrams are built and
-// read through these two tables and almost nothing else. A slot stores
-// its node or result plus one, so that the zero value an allocation
-// already holds marks an empty slot: the tables were filled with a
-// sentinel at every allocation and doubling, a pass over the whole table
-// each time.
-//
-// A unique slot holds the node and its key's hash, not the key: the key
-// (variable, low, high) is the node itself, read from the arena when the
-// hashes agree. Eight bytes a slot instead of sixteen is most of a large
-// diagram's memory, the table having twice as many slots as the arena has
-// nodes; the stored hash keeps probes past other keys, and the rehash at
-// each doubling, out of the arena.
-type uniqueSlot struct {
-	node1 int32 // node id + 1; 0 marks an empty slot
-	hash  uint32
-}
+// A unique slot packs a node id into the low bits and keeps the upper
+// bits of the key's hash. At half load every id fits in the table mask.
+// Node zero is the terminal and never enters the table, so zero is free.
+// A matching fingerprint only selects a candidate: the arena holds the
+// complete key. The operation cache stores its result plus one because
+// zero is a valid result.
 type opEntry struct{ op, a, b, result1 int32 }
 
 // Delay the large first allocation until a diagram inserts a key. Unused
 // variable orders and proofs settled by terminal cases need no tables.
 const bddInitialTableCapacity = 1 << 16
-
-type uniqueTable struct {
-	slots []uniqueSlot
-	count int
-}
 
 type opTable struct {
 	entries []opEntry // result1 == 0 marks an empty slot
@@ -90,52 +73,41 @@ func hashMix(a, b, c uint32) uint32 {
 	return h
 }
 
-// findNode is the node with the key, if the unique table holds one, and
-// the key's hash, which insertNode takes for a node the table lacks.
-func (b *bdd) findNode(variable, low, high int32) (int32, uint32, bool) {
-	hash := hashMix(uint32(variable), uint32(low), uint32(high))
-	slots := b.unique.slots
-	if len(slots) == 0 {
-		return 0, hash, false
+func (n bddNode) hash() uint32 {
+	return hashMix(uint32(n.variable), uint32(n.low), uint32(n.high))
+}
+
+// findNode returns an existing id, or zero and the slot for insertion.
+func (b *bdd) findNode(key bddNode, hash uint32) (int, uint32) {
+	if len(b.unique) == 0 {
+		return 0, 0
 	}
-	mask := uint32(len(slots) - 1)
+	mask := uint32(len(b.unique) - 1)
 	for i := hash & mask; ; i = (i + 1) & mask {
-		slot := slots[i]
-		if slot.node1 == 0 {
-			return 0, hash, false
+		entry := b.unique[i]
+		if entry == 0 {
+			return 0, i
 		}
-		if slot.hash == hash {
-			if n := &b.nodes[slot.node1-1]; n.variable == variable && n.low == low && n.high == high {
-				return slot.node1 - 1, hash, true
-			}
+		id := entry & mask
+		if entry&^mask == hash&^mask && b.nodes[id] == key {
+			return int(id), i
 		}
 	}
 }
 
-// insertNode adds an arena node, with its key's hash, whose key the table
-// does not hold.
-func (b *bdd) insertNode(node int32, hash uint32) {
-	if 2*(b.unique.count+1) > len(b.unique.slots) {
-		old := b.unique.slots
-		b.unique.slots = make([]uniqueSlot, max(bddInitialTableCapacity, 2*len(old)))
-		for _, slot := range old {
-			if slot.node1 != 0 {
-				b.unique.place(slot)
-			}
+// Rebuild from the dense arena in id order. Growing the table changes
+// how many bits of each slot belong to the id.
+func (b *bdd) growUnique() {
+	b.unique = make([]uint32, max(bddInitialTableCapacity, 2*len(b.unique)))
+	mask := uint32(len(b.unique) - 1)
+	for id := 1; id < len(b.nodes); id++ {
+		hash := b.nodes[id].hash()
+		i := hash & mask
+		for b.unique[i] != 0 {
+			i = (i + 1) & mask
 		}
+		b.unique[i] = hash&^mask | uint32(id)
 	}
-	b.unique.place(uniqueSlot{node + 1, hash})
-	b.unique.count++
-}
-
-// place stores a slot at its hash's probe position.
-func (t *uniqueTable) place(slot uniqueSlot) {
-	mask := uint32(len(t.slots) - 1)
-	i := slot.hash & mask
-	for t.slots[i].node1 != 0 {
-		i = (i + 1) & mask
-	}
-	t.slots[i] = slot
 }
 
 // The operation cache is a cache, not a store: past opCacheMaxEntries it
@@ -207,7 +179,7 @@ func (t *opTable) grow() {
 
 type bdd struct {
 	nodes    []bddNode
-	unique   uniqueTable
+	unique   []uint32
 	memo     opTable
 	budget   int
 	exceeded bool
@@ -245,13 +217,20 @@ func (b *bdd) mk(variable, low, high int) int {
 	}
 	flip := high & 1
 	low, high = low^flip, high^flip
-	found, hash, ok := b.findNode(int32(variable), int32(low), int32(high))
-	if ok {
-		return int(found)<<1 ^ flip
+	key := bddNode{variable: int32(variable), low: int32(low), high: int32(high)}
+	hash := key.hash()
+	found, slot := b.findNode(key, hash)
+	if found != 0 {
+		return found<<1 ^ flip
 	}
-	if len(b.nodes) >= b.budget || (b.stop != nil && b.stop.Load()) {
+	id := len(b.nodes)
+	if id >= b.budget || (b.stop != nil && b.stop.Load()) {
 		b.exceeded = true
 		return bddFalse
+	}
+	if 2*id > len(b.unique) {
+		b.growUnique()
+		_, slot = b.findNode(key, hash)
 	}
 	// Grow in larger steps to limit copying. Once the arena reaches 64K
 	// nodes, a half-size step limits spare space in million-node proofs.
@@ -264,10 +243,10 @@ func (b *bdd) mk(variable, low, high int) int {
 		copy(nodes, b.nodes)
 		b.nodes = nodes
 	}
-	b.nodes = append(b.nodes, bddNode{variable: int32(variable), low: int32(low), high: int32(high)})
-	n := len(b.nodes) - 1
-	b.insertNode(int32(n), hash)
-	return n<<1 ^ flip
+	b.nodes = append(b.nodes, key)
+	mask := uint32(len(b.unique) - 1)
+	b.unique[slot] = hash&^mask | uint32(id)
+	return id<<1 ^ flip
 }
 
 // variable returns the edge for a single input variable.

@@ -38,9 +38,11 @@ func TestResolveOrder(t *testing.T) {
 	}
 	rv := target.Target{OS: target.OSLinux, Arch: target.ArchRiscv64}
 	none := envOf(nil)
-	// Explicit OAK_CC wins over everything and is taken as targeting rv.
+	// Explicit OAK_CC wins over everything and is taken as targeting rv. A
+	// Linux target's driver asks for stack probes, this one after
+	// OAK_CFLAGS (stackprobe.go).
 	d, err := Resolve(rv, Options{}, lookupOf("mycc", "zig", "cc"), envOf(map[string]string{"OAK_CC": "mycc", "OAK_CFLAGS": "-march=rv64gc -mabi=lp64d"}))
-	if err != nil || d.Kind != "explicit" || d.Path != "/tools/mycc" || strings.Join(d.Args, " ") != "-march=rv64gc -mabi=lp64d" || !d.Static {
+	if err != nil || d.Kind != "explicit" || d.Path != "/tools/mycc" || strings.Join(d.Args, " ") != "-march=rv64gc -mabi=lp64d -fstack-clash-protection" || !d.Static {
 		t.Fatalf("explicit: %+v %v", d, err)
 	}
 	if _, err := Resolve(rv, Options{}, lookupOf(), envOf(map[string]string{"OAK_CC": "missing"})); err == nil {
@@ -48,7 +50,7 @@ func TestResolveOrder(t *testing.T) {
 	}
 	// zig before clang before gnu.
 	d, err = Resolve(rv, Options{}, lookupOf("cc", "zig", "clang", "riscv64-linux-gnu-gcc"), none)
-	if err != nil || d.Kind != "zig" || strings.Join(d.Args, " ") != "cc --target=riscv64-linux-musl" || !d.Static || d.Object {
+	if err != nil || d.Kind != "zig" || strings.Join(d.Args, " ") != "cc --target=riscv64-linux-musl -fstack-clash-protection" || !d.Static || d.Object {
 		t.Fatalf("zig: %+v %v", d, err)
 	}
 	// clang for a hosted cross target needs a sysroot.
@@ -56,7 +58,7 @@ func TestResolveOrder(t *testing.T) {
 		t.Fatalf("clang without sysroot must yield to gnu: %+v %v", d, err)
 	}
 	d, err = Resolve(rv, Options{}, lookupOf("cc", "clang"), envOf(map[string]string{"OAK_SYSROOT": "/sysroots/rv"}))
-	if err != nil || d.Kind != "clang" || strings.Join(d.Args, " ") != "--target=riscv64-unknown-linux-musl --sysroot=/sysroots/rv" {
+	if err != nil || d.Kind != "clang" || strings.Join(d.Args, " ") != "--target=riscv64-unknown-linux-musl --sysroot=/sysroots/rv -fstack-clash-protection" {
 		t.Fatalf("clang with sysroot: %+v %v", d, err)
 	}
 	// Nothing: a definite refusal naming what to install.

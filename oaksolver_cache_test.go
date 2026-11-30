@@ -55,7 +55,7 @@ func TestOakSolverCacheBuildSettings(t *testing.T) {
 }
 
 func TestOakSolverCacheIntegrity(t *testing.T) {
-	for _, fault := range []string{"unchanged", "modified", "truncated", "missing", "symlink", "not-executable", "missing-manifest", "malformed-manifest", "wrong-key", "path-digest"} {
+	for _, fault := range []string{"unchanged", "modified", "truncated", "missing", "symlink", "not-executable", "missing-manifest", "malformed-manifest", "wrong-key", "path-digest", "unknown-field", "trailing-data"} {
 		t.Run(fault, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "cache")
 			builds := 0
@@ -101,6 +101,14 @@ func TestOakSolverCacheIntegrity(t *testing.T) {
 				check(os.WriteFile(manifest, []byte(strings.Replace(string(data), `"key":"key"`, `"key":"other"`, 1)), 0o600))
 			case "path-digest":
 				check(os.WriteFile(manifest, []byte(`{"key":"key","sha256":"../../outside"}`), 0o600))
+			case "unknown-field":
+				data, err := os.ReadFile(manifest)
+				check(err)
+				check(os.WriteFile(manifest, []byte(strings.Replace(string(data), `}`, `,"extra":true}`, 1)), 0o600))
+			case "trailing-data":
+				data, err := os.ReadFile(manifest)
+				check(err)
+				check(os.WriteFile(manifest, append(data, []byte(" trailing")...), 0o600))
 			}
 			rebuilt, err := oakSolverCachedBinary(dir, "key", build)
 			check(err)

@@ -1,0 +1,357 @@
+{
+  "commit": "2679a3c4ff41046baa07f362108ed209f28739f6",
+  "hardware": {
+    "system": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M5 Max"
+  },
+  "method": "Complete source-to-verdict solver process. One warm-up per law and binary. Four 4-round Williams blocks per law with randomized workers and row order within each block. Each law uses each binary in each position 4 times; every ordered pair of distinct binaries occurs as neighbors 4 times. Law order balanced within pairs. CPU from child wait4; exact retired instructions and cycles from Darwin proc_pid_rusage(RUSAGE_INFO_V4) on zombie before reaping; elapsed surrounding posix_spawn/waitid, excludes Python and checks. All timed stdout matches fresh Go-cross-checked source and LRAT public certificate oracle byte-for-byte; Go crosschecking outside timing. Isolated changes control native worker selection; clang may inline newly hosted workers/callers. Combined effect includes compiler and runtime call-boundary changes.",
+  "staged_from": "prove/solver/*.oak and *.oakasm; use hosted/main.oak as main.oak, oak.mod declares module oak.prove.solver, oak 0.1.0. Use the same staged directory for all four builds.",
+  "compiler_sha256": "1a951ac5001f8f67d13f2e6f9780118be1ff525e726ed86323ea782d5d835f38",
+  "binaries": [
+    {
+      "name": "base11",
+      "sha256": "81c27b2216b89ca1e4734ebaa0593b48505de67d26a311e764242ecc3dfbefd6",
+      "bytes": 813512,
+      "build_command": ["/private/tmp/oak-r16-factors/oak", "build", "--native", "-o", "/private/tmp/oak-r16-factors/base11", "/private/tmp/oak-r16-factors/solver"],
+      "environment": {
+        "OAK_NATIVE_ONLY": "sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume",
+        "OAKCACHE": "off",
+        "OAK_VERIFY_CACHE": "0",
+        "OAKPROOFCACHE": "off",
+        "GOMAXPROCS": "2"
+      },
+      "workers": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 444,
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 1724,
+          "static_bl_opcodes": 2
+        }
+      }
+    },
+    {
+      "name": "plus-mk",
+      "sha256": "e6373dbfc89331738c30197fce3be042473dd4a682ee3664232ea0cd13b0846d",
+      "bytes": 813512,
+      "build_command": ["/private/tmp/oak-r16-factors/oak", "build", "--native", "-o", "/private/tmp/oak-r16-factors/plus-mk", "/private/tmp/oak-r16-factors/solver"],
+      "environment": {
+        "OAK_NATIVE_ONLY": "sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume,mk",
+        "OAKCACHE": "off",
+        "OAK_VERIFY_CACHE": "0",
+        "OAKPROOFCACHE": "off",
+        "GOMAXPROCS": "2"
+      },
+      "workers": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 588,
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 1724,
+          "static_bl_opcodes": 2
+        }
+      }
+    },
+    {
+      "name": "plus-apply",
+      "sha256": "d2de595275d3f0945e2a85d6c8303bfb5ec4253821cb6b7eee8b7d46860e5356",
+      "bytes": 813768,
+      "build_command": ["/private/tmp/oak-r16-factors/oak", "build", "--native", "-o", "/private/tmp/oak-r16-factors/plus-apply", "/private/tmp/oak-r16-factors/solver"],
+      "environment": {
+        "OAK_NATIVE_ONLY": "sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume,bdd_apply",
+        "OAKCACHE": "off",
+        "OAK_VERIFY_CACHE": "0",
+        "OAKPROOFCACHE": "off",
+        "GOMAXPROCS": "2"
+      },
+      "workers": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 444,
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 2096,
+          "static_bl_opcodes": 4
+        }
+      }
+    },
+    {
+      "name": "plus-both",
+      "sha256": "fd9ca5cbb7135b5a1c079a0893b5d2df34ee2dac6a0e49e6d860c529eab929f9",
+      "bytes": 813768,
+      "build_command": ["/private/tmp/oak-r16-factors/oak", "build", "--native", "-o", "/private/tmp/oak-r16-factors/plus-both", "/private/tmp/oak-r16-factors/solver"],
+      "environment": {
+        "OAK_NATIVE_ONLY": "sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume,bdd_apply,mk",
+        "OAKCACHE": "off",
+        "OAK_VERIFY_CACHE": "0",
+        "OAKPROOFCACHE": "off",
+        "GOMAXPROCS": "2"
+      },
+      "workers": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 588,
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 2096,
+          "static_bl_opcodes": 4
+        }
+      }
+    }
+  ],
+  "seed": 581960,
+  "law_order": [
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"],
+    ["is_subtype_sound", "is_subtype_complete"],
+    ["is_subtype_complete", "is_subtype_sound"]
+  ],
+  "metric_columns": ["cpu_us", "elapsed_us", "instructions", "cycles"],
+  "samples_format": ["order_indexes", "base11", "plus-mk", "plus-apply", "plus-both"],
+  "laws": {
+    "is_subtype_complete": {
+      "source_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "source_sha256_method": "spec/oak/lattice.oak with only other theorem declaration lines removed",
+      "public_stdout_sha256": "d92e778aabfa726e1a15ab18ea4e40305430e0274d7daf877471228756420b1d",
+      "public_stdout": "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak\noak prove: 1 decided\noak prove: the Go ladder agrees on 1 of 1 rows\n",
+      "independent_go_bdd": "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks)\noak prove: 1 decided\n",
+      "exact_shell_certificate_checked_by_go": {
+        "additions": 6037,
+        "deletions": 6736,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 92768,
+          "clauses": 6690,
+          "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+          "vars": 2139
+        },
+        "public_step_count": 12773,
+        "record": {
+          "bytes": 614372,
+          "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+        },
+        "truncation_rejected": true
+      },
+      "go_driver_separate_certificate_steps": 12926,
+      "checked_on_all_four_cnf_frame_sha256": "ce726d9e624504057a16eb20532fe7c0b6343fd1e0b3d33dfe4b210273633d17",
+      "all_four_cnf_stdout_sha256": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+      "metrics": {
+        "cpu_us": {
+          "medians": {
+            "base11": 1124490.5,
+            "plus-mk": 1134903.5,
+            "plus-apply": 1332899.5,
+            "plus-both": 1347277.5
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 1.7277,
+            "apply_vs_base": 18.68,
+            "both_vs_base": 21.5165,
+            "interaction": -0.9136
+          }
+        },
+        "elapsed_us": {
+          "medians": {
+            "base11": 1749276.5,
+            "plus-mk": 1754463.5,
+            "plus-apply": 1846523.0,
+            "plus-both": 2029735.5
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 3.3887,
+            "apply_vs_base": 12.7871,
+            "both_vs_base": 15.8235,
+            "interaction": -11.0415
+          }
+        },
+        "instructions": {
+          "medians": {
+            "base11": 7007270575.5,
+            "plus-mk": 7233776078.5,
+            "plus-apply": 8612212071.5,
+            "plus-both": 8835184461.5
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 3.3107,
+            "apply_vs_base": 22.9527,
+            "both_vs_base": 26.0787,
+            "interaction": -0.2127
+          }
+        },
+        "cycles": {
+          "medians": {
+            "base11": 3852875560.0,
+            "plus-mk": 3858961480.0,
+            "plus-apply": 4587133132.5,
+            "plus-both": 4688760512.0
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 0.4501,
+            "apply_vs_base": 19.0296,
+            "both_vs_base": 21.714,
+            "interaction": -1.6295
+          }
+        }
+      },
+      "samples": [
+        [[2, 0, 1, 3], [1036009, 1122076, 6963912368, 3613287465], [1065759, 1218798, 7189443937, 3650188727], [1259368, 1612254, 8572380151, 4482965850], [1280279, 1492230, 8789563920, 4486165781]],
+        [[0, 3, 2, 1], [1062368, 1227480, 6984326108, 3775850415], [1126166, 1612694, 7221571384, 3792173430], [1260141, 1458404, 8590167005, 4490493330], [1212457, 1300873, 8803695622, 4087846532]],
+        [[3, 1, 0, 2], [1096189, 1470129, 6989838658, 3664326807], [1101805, 1668627, 7221136645, 3658573335], [1319187, 1800246, 8628063627, 4610660132], [1351026, 1830431, 8794461692, 4657051855]],
+        [[1, 2, 3, 0], [1099294, 1901896, 6990555239, 3810931551], [1126576, 1405447, 7229964992, 3991526089], [1264942, 1553150, 8595023626, 4391655603], [1293055, 1628019, 8815652306, 4473214457]],
+        [[0, 1, 2, 3], [1189114, 2944816, 7023193465, 3910874389], [1192439, 3025676, 7215810632, 4086282725], [1407948, 3193435, 8632446715, 4841788050], [1316149, 1665384, 8835183107, 4763948329]],
+        [[2, 0, 3, 1], [1099450, 1677231, 7020195391, 3812448192], [1105750, 1486405, 7211439984, 3829105867], [1273322, 1679408, 8610368864, 4516739198], [1402260, 2173491, 8818212628, 4820728641]],
+        [[1, 3, 0, 2], [1141164, 1850336, 7008591326, 4051608803], [1157636, 2831296, 7228817761, 3699334395], [1348795, 2170749, 8609252266, 4551862681], [1427059, 2490021, 8859754303, 4973087434]],
+        [[3, 2, 1, 0], [1202490, 4228935, 7013788325, 3846607943], [1211941, 4040455, 7236643591, 3864113121], [1382944, 2832398, 8608415549, 4694204564], [1379757, 2194203, 8835185816, 4642095409]],
+        [[0, 1, 2, 3], [1183770, 3077219, 7005949825, 3923330927], [1240291, 3934522, 7255361656, 4252917082], [1405654, 3604397, 8614055279, 4609242160], [1450644, 3612757, 8838543036, 4799487781]],
+        [[2, 0, 3, 1], [1044435, 1343588, 6991401792, 3506544231], [1089535, 1397755, 7238646192, 3777943384], [1296813, 1761863, 8602602746, 4565024105], [1311903, 1614651, 8823342564, 4614823890]],
+        [[1, 3, 0, 2], [1135517, 1725404, 7004099702, 4013800236], [1111295, 1595282, 7230908566, 3853809839], [1286638, 1855035, 8607211002, 4522096026], [1341157, 1971165, 8833415664, 4684222410]],
+        [[3, 2, 1, 0], [1071583, 1442047, 7026241442, 3776845134], [1099025, 1447947, 7263482617, 3793659033], [1279840, 1838011, 8618591268, 4499452600], [1338417, 2088306, 8885547457, 4655349410]],
+        [[0, 2, 3, 1], [1163511, 1762283, 7048981003, 4075169452], [1143231, 1840300, 7282466016, 3978560259], [1346612, 1812352, 8646175754, 4821083176], [1343529, 1854904, 8868618918, 4741217302]],
+        [[2, 1, 0, 3], [1186262, 3082358, 7000950752, 4106725369], [1210130, 2329368, 7293330143, 4199922796], [1446735, 2901002, 8691267365, 5137680117], [1429310, 2657691, 8859449764, 4974263119]],
+        [[3, 0, 1, 2], [1113464, 1736270, 7036914836, 3859143177], [1188126, 2211539, 7295280819, 4086035217], [1440573, 2599206, 8672896942, 5180463178], [1367957, 2250149, 8843169333, 4693298614]],
+        [[1, 3, 2, 0], [1258178, 5913574, 7087611396, 4428022404], [1200735, 2102192, 7291261569, 4347220100], [1497892, 4012203, 8742232674, 5225540280], [1428005, 2526462, 8892136201, 5080562991]]
+      ]
+    },
+    "is_subtype_sound": {
+      "source_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "source_sha256_method": "spec/oak/lattice.oak with only other theorem declaration lines removed",
+      "public_stdout_sha256": "e0fb677c64c8b931b185c440b1c431eec8926484108d6cf9c0b2ce56c4e563ef",
+      "public_stdout": "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak\noak prove: 1 decided\noak prove: the Go ladder agrees on 1 of 1 rows\n",
+      "independent_go_bdd": "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks)\noak prove: 1 decided\n",
+      "exact_shell_certificate_checked_by_go": {
+        "additions": 7004,
+        "deletions": 6709,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 91008,
+          "clauses": 6558,
+          "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+          "vars": 2103
+        },
+        "public_step_count": 13713,
+        "record": {
+          "bytes": 764396,
+          "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+        },
+        "truncation_rejected": true
+      },
+      "go_driver_separate_certificate_steps": 13911,
+      "checked_on_all_four_cnf_frame_sha256": "e6599d64a12a2e57836134b81c7ff23e067e3782b019bcd3b5c09e9a7fabfb4e",
+      "all_four_cnf_stdout_sha256": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+      "metrics": {
+        "cpu_us": {
+          "medians": {
+            "base11": 551636.0,
+            "plus-mk": 568913.0,
+            "plus-apply": 682347.0,
+            "plus-both": 686810.0
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 1.1619,
+            "apply_vs_base": 24.1594,
+            "both_vs_base": 27.3685,
+            "interaction": 0.6334
+          }
+        },
+        "elapsed_us": {
+          "medians": {
+            "base11": 756649.5,
+            "plus-mk": 834229.5,
+            "plus-apply": 989769.0,
+            "plus-both": 949423.5
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 0.8751,
+            "apply_vs_base": 31.3699,
+            "both_vs_base": 33.4485,
+            "interaction": 0.9339
+          }
+        },
+        "instructions": {
+          "medians": {
+            "base11": 3657201499.0,
+            "plus-mk": 3778223649.5,
+            "plus-apply": 4671762625.0,
+            "plus-both": 4792957013.5
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 3.2501,
+            "apply_vs_base": 27.7334,
+            "both_vs_base": 30.8684,
+            "interaction": -0.0871
+          }
+        },
+        "cycles": {
+          "medians": {
+            "base11": 1838073237.0,
+            "plus-mk": 1891737874.0,
+            "plus-apply": 2315493602.0,
+            "plus-both": 2306273347.0
+          },
+          "median_paired_percent_against_base": {
+            "mk_vs_base": 1.5921,
+            "apply_vs_base": 24.7507,
+            "both_vs_base": 26.3275,
+            "interaction": 0.3339
+          }
+        }
+      },
+      "samples": [
+        [[1, 0, 3, 2], [517317, 561768, 3637895086, 1834741070], [505442, 544501, 3752815350, 1706442881], [642115, 706710, 4646997054, 2314667962], [682196, 754786, 4768711866, 2551356397]],
+        [[2, 3, 0, 1], [548608, 689586, 3658766004, 1740681625], [570799, 798987, 3761773203, 1873132592], [680816, 904248, 4663805010, 2283872966], [697900, 913963, 4779035076, 2261006160]],
+        [[0, 2, 1, 3], [533384, 668308, 3653909664, 1774594321], [537803, 668202, 3774698064, 1689226379], [671880, 888397, 4671914108, 2235023098], [667014, 830187, 4782125192, 2234169388]],
+        [[3, 1, 2, 0], [500804, 536542, 3652298093, 1650179034], [537021, 636118, 3769055231, 1708592007], [627329, 696450, 4657900705, 2074528453], [711553, 976900, 4785537480, 2398593136]],
+        [[3, 2, 1, 0], [586482, 1330592, 3655636994, 1984806249], [595252, 1214134, 3773693845, 2083642977], [753539, 2063901, 4672052215, 2474831015], [786325, 2804033, 4806299756, 2537796322]],
+        [[0, 1, 2, 3], [559452, 1016639, 3653444682, 1935503821], [600406, 1035512, 3785722583, 2115681374], [697561, 1075290, 4685902656, 2360722350], [657330, 926282, 4794026357, 2179131926]],
+        [[1, 3, 0, 2], [576359, 913316, 3661389054, 1911093374], [572060, 886027, 3782808645, 2019816536], [709769, 1151029, 4671597547, 2504674418], [725062, 1153951, 4781813353, 2485091767]],
+        [[2, 0, 3, 1], [584858, 1367099, 3661777522, 1872682437], [603505, 1712626, 3783787725, 1910343156], [723288, 1930188, 4671611142, 2316319242], [741954, 2252298, 4799870378, 2307752803]],
+        [[1, 2, 3, 0], [530509, 701552, 3646128778, 1803026088], [583458, 1139361, 3761201082, 1913066797], [683878, 1106787, 4664246500, 2222943272], [676527, 972565, 4777855181, 2194718028]],
+        [[3, 1, 0, 2], [526105, 663933, 3651630225, 1749652847], [528139, 679461, 3771065568, 1754561592], [646186, 852888, 4664163460, 2151790963], [651945, 828505, 4777750910, 2200006350]],
+        [[0, 3, 2, 1], [578076, 811747, 3671044070, 2095181891], [516634, 592378, 3768324553, 1739615772], [618716, 720315, 4661645181, 2035233260], [672089, 822224, 4791887670, 2272267503]],
+        [[2, 0, 1, 3], [530294, 658971, 3649666726, 1841405404], [522540, 613304, 3781749235, 1715490629], [633135, 806376, 4683431681, 2139987643], [677091, 846563, 4810624041, 2294396420]],
+        [[0, 1, 3, 2], [523708, 610532, 3670000741, 1765098342], [523704, 621314, 3790133324, 1771857982], [676774, 840595, 4688863921, 2339043732], [679696, 842585, 4802559804, 2309003497]],
+        [[1, 2, 0, 3], [554664, 836366, 3688101992, 1818270608], [582967, 976090, 3801708827, 2012344721], [747017, 1511580, 4711501763, 2666139874], [691424, 1127716, 4820017277, 2304793891]],
+        [[2, 3, 1, 0], [568052, 871793, 3691198175, 1940203510], [567027, 869472, 3804160653, 1957772228], [705490, 1216298, 4707225780, 2421618938], [736239, 1266699, 4823271459, 2547664540]],
+        [[3, 0, 2, 1], [643072, 2776371, 3722527736, 2297350843], [667854, 2090031, 3857341579, 2324301285], [797048, 3654003, 4747203236, 2716212325], [823930, 3147989, 4830930109, 2859358203]]
+      ]
+    }
+  },
+  "stage_file_sha256": {
+    "bdd.oak": "f1ff589b26172d0389dc3e03c79492427db4b1a72d31c67ef030706fc2073c82",
+    "certify.oak": "9e3ae261436a1f3c8207897906ec03b2e9c46c6a77d26fb691050dee024f0ab0",
+    "cnf.oak": "fb473eb0432452571d3ae147a163dadaea0e10ee76c64653d9e2eb8a99af86db",
+    "driver.oak": "805294ad491246e2bdc71449703dc3162669b085533ba79d35103eabd31ad8c9",
+    "explore.oak": "0461b806301cca62876dc1313d678739593f3789c39c854f0c71163a0a7b4a4c",
+    "lean.oak": "7768559b1e1aa4ba845ae052153a14bf52b65b1a1866052fa0d954caf25a3376",
+    "lower.oak": "697cda1dffe956aa6787ad2fa83ee120a553afc09736403bb130b54e3b57835f",
+    "lrat.arm64.oakasm": "fee6183de33e43cff99d8b9e06fe3c47f42937b610050c1f7ce3ea7aa868c544",
+    "lrat.oak": "196acccb8d3e9be6f7f58d1e004d2afe16855711faa255398557a205bef1912f",
+    "lrat.rv64.oakasm": "c77a0364bc6861068772eecf8cc028f81932d18e079de7050905e4b66adbd907",
+    "lrat_entry.oak": "25a403f2e970b659c0afff927a645214ef4b6be0db1e02d207c30fe4805dfe56",
+    "main.oak": "efc9d56f3f2af95a365fd0d8fa1218b141f741e254e33d095a307286479fe734",
+    "model.oak": "e2e0d0154640fafc1a6ba445f92241fff06ac2ca157e4adb345884d96c1355df",
+    "oak.mod": "461775d39cab67c620b8d8f4989cef8afa5ff6a70c526bc7081034f81074ae7b",
+    "protocol.oak": "db4ab32839ad2c18a3e800fa6f666733fb4f63dad8bfaf2aa12b90cc1bbf5023",
+    "sat.oak": "ad6a2f77a4d336ad6c1f5e16e8990d72399440aff38a0ff42f5ea95e6a049f58",
+    "sat_entry.oak": "852fc00721cee479a5452ddede931dc5eefa58879ab3e200680d8ec7c0fd553a",
+    "shell.oak": "ad97c077f563c35617d8e723bf94d1ccabd30b5c99736142fea022311b9b6339",
+    "syntax.oak": "e61c478cdf03f43079ffd025a94db12079663d2bc3da2df40be88f3c6f7e6910",
+    "tree.oak": "49bd5f7dccb41d10dfa4e2643f934b79d05b323144cf0619555823b59b827ba9",
+    "witness.oak": "a9e86868bec2e9d3cb6dd3ae57eafaa32c5e0dbf15232ae7e02da7b075632b65"
+  },
+  "reproduce_cpu": "Run benchmarks/solver/proof_pairs.py BASE CANDIDATE --oak /path/to/oak with any two of the recorded selections, on the pinned source. Its fresh processes time CPU and elapsed. This experiment used four-way randomized placement and Darwin hardware counters."
+}

@@ -375,6 +375,8 @@ pub forward_front: (next: [*]u32, s: u32): u32 {
 }
 
 // forward_insert_after links hook i directly after pos. Two stores.
+// Preconditions: pos is the sentinel or an element of a list; i is in no
+// list or queue.
 pub forward_insert_after: (next: [*]u32, pos: u32, i: u32): () {
   next[i] = next[pos]
   next[pos] = i
@@ -386,6 +388,7 @@ pub forward_push_front: (next: [*]u32, s: u32, i: u32): () {
 // forward_erase_after unlinks and returns the hook after pos in list s, or
 // returns NIL and changes nothing when pos is the last element. The
 // removed hook is reset to unlinked.
+// Precondition: pos is s or an element of list s.
 pub forward_erase_after: (next: [*]u32, s: u32, pos: u32): u32 {
   victim: u32 = next[pos]
   victim == s ? NIL | {
@@ -532,6 +535,7 @@ pub queue_push_back: (q: [*]Queue, next: [*]u32, i: u32): () {
   tail == NIL ? { q[0].head = i } | { next[tail] = i }
   q[0].tail = i
 }
+// queue_push_front prepends hook i. Precondition: i is in no list or queue.
 pub queue_push_front: (q: [*]Queue, next: [*]u32, i: u32): () {
   head: u32 = q[0].head
   next[i] = head

@@ -2,6 +2,7 @@ package asm
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -232,24 +233,15 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		return safe
 	}
 
-	// With borrowed inputs, writes are permitted only to the helper's
-	// own scalar bindings. A whole aggregate assignment may write through
-	// a borrowed owner even when it contains no indexed assignment.
-	privateScalars := map[string]bool{}
-	var assigned []string
-	declare := func(name *ast.Identifier, typ ast.Expression) {
-		if !allowReadOnlyViews || name == nil {
-			return
-		}
-		_, _, scalar := contractBits(typ)
-		old, seen := privateScalars[name.Value]
-		privateScalars[name.Value] = scalar && (!seen || old)
-	}
+	// A local's presence establishes its lexical binding. The bool records
+	// whether a helper reading borrowed input can reassign it privately.
+	locals := map[string]bool{}
 	for _, param := range callee.Parameters {
 		if param == nil || param.Name == nil || param.Variadic {
 			return record(false)
 		}
-		declare(param.Name, param.Type)
+		_, _, scalar := contractBits(param.Type)
+		locals[param.Name.Value] = scalar
 		if isBorrowType(param.Type) {
 			if allowReadOnlyViews && !isWritableSpan(param.Type) {
 				continue
@@ -266,87 +258,171 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		return record(false)
 	}
 
-	safe := true
-	walkASTNodes(callee.Body, func(node ast.Node) {
-		if !safe {
-			return
+	call := func(node *ast.InvocationExpression) bool {
+		if node.ResolvedMethod != "" {
+			return false
 		}
-		switch node := node.(type) {
+		if member, simd := simdMember(node.Function); simd {
+			_, scalar := simdScalarWidth(member)
+			return readOnlyHeaderSIMD(member) || !allowReadOnlyViews && scalar
+		}
+		if _, _, instruction := instructionFunction(node); instruction {
+			return true
+		}
+		if _, _, instruction := binaryInstructionFunction(node); instruction {
+			return true
+		}
+		ident, direct := node.Function.(*ast.Identifier)
+		if !direct {
+			return false
+		}
+		if _, atomic := semir.LookupAtomicBuiltin(ident.Value); atomic {
+			return false
+		}
+		if nested := lo.functions[ident.Value]; nested != nil {
+			return lo.pureCallWithMemo(nested, visiting, allowReadOnlyViews, memo)
+		}
+		return lo.externs[ident.Value] == nil && finiteApplicationBuiltin(ident.Value, node)
+	}
+
+	return record(lo.pureCallBody(callee.Body, locals, allowReadOnlyViews, call))
+}
+
+func (lo *oakLowering) pureCallBody(body ast.Expression, locals map[string]bool, allowReadOnlyViews bool, call func(*ast.InvocationExpression) bool) bool {
+	// The caller may expose only the globals selected by a memory summary.
+	// Absence from lo.globals cannot establish that a free name is pure.
+	// Resolve evaluated names against the callee's own lexical scopes.
+	var pure func(ast.Node, map[string]bool) bool
+	pure = func(node ast.Node, scope map[string]bool) bool {
+		switch n := node.(type) {
+		case nil, *ast.Boolean, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.BreakStatement, *ast.WildcardPattern:
+			return true
 		case *ast.Identifier:
-			if _, mutable := lo.globals[node.Value]; mutable && !lo.declaredTables[node.Value] {
-				safe = false
+			if _, bound := scope[n.Value]; bound {
+				return true
 			}
-		case *ast.WhileStatement:
-			// A helper in a guarded induction header may contribute a value
-			// and traps under the caller's path. Keep nested loop events out
-			// of that replay, including loops reached through another helper.
-			if allowReadOnlyViews && lo.conditionalOperand {
-				safe = false
+			if _, mutable := lo.globals[n.Value]; mutable && !lo.declaredTables[n.Value] {
+				return false
 			}
+			_, constant := lo.constants[n.Value]
+			_, table := lo.constantTables[n.Value]
+			return constant || table || lo.declaredTables[n.Value]
+		case *ast.BlockExpression:
+			return n.Block != nil && pure(n.Block, scope)
+		case *ast.BlockStatement:
+			inner := maps.Clone(scope)
+			for _, stmt := range n.Statements {
+				if !pure(stmt, inner) {
+					return false
+				}
+			}
+			return true
 		case *ast.VariableDeclaration:
-			declare(node.Name, node.Type)
+			if n.Name == nil || !pure(n.Value, scope) {
+				return false
+			}
+			_, _, scalar := contractBits(n.Type)
+			scope[n.Name.Value] = scalar
+			return true
 		case *ast.AssignmentStatement:
-			if allowReadOnlyViews && node.Name != nil {
-				assigned = append(assigned, node.Name.Value)
+			if n.Name == nil {
+				return false
 			}
+			scalar, bound := scope[n.Name.Value]
+			return bound && (!allowReadOnlyViews || scalar) && pure(n.Value, scope)
 		case *ast.IndexAssignmentStatement:
-			if allowReadOnlyViews {
-				safe = false
+			if allowReadOnlyViews || n.Target == nil {
+				return false
 			}
+			_, local := scope[indexRootIdent(n.Target)]
+			return local && pure(n.Target, scope) && pure(n.Value, scope)
+		case *ast.IndexExpression:
+			if n.Dot {
+				_, field := n.Index.(*ast.Identifier)
+				return field && pure(n.Left, scope)
+			}
+			return pure(n.Left, scope) && pure(n.Index, scope)
+		case *ast.SliceExpression:
+			return pure(n.Seq, scope) && pure(n.Low, scope) && pure(n.High, scope)
+		case *ast.PrefixExpression:
+			return pure(n.Right, scope)
+		case *ast.InfixExpression:
+			return pure(n.Left, scope) && pure(n.Right, scope)
+		case *ast.InvocationExpression:
+			if _, local := scope[indexRootIdent(n.Function)]; local || n.CheckedBinding == ast.CallValue || !call(n) {
+				return false
+			}
+			for _, arg := range n.Arguments {
+				if !pure(arg, scope) {
+					return false
+				}
+			}
+			return true
+		case *ast.WhileStatement:
+			return !(allowReadOnlyViews && lo.conditionalOperand) && pure(n.Condition, scope) && n.Body != nil && pure(n.Body, scope)
+		case *ast.IfStatement:
+			return pure(n.Condition, scope) && n.Consequence != nil && pure(n.Consequence, scope) && pure(n.Alternative, scope)
+		case *ast.QuantifierExpression:
+			inner := maps.Clone(scope)
+			for _, binder := range n.Binders {
+				if binder == nil || binder.Name == nil {
+					return false
+				}
+				_, _, scalar := contractBits(binder.Type)
+				inner[binder.Name.Value] = scalar
+			}
+			return n.Body != nil && pure(n.Body, inner)
+		case *ast.MatchExpression:
+			if !pure(n.Scrutinee, scope) {
+				return false
+			}
+			for _, arm := range n.Arms {
+				inner := maps.Clone(scope)
+				if arm == nil || !pure(arm.Pattern, inner) || !pure(arm.Body, inner) {
+					return false
+				}
+			}
+			return true
+		case *ast.BindingPattern:
+			if n.Name == nil {
+				return false
+			}
+			scope[n.Name.Value] = false
+			return true
+		case *ast.VariantPattern:
+			return pure(n.Payload, scope)
+		case *ast.LiteralPattern:
+			return pure(n.Value, scope)
+		case *ast.VariantExpression:
+			return pure(n.Payload, scope)
 		case *ast.RecordLiteral:
-			// The AST walker visits ordered fields. Every evaluated field
-			// must be present in that traversal.
-			if len(node.FieldOrder) != len(node.Fields) {
-				safe = false
+			if len(n.FieldOrder) != len(n.Fields) {
+				return false
 			}
 			seen := map[string]bool{}
-			for _, field := range node.FieldOrder {
-				if value, exists := node.Fields[field.Name]; seen[field.Name] || !exists || value != field.Value {
-					safe = false
+			for _, field := range n.FieldOrder {
+				value, exists := n.Fields[field.Name]
+				if seen[field.Name] || !exists || value != field.Value || !pure(value, scope) {
+					return false
 				}
 				seen[field.Name] = true
 			}
-		case *ast.InvocationExpression:
-			if node.ResolvedMethod != "" {
-				safe = false
-				return
-			}
-			if member, simd := simdMember(node.Function); simd {
-				if allowReadOnlyViews {
-					safe = readOnlyHeaderSIMD(member)
+			return true
+		case *ast.ArrayLiteral:
+			for _, element := range n.Elements {
+				if !pure(element, scope) {
+					return false
 				}
-				return
 			}
-			if _, _, instruction := instructionFunction(node); instruction {
-				return
-			}
-			if _, _, instruction := binaryInstructionFunction(node); instruction {
-				return
-			}
-			ident, direct := node.Function.(*ast.Identifier)
-			if !direct {
-				safe = false
-				return
-			}
-			if _, atomic := semir.LookupAtomicBuiltin(ident.Value); atomic {
-				safe = false
-				return
-			}
-			if nested := lo.functions[ident.Value]; nested != nil {
-				safe = lo.pureCallWithMemo(nested, visiting, allowReadOnlyViews, memo)
-				return
-			}
-			if external := lo.externs[ident.Value]; external != nil || !finiteApplicationBuiltin(ident.Value, node) {
-				safe = false
-			}
+			return true
+		case *ast.ReturnStatement:
+			return pure(n.Value, scope)
+		case *ast.ExpressionStatement:
+			return pure(n.Expression, scope)
 		}
-	})
-	for _, name := range assigned {
-		if !privateScalars[name] {
-			return record(false)
-		}
+		return false
 	}
-	return record(safe)
+	return pure(body, locals)
 }
 
 func readOnlyHeaderSIMD(member string) bool {

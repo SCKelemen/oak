@@ -126,6 +126,21 @@ func TestLoopMemoryRewriteRecomputesIndexBounds(t *testing.T) {
 	}
 }
 
+func TestSignificantBitsMemoWidths(t *testing.T) {
+	guard := paramTerm("guard", 1)
+	narrow := iteTerm(guard, constTerm(0, 32), constTerm(1<<31, 32))
+	memo := map[*term]int{}
+	if n := significantBitsMemo(narrow, memo); n != 32 || len(memo) != 0 {
+		t.Fatalf("32-bit bound = %d, temporary entries = %d", n, len(memo))
+	}
+
+	wide := paramTerm("wide", 128)
+	mixed := iteTerm(guard, wide, constTerm(0, 128))
+	if n := significantBitsMemo(mixed, memo); n != 128 || memo[wide] != 128 || memo[mixed] != 128 {
+		t.Fatalf("wide bound = %d, temporary bounds = %v", n, memo)
+	}
+}
+
 func TestLoopTermBudgetCountsSharedNodesOnce(t *testing.T) {
 	x := paramTerm("x", 32)
 	y := paramTerm("y", 32)

@@ -10,19 +10,20 @@ import("host")
 lower_and_solve: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, table_raw: c.Ptr, work_raw: c.Ptr, built_raw: c.Ptr, whole: []u32, n_syn: u32, budget: u32, slot: u32, index: u32, cases: u32): () {
   sx: []u32 = subslice(whole, u32(0), n_syn)
   dump_syntax(sx, index)
-  witness: [512]u32
+  witness_storage: WitnessWords
+  witness: [*]u32 = span(&witness_storage.words)
   none: [1]u32
   dom: [256]u64
   total: u64 = theorem_domain(sx, u64(cases), span(&dom))
   exhaustive: Bool = total != DOMAIN_INFINITE && !has_loop(sx)
   exhaustive ? {
     slot != u32(0) ? { report(index, STATUS_EXCEEDED, REASON_ORDER, u32(1), view(&none), u32(0)) } | {
-      n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, span(&witness), false)
+      n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, witness, false)
       n < u32(0x80000000) ? {
-        verdict: u32 = enumerate_in_oak(lw, work_raw, built_raw, sx, span(&dom), total, span(&witness))
+        verdict: u32 = enumerate_in_oak(lw, work_raw, built_raw, sx, span(&dom), total, witness)
         (verdict == u32(7) || verdict == u32(4)) ? {
           listed: u32 = witness[u32(0)]
-          bits: []u32 = view(&witness)
+          bits: []u32 = view(witness)
           report_lowered(index, verdict, u32(0), u32(1), subslice(bits, u32(1), listed), listed, ser, ser_raw)
         } | { report(index, verdict, u32_trunc_u64(total), u32(1), view(&none), u32(0)) }
       } | {
@@ -31,17 +32,17 @@ lower_and_solve: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, table_raw: c.P
       }
     }
   } | {
-  n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, span(&witness), true)
+  n: u32 = lower_in_oak(lw, work_raw, built_raw, sx, budget, slot, witness, true)
   n == WITNESSED ? {
     // A witness input refuted the theorem (or fired a trap): reported
     // with the input's set leaf bits, no diagram built.
     verdict: u32 = witness[u32(0)] / u32(65536)
     listed: u32 = witness[u32(0)] % u32(65536)
-    marked: u32 = signed_marks(sx, span(&witness), listed + u32(1))
-    bits: []u32 = view(&witness)
+    marked: u32 = signed_marks(sx, witness, listed + u32(1))
+    bits: []u32 = view(witness)
     report_lowered(index, verdict, u32(0), u32(1), subslice(bits, u32(1), marked - u32(1)), marked - u32(1), ser, ser_raw)
   } | {
-    n < u32(0x80000000) ? { solve_lowered(l, lw, work_raw, table_raw, built_raw, n, index, ser, ser_raw, sx) } | {
+    n < u32(0x80000000) ? { solve_lowered(l, lw, work_raw, table_raw, built_raw, n, index, ser, ser_raw, sx, witness) } | {
       reason: u32 = NONE - n
       report(index, reason == REASON_ORDER ? { STATUS_EXCEEDED } | { STATUS_UNSUPPORTED }, reason, u32(1), view(&none), u32(0))
     }
@@ -193,19 +194,15 @@ cnf_main: (): i32 = cnf_stream(false)
 cnf_text_main: (): i32 = cnf_stream(true)
 
 cnf_stream: (text_proof: Bool): i32 {
-  chunk: c.Ptr = malloc(c.Size(CHUNK))
   reported: Bool = false
-  chunk != c.null() ? {
-    // The four driver words and the eight problem header words are fixed.
-    bytes: [48]u8
-    header: [12]u32
-    read_fully(chunk, span(&bytes), u32(48)) ? {
-      words_of(view(&bytes), span(&header), u32(12))
-      combined: []u32 = view(&header)
-      inner: []u32 = subslice(combined, u32(4), HEADER_WORDS)
-      reported = cnf_read_problem(chunk, header[0], header[1], header[2], header[3], inner, text_proof)
-    }
-    free(chunk)
+  // The four driver words and the eight problem header words are fixed.
+  bytes: [48]u8
+  header: [12]u32
+  read_fully(span(&bytes)) ? {
+    words_of(view(&bytes), span(&header), u32(12))
+    combined: []u32 = view(&header)
+    inner: []u32 = subslice(combined, u32(4), HEADER_WORDS)
+    reported = cnf_read_problem(header[0], header[1], header[2], header[3], inner, text_proof)
   }
   !reported ? {
     line: [12]u8 = [12]u8{115, 32, 85, 78, 75, 78, 79, 87, 78, 32, 55, 10} // "s UNKNOWN 7"
@@ -214,7 +211,7 @@ cnf_stream: (text_proof: Bool): i32 {
   0
 }
 
-cnf_read_problem: (chunk: c.Ptr, words: u32, cap: u32, clause_words: u32, conflicts: u32, header: []u32, text_proof: Bool): Bool {
+cnf_read_problem: (words: u32, cap: u32, clause_words: u32, conflicts: u32, header: []u32, text_proof: Bool): Bool {
   terms: u32 = problem_terms(header)
   size: u64 = u64(HEADER_WORDS) + u64(problem_leaves(header)) * u64(LEAF_WORDS) +
     u64(terms) * u64(TERM_WORDS) + u64(problem_roots(header)) + u64(problem_select_slots(header)) * u64(64)
@@ -230,7 +227,7 @@ cnf_read_problem: (chunk: c.Ptr, words: u32, cap: u32, clause_words: u32, confli
         unsafe {
           problem: Buffer[u32] = c.own[u32](raw, words)
           lrat_fill(span(&problem), header, HEADER_WORDS)
-          read_final_words(chunk, span(&problem), HEADER_WORDS) ? {
+          read_final_words(span(&problem), HEADER_WORDS) ? {
             l: Layout = layout_for_clauses(cap, terms + u32(1), clause_words)
             reported = cnf_run_problem(l, view(&problem), conflicts, text_proof)
           }
@@ -444,51 +441,35 @@ stream_main: (): i32 {
     stream_cancel_enabled = len(value) == u32(1) && value[u32(0)] == u8(51)
   }
   slot: u32 = variant_slot()
-  code: i32 = 3
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  chunk_raw != c.null() ? {
-    header_bytes: [16]u8
-    h: [4]u32
-    header_ok: Bool = read_fully(chunk_raw, span(&header_bytes), u32(16))
-    code = i32(2)
-    header_ok ? {
-      words_of(view(&header_bytes), span(&h), u32(4))
-      stream_header_valid(view(&h)) ? {
-        total: u32 = h[u32(3)]
-        bytes_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-        words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-        code = i32(3)
-        bytes_raw != c.null() && words_raw != c.null() ? {
-          unsafe {
-            problem_bytes: Buffer[u8] = c.own[u8](bytes_raw, total * u32(4))
-            stream: Buffer[u32] = c.own[u32](words_raw, total)
-            words_ok: Bool = read_fully(chunk_raw, span(&problem_bytes), total * u32(4))
-            words_ok = words_ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
-            code = i32(2)
-            words_ok ? {
-              words_of(view(&problem_bytes), span(&stream), total)
-              data: []u32 = view(&stream)
-              rows_at: u32 = stream_theorems_offset(data, h[u32(0)], h[u32(1)])
-              rows_at != NONE ? {
-                has_files: Bool = data[u32(1)] != u32(0)
-                code = has_files && slot < u32(3) ? {
-                  stream_solve_source(data, h[u32(0)], h[u32(1)], h[u32(2)], slot)
-                } | {
-                  variant: u32 = has_files ? { slot - u32(3) } | { slot }
-                  stream_solve_serialized(data, h[u32(0)], h[u32(1)], h[u32(2)], rows_at, variant)
-                }
-              } | { }
+  code: i32 = 2
+  header_bytes: [16]u8
+  h: [4]u32
+  read_fully(span(&header_bytes)) ? {
+    words_of(view(&header_bytes), span(&h), u32(4))
+    stream_header_valid(view(&h)) ? {
+      total: u32 = h[u32(3)]
+      words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
+      words_raw == c.null() ? { code = i32(3) } | {
+        unsafe {
+          stream: Buffer[u32] = c.own[u32](words_raw, total)
+          read_final_words(span(&stream), u32(0)) ? {
+            data: []u32 = view(&stream)
+            rows_at: u32 = stream_theorems_offset(data, h[u32(0)], h[u32(1)])
+            rows_at != NONE ? {
+              has_files: Bool = data[u32(1)] != u32(0)
+              code = has_files && slot < u32(3) ? {
+                stream_solve_source(data, h[u32(0)], h[u32(1)], h[u32(2)], slot)
+              } | {
+                variant: u32 = has_files ? { slot - u32(3) } | { slot }
+                stream_solve_serialized(data, h[u32(0)], h[u32(1)], h[u32(2)], rows_at, variant)
+              }
             } | { }
-            released_words: c.Ptr = c.disown(stream)
-            released_bytes: c.Ptr = c.disown(problem_bytes)
           }
-        } | { }
-        free(words_raw)
-        free(bytes_raw)
-      } | { }
-    } | { }
-    free(chunk_raw)
-  } | { }
+          free(c.disown(stream))
+        }
+      }
+    }
+  }
   code
 }
 

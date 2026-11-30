@@ -1,0 +1,218 @@
+package main
+
+import(testing)
+import("sort")
+import("cmp")
+import("testing/laws")
+
+account_order: (a: Entry, b: Entry): Ordering = cmp.compare(a.id.raw, b.id.raw)
+later_account_first: (a: Entry, b: Entry): Ordering = account_order(b, a)
+
+word_order: (a: u32, b: u32): Ordering = cmp.compare(a, b)
+
+// Descending, distinct words force every scheduled merge. Every required
+// scratch slot must be used at least once, even on a partial final pass.
+TestStableWorkspace: (): () {
+  rows: [257]u32
+  scratch: [129]u32
+  marker: u32 = u32(0xffffffff)
+  n: u32 = 0
+  while n <= u32(257) {
+    need: u32 = sort.sort_stable_scratch_len(n)
+    test_check(need <= n / u32(2), u32(120))
+    i: u32 = 0
+    while i < n { rows[i] = n - i; i = i + u32(1) }
+    i = u32(0)
+    while i <= need { scratch[i] = marker; i = i + u32(1) }
+    need > u32(0) ? {
+      short: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[0:n], span(&scratch)[0:need-u32(1)], word_order)
+      test_check(short ? | .Err(e) => e == sort.SortError.ScratchTooSmall | _ => false, u32(121))
+      i = u32(0)
+      while i < n { test_check(rows[i] == n-i, u32(122)); i = i + u32(1) }
+      i = u32(0)
+      while i <= need { test_check(scratch[i] == marker, u32(123)); i = i + u32(1) }
+    }
+    sorted: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[0:n], span(&scratch)[0:need], word_order)
+    test_check(sorted ? | .Ok(k) => k == n | _ => false, u32(124))
+    i = u32(0)
+    while i < n { test_check(rows[i] == i+u32(1), u32(125)); i = i + u32(1) }
+    i = u32(0)
+    while i < need { test_check(scratch[i] != marker, u32(126)); i = i + u32(1) }
+    test_check(scratch[need] == marker, u32(127))
+    n = n + u32(1)
+  }
+}
+
+// The first pair at each merge width has the longest right run at that
+// width. Use wide arithmetic to enumerate them through the top u32 bit.
+check_workspace_length: (n: u32): () {
+  count: u64 = u64(n)
+  width: u64 = 16
+  peak: u64 = 0
+  while width < count {
+    peak = cmp.max(peak, cmp.min(width, count - width))
+    width = width * u64(2)
+  }
+  test_check(u64(sort.sort_stable_scratch_len(n)) == peak, u32(128))
+}
+
+check_stable_batch: (keys: []u8, batch: u32): () {
+  n: u32 = cmp.min(len(keys), u32(96))
+  before: [96]Entry
+  rows: [98]Entry
+  scratch: [34]Entry // 32 reusable records plus a guard on each side
+  guard: Entry = Entry { id: account_id(u32(999)), revision: u32(199) }
+  rows[0] = guard
+  rows[n + u32(1)] = guard
+  used: u32 = 0
+  again: Bool = true
+  while again {
+    end: u32 = used + cmp.min(n - used, batch)
+    while used < end {
+      row: Entry = Entry { id: account_id(u32(keys[used])), revision: used }
+      before[used] = row
+      used = used + u32(1)
+      rows[used] = row
+    }
+    space: u32 = sort.sort_stable_scratch_len(used)
+    scratch[0] = guard
+    scratch[space + u32(1)] = guard
+    r: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[1:used + u32(1)], span(&scratch)[1:space + u32(1)], account_order)
+    test_check(r ? | .Ok(k) => k == used | _ => false, u32(101))
+    test_check(same_entry(scratch[0], guard) && same_entry(scratch[space + u32(1)], guard), u32(102))
+    test_check(sort.sort_is_sorted_by(view(&rows)[1:used + u32(1)], account_order), u32(103))
+    // Every payload is an original position. Within a key those positions must increase.
+    i: u32 = 0
+    while i < used {
+      row: Entry = rows[i + u32(1)]
+      test_check(row.revision < used && same_entry(row, before[row.revision]), u32(104))
+      i > u32(0) ? {
+        prev: Entry = rows[i]
+        test_check(prev.id.raw < row.id.raw || (prev.id.raw == row.id.raw && prev.revision < row.revision), u32(105))
+      }
+      i = i + u32(1)
+    }
+    test_check(same_entry(rows[0], guard) && same_entry(rows[n + u32(1)], guard), u32(106))
+    again = used < n
+  }
+  laws.law_stable_sort_by(view(&before)[0:n], view(&rows)[1:n + u32(1)], account_order, same_entry, u32(107))
+}
+
+// Enumerate every sorted two-key left run of length 16 paired with every
+// sorted right run of lengths 1 through 16. The original positions in
+// check_stable_batch distinguish equal keys from opposite sides of the merge.
+TestStableMergeRuns: (): () {
+  keys: [32]u8
+  left_zeros: u32 = 0
+  while left_zeros <= u32(16) {
+    i: u32 = 0
+    while i < u32(16) {
+      keys[i] = i < left_zeros ? u8(0) | u8(1)
+      i = i + u32(1)
+    }
+    right_size: u32 = 1
+    while right_size <= u32(16) {
+      right_zeros: u32 = 0
+      while right_zeros <= right_size {
+        j: u32 = 0
+        while j < right_size {
+          keys[u32(16) + j] = j < right_zeros ? u8(0) | u8(1)
+          j = j + u32(1)
+        }
+        check_stable_batch(view(&keys)[0:u32(16) + right_size], u32(32))
+        right_zeros = right_zeros + u32(1)
+      }
+      right_size = right_size + u32(1)
+    }
+    left_zeros = left_zeros + u32(1)
+  }
+}
+
+TestStableRecords: (): () {
+  test_check(sort.sort_stable_scratch_len(u32(16)) == u32(0) && sort.sort_stable_scratch_len(u32(17)) == u32(1), u32(114))
+  test_check(sort.sort_stable_scratch_len(u32(0xffffffff)) == u32(0x7fffffff), u32(115))
+  level: u32 = 4
+  while level < u32(32) {
+    power: u32 = u32(1) << level
+    check_workspace_length(power - u32(1))
+    check_workspace_length(power)
+    check_workspace_length(power + u32(1))
+    middle: u32 = power + power / u32(2)
+    check_workspace_length(middle - u32(1))
+    check_workspace_length(middle)
+    check_workspace_length(middle + u32(1))
+    level = level + u32(1)
+  }
+  keys: [65]u8
+  i: u32 = 0
+  while i < u32(65) {
+    keys[i] = u8_trunc_u32((u32(65) - i) % u32(7))
+    i = i + u32(1)
+  }
+  lengths: [11]u32 = [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+  i = u32(0)
+  while i < len(view(&lengths)) {
+    n: u32 = lengths[i]
+    check_stable_batch(view(&keys)[0:n], u32(17))
+    i = i + u32(1)
+  }
+  rows: [33]Entry
+  scratch: [16]Entry
+  original: [33]Entry
+  i = u32(0)
+  while i < u32(33) {
+    original[i] = Entry { id: account_id(u32(keys[i])), revision: i }
+    rows[i] = original[i]
+    i = i + u32(1)
+  }
+  marker: Entry = Entry { id: account_id(u32(1234)), revision: u32(4321) }
+  scratch[0] = marker
+  scratch[14] = marker
+  short: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows), span(&scratch)[0:15], later_account_first)
+  test_check(short ? | .Err(e) => e == sort.SortError.ScratchTooSmall | _ => false, u32(108))
+  i = u32(0)
+  while i < u32(33) {
+    test_check(same_entry(rows[i], original[i]), u32(109))
+    i = i + u32(1)
+  }
+  test_check(same_entry(scratch[0], marker) && same_entry(scratch[14], marker), u32(110))
+  test_check(!sort.sort_is_sorted_by(view(&rows), later_account_first), u32(111))
+  ok: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows), span(&scratch), later_account_first)
+  test_check(ok ? | .Ok(k) => k == u32(33) | _ => false, u32(112))
+  laws.law_stable_sort_by(view(&original), view(&rows), later_account_first, same_entry, u32(113))
+  i = u32(0)
+  while i < u32(16) {
+    scratch[i] = marker
+    i = i + u32(1)
+  }
+  sorted: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows), span(&scratch), later_account_first)
+  test_check(sorted ? | .Ok(k) => k == u32(33) | _ => false, u32(116))
+  i = u32(0)
+  while i < u32(16) {
+    test_check(same_entry(scratch[i], marker), u32(117))
+    i = i + u32(1)
+  }
+  laws.law_stable_sort_by(view(&original), view(&rows), later_account_first, same_entry, u32(118))
+}
+
+PropertyStableRecords: (tape: []u8): () {
+  choices: [1]TestChoices
+  check_workspace_length(test_u32(span(&choices), tape))
+  keys: [96]u8
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(96))
+  groups: u32 = test_range(span(&choices), tape, u32(1), u32(32))
+  i: u32 = 0
+  while i < n {
+    keys[i] = u8_trunc_u32(test_range(span(&choices), tape, u32(0), groups))
+    i = i + u32(1)
+  }
+  check_stable_batch(view(&keys)[0:n], u32(96))
+}
+
+FuzzStableRecords: (data: []u8): () = check_stable_batch(data, u32(96))
+
+SimStableBatches: (data: []u8): () {
+  len(data) > u32(0) ? {
+    check_stable_batch(data[1:len(data)], u32(1) + u32(data[0] & u8(31)))
+  }
+}

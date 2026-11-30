@@ -89,6 +89,11 @@ func lratSourceRegion(t *testing.T, source, begin, end string) string {
 
 func lratEntryBinary(t *testing.T, source string) string {
 	t.Helper()
+	return solverTestBinary(t, source, lratAllocationShim)
+}
+
+func solverTestBinary(t *testing.T, source, shimSource string) string {
+	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler for LRAT entry-point tests")
@@ -99,7 +104,7 @@ func lratEntryBinary(t *testing.T, source string) string {
 	}
 	dir := t.TempDir()
 	cpath, shim, bin := filepath.Join(dir, "entry.c"), filepath.Join(dir, "alloc.c"), filepath.Join(dir, "entry")
-	for path, content := range map[string]string{cpath: generated, shim: lratAllocationShim} {
+	for path, content := range map[string]string{cpath: generated, shim: shimSource} {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -216,9 +221,8 @@ func TestOakLRATAllocatedEntry(t *testing.T) {
 func TestOakLRATRawStreamEntry(t *testing.T) {
 	source := lratAllocationExterns + oakLRATSource +
 		lratSourceRegion(t, oakCertifySource, "lrat_check_record:", "// write_words_file") +
-		lratSourceRegion(t, oakDriverHelpersSource, "copy_chunk:", "solve_one:") +
+		lratSourceRegion(t, oakDriverHelpersSource, "read_fully:", "solve_one:") +
 		oakLRATEntrySource + `
-CHUNK: u32 = 16384
 c_read: (fd: c.Int, buf: c.Ptr, n: c.Size): c.UInt64 = c.extern("lrat_test_read")
 putchar: (ch: c.Int): c.Int = c.extern("putchar")
 write_byte: (ch: u8): () { ignored: c.Int = putchar(c.Int(i32(ch))) }
@@ -269,11 +273,11 @@ main: (): i32 {
 		})
 	}
 	check("valid", 0, data, 0, 1)
-	check("no ninth allocation", 9, data, 0, 1)
-	// A long clause followed by an empty clause. Its length crosses the 1,024-word
+	check("no eighth allocation", 8, data, 0, 1)
+	// A long clause followed by an empty clause. Its length crosses the 16,384-word
 	// decode block and the overall body spans multiple blocks. Short reads split
 	// the byte representation of both counts and literals.
-	const literals = 2501
+	const literals = 32769
 	multi := []uint32{prove.LRATMagic, 257, 2, 2 + literals, 0, 2, literals, 0, literals}
 	for i := 0; i < literals; i++ {
 		multi = append(multi, uint32(i%514))
@@ -281,12 +285,12 @@ main: (): i32 {
 	multi = append(multi, 0)
 	body := encode(multi)
 	check("fragmented multiblock", 0, body, 0, 0)
-	for _, n := range []int{32 + 4096 - 1, 32 + 4096, len(body) - 1} {
+	for _, n := range []int{32 + 65536 - 1, 32 + 65536, len(body) - 1} {
 		check(fmt.Sprintf("fragmented multiblock truncated %d", n), 0, body[:n], 1, 0)
 	}
 	check("fragmented multiblock trailing byte", 0, append(body, 0), 1, 0)
-	// The stream scratch and decoded words precede the six checker allocations.
-	for fail := byte(1); fail <= 8; fail++ {
+	// The decoded words precede the six checker allocations.
+	for fail := byte(1); fail <= 7; fail++ {
 		check(fmt.Sprintf("allocation failure %d", fail), fail, data, 7, 0)
 	}
 	for n := 0; n < len(data); n++ {

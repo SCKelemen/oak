@@ -180,6 +180,9 @@ MAX_TRAPS: u32 = 4096
 MAX_ARGV: u32 = 4096
 MAX_LEAFSTORE: u32 = 262144
 MAX_LEAVES: u32 = 64
+// Four header words, up to 64 set bits and two marks per lowered leaf,
+// and three race statistics: 4 + MAX_LEAVES * 66 + 3 words.
+WitnessWords: type = struct { words: [4231]u32 }
 LOOP_BUDGET: u32 = 4096
 SELECT_SLOTS_OUT: u32 = 16
 // The quantifiers the evaluator may have open at once (nested binders;
@@ -1432,7 +1435,10 @@ contract_of: (lw: Lower, w: [*]u32, sx: []u32, node: u32): Contract {
       ((kind == SYN_CALL || kind == SYN_FLOATCALL) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
       kind == SYN_INSTR ? { own = Contract { width: node_b(sx, n), signed: false, ok: true } } | {
       kind == SYN_LEN ? { own = Contract { width: u32(32), signed: false, ok: true } } | {
-      (kind == SYN_BUILTIN || kind == SYN_QUANT) ? { own = Contract { width: u32(1), signed: false, ok: true } } | {
+      // A Bool literal (`true`, a Bool constant: syntax.oak sr_constant)
+      // is one bit, as in the Go lowering; in a condition it stopped the
+      // lowering (reason 17).
+      (kind == SYN_BUILTIN || kind == SYN_QUANT || kind == SYN_BOOLLIT) ? { own = Contract { width: u32(1), signed: false, ok: true } } | {
       ((kind == SYN_FIELD || kind == SYN_INDEX || kind == SYN_COND || kind == SYN_MATCH || kind == SYN_BLOCK) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
       // A comparison or a Boolean operator inside the expression is a Bool,
       // whatever its operands are (an aggregate equality among them): its
@@ -3626,51 +3632,151 @@ mentioned_leaves: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, leaves: u32): u
   m
 }
 
+// Build a temporary scalar witness graph behind the published problem. A
+// direct-mapped bucket is a candidate only: all eight normalized words must
+// match before reusing a term. A collision simply keeps a separate term.
+// The lowerer's frame and known-bits regions are dead during witness checking.
+witness_graph: (lw: Lower, w: [*]u32, b: [*]u32, dest: u32): Bool {
+  terms: u32 = b[u32(0)]
+  roots: u32 = b[u32(2)]
+  base: u32 = state(lw, w, LS_TERMS_AT)
+  i: u32 = 0
+  while i < u32(8192) {
+    w[lw.frames_at + i] = NONE
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < base {
+    b[dest + i] = b[i]
+    i = i + u32(1)
+  }
+  count: u32 = 0
+  t: u32 = 0
+  while t < terms {
+    src: u32 = base + t * TERM_WORDS
+    at: u32 = dest + base + count * TERM_WORDS
+    kind: u32 = b[src]
+    // Quantifier bodies can revisit earlier terms with changed binder values.
+    // Keep quantifiers, selects and floating operations on the original path.
+    kind > KIND_ITE ? { return false }
+    hash: u32 = 0
+    i = u32(0)
+    while i < TERM_WORDS {
+      v: u32 = b[src + i]
+      is_input_word: Bool = kind >= KIND_BINARY && (i == u32(3) || i == u32(4) || (kind == KIND_ITE && i == u32(5)))
+      (is_input_word && v != NONE) ? {
+        v >= t ? { return false }
+        v = w[lw.known_at + v]
+      } | { }
+      b[at + i] = v
+      hash = (hash ^ v) * u32(16777619)
+      i = i + u32(1)
+    }
+    bucket: u32 = lw.frames_at + ((hash ^ (hash >> u32(16))) % u32(8192))
+    prev: u32 = w[bucket]
+    same: Bool = prev != NONE
+    i = u32(0)
+    while same && i < TERM_WORDS {
+      same = b[at + i] == b[dest + base + prev * TERM_WORDS + i]
+      i = i + u32(1)
+    }
+    same ? { w[lw.known_at + t] = prev } | {
+      w[lw.known_at + t] = count
+      w[bucket] = count
+      count = count + u32(1)
+    }
+    t = t + u32(1)
+  }
+  count == terms ? { return false }
+  b[dest] = count
+  i = u32(0)
+  while i < roots {
+    root: u32 = b[base + terms * TERM_WORDS + i]
+    root >= terms ? { return false }
+    b[dest + base + count * TERM_WORDS + i] = w[lw.known_at + root]
+    i = i + u32(1)
+  }
+  true
+}
+
 // witness_pass evaluates the roots on every witness input: 1 when an input
 // falsifies the claim, 4 when one fires a trap obligation, else 0 (the
 // input's leaf values stay in the snapshot region for the report).
-witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim: u32, leaves: u32): u32 {
+witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim: u32, leaves: u32, used: u32): u32 {
   m: u32 = mentioned_leaves(lw, w, b, nterms, leaves)
   w[lw.path_at] = u32(0x7F4A7C15)
   w[lw.path_at + u32(1)] = u32(0x9E3779B9)
-  total: u32 = witness_count(m)
-  rem: u32 = WITNESS_QUANT_STEP_BUDGET + u32(2)
-  k: u32 = 0
-  verdict: u32 = 0
-  while k < total && verdict == u32(0) {
-    fill_witness(lw, w, b, k, leaves, m)
-    rem = eval_terms_bounded(lw, w, b, nterms, rem)
-    rem >= u32(2) ? {
+  budget: u32 = WITNESS_QUANT_STEP_BUDGET + u32(2)
+  fill_witness(lw, w, b, u32(0), leaves, m)
+  rem: u32 = eval_terms_bounded(lw, w, b, nterms, budget)
+  rem < u32(2) ? { return u32(0) }
+  first: u32 = witness_verdict(lw, w, ntraps, claim)
+  first != u32(0) ? { return first }
+  // An immediate counterexample takes no graph-building work. A quantifier
+  // has already charged the shared budget; its subsequent inputs keep the
+  // interpreter's original rows and remaining budget.
+  (rem == budget && nterms >= u32(1024) && used <= len(b) / u32(2)) ? {
+    witness_graph(lw, w, b, used) ? {
+      terms: u32 = b[used]
+      graph_roots: u32 = used + state(lw, w, LS_TERMS_AT) + terms * TERM_WORDS
       r: u32 = 0
-      while r < ntraps && verdict == u32(0) {
-        verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(4) } | { u32(0) }
+      while r < ntraps {
+        w[lw.traps_at + r] = b[graph_roots + r]
         r = r + u32(1)
       }
-      verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(1) } | { verdict }
-    } | { k = total }
-    k = k + u32(1)
-  }
-  verdict
+      renamed_claim: u32 = b[graph_roots + ntraps]
+      return witness_remaining(lw, w, subslice(b, used, len(b) - used), terms, ntraps, renamed_claim, leaves, m, rem)
+    } | { }
+  } | { }
+  witness_remaining(lw, w, b, nterms, ntraps, claim, leaves, m, rem)
 }
 
-// witness_bits lists the set bits of the witness's leaf values as
-// leaf * 64 + bit into out (word 0 the count).
-witness_bits: (lw: Lower, w: [*]u32, leaves: u32, out: [*]u32): () {
+witness_verdict: (lw: Lower, w: [*]u32, ntraps: u32, claim: u32): u32 {
+  r: u32 = 0
+  while r < ntraps {
+    (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { return u32(4) }
+    r = r + u32(1)
+  }
+  (term_value(lw, w, claim) & u64(1)) != u64(1) ? { u32(1) } | { u32(0) }
+}
+
+witness_remaining: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim: u32, leaves: u32, m: u32, remaining: u32): u32 {
+  total: u32 = witness_count(m)
+  rem: u32 = remaining
+  k: u32 = 1
+  while k < total {
+    fill_witness(lw, w, b, k, leaves, m)
+    rem = eval_terms_bounded(lw, w, b, nterms, rem)
+    rem < u32(2) ? { return u32(0) }
+    verdict: u32 = witness_verdict(lw, w, ntraps, claim)
+    verdict != u32(0) ? { return verdict }
+    k = k + u32(1)
+  }
+  u32(0)
+}
+
+// List all set leaf bits, publishing the count only for a complete witness.
+witness_bits: (lw: Lower, w: [*]u32, leaves: u32, out: [*]u32): Bool {
+  len(out) == u32(0) ? { return false }
+  out[u32(0)] = u32(0)
   count: u32 = 0
   li: u32 = 0
   while li < leaves {
     v: u64 = leaf_value(lw, w, li)
     bit: u32 = 0
-    while bit < u32(64) && count + u32(1) < len(out) {
-      ((v >> u64(bit)) & u64(1)) != u64(0) ? {
-        out[count + u32(1)] = li * u32(64) + bit
+    while v != u64(0) {
+      (v & u64(1)) != u64(0) ? {
+        count + u32(1) == len(out) ? { return false }
         count = count + u32(1)
-      } | { }
+        out[count] = li * u32(64) + bit
+      }
+      v = v >> u64(1)
       bit = bit + u32(1)
     }
     li = li + u32(1)
   }
   out[u32(0)] = count
+  true
 }
 
 // --- the exhaustive rung ---------------------------------------------------

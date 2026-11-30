@@ -1933,16 +1933,94 @@ multi-byte path, the crdt extraction's copy of `varint_decode`, to the
 `varint` package's decoder at offset zero on the bytes from `o` on
 (`varint_decode_shift`) and reuses that module's theorems.
 
-Not proved: that the Oak loops compute the model's functions (the scan,
-fill, size and put loops are related to it by the tests above, not by a
-theorem; the integers they read and write are, above); anything about
-the 64-bit width in the model (the gap that would pass `2^64 - 1`); the round trip and canonicity
-of the LWW-Element-Set, the dot store and the sequence, which have no
-model here; that a decoded state satisfies `*_valid` (tested on every
-accepted decode, compiled and under the fuzz targets); that a decoder
-never traps (tested, and fuzzed; the success paths read `src` and write
-the destination through bounds-checked accesses, so a missed check would
-be a trap, not undefined behavior).
+The dot store is proved over the extraction, end to end
+(`spec/lean/Oak/Stdlib/CrdtCodecEncodeRefinement.lean`,
+`CrdtCodecDecodeRefinement.lean`), for every input whose lengths fit
+`u32`. The bytes are one definition, `encDots es vv cloud`: the header
+(`01 08` and the three counts), the vector and the cloud as little-endian
+words, then each entry as its key difference, its dot's actor and its
+dot's sequence number; `encDots_example` is the example above,
+kernel-checked. `enc_word_eq`, `wordN_canon` and `enc_put_word_spec` are
+the fixed-width words: `enc_word` reads the little-endian word at its
+position, the eight bytes there are the encoding of the word read, and
+`enc_put_word` writes those eight bytes and nothing else.
+`dots_put_spec`: **where the canonical bytes fit, `dots_put` writes
+exactly them from position 0, returns their length, and leaves every
+later byte as it was**; `dots_size_spec`: `dots_size` is that length.
+`dots_encode_spec` is every outcome of `dots_encode`: `Err(.Invalid)` for
+a state `dots_valid` refuses, `Err(.Full)` for a destination shorter than
+the canonical bytes, both with the destination returned as it was,
+otherwise the canonical bytes and their length. On the reading side the
+first two loops of `dots_scan` return what the first two loops of
+`dots_valid` return on the vector and the cloud the encoding holds
+(`scan_loop1_of`, `scan_loop2_of`), `dots_seen` decides the context on
+them (`dots_seen_spec`: the binary search over the encoded cloud), and
+the entry loop accepts exactly when every read succeeds, no key
+difference carries the key past `2^64 - 1`, every actor is one of the
+encoding's, every sequence number is within `1 … 2^48 - 1`, the entries
+increase strictly and every dot is in the encoded context (`scan_loop3`,
+`Scan3`). `dots_scan_spec`: **the scan returns for every input, and what
+it accepts is byte for byte the canonical encoding of the state it
+holds, which is a state `dots_valid` accepts** (`Accepted`).
+`dots_scan_encoded`: **it accepts every canonical encoding of a state
+`dots_valid` accepts**, so a refused input is not one
+(`dots_scan_reject`). `dots_fill_spec`: `dots_fill` stores that state at
+the front of each array and leaves the rest. `dots_decode_spec` is every
+outcome of `dots_decode`, the errors in the order of this section
+(`Invalid`, then `ShapeMismatch`, then `Full`), each returning the three
+arrays as they were. `dots_encode_decode`: **`decode(encode(s)) = s`
+through the two extracted functions**, for every state `dots_valid`
+accepts, a destination that holds its encoding and storage of the same
+replica count that holds the state. `dots_decode_encode`:
+**`encode(decode(b)) = b`** for every accepted `b`. No hypothesis beyond
+the `u32` lengths and the fuel was needed, and no accepted input that is
+not canonical or that decodes to an invalid state exists.
+
+The registers, the three counters and the G-Set are proved over the
+extraction the same way (`CrdtCodecWordsRefinement.lean`,
+`CrdtCodecSetRefinement.lean`), with one byte model each: `encReg`,
+`encLww`, `encWords tag ws` and `encGSet items`. Their encodings are runs
+of integers after the header; `vals_at` and `vals_canon` are the run: one
+that is in place reads as itself, and one that reads is in place as the
+shortest encodings of the values read. For each type: every outcome of
+the encoder (`reg_encode_spec`, `lww_encode_spec`, `words_encode_spec`,
+`gset_encode_spec`: the documented error with the destination as it was,
+or the canonical bytes from position 0 and nothing after them; with
+`words_size_spec`, `gset_size_spec`); **the decoder returns for every
+input and what it accepts is byte for byte the canonical encoding of
+what it holds** (`reg_decode_spec`, `lww_decode_spec`,
+`words_scan_spec`, `gset_scan_spec`; an accepted G-Set is strictly
+increasing, the 64-bit width included: `gapFits` is the check that the
+next element does not pass `2^64 - 1`); it accepts every canonical
+encoding (`reg_decode_encoded`, `lww_decode_encoded`,
+`words_scan_encoded`, `gset_scan_encoded`); every outcome of the array
+decoders (`words_decode_spec`, `gset_decode_spec`, with
+`words_fill_spec`, `gset_fill_spec`); and **`decode(encode(s)) = s`
+through the extracted functions** (`reg_encode_decode`,
+`lww_encode_decode`, `words_encode_decode`, `gset_encode_decode`). The
+three counters are the word vector under their type byte
+(`gcounter_encode_eq`, `gcounter_decode_eq`, `pncounter_decode_eq`,
+`bcounter_decode_eq`), the PN-Counter and the bounded counter behind
+`words_shaped` (`pncounter_encode_eq`, `bcounter_encode_eq`;
+`shaped_gcounter`: every length; `shaped_pncounter`: an even length;
+`words_shaped_total`: it returns for every type and count from fuel
+65538 on).
+
+Not proved: that the Oak loops of the LWW-Element-Set and the sequence
+compute a model's functions (their scan, fill, size and put loops are
+related to this section by the tests above, not by a theorem; the
+integers they read and write are, above), and so their round trip and
+canonicity and that a decoded state of theirs satisfies `*_valid`
+(tested on every accepted decode, compiled and under the fuzz targets);
+that `bcounter_shape` accepts exactly the lengths `n*n + n` (the bounded
+counter's theorems take its verdict as it is); the 64-bit width in the
+hand model of `CrdtCodecLaws.lean` (the extraction theorems above have
+it); that a decoder never traps (tested, and fuzzed; the success paths read
+`src` and write the destination through bounds-checked accesses, so a
+missed check would be a trap, not undefined behavior; the extraction
+models an out-of-range access as a default value, so the dot-store
+theorems place every position read inside `src` but are not a statement
+about traps).
 
 ## 15. Causal delta anti-entropy
 
@@ -2494,17 +2572,84 @@ dot-store lemmas of section 9 and inherit their `bv_decide` axioms
 (`dotSeq_le`, `dot_inj`, `dot_lt_seq`); the loops of `sync_apply` and
 `sync_fits` themselves are proved without them.
 
+Receiving a deltas message
+(`spec/lean/Oak/Stdlib/CrdtSyncDeltasRefinement.lean`), forward, for a
+message that is the encoding of records — `msgOf lo hi rs`, what
+`sync_send` writes. `sync_fits_iff`: on a state whose entries are sorted,
+`sync_fits` answers `true` exactly when the record fits (`Fits`).
+`Run cap s rs k q` is the model of the loop: the records `rs` applied to
+`s` in order, each one that fits by `Applied`, until one does not fit or
+the records end; `k` were applied and the state is `q`. `Run.stopped`:
+when `k` is not all of them, the record numbered `k` does not fit `q`.
+`Run.join`: when a dot names one event — every entry of the state and of
+the records has the key one function gives its dot, and no record lists
+its new entry as removed — `q` denotes the model's join of `s` with the
+deltas of the first `k` records, in order.
+`sync_receive_deltas_msg`: **the receiver's state is one `dots_valid`
+accepts, held without a cloud, with `count` inside the storage; its log
+has the invariant; every dot of the message names an actor of its vector;
+`lo ≤ seen < hi`; and the log has sequence numbers left for the records
+from `seen` on. Then `sync_receive` returns, for every fuel from
+`slen rs + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records from `seen` on**; the `seen - lo` records
+below `seen` are skipped. `Received` is one of two things. When the first
+record from `seen` on does not fit, the answer is `Full` and the state,
+the vector, the slots and the scratch are as given. Otherwise the answer
+is a receipt, not `refused`: `k ≥ 1` records were applied, `seen`
+advanced by `k`, the storage kept its sizes, the state is a `Run` of the
+records from `seen` on, and the log has the invariant with `next` moved
+by at most `k`. `sync_send_receive_deltas` is the same statement for the
+bytes `sync_send` wrote from a log with the invariant, for
+`acked ≤ seen < sent.hi`. `Received.join`: under the conditions of
+`Run.join` the state after is again one `dots_valid` accepts and denotes
+the join of the state before with the deltas of the `k` records applied;
+and when the call stopped early, the record at the `seen` it returns does
+not fit the state it left, so that record is the one sent again. These
+theorems inherit the same three `bv_decide` axioms through
+`sync_apply_spec` and `Applied.refines`; `sync_fits_iff` and the skip loop
+do not.
+
+Five kernel-checked instances bound these statements. The message
+`01 0A 00 02 01 07 00 01 01 08 00 02` (two changes, each a new entry) at a
+store with room for one entry is a success with `seen = 1`
+(`sync_receive_later_full`); at a store with no room it is `Full`
+(`sync_receive_first_full`). Outside the conditions of `Received.join` the
+result is not the join: a record that adds and removes the same entry
+(`03 07 00 01 07 00 01`) at a state that holds it leaves no entry, where
+the join keeps it (`sync_receive_live_dead`); a record that removes
+`(8, dot 1)` at a state holding `(7, dot 1)` keeps the entry, where the
+join drops it (`sync_receive_two_keys`). And `sync_receive` does not check
+the state it is given: at a store that holds `(7, dot 1)` under a vector
+that has not seen dot 1, receiving that entry stores it twice
+(`sync_receive_unchecked_state`).
+
+An accepted deltas message is canonical
+(`spec/lean/Oak/Stdlib/CrdtSyncCanonRefinement.lean`).
+`sync_scan_canonical`: **the bytes of a deltas message `sync_scan`
+accepts are exactly `msgOf lo hi rs`** for the header's interval and the
+`hi - lo` records read from the header's position — the version, the
+type, the shortest encodings of `lo` and `hi`, then each record as its
+head and its entries, and nothing else; the interval is not empty and
+ends within `2^63 - 1`, and every record holds an entry and is one
+`sync_delta_ok` accepts. It follows from `enc_get` accepting only the
+shortest encoding and from the two bounds the scan checks on every item
+(`item_canon`: an actor below `DOT_ACTOR_LIMIT` and a sequence number
+within `DOT_SEQ_MAX` make the item the encoding of the entry it
+denotes). An interval of records therefore has one accepted encoding.
+`scan_records_at`: each record of an accepted message is in place, so
+`sync_fits_iff`, `sync_apply_spec` and `sync_apply_join` hold at every
+record of every accepted message. `sync_receive_deltas_accepted`: **for
+any bytes `sync_scan` accepts as a deltas message, under the receiver
+conditions above, `sync_receive` returns for every fuel from
+`len(src) + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records the message reads as, from `seen` on** —
+nothing is assumed about who wrote the bytes.
+
 Not proved: that `sync_join` computes the model's join (related to this
-section by the differential test, not by a theorem); `sync_apply` on a
-record of an accepted message that is not known to be the canonical
-encoding of the record it reads as, and the converse of `sync_fits_spec`
-(a record that fits is answered `true`); the loop of `sync_receive` over
-the records of a message — that the records applied are joined in order,
-and that `sync_receive` returns on every well-formed input; what
-`sync_send` writes for a counter below the log (the full-state message of `sync_send_state`, and its scan);
-that a successful `sync_receive`
-that stops early has applied exactly the records below the `seen` it
-returns; the protocol — that `seen` and the acknowledgements make the
+section by the differential test, not by a theorem); what
+`sync_send` writes for a counter below the log (the full-state message of
+`sync_send_state`, and its scan), and what `sync_receive_state` makes of
+it; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

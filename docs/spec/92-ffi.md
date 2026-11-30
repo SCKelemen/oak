@@ -667,14 +667,15 @@ foreign memory contract is still recorded as `OAK-B0110`; `forbids` does
 not establish pointer validity or replace the borrow rules below.
 
 ```oak
-device_buffer: (id: u32): c.Ptr = c.extern("rt_buffer_host_ptr")
-device_len: (id: u32): u32 = c.extern("rt_buffer_len")
+device_buffer: (id: c.UInt32): c.Ptr = c.extern("rt_buffer_host_ptr")
+device_len: (id: c.UInt32): c.UInt32 = c.extern("rt_buffer_len")
 
 readback_sum: (id: u32): f32 {
-  p: c.Ptr = device_buffer(id)
+  cid: c.UInt32 = c.UInt32(id)
+  p: c.Ptr = device_buffer(cid)
   total: f32 = 0.0
   unsafe {
-    values: []f32 = c.borrow[f32](p, device_len(id))
+    values: []f32 = c.borrow[f32](p, u32(device_len(cid)))
     i: u32 = 0
     while i < len(values) {
       total = total + values[i]

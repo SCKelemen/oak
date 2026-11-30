@@ -369,6 +369,13 @@ int main(int argc, char **argv) {
 		if drv.Static {
 			flags = append(flags, "-static")
 		}
+	} else {
+		// The host's harness is compiled by --cc, not by a resolved driver,
+		// so it asks for stack probes itself, where Resolve puts them for
+		// every driver it returns (toolchain.StackProbeFlags;
+		// docs/spec/90-backend.md section 2c): a test runs the frames the
+		// built program has.
+		flags = append(toolchain.StackProbeFlags(linkTarget), flags...)
 	}
 	flags = append(flags, cfg.sanitizers().CompileFlags(linkTarget)...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)

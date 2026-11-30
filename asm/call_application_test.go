@@ -187,6 +187,28 @@ func TestCallApplicationEligibilityFailsClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("lexical value bindings", func(t *testing.T) {
+		for _, tc := range []struct {
+			body string
+			pure bool
+		}{
+			{"missing + x", false},
+			{"{ missing = x; x }", false},
+			{"{ acc: u32 = acc + x; acc }", false},
+			{"{ while x > 0 { hidden: u32 = x; break }; hidden }", false},
+			{"{ acc: u32 = x + limit; acc = acc + x; acc }", true},
+		} {
+			fn := parse("f: (x: u32) -> u32 = " + tc.body)
+			lo := newLowering(fn)
+			lo.constants = map[string]Constant{"limit": {Type: "u32", Value: 7}}
+			for _, views := range []bool{false, true} {
+				if got := lo.pureCall(fn, map[string]bool{}, views); got != tc.pure {
+					t.Fatalf("%s: pure (read-only views %t) = %t, want %t", tc.body, views, got, tc.pure)
+				}
+			}
+		}
+	})
+
 	t.Run("declared effect", func(t *testing.T) {
 		fn := parse("effectful: (a: u32) -> u32 = a")
 		fn.Effects = []*ast.EffectName{{Namespace: "Host", Name: "Write"}}
