@@ -82,13 +82,13 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	} {
 		root.AddCommand(cmd)
 	}
-	// build, run, install and prove start other programs (the C compiler,
-	// the program, the solver) and can be abandoned wherever they are: a
-	// signal ends them and everything they started
-	// (docs/spec/115-tooling.md section 1, "Signals"; internal/childproc).
-	// A signal that came before this point has canceled the context, and
-	// the command does not begin.
-	for _, name := range []string{"build", "run", "install", "prove"} {
+	// build, run, install, prove and test start other programs (the C
+	// compiler, the program, the solver, the test program and its workers)
+	// and can be abandoned wherever they are: a signal ends them and
+	// everything they started (docs/spec/115-tooling.md section 1,
+	// "Signals"; internal/childproc). A signal that came before this point
+	// has canceled the context, and the command does not begin.
+	for _, name := range []string{"build", "run", "install", "prove", "test"} {
 		cmd := root.ResolvePath([]string{name})
 		run := cmd.Run
 		cmd.Run = func(ctx *clix.Context) error {
@@ -155,9 +155,11 @@ const exitCodesTopic = `oak exits with one of these statuses:
   130  Interrupted with Ctrl-C (SIGINT).
   143  Terminated by SIGTERM.
 
-On one of these signals oak build, oak run, oak install and oak prove end
-the programs they started (the C compiler, the program, the solver) and
-remove their temporary files before they exit.
+On one of these signals oak build, oak run, oak install, oak prove and oak
+test end the programs they started (the C compiler, the program, the
+solver, the test program and its workers) and remove their temporary files
+before they exit. A replay file that oak test recorded for a failing test,
+and the state of a campaign, are results and stay.
 
 oak run exits with the status of the program it ran. When a signal ended
 the program, that is 128 plus the signal's number (133 for SIGTRAP, a

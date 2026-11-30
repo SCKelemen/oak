@@ -86,9 +86,10 @@ asks to keep stays).
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
-**Signals.** `oak build`, `oak run`, `oak install` and `oak prove` start
-other programs: the target's C compiler, the program, the solver, an
-external SAT solver, Lean. None of them outlives the command. On SIGINT,
+**Signals.** `oak build`, `oak run`, `oak install`, `oak prove` and `oak
+test` start other programs: the target's C compiler, the program, the
+solver, an external SAT solver, Lean, the test program and its resident
+workers. None of them outlives the command. On SIGINT,
 SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
 signal to every program it started and kills what is still running half a
 second later, or at once when a second signal arrives; it removes its
@@ -105,8 +106,25 @@ When oak is killed in a way it cannot act on (SIGKILL), the programs it
 started are killed all the same, by a watchdog process (`oak
 --ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
 files stay. The watchdog starts once a program has run for a quarter of a
-second. `oak test` is outside this rule: its runner bounds every process
-it starts with a timeout (`110-testing.md`).
+second.
+
+A process group is ended as a whole. Where the system can miss a process
+that is being forked while its group is signaled (Darwin does; Linux
+delivers the signal to both sides of the fork), a group that oak ends is
+looked at again until nothing of it is alive, and its leader is not
+collected before, so that the group's number cannot have passed to another
+process.
+
+For `oak test` the programs are the C compiler, the process of a case, and
+the resident workers with the case each one forks (`110-testing.md`,
+"Resident workers"); a worker leads a process group of its own. Its scratch
+is the build directory of a package's test program, which holds the report
+file of every case, and the temporary file a result is written through.
+The results themselves are not scratch and stay, each one complete because
+it is renamed into place: a replay artifact recorded for a failing test
+under `testdata/oak/`, and the state of a campaign (`--campaign`). A case
+that the signal ended is not a failure: the run gives no verdict on it and
+records nothing for it.
 
 **A program that a signal ended.** `oak run` then exits with 128 plus the
 signal's number, as a shell reports the program run directly: 133 where a
