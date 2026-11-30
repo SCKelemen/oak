@@ -894,7 +894,9 @@ Exp: type = struct {
 
 exp_layout: (): Exp {
   sv_at: u32 = 0
-  sedge_at: u32 = sv_at + EX_STATES * EX_SLEAVES * u32(2)
+  // One state slot past the table's states: it stages a successor while
+  // add_state looks it up (explore_graph).
+  sedge_at: u32 = sv_at + (EX_STATES + u32(1)) * EX_SLEAVES * u32(2)
   edges_at: u32 = sedge_at + EX_STATES * u32(2)
   hash_at: u32 = edges_at + EX_EDGES * u32(3)
   parent_at: u32 = hash_at + EX_HASH
@@ -1173,15 +1175,20 @@ explore_graph: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, pr: Probe, dom: [*]u
           }
         } | { }
         (probe_out(lw, w, b, pr.off_legal) & u64(1)) != u64(0) ? {
+          // Slot n, past the states found, stages the successor: one the
+          // table holds is found even when the table is full, and only a
+          // new one past EX_STATES is refused. Refusing at a full table
+          // before the lookup made a protocol of exactly 65,536 states
+          // "more than 65536" where the Go explorer holds them all.
           n: u32 = xst(ex, xw, XS_NSTATES)
-          n >= EX_STATES ? { reason = XR_STATES } | {
-            sv_set(ex, xw, n, u32(0), probe_out(lw, w, b, pr.off_nxt))
-            j: u32 = 0
-            while j < pr.data_leaves {
-              sv_set(ex, xw, n, u32(1) + j, probe_out(lw, w, b, pr.off_data + j))
-              j = j + u32(1)
-            }
-            tgt: u32 = add_state(ex, xw, nleaves)
+          sv_set(ex, xw, n, u32(0), probe_out(lw, w, b, pr.off_nxt))
+          j: u32 = 0
+          while j < pr.data_leaves {
+            sv_set(ex, xw, n, u32(1) + j, probe_out(lw, w, b, pr.off_data + j))
+            j = j + u32(1)
+          }
+          tgt: u32 = add_state(ex, xw, nleaves)
+          tgt >= EX_STATES ? { reason = XR_STATES } | {
             tgt == n ? {
               xw[ex.parent_at + tgt * u32(2)] = at
               xw[ex.parent_at + tgt * u32(2) + u32(1)] = u32_trunc_u64(ks)
