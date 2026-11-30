@@ -26,8 +26,8 @@ three touched are unchanged). Safe mode is characterized completely: each
 and the normal-mode result.
 
 Not proved here: the loops other than `links_init`, and
-`list_splice_range`. `IntrusiveListLoops.lean` states which of them are
-proved; for the rest the evidence is the differential test
+`list_splice_range` (`IntrusiveListRange.lean`). `IntrusiveListLoops.lean`
+states which of the loops are proved; for the rest the evidence is the differential test
 `TestE2EStdlibIntrusiveListTrace` and the decided cases at the end of this
 file.
 -/

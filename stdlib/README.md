@@ -1610,7 +1610,9 @@ safe mode), and so are `list_size` (it returns the length of the sequence),
 form a ring back to the sentinel with consistent `prev` links) and
 `list_reverse` (the list denotes the reversed sequence, the ring
 invariant is kept, hooks outside the list are untouched;
-`IntrusiveListLoops.lean`); `list_merge`, `list_sort` and the heap are decided
+`IntrusiveListLoops.lean`), and `list_splice_range` (the run leaves its
+list and enters the destination at `pos`, within one list or between two;
+`IntrusiveListRange.lean`); `list_merge`, `list_sort` and the heap are decided
 on the extraction for every order of up to five elements (not proved for
 every input);
 everything is tested against independent models with `validate` after

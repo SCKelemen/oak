@@ -1423,7 +1423,24 @@ most; the kernel-decided facts use no axioms.
   (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
   untouched and every list with another sentinel denotes what it did;
   `list_reverse_twice`: two calls restore the hook array. Not proved:
-  `list_splice_range`, `list_merge`, `list_sort`, `list_is_sorted`.
+  `list_merge`, `list_sort`, `list_is_sorted`.
+- `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
+  structure. `list_splice_range_other`: the run `first :: ys` ending at
+  `last` is a segment of the list `src` and `pos` is the hook after a
+  split point of a disjoint list `dst`; afterwards `src` denotes its
+  sequence without the run and `dst` its sequence with the run inserted
+  at the split point. `list_splice_range_same`: `pos` is a hook of the
+  same list outside the run (the hook directly after the run included,
+  which changes nothing); the list denotes its sequence with the run
+  moved to before `pos`. Both give `Ring` of the result
+  (`ring_splice_range`, from `wf_splice_range`: the links are the old ones
+  composed with one 3-cycle). `list_splice_range_frame`: a list holding
+  none of `first`, `last`, `pos` denotes what it did. The six stores are
+  read as `cutArr` (the run bypassed) then `linkArr` (the run linked
+  before `pos`), over `isList_remove_run` and `isList_insert_run`.
+  `splice_range_pos_inside` (evaluated by the kernel): with `pos` inside
+  the run the call returns, the list is left empty and the hooks of the
+  run are in rings with no sentinel; the package does not check this.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
