@@ -15,7 +15,9 @@ package compiler
 // every phase (Compilation.gate) applies it to what it tells the sink and
 // to what it rejects for, and the semantic model to the list it keeps, so
 // a command that stops and a command that lists (`oak vet`) say a thing
-// once. No phase needs a list of its own.
+// once. No phase needs a list of its own. The gate compares diagnostics
+// as they are printed, after it has placed them and spelled the instances
+// they name (compiler/diagnostic_names.go).
 //
 // Two diagnostics are one when they are the same in everything a reader or
 // a tool is given: the severity, the code, the file, the range from its
@@ -89,10 +91,12 @@ func distinctDiagnostics(diagnostics []*diagnostic.Diagnostic) []*diagnostic.Dia
 // after it (token.Token.Origin). A single source has no package and no file,
 // so there the context of a specialization is its name alone, which Origin
 // reads as a package: the one field in which two specializations report
-// one line differently. Only the spliced library has a package without a
-// file (compiler/stdlib.go).
+// one line differently. The spliced library is the other text without a
+// file: a cause there that was not placed in a library file
+// (compiler/diagnostic_names.go) keeps the library's package, and its
+// line is not the program's line.
 func textOwner(d *diagnostic.Diagnostic) string {
-	if d.File != "" || d.Package == "std" || d.Package == "testing-host" {
+	if d.File != "" || d.Package == splicedLibraryPackage || d.Package == "testing-host" {
 		return d.Package
 	}
 	return ""
