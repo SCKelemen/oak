@@ -2850,3 +2850,19 @@ The direct Wasm counter used 8.50% less Wasmtime fuel on the mixed input,
 The counter module grew from 2,370 to 2,515 bytes. The record includes all
 five input patterns, paired CPU samples and the fuel used on malformed
 inputs. [UTF-8 second-byte measurements](results/utf8-second-byte-arm64-2026-11-30.json)
+
+## Aggregate reads in writable-span helpers
+
+When Oak's native backend inlines the BDD solver's frame helper, it reads
+the stack offset before any span store. On ARM64 this removes three copies
+of the 68-byte layout from `bdd_apply`. Its body falls from 524 to 492
+instructions and its stack frame from 560 to 336 bytes.
+
+Across 24 paired source-to-verdict runs per law on an Apple M5 Max, the
+13-worker native build used 2.75% less median paired CPU for subtype
+completeness and 2.47% less for soundness. Retired instructions fell
+1.53% and 1.82%, respectively, in all 48 pairs. The 97.7% median interval
+for completeness CPU extended to +0.06%. Three layout and extent controls
+ranged from 0.05% to 1.13% less median paired CPU. The output preserved
+the BDD node and checked LRAT step counts for every run.
+[Build configurations, paired samples and certificate hashes](results/aggregate-prefix-arm64-2026-11-30.json)

@@ -6804,6 +6804,17 @@ target may alias an argument passed in place — the temp stays; a callee
 with a writable span parameter; a parameter the callee passes to its own
 recursive call.
 
+When a native helper is inlined, its scalar initializers can read a by-value
+aggregate directly from the caller's storage before a write through a span.
+A scalar store can also use its evaluated index and value. The inliner checks
+each aggregate separately. A later use of that argument after a possible
+write, or a later call argument that could change it, requires the original
+snapshot. This permits overlap between the span and the aggregate.
+`Oak.BoundaryCopies.scalar_prefix_before_writes` proves that these prefix
+reads produce the same scalar locals and the same result through subsequent
+writes. `TestE2ENativeSpanHelperReads` exercises both orders with an
+overlapping span.
+
 The named-local result-area rule also admits integer arrays on AArch64
 (`nativegen/array_result.go`, 2026-09-17). The local must have the exact
 indirect-result layout, `u32/i32/u64/i64` elements, and an extent above

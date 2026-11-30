@@ -29,6 +29,32 @@ with no store to the storage during the call, the callee's reads through
 the caller's address are the reads of the copy. -/
 theorem read_in_place (m : Mem) (src k : Nat) : copyOf m src k = m (src + k) := rfl
 
+/-- A scalar initializer or store-operand evaluation reads a bounded field
+of the by-value argument and the current memory. Its result may trap or
+advance the scalar locals. -/
+abbrev ScalarRead (size : Nat) (α : Type) := (Fin size → Nat) → Mem → α → Option α
+
+/-- Each read finishes before the next one starts. No step writes memory. -/
+def scalarPrefix (reads : List (ScalarRead size α)) (field : Fin size → Nat)
+    (m : Mem) (locals : α) : Option α :=
+  reads.foldlM (fun σ read => read field m σ) locals
+
+/-- A copied argument can stay in its original storage through the scalar
+prefix. The suffix receives the evaluated locals and the same memory, and
+may write through a span that overlaps any field. It has no argument-view
+parameter with which to re-read the by-value argument after such a write. -/
+theorem scalar_prefix_before_writes (m : Mem) (src size : Nat) (locals : α)
+    (reads : List (ScalarRead size α)) (suffix : Mem → α → Option β) :
+    let saved := Array.ofFn (fun i : Fin size => m (src + i.val))
+    (scalarPrefix reads (fun i => saved[i.val]!) m locals).bind (suffix m) =
+      (scalarPrefix reads (fun i => m (src + i.val)) m locals).bind (suffix m) := by
+  dsimp only
+  have fields : (fun i : Fin size => (Array.ofFn (fun j : Fin size => m (src + j.val)))[i.val]!) =
+      fun i : Fin size => m (src + i.val) := by
+    funext i
+    simp [getElem!_pos, i.isLt]
+  rw [fields]
+
 /-- The writes that build an aggregate, as (offset, value) pairs applied
 at a base address. -/
 def build (ws : List (Nat × Nat)) (m : Mem) (base : Nat) : Mem :=
