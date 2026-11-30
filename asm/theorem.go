@@ -222,6 +222,20 @@ type Declarations struct {
 	// that is not a parameter and left the theorem open, so a property
 	// stated over a named constant had to be restated over its literal.
 	Constants map[string]Constant
+	// Tables are the program's constant tables of integers, by name
+	// (compiler.ProofConstantTables): a read of one, in a theorem or in a
+	// callee, is the array of its element values, so a lookup into a
+	// top-level table is decided rather than refused.
+	Tables map[string]ConstantTable
+}
+
+// ConstantTable is a top-level array of fixed-width integers that no
+// statement writes: its elements' width and signedness and their bit
+// patterns in order.
+type ConstantTable struct {
+	Width  int
+	Signed bool
+	Values []uint64
 }
 
 // DecideTheoremWith is DecideTheorem over a program whose refinements are
@@ -329,6 +343,7 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 	lowering.guards = guards
 	lowering.records, lowering.adts = decls.Records, decls.ADTs
 	lowering.constants = decls.Constants
+	lowering.constantTables = decls.Tables
 	lowering.checkedTypes = decls.CheckedTypes
 	lowering.trapsTracked = true
 	lowering.nans = &someNaNs{sig: map[*term]*term{}}
