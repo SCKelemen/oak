@@ -10,6 +10,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -48,6 +49,52 @@ type liveGraph struct {
 	index    map[string]int
 	keyBuf   []byte
 	namesBuf []string
+	// nans is the exploration's record of the NaNs its operations yield:
+	// every call of the interpreter that builds or labels the graph runs
+	// under it (tracked below).
+	nans *object.NaNs
+}
+
+// The explorer rests every verdict on the interpreter, whose NaN for an
+// operation is one choice of the many the language allows (docs/spec/
+// 20-types.md section 11.3.3). So each call it makes — the initial state
+// and data, a step's guard, a step's effect, an invariant or a liveness
+// predicate on a reachable state — runs with those NaNs tracked
+// (evaluator/nan_observation.go) under the exploration's own record. A
+// NaN an effect stores in the data stays some NaN in the explored state
+// and in every later call that reads it; the allowlisted uses (arithmetic,
+// the IEEE comparisons, is_nan) count nothing, and the graph is then the
+// same for every NaN. One use that reads which NaN it is — its bits, its
+// sign through copysign, a derived package global — and the reachable
+// states, or the predicate's value on them, are the interpreter's: the
+// exploration stops there with no verdict, and the row says which element
+// of the protocol read it.
+
+// observedIn is the reason an exploration gives up: element read which
+// NaN an operation yielded. global is the derived package global it read,
+// when that is what it read.
+func observedIn(element, global string) string {
+	if global != "" {
+		global = modules.DemangleText(global)
+		return fmt.Sprintf("%s reads %s, computed at load from which NaN an operation yielded: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", element, global)
+	}
+	return fmt.Sprintf("%s reads which NaN an operation yields: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", element)
+}
+
+// tracked runs a part of an exploration whose interpreter calls run under
+// nans, guarded like a tracked case of the exhaustive rung
+// (evaluator.GuardSomeNaN): a use of an operation's NaN that nobody
+// classified stops the interpreter, which is an observation in element().
+func tracked(nans *object.NaNs, element func() string, part func() string) string {
+	var reason string
+	_, stopped := evaluator.GuardSomeNaN(nans, func() object.Object {
+		reason = part()
+		return nil
+	})
+	if stopped {
+		return observedIn(element(), nans.TakeGlobal())
+	}
+	return reason
 }
 
 // protocolLiveness reports one row per `eventually` entry of every
@@ -150,6 +197,25 @@ func stepVariant(step string) string {
 // exploreProtocol enumerates the reachable states of the projection, at
 // most cases of them.
 func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl *ast.ProtocolDeclaration, cases int) (*liveGraph, string) {
+	// One record for the exploration, and for the predicates evaluated on
+	// its graph afterwards: explorations that run together share nothing.
+	nans := &object.NaNs{}
+	element := "the initial state"
+	var graph *liveGraph
+	reason := tracked(nans, func() string { return element }, func() string {
+		var reason string
+		graph, reason = exploreTracked(tc, env, decl, cases, nans, &element)
+		return reason
+	})
+	if reason != "" {
+		return nil, reason
+	}
+	return graph, ""
+}
+
+// exploreTracked is the exploration under nans. element is kept naming
+// the element of the protocol whose evaluation is under way.
+func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *ast.ProtocolDeclaration, cases int, nans *object.NaNs, element *string) (*liveGraph, string) {
 	name := decl.Name.Value
 	prefix := compiler.ProtocolPrefix(name)
 	lookup := func(fn string) (object.Object, string) {
@@ -230,23 +296,38 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 			allowedByState[from] = list
 		}
 	}
+	// The element a call belongs to, named once per step: the loop below
+	// only stores the string.
+	guardOf, effectOf := make([]string, len(steps)), make([]string, len(steps))
+	for i, variant := range stepVariants {
+		guardOf[i] = "the guard of step " + strings.TrimPrefix(variant, ".")
+		effectOf[i] = "the effect of step " + strings.TrimPrefix(variant, ".")
+	}
 	allStepIndices := make([]int, len(steps))
 	for i := range steps {
 		allStepIndices[i] = i
 	}
-	call := func(fn object.Object, args []object.Object) (object.Object, string) {
-		outcome := evaluator.Apply(fn, args)
+	// Every call counts in nans; one that observed ends the exploration.
+	observed := func() string {
+		if nans.Observed() == 0 {
+			return ""
+		}
+		return observedIn(*element, nans.TakeGlobal())
+	}
+	settle := func(outcome object.Object) (object.Object, string) {
+		if reason := observed(); reason != "" {
+			return nil, reason
+		}
 		if e, isErr := outcome.(*object.Error); isErr {
 			return nil, "evaluation failed: " + e.Message
 		}
 		return outcome, ""
 	}
+	call := func(fn object.Object, args []object.Object) (object.Object, string) {
+		return settle(evaluator.ApplyTrackingNaNs(fn, args, nans))
+	}
 	callNoCopy := func(fn object.Object, args []object.Object) (object.Object, string) {
-		outcome := evaluator.ApplyNoCopy(fn, args)
-		if e, isErr := outcome.(*object.Error); isErr {
-			return nil, "evaluation failed: " + e.Message
-		}
-		return outcome, ""
+		return settle(evaluator.ApplyNoCopyTrackingNaNs(fn, args, nans))
 	}
 	// legalFn reads data and step by value without mutating them; verify
 	// statically once so disabled steps skip both deepCopy and copyValue.
@@ -263,6 +344,7 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 	graph := &liveGraph{
 		index:  make(map[string]int, 64),
 		keyBuf: make([]byte, 0, 128),
+		nans:   nans,
 	}
 	s0, reason := call(initialFn, nil)
 	if reason != "" {
@@ -270,6 +352,7 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 	}
 	var d0 object.Object
 	if withData {
+		*element = "the initial data"
 		if d0, reason = call(initialDataFn, nil); reason != "" {
 			return nil, reason
 		}
@@ -291,6 +374,7 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 		}
 		for _, si := range candidateSteps {
 			step := steps[si]
+			*element = guardOf[si]
 			var legal object.Object
 			if withData {
 				args3[0] = current.state
@@ -317,6 +401,7 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 			if flag, isBool := legal.(*object.Boolean); !isBool || !flag.Value {
 				continue
 			}
+			*element = effectOf[si]
 			var next, nextData object.Object
 			if withData {
 				if capturedLocal != "" && nextStepReadOnly {
@@ -324,7 +409,10 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 					args3[0] = current.state
 					args3[1] = span
 					args3[2] = step
-					next, nextData = evaluator.ApplyNoCopyCapture(fastNextFn, args3, capturedLocal)
+					next, nextData = evaluator.ApplyNoCopyCaptureTrackingNaNs(fastNextFn, args3, capturedLocal, nans)
+					if reason := observed(); reason != "" {
+						return nil, reason
+					}
 					if e, isErr := next.(*object.Error); isErr {
 						return nil, "evaluation failed: " + e.Message
 					}
@@ -389,6 +477,26 @@ func (g *liveGraph) add(state, data object.Object) int {
 
 // evaluate applies a projected predicate to every reachable state.
 func (g *liveGraph) evaluate(env *object.Environment, predicate string) ([]bool, string) {
+	element := func() string { return "the predicate " + predicate }
+	var out []bool
+	// The graph's record has counted nothing while the graph was built,
+	// but an earlier predicate may have observed: this one starts here.
+	before := g.nans.Observed()
+	reason := tracked(g.nans, element, func() string {
+		var reason string
+		out, reason = g.evaluateTracked(env, predicate, before)
+		if reason == "" && g.nans.Observed() != before {
+			return observedIn(element(), g.nans.TakeGlobal())
+		}
+		return reason
+	})
+	if reason != "" {
+		return nil, reason
+	}
+	return out, ""
+}
+
+func (g *liveGraph) evaluateTracked(env *object.Environment, predicate string, before uint64) ([]bool, string) {
 	fn, found := env.Get(predicate)
 	if !found {
 		return nil, fmt.Sprintf("the projection %s is not loaded", predicate)
@@ -403,14 +511,18 @@ func (g *liveGraph) evaluate(env *object.Environment, predicate string) ([]bool,
 			args2[0] = st.state
 			if readOnly {
 				args2[1] = st.data
-				res = evaluator.ApplyNoCopy(fn, args2)
+				res = evaluator.ApplyNoCopyTrackingNaNs(fn, args2, g.nans)
 			} else {
 				args2[1] = deepCopy(st.data)
-				res = evaluator.Apply(fn, args2)
+				res = evaluator.ApplyTrackingNaNs(fn, args2, g.nans)
 			}
 		} else {
 			args1[0] = st.state
-			res = evaluator.ApplyNoCopy(fn, args1)
+			res = evaluator.ApplyNoCopyTrackingNaNs(fn, args1, g.nans)
+		}
+		if g.nans.Observed() != before {
+			// The predicate's value here is the interpreter's choice.
+			return nil, ""
 		}
 		switch v := res.(type) {
 		case *object.Boolean:
@@ -631,6 +743,13 @@ func encodeCanonicalKey(dst []byte, value object.Object, namesBuf *[]string) []b
 		dst = append(dst, 'D')
 		dst = binary.LittleEndian.AppendUint64(dst, math.Float64bits(v.Value))
 		return append(dst, byte(v.Bits))
+	case object.SomeNaN:
+		// An operation's NaN is one value whichever NaN it is: two states
+		// that differ only in the pattern the interpreter chose are one
+		// state. It is no pattern a program wrote ('D' above), which is
+		// kept bit for bit.
+		dst = append(dst, 'Q')
+		return append(dst, byte(v.Bits()))
 	case *object.String:
 		dst = append(dst, 'S')
 		dst = binary.LittleEndian.AppendUint32(dst, uint32(len(v.Value)))
@@ -1054,7 +1173,8 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 		name := decl.Name.Value
 		graph, explored := graphs[name]
 		if !explored {
-			if _, failed := reasons[name]; failed {
+			if reason, failed := reasons[name]; failed {
+				results[i].Detail += " (reachable states: " + reason + ")"
 				continue
 			}
 			var reason string

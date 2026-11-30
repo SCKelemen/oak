@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -492,7 +493,12 @@ func nanRungFor(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *as
 }
 
 // nanOpen is the open result for a case that depends on an operation's NaN.
-func nanOpen(name, at string) Result {
+// global names the derived package global the case read, when it read one.
+func nanOpen(name, at, global string) Result {
+	if global != "" {
+		global = modules.DemangleText(global)
+		return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s the claim reads %s, computed at load from which NaN an operation yielded: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at, global)}
+	}
 	return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s an operation yields a NaN and the claim depends on which: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at)}
 }
 
@@ -590,10 +596,12 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 		}
 		var outcome object.Object
 		depends := false
+		global := ""
 		if tracked {
 			before := nans.Observed()
 			outcome = applyTracked(fn, args, nans)
 			depends = nans.Observed() != before
+			global = nans.TakeGlobal()
 		} else {
 			outcome = evaluator.Apply(fn, args)
 		}
@@ -629,7 +637,7 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 			switch {
 			case depends:
 				if open == nil {
-					dependent := nanOpen(name, assignment(domains, args))
+					dependent := nanOpen(name, assignment(domains, args), global)
 					open = &dependent
 				}
 			case settle && (verdict == asm.CaseTraps || (verdict == asm.CaseHolds) != v.Value):
