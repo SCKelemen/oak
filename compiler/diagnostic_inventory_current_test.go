@@ -36,7 +36,7 @@ var diagnosticEvidenceOutsideCorpus = map[string]diagnosticEvidence{
 	"OAK-F0107": {File: "compiler/e2e_ffi_inbound_test.go"},
 	"OAK-F0108": {File: "compiler/e2e_c_exports_test.go"},
 	"OAK-F0109": {File: "compiler/e2e_c_exports_test.go"},
-	"OAK-F0110": {File: "compiler/e2e_ffi_inbound_test.go"},
+	"OAK-F0110": {File: "compiler/e2e_ffi_cstrings_test.go"},
 	"OAK-F0111": {File: "compiler/e2e_ffi_inbound_test.go"},
 	"OAK-F0112": {File: "compiler/e2e_ffi_inbound_test.go"},
 	"OAK-F0113": {File: "compiler/e2e_ffi_fnptr_test.go"},
@@ -46,7 +46,7 @@ var diagnosticEvidenceOutsideCorpus = map[string]diagnosticEvidence{
 	"OAK-M0113": {File: "compiler/e2e_modules_test.go"},
 	"OAK-M0303": {File: "compiler/e2e_modules_test.go"},
 	"OAK-T0502": {File: "compiler/e2e_measured_test.go"},
-	"OAK-T0601": {File: "compiler/e2e_assert_values_test.go"},
+	"OAK-T0601": {File: "compiler/e2e_equality_test.go"},
 	"OAK-T0602": {File: "compiler/e2e_refinement_test.go"},
 	"OAK-T0701": {File: "compiler/e2e_guard_wrap_test.go", Reason: "information-severity vet finding; neither default nor strict compilation rejects it"},
 }

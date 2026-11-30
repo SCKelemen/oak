@@ -175,11 +175,11 @@ f: (): u32 {
 }
 main: (): i32 = 0
 `, "initializes a Buffer binding"},
-		"no buffer return":   {"sync: (b: Buffer[f32, Device]): c.Int = c.extern(\"mlrt_sync\")\nmain: (): i32 = 0\n", "OAK-F0110"},
-		"unit return":        {"sync: (b: Buffer[f32, Device]): () = c.extern(\"mlrt_sync\")\nmain: (): i32 = 0\n", "OAK-F0110"},
-		"two buffers":        {"pair: (a: Buffer[f32], b: Buffer[f32]): Buffer[f32, Device] = c.extern(\"mlrt_pair\")\nmain: (): i32 = 0\n", "OAK-F0110"},
-		"element mismatch":   {"conv: (b: Buffer[f32]): Buffer[u8, Device] = c.extern(\"mlrt_conv\")\nmain: (): i32 = 0\n", "OAK-F0110"},
-		"same state":         {"nop: (b: Buffer[f32]): Buffer[f32, Host] = c.extern(\"mlrt_nop\")\nmain: (): i32 = 0\n", "OAK-F0110"},
+		"no buffer return":   {"sync: (b: Buffer[f32, Device]): c.Int = c.extern(\"mlrt_sync\")\nmain: (): i32 = 0\n", "OAK-F0116"},
+		"unit return":        {"sync: (b: Buffer[f32, Device]): () = c.extern(\"mlrt_sync\")\nmain: (): i32 = 0\n", "OAK-F0116"},
+		"two buffers":        {"pair: (a: Buffer[f32], b: Buffer[f32]): Buffer[f32, Device] = c.extern(\"mlrt_pair\")\nmain: (): i32 = 0\n", "OAK-F0116"},
+		"element mismatch":   {"conv: (b: Buffer[f32]): Buffer[u8, Device] = c.extern(\"mlrt_conv\")\nmain: (): i32 = 0\n", "OAK-F0116"},
+		"same state":         {"nop: (b: Buffer[f32]): Buffer[f32, Host] = c.extern(\"mlrt_nop\")\nmain: (): i32 = 0\n", "OAK-F0116"},
 		"state names a type": {"Device: type = struct { id: u32 }\nsubmit: (b: Buffer[f32, Host]): Buffer[f32, Device] = c.extern(\"mlrt_submit\")\nmain: (): i32 = 0\n", "names a state, not the declared type"},
 		"plain function":     {"f: (b: Buffer[f32, Device]): Buffer[f32, Host] = b\nmain: (): i32 = 0\n", "cannot be a parameter"},
 	}

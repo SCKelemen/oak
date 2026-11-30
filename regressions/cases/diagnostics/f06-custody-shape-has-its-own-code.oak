@@ -1,0 +1,11 @@
+// An extern binding that takes a Buffer and is not a custody transition is
+// refused with a code of its own, OAK-F0116. The review found that
+// condition and the c.cstr argument rule under one code, OAK-F0110: two
+// constants had one value, so a program refused with it could not be told
+// which rule it broke.
+// finding: diagnostics F6
+// roadmap: T3
+// frontend: reject OAK-F0116
+sync: (b: Buffer[f32, Device]): c.Int = c.extern("mlrt_sync")
+
+main: (): i32 = 0

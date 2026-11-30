@@ -247,7 +247,7 @@ for `assert_ne`) before the trap; integers print in decimal in their own
 signedness, `Bool` as `true`/`false`, floats with enough digits to round-trip
 (`%.9g` for `f32`, `%.17g` for `f64`) so the message identifies the exact
 value rather than a rounded reading of it. Freestanding builds keep the bare
-trap. The operands must share one of those types: `OAK-T0601` rejects a
+trap. The operands must share one of those types: `OAK-T0605` rejects a
 width or integer/float mismatch (there is no implicit promotion) and any
 operand the message could not print (records, views, strings — assert on a
 field or element, or use `assert` with a `Bool`). The interpreter evaluates
