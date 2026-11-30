@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -86,8 +87,66 @@ func ValidateLocation(location string) error {
 }
 
 // CacheDir is the directory a module version occupies in the cache.
-func CacheDir(cache, path string, version packageapi.Version) string {
-	return filepath.Join(cache, filepath.FromSlash(path)+"@v"+version.String())
+func CacheDir(cache, modPath string, version packageapi.Version) string {
+	return filepath.Join(cache, filepath.FromSlash(modPath)+"@v"+version.String())
+}
+
+// ArchiveCacheDir is the directory holding content-addressed verified module
+// archives inside the module cache.
+func ArchiveCacheDir(cache string) string {
+	return filepath.Join(cache, ".archives")
+}
+
+// ArchiveCachePath returns the content-addressed path of the verified archive
+// for digest (`sha256:<64 hex>`) inside cache.
+func ArchiveCachePath(cache, digest string) (string, error) {
+	hexDigest, err := ParseDigest(digest)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(ArchiveCacheDir(cache), hexDigest+".tar.gz"), nil
+}
+
+// WriteVerifiedArchive verifies that archive hashes to digest and stores it
+// atomically under cache/.archives/<hex>.tar.gz so later verification binds the
+// extracted module tree directly to the manifest's pinned digest rather than a
+// co-located .oakdigest file alone.
+func WriteVerifiedArchive(cache, digest string, archive []byte) error {
+	wantHex, err := ParseDigest(digest)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(archive)
+	if actual := hex.EncodeToString(sum[:]); actual != wantHex {
+		return fmt.Errorf("archive digest sha256:%s does not match %s", actual, digest)
+	}
+	dir := ArchiveCacheDir(cache)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	dest := filepath.Join(dir, wantHex+".tar.gz")
+	tmp, err := os.CreateTemp(dir, wantHex+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, writeErr := tmp.Write(archive)
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil {
+		os.Remove(tmp.Name())
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 // Fetcher downloads pinned requirements into a module cache.
@@ -225,7 +284,7 @@ func (f *Fetcher) ensureCached(ctx context.Context, requirement Requirement, tar
 	defer delete(state.active, key)
 
 	if requirement.Digest != "" {
-		if stateName, detail := VerifyCachedEntry(target, requirement.Digest); stateName != "ok" {
+		if stateName, detail := VerifyCachedEntryInCache(f.Cache, target, requirement.Digest); stateName != "ok" {
 			return fmt.Errorf("%s v%s: cached entry failed verification (%s: %s)", requirement.Path, requirement.Version, stateName, detail)
 		}
 	}
@@ -260,7 +319,7 @@ func (f *Fetcher) ensure(ctx context.Context, requirement Requirement, state *fe
 
 	target := CacheDir(f.Cache, requirement.Path, requirement.Version)
 	if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
-		if stateName, detail := VerifyCachedEntry(target, requirement.Digest); stateName != "ok" {
+		if stateName, detail := VerifyCachedEntryInCache(f.Cache, target, requirement.Digest); stateName != "ok" {
 			return fmt.Errorf("%s v%s: cached entry failed verification (%s: %s)", requirement.Path, requirement.Version, stateName, detail)
 		}
 		raw, err := os.ReadFile(filepath.Join(target, ManifestFile))
@@ -353,8 +412,12 @@ func (f *Fetcher) fetchOne(ctx context.Context, requirement Requirement, target 
 			return fmt.Errorf("archive verification failed: %w", err)
 		}
 	}
-	// The download record lets `oak mod verify` detect later edits to the
-	// cache entry.
+	// Store the verified archive under cache/.archives/<digest>.tar.gz and
+	// write the download record so later verification binds the extracted tree
+	// cryptographically to the manifest's pinned archive digest.
+	if err := WriteVerifiedArchive(f.Cache, "sha256:"+digest, archive); err != nil {
+		return err
+	}
 	if err := WriteRecord(staging, "sha256:"+digest); err != nil {
 		return err
 	}
@@ -375,17 +438,13 @@ func readBounded(reader io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// ExtractTarGz unpacks a gzip-compressed tar archive into dir. Only regular
-// files and directories are admitted; every member path must be relative,
-// free of `..` segments, and stay inside dir; symlinks, hard links, devices,
-// and any other member kind are rejected. Entry count and total decompressed
-// size are capped. An optional single top-level directory (the usual
-// `name-version/` wrapper of source archives) is stripped when every member
-// lies under it and it carries the manifest.
-func ExtractTarGz(archive []byte, dir string) error {
+// readTarGzMembers parses and validates a gzip-compressed tar archive under
+// the same tar-slip, member-kind, entry-count, and size limits for both
+// extraction and in-memory tree-hash verification.
+func readTarGzMembers(archive []byte) ([]tarMember, string, error) {
 	gz, err := gzip.NewReader(strings.NewReader(string(archive)))
 	if err != nil {
-		return fmt.Errorf("archive is not gzip: %v", err)
+		return nil, "", fmt.Errorf("archive is not gzip: %v", err)
 	}
 	defer gz.Close()
 	reader := tar.NewReader(gz)
@@ -397,40 +456,76 @@ func ExtractTarGz(archive []byte, dir string) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("archive: %v", err)
+			return nil, "", fmt.Errorf("archive: %v", err)
 		}
 		if len(members) >= MaxArchiveEntries {
-			return fmt.Errorf("archive has more than %d members", MaxArchiveEntries)
+			return nil, "", fmt.Errorf("archive has more than %d members", MaxArchiveEntries)
 		}
 		switch header.Typeflag {
 		case tar.TypeReg, tar.TypeDir:
 		default:
-			return fmt.Errorf("archive member %q has an unsupported kind (only regular files and directories are extracted)", header.Name)
+			return nil, "", fmt.Errorf("archive member %q has an unsupported kind (only regular files and directories are extracted)", header.Name)
 		}
 		if err := validateMemberPath(header.Name); err != nil {
-			return err
+			return nil, "", err
 		}
 		var data []byte
 		if header.Typeflag == tar.TypeReg {
 			if header.Size < 0 || total+header.Size > MaxExtractedBytes {
-				return fmt.Errorf("archive exceeds %d decompressed bytes", MaxExtractedBytes)
+				return nil, "", fmt.Errorf("archive exceeds %d decompressed bytes", MaxExtractedBytes)
 			}
 			data, err = readBounded(reader, header.Size)
 			if err != nil {
-				return fmt.Errorf("archive member %q: %v", header.Name, err)
+				return nil, "", fmt.Errorf("archive member %q: %v", header.Name, err)
 			}
 			total += int64(len(data))
 			if total > MaxExtractedBytes {
-				return fmt.Errorf("archive exceeds %d decompressed bytes", MaxExtractedBytes)
+				return nil, "", fmt.Errorf("archive exceeds %d decompressed bytes", MaxExtractedBytes)
 			}
 		}
 		members = append(members, tarMember{header: header, data: data})
 	}
-	prefix := commonWrapper(members)
+	return members, commonWrapper(members), nil
+}
+
+// ArchiveTreeHash computes the exact TreeHash that ExtractTarGz(archive, dir)
+// produces, entirely in memory, without trusting any on-disk metadata.
+func ArchiveTreeHash(archive []byte) (string, error) {
+	members, prefix, err := readTarGzMembers(archive)
+	if err != nil {
+		return "", err
+	}
+	entries := make(map[string][]byte, len(members))
+	for _, m := range members {
+		if m.header.Typeflag != tar.TypeReg {
+			continue
+		}
+		name := strings.TrimPrefix(m.header.Name, prefix)
+		name = path.Clean(strings.Trim(name, "/"))
+		if name == "" || name == "." || name == RecordFile {
+			continue
+		}
+		entries[name] = m.data
+	}
+	return treeHashEntries(entries), nil
+}
+
+// ExtractTarGz unpacks a gzip-compressed tar archive into dir. Only regular
+// files and directories are admitted; every member path must be relative,
+// free of `..` segments, and stay inside dir; symlinks, hard links, devices,
+// and any other member kind are rejected. Entry count and total decompressed
+// size are capped. An optional single top-level directory (the usual
+// `name-version/` wrapper of source archives) is stripped when every member
+// lies under it and it carries the manifest.
+func ExtractTarGz(archive []byte, dir string) error {
+	members, prefix, err := readTarGzMembers(archive)
+	if err != nil {
+		return err
+	}
 	for _, m := range members {
 		name := strings.TrimPrefix(m.header.Name, prefix)
-		name = strings.Trim(name, "/")
-		if name == "" {
+		name = path.Clean(strings.Trim(name, "/"))
+		if name == "" || name == "." {
 			continue
 		}
 		full := filepath.Join(dir, filepath.FromSlash(name))

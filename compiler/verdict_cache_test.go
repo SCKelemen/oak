@@ -182,39 +182,43 @@ func TestVerdictCacheRoundTripsDependencies(t *testing.T) {
 func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 	dir := t.TempDir()
 	functions := map[string]*ast.FunctionStatement{"leaf": {}}
+	withKey := func(key, tmpl string) string {
+		return strings.ReplaceAll(tmpl, "$KEY", key)
+	}
 	cases := []struct {
 		name string
 		data string
 	}{
 		{name: "legacy v1", data: "1\nlegacy proof"},
-		{name: "wrong version", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[]}`},
-		{name: "wrong version with effects", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
-		{name: "missing callees", data: `{"version":4,"kind":1,"message":"proof","rules":[],"system_effects":[]}`},
-		{name: "null callees", data: `{"version":4,"kind":1,"message":"proof","callees":null,"rules":[],"system_effects":[]}`},
-		{name: "invalid kind", data: `{"version":4,"kind":9,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
-		{name: "empty callee", data: `{"version":4,"kind":1,"message":"proof","callees":[""],"rules":[],"system_effects":[]}`},
-		{name: "duplicate callee", data: `{"version":4,"kind":1,"message":"proof","callees":["leaf","leaf"],"rules":[],"system_effects":[]}`},
-		{name: "unknown callee", data: `{"version":4,"kind":1,"message":"proof","callees":["other"],"rules":[],"system_effects":[]}`},
-		{name: "unknown field", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[],"proof":true}`},
-		{name: "trailing data", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]} false`},
-		{name: "truncated", data: `{"version":4,"kind":1`},
-		{name: "missing rules", data: `{"version":4,"kind":1,"message":"proof","callees":[],"system_effects":[]}`},
-		{name: "null rules", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":null,"system_effects":[]}`},
-		{name: "unknown rule", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":["no_such_rule"],"system_effects":[]}`},
-		{name: "duplicate rule", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":["high_product","high_product"],"system_effects":[]}`},
+		{name: "wrong version", data: `{"version":4,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "missing key", data: `{"version":5,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "wrong key", data: `{"version":5,"key":"0000000000000000000000000000000000000000000000000000000000000000","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "missing callees", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","rules":[],"system_effects":[]}`},
+		{name: "null callees", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":null,"rules":[],"system_effects":[]}`},
+		{name: "invalid kind", data: `{"version":5,"key":"$KEY","kind":9,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "empty callee", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[""],"rules":[],"system_effects":[]}`},
+		{name: "duplicate callee", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":["leaf","leaf"],"rules":[],"system_effects":[]}`},
+		{name: "unknown callee", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":["other"],"rules":[],"system_effects":[]}`},
+		{name: "unknown field", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[],"proof":true}`},
+		{name: "trailing data", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]} false`},
+		{name: "truncated", data: `{"version":5,"key":"$KEY","kind":1`},
+		{name: "missing rules", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"system_effects":[]}`},
+		{name: "null rules", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":null,"system_effects":[]}`},
+		{name: "unknown rule", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":["no_such_rule"],"system_effects":[]}`},
+		{name: "duplicate rule", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":["high_product","high_product"],"system_effects":[]}`},
 		// A proof under the system-effect model must keep its label: an
 		// entry that does not state the list, or states one no verifier
 		// run could have produced, is not read.
-		{name: "missing system effects", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[]}`},
-		{name: "null system effects", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":null}`},
-		{name: "unknown system effect", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":["add x0, x1"]}`},
-		{name: "empty system effect", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[""]}`},
-		{name: "system effects on a trusted verdict", data: `{"version":4,"kind":0,"message":"trusted","callees":[],"rules":[],"system_effects":["isb"]}`},
+		{name: "missing system effects", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[]}`},
+		{name: "null system effects", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":null}`},
+		{name: "unknown system effect", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":["add x0, x1"]}`},
+		{name: "empty system effect", data: `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[""]}`},
+		{name: "system effects on a trusted verdict", data: `{"version":5,"key":"$KEY","kind":0,"message":"trusted","callees":[],"rules":[],"system_effects":["isb"]}`},
 	}
 	for i, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			key := fmt.Sprintf("%064x", i+1)
-			if err := os.WriteFile(filepath.Join(dir, key+".verdict"), []byte(test.data), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, key+".verdict"), []byte(withKey(key, test.data)), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if verdict, ok := cachedVerdict(dir, key, functions); ok {
@@ -225,11 +229,23 @@ func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 	// The control: the well-formed record these mutate is read, so each
 	// rejection above is for its own defect.
 	control := fmt.Sprintf("%064x", len(cases)+1)
-	if err := os.WriteFile(filepath.Join(dir, control+".verdict"), []byte(`{"version":4,"kind":1,"message":"proof","callees":["leaf"],"rules":[],"system_effects":["isb"]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, control+".verdict"), []byte(withKey(control, `{"version":5,"key":"$KEY","kind":1,"message":"proof","callees":["leaf"],"rules":[],"system_effects":["isb"]}`)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if verdict, ok := cachedVerdict(dir, control, functions); !ok || len(verdict.SystemEffects) != 1 || verdict.SystemEffects[0] != "isb" {
 		t.Fatalf("the well-formed cache record was not read: %#v, %v", verdict, ok)
+	}
+	// Copying a valid verdict file under another key's filename must be rejected.
+	renamed := fmt.Sprintf("%064x", len(cases)+2)
+	raw, err := os.ReadFile(filepath.Join(dir, control+".verdict"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, renamed+".verdict"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict, ok := cachedVerdict(dir, renamed, functions); ok {
+		t.Fatalf("cross-key renamed verdict file was accepted: %#v", verdict)
 	}
 	if verdict, ok := cachedVerdict(dir, "../escape", functions); ok {
 		t.Fatalf("unsafe cache key was accepted: %#v", verdict)
