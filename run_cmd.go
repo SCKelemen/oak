@@ -71,6 +71,12 @@ func newRunCommand() *clix.Command {
 // This is a development convenience over trusted local source, not a
 // sandbox.
 func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir string, programArgs []string) int {
+	if pkgargs.IsPattern(dir) {
+		// One program runs (docs/spec/115-tooling.md section 1, "Package
+		// patterns").
+		fmt.Fprintf(stderr, "oak run: %s is a package pattern, and oak run runs one program: name its package directory or its file\n", dir)
+		return 2
+	}
 	tgt, err := target.FromEnv(o.target, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
