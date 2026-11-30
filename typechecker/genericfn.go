@@ -15,6 +15,7 @@ package typechecker
 // fails closed with a diagnostic, never a guess.
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -405,9 +406,8 @@ func (tc *TypeChecker) invokeInstantiated(expr *ast.InvocationExpression, templa
 			return nil
 		}
 	}
-	mangled, ok := tc.instantiateFunctionTemplate(template, args)
+	mangled, ok := tc.instantiateFunctionTemplate(template, args, expr)
 	if !ok {
-		tc.addError(expr, "cannot instantiate %s: type arguments must be mangleable concrete types", template.Name.Value)
 		return nil
 	}
 	// Rewrite the call site: downstream stages see an ordinary call.
@@ -420,15 +420,37 @@ func (tc *TypeChecker) invokeInstantiated(expr *ast.InvocationExpression, templa
 // instantiateFunctionTemplate builds (or reuses) one specialization. The
 // cache is registered before the body is checked, so recursive generic
 // functions terminate.
-func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStatement, args []Type) (string, bool) {
+//
+// When there is no specialization to build it says why, and reports false:
+// at the call for what the call gives (a type argument no specialization
+// is named by), and at the place in the template for what the template
+// holds (notSpecialized). call is the call that asked.
+func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStatement, args []Type, call ast.Node) (string, bool) {
 	if len(args) != len(template.TypeParams) {
+		tc.addError(call, "cannot instantiate %s: it has %d type parameters, and the call determines %d", ast.SourceSpelling(template.Name.Value), len(template.TypeParams), len(args))
+		return "", false
+	}
+	unnamed := func(index int) (string, bool) {
+		parameter := template.TypeParams[index].Name.Value
+		kind, taken := unnamedArgument(args[index])
+		if !taken {
+			// Not a type a function takes a value of, generic or not.
+			tc.reportNotSpecialized(template, notSpecialized{at: call, mistake: true,
+				what: fmt.Sprintf("its type parameter %s is %s here, which is not a type a function is specialized at", parameter, tc.SourceSpelling(args[index]))})
+			return "", false
+		}
+		tc.reportNotSpecialized(template, notSpecialized{
+			at:   call,
+			what: fmt.Sprintf("its type parameter %s is %s here, and a specialization is named by its type arguments: %s has no name", parameter, tc.SourceSpelling(args[index]), kind),
+			help: "write the function at that type, or declare a record that holds the value and instantiate at the record",
+		})
 		return "", false
 	}
 	atoms := make([]string, 0, len(args))
-	for _, arg := range args {
+	for index, arg := range args {
 		atom, ok := tc.argumentAtom(arg, true)
 		if !ok {
-			return "", false
+			return unnamed(index)
 		}
 		atoms = append(atoms, atom)
 	}
@@ -440,6 +462,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	_, reserved := tc.specializationReserved[short]
 	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
 	if mangled == "" {
+		tc.reportNotSpecialized(template, notSpecialized{at: call, what: fmt.Sprintf("another specialization has both of the names this one could take, %s and its generated spelling", short)})
 		return "", false
 	}
 	if tc.functionInstantiations[mangled] != nil {
@@ -457,22 +480,51 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	// instantiation (identity_i32) would silently merge with it in C.
 	if tc.globalEnv != nil {
 		if _, taken := tc.globalEnv.Get(mangled); taken {
+			tc.reportNotSpecialized(template, notSpecialized{at: call, what: fmt.Sprintf("the specialization would be named %s, and the program declares that name", mangled), help: "rename the declaration"})
 			return "", false
 		}
 	}
 
-	bindings := make(map[string]ast.Expression, len(args))
+	copying := &specialization{
+		bindings: make(map[string]ast.Expression, len(args)),
+		variants: func(name, variant string) bool {
+			_, declared := tc.findADTVariant(name, variant)
+			return declared
+		},
+		spell: tc.SourceSpellingOfTypeExpression,
+	}
 	for i, tp := range template.TypeParams {
 		spelling, ok := tc.argumentSpelling(args[i])
 		if !ok {
-			return "", false
+			return unnamed(i)
 		}
-		bindings[tp.Name.Value] = spelling
+		copying.bindings[tp.Name.Value] = spelling
 	}
 
-	specialized, ok := substituteFunctionAST(template, bindings, mangled)
+	specialized, ok := copying.substituteFunctionAST(template, mangled)
 	if !ok {
+		refused := copying.refused
+		if refused == nil {
+			// No copy function stops without saying why; this is the
+			// report of one that did.
+			refused = &notSpecialized{at: template.Name, what: "its declaration or its body holds a form that a specialization does not carry"}
+		}
+		if refused.mistake {
+			refused.at = call
+		}
+		tc.reportNotSpecialized(template, *refused)
 		return "", false
+	}
+	if len(copying.literals) != 0 {
+		// What a literal of this specialization cannot capture
+		// (reportGenericCapture).
+		if tc.specializedLiterals == nil {
+			tc.specializedLiterals = make(map[*ast.FunctionLiteral]*genericCaptures)
+		}
+		captures := &genericCaptures{template: template.Name.Value, declared: copying.declaredGeneric}
+		for _, literal := range copying.literals {
+			tc.specializedLiterals[literal] = captures
+		}
 	}
 	// A refinement applied to a const parameter (IrqId[N]) is now an
 	// application to a literal: specialize it before the clone is checked
@@ -512,6 +564,106 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	tc.checkingSpecialization = wasSpecializing
 	tc.env = callerEnv
 	return mangled, true
+}
+
+// reportNotSpecialized says that the generic function has no
+// specialization here and why (OAK-T1007). what completes "the generic
+// function f is not specialized: ...". A reason that is the template's own
+// reads the same for every call, so the diagnostics of several calls are
+// one (docs/spec/15-diagnostics.md section 9); a reason that depends on
+// the type argument names it. A mistake of the call is an ordinary error
+// of the call: no function written at those arguments would be accepted.
+func (tc *TypeChecker) reportNotSpecialized(template *ast.FunctionStatement, refused notSpecialized) {
+	if refused.mistake {
+		tc.addError(refused.at, "cannot instantiate %s: %s", ast.SourceSpelling(template.Name.Value), refused.what)
+		return
+	}
+	d := tc.addTypeDiagnostic(refused.at, CodeNotSpecialized, fmt.Sprintf("the generic function %s is not specialized: %s", ast.SourceSpelling(template.Name.Value), refused.what))
+	note := refused.note
+	if note == "" {
+		note = "a specialization is a copy of the function with each type parameter replaced by its argument (docs/spec/20-types.md section 11.2); this is a limit of that copy and no rule about the function, which is checked as any other when it is written at the type"
+	}
+	d.AddNote(note)
+	if refused.help != "" {
+		d.AddHelp(refused.help)
+	}
+}
+
+// unnamedArgument says what kind of type an argument without a name is,
+// and whether it is a type a function written at it could take: an array,
+// a view, a span, a function type, the unit type, a record shape, and a
+// generic type applied to one of those. Any other type without a name (a
+// Buffer, an atomic cell) is not passed to a function at all.
+func unnamedArgument(arg Type) (kind string, taken bool) {
+	switch t := arg.(type) {
+	case *ArrayType:
+		switch {
+		case t != nil && t.IsSpan:
+			return "a span", true
+		case t != nil && t.IsSlice:
+			return "a view", true
+		}
+		return "an array type", true
+	case *FunctionType:
+		return "a function type", true
+	case *UnitType:
+		return "the unit type", true
+	case *RecordType:
+		return "a record shape that no declaration names", true
+	case *GenericType:
+		for _, inner := range t.TypeArgs {
+			if _, named := typeAtom(inner); named {
+				continue
+			}
+			if kind, taken := unnamedArgument(inner); taken {
+				return "a type applied to " + kind, true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// genericCaptures is what the function literals of one specialization
+// cannot capture: the bindings its template declares with a type that
+// names a type parameter.
+type genericCaptures struct {
+	template string
+	declared map[string]ast.Expression
+}
+
+// reportGenericCapture reports a function literal of a specialization that
+// captures a binding its template declares with a type parameter, and
+// reports true when it did. A literal that captures in the one shape with
+// justified storage is rewritten before the checker runs: the callee is
+// cloned for the call and the captured values are passed as arguments
+// (compiler/closures.go, docs/spec/60-effects-allocation.md section 11).
+// That pass reads the type of each capture from its declaration, and in a
+// template the type is a type parameter, which is no type the clone could
+// take a value at. So the literal reaches the specialization with its
+// capture, where the function written at the type would have had it
+// passed. The ordinary rejection (OAK-T0401) names a shape the source
+// already has; this one names what is in the way.
+func (tc *TypeChecker) reportGenericCapture(fn *ast.FunctionLiteral, captures []string) bool {
+	facts := tc.specializedLiterals[fn]
+	if facts == nil {
+		return false
+	}
+	var generic []string
+	for _, name := range captures {
+		if written, declared := facts.declared[name]; declared {
+			generic = append(generic, fmt.Sprintf("%s: %s", name, ast.SourceSpelling(written.String())))
+		}
+	}
+	if len(generic) == 0 {
+		return false
+	}
+	d := tc.addTypeDiagnostic(fn, CodeNotSpecialized, fmt.Sprintf("the function literal captures %s, which the generic function %s declares with a type parameter: a specialization has no storage for that capture",
+		strings.Join(generic, ", "), ast.SourceSpelling(facts.template)))
+	d.AddNote("a captured value is passed to the callee as an argument, and the callee is cloned for that before a generic function is specialized (docs/spec/60-effects-allocation.md section 11): a type parameter is not yet a type the clone could take a value at")
+	d.AddNote("the same function written at the type is held to the rule for captures as it stands (docs/spec/10-syntax.md section 3c)")
+	d.AddHelp("pass the value to the callee as a parameter, or declare what the literal reads with a type that names no type parameter")
+	return true
 }
 
 // InstantiatedFunctions returns the specialized declarations in creation
@@ -554,6 +706,104 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // cover is a diagnosed non-instantiation, never a silently unsubstituted
 // body.
 
+// CodeNotSpecialized reports a generic function that is not specialized
+// for a call, where the function written at the type is not refused: its
+// declaration or its body holds something the copy does not carry, or the
+// call gives a type argument no specialization is named by
+// (docs/spec/20-types.md section 11.2).
+const CodeNotSpecialized = "OAK-T1007"
+
+// specialization is one copy in the making: what stands for each type
+// parameter, what the copy has to know about the function it copies, and
+// the first thing it could not carry over.
+type specialization struct {
+	// bindings holds the spelling of each type parameter's argument.
+	bindings map[string]ast.Expression
+	// variants reports whether the declared sum type name has the variant.
+	// `T.Variant(payload)` and `T.Variant` are a call and a field access to
+	// the parser, which cannot know that `T` names a sum type; for a
+	// declared type the compiler rewrites them before the checker runs
+	// (compiler/variants.go), and for a type parameter the copy does, when
+	// the argument is known. Nil where no declarations are at hand: the
+	// shapes are then copied as they are written.
+	variants func(name, variant string) bool
+	// declaredGeneric holds, for each parameter and annotated local of the
+	// template whose type names a type parameter, that type as written.
+	declaredGeneric map[string]ast.Expression
+	// literals are the function literals of the copy, for the checker to
+	// know which captures a specialization cannot have
+	// (reportGenericCapture).
+	literals []*ast.FunctionLiteral
+	// spell writes a type expression as the source writes it, for a
+	// diagnostic; nil prints the expression.
+	spell func(ast.Expression) string
+	// refused is why the copy stopped, when it did.
+	refused *notSpecialized
+}
+
+// spelled is a type expression as a diagnostic names it.
+func (c *specialization) spelled(expr ast.Expression) string {
+	if c.spell != nil {
+		return c.spell(expr)
+	}
+	return ast.SourceSpelling(expr.String())
+}
+
+// notSpecialized is the first thing in a template that a specialization
+// cannot carry: where the template writes it, and what the diagnostic says
+// about it.
+type notSpecialized struct {
+	at ast.Node
+	// what completes "the generic function f is not specialized: ...".
+	what string
+	// help says what to write instead, when there is something to write.
+	help string
+	// note replaces the note that the function written at the type has no
+	// such limit, where that is not what is in the way.
+	note string
+	// mistake is set for what no function could be instantiated with: a
+	// length that is no length at these arguments, a type that is not
+	// passed to a function. That is an error of the call, reported there
+	// as one, and not a limit of specialization.
+	mistake bool
+}
+
+// oneNameNote is the note of a place that holds a type by one name.
+const oneNameNote = "a type parameter stands for the whole type, and a place that holds a type by one name has no spelling for a type the source writes as an application (docs/spec/20-types.md section 11.2)"
+
+// stop records why the copy stops, once: the first reason is the one
+// nearest the construct, and every caller on the way out only passes the
+// failure on. It reports false, for the copy functions to return.
+func (c *specialization) stop(reason notSpecialized) bool {
+	if c.refused == nil {
+		c.refused = &reason
+	}
+	return false
+}
+
+// refuse stops the copy at a construct it does not carry.
+func (c *specialization) refuse(at ast.Node, help string, format string, args ...any) bool {
+	return c.stop(notSpecialized{at: at, what: fmt.Sprintf(format, args...), help: help})
+}
+
+// uncopied names a kind of syntax the copy has no case for, as a reader
+// would: no name of the compiler's own types reaches a diagnostic.
+func uncopied(node ast.Node) (what, help string) {
+	switch n := node.(type) {
+	case *ast.FunctionStatement:
+		name := "a function"
+		if n.Name != nil {
+			name = "the function " + ast.SourceSpelling(n.Name.Value)
+		}
+		return name + " is declared inside its body, and a specialization does not carry a declaration", "declare it at package level"
+	case *ast.FunctionTypeExpression:
+		return "a function type stands where its body has an expression", ""
+	case *ast.ADTType, *ast.InterfaceType, *ast.TagDeclaration, *ast.ProtocolDeclaration, *ast.ConcurrentDeclaration, *ast.LiteralsDeclaration:
+		return "a declaration stands inside its body, and a specialization does not carry one", "declare it at package level"
+	}
+	return "its body holds a form that a specialization does not carry", ""
+}
+
 // substituteFunctionAST clones the template with every type spelling
 // substituted: parameter types, return type, variable-declaration
 // annotations, and generic applications inside the body.
@@ -563,7 +813,7 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // parameters and another name, and what the template declares about itself
 // beyond its signature, body and effects is not the instance's
 // (specializedDeclarationFields in the test lists each field and why).
-func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
+func (c *specialization) substituteFunctionAST(template *ast.FunctionStatement, mangled string) (*ast.FunctionStatement, bool) {
 	// The effect clauses are the declaration's, so every instantiation
 	// declares and forbids what the generic function does
 	// (docs/spec/60-effects-allocation.md section 2). Each gets its own
@@ -578,32 +828,130 @@ func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]
 		EffectsDeclared: template.EffectsDeclared,
 		Forbids:         cloneEffectNames(template.Forbids),
 	}
-	for _, param := range template.Parameters {
+	c.declaredGeneric = c.genericDeclarations(template)
+	parameters, ok := c.substituteParameters(template.Parameters, "parameter")
+	if !ok {
+		return nil, false
+	}
+	specialized.Parameters = parameters
+	returnType, ok := c.substituteType(template.ReturnType)
+	if !ok {
+		return nil, false
+	}
+	specialized.ReturnType = returnType
+	body, ok := c.substituteExpr(template.Body)
+	if !ok {
+		return nil, false
+	}
+	specialized.Body = body
+	return specialized, true
+}
+
+// substituteParameters copies a parameter list: a declaration's, a function
+// literal's, the binders of a quantifier. kind names what the list
+// declares, for a parameter that has the name of a type parameter: the
+// substitution of identifiers would read that name as the type.
+func (c *specialization) substituteParameters(parameters []*ast.FunctionParameter, kind string) ([]*ast.FunctionParameter, bool) {
+	if parameters == nil {
+		return nil, true
+	}
+	copies := make([]*ast.FunctionParameter, 0, len(parameters))
+	for _, param := range parameters {
+		if param == nil {
+			copies = append(copies, nil)
+			continue
+		}
 		if param.Name != nil {
-			if _, shadows := bindings[param.Name.Value]; shadows {
-				return nil, false
+			if _, shadows := c.bindings[param.Name.Value]; shadows {
+				return nil, c.refuse(param.Name, "rename it", "the %s %s has the name of its type parameter %s, which a specialization would read as the type", kind, param.Name.Value, param.Name.Value)
 			}
 		}
-		paramType, ok := substituteType(param.Type, bindings)
+		paramType, ok := c.substituteType(param.Type)
 		if !ok {
 			return nil, false
 		}
 		clone := *param
 		clone.Name = cloneIdentifier(param.Name)
 		clone.Type = paramType
-		specialized.Parameters = append(specialized.Parameters, &clone)
+		copies = append(copies, &clone)
 	}
-	returnType, ok := substituteType(template.ReturnType, bindings)
-	if !ok {
-		return nil, false
+	return copies, true
+}
+
+// genericDeclarations maps each parameter and annotated local of the
+// template whose declared type names a type parameter to that type. These
+// are the bindings a function literal in the body cannot capture: a
+// capture travels as an argument of a callee that is cloned for the call
+// before any function is specialized (compiler/closures.go), and that
+// pass takes the type of what it passes from the declaration, where a type
+// parameter is no type yet. The locals are read as that pass reads them:
+// every declaration anywhere in the body.
+func (c *specialization) genericDeclarations(template *ast.FunctionStatement) map[string]ast.Expression {
+	declared := map[string]ast.Expression{}
+	note := func(name *ast.Identifier, written ast.Expression) {
+		if name != nil && written != nil && c.namesTypeParameter(written) {
+			declared[name.Value] = written
+		}
 	}
-	specialized.ReturnType = returnType
-	body, ok := substituteExpr(template.Body, bindings)
-	if !ok {
-		return nil, false
+	for _, param := range template.Parameters {
+		if param != nil {
+			note(param.Name, param.Type)
+		}
 	}
-	specialized.Body = body
-	return specialized, true
+	var walk func(value reflect.Value)
+	walk = func(value reflect.Value) {
+		switch value.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if value.IsNil() {
+				return
+			}
+			if declaration, isDeclaration := value.Interface().(*ast.VariableDeclaration); isDeclaration {
+				note(declaration.Name, declaration.Type)
+			}
+			walk(value.Elem())
+		case reflect.Struct:
+			if value.Type() == reflect.TypeOf(token.Token{}) {
+				return
+			}
+			for i := 0; i < value.NumField(); i++ {
+				if value.Type().Field(i).IsExported() {
+					walk(value.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < value.Len(); i++ {
+				walk(value.Index(i))
+			}
+		case reflect.Map:
+			for _, key := range value.MapKeys() {
+				walk(value.MapIndex(key))
+			}
+		}
+	}
+	walk(reflect.ValueOf(template.Body))
+	return declared
+}
+
+// namesTypeParameter reports whether a type expression names one of the
+// type parameters being substituted.
+func (c *specialization) namesTypeParameter(written ast.Expression) bool {
+	switch t := written.(type) {
+	case *ast.Identifier:
+		_, bound := c.bindings[t.Value]
+		return bound
+	case *ast.IndexExpression:
+		return c.namesTypeParameter(t.Left) || c.namesTypeParameter(t.Index)
+	case *ast.InfixExpression:
+		return c.namesTypeParameter(t.Left) || c.namesTypeParameter(t.Right)
+	case *ast.FunctionTypeExpression:
+		for _, parameter := range t.Parameters {
+			if c.namesTypeParameter(parameter) {
+				return true
+			}
+		}
+		return c.namesTypeParameter(t.Return)
+	}
+	return false
 }
 
 // cloneEffectNames copies an effect clause for one instantiation. A clause
@@ -635,20 +983,84 @@ func cloneIdentifier(name *ast.Identifier) *ast.Identifier {
 // constructor of a record literal (`T { ... }`), the type of a variant.
 // A type parameter there takes the name of its argument and keeps its own
 // position. An argument the source writes as an application (Box[u8]) has
-// no spelling in that place, and the instantiation fails closed.
-func substituteTypeName(name *ast.Identifier, bindings map[string]ast.Expression) (*ast.Identifier, bool) {
+// no spelling in that place, and the instantiation fails closed; held says
+// what the place is, for the diagnostic.
+func (c *specialization) substituteTypeName(name *ast.Identifier, held string) (*ast.Identifier, bool) {
 	if name == nil {
 		return nil, true
 	}
 	clone := *name
-	if replacement, bound := bindings[name.Value]; bound {
+	if replacement, bound := c.bindings[name.Value]; bound {
 		argument, isName := replacement.(*ast.Identifier)
 		if !isName {
-			return nil, false
+			return nil, c.stop(notSpecialized{
+				at:   name,
+				what: fmt.Sprintf("%s is %s here, and %s is written as one name", name.Value, c.spelled(replacement), held),
+				help: "instantiate it at a type the source writes as one name, or write this without the type where the expected type is known",
+				note: oneNameNote,
+			})
 		}
 		clone.Value = argument.Value
 	}
 	return &clone, true
+}
+
+// qualifiedVariant reads `T.Variant` where T is a type parameter: the
+// construction of a variant of the argument, qualified by its type
+// (docs/spec/30-adts-patterns.md). The parser cannot tell the form from a
+// field access or the callee of a method call, because it does not know
+// which names are types; for a declared sum type a pass of the compiler
+// rewrites it before the checker runs (compiler/variants.go), and a type
+// parameter names no declared type until it has an argument. So the copy
+// rewrites it, under that pass's conditions: the argument is a declared
+// sum type and the member is one of its variants. Anything else is copied
+// as it is written and judged by the checker, as it is for a declared
+// type.
+//
+// It returns the type's name at the parameter's position and the variant,
+// each a copy. An argument written as an application (Option[u8]) has no
+// spelling as the one name a variant is qualified by, and the copy stops.
+func (c *specialization) qualifiedVariant(expr ast.Expression) (typeName, variant *ast.Identifier, isVariant, ok bool) {
+	access, isAccess := expr.(*ast.IndexExpression)
+	if !isAccess || access == nil || !access.Dot || c.variants == nil {
+		return nil, nil, false, true
+	}
+	parameter, isName := access.Left.(*ast.Identifier)
+	member, isMember := access.Index.(*ast.Identifier)
+	if !isName || !isMember {
+		return nil, nil, false, true
+	}
+	replacement, bound := c.bindings[parameter.Value]
+	if !bound {
+		return nil, nil, false, true
+	}
+	argument, isOneName := replacement.(*ast.Identifier)
+	if !isOneName {
+		// Head[arguments]: the sum type is the head's.
+		head := replacement
+		for {
+			application, isApplication := head.(*ast.IndexExpression)
+			if !isApplication {
+				break
+			}
+			head = application.Left
+		}
+		if name, named := head.(*ast.Identifier); named && c.variants(name.Value, member.Value) {
+			return nil, nil, false, c.stop(notSpecialized{
+				at:   parameter,
+				what: fmt.Sprintf("%s is %s here, and a variant is qualified by a type written as one name", parameter.Value, c.spelled(replacement)),
+				help: fmt.Sprintf("write .%s where the expected type is %s", member.Value, parameter.Value),
+				note: oneNameNote,
+			})
+		}
+		return nil, nil, false, true
+	}
+	if !c.variants(argument.Value, member.Value) {
+		return nil, nil, false, true
+	}
+	named := *parameter
+	named.Value = argument.Value
+	return &named, cloneIdentifier(member), true, true
 }
 
 // substituteType substitutes a type expression of the template: the type
@@ -658,12 +1070,69 @@ func substituteTypeName(name *ast.Identifier, bindings map[string]ast.Expression
 // which has no position, where a type parameter stood, so the instance
 // takes a copy of its own in which every token stands where the type was
 // written (ownedType).
-func substituteType(expr ast.Expression, bindings map[string]ast.Expression) (ast.Expression, bool) {
-	substituted, ok := SubstituteTypeAST(expr, bindings)
+func (c *specialization) substituteType(expr ast.Expression) (ast.Expression, bool) {
+	substituted, ok := SubstituteTypeAST(expr, c.bindings)
 	if !ok {
-		return nil, false
+		// A length computed from const parameters that is no length at
+		// these arguments ([N-4]T at N = 2) is the call's mistake.
+		if length, operands, invalid := c.invalidLength(expr); invalid {
+			written := ast.SourceSpelling(length.String())
+			if strings.HasPrefix(written, "(") && strings.HasSuffix(written, ")") {
+				written = written[1 : len(written)-1]
+			}
+			return nil, c.stop(notSpecialized{at: expr, mistake: true,
+				what: fmt.Sprintf("the length %s of %s is %s here, which is not a length", written, c.spelled(expr), operands)})
+		}
+		return nil, c.refuse(expr, "", "the type %s is written in a form that the substitution of type parameters does not cover", c.spelled(expr))
 	}
-	return ownedType(substituted, typeExpressionToken(expr))
+	owned, ok := ownedType(substituted, typeExpressionToken(expr))
+	if !ok {
+		return nil, c.refuse(expr, "", "the type %s is written in a form that the substitution of type parameters does not cover", c.spelled(expr))
+	}
+	return owned, true
+}
+
+// invalidLength finds, in a type expression, arithmetic over const
+// parameters that does not fold to a length once the arguments stand in
+// it: a negative difference, a division by zero, a product past the range
+// of a length (SubstituteTypeAST, foldConstLength). It returns the
+// arithmetic as the template writes it and as it reads with the arguments.
+func (c *specialization) invalidLength(expr ast.Expression) (length ast.Expression, operands string, invalid bool) {
+	switch t := expr.(type) {
+	case *ast.InfixExpression:
+		for _, side := range []ast.Expression{t.Left, t.Right} {
+			if length, operands, invalid := c.invalidLength(side); invalid {
+				return length, operands, true
+			}
+		}
+		left, okLeft := SubstituteTypeAST(t.Left, c.bindings)
+		right, okRight := SubstituteTypeAST(t.Right, c.bindings)
+		if !okLeft || !okRight {
+			return nil, "", false
+		}
+		leftLiteral, leftIsLiteral := left.(*ast.IntegerLiteral)
+		rightLiteral, rightIsLiteral := right.(*ast.IntegerLiteral)
+		if !leftIsLiteral || !rightIsLiteral {
+			return nil, "", false
+		}
+		if _, folds := foldConstLength(t.Operator, leftLiteral.Value, rightLiteral.Value); folds {
+			return nil, "", false
+		}
+		return t, fmt.Sprintf("%d %s %d", leftLiteral.Value, t.Operator, rightLiteral.Value), true
+	case *ast.IndexExpression:
+		for _, part := range []ast.Expression{t.Left, t.Index} {
+			if length, operands, invalid := c.invalidLength(part); invalid {
+				return length, operands, true
+			}
+		}
+	case *ast.FunctionTypeExpression:
+		for _, part := range append(append([]ast.Expression{}, t.Parameters...), t.Return) {
+			if length, operands, invalid := c.invalidLength(part); invalid {
+				return length, operands, true
+			}
+		}
+	}
+	return nil, "", false
 }
 
 // ownedType copies a substituted type expression for one instantiation. A
@@ -755,7 +1224,7 @@ func positionedToken(tok, at token.Token) token.Token {
 	return tok
 }
 
-func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast.Statement, bool) {
+func (c *specialization) substituteStmt(stmt ast.Statement) (ast.Statement, bool) {
 	switch s := stmt.(type) {
 	case nil:
 		return nil, true
@@ -763,19 +1232,19 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		// A local named like a type parameter would be rewritten by the
 		// identifier substitution: fail closed rather than mis-instantiate.
 		if s.Name != nil {
-			if _, shadows := bindings[s.Name.Value]; shadows {
-				return nil, false
+			if _, shadows := c.bindings[s.Name.Value]; shadows {
+				return nil, c.refuse(s.Name, "rename it", "the local %s has the name of its type parameter %s, which a specialization would read as the type", s.Name.Value, s.Name.Value)
 			}
 		}
-		declType, ok := substituteType(s.Type, bindings)
+		declType, ok := c.substituteType(s.Type)
 		if !ok {
 			return nil, false
 		}
-		value, ok := substituteExpr(s.Value, bindings)
+		value, ok := c.substituteExpr(s.Value)
 		if !ok {
 			return nil, false
 		}
-		returnField, ok := substituteReturnField(s.ReturnField, bindings)
+		returnField, ok := c.substituteReturnField(s.ReturnField)
 		if !ok {
 			return nil, false
 		}
@@ -787,7 +1256,7 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		}
 		return &clone, true
 	case *ast.AssignmentStatement:
-		value, ok := substituteExpr(s.Value, bindings)
+		value, ok := c.substituteExpr(s.Value)
 		if !ok {
 			return nil, false
 		}
@@ -795,15 +1264,16 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Name, clone.Value = cloneIdentifier(s.Name), value
 		return &clone, true
 	case *ast.IndexAssignmentStatement:
-		target, ok := substituteExpr(s.Target, bindings)
+		target, ok := c.substituteExpr(s.Target)
 		if !ok {
 			return nil, false
 		}
 		targetIndex, isIndex := target.(*ast.IndexExpression)
 		if !isIndex {
-			return nil, false
+			what, help := uncopied(s)
+			return nil, c.refuse(s, help, "%s", what)
 		}
-		value, ok := substituteExpr(s.Value, bindings)
+		value, ok := c.substituteExpr(s.Value)
 		if !ok {
 			return nil, false
 		}
@@ -811,7 +1281,7 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Target, clone.Value = targetIndex, value
 		return &clone, true
 	case *ast.ExpressionStatement:
-		value, ok := substituteExpr(s.Expression, bindings)
+		value, ok := c.substituteExpr(s.Expression)
 		if !ok {
 			return nil, false
 		}
@@ -819,11 +1289,11 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Expression = value
 		return &clone, true
 	case *ast.WhileStatement:
-		condition, ok := substituteExpr(s.Condition, bindings)
+		condition, ok := c.substituteExpr(s.Condition)
 		if !ok {
 			return nil, false
 		}
-		body, ok := substituteBlock(s.Body, bindings)
+		body, ok := c.substituteBlock(s.Body)
 		if !ok {
 			return nil, false
 		}
@@ -831,7 +1301,7 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Condition, clone.Body = condition, body
 		return &clone, true
 	case *ast.UnsafeBlock:
-		body, ok := substituteBlock(s.Body, bindings)
+		body, ok := c.substituteBlock(s.Body)
 		if !ok {
 			return nil, false
 		}
@@ -839,13 +1309,13 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Body = body
 		return &clone, true
 	case *ast.BlockStatement:
-		return substituteBlockAsStmt(s, bindings)
+		return c.substituteBlockAsStmt(s)
 	case *ast.BreakStatement:
 		// Nothing to substitute; a break inside a generic body is ordinary.
 		clone := *s
 		return &clone, true
 	case *ast.DeferStatement:
-		body, ok := substituteStmt(s.Body, bindings)
+		body, ok := c.substituteStmt(s.Body)
 		if !ok {
 			return nil, false
 		}
@@ -853,22 +1323,23 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		clone.Body = body
 		return &clone, true
 	}
-	return nil, false
+	what, help := uncopied(stmt)
+	return nil, c.refuse(stmt, help, "%s", what)
 }
 
 // substituteReturnField copies what the return lowering recorded about a
 // field it moved into a binding of its own (parser/return_record.go): the
 // record's constructor and the annotation that typed the literal are types,
 // and name a type parameter when the literal did.
-func substituteReturnField(field *ast.ReturnFieldContext, bindings map[string]ast.Expression) (*ast.ReturnFieldContext, bool) {
+func (c *specialization) substituteReturnField(field *ast.ReturnFieldContext) (*ast.ReturnFieldContext, bool) {
 	if field == nil {
 		return nil, true
 	}
-	constructor, ok := substituteTypeName(field.Constructor, bindings)
+	constructor, ok := c.substituteTypeName(field.Constructor, "the constructor of a record literal")
 	if !ok {
 		return nil, false
 	}
-	annotation, ok := substituteType(field.Annotation, bindings)
+	annotation, ok := c.substituteType(field.Annotation)
 	if !ok {
 		return nil, false
 	}
@@ -877,15 +1348,15 @@ func substituteReturnField(field *ast.ReturnFieldContext, bindings map[string]as
 	return &clone, true
 }
 
-func substituteBlockAsStmt(block *ast.BlockStatement, bindings map[string]ast.Expression) (ast.Statement, bool) {
-	substituted, ok := substituteBlock(block, bindings)
+func (c *specialization) substituteBlockAsStmt(block *ast.BlockStatement) (ast.Statement, bool) {
+	substituted, ok := c.substituteBlock(block)
 	if !ok {
 		return nil, false
 	}
 	return substituted, true
 }
 
-func substituteBlock(block *ast.BlockStatement, bindings map[string]ast.Expression) (*ast.BlockStatement, bool) {
+func (c *specialization) substituteBlock(block *ast.BlockStatement) (*ast.BlockStatement, bool) {
 	if block == nil {
 		return nil, true
 	}
@@ -899,7 +1370,7 @@ func substituteBlock(block *ast.BlockStatement, bindings map[string]ast.Expressi
 		out.Statements = make([]ast.Statement, 0, len(block.Statements))
 	}
 	for _, stmt := range block.Statements {
-		substituted, ok := substituteStmt(stmt, bindings)
+		substituted, ok := c.substituteStmt(stmt)
 		if !ok {
 			return nil, false
 		}
@@ -911,7 +1382,7 @@ func substituteBlock(block *ast.BlockStatement, bindings map[string]ast.Expressi
 // substitutePattern copies the pattern of a match arm. A pattern names a
 // type where it is written `Type.Variant`, and in the binding a `try`
 // declared with an annotation (compiler/try.go).
-func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) (ast.Pattern, bool) {
+func (c *specialization) substitutePattern(pattern ast.Pattern) (ast.Pattern, bool) {
 	switch p := pattern.(type) {
 	case nil:
 		return nil, true
@@ -919,7 +1390,7 @@ func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) 
 		clone := *p
 		return &clone, true
 	case *ast.BindingPattern:
-		ascribed, ok := substituteType(p.Ascribed, bindings)
+		ascribed, ok := c.substituteType(p.Ascribed)
 		if !ok {
 			return nil, false
 		}
@@ -927,7 +1398,7 @@ func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) 
 		clone.Name, clone.Ascribed = cloneIdentifier(p.Name), ascribed
 		return &clone, true
 	case *ast.LiteralPattern:
-		value, ok := substituteExpr(p.Value, bindings)
+		value, ok := c.substituteExpr(p.Value)
 		if !ok {
 			return nil, false
 		}
@@ -935,11 +1406,11 @@ func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) 
 		clone.Value = value
 		return &clone, true
 	case *ast.VariantPattern:
-		typeName, ok := substituteTypeName(p.TypeName, bindings)
+		typeName, ok := c.substituteTypeName(p.TypeName, "the type of a variant pattern")
 		if !ok {
 			return nil, false
 		}
-		payload, ok := substitutePattern(p.Payload, bindings)
+		payload, ok := c.substitutePattern(p.Payload)
 		if !ok {
 			return nil, false
 		}
@@ -947,10 +1418,18 @@ func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) 
 		clone.TypeName, clone.Variant, clone.Payload = typeName, cloneIdentifier(p.Variant), payload
 		return &clone, true
 	}
-	return nil, false
+	what, help := uncopied(pattern)
+	return nil, c.refuse(pattern, help, "%s", what)
 }
 
+// substituteExpr copies one expression under bindings, for a caller that
+// has an expression and no function to specialize: the predicate of a
+// refinement template (refinement_templates.go).
 func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (ast.Expression, bool) {
+	return (&specialization{bindings: bindings}).substituteExpr(expr)
+}
+
+func (c *specialization) substituteExpr(expr ast.Expression) (ast.Expression, bool) {
 	switch e := expr.(type) {
 	case nil:
 		return nil, true
@@ -961,7 +1440,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 	// copied too, so the instantiation shares no node with the template
 	// (token stamping must never touch the template).
 	case *ast.Identifier:
-		if replacement, bound := bindings[e.Value]; bound {
+		if replacement, bound := c.bindings[e.Value]; bound {
 			if ident, isIdent := replacement.(*ast.Identifier); isIdent {
 				clone := *ident
 				clone.Token = e.Token
@@ -969,7 +1448,11 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			}
 			// An argument spelled as an application (Box[u8]) or a
 			// constant: a copy of its own for each place it stands in.
-			return ownedType(replacement, e.Token)
+			owned, ok := ownedType(replacement, e.Token)
+			if !ok {
+				return nil, c.refuse(e, "", "%s is %s here, which has no spelling where its body names it", e.Value, c.spelled(replacement))
+			}
+			return owned, true
 		}
 		clone := *e
 		return &clone, true
@@ -993,7 +1476,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		clone.Field = cloneIdentifier(e.Field)
 		return &clone, true
 	case *ast.PrefixExpression:
-		right, ok := substituteExpr(e.Right, bindings)
+		right, ok := c.substituteExpr(e.Right)
 		if !ok {
 			return nil, false
 		}
@@ -1001,8 +1484,8 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		clone.Right = right
 		return &clone, true
 	case *ast.InfixExpression:
-		left, okL := substituteExpr(e.Left, bindings)
-		right, okR := substituteExpr(e.Right, bindings)
+		left, okL := c.substituteExpr(e.Left)
+		right, okR := c.substituteExpr(e.Right)
 		if !okL || !okR {
 			return nil, false
 		}
@@ -1010,8 +1493,14 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		clone.Left, clone.Right = left, right
 		return &clone, true
 	case *ast.IndexExpression:
-		left, okL := substituteExpr(e.Left, bindings)
-		index, okI := substituteExpr(e.Index, bindings)
+		// `T.Variant`: the variant of the argument, without a payload.
+		if typeName, variant, isVariant, ok := c.qualifiedVariant(e); !ok {
+			return nil, false
+		} else if isVariant {
+			return &ast.VariantExpression{BaseNode: e.BaseNode, Token: e.Token, TypeName: typeName, Variant: variant}, true
+		}
+		left, okL := c.substituteExpr(e.Left)
+		index, okI := c.substituteExpr(e.Index)
 		if !okL || !okI {
 			return nil, false
 		}
@@ -1019,10 +1508,23 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		clone.Left, clone.Index = left, index
 		return &clone, true
 	case *ast.InvocationExpression:
+		// `T.Variant(payload)`: one argument is the payload, as where the
+		// type is declared (compiler/variants.go).
+		if len(e.Arguments) == 1 {
+			if typeName, variant, isVariant, ok := c.qualifiedVariant(e.Function); !ok {
+				return nil, false
+			} else if isVariant {
+				payload, ok := c.substituteExpr(e.Arguments[0])
+				if !ok {
+					return nil, false
+				}
+				return &ast.VariantExpression{BaseNode: e.BaseNode, Token: e.Token, TypeName: typeName, Variant: variant, Payload: payload}, true
+			}
+		}
 		// A bound type parameter in callee position becomes its concrete
 		// spelling: T(x) instantiates to u32(x), and inner[T](y) to
 		// inner[u32](y) — nested generic calls re-resolve concretely.
-		function, ok := substituteExpr(e.Function, bindings)
+		function, ok := c.substituteExpr(e.Function)
 		if !ok {
 			return nil, false
 		}
@@ -1032,7 +1534,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			clone.Arguments = make([]ast.Expression, 0, len(e.Arguments))
 		}
 		for _, arg := range e.Arguments {
-			substituted, ok := substituteExpr(arg, bindings)
+			substituted, ok := c.substituteExpr(arg)
 			if !ok {
 				return nil, false
 			}
@@ -1040,7 +1542,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		}
 		return &clone, true
 	case *ast.MatchExpression:
-		scrutinee, ok := substituteExpr(e.Scrutinee, bindings)
+		scrutinee, ok := c.substituteExpr(e.Scrutinee)
 		if !ok {
 			return nil, false
 		}
@@ -1050,11 +1552,11 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			clone.Arms = make([]*ast.MatchArm, 0, len(e.Arms))
 		}
 		for _, arm := range e.Arms {
-			pattern, ok := substitutePattern(arm.Pattern, bindings)
+			pattern, ok := c.substitutePattern(arm.Pattern)
 			if !ok {
 				return nil, false
 			}
-			body, ok := substituteExpr(arm.Body, bindings)
+			body, ok := c.substituteExpr(arm.Body)
 			if !ok {
 				return nil, false
 			}
@@ -1064,11 +1566,11 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		}
 		return &clone, true
 	case *ast.VariantExpression:
-		typeName, ok := substituteTypeName(e.TypeName, bindings)
+		typeName, ok := c.substituteTypeName(e.TypeName, "the type of a variant")
 		if !ok {
 			return nil, false
 		}
-		payload, ok := substituteExpr(e.Payload, bindings)
+		payload, ok := c.substituteExpr(e.Payload)
 		if !ok {
 			return nil, false
 		}
@@ -1079,7 +1581,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		// A block the return lowering generated says so
 		// (ReturnContinuation), and the checker keys its type apart from
 		// the operand whose position it borrows.
-		block, ok := substituteBlock(e.Block, bindings)
+		block, ok := c.substituteBlock(e.Block)
 		if !ok {
 			return nil, false
 		}
@@ -1087,9 +1589,9 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		clone.Block = block
 		return &clone, true
 	case *ast.SliceExpression:
-		seq, okS := substituteExpr(e.Seq, bindings)
-		low, okLo := substituteExpr(e.Low, bindings)
-		high, okH := substituteExpr(e.High, bindings)
+		seq, okS := c.substituteExpr(e.Seq)
+		low, okLo := c.substituteExpr(e.Low)
+		high, okH := c.substituteExpr(e.High)
 		if !okS || !okLo || !okH {
 			return nil, false
 		}
@@ -1100,7 +1602,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 	// substitutes each field value, and its constructor when that is the
 	// type parameter (`T { index: a, hint: b }`).
 	case *ast.RecordLiteral:
-		typeName, ok := substituteTypeName(e.TypeName, bindings)
+		typeName, ok := c.substituteTypeName(e.TypeName, "the constructor of a record literal")
 		if !ok {
 			return nil, false
 		}
@@ -1127,11 +1629,11 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			if !mapped {
 				current = field.Value
 			}
-			value, ok := substituteExpr(current, bindings)
+			value, ok := c.substituteExpr(current)
 			if !ok {
 				return nil, false
 			}
-			manifest, ok := substituteType(field.Manifest, bindings)
+			manifest, ok := c.substituteType(field.Manifest)
 			if !ok {
 				return nil, false
 			}
@@ -1141,7 +1643,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 				copied.Tags = make([]ast.FieldTag, 0, len(field.Tags))
 			}
 			for _, tag := range field.Tags {
-				tagValue, ok := substituteExpr(tag.Value, bindings)
+				tagValue, ok := c.substituteExpr(tag.Value)
 				if !ok {
 					return nil, false
 				}
@@ -1158,7 +1660,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			if ordered[name] {
 				continue
 			}
-			value, ok := substituteExpr(current, bindings)
+			value, ok := c.substituteExpr(current)
 			if !ok {
 				return nil, false
 			}
@@ -1167,7 +1669,7 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		return &clone, true
 	case *ast.ArrayLiteral:
 		// The type of a typed literal (`[2]T{ x, x }`) is a type position.
-		literalType, ok := substituteType(e.Type, bindings)
+		literalType, ok := c.substituteType(e.Type)
 		if !ok {
 			return nil, false
 		}
@@ -1177,15 +1679,72 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 			clone.Elements = make([]ast.Expression, 0, len(e.Elements))
 		}
 		for _, element := range e.Elements {
-			value, ok := substituteExpr(element, bindings)
+			value, ok := c.substituteExpr(element)
 			if !ok {
 				return nil, false
 			}
 			clone.Elements = append(clone.Elements, value)
 		}
 		return &clone, true
+	// A function literal is a function written where its value is used
+	// (docs/spec/10-syntax.md section 3c): its parameters, its result and
+	// its body are copied as a declaration's are. The literal lists its
+	// parameter names twice, with and without their annotations, and the
+	// two lists hold the same names; so do the copies.
+	case *ast.FunctionLiteral:
+		parameters, ok := c.substituteParameters(e.Parameters, "parameter of a function literal")
+		if !ok {
+			return nil, false
+		}
+		result, ok := c.substituteType(e.ReturnType)
+		if !ok {
+			return nil, false
+		}
+		body, ok := c.substituteBlock(e.Body)
+		if !ok {
+			return nil, false
+		}
+		clone := *e
+		clone.Parameters, clone.ReturnType, clone.Body, clone.Arguments = parameters, result, body, nil
+		if e.Arguments != nil {
+			clone.Arguments = make([]*ast.Identifier, 0, len(e.Arguments))
+		}
+		for i, name := range e.Arguments {
+			if i < len(e.Parameters) && e.Parameters[i] != nil && e.Parameters[i].Name == name {
+				clone.Arguments = append(clone.Arguments, parameters[i].Name)
+				continue
+			}
+			if name != nil {
+				if _, shadows := c.bindings[name.Value]; shadows {
+					return nil, c.refuse(name, "rename it", "the parameter of a function literal %s has the name of its type parameter %s, which a specialization would read as the type", name.Value, name.Value)
+				}
+			}
+			clone.Arguments = append(clone.Arguments, cloneIdentifier(name))
+		}
+		c.literals = append(c.literals, &clone)
+		return &clone, true
+	// A quantifier's binders are declared like parameters and range over
+	// their types (docs/spec/10-syntax.md section 3e): `forall (v: T)`
+	// enumerates the argument.
+	case *ast.QuantifierExpression:
+		binders, ok := c.substituteParameters(e.Binders, "binder")
+		if !ok {
+			return nil, false
+		}
+		var body *ast.BlockExpression
+		if e.Body != nil {
+			copied, ok := c.substituteExpr(e.Body)
+			if !ok {
+				return nil, false
+			}
+			body = copied.(*ast.BlockExpression)
+		}
+		clone := *e
+		clone.Binders, clone.Body = binders, body
+		return &clone, true
 	}
-	return nil, false
+	what, help := uncopied(expr)
+	return nil, c.refuse(expr, help, "%s", what)
 }
 
 // specializeConstrainedCall monomorphizes a constrained generic function
@@ -1212,9 +1771,8 @@ func (tc *TypeChecker) specializeConstrainedCall(expr *ast.InvocationExpression,
 			return
 		}
 	}
-	mangled, ok := tc.instantiateFunctionTemplate(template, args)
+	mangled, ok := tc.instantiateFunctionTemplate(template, args, expr)
 	if !ok {
-		tc.addError(expr, "cannot instantiate %s: type arguments must be mangleable concrete types", template.Name.Value)
 		return
 	}
 	expr.Function = &ast.Identifier{Token: template.Name.Token, Value: mangled}

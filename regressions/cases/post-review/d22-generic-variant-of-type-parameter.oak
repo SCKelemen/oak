@@ -1,0 +1,30 @@
+// `T.Variant(v)` and `T.Variant` in a generic function construct the
+// variant of the argument, as `Status.Ok(v)` and `Status.Bad` do where the
+// type is written. Found after the review: the form is a method call and a
+// field access to the parser, and the pass that makes it a construction for
+// a declared type runs before any function is specialized, so `make[Status]`
+// was refused with `undefined variable: Status`, and `bad[Status]` passed
+// `oak vet` and stopped the C compiler on `use of undeclared identifier
+// 'Status'`.
+// finding: library-language-requests-2026-11 D22
+// roadmap: A9
+// probe: fixes/probes/batch6/g4-variant-ctor-in-generic.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Status: type =
+  | Ok: u8
+  | Bad
+
+make[T]: (v: u8): T = T.Ok(v)
+
+bad[T]: (v: u8): T = T.Bad
+
+score: (s: Status): i32 = s ? | .Ok(v) => i32(v) | .Bad => 2
+
+main: (): i32 {
+  s: Status = make[Status](u8(40))
+  b: Status = bad[Status](u8(1))
+  score(s) + score(b)
+}

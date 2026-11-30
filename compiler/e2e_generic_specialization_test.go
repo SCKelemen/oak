@@ -157,47 +157,53 @@ func definitionLines(text string) []string {
 	return lines
 }
 
+// agrees holds the generic program and the same program with the function
+// written at the type to one verdict of the check `oak vet` runs, one C,
+// one exit status and one result in the interpreter.
+func (c specializationCase) agrees(t *testing.T) {
+	t.Helper()
+	concrete := c.concrete()
+	if concrete == c.generic {
+		t.Fatal("the rewrite did not change the program")
+	}
+	var emitted [2]string
+	for i, source := range []string{c.generic, concrete} {
+		form := [2]string{"generic", "concrete"}[i]
+		// What `oak vet` checks: the checker, held to the code
+		// generator.
+		if _, err := New().WithSource("specialization.oak", source).WithCodegenChecks().Check().Get(); err != nil {
+			t.Fatalf("%s: refused: %v\n%s", form, err, source)
+		}
+		emitted[i] = emittedWithoutInlining(t, source)
+	}
+	if generic, written := definitionLines(emitted[0]), definitionLines(emitted[1]); strings.Join(generic, "\n") != strings.Join(written, "\n") {
+		at := 0
+		for at < len(generic) && at < len(written) && generic[at] == written[at] {
+			at++
+		}
+		var differs [2]string
+		if at < len(generic) {
+			differs[0] = generic[at]
+		}
+		if at < len(written) {
+			differs[1] = written[at]
+		}
+		t.Errorf("the C of the specialization differs from the C of the function written at the type:\n  generic:  %s\n  concrete: %s", differs[0], differs[1])
+	}
+	for i, source := range []string{c.generic, concrete} {
+		form := [2]string{"generic", "concrete"}[i]
+		if code, abnormal := buildAndRun(t, "specialization", source); abnormal || code != c.want {
+			t.Errorf("%s: the program exits (%d, abnormal=%v), want %d; before: %s", form, code, abnormal, c.want, c.was)
+		}
+		if got := interpretChecked(t, source); got != int64(c.want) {
+			t.Errorf("%s: the interpreter gives %d, want %d", form, got, c.want)
+		}
+	}
+}
+
 func TestSpecializationRunsAsTheConcreteFunction(t *testing.T) {
 	for _, c := range specializationCases {
-		t.Run(c.name, func(t *testing.T) {
-			concrete := c.concrete()
-			if concrete == c.generic {
-				t.Fatal("the rewrite did not change the program")
-			}
-			var emitted [2]string
-			for i, source := range []string{c.generic, concrete} {
-				form := [2]string{"generic", "concrete"}[i]
-				// What `oak vet` checks: the checker, held to the code
-				// generator.
-				if _, err := New().WithSource("specialization.oak", source).WithCodegenChecks().Check().Get(); err != nil {
-					t.Fatalf("%s: refused: %v\n%s", form, err, source)
-				}
-				emitted[i] = emittedWithoutInlining(t, source)
-			}
-			if generic, written := definitionLines(emitted[0]), definitionLines(emitted[1]); strings.Join(generic, "\n") != strings.Join(written, "\n") {
-				at := 0
-				for at < len(generic) && at < len(written) && generic[at] == written[at] {
-					at++
-				}
-				var differs [2]string
-				if at < len(generic) {
-					differs[0] = generic[at]
-				}
-				if at < len(written) {
-					differs[1] = written[at]
-				}
-				t.Errorf("the C of the specialization differs from the C of the function written at the type:\n  generic:  %s\n  concrete: %s", differs[0], differs[1])
-			}
-			for i, source := range []string{c.generic, concrete} {
-				form := [2]string{"generic", "concrete"}[i]
-				if code, abnormal := buildAndRun(t, "specialization", source); abnormal || code != c.want {
-					t.Errorf("%s: the program exits (%d, abnormal=%v), want %d; before: %s", form, code, abnormal, c.want, c.was)
-				}
-				if got := interpretChecked(t, source); got != int64(c.want) {
-					t.Errorf("%s: the interpreter gives %d, want %d", form, got, c.want)
-				}
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { c.agrees(t) })
 	}
 }
 
