@@ -5,7 +5,7 @@ simulated realization, with the port surface below and `Oak.ObjectStore`
 (`spec/lean/Oak/ObjectStore.lean`) proving the §3 contract over the model.
 Increment two, a native realization over the io port (`120-io.md`), is
 specified and not built. The document answers the dbs storage engine's
-round-five request 16 (`docs/notes/oak-requests-2026-09-13.md`): a port for
+round-five request 16: a port for
 the object store a storage engine offloads segments to, with the
 preconditions it coordinates with.
 

@@ -76,6 +76,8 @@ instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : 
 
 def NONE : UInt32 := (4294967295 : UInt32)
 
+def TERMINAL_VAR : UInt32 := (4294967295 : UInt32)
+
 def BDD_FALSE : UInt32 := (0 : UInt32)
 
 def BDD_TRUE : UInt32 := (1 : UInt32)
@@ -97,6 +99,10 @@ def FRAME_WORDS : UInt32 := (16 : UInt32)
 def STATE_COUNT : UInt32 := (0 : UInt32)
 
 def STATE_EXCEEDED : UInt32 := (1 : UInt32)
+
+def STATE_SELECTS : UInt32 := (2 : UInt32)
+
+def STATE_MODE : UInt32 := (3 : UInt32)
 
 def STATE_CLAUSES_USED : UInt32 := (4 : UInt32)
 
@@ -172,8 +178,68 @@ def layout_for_clauses (cap : UInt32) (terms : UInt32) (clause_words : UInt32) (
   let base : Layout := r1
   pure ({ cap := base.cap, var_at := base.var_at, low_at := base.low_at, high_at := base.high_at, unique_at := base.unique_at, umask := base.umask, cache_at := base.cache_at, cmask := base.cmask, stack_at := base.stack_at, stack_cap := base.stack_cap, bits_at := base.bits_at, selects_at := base.selects_at, select_cap := base.select_cap, state_at := base.state_at, clauses_at := base.total, clauses_cap := clause_words, total := (base.total + clause_words) } : Layout)
 
-def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
+def clear_table_words.loop1 (table : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (table.size.toUInt32))) then do
+      let table := table.setIfInBounds i.toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      clear_table_words.loop1 table i fuel
+    else pure (table, i)
+
+def clear_table_words (table : Array UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let (table, i) ← clear_table_words.loop1 table i fuel
+  pure ((), table)
+
+def solver_init_mode.loop1 (l : Layout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < l.select_cap)) then do
+      let mem := mem.setIfInBounds ((l.selects_at + (i * SELECT_SLOT_WORDS)) + (1 : UInt32)).toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      solver_init_mode.loop1 l mem i fuel
+    else pure (mem, i)
+
+def solver_init_mode.loop2 (l : Layout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (16 : UInt32))) then do
+      let mem := mem.setIfInBounds (l.state_at + i).toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      solver_init_mode.loop2 l mem i fuel
+    else pure (mem, i)
+
+def solver_init_mode (l : Layout) (mem : Array UInt32) (clauses : Bool) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let words : UInt32 := (if (clauses && (decide (l.umask >= CNF_INITIAL_SLOTS))) then CNF_INITIAL_SLOTS else ((if clauses then l.cache_at else l.stack_at) - l.unique_at))
+  let r1 : Nat := l.unique_at.toNat
+  let r2 := (mem.extract r1 (r1 + words.toNat))
+  let (r3, r2) ← clear_table_words r2 fuel
+  let mem := ((mem.extract 0 r1) ++ r2 ++ (mem.extract (r1 + r2.size) mem.size))
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← solver_init_mode.loop1 l mem i fuel
+  let mem := mem.setIfInBounds l.var_at.toNat TERMINAL_VAR
+  let mem := mem.setIfInBounds l.low_at.toNat (0 : UInt32)
+  let mem := mem.setIfInBounds l.high_at.toNat (0 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_COUNT).toNat (1 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_EXCEEDED).toNat (0 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_SELECTS).toNat (0 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_MODE).toNat (if clauses then (1 : UInt32) else (0 : UInt32))
+  let mem := mem.setIfInBounds (l.state_at + STATE_CLAUSES_USED).toNat (0 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_CLAUSE_COUNT).toNat (0 : UInt32)
+  let mem := mem.setIfInBounds (l.state_at + STATE_CREATED).toNat (0 : UInt32)
+  let i := (7 : UInt32)
+  let (mem, i) ← solver_init_mode.loop2 l mem i fuel
+  let mem ← (if (clauses && (decide (l.umask >= CNF_INITIAL_SLOTS))) then (do
+      let mem := mem.setIfInBounds (l.state_at + STATE_CNF_MASK).toNat (CNF_INITIAL_SLOTS - (1 : UInt32))
+      pure mem)
+    else (do
+      pure mem))
+  pure ((), mem)
+
+def solver_init (l : Layout) (mem : Array UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let (r1, mem) ← solver_init_mode l mem false fuel
+  pure (r1, mem)
 
 def hash3 (a : UInt32) (b : UInt32) (c : UInt32) (fuel : Nat) : Option (UInt32) := do
   let h : UInt32 := (a * (2654435761 : UInt32))
@@ -182,6 +248,57 @@ def hash3 (a : UInt32) (b : UInt32) (c : UInt32) (fuel : Nat) : Option (UInt32) 
   let h := (h ^^^ (h >>> (15 : UInt32)))
   let h := (h * (668265263 : UInt32))
   pure (h ^^^ (h >>> (13 : UInt32)))
+
+def mk.loop1 (l : Layout) (mem : Array UInt32) (v : UInt32) (flip : UInt32) (low : UInt32) (high : UInt32) (hash : UInt32) (h : UInt32) (found : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (found == NONE) then do
+      let e : UInt32 := (mem.getD (l.unique_at + h).toNat (0 : UInt32))
+      let (mem, h, found) ← (if (e == (0 : UInt32)) then (do
+          let count : UInt32 := (mem.getD (l.state_at + STATE_COUNT).toNat (0 : UInt32))
+          let (mem, found) ← (if (decide (count >= l.cap)) then (do
+              let mem := mem.setIfInBounds (l.state_at + STATE_EXCEEDED).toNat (1 : UInt32)
+              let found := (BDD_FALSE ^^^ flip)
+              pure (mem, found))
+            else (do
+              let mem := mem.setIfInBounds (l.var_at + count).toNat v
+              let mem := mem.setIfInBounds (l.low_at + count).toNat low
+              let mem := mem.setIfInBounds (l.high_at + count).toNat high
+              let mem := mem.setIfInBounds (l.unique_at + h).toNat ((hash &&& (l.umask ^^^ NONE)) ||| count)
+              let mem := mem.setIfInBounds (l.state_at + STATE_COUNT).toNat (count + (1 : UInt32))
+              let found := ((count <<< (1 : UInt32)) ^^^ flip)
+              pure (mem, found)))
+          pure (mem, h, found))
+        else (do
+          let n : UInt32 := (e &&& l.umask)
+          let (h, found) ← (if ((((decide ((e ^^^ hash) <= l.umask)) && ((mem.getD (l.var_at + n).toNat (0 : UInt32)) == v)) && ((mem.getD (l.low_at + n).toNat (0 : UInt32)) == low)) && ((mem.getD (l.high_at + n).toNat (0 : UInt32)) == high)) then (do
+              let found := ((n <<< (1 : UInt32)) ^^^ flip)
+              pure (h, found))
+            else (do
+              let h := ((h + (1 : UInt32)) &&& l.umask)
+              pure (h, found)))
+          pure (mem, h, found)))
+      mk.loop1 l mem v flip low high hash h found fuel
+    else pure (mem, h, found)
+
+def mk (l : Layout) (mem : Array UInt32) (v : UInt32) (low0 : UInt32) (high0 : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, mem) ← (
+    if (low0 == high0) then (do
+      pure (low0, mem))
+    else (do
+      let flip : UInt32 := (high0 &&& (1 : UInt32))
+      let low : UInt32 := (low0 ^^^ flip)
+      let high : UInt32 := (high0 ^^^ flip)
+      let r2 ← hash3 v low high fuel
+      let hash : UInt32 := r2
+      let h : UInt32 := (hash &&& l.umask)
+      let found : UInt32 := NONE
+      let (mem, h, found) ← mk.loop1 l mem v flip low high hash h found fuel
+      pure (found, mem)))
+  pure (r1, mem)
+
+def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
 
 def cache_get (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   let r1 ← hash3 op x y fuel

@@ -4,11 +4,11 @@ Oak's borrowing model is intentionally small: make common contiguous-memory owne
 
 ## 1. Core storage shapes
 
-```oak
+```text
 [N]T   // owned fixed-size array
 []T    // read-only borrowed view
 [*]T   // writable borrowed span
-*T     // raw pointer; unsafe authority
+*T     // raw pointer; unsafe authority (direction; not yet parsed)
 ```
 
 A view/span is non-owning. It identifies a contiguous region of another owner.
@@ -336,7 +336,7 @@ Extent(left) + Extent(right) = Extent(parent)  for a proved split
 A function may require relationships between extents without requiring dependent runtime representation. Surface syntax is not yet frozen; conceptually a same-length operation can require:
 
 ```oak
-fn dot[N](a: []f32 where len = N, b: []f32 where len = N): f32
+dot[N: u32]: (a: []f32 where len = N, b: []f32 where len = N): f32
 ```
 
 When an operation returns a length that cannot be expressed using caller-visible symbols, the semantic result may introduce a fresh existential extent:
@@ -836,7 +836,7 @@ main: (): i32 {
     step(s, 0, 7)
     step(s, 2, 9)
   }
-  i32(doms[2].count)                     // the owner is readable again
+  i32_bits_u32(doms[2].count)            // the owner is readable again
 }
 ```
 

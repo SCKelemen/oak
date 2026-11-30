@@ -185,40 +185,33 @@ copy_header: (h: []u32): [4]u32 {
   out
 }
 
-CHUNK: u32 = 65536
-
-// copy_chunk copies a chunk just read into the destination bytes.
-copy_chunk: (chunk: []u8, got: u32, dest: [*]u8, at: u32): () {
-  i: u32 = 0
-  while i < got {
-    dest[at + i] = chunk[i]
-    i = i + u32(1)
-  }
-}
-
-// read_fully reads n bytes from standard input into dest, chunk by chunk
-// (a pipe delivers what it has); false when the input ends early.
-read_fully: (chunk_raw: c.Ptr, dest: [*]u8, n: u32): Bool {
+// A short pipe read may stop anywhere, even in the middle of a word.
+read_fully: (dest: [*]u8): Bool {
   done: u32 = 0
   ok: Bool = true
-  while done < n && ok {
-    want: u32 = n - done < CHUNK ? { n - done } | { CHUNK }
-    got: u64 = u64(c_read(c.Int(0), chunk_raw, c.Size(want)))
-    ok = got > u64(0) && got <= u64(want)
-    ok ? {
-      unsafe {
-        chunk: Buffer[u8] = c.own[u8](chunk_raw, CHUNK)
-        copy_chunk(view(&chunk), u32_trunc_u64(got), dest, done)
-        released: c.Ptr = c.disown(chunk)
-      }
-      done = done + u32_trunc_u64(got)
-    } | { }
+  while done < len(dest) && ok {
+    rest: [*]u8 = dest[done:len(dest)]
+    got: u64 = u64(c_read(c.Int(0), c.span_mut_of(rest)))
+    ok = got > u64(0) && got <= u64(len(rest))
+    ok ? { done = done + u32_trunc_u64(got) }
   }
   ok
 }
 
-// words_of decodes a header or a full stream into the beginning of the destination.
-words_of: (bytes: []u8, words: [*]u32, count: u32): () = lrat_words_at(bytes, words, u32(0), count)
+read_at_eof: (fd: c.Int): Bool {
+  extra: [1]u8
+  dst: [*]u8 = span(&extra)
+  u64(c_read(fd, c.span_mut_of(dst))) == u64(0)
+}
+
+// Decode count little-endian words into the beginning of the destination.
+words_of: (bytes: []u8, words: [*]u32, count: u32): () {
+  i: u32 = 0
+  while i < count {
+    words[i] = u32(bytes[i * u32(4)]) | (u32(bytes[i * u32(4) + u32(1)]) << u32(8)) | (u32(bytes[i * u32(4) + u32(2)]) << u32(16)) | (u32(bytes[i * u32(4) + u32(3)]) << u32(24))
+    i = i + u32(1)
+  }
+}
 
 // lrat_fill copies n words from src into dst.
 lrat_fill: (dst: [*]u32, src: []u32, n: u32): () {
@@ -229,28 +222,25 @@ lrat_fill: (dst: [*]u32, src: []u32, n: u32): () {
   }
 }
 
-// lrat_words_at assembles little-endian words from bytes into words[at..].
-lrat_words_at: (bytes: []u8, words: [*]u32, at: u32, count: u32): () {
-  i: u32 = 0
-  while i < count {
-    words[at + i] = u32(bytes[i * u32(4)]) | (u32(bytes[i * u32(4) + u32(1)]) << u32(8)) | (u32(bytes[i * u32(4) + u32(2)]) << u32(16)) | (u32(bytes[i * u32(4) + u32(3)]) << u32(24))
-    i = i + u32(1)
-  }
-}
-
 // Decode the remaining words in bounded chunks, then require exact EOF.
-read_final_words: (chunk_raw: c.Ptr, words: [*]u32, start: u32): Bool {
-  block: [4096]u8
+read_final_words: (words: [*]u32, start: u32): Bool {
+  block: [65536]u8
+  block_words: u32 = len(block) / u32(4)
   at: u32 = start
   ok: Bool = at <= len(words)
-  while ok && at < len(words) {
-    count: u32 = len(words) - at
-    count > u32(1024) ? { count = u32(1024) }
-    ok = read_fully(chunk_raw, span(&block), count * u32(4))
-    ok ? { lrat_words_at(view(&block), words, at, count) }
-    at = at + count
+  // The full-block call has fixed input and output extents so the C backend
+  // can vectorize the decode. Only the last block needs a variable count.
+  while ok && len(words) - at >= block_words {
+    ok = read_fully(span(&block))
+    ok ? { words_of(view(&block), words[at:at + block_words], block_words) }
+    at = at + block_words
   }
-  ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
+  (ok && at < len(words)) ? {
+    tail: u32 = len(words) - at
+    ok = read_fully(span(&block)[0:tail * u32(4)])
+    ok ? { words_of(view(&block), words[at:len(words)], tail) }
+  }
+  ok && read_at_eof(c.Int(0))
 }
 
 solve_one: (l: Layout, mem: [*]u32, p: []u32, index: u32, lowered: u32): () {

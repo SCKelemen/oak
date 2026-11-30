@@ -161,6 +161,13 @@ jobs:
         working-directory: spec/lean
         run: lake env lean CheckBddCache.lean
 
+      - name: Check BDD node interning and its unique table
+        working-directory: spec/lean
+        run: |
+          lake build Oak.BDDUniqueInit
+          lake env lean CheckBDDUniqueState.lean
+          lake env lean CheckBDDUniqueInit.lean
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -177,7 +184,7 @@ jobs:
           OAK_REQUIRE_LRAT_BINDING_LEAN: '1'
         run: |
           command -v cc
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -275,10 +282,10 @@ jobs:
           OAK_REQUIRE_BORROW_PRESENCE_LEAN: '1'
         run: go test ./typechecker -run '^Test(BorrowStorageGraphOracle|BorrowSourcesLean)$' -count=1 -v
 
-      - name: Check parsed scalar expressions against the typed core
+      - name: Check scalar elaboration, generic projection and writable window extraction
         env:
           OAK_REQUIRE_SCALAR_ELABORATION_LEAN: '1'
-        run: go test ./compiler -run '^(TestScalarFrontendElaboration|TestGenericProjectionUsesSpecializationSymbols)$' -count=1 -timeout=15m -v
+        run: go test ./compiler -run '^(TestScalarFrontendElaboration|TestGenericProjectionUsesSpecializationSymbols|TestLeanDirectWritableWindow)$' -count=1 -timeout=15m -v
 
       - name: Require generated Lean namespace imports
         run: python3 .github/scripts/required_backend_tests.py lean-cli

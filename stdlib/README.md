@@ -1614,7 +1614,13 @@ invariant is kept, hooks outside the list are untouched;
 list and enters the destination at `pos`, within one list or between two;
 `IntrusiveListRange.lean`), and `list_merge` (the destination denotes the
 stable merge of the two sequences and the source is empty, for any two
-disjoint lists; `IntrusiveListMerge.lean`); `list_sort` and the heap are decided
+disjoint lists; `IntrusiveListMerge.lean`), and `list_is_sorted` (true
+exactly when the keys are non-decreasing along the sequence;
+`IntrusiveListSort.lean`), and `list_sort` (the list denotes the stable
+sort of its sequence: sorted by key, a permutation of the input, equal
+keys in input order; the ring invariant is kept and hooks outside the
+list are untouched; for a list of any length, with only the sentinel's
+`prev` link read; `IntrusiveListSortLoops.lean`); the heap is decided
 on the extraction for every order of up to five elements (not proved for
 every input);
 everything is tested against independent models with `validate` after
@@ -1770,6 +1776,8 @@ list and one doubly linked list simultaneously; multiple independently named hoo
 of the same family and generic hook adapters are future work.
 
 ```oak
+import(std)
+
 Task: type = struct {
   value: u32
   slist: SListHook
