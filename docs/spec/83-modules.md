@@ -958,8 +958,12 @@ into a package stops being reserved.
   module enclosing the working directory, every input passes the type,
   borrow, and discipline gates, and expressions are evaluated by the
   tree-walking evaluator over the elaborated program. `pub`, sealed imports,
-  fresh abstract types, generic packages, and derived declarations behave as
-  in a build. Two rules are specific to a session. An import may be
+  fresh abstract types, generic packages, generic functions, and derived
+  declarations behave as in a build: a call of `plus[u8]` runs the instance
+  the checker made for it, and a function may be declared after the
+  statement that calls it. How a session reads its input, prints a value,
+  reports an error, exits and answers a signal is `115-tooling.md` §1 ("The
+  session"). Two rules are specific to a session. An import may be
   submitted before it is used. And an input may be a statement, such as an
   assignment or a loop, which a source file cannot hold (section 2): the
   session keeps it in its source (`Compilation.WithTopLevelStatements`),

@@ -345,13 +345,32 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
 	// The checker resolves a package's types before checking its initializers.
 	bindRefinements(program, env, nil)
-	for _, statement := range program.Statements {
+	// It declares a package's functions before it checks any body, so they
+	// do not depend on their order, and it appends the instances of a
+	// generic function after the statements that call them. The functions
+	// are therefore bound before the first statement runs: a session's
+	// expression calls `plus[u8]` as a build does.
+	var functions []object.Object
+	for i, statement := range program.Statements {
+		if fn, isFunction := statement.(*ast.FunctionStatement); isFunction && fn.Name != nil {
+			if functions == nil {
+				functions = make([]object.Object, len(program.Statements))
+			}
+			functions[i] = evalFunctionStatement(fn, env)
+		}
+	}
+	for i, statement := range program.Statements {
 		switch decl := statement.(type) {
 		case *ast.REPLCommand:
 			continue // handled by the REPL
 		case *ast.ADTType:
 			if decl.Refinement != nil {
 				result = NULL // already bound above
+				continue
+			}
+		case *ast.FunctionStatement:
+			if functions != nil && functions[i] != nil {
+				result = functions[i] // already bound above
 				continue
 			}
 		}
@@ -1265,6 +1284,15 @@ func applyFunction(fn object.Object, args []object.Object, evaluation object.Eva
 		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
 		}
+		if control := fn.Env.Control(); control != nil {
+			if control.Interrupted() {
+				return newError(interruptedMessage)
+			}
+			if !control.Enter() {
+				return newError("%s", recursionMessage(control.MaxDepth))
+			}
+			defer control.Leave()
+		}
 		extendedEnv := extendFunctionEnv(fn, args, evaluation)
 		evaluated := Eval(fn.Body, extendedEnv)
 		object.ReleaseEnvironment(extendedEnv)
@@ -1287,6 +1315,19 @@ func applyFunction(fn object.Object, args []object.Object, evaluation object.Eva
 	default:
 		return newError("not a function: %s", fn.Type())
 	}
+}
+
+// A session holds a Control over what it evaluates (object.Control). The
+// evaluation can be asked to stop: a loop asks before each iteration, a
+// call before its body and a quantifier before each assignment, so that a
+// loop without an end and an enumeration of a wide domain stop. And calls
+// nest only so deep: every call runs on the interpreter's own stack, a tail
+// call too, where a build runs a tail call as a loop. Both end the
+// evaluation with an error like any other, and it unwinds.
+const interruptedMessage = "interrupted"
+
+func recursionMessage(depth int) string {
+	return fmt.Sprintf("recursion is more than %d calls deep: the interpreter runs a tail call as a call, where a build runs it as a loop", depth)
 }
 
 func extendFunctionEnv(fn *object.Function, args []object.Object, evaluation object.Evaluation) *object.Environment {
@@ -1636,7 +1677,11 @@ func evalIfStatement(is *ast.IfStatement, env *object.Environment) object.Object
 func evalWhileStatement(ws *ast.WhileStatement, env *object.Environment) object.Object {
 	var result object.Object = NULL
 
+	control := env.Control()
 	for {
+		if control.Interrupted() {
+			return newError(interruptedMessage)
+		}
 		condition := Eval(ws.Condition, env)
 		if isAbrupt(condition) {
 			return condition

@@ -25,9 +25,13 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 	}
 	scope := object.NewEnclosedEnvironment(env)
 	defer object.ReleaseEnvironment(scope)
+	control := env.Control()
 	var walk func(i int) object.Object
 	walk = func(i int) object.Object {
 		if i == len(node.Binders) {
+			if control.Interrupted() {
+				return newError(interruptedMessage)
+			}
 			result := evalBlockStatement(node.Body.Block, scope)
 			if isAbrupt(result) {
 				return result

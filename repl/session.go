@@ -43,6 +43,23 @@ type Session struct {
 
 	imports      []string
 	declarations []string
+	// control is what the session holds over the evaluation in progress:
+	// it can be asked to stop, and its calls nest only so deep.
+	control object.Control
+}
+
+// maxCallDepth bounds the calls in progress in a session's evaluation. The
+// interpreter runs each call on its own stack, about 8 KB of it for a
+// function of one conditional, and the process ends when a gigabyte is
+// spent: a recursion without an end ended the session with Go's `fatal
+// error: stack overflow`. The bound keeps the stack under a tenth of that.
+const maxCallDepth = 10_000
+
+// Interrupt asks the evaluation in progress to stop: Submit then returns
+// ErrInterrupted. A loop without an end stops at its next iteration and a
+// recursion at its next call (object.Control).
+func (s *Session) Interrupt() {
+	s.control.Interrupt()
 }
 
 // NewSession starts an empty session rooted at moduleDir. Its machine-sized
@@ -68,6 +85,10 @@ type Outcome struct {
 	Type typechecker.Type
 	// Committed reports whether the input was added to the session.
 	Committed bool
+	// Text is Value as the session prints it: read at its checked type, so
+	// that an unsigned integer is unsigned wherever it stands in the value
+	// (display.go).
+	Text string
 }
 
 // Submit checks one input against the session. An input is import
@@ -76,7 +97,7 @@ type Outcome struct {
 // gate join the session; the expression is checked, evaluated, and reported
 // without being kept.
 func (s *Session) Submit(input string) (Outcome, error) {
-	program, err := parseInput(input)
+	program, err := parseSource(input)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -140,11 +161,18 @@ func (s *Session) Submit(input string) (Outcome, error) {
 	}
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
-	if result := evaluator.Eval(model.Tree.Root, env); result != nil && result.Type() == object.ERROR_OBJ {
+	s.control.MaxDepth = maxCallDepth
+	env.SetControl(&s.control)
+	result := evaluator.Eval(model.Tree.Root, env)
+	if s.control.Interrupted() {
+		return outcome, ErrInterrupted
+	}
+	if result != nil && result.Type() == object.ERROR_OBJ {
 		return outcome, fmt.Errorf("%s", result.Inspect())
 	}
 	if value, ok := env.Get(resultBinding); ok {
 		outcome.Value = value
+		outcome.Text = display(value, outcome.Type, model.TypeChecker, s.IntSize, s.PtrSize)
 	}
 	return outcome, nil
 }
@@ -187,11 +215,18 @@ func (s *Session) compose(imports, declarations []string, expression string) str
 	return out.String()
 }
 
-func parseInput(input string) (*ast.Program, error) {
+// parseSource parses an input as Oak source: a directive is not source.
+func parseSource(input string) (*ast.Program, error) {
 	p := parser.New(scanner.New(input))
 	program := p.ParseProgram()
-	if errs := p.Errors(); len(errs) != 0 {
-		return nil, fmt.Errorf("%s", strings.Join(errs, "\n"))
+	var errs []*diagnostic.Diagnostic
+	for _, d := range p.Diagnostics() {
+		if d.Severity == diagnostic.SeverityError {
+			errs = append(errs, d)
+		}
+	}
+	if len(errs) != 0 {
+		return nil, syntaxErrors(errs)
 	}
 	return program, nil
 }

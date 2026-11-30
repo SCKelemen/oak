@@ -346,7 +346,55 @@ type Environment struct {
 	// installed on holds it: LayoutValue reads through the chain, so
 	// opening a scope copies nothing.
 	layoutValues func(token.Token) (uint32, bool)
+	// control, when set, is what a session holds over the evaluation in
+	// the scope and inside it (Control). Only the scope it was installed on
+	// holds it, as with layoutValues.
+	control *Control
 }
+
+// Control is what a session holds over the evaluation under a scope
+// (docs/spec/115-tooling.md section 1, "The session"). The evaluation can
+// be asked to stop: a loop asks before each iteration, a call before its
+// body and a quantifier before each assignment. And the calls in progress
+// are bounded, because the interpreter runs every call on its own stack,
+// a tail call too: a recursion without an end would otherwise end the
+// process when that stack is spent.
+//
+// One goroutine evaluates under a controlled scope at a time; Interrupt
+// may be called from any.
+type Control struct {
+	stop atomic.Bool
+	// MaxDepth bounds the calls in progress; 0 is no bound.
+	MaxDepth int
+	depth    int
+}
+
+// Interrupt asks the evaluation in progress to stop.
+func (c *Control) Interrupt() { c.stop.Store(true) }
+
+// Interrupted reports whether the evaluation has been asked to stop. A nil
+// Control never is.
+func (c *Control) Interrupted() bool { return c != nil && c.stop.Load() }
+
+// Begin starts a new evaluation: nothing has asked it to stop, and no call
+// is in progress.
+func (c *Control) Begin() {
+	c.stop.Store(false)
+	c.depth = 0
+}
+
+// Enter records a call about to run its body and reports whether the bound
+// admits it; an admitted call is ended with Leave.
+func (c *Control) Enter() bool {
+	if c.MaxDepth != 0 && c.depth >= c.MaxDepth {
+		return false
+	}
+	c.depth++
+	return true
+}
+
+// Leave records that an admitted call has returned.
+func (c *Control) Leave() { c.depth-- }
 
 func NewEnvironment() *Environment {
 	// A root is never pooled, so it is captured from the start: the mark
@@ -475,6 +523,19 @@ func (e *Environment) NaNs() *NaNs {
 		return nil
 	}
 	return e.nans
+}
+
+// SetControl installs a session's Control over the scope.
+func (e *Environment) SetControl(control *Control) { e.control = control }
+
+// Control returns the Control of the nearest scope that holds one, or nil.
+func (e *Environment) Control() *Control {
+	for scope := e; scope != nil; scope = scope.outer {
+		if scope.control != nil {
+			return scope.control
+		}
+	}
+	return nil
 }
 
 // envPool holds scopes whose bodies have ended uncaptured, so a block, a
