@@ -37,6 +37,10 @@ type Problem struct {
 	// confirming a reported path on the terms themselves (Confirms).
 	claim *term
 	traps []*term
+	// lowered is the theorem the problem was serialized from: a path
+	// refutes only when the claim is false on it for every NaN an
+	// operation may yield there (asm/floats_nan.go).
+	lowered *loweredTheorem
 }
 
 // Confirms evaluates the lowered claim and traps at the assignment a
@@ -53,12 +57,20 @@ func (p Problem) Confirms(setVars []uint32) bool {
 	}
 	env := p.Params(setVars)
 	evaluator := newTermEvaluator(append([]*term{p.claim}, p.traps...)...)
+	settled := func(root *term) (uint64, bool) {
+		concrete := evaluator.evaluate(root, env)
+		if p.lowered == nil {
+			return concrete, true
+		}
+		return p.lowered.settled(root, env, concrete)
+	}
 	for _, trap := range p.traps {
-		if evaluator.evaluate(trap, env) != 0 {
+		if fires, known := settled(trap); known && fires != 0 {
 			return true
 		}
 	}
-	return evaluator.evaluate(p.claim, env) != 1
+	holds, known := settled(p.claim)
+	return known && holds != 1
 }
 
 // VariableOwner is the parameter bit a diagram variable stands for.
@@ -110,7 +122,9 @@ func ExportProblems(sig *ast.FunctionStatement, functions map[string]*ast.Functi
 	}
 	var problems []Problem
 	for _, bl := range simplified.blasters() {
-		problems = append(problems, serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label]))
+		problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label])
+		problem.lowered = simplified
+		problems = append(problems, problem)
 	}
 	return problems, "", true
 }
@@ -170,7 +184,9 @@ func ExportProblem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 		order = "interleaved"
 		bl = newBlaster(simplified.names, simplified.widths)
 	}
-	return serializeProblem(bl, simplified.claim, simplified.traps, budget, order), "", true
+	problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, order)
+	problem.lowered = simplified
+	return problem, "", true
 }
 
 func theoremHasGeneralApplication(claim *term, traps []*term) bool {

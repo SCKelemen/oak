@@ -590,6 +590,29 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 	return code
 }
 
+// The shell's two reasons for leaving open a claim over the NaN of an
+// operation (prove/solver/shell.oak), which the cross-check reads
+// differently.
+//
+// selfNaNStoodDown (ap_case_some_nan): the exhaustive rung did not
+// enumerate a theorem with NaN leaves. The Oak side found nothing; it has
+// no evaluation with the NaN unknown and left the theorem to the decider
+// that has one. Any Go verdict agrees with it.
+//
+// selfNaNFalsifier (ap_some_nan): the diagrams or the clause model of the
+// Oak lowering's own terms produced an assignment under which the claim is
+// false, which the Oak side does not confirm because an assignment of the
+// NaN leaves is one lane's choice. A Go refutation or a Go open row agrees
+// with that. A Go `decided` does not: the claim then holds for every
+// assignment of the Go lowering's terms, NaNs included, and the Oak
+// lowering's terms have a falsifier — the two lowerings differ on the
+// theorem (asm/floats_nan.go someNaN against lower.oak some_nan, say),
+// which is what the cross-check is for.
+const (
+	selfNaNStoodDown = "a case depends on which NaN an operation yields"
+	selfNaNFalsifier = "a failing assignment depends on which NaN an operation yields"
+)
+
 // compareSelfProveRows requires one matching shell row for every Go result.
 // Comparing only recognizable rows would let truncated output, duplicate rows,
 // or rows for a different source pass a requested cross-check.
@@ -638,6 +661,24 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 		}
 		seen[name] = true
 		status := goStatus[name]
+		if fields[0] == string(prove.Open) && strings.Contains(line, selfNaNStoodDown) {
+			// The Oak enumeration stood down over NaN leaves and found
+			// nothing: whatever the Go decider settled agrees.
+			agreed++
+			continue
+		}
+		if fields[0] == string(prove.Open) && strings.Contains(line, selfNaNFalsifier) {
+			// The Oak terms have a falsifying assignment, unconfirmed. Go
+			// may refute the claim or leave it open; it may not have
+			// decided it.
+			if status == prove.Refuted || status == prove.Open {
+				agreed++
+			} else {
+				fmt.Fprintf(stdout, "oak prove: the Go ladder disagrees on %s: Go %s, and the Oak lowering's terms have a falsifying assignment (the lowerings differ on the NaN of an operation)\n", name, status)
+				valid = false
+			}
+			continue
+		}
 		if string(status) == fields[0] && line[:10] == fmt.Sprintf("%-10s", fields[0]) {
 			agreed++
 		} else {

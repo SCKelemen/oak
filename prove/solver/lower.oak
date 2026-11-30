@@ -41,6 +41,8 @@
 // (kind 6, asm/floats_ops.go) the solver abstracts as uninterpreted
 // values — folded to the IEEE value when every operand bit is known
 // (float_eval, the twin of floatEval), as the Go constructor folds them.
+// In a theorem an operation's NaN is some NaN, a fresh leaf for every
+// application (the section before float_some_nan; asm/floats_nan.go).
 package main
 
 // Syntax node kinds (asm/syntax.go).
@@ -204,6 +206,13 @@ LS_SNAP_SP: u32 = 6
 LS_TERMS: u32 = 7
 LS_RET: u32 = 8
 LS_LEAVES: u32 = 9
+// The NaN leaves of a theorem's operations (the section before
+// float_some_nan): the first of them, how many this pass reserved, how
+// many the lowering has taken, and whether a theorem is being lowered.
+LS_NAN_BASE: u32 = 21
+LS_NAN_LIMIT: u32 = 22
+LS_NAN_USED: u32 = 23
+LS_NAN_THEOREM: u32 = 24
 LS_STRIDE: u32 = 10
 LS_TERMS_AT: u32 = 11
 LS_RET_TYPE: u32 = 12
@@ -846,6 +855,90 @@ t_float: (lw: Lower, w: [*]u32, b: [*]u32, op: u32, width: u32, x: u32, y: u32, 
   }
 }
 
+// --- the NaN of an operation, in a theorem ---------------------------------
+//
+// An operation's result is a NaN exactly where IEEE 754 says, and which
+// NaN is the implementation's, evaluation by evaluation: its sign and
+// payload are unconstrained, and it is signaling only if an operand is
+// (docs/spec/20-types.md section 11.3.3). A theorem is a claim about every
+// conforming lane, so its lowering gives every application of an operation
+// a NaN of its own wherever the result is one: a fresh leaf, quantified
+// with the parameters, with the exponent forced, the fraction nonzero, and
+// the quiet bit forced unless an operand is a signaling NaN — where the
+// operation folded to a NaN over known operand bits, and under the
+// operation term's own NaN test otherwise (asm/floats_nan.go, the twin).
+// Two applications have two leaves, so they agree on being a NaN and on
+// every number and on nothing else; a value bound once is one term.
+//
+// The leaves are not in the syntax table, whose leaves are fixed before
+// the lowering runs. A theorem is lowered first with none; when it meets
+// an operation that needs one it stops with REASON_SOME_NAN and is lowered
+// again with NAN_LEAVES reserved after the table's own (lower_theorem). A
+// theorem that needs more is outside this lowering. The problem's header
+// word 7 counts the leaves taken: with any, a failing assignment is one
+// lane's choice of NaN and refutes nothing here, so the witness pass, the
+// enumeration, and the confirmation of a refuting path stand down
+// (driver.oak) and the Go decider, which settles a claim for every NaN,
+// has the theorem.
+//
+// A probe (lower_probe) evaluates a function at concrete values under one
+// NaN, as before: LS_NAN_THEOREM is clear there.
+REASON_SOME_NAN: u32 = 57
+NAN_LEAVES: u32 = 16
+
+in_theorem: (lw: Lower, w: [*]u32): Bool = state(lw, w, LS_NAN_THEOREM) != u32(0)
+
+// nan_leaf is a fresh leaf of the width: the lowering stops when the pass
+// reserved none or has taken them all (the term returned is then never
+// decided).
+nan_leaf: (lw: Lower, w: [*]u32, b: [*]u32, width: u32): u32 {
+  used: u32 = state(lw, w, LS_NAN_USED)
+  used < state(lw, w, LS_NAN_LIMIT) ? {
+    leaf: u32 = state(lw, w, LS_NAN_BASE) + used
+    b[HEADER_WORDS + leaf * LEAF_WORDS] = width
+    set_state(lw, w, LS_NAN_USED, used + u32(1))
+    t_param(lw, w, b, leaf, width)
+  } | {
+    fail_at(lw, w, REASON_SOME_NAN)
+    t_const(lw, w, b, u32(0), width)
+  }
+}
+
+// float_is_snan: a NaN whose quiet bit is clear, at the operand's width.
+float_is_snan: (lw: Lower, w: [*]u32, b: [*]u32, x: u32): u32 {
+  fw: u32 = twidth(lw, w, b, x)
+  t_andbit(lw, w, b, float_is_nan(lw, w, b, x, fw), is_bits(lw, w, b, t_binary(lw, w, b, BOP_AND, x, t_const64(lw, w, b, fe_quiet(fw), fw)), t_const(lw, w, b, u32(0), fw)))
+}
+
+// any_snan: one of the operands (NONE past the arity) is a signaling NaN.
+any_snan: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, y: u32, z: u32): u32 {
+  sig: u32 = float_is_snan(lw, w, b, x)
+  sig = y == NONE ? { sig } | { t_orbit(lw, w, b, sig, float_is_snan(lw, w, b, y)) }
+  z == NONE ? { sig } | { t_orbit(lw, w, b, sig, float_is_snan(lw, w, b, z)) }
+}
+
+// some_nan is the NaN one application yields: any pattern with the
+// exponent all ones and a nonzero fraction, quiet unless sig.
+some_nan: (lw: Lower, w: [*]u32, b: [*]u32, fw: u32, sig: u32): u32 {
+  base: u32 = t_binary(lw, w, b, BOP_OR, nan_leaf(lw, w, b, fw), t_const64(lw, w, b, float_exponent_mask(fw), fw))
+  quiet: u32 = t_binary(lw, w, b, BOP_OR, base, t_const64(lw, w, b, fe_quiet(fw), fw))
+  empty: u32 = is_bits(lw, w, b, t_binary(lw, w, b, BOP_AND, base, t_const64(lw, w, b, float_mantissa_mask(fw), fw)), t_const(lw, w, b, u32(0), fw))
+  t_ite(lw, w, b, sig, t_ite(lw, w, b, empty, quiet, base), quiet)
+}
+
+// float_op is an operation whose result may be a NaN (`+ - * /`, sqrt,
+// fma, a conversion between the float widths): the operation term, and in
+// a theorem its NaN replaced by this application's own. An application
+// that folds to a number needs none.
+float_op: (lw: Lower, w: [*]u32, b: [*]u32, op: u32, fw: u32, x: u32, y: u32, z: u32): u32 {
+  r: u32 = t_float(lw, w, b, op, fw, x, y, z)
+  folded: Bool = is_const(lw, w, b, r)
+  (!in_theorem(lw, w) || (folded && !fe_is_nan(tvalue(lw, w, b, r), fw))) ? { r } | {
+    some: u32 = some_nan(lw, w, b, fw, any_snan(lw, w, b, x, y, z))
+    folded ? { some } | { t_ite(lw, w, b, float_is_nan(lw, w, b, r, fw), some, r) }
+  }
+}
+
 // float_some_nan is the NaN a min or max yields on a NaN operand: the
 // `fnan` operation (the implementation's NaN) with the exponent bits forced
 // and the fraction made nonzero, so the value is a NaN and nothing else is
@@ -880,22 +973,42 @@ float_intrinsic: (lw: Lower, w: [*]u32, b: [*]u32, code: u32, x: u32, y: u32, z:
     key_y: u32 = t_ite(lw, w, b, float_sign_bit(lw, w, b, y, fw), t_binary(lw, w, b, BOP_XOR, y, magnitude), y)
     t_zero_extend(lw, w, b, t_bit(lw, w, b, t_cmp(lw, w, b, CC_LE, key_x, key_y)), width)
   } | {
-  code == FI_SQRT ? { t_adapt(lw, w, b, t_float(lw, w, b, FOP_FSQRT, fw, x, NONE, NONE), width) } | {
-  code == FI_FMA ? { t_adapt(lw, w, b, t_float(lw, w, b, FOP_FMA, fw, x, y, z), width) } | {
+  code == FI_SQRT ? { t_adapt(lw, w, b, float_op(lw, w, b, FOP_FSQRT, fw, x, NONE, NONE), width) } | {
+  code == FI_FMA ? { t_adapt(lw, w, b, float_op(lw, w, b, FOP_FMA, fw, x, y, z), width) } | {
     // min, max, min_num, max_num: equal operands pick by sign, the rest
     // by order (floatMinMax, floatMinMaxNum); a NaN operand yields the
     // forced `fnan` for min and max, the fminnm/fmaxnm operation (the
     // platform's rule) for min_num and max_num.
     minimum: Bool = code == FI_MIN || code == FI_MIN_NUM
-    nan: u32 = t_orbit(lw, w, b, float_is_nan(lw, w, b, x, fw), float_is_nan(lw, w, b, y, fw))
+    x_nan: u32 = float_is_nan(lw, w, b, x, fw)
+    y_nan: u32 = float_is_nan(lw, w, b, y, fw)
+    nan: u32 = t_orbit(lw, w, b, x_nan, y_nan)
     eq: u32 = float_compare(lw, w, b, IOP_EQ, x, y, fw)
     lt: u32 = float_compare(lw, w, b, IOP_LT, x, y, fw)
     sx: u32 = float_sign_bit(lw, w, b, x, fw)
     ordered: u32 = minimum ? { t_ite(lw, w, b, eq, t_ite(lw, w, b, sx, x, y), t_ite(lw, w, b, lt, x, y)) } | { t_ite(lw, w, b, eq, t_ite(lw, w, b, sx, y, x), t_ite(lw, w, b, lt, y, x)) }
-    on_nan: u32 = code == FI_MIN_NUM ? { t_float(lw, w, b, FOP_FMINNM, fw, x, y, NONE) } | {
-      code == FI_MAX_NUM ? { t_float(lw, w, b, FOP_FMAXNM, fw, x, y, NONE) } | { float_some_nan(lw, w, b, x, y, fw) }
+    never_nan: Bool = is_const(lw, w, b, nan) && tvalue(lw, w, b, nan) == u64(0)
+    result: u32 = (in_theorem(lw, w) && never_nan) ? { ordered } | {
+      in_theorem(lw, w) ? {
+        // A theorem (asm/floats_nan.go): min and max over a NaN operand
+        // are this application's NaN; min_num and max_num are it beside
+        // two NaNs, the number beside a quiet NaN, and the number or the
+        // NaN beside a signaling one, the lane's choice — a fresh bit.
+        signaling: u32 = any_snan(lw, w, b, x, y, NONE)
+        some: u32 = some_nan(lw, w, b, fw, signaling)
+        (code == FI_MIN || code == FI_MAX) ? { t_ite(lw, w, b, nan, some, ordered) } | {
+          number: u32 = t_ite(lw, w, b, x_nan, y, x)
+          one: u32 = t_ite(lw, w, b, t_andbit(lw, w, b, signaling, nan_leaf(lw, w, b, u32(1))), some, number)
+          t_ite(lw, w, b, nan, t_ite(lw, w, b, t_andbit(lw, w, b, x_nan, y_nan), some, one), ordered)
+        }
+      } | {
+        on_nan: u32 = code == FI_MIN_NUM ? { t_float(lw, w, b, FOP_FMINNM, fw, x, y, NONE) } | {
+          code == FI_MAX_NUM ? { t_float(lw, w, b, FOP_FMAXNM, fw, x, y, NONE) } | { float_some_nan(lw, w, b, x, y, fw) }
+        }
+        t_ite(lw, w, b, nan, on_nan, ordered)
+      }
     }
-    t_adapt(lw, w, b, t_ite(lw, w, b, nan, on_nan, ordered), width)
+    t_adapt(lw, w, b, result, width)
   } } } } } } } } }
 }
 
@@ -1519,7 +1632,7 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
         push_frame_l(lw, w, F_EXPR, node_c(sx, node), w[f + u32(6)])
       } | {
         fop: u32 = op == IOP_ADD ? { FOP_FADD } | { op == IOP_SUB ? { FOP_FSUB } | { op == IOP_MUL ? { FOP_FMUL } | { FOP_FDIV } } }
-        set_state(lw, w, LS_RET, t_adapt(lw, w, b, t_float(lw, w, b, fop, w[f + u32(6)], w[f + u32(4)], ret, NONE), width))
+        set_state(lw, w, LS_RET, t_adapt(lw, w, b, float_op(lw, w, b, fop, w[f + u32(6)], w[f + u32(4)], ret, NONE), width))
         pop_frame_l(lw, w)
       } }
     } | { fail_at(lw, w, u32(45)) }
@@ -1936,7 +2049,7 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
       (trunc_trap && (mode == FC_FCVTZS || mode == FC_FCVTZU)) ? {
         add_trap(lw, w, b, trunc_range_trap(lw, w, b, ret, w[f + u32(5)], target, target_signed))
       } | { }
-      converted: u32 = mode == FC_FCVT ? { w[f + u32(5)] == target ? { ret } | { t_float(lw, w, b, FOP_FCVT, target, ret, NONE, NONE) } } | {
+      converted: u32 = mode == FC_FCVT ? { w[f + u32(5)] == target ? { ret } | { float_op(lw, w, b, FOP_FCVT, target, ret, NONE, NONE) } } | {
         fop: u32 = mode == FC_SCVTF ? { FOP_SCVTF } | { mode == FC_UCVTF ? { FOP_UCVTF } | { mode == FC_FCVTZS ? { FOP_FCVTZS } | { FOP_FCVTZU } } }
         t_float(lw, w, b, fop, target, ret, NONE, NONE)
       }
@@ -3431,9 +3544,10 @@ set_param_value: (lw: Lower, w: [*]u32, sx: []u32, dom: [*]u64, t0: u32, idx0: u
 
 // enumerate_theorem evaluates the built terms on every assignment of the
 // parameters: 5 when the claim holds on all (count in *out_count), 7 with
-// the falsifying assignment left in the snapshot region, 6 when an
-// assignment fires a trap obligation or the terms are outside the
-// evaluator (the Go interpreter then decides).
+// the falsifying assignment left in the snapshot region, 4 with the
+// assignment that fires a trap obligation left there (the theorem is
+// refuted), 6 when the terms are outside the evaluator (the Go interpreter
+// then decides).
 enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nterms: u32, ntraps: u32, claim: u32, leaves: u32, total: u64): u32 {
   f: u32 = syn_theorem(sx)
   nparams: u32 = fn_param_count(sx, f)
@@ -3458,9 +3572,12 @@ enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nte
       rest = rest / d
     }
     (verdict == u32(0) && eval_terms(lw, w, b, nterms)) ? {
+      // A trap obligation that fires refutes the theorem at this input
+      // (125-verification.md section 3): verdict 4, as the witness pass
+      // reports a trapping input.
       r: u32 = 0
       while r < ntraps && verdict == u32(0) {
-        verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(6) } | { u32(0) }
+        verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(4) } | { u32(0) }
         r = r + u32(1)
       }
       verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(7) } | { verdict }
@@ -3560,7 +3677,20 @@ probe_out: (lw: Lower, w: [*]u32, b: [*]u32, k: u32): u64 = term_value(lw, w, b[
 // variables; the word count of the problem, or 0 when the theorem is
 // outside the lowering's subset or the order does not apply (reason 28).
 lower_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32): u32 {
-  leaves: u32 = syn_leaves(sx)
+  // Without NaN leaves first, so a theorem that needs none is lowered as
+  // it always was; with them when an operation asked for one.
+  n: u32 = lower_theorem_pass(lw, w, b, sx, budget, order, u32(0))
+  (n == u32(0) && lower_reason(lw, w) == REASON_SOME_NAN) ? { lower_theorem_pass(lw, w, b, sx, budget, order, nan_reserve(sx)) } | { n }
+}
+
+// nan_reserve is how many NaN leaves fit after the syntax table's.
+nan_reserve: (sx: []u32): u32 {
+  taken: u32 = syn_leaves(sx)
+  taken + NAN_LEAVES <= MAX_LEAVES ? { NAN_LEAVES } | { taken < MAX_LEAVES ? { MAX_LEAVES - taken } | { u32(0) } }
+}
+
+lower_theorem_pass: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: u32, reserve: u32): u32 {
+  leaves: u32 = syn_leaves(sx) + reserve
   // The interleaved order's stride: the parameters beside the eight
   // interleaved select slots (the Go blaster's stride).
   stride: u32 = leaves + u32(8)
@@ -3575,6 +3705,17 @@ lower_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: 
   set_state(lw, w, LS_STRIDE, stride)
   set_state(lw, w, LS_TERMS_AT, term_base)
   leaves > MAX_LEAVES ? { fail_at(lw, w, u32(27)) } | { }
+  // The NaN leaves follow the syntax table's: none is taken yet. One never
+  // taken stays a leaf of one bit that no term reads (the solver admits no
+  // leaf without a width, and the terms are already laid out after them).
+  set_state(lw, w, LS_NAN_BASE, syn_leaves(sx))
+  set_state(lw, w, LS_NAN_LIMIT, leaves > MAX_LEAVES ? { u32(0) } | { reserve })
+  set_state(lw, w, LS_NAN_THEOREM, u32(1))
+  nl: u32 = syn_leaves(sx)
+  while nl < leaves && leaves <= MAX_LEAVES {
+    b[HEADER_WORDS + nl * LEAF_WORDS] = u32(1)
+    nl = nl + u32(1)
+  }
   clear_depth(lw, w, u32(0))
   theorem: u32 = syn_theorem(sx)
   n: u32 = fn_param_count(sx, theorem)
@@ -3627,7 +3768,9 @@ lower_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, budget: u32, order: 
     b[u32(4)] = SELECT_SLOTS_OUT
     b[u32(5)] = u32(0)
     b[u32(6)] = u32(0)
-    b[u32(7)] = u32(0)
+    // The NaN leaves taken: with any, an assignment is one lane's choice
+    // of NaN (driver.oak nan_leaves).
+    b[u32(7)] = state(lw, w, LS_NAN_USED)
     ordered: u32 = reorder_problem(lw, w, b, sx, order)
     ordered == u32(0) ? { fail_at(lw, w, REASON_ORDER) } | { }
     ordered

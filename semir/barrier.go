@@ -37,7 +37,7 @@ func (s Arm64BarrierSpec) Effect() Effect {
 	if s.Scope != BarrierScopeNone {
 		parameters = append(parameters, string(s.Scope))
 	}
-	return Effect{Namespace: "Machine", Name: "Barrier", Parameters: parameters}
+	return effectMachineBarrier.Effect(parameters...)
 }
 
 func (s Arm64BarrierSpec) Instruction() string {

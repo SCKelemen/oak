@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/semir"
 )
 
 // The effect vocabulary (docs/spec/60-effects-allocation.md section 2c): a
@@ -323,10 +324,10 @@ func TestWellKnownEffectsAreDeclaredInEveryBuild(t *testing.T) {
 	}
 }
 
-// The well-known list is the standard library's vocabulary: every effect a
-// library source names is on it, and every entry beyond the three classes
-// the specification names is declared by a library source. A new class in
-// the library is added to the list and to the table in section 2c.
+// The well-known list holds the standard library's vocabulary: every effect
+// a library source names is on it, and every entry the language does not
+// define is declared by a library source. A new class in the library is
+// added to libraryEffects and to its table in section 2c.
 func TestWellKnownEffectsCoverTheStandardLibrary(t *testing.T) {
 	wellKnown := map[string]bool{}
 	for _, name := range wellKnownEffects {
@@ -384,10 +385,21 @@ func TestWellKnownEffectsCoverTheStandardLibrary(t *testing.T) {
 	if sources == 0 {
 		t.Fatal("no standard library sources found")
 	}
-	specified := map[string]bool{"Memory.Allocate": true, "Os.Syscall": true, "Thread.Block": true}
+	// A class is declared in every build because the language defines it
+	// (semir.EffectClasses) or because a standard library source declares
+	// it. The second kind is listed by hand, so it is held to the sources.
+	language := map[string]bool{}
+	for _, class := range semir.EffectClasses() {
+		language[class.String()] = true
+	}
 	for _, name := range wellKnownEffects {
-		if _, inLibrary := declared[name]; !inLibrary && !specified[name] {
-			t.Errorf("%s is well-known, but no standard library source declares it", name)
+		if _, inLibrary := declared[name]; !inLibrary && !language[name] {
+			t.Errorf("%s is well-known, but the language does not define it and no standard library source declares it", name)
+		}
+	}
+	for _, name := range libraryEffects {
+		if _, inLibrary := declared[name]; !inLibrary {
+			t.Errorf("%s is listed as a library class, but no standard library source declares it", name)
 		}
 	}
 }

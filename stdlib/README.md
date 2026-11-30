@@ -1613,10 +1613,28 @@ array unchanged; and `rb_insert_after`, for a finger that is an element or
 before every element whose key is greater, whether or not the hint fits,
 keeping the search order and the coloring.
 
-Not proved for every tree: erase (`tree_unlink`, the erase fix-up), which
-is decided for every order of up to five elements and tested beyond. The
-checkers `tree_validate` and `rb_validate` are not related to the Lean
-predicates.
+`IntrusiveTreeValidate.lean` proves that the checkers decide these
+invariants, for every hook array of fewer than 2^32 hooks: `tree_validate`
+returns true exactly when the links spell a well-formed tree with
+non-decreasing in-order keys, an exact cached first element and size, a
+zero header balance word and count, and the count equation
+`count = weight + left.count + right.count` at every hook modulo 2^32;
+`rb_validate` returns true exactly when, in addition, the tree has the
+red-black coloring. The count invariant the order-statistic theorems use
+(no overflow) holds on a validated tree exactly when the total weight is
+below 2^32; two hooks of weight 2^31 pass `rb_validate` with a total that
+reads 0.
+
+`IntrusiveTreeErase.lean` proves the first half of erase for every hook
+array: `tree_unlink` of any element removes exactly that element from the
+in-order sequence, keeps well-formedness, the search order, the count
+invariant and the cached first element, leaves hooks outside the tree
+untouched and the element unlinked, and reports the position and the
+color the fix-up needs.
+
+Not proved for every tree: the erase fix-up (`rb_erase_fixup`, and with it
+that `rb_erase` restores the red-black coloring), which is decided for
+every order of up to five elements and tested beyond.
 
 ## Intrusive lists and queues
 
@@ -3351,9 +3369,17 @@ metadata bits consistent, count cells exact) is stated over the Lean
 extraction; a lookup is proved exact on every table that satisfies it, and
 a successful `quotient_add` is proved to preserve it and add exactly the
 key's fingerprint, so an added key is found whatever was added before or
-after it. That `quotient_remove` preserves the invariant and removes one
-copy is tested against the canonical layout after every operation, not
-proved.
+after it; the multiset a storage represents is proved unique. A
+`quotient_remove` on a table that satisfies the invariant is proved to
+remove exactly one copy of the key's fingerprint and keep the invariant
+when the fingerprint is stored, and to answer `.NotPresent` with the
+storage unchanged when it is not; it never changes the answer for a key
+with a different fingerprint. So after any sequence of successful adds and
+removes from a reset table, a key is found exactly when its fingerprint
+was added more often than removed, and removing as many fingerprints as
+were added restores the all-zero slots. That the layout is canonical for
+a non-empty multiset (one storage per multiset) is tested against a
+layout builder after every operation, not proved.
 
 **Xor.** Static: built once from a view of pairwise-distinct key hashes over
 caller scratch (`xor_scratch_words` words), queried with three reads and no
