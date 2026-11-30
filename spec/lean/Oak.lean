@@ -571,6 +571,7 @@ import Oak.SolverAllocation
 import Oak.ProblemVariableWindows
 import Oak.SolverDomain
 import Oak.WitnessEvidence
+import Oak.WitnessGraph
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary

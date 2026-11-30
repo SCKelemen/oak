@@ -1147,3 +1147,30 @@ truth-table settings. Constants, lattice laws and the Lean projection file
 also matched on the merged twelve-worker binary. The same
 [measurement file](bdd-native-integration-arm64-2026-11-30.json) includes
 the source manifests, compiler digest, actual placements and sample pairs.
+
+
+## Scalar witness graph on ARM64
+
+The concrete witness pass evaluates as many as 580 assignments before the
+BDD and certificate stages. Sharing repeated scalar rows for later inputs
+reduced the completeness witness graph from 32,875 to 6,939 terms and the
+soundness graph from 11,267 to 2,561. Six paired hosted process-clock runs
+put median witness time at 81.0 → 22.4 ms and 26.3 → 7.8 ms respectively.
+
+| Full source request, median paired change | Completeness | Soundness |
+| --- | ---: | ---: |
+| Hosted CPU | −5.671% | −2.981% |
+| Hosted retired instructions | −17.538% | −11.221% |
+| Twelve native workers, CPU | −4.929% | −2.94% |
+| Twelve native workers, retired instructions | −14.561% | −9.239% |
+
+The original graph handles the first assignment. Across 48 hosted pairs,
+first-assignment refutation and trap CPU rose 1.55% and 1.93%, with retired
+instructions within 0.02% of the baseline. A 3,076-term source with every
+row distinct cost 1.18% more CPU and 0.62% more instructions. A later
+refutation saved 1.63% CPU. Each public row, trap and witness matched. The
+Go checker replayed the unchanged 12,773- and 13,713-step LRAT records
+against the exact original ordered formulas. The measurement record contains
+the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
+build commands, source and binary hashes, phase samples and oracle details.
+[ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
