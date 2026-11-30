@@ -334,17 +334,27 @@ dump_syntax: (sx: []u32, index: u32): () {
 // (leaf * 64 + bit), NONE for a select variable.
 leaf_bit_of: (p: []u32, v: u32): u32 {
   leaves: u32 = problem_leaves(p)
-  out: u32 = NONE
+  // Scalar parameter blocks and interleaving have direct inverses. The
+  // admitted table names each variable once. Confirm the candidate slot
+  // before returning it; other block shapes and sparse maps use the scan.
+  block: u32 = v / u32(64)
+  offset: u32 = v % u32(64)
+  block < leaves && offset < leaf_width(p, block) && leaf_variable(p, block, offset) == v ? { return v }
+  stride: u32 = leaves + u32(8)
+  column: u32 = v % stride
+  row: u32 = v / stride
+  column < leaves && row < leaf_width(p, column) && leaf_variable(p, column, row) == v ? { return column * u32(64) + row }
   li: u32 = 0
-  while li < leaves && out == NONE {
+  while li < leaves {
+    width: u32 = leaf_width(p, li)
     bit: u32 = 0
-    while bit < leaf_width(p, li) && out == NONE {
-      out = leaf_variable(p, li, bit) == v ? { li * u32(64) + bit } | { out }
+    while bit < width {
+      leaf_variable(p, li, bit) == v ? { return li * u32(64) + bit }
       bit = bit + u32(1)
     }
     li = li + u32(1)
   }
-  out
+  NONE
 }
 
 // Translate raw BDD variables in chunks so select variables need no space

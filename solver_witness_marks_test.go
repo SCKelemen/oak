@@ -45,3 +45,52 @@ main: (): i32 {
 `
 	lratEntryRun(t, solverTestBinary(t, source, ""), nil)
 }
+
+func TestOakWitnessLeafBitLookup(t *testing.T) {
+	source := "package main\nNONE: u32 = 0xffffffff\nHEADER_WORDS: u32 = 8\nLEAF_WORDS: u32 = 65\nproblem_leaves: (p: []u32): u32 = p[1]\n" +
+		lratSourceRegion(t, oakSolverSource, "leaf_width:", "// Variable maps are") +
+		lratSourceRegion(t, oakDriverHelpersSource, "leaf_bit_of:", "// Translate raw BDD") + `
+main: (): i32 {
+  p: [268]u32
+  assert(leaf_bit_of(view(&p), u32(0)) == NONE)
+  p[1] = 4
+  widths: [4]u32 = [4]u32{0, 9, 64, 3}
+  mode: u32 = 0
+  while mode < u32(3) {
+    leaf: u32 = 0
+    while leaf < u32(4) {
+      at: u32 = HEADER_WORDS + leaf * LEAF_WORDS
+      p[at] = widths[leaf]
+      bit: u32 = 0
+      while bit < u32(64) {
+        key: u32 = leaf * u32(64) + bit
+        v: u32 = mode == u32(0) ? { key } | {
+          mode == u32(1) ? { bit * u32(12) + leaf } | { (key * u32(43) + u32(7)) % u32(257) }
+        }
+        // Inactive slots may contain plausible IDs, including zero.
+        p[at + u32(1) + bit] = bit < widths[leaf] ? { v } | { u32(0) }
+        bit = bit + u32(1)
+      }
+      leaf = leaf + u32(1)
+    }
+    leaf = u32(0)
+    while leaf < u32(4) {
+      bit: u32 = 0
+      while bit < widths[leaf] {
+        v: u32 = leaf_variable(view(&p), leaf, bit)
+        assert(leaf_bit_of(view(&p), v) == leaf * u32(64) + bit)
+        bit = bit + u32(1)
+      }
+      leaf = leaf + u32(1)
+    }
+    mode < u32(2) ? { assert(leaf_bit_of(view(&p), u32(0)) == NONE) } | { }
+    assert(leaf_bit_of(view(&p), u32(1000)) == NONE)
+    mode = mode + u32(1)
+  }
+  p[HEADER_WORDS + LEAF_WORDS + u32(1)] = u32(0x3ffffffe)
+  assert(leaf_bit_of(view(&p), u32(0x3ffffffe)) == u32(64))
+  0
+}
+`
+	lratEntryRun(t, solverTestBinary(t, source, ""), nil)
+}
