@@ -339,6 +339,8 @@ cases is a small tree with one of these defects.
 | `OAK-T1502` | `typechecker.CodeArrayLength` | The element count of an array literal differs from the length of its type. | §2 |
 | `OAK-T1503` | `typechecker.CodeShiftCountRange` | A constant shift count is at or beyond the width of the operand. | §2 |
 | `OAK-V0001` | `typechecker.CodeTheoremShape` | A theorem declaration is outside the statable shape. | `125-verification.md` §2 |
+| `OAK-V0101` | `prove.CodeTheoremRefuted` | A theorem or protocol property is refuted by a counterexample. | `125-verification.md` §2 |
+| `OAK-V0102` | `prove.CodeTheoremOpen` | A theorem or protocol property could not be decided within the proof ladder. | `125-verification.md` §2 |
 
 ### 2.2 Taking a new code
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SCKelemen/oak/target"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -231,6 +232,43 @@ func (comp Compilation) LinkInputs() ([]LinkInput, error) {
 		return nil, nil
 	}
 	return tree.Modules.Links, nil
+}
+
+// BuildInputs resolves the compilation's native link inputs together with
+// every source file, manifest, package directory, and module-cache entry
+// consulted while loading it.
+func (comp Compilation) BuildInputs() (BuildInputs, error) {
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		return BuildInputs{}, err
+	}
+	if tree.Modules != nil {
+		return BuildInputs{
+			Files:         append([]string(nil), tree.Modules.SourceFiles...),
+			Dirs:          append([]SourceDirInput(nil), tree.Modules.SourceDirs...),
+			AbsentFiles:   append([]string(nil), tree.Modules.AbsentFiles...),
+			NoSourceDirs:  append([]string(nil), tree.Modules.NoSourceDirs...),
+			CachedModules: append([]CachedModuleInput(nil), tree.Modules.CachedModules...),
+			Links:         append([]LinkInput(nil), tree.Modules.Links...),
+			RootPackage:   tree.Modules.RootPackage,
+			RootModule:    tree.Modules.RootModule,
+		}, nil
+	}
+	var out BuildInputs
+	if comp.source.Path != "" {
+		if abs, err := filepath.Abs(comp.source.Path); err == nil {
+			out.Files = append(out.Files, abs)
+		}
+	}
+	for _, unit := range comp.options.AsmUnits {
+		if unit.Path != "" {
+			if abs, err := filepath.Abs(unit.Path); err == nil {
+				out.Files = append(out.Files, abs)
+			}
+		}
+	}
+	sort.Strings(out.Files)
+	return out, nil
 }
 
 // SyntaxTree is a parsed Oak source file.

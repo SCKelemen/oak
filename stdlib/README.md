@@ -1566,8 +1566,10 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode); the list loops and the heap are decided on the extraction for
-every order of up to five elements (not proved for every input);
+safe mode), and so is `list_size` (it returns the length of the sequence,
+`IntrusiveListLoops.lean`); the other list loops and the heap are decided
+on the extraction for every order of up to five elements (not proved for
+every input);
 everything is tested against independent models with `validate` after
 every operation.
 
@@ -1670,9 +1672,41 @@ sets the header's count and `rb_validate` rejects the array
 same hook array: on an element of another tree it does not return within
 the fuel that suffices for every element (`try_erase_foreign_stuck`).
 
-Not proved for every tree: the bulk operations, and that the
-count equations modulo 2^32 survive insert and erase when the total
-weight does not fit in 32 bits.
+`IntrusiveTreeBuild.lean` proves the bulk build for every hook array:
+`rb_build_sorted` on a nonempty run of distinct hooks in range, none of
+them the header, with total weight below 2^32, returns (fuel `n + 34`) the
+median-split tree of the run: its in-order sequence is the run, the cached
+first element, the size, the counts and the red-black coloring hold, keys
+and weights are kept, and hooks outside the run other than the header are
+untouched (`rb_build_sorted_spec`). On an empty tree and a run whose keys
+are non-decreasing the result is accepted by `rb_validate`
+(`good_build_sorted`), and the call is a step of the histories above. The
+hooks of the run need not be unlinked: every link, balance word and count
+of a hook of the run is overwritten. The total weight bound is the
+caller's: the code does not check it, and two hooks of weight 2^31 give a
+tree that `rb_validate` accepts but on which `tree_select` finds nothing
+(`build_overflow_accepted`). The header in the run gives an array
+`rb_validate` rejects (`build_header_rejected`), and a hook twice in the
+run does not return (`build_duplicate_stuck`).
+
+`IntrusiveTreeBulk.lean` proves `tree_clear_unlink` for every well-formed
+tree: with fuel above twice the number of elements it returns that number
+and leaves the empty tree; every former element has its parent link at
+itself, which is what `tree_is_linked` tests, and its child links at the
+header (not at itself, as `tree_node_init` leaves them), and keeps its
+key, balance word, count and weight; every other hook is untouched
+(`tree_clear_unlink_spec`). `tree_clear` and `tree_clear_unlink` are steps
+of the histories above.
+
+The same file proves `tree_find_batch` against `tree_find` for every hook
+array, tree or not: when `tree_find` returns for each key, the batch
+returns, leaves the hooks unchanged and writes to `out[k]` exactly what
+`tree_find` returns for `keys[k]`, given `len(out) >= len(keys)`
+(`tree_find_batch_spec`). On a sorted tree each output is therefore a hook
+with the key when one exists and `NIL` otherwise (`tree_find_batch_tree`).
+
+Not proved for every tree: that the count equations modulo 2^32 survive
+insert and erase when the total weight does not fit in 32 bits.
 
 ## Intrusive lists and queues
 

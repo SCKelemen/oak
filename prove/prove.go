@@ -10,6 +10,7 @@
 package prove
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -77,6 +78,12 @@ type Result struct {
 	// exists to exercise one of them asserts it, so a change that moves
 	// the family to another path fails the test instead of passing on it.
 	Exhaustive ExhaustivePath
+	// Source location of the theorem or property declaration (1-based line and UTF-16 column).
+	File      string `json:"file,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Column    int    `json:"column,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	EndColumn int    `json:"end_column,omitempty"`
 }
 
 // ExhaustivePath is the evaluation the exhaustive rung rested a row on.
@@ -203,7 +210,9 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	for i := range results {
 		results[i].Invariant = candidates[results[i].Name] != nil
 	}
-	return append(results, protocolLiveness(model, env, cases)...), nil
+	results = append(results, protocolLiveness(model, env, cases)...)
+	attachLocations(results, model, functions)
+	return results, nil
 }
 
 // summarizeExclusivity folds the guard-exclusivity theorems of one
@@ -310,6 +319,7 @@ type prepared struct {
 	theorem  *ast.FunctionStatement
 	name     string
 	deferred bool
+	ctx      context.Context
 	settled  *Result // decided during preparation
 	open     *Result // the domain was refused: the bit-level rung with this reason
 	fn       object.Object
@@ -408,7 +418,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		if r.Status != Open {
 			return r
 		}
-		r, _ = enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
+		r, _ = enumerateWithContext(p.ctx, p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
 		return r
 	}
 	return p.exhaust(tc, decls, functions)
@@ -421,9 +431,12 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 // trapping input (125-verification.md section 3), and a failure the bit
 // level cannot explain keeps the open row with its reason.
 func (p prepared) exhaust(tc *typechecker.TypeChecker, decls asm.Declarations, functions map[string]*ast.FunctionStatement) Result {
-	r, failed := enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
+	r, failed := enumerateWithContext(p.ctx, p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
 	if !failed {
 		return r
+	}
+	if p.ctx != nil && p.ctx.Err() != nil {
+		return Result{Name: p.name, Status: Open, Detail: cancelDetail(p.ctx.Err())}
 	}
 	return blastOr(tc, decls, p.theorem, functions, r)
 }
@@ -551,6 +564,10 @@ func scalarCase(domains []domain, args []object.Object) (map[string]uint64, bool
 // enumerate runs the theorem on every element of its parameter domains;
 // failed reports that the body's evaluation failed at the result's input.
 func enumerate(name string, fn object.Object, domains []domain, total int, nan nanRung) (r Result, failed bool) {
+	return enumerateWithContext(nil, name, fn, domains, total, nan)
+}
+
+func enumerateWithContext(ctx context.Context, name string, fn object.Object, domains []domain, total int, nan nanRung) (r Result, failed bool) {
 	lowered := nan.cases != nil
 	if lowered && nan.cases.SomeNaN() {
 		if len(domains) > 0 {
@@ -572,7 +589,7 @@ func enumerate(name string, fn object.Object, domains []domain, total int, nan n
 	// a body whose lowered claim reads an operation's NaN: where the claim
 	// leaves a case to which NaN it is, an evaluation that read nothing
 	// of it settles the case (enumerateCases).
-	r, failed = enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn) || nan.cases.SomeNaN())
+	r, failed = enumerateCases(ctx, name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn) || nan.cases.SomeNaN())
 	switch {
 	case !lowered:
 		r.Exhaustive = ExhaustiveTracked
@@ -614,7 +631,7 @@ func applyTracked(fn object.Object, args []object.Object, nans *object.NaNs) obj
 // and a case without one holds or fails for every NaN. failed reports that
 // the body's evaluation failed at the result's input: the bit-level rung
 // then settles the trap, for every NaN (prepared.exhaust).
-func enumerateCases(name string, fn object.Object, domains []domain, total int, nan nanRung, lowered, tracked bool) (r Result, failed bool) {
+func enumerateCases(ctx context.Context, name string, fn object.Object, domains []domain, total int, nan nanRung, lowered, tracked bool) (r Result, failed bool) {
 	args := make([]object.Object, len(domains))
 	indices := make([]int, len(domains))
 	settle := lowered && nan.cases.SomeNaN()
@@ -624,7 +641,12 @@ func enumerateCases(name string, fn object.Object, domains []domain, total int, 
 		nans = &object.NaNs{}
 	}
 	var open *Result
+	step := 0
 	for {
+		if ctx != nil && step&0xff == 0 && ctx.Err() != nil {
+			return Result{Name: name, Status: Open, Detail: cancelDetail(ctx.Err())}, false
+		}
+		step++
 		for i, d := range domains {
 			args[i] = d.values[indices[i]]
 		}
@@ -788,6 +810,7 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 			// witness pass: a refuting input among the fixed ones is its
 			// counterexample, whatever the diagrams said.
 			if refuted, ok := goWitness(r.Name); ok {
+				refuted.copyLocationFrom(r)
 				results[i] = refuted
 				continue
 			}
@@ -843,6 +866,7 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 				settled.Detail += " (bit-level: the Oak solver exceeded its node budget)"
 			}
 		}
+		settled.copyLocationFrom(r)
 		results[i] = settled
 	}
 	return results
@@ -1134,6 +1158,7 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		decls.Constants = compiler.ProofConstantGlobals(program, tc)
 		decls.CheckedTypes = tc.Env()
 	}
+	decls.Tables = compiler.ProofConstantTables(program)
 	declare := func(adt *ast.ADTType) {
 		if len(adt.Variants) == 1 && adt.Variants[0].Literal != nil {
 			if literal, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
