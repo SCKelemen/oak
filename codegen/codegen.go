@@ -5878,6 +5878,9 @@ func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement,
 
 // emitVariableDeclaration emits a variable declaration
 func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, tc *typechecker.TypeChecker) {
+	if cg.refuseBindingWithoutStorage(stmt) {
+		return
+	}
 	stmt = cg.inferredCallableDeclaration(stmt, tc)
 	if stmt.Value != nil {
 		if value := cg.sequence(stmt.Value, tc); value != stmt.Value {
@@ -5994,6 +5997,49 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 	}
 
 	cg.write(";\n")
+}
+
+// refuseBindingWithoutStorage reports a local or a global whose type gives
+// the backend nothing to declare, by the annotation the source wrote or the
+// lowering carried over (docs/spec/90-backend.md section 6a):
+//
+//   - `()`, or an array of it: unit has no storage, and C has no object of
+//     type void;
+//   - an anonymous record shape, `p := { x: 1, y: 2 }`: no representation
+//     is selected for a shape without a struct declaration
+//     (docs/spec/40-records.md section 4).
+//
+// The checker accepts both bindings and the interpreter runs them. The
+// backend says so at the binding instead of declaring an `i32`, or a
+// `void`, that the C compiler then refuses.
+func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclaration) bool {
+	element := stmt.Type
+	for {
+		array, isIndex := element.(*ast.IndexExpression)
+		if !isIndex {
+			break
+		}
+		if _, sized := array.Index.(*ast.IntegerLiteral); !sized {
+			if marker, isMarker := array.Index.(*ast.Identifier); !isMarker || (marker.Value != "" && marker.Value != "*") {
+				break
+			}
+		}
+		element = array.Left
+	}
+	reason := ""
+	if unit, isName := element.(*ast.Identifier); isName && unit.Value == "()" {
+		reason = "has type " + stmt.Type.String() + ", which has no storage for the C backend to declare; write the expression alone, without a binding"
+	}
+	_, annotated := stmt.Type.(*ast.RecordLiteral)
+	literal, isLiteral := stmt.Value.(*ast.RecordLiteral)
+	if annotated || (stmt.Type == nil && isLiteral && literal.TypeName == nil && literal.CheckedTypeName == "") {
+		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
+	}
+	if reason == "" {
+		return false
+	}
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
+	return true
 }
 
 // zeroInitializerFor is the C zero of a local by its C type: `= 0` for the

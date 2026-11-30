@@ -1,0 +1,340 @@
+package compiler
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/target"
+)
+
+// inferredTypedBindings are programs around an unannotated binding whose
+// checked type is not a fixed-width scalar: a string, an instance of a
+// generic sum type, a sum type narrowed in a match arm, a vector, a member
+// of the `c` library, a function value, and arrays and views of them.
+var inferredTypedBindings = []inferredBindingCase{
+	// The reproduction of the review's c-backend finding 12, case (c): the
+	// binding was declared `i32`. The programs read the length because the
+	// interpreter has no `==` on strings.
+	{name: "string literal", want: 42, src: `main: (): i32 {
+  s := "hello"
+  len(s) == u32(5) ? 42 | 1
+}`},
+	{name: "string copied to an inferred binding", want: 42, src: `main: (): i32 {
+  s: string = "hello"
+  t := s
+  len(t) == u32(5) ? 42 | 1
+}`},
+	{name: "string value of a conditional", want: 42, src: `main: (): i32 {
+  flag: Bool = true
+  s := flag ? "hello" | "hi"
+  len(s) == u32(5) ? 42 | 1
+}`},
+	// Lowering splits the match into a value-less declaration and
+	// assignments in the arms.
+	{name: "string value of a match on a sum type", want: 42, src: `Sel: type = Miss | Hit: u8
+
+main: (): i32 {
+  o: Sel = Sel.Hit(u8(3))
+  s := o ? | .Hit(n) => "hello" | .Miss => "hi"
+  len(s) == u32(5) ? 42 | 1
+}`},
+	{name: "string top level", want: 42, src: `g := "hello"
+
+main: (): i32 {
+  len(g) == u32(5) ? 42 | 1
+}`},
+	{name: "string inside a while body", want: 42, src: `main: (): i32 {
+  n: i32 = 0
+  hit: Bool = false
+  while n < 3 {
+    s := "hello"
+    hit = len(s) == u32(5)
+    n = n + 1
+  }
+  hit ? 42 | 1
+}`},
+
+	// u8_checked_u32 is a builtin, so the C backend has no declared return
+	// type to read the binding's type from.
+	{name: "Result of a checked conversion", want: 42, src: `import(std)
+
+main: (): i32 {
+  r := u8_checked_u32(u32(42))
+  r ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+	{name: "Result copied to an inferred binding", want: 42, src: `import(std)
+
+main: (): i32 {
+  r: Result[u8, Overflow] = u8_checked_u32(u32(42))
+  q := r
+  q ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+	{name: "Result value of a conditional", want: 42, src: `import(std)
+
+main: (): i32 {
+  flag: Bool = true
+  r := flag ? u8_checked_u32(u32(42)) | u8_checked_u32(u32(300))
+  r ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+	{name: "Result value of a match with a block arm", want: 42, src: `import(std)
+
+main: (): i32 {
+  flag: Bool = true
+  r := flag ? { t := u8_checked_u32(u32(42)); t } | u8_checked_u32(u32(300))
+  r ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+	{name: "Result value of a match on a sum type", want: 42, src: `import(std)
+
+Sel: type = Miss | Hit: u8
+
+main: (): i32 {
+  o: Sel = Sel.Hit(u8(3))
+  r := o ? | .Hit(n) => u8_checked_u32(u32(42)) | .Miss => u8_checked_u32(u32(300))
+  r ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+	{name: "Result read from an array", want: 42, src: `import(std)
+
+main: (): i32 {
+  xs: [2]Result[u8, Overflow] = [u8_checked_u32(u32(42)), u8_checked_u32(u32(300))]
+  r := xs[0]
+  r ? | .Ok(v) => i32(v) | .Err(e) => 1
+}`},
+
+	{name: "Option copied to an inferred binding", want: 42, src: `import(std)
+
+main: (): i32 {
+  o: Option[u8] = Option.Some(u8(42))
+  p := o
+  p ? | .Some(v) => i32(v) | .None => 1
+}`},
+	{name: "Option read from a field", want: 42, src: `import(std)
+
+Holder: type = struct { f: Option[u8] }
+
+main: (): i32 {
+  h: Holder = Holder { f: Option.Some(u8(42)) }
+  p := h.f
+  p ? | .Some(v) => i32(v) | .None => 1
+}`},
+	{name: "Option value of a conditional over calls", want: 42, src: `import(std)
+
+get: (n: u8): Option[u8] = n < u8(100) ? Option.Some(n) | Option.None
+
+main: (): i32 {
+  flag: Bool = true
+  p := flag ? get(u8(42)) | get(u8(200))
+  p ? | .Some(v) => i32(v) | .None => 1
+}`},
+	{name: "generic sum copied to an inferred binding", want: 42, src: `Box[T]: type = Full: T | Empty
+
+main: (): i32 {
+  b: Box[u8] = Box.Full(u8(42))
+  d := b
+  d ? | .Full(v) => i32(v) | .Empty => 1
+}`},
+	{name: "array of Option copied to an inferred binding", want: 42, src: `import(std)
+
+main: (): i32 {
+  src: [2]Option[u8] = [Option.Some(u8(42)), Option.None]
+  xs := src
+  xs[0] ? | .Some(v) => i32(v) | .None => 1
+}`},
+	{name: "view of Option", want: 42, src: `import(std)
+
+main: (): i32 {
+  src: [2]Option[u8] = [Option.Some(u8(42)), Option.None]
+  v := view(&src)
+  w := v
+  w[0] ? | .Some(n) => i32(n) | .None => 1
+}`},
+
+	// Inside the arm the scrutinee has the type of its variant; a copy of
+	// it is the sum type.
+	{name: "scrutinee copied inside its arm", want: 42, src: `Opt: type = None | Some: u8
+
+main: (): i32 {
+  o: Opt = Opt.Some(u8(42))
+  o ?
+    | .Some(n) => {
+      y := o
+      y ? | .Some(m) => i32(m) | .None => 1
+    }
+    | .None => 2
+}`},
+	{name: "generic scrutinee copied inside its arm", want: 42, src: `import(std)
+
+main: (): i32 {
+  o: Option[u8] = Option.Some(u8(42))
+  o ?
+    | .Some(n) => {
+      y := o
+      y ? | .Some(m) => i32(m) | .None => 1
+    }
+    | .None => 2
+}`},
+
+	{name: "vector", want: 42, src: `main: (): i32 {
+  a := simd.splat_u8x16(u8(65))
+  b := a
+  simd.movemask_u8x16(simd.eq_u8x16(a, b)) == u32(65535) ? 42 | 1
+}`},
+	{name: "vector value of a conditional", want: 42, src: `main: (): i32 {
+  flag: Bool = true
+  a := flag ? simd.splat_u8x16(u8(65)) | simd.splat_u8x16(u8(66))
+  simd.movemask_u8x16(simd.eq_u8x16(a, simd.splat_u8x16(u8(65)))) == u32(65535) ? 42 | 1
+}`},
+
+	// Declared `i32`, a `c.Double` lost its fraction and a `c.Int64` its
+	// high half, with no word from the C compiler.
+	{name: "c.Double", want: 42, src: `main: (): i32 {
+  d := c.Double(41.5)
+  f64(d) == 41.5 ? 42 | 1
+}`},
+	{name: "c.Int64", want: 42, src: `main: (): i32 {
+  n := c.Int64(i64(4294967338))
+  m := n
+  i64(m) == i64(4294967338) ? 42 | 1
+}`},
+	{name: "c.Ptr of an extern binding", want: 42, foreign: true, src: `malloc: (n: c.Size): c.Ptr = c.extern("malloc")
+free: (p: c.Ptr): () = c.extern("free")
+
+main: (): i32 {
+  p := malloc(c.Size(u32(64)))
+  q := p
+  free(q)
+  42
+}`},
+
+	// Lowering declares f and g ahead of the arms that assign them.
+	{name: "function value of a match", want: 42, src: `inc: (n: u8): u8 = n + u8(1)
+dec: (n: u8): u8 = n - u8(1)
+Sel: type = Miss | Hit: u8
+
+main: (): i32 {
+  o: Sel = Sel.Hit(u8(3))
+  f := o ? | .Hit(n) => inc | .Miss => dec
+  flag: Bool = true
+  g := flag ? { t := dec; t } | inc
+  i32(f(u8(40))) + i32(g(u8(2)))
+}`},
+	{name: "function value", want: 42, src: `inc: (n: u8): u8 = n + u8(1)
+
+main: (): i32 {
+  f := inc
+  g := f
+  i32(g(u8(41)))
+}`},
+}
+
+// Lowering writes the checked type of an unannotated binding onto its
+// declaration (docs/spec/90-backend.md section 6a), so the binding builds
+// as the annotated one does. The C backend declared every binding it could
+// not type from the initializer's syntax `i32`: the C compiler refused a
+// string, a sum type or a vector initializer (review c-backend, findings 7
+// and 12), and narrowed a wider scalar one without a diagnostic.
+func TestInferredBindingsTakeTheirCheckedType(t *testing.T) {
+	runInferredBindings(t, inferredTypedBindings)
+}
+
+// Two types give the C backend nothing to declare a local with: `()`, which
+// has no storage, and an anonymous record shape, for which no
+// representation is selected (docs/spec/40-records.md section 4). The
+// checker accepts a binding of either and the interpreter runs it; the C
+// backend refuses the binding at its name, written or inferred
+// (docs/spec/90-backend.md section 6a). Both reached the C compiler: `void
+// x`, an `i32` initialized from a call that returns nothing, an `i32`
+// initialized from a designated initializer list.
+func TestBindingsWithoutStorageAreRefusedByTheCBackend(t *testing.T) {
+	const bump = `calls: i32 = 0
+
+bump: (): () {
+  calls = calls + 1
+}
+
+`
+	for _, tc := range []struct{ name, src, refused string }{
+		{"unit result", bump + `main: (): i32 {
+  x := bump()
+  calls + 41
+}`, "8:3: x has type (), which has no storage"},
+		{"unit annotated", bump + `main: (): i32 {
+  x: () = bump()
+  calls + 41
+}`, "8:3: x has type (), which has no storage"},
+		{"unit value of a match with a block arm", bump + `main: (): i32 {
+  flag: Bool = true
+  x := flag ? { bump(); bump() } | bump()
+  calls + 40
+}`, "9:3: x has type (), which has no storage"},
+		{"array of unit", bump + `main: (): i32 {
+  xs := [bump(), bump()]
+  calls + 40
+}`, "8:3: xs has type []()"},
+		{"anonymous record", `main: (): i32 {
+  p := { a: u8(40), b: u8(2) }
+  i32(p.a) + i32(p.b)
+}`, "2:3: p is bound to an anonymous record"},
+		{"anonymous record annotated", `main: (): i32 {
+  p: { a: u8, b: u8 } = { a: u8(40), b: u8(2) }
+  i32(p.a) + i32(p.b)
+}`, "2:3: p is bound to an anonymous record"},
+		{"anonymous record copied", `main: (): i32 {
+  p := { a: u8(40), b: u8(2) }
+  q := p
+  i32(q.a) + i32(q.b)
+}`, "2:3: p is bound to an anonymous record"},
+		{"anonymous record value of a conditional", `main: (): i32 {
+  flag: Bool = true
+  p := flag ? ({ a: u8(40), b: u8(2) }) | ({ a: u8(1), b: u8(1) })
+  i32(p.a) + i32(p.b)
+}`, "3:3: p is bound to an anonymous record"},
+		{"anonymous record top level", `g := { a: u8(40), b: u8(2) }
+
+main: (): i32 {
+  i32(g.a) + i32(g.b)
+}`, "1:1: g is bound to an anonymous record"},
+		{"unit top level", `g: ()
+
+main: (): i32 {
+  42
+}`, "1:1: g has type (), which has no storage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := New().WithSource("no_storage.oak", tc.src).WithTarget(target.Host()).WithEntryReachable()
+			_, err := comp.EmitC().Get()
+			if err == nil || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("want the C backend to refuse the binding with %q, got %v", tc.refused, err)
+			}
+			if got := interpretCompilation(t, comp); got != 42 {
+				t.Fatalf("interpreter: main() = %d, want 42", got)
+			}
+		})
+	}
+}
+
+// An MMIO register handle is its `u64` address (codegen/mmio.go) and has no
+// type syntax, so an unannotated binding is the only local that holds one.
+// Declared `i32`, a register above 2^31 was read at another address.
+func TestInferredMmioHandleKeepsItsAddress(t *testing.T) {
+	requireArm64Host(t)
+	src := `peek: (addr: u64): u32 {
+  r := arm64.mmio_unsafe_rw_u32(addr)
+  arm64.mmio_read_rw_u32(r)
+}
+
+main: (): i32 {
+  0
+}`
+	code, err := New().WithSource("mmio_handle.oak", src).WithTarget(target.Host()).EmitC().Get()
+	if err != nil {
+		t.Fatalf("EmitC: %v", err)
+	}
+	declaration := regexp.MustCompile(`(\w+)\s+r\s*=\s*oak_arm64_mmio_unsafe_rw_u32\(`).FindStringSubmatch(code)
+	if declaration == nil {
+		t.Fatalf("the emitted C does not declare the handle from its constructor")
+	}
+	if declaration[1] != "u64" {
+		t.Fatalf("the handle is declared %s, want u64", declaration[1])
+	}
+}

@@ -470,6 +470,48 @@ FFI/wire/persisted layouts require explicit stable representation contracts rath
 
 A shape constraint may be satisfied by concrete types with different layouts because shape satisfaction is about semantic members, not offsets. Specialization resolves field accesses against each concrete representation.
 
+### 6a. The type of a local
+
+A backend declares a local with the type the checker recorded for its
+binding, never with a type read off the syntax of its initializer. The
+lowering writes that type onto every binding the source left unannotated,
+so the binding is emitted exactly as it would be with the annotation
+written out:
+
+| Binding | Declared as |
+|---|---|
+| `s := "hello"` | `string` |
+| `r := u8_checked_u32(n)`, and `q := r` | `Result[u8, Overflow]` |
+| `v := simd.splat_u8x16(b)` | `simd.U8x16` |
+| `p := malloc(n)`, an extern binding that returns `c.Ptr` | `c.Ptr` |
+| `f := flag ? { ...; inc } \| dec` | `(u8) -> u8` |
+| `y := o` in an arm that narrowed `o: Option[u8]` to `.Some` | `Option[u8]` |
+
+An array, a view or a span of any of these is declared the same way. An
+MMIO register handle has no type syntax (`arm64.` names instruction
+functions only); its binding is declared with its representation, the
+`u64` address.
+
+Two bindings carry no annotation into a backend:
+
+- A binding of type `int`, the type of an integer literal with no context
+  (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
+  it at top level (`OAK-T0501`): which C type `int` lowers to is road map
+  decision Q4.
+- A binding of a typed function literal, which is a function pointer of the
+  literal's own signature (§9).
+
+Two types give a backend nothing to declare. The checker accepts a binding
+of either and the interpreter runs it; the C backend refuses the binding
+with a diagnostic at its name, whether the type is written or inferred,
+and never passes it to the C compiler:
+
+- `()`, or an array of it. Unit has one value and no storage, and C has no
+  object of type `void`. Write the expression alone, without a binding.
+- An anonymous record shape, `p := { x: 1, y: 2 }`. No representation is
+  selected for the shape (§6, `40-records.md` §4). Declare the shape as a
+  `struct` and name it in the literal.
+
 ## 7. Integer semantics
 
 Backend operations must implement Oak's specified fixed-width behavior exactly.
