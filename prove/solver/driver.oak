@@ -319,9 +319,6 @@ leaf_bit_of: (p: []u32, v: u32): u32 {
   out
 }
 
-// solve_prefix solves the problem the Oak lowering built in the first n
-// words of a view (the slice taken here, so the view ends with the call),
-// reporting a refutation's witness as leaf and bit.
 // MENTIONED marks, in a refutation's variable list, a leaf some parameter
 // term reads (MENTIONED + leaf): the counterexample names those leaves
 // only, as the Go decider names the parameters the claim mentions. A
@@ -331,64 +328,42 @@ leaf_bit_of: (p: []u32, v: u32): u32 {
 // section 2; the Go decider's describeTyped).
 MENTIONED: u32 = 2147483648
 
-// named_leaf reports whether a parameter term of the problem reads the
-// leaf and no quantifier term binds it (word 6 of a KIND_QUANT term).
-named_leaf: (p: []u32, nterms: u32, leaves: u32, li: u32): Bool {
-  read: Bool = false
-  bound: Bool = false
-  t: u32 = 0
-  while t < nterms && !bound {
-    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
-    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
-    t = t + u32(1)
-  }
-  read && !bound
-}
-
-// named_leaf_s is named_leaf over the built problem's span.
-named_leaf_s: (p: [*]u32, nterms: u32, leaves: u32, li: u32): Bool {
-  read: Bool = false
-  bound: Bool = false
-  t: u32 = 0
-  while t < nterms && !bound {
-    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
-    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
-    t = t + u32(1)
-  }
-  read && !bound
-}
-
-// mentioned_marks appends the MENTIONED marks of the problem's leaves to
-// out from the given position; the new count.
+// Append read, unbound leaves in ascending order. The Oak lowering uses at
+// most 64 leaves; a larger serialized problem takes one pass per 64 leaves.
 mentioned_marks: (p: []u32, out: [*]u32, start: u32): u32 {
-  nterms: u32 = p[u32(0)]
-  leaves: u32 = p[u32(1)]
+  nterms: u32 = problem_terms(p)
+  leaves: u32 = problem_leaves(p)
+  terms: u32 = HEADER_WORDS + leaves * LEAF_WORDS
   count: u32 = start
-  li: u32 = 0
-  while li < leaves && count < len(out) {
-    named_leaf(p, nterms, leaves, li) ? {
-      out[count] = MENTIONED + li
-      count = count + u32(1)
-    } | { }
-    li = li + u32(1)
-  }
-  count
-}
-
-// mentioned_marks_s is mentioned_marks over the built problem's span.
-mentioned_marks_s: (p: [*]u32, out: [*]u32, start: u32): u32 {
-  nterms: u32 = p[u32(0)]
-  leaves: u32 = p[u32(1)]
-  count: u32 = start
-  li: u32 = 0
-  while li < leaves && count < len(out) {
-    named_leaf_s(p, nterms, leaves, li) ? {
-      out[count] = MENTIONED + li
-      count = count + u32(1)
-    } | { }
-    li = li + u32(1)
+  base: u32 = 0
+  while base < leaves && count < len(out) {
+    width: u32 = leaves - base < u32(64) ? { leaves - base } | { u32(64) }
+    reads: u64 = 0
+    bound: u64 = 0
+    t: u32 = 0
+    while t < nterms {
+      at: u32 = terms + t * TERM_WORDS
+      kind: u32 = p[at]
+      kind == KIND_PARAM ? {
+        leaf: u32 = p[at + u32(3)]
+        (leaf >= base && leaf - base < width) ? { reads = reads | (u64(1) << u64(leaf - base)) }
+      } | { kind == KIND_QUANT ? {
+        leaf: u32 = p[at + u32(6)]
+        (leaf >= base && leaf - base < width) ? { bound = bound | (u64(1) << u64(leaf - base)) }
+      } }
+      t = t + u32(1)
+    }
+    named: u64 = reads & ^bound
+    leaf: u32 = base
+    while named != u64(0) && count < len(out) {
+      (named & u64(1)) != u64(0) ? {
+        out[count] = MENTIONED + leaf
+        count = count + u32(1)
+      }
+      named = named >> u64(1)
+      leaf = leaf + u32(1)
+    }
+    base = base + width
   }
   count
 }
@@ -734,7 +709,10 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // abstraction's alone.
     status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
     kept: u32 = confirmed ? { solved.kept } | { u32(0) }
-    kept = status == STATUS_REFUTED ? { signed_marks(sx, span(&vars), mentioned_marks_of(view(&bbuf), n, span(&vars), kept)) } | { kept }
+    status == STATUS_REFUTED ? {
+      kept = mentioned_marks_of(view(&bbuf), n, span(&vars), kept)
+      kept = signed_marks(sx, span(&vars), kept)
+    }
     report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(&vars), kept, ser, ser_raw)
     released_w: c.Ptr = c.disown(wbuf)
     released_t: c.Ptr = c.disown(tbuf)
@@ -796,7 +774,7 @@ enumerate_cases: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total
   (verdict == u32(7) || verdict == u32(4)) ? {
     witness_bits(lw, w, leaves, witness)
     listed: u32 = witness[u32(0)]
-    marked: u32 = mentioned_marks_s(b, witness, listed + u32(1))
+    marked: u32 = mentioned_marks(view(b), witness, listed + u32(1))
     marked = signed_marks(sx, witness, marked)
     witness[u32(0)] = marked - u32(1)
   } | { }

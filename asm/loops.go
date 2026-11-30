@@ -6644,6 +6644,10 @@ type nodeBudget struct {
 	// an implication left undecided under it is not recorded as
 	// undecided, since the full allowance may still decide it.
 	optimistic bool
+	// reads is the allowance of the proof's attempts with element reads
+	// as unknowns (asm/read_abstraction.go), shared by the proof's budget
+	// and every shortcut's under it; nil until the first attempt.
+	reads *int
 }
 
 // bounded runs attempt under at most limit of the budget's nodes (the
@@ -6660,7 +6664,7 @@ func (budget *nodeBudget) bounded(limit int, attempt func(*nodeBudget) (bool, bo
 	if budget.decided == nil {
 		budget.decided = map[decisionKey]decisionResult{}
 	}
-	child := &nodeBudget{remaining: limit, calls: budget.calls, decided: budget.decided, loop: budget.loop, optimistic: true}
+	child := &nodeBudget{remaining: limit, calls: budget.calls, decided: budget.decided, loop: budget.loop, optimistic: true, reads: budget.readAllowance()}
 	holds, decided = attempt(child)
 	budget.remaining -= limit - child.remaining
 	budget.calls = child.calls
@@ -7017,6 +7021,12 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 		return holds, true
 	}
 	if wordsEqual(a, b, width) {
+		return true, true
+	}
+	// The element reads as unknowns, before any diagram builds their
+	// indices (asm/read_abstraction.go): a proof under the abstraction is
+	// a proof, and anything else leaves the decision to the diagrams.
+	if impliesEqualReadsAbstracted(premise, a, b, widthOf, budget, depth) {
 		return true, true
 	}
 	blasters := equalityBlasters(names, widths, a, b)
@@ -7469,7 +7479,7 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 // verifyOff reports a rule named in OAK_VERIFY_OFF (a comma list): the
 // bisection switch that attributed a pilot regression to one canonical
 // form in minutes (docs/spec/94-assembler.md §9). Rules: selfprune,
-// onesided, components, bounded. Read once.
+// onesided, components, bounded, reads. Read once.
 func verifyOff(name string) bool {
 	verifyOffOnce.Do(func() {
 		verifyOffRules = map[string]bool{}
