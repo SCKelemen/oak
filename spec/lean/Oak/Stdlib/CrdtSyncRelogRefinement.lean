@@ -908,9 +908,10 @@ storage keeps its size; an error leaves the slots as they were, so the log
 the caller still holds has the invariant; and a receipt's log has the
 invariant over the returned slots, for a model whose `next` moved forward
 by at most the number of the sender's changes applied (`seen' - seen`).
-The fuel covers the storage and the records of the message. -/
+The fuel covers the storage and the records of a deltas message;
+`sync_receive_keeps` gives a bound that does not mention the message. -/
 theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
-    (hf : ∀ head, sync_scan src vv.size.toUInt32 fuel = some (.Ok head) →
+    (hf : ∀ head, sync_scan src vv.size.toUInt32 fuel = some (.Ok head) → head.kind = ENC_SYNC_DELTAS →
       slots.size + (head.hi.toNat - seen.toNat) + 14 ≤ fuel)
     (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
       some (r, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
@@ -931,7 +932,6 @@ theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
       obtain ⟨rfl, _, _, rfl, _⟩ := h
       exact ⟨rfl, fun _ _ => rfl, fun rc hrc => (by cases hrc)⟩
     | Ok head =>
-      have hf' := hf head hs
       simp only [Option.bind_eq_bind, hs, Option.bind_some] at h
       split at h
       · simp only [Option.pure_def, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
@@ -999,6 +999,7 @@ theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
                   rcases scan_cases _ _ _ _ hs with hk | hk
                   · rw [hk] at hne; simp at hne
                   · exact hk.1
+                have hf' := hf head hs hkind
                 obtain ⟨_, _, _, hwf⟩ := (scan_cases _ _ _ _ hs).resolve_left (by
                   rw [hkind]; decide)
                 have hsub : (head.hi - seen).toNat = head.hi.toNat - seen.toNat :=
@@ -1029,6 +1030,22 @@ theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
                       (by rw [UInt64.le_iff_toNat_le]; omega) hst
                     rw [UInt64.le_iff_toNat_le, UInt64.le_iff_toNat_le] at hs2
                     exact ⟨m', h1, h3, by omega⟩
+
+/-- **Every outcome of `sync_receive` keeps the invariant of the log**, for
+every fuel from `len(slots) + 2^63 + 14` on: an accepted interval ends
+within `2^63 - 1`, so that covers every message. -/
+theorem sync_receive_keeps {m : Model} (hm : Refines slots log m) (hf : slots.size + 2 ^ 63 + 14 ≤ fuel)
+    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+      some (r, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
+    out_slots.size = slots.size ∧ (∀ e, r = .Err e → out_slots = slots) ∧
+      ∀ rc, r = .Ok rc → ∃ m', Refines out_slots rc.log m' ∧ m.next ≤ m'.next ∧
+        m'.next ≤ m.next + (rc.seen.toNat - seen.toNat) := by
+  refine sync_receive_refines entries count vv slots log seen src scratch scratch_vv fuel r out out_vv out_slots
+    out_scratch out_scratch_vv hm (fun head hs hk => ?_) h
+  have hhi := ((scan_cases _ _ _ _ hs).resolve_left (by rw [hk]; decide)).2.2.1
+  rw [UInt64.le_iff_toNat_le] at hhi
+  have : SYNC_SEQ_MAX.toNat = 2 ^ 63 - 1 := rfl
+  omega
 
 end Outcome
 

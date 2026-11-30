@@ -1283,8 +1283,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_relog_ok` — `sync_relog` is `record` followed by the least
   `trim` that fits; `scan_cases` — what `sync_scan` checked of a deltas
   message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
-  `sync_apply_next`; `sync_receive_refines` — every outcome of
-  `sync_receive` keeps the log's invariant.
+  `sync_apply_next`; `sync_receive_refines`, `sync_receive_keeps` —
+  every outcome of `sync_receive` keeps the log's invariant.
   `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
   `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
   written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.

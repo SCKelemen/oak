@@ -2410,8 +2410,10 @@ returns the slots as given; and a receipt's log has the invariant over
 the returned slots, for a model whose `next` moved forward by at most
 `seen' - seen`, the number of the sender's changes applied. The theorem
 is for every fuel that covers the storage and the records of the message
-(`len(slots) + (hi - seen) + 14`), with `sync_fits` and `sync_apply`
-opaque except for the position `sync_apply` returns.
+(`len(slots) + (hi - seen) + 14`; `sync_receive_keeps` states it for
+every fuel from `len(slots) + 2^63 + 14` on, which covers every message),
+with `sync_fits` and `sync_apply` opaque except for the position
+`sync_apply` returns.
 
 The acknowledgement round trip
 (`spec/lean/Oak/Stdlib/CrdtSyncAckRefinement.lean`).
