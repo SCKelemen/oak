@@ -3,8 +3,6 @@ package prove
 import (
 	"fmt"
 	"math"
-	"runtime"
-	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
@@ -135,19 +133,13 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 // rule for an operation's NaN stops by its representation (object.SomeNaN:
 // an identity comparison, an unchecked assertion to a Float); that is
 // counted as an observation, as the exhaustive rung counts it
-// (applyTracked), and any other panic is not swallowed.
-func admits(predicate ast.Expression, scope *object.Environment, nans *object.NaNs) (result object.Object) {
-	defer func() {
-		if stopped := recover(); stopped != nil {
-			failure, isRuntime := stopped.(runtime.Error)
-			if !isRuntime || !strings.Contains(failure.Error(), "object.SomeNaN") {
-				panic(stopped)
-			}
-			nans.Observe()
-			result = &object.Error{Message: "the interpreter has no rule for an operation's NaN here: " + failure.Error()}
-		}
-	}()
-	return evaluator.Eval(predicate, scope)
+// (applyTracked), and any other panic is not swallowed: the one
+// definition of such a stop is evaluator.GuardSomeNaN.
+func admits(predicate ast.Expression, scope *object.Environment, nans *object.NaNs) object.Object {
+	result, _ := evaluator.GuardSomeNaN(nans, func() object.Object {
+		return evaluator.Eval(predicate, scope)
+	})
+	return result
 }
 
 // domain is the finite set of values a parameter type ranges over.

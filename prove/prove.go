@@ -542,10 +542,11 @@ func enumerate(name string, fn object.Object, domains []domain, total int, nan n
 }
 
 // loadedSomeNaN reports whether the package fn belongs to loaded with an
-// initializer's operation yielding a NaN (proofEnvironment).
+// initializer's operation yielding a NaN, or with a global derived from
+// one (proofEnvironment).
 func loadedSomeNaN(fn object.Object) bool {
 	function, ok := fn.(*object.Function)
-	return ok && function.Env.NaNs() != nil
+	return ok && (function.Env.NaNs() != nil || function.Env.AnyDerivedGlobal())
 }
 
 // applyTracked evaluates one case with the NaNs of its operations held as
@@ -553,18 +554,11 @@ func loadedSomeNaN(fn object.Object) bool {
 // NaN one is. Code that compares one by identity or asserts it to be a
 // Float panics, by the representation; that is a use nobody classified,
 // counted as an observation, and the case's evaluation has failed.
-func applyTracked(fn object.Object, args []object.Object, nans *object.NaNs) (outcome object.Object) {
-	defer func() {
-		if stopped := recover(); stopped != nil {
-			message := fmt.Sprint(stopped)
-			if !strings.Contains(message, "object.SomeNaN") {
-				panic(stopped)
-			}
-			nans.Observe()
-			outcome = &object.Error{Message: "the interpreter has no rule for an operation's NaN here: " + message}
-		}
-	}()
-	return evaluator.ApplyTrackingNaNs(fn, args, nans)
+func applyTracked(fn object.Object, args []object.Object, nans *object.NaNs) object.Object {
+	outcome, _ := evaluator.GuardSomeNaN(nans, func() object.Object {
+		return evaluator.ApplyTrackingNaNs(fn, args, nans)
+	})
+	return outcome
 }
 
 // enumerateCases is one pass over the cases. With lowered set the theorem
@@ -1061,7 +1055,10 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		return decls
 	}
 	if tc != nil {
-		decls.Constants = compiler.ConstantGlobals(program, tc)
+		// Without the globals derived from which NaN an operation
+		// yielded: the bit-level and word-level rungs read a constant
+		// as its value, and that value is one implementation's.
+		decls.Constants = compiler.ProofConstantGlobals(program, tc)
 		decls.CheckedTypes = tc.Env()
 	}
 	for _, stmt := range program.Statements {
