@@ -549,3 +549,101 @@ ran in 100 paired processes per build configuration.
 
 All 2,000 processes matched the same checked result and certificate bytes.
 [Paired samples for the four changes together](downward-sift-arm64-2026-11-29.json).
+
+## Bounded clause vivification
+
+This experimental pass attempts to drop the last literal of unassigned
+input clauses of length 3–32. It assumes the negation of the retained
+prefix, propagates, and adds the shorter clause on conflict, with RUP hints
+in trail order. The original clause stays available to the solver and
+checker. A budget of 16,384 limits the sum of clause visits and trial trail
+entries. The benchmark links the pass into a standalone solver and runs
+the same executable with the pass off and on. Production uses the existing
+preprocessing configuration. [Benchmark pass](vivification.oak) · [2025 vivification study](https://ceur-ws.org/Vol-4008/POS_paper05.pdf)
+
+On an Apple M4 Max with Go 1.27.1, each time is the median of three batches
+of three fresh processes. Wall time includes solver startup, solving, output
+parsing and independent Go LRAT replay or SAT model checking against the
+original clauses. RSS is the process high-water mark in MiB from an
+additional run, with replay measured in a fresh Go process including its
+runtime. In each cell the first value is the baseline and the second has
+vivification enabled.
+
+| Formula | Solve + replay (s) | LRAT bytes | Solver peak (MiB) | Replay peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 4.041 / 4.047 | 99,152 / 165,993 | 2.02 / 2.03 | 28.78 / 28.77 |
+| Subtype completeness | 4.101 / 4.090 | 693,658 / 781,218 | 2.64 / 2.66 | 33.80 / 34.73 |
+| Offset under bound | 4.369 / 4.707 | 3,792,965 / 4,162,567 | 2.72 / 2.53 | 54.44 / 49.98 |
+| Seven pigeons, six holes | 4.169 / 4.242 | 104,776 / 89,778 | 1.80 / 1.80 | 28.11 / 28.20 |
+| Satisfiable unit chain | 4.140 / 4.137 | 0 / 0 | 1.86 / 1.86 | 27.39 / 27.16 |
+
+All three compiler obligations produced larger proofs. The pigeonhole proof
+shrank by 14%. Wall times on this shared host varied between batches, and
+the trial did not establish an end-to-end speedup.
+
+```sh
+go test . -run '^$' -bench '^BenchmarkOakVivification$' -benchtime=3x -count=3
+```
+
+## Scalar translation preparation
+
+The scalar checker can build the equivalence obligation directly from the
+independently read source terms. The earlier path exported a standalone
+source CNF, then used only its term roots to construct the same obligation.
+The benchmark compares both paths in one process. Before timing each
+theorem it checks for identical DIMACS text and identical constant-fold
+results. Type checking, SAT search, and certificate replay are outside the
+timed region.
+
+| Theorem | Export first (ms) | Direct (ms) | Export first (bytes/op) | Direct (bytes/op) |
+| --- | ---: | ---: | ---: | ---: |
+| Wide addition | 3.948 | 0.237 | 571,076 | 254,209 |
+| Guarded shift | 0.257 | 0.072 | 102,382 | 49,968 |
+| Mixed-width mask roundtrip | 6.829 | 3.518 | 4,093,865 | 1,761,836 |
+
+These are medians of five runs on a shared Apple M4 Max running Go 1.27.1.
+Elapsed times varied with load. Direct preparation used 51–57% fewer
+allocated bytes across the three fixtures.
+
+```sh
+go test ./prove -run '^$' -bench '^BenchmarkScalarTranslationPreparation$' -benchtime=300ms -count=5
+```
+
+## Shortening unsuccessful subsumption scans
+
+The preprocessing pass now stops reading a candidate at the first mismatch
+where too few literals remain to subsume or strengthen the clause. It still
+charges the original candidate width against its work budget. For every
+candidate with enough fuel for the full scan, Lean proves that the two scans
+choose the same action and strengthening pivot, charge the same work and
+produce the same changes to the solver arena.
+
+Each wide workload has 10,000 planted clauses over 768 variables. The solver
+runs from a framed request to a complete model, which the benchmark checks
+against every input clause. On the Apple M5 Max, the following medians cover
+40 paired runs of each workload.
+
+| Clause width | Baseline CPU (ms) | Candidate CPU (ms) | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| 8 | 23.37 | 11.81 | −49.63% |
+| 16 | 21.85 | 9.40 | −57.90% |
+| 32 | 22.84 | 10.28 | −54.01% |
+
+The standard SAT workloads ranged from 0.30% less CPU on planted 3-SAT
+to 2.05% more on the unit chain. Across 44 pairs per proof, subtype
+completeness used 1.57% less CPU and subtype soundness used 1.84% more.
+Every timed process matched its checked model or LRAT output.
+[Build settings, corpus hashes, CPU and wall measurements](subsumption-suffix-arm64-2026-11-30.json).
+
+Repeating the comparison on the branch containing the raw-input proof gave
+47.4%, 56.1% and 53.9% lower CPU at widths 8, 16 and 32 across eight pairs
+per width. A further 40 pairs per subtype proof gave 0.13% more CPU on
+completeness and 0.32% less on soundness. Those two compiler obligations
+showed no consistent speedup across builds.
+
+The wide benchmark accepts a prebuilt solver.
+
+```sh
+OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
+  -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
+```

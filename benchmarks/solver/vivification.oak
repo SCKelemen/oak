@@ -1,0 +1,66 @@
+// Experimental standalone SAT pass, linked only by BenchmarkOakVivification.
+// Try deleting the last literal of surviving clauses. The trial assumptions
+// are simultaneous, so all propagated reasons in trail order are RUP hints.
+sat_vivify: (l: SatLayout, mem: [*]u32): () {
+  candidate: u32 = 0
+  fixed: u32 = sat_state(l, mem, ST_INITIAL)
+  work: u32 = 0
+  running: Bool = sat_preprocessing_open(l, mem)
+  running ? {
+    conflict: u32 = sat_propagate(l, mem)
+    conflict != SAT_NONE ? { sat_set(l, mem, ST_PENDING, conflict); running = false } | { }
+  } | { }
+  while running && candidate < fixed && work < u32(16384) {
+    n: u32 = mem[l.lengths_at + candidate]
+    start: u32 = mem[l.starts_at + candidate]
+    trial: Bool = n >= u32(3) && n <= u32(32)
+    j: u32 = 0
+    while trial && j < n {
+      lit: u32 = mem[l.store_at + start + j]
+      trial = mem[l.assign_at + lit / u32(2)] == u32(0)
+      mem[l.learnt_at + j] = lit
+      j = j + u32(1)
+    }
+    trial ? {
+      keep: u32 = n - u32(1)
+      sat_assume(l, mem, mem[l.learnt_at] ^ u32(1))
+      j = u32(1)
+      while j < keep {
+        sat_enqueue(l, mem, mem[l.learnt_at + j] ^ u32(1), SAT_NONE)
+        j = j + u32(1)
+      }
+      conflict: u32 = sat_propagate(l, mem)
+      end: u32 = sat_state(l, mem, ST_TRAIL_LEN)
+      work = work + end - mem[l.lim_at]
+      conflict != SAT_NONE ? {
+        hints: u32 = 0
+        j = u32(0)
+        while j < end {
+          v: u32 = mem[l.trail_at + j] / u32(2)
+          reason: u32 = mem[l.reason_at + v]
+          reason != SAT_NONE ? {
+            mem[l.hints_at + hints] = mem[l.ids_at + reason]
+            hints = hints + u32(1)
+          } | { }
+          j = j + u32(1)
+        }
+        mem[l.hints_at + hints] = mem[l.ids_at + conflict]
+        sat_set(l, mem, ST_HINTS_LEN, hints + u32(1))
+      } | { }
+      sat_backtrack(l, mem, u32(0))
+      // Keep the original clause and its watches intact; the subsuming
+      // clause can use the normal learned-clause store and reduction.
+      fits: Bool = sat_state(l, mem, ST_CLAUSES) < l.clause_cap && keep <= l.store_cap - sat_state(l, mem, ST_STORE_USED)
+      conflict != SAT_NONE && fits ? {
+        id: u32 = sat_state(l, mem, ST_NEXT_ID)
+        sat_set(l, mem, ST_NEXT_ID, id + u32(1))
+        sat_set(l, mem, ST_LEARNT_LEN, keep)
+        sat_emit(l, mem, id)
+        added: u32 = sat_add_learnt(l, mem, keep, id)
+        sat_set(l, mem, ST_STRENGTHENED, sat_state(l, mem, ST_STRENGTHENED) + u32(1))
+      } | { }
+    } | { }
+    work = work + u32(1)
+    candidate = candidate + u32(1)
+  }
+}

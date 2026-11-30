@@ -818,6 +818,27 @@ pub ormap_set_remove: (entries: [*]Dotted, count: u32, k: u32, e: u32): Result[u
 // need not sort where the old one was: the old entry is cleared and the new
 // one inserted at its own place. Every check precedes the first store, so
 // neither inner call can fail.
+//
+// Precondition, the caller's and not checked: `actor` holds at most one
+// live entry under `k` (`OwnOnce` in spec/lean/Oak/Stdlib/
+// CrdtMapCounterRefinement.lean). It holds at the replica that owns `actor`
+// as long as that replica keeps its state: its own increments each replace
+// its one entry, a key removal clears it, and no merge or delta can bring
+// back an entry whose dot its context covers. It fails only where
+// dots_assign's precondition is already at risk: a replica that lost state
+// and kept its actor index, then joined a delta of its own later
+// increment, holds its old entry and the later one (docs/spec/106-crdt.md
+// sections 8 and 9). Another replica can hold two entries of `actor` while
+// a key removal is in flight (section 7), but does not increment as
+// `actor`.
+//
+// Without it the scan stops at the actor's first entry in (key, dot)
+// order, which is its smallest count: that entry alone is replaced and
+// listed in the delta, and the others stay. The value still grows by
+// exactly `amount`, and replicas still converge; the actor keeps two
+// entries under every later increment, until the key is removed, and the
+// counts of both are in the value (compiler/
+// e2e_stdlib_crdt_counter_own_test.go pins the numbers).
 ormap_counter_event: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, amount: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
   count > len(entries) ? { .Err(.ShapeMismatch) } | {
     actor >= len(vv) || actor >= DOT_ACTOR_LIMIT ? { .Err(.ActorOutOfRange) } | {
@@ -854,6 +875,9 @@ ormap_counter_event: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k:
 // exhausted; Err(.Full) when the actor holds no entry of the key and the
 // store is full, or `dead` is empty and an entry is replaced. Nothing is
 // written on error. An increment by zero makes the key present.
+// Precondition, not checked: `actor` holds at most one entry under `k`,
+// which is so at the replica that owns `actor` and has kept its state (see
+// ormap_counter_event for what happens otherwise).
 pub ormap_counter_inc_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, amount: u32, dead: [*]Dotted): Result[Delta, Error] = ormap_counter_event(entries, count, vv, actor, k, amount, dead, true)
 
 // ormap_counter_inc is ormap_counter_inc_delta without the delta; returns

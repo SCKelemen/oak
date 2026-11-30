@@ -1,7 +1,7 @@
 // A record with a field of more bytes than the compiled lanes lay out for
 // the target is refused by Oak before any backend runs: OAK-R0306, at the
 // field, with the type, its size, the target and the limit
-// (docs/spec/90-backend.md section 6a). The review found the program
+// (docs/spec/90-backend.md section 6b). The review found the program
 // accepted and the record reported by the C compiler, as an array of
 // negative size named `oak_record_oak_Big_has_no_supported_C_layout`. The
 // first fix reported it as a record without a layout (OAK-R0305); the size

@@ -16,7 +16,7 @@ import (
 )
 
 // The largest type a compiled lane lays out (docs/spec/90-backend.md
-// section 6a). A type larger than the C compiler lays out reached the user
+// section 6b). A type larger than the C compiler lays out reached the user
 // as the C compiler's error: `a: [65536][65536][65536][65536]u8` as a
 // local, a global or the payload of a sum passed `oak vet`, and `oak build`
 // stopped on clang's "array is too large (65536 elements)" (review:
@@ -318,7 +318,7 @@ func TestTypeSizeBoundary(t *testing.T) {
 // The limit refuses nothing that is built today under it: on a 64-bit
 // target a global, a local, a parameter and a payload of 4 GiB, of 8 GiB
 // and of 2^48 bytes pass, as they did, though the layout model counts a
-// record field in a u32 (docs/spec/90-backend.md section 6a, "two
+// record field in a u32 (docs/spec/90-backend.md section 6b, "two
 // bounds").
 func TestTypeUnderTheSizeLimitIsKept(t *testing.T) {
 	for _, typ := range []string{"[65536][65536]u8", "[2][65536][65536]u8", "[2147483648]u32", "[65536][65536][65536]u8", atWideLimit} {

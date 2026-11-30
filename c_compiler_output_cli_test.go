@@ -337,7 +337,7 @@ main: (): i32 = 7
 }
 
 // A type larger than the C compiler lays out (docs/spec/90-backend.md
-// section 6a) is refused by `oak vet` and by `oak build` alike, with one
+// section 6b) is refused by `oak vet` and by `oak build` alike, with one
 // Oak diagnostic that gives the type, its size, the target and the limit,
 // where vet accepted it and the build stopped in the C compiler on `array
 // is too large (65536 elements)` (compiler-pipeline F5, the part that was

@@ -243,12 +243,13 @@ theorem base32_partial_bytes_eq (r : Nat) (hr : 1 ≤ r) (hr5 : r < 5) (fuel : N
     base32_partial_bytes (partial32 r).toUInt32 fuel = some r.toUInt32 := by
   rcases (show r = 1 ∨ r = 2 ∨ r = 3 ∨ r = 4 by omega) with h | h | h | h <;> subst h <;> rfl
 
-theorem encoded_size32_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 2684354555) :
+theorem encoded_size32_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ (if pad then 2684354555 else 2684354559)) :
     base32_encoded_size n.toUInt32 pad fuel = some (.Ok (encSize32 n pad).toUInt32) := by
+  have hraw : n ≤ 2684354559 := by cases pad <;> simp_all <;> omega
   have hn' : (n.toUInt32).toNat = n := toUInt32_toNat_of_lt _ (by omega)
-  have hbig : decide (n.toUInt32 > (2684354555 : UInt32)) = false := by
-    apply decide_eq_false; intro h
-    have := UInt32.lt_iff_toNat_lt.mp h; rw [hn'] at this; simp at this; omega
+  have hbig : decide (n.toUInt32 > (if pad then 2684354555 else 2684354559 : UInt32)) = false := by
+    apply decide_eq_false
+    cases pad <;> simp_all [UInt32.lt_iff_toNat_lt] <;> omega
   have hgroups : (n.toUInt32 / 5).toNat = n / 5 := by
     rw [UInt32.toNat_div, hn', show (5 : UInt32).toNat = 5 by decide]
   have hrest : (n.toUInt32 % 5).toNat = n % 5 := by
@@ -267,7 +268,7 @@ theorem encoded_size32_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 2684
   · have hb : (n.toUInt32 % 5 == 0) = false := by
       rw [beq_eq_false_iff_ne]; intro h; have := congrArg UInt32.toNat h; rw [hrest] at this; simp at this; exact h0 this
     simp only [hb, Bool.false_eq_true, ↓reduceIte]
-    cases pad
+    cases pad <;> simp only [↓reduceIte, Bool.false_eq_true] at hn
     · rw [base32_partial_eq _ (by rw [hrest]; omega) (by rw [hrest]; omega)]
       simp only [Bool.false_eq_true, ↓reduceIte, Option.bind_some, Option.some.injEq, Result_u32_EncodingError.Ok.injEq]
       apply UInt32.toNat.inj
@@ -283,6 +284,22 @@ theorem encoded_size32_spec (n : Nat) (pad : Bool) (fuel : Nat) (hn : n ≤ 2684
       rw [UInt32.toNat_add, UInt32.toNat_mul, hgroups, show (8 : UInt32).toNat = 8 by decide,
         toUInt32_toNat_of_lt _ (by omega), Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
       omega
+
+/-- On every u32 input, sizing succeeds exactly when the requested output fits. -/
+theorem base32_size_exact (length : UInt32) (pad : Bool) (fuel : Nat) :
+    base32_encoded_size length pad fuel = some (if encSize32 length.toNat pad < 2 ^ 32
+      then .Ok (encSize32 length.toNat pad).toUInt32 else .Err .SizeOverflow) := by
+  have fits : encSize32 length.toNat pad < 2 ^ 32 ↔
+      length.toNat ≤ (if pad then 2684354555 else 2684354559) := by
+    have := partial32_lt (length.toNat % 5)
+    unfold encSize32
+    cases pad <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> omega
+  by_cases h : encSize32 length.toNat pad < 2 ^ 32
+  · rw [if_pos h]
+    simpa using encoded_size32_spec length.toNat pad fuel (fits.mp h)
+  · rw [if_neg h]
+    have over := mt fits.mpr h
+    cases pad <;> simp_all [base32_encoded_size, UInt32.lt_iff_toNat_lt]
 
 /-! ## The encoder's symbol loop -/
 
@@ -610,7 +627,7 @@ theorem b32_encode_spec (src dst : Array UInt8) (hex pad : Bool) (fuel : Nat)
   obtain ⟨dst', i', out', hloop, hsize', hget⟩ := enc_loop1_spec src hex pad hsrc fuel dst 0 0 0 (by simp) (by simp)
     (Nat.zero_le _) hdst hdst_small (by omega)
   unfold base32_encode
-  rw [encoded_size32_spec src.size pad fuel hsrc]
+  rw [encoded_size32_spec src.size pad fuel (by cases pad <;> simp_all <;> omega)]
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_some, hfits, Bool.false_eq_true, ↓reduceIte, hloop]
   refine ⟨dst', rfl, hsize', ?_, ?_, ?_⟩
   · intro k hk

@@ -58,10 +58,15 @@ installation/checking is added to object requests. The source proposal regular
 expression is initialized lazily.
 
 Image proof package: `c9452b2c3772ccf9367be36735063855b0cef5d1`.
-Image closure SHA-256: `6069d25f9460670a1000d619bbadcf2000ba55c61e57cc3a2f4dcc80b2cfa9b7`.
-Object closure SHA-256: `1b590b4f9bf5404a2b08980702a2a1a8ed9da9f5ad7e8d7225d0a00fc1e38b25`.
+Image closure SHA-256: `7af2080ac27845a4bf5004a30f090e35cd862907b5c64d81606406fa55683bbf`.
+Object closure SHA-256: `7acffc463ef6553c8db1543f48884a1c1e1c079e7afd92d16f99266fbca278ea`.
 Both identities include the signed-comparison and AArch64 branch-field proofs
-revised in `297d02fd`.
+revised in `297d02fd`, and five theorems added without any deletion on
+2026-11-29: `cmn_neg_eq_cmp_zero` (#984); `movX_self`,
+`zeroExtend_low32_eq_iff` and `movW_self_eq_iff` (#1013) in
+`AssemblerSemantics.lean`; `word_load_after_store` and
+`elide_word_reload_iff` (#1020) in `AArch64SpillMemory.lean`. No definition,
+axiom or existing theorem changed.
 Both identities intentionally roll over with the reviewed shared
 `Oak.ControlFlowPlan` dependency and compatible ARM64 plan aliases; the image
 roots and separate object/image admission contracts are unchanged.

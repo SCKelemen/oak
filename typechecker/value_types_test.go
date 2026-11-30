@@ -213,7 +213,7 @@ func TestValueTypesAdmitted(t *testing.T) {
 		{"never initialized binding", "stop: (): never = stop()\nmain: (): i32 = { x: never = stop(); 0 }\n"},
 		{"never inferred binding", "stop: (): never = stop()\nmain: (): i32 = { x := stop(); 0 }\n"},
 		{"never function type result", "stop: (): never = stop()\napply: (g: () -> never): i32 = 7\nmain: (): i32 = apply(stop)\n"},
-		{"unit binding", "g: (): () = {}\nmain: (): i32 = { x: () = g(); 0 }\n"},
+		{"unit result", "g: (): () = {}\nmain: (): i32 = { g(); 0 }\n"},
 		{"declared shape as itself", "A: type = { x: u8, y: u32 }\nf: (a: A): u32 = a.y\nmain: (): i32 = { a: A = A { x: 1, y: 7 }; b: A = a; xs: [2]A; i32_bits_u32(f(b)) }\n"},
 		{"contextual literal", "A: type = { x: u8, y: u32 }\nf: (a: A): u32 = a.y\nmain: (): i32 = { a: A = { x: 2, y: 9 }; i32_bits_u32(f({ x: 2, y: 9 })) + i32(a.x) }\n"},
 		{"shape constraint", "u8_ab: type = { a, b: u8 }\nAB: type = struct { a: u8, b: u8 }\nBA: type = struct { b: u8, a: u8 }\nsum[T: u8_ab]: (v: T): u8 = v.a + v.b\nmain: (): i32 = { x: AB = AB { a: 1, b: 2 }; y: BA = BA { b: 4, a: 3 }; i32(sum(x)) + i32(sum(y)) }\n"},

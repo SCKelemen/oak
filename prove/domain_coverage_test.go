@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,6 +106,10 @@ law: theorem (x: Modes) = x == x
 	for _, z := range []bool{false, true} {
 		for _, phase := range []string{"Idle", "Ready", "Done"} {
 			for _, a := range []bool{false, true} {
+				decoded, detail := space.valueAt(typ, int64(rank))
+				if detail != "" || !reflect.DeepEqual(values[rank], decoded) {
+					t.Fatalf("direct rank %d: %v %s", rank, decoded, detail)
+				}
 				record := values[rank].(*object.Record)
 				tag := record.Fields["p"].(*object.ADTValue)
 				if strings.Join(record.Order, ",") != "z,p,a" || record.Fields["z"] != evaluator.Bool(z) ||

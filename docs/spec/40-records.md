@@ -201,7 +201,7 @@ as the type of a field it is refused before this rule (§11).
 The layout model counts a size in a `u32`, and that is the bound of a
 field. It is not the largest type a compiled lane lays out, which is the
 target's and has its own rule and code for every type, a field among them
-(`OAK-R0306`, `90-backend.md` §6a). A field, or a record as a whole, over
+(`OAK-R0306`, `90-backend.md` §6b). A field, or a record as a whole, over
 that limit is reported by that rule and not by this one. For a target with
 32-bit pointers the two bounds are the same number, 4294967295 bytes. For
 one with 64-bit pointers the limit is 2^60 - 1 bytes, and a field between
@@ -442,7 +442,7 @@ static_assert(align_of[Line]() == u32(64))
   string has no established placement`), and in a `static_assert` the
   claim's own error (below). A type larger than the compiled lanes lay
   out for the target has no answer either, and the reason is its size
-  (`90-backend.md` §6a), counted without a bound: a product of lengths
+  (`90-backend.md` §6b), counted without a bound: a product of lengths
   that wrapped in a machine word was once an answer. The refusal, a claim
   and the model's reason
   name a type as the source writes it, an instance as the application of

@@ -215,7 +215,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0202` | `compiler.CodeEntryPointSignature` | `main` takes parameters or type parameters, or binds a C symbol instead of having an Oak body. | `90-backend.md` §3a |
 | `OAK-C0203` | `compiler.CodeEntryPointResult` | The result of `main` is not a type the entry code returns as the exit status. | `90-backend.md` §3a |
 | `OAK-C0301` | `compiler.CodeMatchShapeNotLowered` | A match arm binds a name under a nested variant pattern, which the code generator does not lower yet. | `90-backend.md` §5a |
-| `OAK-C0302` | `reserved` | Taken by pull request #1081 (`sam/inferred-string-binding`): a `()` binding that the C lane does not lower. | `90-backend.md` |
+| `OAK-C0302` | `typechecker.CodeUnitBinding` | A binding has type `()`, or is an array of it: a value the compiled lanes have no storage for. | `90-backend.md` §5b, `20-types.md` §3.2 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
@@ -293,7 +293,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
 | `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
-| `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6a |
+| `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6b |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -950,7 +950,7 @@ here, newest first (section 2.2, item 5).
 
 A record with a field larger than the compiled lanes lay out was reported
 as a record without a layout. The limit now holds for every type the
-program lays out (`90-backend.md` §6a), under one code, and such a record
+program lays out (`90-backend.md` §6b), under one code, and such a record
 takes it.
 
 | Was | Is | Condition |

@@ -710,7 +710,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			ice.Enter(ice.Inline)
 			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
 			if err != nil {
-				return nil, err
+				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
 		}
 		ice.Enter(ice.TypeCheck)
@@ -726,7 +726,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			explainUnqualifiedNames(tree, tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
 			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
-				return nil, err
+				// A variable of type `()` named main is the entry point's
+				// to report (compiler/entry_point.go).
+				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
 		}
 		// A build that links an executable needs an entry point its entry
@@ -802,7 +804,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			}
 			// Types a compiled lane cannot lay out. One that is larger than
 			// the largest object of the target (compiler/type_sizes.go,
-			// docs/spec/90-backend.md section 6a) and a record with a field
+			// docs/spec/90-backend.md section 6b) and a record with a field
 			// the layout model cannot place (compiler/record_layouts.go,
 			// docs/spec/40-records.md section 6) are refused here, each
 			// with its reason, instead of stopping the C compiler: on

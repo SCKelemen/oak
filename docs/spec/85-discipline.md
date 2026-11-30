@@ -192,13 +192,37 @@ mismatched-signature groups, and lowering for nested-pattern arms.
 ## 3. Bounded loops
 
 Every loop must have a statically evident bound (Power of Ten rule 2).
-Enforced: the canonical bounded counter shape — `while i < bound` (or `<=`)
-advancing `i` exactly once per iteration by a positive constant, with the
-bound an integer constant, an identifier the body never reassigns, or
-either divided by a positive literal (such as `while s < cols / 32`) — is
-recognized as carrying its own bound (`Oak.BoundedLoop` proves such a loop
-runs at most `bound - i` iterations). Every other `while` records the
-obligation `OAK-D0103` (warning), which the strict profile rejects.
+Enforced: the canonical bounded counter shape is recognized as carrying its
+own bound (`Oak.BoundedLoop` proves such a loop runs at most `bound - i`
+iterations). Every other `while` records the obligation `OAK-D0103`
+(warning), which the strict profile rejects. The shape is all of:
+
+- **The condition** is `i < bound` or `i <= bound`, with the counter `i` a
+  variable on the left.
+- **The bound** is an integer constant, an identifier that neither the
+  condition nor the body assigns, or either divided by a positive literal
+  (such as `while s < cols / 32`).
+- **The advance** is one assignment `i = i + k` in the body, with `k` a
+  positive integer constant, reached unconditionally on every iteration.
+  The condition does not assign the counter.
+- **The counter cannot wrap.** A counter that wraps past the maximum of its
+  type is below the bound again, and the loop does not end. With `<` and a
+  step of 1 the condition itself keeps `i + 1` in range, for every counter
+  type. With `<=`, or with a step greater than 1, the loop is recognized
+  only when the counter's integer type is known and the bound has a known
+  upper value that leaves room for the last step: at most `MAX - k` for
+  `i <= bound`, and at most `MAX - (k - 1)` for `i < bound`, where `MAX` is
+  the maximum of the counter's type. The upper value is known for an
+  integer constant, for an identifier bound once to a constant and never
+  assigned, and for a quotient by a literal `d` of at least 2 (it is at
+  most `MAX / d`). A constant bound above `MAX` is refused for `<` as well.
+  `while i <= n` for a parameter `n` is therefore an obligation, since `n`
+  may be `MAX`, and so is `while i < n` with a step of 2; `while i < n / 2`
+  with that step is recognized.
+- **Nothing else can change the counter or the bound.** Neither has its
+  address taken. A counter that is a global, or a bound that is a global
+  some function assigns, is not recognized in a loop that calls a function
+  (an intrinsic and a built-in conversion are not such calls).
 
 A loop the recognizer rejects is an `OAK-D0103` obligation. The REPL's
 `:lean <file>` states it as a named termination proposition over `Oak.Loops` — the
@@ -225,6 +249,10 @@ advance, or a non-constant step:
 warning[OAK-D0103]: bytes.oak:80:7: loop in move_within has no statically evident bound
   = primary: the step is not `i = i + k` with k a positive constant
 ```
+
+A loop that has the shape and whose counter may wrap says so, with the
+counter, its type and the step: ``inclusive bound `<=` on i can wrap past
+the maximum of u8 with step 1``.
 
 Planned extensions: declared bounds with checked runtime guards, and
 structural iteration over finite sequences.

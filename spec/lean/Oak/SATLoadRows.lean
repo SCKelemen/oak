@@ -39,12 +39,12 @@ private theorem unit {l m out c fuel} (s : LoaderState l m) (live : c.toNat<Acti
     · exact (Option.some.inj run) ▸ s
     · exact (Option.some.inj run) ▸ s.flag ST_PENDING c (by decide) (by decide)
 
-private def wideMem (l : SatLayout) (m : Array UInt32) (k : UInt32) :=
+def wideMem (l : SatLayout) (m : Array UInt32) (k : UInt32) :=
   if 3<k then setState l m ST_WIDE_INPUT 1 else m
-private def statusMem (l : SatLayout) (m : Array UInt32) (k : UInt32) (ok : Bool) :=
+def statusMem (l : SatLayout) (m : Array UInt32) (k : UInt32) (ok : Bool) :=
   if k == 0 && ok then setState l m ST_STATUS SAT_UNSATISFIABLE else m
 
-private theorem classify_eq (l a k c fuel) : classify l a k c fuel =
+theorem classify_eq (l a k c fuel) : classify l a k c fuel =
     if k≠SAT_NONE then do
       let (added,b) ← sat_add_learnt l (wideMem l a k) k (c+1) fuel
       let ok := added != SAT_NONE

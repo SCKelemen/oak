@@ -1,6 +1,6 @@
 // A type one byte over the limit of the compiled lanes is refused by Oak:
 // OAK-R0306. For a target with 64-bit pointers the limit is 2^60 - 1 bytes
-// (docs/spec/90-backend.md section 6a) and this parameter is 2^60. The
+// (docs/spec/90-backend.md section 6b) and this parameter is 2^60. The
 // C compiler refused it where it laid the function out, as `structure ...
 // is too large`, after `oak vet` had accepted the program. The type at the
 // limit builds (f05-type-at-the-size-limit). `oak prove` lays nothing out

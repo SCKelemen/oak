@@ -766,14 +766,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   When the stack is empty and the range is done, `Ord` is `SortedPrefix`
   (`sorted_of_ord0`).
 - `Oak/Stdlib/EncodingLaws.lean`: `hex_round_trip` — for every source below
-  `2^31 - 2` bytes, either symbol case, a destination that holds exactly the
+  `2^31` bytes, either symbol case, a destination that holds exactly the
   encoding, and a decode destination that holds the source, `hex_encode`
   reports the encoded length and writes the symbols and `hex_decode` of them
   reports the source length and writes the source back; proved through the
   encoder's loop, both validation loops of `hex_scan`, and the decoder's
   loop, with the symbol and value tables read in the kernel
   (`decide +kernel`). Hexadecimal strictness is proved as well:
-  `hex_decode_ok_iff` — for every source below `2^32 - 4` bytes and a
+  `hex_decode_ok_iff` — for every source below `2^32` bytes and a
   destination that holds half of it, `hex_decode` succeeds exactly when the
   source has even length and every byte is a hexadecimal digit (`AllDigits`),
   otherwise reporting `InvalidLength` or `InvalidCharacter`; the proof tracks
@@ -788,7 +788,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   destination that holds exactly the encoding (`encSize`), and a decode
   destination that holds the source, `base64_encode` reports the encoded
   length and `base64_decode` of its output reports the source length and
-  writes the source back. `b64_encode_spec` characterizes the encoder's
+  writes the source back. `base64_size_exact` proves that the size API returns
+  the mathematical output length when it fits and `SizeOverflow` otherwise, for
+  every `u32` input and both padding choices. `b64_encode_spec` characterizes the encoder's
   output position by position (symbols below `symCount`, pads after, the
   rest untouched) through the three-to-four group loop and its one- and
   two-byte tails; `unpadded_length_spec` shows the decoder's padding strip
@@ -808,7 +810,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   two digits below sixteen); `percent_decode_loop` reads each block back,
   the two digits through `upper_digits_join'` (decided over the 256 bytes).
 - `Oak/Stdlib/Base32Laws.lean`: `base32_round_trip` — for every source of at
-  most `2684354555` bytes (the library's size limit), either alphabet
+  most `2684354555` bytes (the padded size limit), either alphabet
   (standard or base32hex), padded or not, a destination that holds exactly
   the encoding (`encSize32`), and a decode destination that holds the
   source, `base32_encode` reports the encoded length and `base32_decode` of
@@ -825,11 +827,13 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`reassemble8`, the fields past a partial group being zero), and
   `dec_loop1_spec` writes the bytes back (`bytes_of_w40`). The word
   identities are `bv_decide` facts on `UInt64`; the tables are read in the
-  kernel.
+  kernel. `base32_size_exact` proves the size and overflow results for every
+  `u32` input, including the final partial group with padding disabled.
 - `Oak/Stdlib/Base64StrictLaws.lean`: `base64_decode_ok_iff` — for every text
   below `2^31 - 8` bytes, `base64_decode` succeeds iff the text is an
   encoding (`Encoded b src url pad` for some source `b` the destination
-  holds and some padding choice). `base64_decode_strict` builds the witness:
+  holds and some padding choice). For every representable input length,
+  `base64_decode_strict` builds the witness from a successful decode:
   the bytes the decoder wrote (`dst'.extract 0 n`) are a source whose
   encoding — padded iff the text carries padding — is the text; the
   converse is `base64_decode_encoded`, the decode half of the round trip,
@@ -1136,8 +1140,56 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
   `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
   `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
-  Not over the extraction: the wrappers of the remove-wins set,
-  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  `Oak/Stdlib/CrdtWrapperRefinement.lean` adds the remove-wins set,
+  whose keys are packed words. `rwset_event_eq`: on a sorted store and an
+  element below `2^63`, `rwset_event` is one `dots_assign` at the range
+  of the element's entries of either polarity (`RwRange`; `dots_lower`
+  and two `dots_upper` calls that do not write) under the key
+  `2e + polarity` (`rwKey`), for every outcome of `dots_assign`;
+  `rwset_event_invalid`: a larger element is `Err(.Invalid)` with
+  nothing written. `rwset_event_refines` and the four public wrappers
+  (`rwset_add_delta_refines`, `rwset_add_refines`,
+  `rwset_remove_delta_refines`, `rwset_remove_refines`): on a state
+  `dots_valid` accepts, the state after satisfies `DotsChecked` and,
+  read through the packing (`rwStore`, an instance of `DotStore.unpack`
+  that loses no entry: `rwStore_entries`), is `rwAdd` or `rwRemove` of
+  `CrdtRemoveWinsLaws.lean`. The packing facts (`rwKey_inj`,
+  `rwKey_shift`, `rwKey_surj` and the order facts) are `bv_decide`
+  facts. The map of registers, in the same file: `ormap_span_spec` —
+  on a sorted store `ormap_span` returns the range of the entries whose
+  high 32 bits are `k` (`MapRange`; two `dots_lower` calls, or one and
+  `count` for `k = 2^32 - 1`) and writes nothing; `ormap_put_event_eq`
+  and `ormap_remove_delta_eq` — `ormap_put_event` is one `dots_assign`
+  and `ormap_remove_delta` one `dots_clear` at that range, for every
+  outcome; `ormap_put_event_refines`, `ormap_put_delta_refines`,
+  `ormap_put_refines`, `ormap_remove_delta_refines`,
+  `ormap_remove_refines` — on a state `dots_valid` accepts, the state
+  after satisfies `DotsChecked` and, read through the packing
+  `k << 32 | value` (`mapStore`, which loses no entry:
+  `mapStore_entries`), is `OrMap.put` or `OrMap.remove` of
+  `CrdtMapLaws.lean`. The delta-mutator law is restated there for each
+  public function that returns a delta (`DeltaLaw`;
+  `awset_add_delta_law`, `awset_remove_delta_law`,
+  `mvreg_write_delta_law`, `rwset_add_delta_law`,
+  `rwset_remove_delta_law`, `ormap_put_delta_law`,
+  `ormap_remove_delta_law`), for a count below `2^32 - 1`.
+  `Oak/Stdlib/CrdtMapCounterRefinement.lean` adds the increment of the
+  counter-valued map, the one mutator that is not a single `dots_assign`
+  or `dots_clear`: `ormap_counter_event_refines` — on a state
+  `dots_valid` accepts in which the actor holds at most one entry of the
+  key (`OwnOnce`, which the code does not check), the search stops at
+  the actor's entry or at the end of the key's range
+  (`counter_search_loop`), and both success paths — a new entry
+  (`counter_event_new`), or `dots_clear` of the actor's entry and
+  `dots_assign` of the sum on the intermediate state, neither of which
+  fails (`counter_event_replace`) — return `Ok`, leave a state that
+  satisfies `DotsChecked`, and denote `OrMap.counterInc` through
+  `counterStore`, which reads the actor from the entry's dot and the
+  count from the low 32 bits of its key. `ormap_counter_event_two_own`
+  is a kernel-checked state with two entries of the actor: the code
+  replaces the first and keeps the second.
+  Not over the extraction: the error outcomes of `ormap_counter_inc`
+  and its delta law, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
@@ -1347,9 +1399,9 @@ most; the kernel-decided facts use no axioms.
   count, `rb_erase` of an element returns, with fuel above the height, a
   result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
   search order and the count invariant to hypothesis and conclusion and
-  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
-  that the count equations modulo `2 ^ 32` are kept when the total weight
-  does not fit in 32 bits.
+  takes fuel above `2 * log2 (n + 1)`. Not proved here: `rb_try_erase`
+  (see `good_try_erase` below), and that the count equations modulo
+  `2 ^ 32` are kept when the total weight does not fit in 32 bits.
 - `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
   is `Valid` (everything `tree_validate` checks), `RedBlack` and the
   count invariant without overflow. `good_init`, `good_insert_equal`,
@@ -1364,10 +1416,37 @@ most; the kernel-decided facts use no axioms.
   `Reach h ns` is the set of hook arrays reached from `tree_init` by such
   steps; `reach_valid`: a reached array spells a tree that is `Valid` and
   `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
-  `rb_validate` returns true on it and leaves it unchanged. Not steps of
-  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
-  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
-  step that takes the total weight to `2 ^ 32` or more.
+  `rb_validate` returns true on it and leaves it unchanged. The
+  positional inserts are steps too: `good_insert_after` (a finger that is
+  `NIL` or an element), `good_link_after` and `good_link_before` (a
+  position that is `NIL` or an element, and a hook whose key agrees with
+  the position, `KeyFits`: not less than the key of the element directly
+  before, not greater than the key of the element directly after). The
+  key condition is needed and the package does not check it:
+  `link_after_unfit_rejected` and `link_before_unfit_rejected` evaluate
+  in the kernel a positional link of a hook with key 3 after an element
+  with key 5, and `rb_validate` returns false on the result.
+  `tree_set_weight` is a step in two forms: `good_set_weight` (an element
+  and a weight that keeps the total below `2 ^ 32`) and
+  `good_set_weight_unlinked` (a hook in range that is not the header and
+  whose parent link is itself, any weight: only that hook's weight and
+  count change; `elem_parent_ne` shows such a hook is not an element).
+  `set_weight_header_rejected`: on the header after `tree_init` it sets
+  the header's count and `rb_validate` returns false. The safe-mode
+  forms are steps for every hook index (the inserts given only that the
+  total weight stays below `2 ^ 32` when the hook is inserted, the erase
+  given that the hook is not linked outside the tree):
+  `rb_try_insert_equal_ok`, `rb_try_insert_unique_ok` and
+  `rb_try_erase_ok` (on an argument that passes the check the safe-mode
+  form is the normal-mode form), `good_try_insert_equal`,
+  `good_try_insert_unique` and `good_try_erase` (on a `Good` tree: an
+  error and the unchanged array, or the normal-mode operation and a
+  `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
+  of a tree under another header of the same hook array passes the check
+  and does not return within fuel 66 (kernel evaluation). Not steps of
+  `Reach`: the bulk operations, `tree_set_weight` and `rb_try_erase` on a
+  hook linked under another header, and any step that takes the total
+  weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

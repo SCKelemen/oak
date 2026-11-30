@@ -1,6 +1,6 @@
 // A type exactly at the limit of the compiled lanes is laid out. For a
 // target with 64-bit pointers the limit is 2^60 - 1 bytes
-// (docs/spec/90-backend.md section 6a), here (2^30 - 1)(2^30 + 1) as the
+// (docs/spec/90-backend.md section 6b), here (2^30 - 1)(2^30 + 1) as the
 // type of a parameter, which the C compiler lays out with the function.
 // One byte more is refused (f05-type-over-the-size-limit). The limit was
 // added after the review, when a type over it was found to pass `oak vet`

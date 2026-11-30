@@ -7,8 +7,22 @@ import (
 )
 
 type stackUse struct {
-	block    optir.BlockID
-	consumer string
+	block         optir.BlockID
+	secondOperand bool
+	consumer      string
+}
+
+// needsLocal identifies consumers that may read an SSA operand more than
+// once, or that emit local.get directly instead of a stack expression.
+func (u stackUse) needsLocal(def optir.Operation) bool {
+	switch u.consumer {
+	case optir.OpIntShl, optir.OpIntShr:
+		return u.secondOperand && !validShiftLiteral(def)
+	case optir.OpIntDiv, optir.OpIntRem, optir.OpIntSaturate:
+		return true
+	default:
+		return optir.IsLinearMemoryOp(u.consumer)
+	}
 }
 
 type stackDefinition struct {
@@ -23,8 +37,8 @@ func (f *function) planStackExpressions() {
 	definitions := map[optir.ValueID]stackDefinition{}
 	uses := map[optir.ValueID][]stackUse{}
 	use := func(block optir.BlockID, consumer string, values ...optir.ValueID) {
-		for _, value := range values {
-			uses[value] = append(uses[value], stackUse{block: block, consumer: consumer})
+		for i, value := range values {
+			uses[value] = append(uses[value], stackUse{block: block, consumer: consumer, secondOperand: i == 1})
 		}
 	}
 	for _, block := range f.cfg.Blocks {
@@ -59,10 +73,7 @@ func (f *function) planStackExpressions() {
 		if len(valueUses) != 1 || valueUses[0].block != definition.block ||
 			len(operation.Effects) != 0 || operation.MemoryAccessID != "" || operation.MemoryCallID != "" ||
 			operation.Code == optir.OpCall || operation.Code == optir.OpIntDiv || operation.Code == optir.OpIntRem ||
-			valueUses[0].consumer == optir.OpIntDiv || valueUses[0].consumer == optir.OpIntRem ||
-			// Shift guards and saturation read their operands more than once.
-			valueUses[0].consumer == optir.OpIntShl || valueUses[0].consumer == optir.OpIntShr ||
-			valueUses[0].consumer == optir.OpIntSaturate || optir.IsLinearMemoryOp(valueUses[0].consumer) || optir.IsLinearMemoryOp(operation.Code) && !pureVectorOp(operation) {
+			valueUses[0].needsLocal(operation) || optir.IsLinearMemoryOp(operation.Code) && !pureVectorOp(operation) {
 			continue
 		}
 		f.stackDefinitions[id] = operation

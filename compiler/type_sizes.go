@@ -1,7 +1,7 @@
 package compiler
 
 // The largest type a compiled lane lays out (docs/spec/90-backend.md
-// section 6a).
+// section 6b).
 //
 // A compiled lane gives storage to every type a program names: a local, a
 // global, a parameter, a result, a record field, the payload of a sum, the
@@ -42,7 +42,7 @@ import (
 
 // CodeTypeSize reports a type of the program that is larger than the
 // largest type the compiled lanes lay out for the target
-// (docs/spec/90-backend.md section 6a).
+// (docs/spec/90-backend.md section 6b).
 const CodeTypeSize = "OAK-R0306"
 
 // typeSizeLimit is the largest size in bytes of a type the compiled lanes
@@ -681,9 +681,9 @@ func (c *typeSizeCheck) report(at token.Token, tooLarge *typeSizeError, instance
 	}
 	c.reported[site] = true
 	if tooLarge.pointerBits <= 32 {
-		diag.AddNote("the limit is the C lane's: an object of a 32-bit target has at most 2^32 - 1 bytes, the largest count its size_t holds (docs/spec/90-backend.md section 6a)")
+		diag.AddNote("the limit is the C lane's: an object of a 32-bit target has at most 2^32 - 1 bytes, the largest count its size_t holds (docs/spec/90-backend.md section 6b)")
 	} else {
-		diag.AddNote("the limit is the C lane's: the C compiler of a 64-bit target lays out a structure of at most 2^60 - 1 bytes, and an owned array is emitted as one (docs/spec/90-backend.md section 6a)")
+		diag.AddNote("the limit is the C lane's: the C compiler of a 64-bit target lays out a structure of at most 2^60 - 1 bytes, and an owned array is emitted as one (docs/spec/90-backend.md section 6b)")
 	}
 	c.diagnostics = append(c.diagnostics, diag)
 }

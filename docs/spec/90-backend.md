@@ -347,6 +347,14 @@ first file of a package directory). A package without `main` that `oak
 build` reaches through a pattern alone is not linked, so it is not held to
 them: it is checked (`115-tooling.md` §1, "Package patterns").
 
+One declaration is refused by two checks. A variable of type `()` that
+takes the name, `main: ()`, which is how `main: () { ... }` begins, is also
+a binding no compiled lane stores (§5b, `OAK-C0302`), and the type check
+runs first. A build that links an executable reports the declaration here
+all the same, as `OAK-C0201` with the spelling of the function, and not as
+`OAK-C0302`. A build without an executable has no rule about a missing
+`main` and reports the binding.
+
 **Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
 the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the
 integer members of the `c` library (`92-ffi.md` §2.1). A `main` whose
@@ -442,7 +450,7 @@ cannot disagree. The rule goes when the backend lowers the shape.
 ## 5b. Values the compiled lanes do not represent yet
 
 The language says which types are value types (`20-types.md` §3.2), and
-what it rules out there it rules out for every command. Five kinds of value
+what it rules out there it rules out for every command. Six kinds of value
 are not ruled out and still have no representation in the C backend. The
 checker types them and the interpreter runs them: `oak prove` decides
 theorems that use them and the REPL evaluates them. Before this restriction
@@ -463,11 +471,13 @@ refuses these values, while it checks types and before any backend runs:
 | An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
 | A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
+| A binding of type `()`, or of an array of it, local or global, written or inferred: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Storage for the name: unit has one value and no bytes, and C has no object of type `void`. A unit result needs none, and `()` stays a value type. |
 
 Each diagnostic names what every lane runs instead: the constraint form
 `sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the
-record as a phantom type argument. `20-types.md` §3.2 lists the same values
-beside the rule, with what the language has left undecided about each.
+record as a phantom type argument, the expression written alone.
+`20-types.md` §3.2 lists the same values beside the rule, with what the
+language has left undecided about each.
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -492,6 +502,19 @@ every command, and for a compilation held to the code generator the list
 carries these as well, in the order the checker found them. `oak vet`,
 `oak build`, its `--emit-c` and `--native` forms and `oak run` print the
 same lines for one program.
+
+One binding is the exception: a variable of type `()` named `main` in the
+root package. A build that links an executable starting at `main` reports
+it as the entry point's `OAK-C0201` (§3a), which says what the author
+meant, and not as `OAK-C0302`: a program with no other error fails the
+`entry` phase, and a program that holds other values of this section fails
+`values` for those, the entry point's error following when they are gone,
+as every error of the `entry` phase does. A compilation that checks no
+entry point reports the binding as `OAK-C0302`: `oak vet`, emitted C, an
+object, a build that starts at a function of another name. One check or the
+other therefore refuses it, and the help of `OAK-C0302` on a top-level
+binding declared without a value spells the function as the entry point's
+does.
 
 A restriction goes when the lanes represent the value, or when the language
 decides against it: `20-types.md` §5.1 holds the open decision for the
@@ -522,7 +545,7 @@ representation resolved
 
 The backend may lower only from a representation state sufficient for the operation it is performing. It must fail closed rather than fabricate offsets or sizes.
 
-A record whose representation cannot be resolved does not reach a backend: a compilation that lowers for the code generator refuses it first, with `OAK-R0305` at the field that has no placement (`40-records.md` §6), and `oak vet` applies the same rule. The emitter's own refusal, a marker that stops the C compiler, stays behind that check as the backstop. A type too large for the target is refused in the same phase, with its own code (§6a).
+A record whose representation cannot be resolved does not reach a backend: a compilation that lowers for the code generator refuses it first, with `OAK-R0305` at the field that has no placement (`40-records.md` §6), and `oak vet` applies the same rule. The emitter's own refusal, a marker that stops the C compiler, stays behind that check as the backstop. A type too large for the target is refused in the same phase, with its own code (§6b).
 
 Target layout computes sizes, alignment, padding and offsets from ordered struct fields plus explicit representation constraints. The backend must not derive representation field order from unordered maps.
 
@@ -530,7 +553,48 @@ FFI/wire/persisted layouts require explicit stable representation contracts rath
 
 A shape constraint may be satisfied by concrete types with different layouts because shape satisfaction is about semantic members, not offsets. Specialization resolves field accesses against each concrete representation.
 
-## 6a. The largest type a compiled lane lays out
+### 6a. The type of a local
+
+A backend declares a local with the type the checker recorded for its
+binding, never with a type read off the syntax of its initializer. The
+lowering writes that type onto every binding the source left unannotated,
+so the binding is emitted exactly as it would be with the annotation
+written out:
+
+| Binding | Declared as |
+|---|---|
+| `s := "hello"` | `string` |
+| `r := u8_checked_u32(n)`, and `q := r` | `Result[u8, Overflow]` |
+| `v := simd.splat_u8x16(b)` | `simd.U8x16` |
+| `p := malloc(n)`, an extern binding that returns `c.Ptr` | `c.Ptr` |
+| `f := flag ? { ...; inc } \| dec` | `(u8) -> u8` |
+| `y := o` in an arm that narrowed `o: Option[u8]` to `.Some` | `Option[u8]` |
+
+An array, a view or a span of any of these is declared the same way. An
+MMIO register handle has no type syntax (`arm64.` names instruction
+functions only); its binding is declared with its representation, the
+`u64` address.
+
+Two bindings carry no annotation into a backend:
+
+- A binding of type `int`, the type of an integer literal with no context
+  (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
+  it at top level (`OAK-T0501`): which C type `int` lowers to is road map
+  decision Q4.
+- A binding of a typed function literal, which is a function pointer of the
+  literal's own signature (§9).
+
+Two bindings never reach a backend. A compilation that lowers for the code
+generator refuses a binding of `()` (`OAK-C0302`) and a binding of an
+anonymous record shape (`OAK-T0901`) while it checks types (§5b), in every
+form: a literal, a copy, the value of a conditional or of a match, an array
+of either, a local or a global. The lowering spells both types all the
+same, `()` and `{ a: u8, b: u8 }`, so the C backend, handed a tree that
+was checked without that restriction, refuses the binding by its
+annotation instead of declaring a `void`, or an `i32`, for the C compiler
+to refuse.
+
+### 6b. The largest type a compiled lane lays out
 
 A compiled lane gives a size to every type a program names: the type of a
 global, a local, a parameter or a result, a field, a payload, the element

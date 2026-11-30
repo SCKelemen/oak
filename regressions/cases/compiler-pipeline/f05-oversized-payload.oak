@@ -1,7 +1,7 @@
 // A sum whose payload has more bytes than the compiled lanes lay out for
 // the target is refused by Oak before any backend runs: OAK-R0306, at the
 // variant, with the type, its size, the target and the limit
-// (docs/spec/90-backend.md section 6a). The review's finding was closed for
+// (docs/spec/90-backend.md section 6b). The review's finding was closed for
 // a record field only: this program, which never makes a value of the sum,
 // was still accepted by `oak vet`, and `oak build` stopped in the C
 // compiler on `array is too large (65536 elements)`. `oak prove` lays
