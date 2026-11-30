@@ -1,11 +1,13 @@
 package compiler
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // inferredTypedBindings are programs around an unannotated binding whose
@@ -237,16 +239,16 @@ func TestInferredBindingsTakeTheirCheckedType(t *testing.T) {
 	runInferredBindings(t, inferredTypedBindings)
 }
 
-// Two types give the code generator nothing to declare a binding with:
-// `()`, which has no storage, and an anonymous record shape, for which no
-// representation is selected (docs/spec/40-records.md section 4). The
-// checker accepts a binding of either and the interpreter runs it. A
-// compilation that lowers for the code generator, and one that asks for
-// its checks as `oak vet` does, refuses the binding at its name, written
-// or inferred, before any backend runs (docs/spec/90-backend.md section
-// 6a). Both reached the C compiler: `void x`, an `i32` initialized from a
-// call that returns nothing, an `i32` initialized from a designated
-// initializer list.
+// Two bindings give the code generator nothing to declare: one of `()`,
+// which has no storage, and one of an anonymous record shape, which has no
+// layout. The checker accepts both and the interpreter runs them. A
+// compilation that lowers for the code generator, and one that asks to be
+// held to it as `oak vet` does, refuses the binding while it checks types,
+// in its values phase (docs/spec/90-backend.md section 5b): `OAK-C0302` at
+// the name of a unit binding, `OAK-T0901` for the shape. Every form the
+// sweep found reaching the C compiler is here: `void x`, an `i32`
+// initialized from a call that returns nothing, an `i32` initialized from
+// a designated initializer list.
 func TestBindingsWithoutStorageAreRefusedBeforeAnyBackend(t *testing.T) {
 	const bump = `calls: i32 = 0
 
@@ -255,66 +257,80 @@ bump: (): () {
 }
 
 `
-	const unit, shape = "error[OAK-C0302]: ", "error[OAK-C0303]: "
-	for _, tc := range []struct{ name, src, refused string }{
+	const unit, shape = typechecker.CodeUnitBinding, typechecker.CodeNotValueType
+	for _, tc := range []struct {
+		name, src, code string
+		// refused is the start of each diagnostic, in order.
+		refused []string
+	}{
 		{"unit result", bump + `main: (): i32 {
   x := bump()
   calls + 41
-}`, unit + "8:3: x has type (), which has no storage"},
+}`, unit, []string{"8:3: variable x: no compiled lane stores a binding of type ()"}},
 		{"unit annotated", bump + `main: (): i32 {
   x: () = bump()
   calls + 41
-}`, unit + "8:3: x has type (), which has no storage"},
+}`, unit, []string{"8:3: variable x: no compiled lane stores a binding of type ()"}},
 		{"unit value of a match with a block arm", bump + `main: (): i32 {
   flag: Bool = true
   x := flag ? { bump(); bump() } | bump()
   calls + 40
-}`, unit + "9:3: x has type (), which has no storage"},
+}`, unit, []string{"9:3: variable x: no compiled lane stores a binding of type ()"}},
 		{"array of unit", bump + `main: (): i32 {
   xs := [bump(), bump()]
   calls + 40
-}`, unit + "8:3: xs has type []()"},
+}`, unit, []string{"8:3: variable xs: no compiled lane stores a binding of type []()"}},
 		{"unit top level", `g: ()
 
 main: (): i32 {
   42
-}`, unit + "1:1: g has type (), which has no storage"},
+}`, unit, []string{"1:1: variable g: no compiled lane stores a binding of type ()"}},
 		{"anonymous record", `main: (): i32 {
   p := { a: u8(40), b: u8(2) }
   i32(p.a) + i32(p.b)
-}`, shape + "2:3: p is bound to an anonymous record"},
+}`, shape, []string{"2:8: variable p: the record shape { a: u8, b: u8 } is not a value type"}},
 		{"anonymous record annotated", `main: (): i32 {
   p: { a: u8, b: u8 } = { a: u8(40), b: u8(2) }
   i32(p.a) + i32(p.b)
-}`, shape + "2:3: p is bound to an anonymous record"},
+}`, shape, []string{"2:6: variable p: the record shape { a: u8, b: u8 } is not a value type"}},
 		{"anonymous record copied", `main: (): i32 {
   p := { a: u8(40), b: u8(2) }
   q := p
   i32(q.a) + i32(q.b)
-}`, shape + "2:3: p is bound to an anonymous record"},
+}`, shape, []string{"2:8: variable p: the record shape", "3:8: variable q: the record shape"}},
 		{"anonymous record value of a conditional", `main: (): i32 {
   flag: Bool = true
   p := flag ? ({ a: u8(40), b: u8(2) }) | ({ a: u8(1), b: u8(1) })
   i32(p.a) + i32(p.b)
-}`, shape + "3:3: p is bound to an anonymous record"},
+}`, shape, []string{"3:13: variable p: the record shape { a: u8, b: u8 } is not a value type"}},
 		{"array of anonymous records", `main: (): i32 {
   ps := [{ a: u8(40), b: u8(2) }, { a: u8(1), b: u8(1) }]
   i32(ps[0].a) + i32(ps[0].b)
-}`, shape + "2:3: ps is bound to an anonymous record"},
+}`, shape, []string{"2:9: variable ps: the record shape { a: u8, b: u8 } (in []{ a: u8, b: u8 }) is not a value type"}},
 		{"anonymous record top level", `g := { a: u8(40), b: u8(2) }
 
 main: (): i32 {
   i32(g.a) + i32(g.b)
-}`, shape + "1:1: g is bound to an anonymous record"},
+}`, shape, []string{"1:6: variable g: the record shape { a: u8, b: u8 } is not a value type"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			comp := New().WithSource("no_storage.oak", tc.src).WithTarget(target.Host()).WithEntryReachable()
 			_, built := comp.EmitC().Get()
 			_, vetted := comp.WithCodegenChecks().Check().Get()
 			for lane, err := range map[string]error{"EmitC": built, "a check held to the code generator": vetted} {
-				if err == nil || !strings.Contains(err.Error(), tc.refused) || strings.Contains(err.Error(), "codegen:") {
-					t.Errorf("%s: want %q before any backend, got %v", lane, tc.refused, err)
+				var rejected *DiagnosticError
+				if !errors.As(err, &rejected) || rejected.Phase != "values" || len(rejected.Diagnostics) != len(tc.refused) {
+					t.Errorf("%s: want %d diagnostic(s) of the values phase, got %v", lane, len(tc.refused), err)
+					continue
 				}
+				for i, d := range rejected.Diagnostics {
+					if printed := d.PlainText(); d.Code != tc.code || !strings.Contains(printed, tc.refused[i]) {
+						t.Errorf("%s: diagnostic %d is %s, want %s %q", lane, i+1, printed, tc.code, tc.refused[i])
+					}
+				}
+			}
+			if _, err := comp.Check().Get(); err != nil {
+				t.Errorf("a check that generates no code refuses the program: %v", err)
 			}
 			if got := interpretCompilation(t, comp); got != 42 {
 				t.Fatalf("interpreter: main() = %d, want 42", got)

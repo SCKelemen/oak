@@ -11,12 +11,12 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// The compiler reports a binding of `()` or of an anonymous record shape
-// before any backend runs (compiler/binding_lowering.go;
-// docs/spec/90-backend.md section 6a). The backend keeps its own guard for
-// a tree that reaches it without that check, as these do: it refuses the
-// binding by name instead of declaring a `void`, or an `i32`, that the C
-// compiler then refuses.
+// A compilation that lowers for the code generator refuses a binding of
+// `()` and a binding of an anonymous record shape while it checks types
+// (docs/spec/90-backend.md section 5b). The backend keeps its own guard for
+// a tree that was checked without that restriction, as these are: it
+// refuses the binding by name instead of declaring a `void`, or an `i32`,
+// that the C compiler then refuses (section 6a).
 func TestBindingWithoutStorageIsRefusedByTheBackend(t *testing.T) {
 	const bump = `calls: i32 = 0
 
@@ -71,6 +71,8 @@ main: (): i32 {
 				t.Fatalf("parser errors: %v", p.Errors())
 			}
 			checker := typechecker.New(object.NewEnvironment())
+			// As `oak prove` and the REPL check: both bindings are Oak.
+			checker.SetCompiledLaneChecks(false)
 			checker.CheckProgram(program)
 			if errs := checker.Errors(); len(errs) != 0 {
 				t.Fatalf("the checker rejects the program: %v", errs)

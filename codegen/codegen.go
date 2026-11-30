@@ -6000,21 +6000,46 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 }
 
 // refuseBindingWithoutStorage is the backend's own guard against a local
-// or a global whose type gives it nothing to declare: `()`, or an anonymous
-// record shape (discipline.StorageOfBinding; docs/spec/90-backend.md
-// section 6a). The compiler reports such a binding before any backend runs
-// (compiler/binding_lowering.go), by the same procedure, so the guard is
-// reached only by a caller that lowers a tree it did not check that way.
-// It refuses the binding instead of declaring a `void`, or an `i32`, that
-// the C compiler then refuses.
+// or a global whose type gives it nothing to declare: `()` or an array of
+// it, which has no storage, and an anonymous record shape, for which no
+// representation is selected (docs/spec/40-records.md section 4). It reads
+// the annotation the source wrote or the lowering carried over
+// (docs/spec/90-backend.md section 6a).
+//
+// A compilation that lowers for the code generator refuses both while it
+// checks types (docs/spec/90-backend.md section 5b), so the guard is
+// reached only by a tree that was checked without that restriction, as
+// `oak prove` and the REPL check. It refuses the binding by name instead
+// of declaring a `void`, or an `i32`, that the C compiler then refuses.
 func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclaration) bool {
+	element := stmt.Type
+	for {
+		array, isIndex := element.(*ast.IndexExpression)
+		if !isIndex {
+			break
+		}
+		// [N]T, []T and [*]T; a type application is not an array.
+		if _, sized := array.Index.(*ast.IntegerLiteral); !sized {
+			if marker, isMarker := array.Index.(*ast.Identifier); !isMarker || (marker.Value != "" && marker.Value != "*") {
+				break
+			}
+		}
+		element = array.Left
+	}
 	reason := ""
-	switch discipline.StorageOfBinding(stmt.Type, stmt.Value) {
-	case discipline.UnitBinding:
-		reason = "has type " + stmt.Type.String() + ", which has no storage for the C backend to declare; write the expression alone, without a binding"
-	case discipline.ShapeBinding:
+	switch e := element.(type) {
+	case *ast.Identifier:
+		if e.Value == "()" {
+			reason = "has type " + stmt.Type.String() + ", which has no storage for the C backend to declare; write the expression alone, without a binding"
+		}
+	case *ast.RecordLiteral:
 		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
-	default:
+	}
+	// A shape the lowering could not spell leaves its literal unannotated.
+	if literal, isLiteral := stmt.Value.(*ast.RecordLiteral); stmt.Type == nil && isLiteral && literal.TypeName == nil && literal.CheckedTypeName == "" {
+		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
+	}
+	if reason == "" {
 		return false
 	}
 	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))

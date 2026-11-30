@@ -442,7 +442,7 @@ cannot disagree. The rule goes when the backend lowers the shape.
 ## 5b. Values the compiled lanes do not represent yet
 
 The language says which types are value types (`20-types.md` §3.2), and
-what it rules out there it rules out for every command. Five kinds of value
+what it rules out there it rules out for every command. Six kinds of value
 are not ruled out and still have no representation in the C backend. The
 checker types them and the interpreter runs them: `oak prove` decides
 theorems that use them and the REPL evaluates them. Before this restriction
@@ -463,11 +463,13 @@ refuses these values, while it checks types and before any backend runs:
 | An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
 | A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
+| A binding of type `()`, or of an array of it, local or global, written or inferred: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Storage for the name: unit has one value and no bytes, and C has no object of type `void`. A unit result needs none, and `()` stays a value type. |
 
 Each diagnostic names what every lane runs instead: the constraint form
 `sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the
-record as a phantom type argument. `20-types.md` §3.2 lists the same values
-beside the rule, with what the language has left undecided about each.
+record as a phantom type argument, the expression written alone.
+`20-types.md` §3.2 lists the same values beside the rule, with what the
+language has left undecided about each.
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -559,23 +561,15 @@ Two bindings carry no annotation into a backend:
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 
-Two types give the code generator nothing to declare. The checker accepts
-a binding of either and the interpreter runs it. A compilation that lowers
-for the code generator refuses it, after type checking and before any
-backend runs, with one error at the binding's name, whether the type is
-written or inferred and whether the binding is a local or a global:
-
-| Code | Rule |
-| --- | --- |
-| `OAK-C0302` | No binding has type `()`, or is an array of it. Unit has one value and no storage, and C has no object of type `void`. Write the expression alone, without a binding. |
-| `OAK-C0303` | No binding holds an anonymous record shape, `p := { x: 1, y: 2 }`, or an array of one. No representation is selected for the shape (§6, `40-records.md` §4). Declare the shape as a `struct` and name it in the literal. |
-
-`oak vet` applies both rules, as it applies §5a's (`115-tooling.md` §2),
-and a check that generates no code and does not ask for them keeps the
-binding, as there. The decision is made on the annotation the binding
-carries into the backend, by the procedure the backend's own guard uses
-(`discipline.StorageOfBinding`), so the two cannot disagree. Each rule
-goes when the backend gives the type storage.
+Two bindings never reach a backend. A compilation that lowers for the code
+generator refuses a binding of `()` (`OAK-C0302`) and a binding of an
+anonymous record shape (`OAK-T0901`) while it checks types (§5b), in every
+form: a literal, a copy, the value of a conditional or of a match, an array
+of either, a local or a global. The lowering spells both types all the
+same, `()` and `{ a: u8, b: u8 }`, so the C backend, handed a tree that
+was checked without that restriction, refuses the binding by its
+annotation instead of declaring a `void`, or an `i32`, for the C compiler
+to refuse.
 
 ## 7. Integer semantics
 

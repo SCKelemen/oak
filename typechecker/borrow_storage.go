@@ -132,9 +132,11 @@ func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaratio
 //   - a function value, as its function type `(u8) -> u8`;
 //   - `()`, and an anonymous record shape as the shape `{ a: u8, b: u8 }`.
 //     Unit has no storage and no representation is selected for the shape
-//     (docs/spec/40-records.md section 4), so a backend that needs a type
-//     for the local refuses the binding by this annotation
-//     (docs/spec/90-backend.md section 6a);
+//     (docs/spec/40-records.md section 4). A compilation that lowers for
+//     the code generator refuses a binding of either while it checks types
+//     (docs/spec/90-backend.md section 5b); the C backend's own guard
+//     reads this annotation in a tree checked without that restriction
+//     (section 6a);
 //   - an array, view or span of any of these.
 //
 // An MMIO register handle has no type syntax (`arm64.` names instruction
