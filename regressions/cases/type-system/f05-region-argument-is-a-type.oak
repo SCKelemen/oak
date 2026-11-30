@@ -1,0 +1,13 @@
+// The second argument of a view or a span is a region: a type parameter
+// that the enclosing function or record declares and uses only as a region
+// (docs/spec/50-borrowing.md section 8c). A type in its place is an error
+// where it is written. `View[u8, u32]` resolved to a generic type called
+// View that nothing declares: `oak vet` accepted it and the C compiler
+// reported the unknown type `oak_View_u8_u32`.
+// finding: type-system F5
+// roadmap: A9, A13
+// probe: fixes/probes/batch5/a3-view-bad-region.oak
+// frontend: reject OAK-T1004
+f: (v: View[u8, u32]): i32 = 0
+
+main: (): i32 = 0

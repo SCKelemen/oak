@@ -591,6 +591,10 @@ type TypeChecker struct {
 	// declared type's parameters and the sites already reported
 	// (type_arguments.go).
 	typeArguments typeArgumentState
+	// inferredArguments is what the judgment of inferred types keeps: the
+	// values already reported for a type parameter that nothing determines
+	// (inferred_arguments.go).
+	inferredArguments inferredArgumentState
 	// typeMarkers are protocol states and facts a type position may name
 	// without a type declaration (DeclareTypeMarkers).
 	typeMarkers  map[string]bool
@@ -1902,6 +1906,17 @@ func (tc *TypeChecker) checkExpression(expr ast.Expression, expectedType ...Type
 // expressions even when the enclosing invocation is itself a statement.
 func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosition bool, expectedType ...Type) (result Type) {
 	defer func() {
+		if statementPosition && expr != nil && result != nil {
+			// An expression evaluated for nothing has no position that
+			// types it either. A conditional or a block there hands the
+			// position to its arms and its tail, which are judged as they
+			// are checked (inferred_arguments.go).
+			switch expr.(type) {
+			case *ast.MatchExpression, *ast.BlockExpression:
+			default:
+				tc.requireDeterminedArguments(expr, "expression statement", result, nil)
+			}
+		}
 		if info := tc.env.borrowMetadata(); info != nil && expr != nil && result != nil {
 			info.expressions[expr] = result
 		}
@@ -4329,6 +4344,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.addError(expr.Scrutinee, "Atomic[T] cells cannot be matched as values; load the cell explicitly")
 		return nil
 	}
+	// No position types the value a match inspects: a constructor written
+	// there takes no instantiation (inferred_arguments.go).
+	tc.requireDeterminedArguments(expr.Scrutinee, "match scrutinee", scrutineeType, nil)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5265,6 +5283,11 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 					tc.env.SetType(stmt.Name.Value, inferredType)
 					return
 				}
+				// This is where a binding's inferred type is accepted. A
+				// generic sum type it names without arguments has no
+				// instantiation on a compiled lane
+				// (inferred_arguments.go).
+				tc.requireDeterminedArguments(stmt.Name, "variable "+stmt.Name.Value, inferredType, stmt)
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5845,6 +5868,12 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 			// This might be a type alias, but we'll handle it as an ADT for now
 		}
 	}
+
+	// What remains is a sum type. A const parameter on one has no instance
+	// on any lane, and a payload that applies View or Span to the sum
+	// type's own parameter is a template (type_arguments.go).
+	tc.checkConstParameterOfSum(stmt)
+	tc.noteTemplateRegions(stmt)
 
 	// Register the ADT type in the typechecker's adtTypes map FIRST
 	// This allows variant checking to reference the ADT type

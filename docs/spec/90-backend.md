@@ -469,6 +469,23 @@ Each diagnostic names what every lane runs instead: the constraint form
 record as a phantom type argument. `20-types.md` §3.2 lists the same values
 beside the rule, with what the language has left undecided about each.
 
+Three more restrictions are held in the same way. They are about the
+arguments of a generic declaration, of which the C backend emits each
+instantiation (§4, §5) and never the template:
+
+| What is written | Code | What the C backend lacks |
+| --- | --- | --- |
+| A value of a generic sum type that no position gives its arguments: an inferred binding, local or global (`x := Option.None`, `a := [Option.None, Option.None]`), the value a match inspects (`Option.None ? ...`), an expression evaluated for nothing | `OAK-T1005` | An instantiation to emit. The binding reached the C compiler as `oak_Option`. What the language says of the value is undecided (`30-adts-patterns.md` §2). |
+| A sum type declared with a const parameter, `Slot[N: u32]: type = \| Full: [N]u8 \| Empty` | `OAK-T1006` | An instance of it. None is specified (`20-types.md` §11.0), so the application `Slot[8]` is refused for every command and the declaration for these lanes. |
+| The instance of a generic sum type, record or function that applies `View` or `Span` to its own parameter: `Msg[u8]` for `Msg[R]: type = \| Data: View[u8, R] \| End` | `OAK-T1004` | A type for `View[u8, u8]`: a view takes a region (`20-types.md` §11.0a), and the payload reached the C compiler as `oak_View_u8_u8`. The interpreter never builds it and evaluates `m: Msg[u8] = .End`. Written directly, `View[u8, u8]` is an error for every command. |
+
+The first diagnostic is at the binding, names the parameter and gives the
+annotation that determines it, `x: Option[u8] = .None`. A value is
+reported once, where it is first accepted, and not again where it is
+copied or matched. Every position that has a type of its own is unaffected:
+an annotated binding, a parameter, a result, a field, an element and an
+assignment hand that type to the constructor.
+
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
 that generates no code and does not ask for the restriction keeps them:
@@ -484,7 +501,11 @@ lowers for the code generator, so it is held to the restriction now and
 refuses the flow with the rest. The core/wasm32 lane (`91-wasm.md`) is not
 held to it: it has its own admission, builds that flow, and refuses the
 other rows in its own words. Both facts bear on the decision of
-`20-types.md` §5.1.
+`20-types.md` §5.1. That native lane lowers only the functions `main`
+reaches, so it also built a program whose one undetermined value, or whose
+one use of a sum type with a const parameter, was in a function it left
+out; held to the restriction, it refuses that program with the other
+compiled lanes.
 
 The rejection names its phase. A program whose only errors are these fails
 the `values` phase. A program the language refuses fails `typecheck` for
