@@ -3,10 +3,14 @@
 // compatibility) and put combining marks in canonical order; NFC and NFKC
 // then recompose primary composites. Storage is the caller's: a view in, a
 // span out, the count written back. Nothing allocates. Every store is
-// preceded by the length check; when the destination is too small the bytes
-// written before the failure stay (a streaming discipline: use the `_size`
-// functions for an exact bound first, or a destination of 18 × 4 bytes per
-// input scalar, the largest decomposition times the widest encoding).
+// preceded by the length check, and a call that fails writes nothing
+// (docs/spec/75-standard-library.md §8): ASCII input is copied only once its
+// length is known to fit, and other input is first normalized into a
+// one-byte sink, which finds an invalid encoding, a run that is too long and
+// the exact size before the pass that writes. The `_size` functions give that
+// exact size to a caller that wants to allocate first; a destination of
+// 18 × 4 bytes per input scalar, the largest decomposition times the widest
+// encoding, always suffices.
 //
 // The algorithm keeps one run at a time — a starter and the combining marks
 // after it — in a fixed buffer of NORMALIZE_RUN_LIMIT scalars. Text with more
