@@ -1916,7 +1916,69 @@ most; the kernel-decided facts use no axioms.
   `hash_insert_unique_spec`, `hash_erase_spec`, `hash_buckets_init_spec`
   and `hash_node_init_spec` are the statements on the extraction;
   `member_insert` and `member_erase` read them as set operations.
-  `hash_validate` and the incremental rehash are not covered.
+- `Oak/Stdlib/IntrusiveHashWalk.lean`: the walks over a `Table`.
+  `flat ch n` concatenates the chains of buckets `0 .. n - 1`; on a
+  `Table` it has no repetition, lists exactly the members and is no
+  longer than the hook array (`Table.flat_nodup`, `Table.member_flat`,
+  `Table.flat_le`). `hash_count_spec` returns its length.
+  `hash_find_first` and `hash_find_next_spec` return `firstWith`, the
+  first hook of a list that stores the hash (`NIL` when none does), of
+  the bucket's chain and of the part of the chain after the hook.
+  `hash_validate_decides`: for arrays of any contents whose sizes fit
+  `u32`, with fuel above `buckets.size + nodes.size + 3`, the validator
+  returns and is true exactly when some `ch` makes the arrays a `Table`.
+  `validate_loop2` is the inner loop from any state (it keeps `ok`
+  exactly when the links spell a chain of the bucket within the
+  remaining step budget), `Chain.unique` identifies that chain with the
+  one of a given `Table`, and `Table.flat_le` shows the budget is never
+  exceeded on a `Table`. `hash_try_insert_table`,
+  `hash_try_insert_unique_table` and `hash_try_erase_table` are the
+  safe-mode forms on a `Table` for every hook index.
+  `try_erase_stale_drops_member` is a kernel-evaluated witness that the
+  `prev != i` check of `hash_try_erase` does not establish membership.
+- `Oak/Stdlib/IntrusiveHashRehash.lean`: the incremental rehash.
+  `Split old new nodes cursor co cn` is the invariant of a set in the
+  middle of one: a `Table` on each bucket array over the same hooks, the
+  buckets of `old` below the cursor empty, and every hook of `new` with
+  an old bucket index below the cursor; `SMember co cn` is the set.
+  `hash_insert_frame` and `hash_erase_frame` add to the single-array
+  statements the links they leave unchanged, and `Table.frame` carries
+  the other table across (`Split.insert_old`, `Split.insert_new`).
+  `hash_split_find_spec`, `hash_split_insert_spec`,
+  `hash_split_insert_unique_spec` and `hash_split_erase_spec` are the set
+  operations on `SMember`. `rehash_loop2` is the inner loop of a step
+  over `NChain`, the hooks still to move as a chain of `next` links only
+  (their `prev` links are stale once the first has moved);
+  `rehash_loop1` is the outer loop; `hash_rehash_step_spec` keeps `Split`
+  and the members with fuel above `old.size + nodes.size` and returns the
+  cursor `min old.size (cursor + budget)`; `hash_rehash_all_spec` ends in
+  a `Table` on `new` with the members of `old`. `try_erase_wrong_array`
+  and `rehash_into_empty_loses` are kernel-evaluated witnesses of two
+  conditions that are not checked.
+- `Oak/Stdlib/IntrusiveForward.lean`: the singly linked list and the FIFO
+  queue against a sequence. `Fn next i` reads a link; `Seg nx m t x xs`
+  says that following `nx` from `x` spells `xs` and then reaches `t`;
+  `seg_insert` and `seg_erase` are insertion after and removal after a
+  hook on the link function. `FList next s xs` is the circular list with
+  sentinel `s` (`Seg` from `s` over `s :: xs` back to `s`, no
+  repetition), so the sentinel is a position like any element:
+  `forward_insert_after_spec` and `forward_erase_after_spec` take the
+  position as a split `s :: xs = pre ++ pos :: post`, and
+  `forward_push_front_spec` and `forward_pop_front_spec` are the case
+  `pre = []`. `QList q next xs` is the queue (`Seg` from the cached head
+  to `NIL`, no repetition, the cached tail the last hook):
+  `queue_push_back_spec`, `queue_push_front_spec`,
+  `queue_pop_front_spec`, `queue_front_spec`, `queue_init_spec`.
+  `insert_after_member_drops`, `erase_after_foreign_pos` and
+  `push_back_member_drops` are kernel-evaluated witnesses that the
+  preconditions are needed. The search, reverse, splice, size and
+  validate functions and the safe-mode forms are not covered.
+- `Oak/Stdlib/IntrusiveCounted.lean`: the counted header over the ring
+  model of `IntrusiveListLaws.lean`. `CList list links xs` adds to `Ring`
+  and `ListAt` that the count is the length; `counted_push_front_spec`,
+  `counted_push_back_spec`, `counted_pop_front_spec`,
+  `counted_pop_back_spec` and `counted_size_spec` follow from the list
+  statements. The insert, erase, splice and init forms are not covered.
 
 ## 7. Next
 

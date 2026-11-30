@@ -230,6 +230,11 @@ pub hash_try_insert_unique: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Resul
     }
   }
 }
+// hash_try_erase: Err(NotLinked) when hook i is self-linked. It tests the
+// hook's prev link, not membership of this bucket array: a hook with a
+// stale prev, or one linked under another bucket array (for example the
+// other side of a rehash), is not detected and is unlinked through its
+// stale links.
 pub hash_try_erase: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Result[u32, Error] {
   i >= len(nodes) || len(buckets) == u32(0) ? { .Err(.OutOfBounds) } | {
     nodes[i].prev == i ? { .Err(.NotLinked) } | {
