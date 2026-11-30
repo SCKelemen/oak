@@ -12,4 +12,4 @@ Use `.strict` only when the diagnostic is intentionally warning-severity in the 
 
 `TestDiagnosticCorpusCoversStableTypeDiagnostics` requires every exported stable typechecker diagnostic in the T010x/T020x/T030x families to have at least one source-level public-pipeline witness.
 
-`TestDiagnosticCorpusErrorsNameAPlace` (`diagnostic_hygiene_test.go`) holds every error of the corpus to what any error owes its reader: it fails on an error without a line and column, unless its code is on the short list there with the reason. A case added for one diagnostic is checked for this too.
+Two tests hold every diagnostic of the corpus to what any diagnostic owes its reader (`diagnostic_hygiene_test.go`). `TestDiagnosticCorpusErrorsNameAPlace` fails on an error without a line and column, unless its code is on the short list there with the reason. `TestDiagnosticCorpusPrintsNoInternalText` renders each diagnostic as the commands print it and fails on a name with two adjacent underscores, which only the compiler can spell, and on a formatting verb left without its value (`%!s(<nil>)`). A case added for one diagnostic is checked for both.

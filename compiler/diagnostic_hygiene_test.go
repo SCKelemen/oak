@@ -9,11 +9,14 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/modules"
 )
 
-// A property every error has, whatever it reports, checked over the
-// diagnostic corpus (testdata/diagnostics): it names a place in the source
-// (docs/spec/15-diagnostics.md section 10).
+// Two properties every diagnostic has, whatever it reports, checked over
+// the diagnostic corpus (testdata/diagnostics): an error names a place in
+// the source (docs/spec/15-diagnostics.md section 10), and no diagnostic
+// prints text of the compiler's own in place of what the source says
+// (section 4).
 
 // corpusRejections compiles every case of the diagnostic corpus, as
 // TestDiagnosticCorpus does, and returns the diagnostics each was rejected
@@ -98,5 +101,91 @@ func TestDiagnosticCorpusErrorsNameAPlace(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("the diagnostic corpus produced no error")
+	}
+}
+
+// internalText finds what a diagnostic must not print: a name with two
+// adjacent underscores, which only the compiler can spell (modules.Reserved:
+// package-qualified names, specialization symbols, generated locals), and a
+// formatting verb that had no value ("%!s(<nil>)").
+func internalText(rendered string) string {
+	for _, marker := range []string{modules.Separator, "%!"} {
+		if strings.Contains(rendered, marker) {
+			return marker
+		}
+	}
+	return ""
+}
+
+// TestDiagnosticCorpusPrintsNoInternalText renders every diagnostic of the
+// corpus as the commands print it and fails on internal text. The re-run of
+// the review found "expected __oak_spec__Idx__Thread__, got Idx_Thread" for
+// an instance whose customary symbol a user type holds, and "expected Fail,
+// got %!s(<nil>)" for a payload that did not check.
+func TestDiagnosticCorpusPrintsNoInternalText(t *testing.T) {
+	checked := 0
+	for name, diagnostics := range corpusRejections(t) {
+		for _, d := range diagnostics {
+			if d == nil {
+				continue
+			}
+			checked++
+			rendered := modules.DemangleText(d.PlainText())
+			if marker := internalText(rendered); marker != "" {
+				t.Errorf("%s: %s prints internal text (%q): %s", name, d.Code, marker, rendered)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("the diagnostic corpus produced no diagnostic")
+	}
+}
+
+// An instance of a generic declaration whose customary symbol is taken has
+// a symbol no program can write, `__oak_spec__Idx__Thread__`
+// (docs/spec/20-types.md section 11.2). A message that names the instance
+// spells it as the source does, `Idx[Thread]`
+// (docs/spec/15-diagnostics.md section 4).
+func TestInstanceWithATakenSymbolIsSpelledAsTheSourceWritesIt(t *testing.T) {
+	for _, tt := range []struct{ name, src, want string }{
+		{
+			name: "record instance",
+			src: `Thread: type = struct { id: u8 }
+Idx[P]: type = struct { raw: u32 }
+Idx_Thread: type = struct { a: u8, b: u8 }
+take: (i: Idx[Thread]): u32 = i.raw
+
+main: (): i32 {
+  fake: Idx_Thread = Idx_Thread { a: 1, b: 2 }
+  _ = take(fake)
+  0
+}
+`,
+			want: "error[OAK-T1101]: 8:12: [type error] argument 1: expected Idx[Thread], got Idx_Thread",
+		},
+		{
+			name: "refinement instance",
+			src: `IrqId[N: u32]: type = u16 where value < N
+IrqId_4: type = u16 where value < u16(1000)
+Table: type = struct { slots: [4]u8, spare: [4]u8 }
+at: (t: Table, i: IrqId[4]): u8 = t.slots[i]
+
+main: (): i32 {
+  t: Table = Table { slots: [0, 0, 0, 0], spare: [61, 62, 63, 64] }
+  i32(at(t, IrqId_4(u16(7))))
+}
+`,
+			want: "error[OAK-T1101]: 8:20: [type error] argument 2: expected IrqId[4], got IrqId_4",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New().WithSource("instance.oak", tt.src).Check().Get()
+			if err == nil {
+				t.Fatal("the program checked; want the mismatch")
+			}
+			if rendered := err.Error(); !strings.Contains(rendered, tt.want) || internalText(rendered) != "" {
+				t.Fatalf("want %q and no internal text:\n%s", tt.want, rendered)
+			}
+		})
 	}
 }

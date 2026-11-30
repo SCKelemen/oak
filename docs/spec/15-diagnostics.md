@@ -239,6 +239,24 @@ still says that they are different types
 checker's identity judgment, never by comparing their spellings, and a
 message whose types are spelled apart is unchanged.
 
+A message never prints a name the program cannot write. A name with two
+adjacent underscores is the compiler's (`83-modules.md` §7), and every
+renderer spells it as the source does (`modules.DemangleText`): a
+declaration of another package as `path.name`, and an instance whose
+customary symbol is taken by another declaration (`20-types.md` §11.2) as
+the application the source writes:
+
+```text
+argument 1: expected Idx[Thread], got Idx_Thread
+```
+
+Here `Idx_Thread` is a record the program declares, and the instance's own
+symbol, `__oak_spec__Idx__Thread__`, is not printed. One such name is still
+printed as the compiler spells it: the customary symbol of an instance of
+another package's generic declaration (`sort__sort_upartition_Key` for
+`sort.sort_partition` at `Key`), which decodes only with the checker's
+table of instances.
+
 ## 5. Inference diagnostics
 
 Because Oak intentionally minimizes routine annotations, inference failures are a
@@ -517,6 +535,13 @@ Tests should include Unicode source positions, layout syntax, nested inference,
 borrow/region failures, resource-consumption aliases, symbolic extent/range
 failures, parallel legality failures, record-shape failures, and multi-source
 context where applicable.
+
+Two tests check what every diagnostic owes its reader, whatever it reports,
+over the diagnostic corpus (`compiler/testdata/diagnostics`): an error names
+a line and a column (§10), and no diagnostic, rendered as the commands print
+it, contains a name with two adjacent underscores or a formatting verb
+without its value (§4). A case added to the corpus for one diagnostic is
+held to both.
 
 ## 13. Internal compiler errors
 

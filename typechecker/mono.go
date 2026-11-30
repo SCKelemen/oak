@@ -58,17 +58,7 @@ func (inst Instantiation) chooseName(short string, known map[string]Instantiatio
 		return name, found
 	}
 
-	var out strings.Builder
-	out.WriteString("__oak_spec__")
-	writeComponent := func(component string) {
-		out.WriteString(modules.Escape(component))
-		out.WriteString(modules.Separator)
-	}
-	writeComponent(inst.ADT)
-	for _, atom := range inst.Args {
-		writeComponent(atom)
-	}
-	name = out.String()
+	name = modules.Specialization(inst.ADT, inst.Args)
 	previous, found = known[name]
 	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {
 		return "", false
@@ -89,7 +79,7 @@ func (tc *TypeChecker) registerSpecialization(name string, inst Instantiation) {
 	if tc.specializationNames == nil {
 		tc.specializationNames = make(map[string]Instantiation)
 	}
-	if strings.HasPrefix(name, "__oak_spec__") {
+	if strings.HasPrefix(name, modules.SpecializationPrefix) {
 		inst.symbol = name
 	}
 	tc.specializationNames[name] = inst
