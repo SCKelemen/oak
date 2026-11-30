@@ -1570,7 +1570,19 @@ most; the kernel-decided facts use no axioms.
   bookkeeping of one detached leaf. `tree_clear_unlink_spec`: the count
   returned, the header `tree_init` writes, every former element with its
   parent link at itself and its child links at the header and its other
-  fields kept, every other hook untouched.
+  fields kept, every other hook untouched. `tree_find_batch`: `fstep` is
+  one step of the descent for a key and `Done` its stopping condition;
+  `find_char` shows `tree_find` returns where the iterated `fstep` stops
+  (`tree_find_unique`: for any fuel that suffices). The five loops of the
+  batch are `init_loop` (the lanes are set to the root), `pass_loop` (one
+  `fstep` in every lane, the number of lanes that moved), `passes_loop`
+  (passes until none moves: every lane is where its descent stops),
+  `out_loop` (the results are written) and `batch_loop` (the groups of
+  eight). `tree_find_batch_spec`: for every hook array, if `tree_find`
+  returns for each key with fuel `d`, the batch with fuel
+  `keys.size + d + 13` writes those results to `out[0 .. keys.size)` and
+  changes nothing else, given `keys.size ≤ out.size`;
+  `tree_find_batch_tree` is the instance on a sorted tree.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

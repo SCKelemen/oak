@@ -1692,9 +1692,15 @@ key, balance word, count and weight; every other hook is untouched
 (`tree_clear_unlink_spec`). `tree_clear` and `tree_clear_unlink` are steps
 of the histories above.
 
-Not proved for every tree: `tree_find_batch`, and that the count
-equations modulo 2^32 survive insert and erase when the total weight does
-not fit in 32 bits.
+The same file proves `tree_find_batch` against `tree_find` for every hook
+array, tree or not: when `tree_find` returns for each key, the batch
+returns, leaves the hooks unchanged and writes to `out[k]` exactly what
+`tree_find` returns for `keys[k]`, given `len(out) >= len(keys)`
+(`tree_find_batch_spec`). On a sorted tree each output is therefore a hook
+with the key when one exists and `NIL` otherwise (`tree_find_batch_tree`).
+
+Not proved for every tree: that the count equations modulo 2^32 survive
+insert and erase when the total weight does not fit in 32 bits.
 
 ## Intrusive lists and queues
 
