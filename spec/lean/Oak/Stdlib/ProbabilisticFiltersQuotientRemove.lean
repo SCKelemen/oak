@@ -64,13 +64,41 @@ to be picked):
 * `qfRep_of_frame` (re-framing) turns the layout in that one frame into
   `QfRep`.
 
+## Histories of additions and removals
+
+`qfRun` is a hand-written driver (not extracted): `quotient_add` or
+`quotient_remove` for each operation of a list in turn, defined only when
+every call answers `.Ok true`. `qfAdds` and `qfRemoves` count the
+additions and removals of a history that have a given fingerprint.
+
+* `qfRun_rep`: from a state representing `M`, the final state satisfies
+  the invariant and represents `M'` with
+  `M' q r + qfRemoves q r = M q r + qfAdds q r` for every fingerprint, and
+  its size plus the number of removals is the old size plus the number of
+  additions;
+* `qfRun_contains`: `quotient_contains` on the final state answers `true`
+  exactly when `qfRemoves < M + qfAdds` at the key's fingerprint;
+* `qfRun_no_false_negatives`: a key whose fingerprint was added more often
+  than it was removed is found;
+* `qfRun_reset_contains`: after `quotient_reset` and any successful
+  history, a key is found exactly when its fingerprint was added more
+  often than removed;
+* `qfRun_reset_balanced` (with `qfRep_zero_slots`): after `quotient_reset`
+  and a successful history with as many removals as additions, every slot
+  and the stored count are zero.
+
+These count by fingerprint, not by key: two keys with the same quotient
+and remainder are one fingerprint, and removing either removes a copy.
+
 ## Not proved here
 
-* The canonical-layout claim as an equation between storages (two
-  histories with the same multiset leave identical slots; removing
-  everything restores the all-zero slots), `quotient_sized`, and the
-  false-positive rate.
-* Histories that mix additions and removals are not stated here.
+* The canonical-layout claim as an equation between storages for a
+  non-empty multiset (two histories with the same multiset leave identical
+  slots), `quotient_sized`, and the false-positive rate.
+* That a history succeeds: `qfRun` assumes every call answered `.Ok true`
+  (an addition does when the stored count is below `slots - 1`, a removal
+  when the fingerprint is present; `quotient_add_correct`,
+  `quotient_remove_correct`).
 -/
 
 namespace Oak.Stdlib.ProbabilisticFilters.QuotientRemove
@@ -1581,5 +1609,213 @@ theorem quotient_remove_preserves_other (storage st' : Array UInt16) (cfg : Quot
     quotient_contains_correct storage cfg other fuel _ _ hv had hrep hf, if_neg hne, Nat.sub_zero]
 
 end Main
+
+/-! ## Histories of additions and removals -/
+
+section Histories
+
+/-- One operation of a history: add a key or remove a key. -/
+inductive QfOp where
+  | add (key : UInt64)
+  | remove (key : UInt64)
+
+/-- Hand-written driver (not extracted): `quotient_add` or `quotient_remove`
+for each operation in turn, `none` unless every call answers `.Ok true`. -/
+def qfRun (cfg : Quotient) (fuel : Nat) : List QfOp → Array UInt16 → Option (Array UInt16)
+  | [], t => some t
+  | .add k :: ops, t =>
+    match quotient_add t cfg k fuel with
+    | some (.Ok true, t') => qfRun cfg fuel ops t'
+    | _ => none
+  | .remove k :: ops, t =>
+    match quotient_remove t cfg k fuel with
+    | some (.Ok true, t') => qfRun cfg fuel ops t'
+    | _ => none
+
+/-- How many additions in the history have fingerprint `(q, r)`. -/
+def qfAdds (cfg : Quotient) (q : UInt32) (r : UInt16) : List QfOp → Nat
+  | [] => 0
+  | .add k :: ops => (if q = qfQuot cfg k ∧ r = qfRem cfg k then 1 else 0) + qfAdds cfg q r ops
+  | .remove _ :: ops => qfAdds cfg q r ops
+
+/-- How many removals in the history have fingerprint `(q, r)`. -/
+def qfRemoves (cfg : Quotient) (q : UInt32) (r : UInt16) : List QfOp → Nat
+  | [] => 0
+  | .add _ :: ops => qfRemoves cfg q r ops
+  | .remove k :: ops =>
+    (if q = qfQuot cfg k ∧ r = qfRem cfg k then 1 else 0) + qfRemoves cfg q r ops
+
+/-- The number of additions in the history. -/
+def qfAddOps : List QfOp → Nat
+  | [] => 0
+  | .add _ :: ops => 1 + qfAddOps ops
+  | .remove _ :: ops => qfAddOps ops
+
+/-- The number of removals in the history. -/
+def qfRemoveOps : List QfOp → Nat
+  | [] => 0
+  | .add _ :: ops => qfRemoveOps ops
+  | .remove _ :: ops => 1 + qfRemoveOps ops
+
+/-- A state in which some fingerprint is present represents at least one. -/
+theorem qfRep_pos (st : Array UInt16) (cfg : Quotient) (total : Nat) (M : UInt32 → UInt16 → Nat)
+    (hrep : QfRep st cfg total M) (q : UInt32) (r : UInt16) (hpos : 0 < M q r) : 0 < total := by
+  obtain ⟨-, ⟨z, hz, hz0⟩, hall⟩ := hrep
+  obtain ⟨Q, P, R, -, hM⟩ := hall z hz hz0
+  rw [hM] at hpos
+  unfold mult at hpos
+  obtain ⟨i, hi, -⟩ := (cntP_pos _ _).mp hpos
+  omega
+
+/-- **Histories of additions and removals keep the invariant.** After any
+list of successful additions and removals (`qfRun`) from a state
+representing `M`, the final state satisfies the invariant, and the multiset
+it represents is `M` plus the additions minus the removals, fingerprint by
+fingerprint (no subtraction is truncated: a removal succeeds only on a
+present fingerprint). -/
+theorem qfRun_rep (cfg : Quotient) (fuel : Nat) (hv : qfValid cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) :
+    ∀ (ops : List QfOp) (st st' : Array UInt16) (total : Nat) (M : UInt32 → UInt16 → Nat),
+      qfAdequate st cfg → QfRep st cfg total M → qfRun cfg fuel ops st = some st' →
+      qfAdequate st' cfg ∧ ∃ total' M', QfRep st' cfg total' M' ∧
+        total' + qfRemoveOps ops = total + qfAddOps ops ∧
+        ∀ q r, M' q r + qfRemoves cfg q r ops = M q r + qfAdds cfg q r ops := by
+  intro ops
+  induction ops with
+  | nil =>
+    intro st st' total M had hrep hrun
+    have hst : st = st' := Option.some.inj hrun
+    rw [← hst]
+    exact ⟨had, total, M, hrep, rfl, fun _ _ => rfl⟩
+  | cons op ops ih =>
+    intro st st' total M had hrep hrun
+    cases op with
+    | add key =>
+      obtain ⟨t', hadd, hrest⟩ : ∃ t', quotient_add st cfg key fuel = some (.Ok true, t') ∧
+          qfRun cfg fuel ops t' = some st' := by
+        unfold qfRun at hrun
+        split at hrun
+        · rename_i t' heq; exact ⟨t', heq, hrun⟩
+        · exact absurd hrun (by simp)
+      obtain ⟨had', hrep'⟩ := quotient_add_ok st t' cfg key fuel total M hv had hrep hf hadd
+      obtain ⟨hadq, total', M', hrep'', htot, hM⟩ := ih t' st' _ _ had' hrep' hrest
+      refine ⟨hadq, total', M', hrep'', ?_, fun q r => ?_⟩
+      · show total' + qfRemoveOps ops = total + (1 + qfAddOps ops)
+        omega
+      · have h1 : M' q r + qfRemoves cfg q r ops =
+            (M q r + if q = qfQuot cfg key ∧ r = qfRem cfg key then 1 else 0) +
+              qfAdds cfg q r ops := hM q r
+        show M' q r + qfRemoves cfg q r ops = M q r +
+          ((if q = qfQuot cfg key ∧ r = qfRem cfg key then 1 else 0) + qfAdds cfg q r ops)
+        omega
+    | remove key =>
+      obtain ⟨t', hrem, hrest⟩ : ∃ t', quotient_remove st cfg key fuel = some (.Ok true, t') ∧
+          qfRun cfg fuel ops t' = some st' := by
+        unfold qfRun at hrun
+        split at hrun
+        · rename_i t' heq; exact ⟨t', heq, hrun⟩
+        · exact absurd hrun (by simp)
+      obtain ⟨hpos, had', hrep'⟩ :=
+        quotient_remove_ok st t' cfg key fuel total M hv had hrep hf hrem
+      have htotal := qfRep_pos st cfg total M hrep _ _ hpos
+      obtain ⟨hadq, total', M', hrep'', htot, hM⟩ := ih t' st' _ _ had' hrep' hrest
+      refine ⟨hadq, total', M', hrep'', ?_, fun q r => ?_⟩
+      · show total' + (1 + qfRemoveOps ops) = total + qfAddOps ops
+        omega
+      · have h1 : M' q r + qfRemoves cfg q r ops =
+            (M q r - if q = qfQuot cfg key ∧ r = qfRem cfg key then 1 else 0) +
+              qfAdds cfg q r ops := hM q r
+        show M' q r +
+          ((if q = qfQuot cfg key ∧ r = qfRem cfg key then 1 else 0) + qfRemoves cfg q r ops) =
+            M q r + qfAdds cfg q r ops
+        by_cases hc : q = qfQuot cfg key ∧ r = qfRem cfg key
+        · rw [if_pos hc] at h1 ⊢
+          have : 0 < M q r := by rw [hc.1, hc.2]; exact hpos
+          omega
+        · rw [if_neg hc] at h1 ⊢
+          omega
+
+/-- **Lookup after a history.** After any list of successful additions and
+removals from a state representing `M`, `quotient_contains` answers `true`
+exactly when the key's fingerprint was in `M` or added more often than it
+was removed: when its multiplicity is positive. -/
+theorem qfRun_contains (cfg : Quotient) (fuel : Nat) (hv : qfValid cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) (ops : List QfOp) (st st' : Array UInt16)
+    (total : Nat) (M : UInt32 → UInt16 → Nat) (had : qfAdequate st cfg)
+    (hrep : QfRep st cfg total M) (hrun : qfRun cfg fuel ops st = some st') (key : UInt64) :
+    quotient_contains st' cfg key fuel =
+      some (.Ok (decide (qfRemoves cfg (qfQuot cfg key) (qfRem cfg key) ops <
+        M (qfQuot cfg key) (qfRem cfg key) + qfAdds cfg (qfQuot cfg key) (qfRem cfg key) ops))) := by
+  obtain ⟨had', total', M', hrep', -, hM⟩ :=
+    qfRun_rep cfg fuel hv hf ops st st' total M had hrep hrun
+  rw [quotient_contains_correct st' cfg key fuel _ _ hv had' hrep' hf]
+  have := hM (qfQuot cfg key) (qfRem cfg key)
+  exact congrArg (fun b => some (Result_Bool_Error.Ok b)) (decide_eq_decide.mpr (by omega))
+
+/-- **No false negatives in a history.** A key whose fingerprint was added
+more often than it was removed is found. -/
+theorem qfRun_no_false_negatives (cfg : Quotient) (fuel : Nat) (hv : qfValid cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) (ops : List QfOp) (st st' : Array UInt16)
+    (total : Nat) (M : UInt32 → UInt16 → Nat) (had : qfAdequate st cfg)
+    (hrep : QfRep st cfg total M) (hrun : qfRun cfg fuel ops st = some st') (key : UInt64)
+    (hmore : qfRemoves cfg (qfQuot cfg key) (qfRem cfg key) ops <
+      qfAdds cfg (qfQuot cfg key) (qfRem cfg key) ops) :
+    quotient_contains st' cfg key fuel = some (.Ok true) := by
+  rw [qfRun_contains cfg fuel hv hf ops st st' total M had hrep hrun key]
+  exact congrArg (fun b => some (Result_Bool_Error.Ok b)) (decide_eq_true (by omega))
+
+/-- **Histories from a reset filter.** After `quotient_reset` and any list
+of successful additions and removals, the state satisfies the invariant and
+a key is found exactly when its fingerprint was added more often than it
+was removed. -/
+theorem qfRun_reset_contains (storage : Array UInt16) (cfg : Quotient) (fuel : Nat)
+    (hv : qfValid cfg) (had : qfAdequate storage cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) (ops : List QfOp) :
+    ∃ out, quotient_reset storage cfg fuel = some (.Ok (qfSlots cfg + 2), out) ∧
+      ∀ st', qfRun cfg fuel ops out = some st' →
+        QfInv st' cfg ∧
+        ∀ key, quotient_contains st' cfg key fuel =
+          some (.Ok (decide (qfRemoves cfg (qfQuot cfg key) (qfRem cfg key) ops <
+            qfAdds cfg (qfQuot cfg key) (qfRem cfg key) ops))) := by
+  have hb := qfSlots_bounds cfg hv
+  obtain ⟨out, hreset, hado, hrepo⟩ := quotient_reset_rep storage cfg fuel hv had (by omega)
+  refine ⟨out, hreset, fun st' hrun => ?_⟩
+  obtain ⟨-, total', M', hrep', -, -⟩ :=
+    qfRun_rep cfg fuel hv hf ops out st' 0 _ hado hrepo hrun
+  refine ⟨⟨total', M', hrep'⟩, fun key => ?_⟩
+  rw [qfRun_contains cfg fuel hv hf ops out st' 0 _ hado hrepo hrun key, Nat.zero_add]
+
+/-- A state representing no fingerprint has every slot zero. -/
+theorem qfRep_zero_slots (st : Array UInt16) (cfg : Quotient) (M : UInt32 → UInt16 → Nat)
+    (hrep : QfRep st cfg 0 M) : ∀ i, i < (qfSlots cfg).toNat → st.getD i 0 = 0 := by
+  obtain ⟨-, ⟨z, hz, hz0⟩, hall⟩ := hrep
+  obtain ⟨Q, P, R, L, -⟩ := hall z hz hz0
+  intro i hi
+  obtain ⟨o, ho, hoz⟩ := offset_of _ z i hz hi
+  have := L.unused o ho (fun i hi => by omega)
+  unfold cell at this
+  rwa [hoz] at this
+
+/-- **Removing everything restores the empty table.** After `quotient_reset`
+and a list of successful additions and removals with as many removals as
+additions, every slot is zero and the stored count is zero, whatever the
+order. -/
+theorem qfRun_reset_balanced (storage : Array UInt16) (cfg : Quotient) (fuel : Nat)
+    (hv : qfValid cfg) (had : qfAdequate storage cfg)
+    (hf : 2 * (qfSlots cfg).toNat + 2 ≤ fuel) (ops : List QfOp)
+    (hbal : qfAddOps ops = qfRemoveOps ops) :
+    ∃ out, quotient_reset storage cfg fuel = some (.Ok (qfSlots cfg + 2), out) ∧
+      ∀ st', qfRun cfg fuel ops out = some st' →
+        (qfCount st' cfg).toNat = 0 ∧ ∀ i, i < (qfSlots cfg).toNat → st'.getD i 0 = 0 := by
+  have hb := qfSlots_bounds cfg hv
+  obtain ⟨out, hreset, hado, hrepo⟩ := quotient_reset_rep storage cfg fuel hv had (by omega)
+  refine ⟨out, hreset, fun st' hrun => ?_⟩
+  obtain ⟨-, total', M', hrep', htot, -⟩ :=
+    qfRun_rep cfg fuel hv hf ops out st' 0 _ hado hrepo hrun
+  have h0 : total' = 0 := by omega
+  rw [h0] at hrep'
+  exact ⟨hrep'.1, qfRep_zero_slots st' cfg M' hrep'⟩
+
+end Histories
 
 end Oak.Stdlib.ProbabilisticFilters.QuotientRemove

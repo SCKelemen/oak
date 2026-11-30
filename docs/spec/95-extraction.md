@@ -1176,8 +1176,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   that a delete on a state satisfying the invariant removes exactly one
   copy of a present fingerprint and preserves the invariant, and answers
   `.NotPresent` with the storage unchanged exactly when the fingerprint is
-  absent (`quotient_remove_correct`, `quotient_remove_not_present_iff`).
-  Histories that mix inserts and deletes are not stated.
+  absent (`quotient_remove_correct`, `quotient_remove_not_present_iff`),
+  and that after any list of successful inserts and deletes from a reset
+  filter a key is found exactly when its fingerprint was inserted more
+  often than deleted (`qfRun_reset_contains`, over the hand-written driver
+  `qfRun`).
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped

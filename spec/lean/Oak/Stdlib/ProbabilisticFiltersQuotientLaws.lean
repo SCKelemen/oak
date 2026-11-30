@@ -93,11 +93,12 @@ and `qfAdequate storage cfg`, the negation of the extracted guard
   `.Ok true` and a state satisfying the invariant with one copy fewer; of
   an absent one, `.NotPresent` and the storage unchanged).
 * "Every added, not yet removed key is found" is proved here for histories
-  of additions only; histories that mix additions and removals are not
-  stated. Neither the canonical layout claim as an equation between
-  storages, nor "removing everything restores the all-zero table", is
-  proved beyond the fixed vectors of section 5 and the single-entry case of
-  item 6.
+  of additions only; histories that mix additions and removals are in
+  `ProbabilisticFiltersQuotientRemove.lean` (`qfRun_contains`,
+  `qfRun_reset_contains`, and `qfRun_reset_balanced`: removing as many
+  fingerprints as were added restores the all-zero slots). The canonical
+  layout claim as an equation between storages for a non-empty multiset is
+  not proved beyond the fixed vectors of section 5.
 * The general case of `quotient_shift_out` and `quotient_remove`
   (including that their loops return for fuel `2 * slots + 2` on a state
   satisfying the invariant) is in
