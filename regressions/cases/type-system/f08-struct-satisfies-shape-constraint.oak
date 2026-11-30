@@ -1,0 +1,22 @@
+// A struct satisfies a record shape in a constraint position, whatever the
+// order of its fields, and the function is specialized for it
+// (docs/spec/20-types.md section 5.1): 1 + 2 + 3 + 4 is 10. This is the form
+// of the review's program of finding F8 that every lane runs; the review
+// found the value-position form accepted and refused by the C compiler.
+// finding: type-system F8
+// roadmap: A13
+// probe: type-system/probes/a/k23_shape_value.oak
+// frontend: accept
+// build: exit 10
+// sanitize: clean
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+BA: type = struct { b: u8, a: u8 }
+
+sum[T: u8_ab]: (v: T): u8 = v.a + v.b
+
+main: (): i32 = {
+  x: AB = AB { a: 1, b: 2 }
+  y: BA = BA { b: 4, a: 3 }
+  i32(sum(x)) + i32(sum(y))
+}

@@ -1,0 +1,25 @@
+// One declared semantic record at a position of another with the same
+// fields is refused where the code generator lowers: a `Feet` and a
+// `Meters` are two representations in the C backend, which converts neither
+// to the other (docs/spec/90-backend.md section 5b). The interpreter runs
+// the call, so `oak prove` decides the theorem. Whether the language has the
+// flow is open (docs/spec/20-types.md section 5.1). The review found
+// `oak vet` accepting the program and the C compiler refusing `oak_Feet` for
+// a parameter of `oak_Meters`.
+// finding: type-system F8; adt-patterns-records F13
+// roadmap: A13
+// probe: type-system/probes/s/r04_named_shapes.oak
+// probe: adt-patterns-records/p/s1.oak
+// frontend: reject OAK-T1101
+// prove: decided feet
+Meters: type = { v: u8 }
+Feet: type = { v: u8 }
+
+alt: (m: Meters): u8 = m.v
+
+feet: theorem (x: u8) { alt(Feet { v: x }) == x }
+
+main: (): i32 = {
+  f: Feet = Feet { v: 3 }
+  i32(alt(f))
+}

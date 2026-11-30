@@ -1,0 +1,23 @@
+// A struct with no fields is a phantom type argument: `Segment[Fresh]` and
+// `Segment[Sealed]` are two types with the layout of `id`, and nothing is
+// emitted for the markers (docs/spec/40-records.md section 11). The review
+// found the empty struct taken for Unit, so that `Segment` could not be
+// instantiated with it, and its declaration alone refused by the C compiler.
+// finding: type-system F9
+// roadmap: A13
+// probe: type-system/probes/a/k25_empty_struct_marker.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Fresh: type = struct { }
+Sealed: type = struct { }
+
+Segment[S]: type = struct { id: u32 }
+
+seal: (s: Segment[Fresh]): Segment[Sealed] = Segment { id: s.id + 35 }
+
+main: (): i32 = {
+  s: Segment[Fresh] = Segment { id: 7 }
+  t: Segment[Sealed] = seal(s)
+  i32_bits_u32(t.id)
+}

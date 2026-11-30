@@ -239,6 +239,18 @@ func GuardSomeNaN(nans *object.NaNs, eval func() object.Object) (outcome object.
 	return eval(), false
 }
 
+// ApplyNoCopyTrackingNaNs is ApplyNoCopy in an evaluation that tracks the
+// NaNs its operations yield (ApplyTrackingNaNs).
+func ApplyNoCopyTrackingNaNs(fn object.Object, args []object.Object, nans *object.NaNs) object.Object {
+	return applyFunction(fn, args, object.Evaluation{NaNs: nans})
+}
+
+// ApplyNoCopyCaptureTrackingNaNs is ApplyNoCopyCapture in an evaluation
+// that tracks the NaNs its operations yield (ApplyTrackingNaNs).
+func ApplyNoCopyCaptureTrackingNaNs(fn object.Object, args []object.Object, localName string, nans *object.NaNs) (object.Object, object.Object) {
+	return applyNoCopyCapture(fn, args, localName, object.Evaluation{NaNs: nans})
+}
+
 // ApplyTrackingNaNs is Apply in an evaluation that tracks the NaNs its
 // operations yield: each is an object.SomeNaN of nans, and nans counts
 // the uses that depend on which NaN one is. A result reached with

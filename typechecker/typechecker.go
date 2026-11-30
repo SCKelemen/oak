@@ -750,6 +750,8 @@ type TypeChecker struct {
 	// with a private synthetic type parameter.
 	rowFunctionTemplates            map[string]bool
 	functionTemplateRowRequirements map[string]map[string]*RecordType
+	// valueTypes serves the value-type judgment (value_types.go).
+	valueTypes valueTypeState
 }
 
 // Env returns the type environment (for use by borrow checker)
@@ -945,6 +947,7 @@ func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{
 			message,
 		)
 	}
+	tc.explainRecordFlow(d, args)
 	tc.diagnostics.AddDiagnostic(d)
 }
 
@@ -1490,17 +1493,25 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.addError(expr, "operator %s: %s is not a two-parameter function", expr.Operator, callee)
 		return nil
 	}
+	// An operand that only the compiled lanes refuse leaves the call typed
+	// as written, so the refusal is the only error (value_types.go).
 	if !tc.isAssignable(leftType, fnType.Parameters[0]) {
+		lanesAlone := tc.compiledLanesAloneRefused()
 		tc.addError(expr.Left, "operator %s (%s): left operand %s does not match %s", expr.Operator, callee, leftType, fnType.Parameters[0])
-		return nil
+		if !lanesAlone {
+			return nil
+		}
 	}
 	rightType := tc.checkExpression(expr.Right, fnType.Parameters[1])
 	if rightType == nil {
 		return nil
 	}
 	if !tc.isAssignable(rightType, fnType.Parameters[1]) {
+		lanesAlone := tc.compiledLanesAloneRefused()
 		tc.addError(expr.Right, "operator %s (%s): right operand %s does not match %s", expr.Operator, callee, rightType, fnType.Parameters[1])
-		return nil
+		if !lanesAlone {
+			return nil
+		}
 	}
 	if tc.operatorCalls == nil {
 		tc.operatorCalls = make(map[tokenKey]string)
@@ -2266,6 +2277,12 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		if !tc.checkAggregateEquality(expr, leftType) {
 			return nil
 		}
+		// Two declared records with the same fields compare field by
+		// field in the interpreter. A compiled lane compares through the
+		// equality function of one declared type, so it refuses the pair
+		// (typechecker/value_types.go). The expression is a Bool all the
+		// same, so the refusal is the only error.
+		tc.refuseDeclaredRecordComparison(expr, leftType, rightType)
 		return &BoolType{}
 	case "&&", "||":
 		// Short-circuit Boolean connectives (docs/spec/10-syntax.md): both
@@ -2767,6 +2784,9 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			if paramType == nil {
 				return nil
 			}
+			// A literal's parameters and result are value positions as a
+			// declaration's are (docs/spec/20-types.md section 3.2).
+			tc.requireValueType(param.Type, "function literal: parameter "+param.Name.Value, paramType, false)
 			paramTypes = append(paramTypes, paramType)
 			funcEnv.SetType(param.Name.Value, paramType)
 		}
@@ -2783,6 +2803,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 		if declaredReturn == nil {
 			return nil
 		}
+		tc.requireValueType(fn.ReturnType, "function literal: result", declaredReturn, true)
 	}
 
 	// Save current environment and switch to function environment
@@ -2809,13 +2830,19 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	tc.env = oldEnv
 
 	if typed && !tc.isAssignable(returnType, declaredReturn) {
+		// A result that only the compiled lanes refuse leaves the literal
+		// with its declared type, so the refusal is the only error
+		// (value_types.go).
+		lanesAlone := tc.compiledLanesAloneRefused()
 		if _, unitBody := returnType.(*UnitType); !(unitBody && fn.ReturnType == nil) {
 			if returnType.Equals(declaredReturn) && !tc.alignmentAssignable(returnType, declaredReturn) {
 				tc.addError(fn, "function literal: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", declaredReturn, returnType)
 			} else {
 				tc.addCodedError(fn, CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
 			}
-			return nil
+			if !lanesAlone {
+				return nil
+			}
 		}
 	}
 	if typed && !tc.alignmentAssignable(returnType, declaredReturn) {
@@ -4699,6 +4726,11 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		// Record types defined as "Name: type = { ... }" are stored as RecordType in the environment
 		// ADT types with a single record variant are also stored as RecordType
 		if recordType, ok := namedType.(*RecordType); ok {
+			// Constructing a record makes a value of its type
+			// (docs/spec/20-types.md section 3.2). The literal keeps that
+			// type after the report, so what reads it is not reported a
+			// second time for having no type.
+			tc.requireValueType(expr, "record literal "+typeName, recordType, false)
 			// Direct record type
 			expectedType = []Type{recordType}
 		}
@@ -4882,6 +4914,14 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	if recordType, ok := leftType.(*RecordType); ok && expr.Dot {
 		if recordType.Name != "" && !tc.checkOpaqueProjection(expr.Token, recordType.Name, expr, "read a field of") {
 			return nil
+		}
+		// A record literal that takes no type from its position is a value
+		// of an anonymous shape, which no compiled lane represents
+		// (docs/spec/20-types.md section 3.2). The field keeps its type
+		// after the report, so the expression around it is checked as
+		// written and this is the one error.
+		if _, literal := expr.Left.(*ast.RecordLiteral); literal {
+			tc.requireValueType(expr.Left, "record literal", recordType, false)
 		}
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
@@ -5091,6 +5131,13 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				return
 			}
 		}
+		// A binding holds a value, so its type is a value type
+		// (docs/spec/20-types.md section 3.2). The name keeps its declared
+		// type, so the uses that follow are not reported a second time.
+		if !tc.requireValueType(stmt.Type, "variable "+stmt.Name.Value, varType, stmt.Value != nil) {
+			tc.env.SetType(stmt.Name.Value, varType)
+			return
+		}
 		savedDeclared := tc.initializerDeclaredType
 		tc.initializerDeclaredType = varType
 		defer func() { tc.initializerDeclaredType = savedDeclared }()
@@ -5212,6 +5259,12 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				if tc.rejectBufferValue(stmt.Value, inferredType, "copied into another binding") {
 					return
 				}
+				// The inferred type is the type of a value as well
+				// (docs/spec/20-types.md section 3.2).
+				if !tc.requireValueType(stmt.Value, "variable "+stmt.Name.Value, inferredType, true) {
+					tc.env.SetType(stmt.Name.Value, inferredType)
+					return
+				}
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5232,6 +5285,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
+	// Each decision stands alone: what the compiled lanes refused in an
+	// earlier one is not this one's (value_types.go).
+	tc.valueTypes.refusedFlow = nil
 	switch value := valueType.(type) {
 	case *NeverType:
 		// Bottom flows to every target (Oak.TypeLattice.bottom_le).
@@ -5264,6 +5320,25 @@ func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
 // directional and recursive; Type.Equals is broader and cannot safely decide
 // lattice identity or nested value flow.
 func (tc *TypeChecker) representationPreservingAssignable(valueType, targetType Type) bool {
+	if !tc.languageAdmitsFlow(valueType, targetType) {
+		return false
+	}
+	// Two declared records are two representations, and the C backend
+	// converts neither to the other: a restriction of the compiled lanes,
+	// until the language decides the flow (docs/spec/20-types.md section
+	// 5.1; value_types.go). The language admits this flow, so the refusal
+	// is the lanes' alone, and the diagnostic that reports it is marked as
+	// theirs (explainRecordFlow).
+	if tc.compiledLanesRefuseFlow(valueType, targetType) {
+		tc.valueTypes.refusedFlow = &refusedRecordFlow{value: valueType.(*RecordType), target: targetType.(*RecordType)}
+		return false
+	}
+	return true
+}
+
+// languageAdmitsFlow is representationPreservingAssignable without the
+// restriction of the compiled lanes: the relation of the language.
+func (tc *TypeChecker) languageAdmitsFlow(valueType, targetType Type) bool {
 	if latticeAtomIdentical(valueType, targetType) {
 		return true
 	}
@@ -5533,6 +5608,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			tc.addError(stmt.Receiver.Type, "method %s: invalid receiver type", stmt.Name.Value)
 			return
 		}
+		// A receiver is the method's first parameter.
+		tc.requireValueType(stmt.Receiver.Type, fmt.Sprintf("receiver %s of %s", stmt.Receiver.Name.Value, stmt.Name.Value), receiverType, false)
 		funcEnv.SetType(stmt.Receiver.Name.Value, receiverType)
 	}
 
@@ -5565,6 +5642,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		if tc.rejectBufferValue(param.Type, paramType, "a parameter") {
 			return
 		}
+		// A parameter receives a value (docs/spec/20-types.md section 3.2).
+		tc.requireValueType(param.Type, fmt.Sprintf("parameter %s of %s", param.Name.Value, stmt.Name.Value), paramType, false)
 		if param.Variadic {
 			// The body sees the trailing parameter as a read-only view of a
 			// caller-owned argument array (docs/spec/10-syntax.md).
@@ -5586,6 +5665,10 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	}
 	if tc.rejectBufferValue(stmt.ReturnType, returnType, "returned") {
 		return
+	}
+	// A result is a value, or never (docs/spec/20-types.md section 3.2).
+	if stmt.ReturnType != nil {
+		tc.requireValueType(stmt.ReturnType, fmt.Sprintf("function %s: result", stmt.Name.Value), returnType, true)
 	}
 
 	// Pre-bind the declared signature so the body can reference itself:
@@ -5739,6 +5822,12 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 					// Collect all record types from the intersection and merge them
 					recordType := tc.normalizeIntersectionToRecord(intersection)
 					if recordType != nil {
+						// Composition forms a semantic record and selects no
+						// representation (docs/spec/40-records.md section
+						// 10): the name is a constraint on every lane, and
+						// no compiled lane stores a value of it
+						// (value_types.go).
+						tc.noteComposedRecord(stmt.Name.Value, recordType)
 						recordScheme := Generalize(recordType, tc.env)
 						tc.env.Set(stmt.Name.Value, recordScheme)
 					}
@@ -5818,6 +5907,9 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 			if payloadType == nil {
 				tc.addError(variant.Payload, "ADT %s variant %s: invalid payload type", stmt.Name.Value, variantName)
 			} else {
+				// A payload is stored in the sum's value
+				// (docs/spec/20-types.md section 3.2).
+				tc.requireValueType(variant.Payload, fmt.Sprintf("ADT %s variant %s: payload", stmt.Name.Value, variantName), payloadType, false)
 				tc.adtPayloadTypes[stmt.Name.Value][variantName] = payloadType
 			}
 		}
@@ -5902,6 +5994,11 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 		if recordLit.Layout != nil && recordLit.Layout.Packed && fieldType != nil && ContainsAtomicStorage(fieldType) {
 			tc.addError(fieldExpr, "record type %s: packed records cannot contain atomic storage (field %s); misaligned atomics are undefined behavior", typeName, fieldName)
 		}
+		// A field is stored in the record's value
+		// (docs/spec/20-types.md section 3.2).
+		if fieldType != nil {
+			tc.requireFieldType(fieldExpr, fmt.Sprintf("record type %s field %s", typeName, fieldName), fieldType)
+		}
 		if fieldType == nil {
 			// fieldExpr might be an expression, try to use it as a node
 			if node, ok := fieldExpr.(ast.Node); ok {
@@ -5947,11 +6044,12 @@ func (tc *TypeChecker) parseRecordTypeFromLiteral(recordLit *ast.RecordLiteral) 
 		}
 	}
 
-	// Canonicalize empty record {} to Unit
-	if len(fields) == 0 {
-		return &UnitType{}
-	}
-
+	// A declaration with no fields keeps its record type: a named empty
+	// struct is nominally distinct from Unit and from every other empty
+	// struct (docs/spec/40-records.md section 11, docs/spec/20-types.md
+	// section 2), which is what lets it serve as a phantom marker. No
+	// compiled lane stores a value of it (value_types.go).
+	//
 	// The struct keyword commits the declaration to concrete ordered
 	// representation — and, once named, to nominal identity. A plain
 	// { ... } declaration stays a structural shape.

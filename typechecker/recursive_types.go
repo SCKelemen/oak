@@ -167,6 +167,8 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 	if len(decls) == 0 {
 		return
 	}
+	// The value-type judgment reads the same declarations (value_types.go).
+	tc.noteTypeDeclarations(decls)
 	// Precompute which type parameters of each generic ADT are actually stored
 	// by value, so phantom parameters (Idx[Node] storing only raw: u32) do not
 	// create false containment edges.

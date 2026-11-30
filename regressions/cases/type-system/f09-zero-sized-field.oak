@@ -1,0 +1,25 @@
+// A record field whose type is a struct with no fields is refused where the
+// code generator lowers: the record that holds it has no layout on a
+// compiled lane (docs/spec/90-backend.md section 5b; section 6 of
+// docs/spec/40-records.md calls it the zero-sized field). The interpreter
+// carries the record, so `oak prove` decides the theorem. `oak vet` accepted
+// the declaration, and the C compiler refused the record even when nothing
+// used it.
+// finding: type-system F9
+// roadmap: A13
+// frontend: reject OAK-T0901
+// prove: decided held
+Marker: type = struct { }
+S: type = struct { m: Marker, n: u8 }
+
+n_of: (s: S): u8 = s.n
+
+held: theorem (x: u8) {
+  s: S
+  n_of(s) == u8(0)
+}
+
+main: (): i32 = {
+  s: S
+  i32(n_of(s))
+}
