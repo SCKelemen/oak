@@ -175,7 +175,9 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "neg_i64", "oak_0_neg_i64"},
 		{"main", "shl_u32", "oak_0_shl_u32"},
 		{"main", "store", "oak_0_store"},
-		{"main", "index", "oak_0_index"},
+		// The checked index helper is oak_0index, whose digit keeps oak_index
+		// for a function named index (docs/spec/90-backend.md section 8).
+		{"main", "index", "oak_index"},
 		{"main", "report", "oak_0_report"},
 		{"main", "assert", "oak_0_assert"},
 		{"main", "assert_eq_u32", "oak_0_assert_eq_u32"},

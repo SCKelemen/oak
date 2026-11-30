@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -277,11 +278,24 @@ func TestForbidsHoldsWhereNoMachineOperationPerforms(t *testing.T) {
 	}
 }
 
-// The type checker reads the name of an atomic builtin as the builtin
-// before it looks for a function of that name, so a function that shares
-// the spelling does not stand in for the operation in the effect check.
-func TestABuiltinsNameIsTheBuiltin(t *testing.T) {
-	src := `cell: Atomic[u32]
+// A function a package declares under an atomic builtin's name is what a
+// call of that name means in the package, and the builtin is not reachable
+// there (docs/spec/83-modules.md section 3.4). The effect check follows the
+// call: it charges what the function does, not the operation it is spelled
+// like, and it charges the operation where no function takes the name.
+func TestAFunctionNamedLikeAnAtomicBuiltinIsNotTheOperation(t *testing.T) {
+	function := `atomic_load_relaxed: (n: u32): u32 = n + u32(1)
+
+read: (): u32 forbids { Memory.AtomicLoad } = atomic_load_relaxed(u32(41))
+
+main: (): i32 = i32_bits_u32(read()) - i32(42)
+`
+	if _, err := New().WithSource("function.oak", function).Check().Get(); err != nil {
+		t.Fatalf("the call is the function's, which performs no atomic load: %v", err)
+	}
+	// The function takes the call even where the argument is a cell: that
+	// is a wrong call of the function, not the operation.
+	wrong := `cell: Atomic[u32]
 
 atomic_load_relaxed: (n: u32): u32 = n + u32(1)
 
@@ -289,7 +303,18 @@ read: (): u32 forbids { Memory.AtomicLoad } = atomic_load_relaxed(cell)
 
 main: (): i32 = i32_bits_u32(read())
 `
-	found := effectDiagnostics(t, "named", src)
+	_, err := New().WithSource("wrong.oak", wrong).Check().Get()
+	var rejected *DiagnosticError
+	if !errors.As(err, &rejected) || rejected.Phase != "typecheck" || len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Code != "OAK-T1101" {
+		t.Fatalf("want the one OAK-T1101 of a wrong call of the function, got %v", err)
+	}
+	builtin := `cell: Atomic[u32]
+
+read: (): u32 forbids { Memory.AtomicLoad } = atomic_load_relaxed(cell)
+
+main: (): i32 = i32_bits_u32(read())
+`
+	found := effectDiagnostics(t, "builtin", builtin)
 	if len(found) != 1 || found[0].Message != "read forbids Memory.AtomicLoad, which read performs: read -> atomic_load_relaxed" {
 		t.Fatalf("the call is the builtin's, got %v", found)
 	}

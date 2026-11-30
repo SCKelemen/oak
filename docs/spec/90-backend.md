@@ -702,8 +702,8 @@ lifted literals (`oak_0lit_<n>`), the labels of addressed globals
 device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
 
-- the helpers and built-in types with a fixed name: `assert`, `index`,
-  `store`, `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
+- the helpers and built-in types with a fixed name: `assert`, `store`,
+  `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
   `Comparison`, `cstr_len`, `cpu_init`, and the rest of that list in the
   source;
 - the total-arithmetic helpers `<op>_<integer type>` for `add`, `sub`,
