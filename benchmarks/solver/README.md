@@ -958,6 +958,13 @@ The direct ARM64 verifier classified both BDD workers as trusted. Its loop
 budget limits the interner proof and its cancellation foreign call limits the
 apply proof.
 
+With the updated sources on both sides, selecting the Oak ARM64 backend for
+`bdd_apply` and `mk` increased CPU by 20.32% for completeness and 22.67%
+for soundness against compiling those two functions through C. The mixed build
+used less CPU in all 16 pairs per law. An eight-pair counter run measured
+26.22% and 30.64% more retired instructions with the two directly emitted
+workers. Both configurations run ARM64 machine code.
+
 In a separate 36-pair mixed-build run, offset and subtraction proofs used
 0.61% and 1.65% less CPU. The short alignment proof used 1.55% more CPU
 (a median paired increase of 0.095 ms). For 64 separately named copies of that
