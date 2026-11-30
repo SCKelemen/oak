@@ -70,7 +70,28 @@ type Result struct {
 	// cannot decide (enumeration, or the open result with its reason).
 	Problems []asm.Problem
 	fallback func() Result
+	// Exhaustive says which evaluation an exhaustive-rung row rests on
+	// (enumerate), "" for a row of another rung. A family of tests that
+	// exists to exercise one of them asserts it, so a change that moves
+	// the family to another path fails the test instead of passing on it.
+	Exhaustive ExhaustivePath
 }
+
+// ExhaustivePath is the evaluation the exhaustive rung rested a row on.
+type ExhaustivePath string
+
+const (
+	// ExhaustiveInterpreter: the lowering takes the theorem and its claim
+	// reads no operation's NaN; the interpreter's evaluation stands.
+	ExhaustiveInterpreter ExhaustivePath = "the interpreter"
+	// ExhaustiveLowered: the lowering takes the theorem and its claim
+	// reads an operation's NaN; every case is settled on the lowered
+	// claim, beside a tracked evaluation.
+	ExhaustiveLowered ExhaustivePath = "the lowered claim"
+	// ExhaustiveTracked: the lowering does not take the theorem; the
+	// verdict rests on the interpreter with NaNs tracked, alone.
+	ExhaustiveTracked ExhaustivePath = "the tracked interpreter"
+)
 
 // SolverVerdict is what the Oak solver reports for one theorem: the
 // status (0 proven, 1 refuted, 2 budget exceeded, 3 unsupported, 4 a
@@ -547,7 +568,16 @@ func enumerate(name string, fn object.Object, domains []domain, total int, nan n
 	// a body whose lowered claim reads an operation's NaN: where the claim
 	// leaves a case to which NaN it is, an evaluation that read nothing
 	// of it settles the case (enumerateCases).
-	return enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn) || nan.cases.SomeNaN())
+	r, failed = enumerateCases(name, fn, domains, total, nan, lowered, !lowered || loadedSomeNaN(fn) || nan.cases.SomeNaN())
+	switch {
+	case !lowered:
+		r.Exhaustive = ExhaustiveTracked
+	case nan.cases.SomeNaN():
+		r.Exhaustive = ExhaustiveLowered
+	default:
+		r.Exhaustive = ExhaustiveInterpreter
+	}
+	return r, failed
 }
 
 // loadedSomeNaN reports whether the package fn belongs to loaded with an
