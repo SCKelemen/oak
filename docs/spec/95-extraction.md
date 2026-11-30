@@ -1393,8 +1393,9 @@ most; the kernel-decided facts use no axioms.
   and an unchanged array, or `Ok` and the normal-mode result). The loops
   `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
   on every permutation of up to five elements under every assignment of
-  three keys (`Decided.list_sort_is_stable_sort` and its neighbors), not
-  proved universally.
+  three keys (`Decided.list_sort_is_stable_sort` and its neighbors);
+  `list_sort` and `list_merge` are not proved universally, `list_reverse`
+  is (next item).
 - `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
   abstraction. `list_size_spec`: on a ring structure, for the list with
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
@@ -1411,9 +1412,18 @@ most; the kernel-decided facts use no axioms.
   `validate_total` are the loop, `nodup_of_prev` derives that the walk
   repeats no hook. `ValidAt` is the invariant of one list, weaker than
   `Ring`; `list_validate_ring`: on a ring structure every list is
-  accepted. Not proved:
-  `list_reverse`, `list_splice_range`, `list_merge`, `list_sort`,
-  `list_is_sorted`.
+  accepted. `list_reverse_spec`: for every hook array of fewer than 2^32
+  hooks and every list satisfying `ValidAt links s xs`, with fuel above
+  the length plus one, `list_reverse` returns the array in which the two
+  links of every hook of the list (the sentinel included) are exchanged
+  and every other hook is untouched (`Reversed`, from `reverse_loop`), and
+  the list satisfies `ValidAt` for `xs.reverse` (`isList_reverse`: the
+  `prev` links of a list spell its reverse). `list_reverse_refines` is
+  the form on a ring structure: the result is a ring structure
+  (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
+  untouched and every list with another sentinel denotes what it did;
+  `list_reverse_twice`: two calls restore the hook array. Not proved:
+  `list_splice_range`, `list_merge`, `list_sort`, `list_is_sorted`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
