@@ -680,6 +680,12 @@ the probe first. The probe by target:
 | `linux/riscv64` | `riscv_hwprobe` (syscall 258), key `IMA_EXT_0`, bit 2 (`V`) |
 | `freestanding/riscv64` | none (`misa` is M-mode only): `rvv` is available only when the build guarantees it |
 
+A hosted probe depends on no feature-test macro: `sysctlbyname` and
+`syscall` are declared by the emitted C itself, the second under Oak's own
+identifier and an assembler label, since `<unistd.h>` declares no `syscall`
+under the dialect the C is compiled in (`90-backend.md` §2b, "The C library
+under the dialect").
+
 A library without an Oak `main` gets `oak_cpu_init` as a constructor on
 hosted targets and as an exported function the C host calls on
 freestanding ones; an uninitialized word reads as "no features" and

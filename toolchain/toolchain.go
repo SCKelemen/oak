@@ -42,8 +42,9 @@ type Lookup func(name string) (string, error)
 
 // Options are the build's attributes beyond the target.
 type Options struct {
-	// CPU names the processor (`--cpu`, OAKCPU): passed as -mcpu=<name>;
-	// "" takes the target's default (target.DefaultCPU).
+	// CPU names the processor (`--cpu`, OAKCPU) as zig cc spells one, or a
+	// RISC-V ISA string; each driver is given its own spelling of it
+	// (processorFlags). "" takes the target's default (target.DefaultCPU).
 	CPU string
 }
 
@@ -64,7 +65,11 @@ type Options struct {
 // Freestanding targets always add -ffreestanding -nostdlib, drop unwind
 // tables (no runtime to read them), and compile to a relocatable object.
 // WASI targets link with -Wl,--strip-debug.
-// A processor (opts.CPU, else the target's default) is passed as -mcpu.
+// A processor (opts.CPU, else OAKCPU, else the target's default) is spelled
+// for the driver that was found (processorFlags), so every driver builds
+// the same instruction set and float ABI; one that cannot be told the
+// processor is an error that names a driver that can. An explicit OAK_CC is
+// given nothing: its target is the user's word, OAK_CFLAGS included.
 func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) string) (Driver, error) {
 	description, err := t.Describe()
 	if err != nil {
@@ -88,7 +93,11 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 	}
 	finish := func(d Driver) (Driver, error) {
 		if d.Kind != "explicit" {
-			d.Args = append(d.Args, cpuFlags(d.Kind, t, cpu)...)
+			flags, err := processorFlags(d.Kind, t, cpu)
+			if err != nil {
+				return Driver{}, err
+			}
+			d.Args = append(d.Args, flags...)
 		}
 		if t.Freestanding() {
 			d.Object = true
@@ -165,81 +174,213 @@ func AcceptsLockedAtomics(getenv func(string) string) bool {
 	return false
 }
 
-// cpuFlags translates Oak's processor/ISA selector (`cortex_m4`,
-// `generic_rv64+m`, `rv64gcv`, ...) into driver-specific flags so zig,
-// clang, and GNU toolchains produce the same ISA and ABI
-// (targets-rv64-cross F3).
-func cpuFlags(kind string, t target.Target, cpu string) []string {
+// processorFlags spells the build's processor for one driver
+// (docs/spec/90-backend.md §2a; review: targets-rv64-cross F3). A processor
+// is written as zig cc spells it, a name and `+feature` suffixes
+// (`cortex_m4`, `generic_rv64+m+v`), or, for RISC-V, as an ISA string
+// (`rv64gcv`). zig takes its own spelling as written. clang and a GNU
+// compiler spell the same processor otherwise, and what a spelling would
+// leave to a driver's defaults is stated, so the object has one instruction
+// set and one float ABI whichever driver PATH holds:
+//
+//   - Cortex-M: the name with hyphens, and the soft-float ABI without FPU
+//     instructions, which is what zig's `thumb-freestanding-eabi` selects.
+//     clang's default for `-none-eabi` is softfp, which uses the FPU a
+//     Cortex-M4 leaves disabled at reset. A GNU compiler is also told
+//     Thumb: its default is the Arm instruction set, which no Cortex-M has.
+//   - RISC-V: `-march` and `-mabi` from the extensions the selector names
+//     (riscvProcessorFlags).
+//   - AArch64: the name with hyphens (`cortex-a53`). x86-64: `-march`, the
+//     only spelling clang takes there.
+//
+// The host's own cc takes the same spelling as clang and a GNU compiler,
+// which share it. A driver that cannot be told the processor is refused
+// with an error that names one that can; nothing is left to a default that
+// differs between drivers.
+func processorFlags(kind string, t target.Target, cpu string) ([]string, error) {
 	if cpu == "" {
-		return nil
+		return nil, nil
 	}
+	if t.Arch == target.ArchRiscv64 || t.Arch == target.ArchRiscv32 {
+		return riscvProcessorFlags(kind, t, cpu)
+	}
+	if kind == "zig" {
+		return []string{"-mcpu=" + cpu}, nil
+	}
+	hyphenated := strings.ReplaceAll(cpu, "_", "-")
 	switch t.Arch {
 	case target.ArchArm:
-		if kind == "zig" {
-			return []string{"-mcpu=" + cpu}
+		flags := []string{"-mcpu=" + hyphenated}
+		if kind == "gnu" {
+			flags = append(flags, "-mthumb")
 		}
-		// Both clang and GNU spell Arm cores with hyphens (`cortex-m4`).
-		return []string{"-mcpu=" + strings.ReplaceAll(cpu, "_", "-")}
-	case target.ArchRiscv64, target.ArchRiscv32:
-		return riscvCPUFlags(kind, t, cpu)
+		return append(flags, "-mfloat-abi=soft"), nil
+	case target.ArchArm64:
+		return []string{"-mcpu=" + hyphenated}, nil
+	case target.ArchAmd64:
+		if strings.Contains(cpu, "+") {
+			return nil, fmt.Errorf("the processor %s: %s has no spelling for feature suffixes on %s, where each is a flag of its own: build with zig, which takes the processor as written, or name a processor without them", cpu, driverNoun(kind), t)
+		}
+		return []string{"-march=" + hyphenated}, nil
 	}
-	return []string{"-mcpu=" + cpu}
+	return []string{"-mcpu=" + cpu}, nil
 }
 
-func riscvCPUFlags(kind string, t target.Target, cpu string) []string {
-	lower := strings.ToLower(strings.TrimSpace(cpu))
-	xlen := "64"
+// riscvLetters are the single-letter extensions Oak reads from a RISC-V
+// processor selector (target.CPUFeatures), in the canonical order of an
+// ISA string.
+const riscvLetters = "mafdcv"
+
+// riscvProcessor is a RISC-V processor selector, read.
+type riscvProcessor struct {
+	// named is a core by name (`sifive_u74`): its extensions are the
+	// driver's to know, not Oak's.
+	named bool
+	// has are the extensions of riscvLetters the selector names.
+	has map[byte]bool
+	// other are the extensions it names that Oak does not read, as zig
+	// spells a feature (`zba`, `b`), in the order written.
+	other []string
+	// zig is the processor as zig cc's -mcpu takes it.
+	zig string
+}
+
+// readRISCVProcessor reads a selector for t: `generic_rv64` with feature
+// suffixes, an ISA string (`rv64imac`, `rv64gcv`, `rv64gc_zba`; `g` stands
+// for imafd, as target.CPUFeatures reads it), or a core's name.
+func readRISCVProcessor(t target.Target, cpu string) (riscvProcessor, error) {
+	xlen, otherXlen := "64", "32"
 	if t.Arch == target.ArchRiscv32 {
-		xlen = "32"
+		xlen, otherXlen = "32", "64"
 	}
-	isGeneric := strings.HasPrefix(lower, "generic_rv64") || strings.HasPrefix(lower, "generic_rv32")
-	isISA := strings.HasPrefix(lower, "rv64") || strings.HasPrefix(lower, "rv32")
-	if kind == "zig" {
-		if isISA {
-			// Zig accepts `generic_rv64+m+a+...` rather than raw ISA strings
-			// such as `rv64gcv`.
-			feats := t.CPUFeatures(lower)
-			var parts []string
-			for _, ext := range []string{"m", "a", "f", "d", "c", "v"} {
-				if feats[ext] {
-					parts = append(parts, ext)
+	lower := strings.ToLower(strings.TrimSpace(cpu))
+	p := riscvProcessor{has: map[byte]bool{}, zig: cpu}
+	note := func(extension string) {
+		if len(extension) == 1 && strings.Contains(riscvLetters, extension) {
+			p.has[extension[0]] = true
+		} else if extension != "" {
+			p.other = append(p.other, extension)
+		}
+	}
+	base, suffixes, _ := strings.Cut(lower, "+")
+	isa := strings.HasPrefix(base, "rv"+xlen)
+	switch {
+	case base == "generic_rv"+otherXlen || strings.HasPrefix(base, "rv"+otherXlen):
+		return p, fmt.Errorf("the processor %s is RV%s, and %s is RV%s", cpu, otherXlen, t, xlen)
+	case base == "generic_rv"+xlen:
+	case isa:
+		if strings.Contains(lower, "-") {
+			return p, fmt.Errorf("the processor %s: an ISA string names the extensions a processor has; one that removes a feature is written as zig spells it, generic_rv%s and its suffixes", cpu, xlen)
+		}
+		letters, rest, _ := strings.Cut(base[4:], "_")
+		for i := 0; i < len(letters); i++ {
+			switch letter := letters[i]; letter {
+			case 'i':
+			case 'g':
+				for _, implied := range []byte("mafd") {
+					p.has[implied] = true
 				}
-			}
-			if len(parts) == 0 {
-				return []string{"-mcpu=generic_rv" + xlen}
-			}
-			return []string{"-mcpu=generic_rv" + xlen + "+" + strings.Join(parts, "+")}
-		}
-		return []string{"-mcpu=" + cpu}
-	}
-	if isGeneric || isISA {
-		feats := t.CPUFeatures(lower)
-		var march strings.Builder
-		march.WriteString("rv")
-		march.WriteString(xlen)
-		march.WriteByte('i')
-		for _, ext := range []string{"m", "a", "f", "d", "c", "v"} {
-			if feats[ext] {
-				march.WriteString(ext)
+			default:
+				note(string(letter))
 			}
 		}
-		abi := "lp64"
-		if xlen == "32" {
-			abi = "ilp32"
+		if rest != "" {
+			for _, extension := range strings.Split(rest, "_") {
+				note(extension)
+			}
 		}
-		switch {
-		case feats["d"]:
-			abi += "d"
-		case feats["f"]:
-			abi += "f"
+	default:
+		p.named = true
+		return p, nil
+	}
+	if suffixes != "" {
+		for _, feature := range strings.Split(suffixes, "+") {
+			note(feature)
 		}
-		return []string{"-march=" + march.String(), "-mabi=" + abi}
 	}
-	if kind == "clang" {
-		return []string{"-mcpu=" + strings.ReplaceAll(cpu, "_", "-")}
+	if isa {
+		// zig cc has no ISA strings: the same extensions on its generic
+		// processor, the ones Oak reads first, then the rest as written.
+		p.zig = "generic_rv" + xlen
+		for i := 0; i < len(riscvLetters); i++ {
+			if p.has[riscvLetters[i]] {
+				p.zig += "+" + riscvLetters[i:i+1]
+			}
+		}
+		for _, extension := range p.other {
+			p.zig += "+" + extension
+		}
 	}
-	// Named RISC-V core on GNU: leave ISA/ABI to the toolchain default.
-	return nil
+	return p, nil
+}
+
+// riscvProcessorFlags spells a RISC-V processor for a driver. zig takes its
+// own spelling: `generic_rv64+m+v` as written, an ISA string as the generic
+// processor with the string's extensions. clang and a GNU compiler take
+// `-march` and `-mabi`, and the ABI is the one zig derives from the same
+// extensions, so the three agree: lp64d (ilp32d) with the D extension or
+// with V, which implies it; lp64f with F alone; lp64 with neither. Left to
+// itself a GNU compiler uses the ABI it was configured with, whatever the
+// processor.
+//
+// Two selectors have no such spelling. An extension Oak does not read
+// (`+zba`) may itself imply F or D, so Oak cannot state the ABI: zig builds
+// it, clang and a GNU compiler are refused. A core named without its
+// extensions (`sifive_u74`) is in LLVM's processor table, which zig and
+// clang share, and a GNU compiler has its own: clang is given the name, a
+// GNU compiler is refused.
+func riscvProcessorFlags(kind string, t target.Target, cpu string) ([]string, error) {
+	p, err := readRISCVProcessor(t, cpu)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "zig" {
+		return []string{"-mcpu=" + p.zig}, nil
+	}
+	xlen, abi := "64", "lp64"
+	if t.Arch == target.ArchRiscv32 {
+		xlen, abi = "32", "ilp32"
+	}
+	if p.named {
+		if kind == "gnu" {
+			return nil, fmt.Errorf("the processor %s is named without its extensions, which Oak does not know, and a GNU compiler has to be told the float ABI they imply: build with zig or clang, which share one processor table, or spell the instruction set (--cpu rv%sgc)", cpu, xlen)
+		}
+		if strings.Contains(cpu, "+") {
+			return nil, fmt.Errorf("the processor %s: %s takes a named processor without feature suffixes: build with zig, which takes the processor as written, or spell the instruction set (--cpu rv%sgc)", cpu, driverNoun(kind), xlen)
+		}
+		return []string{"-mcpu=" + strings.ReplaceAll(strings.TrimSpace(cpu), "_", "-")}, nil
+	}
+	if len(p.other) != 0 || strings.Contains(cpu, "-") {
+		what := "removes a feature"
+		if len(p.other) != 0 {
+			what = "names " + strings.Join(p.other, ", ") + ", which Oak does not read"
+		}
+		return nil, fmt.Errorf("the processor %s %s, so the float ABI it implies is not Oak's to state for %s: build with zig, which takes the processor as written, or name only the extensions m, a, f, d, c and v", cpu, what, driverNoun(kind))
+	}
+	march := "rv" + xlen + "i"
+	for i := 0; i < len(riscvLetters); i++ {
+		if p.has[riscvLetters[i]] {
+			march += riscvLetters[i : i+1]
+		}
+	}
+	switch {
+	case p.has['d'] || p.has['v']:
+		abi += "d"
+	case p.has['f']:
+		abi += "f"
+	}
+	return []string{"-march=" + march, "-mabi=" + abi}, nil
+}
+
+// driverNoun names a driver kind in an error.
+func driverNoun(kind string) string {
+	switch kind {
+	case "clang":
+		return "clang"
+	case "gnu":
+		return "a GNU compiler"
+	}
+	return "the host's cc"
 }
 
 func prefixedNames(t target.Target) []string {
