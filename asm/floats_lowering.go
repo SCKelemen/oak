@@ -301,15 +301,15 @@ func (lo *oakLowering) lowerFloatIntrinsic(name string, call *ast.InvocationExpr
 		}
 		return asBool(cmpTerm("le", key(args[0]), key(args[1])))
 	case "min", "max":
-		return asFloat(floatMinMax(name, args[0], args[1], w))
+		return asFloat(lo.floatMinMax(name, args[0], args[1], w))
 	case "sqrt":
-		return asFloat(floatTerm("fsqrt", w, args[0]))
+		return asFloat(lo.floatOp("fsqrt", w, args[0]))
 	case "fma":
-		return asFloat(floatTerm("fma", w, args[0], args[1], args[2]))
+		return asFloat(lo.floatOp("fma", w, args[0], args[1], args[2]))
 	case "min_num":
-		return asFloat(floatMinMaxNum("min", args[0], args[1], w))
+		return asFloat(lo.floatMinMaxNum("min", args[0], args[1], w))
 	case "max_num":
-		return asFloat(floatMinMaxNum("max", args[0], args[1], w))
+		return asFloat(lo.floatMinMaxNum("max", args[0], args[1], w))
 	}
 	return nil, fmt.Sprintf("the float intrinsic %s (not a bit operation)", name), false
 }
@@ -322,16 +322,20 @@ func (lo *oakLowering) lowerFloatIntrinsic(name string, call *ast.InvocationExpr
 // since no law may rely on its sign, quiet bit, or payload.
 func floatMinMax(name string, a, b *term, w int) *term {
 	nan := orBit(floatIsNaN(a, w), floatIsNaN(b, w))
+	return iteTerm(nan, floatSomeNaN(a, b, w), floatOrdered(name, a, b, w))
+}
+
+// floatOrdered is the minimum or maximum of two numbers by the IEEE order
+// with -0.0 below +0.0: the part of min, max, min_num, and max_num that is
+// a bit operation.
+func floatOrdered(name string, a, b *term, w int) *term {
 	eq, _ := floatCompare("==", a, b, w)
 	lt, _ := floatCompare("<", a, b, w)
 	sa := bit(binaryTerm("shr", a, constTerm(uint64(w-1), w)))
-	var ordered *term
 	if name == "min" {
-		ordered = iteTerm(eq, iteTerm(sa, a, b), iteTerm(lt, a, b))
-	} else {
-		ordered = iteTerm(eq, iteTerm(sa, b, a), iteTerm(lt, b, a))
+		return iteTerm(eq, iteTerm(sa, a, b), iteTerm(lt, a, b))
 	}
-	return iteTerm(nan, floatSomeNaN(a, b, w), ordered)
+	return iteTerm(eq, iteTerm(sa, b, a), iteTerm(lt, b, a))
 }
 
 // floatSomeNaN is the NaN a min or max yields on a NaN operand: the
@@ -460,7 +464,7 @@ func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expres
 		}
 		converted = value
 		if srcFloatWidth != targetBits {
-			converted = floatTerm("fcvt", targetBits, value)
+			converted = lo.floatOp("fcvt", targetBits, value)
 		}
 	case targetFloat:
 		srcWidth, srcSigned, known := lo.operandContract(operand)
