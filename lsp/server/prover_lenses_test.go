@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
 )
 
@@ -23,14 +22,7 @@ func startServerWithHandle(t *testing.T) (*client, *Server) {
 	t.Helper()
 	clientToServer, serverIn := io.Pipe()
 	serverOut, serverToClient := io.Pipe()
-	srv := &Server{
-		in:      bufio.NewReaderSize(clientToServer, 1<<16),
-		out:     serverToClient,
-		log:     io.Discard,
-		docs:    map[string]string{},
-		models:  map[string]*analysis{},
-		checked: map[string]*compiler.SemanticModel{},
-	}
+	srv := newServer(clientToServer, serverToClient, io.Discard)
 	c := &client{t: t, writer: serverIn, reader: bufio.NewReader(serverOut), done: make(chan error, 1)}
 	go func() {
 		for {

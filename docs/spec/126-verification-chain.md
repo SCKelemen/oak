@@ -1450,7 +1450,9 @@ and trailing trap in a single-leaf instruction section, with its sole external
 symbol at the start and no text relocations. It also pins the six barrier
 leaves, TLBI leaf, context-sync slice, and both cold-entry examples. Metadata,
 relocation, and instruction mutations must fail. The strict verified profile
-still refuses the trusted BBM object on both ELF and Mach-O. This executable
+still refuses the BBM object on both ELF and Mach-O: its body is proven only
+as an ordered sequence of system effects, and what its instructions do is
+trusted (`94-assembler.md` §8, "System effects"). This executable
 source-to-object regression witness neither proves the final linked bytes nor
 executes privileged code; a privileged Apple EL2 execution gate remains open.
 

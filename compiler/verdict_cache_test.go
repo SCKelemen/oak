@@ -156,6 +156,9 @@ func TestVerdictCacheRoundTripsDependencies(t *testing.T) {
 		Message: "proof line one\nproof line two",
 		Callees: []string{"leaf", "unicodeλ"},
 		Rules:   []string{"rotate_spelling", "high_product"},
+		// The label of a proof under the system-effect model survives the
+		// cache: without it the verified profile would admit the body.
+		SystemEffects: []string{"msr daifset, #2", "msr hcr_el2", "isb"},
 	}
 	functions := map[string]*ast.FunctionStatement{
 		"leaf":     {},
@@ -165,7 +168,8 @@ func TestVerdictCacheRoundTripsDependencies(t *testing.T) {
 	got, ok := cachedVerdict(dir, key, functions)
 	if !ok || got.Kind != want.Kind || got.Message != want.Message ||
 		strings.Join(got.Callees, "\x00") != strings.Join(want.Callees, "\x00") ||
-		strings.Join(got.Rules, "\x00") != strings.Join(want.Rules, "\x00") || !got.Beyond() {
+		strings.Join(got.Rules, "\x00") != strings.Join(want.Rules, "\x00") || !got.Beyond() ||
+		strings.Join(got.SystemEffects, "\x00") != strings.Join(want.SystemEffects, "\x00") {
 		t.Fatalf("cached verdict = %#v, %v; want %#v, true", got, ok, want)
 	}
 	got.Callees[0] = "mutated"
@@ -183,20 +187,29 @@ func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 		data string
 	}{
 		{name: "legacy v1", data: "1\nlegacy proof"},
-		{name: "wrong version", data: `{"version":2,"kind":1,"message":"proof","callees":[],"rules":[]}`},
-		{name: "missing callees", data: `{"version":3,"kind":1,"message":"proof","rules":[]}`},
-		{name: "null callees", data: `{"version":3,"kind":1,"message":"proof","callees":null,"rules":[]}`},
-		{name: "invalid kind", data: `{"version":3,"kind":9,"message":"proof","callees":[],"rules":[]}`},
-		{name: "empty callee", data: `{"version":3,"kind":1,"message":"proof","callees":[""],"rules":[]}`},
-		{name: "duplicate callee", data: `{"version":3,"kind":1,"message":"proof","callees":["leaf","leaf"],"rules":[]}`},
-		{name: "unknown callee", data: `{"version":3,"kind":1,"message":"proof","callees":["other"],"rules":[]}`},
-		{name: "unknown field", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[],"proof":true}`},
-		{name: "trailing data", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[]} false`},
-		{name: "truncated", data: `{"version":3,"kind":1`},
-		{name: "missing rules", data: `{"version":3,"kind":1,"message":"proof","callees":[]}`},
-		{name: "null rules", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":null}`},
-		{name: "unknown rule", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":["no_such_rule"]}`},
-		{name: "duplicate rule", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":["high_product","high_product"]}`},
+		{name: "wrong version", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[]}`},
+		{name: "wrong version with effects", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "missing callees", data: `{"version":4,"kind":1,"message":"proof","rules":[],"system_effects":[]}`},
+		{name: "null callees", data: `{"version":4,"kind":1,"message":"proof","callees":null,"rules":[],"system_effects":[]}`},
+		{name: "invalid kind", data: `{"version":4,"kind":9,"message":"proof","callees":[],"rules":[],"system_effects":[]}`},
+		{name: "empty callee", data: `{"version":4,"kind":1,"message":"proof","callees":[""],"rules":[],"system_effects":[]}`},
+		{name: "duplicate callee", data: `{"version":4,"kind":1,"message":"proof","callees":["leaf","leaf"],"rules":[],"system_effects":[]}`},
+		{name: "unknown callee", data: `{"version":4,"kind":1,"message":"proof","callees":["other"],"rules":[],"system_effects":[]}`},
+		{name: "unknown field", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[],"proof":true}`},
+		{name: "trailing data", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[]} false`},
+		{name: "truncated", data: `{"version":4,"kind":1`},
+		{name: "missing rules", data: `{"version":4,"kind":1,"message":"proof","callees":[],"system_effects":[]}`},
+		{name: "null rules", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":null,"system_effects":[]}`},
+		{name: "unknown rule", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":["no_such_rule"],"system_effects":[]}`},
+		{name: "duplicate rule", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":["high_product","high_product"],"system_effects":[]}`},
+		// A proof under the system-effect model must keep its label: an
+		// entry that does not state the list, or states one no verifier
+		// run could have produced, is not read.
+		{name: "missing system effects", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[]}`},
+		{name: "null system effects", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":null}`},
+		{name: "unknown system effect", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":["add x0, x1"]}`},
+		{name: "empty system effect", data: `{"version":4,"kind":1,"message":"proof","callees":[],"rules":[],"system_effects":[""]}`},
+		{name: "system effects on a trusted verdict", data: `{"version":4,"kind":0,"message":"trusted","callees":[],"rules":[],"system_effects":["isb"]}`},
 	}
 	for i, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -208,6 +221,15 @@ func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 				t.Fatalf("malformed cache record was accepted: %#v", verdict)
 			}
 		})
+	}
+	// The control: the well-formed record these mutate is read, so each
+	// rejection above is for its own defect.
+	control := fmt.Sprintf("%064x", len(cases)+1)
+	if err := os.WriteFile(filepath.Join(dir, control+".verdict"), []byte(`{"version":4,"kind":1,"message":"proof","callees":["leaf"],"rules":[],"system_effects":["isb"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict, ok := cachedVerdict(dir, control, functions); !ok || len(verdict.SystemEffects) != 1 || verdict.SystemEffects[0] != "isb" {
+		t.Fatalf("the well-formed cache record was not read: %#v, %v", verdict, ok)
 	}
 	if verdict, ok := cachedVerdict(dir, "../escape", functions); ok {
 		t.Fatalf("unsafe cache key was accepted: %#v", verdict)

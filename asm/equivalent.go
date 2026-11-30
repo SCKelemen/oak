@@ -56,9 +56,21 @@ func termEquivalentMemo(a, b *term, w int, memo map[termEquivKey]bool) bool {
 			equal = a.op == b.op && a.width == b.width && termEquivalentMemo(a.left, b.left, a.width, memo) && termEquivalentMemo(a.right, b.right, a.width, memo)
 		}
 	case termIte:
-		equal = a.width >= w && b.width >= w && termEquivalentMemo(a.cond, b.cond, 1, memo) && termEquivalentMemo(a.left, b.left, w, memo) && termEquivalentMemo(a.right, b.right, w, memo)
+		if a.width >= w && b.width >= w {
+			ac, aswap := canonicalIteCond(a.cond)
+			bc, bswap := canonicalIteCond(b.cond)
+			al, ar := a.left, a.right
+			if aswap {
+				al, ar = ar, al
+			}
+			bl, br := b.left, b.right
+			if bswap {
+				bl, br = br, bl
+			}
+			equal = termEquivalentMemo(ac, bc, 1, memo) && termEquivalentMemo(al, bl, w, memo) && termEquivalentMemo(ar, br, w, memo)
+		}
 	case termCmp:
-		equal = a.op == b.op && a.left.width == b.left.width && termEquivalentMemo(a.left, b.left, a.left.width, memo) && termEquivalentMemo(a.right, b.right, a.left.width, memo)
+		equal = normalizeCmpOp(a.op) == normalizeCmpOp(b.op) && a.left.width == b.left.width && termEquivalentMemo(a.left, b.left, a.left.width, memo) && termEquivalentMemo(a.right, b.right, a.left.width, memo)
 	case termFloat:
 		equal = a.op == b.op && a.width == b.width && a.width >= w && termEquivalentMemo(a.left, b.left, widthOrZero(a.left), memo) && termEquivalentMemo(a.right, b.right, widthOrZero(a.right), memo) && termEquivalentMemo(a.cond, b.cond, widthOrZero(a.cond), memo)
 	case termApply:
