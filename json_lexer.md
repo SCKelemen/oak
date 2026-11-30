@@ -1,5 +1,11 @@
 # Lexing and Parsing
 
+> **Historical design note (superseded).** For the current normative syntax,
+> standard library JSON package, and benchmarks, see
+> [`docs/spec/10-syntax.md`](docs/spec/10-syntax.md),
+> [`stdlib/README.md`](stdlib/README.md), and
+> [`benchmarks/json/RESULTS.md`](benchmarks/json/RESULTS.md).
+
 Design notes for Oak’s lexing/parsing layer, the language features it relies on, and how it maps to the C backend. Includes:
 
 * Language features needed for efficient lexing and parsing.

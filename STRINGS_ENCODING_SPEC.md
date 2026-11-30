@@ -1,5 +1,10 @@
 # Strings Encoding System Specification
 
+> **Historical design note (superseded).** For the current normative string and
+> UTF-8 contracts, see [`docs/spec/70-strings.md`](docs/spec/70-strings.md),
+> [`docs/spec/72-utf8.md`](docs/spec/72-utf8.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 ## Overview
 
 This document specifies the string encoding system for Oak, which treats encodings as first-class, extensible type-level capabilities.

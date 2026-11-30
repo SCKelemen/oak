@@ -1,5 +1,11 @@
 # Tagging and Labeling
 
+> **Historical design note (superseded).** This early draft may contain
+> superseded syntax. For the current normative rules, see
+> [`docs/spec/30-adts-patterns.md`](docs/spec/30-adts-patterns.md),
+> [`docs/spec/40-records.md`](docs/spec/40-records.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 This canvas describes Oak's **tagging** system:
 
 * Structural tags using `{ key: value }` syntax after ADT arms and record fields.
