@@ -501,13 +501,17 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       sb_dec(le, ew, total)
       ap_cases(le, ew)
     } | {
-      verdict == u32(7) ? {
+      (verdict == u32(7) || verdict == u32(4)) ? {
+        // 4: the assignment fires a trap obligation, which refutes the
+        // theorem there (125-verification.md section 3).
         kind = ROW_REFUTED
-        ap_counterexample_word(le, ew)
+        verdict == u32(4) ? { ap_traps(le, ew) } | { ap_counterexample_word(le, ew) }
         first: u32 = witness[u32(0)] + u32(1)
         marked: u32 = signed_marks(sx, span(&witness), first)
         bits: []u32 = view(&witness)
-        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), true)
+        // Spaced as the interpreter's enumeration prints an assignment;
+        // a trap as the witness pass and the default mode print it.
+        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), verdict == u32(7))
       } | {
         built_nan_leaves(lw, b0) != u32(0) ? { ap_case_some_nan(le, ew) } | { ap_eval_failed(le, ew) }
       }

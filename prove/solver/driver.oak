@@ -650,7 +650,8 @@ serialize_in_oak: (ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, rx: []u32, theorem_
 
 // enumerate_in_oak runs the exhaustive rung on the lowered theorem: the
 // verdict (5 decided, 7 refuted with the assignment's set leaf bits in
-// witness, 6 the Go interpreter's), the case count in count[0].
+// witness, 4 refuted by a trap with the trapping assignment's bits there,
+// 6 the Go interpreter's), the case count in count[0].
 enumerate_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, dom: [*]u64, total: u64, witness: [*]u32): u32 {
   verdict: u32 = 0
   unsafe {
@@ -682,7 +683,7 @@ enumerate_cases: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total
     r = r + u32(1)
   }
   verdict: u32 = enumerate_theorem(lw, w, b, sx, dom, nterms, ntraps, claim, leaves, total)
-  verdict == u32(7) ? {
+  (verdict == u32(7) || verdict == u32(4)) ? {
     witness_bits(lw, w, leaves, witness)
     listed: u32 = witness[u32(0)]
     marked: u32 = mentioned_marks_s(b, witness, listed + u32(1))

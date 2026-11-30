@@ -309,6 +309,7 @@ import Oak.Stdlib.UuidLaws
 import Oak.Stdlib.UuidSharedLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
+import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
@@ -411,6 +412,7 @@ import Oak.SATWatchReplacement
 import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
+import Oak.SATLoadedReduction
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
