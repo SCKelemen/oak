@@ -49,6 +49,28 @@ theorem load_store (k : Kind) (mem : Memory) (addr : Nat) (v : BitVec 64) :
       all_goals simp_all +arith [BitVec.getMsbD, BitVec.getLsbD_eq_getElem]
       all_goals grind
 
+/-- A word reload sees the same four low bytes after a W or X store. -/
+theorem word_load_after_store (mem : Memory) (addr : Nat) (v : BitVec 64)
+    (bytes : Nat) (enough : 4 ≤ bytes) :
+    normalize .w32 (loadBytes 4 (storeBytes bytes mem addr v) addr) = normalize .w32 v := by
+  have lowBytes : loadBytes 4 (storeBytes bytes mem addr v) addr =
+      loadBytes 4 (storeBytes 4 mem addr v) addr := by
+    have b0 : 0 < bytes := by omega
+    have b1 : 1 < bytes := by omega
+    have b2 : 2 < bytes := by omega
+    have b3 : 3 < bytes := by omega
+    simp [loadBytes, storeBytes, Nat.add_assoc, b0, b1, b2, b3]
+  rw [lowBytes]
+  exact load_store .w32 mem addr v
+
+/-- Eliding the W write to the holder preserves its X value only when its upper word is zero. -/
+theorem elide_word_reload_iff (mem : Memory) (addr : Nat) (v : BitVec 64)
+    (bytes : Nat) (enough : 4 ≤ bytes) :
+    normalize .w32 (loadBytes 4 (storeBytes bytes mem addr v) addr) = v ↔
+      v.extractLsb' 32 32 = 0 := by
+  rw [word_load_after_store mem addr v bytes enough]
+  exact Oak.AssemblerSemantics.zeroExtend_low32_eq_iff v
+
 theorem load_disjoint (n m : Nat) (mem : Memory) (a b : Nat) (v : BitVec 64)
     (h : a+n ≤ b ∨ b+m ≤ a) :
     loadBytes n (storeBytes m mem b v) a = loadBytes n mem a := by

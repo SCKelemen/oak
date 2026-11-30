@@ -154,7 +154,7 @@ theorem completes {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat < fue
   change sat_remap_reasons_pass.loop1 l m n 0 fuel = some (copies l m n.toNat, n) at run
   simp only [sat_remap_reasons_pass, run, bind, Option.bind, Option.pure_def]
 
-private theorem upper {l m out n} (r : Ready l m n) (h : Remapped l m out n) (q : Nat)
+theorem upper {l m out n} (r : Ready l m n) (h : Remapped l m out n) (q : Nat)
     (lo : l.trail_at.toNat ≤ q) : out.getD q 0 = m.getD q 0 :=
   h.frame q fun _ hi => Nat.ne_of_lt (Nat.lt_of_lt_of_le (beforeTrail r hi) lo)
 

@@ -28,40 +28,44 @@ def slide (s : State) (i p : Nat) : State :=
 def fill (s : State) (i held : Nat) : State :=
   ⟨put s.heap i held, put s.pos held (i+1)⟩
 
-/-- Old loop, comparing the live child and parent entries at each step. -/
-def swapUp (before : Nat → Nat → Bool) : Nat → State → State
-  | 0, s => s
-  | i+1, s =>
-    let p := i / 2
-    if before (s.heap (i+1)) (s.heap p) then swapUp before p (swap s (i+1) p) else s
-termination_by at_ _ => at_
-decreasing_by omega
+/-- Pairwise-swap reference. The binary case remains the default for the
+    earlier heap. The current source uses four children per parent. -/
+def swapUp (before : Nat → Nat → Bool) (at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => s
+  | i+1 =>
+    let p := i / arity
+    if before (s.heap (i+1)) (s.heap p) then swapUp before p (swap s (i+1) p) arity else s
+termination_by at_
+decreasing_by exact Nat.lt_succ_of_le (Nat.div_le_self _ _)
 
 /-- Remaining iterations after the first parent move. A hole already exists,
     so both stopping branches publish the held variable. -/
-def holeUp (before : Nat → Nat → Bool) (held : Nat) : Nat → State → State
-  | 0, s => fill s 0 held
-  | i+1, s =>
-    let p := i / 2
-    if before held (s.heap p) then holeUp before held p (slide s (i+1) p)
+def holeUp (before : Nat → Nat → Bool) (held at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => fill s 0 held
+  | i+1 =>
+    let p := i / arity
+    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) arity
     else fill s (i+1) held
-termination_by at_ _ => at_
-decreasing_by omega
+termination_by at_
+decreasing_by exact Nat.lt_succ_of_le (Nat.div_le_self _ _)
 
-/-- The new loop omits publication when no move occurred, including `at = 0`. -/
-def heldUp (before : Nat → Nat → Bool) : Nat → State → State
-  | 0, s => s
-  | i+1, s =>
+/-- Omit publication when no move occurred, including at the root. -/
+def heldUp (before : Nat → Nat → Bool) (at_ : Nat) (s : State) (arity : Nat := 2) : State :=
+  match at_ with
+  | 0 => s
+  | i+1 =>
     let held := s.heap (i+1)
-    let p := i / 2
-    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) else s
+    let p := i / arity
+    if before held (s.heap p) then holeUp before held p (slide s (i+1) p) arity else s
 
-private theorem winning_distinct {before : Nat → Nat → Bool} (strict : ∀ v, before v v = false)
+theorem winning_distinct {before : Nat → Nat → Bool} (strict : ∀ v, before v v = false)
     {a b : Nat} (win : before a b = true) : a ≠ b := by
   rintro rfl
   simp [strict] at win
 
-private theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p) :
+theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p) :
     swap s i p = fill (slide s i p) p (s.heap i) := by
   apply State.ext
   · rfl
@@ -69,7 +73,7 @@ private theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p
     by_cases hx : v = s.heap i <;> by_cases hy : v = s.heap p <;>
       simp_all [swap, slide, fill, put]
 
-private theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
+theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
     (diff : held ≠ s.heap p) :
     swap (fill s i held) i p = fill (slide s i p) p held := by
   apply State.ext
@@ -81,41 +85,42 @@ private theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
 /-- Filling the active hole recovers the state of the old loop on every
     iteration. In particular both loops compare the same child and parent. -/
 private theorem hole_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (held at_ : Nat) (s : State) : swapUp before at_ (fill s at_ held) = holeUp before held at_ s := by
+    (held at_ : Nat) (s : State) (arity : Nat) :
+    swapUp before at_ (fill s at_ held) arity = holeUp before held at_ s arity := by
   induction at_ using Nat.strongRecOn generalizing s with
   | ind at_ ih =>
     cases at_ with
     | zero => rw [swapUp, holeUp]
     | succ i =>
-      have lt : i / 2 < i+1 := by omega
-      have other : i / 2 ≠ i+1 := by omega
+      have lt := Nat.lt_succ_of_le (Nat.div_le_self i arity)
+      have other : i / arity ≠ i+1 := Nat.ne_of_lt lt
       rw [swapUp, holeUp]
       have child : (fill s (i+1) held).heap (i+1) = held := by simp [fill, put]
-      have parent : (fill s (i+1) held).heap (i/2) = s.heap (i/2) := by simp [fill, put, other]
+      have parent : (fill s (i+1) held).heap (i/arity) = s.heap (i/arity) := by simp [fill, put, other]
       simp only [child, parent]
       split
       next win =>
-        rw [swap_hole s (i+1) (i/2) held other (winning_distinct strict win), ih _ lt]
+        rw [swap_hole s (i+1) (i/arity) held other (winning_distinct strict win), ih _ lt]
       next => rfl
 
 /-- Dynamic sift equivalence on all entries of both arrays. Strict comparison
     makes the two variables of every actual move distinct. No extra global
     heap-order or inverse-map invariant is required for this equality. -/
 theorem sift_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (at_ : Nat) (s : State) : swapUp before at_ s = heldUp before at_ s := by
+    (at_ : Nat) (s : State) (arity : Nat := 2) : swapUp before at_ s arity = heldUp before at_ s arity := by
   cases at_ with
   | zero => rw [swapUp, heldUp]
   | succ i =>
     rw [swapUp, heldUp]
     split
     next win =>
-      rw [swap_first s (i+1) (i/2) (winning_distinct strict win), hole_agrees before strict]
+      rw [swap_first s (i+1) (i/arity) (winning_distinct strict win), hole_agrees before strict]
     next => rfl
 
 /-- The source's word arithmetic gives the modeled parent at every guarded
     step, and the one-based inverse position at every in-bounds heap slot. -/
-theorem parent_word (i : UInt32) (positive : 0 < i.toNat) :
-    ((i - 1) / 2).toNat = (i.toNat - 1) / 2 := by
+theorem parent_word (i : UInt32) (positive : 0 < i.toNat) (arity : UInt32 := 2) :
+    ((i - 1) / arity).toNat = (i.toNat - 1) / arity.toNat := by
   have one : (1 : UInt32) ≤ i := UInt32.le_iff_toNat_le.mpr positive
   rw [UInt32.toNat_div, UInt32.toNat_sub_of_le _ _ one]
   rfl
@@ -123,6 +128,11 @@ theorem parent_word (i : UInt32) (positive : 0 < i.toNat) :
 theorem position_word (i : UInt32) (within : i.toNat + 1 < 2^32) :
     (i + 1).toNat = i.toNat + 1 := by
   rw [UInt32.toNat_add, UInt32.toNat_one, Nat.mod_eq_of_lt within]
+
+theorem fill_heap_eq (s : State) (at_ held : Nat) : (fill s at_ held).heap at_ = held := by simp [fill,put]
+
+theorem fill_heap_ne (s : State) (at_ held k : Nat) (other : k ≠ at_) :
+    (fill s at_ held).heap k = s.heap k := by simp [fill,put,other]
 
 /-- The production activity ordering breaks ties in favor of the lower variable ID. -/
 def satBefore (activity : Nat → Nat) (a b : Nat) : Bool :=
@@ -163,16 +173,16 @@ theorem packedRank_satBefore (activity : Nat → Nat) (sa a sb b : UInt32)
   simp only [packedRank_gt_iff, satBefore, ha, hb, UInt32.lt_iff_toNat_lt,
     UInt32.toNat_inj]
 
-theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) :
-    swapUp (satBefore activity) at_ s = heldUp (satBefore activity) at_ s :=
-  sift_agrees _ (by intro v; simp [satBefore]) at_ s
+theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) (arity : Nat := 2) :
+    swapUp (satBefore activity) at_ s arity = heldUp (satBefore activity) at_ s arity :=
+  sift_agrees _ (by intro v; simp [satBefore]) at_ s arity
 
 /-- An active slot names a distinct variable and stores its one-based
     position. A variable outside the heap has inverse position zero. -/
 def Positions (size : Nat) (s : State) : Prop :=
   ∀ v j, s.pos v = j+1 ↔ j < size ∧ s.heap j = v
 
-private theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
+theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
     (i p : Nat) (hi : i < size) (hp : p < size) (diff : s.heap i ≠ s.heap p) :
     Positions size (swap s i p) := by
   intro v j
@@ -184,13 +194,14 @@ private theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
     simp_all [swap, put] <;> omega
 
 private theorem swapUp_positions (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
-    (size at_ : Nat) (s : State) (within : at_ < size) (inv : Positions size s) :
-    Positions size (swapUp before at_ s) := by
+    (size at_ : Nat) (s : State) (within : at_ < size) (inv : Positions size s) (arity : Nat) :
+    Positions size (swapUp before at_ s arity) := by
   induction at_ using Nat.strongRecOn generalizing s with
   | ind at_ ih =>
     cases at_ with
     | zero => rwa [swapUp]
     | succ i =>
+      have smaller := Nat.lt_succ_of_le (Nat.div_le_self i arity)
       rw [swapUp]
       split
       next win =>
@@ -199,10 +210,10 @@ private theorem swapUp_positions (before : Nat → Nat → Bool) (strict : ∀ v
       next => exact inv
 
 theorem heldUp_positions (activity : Nat → Nat) (size at_ : Nat) (s : State)
-    (within : at_ < size) (inv : Positions size s) :
-    Positions size (heldUp (satBefore activity) at_ s) := by
-  rw [← sat_sift_agrees]
-  exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv
+    (within : at_ < size) (inv : Positions size s) (arity : Nat := 2) :
+    Positions size (heldUp (satBefore activity) at_ s arity) := by
+  rw [← sat_sift_agrees activity at_ s arity]
+  exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv arity
 
 /-- The source takes the left child unless the right child exists and outranks it. -/
 def bestChild (before : Nat → Nat → Bool) (size i : Nat) (s : State) : Nat :=
@@ -356,15 +367,15 @@ private theorem below_child {r p : Nat} (h : Below r p) (ne : p ≠ r) :
 /-- Higher activity dominates lower activity, with lower IDs winning ties. -/
 def Dominates (activity : Nat → Nat) (a b : Nat) : Prop := satBefore activity b a = false
 
-private theorem dominates_refl (activity : Nat → Nat) (v : Nat) : Dominates activity v v := by
+theorem dominates_refl (activity : Nat → Nat) (v : Nat) : Dominates activity v v := by
   simp [Dominates, satBefore]
 
-private theorem dominates_trans {activity : Nat → Nat} {a b c : Nat}
+theorem dominates_trans {activity : Nat → Nat} {a b c : Nat}
     (ab : Dominates activity a b) (bc : Dominates activity b c) : Dominates activity a c := by
   simp [Dominates, satBefore] at *
   omega
 
-private theorem dominates_of_win {activity : Nat → Nat} {a b : Nat}
+theorem dominates_of_win {activity : Nat → Nat} {a b : Nat}
     (h : satBefore activity a b = true) : Dominates activity a b := by
   simp [Dominates, satBefore] at *
   omega
@@ -389,13 +400,13 @@ private theorem best_dominates (activity : Nat → Nat) (size i : Nat) (s : Stat
     · simpa [Dominates] using (show ¬ satBefore activity (s.heap (2*i+2)) (s.heap (2*i+1)) = true
         from fun wins => left ⟨lk, wins⟩)
 
-private theorem swap_here (s : State) {i c : Nat} (ne : i ≠ c) :
+theorem swap_here (s : State) {i c : Nat} (ne : i ≠ c) :
     (swap s i c).heap i = s.heap c := by simp [swap, put, ne]
 
-private theorem swap_there (s : State) (i c : Nat) : (swap s i c).heap c = s.heap i := by
+theorem swap_there (s : State) (i c : Nat) : (swap s i c).heap c = s.heap i := by
   simp [swap, put]
 
-private theorem swap_else (s : State) {i c k : Nat} (hi : k ≠ i) (hc : k ≠ c) :
+theorem swap_else (s : State) {i c k : Nat} (hi : k ≠ i) (hc : k ≠ c) :
     (swap s i c).heap k = s.heap k := by simp [swap, put, hi, hc]
 
 def OrderedChildren (activity : Nat → Nat) (size : Nat) (s : State) (p : Nat) : Prop :=
@@ -564,5 +575,122 @@ theorem heldDown_frame (activity : Nat → Nat) (size i : Nat) (s : State) (j v 
       (heldDown (satBefore activity) size i s).pos v = s.pos v) := by
   rw [← sat_siftDown_agrees]
   exact swapDown_frame _ _ _ _ _ _
+
+
+/-- All live children follow their parent's priority for the given branching factor. -/
+def HeapOrdered (activity : Nat → Nat) (arity size : Nat) (s : State) : Prop :=
+  ∀ k, 0 < k → k < size → Dominates activity (s.heap ((k-1)/arity)) (s.heap k)
+
+private theorem upParent_lt (arity k : Nat) (positive : 0 < k) : (k-1)/arity < k :=
+  Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (by omega)
+
+/-- Only the edge entering the moving node may be unordered. Its parent can
+    safely slide down because it dominates every child of the moving node. -/
+private structure UpGap (act : Nat → Nat) (arity size i : Nat) (s : State) : Prop where
+  other : ∀ k, 0 < k → k < size → k ≠ i → Dominates act (s.heap ((k-1)/arity)) (s.heap k)
+  bridge : ∀ k, 0 < i → 0 < k → k < size → (k-1)/arity = i →
+    Dominates act (s.heap ((i-1)/arity)) (s.heap k)
+
+private theorem move_up_gap {act : Nat → Nat} {d n i : Nat} {s : State}
+    (live : i < n) (positive : 0 < i) (gap : UpGap act d n i s)
+    (wins : satBefore act (s.heap i) (s.heap ((i-1)/d)) = true) :
+    UpGap act d n ((i-1)/d) (swap s i ((i-1)/d)) := by
+  let p := (i-1)/d
+  have pi : p < i := upParent_lt d i positive
+  have ip : i ≠ p := Nat.ne_of_gt pi
+  have higher := dominates_of_win wins
+  change UpGap act d n p (swap s i p)
+  constructor
+  · intro k hk alive kp
+    by_cases ki : k = i
+    · subst k
+      change Dominates act ((swap s i p).heap p) ((swap s i p).heap i)
+      simpa only [swap_there, swap_here s ip] using higher
+    rw [swap_else s ki kp]
+    by_cases parentI : (k-1)/d = i
+    · rw [parentI, swap_here s ip]
+      exact gap.bridge k positive hk alive parentI
+    by_cases parentP : (k-1)/d = p
+    · rw [parentP, swap_there]
+      have ord := gap.other k hk alive ki
+      rw [parentP] at ord
+      exact dominates_trans higher ord
+    · rw [swap_else s parentI parentP]
+      exact gap.other k hk alive ki
+  · intro k hp hk alive pk
+    have grand : (p-1)/d < p := upParent_lt d p hp
+    rw [swap_else s (Nat.ne_of_lt (Nat.lt_trans grand pi)) (Nat.ne_of_lt grand)]
+    have ordered := gap.other p hp (by omega) (Nat.ne_of_lt pi)
+    by_cases ki : k = i
+    · subst k
+      rwa [swap_here s ip]
+    · have kp : k ≠ p := by have := upParent_lt d k hk; omega
+      rw [swap_else s ki kp]
+      exact dominates_trans ordered (pk ▸ gap.other k hk alive ki)
+
+private theorem swapUp_closes_gap (act : Nat → Nat) (d n i : Nat) (s : State)
+    (live : i < n) (gap : UpGap act d n i s) :
+    HeapOrdered act d n (swapUp (satBefore act) i s d) := by
+  induction i using Nat.strongRecOn generalizing s with
+  | ind i ih =>
+    cases i with
+    | zero =>
+      rw [swapUp]
+      exact fun k hk alive => gap.other k hk alive (Nat.ne_of_gt hk)
+    | succ i =>
+      rw [swapUp]
+      split
+      next wins =>
+        have smaller := Nat.lt_succ_of_le (Nat.div_le_self i d)
+        exact ih _ smaller _ (Nat.lt_trans smaller live) (move_up_gap live (by omega) gap wins)
+      next stops =>
+        intro k hk alive
+        by_cases ki : k = i+1
+        · subst k
+          simpa [Dominates] using stops
+        · exact gap.other k hk alive ki
+
+/-- Appending a variable to an ordered heap and sifting it up restores the
+    priority order on every live edge, including ties in activity. -/
+theorem heldUp_insert_ordered (activity : Nat → Nat) (arity size : Nat) (s : State)
+    (ordered : HeapOrdered activity arity size s) :
+    HeapOrdered activity arity (size+1) (heldUp (satBefore activity) size s arity) := by
+  rw [← sat_sift_agrees activity size s arity]
+  apply swapUp_closes_gap _ _ _ _ _ (by omega)
+  constructor
+  · intro k positive live other
+    exact ordered k positive (by omega)
+  · intro k _ positive live parent
+    have := upParent_lt arity k positive
+    omega
+
+/-- Following parent edges to the root bounds every live variable by that root. -/
+theorem HeapOrdered.root_dominates {activity : Nat → Nat} {arity size : Nat} {s : State}
+    (ordered : HeapOrdered activity arity size s) (k : Nat) (live : k < size) :
+    Dominates activity (s.heap 0) (s.heap k) := by
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    by_cases zero : k = 0
+    · subst k
+      exact dominates_refl _ _
+    · have positive : 0 < k := by omega
+      have parent := upParent_lt arity k positive
+      exact dominates_trans (ih _ parent (by omega)) (ordered k positive live)
+
+/-- Two nonempty ordered heaps over the same variables choose the same root.
+    Their arities, sizes, and physical slot orders may differ. -/
+theorem root_eq_of_same_members {activity : Nat → Nat} {d e n m : Nat} {s t : State}
+    (left : HeapOrdered activity d n s) (right : HeapOrdered activity e m t)
+    (nonempty : 0 < n)
+    (members : ∀ v, (∃ i, i < n ∧ s.heap i = v) ↔ (∃ j, j < m ∧ t.heap j = v)) :
+    s.heap 0 = t.heap 0 := by
+  obtain ⟨j, hj, ej⟩ := (members (s.heap 0)).mp ⟨0, nonempty, rfl⟩
+  obtain ⟨i, hi, ei⟩ := (members (t.heap 0)).mpr ⟨0, by omega, rfl⟩
+  have lr := left.root_dominates i hi
+  have rl := right.root_dominates j hj
+  rw [ei] at lr
+  rw [ej] at rl
+  simp [Dominates, satBefore] at lr rl
+  omega
 
 end Oak.SATHeap

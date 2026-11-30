@@ -136,9 +136,14 @@ auxiliary storage O(1), with no allocation.
 `Ordering`. With `k` the first index at which the sequences differ, the result
 is `Less` when `left[k] < right[k]` and `Greater` otherwise; when one sequence
 is a prefix of the other the shorter is `Less`, and equal sequences are
-`Equal`. It reads bytes in ascending order and stops at the first difference,
-performing at most `min(len(left), len(right))` byte equality tests and one
-ordering test, with O(1) auxiliary storage. No constant-time claim is made.
+`Equal`. When the shorter view has 8 through 16 bytes, the implementation
+compares its first eight bytes with the other view as unsigned big-endian
+words. If they match, it compares the last eight bytes of that same common
+range. The windows may overlap, and every overlapping byte has already
+compared equal. Other lengths use a scan that skips equal 16-byte blocks
+and locates the first difference in the remaining bytes. Every load stays
+within both views. Worst-case work is O(minimum input length), with O(1)
+auxiliary storage and zero allocations.
 
 `compare(left, right)` is the same comparison spelled -1, 0, or 1: it is
 `order` followed by the mapping `Less`, `Equal`, `Greater` to -1, 0, 1, with
@@ -203,18 +208,35 @@ remaining correspondence is explicitly recorded.
   In the forward scans an index of `k` needs at most `k + 1` loop-fuel steps. `order_at_stop`
   characterizes lexicographic order the same way: at the first differing index
   the result is the unsigned order of the two bytes there, and otherwise the
-  order of the lengths. `order_reflexive` and `order_empty` follow, and
-  `compare_eq_order` proves `compare` is exactly `order` mapped to -1, 0, 1.
+  order of the lengths. For short views, `BytesOrderWords.lean` proves the
+  bounded eight-byte reads implement big-endian comparison and that the two
+  windows cover every possible deciding index. The packed-word proof expands
+  the eight bytes into base-256 digits and uses their unsigned bounds.
+  In `BytesOrderLaws.lean`,
+  `order_spec` uses the existence of a first mismatch or prefix end to prove
+  agreement with Lean's lexicographic byte-array order for every representable
+  pair, with fuel greater than the shorter length. Equal results characterize
+  byte-for-byte equality. The non-strict order is antisymmetric, and both
+  strict and non-strict comparisons are transitive. `compare_eq_order` carries
+  the result to the integer spelling (-1, 0, 1).
 - **Refined:** not yet. The extractor/compiler correspondence remains the
   project-wide boundary described by `95-extraction.md` and
   `126-verification-chain.md`.
 
-`compiler/e2e_stdlib_bytes_match_test.go` compares the pattern predicates with
-Go on 6,601 records in default and portable C builds and detects four seeded
-mutations. Its ARM64 lane requires a translation proof for the byte functions
-and executes the same corpus on ARM64 hosts. `TestWasmBytesMatch` exercises views at the end of WebAssembly
-linear memory. The unit, property, fuzz and deterministic chunk-arrival tests
-are executable Oak programs in `examples/text/byte_match_test.oak`.
+`TestE2EStdlibBytesMatch` compares the pattern predicates and ordering with Go
+on 6,865 records in default and portable C builds. It catches four seeded
+pattern defects and three ordering defects, including ignoring either word.
+The ARM64 lane requires translation proofs for the packed read, block scan,
+and pattern helpers and runs the same corpus on ARM64 hosts.
+`TestWasmBytesMatch` exercises views ending at the edge of WebAssembly linear
+memory. The unit, property, fuzz, and deterministic chunk-arrival tests are
+runnable Oak programs in `examples/text/byte_match_test.oak` and
+`examples/text/string_order_test.oak`. To repeat the ordering fuzz campaign
+with address and undefined-behavior sanitizers, use the same seed.
+
+```sh
+oak test --fuzz '^FuzzStringOrder$' --sanitize --seed 6341 --runs 2000 examples/text
+```
 
 `compiler/lean_stdlib_bytes_copy_test.go` adds 174 shared independent-Go-oracle
 cases for compiled/interpreted copies and kernel-decided extraction results,
@@ -222,7 +244,4 @@ including whole frames, empty/exact/short ranges, hostile offsets, and fuel
 boundaries. These are correspondence tests, not compiler-refinement proofs.
 
 Full extracted semantic theorems for successful overlap-safe movement and its
-frames and the remaining move-rejection cases remain open. For `order`, the
-existence of a deciding index for arbitrary inputs, and from it antisymmetry
-and transitivity over arbitrary byte arrays, are not yet proved; the pointwise
-characterization is.
+frames and the remaining move-rejection cases remain open.

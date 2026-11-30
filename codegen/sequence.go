@@ -3,12 +3,17 @@ package codegen
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
+
+// sequenceEffectNodes counts compound AST nodes summarized by the sequencing
+// pass so scaling tests can verify O(D) behavior on nested expressions.
+var sequenceEffectNodes atomic.Uint64
 
 // Left-to-right evaluation (docs/spec/10-syntax.md §3d, 90-backend.md
 // "Evaluation order").
@@ -54,11 +59,31 @@ type effects struct {
 	mayTrap   bool            // may stop before a later observable operand
 	writesAny bool            // a statement block can assign an enclosing local
 	global    bool            // reads a name that is not a local of the function
+	hasReads  bool            // reads at least one local of the function
 	reads     map[string]bool // roots of the locals it reads
 	writes    map[string]bool // roots an effectful call may write through
 }
 
+type effectFlags struct {
+	effectful bool
+	mayTrap   bool
+	writesAny bool
+	global    bool
+	hasReads  bool
+	hasWrites bool
+}
+
+func (f *effectFlags) merge(other effectFlags) {
+	f.effectful = f.effectful || other.effectful
+	f.mayTrap = f.mayTrap || other.mayTrap
+	f.writesAny = f.writesAny || other.writesAny
+	f.global = f.global || other.global
+	f.hasReads = f.hasReads || other.hasReads
+	f.hasWrites = f.hasWrites || other.hasWrites
+}
+
 func (e *effects) read(name string) {
+	e.hasReads = true
 	if e.reads == nil {
 		e.reads = map[string]bool{}
 	}
@@ -341,9 +366,155 @@ func expressionChildren(expr ast.Expression) []ast.Expression {
 	return nil
 }
 
+// sequencer caches bottom-up effectFlags across one top-level sequence or
+// needsSequencing traversal so deeply nested expressions stay O(D) instead
+// of re-walking subtrees at every nesting level.
+type sequencer struct {
+	cg           *CodeGenerator
+	tc           *typechecker.TypeChecker
+	flags        map[ast.Expression]effectFlags
+	needs        map[ast.Expression]bool
+	nodesVisited uint64
+}
+
+func (s *sequencer) finish() {
+	if s.nodesVisited != 0 {
+		sequenceEffectNodes.Add(s.nodesVisited)
+	}
+}
+
+func isLeafExpr(expr ast.Expression) bool {
+	switch expr.(type) {
+	case nil, *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
+		return true
+	}
+	return false
+}
+
+func (s *sequencer) summarizeFlags(expr ast.Expression) effectFlags {
+	switch x := expr.(type) {
+	case nil, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
+		return effectFlags{}
+	case *ast.Identifier:
+		if s.cg.isLocalName(x.Value) {
+			return effectFlags{hasReads: true}
+		}
+		if s.cg.programFunctions[x.Value] == nil {
+			return effectFlags{global: true}
+		}
+		return effectFlags{}
+	}
+	if s.flags != nil {
+		if cached, ok := s.flags[expr]; ok {
+			return cached
+		}
+	}
+	s.nodesVisited++
+	var f effectFlags
+	hasCompoundChild := false
+	visitChild := func(child ast.Expression) {
+		if !isLeafExpr(child) {
+			hasCompoundChild = true
+		}
+		f.merge(s.summarizeFlags(child))
+	}
+	switch x := expr.(type) {
+	case *ast.InvocationExpression:
+		if _, isIdent := x.Function.(*ast.Identifier); !isIdent {
+			visitChild(x.Function)
+		}
+		for _, arg := range x.Arguments {
+			visitChild(arg)
+		}
+		switch s.cg.callBehavior(x, s.tc) {
+		case checkedRead:
+			f.mayTrap = true
+		case effectfulCall:
+			f.effectful = true
+			for _, arg := range x.Arguments {
+				if _, ok := s.cg.writeRoot(arg); ok {
+					f.hasWrites = true
+					break
+				}
+			}
+			if !f.hasWrites {
+				if access, isDot := x.Function.(*ast.IndexExpression); isDot && access.Dot {
+					if _, ok := rootIdentifier(access.Left); ok {
+						f.hasWrites = true
+					}
+				}
+			}
+		}
+	case *ast.InfixExpression:
+		visitChild(x.Left)
+		visitChild(x.Right)
+		switch x.Operator {
+		case "/", "%", "<<", ">>":
+			literal, fixed := x.Right.(*ast.IntegerLiteral)
+			if !fixed || ((x.Operator == "/" || x.Operator == "%") && literal.Value == 0) {
+				f.mayTrap = true
+			}
+		}
+	case *ast.PrefixExpression:
+		visitChild(x.Right)
+	case *ast.IndexExpression:
+		visitChild(x.Left)
+		if !x.Dot {
+			visitChild(x.Index)
+			if s.tc == nil || !s.tc.IndexProven(x.Token) {
+				f.mayTrap = true
+			}
+		}
+	case *ast.SliceExpression:
+		visitChild(x.Seq)
+		visitChild(x.Low)
+		visitChild(x.High)
+	case *ast.ArrayLiteral:
+		for _, elem := range x.Elements {
+			visitChild(elem)
+		}
+	case *ast.RecordLiteral:
+		for _, field := range x.FieldOrder {
+			visitChild(field.Value)
+		}
+	case *ast.VariantExpression:
+		visitChild(x.Payload)
+	case *ast.MatchExpression:
+		visitChild(x.Scrutinee)
+		for _, arm := range x.Arms {
+			visitChild(arm.Body)
+		}
+	case *ast.QuantifierExpression:
+		visitChild(x.Body)
+	case *ast.BlockExpression:
+		if x.Block != nil && len(x.Block.Statements) == 1 && x.Result() != nil {
+			visitChild(x.Result())
+		} else {
+			f.effectful, f.writesAny = true, true
+		}
+	default:
+		for _, child := range expressionChildren(expr) {
+			visitChild(child)
+		}
+	}
+	if hasCompoundChild {
+		if s.flags == nil {
+			s.flags = make(map[ast.Expression]effectFlags, 8)
+		}
+		s.flags[expr] = f
+	}
+	return f
+}
+
 // sensitiveMembers returns a plan only when multiple operands can observe
 // evaluation order. Names and constants alone cannot observe each other.
 func (cg *CodeGenerator) sensitiveMembers(members []ast.Expression, tc *typechecker.TypeChecker) ([]bool, []effects) {
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.sensitiveMembers(members)
+}
+
+func (s *sequencer) sensitiveMembers(members []ast.Expression) ([]bool, []effects) {
 	if len(members) < 2 {
 		return nil, nil
 	}
@@ -361,23 +532,92 @@ func (cg *CodeGenerator) sensitiveMembers(members []ast.Expression, tc *typechec
 	if !hasComputation {
 		return nil, nil
 	}
+
+	var flagBuf [4]effectFlags
+	var flags []effectFlags
+	if len(members) <= len(flagBuf) {
+		flags = flagBuf[:len(members)]
+	} else {
+		flags = make([]effectFlags, len(members))
+	}
+
+	anyEffectful := false
+	anyWritesAny := false
+	anyNamedWrites := false
+	potentialSensitive := 0
+	for i, m := range members {
+		f := s.summarizeFlags(m)
+		flags[i] = f
+		if f.effectful {
+			anyEffectful = true
+			if f.writesAny {
+				anyWritesAny = true
+			}
+			if f.hasWrites {
+				anyNamedWrites = true
+			}
+		}
+		if (f.effectful || f.mayTrap || f.global || f.hasReads) && !s.cg.unhoistable(m) {
+			potentialSensitive++
+		}
+	}
+	if potentialSensitive < 2 {
+		return nil, nil
+	}
+
+	if !anyEffectful {
+		var sensitive []bool
+		count := 0
+		for i, f := range flags {
+			if f.mayTrap && !s.cg.unhoistable(members[i]) {
+				if sensitive == nil {
+					sensitive = make([]bool, len(members))
+				}
+				sensitive[i] = true
+				count++
+			}
+		}
+		if count < 2 {
+			return nil, nil
+		}
+		summaries := make([]effects, len(members))
+		for i, f := range flags {
+			summaries[i] = effects{
+				mayTrap:  f.mayTrap,
+				global:   f.global,
+				hasReads: f.hasReads,
+			}
+		}
+		return sensitive, summaries
+	}
+
 	summaries := make([]effects, len(members))
 	var writes effects
+	writes.effectful = true
+	writes.writesAny = anyWritesAny
 	for i, m := range members {
-		cg.collectEffects(m, tc, &summaries[i])
-		member := &summaries[i]
-		if member.effectful {
-			writes.effectful = true
-			writes.writesAny = writes.writesAny || member.writesAny
-			for name := range member.writes {
-				writes.write(name)
+		f := flags[i]
+		if anyNamedWrites && (f.hasWrites || f.hasReads) {
+			s.cg.collectEffects(m, s.tc, &summaries[i])
+			if f.effectful {
+				for name := range summaries[i].writes {
+					writes.write(name)
+				}
+			}
+		} else {
+			summaries[i] = effects{
+				effectful: f.effectful,
+				mayTrap:   f.mayTrap,
+				writesAny: f.writesAny,
+				global:    f.global,
+				hasReads:  f.hasReads,
 			}
 		}
 	}
 	var sensitive []bool
 	count := 0
 	for i, member := range summaries {
-		if (member.effectful || member.mayTrap || readsWritten(member, writes)) && !cg.unhoistable(members[i]) {
+		if (member.effectful || member.mayTrap || readsWritten(member, writes)) && !s.cg.unhoistable(members[i]) {
 			if sensitive == nil {
 				sensitive = make([]bool, len(members))
 			}
@@ -395,7 +635,7 @@ func readsWritten(member, writer effects) bool {
 	if !writer.effectful {
 		return false
 	}
-	if member.global || (writer.writesAny && len(member.reads) > 0) {
+	if member.global || (writer.writesAny && (member.hasReads || len(member.reads) > 0)) {
 		return true
 	}
 	for name := range member.reads {
@@ -420,7 +660,13 @@ func (cg *CodeGenerator) conflicts(member effects, index int, summaries []effect
 // groupNeedsSequencing reports whether a group has two or more sensitive
 // members the pass can hoist.
 func (cg *CodeGenerator) groupNeedsSequencing(members []ast.Expression, tc *typechecker.TypeChecker) bool {
-	sensitive, _ := cg.sensitiveMembers(members, tc)
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.groupNeedsSequencing(members)
+}
+
+func (s *sequencer) groupNeedsSequencing(members []ast.Expression) bool {
+	sensitive, _ := s.sensitiveMembers(members)
 	return sensitive != nil
 }
 
@@ -428,43 +674,65 @@ func (cg *CodeGenerator) groupNeedsSequencing(members []ast.Expression, tc *type
 // would emit anything — the dry run the while and conditional lowerings
 // decide their shape by.
 func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.TypeChecker) bool {
-	if cg.noSequence {
+	if cg.noSequence || expr == nil {
 		return false
 	}
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.needsSequencing(expr)
+}
+
+func (s *sequencer) needsSequencing(expr ast.Expression) bool {
+	if s.cg.noSequence || expr == nil {
+		return false
+	}
+	if s.needs != nil {
+		if cached, ok := s.needs[expr]; ok {
+			return cached
+		}
+	}
+	result := s.computeNeedsSequencing(expr)
+	if !isLeafExpr(expr) {
+		if s.needs == nil {
+			s.needs = make(map[ast.Expression]bool, 8)
+		}
+		s.needs[expr] = result
+	}
+	return result
+}
+
+func (s *sequencer) computeNeedsSequencing(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case nil:
 		return false
 	case *ast.InfixExpression:
 		// A complete pack only reads one view and stable offset. Its helper
 		// performs the bounds check before any load. Keep its lanes together.
-		if _, ok := cg.matchBytePack(e, tc); ok {
+		if _, ok := s.cg.matchBytePack(e, s.tc); ok {
 			return false
 		}
 		if e.Operator == "&&" || e.Operator == "||" {
-			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
-		}
-		if _, ok := cg.matchBytePack(e, tc); ok {
-			return false
+			return s.needsSequencing(e.Left) || s.needsSequencing(e.Right)
 		}
 	case *ast.MatchExpression:
-		if !cg.scalarMatch(e) || cg.captureMatchScrutinee(e) || cg.needsSequencing(e.Scrutinee, tc) {
+		if !s.cg.scalarMatch(e) || s.cg.captureMatchScrutinee(e) || s.needsSequencing(e.Scrutinee) {
 			return true
 		}
 		for _, arm := range e.Arms {
-			if cg.needsSequencing(arm.Body, tc) {
+			if s.needsSequencing(arm.Body) {
 				return true
 			}
 		}
 		return false
 	case *ast.BlockExpression:
-		return e.Result() != nil && (len(e.Block.Statements) > 1 || cg.needsSequencing(e.Result(), tc))
+		return e.Result() != nil && (len(e.Block.Statements) > 1 || s.needsSequencing(e.Result()))
 	}
-	members := cg.groupOf(expr)
-	if len(members) > 1 && cg.groupNeedsSequencing(members, tc) {
+	members := s.cg.groupOf(expr)
+	if len(members) > 1 && s.groupNeedsSequencing(members) {
 		return true
 	}
 	for _, m := range members {
-		if cg.needsSequencing(m, tc) {
+		if s.needsSequencing(m) {
 			return true
 		}
 	}
@@ -533,6 +801,16 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 	if cg.noSequence || expr == nil {
 		return expr
 	}
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.sequence(expr)
+}
+
+func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
+	cg, tc := s.cg, s.tc
+	if cg.noSequence || expr == nil {
+		return expr
+	}
 	switch e := expr.(type) {
 	case *ast.InfixExpression:
 		// A complete pack only reads one view and stable offset. Its helper
@@ -541,8 +819,8 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			return e
 		}
 		if e.Operator == "&&" || e.Operator == "||" {
-			left := cg.sequence(e.Left, tc)
-			if cg.needsSequencing(e.Right, tc) {
+			left := s.sequence(e.Left)
+			if s.needsSequencing(e.Right) {
 				rebuilt := *e
 				rebuilt.Left = left
 				return cg.hoistStatementForm(&rebuilt, e, tc)
@@ -554,10 +832,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			rebuilt.Left = left
 			return &rebuilt
 		}
-		if _, ok := cg.matchBytePack(e, tc); ok {
-			return e
-		}
-		members := cg.sequenceGroup([]ast.Expression{e.Left, e.Right}, tc)
+		members := s.sequenceGroup([]ast.Expression{e.Left, e.Right})
 		if members[0] == e.Left && members[1] == e.Right {
 			return e
 		}
@@ -565,7 +840,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		rebuilt.Left, rebuilt.Right = members[0], members[1]
 		return &rebuilt
 	case *ast.PrefixExpression:
-		right := cg.sequence(e.Right, tc)
+		right := s.sequence(e.Right)
 		if right == e.Right {
 			return e
 		}
@@ -574,7 +849,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		return &rebuilt
 	case *ast.IndexExpression:
 		if e.Dot {
-			left := cg.sequence(e.Left, tc)
+			left := s.sequence(e.Left)
 			if left == e.Left {
 				return e
 			}
@@ -582,7 +857,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			rebuilt.Left = left
 			return &rebuilt
 		}
-		members := cg.sequenceGroup([]ast.Expression{e.Left, e.Index}, tc)
+		members := s.sequenceGroup([]ast.Expression{e.Left, e.Index})
 		if members[0] == e.Left && members[1] == e.Index {
 			return e
 		}
@@ -590,7 +865,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		rebuilt.Left, rebuilt.Index = members[0], members[1]
 		return &rebuilt
 	case *ast.SliceExpression:
-		members := cg.sequenceGroup([]ast.Expression{e.Seq, e.Low, e.High}, tc)
+		members := s.sequenceGroup([]ast.Expression{e.Seq, e.Low, e.High})
 		if members[0] == e.Seq && members[1] == e.Low && members[2] == e.High {
 			return e
 		}
@@ -600,14 +875,14 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 	case *ast.InvocationExpression:
 		if id, ok := e.Function.(*ast.Identifier); ok {
 			if spec, atomic := semir.LookupAtomicBuiltin(id.Value); atomic && spec.Kind != semir.AtomicBuiltinFence && len(e.Arguments) > 0 && atomicPathShape(e.Arguments[0]) {
-				return cg.sequenceAtomic(e, tc)
+				return s.sequenceAtomic(e)
 			}
 		}
 		operand := cg.calleeOperand(e)
 		members := make([]ast.Expression, 0, len(e.Arguments)+1)
 		members = append(members, operand)
 		members = append(members, e.Arguments...)
-		sequenced := cg.sequenceGroup(members, tc)
+		sequenced := s.sequenceGroup(members)
 		changed := sequenced[0] != operand
 		for i, arg := range e.Arguments {
 			changed = changed || sequenced[i+1] != arg
@@ -628,7 +903,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		}
 		return &rebuilt
 	case *ast.ArrayLiteral:
-		sequenced := cg.sequenceGroup(e.Elements, tc)
+		sequenced := s.sequenceGroup(e.Elements)
 		changed := false
 		for i, elem := range e.Elements {
 			changed = changed || sequenced[i] != elem
@@ -644,7 +919,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		for _, field := range e.FieldOrder {
 			members = append(members, field.Value)
 		}
-		sequenced := cg.sequenceGroup(members, tc)
+		sequenced := s.sequenceGroup(members)
 		changed := false
 		for i := range members {
 			changed = changed || sequenced[i] != members[i]
@@ -668,7 +943,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		if e.Payload == nil {
 			return e
 		}
-		payload := cg.sequence(e.Payload, tc)
+		payload := s.sequence(e.Payload)
 		if payload == e.Payload {
 			return e
 		}
@@ -676,14 +951,14 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		rebuilt.Payload = payload
 		return &rebuilt
 	case *ast.MatchExpression:
-		scrutinee := cg.sequence(e.Scrutinee, tc)
+		scrutinee := s.sequence(e.Scrutinee)
 		rebuilt := *e
 		rebuilt.Scrutinee = scrutinee
 		if !cg.scalarMatch(e) {
 			return cg.hoistStatementForm(&rebuilt, e, tc)
 		}
 		for _, arm := range e.Arms {
-			if cg.needsSequencing(arm.Body, tc) {
+			if s.needsSequencing(arm.Body) {
 				return cg.hoistStatementForm(&rebuilt, e, tc)
 			}
 		}
@@ -700,7 +975,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			if len(e.Block.Statements) > 1 {
 				return cg.hoistStatementForm(e, e, tc)
 			}
-			if inner := cg.sequence(result, tc); inner != result {
+			if inner := s.sequence(result); inner != result {
 				return inner
 			}
 		}
@@ -710,13 +985,13 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 
 // A cell argument denotes storage. Evaluating it before the other arguments
 // must capture its address, including any checked subscripts.
-func (cg *CodeGenerator) sequenceAtomic(call *ast.InvocationExpression, tc *typechecker.TypeChecker) ast.Expression {
+func (s *sequencer) sequenceAtomic(call *ast.InvocationExpression) ast.Expression {
 	cell := call.Arguments[0]
-	place := cg.sequencePlace(cell, tc)
-	if indexedPlace(cell) && cg.groupNeedsSequencing(call.Arguments, tc) {
-		place = cg.capturePlace(place, cell, tc)
+	place := s.sequencePlace(cell)
+	if indexedPlace(cell) && s.groupNeedsSequencing(call.Arguments) {
+		place = s.cg.capturePlace(place, cell, s.tc)
 	}
-	args := cg.sequenceGroup(call.Arguments[1:], tc)
+	args := s.sequenceGroup(call.Arguments[1:])
 	if place == cell && sameExpressions(args, call.Arguments[1:]) {
 		return call
 	}
@@ -747,19 +1022,25 @@ func indexedPlace(expr ast.Expression) bool {
 // Each earlier indexed projection is resolved before the next index runs.
 // A captured pointer can be used for both the base and length of a span.
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.sequencePlace(expr)
+}
+
+func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
 		if isCoreIndex(e) {
-			return cg.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, tc)
+			return s.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]})
 		}
 	case *ast.IndexExpression:
-		base := cg.sequencePlace(e.Left, tc)
+		base := s.sequencePlace(e.Left)
 		index := e.Index
 		if !e.Dot {
 			if indexedPlace(e.Left) {
-				base = cg.capturePlace(base, e.Left, tc)
+				base = s.cg.capturePlace(base, e.Left, s.tc)
 			}
-			index = cg.sequence(index, tc)
+			index = s.sequence(index)
 		}
 		if base != e.Left || index != e.Index {
 			r := *e
@@ -789,10 +1070,17 @@ func (cg *CodeGenerator) capturePlace(value, original ast.Expression, tc *typech
 // inner groups first, so nested temporaries precede it); otherwise the
 // members are sequenced individually and stay in place.
 func (cg *CodeGenerator) sequenceGroup(members []ast.Expression, tc *typechecker.TypeChecker) []ast.Expression {
-	sensitive, summaries := cg.sensitiveMembers(members, tc)
+	s := sequencer{cg: cg, tc: tc}
+	defer s.finish()
+	return s.sequenceGroup(members)
+}
+
+func (s *sequencer) sequenceGroup(members []ast.Expression) []ast.Expression {
+	cg, tc := s.cg, s.tc
+	sensitive, summaries := s.sensitiveMembers(members)
 	var out []ast.Expression
 	for i, original := range members {
-		inner := cg.sequence(original, tc)
+		inner := s.sequence(original)
 		if sensitive != nil && sensitive[i] {
 			if inner == original {
 				inner = cg.hoist(inner, original, tc)

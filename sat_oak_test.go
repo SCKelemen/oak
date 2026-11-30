@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,6 +179,46 @@ func TestOakSATFixtures(t *testing.T) {
 	}
 }
 
+// A pending unit conflict is a physical clause index. Loading can set it
+// directly, and either preprocessing pass can set it while deriving a unit.
+// Its clause and antecedent must still have their original IDs at analysis.
+func TestOakSATPreprocessingPendingConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		variables int
+		clauses   [][]int
+		drop      int
+		additions int
+		hints     []int
+	}{
+		// Eliminating variable 2 used to move an unrelated binary resolvent
+		// into the slot of clause 3. This is the core of random case 5520.
+		{"input", 4, [][]int{{2, -4}, {1}, {-1}, {-2, -3}}, 2, 1, []int{2, 3}},
+		// The resolvent of clauses 2 and 3 contradicts clause 1.
+		{"elimination", 2, [][]int{{2}, {1, -2}, {-1, -2}}, 0, 2, []int{1, 4}},
+		// Both variables are assigned. Clause 3 strengthens clause 4 to -1.
+		{"strengthening", 2, [][]int{{1}, {2}, {-1, 2}, {-1, -2}}, 0, 2, []int{1, 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cnf := cnfOf(tc.variables, tc.clauses)
+			outcome, err := runOakSAT(cnf)
+			if err != nil || !outcome.Unsatisfiable || bruteForce(tc.variables, tc.clauses) {
+				t.Fatalf("expected an unsatisfiable formula and certificate, got %+v, %v", outcome, err)
+			}
+			checkBoth(t, t.Name(), cnf, outcome.Certificate)
+			steps := certificateSteps(outcome.Certificate)
+			if len(steps) != tc.additions || !slices.Equal(steps[len(steps)-1].hints, tc.hints) || strings.Contains(outcome.Certificate, " d ") {
+				t.Fatalf("expected the pending conflict from %v before compaction:\n%s", tc.hints, outcome.Certificate)
+			}
+			neighbor := slices.Delete(slices.Clone(tc.clauses), tc.drop, tc.drop+1)
+			sat, err := runOakSAT(cnfOf(tc.variables, neighbor))
+			if err != nil || !sat.Satisfiable || !satisfies(neighbor, sat.Model) {
+				t.Fatalf("removing clause %d should admit a model, got %+v, %v", tc.drop+1, sat, err)
+			}
+		})
+	}
+}
+
 // The last root in the implication chain gates a pigeonhole clause. Removing
 // its unit or either implication makes the guarded problem satisfiable, so the
 // proof has to account for the entire chain. The other roots are independent.
@@ -282,8 +323,13 @@ func TestOakSATProbing(t *testing.T) {
 // a two-hint addition, before anything else is derived.
 func TestOakSATSubsumption(t *testing.T) {
 	// {1,2} subsumes {1,2,3} and strengthens {-1,2,4} to {2,4}; the
-	// contradiction on 2 through 5 and 6 makes the whole unsatisfiable.
-	variables, clauses := padded([][]int{{1, 2}, {1, 2, 3}, {-1, 2, 4}, {-2, 5}, {-2, -5}, {2, 6}, {2, -6}}, 6, 1, 2, 3, 4, 5, 6)
+	// two implication chains refute both polarities of 2 during search.
+	// Neither chain derives a pending unit during the subsumption pass, so
+	// its normal deletion and compaction path runs.
+	variables, clauses := padded([][]int{
+		{1, 2}, {1, 2, 3}, {-1, 2, 4},
+		{-2, 5}, {-5, 6}, {-6, -2}, {2, 7}, {-7, 8}, {-8, 2},
+	}, 8, 1, 2, 3, 4, 5, 6, 7, 8)
 	cnf := cnfOf(variables, clauses)
 	outcome, err := runOakSAT(cnf)
 	if err != nil {

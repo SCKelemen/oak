@@ -205,47 +205,6 @@ private theorem write_loop (src : Array UInt8) (sizeFits : src.size < 2^32) (ps 
         write, bind, Option.bind]
       simpa [units, us, nextDst, List.append_assoc, Nat.add_assoc] using tail
 
-private theorem ascii_loop (src : Array UInt8) (sizeFits : src.size < 2^32) (bs : List UInt8)
-    (dst : Array UInt16) (at_ : UInt32) (fuel : Nat)
-    (fits : at_.toNat ≤ src.size) (input : src.toList.drop at_.toNat = bs)
-    (before room after : List UInt16) (pos : at_.toNat = before.length) (slots : room.length = bs.length)
-    (shape : dst.toList = before ++ room ++ after) (enough : bs.length < fuel) :
-    utf8_to_utf16.loop1 dst src at_ fuel =
-      some ((before ++ bs.map UInt8.toUInt16 ++ after).toArray, src.size.toUInt32) := by
-  have n : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
-  have extent := congrArg List.length input
-  simp only [List.length_drop, Array.length_toList] at extent
-  induction bs generalizing at_ fuel dst before room with
-  | nil =>
-    cases fuel with
-    | zero => omega
-    | succ fuel =>
-      have off : at_ = src.size.toUInt32 := UInt32.toNat_inj.mp (by simp at extent; omega)
-      have empty_ : room = [] := List.length_eq_zero_iff.mp slots
-      have dstEq : dst = (before++after).toArray := by simpa [empty_] using congrArg List.toArray shape
-      simp [utf8_to_utf16.loop1, off, dstEq]
-  | cons b bs ih =>
-    simp only [List.length_cons] at extent slots enough
-    have live : at_ < src.size.toUInt32 := UInt32.lt_iff_toNat_lt.mpr (by omega)
-    have next : (at_+1).toNat = at_.toNat+1 := by
-      rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by change at_.toNat+1 < 2^32; omega)]; rfl
-    rw [List.drop_eq_getElem_cons (by simp; omega)] at input
-    obtain ⟨head,rest⟩ := List.cons.inj input
-    have value : src.getD at_.toNat 0 = b := by simpa [Array.getD, show at_.toNat < src.size by omega] using head
-    cases room with
-    | nil => simp at slots
-    | cons old spare =>
-      cases fuel with
-      | zero => omega
-      | succ fuel =>
-        let nextDst := dst.setIfInBounds at_.toNat b.toUInt16
-        have write : nextDst.toList = (before++[b.toUInt16]) ++ spare ++ after := by
-          simp [nextDst, shape, pos, List.append_assoc, List.set_append_right]
-        have tail := ih nextDst (at_+1) fuel (by omega) (next ▸ rest) (before++[b.toUInt16]) spare
-          (by simp [next, pos]) (by simpa using slots) write (by omega) (by omega)
-        rw [utf8_to_utf16.loop1]
-        simpa [live, value, nextDst, List.append_assoc] using tail
-
 /-- The public UTF-16 unit converter writes the Unicode encoding of every
 decoded scalar and preserves the destination beyond the reported unit count. -/
 theorem utf8_to_utf16_write_spec (src : Array UInt8) (dst : Array UInt16) (fuel : Nat)
@@ -279,7 +238,8 @@ theorem utf8_to_utf16_write_spec (src : Array UInt8) (dst : Array UInt16) (fuel 
       intro b _
       apply UInt16.toNat_inj.mp
       simp [Function.comp_apply]
-    have loop_ := ascii_loop src sizeFits src.toList dst 0 fuel (by simp) (by simp)
+    have loop_ := widen_loop_spec UInt8.toUInt16 utf8_to_utf16.loop1
+      (by intros; rw [utf8_to_utf16.loop1]; simp) src sizeFits src.toList dst 0 fuel (by simp) (by simp)
       [] (dst.toList.take (units ps).length) (dst.toList.drop (units ps).length) rfl
       (by simp [ascii, show src.size ≤ dst.size by omega]) (by simp) (by simp; omega)
     simp [equal, loop_, widen]

@@ -10,7 +10,7 @@ extraction of its scalar file and the Table 3-7 kernel
 `utf8_pkg_<name>`).
 
 What is proved here: the scalar-value predicate and the encoded width are
-exactly their Unicode definitions for every `u32`; the three lookup tables
+exactly their Unicode definitions for every `u32`; the two lookup tables
 hold exactly the lead classes, widths, and second-byte ranges of Unicode
 Table 3-7, for all 256 lead bytes; the kernel's verdict on one representative
 of each kind of row and of each ill-formed class. The ASCII run scan
@@ -100,7 +100,7 @@ theorem scalar_width_bounds (value : UInt32) (fuel : Nat) :
 
 /-! ## The Table 3-7 tables
 
-The three lookup tables are read in the kernel (`decide +kernel`) for all 256
+The two lookup tables are read in the kernel (`decide +kernel`) for all 256
 lead bytes: which bytes can lead a sequence, the width each lead announces,
 and the range its second byte must fall in are exactly the rows of Unicode
 Table 3-7. -/
@@ -132,12 +132,16 @@ theorem lead_ascii : ∀ b : Fin 256,
 theorem lead_width : ∀ b : Fin 256,
     (UTF8_LEAD.getD b.val 0).toNat % 8 = leadWidth b.val := by decide +kernel
 
-/-- For every multi-byte lead, the range selected by the entry's high bits is
-the second-byte range of its Table 3-7 row. -/
-theorem lead_second_range : ∀ b : Fin 256, 2 ≤ leadWidth b.val →
-    ((UTF8_SECOND_LO.getD ((UTF8_LEAD.getD b.val 0).toNat / 16 % 8) 0).toNat,
-     (UTF8_SECOND_HI.getD ((UTF8_LEAD.getD b.val 0).toNat / 16 % 8) 0).toNat) =
-      secondRange b.val := by decide +kernel
+/-- All sixteen bytes with the same high nibble carry the same permissions. -/
+theorem second_class_block : ∀ b : Fin 256,
+    UTF8_SECOND.getD b.val 0 = UTF8_SECOND.getD (16 * (b.val / 16)) 0 := by decide +kernel
+
+/-- For each multibyte lead and each possible high nibble of the second byte,
+the two table entries intersect exactly on the allowed Table 3-7 range. -/
+theorem lead_second_range : ∀ a : Fin 256, 2 ≤ leadWidth a.val → ∀ n : Fin 16,
+    (((UTF8_SECOND.getD (16 * n.val) 0).toUInt32 &&& (UTF8_LEAD.getD a.val 0).toUInt32) == 0) =
+      decide (n.val < (secondRange a.val).1 / 16 ∨ (secondRange a.val).2 / 16 < n.val) := by
+  decide +kernel
 
 /-! ## The kernel on representatives
 
@@ -145,7 +149,7 @@ One accepted sequence from each kind of Table 3-7 row and one rejected input
 from each ill-formed class, through the whole of `utf8_sequence_width`. -/
 
 /-- The kernel does not read its fuel: it has no loop. -/
-theorem sequence_width_fuel (first second third fourth : UInt32) (fuel : Nat) :
+theorem sequence_width_fuel (first : UInt32) (second : UInt8) (third fourth : UInt32) (fuel : Nat) :
     utf8_sequence_width first second third fourth fuel =
       utf8_sequence_width first second third fourth 0 := rfl
 
@@ -232,29 +236,32 @@ private theorem no_high_bits_iff (src : Array UInt8) (at_ : UInt32) :
   simp [Oak.Simd.Bytes16.any, Vector.any_eq_false, Oak.Simd.Bytes16.andMask,
     Oak.Simd.Bytes16.splat, Oak.Simd.Bytes16.load, high_bit_clear]
 
+private theorem full_block (src : Array UInt8) (a : UInt32) (sizeFits : src.size < 2^32) :
+    (decide (16 ≤ src.size.toUInt32) && decide (a ≤ src.size.toUInt32 - 16)) = true ↔
+      a.toNat + 16 ≤ src.size := by
+  have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
+  by_cases large : (16 : UInt32) ≤ src.size.toUInt32
+  · have diff := UInt32.toNat_sub_of_le _ _ large
+    simp only [large, decide_true, Bool.true_and, decide_eq_true_eq, UInt32.le_iff_toNat_le, diff, hs]
+    have h := UInt32.le_iff_toNat_le.mp large
+    change 16 ≤ src.size.toUInt32.toNat at h
+    change a.toNat ≤ src.size - 16 ↔ _
+    omega
+  · have h : ¬16 ≤ src.size := by simpa [UInt32.le_iff_toNat_le, hs] using large
+    simp [large]; omega
+
 /-- The extracted fast path accepts exactly the complete 16-byte ASCII blocks. -/
 theorem ascii_block_iff (src : Array UInt8) (at_ : UInt32) (fuel : Nat)
     (sizeFits : src.size < 2^32) :
     utf8_pkg_ascii_block src at_ fuel = some true ↔
       at_.toNat + 16 ≤ src.size ∧ ∀ i < 16, src.getD (at_.toNat + i) 0 < 128 := by
-  have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
-  by_cases large : (16 : UInt32) ≤ src.size.toUInt32
-  · have hsub : (src.size.toUInt32 - 16).toNat = src.size - 16 := by
-      rw [UInt32.toNat_sub_of_le _ _ large, hs]; rfl
-    have hlarge : 16 ≤ src.size := by simpa [UInt32.le_iff_toNat_le, hs] using large
-    by_cases within : at_ ≤ src.size.toUInt32 - 16
-    · have fits : at_.toNat + 16 ≤ src.size := by
-        rw [UInt32.le_iff_toNat_le, hsub] at within
-        omega
-      simp [utf8_pkg_ascii_block, large, within, fits, no_high_bits_iff]
-    · have short : ¬at_.toNat + 16 ≤ src.size := by
-        rw [UInt32.le_iff_toNat_le, hsub] at within
-        omega
-      simp [utf8_pkg_ascii_block, large, within, short]
-  · have short : ¬at_.toNat + 16 ≤ src.size := by
-      simp [UInt32.le_iff_toNat_le, hs] at large
-      omega
-    simp [utf8_pkg_ascii_block, large, short]
+  by_cases fits : at_.toNat + 16 ≤ src.size
+  · have live := (full_block src at_ sizeFits).mpr fits
+    simp only [utf8_pkg_ascii_block, if_pos live, pure, Pure.pure]
+    simp [no_high_bits_iff, fits]
+  · have short := mt (full_block src at_ sizeFits).mp fits
+    simp only [utf8_pkg_ascii_block, if_neg short, pure, Pure.pure]
+    simp [fits]
 
 /-- Every byte advanced over is ASCII, and both offsets stay within the view. -/
 private def AsciiSpan (src : Array UInt8) (a b : UInt32) : Prop :=
@@ -276,7 +283,8 @@ private theorem span_trans {src : Array UInt8} {a b c : UInt32}
 
 private theorem block_loop_span (src : Array UInt8) (sizeFits : src.size < 2^32)
     (fuel : Nat) (a : UInt32) (start : a.toNat ≤ src.size) (enough : src.size - a.toNat < fuel) :
-    ∃ b, utf8_pkg_ascii_end.loop1 src a fuel = some b ∧ AsciiSpan src a b := by
+    ∃ b, utf8_pkg_ascii_end.loop1 src a fuel = some b ∧ AsciiSpan src a b ∧
+      ¬(b.toNat + 16 ≤ src.size ∧ ∀ i < 16, src.getD (b.toNat + i) 0 < 128) := by
   induction fuel generalizing a with
   | zero => omega
   | succ fuel ih =>
@@ -285,14 +293,16 @@ private theorem block_loop_span (src : Array UInt8) (sizeFits : src.size < 2^32)
       split <;> simp
     obtain ⟨flag, h⟩ := total
     cases flag with
-    | false => exact ⟨a, by simp [utf8_pkg_ascii_end.loop1, h], span_refl start⟩
+    | false =>
+      exact ⟨a, by simp [utf8_pkg_ascii_end.loop1, h], span_refl start,
+        fun full => by simpa [h] using (ascii_block_iff src a fuel sizeFits).mpr full⟩
     | true =>
       obtain ⟨fits, lanes⟩ := (ascii_block_iff src a fuel sizeFits).mp h
       have next : (a + 16).toNat = a.toNat + 16 := by
         rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by simpa using Nat.lt_of_le_of_lt fits sizeFits)]
         rfl
-      obtain ⟨b, done_, rest⟩ := ih (a + 16) (by omega) (by omega)
-      refine ⟨b, by simpa [utf8_pkg_ascii_end.loop1, h] using done_, span_trans ?_ rest⟩
+      obtain ⟨b, done_, rest, stop⟩ := ih (a + 16) (by omega) (by omega)
+      refine ⟨b, by simpa [utf8_pkg_ascii_end.loop1, h] using done_, span_trans ?_ rest, stop⟩
       refine ⟨by omega, by omega, ?_⟩
       intro i ai ib
       have key := lanes (i - a.toNat) (by omega)
@@ -330,6 +340,39 @@ private theorem tail_loop_span (src : Array UInt8) (sizeFits : src.size < 2^32)
         have stopped : ¬src.getD a.toNat 0 < 128 := fun small => step ⟨before, small⟩
         exact Or.inr (by rw [UInt8.le_iff_toNat_le]; rw [UInt8.lt_iff_toNat_lt] at stopped; omega)
 
+private theorem mixed_prefix (src : Array UInt8) (a : UInt32) (sizeFits : src.size < 2^32)
+    (fits : a.toNat + 16 ≤ src.size) (mixed : ¬∀ i < 16, src.getD (a.toNat+i) 0 < 128) :
+    let v := Oak.Simd.Bytes16.load src a
+    let b := a + Oak.Simd.ctz32 (Oak.Simd.Bytes16.mask v)
+    AsciiSpan src a b ∧ 128 ≤ src.getD b.toNat 0 := by
+  let v := Oak.Simd.Bytes16.load src a
+  let idx := v.toList.findIdx (fun b => 128 ≤ b)
+  have hit : ∃ x ∈ v.toList, 128 ≤ x := by
+    apply Classical.byContradiction
+    intro h
+    apply mixed
+    intro i hi
+    have mem : v.toList[i]'(by simpa using hi) ∈ v.toList := List.getElem_mem _
+    have low : ¬128 ≤ v.toList[i]'(by simpa using hi) := fun high => h ⟨_, mem, high⟩
+    simpa [v, Oak.Simd.Bytes16.load] using low
+  have live : idx < 16 := by
+    simpa [idx] using List.findIdx_lt_length_of_exists (xs := v.toList)
+      (p := fun b => decide (128 ≤ b)) (by simpa using hit)
+  have value := Oak.Simd.ctz32_mask v hit
+  have next : (a + Oak.Simd.ctz32 (Oak.Simd.Bytes16.mask v)).toNat = a.toNat + idx := by
+    rw [UInt32.toNat_add, value, Nat.mod_eq_of_lt (by change a.toNat + idx < 2^32; omega)]
+  change AsciiSpan src a (a + Oak.Simd.ctz32 v.mask) ∧ 128 ≤ src.getD (a + Oak.Simd.ctz32 v.mask).toNat 0
+  unfold AsciiSpan
+  rw [next]
+  refine ⟨⟨by omega, by omega, ?_⟩, ?_⟩
+  · intro i left right
+    have low := List.not_of_lt_findIdx (xs := v.toList) (p := fun b => decide (128 ≤ b))
+      (i := i - a.toNat) (by change i-a.toNat < idx; omega)
+    simpa [v, Oak.Simd.Bytes16.load, Nat.add_sub_of_le left] using low
+  · have high := List.findIdx_getElem (xs := v.toList) (p := fun b => decide (128 ≤ b))
+      (w := by simpa [idx] using live)
+    simpa [idx, v, Oak.Simd.Bytes16.load] using high
+
 /-- Within an Oak byte view, the extracted scan terminates at the first non-ASCII
 byte or the end of the view. Every skipped byte contributes one UTF-8 scalar. -/
 theorem ascii_end_spec (src : Array UInt8) (a : UInt32) (fuel : Nat)
@@ -338,11 +381,17 @@ theorem ascii_end_spec (src : Array UInt8) (a : UInt32) (fuel : Nat)
       a.toNat ≤ b.toNat ∧ b.toNat ≤ src.size ∧
       (∀ i, a.toNat ≤ i → i < b.toNat → src.getD i 0 < 128) ∧
       (b.toNat = src.size ∨ 128 ≤ src.getD b.toNat 0) := by
-  obtain ⟨mid, blocks, first⟩ := block_loop_span src sizeFits fuel a start enough
+  obtain ⟨mid, blocks, first, stopped⟩ := block_loop_span src sizeFits fuel a start enough
   have ordered := first.1
-  obtain ⟨b, tail_, second, stop⟩ := tail_loop_span src sizeFits fuel mid first.2.1 (by omega)
-  have span := span_trans first second
-  exact ⟨b, by simp [utf8_pkg_ascii_end, blocks, tail_], span.1, span.2.1, span.2.2, stop⟩
+  by_cases full : mid.toNat + 16 ≤ src.size
+  · have guard_ := (full_block src mid sizeFits).mpr full
+    obtain ⟨part, high⟩ := mixed_prefix src mid sizeFits full (fun low => stopped ⟨full, low⟩)
+    have span := span_trans first part
+    exact ⟨_, by simp only [utf8_pkg_ascii_end, blocks, bind, Option.bind, pure, Pure.pure, if_pos guard_], span.1, span.2.1, span.2.2, Or.inr high⟩
+  · have guard_ := mt (full_block src mid sizeFits).mp full
+    obtain ⟨b, tail_, second, stop⟩ := tail_loop_span src sizeFits fuel mid first.2.1 (by omega)
+    have span := span_trans first second
+    exact ⟨b, by simp only [utf8_pkg_ascii_end, blocks, bind, Option.bind, pure, Pure.pure, if_neg guard_, tail_], span.1, span.2.1, span.2.2, stop⟩
 
 /-- An all-ASCII suffix has no encoding error, at every valid starting offset. -/
 theorem first_error_at_ascii (src : Array UInt8) (start : UInt32) (fuel : Nat)
@@ -381,8 +430,9 @@ theorem first_error_at_past_end (src : Array UInt8) (start : UInt32) (fuel : Nat
     have fits := ((ascii_block_iff src start fuel sizeFits).mp block).1
     omega
   | false =>
-    simp [utf8_pkg_first_error_at, utf8_pkg_ascii_end, utf8_pkg_ascii_end.loop1,
-      utf8_pkg_ascii_end.loop2, block, done_, utf8_pkg_scalar_error_at,
+    have noBlock := mt (full_block src start sizeFits).mp (by omega)
+    simp only [utf8_pkg_first_error_at, utf8_pkg_ascii_end, utf8_pkg_ascii_end.loop1, block, bind, Option.bind, pure, Pure.pure, Bool.false_eq_true, if_false, if_neg noBlock]
+    simp [utf8_pkg_ascii_end.loop2, done_, utf8_pkg_scalar_error_at,
       utf8_pkg_scalar_error_at.loop1]
 
 /-! ## The scans on empty input -/

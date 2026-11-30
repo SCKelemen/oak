@@ -15,7 +15,20 @@ import (
 )
 
 func randomExport(rng *rand.Rand) Export {
-	return Export{Kind: fmt.Sprint("k", rng.Intn(2)), Type: fmt.Sprint("t", rng.Intn(3)), ABI: fmt.Sprint("a", rng.Intn(2))}
+	opt := func(prefix string, n int) string {
+		v := rng.Intn(n)
+		if v == 0 {
+			return ""
+		}
+		return fmt.Sprint(prefix, v-1)
+	}
+	return Export{
+		Kind:    fmt.Sprint("k", rng.Intn(2)),
+		Type:    fmt.Sprint("t", rng.Intn(3)),
+		ABI:     opt("a", 3),
+		Effects: opt("e", 3),
+		Forbids: opt("f", 3),
+	}
 }
 
 func randomSnapshot(rng *rand.Rand, names int) Snapshot {
