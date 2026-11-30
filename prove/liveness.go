@@ -296,6 +296,13 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 			allowedByState[from] = list
 		}
 	}
+	// The element a call belongs to, named once per step: the loop below
+	// only stores the string.
+	guardOf, effectOf := make([]string, len(steps)), make([]string, len(steps))
+	for i, variant := range stepVariants {
+		guardOf[i] = "the guard of step " + strings.TrimPrefix(variant, ".")
+		effectOf[i] = "the effect of step " + strings.TrimPrefix(variant, ".")
+	}
 	allStepIndices := make([]int, len(steps))
 	for i := range steps {
 		allStepIndices[i] = i
@@ -367,7 +374,7 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 		}
 		for _, si := range candidateSteps {
 			step := steps[si]
-			*element = "the guard of step " + strings.TrimPrefix(stepVariants[si], ".")
+			*element = guardOf[si]
 			var legal object.Object
 			if withData {
 				args3[0] = current.state
@@ -394,7 +401,7 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 			if flag, isBool := legal.(*object.Boolean); !isBool || !flag.Value {
 				continue
 			}
-			*element = "the effect of step " + strings.TrimPrefix(stepVariants[si], ".")
+			*element = effectOf[si]
 			var next, nextData object.Object
 			if withData {
 				if capturedLocal != "" && nextStepReadOnly {
