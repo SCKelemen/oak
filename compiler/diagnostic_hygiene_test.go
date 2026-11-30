@@ -226,3 +226,24 @@ func TestFailedPayloadIsReportedOnce(t *testing.T) {
 		})
 	}
 }
+
+// A constructor or a conversion called with no argument has no argument to
+// be reported at. It was reported with no node, and so with no position:
+// "error[OAK-T1201]: [type error] primitive constructor u32 expects 1
+// argument, got 0". It is reported at the call.
+func TestCallWithoutArgumentsIsReportedAtTheCall(t *testing.T) {
+	for _, tt := range []struct{ name, src, want string }{
+		{"primitive constructor", "main: (): i32 = i32(u32())\n", "error[OAK-T1201]: 1:24: [type error] primitive constructor u32 expects 1 argument, got 0"},
+		{"narrowing function", "main: (): i32 = i32(u8_trunc_u32())\n", "error[OAK-T1201]: 1:33: [type error] narrowing function u8_trunc_u32 expects 1 argument, got 0"},
+		{"castable constructor", "main: (): i32 {\n  s: string = string()\n  0\n}\n", "error[OAK-T1201]: 2:21: [type error] Castable constructor string expects 1 argument, got 0"},
+		// With arguments it is reported at the first, as it was.
+		{"two arguments", "main: (): i32 = i32(u32(1, 2))\n", "error[OAK-T1201]: 1:25: [type error] primitive constructor u32 expects 1 argument, got 2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New().WithSource("call.oak", tt.src).Check().Get()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Check = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
