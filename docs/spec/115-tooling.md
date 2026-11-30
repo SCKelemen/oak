@@ -296,6 +296,7 @@ report, and gives a sanitized case ten times the default timeout, at least
 | `OAKCPU` | `--cpu`'s variable: the processor when `--cpu` is not given, spelled for the C compiler that is found (`90-backend.md` §2a, "The processor, for each driver") and read by the asm lane (`94-assembler.md` §9), never passed to a `core/wasm32` build; default: the target's (`cortex_m4` for `freestanding/arm`, soft-float `generic_rv32`/`generic_rv64` for freestanding RISC-V, the toolchain baseline elsewhere). |
 | `OAK_OPT_REPORT` | Set (to any value), the native lane prints its optimization report for every compilation, as `oak build --opt-report` does; the compiler reads it itself. |
 | `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. It is also `oak test --cc`'s variable, the host compiler of the test harness. |
+| `OAK_CC_ENV` | Names of environment variables the C compiler reads besides those the build cache knows compilers to read (section 3.1), separated by white space. The cache's key holds each named variable's value, so a compiler with settings of its own (a wrapper script named by `OAK_CC`) is not served what it built under other settings. |
 | `OAK_SYSROOT` | The sysroot a cross `clang` needs for a hosted target. |
 | `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run --target` executes a foreign Linux program or a WASI module with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH for Linux; `wasmtime run --dir=.` for `wasip1/wasm32`), and its arguments split on whitespace. |
 | `OAK_BACKTRACE` | Set to anything but the empty string or `0`, an internal compiler error prints the Go stack of the compiler after its one line (`15-diagnostics.md` §13.1). Unset, the line is all it prints. |
@@ -338,7 +339,8 @@ again.
 they compile under `$OAKCACHE/build/`, keyed by a SHA-256 over the declared build inputs: the target (`os/arch`), the emitted C (which
 already captures the Oak compiler's lowering), the asm companion object,
 the resolved C compiler driver's identity (path and executable-content SHA-256)
-and its target-selecting arguments, and the exact flag list; the test runner additionally keys on its engine version
+and its target-selecting arguments, the exact flag list, and the variables the
+compiler reads from its environment (below); the test runner additionally keys on its engine version
 and adapter identity. A hit copies the cached binary to the requested
 output (`oak build` reports `(cached)`), a miss compiles and stores. Entries
 use content-named executables and atomically published digest manifests.
@@ -348,6 +350,44 @@ failed build. This development cache does not authenticate artifacts or make
 system headers, libraries and compiler subtools hermetic; storage must remain
 stable between lookup and use. `oak clean --cache` removes the entries;
 `OAKCACHE=off` bypasses the cache entirely.
+
+**The compiler's environment.** A C compiler reads more than its command
+line: under one argument list clang targets the macOS release that
+`MACOSX_DEPLOYMENT_TARGET` names and builds against the SDK that `SDKROOT`
+names, and GCC searches `CPATH` for headers. The key therefore holds the
+variables the driver in use reads, each by name and value, and a variable
+that is not set is told apart from one that is empty. They are fixed lists:
+what the manuals of each compiler, and of the linker it runs, name as
+changing what is written for one command line, and for a tool with no such
+manual (Apple's linker, zig) what it is known to read.
+
+| Driver | Variables in the key |
+|---|---|
+| a cross `clang` | `CPATH`, `C_INCLUDE_PATH`, `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`, `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET`, `DRIVERKIT_DEPLOYMENT_TARGET`, `CCC_OVERRIDE_OPTIONS`, `COMPILER_PATH`, `LIBRARY_PATH`, `SOURCE_DATE_EPOCH`; and `DEVELOPER_DIR`, `TOOLCHAINS`, `SDKROOT`, by which macOS's `/usr/bin` launcher chooses the compiler it starts and that compiler its SDK |
+| a GNU cross compiler | `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH`, `SOURCE_DATE_EPOCH`, `GCC_COMPARE_DEBUG` |
+| `zig cc` | clang's, and `ZIG_LIB_DIR`, `ZIG_LIBC`, `NIX_CFLAGS_COMPILE`, `NIX_CFLAGS_LINK`, `NIX_LDFLAGS` |
+| each of these, for its linker | `GNUTARGET`, `LDEMULATION`, `LD_RUN_PATH` (GNU ld); `LLD_VERSION` (lld); `ZERO_AR_DATE` (Apple's) |
+| `cc` on `PATH`, and `OAK_CC` | every variable above: which compiler that is is not known |
+
+`OAK_CC_ENV` names more variables, separated by white space, and they are
+keyed the same way. A compiler that reads a variable no list has (a wrapper
+script named by `OAK_CC` with settings of its own, a later release of a
+driver) is served from the cache across that variable's values until
+`OAK_CC_ENV` names it.
+
+Not in the key: where temporary files go (`TMPDIR`); the locale and whatever
+else changes only what a compiler prints; a variable that makes it write
+another file beside its output (`DEPENDENCIES_OUTPUT`); `PATH` and the
+working directory; and the rest of the environment, which would make every
+new terminal miss. Nor is the compiler behind a launcher. On macOS
+`/usr/bin/cc` starts the compiler of the active developer directory, and the
+key holds the launcher's own content: a change of that directory that no
+variable makes (`xcode-select --switch`, an update of the tools) is not
+seen by `oak build`, `oak run` and `oak install`, which serve what the
+earlier compiler built until `oak clean --cache`. `oak test` sees it where
+the compiler's `--version` report changes: it asks for that report on every
+run, and its key holds the answer. A compiler replaced at its own path is
+seen, since its content is what the key holds.
 
 ### 3.2 The proof caches
 
