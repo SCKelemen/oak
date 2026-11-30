@@ -133,6 +133,35 @@ same_up_to_nan: theorem (x: f32, y: f32) {
   (is_nan(a) && is_nan(b)) || u32_bits_f32(a) == u32_bits_f32(b)
 }
 
+// A body that traps is refuted at the trapping input (the exhaustive
+// rung's trap verdict and the bit level's trap obligations), and a trap is
+// settled like a claim: it refutes when it fires whichever NaN the
+// operations yield. Here the shift count is 7 plus the quiet bit of an
+// operation's NaN, so the shift traps exactly when that NaN is quiet:
+// beside a signaling operand the bit is the lane's and the theorem is
+// neither decided nor refuted; beside a quiet operand every NaN is quiet
+// and the trap is a refutation. The Oak side refutes none of them: it
+// stands down over NaN leaves before its trap verdict.
+trap_for_every_nan: theorem (p: u8, s: u8) {
+  o: f32 = 1.0
+  r: u32 = u32_bits_f32(f32_bits_u32(u32(0x7f800000) | u32(p)) * o)
+  s != u8(8) || ((u8(1) << s) == u8(0) && r != u32(0))
+}
+trap_for_some_nan: theorem (p: u8) {
+  o: f32 = 1.0
+  r: u32 = u32_bits_f32(f32_bits_u32(u32(0x7f800001) | u32(p)) * o)
+  (u8(1) << (u8(7) + u8_trunc_u32((r >> u32(22)) & u32(1)))) != u8(3)
+}
+trap_for_quiet_nan: theorem (p: u8) {
+  o: f32 = 1.0
+  r: u32 = u32_bits_f32(f32_bits_u32(u32(0x7fc00000) | u32(p)) * o)
+  (u8(1) << (u8(7) + u8_trunc_u32((r >> u32(22)) & u32(1)))) != u8(3)
+}
+wide_trap_for_every_nan: theorem (x: f32, s: u8) {
+  r: u32 = u32_bits_f32(x * x)
+  s != u8(8) || ((u8(1) << s) == u8(0) && r != u32(0))
+}
+
 // What is refuted: false for every NaN the operation may yield.
 sum_equals_itself: theorem (x: f32, y: f32) { x + y == x + y }
 nan_times_one_is_a_number: theorem (p: u16) {
@@ -180,7 +209,7 @@ main: (): i32 {
 }
 `
 	verdicts, out := proveVerdicts(t, "probes.oak", theorems+"\nmain: (): i32 = 0\n")
-	for _, name := range []string{"min_nan_is_quiet", "fold_payload", "widen_quiet", "mul_one_quiet", "two_applications", "fold_payload_by_cancellation", "fold_payload_under_hypothesis", "equal_operands_two_applications"} {
+	for _, name := range []string{"min_nan_is_quiet", "fold_payload", "widen_quiet", "mul_one_quiet", "two_applications", "fold_payload_by_cancellation", "fold_payload_under_hypothesis", "equal_operands_two_applications", "trap_for_some_nan"} {
 		if verdicts[name] != "open" {
 			t.Errorf("%s is %q, want open: the claim is about which NaN an operation yields", name, verdicts[name])
 		}
@@ -193,6 +222,11 @@ main: (): i32 {
 	for _, name := range []string{"sum_equals_itself", "nan_times_one_is_a_number"} {
 		if verdicts[name] != "refuted" {
 			t.Errorf("%s is %q, want refuted: it fails for every NaN the rule allows", name, verdicts[name])
+		}
+	}
+	for _, name := range []string{"trap_for_every_nan", "trap_for_quiet_nan", "wide_trap_for_every_nan"} {
+		if verdicts[name] != "refuted" || !regexp.MustCompile(`(?m)^refuted\s+`+name+`: the body traps`).MatchString(out) {
+			t.Errorf("%s is %q, want refuted by its trap: it fires for every NaN the rule allows", name, verdicts[name])
 		}
 	}
 	if t.Failed() {
