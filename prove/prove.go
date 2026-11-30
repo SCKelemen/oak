@@ -1134,6 +1134,7 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		decls.Constants = compiler.ProofConstantGlobals(program, tc)
 		decls.CheckedTypes = tc.Env()
 	}
+	decls.Tables = compiler.ProofConstantTables(program)
 	declare := func(adt *ast.ADTType) {
 		if len(adt.Variants) == 1 && adt.Variants[0].Literal != nil {
 			if literal, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {

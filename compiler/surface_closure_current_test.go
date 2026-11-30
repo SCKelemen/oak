@@ -172,6 +172,7 @@ func init() {
 		"declarations/protocol.exit42.oak": {Status: syntaxCanonical, Spec: "112-protocols.md §1"},
 		"declarations/literals.exit2.oak": {Status: syntaxCanonical, Spec: "113-literals.md §1"},
 		"declarations/theorem.parse.oak": {Status: syntaxCanonical, Spec: "125-verification.md", NoNativeReason: "theorem declarations are verification obligations; parsing/extraction/proof checking is the semantic observation rather than ordinary process execution"},
+		"declarations/concurrent.parse.oak": {Status: syntaxCanonical, Spec: "110-testing.md Concurrent tests", NoNativeReason: "a concurrent test runs on the checked interpreter under every bounded schedule, never in the native harness; examples/sync/concurrent_test.oak and the modelcheck tests exercise it"},
 		"declarations/measured.exit40.oak": {Status: syntaxCanonical, Spec: "60-effects-allocation.md §10b"},
 		"declarations/section.check.oak": {Status: syntaxCanonical, Spec: "65-machine-memory.md", NoNativeReason: "section placement is an emitted-object/layout property rather than a distinct process behavior"},
 		"declarations/threadgroup.parse.oak": {Status: syntaxCanonical, Spec: "56-kernels.md §2a", NoNativeReason: "threadgroup selects Metal address-space storage; compiler/e2e_kernels_test.go exercises the specialized backend"},
@@ -190,6 +191,7 @@ func init() {
 		"declarations/protocol.exit42.oak",
 		"declarations/literals.exit2.oak",
 		"declarations/theorem.parse.oak",
+		"declarations/concurrent.parse.oak",
 	)
 	syntaxFamilies["declaration clauses"] = append(syntaxFamilies["declaration clauses"],
 		"declarations/measured.exit40.oak",
@@ -214,7 +216,8 @@ var identContextualWitnesses = map[string]string{
 	"tag":      "declarations/tag.exit42.oak",
 	"protocol": "declarations/protocol.exit42.oak",
 	"literals": "declarations/literals.exit2.oak",
-	"theorem":  "declarations/theorem.parse.oak",
+	"theorem":    "declarations/theorem.parse.oak",
+	"concurrent": "declarations/concurrent.parse.oak",
 }
 
 var functionClauseWitnesses = map[string]string{
