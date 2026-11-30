@@ -40,7 +40,7 @@ func TestLawsExample(t *testing.T) {
 		seen[result.Name] = true
 	}
 	for _, name := range []string{
-		"PropertyAlgebra", "TestViewOrder", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
+		"PropertyAlgebra", "TestViewOrder", "PropertyEqualRangeLaw", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
 		"TestDoorIsTotalAndDeterministic", "PropertyRecognizerDecides", "PropertyLedgerCommands",
 		"PropertyCreditsCommute", "PropertyCreditsConverge", "SimStoreCommitIsAtomicAndDurable",
 		"PropertyCausalFrontierLaws", "PropertyGCounterLaws", "PropertyPNCounterLaws", "PropertyLwwLaws",
@@ -80,10 +80,12 @@ func TestLawsCatchMutations(t *testing.T) {
 		clauses  []uint64 // acceptable clause codes (low byte of payload b)
 		first    int64    // expected first case index, or -1
 		second   int64    // expected second case index, or -1
-		input    int64    // expected enumerated-domain index, or -1
+		input    int64    // expected index, any, or noInput
 		commands []Command
 	}
 	any := int64(-1)
+	noInput := int64(-2) // malformed bounds fail before visiting an element
+	const claimed = "sort.SortRange { start: 1, end: 3 }"
 	cases := []mutation{
 		// Algebra: one law each.
 		{name: "saturating step is not idempotent", file: "algebra_test.oak",
@@ -111,6 +113,18 @@ func TestLawsCatchMutations(t *testing.T) {
 		{name: "view order cycles on three lengths", file: "algebra_test.oak",
 			original: "slices.order(a, b) != Ordering.Greater", mutant: "len(a) == len(b) || (len(a) + u32(1)) % u32(3) == len(b)",
 			run: "^TestViewOrder$", failure: "invariant:7015", law: 12, clauses: []uint64{6}, first: any, second: any, input: any},
+		{name: "equal range reversed", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 3, end: 1 }",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{27}, first: any, second: any, input: noInput},
+		{name: "equal range past view", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 1, end: 4294967295 }",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{27}, first: any, second: any, input: noInput},
+		{name: "equal range excludes first match", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 2, end: 3 }",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{13}, first: any, second: any, input: 1},
+		{name: "equal range includes smaller key", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 0, end: 3 }",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{29}, first: any, second: any, input: 0},
+		{name: "equal range excludes last match", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 1, end: 2 }",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{14}, first: any, second: any, input: 2},
+		{name: "equal range has a disjoint match", file: "algebra_test.oak", original: "k+u32(1), k+u32(2)]", mutant: "k+u32(1), k]",
+			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{14}, first: any, second: any, input: 4},
 		// Lattices: xor is associative and commutative but not idempotent;
 		// a stamp merge without a total tiebreak is associative and
 		// idempotent but not commutative.
@@ -252,6 +266,9 @@ func TestLawsCatchMutations(t *testing.T) {
 			if c.input >= 0 && (input == nil || int64(input.A) != c.input) {
 				t.Fatalf("enumerated input index: %+v, want %d", input, c.input)
 			}
+			if c.input == noInput && input != nil {
+				t.Fatalf("unexpected element witness for invalid bounds: %+v", input)
+			}
 			if c.commands != nil && !reflect.DeepEqual(results[0].Commands, c.commands) {
 				t.Fatalf("minimized history %+v, want %+v", results[0].Commands, c.commands)
 			}
@@ -266,6 +283,45 @@ func TestLawsCatchMutations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A comparator can have a precondition. It must never see a row past the
+// first mismatch, or any row when the proposed endpoints are invalid.
+func TestEqualRangeLawStopsBeforeUnneededComparison(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/rangechecks\noak 0.1.0\n",
+		"range_test.oak": `package main
+import(std)
+import(testing)
+import("sort")
+import("testing/laws")
+
+compare: (row: u32, key: u32): Ordering {
+  assert(row == key)
+  .Equal
+}
+
+TestBounds: (): () {
+  rows: [1]u32 = [9]
+  laws.law_equal_range_by(view(&rows), u32(0), sort.SortRange { start: 0, end: 2 }, compare, u32(41))
+}
+
+TestFirstMismatch: (): () {
+  rows: [2]u32 = [0, 9]
+  laws.law_equal_range_by(view(&rows), u32(0), sort.SortRange { start: 1, end: 2 }, compare, u32(42))
+}
+`,
+	})
+	code, results, stderr := runCLI(t, dir)
+	if code != 1 || len(results) != 2 {
+		t.Fatalf("expected two law failures, got %d %+v\n%s", code, results, stderr)
+	}
+	want := map[string]string{"TestBounds": "invariant:41", "TestFirstMismatch": "invariant:42"}
+	for _, result := range results {
+		if result.Failure != want[result.Name] {
+			t.Fatalf("%s: got %q, want %q", result.Name, result.Failure, want[result.Name])
+		}
 	}
 }
 

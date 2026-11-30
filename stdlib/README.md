@@ -1968,7 +1968,15 @@ revisions: []Entry = rows[bounds.start:bounds.end]
 
 A missing ID yields an empty slice at its insertion position. All four
 searches use constant auxiliary space and take O(log n) comparisons.
-For a runnable example using a phantom-tagged account ID, see
+In a test, import `"testing/laws"` and check a search result against every
+row using the same key and comparator.
+
+```oak
+laws.law_equal_range_by(rows, key, bounds, by_id, u32(7001))
+```
+
+A failure identifies invalid endpoints or the first misplaced row in the
+supplied view. For a runnable example using a phantom-tagged account ID, see
 [the record-search tests](../examples/sort/search_test.oak). Run them with
 `oak test examples/sort`.
 
@@ -2933,6 +2941,8 @@ laws apply to records as well as scalars. Functions and operations:
 `law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
 `law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
+Use `law_total_order_views` for comparators on whole views and
+`law_equal_range_by` for a sorted lookup's half-open result.
 Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
 `law_join_order`, `law_meet_order` (the induced order, the bound, the least or
 greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,

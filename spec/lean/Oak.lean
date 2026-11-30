@@ -334,6 +334,7 @@ import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
 
 import Oak.Stdlib.TestingPropertyLaws
+import Oak.Stdlib.EqualRangeCheckLaws
 import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
 import Oak.Stdlib.Blake3AbsorbLaws
