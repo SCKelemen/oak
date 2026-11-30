@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -495,6 +496,7 @@ func nanRungFor(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *as
 // global names the derived package global the case read, when it read one.
 func nanOpen(name, at, global string) Result {
 	if global != "" {
+		global = modules.DemangleText(global)
 		return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s the claim reads %s, computed at load from which NaN an operation yielded: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at, global)}
 	}
 	return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s an operation yields a NaN and the claim depends on which: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at)}

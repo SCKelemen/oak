@@ -10,6 +10,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -74,6 +75,7 @@ type liveGraph struct {
 // when that is what it read.
 func observedIn(element, global string) string {
 	if global != "" {
+		global = modules.DemangleText(global)
 		return fmt.Sprintf("%s reads %s, computed at load from which NaN an operation yielded: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", element, global)
 	}
 	return fmt.Sprintf("%s reads which NaN an operation yields: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", element)

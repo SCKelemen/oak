@@ -7,6 +7,8 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -27,6 +29,7 @@ func CheckProgramWithLean(model *compiler.SemanticModel, leanBinary, path, proje
 		return results, err
 	}
 	var decls *asm.Declarations
+	var loaded *object.Environment
 	for i, r := range checked {
 		if r.Status != Proved || results[i].Status != Open {
 			continue
@@ -34,6 +37,21 @@ func CheckProgramWithLean(model *compiler.SemanticModel, leanBinary, path, proje
 		fn := functions[r.Name]
 		if fn == nil || !fn.Theorem {
 			return results, fmt.Errorf("prove: no checked source theorem %s", r.Name)
+		}
+		// The projection defines a global by its initializer, and Lean
+		// computes that with its own floats: one implementation's NaN
+		// (docs/spec/20-types.md section 11.3.3). A proof over a global
+		// that holds an operation's NaN, or was computed from which one
+		// it is, is a proof about that NaN only.
+		if loaded == nil {
+			if loaded, err = proofEnvironment(model); err != nil {
+				return results, fmt.Errorf("prove: loading the program in the interpreter: %w", err)
+			}
+		}
+		if global := nanGlobalReached(fn, functions, loaded); global != "" {
+			checked[i] = results[i]
+			checked[i].Detail += fmt.Sprintf(" (Lean checked the projection, but %s is computed at load from an operation's NaN, and which NaN is the implementation's: Lean's is one)", modules.DemangleText(global))
+			continue
 		}
 		operation := projectionRequiresTotality(fn, functions, model)
 		if operation == "" {
@@ -51,6 +69,70 @@ func CheckProgramWithLean(model *compiler.SemanticModel, leanBinary, path, proje
 		checked[i].Detail += fmt.Sprintf(" (Lean checked the projection, but source totality for %s was not established)", operation)
 	}
 	return checked, nil
+}
+
+// nanGlobalReached names a package global that root's body, or the body of
+// a function it names, names, and that holds an operation's NaN or was
+// computed from which NaN one was (proofEnvironment); "" when there is
+// none. The walk is by name, so it errs toward naming one: a local of the
+// same spelling counts.
+func nanGlobalReached(root *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, loaded *object.Environment) string {
+	if loaded.NaNs() == nil && !loaded.AnyDerivedGlobal() {
+		return ""
+	}
+	visited := map[*ast.FunctionStatement]bool{}
+	pending := []*ast.FunctionStatement{root}
+	found := ""
+	for len(pending) > 0 && found == "" {
+		fn := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if visited[fn] || fn.Body == nil {
+			continue
+		}
+		visited[fn] = true
+		walkAST(fn.Body, func(n ast.Node) {
+			id, isIdent := n.(*ast.Identifier)
+			if !isIdent || found != "" {
+				return
+			}
+			if callee := functions[id.Value]; callee != nil {
+				pending = append(pending, callee)
+				return
+			}
+			if loaded.DerivedGlobal(id.Value) {
+				found = id.Value
+				return
+			}
+			if value, bound := loaded.Get(id.Value); bound && loaded.ScopeOf(id.Value).IsRoot() && holdsSomeNaN(value) {
+				found = id.Value
+			}
+		})
+	}
+	return found
+}
+
+// holdsSomeNaN reports whether value is an operation's NaN or an aggregate
+// that holds one.
+func holdsSomeNaN(value object.Object) bool {
+	switch v := value.(type) {
+	case object.SomeNaN:
+		return true
+	case *object.Record:
+		for _, field := range v.Fields {
+			if holdsSomeNaN(field) {
+				return true
+			}
+		}
+	case *object.Array:
+		for _, element := range v.Elements {
+			if holdsSomeNaN(element) {
+				return true
+			}
+		}
+	case *object.ADTValue:
+		return v.Value != nil && holdsSomeNaN(v.Value)
+	}
+	return false
 }
 
 // Follow the free calls in the checked source. A read inside a helper has
