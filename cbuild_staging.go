@@ -31,22 +31,30 @@ import (
 // (buildcache.Deliver), with the .dSYM bundle a macOS debug build left
 // beside it.
 func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
+	cached, _, err := compileCWithKey(stdout, stderr, stderr, tgt, drv, code, object, inputs, binary)
+	return cached, err
+}
+
+// compileCWithKey is compileC returning the buildcache artifact key backing
+// the delivered output when caching succeeded, and routing link-time notes
+// (such as non-Darwin framework notices) to linkNotes.
+func compileCWithKey(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, string, error) {
 	// The staging directory is private (os.MkdirTemp, mode 0700) and in the
 	// temporary directory, never beside the output: nothing appears in the
 	// output's directory while the C compiler runs, and nobody who can write
 	// that directory can replace what the cache is stored from.
 	stage, err := os.MkdirTemp("", "oak-build-")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	// Recorded as scratch: a signal that finds the build in its own code,
 	// between the compile and the end of the delivery, ends the process
 	// without returning from here (internal/childproc).
 	defer childproc.Scratch(stage)()
 	staged := filepath.Join(stage, stagedName(binary))
-	cached, err := compileStaged(stdout, stderr, tgt, drv, code, object, inputs, staged)
+	cached, exeKey, err := compileStaged(stdout, stderr, linkNotes, tgt, drv, code, object, inputs, staged)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := buildcache.CheckArtifact(staged); err != nil {
 		wrote := "no file"
@@ -56,7 +64,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 		case !errors.Is(err, fs.ErrNotExist):
 			wrote = "something other than a regular file"
 		}
-		return false, fmt.Errorf("the C compiler produced no output for %s (%s): it wrote %s", tgt, drv.Command(), wrote)
+		return false, "", fmt.Errorf("the C compiler produced no output for %s (%s): it wrote %s", tgt, drv.Command(), wrote)
 	}
 	// The mode a C toolchain creates its output with, before the umask: an
 	// executable's, or a plain file's for a relocatable object.
@@ -65,21 +73,39 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 		perm = 0o666
 	}
 	if err := buildcache.Deliver(staged, binary, perm); err != nil {
-		return false, err
+		return false, "", err
 	}
 	// The debug map goes beside an executable that is a file; an output
 	// written through a device has no place for one.
 	bundle := staged + ".dSYM"
 	if info, err := os.Stat(bundle); err != nil || !info.IsDir() {
-		return cached, nil
+		return cached, exeKey, nil
 	}
 	if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() {
-		return cached, nil
+		return cached, exeKey, nil
 	}
 	if err := os.RemoveAll(binary + ".dSYM"); err != nil {
+		return false, "", err
+	}
+	return cached, exeKey, os.CopyFS(binary+".dSYM", os.DirFS(bundle))
+}
+
+// deliverCachedArtifact delivers a verified cache artifact to destination with
+// the C toolchain's output mode. When the cache artifact itself disappeared
+// concurrently, it reports (false, nil) so the caller falls through to a full
+// build; a destination failure is returned as an error.
+func deliverCachedArtifact(cached, destination string, drvObject bool) (bool, error) {
+	perm := os.FileMode(0o777)
+	if drvObject {
+		perm = 0o666
+	}
+	if err := buildcache.Deliver(cached, destination, perm); err != nil {
+		if buildcache.CheckArtifact(cached) != nil {
+			return false, nil
+		}
 		return false, err
 	}
-	return cached, os.CopyFS(binary+".dSYM", os.DirFS(bundle))
+	return true, nil
 }
 
 // stagedName is the file name the C compiler writes in the staging

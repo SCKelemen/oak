@@ -8,13 +8,18 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
@@ -207,32 +212,10 @@ func ccArgs() []string {
 	return args
 }
 
-// compileStaged turns emitted C (and an optional asm companion object) into the
-// executable at binary — or, for a freestanding target, the relocatable
-// object — through the build cache: a hit copies the cached output, a miss
-// compiles with a fixed argument list and stores the result. The driver is
-// the target's resolved C compiler (package toolchain): its path and
-// arguments, the target, and the exact flag list are part of the cache
-// identity, so the same C built for two targets never shares an entry, and
-// so is the environment the compiler reads, so a build under one SDKROOT
-// is not served under another.
-// The manifests' native inputs (`link`, `framework`; docs/spec/83-modules.md
-// section 4.6) follow the program on the command line, objects by path and
-// frameworks as `-framework Name` for Darwin targets; their contents are
-// part of the cache identity, so a rebuilt library invalidates the cached
-// executable. The C compiler's own output goes to stdout and stderr. It
-// reports whether the output came from the cache. binary is compileC's
-// staging file, never a path a user named (cbuild_staging.go).
-func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
-	work, err := os.MkdirTemp("", "oak-build-")
-	if err != nil {
-		return false, err
-	}
-	defer childproc.Scratch(work)()
-	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, stderr)
-	if err != nil {
-		return false, err
-	}
+// compileCFlags returns the full flag list passed to the C driver for one
+// build, shared by compileStaged and the front-end cache key so they cannot
+// drift apart.
+func compileCFlags(tgt target.Target, drv toolchain.Driver) []string {
 	flags := append(append([]string{}, drv.Args...), ccArgs()...)
 	flags = append(flags, cSanitizers.CompileFlags(tgt)...)
 	if cDebugInfo {
@@ -255,6 +238,38 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 			flags = append(flags, "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
 		}
 	}
+	return flags
+}
+
+// compileStaged turns emitted C (and an optional asm companion object) into the
+// executable at binary — or, for a freestanding target, the relocatable
+// object — through the build cache: a hit copies the cached output, a miss
+// compiles with a fixed argument list and stores the result. The driver is
+// the target's resolved C compiler (package toolchain): its path and
+// arguments, the target, and the exact flag list are part of the cache
+// identity, so the same C built for two targets never shares an entry, and
+// so is the environment the compiler reads, so a build under one SDKROOT
+// is not served under another.
+// The manifests' native inputs (`link`, `framework`; docs/spec/83-modules.md
+// section 4.6) follow the program on the command line, objects by path and
+// frameworks as `-framework Name` for Darwin targets; their contents are
+// part of the cache identity, so a rebuilt library invalidates the cached
+// executable. The C compiler's own output goes to stdout and stderr, while
+// linkNotes receives link-time notes such as non-Darwin framework notices. It
+// reports whether the output came from the cache and the artifact cache key
+// when a valid cache entry backs binary. binary is compileC's staging file,
+// never a path a user named (cbuild_staging.go).
+func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, string, error) {
+	work, err := os.MkdirTemp("", "oak-build-")
+	if err != nil {
+		return false, "", err
+	}
+	defer childproc.Scratch(work)()
+	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, linkNotes)
+	if err != nil {
+		return false, "", err
+	}
+	flags := compileCFlags(tgt, drv)
 	enterCCompile()
 	key := ""
 	// On macOS the debug map is a .dSYM bundle beside the executable,
@@ -273,19 +288,19 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 		key = buildcache.Key("oak-exe-v3", tgt.String(), code, string(object), identity, strings.Join(flags, " "), linkIdentity, toolchain.EnvironmentIdentity(drv.Kind, os.Environ()))
 		if cached, ok := buildcache.Lookup(key); ok {
 			if err := buildcache.Copy(cached, binary); err == nil {
-				return true, nil
+				return true, key, nil
 			}
 		}
 	}
 	cPath := filepath.Join(work, "program.c")
 	if err := os.WriteFile(cPath, []byte(code), 0o600); err != nil {
-		return false, err
+		return false, "", err
 	}
 	ccArgs := append(append([]string{}, flags...), "-o", binary, cPath)
 	if object != nil {
 		objPath := filepath.Join(work, "asm.o")
 		if err := os.WriteFile(objPath, object, 0o600); err != nil {
-			return false, err
+			return false, "", err
 		}
 		if drv.Object {
 			// A freestanding module with a companion object: the C compiles
@@ -298,18 +313,20 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 			compile := exec.Command(drv.Path, compileArgs...)
 			compile.Stdout, compile.Stderr = stdout, stderr
 			if err := childproc.Run(compile); err != nil {
-				return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
+				return false, "", fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
 			merge.Stdout, merge.Stderr = stdout, stderr
 			if err := childproc.Run(merge); err != nil {
-				return false, fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
+				return false, "", fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
 			}
 			if key != "" {
-				_ = buildcache.Store(key, binary)
+				if err := buildcache.Store(key, binary); err != nil {
+					key = ""
+				}
 			}
-			return false, nil
+			return false, key, nil
 		}
 		ccArgs = append(ccArgs, objPath)
 	}
@@ -329,16 +346,18 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 		build.Stderr = stderr
 	}
 	if err := childproc.Run(build); err != nil {
-		return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
+		return false, "", fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 	}
 	if tgt.WASI() && !drv.Object && strings.Contains(wasiStderr.String(), "function signature mismatch") {
-		return false, fmt.Errorf("WASI link for %s reported a function signature mismatch; update the c.extern signature to match wasi-libc", tgt)
+		return false, "", fmt.Errorf("WASI link for %s reported a function signature mismatch; update the c.extern signature to match wasi-libc", tgt)
 	}
 	if key != "" {
 		// A failed store is a miss next time, never a failed build.
-		_ = buildcache.Store(key, binary)
+		if err := buildcache.Store(key, binary); err != nil {
+			key = ""
+		}
 	}
-	return false, nil
+	return false, key, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -412,4 +431,406 @@ func executableName(dir string) (string, error) {
 		return "", fmt.Errorf("%q is not a package name; build with --output instead", name)
 	}
 	return name, nil
+}
+
+// frontendCacheHits and frontendCompiles record fast-path hits versus full
+// front-end invocations in `oak build` and `oak run`, used by tests to assert
+// deterministically that warm builds skip the front end.
+var (
+	frontendCacheHits atomic.Int64
+	frontendCompiles  atomic.Int64
+)
+
+// frontendTrackedEnvNames lists the Oak environment variables that influence
+// front-end loading, asm verification, or C driver resolution on the cached
+// C-link build path. Every variable is recorded by presence and value so an
+// unset variable is distinct from an empty one.
+var frontendTrackedEnvNames = []string{
+	"OAKARCH",
+	"OAKCPU",
+	"OAKMODCACHE",
+	"OAKOPT",
+	"OAKOS",
+	"OAK_CC",
+	"OAK_CC_ENV",
+	"OAK_CFLAGS",
+	"OAK_SYSROOT",
+	"OAK_VERIFY_BUDGET",
+	"OAK_VERIFY_OFF",
+	"OAK_VERIFY_ONLY",
+}
+
+// frontendCacheBlockedByEnv reports whether any diagnostic/trace or fresh
+// verification switch is set in the environment, bypassing the front-end cache
+// so requested trace output or fresh verification is never suppressed.
+func frontendCacheBlockedByEnv() bool {
+	if os.Getenv("OAK_OPT_REPORT") != "" || os.Getenv("OAK_VERIFY_CACHE") == "0" {
+		return true
+	}
+	for _, name := range []string{
+		"OAK_VERIFY_TRACE",
+		"OAK_VERIFY_TRACE_TRAPS",
+		"OAK_CHECK_TRACE",
+		"OAK_VERIFY_OBLIGATION_DUMP",
+		"OAK_VERIFY_CONJUNCT_DUMP",
+		"OAK_VERIFY_CULPRIT_DUMP",
+		"OAK_VERIFY_DIAGNOSE",
+		"OAK_VERIFY_REFUTATION_TRACE",
+		"OAK_VERIFY_PREMISE_PROBE",
+	} {
+		if os.Getenv(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveCPU(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	return os.Getenv("OAKCPU")
+}
+
+// frontendBuildSpec captures every build option that affects the front-end
+// cache key for `oak build` and `oak run`.
+type frontendBuildSpec struct {
+	input        string
+	target       target.Target
+	cpu          string
+	optLevel     int
+	debug        bool
+	lines        bool
+	sanitize     toolchain.Sanitizers
+	profile      string
+	entry        string
+	asmMode      string
+	objectOutput bool
+}
+
+// frontendLookupState carries the resolved key and entry digest from lookup to
+// store so a cold build does not recompute them and detects mid-build edits.
+type frontendLookupState struct {
+	eligible    bool
+	key         string
+	isDir       bool
+	entryDigest string
+	spec        frontendBuildSpec
+	drv         toolchain.Driver
+}
+
+// frontendHit is a verified front-end cache hit ready to deliver.
+type frontendHit struct {
+	binary        string
+	defaultOutput string
+	stderr        string
+	drvObject     bool
+}
+
+func formatEnvForKey(entries []buildcache.FrontendEnv) string {
+	var b strings.Builder
+	for _, e := range entries {
+		b.WriteString(e.Name)
+		if e.Set {
+			b.WriteByte('=')
+			b.WriteString(strconv.Quote(e.Value))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func frontendCacheKey(spec frontendBuildSpec, drv toolchain.Driver) (key string, isDir bool, entryDigest string, err error) {
+	exeDigest, err := buildcache.CachedExecutableDigest()
+	if err != nil {
+		return "", false, "", err
+	}
+	ccIdentity, err := buildcache.CompilerIdentity(drv.Path)
+	if err != nil {
+		return "", false, "", err
+	}
+	absInput, err := filepath.Abs(spec.input)
+	if err != nil {
+		return "", false, "", err
+	}
+	realInput, err := filepath.EvalSymlinks(absInput)
+	if err != nil {
+		return "", false, "", err
+	}
+	info, err := os.Stat(absInput)
+	if err != nil {
+		return "", false, "", err
+	}
+	kind := "file"
+	if info.IsDir() {
+		kind = "dir"
+		isDir = true
+	} else if info.Mode().IsRegular() {
+		entryDigest, err = buildcache.FileDigest(absInput)
+		if err != nil {
+			return "", false, "", err
+		}
+	} else {
+		return "", false, "", errors.New("input is neither a regular file nor a directory")
+	}
+	compileFlags := compileCFlags(spec.target, drv)
+	oakEnv := buildcache.CaptureEnv(frontendTrackedEnvNames)
+	measuredEnv := buildcache.CaptureEnvPrefix("OAK_MEASURED_")
+	ccEnv := toolchain.EnvironmentIdentity(drv.Kind, os.Environ())
+
+	key = buildcache.Key(
+		"oak-frontend-v1",
+		exeDigest,
+		spec.target.String(),
+		spec.cpu,
+		strconv.Itoa(spec.optLevel),
+		strconv.FormatBool(spec.debug),
+		strconv.FormatBool(spec.lines),
+		spec.sanitize.String(),
+		spec.profile,
+		spec.entry,
+		spec.asmMode,
+		strconv.FormatBool(spec.objectOutput),
+		strconv.FormatBool(toolchain.AcceptsLockedAtomics(nil)),
+		ccIdentity,
+		drv.Kind,
+		drv.Command(),
+		strconv.FormatBool(drv.Static),
+		strconv.FormatBool(drv.Object),
+		strings.Join(compileFlags, "\x00"),
+		ccEnv,
+		formatEnvForKey(oakEnv),
+		formatEnvForKey(measuredEnv),
+		kind,
+		absInput,
+		realInput,
+		entryDigest,
+	)
+	return key, isDir, entryDigest, nil
+}
+
+func verifyFrontendCachedModule(cm buildcache.FrontendCachedModule) bool {
+	if cm.Dir == "" || cm.TreeHash == "" {
+		return false
+	}
+	recordPath := filepath.Join(cm.Dir, modules.RecordFile)
+	if cm.RecordDigest != "" || cm.PinnedDigest != "" {
+		digest, err := buildcache.FileDigest(recordPath)
+		if err != nil || digest != cm.RecordDigest {
+			return false
+		}
+		if state, _ := modules.VerifyCachedEntry(cm.Dir, cm.PinnedDigest); state != "ok" {
+			return false
+		}
+		tree, err := modules.TreeHash(cm.Dir)
+		return err == nil && tree == cm.TreeHash
+	}
+	if _, err := os.Lstat(recordPath); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	tree, err := modules.TreeHash(cm.Dir)
+	return err == nil && tree == cm.TreeHash
+}
+
+// lookupFrontendBuild attempts to satisfy a build from the front-end cache.
+// Any error or mismatch fails closed to a miss and returns state for storing
+// after the full compilation succeeds.
+func lookupFrontendBuild(spec frontendBuildSpec) (frontendHit, frontendLookupState, bool) {
+	if frontendCacheBlockedByEnv() || (spec.debug && spec.target.OS == target.OSDarwin) {
+		return frontendHit{}, frontendLookupState{}, false
+	}
+	if _, err := buildcache.Dir(); err != nil {
+		return frontendHit{}, frontendLookupState{}, false
+	}
+	drv, err := toolchain.Resolve(spec.target, toolchain.Options{CPU: spec.cpu}, nil, nil)
+	if err != nil {
+		return frontendHit{}, frontendLookupState{}, false
+	}
+	if spec.objectOutput {
+		drv.Object = true
+	}
+	key, isDir, entryDigest, err := frontendCacheKey(spec, drv)
+	if err != nil {
+		return frontendHit{}, frontendLookupState{}, false
+	}
+	state := frontendLookupState{
+		eligible:    true,
+		key:         key,
+		isDir:       isDir,
+		entryDigest: entryDigest,
+		spec:        spec,
+		drv:         drv,
+	}
+	manifest, ok := buildcache.LookupFrontend(key)
+	if !ok {
+		return frontendHit{}, state, false
+	}
+	// When diagnostics or relative #line directives depend on the raw CLI path
+	// spelling, require the exact same spelling on a hit.
+	if (manifest.Stderr != "" || (spec.lines && !spec.debug)) && manifest.InputSpelling != spec.input {
+		return frontendHit{}, state, false
+	}
+	binary, ok := buildcache.VerifyFrontend(manifest, frontendTrackedEnvNames, "OAK_MEASURED_", verifyFrontendCachedModule)
+	if !ok {
+		return frontendHit{}, state, false
+	}
+	return frontendHit{
+		binary:        binary,
+		defaultOutput: manifest.DefaultOutput,
+		stderr:        manifest.Stderr,
+		drvObject:     drv.Object,
+	}, state, true
+}
+
+// prepareFrontendManifest snapshots all files, directories, absent manifest
+// paths, cached modules, and environment variables observed by a compilation.
+// Called before invoking the C compiler to minimize any TOCTOU window.
+func prepareFrontendManifest(state frontendLookupState, inputs compiler.BuildInputs, defaultOutput string) (*buildcache.FrontendManifest, bool) {
+	if !state.eligible {
+		return nil, false
+	}
+	resolvedLinks, err := compiler.ResolveSDKLinks(inputs.Links, state.spec.target)
+	if err != nil {
+		return nil, false
+	}
+	fileSet := map[string]bool{}
+	for _, f := range inputs.Files {
+		if f != "" {
+			if abs, err := filepath.Abs(f); err == nil {
+				fileSet[abs] = true
+			}
+		}
+	}
+	for _, link := range resolvedLinks {
+		if link.Kind == "object" && link.Path != "" {
+			if abs, err := filepath.Abs(link.Path); err == nil {
+				fileSet[abs] = true
+			}
+		}
+	}
+	if len(fileSet) == 0 {
+		return nil, false
+	}
+	filePaths := make([]string, 0, len(fileSet))
+	for path := range fileSet {
+		filePaths = append(filePaths, path)
+	}
+	sort.Strings(filePaths)
+	fileInputs := make([]buildcache.FrontendInput, 0, len(filePaths))
+	for _, path := range filePaths {
+		digest, err := buildcache.FileDigest(path)
+		if err != nil {
+			return nil, false
+		}
+		realPath, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, false
+		}
+		fileInputs = append(fileInputs, buildcache.FrontendInput{
+			Path:     path,
+			RealPath: realPath,
+			SHA256:   digest,
+		})
+	}
+	// For single-file builds, confirm the input file did not change between
+	// lookupFrontendBuild and BuildInputs.
+	if !state.isDir {
+		absInput, err := filepath.Abs(state.spec.input)
+		if err != nil {
+			return nil, false
+		}
+		matched := false
+		for _, in := range fileInputs {
+			if in.Path == absInput && in.SHA256 == state.entryDigest {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil, false
+		}
+	}
+	dirInputs := make([]buildcache.FrontendDir, 0, len(inputs.Dirs))
+	for _, d := range inputs.Dirs {
+		realPath, err := filepath.EvalSymlinks(d.Path)
+		if err != nil {
+			return nil, false
+		}
+		files, err := buildcache.ListSourceDir(d.Path, d.IncludeAsm, d.IncludeTests)
+		if err != nil {
+			return nil, false
+		}
+		dirInputs = append(dirInputs, buildcache.FrontendDir{
+			Path:         d.Path,
+			RealPath:     realPath,
+			IncludeAsm:   d.IncludeAsm,
+			IncludeTests: d.IncludeTests,
+			Files:        files,
+		})
+	}
+	cachedMods := make([]buildcache.FrontendCachedModule, 0, len(inputs.CachedModules))
+	for _, cm := range inputs.CachedModules {
+		treeHash, err := modules.TreeHash(cm.Dir)
+		if err != nil {
+			return nil, false
+		}
+		recordPath := filepath.Join(cm.Dir, modules.RecordFile)
+		if recDigest, err := buildcache.FileDigest(recordPath); err == nil {
+			cachedMods = append(cachedMods, buildcache.FrontendCachedModule{
+				Dir:          cm.Dir,
+				PinnedDigest: cm.PinnedDigest,
+				TreeHash:     treeHash,
+				RecordDigest: recDigest,
+			})
+		} else if errors.Is(err, fs.ErrNotExist) && cm.PinnedDigest == "" {
+			cachedMods = append(cachedMods, buildcache.FrontendCachedModule{
+				Dir:      cm.Dir,
+				TreeHash: treeHash,
+			})
+		} else {
+			return nil, false
+		}
+	}
+	return &buildcache.FrontendManifest{
+		Version:       buildcache.FrontendManifestVersion,
+		Key:           state.key,
+		DefaultOutput: defaultOutput,
+		InputSpelling: state.spec.input,
+		Inputs:        fileInputs,
+		Dirs:          dirInputs,
+		AbsentFiles:   append([]string(nil), inputs.AbsentFiles...),
+		NoSourceDirs:  append([]string(nil), inputs.NoSourceDirs...),
+		CachedModules: cachedMods,
+		Env:           buildcache.CaptureEnv(frontendTrackedEnvNames),
+		MeasuredEnv:   buildcache.CaptureEnvPrefix("OAK_MEASURED_"),
+	}, true
+}
+
+// defaultOutputName computes the default output filename `oak build` chooses
+// when --output is absent, using the already-parsed module metadata instead of
+// re-parsing the package directory.
+func defaultOutputName(dir string, tgt target.Target, rootPackage, rootModule string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	output := strings.TrimSuffix(filepath.Base(abs), ".oak")
+	if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+		name := modules.LastSegment(rootPackage)
+		if (name == "main" || name == "") && rootModule != "" {
+			name = modules.LastSegment(rootModule)
+		}
+		if name == "" || name == "main" {
+			name = filepath.Base(abs)
+		}
+		if modules.ValidPackageName(name) {
+			output = name
+		}
+	}
+	if tgt.Freestanding() {
+		output += ".o"
+	} else if tgt.WASI() {
+		output += ".wasm"
+	}
+	return output
 }
