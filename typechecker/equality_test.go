@@ -68,7 +68,7 @@ halt: (): never {
 		// What is accepted without a rule behind it, as it was before the
 		// operands were checked at all (section 14.1, "not settled").
 		{"function values", "f: (i32) -> i32 = inc\n  g: (i32) -> i32 = inc\n  ok: Bool = f == g && !(f != g)", ""},
-		{"register handles", "ok: Bool = arm64.mmio_unsafe_rw_u32(u64(4096)) == arm64.mmio_unsafe_rw_u32(u64(4096))", ""},
+		{"register handles", "ok: Bool = false\n  unsafe { ok = arm64.mmio_unsafe_rw_u32(u64(4096)) == arm64.mmio_unsafe_rw_u32(u64(4096)) }", ""},
 
 		// What it refuses, each with the reason the diagnostic gives.
 		{"generic sum instance", "x: Opt[i32] = .Some(1)\n  y: Opt[i32] = .Some(1)\n  ok: Bool = x == y", "Opt[i32] is a generic instantiation"},
