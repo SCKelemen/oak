@@ -11089,13 +11089,25 @@ rule does not prove is decided afterwards under exactly the budget it
 would have had without the rule, and one it does prove costs the proof
 its terms and no diagram: no proof that fit its allowance before is
 pushed out of it by the rule's failures, and the diagrams a proof builds
-grow by at most the meter, an eighth of its allowance. (Charged to the
-proof as an ordinary shortcut, the attempts that did not decide — about
-half of two hundred in the standard library's string functions — would
-each have cost the proof a quarter of an implication, and builds of two
-string programs ran one to two percent longer.) No other budget changed,
-and the search's policy did not: the candidates, their order, and the
-rule that only a proven body is selected are as they were.
+grow by at most the meter, an eighth of its allowance. No other budget
+changed, and the search's policy did not: the candidates, their order,
+and the rule that only a proven body is selected are as they were.
+
+The rule is tried on small sides only — the two sides together within
+400 term nodes, the bound of the premise-free shortcut (`smallSides`).
+The bound is measured on the standard library's string functions
+(`examples/stdlib_strings.oak`, 43 native bodies). Tried on every
+implication with a read, about two hundred attempts were made and half
+ran to their bound undecided: charged to the proof as ordinary shortcuts
+the build ran one to two percent longer, and charged to the meter, where
+a failing proof no longer ends sooner for them, five to seven. In a
+sample of those attempts nearly all that proved had sides within the
+bound (31 of 33), and nearly all that ran out undecided had sides past a
+thousand nodes (38 of 40). Under the bound the same build makes 107 attempts, 58 of which
+prove and 8 of which do not decide, and paired builds of two string
+programs — the compiler before and after, started together — differ by
+−0.6 to +1.9 percent, inside what the machine's load moves them; their
+verdicts are the same body for body.
 
 `page_probe` is proven with it in its lowest-priced form — strength
 reduction, guard elision, hoisting, rotation, fusion, scheduling — on the
