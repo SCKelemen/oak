@@ -119,7 +119,8 @@ func TestE2ENativeRecordLoopStoresProven(t *testing.T) {
 		t.Fatalf("native: exit = (%d, abnormal=%v), want 42\n%s", code, abnormal, joined)
 	}
 	for _, want := range []string{
-		"asm unit clear_pages: proven equal to its Oak body at the bit level",
+		"asm unit clear_pages: proven equal to its Oak body",
+		"and the span memory it writes (s.pages)",
 		"asm unit alloc: proven equal to its Oak body at the bit level",
 		"the package state it writes (st) and the span memory it writes (s.entry_count, s.free_count, s.high_water)",
 		"asm unit walk: proven equal to its Oak body at the bit level",

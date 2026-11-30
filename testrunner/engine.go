@@ -156,6 +156,8 @@ type Artifact struct {
 	// Row names the failing row of a table target; empty for other kinds.
 	Row   string `json:"row,omitempty"`
 	Input []byte `json:"input"` // JSON base64, including arbitrary invalid UTF-8.
+	// A selected table can raise native capacity above the generation limit.
+	HarnessMaxBytes int `json:"harness_max_bytes,omitempty"`
 }
 
 // tableRow is one input of a table target: the bytes of one file under
@@ -265,7 +267,19 @@ func readArtifact(path string, max int) (Artifact, error) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return a, fmt.Errorf("trailing data in %s", path)
 	}
-	if a.TimeoutNanos <= 0 || a.Version != 1 || a.Engine != engineVersion || !cIdentifier.MatchString(a.Test) || testKind(a.Test) == "" || a.Kind != testKind(a.Test) || len(a.Input) > a.MaxBytes || len(a.Input) > max || a.MaxBytes < 0 || a.MaxBytes > 1<<20 || len(a.Build) != 64 || a.Signature == "" {
+	if a.HarnessMaxBytes != 0 && (a.HarnessMaxBytes <= a.MaxBytes || a.HarnessMaxBytes > 1<<20) {
+		return a, fmt.Errorf("invalid harness input limit in %s", path)
+	}
+	inputLimit := a.MaxBytes
+	if a.Kind == "table" && a.Row != "" {
+		// Older table artifacts record only the generation limit. The caller
+		// still bounds the read and exact replay checks the original build.
+		inputLimit = a.HarnessMaxBytes
+		if inputLimit == 0 {
+			inputLimit = max
+		}
+	}
+	if a.TimeoutNanos <= 0 || a.Version != 1 || a.Engine != engineVersion || !cIdentifier.MatchString(a.Test) || testKind(a.Test) == "" || a.Kind != testKind(a.Test) || len(a.Input) > inputLimit || len(a.Input) > max || a.MaxBytes < 0 || a.MaxBytes > 1<<20 || len(a.Build) != 64 || a.Signature == "" {
 		return a, fmt.Errorf("invalid or unsupported replay artifact %s", path)
 	}
 	if _, err := hex.DecodeString(a.Build); err != nil {

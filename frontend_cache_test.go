@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/buildcache"
+	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/target"
 )
 
 func requireCC(t *testing.T) {
@@ -122,6 +126,67 @@ main: (): i32 {
 			}
 			if out != tc.wantOut {
 				t.Fatalf("warm oak run stdout = %q, want %q", out, tc.wantOut)
+			}
+		})
+	}
+}
+
+// Make an edit at a deterministic point between parsing and cache storage.
+// The resulting binary and manifest must both describe the original package.
+func TestFrontendCacheEditDuringBuild(t *testing.T) {
+	requireCC(t)
+	const dep = "package calc\n\npub value: (): i32 = 42\n"
+	for _, edit := range []struct{ name, path, text string }{
+		{"imported source", "calc/value.oak", strings.Replace(dep, "42", "43", 1)},
+		{"module manifest", "oak.mod", "module example.com/app\n\n"},
+		{"new package source", "calc/extra.oak", "package calc\n"},
+		{"new assembly unit", "extra.arm64.oakasm", ""},
+	} {
+		t.Run(edit.name, func(t *testing.T) {
+			t.Setenv("OAKCACHE", t.TempDir())
+			files := map[string]string{
+				"oak.mod":        "module example.com/app\n",
+				"main.oak":       "package main\nimport(\"example.com/app/calc\")\nmain: (): i32 = calc.value()\n",
+				"calc/value.oak": dep,
+			}
+			dir := writeTree(t, files)
+			path := filepath.Join(dir, edit.path)
+			spec := frontendBuildSpec{input: dir, target: target.Host(), asmMode: "c", optLevel: cOptLevel}
+			_, state, _ := lookupFrontendBuild(spec)
+			comp := compiler.New().WithPackageDir(dir).WithEntryReachable().WithSyntaxRewrite(func(*compiler.SyntaxTree) error {
+				return os.WriteFile(path, []byte(edit.text), 0o644)
+			})
+			out, err := emitFor(comp, spec.asmMode, spec.target, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, ok := prepareFrontendManifest(state, out.Inputs, "app")
+			if !ok {
+				t.Fatal("missing manifest for emitted package")
+			}
+			bin := filepath.Join(t.TempDir(), "app")
+			var log bytes.Buffer
+			_, manifest.ExeKey, err = compileCWithKey(&log, &log, &log, spec.target, state.drv, out.C, out.Object, out.Inputs.Links, bin)
+			if err != nil {
+				t.Fatalf("compile: %v\n%s", err, log.String())
+			}
+			wantProgram(t, bin, "emitted program")
+			if err := buildcache.StoreFrontend(*manifest); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, hit := lookupFrontendBuild(spec); hit {
+				t.Fatal("cache reused the old executable for the edited package")
+			}
+			if original, existed := files[edit.path]; existed {
+				err = os.WriteFile(path, []byte(original), 0o644)
+			} else {
+				err = os.Remove(path)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, hit := lookupFrontendBuild(spec); !hit {
+				t.Fatal("restoring the exact compiled inputs did not recover the cache hit")
 			}
 		})
 	}

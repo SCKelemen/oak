@@ -192,7 +192,7 @@ paused: (l: Layout, mem: [*]u32): Bool = mem[l.state_at + STATE_PAUSED] != u32(0
 
 // A quantum counts explicit BDD stack transitions, not completed terms.
 // The bounded bit-vector scaffold is reconstructed from its result tape.
-work_tick: (state_at: u32, mem: [*]u32): Bool {
+charge_quantum: (state_at: u32, mem: [*]u32): Bool {
   available: Bool = true
   mem[state_at + STATE_SCHEDULED] != u32(0) ? {
     fuel: u32 = mem[state_at + STATE_FUEL]
@@ -201,12 +201,21 @@ work_tick: (state_at: u32, mem: [*]u32): Bool {
       mem[state_at + STATE_PAUSED] = u32(1)
     }
   } | { }
+  available
+}
+
+work_tick_polled: (state_at: u32, mem: [*]u32): Bool {
+  available: Bool = charge_quantum(state_at, mem)
   cancel_tick() ? {
     available = false
     mem[state_at + STATE_PAUSED] = u32(1)
   } | { }
   available
 }
+
+// A disabled, clear cancellation flag makes cancel_tick an identity step.
+work_tick: (state_at: u32, mem: [*]u32): Bool =
+  (stream_cancel_enabled || stream_cancelled) ? { work_tick_polled(state_at, mem) } | { charge_quantum(state_at, mem) }
 
 // Dispatch through a per-term transcript. Completed calls replay without
 // touching the node/cache/stack state; the first unfinished call resumes.
@@ -452,15 +461,6 @@ cache_put: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32, r: u32): () {
   mem[e + u32(2)] = r
 }
 
-// deliver hands a finished result to the frame below the popped one: into
-// its low result while it waits on the low cofactor, its high result after.
-deliver: (l: Layout, mem: [*]u32, sp: u32, r: u32): () {
-  sp > u32(0) ? {
-    p: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
-    mem[p + u32(3)] == u32(1) ? { mem[p + u32(7)] = r } | { mem[p + u32(8)] = r }
-  } | { }
-}
-
 push_frame: (l: Layout, mem: [*]u32, sp: u32, op: u32, x: u32, y: u32): () {
   f: u32 = l.stack_at + sp * FRAME_WORDS
   mem[f] = op
@@ -471,8 +471,10 @@ push_frame: (l: Layout, mem: [*]u32, sp: u32, op: u32, x: u32, y: u32): () {
 
 // apply is Shannon expansion on the lower variable of the two operands,
 // memoized in the cache, run with an explicit stack. A frame is (op, x, y,
-// phase, v, xh, yh, low result, high result): phase 0 has not looked at its
-// operands, phase 1 waits on the low cofactor, phase 2 on the high one.
+// phase, v, xh, yh, low result). A returning child leaves its value in
+// result, which STATE_RESULT also preserves across a pause. Phase 1 saves
+// the low result before starting the high child. Phase 2 consumes the high
+// result directly.
 apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 = mem[l.state_at + STATE_MODE] == u32(1) ? { cnf_apply(l, mem, op, x0, y0) } | { mem[l.state_at + STATE_SCHEDULED] != u32(0) ? { scheduled_op(l, mem, op, x0, y0, u32(0)) } | { bdd_apply(l, mem, op, x0, y0) } }
 
 bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
@@ -499,7 +501,6 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
         t != NONE ? {
           sp = sp - u32(1)
           result = t
-          deliver(l, mem, sp, t)
         } | {
           cx: u32 = x > y ? { y } | { x }
           cy: u32 = x > y ? { x } | { y }
@@ -507,7 +508,6 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
           cached != NONE ? {
             sp = sp - u32(1)
             result = cached
-            deliver(l, mem, sp, cached)
           } | {
             // Cofactors of an edge are the node's, complemented when the
             // edge is (Oak.BddComplement.cofactor_complement).
@@ -538,6 +538,7 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
         }
       } | {
         phase == u32(1) ? {
+          mem[f + u32(7)] = result
           mem[f + u32(3)] = u32(2)
           sp >= l.stack_cap ? {
             mem[l.state_at + STATE_EXCEEDED] = u32(1)
@@ -546,11 +547,10 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
             sp = sp + u32(1)
           }
         } | {
-          r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], mem[f + u32(8)])
+          r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], result)
           cache_put(l, mem, op, x, y, r)
           sp = sp - u32(1)
           result = r
-          deliver(l, mem, sp, r)
         }
       }
     }

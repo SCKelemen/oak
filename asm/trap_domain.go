@@ -341,6 +341,8 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	source := prepareLowering(fn, sig, nil)
 	source.expandCallApplications = len(exec.appliedCallees) == 0
 	source.allowedApplications = exec.appliedCallees
+	source.abstractAllPureCalls = exec.abstractAllPureCalls
+	source.pureMemo = exec.pureMemo
 	source.trapDomainTracked = true
 	source.resultChunk = exec.resultChunk
 	if exec.notes != nil {

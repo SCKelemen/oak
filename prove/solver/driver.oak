@@ -23,19 +23,12 @@ stream_cancelled: Bool = false
 stream_cancel_ticks: u32 = 0
 STATUS_CANCELLED: u32 = 9
 
-cancel_byte_set: (bytes: []u8, got: c.Int64): Bool = got == c.Int64(1) && bytes[u32(0)] != u8(0)
-
 cancel_poll: (): Bool {
   (stream_cancel_enabled && !stream_cancelled) ? {
-    raw: c.Ptr = malloc(c.Size(1))
-    raw != c.null() ? {
-      got: c.Int64 = c_pread(c.Int(3), raw, c.Size(1), c.Int64(i64(stream_cancel_index)))
-      unsafe {
-        cancel_byte: Buffer[u8] = c.own[u8](raw, u32(1))
-        stream_cancelled = cancel_byte_set(view(&cancel_byte), got)
-        free(c.disown(cancel_byte))
-      }
-    } | { }
+    cancel_byte: [1]u8
+    dst: [*]u8 = span(&cancel_byte)
+    got: c.Int64 = c_pread(c.Int(3), c.span_mut_of(dst), c.Int64(i64(stream_cancel_index)))
+    stream_cancelled = got == c.Int64(1) && dst[u32(0)] != u8(0)
   } | { }
   stream_cancelled
 }
@@ -714,15 +707,21 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
     } | { }
     i = i + u32(1)
   }
+  status: u32 = eval_terms_bounded(lw, w, b, nterms, WITNESS_QUANT_STEP_BUDGET + u32(2))
   fails: Bool = true
-  eval_terms(lw, w, b, nterms) ? {
+  status >= u32(2) ? {
     fails = (term_value(lw, w, claim) & u64(1)) != u64(1)
     r: u32 = 0
     while r < ntraps {
       fails = fails || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
       r = r + u32(1)
     }
-  } | { }
+  } | {
+    // On quantifier step-budget exhaustion (status == 0), a bit-exact problem
+    // with no uninterpreted KIND_FLOAT terms keeps the BDD's counterexample;
+    // any problem with uninterpreted operations fails closed (unconfirmed).
+    status == u32(0) ? { fails = !problem_has_float(lw, w, b, nterms) } | { }
+  }
   fails
 }
 

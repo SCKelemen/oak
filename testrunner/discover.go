@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -192,8 +193,8 @@ func Load(dir string) (Package, error) {
 	return pkg, nil
 }
 
-// Discover treats each directory as a bootstrap package. Only *_test.oak files
-// register tests; all sibling .oak files supply production code and helpers.
+// Discover loads each selected package once. A *_test.oak path selects
+// declarations from that file while all siblings still supply code and generators.
 // Recursive discovery excludes hidden directories, vendor and testdata. A
 // package is returned when its test files register a test or declare a
 // theorem.
@@ -201,7 +202,8 @@ func Discover(paths []string) ([]Package, error) {
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
-	dirs := map[string]bool{}
+	// A nil selection runs the entire directory and takes precedence over files.
+	dirs := map[string]map[string]bool{}
 	for _, path := range paths {
 		recursive := path == "..." || strings.HasSuffix(path, string(filepath.Separator)+"...")
 		if recursive {
@@ -218,7 +220,11 @@ func Discover(paths []string) ([]Package, error) {
 						return filepath.SkipDir
 					}
 				} else if strings.HasSuffix(d.Name(), "_test.oak") {
-					dirs[filepath.Dir(p)] = true
+					dir, err := filepath.Abs(filepath.Dir(p))
+					if err != nil {
+						return err
+					}
+					dirs[dir] = nil
 				}
 				return nil
 			})
@@ -230,22 +236,30 @@ func Discover(paths []string) ([]Package, error) {
 			if err != nil {
 				return nil, err
 			}
-			if !info.IsDir() {
-				return nil, fmt.Errorf("oak test expects a directory or ./..., got %s", path)
+			abs, err := filepath.Abs(path)
+			if err != nil {
+				return nil, err
 			}
-			dirs[path] = true
+			if info.IsDir() {
+				dirs[abs] = nil
+				continue
+			}
+			dir, name := filepath.Dir(abs), filepath.Base(abs)
+			if !info.Mode().IsRegular() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, "_test.oak") {
+				return nil, fmt.Errorf("oak test expects a *_test.oak file, directory, or ./... pattern, got %s", path)
+			}
+			files, exists := dirs[dir]
+			if !exists {
+				files = map[string]bool{}
+				dirs[dir] = files
+			}
+			if files != nil {
+				files[name] = true
+			}
 		}
 	}
-	canonical := map[string]bool{}
+	names := make([]string, 0, len(dirs))
 	for dir := range dirs {
-		abs, err := filepath.Abs(dir)
-		if err != nil {
-			return nil, err
-		}
-		canonical[abs] = true
-	}
-	names := make([]string, 0, len(canonical))
-	for dir := range canonical {
 		names = append(names, dir)
 	}
 	sort.Strings(names)
@@ -326,6 +340,12 @@ func Discover(paths []string) ([]Package, error) {
 			if test.Generator != "" {
 				pkg.Registry = append(pkg.Registry, Test{Name: test.Generator, Kind: "generator"})
 			}
+		}
+		// Keep target IDs in the native dispatch table stable across selections.
+		if files := dirs[dir]; files != nil {
+			excluded := func(test Test) bool { return !files[test.File] }
+			pkg.Tests = slices.DeleteFunc(pkg.Tests, excluded)
+			pkg.Theorems = slices.DeleteFunc(pkg.Theorems, excluded)
 		}
 		if len(pkg.Tests) != 0 || len(pkg.Theorems) != 0 {
 			packages = append(packages, pkg)
