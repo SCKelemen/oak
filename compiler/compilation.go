@@ -177,6 +177,12 @@ type Compilation struct {
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
 	// for a check that generates nothing.
 	codegenChecks bool
+	// checkerObserver is handed each type checker the check stage makes,
+	// before it checks anything. A rejection returns diagnostics and no
+	// checker, so this is how a test reads what the checker recorded for a
+	// program that was rejected (compiler/diagnostic_hygiene_test.go). No
+	// command sets it.
+	checkerObserver func(*typechecker.TypeChecker)
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -671,6 +677,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
 			tc.SetElisionAudit(comp.options.ElisionAudit)
+			if comp.checkerObserver != nil {
+				comp.checkerObserver(tc)
+			}
 			// The compiled lanes' restrictions on value types apply to a
 			// compilation held to what the code generator lowers, and to no
 			// other (compiler/value_types.go).

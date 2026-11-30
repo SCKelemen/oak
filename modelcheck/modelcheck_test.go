@@ -237,3 +237,20 @@ func TestScalarGlobalPublication(t *testing.T) {
 		t.Fatalf("relaxed: %d executions: %v", report.Executions, report.Failure)
 	}
 }
+
+// Every scalar a package global can hold is a plain location: a u128
+// global races like a u32 one. The state cache (states.go) depends on
+// this, since a write nothing records would be state no fingerprint holds.
+const wideGlobal = `total: u128 = u128(0)
+
+bump: (): () { total = total + u128(1) }
+
+main: (): i32 = 0
+`
+
+func TestWideScalarGlobalRaces(t *testing.T) {
+	report := explore(t, wideGlobal, Options{Threads: []string{"bump", "bump"}})
+	if report.Failure == nil || report.Failure.Kind != "data race" {
+		t.Fatalf("got %d executions: %v", report.Executions, report.Failure)
+	}
+}

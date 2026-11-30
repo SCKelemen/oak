@@ -11,23 +11,39 @@ import (
 const aarch64MmioSource = `
 package main
 
-fn mmio_load8(addr: u64) -> u8
-  arm64.mmio_read_rw_u8(arm64.mmio_unsafe_rw_u8(addr))
-fn mmio_load16(addr: u64) -> u16
-  arm64.mmio_read_rw_u16(arm64.mmio_unsafe_rw_u16(addr))
-fn mmio_load32(addr: u64) -> u32
-  arm64.mmio_read_rw_u32(arm64.mmio_unsafe_rw_u32(addr))
-fn mmio_load64(addr: u64) -> u64
-  arm64.mmio_read_rw_u64(arm64.mmio_unsafe_rw_u64(addr))
+fn mmio_load8(addr: u64) -> u8 {
+  value: u8 = 0
+  unsafe { value = arm64.mmio_read_rw_u8(arm64.mmio_unsafe_rw_u8(addr)) }
+  value
+}
+fn mmio_load16(addr: u64) -> u16 {
+  value: u16 = 0
+  unsafe { value = arm64.mmio_read_rw_u16(arm64.mmio_unsafe_rw_u16(addr)) }
+  value
+}
+fn mmio_load32(addr: u64) -> u32 {
+  value: u32 = 0
+  unsafe { value = arm64.mmio_read_rw_u32(arm64.mmio_unsafe_rw_u32(addr)) }
+  value
+}
+fn mmio_load64(addr: u64) -> u64 {
+  value: u64 = 0
+  unsafe { value = arm64.mmio_read_rw_u64(arm64.mmio_unsafe_rw_u64(addr)) }
+  value
+}
 
-fn mmio_store8(addr: u64, value: u8) -> ()
-  arm64.mmio_write_rw_u8(arm64.mmio_unsafe_rw_u8(addr), value)
-fn mmio_store16(addr: u64, value: u16) -> ()
-  arm64.mmio_write_rw_u16(arm64.mmio_unsafe_rw_u16(addr), value)
-fn mmio_store32(addr: u64, value: u32) -> ()
-  arm64.mmio_write_rw_u32(arm64.mmio_unsafe_rw_u32(addr), value)
-fn mmio_store64(addr: u64, value: u64) -> ()
-  arm64.mmio_write_rw_u64(arm64.mmio_unsafe_rw_u64(addr), value)
+fn mmio_store8(addr: u64, value: u8) -> () {
+  unsafe { arm64.mmio_write_rw_u8(arm64.mmio_unsafe_rw_u8(addr), value) }
+}
+fn mmio_store16(addr: u64, value: u16) -> () {
+  unsafe { arm64.mmio_write_rw_u16(arm64.mmio_unsafe_rw_u16(addr), value) }
+}
+fn mmio_store32(addr: u64, value: u32) -> () {
+  unsafe { arm64.mmio_write_rw_u32(arm64.mmio_unsafe_rw_u32(addr), value) }
+}
+fn mmio_store64(addr: u64, value: u64) -> () {
+  unsafe { arm64.mmio_write_rw_u64(arm64.mmio_unsafe_rw_u64(addr), value) }
+}
 `
 
 func compileMmioAArch64Assembly(t *testing.T) (generated, assembly string) {
@@ -100,8 +116,11 @@ func TestAArch64MmioGeneratedCFailsClosedOnHost(t *testing.T) {
 	}
 	generated := generateSourceC(t, `
 package main
-fn load(addr: u64) -> u32
-  arm64.mmio_read_rw_u32(arm64.mmio_unsafe_rw_u32(addr))
+fn load(addr: u64) -> u32 {
+  value: u32 = 0
+  unsafe { value = arm64.mmio_read_rw_u32(arm64.mmio_unsafe_rw_u32(addr)) }
+  value
+}
 `)
 	dir := t.TempDir()
 	cPath := filepath.Join(dir, "mmio.c")

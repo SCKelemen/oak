@@ -76,6 +76,15 @@ func effectConstructors() []effectConstructor {
 			}
 			return effects
 		}},
+		// The lookup the source checker uses returns what the catalog rows
+		// below build (operation_effects_test.go holds it to them).
+		{name: "LookupOperationEffect", effects: func(*testing.T) []Effect {
+			var effects []Effect
+			for _, operation := range OperationEffects() {
+				effects = append(effects, operation.Effect)
+			}
+			return effects
+		}},
 		{name: "AllocationEffect", effects: func(*testing.T) []Effect {
 			return []Effect{AllocationEffect(""), AllocationEffect("request")}
 		}},
@@ -410,7 +419,7 @@ func TestEveryEffectConstructorUsesAClass(t *testing.T) {
 				t.Errorf("%s builds %s, which is not a declared effect class", constructor.name, key)
 				continue
 			}
-			if constructor.name != "EffectClass.Effect" {
+			if constructor.name != "EffectClass.Effect" && constructor.name != "LookupOperationEffect" {
 				built[class.String()] = true
 			}
 			if len(effect.Parameters) == 0 {

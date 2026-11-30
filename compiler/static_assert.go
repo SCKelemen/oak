@@ -578,7 +578,7 @@ func (d *staticAsserts) unplaced(call *ast.InvocationExpression) {
 		return
 	}
 	if _, err := d.layout().answer(query); err != nil {
-		d.diagnose(call, CodeLayoutQuery, fmt.Sprintf("%s has no value in Oak's layout model: %v", renderLayoutQuery(query), err), nil)
+		d.diagnose(call, CodeLayoutQuery, fmt.Sprintf("%s%s has no value in Oak's layout model: %v", renderLayoutQuery(query), d.instance(), err), nil)
 	}
 }
 
@@ -587,13 +587,22 @@ func (d *staticAsserts) unplaced(call *ast.InvocationExpression) {
 // of the template f, which is written once and decided once for each
 // instantiation.
 func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, facts []string) {
-	subject := "static_assert"
-	if d.function != nil && d.function.Name != nil {
-		if instantiation, specialized := d.tc.FunctionInstantiation(d.function.Name.Value); specialized {
-			subject += " in " + instantiation.ADT + "[" + strings.Join(instantiation.Args, ", ") + "]"
-		}
+	d.diagnose(claim, CodeStaticAssert, "static_assert"+d.instance()+" "+verdict+": "+detail, facts)
+}
+
+// instance names the specialization being walked, " in f[u64]", and is
+// empty outside one. A template is written once and its body is reported
+// once for each instantiation, at the same line and column, so the report
+// says which one it is about, spelled as the source applies the template
+// (docs/spec/15-diagnostics.md section 4).
+func (d *staticAsserts) instance() string {
+	if d.function == nil || d.function.Name == nil {
+		return ""
 	}
-	d.diagnose(claim, CodeStaticAssert, subject+" "+verdict+": "+detail, facts)
+	if _, specialized := d.tc.FunctionInstantiation(d.function.Name.Value); !specialized {
+		return ""
+	}
+	return " in " + d.tc.SourceSpellingOfName(d.function.Name.Value)
 }
 
 // diagnose records one diagnostic at a node, once per place and text.
@@ -653,9 +662,20 @@ func (d *staticAsserts) layoutQuery(call *ast.InvocationExpression) (typechecker
 	return typechecker.LayoutQuery{}, false
 }
 
-// renderLayoutQuery spells a recorded query as the source does.
+// renderLayoutQuery spells a recorded query as the source does: the type
+// by its source spelling, `size_of[Option[u8]]()`, not by the symbol the
+// query is known by.
 func renderLayoutQuery(query typechecker.LayoutQuery) string {
-	return fmt.Sprintf("%s[%s](%s)", query.Kind, query.TypeName, query.Field)
+	return fmt.Sprintf("%s[%s](%s)", query.Kind, queriedTypeSpelling(query), query.Field)
+}
+
+// queriedTypeSpelling is the type a query asks about as a diagnostic
+// prints it. A query made by hand, without the checker, has its name only.
+func queriedTypeSpelling(query typechecker.LayoutQuery) string {
+	if query.Spelling != "" {
+		return query.Spelling
+	}
+	return query.TypeName
 }
 
 // render spells a claim for a diagnostic: the source's own form, with a
