@@ -354,6 +354,8 @@ import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveListLoops
+import Oak.Stdlib.IntrusiveListRange
+import Oak.Stdlib.IntrusiveListMerge
 import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveTreeColoring
