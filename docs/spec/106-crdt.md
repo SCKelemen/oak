@@ -803,7 +803,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    key's range for the actor's entry and then calls `dots_assign` once,
    or `dots_clear` and then `dots_assign` on the intermediate state, and
    assembles the delta itself. Corollaries are proved for the register,
-   the add-wins set, the flags and the set-valued map. `key_range`: on a
+   the add-wins set, the flags, the set-valued map and the remove-wins
+   set. `key_range`: on a
    sorted store `dots_lower` and `dots_upper` return the range `[lo, hi)`
    of the entries of a key, with smaller keys below it and greater keys
    from `hi` on, and write nothing. `awset_add_delta_refines` and
@@ -821,10 +822,29 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
    `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
    `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`), so their
-   corollaries are those theorems at key 0 and at `ormapKey k e`. No
-   corollary is stated for the remove-wins set, `ormap_put` and
-   `ormap_remove`: their ranges come from the key packing
-   (`2e + polarity`, `k << 32`), which is not proved. The
+   corollaries are those theorems at key 0 and at `ormapKey k e`.
+   **The remove-wins set's wrappers refine the model**
+   (`CrdtWrapperRefinement.lean`). The model's keys are pairs
+   `(element, polarity)` and the code's are words `2e + polarity`
+   (`rwKey`); `rwStore` reads a store of words as a store of pairs, and
+   loses no entry (`rwStore_entries`: every word is the key of one pair
+   with an element below `2^63`; `rwKey_inj`). `rwset_event_eq`: on a
+   sorted store and an element below `2^63` the three searches return,
+   without writing, the range `[lo, hi)` of the element's entries of
+   either polarity (`RwRange`), and `rwset_event` returns what
+   `dots_assign` returns at that range under the packed key, whatever
+   the outcome; `rwset_event_invalid`: an element of `2^63` or more is
+   `Err(.Invalid)` with nothing written. `rwset_event_refines`, and
+   `rwset_add_delta_refines`, `rwset_add_refines`,
+   `rwset_remove_delta_refines`, `rwset_remove_refines` for the public
+   functions: under the hypotheses of `awset_add_delta_refines` and an
+   element below `2^63`, the call returns `Ok`, the state after
+   satisfies `DotsChecked`, and `rwStore` of it is `rwAdd` or `rwRemove`
+   of `rwStore` of the state before, under the actor's next dot.
+   `rwset_event` does not check its `polarity` argument; the theorems
+   are about 0 and 1, the only values its callers pass. No corollary is
+   stated for `ormap_put` and `ormap_remove`: their ranges come from the
+   key packing (`k << 32`), which is not proved. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -880,7 +900,7 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: that `rwset_event`, `ormap_put_event`, `ormap_remove_delta`
+Not proved: that `ormap_put_event`, `ormap_remove_delta`
 and `ormap_remove` pass `dots_assign` and `dots_clear` a range and a key
 that meet the hypotheses of `dots_assign_refines` and
 `dots_clear_refines` (their key packing and `ormap_span`), and anything
@@ -890,8 +910,7 @@ which the direct wrappers call with the range their searches return);
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
-remove-wins set's key packing, range search
-and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
+remove-wins set's `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two

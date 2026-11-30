@@ -1136,8 +1136,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
   `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
   `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
-  Not over the extraction: the wrappers of the remove-wins set,
-  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  `Oak/Stdlib/CrdtWrapperRefinement.lean` adds the remove-wins set,
+  whose keys are packed words. `rwset_event_eq`: on a sorted store and an
+  element below `2^63`, `rwset_event` is one `dots_assign` at the range
+  of the element's entries of either polarity (`RwRange`; `dots_lower`
+  and two `dots_upper` calls that do not write) under the key
+  `2e + polarity` (`rwKey`), for every outcome of `dots_assign`;
+  `rwset_event_invalid`: a larger element is `Err(.Invalid)` with
+  nothing written. `rwset_event_refines` and the four public wrappers
+  (`rwset_add_delta_refines`, `rwset_add_refines`,
+  `rwset_remove_delta_refines`, `rwset_remove_refines`): on a state
+  `dots_valid` accepts, the state after satisfies `DotsChecked` and,
+  read through the packing (`rwStore`, an instance of `DotStore.unpack`
+  that loses no entry: `rwStore_entries`), is `rwAdd` or `rwRemove` of
+  `CrdtRemoveWinsLaws.lean`. The packing facts (`rwKey_inj`,
+  `rwKey_shift`, `rwKey_surj` and the order facts) are `bv_decide`
+  facts.
+  Not over the extraction: `ormap_put`, `ormap_remove` and
+  `ormap_counter_inc`, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
