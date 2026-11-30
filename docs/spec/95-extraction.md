@@ -1251,6 +1251,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   orders give the same live nodes, vector and document;
   `seq_merge_stale_index` — a kernel-checked merge that changes no count
   and leaves the old index wrong.
+  `Oak/Stdlib/CrdtVarintRefinement.lean` is the LEB128 integers of the
+  encoding over the extracted `enc_put`, `enc_get` and `enc_size`, at
+  any offset: `enc_get_eq` (total, fuel-independent), `enc_put_spec`,
+  `enc_get_encoded`, `enc_get_canonical` — a successful read consumed
+  exactly the shortest encoding of its value — `enc_get_congr`,
+  `enc_round_trip`, and the two counterexamples `enc_get_zero` and
+  `enc_put_short`; `varint_decode_shift` carries the offset-zero
+  theorems of `VarintLaws.lean` to the crdt extraction's copy of the
+  decoder at an offset.
   `Oak/Stdlib/CrdtSyncRefinement.lean` is the log of the anti-entropy
   layer against a model of the log of `CausalSync.tla` (`Model`, with
   `start`, `record`, `trim`): `Refines` — the invariant of a log and its
