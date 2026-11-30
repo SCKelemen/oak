@@ -391,7 +391,8 @@ mk: (l: Layout, mem: [*]u32, v: u32, low0: u32, high0: u32): u32 {
     flip: u32 = high0 & u32(1)
     low: u32 = low0 ^ flip
     high: u32 = high0 ^ flip
-    h: u32 = hash3(v, low, high) & l.umask
+    hash: u32 = hash3(v, low, high)
+    h: u32 = hash & l.umask
     found: u32 = NONE
     while found == NONE {
       e: u32 = mem[l.unique_at + h]
@@ -404,13 +405,15 @@ mk: (l: Layout, mem: [*]u32, v: u32, low0: u32, high0: u32): u32 {
           mem[l.var_at + count] = v
           mem[l.low_at + count] = low
           mem[l.high_at + count] = high
-          mem[l.unique_at + h] = count + u32(1)
+          // Node zero stays reserved. The table mask covers every live node ID,
+          // so the remaining bits can reject a collision before loading the node.
+          mem[l.unique_at + h] = (hash & (l.umask ^ NONE)) | count
           mem[l.state_at + STATE_COUNT] = count + u32(1)
           found = (count << u32(1)) ^ flip
         }
       } | {
-        n: u32 = e - u32(1)
-        (mem[l.var_at + n] == v && mem[l.low_at + n] == low && mem[l.high_at + n] == high) ? {
+        n: u32 = e & l.umask
+        ((e ^ hash) <= l.umask && mem[l.var_at + n] == v && mem[l.low_at + n] == low && mem[l.high_at + n] == high) ? {
           found = (n << u32(1)) ^ flip
         } | {
           h = (h + u32(1)) & l.umask
