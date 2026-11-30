@@ -372,8 +372,9 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		if r.Status == Pending {
 			// Enumeration stands when the solver cannot decide.
 			name, fn, domains, total := p.name, p.fn, p.domains, p.total
+			theorem := p.theorem
 			r.fallback = func() Result {
-				r, _ := enumerate(name, fn, domains, total)
+				r, _ := enumerate(name, fn, domains, total, nanRungFor(tc, decls, theorem, functions))
 				return r
 			}
 			return r
@@ -381,7 +382,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		if r.Status != Open {
 			return r
 		}
-		r, _ = enumerate(p.name, p.fn, p.domains, p.total)
+		r, _ = enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
 		return r
 	}
 	return p.exhaust(tc, decls, functions)
@@ -394,7 +395,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 // trapping input (125-verification.md section 3), and a failure the bit
 // level cannot explain keeps the open row with its reason.
 func (p prepared) exhaust(tc *typechecker.TypeChecker, decls asm.Declarations, functions map[string]*ast.FunctionStatement) Result {
-	r, failed := enumerate(p.name, p.fn, p.domains, p.total)
+	r, failed := enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(tc, decls, p.theorem, functions))
 	if !failed {
 		return r
 	}
@@ -454,19 +455,152 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 	}
 }
 
+// The exhaustive rung and the NaN of an operation (docs/spec/20-types.md
+// section 11.3.3). The rung evaluates the theorem with the interpreter,
+// whose NaN is one of those the language allows an operation to yield: a
+// case in which an operation yields a NaN is that case under one choice.
+// So the rung asks the bit-level lowering first (asm.LowerCases). Where
+// the lowered claim reads no operation's NaN, the interpreter's evaluation
+// is the language's and stands. Where it does, every case is settled on
+// the lowered claim with the NaN left open (asm.Cases.At): true for every
+// NaN, false for every NaN — a counterexample — or dependent on which, and
+// one dependent case leaves the theorem open. A claim that only asks
+// whether a result is a NaN is settled; one that reads the sign, the quiet
+// bit, or the payload of an operation's NaN is not, unless an operand
+// decides it (a NaN is signaling only if an operand is). Where the body is
+// outside the lowering's subset, the interpreter counts the operations
+// that yield a NaN, and a case in which one does leaves the theorem open.
+
+// nanRung is how enumerate answers for the NaN of an operation.
+type nanRung struct {
+	// cases is the theorem lowered, nil when the lowering refuses it.
+	cases *asm.Cases
+}
+
+// nanRungFor lowers the theorem for the rung.
+func nanRungFor(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) nanRung {
+	stated, callees, guards, reason := forDecider(tc, theorem, functions, decls)
+	if reason != "" {
+		return nanRung{}
+	}
+	cases, ok := asm.LowerCases(stated, callees, guards, decls)
+	if !ok {
+		return nanRung{}
+	}
+	return nanRung{cases: cases}
+}
+
+// nanEvaluations orders the evaluations that count NaN results
+// (evaluator.NaNResults is the process's): the enumerations run together
+// under the read lock, and one that must attribute a NaN to a case runs
+// alone under the write lock.
+var nanEvaluations sync.RWMutex
+
+// nanOpen is the open result for a case that depends on an operation's NaN.
+func nanOpen(name, at string) Result {
+	return Result{Name: name, Status: Open, Detail: fmt.Sprintf("at %s an operation yields a NaN and the claim depends on which: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", at)}
+}
+
+// scalarCase is the assignment of a case over scalar parameters, false
+// when a value is not an integer or a Bool.
+func scalarCase(domains []domain, args []object.Object) (map[string]uint64, bool) {
+	env := make(map[string]uint64, len(domains))
+	for i, d := range domains {
+		switch v := args[i].(type) {
+		case *object.Integer:
+			env[d.name] = uint64(v.Value)
+		case *object.Boolean:
+			if v.Value {
+				env[d.name] = 1
+			} else {
+				env[d.name] = 0
+			}
+		default:
+			return nil, false
+		}
+	}
+	return env, true
+}
+
 // enumerate runs the theorem on every element of its parameter domains;
 // failed reports that the body's evaluation failed at the result's input.
-func enumerate(name string, fn object.Object, domains []domain, total int) (r Result, failed bool) {
+func enumerate(name string, fn object.Object, domains []domain, total int, nan nanRung) (r Result, failed bool) {
+	lowered := nan.cases != nil
+	if lowered && nan.cases.SomeNaN() {
+		if len(domains) > 0 {
+			first := make([]object.Object, len(domains))
+			for i, d := range domains {
+				first[i] = d.values[0]
+			}
+			if _, scalar := scalarCase(domains, first); !scalar {
+				lowered = false
+			}
+		}
+	}
+	nanEvaluations.RLock()
+	before := evaluator.NaNResults()
+	result, failed := enumerateCases(name, fn, domains, total, nan, lowered, false)
+	moved := evaluator.NaNResults() != before
+	nanEvaluations.RUnlock()
+	if lowered || !moved {
+		return result, failed
+	}
+	// An operation yielded a NaN somewhere in the process while this body,
+	// which the lowering does not take, was evaluated: evaluate again
+	// alone, and attribute the NaNs to their cases.
+	nanEvaluations.Lock()
+	defer nanEvaluations.Unlock()
+	return enumerateCases(name, fn, domains, total, nan, false, true)
+}
+
+// enumerateCases is one pass over the cases. With lowered set the theorem
+// is in the bit-level subset: the interpreter stands where the claim reads
+// no operation's NaN, and otherwise every case is settled on the lowered
+// claim, which the interpreter must agree with where the case does not
+// depend on the NaN. With counted set the interpreter's NaN results are
+// attributed to cases, and a case with one leaves the theorem open. failed
+// reports that the body's evaluation failed at the result's input: the
+// bit-level rung then settles the trap, for every NaN (prepared.exhaust).
+func enumerateCases(name string, fn object.Object, domains []domain, total int, nan nanRung, lowered, counted bool) (r Result, failed bool) {
 	args := make([]object.Object, len(domains))
 	indices := make([]int, len(domains))
+	settle := lowered && nan.cases.SomeNaN()
+	var open *Result
 	for {
 		for i, d := range domains {
 			args[i] = d.values[indices[i]]
 		}
+		before := evaluator.NaNResults()
 		outcome := evaluator.Apply(fn, args)
+		depends := false
+		if counted && evaluator.NaNResults() != before {
+			// The interpreter is deterministic: a NaN result that is this
+			// case's recurs when the case is evaluated again, and one that
+			// came from elsewhere in the process does not.
+			depends = true
+			for retry := 0; retry < 2 && depends; retry++ {
+				again := evaluator.NaNResults()
+				evaluator.Apply(fn, args)
+				depends = evaluator.NaNResults() != again
+			}
+		}
+		verdict := asm.CaseHolds
+		if settle {
+			env, _ := scalarCase(domains, args)
+			verdict = nan.cases.At(env)
+			depends = verdict == asm.CaseDepends
+		}
 		switch v := outcome.(type) {
 		case *object.Boolean:
-			if !v.Value {
+			switch {
+			case depends:
+				if open == nil {
+					dependent := nanOpen(name, assignment(domains, args))
+					open = &dependent
+				}
+			case settle && (verdict == asm.CaseTraps || (verdict == asm.CaseHolds) != v.Value):
+				return Result{Name: name, Status: Open, Detail: fmt.Sprintf("the interpreter and the bit-level lowering disagree at %s", assignment(domains, args))}, false
+			case !v.Value:
 				return Result{Name: name, Status: Refuted, Detail: "counterexample " + assignment(domains, args)}, false
 			}
 		case *object.Error:
@@ -486,6 +620,9 @@ func enumerate(name string, fn object.Object, domains []domain, total int) (r Re
 		if i < 0 {
 			break
 		}
+	}
+	if open != nil {
+		return *open, false
 	}
 	return Result{Name: name, Status: Decided, Detail: fmt.Sprintf("all %d cases", total)}, false
 }
@@ -610,7 +747,7 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 			// uninterpreted operation, not the claim: no counterexample,
 			// and the bit level is undecided.
 			settled = r.fallback()
-			settled.Detail += " (bit-level: the Oak solver's path falsifies only the abstraction of an uninterpreted operation; the claim holds at it)"
+			settled.Detail += " (bit-level: the Oak solver's path falsifies only the abstraction of an uninterpreted operation, or the claim there depends on which NaN an operation yields; it is not a counterexample)"
 		case has && v.Status == 1 && v.Winner >= 0 && v.Winner < len(r.Problems):
 			settled = Result{Name: r.Name, Status: Refuted, Detail: "counterexample " + r.Problems[v.Winner].Counterexample(v.Vars) + " (the Oak solver)"}
 		case has && v.Status == 3 && goDecider != nil:
@@ -757,7 +894,8 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if p.open != nil {
 		return Result{}, false
 	}
-	r, _ := enumerate(p.name, p.fn, p.domains, p.total)
+	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
+	r, _ := enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(model.TypeChecker, decls, theorem, functions))
 	return r, true
 }
 

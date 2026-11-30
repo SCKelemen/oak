@@ -491,6 +491,9 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 			case "max":
 				r = ieeeMaximum(x, y)
 			}
+			if r != r {
+				nanResults.Add(1) // an operation's NaN (floats.go nanResults)
+			}
 			setLane(result, i, r)
 		}
 		return result
@@ -505,6 +508,9 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 			switch opName {
 			case "sqrt":
 				r = round(math.Sqrt(x))
+				if r != r {
+					nanResults.Add(1)
+				}
 			case "neg":
 				r = -x
 			case "abs":
@@ -521,11 +527,16 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 			return newError("simd.%s requires three simd.%s values", member, layout.VectorKind)
 		}
 		for i := 0; i < layout.Lanes; i++ {
+			var r float64
 			if bits == 32 {
-				setLane(result, i, fma32(float32(lane(a, i)), float32(lane(b, i)), float32(lane(c, i))))
+				r = fma32(float32(lane(a, i)), float32(lane(b, i)), float32(lane(c, i)))
 			} else {
-				setLane(result, i, math.FMA(lane(a, i), lane(b, i), lane(c, i)))
+				r = math.FMA(lane(a, i), lane(b, i), lane(c, i))
 			}
+			if r != r {
+				nanResults.Add(1)
+			}
+			setLane(result, i, r)
 		}
 		return result
 	case "extract":
@@ -560,14 +571,14 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 		if layout.Lanes == 4 {
 			if bits == 32 {
 				l := [4]float32{float32(lane(v, 0)), float32(lane(v, 1)), float32(lane(v, 2)), float32(lane(v, 3))}
-				return floatOf(float64((l[0]+l[1])+(l[2]+l[3])), 32)
+				return operation(floatOf(float64((l[0]+l[1])+(l[2]+l[3])), 32))
 			}
-			return floatOf((lane(v, 0)+lane(v, 1))+(lane(v, 2)+lane(v, 3)), 64)
+			return operation(floatOf((lane(v, 0)+lane(v, 1))+(lane(v, 2)+lane(v, 3)), 64))
 		}
 		if bits == 32 {
-			return floatOf(float64(float32(lane(v, 0))+float32(lane(v, 1))), 32)
+			return operation(floatOf(float64(float32(lane(v, 0))+float32(lane(v, 1))), 32))
 		}
-		return floatOf(lane(v, 0)+lane(v, 1), 64)
+		return operation(floatOf(lane(v, 0)+lane(v, 1), 64))
 	}
 	return newError("the simd library has no operation simd.%s", member)
 }
