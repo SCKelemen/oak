@@ -94,10 +94,13 @@ main: (): i32 {
 	}
 }
 
-// A comparison the specification gives no meaning is refused by the
-// checker (OAK-T0601), so it never reaches a backend. The review found the
-// first of these accepted and refused by the C compiler instead
-// (adt-patterns-records F9, probe d6); the others were found beside it.
+// A comparison the specification refuses, or that no backend could build,
+// is refused by the checker (OAK-T0601), so it never reaches a backend. The
+// review found the first of these accepted and refused by the C compiler
+// instead (adt-patterns-records F9, probe d6); the others were found beside
+// it. A comparison that built and ran, and that the specification is silent
+// on, is not here: function values and register handles are left as they
+// were (docs/spec/30-adts-patterns.md section 14.1).
 func TestEqualityRefusals(t *testing.T) {
 	for _, test := range []struct{ name, source, reason string }{
 		{"generic sum instance", `
@@ -190,6 +193,26 @@ main: (): i32 {
   ok ? 42 | 1
 }
 `, "operator == is not defined on (): () has one value"},
+		// docs/spec/92-ffi.md section 2.10.1: a foreign function pointer is
+		// not an Oak function value and cannot be compared. This one built
+		// and ran before the operands were checked.
+		{"foreign function pointer", `
+dlopen: (path: c.Ptr, mode: c.Int): c.Ptr = c.extern("dlopen")
+dlsym: (handle: c.Ptr, name: c.String): c.Ptr = c.extern("dlsym")
+
+main: (): i32 {
+  handle: c.Ptr = dlopen(c.null(), c.Int(i32(2)))
+  strlen_ptr: c.Ptr = dlsym(handle, c.String("strlen"))
+  r: i32 = 7
+  unsafe {
+    f: c.Fn[(c.String) -> c.UInt64] = c.fn_at(strlen_ptr)
+    g: c.Fn[(c.String) -> c.UInt64] = c.fn_at(strlen_ptr)
+    same: Bool = f == g
+    same ? { r = 42 }
+  }
+  r
+}
+`, "operator == is not defined on c.Fn[(c.String) -> c.UInt64]: a foreign function pointer cannot be compared"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for stage, compile := range map[string]func(Compilation) error{

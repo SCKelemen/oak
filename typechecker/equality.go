@@ -23,10 +23,13 @@ import (
 // array of integers or `Bool` compares element by element, and the checker
 // records its type at the operator for the same reason.
 //
-// Everything else is refused (`OAK-T0601`) rather than compared by identity
-// or by bits, or left for the C compiler to refuse: views and spans,
-// anonymous record shapes, storage floats, generic instantiations, arrays
-// of anything else, unit operands, function values, vectors.
+// Everything else that the C compiler refused, or that the specification
+// refuses, is refused here (`OAK-T0601`) rather than compared by identity
+// or by bits: views and spans, anonymous record shapes, storage floats,
+// generic instantiations, arrays of anything else, unit operands, vectors,
+// foreign function pointers. Two operand types are left as they were,
+// compared by the backend's own operator, until the specification decides
+// them: function values and register handles (operandEqualityReason).
 
 // CodeEqualityUndefined reports `==`/`!=` on a type without an equality.
 const CodeEqualityUndefined = "OAK-T0601"
@@ -118,7 +121,7 @@ func aggregateName(typ Type) (string, bool) {
 }
 
 // operandEqualityReason is equalityReason for the operands of an `==` or
-// `!=` themselves. Four kinds differ from a payload or a field. A unit
+// `!=` themselves. Some kinds differ from a payload or a field. A unit
 // operand has one value, so there is nothing to compare, where a unit
 // payload simply takes no part. A `c.*` value is a C scalar or pointer and
 // compares as C compares it (docs/spec/92-ffi.md §2.1 withholds arithmetic
@@ -126,11 +129,21 @@ func aggregateName(typ Type) (string, bool) {
 // field types. An open type is checked at its instantiation. An operand of
 // type `never` yields no value (docs/spec/20-types.md §2), so the
 // comparison is never made.
+//
+// A function value and a register handle (docs/spec/96-aarch64-mmio.md)
+// are admitted because they were before this decision existed, and they
+// build and run: the backends compare the two values with their own
+// operator, and the interpreter compares function values by identity.
+// Neither is a rule of the language. docs/spec/30-adts-patterns.md §14.1
+// records both as undecided, so this function does not decide them either
+// way.
 func (tc *TypeChecker) operandEqualityReason(typ Type) string {
 	switch typ.(type) {
 	case *UnitType:
 		return "() has one value, so there is nothing to compare"
 	case *CType, *TypeVar, *NeverType:
+		return ""
+	case *FunctionType, *MmioRegisterType:
 		return ""
 	}
 	return tc.equalityReason(typ, map[string]bool{})
@@ -228,8 +241,14 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 			return ""
 		}
 		return "arrays compare element by element only over integers and Bool"
-	case *FunctionType, *FieldAccessorType:
-		return "function values have no equality"
+	case *FunctionType:
+		return "a function value has no equality as a field or a payload"
+	case *FieldAccessorType:
+		return "a field accessor is a value only where a function type selects its record; bind it to one first"
+	case *CFnType:
+		// docs/spec/92-ffi.md §2.10.1: a foreign function pointer is not an
+		// Oak function value and cannot be compared.
+		return "a foreign function pointer cannot be compared"
 	}
 	return fmt.Sprintf("%s has no equality", typ.String())
 }

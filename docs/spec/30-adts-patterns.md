@@ -312,7 +312,7 @@ differs from every value, its own copy included.
 ### 14.1 The operands of `==` and `!=`
 
 The two operators are defined on these operand types, both operands of one
-type, and on no other:
+type:
 
 | Operand type | Equality |
 | --- | --- |
@@ -325,18 +325,43 @@ type, and on no other:
 | a fixed array `[N]T` of integers or `Bool` | element by element |
 | a `c.*` value | as C compares that scalar or pointer (`92-ffi.md` §2.1 withholds arithmetic and ordering, not equality) |
 
-Every other operand type is refused at the operator (`OAK-T0601`), so no
-backend is asked to compare it. Among them are a view or span (a borrow
-has no equality of its own; compare the elements), a fixed array of
-anything but integers or `Bool` (floats, storage floats, records, sum
-types, arrays), an anonymous record shape, an instantiation of a generic
-sum type or record, a `()` operand (it has one value, so there is nothing
-to compare), a function value, and a vector (`93-simd.md` has the lane
-comparisons). A storage float has no comparison at all (`20-types.md`
-§11.3.1). A `c.*` value is an operand type only: it is not among the
-payload and field types. A declared record or sum type may bind `==` to a
-function of its own (`10-syntax.md` §14), and the operator is then that
-call.
+Every other operand type but the two below is refused at the operator
+(`OAK-T0601`), so no backend is asked to compare it. Among them are a view
+or span (a borrow has no equality of its own; compare the elements), a
+fixed array of anything but integers or `Bool` (floats, storage floats,
+records, sum types, arrays), an anonymous record shape, an instantiation of
+a generic sum type or record, a `()` operand (it has one value, so there is
+nothing to compare), a vector (`93-simd.md` has the lane comparisons), and
+a foreign function pointer (`92-ffi.md` §2.10.1). A storage float has no
+comparison at all (`20-types.md` §11.3.1). A `c.*` value is an operand type
+only: it is not among the payload and field types. A declared record or sum
+type may bind `==` to a function of its own (`10-syntax.md` §14), and the
+operator is then that call.
+
+**Not settled: function values and register handles.** Two operand types
+are accepted without a rule. They were accepted before the operands were
+checked, and programs that compare them build and run. What follows
+describes the implementation; it is not a rule of the language, and whether
+either comparison stays is an open decision.
+
+- A function value compares by identity. A named function equals itself
+  and differs from every other function, one with the same body included,
+  in the C backend at every optimization level, in the native backend and
+  under the exhaustive evaluation of `oak prove`
+  (`function_value_equality_cli_test.go` pins this). Identity is not one
+  thing everywhere. Two functions with one body are two addresses only
+  while no C compiler or linker folds them. A function literal evaluated
+  twice, and two accessors of one field (`.age`), are one code pointer in
+  the compiled lanes and two values in the interpreter, so those
+  comparisons differ between the lanes today. A capturing closure is
+  admitted only where it flows into calls (`10-syntax.md` §3c), so it
+  never reaches a comparison (`OAK-T0401`); an equality for one would have
+  to say what its environment contributes.
+- A register handle (`96-aarch64-mmio.md`) compares as its address does in
+  the C and native backends. The interpreter has no handles.
+
+A function value inside a record or a sum type has no equality
+(`OAK-T0601`).
 
 The C backend emits one equality function per compared type, at file scope
 and ahead of every function that calls it. The function is `oak_eq_T` over

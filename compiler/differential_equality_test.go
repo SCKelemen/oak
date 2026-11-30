@@ -5,7 +5,9 @@ package compiler
 // defined on machine integers, Bool, f32 and f64, strings, concrete sum
 // types, declared records and owned arrays of integers or Bool, and on
 // nothing else but the C scalars of the `c` library, which the interpreter
-// cannot build and this test leaves out.
+// cannot build and this test leaves out. Function values and register
+// handles are accepted without a rule (section 14.1); they are not here
+// either, because the lanes do not agree on every function value.
 //
 // Every case is one Bool expression that must hold: a comparison of two
 // values, or its negation, whichever a reference written in Go says, with

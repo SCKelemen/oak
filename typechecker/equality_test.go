@@ -6,12 +6,15 @@ import (
 )
 
 // `==` and `!=` are defined on the types docs/spec/30-adts-patterns.md
-// section 14 lists and refused on every other (OAK-T0601). The review found
-// the refusal missing where the operands were not a declared sum type or
-// record (adt-patterns-records F9): a generic sum instance, an owned array,
-// a view and an anonymous record shape reached the C compiler, which
-// refused them, and a storage float inside a record was compared by its
-// bits.
+// section 14.1 lists and refused (OAK-T0601) where the C compiler refused
+// them or the specification does. The review found the refusal missing
+// where the operands were not a declared sum type or record
+// (adt-patterns-records F9): a generic sum instance, an owned array, a view
+// and an anonymous record shape reached the C compiler, which refused them,
+// and a storage float inside a record was compared by its bits. Function
+// values and register handles built and ran before the operands were
+// checked, and the specification has not decided them: they are admitted
+// as they were.
 func TestEqualityIsDefinedOnTheSpecifiedTypes(t *testing.T) {
 	const prelude = `
 Opt[T]: type =
@@ -62,6 +65,11 @@ halt: (): never {
 		{"foreign pointers", "ok: Bool = c.null() == c.null()", ""},
 		{"operands that never return", "ok: Bool = true || halt() == halt()", ""},
 
+		// What is accepted without a rule behind it, as it was before the
+		// operands were checked at all (section 14.1, "not settled").
+		{"function values", "f: (i32) -> i32 = inc\n  g: (i32) -> i32 = inc\n  ok: Bool = f == g && !(f != g)", ""},
+		{"register handles", "ok: Bool = arm64.mmio_unsafe_rw_u32(u64(4096)) == arm64.mmio_unsafe_rw_u32(u64(4096))", ""},
+
 		// What it refuses, each with the reason the diagnostic gives.
 		{"generic sum instance", "x: Opt[i32] = .Some(1)\n  y: Opt[i32] = .Some(1)\n  ok: Bool = x == y", "Opt[i32] is a generic instantiation"},
 		{"generic sum instance, !=", "x: Opt[i32] = .Some(1)\n  y: Opt[i32] = .None\n  ok: Bool = x != y", "Opt[i32] is a generic instantiation"},
@@ -82,8 +90,8 @@ halt: (): never {
 		{"owned array of storage floats", "x: [2]f16\n  y: [2]f16\n  ok: Bool = x == y", "f16 is a storage format"},
 		{"anonymous record shape", "x: { a: u8, b: u32 } = { a: 1, b: 2 }\n  y: { a: u8, b: u32 } = { a: 1, b: 2 }\n  ok: Bool = x == y", "an anonymous record shape has no equality"},
 		{"unit", "ok: Bool = nothing() == nothing()", "() has one value"},
-		{"function values", "f: (i32) -> i32 = inc\n  g: (i32) -> i32 = inc\n  ok: Bool = f == g", "function values have no equality"},
-		{"function value in a record", "x: Hook = Hook { f: inc, n: 1 }\n  ok: Bool = x == x", "field f: function values have no equality"},
+		{"function value in a record", "x: Hook = Hook { f: inc, n: 1 }\n  ok: Bool = x == x", "field f: a function value has no equality as a field or a payload"},
+		{"field accessors", "ok: Bool = .a == .a", "a field accessor is a value only where a function type selects its record"},
 		{"foreign scalar in a record", "x: Foreign = Foreign { code: c.Int(i32(1)), n: 1 }\n  ok: Bool = x == x", "field code: c.Int has no equality"},
 	}
 	for _, tt := range tests {
