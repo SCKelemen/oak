@@ -616,6 +616,50 @@ func TestOakSATInputFrame(t *testing.T) {
 	run("multiple read blocks", multipleBlocks, "s SATISFIABLE")
 }
 
+func TestOakSATEliminationStack(t *testing.T) {
+	solver, err := oakSolverBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, variables int, rows [][]int, capacity uint32) string {
+		t.Helper()
+		frame, err := encodeOakSATInput(cnfOf(variables, rows), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary.LittleEndian.PutUint32(frame[6*4:], capacity-1) // The reader adds one slot.
+		cmd := exec.CommandContext(t.Context(), solver)
+		cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=sat")
+		cmd.Stdin = bytes.NewReader(frame)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		outcome, err := prove.ParseSolverOutput(string(output), true)
+		if err != nil || !outcome.Satisfiable || !satisfies(rows, outcome.Model) {
+			t.Fatalf("expected a model of every input clause: %v\n%s", err, output)
+		}
+		return string(output)
+	}
+	// The two positive parents need four words each. Saving just (x | z)
+	// loses the parent that forces x when y is false.
+	rows := [][]int{{1, 2}, {1, 3}, {-2}, {3}}
+	for _, capacity := range []uint32{7, 8, 9} {
+		t.Run(fmt.Sprint(capacity), func(t *testing.T) {
+			output := run(t, 3, rows, capacity)
+			deleted := slices.Contains(strings.Split(output, "\n"), "4 d 1 2 0")
+			if deleted != (capacity >= 8) {
+				t.Fatalf("unexpected parent deletion with %d reconstruction words:\n%s", capacity, output)
+			}
+		})
+	}
+	t.Run("later pivot", func(t *testing.T) {
+		// After an earlier elimination has used the stack, partially
+		// deleting the next group used to report this satisfiable input UNSAT.
+		run(t, 4, [][]int{{-4}, {3, -4}, {-3, 4}, {-2, -3, 1}, {1, -4}}, 11)
+	})
+}
+
 // A clause can contain more literals than declared variables. The solver's
 // learnt buffer holds distinct variables; the checkers see the original CNF.
 func TestOakSATRepeatedLiterals(t *testing.T) {

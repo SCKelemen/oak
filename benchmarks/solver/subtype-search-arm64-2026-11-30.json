@@ -1,0 +1,851 @@
+{
+  "host": "Apple M5 Max, macOS 26.6 (25G72), Darwin ARM64, shared host",
+  "source_and_compiler_revision": "fe48464d1192c1a265f72c89cd6f86137830c30b",
+  "compiler_sha256": "5a2bb9482957d8c9f93ed3e44e659f90294bcf227185c261fcde5a815744797e",
+  "baseline_sha256": "16d1a28bdfdd16be31755b28b4e5f7ec11f8265dbc08a982b5d03643d9ea8344",
+  "build": "Build the compiler with Go 1.27.3 using go build . at the stated revision. Stage prove/solver/*.oak and *.oakasm, including hosted/main.oak as main.oak and oak.mod as module oak.prove.solver at oak 0.1.0. Using the same compiler for each stage, run oak build --native with OAK_NATIVE_ONLY set to the workers below. Variants change only sat.oak.",
+  "native_workers": [
+    "sat_watch",
+    "sat_propagate",
+    "sat_mark_clause",
+    "sat_analyze_from",
+    "sat_heap_up",
+    "sat_heap_down",
+    "sat_record_word",
+    "sat_record_learnt",
+    "sat_record_words",
+    "lrat_words_at",
+    "sat_subsume"
+  ],
+  "timing": "Each fresh child consumed one binary CNF obligation on stdin through a pipe with OAK_SOLVER_MODE=cnf. The clock and child user-plus-system CPU include solving, checking and writing OAK_RECORD_FILE. One warmup per case per binary precedes timing. Every workload has equally many baseline-first and candidate-first pairs. Executable order is randomized per workload, and case order is shuffled per round. Median pairs list baseline then candidate. Percentages are medians of 100*(candidate/baseline-1) per pair. The host was shared; use within-batch pairs. Wall timing includes scheduling delay.",
+  "oracle": "Every timed process produced exactly the checked reference stdout and complete LRAT record bytes. BenchmarkOakClauseEngine separately rebuilt all five obligations from spec/oak, validated unsatisfiability using the Oak checker, and checked the same records against the emitted formula in Go with CheckLRATWordsAgainst using the rootflag executable.",
+  "fixtures": {
+    "is_subtype_complete": {
+      "frame_sha256": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+      "out_sha256": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+      "record_sha256": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527"
+    },
+    "is_subtype_sound": {
+      "frame_sha256": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+      "out_sha256": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+      "record_sha256": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5"
+    },
+    "align_up_minimal_8": {
+      "frame_sha256": "ba1cd37f41050ad084b3ff41d0e1a9d7f74c4303807486be90b94636ee732ed7",
+      "out_sha256": "0cf753ab837dc0cc1673b55877f60ae775f57de35e958a3bd75d2affcf17e3bb",
+      "record_sha256": "ae6f97c1804a9b1d3345965a6f60506e55fd1d50cf6d8d201acffa7d66d859d0"
+    },
+    "offset_under_bound": {
+      "frame_sha256": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+      "out_sha256": "ae8962ef955caaa10fc9a6f6623915e64d1210e3b6d9acf20c54dceea498a910",
+      "record_sha256": "adaf1af04e80a8ed73c1e98efb8df12333d7de5765594cdf1f88080efb760af6"
+    },
+    "subtraction_under_bounds": {
+      "frame_sha256": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+      "out_sha256": "5ae836e9a77a9bb5775f0dd1b8c8a227106dd8c38acbc81c5f9f599799931352",
+      "record_sha256": "fc1394fec7c6f382cf3a65c822a89fcff9872c1086ee9985a709f6449271c357"
+    }
+  },
+  "profile": {
+    "method": "Separate instrumented baseline, never timed. A private sampling thread suspended the solver main thread at roughly 215-microsecond sleep intervals, collected ARM64 PCs, and resumed execution. Executable-relative PC symbolization uses nm -n. All profile runs reproduced reference stdout and record bytes. The denominator includes samples in other images and runtime/library waits. These are sampled wall-clock locations, not per-worker CPU time.",
+    "fresh_processes_per_case": 64,
+    "samples": {
+      "is_subtype_complete": {
+        "all": 7638,
+        "sat_propagate": 3126,
+        "sat_analyze_from": 494,
+        "sat_mark_clause": 252
+      },
+      "is_subtype_sound": {
+        "all": 7952,
+        "sat_propagate": 4030,
+        "sat_analyze_from": 759,
+        "sat_mark_clause": 413
+      }
+    }
+  },
+  "measurements": {
+    "rootflag": {
+      "change": "Set a flag on a previously unseen reason antecedent in the first minimization pass. On removable reasons, scan again for new level-zero marks only when the flag is set.",
+      "source_sha256": "461ca2315138d4c4042b1bf05bfd80234c450371e59adbdcdf693c4a763abe87",
+      "executable_sha256": "39a69dc35e7ecb07386a68de235660f56c415e6f295632747f2a2666e92b47e8",
+      "batches": {
+        "rootflag-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 20,
+              "median_cpu_us": [
+                39225.0,
+                38825.0
+              ],
+              "paired_cpu_percent": -0.82,
+              "faster_cpu_pairs": 13,
+              "median_wall_us": [
+                52763.5,
+                53881.5
+              ],
+              "paired_wall_percent": 2.35
+            },
+            "is_subtype_sound": {
+              "n": 20,
+              "median_cpu_us": [
+                41972.5,
+                41739.5
+              ],
+              "paired_cpu_percent": -1.33,
+              "faster_cpu_pairs": 15,
+              "median_wall_us": [
+                53312.5,
+                52919.5
+              ],
+              "paired_wall_percent": -0.98
+            }
+          },
+          "seed": 170412
+        },
+        "rootflag-b": {
+          "cases": {
+            "align_up_minimal_8": {
+              "n": 44,
+              "median_cpu_us": [
+                6530.0,
+                6552.0
+              ],
+              "paired_cpu_percent": -0.73,
+              "faster_cpu_pairs": 24,
+              "median_wall_us": [
+                13818.5,
+                14350.5
+              ],
+              "paired_wall_percent": 1.24
+            },
+            "is_subtype_complete": {
+              "n": 44,
+              "median_cpu_us": [
+                37098.0,
+                37100.0
+              ],
+              "paired_cpu_percent": -0.5,
+              "faster_cpu_pairs": 23,
+              "median_wall_us": [
+                51169.0,
+                50085.0
+              ],
+              "paired_wall_percent": 0.96
+            },
+            "is_subtype_sound": {
+              "n": 44,
+              "median_cpu_us": [
+                40168.5,
+                40276.5
+              ],
+              "paired_cpu_percent": -0.86,
+              "faster_cpu_pairs": 25,
+              "median_wall_us": [
+                50308.5,
+                50077.0
+              ],
+              "paired_wall_percent": -1.03
+            },
+            "offset_under_bound": {
+              "n": 44,
+              "median_cpu_us": [
+                136257.5,
+                134763.0
+              ],
+              "paired_cpu_percent": -0.95,
+              "faster_cpu_pairs": 27,
+              "median_wall_us": [
+                149979.5,
+                149764.0
+              ],
+              "paired_wall_percent": -0.09
+            },
+            "subtraction_under_bounds": {
+              "n": 44,
+              "median_cpu_us": [
+                155506.5,
+                155154.0
+              ],
+              "paired_cpu_percent": -0.38,
+              "faster_cpu_pairs": 24,
+              "median_wall_us": [
+                171186.0,
+                171997.5
+              ],
+              "paired_wall_percent": 0.82
+            }
+          },
+          "seed": 147933
+        },
+        "rootflag-c": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 128,
+              "median_cpu_us": [
+                32122.0,
+                31969.5
+              ],
+              "paired_cpu_percent": -1.12,
+              "faster_cpu_pairs": 77,
+              "median_wall_us": [
+                42910.5,
+                43093.0
+              ],
+              "paired_wall_percent": 0.45
+            },
+            "is_subtype_sound": {
+              "n": 128,
+              "median_cpu_us": [
+                34525.5,
+                34504.5
+              ],
+              "paired_cpu_percent": -0.0,
+              "faster_cpu_pairs": 64,
+              "median_wall_us": [
+                43580.0,
+                43046.0
+              ],
+              "paired_wall_percent": -1.11
+            }
+          },
+          "seed": 113081
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -870,4 +870,5 @@\n     v: u32 = q >> u32(1)\n     reason: u32 = mem[l.reason_at + v]\n+    new_root: Bool = false\n     removable: Bool = reason != SAT_NONE\n     removable ? {\n@@ -879,5 +880,8 @@\n         w != v ? {\n           mark: u32 = mem[l.seen_at + w]\n-          removable = mark == u32(1) || mark == u32(3) || mem[l.level_at + w] == u32(0)\n+          mark == u32(1) || mark == u32(3) ? { } | {\n+            removable = mem[l.level_at + w] == u32(0)\n+            mark == u32(0) ? { new_root = true }\n+          }\n         } | { }\n         j = j + u32(1)\n@@ -888,14 +892,16 @@\n       lv < replay_level ? { replay_level = lv }\n       mem[l.seen_at + v] = u32(3)\n-      start: u32 = mem[l.starts_at + reason]\n-      length: u32 = mem[l.lengths_at + reason]\n-      j: u32 = 0\n-      while j < length {\n-        w: u32 = mem[l.store_at + start + j] >> u32(1)\n-        mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? {\n-          mem[l.seen_at + w] = u32(2)\n-          sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))\n-        } | { }\n-        j = j + u32(1)\n+      new_root ? {\n+        start: u32 = mem[l.starts_at + reason]\n+        length: u32 = mem[l.lengths_at + reason]\n+        j: u32 = 0\n+        while j < length {\n+          w: u32 = mem[l.store_at + start + j] >> u32(1)\n+          mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? {\n+            mem[l.seen_at + w] = u32(2)\n+            sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))\n+          } | { }\n+          j = j + u32(1)\n+        }\n       }\n     } | {\n"
+    },
+    "blockfirst": {
+      "change": "Load the cached literal and its assignment before loading the next node in each watch-list step.",
+      "source_sha256": "c4602a569d969e5b9683e1bb8f3684c0abe2a92e9e766fbc2a5b9e262a33dcf9",
+      "executable_sha256": "032813f3e9e5d5f81c4b1aaceb9236765e410c009236760058ff06a33386239f",
+      "batches": {
+        "blockfirst-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 20,
+              "median_cpu_us": [
+                39496.5,
+                39419.5
+              ],
+              "paired_cpu_percent": 0.39,
+              "faster_cpu_pairs": 9,
+              "median_wall_us": [
+                61659.0,
+                58387.0
+              ],
+              "paired_wall_percent": -3.89
+            },
+            "is_subtype_sound": {
+              "n": 20,
+              "median_cpu_us": [
+                42324.0,
+                42359.5
+              ],
+              "paired_cpu_percent": 0.76,
+              "faster_cpu_pairs": 8,
+              "median_wall_us": [
+                56151.0,
+                59820.5
+              ],
+              "paired_wall_percent": 7.17
+            }
+          },
+          "seed": 170509
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -576,8 +576,8 @@\n     node: u32 = mem[l.watch_head_at + falsified]\n     while node != SAT_NONE && conflict == SAT_NONE {\n+      other: u32 = mem[l.watch_block_at + node]\n+      other_value: u32 = mem[l.assign_at + (other >> u32(1))]\n       next: u32 = mem[l.watch_next_at + node]\n       visits = visits + u32(1)\n-      other: u32 = mem[l.watch_block_at + node]\n-      other_value: u32 = mem[l.assign_at + (other >> u32(1))]\n       moved: Bool = false\n       other_value == sat_lit_true(other) ? {\n"
+    },
+    "missfirst": {
+      "change": "Place the blocker miss branch before its hit branch.",
+      "source_sha256": "118e36faaf795b56832492c0b4170f680b5c2ed7df62d4247a08c3554cc59fac",
+      "executable_sha256": "803d14c485dbf6b7cf719ebe5fda96757142fee6f02243a571382433be194549",
+      "batches": {
+        "missfirst-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 20,
+              "median_cpu_us": [
+                40621.0,
+                40564.0
+              ],
+              "paired_cpu_percent": 1.07,
+              "faster_cpu_pairs": 7,
+              "median_wall_us": [
+                60731.5,
+                61331.0
+              ],
+              "paired_wall_percent": -1.17
+            },
+            "is_subtype_sound": {
+              "n": 20,
+              "median_cpu_us": [
+                43558.0,
+                43641.5
+              ],
+              "paired_cpu_percent": 0.08,
+              "faster_cpu_pairs": 9,
+              "median_wall_us": [
+                64174.0,
+                63620.0
+              ],
+              "paired_wall_percent": 2.97
+            }
+          },
+          "seed": 170606
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -581,7 +581,5 @@\n       other_value: u32 = mem[l.assign_at + (other >> u32(1))]\n       moved: Bool = false\n-      other_value == sat_lit_true(other) ? {\n-        hits = hits + u32(1)\n-      } | {\n+      other_value != sat_lit_true(other) ? {\n         c: u32 = (node >> u32(1))\n         k: u32 = (node & u32(1))\n@@ -619,5 +617,5 @@\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n-      }\n+      } | { hits = hits + u32(1) }\n       moved ? { } | { prev = node }\n       node = next\n"
+    },
+    "descriptor": {
+      "change": "Read the clause length and start before the blocker test on every visited node.",
+      "source_sha256": "8439266e0e9e5bbf3aa4a91d875a1bb37376403a5d7df3c6a3f30a8a825e839d",
+      "executable_sha256": "f3edf9943a5c9e58f2e02d0c9dc7a71893b7b0a053136daa30f7a47b8138ca0f",
+      "batches": {
+        "descriptor-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 20,
+              "median_cpu_us": [
+                37720.0,
+                38418.5
+              ],
+              "paired_cpu_percent": 0.83,
+              "faster_cpu_pairs": 8,
+              "median_wall_us": [
+                51318.0,
+                53452.5
+              ],
+              "paired_wall_percent": -0.54
+            },
+            "is_subtype_sound": {
+              "n": 20,
+              "median_cpu_us": [
+                40920.5,
+                40640.5
+              ],
+              "paired_cpu_percent": -0.77,
+              "faster_cpu_pairs": 12,
+              "median_wall_us": [
+                50540.5,
+                50979.5
+              ],
+              "paired_wall_percent": 1.95
+            }
+          },
+          "seed": 170703
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -580,12 +580,12 @@\n       other: u32 = mem[l.watch_block_at + node]\n       other_value: u32 = mem[l.assign_at + (other >> u32(1))]\n+      c: u32 = node >> u32(1)\n+      n: u32 = mem[l.lengths_at + c]\n+      start: u32 = mem[l.starts_at + c]\n       moved: Bool = false\n       other_value == sat_lit_true(other) ? {\n         hits = hits + u32(1)\n       } | {\n-        c: u32 = (node >> u32(1))\n         k: u32 = (node & u32(1))\n-        start: u32 = mem[l.starts_at + c]\n-        n: u32 = mem[l.lengths_at + c]\n         // Look for a replacement watch among the unwatched literals.\n         // On wider input, resume after the last replacement. On input of\n"
+    },
+    "cursor": {
+      "change": "Compute the next suffix slot with one wrapping conditional expression.",
+      "source_sha256": "81693fb99a4f8844368032997fa6dde5214ef2cc6b81e3d7b66c3d345a42e2ac",
+      "executable_sha256": "990af056e7e27dc46afbdea8a97004b4259ecb46c2a4bf5fac6d7effc36e332b",
+      "batches": {
+        "cursor-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 20,
+              "median_cpu_us": [
+                37539.0,
+                37615.5
+              ],
+              "paired_cpu_percent": 0.34,
+              "faster_cpu_pairs": 9,
+              "median_wall_us": [
+                49927.5,
+                51297.5
+              ],
+              "paired_wall_percent": -0.9
+            },
+            "is_subtype_sound": {
+              "n": 20,
+              "median_cpu_us": [
+                40381.0,
+                40747.0
+              ],
+              "paired_cpu_percent": 0.55,
+              "faster_cpu_pairs": 7,
+              "median_wall_us": [
+                50753.5,
+                53087.5
+              ],
+              "paired_wall_percent": 1.93
+            }
+          },
+          "seed": 170800
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -612,6 +612,6 @@\n             moved = true\n           } | { }\n-          j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n+          following: u32 = j + u32(1)\n+          j = following == n ? { u32(2) } | { following }\n           remaining = remaining - u32(1)\n         }\n"
+    },
+    "levelmark": {
+      "change": "During first-UIP marking, encode current-level variables with a separate mark and read only that mark on the backward trail.",
+      "source_sha256": "33dfb98cdbf240600ceec0d87f27e2beffc621acb4aaa20768f31580aa0e702a",
+      "executable_sha256": "a326da2d0f11e555667a205ccdebada8f3298f7cbd2d9b3caec1671c2fdd84b7",
+      "batches": {
+        "levelmark-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 24,
+              "median_cpu_us": [
+                32885.5,
+                32656.0
+              ],
+              "paired_cpu_percent": 0.45,
+              "faster_cpu_pairs": 11,
+              "median_wall_us": [
+                48277.0,
+                46779.0
+              ],
+              "paired_wall_percent": 5.79
+            },
+            "is_subtype_sound": {
+              "n": 24,
+              "median_cpu_us": [
+                36091.0,
+                36474.5
+              ],
+              "paired_cpu_percent": 0.01,
+              "faster_cpu_pairs": 12,
+              "median_wall_us": [
+                47127.0,
+                47589.0
+              ],
+              "paired_wall_percent": 0.92
+            }
+          },
+          "seed": 307714
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -770,5 +770,5 @@\n       lv: u32 = mem[l.level_at + v]\n       lv > u32(0) ? {\n-        mem[l.seen_at + v] = u32(1)\n+        mem[l.seen_at + v] = lv >= current ? { u32(4) } | { u32(1) }\n         sat_bump(mem, l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, v)\n         lv >= current ? { count = count + u32(1) } | {\n@@ -843,5 +843,5 @@\n     p: u32 = mem[l.trail_at + index]\n     v: u32 = p >> u32(1)\n-    mem[l.seen_at + v] == u32(1) && mem[l.level_at + v] >= current ? {\n+    mem[l.seen_at + v] == u32(4) ? {\n       path = path - u32(1)\n       path == u32(0) && (!to_decision || mem[l.reason_at + v] == SAT_NONE) ? {\n"
+    },
+    "linear": {
+      "change": "Call one pure linear search helper on each half of the circular suffix.",
+      "source_sha256": "f30d6e4f466cbab538c301a277c464bd90faf7d88b93349e53b052e5d47c01d5",
+      "executable_sha256": "7def42c70e82fb2965ad35ac31b6cdbd83b53839423fc48afea62c5807114117",
+      "batches": {
+        "linear-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 24,
+              "median_cpu_us": [
+                34136.5,
+                34607.5
+              ],
+              "paired_cpu_percent": 2.26,
+              "faster_cpu_pairs": 7,
+              "median_wall_us": [
+                59080.0,
+                51638.0
+              ],
+              "paired_wall_percent": -8.23
+            },
+            "is_subtype_sound": {
+              "n": 24,
+              "median_cpu_us": [
+                37996.5,
+                37898.0
+              ],
+              "paired_cpu_percent": 1.56,
+              "faster_cpu_pairs": 7,
+              "median_wall_us": [
+                50019.5,
+                55272.5
+              ],
+              "paired_wall_percent": 2.08
+            }
+          },
+          "seed": 291138
+        }
+      },
+      "additional_native_worker": "sat_find_open",
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -553,4 +553,17 @@\n }\n \n+// Return the first available watched-literal replacement in [first, end).\n+// The one-past-end value denotes a segment with no available replacement.\n+sat_find_open: (mem: [*]u32, assign_at: u32, store: u32, first: u32, end: u32): u32 {\n+  j: u32 = first\n+  stop: u32 = end\n+  while j < stop {\n+    candidate: u32 = mem[store + j]\n+    value: u32 = mem[assign_at + (candidate >> u32(1))]\n+    value == u32(0) || value == sat_lit_true(candidate) ? { stop = j } | { j = j + u32(1) }\n+  }\n+  j\n+}\n+\n // sat_propagate runs unit propagation from the queue head: for every\n // literal newly true, the clauses watching its negation are visited: when\n@@ -594,27 +607,27 @@\n         // order changes the search path under a finite conflict budget.\n         // Either policy visits the whole suffix before declaring a unit.\n-        remaining: u32 = n - u32(2)\n-        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n-        while remaining > u32(0) && !moved {\n+        first: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n+        limit: u32 = n\n+        j: u32 = first\n+        first < n ? { j = sat_find_open(mem, l.assign_at, l.store_at + start, first, n) }\n+        j == n && first > u32(2) ? {\n+          limit = first\n+          j = sat_find_open(mem, l.assign_at, l.store_at + start, u32(2), first)\n+        }\n+        moved = j < limit\n+        moved ? {\n           candidate: u32 = mem[l.store_at + start + j]\n-          value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n-          wanted: u32 = sat_lit_true(candidate)\n-          value == u32(0) || value == wanted ? {\n-            mem[l.store_at + start + j] = falsified\n-            mem[l.store_at + start + k] = candidate\n-            // The opposite watch now uses the replacement as its blocker.\n-            mem[l.watch_block_at + (node ^ u32(1))] = candidate\n-            // Unlink from the falsified literal's list, push onto the\n-            // candidate's.\n-            prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n-            mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n-            mem[l.watch_head_at + candidate] = node\n-            moved = true\n-          } | { }\n-          j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n-          remaining = remaining - u32(1)\n-        }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+          mem[l.store_at + start + j] = falsified\n+          mem[l.store_at + start + k] = candidate\n+          // The opposite watch now uses the replacement as its blocker.\n+          mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+          // Unlink from the falsified literal's list, push onto the\n+          // candidate's.\n+          prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n+          mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n+          mem[l.watch_head_at + candidate] = node\n+          following: u32 = j + u32(1)\n+          mem[l.remap_at + c] = following == n ? { u32(2) } | { following }\n+        } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    },
+    "markview": {
+      "change": "Store the layout once in a one-element array in analyze_from and pass its read-only view into each mark call.",
+      "source_sha256": "e600eec69c2b5669470e94d1b478ef4d457dd37c16a6a771cb98a706ce682baf",
+      "executable_sha256": "281164aa65d1125c8d20f6be3beb7fb71f0f53812b1619bbd34d6ff51be691b1",
+      "batches": {
+        "markview-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 32,
+              "median_cpu_us": [
+                33597.5,
+                33621.5
+              ],
+              "paired_cpu_percent": 1.03,
+              "faster_cpu_pairs": 14,
+              "median_wall_us": [
+                49224.0,
+                49725.5
+              ],
+              "paired_wall_percent": 2.71
+            },
+            "is_subtype_sound": {
+              "n": 32,
+              "median_cpu_us": [
+                36668.0,
+                37112.5
+              ],
+              "paired_cpu_percent": 0.79,
+              "faster_cpu_pairs": 15,
+              "median_wall_us": [
+                48913.5,
+                48484.5
+              ],
+              "paired_wall_percent": -3.33
+            }
+          }
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -759,25 +759,25 @@\n // the learned clause, one at level zero is remembered for the antecedent\n // chain. The literal `skip` (the clause's implied literal) is passed over.\n-sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, path: u32): u32 {\n-  start: u32 = mem[l.starts_at + c]\n-  n: u32 = mem[l.lengths_at + c]\n+sat_mark_clause: (layout: []SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, path: u32): u32 {\n+  start: u32 = mem[layout[0].starts_at + c]\n+  n: u32 = mem[layout[0].lengths_at + c]\n   count: u32 = path\n   j: u32 = 0\n   while j < n {\n-    q: u32 = mem[l.store_at + start + j]\n+    q: u32 = mem[layout[0].store_at + start + j]\n     v: u32 = q >> u32(1)\n-    q != skip && mem[l.seen_at + v] == u32(0) ? {\n-      lv: u32 = mem[l.level_at + v]\n+    q != skip && mem[layout[0].seen_at + v] == u32(0) ? {\n+      lv: u32 = mem[layout[0].level_at + v]\n       lv > u32(0) ? {\n-        mem[l.seen_at + v] = u32(1)\n-        sat_bump(mem, l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, v)\n+        mem[layout[0].seen_at + v] = u32(1)\n+        sat_bump(mem, layout[0].activity_at, layout[0].heap_at, layout[0].heap_pos_at, layout[0].state_at, layout[0].vars, v)\n         lv >= current ? { count = count + u32(1) } | {\n-          k: u32 = sat_state(l, mem, ST_LEARNT_LEN)\n-          mem[l.learnt_at + k] = q\n-          sat_set(l, mem, ST_LEARNT_LEN, k + u32(1))\n+          k: u32 = mem[layout[0].state_at + ST_LEARNT_LEN]\n+          mem[layout[0].learnt_at + k] = q\n+          mem[layout[0].state_at + ST_LEARNT_LEN] = k + u32(1)\n         }\n       } | {\n-        mem[l.seen_at + v] = u32(2)\n-        sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))\n+        mem[layout[0].seen_at + v] = u32(2)\n+        mem[layout[0].state_at + ST_ROOT_HINT_NEEDED] = u32(1)\n       }\n     } | { }\n@@ -828,9 +828,11 @@\n // `Oak.SolverLaws.replay_propagates`).\n sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decision: Bool): u32 {\n+  stored_layout: [1]SatLayout = [1]SatLayout{l}\n+  layout: []SatLayout = view(&stored_layout)\n   current: u32 = sat_state(l, mem, ST_LEVEL)\n   sat_set(l, mem, ST_LEARNT_LEN, current == u32(0) ? { u32(0) } | { u32(1) })\n   sat_bump_clause(mem, l.cact_at, l.state_at, conflict)\n   sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(0))\n-  path: u32 = sat_mark_clause(l, mem, conflict, skip, current, u32(0))\n+  path: u32 = sat_mark_clause(layout, mem, conflict, skip, current, u32(0))\n   index: u32 = sat_state(l, mem, ST_TRAIL_LEN)\n   // Resolution visits the current level backwards. Save each resolved\n@@ -855,5 +857,5 @@\n         mem[l.seen_at + v] = u32(3)\n         sat_bump_clause(mem, l.cact_at, l.state_at, reason)\n-        path = sat_mark_clause(l, mem, reason, p, current, path)\n+        path = sat_mark_clause(layout, mem, reason, p, current, path)\n       }\n     } | { }\n"
+    },
+    "parentguard": {
+      "change": "Check whether a bumped variable outranks its four-way heap parent before requesting an upward sift.",
+      "source_sha256": "707c4e53c48c132d4658836e3814d9ac2ac0c5adf5957a78a5f1e217cd2b75ac",
+      "executable_sha256": "1b085902ad675d021f1b4aaea014c31b0d6a3d49d9798e34b45da6a87f67a09b",
+      "batches": {
+        "parentguard-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 32,
+              "median_cpu_us": [
+                38192.0,
+                37801.0
+              ],
+              "paired_cpu_percent": -1.25,
+              "faster_cpu_pairs": 19,
+              "median_wall_us": [
+                64743.0,
+                70793.0
+              ],
+              "paired_wall_percent": 3.05
+            },
+            "is_subtype_sound": {
+              "n": 32,
+              "median_cpu_us": [
+                41438.5,
+                41838.5
+              ],
+              "paired_cpu_percent": 0.59,
+              "faster_cpu_pairs": 13,
+              "median_wall_us": [
+                67972.0,
+                62437.0
+              ],
+              "paired_wall_percent": 0.37
+            }
+          },
+          "seed": 251031
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -751,5 +751,11 @@\n   } | {\n     pos: u32 = mem[heap_pos_at + v]\n-    pos > u32(0) ? { sat_heap_up(mem, heap_at, heap_pos_at, activity_at, pos - u32(1)) } | { }\n+    pos > u32(1) ? {\n+      parent: u32 = mem[heap_at + ((pos - u32(2)) >> u32(2))]\n+      score: u32 = mem[activity_at + parent]\n+      a > score || (a == score && v < parent) ? {\n+        sat_heap_up(mem, heap_at, heap_pos_at, activity_at, pos - u32(1))\n+      }\n+    }\n   }\n }\n"
+    },
+    "endcursor": {
+      "change": "Terminate the suffix scan at its current segment limit. On wrap, update the limit to the starting slot.",
+      "source_sha256": "53f06f9aca82cbc1129312344a6dee6c4c5d61166fab1d691b5d71230db12656",
+      "executable_sha256": "d678feb733d0b0db29800092397ea51e95e939a1f5d2f641fbea398628003bc1",
+      "batches": {
+        "endcursor-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 32,
+              "median_cpu_us": [
+                38246.0,
+                37859.0
+              ],
+              "paired_cpu_percent": -0.56,
+              "faster_cpu_pairs": 18,
+              "median_wall_us": [
+                57112.0,
+                57095.0
+              ],
+              "paired_wall_percent": -1.55
+            },
+            "is_subtype_sound": {
+              "n": 32,
+              "median_cpu_us": [
+                41479.0,
+                41535.5
+              ],
+              "paired_cpu_percent": 0.43,
+              "faster_cpu_pairs": 12,
+              "median_wall_us": [
+                54556.5,
+                56476.0
+              ],
+              "paired_wall_percent": 1.68
+            }
+          },
+          "seed": 784225
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -594,7 +594,8 @@\n         // order changes the search path under a finite conflict budget.\n         // Either policy visits the whole suffix before declaring a unit.\n-        remaining: u32 = n - u32(2)\n-        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n-        while remaining > u32(0) && !moved {\n+        first: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n+        j: u32 = first\n+        stop: u32 = n\n+        while j < stop && !moved {\n           candidate: u32 = mem[l.store_at + start + j]\n           value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n@@ -613,6 +614,6 @@\n           } | { }\n           j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n-          remaining = remaining - u32(1)\n+          j == n ? { j = u32(2)\n+            stop = first } | { }\n         }\n         moved ? { mem[l.remap_at + c] = j } | {\n"
+    },
+    "narrowcursor": {
+      "change": "In the fixed-order search policy, skip updating the unused circular cursor after relocation.",
+      "source_sha256": "1ecb6ee2be38a22fa49d132e9dd24b72d8f0558ebdada9c9a89cd62830153349",
+      "executable_sha256": "4547da010d8ee2588a0cbee0ae5c188e08adce2fb375337b98f5f9c242311827",
+      "batches": {
+        "narrowcursor-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 32,
+              "median_cpu_us": [
+                32719.0,
+                32328.5
+              ],
+              "paired_cpu_percent": -1.2,
+              "faster_cpu_pairs": 19,
+              "median_wall_us": [
+                44022.5,
+                43502.5
+              ],
+              "paired_wall_percent": -1.85
+            },
+            "is_subtype_sound": {
+              "n": 32,
+              "median_cpu_us": [
+                34747.0,
+                35117.5
+              ],
+              "paired_cpu_percent": 0.48,
+              "faster_cpu_pairs": 15,
+              "median_wall_us": [
+                43385.5,
+                44069.5
+              ],
+              "paired_wall_percent": 0.64
+            }
+          },
+          "seed": 46539
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -616,5 +616,5 @@\n           remaining = remaining - u32(1)\n         }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+        moved ? { circular ? { mem[l.remap_at + c] = j } } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    },
+    "narrowwrap": {
+      "change": "Also skip wrapping the local cursor after narrow-policy visits.",
+      "source_sha256": "40835b0c86dc1c7e90bb5c38b6c59df4fd58870de1bb221dec945999d817c966",
+      "executable_sha256": "252030a56f1c608a64467e56efbfb0a6f1af5a53204df64dee65130837e71fc5",
+      "batches": {
+        "narrowwrap-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 32,
+              "median_cpu_us": [
+                32538.5,
+                32601.5
+              ],
+              "paired_cpu_percent": 1.12,
+              "faster_cpu_pairs": 12,
+              "median_wall_us": [
+                44242.0,
+                47003.0
+              ],
+              "paired_wall_percent": -0.64
+            },
+            "is_subtype_sound": {
+              "n": 32,
+              "median_cpu_us": [
+                35193.0,
+                35617.5
+              ],
+              "paired_cpu_percent": -0.26,
+              "faster_cpu_pairs": 16,
+              "median_wall_us": [
+                45933.5,
+                46878.5
+              ],
+              "paired_wall_percent": -1.13
+            }
+          },
+          "seed": 24863
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -613,8 +613,8 @@\n           } | { }\n           j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n+          circular && j == n ? { j = u32(2) } | { }\n           remaining = remaining - u32(1)\n         }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+        moved ? { circular ? { mem[l.remap_at + c] = j } } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    },
+    "falsecode": {
+      "change": "For represented assignment codes 0, 1, 2, express unassigned-or-true as inequality against 2 minus the polarity bit.",
+      "source_sha256": "8b65ce305cdf8440b24239c91240fb87344182b451fdbe8947e6f5d503ad938f",
+      "executable_sha256": "7fc8a3fdd35a8a62c95b21860642ef9301d4d510e8efb81b5f7cf47d2c5319ee",
+      "batches": {
+        "falsecode-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 48,
+              "median_cpu_us": [
+                36240.0,
+                35670.5
+              ],
+              "paired_cpu_percent": -1.32,
+              "faster_cpu_pairs": 28,
+              "median_wall_us": [
+                67650.5,
+                72090.0
+              ],
+              "paired_wall_percent": 0.79
+            },
+            "is_subtype_sound": {
+              "n": 48,
+              "median_cpu_us": [
+                39458.0,
+                38930.0
+              ],
+              "paired_cpu_percent": -0.15,
+              "faster_cpu_pairs": 26,
+              "median_wall_us": [
+                64065.0,
+                71036.0
+              ],
+              "paired_wall_percent": 4.42
+            }
+          },
+          "seed": 722901
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -599,6 +599,6 @@\n           candidate: u32 = mem[l.store_at + start + j]\n           value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n-          wanted: u32 = sat_lit_true(candidate)\n-          value == u32(0) || value == wanted ? {\n+          false_value: u32 = u32(2) - (candidate & u32(1))\n+          value != false_value ? {\n             mem[l.store_at + start + j] = falsified\n             mem[l.store_at + start + k] = candidate\n",
+      "domain": "A represented live literal must have assignment 0, 1 or 2 for this equivalence. Both inequality variants would accept an eliminated code (3) in a raw arena. The baseline rejects it. These variants received 14 concrete native witnesses in place of the baseline 92."
+    },
+    "zerocode": {
+      "change": "Use inequality against the true assignment code of the opposite literal for the same represented-code test.",
+      "source_sha256": "e181b3989fa80a0a986614afbc41fdab2e3f79d5cf154a1e4fe3148ca89f8d7b",
+      "executable_sha256": "456fecf2273227a9032c789671fd0ef4208ab0bfb9f21dc1663a9a5333f771b0",
+      "batches": {
+        "zerocode-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 48,
+              "median_cpu_us": [
+                34849.5,
+                34888.5
+              ],
+              "paired_cpu_percent": -0.07,
+              "faster_cpu_pairs": 24,
+              "median_wall_us": [
+                68520.5,
+                71660.0
+              ],
+              "paired_wall_percent": 4.64
+            },
+            "is_subtype_sound": {
+              "n": 48,
+              "median_cpu_us": [
+                37945.5,
+                37993.5
+              ],
+              "paired_cpu_percent": -0.0,
+              "faster_cpu_pairs": 24,
+              "median_wall_us": [
+                60274.0,
+                58109.5
+              ],
+              "paired_wall_percent": -0.12
+            }
+          },
+          "seed": 802131
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -599,6 +599,6 @@\n           candidate: u32 = mem[l.store_at + start + j]\n           value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n-          wanted: u32 = sat_lit_true(candidate)\n-          value == u32(0) || value == wanted ? {\n+          false_value: u32 = sat_lit_true(candidate ^ u32(1))\n+          value != false_value ? {\n             mem[l.store_at + start + j] = falsified\n             mem[l.store_at + start + k] = candidate\n",
+      "domain": "A represented live literal must have assignment 0, 1 or 2 for this equivalence. Both inequality variants would accept an eliminated code (3) in a raw arena. The baseline rejects it. These variants received 14 concrete native witnesses in place of the baseline 92."
+    },
+    "enqueuenocall": {
+      "change": "Expand the assignment-code expression inside sat_enqueue to remove the nested sat_lit_true call from the selected ARM64 propagation routine.",
+      "source_sha256": "e29693a355db7cb67f733ffcd1c006723a7139a4c0463e6af2944c2d379a2fcf",
+      "executable_sha256": "3e3141958b9ebe7f71bcb7b5684df6252b1df747505185b1cef429407427815e",
+      "batches": {
+        "enqueuenocall-a": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 48,
+              "median_cpu_us": [
+                34187.5,
+                34219.0
+              ],
+              "paired_cpu_percent": 0.47,
+              "faster_cpu_pairs": 21,
+              "median_wall_us": [
+                76548.0,
+                75449.0
+              ],
+              "paired_wall_percent": -6.29
+            },
+            "is_subtype_sound": {
+              "n": 48,
+              "median_cpu_us": [
+                37484.0,
+                36753.5
+              ],
+              "paired_cpu_percent": 0.48,
+              "faster_cpu_pairs": 21,
+              "median_wall_us": [
+                60949.5,
+                70468.5
+              ],
+              "paired_wall_percent": 13.32
+            }
+          },
+          "seed": 225780
+        },
+        "enqueuenocall-b": {
+          "cases": {
+            "is_subtype_complete": {
+              "n": 96,
+              "median_cpu_us": [
+                31305.5,
+                31653.0
+              ],
+              "paired_cpu_percent": 0.06,
+              "faster_cpu_pairs": 46,
+              "median_wall_us": [
+                62152.5,
+                66585.5
+              ],
+              "paired_wall_percent": 0.78
+            },
+            "is_subtype_sound": {
+              "n": 96,
+              "median_cpu_us": [
+                34758.0,
+                35004.5
+              ],
+              "paired_cpu_percent": -0.08,
+              "faster_cpu_pairs": 49,
+              "median_wall_us": [
+                56391.0,
+                56699.5
+              ],
+              "paired_wall_percent": 2.21
+            }
+          },
+          "seed": 991091
+        }
+      },
+      "source_patch": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -200,5 +200,5 @@\n sat_enqueue: (l: SatLayout, mem: [*]u32, lit: u32, reason: u32): () {\n   v: u32 = lit / u32(2)\n-  mem[l.assign_at + v] = sat_lit_true(lit)\n+  mem[l.assign_at + v] = u32(1) + (lit & u32(1))\n   mem[l.level_at + v] = sat_state(l, mem, ST_LEVEL)\n   mem[l.reason_at + v] = reason\n",
+      "disassembly": "In the baseline sat_propagate, nested assignment-code computation calls sat_lit_true with eight caller saves and eight restores around the call. In the candidate, otool -tvV shows a straight-line computation with no call in this native routine. The worker has 333 disassembled instructions, compared with 342 before."
+    }
+  },
+  "minimization": {
+    "second_pass_words": {
+      "is_subtype_complete": {
+        "baseline": 7705,
+        "skipped": 7122
+      },
+      "is_subtype_sound": {
+        "baseline": 14034,
+        "skipped": 12312
+      },
+      "offset_under_bound": {
+        "baseline": 116291,
+        "skipped": 116013
+      },
+      "subtraction_under_bounds": {
+        "baseline": 117652,
+        "skipped": 117625
+      }
+    },
+    "method": "Separately instrument the hosted candidate after the first pass on every removable reason; emit its length and the new-root flag. The sum of lengths is the baseline second-pass work. Lengths with the flag clear are words skipped. Remove the counter lines and require the reference stdout and records. The timed builds do not contain instrumentation."
+  },
+  "decision": "Retain the existing production search routines. None of the fifteen screened changes consistently reduced end-to-end process CPU on both subtype obligations.",
+  "native_evidence": "The baseline native verifier reports agreement with Oak on 92 inputs for sat_propagate, 75 for sat_analyze_from, and 120 for sat_mark_clause. The markview variant loses completed witnesses for both conflict workers."
+}
