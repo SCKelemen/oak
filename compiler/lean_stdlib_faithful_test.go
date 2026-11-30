@@ -340,7 +340,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	c.pathInputs = []string{
 		"", ".", "/", "a/b/c", "a//b", "a/./b", "a/../b", "/../a", "abc/../..", "/a/b/../../..", "abc/def/..", ".//..//a",
 	}
-	// sorts: 3 per input; varint: encode+decode lines; bytes: hex enc/dec,
+	// sorts: 3 sorts and grouped dedup per input; varint: encode+decode lines; bytes: hex enc/dec,
 	// b64 enc/dec; random: one line per seed; hash: crc and sha per input;
 	// f64: format, fixed, and eleven math functions per value; f32: format
 	// plus exp_f32/sin_f32; texts: parse f64 and f32; kernels: five
@@ -348,7 +348,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	// text: validate, count, and a decode scan per input; grapheme: one
 	// boundary chain per input; normalize: nfc, nfd, is_nfc per input; url:
 	// one line per reference; path: one line per path.
-	c.lines = 3*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
+	c.lines = 4*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
 		13*len(c.f64Bits) + 3*len(c.f32Bits) + 2*len(c.floatTexts) + 7*len(c.kernelVecs) + 2*len(c.mathPairs) +
 		4*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
 	return c
@@ -360,6 +360,15 @@ func leanF32Array(bits []uint32) string {
 		parts[i] = fmt.Sprintf("(Float32.ofBits (%d : UInt32))", v)
 	}
 	return leanArray(parts, "Float32")
+}
+
+// Preserve each position in the low byte, even when adjacent keys match.
+func packedSortRecords(keys []uint32) []uint32 {
+	records := make([]uint32, len(keys))
+	for i, key := range keys {
+		records[i] = key<<8 | uint32(i)
+	}
+	return records
 }
 
 func oakU32Array(items []uint32) string {
@@ -453,6 +462,7 @@ put_sep: (): () {
 put_nl: (): () {
   put(u8(10))
 }
+same_sort_group: (a: u32, b: u32): Bool = (a >> u32(8)) == (b >> u32(8))
 put_u32s: (items: []u32): () {
   i: u32 = 0
   while i < len(items) { put_sep(); put_u64(u64(items[i]))
@@ -481,6 +491,9 @@ put_f32: (x: f32): () { put_sep(); put_u64(bits_f32(x)) }
 			fmt.Fprintf(&b, "  true ? { s: [*]u32 = span(&%s_%d)\n    sort.sort_%s[u32](s) }\n", kind, i, kind)
 			fmt.Fprintf(&b, "  put_text(text_literal(\"sort_%s %d\")); put_u32s(view(&%s_%d)); put_nl()\n", kind, i, kind, i)
 		}
+		fmt.Fprintf(&b, "  rows: [%d]u32 = %s\n", len(items), oakU32Array(packedSortRecords(items)))
+		b.WriteString("  count: u32 = sort.sort_dedup_by(span(&rows), same_sort_group)\n")
+		fmt.Fprintf(&b, "  put_text(text_literal(\"dedup %d\")); put_u32s(view(&rows)[0:count]); put_nl()\n", i)
 		b.WriteString("}\n")
 	}
 	// Varint.
@@ -701,6 +714,11 @@ def showU8s (xs : Array UInt8) : String :=
 def showSort (name : String) (r : Option (Unit × Array UInt32)) : String :=
   match r with
   | some (_, xs) => name ++ showU32s xs
+  | none => name ++ " none"
+
+def showDedup (name : String) (r : Option (UInt32 × Array UInt32)) : String :=
+  match r with
+  | some (n, xs) => name ++ showU32s (xs.extract 0 n.toNat)
   | none => name ++ " none"
 
 def varintWritten (r : Oak.Stdlib.Varint.Result_u32_VarintError) : UInt32 :=
@@ -943,6 +961,7 @@ def main : IO Unit := do
 		fmt.Fprintf(&b, "  IO.println (showSort \"sort_heap %d\" (Oak.Stdlib.SortU32.sort_u32_heap %s fuel))\n", i, arr)
 		fmt.Fprintf(&b, "  IO.println (showSort \"sort_span %d\" (Oak.Stdlib.SortU32.sort_u32_span %s fuel))\n", i, arr)
 		fmt.Fprintf(&b, "  IO.println (showSort \"sort_insertion %d\" (Oak.Stdlib.SortU32.sort_u32_insertion %s fuel))\n", i, arr)
+		fmt.Fprintf(&b, "  IO.println (showDedup \"dedup %d\" (Oak.Stdlib.SortU32.sort_u32_dedup_by_group %s fuel))\n", i, leanU32Array(packedSortRecords(items)))
 	}
 	for i, v := range c.varintValues {
 		fmt.Fprintf(&b, "  varintLines %d (%d : UInt64)\n", i, v)

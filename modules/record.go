@@ -76,6 +76,25 @@ func TreeHash(dir string) (string, error) {
 		return "", err
 	}
 	sort.Strings(files)
+	entries := make(map[string][]byte, len(files))
+	for _, name := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return "", err
+		}
+		entries[name] = data
+	}
+	return treeHashEntries(entries), nil
+}
+
+// treeHashEntries hashes a map of slash-separated relative paths to file bytes
+// using length-prefixed path and content framing in sorted path order.
+func treeHashEntries(entries map[string][]byte) string {
+	files := make([]string, 0, len(entries))
+	for name := range entries {
+		files = append(files, name)
+	}
+	sort.Strings(files)
 	hash := sha256.New()
 	var lenBuf [8]byte
 	writeFramed := func(b []byte) {
@@ -84,14 +103,10 @@ func TreeHash(dir string) (string, error) {
 		hash.Write(b)
 	}
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-		if err != nil {
-			return "", err
-		}
 		writeFramed([]byte(name))
-		writeFramed(data)
+		writeFramed(entries[name])
 	}
-	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
+	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
 }
 
 // WriteRecord writes the download record for the module tree at dir.
@@ -141,10 +156,18 @@ type VerifyResult struct {
 
 // VerifyCachedEntry verifies one cached module directory against its download
 // record and, when pinnedDigest is non-empty, against the manifest's pinned
-// archive digest. It returns ("ok", "") only when the record exists, its
-// archive digest matches any pin, no symlinks or non-regular entries exist,
-// and the tree hash matches the recorded tree.
+// archive digest and the verified archive stored in the module cache.
 func VerifyCachedEntry(dir, pinnedDigest string) (state, detail string) {
+	return VerifyCachedEntryInCache("", dir, pinnedDigest)
+}
+
+// VerifyCachedEntryInCache verifies one cached module directory inside cache
+// against its download record and, when pinnedDigest is non-empty, against the
+// verified archive bound to pinnedDigest. Rewriting the co-located .oakdigest
+// file after editing cached module files cannot pass verification because the
+// archive's SHA-256 must match pinnedDigest and its extracted tree hash must
+// match TreeHash(dir).
+func VerifyCachedEntryInCache(cache, dir, pinnedDigest string) (state, detail string) {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return "missing", ""
@@ -169,7 +192,86 @@ func VerifyCachedEntry(dir, pinnedDigest string) (state, detail string) {
 	if tree != record.Tree {
 		return "modified", fmt.Sprintf("tree %s, recorded %s", tree, record.Tree)
 	}
+	if pinnedDigest != "" {
+		if err := verifyTreeAgainstPinnedArchive(cache, dir, pinnedDigest, tree); err != nil {
+			return "modified", err.Error()
+		}
+	}
 	return "ok", ""
+}
+
+// verifyTreeAgainstPinnedArchive locates the cached archive for pinnedDigest,
+// verifies its SHA-256 equals pinnedDigest, computes its extracted tree hash in
+// memory, and confirms it equals tree.
+func verifyTreeAgainstPinnedArchive(cache, dir, pinnedDigest, tree string) error {
+	wantHex, err := ParseDigest(pinnedDigest)
+	if err != nil {
+		return err
+	}
+	archivePath, err := locatePinnedArchive(cache, dir, pinnedDigest)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(archivePath)
+	if err != nil {
+		return fmt.Errorf("verified archive for %s is missing; re-run oak mod download", pinnedDigest)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cached archive %s is a symbolic link", archivePath)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("cached archive %s is not a regular file", archivePath)
+	}
+	if info.Size() > MaxArchiveBytes {
+		return fmt.Errorf("cached archive exceeds %d bytes", MaxArchiveBytes)
+	}
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	archiveBytes, err := readBounded(f, MaxArchiveBytes)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(archiveBytes)
+	if actual := hex.EncodeToString(sum[:]); actual != wantHex {
+		return fmt.Errorf("cached archive digest sha256:%s does not match pinned %s", actual, pinnedDigest)
+	}
+	archiveTree, err := ArchiveTreeHash(archiveBytes)
+	if err != nil {
+		return fmt.Errorf("cached archive %s: %v", pinnedDigest, err)
+	}
+	if tree != archiveTree {
+		return fmt.Errorf("tree %s does not match pinned archive tree %s", tree, archiveTree)
+	}
+	return nil
+}
+
+func locatePinnedArchive(cache, dir, pinnedDigest string) (string, error) {
+	if cache != "" {
+		return ArchiveCachePath(cache, pinnedDigest)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	cur := filepath.Dir(abs)
+	for {
+		candidate, err := ArchiveCachePath(cur, pinnedDigest)
+		if err != nil {
+			return "", err
+		}
+		if _, statErr := os.Lstat(candidate); statErr == nil {
+			return candidate, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", fmt.Errorf("verified archive for %s is missing; re-run oak mod download", pinnedDigest)
 }
 
 // VerifyCache checks every requirement of a manifest that the cache holds
@@ -182,7 +284,7 @@ func VerifyCache(cache string, manifest Manifest) []VerifyResult {
 		}
 		result := VerifyResult{Path: requirement.Path, Version: requirement.Version.String()}
 		dir := CacheDir(cache, requirement.Path, requirement.Version)
-		result.State, result.Detail = VerifyCachedEntry(dir, requirement.Digest)
+		result.State, result.Detail = VerifyCachedEntryInCache(cache, dir, requirement.Digest)
 		results = append(results, result)
 	}
 	return results

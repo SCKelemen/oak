@@ -1,6 +1,11 @@
 package compiler
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,21 +14,50 @@ import (
 	"github.com/SCKelemen/oak/modules"
 )
 
+func buildTestTarGz(t *testing.T, files map[string]string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		hdr := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	sum := sha256.Sum256(raw)
+	return raw, "sha256:" + hex.EncodeToString(sum[:])
+}
+
 // modules-packages F4: the module loader must verify a cached dependency's
-// digest pin and reject symlink smuggling before compiling it.
+// digest pin against its verified archive, refuse rewritten .oakdigest files,
+// and reject symlink smuggling before compiling it.
 func TestModuleLoaderEnforcesCachePinAndRefusesSymlinks(t *testing.T) {
 	cache := t.TempDir()
 	entry := filepath.Join(cache, "example.org", "dep@v1.0.0")
-	if err := os.MkdirAll(filepath.Join(entry, "p"), 0o755); err != nil {
+	archiveBytes, actualDigest := buildTestTarGz(t, map[string]string{
+		"oak.mod": "module example.org/dep\nversion 1.0.0\n",
+		"p/p.oak": "package p\n\npub v: (): i32 = 42\n",
+	})
+	if err := os.MkdirAll(entry, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(entry, "oak.mod"), []byte("module example.org/dep\nversion 1.0.0\n"), 0o644); err != nil {
+	if err := modules.ExtractTarGz(archiveBytes, entry); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(entry, "p", "p.oak"), []byte("package p\n\npub v: (): i32 = 42\n"), 0o644); err != nil {
+	if err := modules.WriteVerifiedArchive(cache, actualDigest, archiveBytes); err != nil {
 		t.Fatal(err)
 	}
-	actualDigest := "sha256:" + strings.Repeat("a", 64)
 	wrongDigest := "sha256:" + strings.Repeat("b", 64)
 	if err := modules.WriteRecord(entry, actualDigest); err != nil {
 		t.Fatal(err)
@@ -41,6 +75,24 @@ func TestModuleLoaderEnforcesCachePinAndRefusesSymlinks(t *testing.T) {
 	}
 	if _, err := New().WithPackageDir(app).WithModuleCache(cache).Check().Get(); err != nil {
 		t.Fatalf("matching cached pin failed: %v", err)
+	}
+
+	// Editing a cached file AND rewriting .oakdigest to match still fails closed!
+	if err := os.WriteFile(filepath.Join(entry, "p", "p.oak"), []byte("package p\n\npub v: (): i32 = 99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := modules.WriteRecord(entry, actualDigest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New().WithPackageDir(app).WithModuleCache(cache).Check().Get(); err == nil || !strings.Contains(err.Error(), "pinned archive tree") {
+		t.Fatalf("rewritten .oakdigest after cached source edit must fail closed, got: %v", err)
+	}
+	// Restore original file + record.
+	if err := os.WriteFile(filepath.Join(entry, "p", "p.oak"), []byte("package p\n\npub v: (): i32 = 42\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := modules.WriteRecord(entry, actualDigest); err != nil {
+		t.Fatal(err)
 	}
 
 	// Mismatched pin is refused.

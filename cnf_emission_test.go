@@ -21,7 +21,7 @@ func TestOakCNFEmissionExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := map[string]bool{"cache_get": true, "cache_put": true, "terminal_case": true, "ite_cache_get": true, "ite_cache_put": true, "restrict_cache_key": true}
-	for _, root := range []string{"mk", "cnf_store_shift", "shift_const", "load_bits", "store_bits", "const_count", "cnf_store_literal", "cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"} {
+	for _, root := range []string{"solver_init", "mk", "cnf_store_shift", "shift_const", "load_bits", "store_bits", "const_count", "cnf_store_literal", "cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"} {
 		names[root] = true
 	}
 	extracted, err := lean.Emit(withBDDCache(t, model.Tree.Root), model.TypeChecker, "Oak.CNFEmission", names)

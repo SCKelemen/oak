@@ -4153,6 +4153,31 @@ its constant element count takes the span-parameter alias, and `len` over
 the callee's parameter resolves through the alias to the table's count, so
 `table_sum` is proven too (`compiler/e2e_native_tables_test.go`).
 
+**The whole table's bound through the alias (2026-11-30).** The machine
+side of such a call binds the callee's parameter with the length the ABI
+passes, the constant element count (`summarizeCallAt`). The Oak side
+resolved `len` through the alias, but took the bound of the callee's index
+from a table of the parameter's own spelling (`witnessBound`), and so
+spelled the bound of `set[i]` under `feed_prepared(c, bytes,
+view(&hits_literal_bytes), …)` as the free symbol
+`len(hits_literal_bytes)`. The machine's trap `starts[0] hs 6` then implied
+no source trap, and a literal set's generated `name_feed` and its caller
+were trusted ("loop 1 body trap-domain obligation is not proven"). Worse, a
+parameter spelled like another table took that table's count, and a
+correct call was reported as a mismatch. The index bound of a span
+parameter that aliases a root whole (no derived extent of its own) is now
+the root's declared count, read from the table's or the top-level array's
+declaration and never from the machine. The trap-domain obligation is
+unchanged and decides the same implication, between the constant the
+machine passes and the constant the source declares: a call that passes a
+shorter length traps where Oak does not and is refused
+(`asm/table_view_call_bounds_test.go`); a longer length traps only where
+Oak already traps, which the one-way trap-domain admission rule leaves
+without a result obligation. `hits_feed` and the `main` that feeds two chunks are
+proven under the verified profile, each resting on its callees taken at
+their Oak bodies and so on their own verdicts
+(`TestE2EVerifiedLiteralStream`).
+
 An owned frame array of records passed the same way (`span(&t)` over `t:
 [2]Table`, `view(&stages)` over an array of stages) binds each element's
 leaves from the frame at their offsets inside the element — the layout
@@ -6778,6 +6803,17 @@ result stored into existing storage, `next.h = f(next.h, …)`, whose
 target may alias an argument passed in place — the temp stays; a callee
 with a writable span parameter; a parameter the callee passes to its own
 recursive call.
+
+When a native helper is inlined, its scalar initializers can read a by-value
+aggregate directly from the caller's storage before a write through a span.
+A scalar store can also use its evaluated index and value. The inliner checks
+each aggregate separately. A later use of that argument after a possible
+write, or a later call argument that could change it, requires the original
+snapshot. This permits overlap between the span and the aggregate.
+`Oak.BoundaryCopies.scalar_prefix_before_writes` proves that these prefix
+reads produce the same scalar locals and the same result through subsequent
+writes. `TestE2ENativeSpanHelperReads` exercises both orders with an
+overlapping span.
 
 The named-local result-area rule also admits integer arrays on AArch64
 (`nativegen/array_result.go`, 2026-09-17). The local must have the exact
@@ -9957,7 +9993,7 @@ rewrites the verifier still checks against the original body:
   type parameters, variadic parameters, extern or asm bodies, and matches
   that bind payloads are left as calls, and an expansion the lowering
   refuses falls back to the body as written. The source-level inliner
-  (`compiler/inline.go`, `90-backend.md` §9) covers scalar leaf helpers for
+  (`compiler/inline.go`, `90-backend.md` §12) covers scalar leaf helpers for
   both backends; this expansion covers the vector helpers its rule
   excludes, on the native lane only.
 - **Liveness (`nativegen/liveness.go`).** A variable is dead after the
@@ -9992,7 +10028,7 @@ kernel that declares some forty vector locals over its expansions. What
 would take the rest: an allocator with liveness across the whole body
 instead of declaration order within it.
 
-### 9.x The region rules refined (2026-09-14)
+### 9.ya The region rules refined (2026-09-14)
 
 The seam checker's derived-base rules — `elementRegion` (what
 `xE = xB + wI·size` addresses under the index guard: one element of a frame

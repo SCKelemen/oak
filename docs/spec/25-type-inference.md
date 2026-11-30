@@ -98,15 +98,16 @@ is accepted. Diagnostics may report the first source-ordered conflict.
 Ordinary local code should not need repetitive annotations:
 
 ```oak
-fn transform(xs: []i32): i32
-  doubled := map(xs, fn x => x * 2)
-  total := fold(doubled, 0, fn acc x => acc + x)
+transform: (xs: [4]i32): i32 {
+  doubled := map(xs, fn(x: i32): i32 = x * 2)
+  total := fold(doubled, 0, fn(acc: i32, x: i32): i32 = acc + x)
   total
+}
 ```
 
-`doubled`, `total`, the lambda parameter/result relationships, generic
-instantiations, and applicable constraints should be inferred when they are
-unambiguous and sound.
+`doubled`, `total`, generic instantiations, and applicable constraints are
+inferred when they are unambiguous and sound. Typed function literals carry
+their parameter and return annotations (`10-syntax.md` §3c).
 
 The desired user experience is closer to ML/Elm/TypeScript-style inference than
 to a systems language that requires every local value and generic argument to be
@@ -196,10 +197,11 @@ result.
 Conceptually:
 
 ```oak
-fn public_api(x: Request): Response
-  parse := fn bytes => decode(bytes)
+public_api: (x: Request): Response {
+  parse := fn(bytes: [4]u8): Parsed = decode(bytes)
   checked := validate(parse(x.bytes))
   build_response(checked)
+}
 ```
 
 The public boundary is explicit. Local helper values and intermediate types are

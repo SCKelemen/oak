@@ -1,5 +1,11 @@
 # Intrusive Data Structures in Oak
 
+> **Historical design note (superseded).** This early draft may use superseded
+> syntax. For the current language rules and intrusive patterns, see
+> [`docs/spec/40-records.md`](docs/spec/40-records.md),
+> [`book/hierarchies/intrusive.md`](book/hierarchies/intrusive.md), and
+> [`stdlib/README.md`](stdlib/README.md).
+
 This document describes how Oak supports intrusive data structures using intersection types and interface constraints, without introducing general structural subtyping.
 
 ## Design Principles

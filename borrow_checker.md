@@ -1,5 +1,10 @@
 # Borrow Check Spec
 
+> **Historical design note (superseded).** For the current normative borrowing
+> and region rules, see [`docs/spec/50-borrowing.md`](docs/spec/50-borrowing.md),
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md), and the
+> [Tour of Oak](docs/tour/README.md).
+
 Formal specification of Oak's borrowing model for arrays, spans, and views, including slice notation.
 
 ---
