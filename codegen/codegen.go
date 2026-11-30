@@ -167,6 +167,17 @@ type CodeGenerator struct {
 	trampolineEmitted  map[string]bool
 	tailGroup          map[string]string
 	tailGroupParams    []*ast.FunctionParameter
+	// givenTailGroups are the tail cycles to merge when the compile pipeline
+	// supplied them (SetTailGroups, which sets tailGroupsGiven); without
+	// them the generator asks the analysis itself.
+	givenTailGroups [][]string
+	tailGroupsGiven bool
+	// tailGroupSlots is set while the engine being emitted keeps its
+	// parameters in positional slots, because its members name their
+	// parameters differently: a tail call between members then rebinds the
+	// slots, and each member's state declares its own parameters from them
+	// (emitTrampolineGroup).
+	tailGroupSlots bool
 	// localTypes maps in-scope names to their container kind while a
 	// function body is being emitted, so element access lowers to the right
 	// bounds-checked form. Unknown containers fail closed.
@@ -382,7 +393,18 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.trampolineMember = make(map[string]string)
 	cg.trampolineGroups = make(map[string][]string)
 	cg.trampolineEmitted = make(map[string]bool)
-	for _, group := range discipline.AnalyzeProgram(program).TrampolineGroups {
+	// The cycles to merge are the ones the compile pipeline's gate accepted
+	// without a record (SetTailGroups), so what the gate does not record
+	// the backend lowers. A generator used without the pipeline asks the
+	// analysis itself, with the checker's types as the gate does.
+	groups := cg.givenTailGroups
+	if !cg.tailGroupsGiven {
+		groups = discipline.TrampolineGroups(program, tc)
+	}
+	for _, group := range groups {
+		if !cg.declaresEvery(group) {
+			continue
+		}
 		key := strings.Join(group, "_")
 		cg.trampolineGroups[key] = group
 		for _, member := range group {
@@ -2704,6 +2726,32 @@ func (cg *CodeGenerator) SetNativeAsm(native bool) {
 	cg.nativeAsm = native
 }
 
+// SetTailGroups names the tail cycles to merge into one engine each: the
+// groups the discipline analysis found on the checked tree
+// (discipline.Result.TrampolineGroups), which the compile pipeline's gate
+// accepted without recording OAK-D0102. The generator merges exactly these.
+// Deciding again on the lowered tree could come to another answer: lowering
+// copies the expressions it rewrites, the checker's types are recorded for
+// the originals, and a call through a compound callee whose type is lost
+// reaches every function of its arity that is used as a value. A cycle
+// joined that way to functions that never reach it was left as calls, with
+// nothing recorded (docs/spec/85-discipline.md section 2).
+func (cg *CodeGenerator) SetTailGroups(groups [][]string) {
+	cg.givenTailGroups = groups
+	cg.tailGroupsGiven = true
+}
+
+// declaresEvery reports whether the program being emitted declares every
+// member of a tail group as a package function.
+func (cg *CodeGenerator) declaresEvery(group []string) bool {
+	for _, member := range group {
+		if fn := cg.programFunctions[member]; fn == nil || fn.Receiver != nil {
+			return false
+		}
+	}
+	return len(group) != 0
+}
+
 // CFunctionName is the C symbol of an Oak function in this package — the
 // name the companion object defines and its relocations reference.
 func (cg *CodeGenerator) CFunctionName(oakName string) string {
@@ -3715,11 +3763,22 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // engine plus per-member wrappers (docs/spec/85-discipline.md): tail calls
 // between members become state switches inside one frame, so the cycle
 // consumes no stack.
+//
+// The members agree on their parameter types by position
+// (discipline.TrampolineLowerable), not on their names. Where the names
+// agree too, the engine's parameters carry them and every body reads them
+// directly. Where they differ, the engine keeps one slot for each position,
+// `__oak_slot_<i>`, and each member's state opens by declaring that member's
+// parameters from the slots, so a body sees its own names and no other
+// member's; a tail call between members rebinds the slots. No Oak binding
+// can hide a slot (`__` is the compiler's), so the slots need none of the
+// pointer aliases a shadowed parameter does.
 func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.TypeChecker) {
 	engine := "oak_tramp_" + strings.Join(members, "_")
 	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
 	returnType := cg.parseTypeExpression(first.ReturnType)
+	slots := !cg.sharedParameterNames(members)
 
 	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
 	cg.write("typedef enum {\n")
@@ -3733,17 +3792,23 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	cg.write(fmt.Sprintf("} %s;\n\n", stateType))
 
 	cg.write(fmt.Sprintf("static %s %s( %s __oak_state", returnType, engine, stateType))
-	for _, param := range first.Parameters {
-		cg.write(", " + cg.cParameter(param.Type, param.Name.Value))
+	for i, param := range first.Parameters {
+		name := param.Name.Value
+		if slots {
+			name = tailSlot(i)
+		}
+		cg.write(", " + cg.cParameter(param.Type, name))
 	}
 	cg.write(" ) {\n")
-	memberBodies := make([]ast.Expression, 0, len(members))
-	for _, member := range members {
-		if fn := cg.programFunctions[member]; fn != nil {
-			memberBodies = append(memberBodies, fn.Body)
+	if !slots {
+		memberBodies := make([]ast.Expression, 0, len(members))
+		for _, member := range members {
+			if fn := cg.programFunctions[member]; fn != nil {
+				memberBodies = append(memberBodies, fn.Body)
+			}
 		}
+		cg.tailParamPtrs = cg.emitTailParamAliases(first.Parameters, memberBodies...)
 	}
-	cg.tailParamPtrs = cg.emitTailParamAliases(first.Parameters, memberBodies...)
 	cg.write("  while (1) {\n")
 	cg.write("  switch (__oak_state) {\n")
 
@@ -3752,15 +3817,29 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.tailGroup[member] = engine + "_" + member
 	}
 	cg.tailGroupParams = first.Parameters
+	cg.tailGroupSlots = slots
 	savedVoid := cg.returnsVoid
 	cg.returnsVoid = returnType == "void"
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		cg.localTypes = cg.buildLocalTypes(fn)
 		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, member))
+		if slots {
+			// The member's parameters are its own copies of the slots, as
+			// the parameters of a call are copies of its arguments. The
+			// body has a block of its own under them, as a function's body
+			// is under its parameters.
+			for i, param := range fn.Parameters {
+				cg.write("  " + cg.cParameter(param.Type, param.Name.Value) + " = " + tailSlot(i) + ";\n")
+			}
+			cg.write("  {\n")
+		}
 		cg.emitFunctionBody(fn.Body, tc)
 		if cg.returnsVoid {
 			cg.write("  return;\n")
+		}
+		if slots {
+			cg.write("  }\n")
 		}
 		cg.write("  }\n")
 		cg.localTypes = nil
@@ -3768,6 +3847,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	cg.returnsVoid = savedVoid
 	cg.tailGroup = nil
 	cg.tailGroupParams = nil
+	cg.tailGroupSlots = false
 	cg.tailParamPtrs = nil
 
 	cg.write("  }\n")
@@ -3800,6 +3880,29 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 			cg.write("#endif\n")
 		}
 	}
+}
+
+// tailSlot names the engine's slot for the parameters at position i.
+func tailSlot(i int) string {
+	return fmt.Sprintf("__oak_slot_%d", i)
+}
+
+// sharedParameterNames reports whether every member of a trampoline group
+// names its parameters as the first member does, position by position.
+func (cg *CodeGenerator) sharedParameterNames(members []string) bool {
+	first := cg.programFunctions[members[0]]
+	for _, member := range members[1:] {
+		fn := cg.programFunctions[member]
+		if len(fn.Parameters) != len(first.Parameters) {
+			return false
+		}
+		for i, param := range fn.Parameters {
+			if param.Name.Value != first.Parameters[i].Name.Value {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // emitTailParamAliases declares pointer aliases before a tail-call loop for
@@ -3967,9 +4070,10 @@ func shadowedParameters(params []*ast.FunctionParameter, bodies ...ast.Expressio
 }
 
 // emitTailGroupContinue lowers a tail call between trampoline members:
-// arguments are evaluated into temporaries, the shared parameters are
-// rebound, the state switches to the callee, and the loop continues in the
-// same frame.
+// arguments are evaluated into temporaries, the engine's parameters (or its
+// slots, where the members name their parameters differently) are rebound,
+// the state switches to the callee, and the loop continues in the same
+// frame.
 func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, stateTag string, tc *typechecker.TypeChecker) {
 	cg.write("  {\n")
 	cg.emitTailArguments(cg.tailGroupParams, call.Arguments, tc)
@@ -4004,7 +4108,9 @@ func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args
 		if i >= len(args) {
 			break
 		}
-		if ptrName := cg.tailParamPtrs[i]; ptrName != "" {
+		if cg.tailGroupSlots {
+			cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", tailSlot(i), i))
+		} else if ptrName := cg.tailParamPtrs[i]; ptrName != "" {
 			cg.write(fmt.Sprintf("    *%s = __oak_tail_%d;\n", ptrName, i))
 		} else {
 			cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
