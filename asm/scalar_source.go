@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/bits"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
@@ -444,6 +445,28 @@ func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 		return nil, err
 	}
 	width := max(a.width, b.width)
+	if e.Operator == "/" || e.Operator == "%" {
+		if s.legacyUnsigned || w != width || min(a.width, b.width) <= 1 || b.kind != termConst {
+			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+		}
+		if b.value == 0 {
+			// The value is unobservable on the path that reaches this trap.
+			s.trapIf(constTerm(1, 1))
+			return constTerm(0, w), nil
+		}
+		if signedScalar(s.typeName(e)) || bits.OnesCount64(b.value) != 1 {
+			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+		}
+		count := constTerm(uint64(bits.TrailingZeros64(b.value)), w)
+		quotient := &term{kind: termBinary, op: "shr", width: w, left: a, right: count}
+		if e.Operator == "/" {
+			return quotient, nil
+		}
+		// Recover the remainder as the dividend minus the whole
+		// multiple. The ordinary lowerer instead masks the low bits.
+		multiple := &term{kind: termBinary, op: "shl", width: w, left: quotient, right: count}
+		return &term{kind: termBinary, op: "sub", width: w, left: a, right: multiple}, nil
+	}
 	if e.Operator == "*" && s.legacyUnsigned {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
 	}

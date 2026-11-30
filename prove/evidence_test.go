@@ -247,7 +247,7 @@ func TestScalarSourceTrapDomains(t *testing.T) {
 }
 
 func TestScalarCertificateRejectsUnsupportedEffects(t *testing.T) {
-	for _, body := range []string{"(x / u32(0)) == x", "assert_eq(x, x)\ntrue", "x = u32(0)\ntrue"} {
+	for _, body := range []string{"(x / u32(3)) == x", "(x % x) == x", "i64(x) / i64(2) == i64(x)", "assert_eq(x, x)\ntrue", "x = u32(0)\ntrue"} {
 		m := check(t, "claim: theorem (x: u32) { "+body+" }\nmain: (): i32 = 0\n")
 		if _, err := scalarFormula(m, "claim"); err == nil {
 			t.Fatalf("accepted %s", body)

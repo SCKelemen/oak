@@ -273,7 +273,8 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   at 8, 16, 32, and 64 bits. It checks exact literals, widening, named
   integer `trunc`, `saturating`, and `bits` conversions, wrapping addition,
   subtraction, multiplication and negation, saturating and trapping addition
-  and subtraction, saturating and trapping multiplication through 32 bits, comparisons,
+  and subtraction, saturating and trapping multiplication through 32 bits,
+  unsigned division and remainder by powers of two, zero-divisor traps, comparisons,
   Boolean operations, unsigned bitwise operations and shifts, checked assertions,
   two-arm Boolean conditionals, and initialized scalar locals. Each operation
   runs at its checked width. A shift count at or above the operand width and
@@ -312,6 +313,14 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   multiplying `-128` by `-1` wraps to `-128`, saturates to `127`, or traps,
   according to the operation. Wrapping multiplication also covers 64-bit operands.
   [Multiplication fixtures](../../prove/testdata/scalar-product.oak)
+  For unsigned division and remainder, replay accepts a power-of-two literal
+  or a local bound to that literal at the same width. It shifts the dividend
+  to obtain the quotient, then subtracts the whole multiple to recover the
+  remainder. This covers `1` through the highest single bit of each word.
+  For signed and unsigned words, a constant zero divisor traps on the path
+  that evaluates the operation. A replayed counterexample includes the
+  interpreter's division-by-zero or modulo-by-zero message.
+  [Division and remainder fixtures](../../prove/testdata/scalar-division.oak) · [Lean proof](../../spec/lean/Oak/IntegerDivision.lean)
 - **Induction.** The synthesizer proposes predicates, optionally supplied
   with `--candidates`. Replay reconstructs the conjunction from the
   requested property and those predicates. It checks all required guard
@@ -328,6 +337,7 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   those checks to saturating integer narrowing. Version 5 adds saturating
   and trapping addition and subtraction in predicates, guards, and field updates.
   Version 6 extends these checks to the supported multiplication forms.
+  Version 7 adds the supported division and remainder forms.
   Older evidence replays against its original obligations.
   [Guarded shift protocol](../../prove/testdata/guarded-shift-protocol.oak) · [Signed field protocol](../../prove/testdata/signed-protocol.oak)
 - **Finite reachability.** A trace carries action ranks as nonnegative 64-bit

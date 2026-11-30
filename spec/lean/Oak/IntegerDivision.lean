@@ -42,6 +42,15 @@ theorem umod_eq_sub_udiv_mul {w : Nat} (a b : BitVec w) : a % b = a - a / b * b 
   rw [show p - q + n = (n - q) + p by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
   omega
 
+/-- The source checker computes the quotient by shifting and subtracts
+the whole multiple to recover the remainder. The divisor is a nonzero
+power of two representable at the checked width. -/
+theorem unsignedPowerOfTwo {w k : Nat} (a : BitVec w) (hk : k < w) :
+    a / BitVec.twoPow w k = a >>> k ∧
+      a % BitVec.twoPow w k = a - ((a >>> k) <<< k) := by
+  have quotient := BitVec.udiv_twoPow_eq_of_lt (x := a) hk
+  exact ⟨quotient, by rw [umod_eq_sub_udiv_mul, quotient, BitVec.mul_twoPow_eq_shiftLeft]⟩
+
 /-- The signed remainder (RISC-V `rem`, the sign of the dividend) is the
     dividend less the truncated quotient times the divisor: decided at
     the byte width, where the bit-level decision is immediate; the

@@ -216,8 +216,11 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		if e.Operator == "*" && syntax.version < 6 {
 			return "", false
 		}
+		if (e.Operator == "/" || e.Operator == "%") && syntax.version < 7 {
+			return "", false
+		}
 		switch e.Operator {
-		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "&", "|", "^", "<<", ">>":
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 			a, ok := child(e.Left)
 			b, bok := child(e.Right)
 			return "(" + a + " " + e.Operator + " " + b + ")", ok && bok

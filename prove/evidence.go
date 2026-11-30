@@ -16,7 +16,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-const currentEvidenceVersion = 6
+const currentEvidenceVersion = 7
 
 // Evidence is bound to one theorem in a self-contained checked source file.
 // Verdicts are computed by ReplayEvidence. The producer supplies no status.
@@ -431,7 +431,8 @@ func confirmScalarViolation(model *compiler.SemanticModel, property string, valu
 	case *object.Error:
 		name, overflow := strings.CutPrefix(actual.Message, "arithmetic overflow in ")
 		arithmeticTrap := overflow && scalarArithmeticMode(name, currentEvidenceVersion) == "trapping"
-		if trapped && (arithmeticTrap || actual.Message == "assertion failed" || strings.HasPrefix(actual.Message, "shift count out of range:")) {
+		zeroDivisor := actual.Message == "division by zero" || actual.Message == "modulo by zero"
+		if trapped && (arithmeticTrap || zeroDivisor || actual.Message == "assertion failed" || strings.HasPrefix(actual.Message, "shift count out of range:")) {
 			return strings.TrimSpace(witness + " (" + actual.Message + ")"), nil
 		}
 	}
