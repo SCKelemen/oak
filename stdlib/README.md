@@ -2696,8 +2696,10 @@ produces, then a character outside the alphabet. On an M4 Max the compiled
 C encodes and decodes base64 and hex within 25% of Go's `encoding/base64`
 and `encoding/hex`.
 
-Sizes are `u32`; an input whose encoding would not fit is `SizeOverflow`
-rather than a wrapped count. `compiler/e2e_stdlib_encoding_test.go` checks
+Encoded sizes use `u32`. The largest Base64 input is 3,221,225,469 bytes
+with padding or 3,221,225,471 without it. For Base32 the corresponding
+limits are 2,684,354,555 and 2,684,354,559 bytes. Larger inputs to these
+codecs return `SizeOverflow`. `compiler/e2e_stdlib_encoding_test.go` checks
 the RFC 4648 §10 test vectors for base64, base32 and base32hex, padded and
 unpadded, the URL alphabet against the standard one, hex in both cases, the
 percent cases including a kept set and `+`, every rejection class with the
