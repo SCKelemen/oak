@@ -22,6 +22,9 @@ stream_cancel_index: u32 = 0
 stream_cancelled: Bool = false
 stream_cancel_ticks: u32 = 0
 STATUS_CANCELLED: u32 = 9
+// The Oak lowering's problem exceeded the budget and its control skeleton
+// proved it (skeleton_in_oak); oaksolver.go reads it as decided.
+STATUS_SKELETON_PROVEN: u32 = 10
 
 cancel_poll: (): Bool {
   (stream_cancel_enabled && !stream_cancelled) ? {
@@ -567,7 +570,13 @@ lower_unwound: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget:
 // enumeration is the Go interpreter's.
 discharge_obligations: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, unwind: u32, looping: Bool): u32 {
   check: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, ORDER_INTERLEAVED, LOWER_REACH, unwind)
-  status: u32 = check < u32(0x80000000) ? { solve_bounded(lw, built_raw, check, budget) } | { STATUS_EXCEEDED }
+  solved: u32 = check < u32(0x80000000) ? { solve_bounded(lw, built_raw, check, budget) } | { STATUS_EXCEEDED }
+  // Past the budget, the check's control skeleton: a proof there is a
+  // proof of the check (skeleton_in_oak).
+  skeleton: [2]u32
+  skeleton[u32(0)] = STATUS_EXCEEDED
+  (solved == STATUS_EXCEEDED && check < u32(0x80000000)) ? { skeleton_in_oak(lw, built_raw, check, budget, span(&skeleton)) } | { }
+  status: u32 = skeleton[u32(0)] == STATUS_PROVEN ? { STATUS_PROVEN } | { solved }
   status == STATUS_PROVEN ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED, unwind) } | {
     check >= u32(0x80000000) ? { check } | {
       !looping ? { NONE - u32(55) } | { status == STATUS_REFUTED ? { NONE - REASON_UNWIND } | { NONE - REASON_UNWIND_BUDGET } }
@@ -579,14 +588,23 @@ discharge_obligations: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32,
 // table of its own, from 4096 nodes up to the budget, fourfold while the
 // diagram exceeds the table (race_bounded's schedule, in one order).
 solve_bounded: (lw: Lower, built_raw: c.Ptr, n: u32, budget: u32): u32 {
+  out: [2]u32
+  solve_bounded_in(built_raw, lw.built_total, n, budget, span(&out))
+  out[u32(0)]
+}
+
+// solve_bounded_in is solve_bounded over the n-word problem at raw, a
+// buffer of total words: out[0] the status, out[1] the node count.
+solve_bounded_in: (raw: c.Ptr, total: u32, n: u32, budget: u32, out: [*]u32): () {
   terms: u32 = 0
   unsafe {
-    built: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+    built: Buffer[u32] = c.own[u32](raw, total)
     terms = problem_terms(view(&built))
     released: c.Ptr = c.disown(built)
   }
   cap: u32 = budget < u32(4096) ? { budget } | { u32(4096) }
   status: u32 = STATUS_EXCEEDED
+  nodes: u32 = 0
   done: Bool = false
   while !done {
     fits: Bool = bdd_allocation_fits(cap, terms, u32(1))
@@ -597,8 +615,9 @@ solve_bounded: (lw: Lower, built_raw: c.Ptr, n: u32, budget: u32): u32 {
       allocated ? {
         unsafe {
           tab: Buffer[u32] = c.own[u32](table, l.total)
-          built: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+          built: Buffer[u32] = c.own[u32](raw, total)
           status = solve_prefix_of(l, span(&tab), view(&built), n)
+          nodes = node_count(l, span(&tab))
           released_t: c.Ptr = c.disown(tab)
           released_b: c.Ptr = c.disown(built)
         }
@@ -608,13 +627,307 @@ solve_bounded: (lw: Lower, built_raw: c.Ptr, n: u32, budget: u32): u32 {
       !done ? { cap = cap > budget / u32(4) ? { budget } | { cap * u32(4) } } | { }
     } | { done = true }
   }
-  status
+  out[u32(0)] = status
+  out[u32(1)] = nodes
 }
 
 // solve_prefix_of solves the problem in the first n words of whole.
 solve_prefix_of: (l: Layout, mem: [*]u32, whole: []u32, n: u32): u32 {
   p: []u32 = subslice(whole, u32(0), n)
   solve(l, mem, p)
+}
+
+// --- the control skeleton (asm/skeleton.go controlSkeleton) ---------------
+//
+// Past the node budget, a problem whose truth is the control's alone can
+// still be proved. Every comparison that reads data (an operand carrying
+// a leaf's value other than through an ITE condition) becomes a fresh
+// one-bit leaf, one leaf per comparison structure, and the skeleton keeps
+// only what the roots then reach. A proof over the skeleton is a proof of
+// the problem: an assignment of the problem's leaves, with each outcome
+// leaf set to its comparison's value there, is an assignment of the
+// skeleton's that computes the same roots. A refutation over the skeleton
+// says nothing, and only a proof counts. A quantifier can bind a leaf its
+// body compares, which a free outcome cannot follow, so a problem with one
+// is left alone, as is one with NaN leaves (the Go skeleton declines them
+// too).
+
+// skeleton_arity is how many of term t's operand words (a, b, c) name terms.
+skeleton_arity: (p: []u32, t: u32): u32 {
+  kind: u32 = term_kind(p, t)
+  kind == KIND_BINARY ? { term_op(p, t) >= BOP_REV ? { u32(1) } | { u32(2) } } | {
+  kind == KIND_CMP ? { u32(2) } | {
+  kind == KIND_ITE ? { u32(3) } | {
+  kind == KIND_SELECT ? { u32(1) } | {
+  kind == KIND_FLOAT ? { fop_arity(term_op(p, t)) } | { u32(0) } } } } }
+}
+
+// skeleton_carries is 1 when term t's value carries a leaf's value other
+// than through an ITE condition (s from word 0 holds it for earlier terms).
+skeleton_carries: (p: []u32, s: [*]u32, t: u32): u32 {
+  kind: u32 = term_kind(p, t)
+  (kind == KIND_CONST || kind == KIND_CMP) ? { u32(0) } | {
+  kind == KIND_BINARY ? { term_op(p, t) >= BOP_REV ? { s[term_a(p, t)] } | { (s[term_a(p, t)] | s[term_b(p, t)]) } } | {
+  kind == KIND_ITE ? { (s[term_a(p, t)] | s[term_b(p, t)]) } | { u32(1) } } }
+}
+
+// skeleton_ref is operand word k of term t, as the term the structure pass
+// took for it (s from word canon) where the word names a term.
+skeleton_ref: (p: []u32, s: [*]u32, canon: u32, t: u32, k: u32): u32 {
+  w: u32 = term_word(p, t, u32(3) + k)
+  k < skeleton_arity(p, t) ? { s[canon + w] } | { w }
+}
+
+// skeleton_same is true when terms t and r have one structure.
+skeleton_same: (p: []u32, s: [*]u32, canon: u32, t: u32, r: u32): Bool {
+  same: Bool = term_kind(p, t) == term_kind(p, r) && term_op(p, t) == term_op(p, r) && term_width(p, t) == term_width(p, r) && term_vlo(p, t) == term_vlo(p, r) && term_vhi(p, t) == term_vhi(p, r)
+  k: u32 = 0
+  while same && k < u32(3) {
+    same = skeleton_ref(p, s, canon, t, k) == skeleton_ref(p, s, canon, r, k)
+    k = k + u32(1)
+  }
+  same
+}
+
+skeleton_hash: (p: []u32, s: [*]u32, canon: u32, t: u32): u32 {
+  h: u32 = hash3(term_kind(p, t), term_op(p, t), term_width(p, t))
+  h = hash3(h, skeleton_ref(p, s, canon, t, u32(0)), skeleton_ref(p, s, canon, t, u32(1)))
+  hash3(h, skeleton_ref(p, s, canon, t, u32(2)), term_vlo(p, t) ^ term_vhi(p, t))
+}
+
+// skeleton_top_variable is the largest variable a leaf bit or a select
+// slot of p uses.
+skeleton_top_variable: (p: []u32): u32 {
+  top: u32 = 0
+  leaf: u32 = 0
+  while leaf < problem_leaves(p) {
+    i: u32 = 0
+    while i < leaf_width(p, leaf) {
+      v: u32 = leaf_variable(p, leaf, i)
+      top = v > top ? { v } | { top }
+      i = i + u32(1)
+    }
+    leaf = leaf + u32(1)
+  }
+  at: u32 = select_vars_at(p)
+  j: u32 = 0
+  while j < problem_select_slots(p) * u32(64) {
+    v: u32 = p[at + j]
+    top = v > top ? { v } | { top }
+    j = j + u32(1)
+  }
+  top
+}
+
+// skeleton_compares counts p's comparison terms, the most outcome leaves
+// its skeleton can take.
+skeleton_compares: (p: []u32): u32 {
+  count: u32 = 0
+  t: u32 = 0
+  while t < problem_terms(p) {
+    count = term_kind(p, t) == KIND_CMP ? { count + u32(1) } | { count }
+    t = t + u32(1)
+  }
+  count
+}
+
+// skeleton_problem writes the control skeleton of p to dst and returns its
+// word count, or 0 when no comparison reads data, p has a quantifier or a
+// NaN leaf, or dst or s is too small. s holds, a term each from words 0,
+// n, 2n and 3n: the carry, the term of the same structure first built, the
+// outcome leaf (NONE for a term kept), and the term's place in the
+// skeleton (NONE for a term the roots no longer reach); then the
+// structure table.
+skeleton_problem: (p: []u32, s: [*]u32, dst: [*]u32): u32 {
+  n: u32 = problem_terms(p)
+  leaves: u32 = problem_leaves(p)
+  roots: u32 = problem_roots(p)
+  slots: u32 = problem_select_slots(p)
+  size: u32 = next_pow2(u32(2) * n + u32(2))
+  canon: u32 = n
+  outcome: u32 = u32(2) * n
+  placed: u32 = u32(3) * n
+  table: u32 = u32(4) * n
+  ok: Bool = p[u32(7)] == u32(0) && u64(len(s)) >= u64(table) + u64(size)
+  i: u32 = 0
+  while ok && i < size {
+    s[table + i] = u32(0)
+    i = i + u32(1)
+  }
+  // The carry and the structure of every term, in dependency order.
+  t: u32 = 0
+  while ok && t < n {
+    ok = term_kind(p, t) != KIND_QUANT
+    s[t] = skeleton_carries(p, s, t)
+    s[outcome + t] = NONE
+    s[placed + t] = u32(0)
+    slot: u32 = skeleton_hash(p, s, canon, t) & (size - u32(1))
+    found: u32 = NONE
+    while found == NONE && s[table + slot] != u32(0) {
+      r: u32 = s[table + slot] - u32(1)
+      skeleton_same(p, s, canon, t, r) ? { found = r } | { slot = (slot + u32(1)) & (size - u32(1)) }
+    }
+    found == NONE ? {
+      s[table + slot] = t + u32(1)
+      s[canon + t] = t
+    } | { s[canon + t] = found }
+    t = t + u32(1)
+  }
+  // An outcome leaf for each structure of a comparison that reads data.
+  k: u32 = 0
+  t = u32(0)
+  while ok && t < n {
+    (term_kind(p, t) == KIND_CMP && (s[term_a(p, t)] | s[term_b(p, t)]) != u32(0)) ? {
+      r: u32 = s[canon + t]
+      s[outcome + r] == NONE ? {
+        s[outcome + r] = leaves + k
+        k = k + u32(1)
+      } | { }
+      s[outcome + t] = s[outcome + r]
+    } | { }
+    t = t + u32(1)
+  }
+  // What the roots reach, an outcome leaf reaching nothing further.
+  r0: u32 = 0
+  while ok && r0 < roots {
+    s[placed + p[roots_at(p) + r0]] = u32(1)
+    r0 = r0 + u32(1)
+  }
+  t = n
+  while ok && t > u32(0) {
+    t = t - u32(1)
+    (s[placed + t] != u32(0) && s[outcome + t] == NONE) ? {
+      arity: u32 = skeleton_arity(p, t)
+      a: u32 = 0
+      while a < arity {
+        s[placed + term_word(p, t, u32(3) + a)] = u32(1)
+        a = a + u32(1)
+      }
+    } | { }
+  }
+  kept: u32 = 0
+  t = u32(0)
+  while ok && t < n {
+    s[placed + t] != u32(0) ? {
+      s[placed + t] = kept
+      kept = kept + u32(1)
+    } | { s[placed + t] = NONE }
+    t = t + u32(1)
+  }
+  top: u32 = ok ? { skeleton_top_variable(p) } | { u32(0) }
+  words: u64 = u64(HEADER_WORDS) + u64(leaves + k) * u64(LEAF_WORDS) + u64(kept) * u64(TERM_WORDS) + u64(roots) + u64(slots) * u64(64)
+  ok = ok && k > u32(0) && u64(top) + u64(k) < u64(CNF_VAR_KEY) && words <= u64(len(dst))
+  ok ? {
+    h: u32 = 0
+    while h < HEADER_WORDS {
+      dst[h] = p[h]
+      h = h + u32(1)
+    }
+    dst[u32(0)] = kept
+    dst[u32(1)] = leaves + k
+    j: u32 = 0
+    while j < leaves * LEAF_WORDS {
+      dst[HEADER_WORDS + j] = p[HEADER_WORDS + j]
+      j = j + u32(1)
+    }
+    o: u32 = 0
+    while o < k {
+      at: u32 = HEADER_WORDS + (leaves + o) * LEAF_WORDS
+      z: u32 = 0
+      while z < LEAF_WORDS {
+        dst[at + z] = u32(0)
+        z = z + u32(1)
+      }
+      dst[at] = u32(1)
+      dst[at + u32(1)] = top + u32(1) + o
+      o = o + u32(1)
+    }
+    terms_out: u32 = HEADER_WORDS + (leaves + k) * LEAF_WORDS
+    t = u32(0)
+    while t < n {
+      s[placed + t] != NONE ? {
+        at: u32 = terms_out + s[placed + t] * TERM_WORDS
+        w: u32 = 0
+        while w < TERM_WORDS {
+          dst[at + w] = s[outcome + t] == NONE ? { term_word(p, t, w) } | { u32(0) }
+          w = w + u32(1)
+        }
+        s[outcome + t] == NONE ? {
+          arity: u32 = skeleton_arity(p, t)
+          a: u32 = 0
+          while a < arity {
+            dst[at + u32(3) + a] = s[placed + term_word(p, t, u32(3) + a)]
+            a = a + u32(1)
+          }
+        } | {
+          dst[at] = KIND_PARAM
+          dst[at + u32(2)] = term_width(p, t)
+          dst[at + u32(3)] = s[outcome + t]
+        }
+      } | { }
+      t = t + u32(1)
+    }
+    roots_out: u32 = terms_out + kept * TERM_WORDS
+    r1: u32 = 0
+    while r1 < roots {
+      dst[roots_out + r1] = s[placed + p[roots_at(p) + r1]]
+      r1 = r1 + u32(1)
+    }
+    selects: u32 = select_vars_at(p)
+    q: u32 = 0
+    while q < slots * u32(64) {
+      dst[roots_out + roots + q] = p[selects + q]
+      q = q + u32(1)
+    }
+  } | { }
+  ok ? { u32_trunc_u64(words) } | { u32(0) }
+}
+
+// skeleton_of_prefix is skeleton_problem over the first n words of whole.
+skeleton_of_prefix: (whole: []u32, n: u32, s: [*]u32, dst: [*]u32): u32 {
+  p: []u32 = subslice(whole, u32(0), n)
+  skeleton_problem(p, s, dst)
+}
+
+// skeleton_in_oak decides the control skeleton of the n-word problem in
+// src (a built buffer) within the budget: out[0] STATUS_PROVEN when the
+// skeleton proves the problem and STATUS_EXCEEDED otherwise, refuted
+// included; out[1] the skeleton's node count.
+skeleton_in_oak: (lw: Lower, src_raw: c.Ptr, n: u32, budget: u32, out: [*]u32): () {
+  out[u32(0)] = STATUS_EXCEEDED
+  out[u32(1)] = u32(0)
+  terms: u32 = 0
+  compares: u32 = 0
+  unsafe {
+    src: Buffer[u32] = c.own[u32](src_raw, lw.built_total)
+    terms = problem_terms(view(&src))
+    compares = skeleton_compares(view(&src))
+    released: c.Ptr = c.disown(src)
+  }
+  sw: u64 = u64(4) * u64(terms) + u64(next_pow2(u32(2) * terms + u32(2)))
+  dw: u64 = u64(n) + u64(compares) * u64(LEAF_WORDS)
+  (compares > u32(0) && sw < u64(0x10000000) && dw < u64(0x10000000)) ? {
+    scratch: c.Ptr = malloc(c.Size(u32_trunc_u64(sw) * u32(4)))
+    dst: c.Ptr = malloc(c.Size(u32_trunc_u64(dw) * u32(4)))
+    (scratch != c.null() && dst != c.null()) ? {
+      m: u32 = 0
+      unsafe {
+        src: Buffer[u32] = c.own[u32](src_raw, lw.built_total)
+        sb: Buffer[u32] = c.own[u32](scratch, u32_trunc_u64(sw))
+        db: Buffer[u32] = c.own[u32](dst, u32_trunc_u64(dw))
+        m = skeleton_of_prefix(view(&src), n, span(&sb), span(&db))
+        r0: c.Ptr = c.disown(src)
+        r1: c.Ptr = c.disown(sb)
+        r2: c.Ptr = c.disown(db)
+      }
+      m > u32(0) ? {
+        solve_bounded_in(dst, u32_trunc_u64(dw), m, budget, out)
+        out[u32(0)] = out[u32(0)] == STATUS_PROVEN ? { STATUS_PROVEN } | { STATUS_EXCEEDED }
+      } | { }
+    } | { }
+    free(scratch)
+    free(dst)
+  } | { }
 }
 
 // Copy the shared lowered graph and rewrite only its variable-order maps.
@@ -748,6 +1061,10 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
 // built buffer's memory) from the theorem's syntax sx and reports it as
 // lowered in Oak, a refutation with its leaves' type marks.
 solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr, sx: []u32, vars: [*]u32): () {
+  status: u32 = STATUS_EXCEEDED
+  kept: u32 = 0
+  nodes: u32 = 0
+  budget: u32 = 0
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     tbuf: Buffer[u32] = c.own[u32](table_raw, l.total)
@@ -760,16 +1077,27 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // An unconfirmed path over NaN leaves is the Go decider's to settle
     // (status 3, as a term outside this solver); any other is the
     // abstraction's alone.
-    status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
-    kept: u32 = confirmed ? { solved.kept } | { u32(0) }
+    status = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
+    kept = confirmed ? { solved.kept } | { u32(0) }
     status == STATUS_REFUTED ? {
       kept = mentioned_marks_of(view(&bbuf), n, vars, kept)
       kept = signed_marks(sx, vars, kept)
     }
-    report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(vars), kept, ser, ser_raw)
+    nodes = node_count(l, span(&tbuf))
+    budget = problem_budget(view(&bbuf))
     released_w: c.Ptr = c.disown(wbuf)
     released_t: c.Ptr = c.disown(tbuf)
     released_b: c.Ptr = c.disown(bbuf)
+  }
+  // Past the budget, the control skeleton (skeleton_in_oak): a proof there
+  // is a proof of the theorem, reported as STATUS_SKELETON_PROVEN.
+  skeleton: [2]u32
+  skeleton[u32(0)] = STATUS_EXCEEDED
+  status == STATUS_EXCEEDED ? { skeleton_in_oak(lw, built_raw, n, budget, span(&skeleton)) } | { }
+  skeleton[u32(0)] == STATUS_PROVEN ? {
+    report_lowered(index, STATUS_SKELETON_PROVEN, skeleton[u32(1)], u32(1), view(vars), u32(0), ser, ser_raw)
+  } | {
+    report_lowered(index, status, nodes, u32(1), view(vars), kept, ser, ser_raw)
   }
 }
 
