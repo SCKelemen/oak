@@ -29,18 +29,19 @@ func canonicalizeIntegers(program *ast.Program, tc *typechecker.TypeChecker) []O
 		return nil
 	}
 	pass := &canonicalIntegerPass{tc: tc, summary: map[string]*canonicalBooleanSummary{}}
-	for round := 0; round < canonicalIntegerRounds; round++ {
-		before := pass.changed
-		for _, statement := range program.Statements {
-			pass.function = "<package>"
-			if function, ok := statement.(*ast.FunctionStatement); ok && function.Name != nil {
-				pass.function = function.Name.Value
-			}
-			visitor := &syntaxVisitor{expr: pass.visit}
-			visitor.walk(reflect.ValueOf(statement), false)
+	visitor := &syntaxVisitor{expr: pass.visit}
+	for _, statement := range program.Statements {
+		pass.function = "<package>"
+		if function, ok := statement.(*ast.FunctionStatement); ok && function.Name != nil {
+			pass.function = function.Name.Value
 		}
-		if pass.changed == before {
-			break
+		stmtVal := reflect.ValueOf(statement)
+		for round := 0; round < canonicalIntegerRounds; round++ {
+			before := pass.changed
+			visitor.walk(stmtVal, false)
+			if pass.changed == before {
+				break
+			}
 		}
 	}
 	return pass.decisions()

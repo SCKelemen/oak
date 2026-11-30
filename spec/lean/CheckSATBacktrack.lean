@@ -3,6 +3,13 @@ import Lean
 
 open Oak Oak.SATPropagation Oak.SATPropagation.Backtrack Oak.SATPropagation.WatchVisit.Semantics
 
+-- Four equal-priority variables. The extracted upward sift moves variable 1
+-- from slot 3 straight to slot 0 and updates only the two inverse entries.
+private def siftArena : Array UInt32 := #[0,0,0,0,0,0, 5,4,2,1, 0,4,3,0,2,1]
+example : sat_heap_up siftArena 6 10 0 3 3 =
+    some ((), #[0,0,0,0,0,0, 1,4,2,5, 0,1,3,0,2,4]) := by decide +kernel
+example : sat_heap_up siftArena 6 10 0 3 1 = none := by decide +kernel
+
 private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 5, clause_cap := 2, store_cap := 7,

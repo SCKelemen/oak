@@ -1,0 +1,118 @@
+package main
+
+import(testing)
+import("slices")
+
+// Compare the complete result to a snapshot of the original span. The model
+// uses wider offsets and always reads from the snapshot, even for overlaps.
+check_move: (s: [*]u32, dst: u32, src: u32, count: u32): () {
+  before: [16]u32
+  n: u32 = len(s)
+  assert(n <= u32(16))
+  i: u32 = 0
+  while i < n {
+    before[i] = s[i]
+    i = i + u32(1)
+  }
+  fits: Bool = u64(dst) + u64(count) <= u64(n) && u64(src) + u64(count) <= u64(n)
+  ok: Bool = slices.move_within(s, dst, src, count) ?
+    | .Ok(moved) => fits && moved == count
+    | .Err(e) => !fits && e == slices.RangeError.OutOfBounds
+  test_check(ok, u32(30))
+  i = u32(0)
+  while i < n {
+    expected: u32 = before[i]
+    fits && i >= dst && i - dst < count ? { expected = before[src + (i-dst)] }
+    test_check(s[i] == expected, u32(31))
+    i = i + u32(1)
+  }
+}
+
+TestSliceMove: (): () {
+  // Include an offset outside the span on each axis.
+  a: [8]u32
+  dst: u32 = 0
+  while dst <= u32(7) {
+    src: u32 = 0
+    while src <= u32(7) {
+      count: u32 = 0
+      while count <= u32(7) {
+        i: u32 = 0
+        while i < u32(8) { a[i] = u32(65536) + i; i = i + u32(1) }
+        check_move(span(&a)[1:7], dst, src, count)
+        test_check(a[0] == u32(65536) && a[7] == u32(65543), u32(32))
+        count = count + u32(1)
+      }
+      src = src + u32(1)
+    }
+    dst = dst + u32(1)
+  }
+  check_move(span(&a), u32(4294967295), u32(4294967295), u32(0))
+  check_move(span(&a), u32(1), u32(2), u32(4294967295))
+  check_move(span(&a)[3:3], u32(0), u32(0), u32(0))
+}
+
+PropertySliceMove: (tape: []u8): () {
+  choices: [1]TestChoices
+  a: [16]u32
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  i: u32 = 0
+  while i < n {
+    a[i] = test_range(span(&choices), tape, u32(0), u32(65535)) + i*u32(65536)
+    i = i + u32(1)
+  }
+  dst: u32 = test_range(span(&choices), tape, u32(0), n)
+  src: u32 = test_range(span(&choices), tape, u32(0), n)
+  last: u32 = dst > src ? dst | src
+  count: u32 = test_range(span(&choices), tape, u32(0), n-last)
+  check_move(span(&a)[0:n], dst, src, count)
+  check_move(span(&a)[0:n], src, dst, n-last+u32(1))
+}
+
+move_arg: (v: u8): u32 = v == u8(255) ? u32(4294967295) | u32(v) % u32(18)
+
+FuzzSliceMove: (tape: []u8): () {
+  len(tape) < u32(4) ? { return }
+  a: [16]u32
+  n: u32 = u32(tape[0]) % u32(17)
+  i: u32 = 0
+  while i < n {
+    a[i] = (i << u32(16)) | u32(tape[i % len(tape)])
+    i = i + u32(1)
+  }
+  check_move(span(&a)[0:n], move_arg(tape[1]), move_arg(tape[2]), move_arg(tape[3]))
+}
+
+// Deliver records into a fixed buffer, consume a prefix, and compact the
+// unread records for the next delivery. The record numbers model the queue.
+SimSliceMove: (tape: []u8): () {
+  choices: [1]TestChoices
+  records: [16]u32
+  s: [*]u32 = span(&records)
+  delivered: u32 = 0
+  consumed: u32 = 0
+  step: u32 = 0
+  while step < u32(32) {
+    live: u32 = delivered - consumed
+    add: u32 = test_range(span(&choices), tape, u32(0), len(s)-live)
+    i: u32 = 0
+    while i < add {
+      s[live+i] = delivered+i
+      i = i + u32(1)
+    }
+    delivered = delivered + add
+    live = live + add
+    take: u32 = test_range(span(&choices), tape, u32(0), live)
+    keep: u32 = live-take
+    ok: Bool = slices.move_within(s, u32(0), take, keep) ?
+      | .Ok(moved) => moved == keep | .Err(e) => false
+    test_check(ok, u32(33))
+    consumed = consumed + take
+    i = u32(0)
+    while i < keep {
+      test_check(s[i] == consumed+i, u32(34))
+      i = i + u32(1)
+    }
+    step = step + u32(1)
+  }
+}

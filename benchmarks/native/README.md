@@ -2713,3 +2713,70 @@ What the rows say:
 - The verifier refuted `bench_tiled` at aade7acd with a value the Oak body
   cannot produce (a negative sum of squares); reproduced there, gone at
   30ca36eb — a false alarm an upstream verifier fix closed.
+
+## Multiplication by a record stride or hash constant
+
+On Apple M5 Max, using a shifted add for multiplication by three reduced
+median paired CPU time by 10.93% in a checked walk through three-word records.
+Multiplication by 33 reduced it by 19.81% in a rolling hash. Each kernel
+ran in 96 before/after pairs and both native loops passed the inductive
+verifier. [Workloads and measurements](results/shifted-products-arm64-2026-11-30.json).
+
+## Values stored at computed indices
+
+The scalar-index workload performs 6,291,456 stores and checks every affected
+word plus both neighboring guards. On an Apple M5 Max, median process CPU fell
+from 7.92 ms to 6.52 ms over 120 alternating pairs (17.46% less CPU within
+pairs). Inlining the integer value helper removed the call from the loop and
+reduced the native worker from 132 to 64 bytes. Both workers received an
+all-input verdict covering the loop and the written span.
+
+An earlier version also inlined values when the index read a record field.
+Four of five complete solver proof requests then used 0.75–1.11% more CPU.
+The deployed rule keeps calls at those stores and applies the optimization
+to a named receiver with a scalar arithmetic index. With this rule, the hosted
+and mixed native solver executables matched their reference binaries byte for byte.
+[Workload](indexed_store_value.oak)
+and [paired timings, compiler revisions and executable hashes](results/indexed-store-value-arm64-2026-11-29.json).
+
+## Short-circuit UTF-8 calls
+
+This workload calls `utf8.count` and `utf8.first_error_at` on 37 valid bytes
+and 20 bytes ending in a truncated sequence. It checks the results through
+short-circuit expressions and returns a nonzero status on disagreement.
+The `bench` entry runs those checks one million times per process.
+
+On both ARM64 targets, the verifier proved all ten reachable bodies, including
+the timing loop. The generated `main` shrank from 74 to 58 instructions, and
+its stack loads and stores fell from 14 to 8. Across 64 alternating pairs per
+OS on an Apple M5 Max, median paired process CPU time increased 1.38% on
+macOS and 0.62% in the Linux ARM64 VM. The comparison includes process startup.
+
+Build with `oak build --verified --entry bench -o ./guarded-utf8 ./benchmarks/native/guarded_utf8`.
+The measurements include both compiler revisions, build commands and executable
+hashes. [Workload](guarded_utf8/main.oak) · [Paired CPU samples](results/guarded-utf8-arm64-2026-11-29.json)
+
+The scalar decoder now looks up the lead byte before reading continuation
+bytes. Its table entry gives the answer for both ASCII and invalid leads.
+On the same million-call workload, median paired CPU time fell 16.08% on
+macOS ARM64 and 13.99% in the Linux ARM64 VM over 64 pairs per host.
+
+For the direct Wasm locator in Wasmtime, a 96 KiB input of repeating
+`aaλ` used 33.01% less fuel. Text made entirely of four-byte scalars used
+3.69% less fuel, and the ASCII-only input used the same fuel as before.
+The report includes the byte patterns, compiler revisions, executable
+hashes, and paired CPU samples for each host.
+[UTF-8 lead classification measurements](results/utf8-lead-classification-arm64-2026-11-30.json)
+
+The scalar decoder now checks a multibyte lead and its second byte with two
+independent byte-indexed lookups. On a roughly 96 KiB input of repeated
+`hello λ世🙂!`, the median within-pair CPU reduction for `utf8.count` was
+2.56% on macOS ARM64 and 4.00% in the Linux ARM64 VM on the same M5 Max.
+The short million-call benchmark was effectively flat on macOS (0.06%)
+and measured 0.94% less CPU time in the VM.
+
+The direct Wasm counter used 8.50% less Wasmtime fuel on the mixed input,
+10.28% less on four-byte scalars, and exactly the same fuel on ASCII.
+The counter module grew from 2,370 to 2,515 bytes. The record includes all
+five input patterns, paired CPU samples and the fuel used on malformed
+inputs. [UTF-8 second-byte measurements](results/utf8-second-byte-arm64-2026-11-30.json)

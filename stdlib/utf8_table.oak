@@ -9,13 +9,10 @@
 // private instances; the copy in strings goes when a library leaf helper can
 // be inlined across packages. Every declaration here is private.
 
-// Well-formed UTF-8 (Unicode 17, Table 3-7) as tables. UTF8_LEAD maps a
-// lead byte to its sequence width in the low bits and, in the high bits, the
-// class of the range the second byte must fall in (UTF8_SECOND_LO/HI): 1
-// for ASCII, 0 for a byte that cannot start a sequence (a continuation byte,
-// the over-long leads C0/C1, or F5..FF). The ranges exclude over-long forms,
-// surrogates, and values above U+10FFFF, so a sequence the tables accept is
-// exactly a well-formed encoding of a Unicode scalar value.
+// UTF8_LEAD gives the sequence width in its low three bits. ASCII has
+// entry 1 and invalid leads have entry 0. Each multibyte lead also sets
+// one bit for its Table 3-7 row: 8 for the ordinary continuation range,
+// 16 for E0, 32 for ED, 64 for F0, or 128 for F4.
 UTF8_LEAD: [256]u8 = [256]u8{
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -23,21 +20,43 @@ UTF8_LEAD: [256]u8 = [256]u8{
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-  19, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 35, 3, 3, 52, 4, 4, 4, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
-UTF8_SECOND_LO: [8]u8 = [8]u8{ 128, 160, 128, 144, 128, 128, 128, 128 }
-UTF8_SECOND_HI: [8]u8 = [8]u8{ 191, 191, 159, 191, 143, 191, 191, 191 }
+  0, 0, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+  19, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 35, 11, 11, 68, 12, 12, 12, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+// Each second byte lists the lead classes that accept it. Only 80..BF
+// accepts any class. Index both tables by the bytes themselves so the two
+// loads are independent. Their intersection checks the full second-byte
+// range, including overlong forms, surrogates and the upper Unicode limit.
+UTF8_SECOND: [256]u8 = [256]u8{
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168, 168,
+  104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104,
+  88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88,
+  88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 
 // utf8_sequence_width: the width of the well-formed sequence that starts
 // with these bytes (bytes past the sequence are ignored), or 0 when there is
 // none. A one-byte sequence is ASCII.
-utf8_sequence_width: (first: u32, second: u32, third: u32, fourth: u32): u32 {
+utf8_sequence_width: (first: u32, second: u8, third: u32, fourth: u32): u32 {
   info: u32 = u32(UTF8_LEAD[first & u32(255)])
+  info <= u32(1) ? info | utf8_multibyte_width(info, second, third, fourth)
+}
+
+// The permission bits never overlap the low three width bits.
+utf8_multibyte_width: (info: u32, second: u8, third: u32, fourth: u32): u32 {
   width: u32 = info & u32(7)
-  kind: u32 = (info >> u32(4)) & u32(7)
-  info == u32(0) ? u32(0) |
-  info == u32(1) ? u32(1) |
-  second < u32(UTF8_SECOND_LO[kind]) || second > u32(UTF8_SECOND_HI[kind]) ? u32(0) |
+  classes: u32 = u32(UTF8_SECOND[u32(second)])
+  (classes & info) == u32(0) ? u32(0) |
   width == u32(2) ? u32(2) |
   (third & u32(192)) != u32(128) ? u32(0) |
   width == u32(3) ? u32(3) |

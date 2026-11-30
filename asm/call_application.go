@@ -194,6 +194,13 @@ func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[stri
 			if _, mutable := lo.globals[node.Value]; mutable && !lo.declaredTables[node.Value] {
 				safe = false
 			}
+		case *ast.WhileStatement:
+			// A helper in a guarded induction header may contribute a value
+			// and traps under the caller's path. Keep nested loop events out
+			// of that replay, including loops reached through another helper.
+			if allowReadOnlyViews && lo.conditionalOperand {
+				safe = false
+			}
 		case *ast.VariableDeclaration:
 			declare(node.Name, node.Type)
 		case *ast.AssignmentStatement:

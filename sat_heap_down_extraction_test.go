@@ -12,15 +12,24 @@ import (
 // Keep the concrete loop used by the downward sift refinement byte-for-byte
 // synchronized with the typechecked production solver.
 func TestOakSATHeapDownExtraction(t *testing.T) {
+	checkHeapExtraction(t, "sat_heap_down", "SATHeapDownExtracted")
+}
+
+func TestOakSATHeapRebuildExtraction(t *testing.T) {
+	checkHeapExtraction(t, "sat_bump", "SATHeapRebuildExtracted")
+}
+
+func checkHeapExtraction(t *testing.T, root, module string) {
+	t.Helper()
 	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.SATHeapDownExtracted", []string{"sat_heap_down"}).Get()
+		EmitLeanRoots("Oak."+module, []string{root}).Get()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(got, "sorry") {
-		t.Fatal("heap-down extraction contains a proof hole")
+		t.Fatalf("%s extraction contains a proof hole", root)
 	}
-	path := filepath.Join("spec", "lean", "Oak", "SATHeapDownExtracted.lean")
+	path := filepath.Join("spec", "lean", "Oak", module+".lean")
 	if os.Getenv("OAK_LEAN_EXTRACT_UPDATE") == "1" {
 		if err := os.WriteFile(path, []byte(got), 0644); err != nil {
 			t.Fatal(err)
@@ -28,6 +37,6 @@ func TestOakSATHeapDownExtraction(t *testing.T) {
 	}
 	want, err := os.ReadFile(path)
 	if err != nil || string(want) != got {
-		t.Fatalf("heap-down extraction drift (%v); regenerate with OAK_LEAN_EXTRACT_UPDATE=1", err)
+		t.Fatalf("%s extraction drift (%v); regenerate with OAK_LEAN_EXTRACT_UPDATE=1", root, err)
 	}
 }

@@ -58,6 +58,9 @@ type nativeProgram struct {
 	packageDir      string
 	testNames       []string
 	processTrace    *processTracer
+	// wasi marks a wasip1/wasm32 test harness: the report file is passed as a
+	// basename relative to p.dir (which the WASI runtime preopens as `.`).
+	wasi bool
 	// emulator runs a foreign target's binary: the emulator's argv prefix
 	// (`oak run --target`'s user-mode QEMU or OAK_EMULATOR), empty on the
 	// host. Under `qemu-aarch64 -cpu max` the probe finds every feature the
@@ -305,7 +308,7 @@ static int oak_test_case(long index, const char *report_path, unsigned char *dat
 	source.WriteString(nativeServe)
 	source.WriteString(`
 int main(int argc, char **argv) {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__wasi__)
  if (argc == 2 && strcmp(argv[1], "serve") == 0) return oak_test_serve();
 #endif
  if (argc != 3) return 120;
@@ -353,7 +356,7 @@ int main(int argc, char **argv) {
 			flags = append(flags, "-static")
 		}
 	}
-	flags = append(flags, cfg.sanitizers().CompileFlags(target.Host())...)
+	flags = append(flags, cfg.sanitizers().CompileFlags(linkTarget)...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
@@ -428,7 +431,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, wasi: linkTarget.WASI(), workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -578,7 +581,7 @@ void oak_test_host_dispatch_divergence(const char *function, const char *feature
 // kill only on request; the declaration below is the POSIX one.
 const nativeServe = `
 #include <string.h>
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__wasi__)
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -711,8 +714,15 @@ func (p *nativeProgram) execute(index int, input []byte) (result outcome) {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 		defer cancel()
-		argv := append(append([]string{}, p.emulator...), p.bin, strconv.Itoa(index), reportPath)
+		reportArg := reportPath
+		if p.wasi {
+			reportArg = filepath.Base(reportPath)
+		}
+		argv := append(append([]string{}, p.emulator...), p.bin, strconv.Itoa(index), reportArg)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		if p.wasi {
+			cmd.Dir = p.dir
+		}
 		cmd.Env = p.env
 		cmd.Stdin = bytes.NewReader(input)
 		if starve {

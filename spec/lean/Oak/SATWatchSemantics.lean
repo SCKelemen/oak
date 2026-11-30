@@ -198,19 +198,20 @@ with its polarity. This is the local premise supplied by a falsified trail liter
 def AssignedFalse (l : SatLayout) (m : Array UInt32) (word : UInt32) : Prop :=
   value l m (SATEnqueue.varIndex word) ≠ 0 ∧ value l m (SATEnqueue.varIndex word) ≠ 1 + (word &&& 1)
 
+theorem varIndex_negated (word : UInt32) : SATEnqueue.varIndex (word ^^^ 1) = SATEnqueue.varIndex word := by
+  simp only [SATEnqueue.varIndex, UInt32.toNat_xor, UInt32.toNat_one]
+  change (word.toNat ^^^ 1) / 2^1 = word.toNat / 2^1
+  rw [← Nat.shiftRight_eq_div_pow, Nat.shiftRight_xor_distrib]
+  simp [Nat.shiftRight_eq_div_pow]
+
 /-- The queue visits the negation of its dequeued literal. Its current
 assignment, when it still agrees with the trail, supplies the false trigger. -/
 theorem opposite_false {l : SatLayout} {m : Array UInt32} {word : UInt32}
     (onTrail : value l m (SATEnqueue.varIndex word) = SATEnqueue.assignedValue word) :
     AssignedFalse l m (word ^^^ 1) := by
-  have same : SATEnqueue.varIndex (word ^^^ 1) = SATEnqueue.varIndex word := by
-    simp only [SATEnqueue.varIndex, UInt32.toNat_xor, UInt32.toNat_one]
-    change (word.toNat ^^^ 1) / 2^1 = word.toNat / 2^1
-    rw [← Nat.shiftRight_eq_div_pow, Nat.shiftRight_xor_distrib]
-    simp [Nat.shiftRight_eq_div_pow]
   have parity : ((word.toNat ^^^ 1) % 2 = 1) ↔ ¬ word.toNat % 2 = 1 := by simp
   unfold AssignedFalse
-  rw [same, onTrail, code_eq]
+  rw [varIndex_negated, onTrail, code_eq]
   unfold SATEnqueue.assignedValue
   simp only [UInt32.toNat_xor, UInt32.toNat_one]
   by_cases even : word.toNat % 2 = 0
@@ -283,7 +284,7 @@ theorem clause_iff_other {l : SatLayout} {m : Array UInt32} {f node : UInt32} {c
   · intro holds
     exact ⟨_, (mem_clauseAt p read r _).mpr ⟨_, inside, congrArg SATModel.literal r.cached⟩, holds⟩
 
-private theorem other_value {l : SatLayout} {m : Array UInt32} {f node : UInt32} {circ : Bool} {w : Watch}
+theorem other_value {l : SatLayout} {m : Array UInt32} {f node : UInt32} {circ : Bool} {w : Watch}
     (p : Physical l m node circ) (read : readWatch l m circ node = w) (r : Represented l m w f)
     (closed : Exhausted l m w) :
     w.value = value l m (SATEnqueue.varIndex w.other) ∧ SATEnqueue.varIndex w.other < l.vars.toNat ∧
@@ -307,7 +308,7 @@ private theorem agrees_enqueued (a : RupCheck.Assignment) (word : UInt32) :
   unfold SATEnqueue.assignedValue
   split <;> simp
 
-private theorem assignment_unchanged {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
+theorem assignment_unchanged {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
     (ready : SATEnqueue.Ready l m word) (step : SATEnqueue.Enqueued l m out word reason)
     (v : Nat) (valid : v < l.vars.toNat) (other : v ≠ SATEnqueue.varIndex word) :
     value l out v = value l m v := by

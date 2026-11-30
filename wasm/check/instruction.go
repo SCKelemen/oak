@@ -78,10 +78,14 @@ func (r *reader) instruction(tailCalls, memory bool) Instruction {
 						r.fail("invalid shuffle lane")
 					}
 				}
-			case 14, 15, 35, 78, 80, 81, 83, 109, 113, 115:
+			case 14, 15, 35, 78, 80, 81, 83, 100, 109, 113, 115:
 			default:
 				r.fail("unsupported vector opcode")
 			}
+		}
+	case 0x68, 0x69: // i32.ctz and i32.popcnt from the storage profile
+		if !r.storage {
+			r.fail("unsupported opcode 0x%02x", i.Opcode)
 		}
 	case 0x2d:
 		if !memory || r.u32() != 0 || r.u32() != 0 {
