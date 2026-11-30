@@ -1,5 +1,21 @@
 # Standard library benchmark results
 
+## Base64 and hex group bounds on ARM64, 2026-11-30
+
+The decoder now rounds the body length down to a multiple of four before its
+group loop. Both ARM64 hosts decoded 4,294,967,295 Base64 characters and
+4,294,967,294 hex digits, including the final partial groups.
+
+| Decoder | Wasmtime fuel for 131,069 decoded bytes | Wasm CPU change, macOS / Linux VM | Native elapsed change, macOS / Linux VM |
+| --- | ---: | ---: | ---: |
+| Base64 | 15,073,546 → 14,898,798 | +1.81% / +0.93% | −0.53% / −0.35% |
+| Hex | 20,709,149 → 20,578,085 | −0.58% / +0.16% | −3.67% / +2.82% |
+
+The four-export Wasm module, which also includes both size functions, grew
+from 6,251 to 6,350 bytes. The native benchmark decodes 4 MiB and checksums
+the result. Percentages are median changes over 25 alternating pairs on an
+M5 Max and its Linux ARM64 VM. [Inputs, hashes and paired samples](encoding-u32-bounds-arm64-2026-11-30.json).
+
 ## Validated UTF-8 to UTF-16 conversion on ARM64, 2026-11-29
 
 Oak's vector UTF-8 validator already classifies byte pairs and carries incomplete
