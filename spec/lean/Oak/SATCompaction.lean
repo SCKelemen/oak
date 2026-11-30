@@ -222,9 +222,20 @@ private theorem move_read {l m a} (p : Physical l m) (size : a.size=m.size) {i k
 private def frontier (l : SatLayout) (m : Array UInt32) (i : Nat) : Region → Nat
   | .literals => packed l m i | .lock => 0 | .remap => i | _ => rank l m i
 
+/-- The clause tables and packed store lie on either side of watch and
+scratch storage. None of the compaction writes touches this middle gap. -/
+private abbrev Outside (l : SatLayout) (q : Nat) :=
+  q<l.starts_at.toNat ∨ l.state_at.toNat≤q ∨
+    (l.store_at.toNat+l.store_cap.toNat ≤ q ∧ q < l.remap_at.toNat)
+
+private theorem outside_addr {l m} (p : Physical l m) {q} (away : Outside l q)
+    (t : Region) (i : Nat) (hi : i<cap l t) : addr l t i ≠ q := by
+  obtain ⟨a,b,c,d,e,f,g⟩ := p.ordered
+  cases t <;> simp only [Outside,addr,base,cap] at * <;> omega
+
 private structure Stage (l : SatLayout) (m a : Array UInt32) (i : Nat) : Prop where
   size : a.size=m.size
-  outside : ∀ q, q<l.starts_at.toNat ∨ l.state_at.toNat≤q → a.getD q 0=m.getD q 0
+  outside : ∀ q, Outside l q → a.getD q 0=m.getD q 0
   future : ∀ t x, frontier l m i t ≤ x → x<cap l t → read l a t x=read l m t x
   table : ∀ c, c<i → read l a .remap c=if keptAt l m c then UInt32.ofNat (rank l m c) else SAT_NONE
   rows : ∀ c, c<i → keptAt l m c → ∀ t, header t → read l a t (rank l m c)=headerWord l m c (packed l m c) t
@@ -243,8 +254,8 @@ private theorem headerFuture {l m a i} (s : Stage l m a i) (hi : i<l.clause_cap.
 private theorem move_outside {l m a} (p : Physical l m) (size : a.size=m.size) {i k u}
     (hi : i<l.clause_cap.toNat) (hk : k<l.clause_cap.toNat)
     (left : u ≤ start l a i) (span : start l a i+width l a i ≤ l.store_cap.toNat)
-    {q} (away : q<l.starts_at.toNat ∨ l.state_at.toNat≤q) : (move l a i k u).getD q 0 = a.getD q 0 := by
-  have ne (t : Region) (x : Nat) (hx : x<cap l t) : addr l t x ≠ q := by have := located p t hx; omega
+    {q} (away : Outside l q) : (move l a i k u).getD q 0 = a.getD q 0 := by
+  have ne (t : Region) (x : Nat) (hx : x<cap l t) : addr l t x ≠ q := outside_addr p away t x hx
   obtain ⟨_,_,beforeLo,beforeHi,rl,la,cs⟩ := p.ordered
   have room := p.room; unfold heapCountAt at room
   have bounds := p.ordered
@@ -254,7 +265,7 @@ private theorem move_outside {l m a} (p : Physical l m) (size : a.size=m.size) {
   rw [RecordCopy.copy_read _ _ _ _ _ fits,RecordCopy.prefixWord,if_neg]
   obtain ⟨ab,bc,cd,de,ef,fg,gh⟩ := bounds
   change ¬(l.store_at.toNat+u ≤ q ∧ q<l.store_at.toNat+u+width l a i)
-  omega
+  unfold Outside at away; omega
 
 private theorem keepRank {l m i} (k : keptAt l m i) : rank l m (i+1)=rank l m i+1 := by
   unfold rank; rw [sumKept,if_pos k]
@@ -273,8 +284,8 @@ private theorem skip {l m a n i} (r : Ready l m n) (s : Stage l m a i) (live : i
   have capI := Nat.lt_of_lt_of_le live r.count
   have w {t x} (hx : x<cap l t) := write_read r.physical s.size (show i<cap l .remap from capI) hx SAT_NONE
   refine ⟨by simpa only [write, Array.size_setIfInBounds] using s.size, ?_, ?_, ?_, ?_, ?_⟩
-  · intro q away; have area := located r.physical .remap capI
-    exact (readAway _ (show addr l .remap i ≠ q by omega)).trans (s.outside q away)
+  · intro q away
+    exact (readAway _ (outside_addr r.physical away .remap i capI)).trans (s.outside q away)
   · intro t x later valid
     rw [w valid,if_neg]; apply s.future _ _ _ valid
     · cases t <;> simp only [frontier,skipRank drop,skipPacked drop] at later ⊢ <;> omega
@@ -496,6 +507,7 @@ arithmetic just as the production routine does. -/
 structure Compacted (l : SatLayout) (m out : Array UInt32) (n : UInt32) : Prop where
   size : out.size=m.size
   below : ∀ q, q<l.starts_at.toNat → out.getD q 0=m.getD q 0
+  gap : ∀ q, l.store_at.toNat+l.store_cap.toNat ≤ q → q<l.remap_at.toNat → out.getD q 0=m.getD q 0
   stateFrame : ∀ j, j≠0 → j≠1 → j≠20 → state l out j=state l m j
   count : state l out 0=UInt32.ofNat (rank l m n.toNat)
   used : state l out 1=UInt32.ofNat (packed l m n.toNat)
@@ -613,7 +625,7 @@ theorem compact {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat+l.store
     rw [reader,if_neg (by omega),if_neg (by omega),if_neg (by omega)]
   have bound {i} (hi : i<n.toNat) : rank l m i<l.clause_cap.toNat :=
     Nat.lt_of_le_of_lt (rank_le ..) (Nat.lt_of_lt_of_le hi r.count)
-  refine ⟨out, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨out, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [sat_compact_clauses_pass,run,bind,Option.bind,Option.pure_def,sat_state,sat_set,addr0,addr1,addr20]
     change some ((),_) = some ((),publish l a n k u)
     simp only [show ST_CLAUSES.toNat=0 from rfl, show ST_STORE_USED.toNat=1 from rfl,
@@ -625,16 +637,21 @@ theorem compact {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat+l.store
     change (publish l a n k u).getD q 0=_
     rw [reader,if_neg (by omega),if_neg (by omega),if_neg (by omega)]
     exact s.outside q (Or.inl h)
+  · intro q lo hi
+    obtain ⟨_,_,_,_,remap,lock,activity⟩ := r.physical.ordered
+    change (publish l a n k u).getD q 0=_
+    rw [reader,if_neg (by omega),if_neg (by omega),if_neg (by omega)]
+    exact s.outside q (.inr (.inr ⟨lo,hi⟩))
   · intro j j0 j1 j20
     change (publish l a n k u).getD _ 0=_
     rw [reader,if_neg (by omega),if_neg (by omega),if_neg (by omega)]
-    exact s.outside _ (Or.inr (Nat.le_add_right _ _))
+    exact s.outside _ (.inr (.inl (Nat.le_add_right _ _)))
   · change (publish l a n k u).getD _ 0=k
     rw [reader,if_neg (by omega),if_neg (by omega),if_pos rfl]
   · change (publish l a n k u).getD _ 0=u
     rw [reader,if_neg (by omega),if_pos rfl]
   · change (publish l a n k u).getD _ 0=state l m 20+(n-k)
-    rw [reader,if_pos rfl,state,s.outside _ (Or.inr (show l.state_at.toNat≤l.state_at.toNat+20 by omega))]
+    rw [reader,if_pos rfl,state,s.outside _ (.inr (.inl (show l.state_at.toNat≤l.state_at.toNat+20 by omega)))]
   · intro i hi; exact (untouched (t := .remap) (Nat.lt_of_lt_of_le hi r.count)).trans (s.table i hi)
   · intro i hi h; exact (untouched (t := .starts) (bound hi)).trans (s.rows i hi h .starts rfl)
   · intro i hi h; exact (untouched (t := .lengths) (bound hi)).trans (s.rows i hi h .lengths rfl)
