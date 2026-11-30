@@ -1420,9 +1420,8 @@ most; the kernel-decided facts use no axioms.
   and an unchanged array, or `Ok` and the normal-mode result). The loops
   `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
   on every permutation of up to five elements under every assignment of
-  three keys (`Decided.list_sort_is_stable_sort` and its neighbors);
-  `list_sort` is not proved universally, `list_reverse` and `list_merge`
-  are (next items).
+  three keys (`Decided.list_sort_is_stable_sort` and its neighbors); all
+  three are also proved universally (next items).
 - `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
   abstraction. `list_size_spec`: on a ring structure, for the list with
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
@@ -1449,8 +1448,7 @@ most; the kernel-decided facts use no axioms.
   the form on a ring structure: the result is a ring structure
   (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
   untouched and every list with another sentinel denotes what it did;
-  `list_reverse_twice`: two calls restore the hook array. Not proved:
-  `list_sort`, `list_is_sorted`.
+  `list_reverse_twice`: two calls restore the hook array.
 - `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
   structure. `list_splice_range_other`: the run `first :: ys` ending at
   `last` is a segment of the list `src` and `pos` is the hook after a
@@ -1489,6 +1487,53 @@ most; the kernel-decided facts use no axioms.
   function. `merge_self_empties` (evaluated by the kernel): with
   `dst = src` the list is left empty and its elements are in no list; the
   package does not check that the lists differ.
+- `Oak/Stdlib/IntrusiveListSort.lean`: `list_is_sorted_spec`: for every
+  hook array of fewer than 2^32 hooks, every keys array and every list
+  whose `next` walk from the sentinel visits the in-range hooks `xs` and
+  returns (the `prev` links are not read), with fuel above the length
+  plus one, `list_is_sorted` returns the hook array unchanged and answers
+  `true` exactly when the keys are non-decreasing along `xs`
+  (`sorted_loop`; the step bound of the loop is never reached). The model
+  of `list_sort` is `msort key xs`: `feed` takes the elements one at a
+  time onto a stack of pending runs, newest first, each as a run of its
+  own on top of `reduce count rs` (skip one run per trailing one bit of
+  the count of elements taken; if a bit is left, merge the run reached
+  with the one below it, the older run first), and `collapse` merges what
+  is pending, newest first. `msort_sorted`, `msort_perm` and
+  `msort_stable` (for every key, the elements with that key are in input
+  order, `byKey`) hold for every input; `msort_unique`: a sorted sequence
+  that keeps the input order of the elements of every key is `msort`, so
+  the model is the stable sort. `merge_runs_spec`: `list_merge_runs` on
+  two non-empty NIL-terminated runs (`Run`) with no hook in common, with
+  fuel above the sum of the lengths, returns the head of a run that
+  spells `merge` of the two and changes no `prev` link and no hook
+  outside the runs.
+- `Oak/Stdlib/IntrusiveListSortLoops.lean`: `list_sort` against `msort`.
+  `list_sort_spec`: for every hook array of fewer than 2^32 hooks, every
+  keys array and every list satisfying `ValidAt links s xs`, with fuel at
+  least twice the length plus two (the inner loops and `list_merge_runs`
+  run on the fuel left by the first loop), the call returns an array in
+  which the list satisfies `ValidAt` for `msort key xs` and every hook
+  outside the list is untouched; `list_sort_sorted_stable` states the
+  result as sorted, a permutation and stable. `list_sort_refines`: on a
+  ring structure the result is a ring structure (`wf_local`) and every
+  list with another sentinel denotes what it did. The pending runs are
+  stacked through the `prev` links of their heads (`Stk`), so no bound on
+  the length is needed beyond the size of the hook array; the number of
+  pending runs is the number of binary digits of the count (`Depth`,
+  `reduce_length`, `depth_push`), which keeps the walk over the trailing
+  one bits inside the stack. `phase_spec` is one iteration before the
+  push, by induction over the stack with the link to the current run
+  (`pending` itself, or the `prev` of a hook) as a parameter;
+  `sort_loop1`, `sort_loop3` and `sort_loop4` are the three loops.
+  `list_sort_repairs`: with two or more elements the only `prev` link
+  read is the sentinel's, and every `prev` link of the list is rebuilt.
+  `sort_stale_prev_drops` (evaluated by the kernel): that link is needed
+  and not checked; with the `next` links a ring through 1 and 2 and
+  `prev[s] = 1` the call returns and the list holds 1 only.
+  `sort_single_keeps_prev`: a list of fewer than two elements is returned
+  as it is. A key index out of range reads 0 in the extraction and traps
+  in compiled code, as for `list_merge`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
