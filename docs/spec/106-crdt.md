@@ -1145,7 +1145,11 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    left neighbor (`local_place_right`, `local_place_left`). The returned
    node is the delta: `seq_apply_insert` of it at a replica with the same
    live nodes answers `Ok(count + 1)` and leaves the same live nodes
-   (`seq_insert_delta`).
+   (`seq_insert_delta`). The five refusals, in the order the code tests
+   them — the header test of the index, the actor, the actor's exhausted
+   sequence, a position above the visible length the index records, full
+   storage — each return their error with the nodes, the vector and the
+   index unchanged, on any input (`seq_insert_refused`).
    The index (`CrdtSeqShapeRefinement.lean`, `CrdtSeqLinkRefinement.lean`,
    `CrdtSeqWalkRefinement.lean`, `CrdtSeqIndexRefinement.lean`): on a
    state that satisfies `SeqValid`, with an index that has a header and
@@ -1202,7 +1206,12 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`seq_merge_index`). The merges in the two orders leave the same live
    nodes and the same vector, hence the same document, so replicas that
    have exchanged their states read the same sequence (`seq_merge_comm`);
-   a state merged with itself is unchanged (`seq_merge_idem`). Two
+   a state merged with itself is unchanged (`seq_merge_idem`). The
+   stale index of `seq_read_stale_index` arises from a real merge:
+   `seq_merge` of a replica that holds a node visible with one that holds
+   it deleted answers the same count, and the index built before it still
+   passes the header test of the reads (`seq_merge_stale_index`,
+   kernel-checked). Two
    preconditions the code does not check: agreement
    (`seq_merge_disagree`), and that the union has at most `SEQ_SLOT`
    nodes, which `seq_valid` requires of every state and `seq_merge` does
@@ -1222,7 +1231,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — `seq_index` on a state that `seq_valid` refuses (an absent parent, a left child of the root; the source says `Invalid`), beyond `seq_index_full`, the error outcomes of `seq_insert`, and associativity stated over three calls of `seq_merge` (it is `seqUnion_assoc` on the live nodes `seq_merge_spec` gives); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — `seq_index` on a state that `seq_valid` refuses (an absent parent, a left child of the root; the source says `Invalid`), beyond `seq_index_full`, and associativity stated over three calls of `seq_merge` (it is `seqUnion_assoc` on the live nodes `seq_merge_spec` gives); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked

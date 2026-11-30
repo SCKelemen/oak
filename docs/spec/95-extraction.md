@@ -1219,7 +1219,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the position, the state stays valid and the index keeps both
   invariants; `seq_insert_delta` — the returned node replayed by
   `seq_apply_insert` at a replica with the same live nodes gives the
-  same live nodes.
+  same live nodes; `seq_insert_refused` — the five refusals write
+  nothing.
   `Oak/Stdlib/CrdtSeqShapeRefinement.lean`, `…LinkRefinement.lean`,
   `…WalkRefinement.lean` and `…IndexRefinement.lean` are `seq_index`:
   `seq_index_spec` — on a valid state it terminates, answers `Ok` with
@@ -1240,7 +1241,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   valid states whose records of one id agree up to the deleted bit merge
   into a valid state, a tree when both are; `seq_merge_index` — followed
   by `seq_index` every invariant holds; `seq_merge_comm` — the two
-  orders give the same live nodes, vector and document.
+  orders give the same live nodes, vector and document;
+  `seq_merge_stale_index` — a kernel-checked merge that changes no count
+  and leaves the old index wrong.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant

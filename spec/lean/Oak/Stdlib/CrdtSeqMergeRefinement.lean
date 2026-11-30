@@ -43,6 +43,10 @@ that the union has at most `SEQ_SLOT` (`2^31 - 1`) nodes, which
 `seq_valid` requires of every state and `seq_merge` does not test
 (`seq_merge_oversize`).
 
+`seq_merge_stale_index` is a kernel-checked run of `seq_merge` after
+which the index built before it still passes the header test of the reads
+and is wrong: the merge changed a deleted bit and no count.
+
 **Not proved here:** associativity as a statement about three calls of
 `seq_merge` (it is `seqUnion_assoc` on the live nodes that
 `seq_merge_spec` gives); the merge of states that are valid but not
@@ -1053,5 +1057,29 @@ theorem seq_merge_idem (dst a : Array SeqNode) (dvv avv : Array UInt64) (hd : ds
   have hl := live_splice dst a.toList (by rw [Array.length_toList]; exact hfit) hd
   rw [Array.length_toList] at hl
   exact ⟨_, _, h1, size_toUInt32 a (by omega), by rw [hl]⟩
+
+/-! ## A stale index after a real merge -/
+
+/-- **A real `seq_merge` leaves a stale index with an unchanged count**
+(kernel-checked). One replica holds the node visible and has built its
+index; the other holds it deleted. `seq_merge` of the two answers `Ok(1)`,
+the count the index records, and the destination holds the node deleted,
+so the document is empty; the old index still passes the header test of
+the reads: `seq_len` answers 1 and `seq_read` writes the deleted value.
+So such a merge exists, and the rule "rebuild the index after every
+`seq_merge`" cannot be replaced by a comparison of counts. -/
+theorem seq_merge_stale_index :
+    (seq_index #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 1 }]
+        (Array.replicate 6 0) (Array.replicate 8 0) 40).map (·.2.1) = some #[1, 1, 0, 1, 0, 1] ∧
+    seq_merge #[default] #[0]
+        #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 1 }] #[1]
+        #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1] 40 =
+      some (.Ok 1, #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }], #[1]) ∧
+    doc #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] = [] ∧
+    seq_len #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1, 1, 0, 1, 0, 1] 8 =
+      some (.Ok 1) ∧
+    seq_read #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1, 1, 0, 1, 0, 1]
+        #[0] 8 = some (.Ok 1, #[7]) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 end Oak.Stdlib.Crdt.SeqRefinement

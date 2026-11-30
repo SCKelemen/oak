@@ -24,8 +24,15 @@ prefix (`SeqValid`) whose index satisfies `Indexed` and `Depths`.
   `seq_apply_insert` at a replica with the same live nodes, answers
   `Ok(count + 1)` and leaves the same live nodes.
 
-**Not proved:** the error outcomes of `seq_insert`; that `seq_index`
-establishes the invariants; `seq_merge`; any property of the order itself.
+* **`seq_insert_refused`**: the five refusals, in the order the code
+  tests them (`ShapeMismatch`, `ActorOutOfRange`, `Overflow`, `Invalid`,
+  `Full`); each leaves the nodes, the vector and the index as they were.
+  They need no invariant. With `seq_insert_spec` these are all the cases
+  on a state that satisfies the invariants.
+
+**Not proved:** any property of the order itself. `seq_index` is
+`CrdtSeqIndexRefinement.lean` and `seq_merge` is
+`CrdtSeqMergeRefinement.lean`.
 -/
 
 set_option autoImplicit false
@@ -607,5 +614,90 @@ theorem seq_insert_delta (nodes nodes₂ : Array SeqNode) (count : UInt32) (vv v
     hvs₂ hc₂ hcap₂ hv₂ hx₂ hd₂ hok (by rw [hidA]; exact hact₂) hfresh hpar hright fuel hf
   have heq := hins.unique hins₂
   exact ⟨node, n, _, x, n', _, x', h1, h2, heq, by rw [← heq]; exact hdoc⟩
+
+/-! ## The refusals -/
+
+/-- The header test of `seq_insert` (`seq_index_fits`), as a proposition. -/
+def InsertFits (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32) : Prop :=
+  2 ≤ index.size ∧ count.toNat ≤ nodes.size ∧ nodes.size ≤ cap index ∧
+    (index.getD 0 0).toNat = count.toNat
+
+/-- **The five refusals of `seq_insert`**, in the order the code tests
+them; each returns its error and leaves the nodes, the vector and the
+index as they were. `ShapeMismatch`: the header test fails. Then
+`ActorOutOfRange`: the actor is outside the vector or at or above
+`DOT_ACTOR_LIMIT`. Then `Overflow`: the actor's word is `DOT_SEQ_MAX` or
+more. Then `Invalid`: the position is above the visible length the index
+records. Then `Full`: the count is the storage length. -/
+theorem seq_insert_refused (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64)
+    (index : Array UInt32) (actor position : UInt32) (value : UInt64) (hn : nodes.size < 2 ^ 32)
+    (hi : index.size < 2 ^ 32) (hvs : vv.size < 2 ^ 32) (fuel : Nat) :
+    (¬ InsertFits nodes count index →
+      seq_insert nodes count vv index actor position value fuel =
+        some (.Err .ShapeMismatch, nodes, vv, index)) ∧
+    (InsertFits nodes count index → (vv.size ≤ actor.toNat ∨ 65536 ≤ actor.toNat) →
+      seq_insert nodes count vv index actor position value fuel =
+        some (.Err .ActorOutOfRange, nodes, vv, index)) ∧
+    (InsertFits nodes count index → actor.toNat < vv.size → actor.toNat < 65536 →
+      DOT_SEQ_MAX ≤ vv.getD actor.toNat 0 →
+      seq_insert nodes count vv index actor position value fuel =
+        some (.Err .Overflow, nodes, vv, index)) ∧
+    (InsertFits nodes count index → actor.toNat < vv.size → actor.toNat < 65536 →
+      vv.getD actor.toNat 0 < DOT_SEQ_MAX → (index.getD 1 0).toNat < position.toNat →
+      seq_insert nodes count vv index actor position value fuel =
+        some (.Err .Invalid, nodes, vv, index)) ∧
+    (InsertFits nodes count index → actor.toNat < vv.size → actor.toNat < 65536 →
+      vv.getD actor.toNat 0 < DOT_SEQ_MAX → position.toNat ≤ (index.getD 1 0).toNat →
+      count.toNat = nodes.size →
+      seq_insert nodes count vv index actor position value fuel =
+        some (.Err .Full, nodes, vv, index)) := by
+  have hfe := seq_index_fits_eq nodes count index hn hi fuel
+  have hvn := size_toUInt32 vv hvs
+  have hnn := size_toUInt32 nodes hn
+  have hlim : DOT_ACTOR_LIMIT.toNat = 65536 := rfl
+  have hactor : (decide (actor ≥ vv.size.toUInt32) || decide (actor ≥ DOT_ACTOR_LIMIT)) =
+      decide (vv.size ≤ actor.toNat ∨ 65536 ≤ actor.toNat) := by
+    rw [Bool.eq_iff_iff]
+    simp only [Bool.or_eq_true, decide_eq_true_eq, ge_iff_le, UInt32.le_iff_toNat_le, hvn, hlim]
+  have hover : decide (vv.getD actor.toNat 0 ≥ DOT_SEQ_MAX) =
+      decide (DOT_SEQ_MAX ≤ vv.getD actor.toNat 0) := rfl
+  have hpos : decide (position > index.getD 1 0) =
+      decide ((index.getD 1 0).toNat < position.toNat) := by
+    rw [Bool.eq_iff_iff]
+    simp only [decide_eq_true_eq, gt_iff_lt, UInt32.lt_iff_toNat_lt]
+  have hfull : (count == nodes.size.toUInt32) = decide (count.toNat = nodes.size) := by
+    rw [Bool.eq_iff_iff, beq_iff_eq, decide_eq_true_eq]
+    constructor
+    · intro h; rw [h, hnn]
+    · intro h; exact UInt32.toNat.inj (by rw [h, hnn])
+  unfold InsertFits
+  unfold seq_insert
+  rw [hfe]
+  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [hactor, hover, hpos, hfull]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h
+    simp only [Option.bind_some, decide_eq_false h, Bool.not_false,
+      ↓reduceIte, Option.pure_def]
+  · intro h ha
+    simp only [Option.bind_some, decide_eq_true h, Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte, Option.pure_def, decide_eq_true ha]
+  · intro h ha1 ha2 ho
+    simp only [Option.bind_some, decide_eq_true h, Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte, Option.pure_def,
+      decide_eq_false (show ¬ (vv.size ≤ actor.toNat ∨ 65536 ≤ actor.toNat) by omega),
+      decide_eq_true ho]
+  · intro h ha1 ha2 ho hp
+    simp only [Option.bind_some, decide_eq_true h, Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte, Option.pure_def,
+      decide_eq_false (show ¬ (vv.size ≤ actor.toNat ∨ 65536 ≤ actor.toNat) by omega),
+      decide_eq_false (UInt64.not_le.mpr ho), decide_eq_true hp]
+  · intro h ha1 ha2 ho hp hc
+    simp only [Option.bind_some, decide_eq_true h, Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte, Option.pure_def,
+      decide_eq_false (show ¬ (vv.size ≤ actor.toNat ∨ 65536 ≤ actor.toNat) by omega),
+      decide_eq_false (UInt64.not_le.mpr ho),
+      decide_eq_false (show ¬ (index.getD 1 0).toNat < position.toNat by omega),
+      decide_eq_true hc]
 
 end Oak.Stdlib.Crdt.SeqRefinement
