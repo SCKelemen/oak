@@ -243,6 +243,24 @@ main: (): i32 = {
   c.pos == 0 && t.tag == 3 ? 0 | 1
 }
 `,
+		// The region eraser used to rebuild `[K]f32` in a region function's
+		// signature as the application `f32[K]` (regions.go); the element
+		// type takes no arguments, so the array form has to survive it.
+		"array lengths beside a region": `
+Mat[R, N: u32, K: u32]: type = struct { data: View[f32, R] }
+mat_of[R, N: u32, K: u32]: (data: View[f32, R]): Mat[R, N, K] = Mat { data: data }
+dot_row[R, N: u32, K: u32]: (m: Mat[R, N, K], x: [K]f32): f32 = m.data[0] * x[0]
+dot_all[R, N: u32, K: u32]: (m: Mat[R, N, K], x: [N*K]f32): f32 = m.data[0] * x[0]
+main: (): i32 = {
+  w: [6]f32
+  x: [3]f32
+  all: [6]f32
+  m: Mat[2, 3] = mat_of[2, 3](w[:])
+  a: f32 = dot_row(m, x)
+  b: f32 = dot_all(m, all)
+  a == b ? 0 | 1
+}
+`,
 		"declarations in any order": `
 use_later: (b: Box[Leaf]): u32 = 0
 Holder: type = struct { later: Box[u8] }
