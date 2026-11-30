@@ -49,8 +49,10 @@ example : ¬ State l a2 (store l b2 (.slot 4) (entry l b2 4 ^^^ 0x80000000)) := 
 
 -- A collision at the occupied home slot needs another probe and a final
 -- loop step. Both implementations report fuel exhaustion at the same point.
+set_option maxRecDepth 16384 in
 example : Reference.mk l a1 6 3 2 2 = none ∧ mk l b1 6 3 2 2 = none ∧
-    Reference.mk l a1 6 3 2 3 = some (4,a2) ∧ mk l b1 6 3 2 3 = some (4,b2) := by decide +kernel
+    Reference.mk l a1 6 3 2 3 = some (4,a2) ∧ mk l b1 6 3 2 3 = some (4,b2) := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 run_cmd do
   for name in [``intern, ``geometry, ``State.initial, ``State.zeroTable, ``State.countEq, ``State.empty,
