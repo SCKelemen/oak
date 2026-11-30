@@ -545,14 +545,7 @@ func NodeOrigin(node ast.Node) (pkg, file string) {
 	if !ok {
 		return "", ""
 	}
-	context := tok.SemanticContext
-	if index := strings.IndexByte(context, '|'); index >= 0 {
-		context = context[:index]
-	}
-	if index := strings.IndexByte(context, '#'); index >= 0 {
-		return context[:index], context[index+1:]
-	}
-	return context, ""
+	return tok.Origin()
 }
 
 var tokenReflectType = reflect.TypeOf(token.Token{})

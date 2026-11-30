@@ -737,7 +737,12 @@ Every token of every package is stamped with `package#file` in its
 `SemanticContext`, keeping position-keyed resolution records distinct across
 packages (the mechanism the stdlib and generic instantiation already use),
 telling the type checker which package a projection comes from, and letting
-every diagnostic name the file and position of its primary cause.
+every diagnostic name the file and position of its primary cause. The tokens
+of a specialization are the template's, with the instance after the stamp
+(`package#file|instance`); a reader of the stamp takes the package and the
+file from before the `|` (`token.Token.Origin`), so a diagnostic, a `#line`
+directive and a failed assertion in a generic function name the file the
+function is written in.
 
 A generic package instance has identity `path@atom,atom` (arguments resolved
 to primitive names, constants, or internal type names). Import paths contain
