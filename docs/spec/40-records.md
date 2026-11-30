@@ -252,6 +252,23 @@ Semantics (`semir.RecordLayoutWithSpec`, the transliteration of
   land an `Atomic[T]` cell unaligned, and misaligned C11 `_Atomic` access
   is undefined behavior. The checker rejects the declaration and the
   backend independently fails closed.
+- An **owned array in a packed record is borrowed only where it is
+  aligned**: `view(&p.field)`, `span(&p.field)` and the slice
+  `p.field[a:b]` make a pointer to the array's element type, which every
+  access through the view dereferences as an aligned one. The borrow is
+  admitted when the record's alignment and the array's offset are
+  multiples of the element's alignment — a byte array anywhere, a
+  `[4]u64` at offset eight of a `struct(packed, align: 8)` — and refused
+  otherwise (`OAK-R0304`), in the record itself, in an array or view of
+  such records, and through any nesting of records around or inside it
+  (`50-borrowing.md` §2a). Reading or writing the field through the record
+  (`p.field[i]`, `p.field[i] = x`, copying it into a local) is always
+  legal: the emitted C accesses the member of the packed struct. Where a
+  store holds its destination's address while its later operands run
+  (`90-backend.md` §15), and the destination is inside a packed record,
+  the pointer's target is the destination's type at alignment 1
+  (`codegen/packed_places.go`), so the store is defined wherever the
+  record put the field.
 - The spec is part of a record template and carries to every
   instantiation (`Slot[T]: type = struct(align: 16) { value: T }`).
 - Nesting composes through the ordinary representation registry: a packed
@@ -344,17 +361,32 @@ static_assert(align_of[Line]() == u32(64))
 ```
 
 - `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32`.
-  `T` is a declared record (or instantiation), a declared tagged union
-  (whose fields are `tag` and `payload`, `92-ffi.md` §2.6), or a primitive;
-  `field` is a declared field name.
+  The bracket holds a type, and `T` is any type the layout model places
+  (next item): a primitive or `Bool`; a declared record or tagged union;
+  an instance of a generic record or sum, at any nesting (`Option[u8]`,
+  `Box[Option[Pair[u8, u64]]]`); a refinement, which is its base; an
+  alias, which is the one-variant sum it declares; an atomic cell; and an
+  array, a view or a span of these (`[4]Option[u8]`, `[]Point`), written
+  as in a declaration. `offset_of` takes a record or a tagged union,
+  declared or an instance: `field` is a declared field name, and a tagged
+  union's fields are `tag` and `payload` (`92-ffi.md` §2.6).
 - **The numbers are Oak's.** The layout model of §6 and §6a answers every
   query once the program is checked (`compiler/layout_queries.go`): the
   primitive table `semir.FieldRepresentations`, the placement of
   `semir.RecordLayoutWithSpec` under the record's layout spec, and
   `semir.TaggedUnionLayout` for a tagged union. A machine-sized primitive
   (`int`, `uint`, `ptr`, `uptr`) has the width the target's data model
-  gives it (`20-types.md` §11). A type the model cannot place (§6: a
-  record holding a `string`) has no answer. The answer is what a
+  gives it (`20-types.md` §11). An array is its elements, a view and a
+  span are a pointer and a `u32`, and an atomic cell is its carrier. A
+  type the model cannot place (§6: a `string`, a record or a tagged union
+  that holds one, an array of either; a machine-sized primitive inside an
+  array; a function value, a `Buffer`, an anonymous record shape) has no
+  answer, and a builtin that asks about it is refused: `OAK-R0303` at the
+  call, with the model's reason (`size_of[Msg]() has no value in Oak's
+  layout model: tagged union Msg has no layout: variant Text: the type
+  string has no established placement`), and in a `static_assert` the
+  claim's own error (below). No builtin is left to the C compiler's
+  `sizeof`. The answer is what a
   `static_assert` is decided with on every lane, what the C backend holds
   the C compiler to (below), and what the interpreter evaluates the
   builtin to, so `oak prove` and the REPL load a package that asks a
@@ -364,8 +396,9 @@ static_assert(align_of[Line]() == u32(64))
   WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). Legal at top level and
-  inside functions.
+  runtime condition is an error: use `assert`). Legal inside functions and
+  at the top level of a file, where it is the one call a file may hold
+  (`83-modules.md` §2).
 - **Oak decides the claim**, in the Check stage, after type checking and
   before any backend runs (`compiler/static_assert.go`). The claim is
   evaluated as the program would evaluate it: each operator wraps at its
@@ -594,6 +627,8 @@ is mechanical.
 Borrowing a field preserves ownership/aliasing facts about the containing storage.
 
 A view/span of a field or subrange cannot manufacture an independent owner. Derived borrows retain provenance to the owning object/region.
+
+A view/span of a field is a pointer to the field's elements, so the field must be aligned for them. Every field of a natural record is. A field of a packed record (§6a) is borrowed only where its layout shows it aligned, and refused otherwise with `OAK-R0304` (`50-borrowing.md` §2a).
 
 For a semantic shape constraint, field access is resolved against the concrete specialized type before executable lowering; the constraint itself does not contain runtime storage.
 

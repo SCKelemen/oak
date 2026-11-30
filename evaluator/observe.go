@@ -29,6 +29,9 @@ type MemoryObserver interface {
 	Element(array *object.Array, index int, write bool, pos token.Token)
 	// Field reports a plain read or write of a record's field.
 	Field(record *object.Record, field string, write bool, pos token.Token)
+	// Global reports a plain read or write of a scalar that a root scope
+	// binds, a package global: the scope and the name are its location.
+	Global(scope *object.Environment, name string, write bool, pos token.Token)
 }
 
 // ObserveMemory opens a scope inside env whose evaluation reports its
@@ -41,6 +44,28 @@ func ObserveMemory(env *object.Environment, observer MemoryObserver) *object.Env
 	scope := object.NewEnclosedEnvironment(env)
 	scope.SetObserver(observer)
 	return scope
+}
+
+// observeGlobal reports to the scope's observer a plain read or write of
+// name, valued value, when a root scope binds it to a scalar: a package
+// global. Locals are a thread's own, and an aggregate's elements and fields
+// are reported where they are indexed.
+func observeGlobal(env *object.Environment, name string, value object.Object, write bool, pos token.Token) {
+	if env.Observer() == nil {
+		return
+	}
+	switch value.(type) {
+	case *object.Integer, *object.Float, *object.Boolean:
+	default:
+		return
+	}
+	observer := memoryObserver(env)
+	if observer == nil {
+		return
+	}
+	if scope := env.ScopeOf(name); scope.IsRoot() {
+		observer.Global(scope, name, write, pos)
+	}
 }
 
 func memoryObserver(env *object.Environment) MemoryObserver {

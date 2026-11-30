@@ -37,9 +37,6 @@ type Parser struct {
 
 	// postfixParseFns map[token.TokenKind]postfixParseFn
 
-	// Collected trivia tokens that will be attached to the next non-trivia node
-	pendingTrivia []token.Token
-
 	// braceLiteralDisabled suppresses the TypeName { ... } composite-literal
 	// infix while parsing a statement-header expression (a while condition),
 	// where '{' opens the statement's block — Go's composite-literal rule.
@@ -63,9 +60,8 @@ func New(source token.Source) *Parser {
 		buffered = token.NewCursor(source)
 	}
 	p := &Parser{
-		source:        buffered,
-		diagnostics:   diagnostic.NewDiagnosticCollector(),
-		pendingTrivia: []token.Token{},
+		source:      buffered,
+		diagnostics: diagnostic.NewDiagnosticCollector(),
 	}
 
 	// register functions
@@ -191,9 +187,10 @@ func (p *Parser) nextToken() {
 		p.peekToken = p.source.NextToken()
 	}
 
-	// Skip trivia and comment tokens for currentToken, collecting them as we go
+	// Skip trivia and comment tokens for currentToken. They are not kept:
+	// no node takes them, and a list of every one of them was 112 bytes a
+	// token that nothing read.
 	for p.currentToken.TokenKind == token.TRIVIA || p.currentToken.TokenKind == token.COMMENT {
-		p.pendingTrivia = append(p.pendingTrivia, p.currentToken)
 		p.currentToken = p.peekToken
 		p.peekToken = p.source.NextToken()
 
@@ -215,7 +212,6 @@ func (p *Parser) nextToken() {
 
 	// Also skip trivia and comment tokens for peekToken
 	for p.peekToken.TokenKind == token.TRIVIA || p.peekToken.TokenKind == token.COMMENT {
-		p.pendingTrivia = append(p.pendingTrivia, p.peekToken)
 		p.peekToken = p.source.NextToken()
 
 		// Skip any ILLEGAL tokens that appear after trivia/comments
@@ -1048,6 +1044,13 @@ func isMessageSendAccess(expr ast.Expression) bool {
 	return isIdent && memberIsIdent && base.Value == "c" && member.Value == "msg_send"
 }
 
+// isLayoutBuiltinName recognizes the callee of a layout builtin, whose
+// bracket names the type it asks about.
+func isLayoutBuiltinName(expr ast.Expression) bool {
+	name, isName := expr.(*ast.Identifier)
+	return isName && (name.Value == "size_of" || name.Value == "align_of" || name.Value == "offset_of")
+}
+
 func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression {
 	tok := p.currentToken // '['
 	defer p.operatorPipe()()
@@ -1074,6 +1077,18 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 			return nil
 		}
 		return &ast.IndexExpression{Token: tok, Left: left, Index: signature}
+	}
+
+	// `size_of[T]()`, `align_of[T]()` and `offset_of[T](field)` (docs/spec/
+	// 40-records.md section 6b): the bracket holds a type. An array, view
+	// or span type opens with '[', which the expression grammar would read
+	// as an array literal, so that one is read with the type grammar.
+	if p.currentTokenIs(token.LBRACK) && isLayoutBuiltinName(left) {
+		queried := p.parseTypeExpression()
+		if queried == nil || !p.expectPeek(token.RBRACK) {
+			return nil
+		}
+		return &ast.IndexExpression{Token: tok, Left: left, Index: queried}
 	}
 
 	// Case 1: a[:...] or a[:]
@@ -1376,14 +1391,6 @@ func (p *Parser) expectPeek(t token.TokenKind) bool {
 	} else {
 		p.peekError(t)
 		return false
-	}
-}
-
-// attachPendingTrivia attaches any pending trivia tokens to a node
-func (p *Parser) attachPendingTrivia(node ast.Node) {
-	if len(p.pendingTrivia) > 0 {
-		node.SetLeadingTrivia(p.pendingTrivia)
-		p.pendingTrivia = []token.Token{} // Clear pending trivia
 	}
 }
 
@@ -2483,6 +2490,21 @@ func (p *Parser) parseEffectNameList() ([]*ast.EffectName, bool) {
 			return nil, false
 		}
 		effect.Name = p.currentToken.Literal
+		if p.peekTokenIs(token.LBRACK) {
+			// A clause names a class and never an instance of one
+			// (docs/spec/60-effects-allocation.md section 2c): the
+			// class covers each of its instances, and the notation
+			// `Memory.MMIOWrite[u32]` is the specification's, not
+			// source syntax. The list is skipped so that the clause
+			// reports this once.
+			p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, fmt.Sprintf("an effect clause names a class and never an instance: write %s, which covers every instance of the class (docs/spec/60-effects-allocation.md section 2c)", effect.String()))
+			for !p.peekTokenIs(token.RBRACK) && !p.peekTokenIs(token.RBRACE) && !p.peekTokenIs(token.EOF) {
+				p.nextToken()
+			}
+			if p.peekTokenIs(token.RBRACK) {
+				p.nextToken()
+			}
+		}
 		names = append(names, effect)
 		if p.peekTokenIs(token.COMMA) {
 			p.nextToken()

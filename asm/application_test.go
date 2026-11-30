@@ -175,7 +175,7 @@ func TestApplicationEvidenceCannotRefuteTheorem(t *testing.T) {
 
 			bl := newBlaster(names, widths)
 			evaluator := newTermEvaluator(append([]*term{test.claim}, test.traps...)...)
-			decision, exceeded := decideBlasted(bl, test.traps, test.claim, names, evaluator)
+			decision, exceeded := decideBlasted(bl, lowered, test.traps, test.claim, names, evaluator)
 			if exceeded || decision.Kind != DecisionUndecided {
 				t.Fatalf("application-dependent diagrams = %#v, exceeded=%v; want undecided", decision, exceeded)
 			}

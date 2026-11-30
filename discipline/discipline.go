@@ -393,10 +393,8 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 		// Every call to a group member must sit at a lowerable tail site.
 		var memberTailCalls []*ast.InvocationExpression
 		for _, inv := range lowerableTailInvocations(fn.Body) {
-			if inv.ResolvedMethod == "" {
-				if ident, ok := inv.Function.(*ast.Identifier); ok && memberSet[ident.Value] {
-					memberTailCalls = append(memberTailCalls, inv)
-				}
+			if memberSet[declaredCallee(inv)] {
+				memberTailCalls = append(memberTailCalls, inv)
 			}
 		}
 		if len(memberTailCalls) == 0 {
@@ -471,10 +469,8 @@ func selfTailLoop(fn *ast.FunctionStatement) bool {
 	// replace each with parameter rebinding plus continue.
 	var selfTailCalls []*ast.InvocationExpression
 	for _, inv := range lowerableTailInvocations(fn.Body) {
-		if inv.ResolvedMethod == "" {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-				selfTailCalls = append(selfTailCalls, inv)
-			}
+		if declaredCallee(inv) == name {
+			selfTailCalls = append(selfTailCalls, inv)
 		}
 	}
 	if len(selfTailCalls) == 0 || countCalls(fn.Body, name) != len(selfTailCalls) {
@@ -492,6 +488,25 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 	if fn == nil || fn.Body == nil || len(tailCalls) == 0 {
 		return false
 	}
+	// Where the borrow checker has seen a call, its answer stands
+	// (ast.FrameBorrow, borrowchecker/frame_borrow.go). It traces each
+	// argument's loan to the storage that owns it, so it follows a borrow
+	// through a field, a binder or a call that the spelling does not show,
+	// and it tells the caller's storage behind a parameter from this
+	// frame's own. The scan below decides only the calls it has not seen.
+	var unchecked []*ast.InvocationExpression
+	for _, call := range tailCalls {
+		switch call.FrameBorrow {
+		case ast.FrameBorrowLocal:
+			return true
+		case ast.FrameBorrowUnchecked:
+			unchecked = append(unchecked, call)
+		}
+	}
+	if len(unchecked) == 0 {
+		return false
+	}
+	tailCalls = unchecked
 	frameVars := make(map[string]bool)
 	viewLocals := make(map[string]bool)
 	for _, p := range fn.Parameters {
@@ -640,6 +655,10 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 				return true
 			}
 			return false
+		case *ast.IndexExpression:
+			// A field or an element of a value that carries a borrow
+			// carries it: `c.data` of a local record over a local.
+			return exprBorrows(e.Left)
 		case *ast.ArrayLiteral:
 			return isCallerBorrowedType(e.Type)
 		case *ast.InvocationExpression:
@@ -738,8 +757,22 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 			if scanExpr(e.Scrutinee) {
 				changed = true
 			}
+			// A pattern's binder names the scrutinee or a part of it, so
+			// it borrows what the scrutinee does.
+			borrowed := exprBorrows(e.Scrutinee)
 			for _, arm := range e.Arms {
-				if arm != nil && scanExpr(arm.Body) {
+				if arm == nil {
+					continue
+				}
+				if borrowed {
+					walkSyntaxAll(arm.Pattern, func(node ast.Node) {
+						if b, ok := node.(*ast.BindingPattern); ok && b.Name != nil && !tainted[b.Name.Value] {
+							tainted[b.Name.Value] = true
+							changed = true
+						}
+					})
+				}
+				if scanExpr(arm.Body) {
 					changed = true
 				}
 			}
@@ -1823,18 +1856,17 @@ func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.Funct
 	return g.collectFunctionEdges(fn)
 }
 
-// countCalls counts direct invocations of name anywhere inside expr across
-// every expression and statement position.
+// countCalls counts the calls that reach the package function name
+// (declaredCallee) anywhere inside expr, across every expression and
+// statement position.
 func countCalls(expr ast.Expression, name string) int {
 	if expr == nil {
 		return 0
 	}
 	count := 0
 	walkSyntaxAll(expr, func(node ast.Node) {
-		if inv, ok := node.(*ast.InvocationExpression); ok && inv.ResolvedMethod == "" {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-				count++
-			}
+		if inv, ok := node.(*ast.InvocationExpression); ok && declaredCallee(inv) == name {
+			count++
 		}
 	})
 	return count

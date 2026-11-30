@@ -1,11 +1,13 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -184,7 +186,7 @@ main: (): i32 = 0
 		{Kind: "size_of", TypeName: "Tagged", Record: true}:                "tagged union Tagged has no layout: variant Text: the type string has no established placement",
 		{Kind: "size_of", TypeName: "Missing", Record: true}:               "Missing is not a declared record or tagged union of this program",
 		{Kind: "offset_of", TypeName: "Tagged", Record: true, Field: "x"}:  "tagged union Tagged has no layout",
-		{Kind: "size_of", TypeName: "string"}:                              "string has no placement in the layout model",
+		{Kind: "size_of", TypeName: "string"}:                              "the type string has no established placement",
 		{Kind: "offset_of", TypeName: "u32", Field: "x"}:                   "u32 has no fields",
 		{Kind: "offset_of", TypeName: "Under", Record: true, Field: "nil"}: "record Under has no layout",
 	} {
@@ -217,5 +219,242 @@ func TestLayoutModelAgreesWithC(t *testing.T) {
 	}
 	if code, abnormal := buildAndRun(t, "zoo_c", src); abnormal || code != 42 {
 		t.Fatalf("exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// layoutMatrix declares what the matrix below instantiates: a generic
+// record, a generic sum, and the prelude's Option and Result (import(std)).
+const layoutMatrix = `import(std)
+Box[A]: type = struct { a: A }
+Pair[A, B]: type = struct { first: A, second: B }
+Opt[T]: type = Some: T | None
+Point: type = struct { x: u8, y: u32 }
+Slot: type = u16 where value < u16(4)
+Meters: type = u32
+ByteBox: type = Box[u8]
+`
+
+// layoutMatrixAnswers is one query of every kind of type the layout model
+// places that is not a declared record, a declared tagged union or a
+// fixed-width primitive (the zoo above asks about those): an instance of a
+// generic sum or record at any nesting, an array, view or span of such
+// types, a refinement, an alias, Bool and an atomic cell. The builtins
+// refused the generic sums ("size_of requires a declared record, tagged
+// union, or primitive type, got Option[u8]"), Bool and the atomic cell,
+// and an array, view or span in the bracket did not parse.
+var layoutMatrixAnswers = map[string]uint32{
+	// Instances of a generic sum: the u32 tag, then the payload union.
+	"size_of[Option[u8]]()": 8, "align_of[Option[u8]]()": 4, "offset_of[Option[u8]](payload)": 4,
+	"size_of[Option[u64]]()": 16, "align_of[Option[u64]]()": 8, "offset_of[Option[u64]](payload)": 8,
+	"size_of[Result[u8, u32]]()": 8, "offset_of[Result[u8, u32]](tag)": 0,
+	"size_of[Opt[u8]]()": 8, "size_of[Opt[u64]]()": 16, "align_of[Opt[u64]]()": 8, "offset_of[Opt[u64]](payload)": 8,
+	// Nesting: a sum of a record instance, a record of a sum instance, a
+	// sum of a sum, and three levels.
+	"size_of[Opt[Box[u8]]]()": 8, "size_of[Box[Opt[u8]]]()": 8, "offset_of[Box[Opt[u64]]](a)": 0,
+	"size_of[Opt[Opt[u8]]]()": 12, "align_of[Opt[Opt[u8]]]()": 4,
+	"size_of[Pair[u8, Opt[u64]]]()": 24, "offset_of[Pair[u8, Opt[u64]]](second)": 8,
+	"size_of[Opt[Pair[u8, Opt[u64]]]]()": 32, "align_of[Opt[Pair[u8, Opt[u64]]]]()": 8,
+	"size_of[Box[Box[Option[u32]]]]()": 8,
+	// Arrays: N elements at the element's alignment.
+	"size_of[[4]u8]()": 4, "align_of[[4]u8]()": 1, "size_of[[2][4]u8]()": 8,
+	"size_of[[4]Point]()": 32, "align_of[[4]Point]()": 4,
+	"size_of[[4]Box[u8]]()": 4, "size_of[[4]Opt[u8]]()": 32, "align_of[[4]Opt[u8]]()": 4,
+	"size_of[[3]Option[u64]]()": 48, "align_of[[3]Option[u64]]()": 8,
+	"size_of[[2]Opt[Box[u8]]]()": 16, "size_of[[2][3]Result[u8, u32]]()": 48,
+	"size_of[[4]Slot]()": 8, "size_of[[4]Bool]()": 16, "size_of[[2]Meters]()": 16,
+	// Views and spans: a pointer and a u32 (92-ffi.md 2.4).
+	"size_of[[]u8]()": 16, "align_of[[]u8]()": 8, "size_of[[*]u8]()": 16, "size_of[[]Opt[u8]]()": 16,
+	"size_of[[*]Box[u64]]()": 16, "size_of[[4][]u8]()": 64,
+	// A refinement is its base; an alias is the one-variant sum it declares.
+	"size_of[Slot]()": 2, "align_of[Slot]()": 2, "size_of[Box[Slot]]()": 2,
+	"size_of[Meters]()": 8, "size_of[ByteBox]()": 8, "offset_of[ByteBox](payload)": 4,
+	// Bool and an atomic cell (its carrier).
+	"size_of[Bool]()": 4, "align_of[Bool]()": 4,
+	"size_of[Atomic[u32]]()": 4, "align_of[Atomic[u64]]()": 8, "size_of[[2]Atomic[u64]]()": 16,
+}
+
+// layoutMatrixQueries is the matrix's queries in a fixed order.
+func layoutMatrixQueries() []string {
+	queries := make([]string, 0, len(layoutMatrixAnswers))
+	for query := range layoutMatrixAnswers {
+		queries = append(queries, query)
+	}
+	sort.Strings(queries)
+	return queries
+}
+
+// The layout builtins ask about every type the layout model places
+// (docs/spec/40-records.md section 6b), and the answer is one number
+// everywhere: each query of the matrix is claimed in a static_assert, which
+// Oak decides with the model; computed at run time on the C lane, where
+// the builtin is the C compiler's sizeof, _Alignof or offsetof over the
+// emitted type; evaluated by the interpreter; and held against the C
+// compiler by one agreement assertion for each distinct query. (The native
+// lane leaves a function that calls a builtin to the C backend; the test
+// below runs it.)
+func TestLayoutBuiltinsAskAboutEveryPlacedType(t *testing.T) {
+	queries := layoutMatrixQueries()
+	var claims, checks strings.Builder
+	for _, query := range queries {
+		fmt.Fprintf(&claims, "static_assert(%s == u32(%d))\n", query, layoutMatrixAnswers[query])
+		fmt.Fprintf(&checks, "  wrong = wrong + (%s == u32(%d) ? u32(0) | u32(1))\n", query, layoutMatrixAnswers[query])
+	}
+	src := layoutMatrix + claims.String() + "main: (): i32 {\n  wrong: u32 = 0\n" + checks.String() + "  i32(7) + i32_bits_u32(wrong)\n}\n"
+	emitted, err := New().WithSource("matrix.oak", src).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(emitted, "typedef char oak_layout_models_disagree_"); lines != len(queries) {
+		t.Fatalf("emitted C has %d agreement assertions, want one for each of the %d distinct queries", lines, len(queries))
+	}
+	for _, line := range []string{
+		"typedef char oak_layout_models_disagree_size_of_Option_u8[ (((u32)sizeof(oak_Option_u8)) == 8u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_offset_of_Option_u64__payload[ (((u32)offsetof(oak_Option_u64, payload)) == 8u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of__4_Opt_u8[ (((u32)sizeof(oak_arr_oak_Opt_u8_4)) == 32u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of__2__3_Result_u8_u32[ (((u32)sizeof(oak_arr_oak_arr_oak_Result_u8_u32_3_2)) == 48u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of___Opt_u8[ (((u32)sizeof(oak_view_oak_Opt_u8)) == 16u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of_Bool[ (((u32)sizeof(Bool)) == 4u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of_Atomic_u32_[ (((u32)sizeof(_Atomic(u32))) == 4u) ? 1 : -1 ];",
+	} {
+		if !strings.Contains(emitted, line) {
+			t.Errorf("emitted C lacks %q", line)
+		}
+	}
+	if code, abnormal := buildAndRun(t, "matrix", src); abnormal || code != 7 {
+		t.Errorf("C lane: exit = (%d, abnormal=%v), want 7", code, abnormal)
+	}
+	if got := interpretWithLayout(t, src); got != 7 {
+		t.Errorf("interpreter: main() = %d, want 7", got)
+	}
+}
+
+// A query is one query however its type is written: an instance spelled as
+// an application or reached through a template's parameter, an array whose
+// length is a literal or a const parameter. Each specialization of a
+// template asks about its own type, on the C lane, on the native lane and
+// in the interpreter.
+func TestLayoutBuiltinInATemplateAsksAboutItsOwnType(t *testing.T) {
+	const src = `
+Box[A]: type = struct { a: A }
+Opt[T]: type = Some: T | None
+rows[T]: (x: T): u32 = size_of[[4]T]() + size_of[Opt[T]]() + align_of[[]T]()
+words[N: u32]: (x: u32): u32 = size_of[[N]u16]() + x
+main: (): i32 {
+  b: Box[u8]
+  b.a = u8(1)
+  small: u32 = rows(u8(1))
+  wide: u32 = rows(u64(1))
+  boxed: u32 = rows(b)
+  ok: Bool = small == u32(4 + 8 + 8) && wide == u32(32 + 16 + 8) && boxed == u32(4 + 8 + 8) &&
+    words[2](u32(0)) == u32(4) && words[8](u32(0)) == u32(16) && size_of[[4]Box[u8]]() == u32(4)
+  ok ? i32(7) | i32(1)
+}
+`
+	emitted, err := New().WithSource("template.oak", src).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line, count := range map[string]int{
+		"typedef char oak_layout_models_disagree_size_of__4_u8[ (((u32)sizeof(oak_arr_u8_4)) == 4u) ? 1 : -1 ];":             1,
+		"typedef char oak_layout_models_disagree_size_of__4_u64[ (((u32)sizeof(oak_arr_u64_4)) == 32u) ? 1 : -1 ];":          1,
+		"typedef char oak_layout_models_disagree_size_of__4_Box_u8[ (((u32)sizeof(oak_arr_oak_Box_u8_4)) == 4u) ? 1 : -1 ];": 1,
+		"typedef char oak_layout_models_disagree_size_of_Opt_u64[ (((u32)sizeof(oak_Opt_u64)) == 16u) ? 1 : -1 ];":           1,
+		"typedef char oak_layout_models_disagree_size_of__2_u16[ (((u32)sizeof(oak_arr_u16_2)) == 4u) ? 1 : -1 ];":           1,
+		"typedef char oak_layout_models_disagree_size_of__8_u16[ (((u32)sizeof(oak_arr_u16_8)) == 16u) ? 1 : -1 ];":          1,
+	} {
+		if got := strings.Count(emitted, line); got != count {
+			t.Errorf("emitted C has %d of %q, want %d", got, line, count)
+		}
+	}
+	templateLanes(t, "template_types", src)
+}
+
+// stageDiagnostics are the diagnostics of a program the static_assert stage
+// rejected, which decides the claims and refuses the layout builtins the
+// layout model has no answer for.
+func stageDiagnostics(t *testing.T, err error) []*diagnostic.Diagnostic {
+	t.Helper()
+	var rejected *DiagnosticError
+	if !errors.As(err, &rejected) || rejected.Phase != "static_assert" {
+		t.Fatalf("want a rejection in the static_assert stage, got %T: %v", err, err)
+	}
+	for _, d := range rejected.Diagnostics {
+		if err := d.Validate(); err != nil || d.Severity != diagnostic.SeverityError {
+			t.Fatalf("malformed diagnostic (%v): %s", err, d.PlainText())
+		}
+	}
+	return rejected.Diagnostics
+}
+
+// A builtin that asks about a type the layout model cannot place is
+// refused, with the model's reason, wherever it stands: OAK-R0303 at the
+// call, or, in a claim, the claim's OAK-R0302 (it cannot be decided). The
+// C backend lowered such a builtin to sizeof before, so the C compiler
+// alone gave the number; the checker refused some of these types by kind
+// ("requires a declared record, tagged union, or primitive type") and
+// accepted a sum with a string payload.
+func TestLayoutBuiltinRefusesWhatTheModelCannotPlace(t *testing.T) {
+	const declarations = `import(std)
+Opt[T]: type = Some: T | None
+Msg: type = Text: string | Empty
+Named: type = struct { name: string, n: u8 }
+`
+	for query, reason := range map[string]string{
+		"size_of[string]()":      "size_of[string]() has no value in Oak's layout model: the type string has no established placement",
+		"align_of[[4]string]()":  "align_of[[4]string]() has no value in Oak's layout model: the type [4]string has no established placement",
+		"size_of[Msg]()":         "size_of[Msg]() has no value in Oak's layout model: tagged union Msg has no layout: variant Text: the type string has no established placement",
+		"size_of[Opt[string]]()": "size_of[Opt_string]() has no value in Oak's layout model: tagged union Opt_string has no layout: variant Some: the type string has no established placement",
+		"size_of[[2]Msg]()":      "size_of[[2]Msg]() has no value in Oak's layout model: tagged union Msg has no layout: variant Text: the type string has no established placement",
+		"size_of[[]Msg]()":       "",
+		"size_of[Named]()":       "size_of[Named]() has no value in Oak's layout model: record Named has no layout: field name: the type string has no established placement",
+		"offset_of[Named](n)":    "offset_of[Named](n) has no value in Oak's layout model: record Named has no layout: field name: the type string has no established placement",
+		"size_of[[4]int]()":      "size_of[[4]int]() has no value in Oak's layout model: the type int has no established placement",
+		"size_of[Missing[u8]]()": "size_of[Missing_u8]() has no value in Oak's layout model: Missing_u8 is not a declared record or tagged union of this program",
+		// No backend has an expression for these: an array of function
+		// values, an owned foreign buffer, an array of no elements, one of
+		// more bytes than a u32 counts.
+		"size_of[[2](u32) -> u32]()": "size_of[[2]fn(u32) -> u32]() has no value in Oak's layout model: the type [2]fn(u32) -> u32 has no established placement",
+		"size_of[Buffer[f32]]()":     "size_of[Buffer[f32]]() has no value in Oak's layout model: the type Buffer[f32] has no established placement",
+		"size_of[[0]u8]()":           "size_of[[0]u8]() has no value in Oak's layout model: the type [0]u8 has no established placement",
+		"size_of[[2147483648]u32]()": "size_of[[2147483648]u32]() has no value in Oak's layout model: the array [2147483648]u32 is larger than a u32 can count",
+	} {
+		call := declarations + "main: (): i32 {\n  n: u32 = " + query + "\n  i32_bits_u32(n)\n}\n"
+		claim := declarations + "static_assert(" + query + " == u32(16))\nmain: (): i32 = 0\n"
+		for emitter, emit := range map[string]func(Compilation) error{
+			"Check": func(comp Compilation) error { _, err := comp.Check().Get(); return err },
+			"EmitC": func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
+		} {
+			err := emit(New().WithSource("call.oak", call))
+			if reason == "" {
+				// A view of anything is a pointer and a length.
+				if err != nil {
+					t.Errorf("%s of %s: %v", emitter, query, err)
+				}
+				continue
+			}
+			diagnostics := stageDiagnostics(t, err)
+			if len(diagnostics) != 1 || diagnostics[0].Code != CodeLayoutQuery || diagnostics[0].Title != reason {
+				t.Errorf("%s of %s: want the one %s %q, got %v", emitter, query, CodeLayoutQuery, reason, err)
+			}
+			err = emit(New().WithSource("claim.oak", claim))
+			diagnostics = stageDiagnostics(t, err)
+			want := "static_assert cannot be decided at compile time: " + reason
+			if len(diagnostics) != 1 || diagnostics[0].Code != CodeStaticAssert || diagnostics[0].Title != want {
+				t.Errorf("%s of a claim over %s: want the one %s %q, got %v", emitter, query, CodeStaticAssert, want, err)
+			}
+		}
+	}
+	// offset_of asks about a field, and only a record or a tagged union
+	// has one: the checker says so.
+	for query, want := range map[string]string{
+		"offset_of[[4]u8](x)":      "offset_of requires a record or tagged union, declared or an instance of a generic one, and [4]u8 is neither",
+		"offset_of[Bool](x)":       "offset_of requires a record or tagged union, declared or an instance of a generic one, and Bool is neither",
+		"offset_of[Opt[u8]](Some)": "offset_of: tagged union Opt_u8 has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
+	} {
+		src := declarations + "main: (): i32 {\n  n: u32 = " + query + "\n  i32_bits_u32(n)\n}\n"
+		_, err := New().WithSource("field.oak", src).Check().Get()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want an error containing %q, got %v", query, want, err)
+		}
 	}
 }

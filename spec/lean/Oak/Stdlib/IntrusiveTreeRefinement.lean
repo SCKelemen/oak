@@ -71,15 +71,19 @@ black hooks), and with it the height bound `rb_height_bound` of the hand
 model for the extracted insert, is proved in `IntrusiveTreeColoring.lean`,
 which also restates the theorems of this file with fuel in the number of
 elements. `tree_link_unique`, `rb_insert_unique` and the hinted
-`rb_insert_after` are in `IntrusiveTreeUnique.lean`. Not proved: all of
-erase (`tree_unlink`, `rb_erase_fixup`, `rb_erase`), the frame of the
-fix-up outside the tree, the bulk operations, and that `tree_validate` and
-`rb_validate` decide `Tree`, `Sorted` and `Counted`.
+`rb_insert_after` are in `IntrusiveTreeUnique.lean`. That `tree_validate`
+and `rb_validate` decide `Tree`, `Sorted`, the coloring and the count
+equations modulo `2 ^ 32` is proved in `IntrusiveTreeValidate.lean`.
+`tree_unlink` is proved in `IntrusiveTreeErase.lean` and the erase fix-up
+in `IntrusiveTreeEraseFixup.lean`, whose header says what is and is not
+proved about `rb_erase`. Not proved: the frame of the insert fix-up
+outside the tree, and the bulk operations.
 
 The count invariant here is stronger than the one `tree_validate` checks:
 the code adds counts modulo `2 ^ 32`, and a tree whose total weight
 reaches `2 ^ 32` passes `tree_validate` while `tree_select` and `tree_rank`
-no longer agree with the weights. `Counted` excludes that case.
+no longer agree with the weights. `Counted` excludes that case;
+`IntrusiveTreeValidate.lean` states the gap exactly (`Valid.counted_iff`).
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeRefinement
@@ -2553,13 +2557,14 @@ def linkAt (ns : Array TreeNode) (h : UInt32) (c : List Frame) (p : UInt32) (gl 
 
 /-- What linking hook `i` leaves alone: the size of the array, the key of
 every element, every weight, the header's zero count, and the color of
-every hook but `i`. -/
+every hook but `i`. The header's key, the cached size, is one more. -/
 structure LinkKept (ns ns' : Array TreeNode) (h i : UInt32) : Prop where
   size : ns'.size = ns.size
   key : ∀ j, j ≠ h → (rd ns' j).key = (rd ns j).key
   weight : ∀ j, (rd ns' j).weight = (rd ns j).weight
   hcount : (rd ns' h).count = (rd ns h).count
   color : ∀ j, j ≠ i → (rd ns' j).meta_ = (rd ns j).meta_
+  hkey : (rd ns' h).key = (rd ns h).key + 1
 
 /-- Linking the unlinked hook `i` at a hole of a well-formed tree: the
 result is well-formed with `i` as a leaf at that hole; the cached leftmost
@@ -2672,7 +2677,7 @@ theorem link_tree {ns ns' : Array TreeNode} {h : UInt32} {c : List Frame} {p i m
     · rw [hji]; simp [linkAtS, hiS, attachAt]
     · by_cases hs : j ∈ S <;> simp [linkAtS, hs, attachAt, bump, hji]
   have hkept : LinkKept ns ns' h i := by
-    refine ⟨hsz, ?_, hw, ?_, ?_⟩
+    refine ⟨hsz, ?_, hw, ?_, ?_, ?_⟩
     · intro j hjh
       rw [hpt]
       by_cases hji : j = i
@@ -2683,6 +2688,8 @@ theorem link_tree {ns ns' : Array TreeNode} {h : UInt32} {c : List Frame} {p i m
     · intro j hji
       rw [hpt]
       by_cases hs : j ∈ S <;> simp [linkAtS, hs, attachAt, bump, hji]
+    · rw [hpt]
+      simp [linkAtS, hhS, attachAt, hih.symm]
   refine ⟨htree, hkept, by rw [hi'], ?_, ?_, ?_⟩
   · intro j h1 h2 h3 h4
     rw [hpt]
@@ -4017,7 +4024,8 @@ theorem rb_insert_fixup_spec {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tr
 /-- An insertion, after the fix-up: hook `i` is the one new element of the
 tree, between `pre` and `post` in order; the keys of the elements, every
 weight, the header's zero count and cached leftmost element and the count
-invariant carry over, and the header and the root are black. -/
+invariant carry over, the header and the root are black, and the header's
+key, the cached size, is one more. -/
 structure Fixed (ns ns' : Array TreeNode) (h : UInt32) (t t' : T) (i : UInt32)
     (pre post : List UInt32) : Prop where
   tree : Tree ns' h t'
@@ -4032,6 +4040,7 @@ structure Fixed (ns ns' : Array TreeNode) (h : UInt32) (t t' : T) (i : UInt32)
     wsum ns t + (rd ns i).weight.toNat < 4294967296 → Counted ns' t'
   header_black : (rd ns' h).meta_ = 0
   root_black : (rd ns' (rd ns' h).left).meta_ = 0
+  hkey : (rd ns' h).key = (rd ns h).key + 1
 
 /-- The fix-up after any link step. Fuel: more than the height plus one. -/
 theorem fixup_after_insert {ns n1 : Array TreeNode} {h : UInt32} {t t1 : T} {i m : UInt32}
@@ -4062,7 +4071,7 @@ theorem fixup_after_insert {ns n1 : Array TreeNode} {h : UInt32} {t t1 : T} {i m
     fun j => (hk.weight j).trans (hins.kept.weight j), hk.hcount.trans hins.kept.hcount,
     fun hf => hk.firstCached hin' (hins.first hf),
     fun hcn h0 hb => hc (hins.counted hcn h0 hb) (by rw [hins.kept.hcount]; exact h0),
-    hmh, hmr⟩, hk, hin'⟩
+    hmh, hmr, (hk.key h).trans hins.kept.hkey⟩, hk, hin'⟩
 
 /-- **`rb_link_after` with no finger** inserts the unlinked hook `i`
 before every element. Fuel: more than the height plus one. -/

@@ -42,6 +42,7 @@ type loweringFacts struct {
 	rewriteSites                          []RewriteSite
 	rotatedLoops                          int
 	rotatedOps                            int
+	scalarCounts                          int // arm64.cnt32/cnt64 lowered through a vector register
 	scheduled                             int
 	sharedGlobalAddresses                 int
 	sharedRecordBases                     int

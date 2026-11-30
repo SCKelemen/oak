@@ -100,6 +100,15 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1004` | A block is still open at the end of the input. |
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
+| `OAK-P1007` | A statement stands at the top level of a source file, which holds imports and declarations (`83-modules.md` §2). |
+
+`OAK-P1007` is a rule of the file, not of the grammar a block and the REPL
+share. The parser reports it when asked to
+(`Parser.RejectTopLevelStatements`), and `Compilation.Parse` and the package
+loader ask for every file they parse. It is asserted by
+`parser/top_level_test.go` and, on each route, by
+`compiler/top_level_test.go`. A file of nothing but statements is told about
+the first ten and the number of the rest.
 
 A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
 and the package loader return the parser's diagnostics, each with its code,
@@ -460,6 +469,9 @@ error is reported by the statement list that holds it (`OAK-P1001`), and
 beside a diagnostic is partial, but a tool can still walk and print it: a
 node whose required child did not parse is left out, not kept without the
 child (`parser/dropped_input_test.go`, and `FuzzParse` on arbitrary input).
+No later stage drops source text either. A statement at the top level of a
+file is one no backend would emit, so it is `OAK-P1007` where it stands
+(`83-modules.md` §2), not a statement that is checked and then never run.
 
 The parser owns the position of every syntax error. A token that cannot
 begin a statement — an extra `}` after a function body, a stray `)` — is

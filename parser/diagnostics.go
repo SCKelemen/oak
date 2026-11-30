@@ -17,6 +17,7 @@ const (
 	CodeUnclosedBlock      = "OAK-P1004" // a block is still open at the end of the input
 	CodeMalformedToken     = "OAK-P1005" // the scanner could not form a token: an unclosed string, an illegal character
 	CodeMalformedNumber    = "OAK-P1006" // a numeric literal does not parse or is out of range
+	CodeTopLevelStatement  = "OAK-P1007" // a statement at the top level of a source file, which holds imports and declarations
 )
 
 // addCodedErrorAtToken records an error with a stable code at a token.

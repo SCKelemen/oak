@@ -629,11 +629,38 @@ main: (): i32 = 0
 	}
 }
 
-// Floats at the bit level: a law about a NaN min is not provable (the
-// backend's NaN payload is the platform's), and arithmetic is an
+// A body that traps at some input of the exhaustive rung's domain is
+// refuted there (125-verification.md section 3): the interpreter reports
+// the trap as a failed evaluation, and the bit level, which records each
+// trap condition as an obligation, names the trapping input.
+func TestExhaustiveTrapIsRefuted(t *testing.T) {
+	src := `
+shl8: theorem (x: u8, s: u8) { s != u8(8) || (x << s) == u8(0) }
+safe: theorem (x: u8, s: u8) { s >= u8(8) || (x << s) >= u8(0) }
+main: (): i32 = 0
+`
+	results, err := Theorems(check(t, src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Result{}
+	for _, r := range results {
+		got[r.Name] = r
+	}
+	if r := got["shl8"]; r.Status != Refuted || !strings.Contains(r.Detail, "the body traps") || !strings.Contains(r.Detail, "s=8") {
+		t.Errorf("shl8: %s: %s", r.Status, r.Detail)
+	}
+	if r := got["safe"]; r.Status != Decided {
+		t.Errorf("safe: %s: %s", r.Status, r.Detail)
+	}
+}
+
+// Floats at the bit level: a law about the bits of a NaN min is neither
+// provable nor refutable (which NaN is the implementation's;
+// docs/spec/20-types.md section 11.3.3), and arithmetic is an
 // uninterpreted operation (asm/floats_ops.go), so a law that needs an
-// algebraic property of it — commutation, here — is refuted: `x + y` and
-// `y + x` are two applications, equal only when the operands are.
+// algebraic property of it — commutation, here — is refuted where it
+// fails for every NaN: a sum over a NaN operand is IEEE-equal to nothing.
 func TestFloatBitLevel(t *testing.T) {
 	src := `
 min_nan_commutes: theorem (x: f32, y: f32) { u32_bits_f32(min(x, y)) == u32_bits_f32(min(y, x)) }
@@ -652,7 +679,11 @@ main: (): i32 = 0
 	for _, r := range results {
 		got[r.Name] = r
 	}
-	if r := got["min_nan_commutes"]; r.Status != Refuted {
+	// Two applications of min to a NaN operand are two NaNs: the lanes may
+	// yield the same pattern or not, so the claim is neither decided nor
+	// refuted (it was refuted while the decider took Arm's NaN for the
+	// language's).
+	if r := got["min_nan_commutes"]; r.Status != Open {
 		t.Errorf("min_nan_commutes: %+v", r)
 	}
 	if r := got["add_commutes"]; r.Status != Refuted {

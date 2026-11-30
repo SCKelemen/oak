@@ -1831,6 +1831,15 @@ step_stmt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
   pk: u32 = peek_kind(p, w)
   sub == SP_START ? {
     k == T_SEMI ? { px_deliver(p, w, NONE) } | {
+    // A package clause names the file's package, which the theorems of
+    // one file do not depend on: an empty statement at the top level.
+    (k == T_PACKAGE && pk == T_IDENT && pst(p, w, PS_BLOCK_DEPTH) == u32(0)) ? {
+      px_advance(p, w)
+      px_deliver(p, w, NONE)
+    } | {
+    // A visibility mark changes nothing the file's theorems can see: the
+    // frame steps again on the declaration after it.
+    (k == T_PUB && pk == T_IDENT && pst(p, w, PS_BLOCK_DEPTH) == u32(0)) ? { px_advance(p, w) } | {
     k == T_WHILE ? {
       px_advance(p, w)
       w[at + u32(6)] = pst(p, w, PS_BRACE_OFF)
@@ -1924,7 +1933,7 @@ step_stmt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
     (k == T_PACKAGE || k == T_IMPORT || k == T_TYPE || k == T_INTERFACE || k == T_FN || k == T_BREAK || k == T_DEFER || k == T_UNSAFE || k == T_PUB || k == T_LBRACE || k == T_COLON) ? { px_fail(p, w, u32(389)) } | {
       w[at + u32(1)] = SP_EXPR
       px_push_expr(p, w, PR_LOWEST)
-    } } } }
+    } } } } } }
   } | {
   sub == SP_WHILE_COND ? {
     set_pst(p, w, PS_BRACE_OFF, w[at + u32(6)])

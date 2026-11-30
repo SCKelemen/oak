@@ -238,6 +238,9 @@ func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[stri
 			if _, _, instruction := instructionFunction(node); instruction {
 				return
 			}
+			if _, _, instruction := binaryInstructionFunction(node); instruction {
+				return
+			}
 			ident, direct := node.Function.(*ast.Identifier)
 			if !direct {
 				safe = false

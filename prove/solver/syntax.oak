@@ -636,6 +636,9 @@ scalar_name_contract: (nm: Name16): Contract {
 }
 
 is_float_name: (nm: Name16): Bool = is_name(nm, u64(0x323366), u64(0), u32(3)) || is_name(nm, u64(0x343666), u64(0), u32(3))
+// is_storage_float_name: f16, bf16, f8e4m3, f8e5m2 (typechecker
+// storageFloatNames).
+is_storage_float_name: (nm: Name16): Bool = is_name(nm, u64(0x363166), u64(0), u32(3)) || is_name(nm, u64(0x36316662), u64(0), u32(4)) || is_name(nm, u64(0x336D34653866), u64(0), u32(6)) || is_name(nm, u64(0x326D35653866), u64(0), u32(6))
 is_narrow_float_name: (nm: Name16): Bool = is_name(nm, u64(0x363166), u64(0), u32(3)) || is_name(nm, u64(0x36316662), u64(0), u32(4)) || is_name(nm, u64(0x3866), u64(0), u32(2))
 
 // The type stack (sr_resolve_type): entries of SR_TS_WORDS words.
@@ -1172,7 +1175,9 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
         target = rs_segment(rx, raw, name, u32(0), first)
         op: Name16 = rs_segment(rx, raw, name, first + u32(1), last - first - u32(1))
         source: Name16 = rs_segment(rx, raw, name, last + u32(1), n - last - u32(1))
-        (conversion_primitive(target) && conversion_primitive(source) && conversion_operation(op)) ? {
+        // A conversion of a storage float format is not of the subset: its
+        // `bits` row is not an integer move (asm/syntax.go).
+        (conversion_primitive(target) && conversion_primitive(source) && conversion_operation(op) && !is_storage_float_name(target) && !is_storage_float_name(source)) ? {
           through_float: Bool = is_float_name(source) || is_float_name(target)
           bits_row: Bool = is_name(op, u64(0x73746962), u64(0), u32(4))
           trunc_row: Bool = is_name(op, u64(0x636E757274), u64(0), u32(5))
