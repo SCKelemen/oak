@@ -1808,6 +1808,11 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 	// cell fields, arrays of cells) is built by the same routine, one cell
 	// object per cell, so storage paths resolve to identities.
 	if vd.Value == nil && vd.Type != nil {
+		// A zero value is the one allocation a type sizes, and it has a
+		// bound (ZeroValueLeaves).
+		if tooLarge := zeroValueTooLarge(vd.Type, env); tooLarge != nil {
+			return tooLarge
+		}
 		if zero, known := zeroValue(vd.Type, env); known {
 			env.Set(vd.Name.Value, zero)
 			return zero

@@ -1233,6 +1233,52 @@ module package's test files are proved with its private functions and its
 imports, the rows that need the test host are open under both solvers, and
 every theorem `oak test --list` shows for `examples/testing` has a row.
 
+### 4.3 The largest value the interpreter builds
+
+The interpreter builds the zero value of a type whole, for a global or a
+local declared without a value (`evaluator/zero.go`). Nothing else it
+allocates is sized by a type: an array literal has the elements the source
+wrote, and a copy has the elements of a value that exists.
+
+A type is not bounded by the memory of the machine. `oak prove` on a
+program with a global of 2^60 bytes held 15.9 GB after 49 seconds and did
+not finish, and the REPL did the same for a declaration typed at it. The
+interpreter therefore counts before it builds, and builds no zero value of
+more than
+
+```text
+16777216 leaves (2^24)
+```
+
+A leaf is a scalar the value holds: an integer, a float, a `Bool`, an
+atomic cell, the tag of a sum. An array has its length times the leaves of
+an element, where an element with no leaf counts for one, and a record the
+leaves of its fields. A sum has its tag and the payload of its first
+variant: that is its zero value (`10-syntax.md` §2).
+
+Past the bound the interpreter stops the declaration with an error and
+builds nothing: `the zero value of [65536][65536][65536][65536]u8 has more
+than 16777216 scalar elements, and the interpreter builds no value that
+large`. A theorem whose evaluation reaches the declaration is `open`, with
+`evaluation failed at x = 0:` and that sentence; where the solver written
+in Oak enumerates the theorem and decides it, the row is still `open`, as
+`the Go interpreter disagrees with the Oak enumeration: Go open (…), Oak
+decided`. The REPL prints the error. A global of the program stops `oak
+prove` for the package, with the sentence after `loading the program in
+the interpreter:` and exit status 2: a theorem of a program that does not
+load has no row.
+
+The number is sixteen times the largest value any program in this
+repository makes (two buffers of 2^20 bytes, `benchmarks/http`). At the
+bound one zero value costs the interpreter 0.4 GB and 0.13 seconds
+(darwin/arm64, 2026-11-30). It bounds what the prover and the REPL build
+and is not a rule of the language: a compiled program has values of any
+size its target lays out (`90-backend.md` §6b).
+
+Pinned: `evaluator/zero_bound_test.go` and `prove_value_bound_cli_test.go`
+(a program with such a global under the Go ladder and the default solver,
+and the REPL).
+
 ## 5. The Lean projection
 
 A theorem extracts like the function it is (`95-extraction.md`), followed
