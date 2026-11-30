@@ -28,6 +28,9 @@ private theorem flip (p : UInt32) : ((p ^^^ 1) &&& 1) = (p &&& 1) ^^^ 1 := by
   apply UInt32.toNat_inj.mp
   simp only [UInt32.toNat_and,UInt32.toNat_xor,UInt32.toNat_one,Nat.and_xor_distrib_right,Nat.and_self]
 
+theorem encode_true (a p : UInt32) : encode a p = 1 ↔ a = 1 + (p &&& 1) := by
+  rcases polarity p with e | e <;> by_cases z : a = 0 <;> simp [encode,e,z] <;> split <;> simp_all
+
 theorem open_iff (a p : UInt32) : encode a p < 2 ↔ a = 0 ∨ a = 1 + (p &&& 1) := by
   rcases polarity p with e | e <;> by_cases z : a = 0 <;> simp [encode,e,z] <;> split <;> simp_all
 

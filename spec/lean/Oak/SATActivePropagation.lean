@@ -233,22 +233,25 @@ theorem enqueue_frame {l m out word reason fuel} (layout : Layout l m) (db : Rep
   have scratch := layout.scratch
   have state := layout.state
   have index := db.bounded
-  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat) :
+  have signedBefore := layout.blocksSigned
+  have signedEnd := layout.signedRemap
+  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat)
+      (outside : q < l.literal_state_at.toNat ∨ l.literal_state_at.toNat+2*l.vars.toNat ≤ q) :
       out.getD q 0 = m.getD q 0 := by
+    have cache := SignedLookup.protectedCells varOk outside
     have words := enq.frame q (by dsimp [SATEnqueue.assignSlot]; omega) (by dsimp [SATEnqueue.levelSlot]; omega)
       (by dsimp [SATEnqueue.reasonSlot]; omega) (by dsimp [SATEnqueue.trailSlot]; omega)
-      (by change q ≠ l.state_at.toNat+3; omega)
+      (by change q ≠ l.state_at.toNat+3; omega) cache.1 cache.2
     simp only [Array.getD_eq_getD_getElem?,words]
   have h : Headers l m out := by
     refine ⟨?_,?_,?_⟩
-    · simp only [count,Queue.word,ST_CLAUSES,UInt32.add_zero,frame _ (by omega) (Nat.le_refl _)]
+    · simp only [count,Queue.word,ST_CLAUSES,UInt32.add_zero,frame _ (by omega) (Nat.le_refl _) (Or.inr (by omega))]
     · intro c hc
-      exact congrArg UInt32.toNat (frame _ (by omega) (by omega))
+      exact congrArg UInt32.toNat (frame _ (by omega) (by omega) (Or.inl (by omega)))
     · intro c hc
-      exact congrArg UInt32.toNat (frame _ (by omega) (by omega))
-  refine ⟨h, fun c hc => decode_eq h hc (fun i hi => frame _ (by omega) ?_)⟩
-  have cap := db.store c hc
-  omega
+      exact congrArg UInt32.toNat (frame _ (by omega) (by omega) (Or.inl (by omega)))
+  refine ⟨h, fun c hc => decode_eq h hc (fun i hi => frame _ (by omega) ?_ (Or.inl ?_))⟩
+  all_goals have cap := db.store c hc; omega
 
 /-- The actual nonmoving scan enqueues a live reason's only possible literal.
 Its new assignment preserves every model of the active CNF that extends the

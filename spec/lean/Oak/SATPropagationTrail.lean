@@ -101,11 +101,13 @@ theorem Coherent.ready {l m w} (h : Coherent l m) (storage : Storage l m.size)
 private theorem prior_reason {l m out w c} (ready : Ready l m w) (step : Enqueued l m out w c)
     (old : UInt32) (valid : varIndex old < l.vars.toNat) (other : varIndex old ≠ varIndex w) :
     reason l out old = reason l m old := by
-  obtain ⟨vw,_,al,lr,rt,ts,_,_⟩ := ready
+  have cache := ready.trailBeforeSigned
+  obtain ⟨vw,_,al,lr,rt,ts,_,_,_,_⟩ := ready
   have frame := step.frame (reasonSlot l old)
     (by dsimp [reasonSlot,assignSlot]; omega) (by dsimp [reasonSlot,levelSlot]; omega)
     (by dsimp [reasonSlot]; omega) (by dsimp [reasonSlot,trailSlot]; omega)
     (by change l.reason_at.toNat + varIndex old ≠ l.state_at.toNat + 3; omega)
+    (by dsimp [reasonSlot,signedSlot]; omega) (by dsimp [reasonSlot,signedSlot]; omega)
   simp only [reason, Array.getD_eq_getD_getElem?, frame]
 
 /-- The extracted append preserves all older reason words and assignments;
