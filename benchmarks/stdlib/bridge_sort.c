@@ -48,6 +48,26 @@ static uint64_t run_random(int backend) { return sort_run(sort_random, backend);
 static uint64_t run_sorted(int backend) { return sort_run(sort_sorted, backend); }
 static uint64_t run_reversed(int backend) { return sort_run(sort_reversed, backend); }
 
+static uint32_t c_lower_bound(const uint32_t *items, uint32_t length, uint64_t key) {
+  uint32_t low = 0, high = length;
+  while (low < high) {
+    uint32_t mid = low + (high - low) / 2;
+    if (items[mid] < key) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+static uint64_t run_lower_bound(int backend) {
+  oak_view_u32 items = { sort_sorted, (u32)sort_count };
+  for (size_t i = 0; i < sort_count; ++i) {
+    uint64_t key = (uint64_t)sort_random[i] + (i & 1u);
+    sort_work[i] = backend == 0 ? oak_bench_lower_bound_by(items, key)
+                                : c_lower_bound(sort_sorted, (uint32_t)sort_count, key);
+  }
+  return bench_fnv_u32(sort_work, sort_count);
+}
+
 static void teardown(void) {
   free(sort_random); free(sort_sorted); free(sort_reversed); free(sort_work);
   sort_random = sort_sorted = sort_reversed = sort_work = NULL;
@@ -57,5 +77,6 @@ BenchWorkload bench_workloads[] = {
   { "sort/random", { "oak", "c_qsort" }, 2, setup_all, run_random, teardown, 0, 0 },
   { "sort/sorted", { "oak", "c_qsort" }, 2, setup_all, run_sorted, teardown, 0, 0 },
   { "sort/reversed", { "oak", "c_qsort" }, 2, setup_all, run_reversed, teardown, 0, 0 },
+  { "sort/lower_bound_by", { "oak", "c_lower_bound" }, 2, setup_all, run_lower_bound, teardown, 0, 0 },
 };
-const int bench_workload_count = 3;
+const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

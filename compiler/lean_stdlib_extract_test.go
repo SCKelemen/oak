@@ -276,6 +276,9 @@ sort_u32_heap: (items: [*]u32): () { sort_heap[u32](items) }
 sort_u32_span: (items: [*]u32): () { sort_span[u32](items) }
 sort_u32_search: (items: []u32, key: u32): Option[u32] = sort_search[u32](items, key)
 sort_u32_lower_bound: (items: []u32, key: u32): u32 = sort_lower_bound[u32](items, key)
+sort_compare_key: (item: u32, key: u16): Ordering = item < u32(key) ? .Less | (item == u32(key) ? .Equal | .Greater)
+sort_u32_lower_bound_by: (items: []u32, key: u16): u32 = sort_lower_bound_by(items, key, sort_compare_key)
+sort_u32_search_by: (items: []u32, key: u16): Option[u32] = sort_search_by(items, key, sort_compare_key)
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 `},

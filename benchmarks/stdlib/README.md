@@ -1,5 +1,13 @@
 # Standard library benchmarks
 
+`sort/lower_bound_by` looks up 100,000 widened `u64` keys in a sorted
+`u32` view. In original random order, it alternates a stored key with the
+next integer after a stored key. The checksum includes every insertion
+position. On an Apple M5 Max, the median of 31 samples was 27.69 ns/query
+for Oak through Apple Clang 21 at `-O2`, 27.67 for a C lower-bound loop,
+and 66.06 for Go 1.27.3 `sort.Search`. To reproduce the comparison, run
+`python3 benchmarks/stdlib/run.py --only sort/lower_bound_by --samples 31 --output /tmp/search.json`.
+
 `slices/match_u32` compares a 32-element pattern against 40-element rows at
 nine offsets. Half the rows match, one quarter differ at the first element,
 and one quarter differ at the last. The runner checks the same corpus through

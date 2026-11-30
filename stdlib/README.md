@@ -1941,6 +1941,28 @@ is. On an Apple M4 Max (`benchmarks/stdlib`, 100k u32), `sort_span` runs at
 0.92× Go's `slices.Sort` on random input, 1.1× on reversed, and 1.4× on
 sorted (heapsort was 1.2×, 21×, and 22×).
 
+Use `sort_lower_bound_by` to find where a key belongs and `sort_search_by`
+to retrieve the first matching record. A pure comparator takes the stored
+element first and the lookup key second. For example, a table sorted by ID
+can be searched with just the ID.
+
+```oak
+import("sort")
+import("cmp")
+
+Entry: type = struct { id: u32, revision: u32 }
+by_id: (row: Entry, key: u32): Ordering = cmp.compare(row.id, key)
+lookup: (rows: []Entry, key: u32): Option[u32] = sort.sort_search_by(rows, key, by_id)
+insertion_point: (rows: []Entry, key: u32): u32 = sort.sort_lower_bound_by(rows, key, by_id)
+```
+
+Both return indices relative to the supplied view and work on a writable span
+through `view(s)`. The insertion point is `len(rows)` when every row precedes
+the key. Each probe halves the interval and uses constant auxiliary space.
+For a runnable example using a phantom-tagged account ID, see
+[the record-search tests](../examples/sort/search_test.oak). Run them with
+`oak test examples/sort`.
+
 ## Variable-length integers
 
 `varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned

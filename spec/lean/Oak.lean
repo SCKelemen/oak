@@ -289,6 +289,7 @@ import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
+import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
