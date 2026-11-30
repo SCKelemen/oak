@@ -2133,7 +2133,9 @@ mutator produces (a zero dot, removed entries out of order).
 - otherwise the records from `acked` on, as many whole records as fit:
   record after record is taken while the header (sized as if `hi` were
   `next`) and the records so far fit `dst`. `hi` is `acked` plus the
-  number of records taken; `Full` when not one fits.
+  number of records taken; `Full` when not one fits. The dots are not
+  checked against a replica count here: that is the receiver's check
+  (`ActorOutOfRange`).
 
 `acked` is whatever the caller passes. The acknowledged counter is the
 safe choice; a sender may pass a later one to send ahead of the
@@ -2426,13 +2428,81 @@ counter and `seen` otherwise (`ackOf`). `sync_ack_encode_full`: a
 destination without that room is refused with `Full` and returned as
 given.
 
-Not proved: that the Oak loops compute the model's join (`sync_apply`,
-`sync_join` and the message encoding are related to this section by
-the differential test, not by a theorem; of `sync_apply` only the
-position it returns is proved); that the bytes `sync_send`
-writes are a message `sync_scan` accepts with the interval sent (the
-LEB128 round trip over the extracted `enc_put` and `enc_get` it needs is
-proved, section 14; the header and record loops are not); that a successful `sync_receive`
+The deltas message, sent and scanned
+(`spec/lean/Oak/Stdlib/CrdtSyncWireRefinement.lean`,
+`spec/lean/Oak/Stdlib/CrdtSyncSendRefinement.lean`). The wire format of
+section 15.3 is written down as lists of bytes: `encV` (canonical LEB128),
+`encEntry`, `encRec`, and `msgOf lo hi records` (`01 0A lo hi`, then the
+records). `sync_scan_msg`: on bytes that are exactly `msgOf lo hi records`,
+with `hi - lo` records that each hold an entry and are ones
+`sync_delta_ok` accepts, `lo < hi` and `hi <= 2^63 - 1`, `sync_scan`
+returns the header `(deltas, lo, hi)` when every dot names an actor below
+the receiver's replica count and `ActorOutOfRange` otherwise, and the
+records at the header's position read back as `records` (`recsAt`): the
+converse of `scan_cases`. On the sender, for a log with the invariant:
+`sync_lower_spec` (the binary search returns the first slot of the record
+numbered `acked`), `sync_record_end_spec`, `sync_record_size_spec` (the
+size is the length of the record's bytes), `sync_record_put_spec` and
+`sync_send_deltas_spec` (the bytes written are `msgOf acked hi` of the
+records taken). `sync_send_scan`: **for a log with the invariant whose
+slots are exactly the storage and a counter inside the log
+(`base <= acked < next`), `sync_send` either returns `Full` with the
+destination as given — and then the header, counted with the length of
+`next`, and the record numbered `acked` do not fit — or sends `n >= 1`
+records: `hi = acked + n`, the destination keeps its size and every byte
+from `bytes` on, its first `bytes` bytes are exactly `msgOf acked hi` of
+the `n` records of the log from the one numbered `acked` on, the record
+after them (if the log holds one) did not fit, and `sync_scan` of exactly
+those bytes at a receiver returns the header `(deltas, acked, hi)` with
+those records, or `ActorOutOfRange` when one of their dots names an actor
+at or above the receiver's replica count.** `sync_send_receive` restates
+the guard for the sender: the message is refused exactly when `acked` is
+above the receiver's `seen`, and `seen` advances at most to the `hi` the
+sender reported. `sync_send_shape`, `sync_send_nothing` and
+`sync_send_eq_state` are the other branches (a log that is not the storage,
+a neighbor that has acknowledged everything, a counter below the log).
+Two kernel-checked instances mark what the theorem does not promise.
+`sync_send_actor_out_of_range`: the sender does not check actors — a log
+holding a change by actor 5 is sent, and a receiver with two actors
+answers `ActorOutOfRange`; replicas that exchange deltas must agree on the
+replica count, or the larger one's changes are undeliverable to the
+smaller. `sync_send_full_counts_next`: with the changes 126 and 127 logged
+and `acked = 126`, the message for the first change alone is 8 bytes
+(`01 0A 7E 7F 01 07 00 01`), and a destination of 8 bytes is refused with
+`Full`, because the room is counted with the two bytes of `next = 128`; 9
+bytes are accepted and 8 written. `Full` therefore means "does not fit
+with the header sized for `next`", at most 9 bytes more than the message.
+
+Applying a sent record
+(`spec/lean/Oak/Stdlib/CrdtSyncApplyRefinement.lean`), for a record whose
+bytes are in place — the encoding `sync_send` writes — and a state
+`dots_valid` accepts, held without a cloud. `sync_fits_spec`: `sync_fits`
+returns, with the entries and the vector as given, and when it answers
+`true` the record fits the state (`Fits`): the removed dots are in the
+vector, the new dot is in the vector or the one after it, and a new entry
+has a slot, free or freed by a removed entry the store holds.
+`sync_apply_spec`: **on a record that fits, `sync_apply` returns the
+position after the record and leaves a state that meets the specification
+of `dots_apply_delta` for the record's delta** (`Applied`, section 9: the
+entries not listed removed, plus the new entry when its dot is new; the
+context enlarged by exactly the delta's dots; everything `dots_valid`
+checks), in storage of the same size; and a step that reports no change
+left the state as it was. `sync_apply_join`: with the conditions of
+`Applied.refines` (a dot names one event), the state after is the model's
+join of the state before with the delta. These two theorems rest on the
+dot-store lemmas of section 9 and inherit their `bv_decide` axioms
+(`dotSeq_le`, `dot_inj`, `dot_lt_seq`); the loops of `sync_apply` and
+`sync_fits` themselves are proved without them.
+
+Not proved: that `sync_join` computes the model's join (related to this
+section by the differential test, not by a theorem); `sync_apply` on a
+record of an accepted message that is not known to be the canonical
+encoding of the record it reads as, and the converse of `sync_fits_spec`
+(a record that fits is answered `true`); the loop of `sync_receive` over
+the records of a message — that the records applied are joined in order,
+and that `sync_receive` returns on every well-formed input; what
+`sync_send` writes for a counter below the log (the full-state message of `sync_send_state`, and its scan);
+that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
