@@ -88,7 +88,7 @@ func (p Problem) Counterexample(setVars []uint32) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeEnv(p.names, env)
+	return describeTyped(p.names, env, p.lowered.leafFormats())
 }
 
 // Params reads the variables set on a failing path as the parameter

@@ -561,6 +561,9 @@ type TypeChecker struct {
 	// reinterpretFactors maps a view_as/span_as call (position-keyed) to
 	// the scalars per record its source holds.
 	reinterpretFactors map[tokenKey]Reinterpretation
+	// packedBorrows are the borrows of owned arrays inside packed records
+	// (position-keyed), for the layout model to decide (packed_borrows.go).
+	packedBorrows map[tokenKey][]PackedBorrow
 	// custodyInitializer is the custody transition call currently checked
 	// as a Buffer declaration's initializer, the one position such a call
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
@@ -701,6 +704,11 @@ type TypeChecker struct {
 	provenIndices          map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
+	// selfSignature is the signature bound for recursion in the body of the
+	// package function being checked (checkFunctionStatement); nil in a
+	// method's body and outside a body. A call whose callee resolves to it
+	// is that function's own call (ast.CallSelf).
+	selfSignature *TypeScheme
 	// indexProofs retains the checked proposition behind a proven index.
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
@@ -2456,6 +2464,7 @@ func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpre
 		tc.addError(prefix.Right, "%s requires an owned array [N]T or a Buffer[T], got %s", name, ownerType)
 		return nil
 	}
+	tc.notePackedBorrow(name, prefix.Right, arrType)
 	return &ArrayType{
 		Length:      -1,
 		IsSlice:     name == "view",
@@ -3109,6 +3118,13 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
 			expr.CheckedBinding = ast.CallPackageBinding
 		}
+	}
+	// The function's own call is known by the binding the callee resolved
+	// to, the signature bound for recursion, never by the name: a parameter
+	// of a function literal or a pattern's binder may carry the same name
+	// (docs/spec/85-discipline.md §2).
+	if _, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && funcScheme == tc.selfSignature {
+		expr.CheckedBinding = ast.CallSelf
 	}
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
@@ -4929,6 +4945,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 			}
 		} else {
 			// Owned array [N]T -> View []T
+			tc.notePackedBorrow("slice", expr.Seq, arrayType)
 			return &ArrayType{
 				ElementType: arrayType.ElementType,
 				Length:      -1,
@@ -5526,12 +5543,23 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Pre-bind the declared signature so the body can reference itself:
 	// recursion is legal, with its stack discipline governed separately
-	// (docs/spec/85-discipline.md).
-	funcEnv.SetType(stmt.Name.Value, &FunctionType{
-		Parameters: paramTypes,
-		ReturnType: returnType,
-		Variadic:   isVariadic,
-	})
+	// (docs/spec/85-discipline.md). A method's name is no binding in its own
+	// body: the method is reached through a receiver, and an unqualified
+	// call uses the package function (docs/spec/83-modules.md §2). Bound
+	// here, the name hid that function behind the method's signature, so
+	// `down(k)` inside `fn (c: Counter) down` was checked as the method and
+	// run as the function. The binding is kept so that a call can be told
+	// to resolve to it (ast.CallSelf).
+	outerSelf := tc.selfSignature
+	tc.selfSignature = nil
+	if stmt.Receiver == nil {
+		funcEnv.SetType(stmt.Name.Value, &FunctionType{
+			Parameters: paramTypes,
+			ReturnType: returnType,
+			Variadic:   isVariadic,
+		})
+		tc.selfSignature = funcEnv.store[stmt.Name.Value]
+	}
 
 	// Save current environment and switch to function environment
 	oldEnv := tc.env
@@ -5543,6 +5571,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	tc.loopDepth = 0
 	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
+	tc.selfSignature = outerSelf
 	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if bodyType == nil {

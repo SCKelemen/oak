@@ -1740,7 +1740,18 @@ indexed_block: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, block: u32, seq_type
     length == u32(0) ? { fail_at(lw, w, reason); NONE } | {
       is_const(lw, w, b, idx) ? {
         k: u32 = tvlo(lw, w, b, idx)
-        k >= length ? { fail_at(lw, w, reason); NONE } | { block + k * type_leaves(sx, type_elem(sx, seq_type)) }
+        // A constant index past the end traps wherever the read is reached
+        // (125-verification.md section 3). In a theorem the trap is an
+        // obligation, which refutes the theorem where the read is reached,
+        // and the read takes the first element, whose value no execution
+        // that reaches it uses; a probe, which reads no traps, declines
+        // (asm/verify.go spells the same rule).
+        k >= length ? {
+          in_theorem(lw, w) ? {
+            add_trap(lw, w, b, t_const(lw, w, b, u32(1), u32(1)))
+            block
+          } | { fail_at(lw, w, reason); NONE }
+        } | { block + k * type_leaves(sx, type_elem(sx, seq_type)) }
       } | { element_under_index(lw, w, b, sx, block, seq_type, idx) }
     }
   }

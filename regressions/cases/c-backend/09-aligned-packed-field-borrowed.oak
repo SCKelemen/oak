@@ -1,0 +1,74 @@
+// A view or span over a field of a packed record is taken where the record's
+// layout aligns the field for its elements, and every access through it, in
+// a callee as much as at the borrow, is then an aligned one: a byte array at
+// any offset, an array of packed records, and a `[4]u64` at offset 8 of a
+// record declared `packed, align: 8`. A field the record leaves unaligned,
+// the `[4]u64` at offset 1 of `Wire`, is copied into a local, the local is
+// spanned and assigned back, and it is read and written in place through the
+// record, which needs no borrow. The review found `span(&p.words)` of such a
+// field accepted and the stores through it reported by
+// UndefinedBehaviorSanitizer as stores to a misaligned address.
+// finding: c-backend F9
+// roadmap: A13, A18
+// probe: c-backend/p16/p.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Wire: type = struct(packed) { tag: u8, words: [4]u64, body: [5]u8 }
+Aligned: type = struct(packed, align: 8) { head: u64, words: [4]u64, tag: u8 }
+Pair: type = struct(packed) { kind: u8, crc: u32 }
+Table: type = struct(packed) { tag: u8, pairs: [3]Pair }
+
+fill: (s: [*]u64, x: u64): () {
+  i: u32 = 0
+  while i < len(s) {
+    s[i] = x + u64(i)
+    i = i + u32(1)
+  }
+}
+
+sum: (v: []u64): u64 {
+  t: u64 = 0
+  i: u32 = 0
+  while i < len(v) {
+    t = t + v[i]
+    i = i + u32(1)
+  }
+  t
+}
+
+bytes: (v: []u8): u32 {
+  t: u32 = 0
+  i: u32 = 0
+  while i < len(v) {
+    t = t + u32(v[i])
+    i = i + u32(1)
+  }
+  t
+}
+
+crcs: (ps: []Pair): u32 {
+  t: u32 = 0
+  i: u32 = 0
+  while i < len(ps) {
+    t = t + ps[i].crc
+    i = i + u32(1)
+  }
+  t
+}
+
+main: (): i32 {
+  w: Wire
+  words: [4]u64 = w.words
+  fill(span(&words), u64(1))
+  w.words = words
+  w.words[2] = w.words[2] + u64(1)
+  w.body[1] = u8(3)
+  w.body[4] = u8(7)
+  a: Aligned
+  fill(span(&a.words), u64(2))
+  t: Table
+  t.pairs[2].crc = u32(6)
+  total: u64 = w.words[0] + w.words[2] + sum(view(&a.words)) + sum(a.words[1:3]) + u64(bytes(view(&w.body))) + u64(crcs(view(&t.pairs)))
+  i32_bits_u32(u32_trunc_u64(total))
+}
