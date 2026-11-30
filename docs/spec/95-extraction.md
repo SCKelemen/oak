@@ -1357,6 +1357,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   every outcome of `dots_decode`; `dots_encode_decode` and
   `dots_decode_encode` — the two round trips through the extracted
   functions. These depend on the three standard axioms only.
+  `Oak/Stdlib/CrdtCodecWordsRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecSetRefinement.lean` are the registers, the three
+  counters and the G-Set the same way (`encReg`, `encLww`, `encWords`,
+  `encGSet`): `vals_at`, `vals_canon`; `reg_encode_spec`,
+  `lww_encode_spec`, `words_encode_spec`, `gset_encode_spec`;
+  `reg_decode_spec`, `lww_decode_spec`, `words_scan_spec`,
+  `gset_scan_spec` — total, and what is accepted is canonical;
+  `reg_decode_encoded`, `lww_decode_encoded`, `words_scan_encoded`,
+  `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
+  `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
+  `gset_encode_decode`; and the counter wrappers
+  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
+  and the sequence codecs are not refined.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
   message (`sync_join`, `sync_send_state`, `sync_receive_state`),

@@ -1976,15 +1976,46 @@ replica count that holds the state. `dots_decode_encode`:
 the `u32` lengths and the fuel was needed, and no accepted input that is
 not canonical or that decodes to an invalid state exists.
 
-Not proved: that the Oak loops of the other types compute the model's
-functions (their scan, fill, size and put loops are related to it by the
-tests above, not by a theorem; the integers they read and write are,
-above); anything about the 64-bit width in the hand model (the gap that
-would pass `2^64 - 1`); the round trip and canonicity of the
-LWW-Element-Set and the sequence, which have no model here; that a
-decoded state of a type other than the dot store satisfies `*_valid`
+The registers, the three counters and the G-Set are proved over the
+extraction the same way (`CrdtCodecWordsRefinement.lean`,
+`CrdtCodecSetRefinement.lean`), with one byte model each: `encReg`,
+`encLww`, `encWords tag ws` and `encGSet items`. Their encodings are runs
+of integers after the header; `vals_at` and `vals_canon` are the run: one
+that is in place reads as itself, and one that reads is in place as the
+shortest encodings of the values read. For each type: every outcome of
+the encoder (`reg_encode_spec`, `lww_encode_spec`, `words_encode_spec`,
+`gset_encode_spec`: the documented error with the destination as it was,
+or the canonical bytes from position 0 and nothing after them; with
+`words_size_spec`, `gset_size_spec`); **the decoder returns for every
+input and what it accepts is byte for byte the canonical encoding of
+what it holds** (`reg_decode_spec`, `lww_decode_spec`,
+`words_scan_spec`, `gset_scan_spec`; an accepted G-Set is strictly
+increasing, the 64-bit width included: `gapFits` is the check that the
+next element does not pass `2^64 - 1`); it accepts every canonical
+encoding (`reg_decode_encoded`, `lww_decode_encoded`,
+`words_scan_encoded`, `gset_scan_encoded`); every outcome of the array
+decoders (`words_decode_spec`, `gset_decode_spec`, with
+`words_fill_spec`, `gset_fill_spec`); and **`decode(encode(s)) = s`
+through the extracted functions** (`reg_encode_decode`,
+`lww_encode_decode`, `words_encode_decode`, `gset_encode_decode`). The
+three counters are the word vector under their type byte
+(`gcounter_encode_eq`, `gcounter_decode_eq`, `pncounter_decode_eq`,
+`bcounter_decode_eq`), the PN-Counter and the bounded counter behind
+`words_shaped` (`pncounter_encode_eq`, `bcounter_encode_eq`;
+`shaped_gcounter`: every length; `shaped_pncounter`: an even length;
+`words_shaped_total`: it returns for every type and count from fuel
+65538 on).
+
+Not proved: that the Oak loops of the LWW-Element-Set and the sequence
+compute a model's functions (their scan, fill, size and put loops are
+related to this section by the tests above, not by a theorem; the
+integers they read and write are, above), and so their round trip and
+canonicity and that a decoded state of theirs satisfies `*_valid`
 (tested on every accepted decode, compiled and under the fuzz targets);
-that a decoder never traps (tested, and fuzzed; the success paths read
+that `bcounter_shape` accepts exactly the lengths `n*n + n` (the bounded
+counter's theorems take its verdict as it is); the 64-bit width in the
+hand model of `CrdtCodecLaws.lean` (the extraction theorems above have
+it); that a decoder never traps (tested, and fuzzed; the success paths read
 `src` and write the destination through bounds-checked accesses, so a
 missed check would be a trap, not undefined behavior; the extraction
 models an out-of-range access as a default value, so the dot-store
