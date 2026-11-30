@@ -1169,7 +1169,23 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `mvreg_write_delta_law`, `rwset_add_delta_law`,
   `rwset_remove_delta_law`, `ormap_put_delta_law`,
   `ormap_remove_delta_law`), for a count below `2^32 - 1`.
-  Not over the extraction: `ormap_counter_inc`, and the bounded
+  `Oak/Stdlib/CrdtMapCounterRefinement.lean` adds the increment of the
+  counter-valued map, the one mutator that is not a single `dots_assign`
+  or `dots_clear`: `ormap_counter_event_refines` — on a state
+  `dots_valid` accepts in which the actor holds at most one entry of the
+  key (`OwnOnce`, which the code does not check), the search stops at
+  the actor's entry or at the end of the key's range
+  (`counter_search_loop`), and both success paths — a new entry
+  (`counter_event_new`), or `dots_clear` of the actor's entry and
+  `dots_assign` of the sum on the intermediate state, neither of which
+  fails (`counter_event_replace`) — return `Ok`, leave a state that
+  satisfies `DotsChecked`, and denote `OrMap.counterInc` through
+  `counterStore`, which reads the actor from the entry's dot and the
+  count from the low 32 bits of its key. `ormap_counter_event_two_own`
+  is a kernel-checked state with two entries of the actor: the code
+  replaces the first and keeps the second.
+  Not over the extraction: the error outcomes of `ormap_counter_inc`
+  and its delta law, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 

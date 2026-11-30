@@ -97,9 +97,7 @@ every input, by induction over the fuel of each extracted loop.
   packing: `rwset_event` and its four wrappers, `ormap_put_event` and its
   two, `ormap_remove_delta`, `ormap_remove`; their corollaries are in
   `CrdtWrapperRefinement.lean`. Not direct: `ormap_counter_event` and its
-  two wrappers.
-
-Not here: `ormap_counter_inc`.
+  two wrappers, in `CrdtMapCounterRefinement.lean`.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsAssignRefinement

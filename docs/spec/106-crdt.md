@@ -874,7 +874,37 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    from, with the delta's live entry and the entries the function
    recorded in `dead`, returns `Ok` and leaves the same live entries,
    vector and cloud. The delta forms of the flags and of the set-valued
-   map are these functions at key 0 and at the packed key. The
+   map are these functions at key 0 and at the packed key.
+   **The counter-valued map's increment refines the model**
+   (`CrdtMapCounterRefinement.lean`). The model keys an entry by
+   `(map key, (actor, count))`; `counterStore` reads the actor from the
+   entry's dot and the count from the low 32 bits of its key. Two actors
+   with equal counts share a key word, so the entry the increment
+   removes is identified by its index. `ormap_counter_event_refines`: on
+   a state that satisfies `DotsChecked`, with an actor of the vector
+   that has a sequence number left, a cloud without a dot of the actor,
+   and at most one entry of the actor under the key (`OwnOnce`),
+   `ormap_span` returns the key's range and the scan stops at the first
+   index of it whose dot is of the actor, or at its end
+   (`counter_search_loop`). At the end, with a free slot
+   (`counter_event_new`): `Ok`, the count grows by one, and the state
+   after is `OrMap.counterInc` with `amount` as the actor's count. At an
+   entry, when the sum of `amount` and its count fits 32 bits and `dead`
+   is not empty when recording (`counter_event_replace`): `Ok` — the
+   inner `dots_clear` and `dots_assign` do not fail, as the source says
+   — the count is unchanged, and the state after is `OrMap.counterInc`
+   with the sum. In both the state after satisfies `DotsChecked`. The
+   code does not check `OwnOnce`: on the kernel-checked state of
+   `ormap_counter_event_two_own`, where actor 0 holds the counts 5 and 7
+   under one key, an increment by 1 leaves the entries 6 and 7, and the
+   model's increment leaves the actor one entry. `OwnOnce` is the
+   caller's: the expected argument, not proved, is that a replica which
+   applies its own increments in order holds one entry of its own actor
+   per key (each increment replaces it), while a replica that takes an
+   actor's entries from deltas delivered out of causal order can hold
+   two (section 7) and must not then increment as that actor. The public forms are
+   `ormap_counter_event` with and without recording
+   (`ormap_counter_inc_delta_eq`, `ormap_counter_inc_eq`). The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -930,14 +960,14 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: anything
-about `ormap_counter_event` over the extraction, the delta-mutator law
-for `ormap_counter_inc_delta` included;
+Not proved: the error outcomes
+of `ormap_counter_event`, the entry it records in `dead` and the
+delta-mutator law for `ormap_counter_inc_delta`; that an actor's own
+replica holds at most one entry of the actor per key (`OwnOnce`);
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
-remove-wins set's `rwset_contains` against its model (tested, not proved); the map's `ormap_range` and `ormap_contains`, the checked 32-bit count and the atomic
-replace of `ormap_counter_inc` against its model, an increment's effect on
+remove-wins set's `rwset_contains` against its model (tested, not proved); the map's `ormap_range`, `ormap_contains` and `ormap_counter_value` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
