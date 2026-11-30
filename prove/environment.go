@@ -21,6 +21,19 @@ import (
 func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error) {
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
+	// An initializer's operation may yield a NaN, and which is the
+	// implementation's (docs/spec/20-types.md section 11.3.3): the package
+	// loads with them tracked, so a global holds one as some NaN and a
+	// theorem that reads its bits is not decided on the interpreter's
+	// choice. The root keeps the record only when it yielded one
+	// (loadedSomeNaN), which is what the exhaustive rung asks.
+	loaded := &object.NaNs{}
+	env.SetEvaluation(object.Evaluation{NaNs: loaded})
+	defer func() {
+		if loaded.Yielded() == 0 {
+			env.SetEvaluation(object.Evaluation{})
+		}
+	}()
 	var variable map[string]bool
 	unavailable := map[*object.Error]bool{}
 	for _, stmt := range model.Tree.Root.Statements {

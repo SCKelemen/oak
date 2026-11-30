@@ -19,7 +19,7 @@ import (
 // SourceSpellingOfName and SourceSpellingOfTypeExpression.
 const sourceSpellingProgram = `Box[A]: type = struct { a: A }
 Opt[T]: type = Some: T | None
-Table[T, N]: type = struct { head: u32, slots: [N]T }
+Table[T, N: u32]: type = struct { head: u32, slots: [N]T }
 IrqId[N: u32]: type = u16 where value < N
 Slot: type = u16 where value < u16(4)
 Box_u16: type = struct { a: u16 }

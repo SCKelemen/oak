@@ -10,17 +10,23 @@ func TestTypeChecker_InterfaceType(t *testing.T) {
 		hasError bool
 	}{
 		{
-			"Byte: type = u8\nError: type = Failed | TimedOut\nReader: interface = fn (self) read(buf: [*]Byte) -> Result[u32, Error]",
+			"Byte: type = u8\nError: type = Failed | TimedOut\nResult[T, E]: type = Ok: T | Err: E\nReader: interface = fn (self) read(buf: [*]Byte) -> Result[u32, Error]",
 			false,
 		},
 		{
-			"Byte: type = u8\nError: type = Failed | TimedOut\nWriter: interface = fn (self) write(data: []Byte) -> Result[u32, Error]",
+			"Byte: type = u8\nError: type = Failed | TimedOut\nResult[T, E]: type = Ok: T | Err: E\nWriter: interface = fn (self) write(data: []Byte) -> Result[u32, Error]",
 			false,
 		},
 		// A signature naming a type nothing declares is an error at the
 		// name (OAK-T1002), not a silent sum type of that name.
 		{
 			"Reader: interface = fn (self) read(buf: [*]Byte) -> Result[u32, Error]",
+			true,
+		},
+		// The name an application applies is such a name too: these two
+		// signatures used to pass with no Result declared.
+		{
+			"Byte: type = u8\nError: type = Failed | TimedOut\nReader: interface = fn (self) read(buf: [*]Byte) -> Result[u32, Error]",
 			true,
 		},
 	}

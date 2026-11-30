@@ -8,6 +8,7 @@ package typechecker
 
 import (
 	"math"
+	"sort"
 	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
@@ -358,6 +359,18 @@ var floatIntrinsics = map[string]floatIntrinsic{
 	"min": {2, false}, "max": {2, false}, "min_num": {2, false}, "max_num": {2, false},
 	"is_nan": {1, true}, "is_finite": {1, true}, "is_infinite": {1, true}, "is_normal": {1, true},
 	"total_order": {2, true},
+}
+
+// FloatIntrinsicNames lists the floating-point intrinsics, sorted: the
+// interpreter classifies each by what it reads of a NaN operand
+// (evaluator/nan_observation.go) and is held to this list.
+func FloatIntrinsicNames() []string {
+	names := make([]string, 0, len(floatIntrinsics))
+	for name := range floatIntrinsics {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // FloatIntrinsicName reports whether name is a floating-point intrinsic.

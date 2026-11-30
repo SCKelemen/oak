@@ -952,7 +952,7 @@ func templateLanes(t *testing.T, name, src string) {
 func TestStaticAssertInATemplateIsDecidedPerInstantiation(t *testing.T) {
 	program := func(bound string) string {
 		return `
-Table[T, N]: type = struct { head: u32, slots: [N]T }
+Table[T, N: u32]: type = struct { head: u32, slots: [N]T }
 bytes[N: u32]: (x: u32): u32 {
   static_assert(size_of[Table[u8, N]]() <= u32(` + bound + `))
   size_of[Table[u8, N]]() + x
