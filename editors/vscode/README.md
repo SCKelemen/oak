@@ -1,10 +1,14 @@
-# Oak for Visual Studio Code
+# Oak for Visual Studio Code & Cursor
 
-Syntax highlighting for `.oak` files and `oak.mod`, plus the Oak language
-server (`oak lsp`) for diagnostics as you type, hover types, go to
-definition, document symbols, and semantic highlighting.
+Syntax highlighting for `.oak`, `oak.mod`, and `.oakasm` files, plus the Oak
+language server (`oak lsp --stdio`) for live diagnostics, typed hover, go to
+definition, completion, document formatting, document symbols, semantic
+highlighting, and theorem proof lenses.
 
-Requirements: the `oak` executable on your PATH (or set `oak.serverPath`).
+Requirements: the `oak` executable on your `PATH` (or set `oak.serverPath` in
+User Settings; `oak.serverPath` is `machine-overridable` for workspace safety).
+Syntax highlighting works in Restricted Mode; running `oak lsp` requires a
+trusted workspace.
 
 Development install:
 
@@ -15,5 +19,5 @@ npx vsce package          # produces oak-language-0.1.0.vsix
 code --install-extension oak-language-0.1.0.vsix
 ```
 
-Or open this folder in VS Code and press F5 to run it in an Extension
+Or open this folder in VS Code / Cursor and press F5 to launch an Extension
 Development Host.

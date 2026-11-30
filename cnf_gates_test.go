@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -63,8 +65,7 @@ func TestOakCNFGatesCompiled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var source strings.Builder
-	source.WriteString(`package main
+	const gateProgram = `package main
 edge_value: (edge: u32, assignment: u32): Bool =
  (((assignment >> ((edge >> u32(1)) - u32(1))) & u32(1)) == u32(1)) != ((edge & u32(1)) == u32(1))
 case: (kind: u32, g: u32, x: u32, y: u32, z: u32, capacity: u32, expected: []u32): () {
@@ -112,8 +113,31 @@ case: (kind: u32, g: u32, x: u32, y: u32, z: u32, capacity: u32, expected: []u32
   }
  } | { }
 }
-main: (): i32 {
-`)
+run_cases: (count: u32): i32 {
+ chunk: c.Ptr = malloc(c.Size(CHUNK))
+ assert(chunk != c.null())
+ bytes: [384]u8
+ args: [6]u32
+ expected: [96]u32
+ arg_count: u32 = len(args)
+ expected_count: u32 = len(expected)
+ i: u32 = 0
+ while i < count {
+  assert(read_fully(chunk, span(&bytes), arg_count * u32(4)))
+  words_of(view(&bytes), span(&args), arg_count)
+  assert(read_fully(chunk, span(&bytes), expected_count * u32(4)))
+  words_of(view(&bytes), span(&expected), expected_count)
+  case(args[0], args[1], args[2], args[3], args[4], args[5], view(&expected))
+  i = i + 1
+ }
+ assert(u64(c_read(c.Int(0), chunk, c.Size(1))) == u64(0))
+ free(chunk)
+ 0
+}
+`
+	// Feed independently computed expectations to one Oak worker. Inlining one
+	// array declaration and call per case makes the generated program scale with the corpus.
+	var input []byte
 	cases := 0
 	for kind := 0; kind < 4; kind++ {
 		for _, base := range [][4]uint32{{2, 4, 6, 8}, {2, 4, 4, 6}, {2, 2, 4, 4}, {2, 2, 2, 2}} {
@@ -143,21 +167,19 @@ main: (): i32 {
 						expected[4] += n + 1
 						expected[5]++
 					}
-					fmt.Fprintf(&source, "want%d: [96]u32 = [96]u32{", cases)
-					for i, v := range expected {
-						if i > 0 {
-							source.WriteString(",")
-						}
-						fmt.Fprint(&source, v)
+					for _, arg := range [...]uint32{uint32(kind), e[0], e[1], e[2], e[3], capacity} {
+						input = binary.LittleEndian.AppendUint32(input, arg)
 					}
-					fmt.Fprintf(&source, "}\ncase(%d,%d,%d,%d,%d,%d,view(&want%d))\n", kind, e[0], e[1], e[2], e[3], capacity, cases)
+					for _, word := range expected {
+						input = binary.LittleEndian.AppendUint32(input, word)
+					}
 					cases++
 				}
 			}
 		}
 	}
-	source.WriteString("0\n}\n")
-	if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(source.String()), 0600); err != nil {
+	source := fmt.Sprintf("%s\nmain: (): i32 = run_cases(%d)\n", gateProgram, cases)
+	if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := compiler.New().WithPackageDir(dir).EmitC().Get()
@@ -173,7 +195,9 @@ main: (): i32 {
 	if out, err := exec.CommandContext(ctx, cc, "-std=c99", "-O1", "-o", bin, cpath, "-lm").CombinedOutput(); err != nil {
 		t.Fatalf("cc: %v\n%s", err, out)
 	}
-	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Stdin = bytes.NewReader(input)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compiled gates: %v\n%s", err, out)
 	}
 	t.Logf("checked %d full-buffer cases and 4096 decoded formula assignments", cases)

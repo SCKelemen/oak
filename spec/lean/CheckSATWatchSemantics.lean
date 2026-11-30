@@ -1,5 +1,8 @@
+import Oak.SATSignedFixture
 import Oak.SATWatchSemantics
 import Lean
+
+set_option maxRecDepth 2048
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchSearch Oak.SATPropagation.WatchVisit
 open Oak.SATPropagation.WatchVisit.Semantics
@@ -10,12 +13,12 @@ private def arena : SatLayout :=
   { (default : SatLayout) with
     vars := 6, clause_cap := 1, store_cap := 4, level_at := 8, reason_at := 16, trail_at := 24,
     starts_at := 32, lengths_at := 33, store_at := 34, watch_head_at := 38, watch_next_at := 54,
-    watch_block_at := 56, remap_at := 58, state_at := 60 }
+    watch_block_at := 56, literal_state_at := 58, remap_at := 70, state_at := 72 }
 
 /-- The clause is [¬x0, x2, x1, x3]. The circular search begins at the last
 slot. Unrelated x4 is eliminated, and x5 carries a noncanonical code. -/
 private def input (other : UInt32) : Array UInt32 :=
-  #[2, 1, other, 1, 3, 9, 0, 0,                  -- assignments
+  SignedLookup.reserve arena (#[2, 1, other, 1, 3, 9, 0, 0,                  -- assignments
     0, 0, 0, 0, 0, 0, 0, 0,                      -- levels
     0, 0, SAT_NONE, 0, 0, 0, 0, 0,               -- reasons
     0, 0, 0, 0, 0, 0, 0, 0,                      -- trail
@@ -23,7 +26,7 @@ private def input (other : UInt32) : Array UInt32 :=
     0, SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE, 1, SAT_NONE, SAT_NONE,
     SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE, SAT_NONE,
     SAT_NONE, SAT_NONE, 5, 0, 3, 0,              -- next, blockers, cursor, padding
-    0, 0, 0, 0, 0, 4, 0, 0, 0, 0]                -- state
+    0, 0, 0, 0, 0, 4, 0, 0, 0, 0])               -- state
 
 private def watch (other : UInt32) : Watch :=
   { clause := 0, slot := 0, next := SAT_NONE, other := 5, value := other, start := 0, width := 4, cursor := 3 }
@@ -39,10 +42,11 @@ private theorem four {p : UInt32 → Prop} (h0 : p 0) (h1 : p 1) (h2 : p 2) (h3 
   · exact (show i = 3 from UInt32.toNat_inj.mp h) ▸ h3
 
 private theorem physical (other : UInt32) : Physical arena (input other) 0 true := by
-  constructor <;> first | decide +kernel | (intros; change _ + _ ≤ 70 ∧ _ + _ ≤ 2 ^ 32; decide +kernel)
+  have size : (input other).size = 82 := by rw [input,SignedLookup.size_reserve]; rfl
+  constructor <;> first | decide | (intros; unfold Fits; rw [size]; decide)
 
 private theorem depicted (other : UInt32) (h : other = 0 ∨ other = 1) : Represented arena (input other) (watch other) 0 := by
-  rcases h with rfl | rfl <;> constructor <;> first | decide +kernel | apply four <;> decide +kernel
+  rcases h with rfl | rfl <;> constructor <;> first | exact SignedLookup.of_checks (by decide +kernel) | decide +kernel | apply four <;> decide +kernel
 
 private theorem exhausted (other : UInt32) (h : other = 0 ∨ other = 1) : Exhausted arena (input other) (watch other) := by
   constructor
@@ -56,7 +60,7 @@ private theorem exhausted (other : UInt32) (h : other = 0 ∨ other = 1) : Exhau
 
 private def afterUnit : Array UInt32 := Id.run do
   let m := (((input 0).setIfInBounds 2 2).setIfInBounds 10 4).setIfInBounds 18 0
-  return (m.setIfInBounds 24 5).setIfInBounds 63 1
+  return SignedLookup.fixture arena ((m.setIfInBounds 24 5).setIfInBounds 75 1)
 
 example : sat_propagate.loop2 arena (input 0) SAT_NONE 5 2 true 0 SAT_NONE 0 5 =
     some (afterUnit, SAT_NONE, 6, 2, 0, SAT_NONE) := by decide +kernel
@@ -98,11 +102,11 @@ example : ¬ Represented arena (input 9) (watch 9) 0 := fun h => by
 -- The four-literal clause has three earlier falsified antecedents, deliberately
 -- placed in a different order on the trail from their order in the clause.
 private def chronological : Array UInt32 :=
-  ((((input 0).setIfInBounds 24 6).setIfInBounds 25 1).setIfInBounds 26 2).setIfInBounds 63 3
+  ((((input 0).setIfInBounds 24 6).setIfInBounds 25 1).setIfInBounds 26 2).setIfInBounds 75 3
 
 private def chronologicalOut : Array UInt32 := Id.run do
   let m := ((chronological.setIfInBounds 2 2).setIfInBounds 10 4).setIfInBounds 18 0
-  return (m.setIfInBounds 27 5).setIfInBounds 63 4
+  return SignedLookup.fixture arena ((m.setIfInBounds 27 5).setIfInBounds 75 4)
 
 example : TrailCovers arena chronological := by
   intro v hv live

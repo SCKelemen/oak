@@ -1,13 +1,19 @@
 {
   "name": "oak-language",
   "displayName": "Oak",
-  "description": "Oak language support: syntax highlighting and the oak language server (diagnostics, hover, go to definition, symbols, semantic tokens).",
+  "description": "Oak language support: syntax highlighting for .oak, oak.mod, and .oakasm, plus the Oak language server (diagnostics, hover, go to definition, completion, formatting, symbols, semantic tokens, and theorem proof lenses).",
   "version": "0.1.0",
   "publisher": "oak-lang",
-  "license": "MIT",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages"],
-  "activationEvents": ["onLanguage:oak"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": ["oak.serverPath"],
+      "description": "Syntax highlighting works in Restricted Mode; running the oak language server requires a trusted workspace."
+    }
+  },
+  "activationEvents": ["onLanguage:oak", "onLanguage:oak-mod", "onLanguage:oak-asm"],
   "main": "./src/extension.js",
   "contributes": {
     "languages": [
@@ -15,7 +21,18 @@
         "id": "oak",
         "aliases": ["Oak", "oak"],
         "extensions": [".oak"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "oak-mod",
+        "aliases": ["Oak Module", "oak.mod"],
         "filenames": ["oak.mod"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "oak-asm",
+        "aliases": ["Oak Assembly", "oakasm"],
+        "extensions": [".oakasm"],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -24,6 +41,26 @@
         "language": "oak",
         "scopeName": "source.oak",
         "path": "./syntaxes/oak.tmLanguage.json"
+      },
+      {
+        "language": "oak-mod",
+        "scopeName": "source.oak-mod",
+        "path": "./syntaxes/oak-mod.tmLanguage.json"
+      },
+      {
+        "language": "oak-asm",
+        "scopeName": "source.oak-asm",
+        "path": "./syntaxes/oak-asm.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "oak.proveActiveFile",
+        "title": "Oak: Prove Theorems in Active File"
+      },
+      {
+        "command": "oak.restartServer",
+        "title": "Oak: Restart Language Server"
       }
     ],
     "configuration": {
@@ -31,8 +68,9 @@
       "properties": {
         "oak.serverPath": {
           "type": "string",
+          "scope": "machine-overridable",
           "default": "oak",
-          "description": "Path to the oak executable; the extension runs `oak lsp`."
+          "description": "Path to the oak executable; the extension runs `oak lsp --stdio`."
         },
         "oak.trace.server": {
           "type": "string",
@@ -47,7 +85,8 @@
         "language": "oak",
         "scopes": {
           "namespace": ["entity.name.namespace.oak"],
-          "property": ["variable.other.property.oak"]
+          "property": ["variable.other.property.oak"],
+          "enumMember": ["variable.other.enummember.oak"]
         }
       }
     ]

@@ -1,3 +1,4 @@
+import Oak.SATBacktrackHeap
 import Oak.SATWatchRead
 
 /-! The accepted framed-clause loop. Each successful iteration consumes the

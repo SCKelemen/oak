@@ -47,16 +47,19 @@ private theorem clearFrom {l : SatLayout} {m : Array UInt32} {total i : UInt32} 
       exact ⟨m,by simp, rfl,fun q => by rw [if_neg (by omega)]⟩
 
 /-- The physical writes leave the input words before the watch table and the
-published state block unchanged. This includes active descriptors, literals,
-trail entries, and reasons. -/
+published state block unchanged. They also preserve the interval between the
+blocker and cursor tables, including both signs of every cached variable. -/
 structure Frame (l : SatLayout) (m out : Array UInt32) : Prop where
   size : out.size = m.size
   read : ∀ q, q < l.watch_head_at.toNat ∨ l.state_at.toNat ≤ q → out.getD q 0 = m.getD q 0
+  gap : ∀ q, l.watch_block_at.toNat+2*l.clause_cap.toNat ≤ q → q<l.remap_at.toNat →
+    out.getD q 0=m.getD q 0
 
-theorem Frame.refl (l : SatLayout) (m : Array UInt32) : Frame l m m := ⟨rfl,fun _ _ => rfl⟩
+theorem Frame.refl (l : SatLayout) (m : Array UInt32) : Frame l m m := ⟨rfl,fun _ _ => rfl,fun _ _ _ => rfl⟩
 
 theorem Frame.trans {l a b c} (ab : Frame l a b) (bc : Frame l b c) : Frame l a c :=
-  ⟨bc.size.trans ab.size, fun q h => (bc.read q h).trans (ab.read q h)⟩
+  ⟨bc.size.trans ab.size, fun q h => (bc.read q h).trans (ab.read q h),
+    fun q lo hi => (bc.gap q lo hi).trans (ab.gap q lo hi)⟩
 
 theorem Frame.headers {l m out} (fr : Frame l m out) (layout : ActiveDB.Layout l m)
     (db : ActiveDB.RepresentedDB l m) : ActiveDB.Headers l m out := by
@@ -85,10 +88,11 @@ theorem clear {l m fuel} (layout : ActiveDB.Layout l m) (enough : headCount l < 
   obtain ⟨out,ran,sz,reads⟩ := clearFrom (l := l) (m := m) (i := 0) (total := 2*(l.vars+1))
     (by rw [count]; unfold headCount; omega) (by rw [count]; unfold headCount; omega) (by simp)
     (by simpa [count] using enough)
-  refine ⟨out,ran,⟨sz,fun q h => ?_⟩,fun f h => ?_⟩
+  refine ⟨out,ran,⟨sz,fun q h => ?_,fun q lo _ => ?_⟩,fun f h => ?_⟩
   · rw [reads,count]
     simp only [UInt32.toNat_zero,Nat.add_zero,headCount]
     rw [if_neg (by omega)]
+  · rw [reads,count,if_neg (by unfold headCount; omega)]
   · rw [reads,count,if_pos (by simp; omega)]
 
 /-- Every step consumes exactly the current descriptor. The wide branch runs
@@ -178,8 +182,10 @@ theorem Frame.ready {l m out} (fr : Frame l m out) (r : Ready l m) : Ready l out
   exact r.heads q prior
 
 theorem Frame.write {l : SatLayout} (m : Array UInt32) (q : Nat) (value : UInt32)
-    (lo : l.watch_head_at.toNat ≤ q) (hi : q < l.state_at.toNat) : Frame l m (m.setIfInBounds q value) :=
-  ⟨by simp,fun _ h => Backtrack.readAway _ (by omega)⟩
+    (lo : l.watch_head_at.toNat ≤ q) (hi : q < l.state_at.toNat)
+    (outside : q<l.watch_block_at.toNat+2*l.clause_cap.toNat ∨ l.remap_at.toNat≤q) :
+    Frame l m (m.setIfInBounds q value) :=
+  ⟨by simp,fun _ h => Backtrack.readAway _ (by omega),fun _ low high => Backtrack.readAway _ (by omega)⟩
 
 private theorem liveNode {l m c k} (r : Ready l m) (live : c.toNat < ActiveDB.count l m)
     (wide : 2 ≤ ActiveDB.width l m c) (side : k ≤ 1) : Watched l m (2*c+k) := by
@@ -220,11 +226,11 @@ theorem installWrites {l m out c k fuel} (r : Ready l m) (live : c.toNat < Activ
     · simp only [pre,if_pos eq]
       apply Frame.write <;> rw [cursor] <;> omega
     · simpa [pre,eq] using Frame.refl l m
-  have tailFrame : Frame l pre tail := Frame.write _ _ _ (by rw [link]; omega) (by rw [link]; omega)
-  have linkedFrame : Frame l tail linked := Frame.write _ _ _ (by rw [head]; omega) (by rw [head]; omega)
+  have tailFrame : Frame l pre tail := Frame.write _ _ _ (by rw [link]; omega) (by rw [link]; omega) (by rw [link]; omega)
+  have linkedFrame : Frame l tail linked := Frame.write _ _ _ (by rw [head]; omega) (by rw [head]; omega) (by rw [head]; omega)
   rw [rep]
   refine ⟨((preFrame.trans tailFrame).trans linkedFrame).trans
-    (Frame.write _ _ _ (by rw [block]; omega) (by rw [block]; omega)),?_⟩
+    (Frame.write _ _ _ (by rw [block]; omega) (by rw [block]; omega) (by rw [block]; omega)),?_⟩
   intro q hq
   let j := l.remap_at.toNat+q.toNat
   have b : (l.watch_block_at+n).toNat ≠ j := by dsimp [j]; rw [block]; omega

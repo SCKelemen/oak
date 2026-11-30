@@ -7,10 +7,10 @@ import("net/status")
 pub(opaque) Exchange: type = struct { id: i64 }
 pub Response: type = struct { status: u32, size: u32 }
 
-native_http: (method: c.Ptr, mn: c.Size, target: c.Ptr, tn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http")
-native_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_set_header")
-native_http_status: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http_status")
-native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response_header_at")
+native_http: (method: c.Ptr, mn: c.Size, target: c.Ptr, tn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall } = c.extern("oak_rpctest_http")
+native_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall } = c.extern("oak_rpctest_set_header")
+native_http_status: (id: c.Int64): c.Int64 effects { Host.Read, Os.Syscall } = c.extern("oak_rpctest_http_status")
+native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall } = c.extern("oak_rpctest_response_header_at")
 
 exchange: (id: i64): Result[Exchange, status.Code] =
   id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Exchange { id: id }) }

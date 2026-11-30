@@ -1,4 +1,5 @@
 import Oak.SATReductionHandoff
+import Oak.SATSignedFixture
 import Lean
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchReachability Oak.SATPropagation.WatchVisit.Semantics Oak.SATEnqueue
@@ -16,6 +17,8 @@ private def raw : Array UInt32 := Id.run do
   for (index,word) in [(ST_CLAUSES,3),(ST_INITIAL,0),(ST_STORE_USED,9),(ST_TRAIL_LEN,1),(ST_NEXT_ID,4),(ST_RECORD_ON,1)] do
     m := m.setIfInBounds (l.state_at+index).toNat word
   m := m.setIfInBounds l.assign_at.toNat 1
+  m := m.setIfInBounds l.literal_state_at.toNat 1
+  m := m.setIfInBounds (l.literal_state_at.toNat+1) 2
   m := m.setIfInBounds l.reason_at.toNat 2
   for (start,i) in ([0,3,6] : List UInt32).zipIdx do
     m := m.setIfInBounds (l.starts_at.toNat+i) start
@@ -54,7 +57,7 @@ private theorem world : World l m := by
   have eq : m=a := by simp only [m,run,Option.getD_some]
   refine ⟨layout.of_size (eq ▸ frame.size),
     PropagationTrail.allocated (vars:=4) (clauses:=3) (store:=9) (record:=4) (fuel:=0) m (by decide +kernel) rfl (by decide +kernel),
-    ?_,eq ▸ installed⟩
+    ?_,eq ▸ installed,SignedLookup.of_checks (by decide +kernel)⟩
   have singleton : trail l m = [0] := by decide +kernel
   constructor
   · decide +kernel
@@ -73,7 +76,8 @@ example : marked.getD l.lock_at.toNat 0 = 2 ∧ marked.getD (l.lock_at.toNat+2) 
     (List.range 4).map (fun i => recorded.getD (l.record_at.toNat+i) 0) = [1,3,1,1] ∧
     ActiveDB.count l out = 2 ∧ ReasonRemap.reason l out 0 = 1 ∧
     out.getD (l.ids_at.toNat+1) 0 = 3 ∧ WatchInstallLists.watched l out 2 = 0 ∧
-    WatchInstallLists.watched l out 3 = 2 := by decide +kernel
+    WatchInstallLists.watched l out 3 = 2 ∧ SignedLookup.read l out 0 = 1 ∧
+    SignedLookup.read l out 1 = 2 := by decide +kernel
 
 example : World l out := by
   have sorted : ∀ i : Fin 2, Compaction.start l m i.val+Compaction.width l m i.val ≤ Compaction.start l m (i.val+1) := by decide +kernel
@@ -89,7 +93,7 @@ private def printing := marked.setIfInBounds (l.state_at+ST_PRINT).toNat 1
 example : (sat_delete_binary_trace l printing 16).map Prod.fst = some true := by decide +kernel
 
 run_cmd do
-  for name in [``ReductionCalls.unique,``reduce_delete_rebuild,``allocated_reduction] do
+  for name in [``ReductionCalls.unique,``reduce_delete_rebuild_framed,``reduce_delete_rebuild,``allocated_reduction] do
     for ax in ← Lean.collectAxioms name do
       unless [``propext,``Classical.choice,``Quot.sound].contains ax do
         throwError "{name} depends on nonstandard axiom {ax}"

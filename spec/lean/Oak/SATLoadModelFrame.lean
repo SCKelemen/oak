@@ -50,9 +50,11 @@ private theorem enqueue_seen {l m out w c fuel} (s : LoaderState l m) (room : Re
     get l out .seen v=get l m .seen v := by
   have apart (r : Region) (i : Nat) (ne : Region.seen≠r) (bound : i<cap l r) :=
     s.layout.apart .seen r v i ne hv bound
+  have poles := signed_poles room.variableValid
   have unchanged := (of_run room run).frame _ (apart .assign _ (by decide) room.variableValid)
     (apart .level _ (by decide) room.variableValid) (apart .reason _ (by decide) room.variableValid)
     (apart .trail _ (by decide) room.trailRoom) (apart .state 3 (by decide) (by simp [cap]))
+    (apart .signed _ (by decide) poles.1) (apart .signed _ (by decide) poles.2)
   simp only [WatchLoad.get,Array.getD_eq_getD_getElem?,unchanged]
 
 /-- Setting a free variable to the literal of its published unit clause adds

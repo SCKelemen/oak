@@ -59,28 +59,27 @@ clause_covered: (d: u8, c: u8): Bool {
   ok
 }
 
-// decide (IsSubtype's clause loop): every left clause is implied by some
-// right clause.
-dnf_decide: (d1: u8, d2: u8): Bool {
-  ok: Bool = true
-  c: u32 = 0
-  while c < u32(8) {
-    ok = ok && (!dnf_has(d1, c) || clause_covered(d2, u8_trunc_u32(c)))
-    c = c + u32(1)
-  }
-  ok
+// Bit c is set when some clause of d is a subset of c. For each atom,
+// copy every set bit whose clause lacks that atom to the clause with it.
+dnf_covered: (d: u8): u8 {
+  a: u8 = d | ((d & u8(0x55)) << u8(1))
+  b: u8 = a | ((a & u8(0x33)) << u8(2))
+  b | ((b & u8(0x0f)) << u8(4))
 }
+
+// Every clause of d1 must be covered by a clause of d2.
+dnf_decide: (d1: u8, d2: u8): Bool = (d1 & ^dnf_covered(d2)) == u8(0)
 
 // The countermodel of a rejected pair: the atoms of the first left clause no
 // right clause is implied by, taken as the valuation (decide_complete's
 // witness).
 dnf_countermodel: (d1: u8, d2: u8): u8 {
+  uncovered: u8 = d1 & ^dnf_covered(d2)
   found: Bool = false
-  failing: Bool = false
   model: u8 = 0
   c: u32 = 0
   while c < u32(8) {
-    failing = dnf_has(d1, c) && !clause_covered(d2, u8_trunc_u32(c))
+    failing: Bool = dnf_has(uncovered, c)
     model = (failing && !found) ? { u8_trunc_u32(c) } | { model }
     found = found || failing
     c = c + u32(1)
@@ -145,6 +144,12 @@ decide_sound: theorem (d1: u8, d2: u8, v: u8) { !dnf_decide(d1, d2) || !dnf_hold
 // decide_complete: a rejected pair has a countermodel, the failing clause's
 // own atoms.
 decide_complete: theorem (d1: u8, d2: u8) { dnf_decide(d1, d2) || (dnf_holds(d1, dnf_countermodel(d1, d2)) && !dnf_holds(d2, dnf_countermodel(d1, d2))) }
+
+// Each bit of the closure agrees with the original clause-by-clause search.
+dnf_covered_exact: theorem (d: u8, c: u8) { dnf_has(dnf_covered(d), u32(c & u8(7))) == clause_covered(d, c) }
+
+// A countermodel never skips an earlier failing clause.
+dnf_countermodel_first: theorem (d1: u8, d2: u8, c: u8) { c >= dnf_countermodel(d1, d2) || !dnf_has(d1, u32(c & u8(7))) || clause_covered(d2, c) }
 
 // Soundness and completeness in one line: the procedure is containment.
 decide_is_containment: theorem (d1: u8, d2: u8) { dnf_decide(d1, d2) == dnf_contained(d1, d2) }

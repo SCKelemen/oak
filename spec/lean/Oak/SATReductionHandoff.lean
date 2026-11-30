@@ -43,7 +43,7 @@ private theorem readyAfter {l m marked recorded} (world : World l m) (physical :
     Queue.word l recorded ST_CLAUSES = Queue.word l m ST_CLAUSES ∧
     trailCount l recorded = trailCount l marked ∧
     Compaction.Ready l recorded (Queue.word l recorded ST_CLAUSES) ∧ Coherent l recorded ∧
-    BoundedWords l recorded ∧ ActiveCodes l recorded ∧
+    BoundedWords l recorded ∧ ActiveCodes l recorded ∧ LookupFrame l m recorded ∧
     ∀ i, i < (trailCount l recorded).toNat → ReasonRemap.reason l recorded i ≠ SAT_NONE →
       Compaction.keptAt l recorded (ReasonRemap.reason l recorded i).toNat := by
   have locks := world.trail.reduceReady physical r.count
@@ -89,7 +89,9 @@ private theorem readyAfter {l m marked recorded} (world : World l m) (physical :
     rw [low _ (by have a := world.layout.assignments; omega)]
     exact world.installed.codes c hc i hi
   refine ⟨recordedCount,nEq,traceFr.count,r',world.trail.frame world.layout world.storage counts countEq
-    (fun q hq => low _ (by omega)),fun c hc i hi => (rows c hc i hi).1,fun c hc i hi => (rows c hc i hi).2,?_⟩
+    (fun q hq => low _ (by omega)),fun c hc i hi => (rows c hc i hi).1,fun c hc i hi => (rows c hc i hi).2,
+    ⟨fun v hv => low _ (by have := world.layout.assignments;omega),
+      fun i hi => low _ (by have := world.layout.signedRemap;omega)⟩,?_⟩
   intro i hi why
   rw [countEq] at hi
   have entry : Backtrack.entry l recorded i = Backtrack.entry l m i :=
@@ -110,12 +112,12 @@ private theorem readyAfter {l m marked recorded} (world : World l m) (physical :
 of search-time reduction produces a new propagation world. The predicate
 for kept live reasons follows from the actual mark policy on the input.
 The input's old locks, recording enable word and recording cursor are free. -/
-theorem reduce_delete_rebuild {l m fuel} (world : World l m)
+theorem reduce_delete_rebuild_framed {l m fuel} (world : World l m)
     (physical : ReduceLocks.Physical l m.size) (rec : DeleteTrace.Physical l m)
     (r : Compaction.Ready l m (Queue.word l m ST_CLAUSES)) (printOff : DeleteTrace.printFlag l m ≠ 1)
     (fuelStore : ActiveDB.count l m + l.store_cap.toNat < fuel) (fuelHeads : WatchRebuild.headCount l < fuel) :
     ∃ marked recorded compacted remapped out, ReductionCalls l m marked recorded compacted remapped out fuel ∧
-      out.size=m.size ∧ World l out := by
+      out.size=m.size ∧ World l out ∧ LookupFrame l m out := by
   have tr := world.trail.fits
   change 2*(l.vars.toNat+1) < fuel at fuelHeads
   have time : max (ReduceLocks.clauses l m).toNat (trailCount l m).toNat < fuel := by
@@ -137,15 +139,28 @@ theorem reduce_delete_rebuild {l m fuel} (world : World l m)
   have rec' := physSize rec policy.size
   obtain ⟨recorded,trace,frame⟩ := DeleteTrace.completes rec' fuel (by rw [before]; omega)
   rw [beq_eq_false_iff_ne.mpr off] at trace
-  obtain ⟨cn,nEq,len,ready,coherent,bounded,codes,kept⟩ := readyAfter world physical r rec' policy frame
+  obtain ⟨cn,nEq,len,ready,coherent,bounded,codes,recordFrame,kept⟩ := readyAfter world physical r rec' policy frame
   have size := frame.size.trans policy.size
-  obtain ⟨a,b,out,compact,remap,rebuild,last,installed,trail⟩ :=
-    compact_remap_rebuild (world.layout.of_size size) (size ▸ world.storage) (size ▸ physical) ready
+  obtain ⟨a,b,out,compact,remap,rebuild,last,installed,trail,lookup⟩ :=
+    compact_remap_rebuild_framed (world.layout.of_size size) (size ▸ world.storage) (size ▸ physical) ready
       coherent bounded codes kept (by change (Queue.word l recorded ST_CLAUSES).toNat+_ < _; rwa [nEq]) fuelHeads
   rw [cn] at compact; rw [len] at remap
   have finalSize := last.trans size
+  have totalFrame := recordFrame.trans lookup
   exact ⟨marked,recorded,a,b,out,⟨marks,trace,compact,remap,rebuild⟩,finalSize,
-    world.layout.of_size finalSize,finalSize ▸ world.storage,trail,installed⟩
+    ⟨world.layout.of_size finalSize,finalSize ▸ world.storage,trail,installed,totalFrame.coherent world.layout world.signed⟩,
+    totalFrame⟩
+
+/-- The original propagation-world handoff follows from the physical reduction frame. -/
+theorem reduce_delete_rebuild {l m fuel} (world : World l m)
+    (physical : ReduceLocks.Physical l m.size) (rec : DeleteTrace.Physical l m)
+    (r : Compaction.Ready l m (Queue.word l m ST_CLAUSES)) (printOff : DeleteTrace.printFlag l m ≠ 1)
+    (fuelStore : ActiveDB.count l m + l.store_cap.toNat < fuel) (fuelHeads : WatchRebuild.headCount l < fuel) :
+    ∃ marked recorded compacted remapped out, ReductionCalls l m marked recorded compacted remapped out fuel ∧
+      out.size=m.size ∧ World l out := by
+  obtain ⟨marked,recorded,a,b,out,calls,size,worldOut,_⟩ :=
+    reduce_delete_rebuild_framed world physical rec r printOff fuelStore fuelHeads
+  exact ⟨marked,recorded,a,b,out,calls,size,worldOut⟩
 
 /-- On an actual solver allocation, row order is the additional arena
 requirement for sliding compaction. Capacity and each row's store bound

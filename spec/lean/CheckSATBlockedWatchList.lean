@@ -1,5 +1,8 @@
 import Oak.SATFirstWatchMiss
+import Oak.SATSignedFixture
 import Lean
+
+set_option maxRecDepth 8192
 
 open Oak Oak.SATPropagation Oak.SATPropagation.BlockedWatchList
 open Oak.SATPropagation.WatchVisit Oak.SATPropagation.WatchVisit.Semantics
@@ -11,7 +14,7 @@ private def layout : SatLayout :=
   { (default : SatLayout) with
     vars := 4, clause_cap := 3, store_cap := 7, level_at := 5, reason_at := 10, trail_at := 15,
     starts_at := 20, lengths_at := 23, store_at := 26, watch_head_at := 33, watch_next_at := 43,
-    watch_block_at := 49, remap_at := 55, state_at := 58 }
+    watch_block_at := 49, literal_state_at := 55, remap_at := 63, state_at := 66 }
 
 /-- Three watches on ¬x0. Their blockers are x1, x1, x2. The middle clause
 also contains free x3. The queue holds x0 followed by x2, whose list is empty. -/
@@ -24,7 +27,8 @@ private def input : Array UInt32 :=
     0,SAT_NONE,SAT_NONE,1,SAT_NONE,5,
     SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,      -- watch heads
     2,3,4,SAT_NONE,SAT_NONE,SAT_NONE,         -- next links
-    3,0,3,0,5,0, 2,2,2,                       -- blockers and cursors
+    3,0,3,0,5,0,                               -- blockers
+    2,1,2,1,2,1,0,0, 2,2,2,                   -- signed literals and cursors
     0,0,0,3,1,0,0,0,0,0,                     -- state words 0..9
     0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,4294967294,4294967293,1,0]   -- visits, hits, wide-input flag
@@ -55,7 +59,7 @@ private theorem firstList : Admitted layout input true 0 nodes := by
   · apply nodeCases <;> unfold Hit <;> decide +kernel
   · apply nodeCases <;> refine ⟨physical _ (by decide), ?_, by decide +kernel⟩
     all_goals
-      refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+      refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_, SignedLookup.of_checks (by decide +kernel)⟩
       intro i inside
       rcases belowThree (by decide +kernel) inside with rfl | rfl | rfl <;> decide +kernel
 
@@ -66,7 +70,7 @@ private theorem covered : Covered layout input true 1 [nodes, []] := by
 -- Exercise the theorem's hypotheses on the actual arena, including the
 -- available suffix slot. The visit count wraps to one and the hit count to zero.
 example : sat_propagate layout input 6 =
-    some (SAT_NONE, ((input.setIfInBounds 62 3).setIfInBounds 94 1).setIfInBounds 95 0) := by
+    some (SAT_NONE, ((input.setIfInBounds 70 3).setIfInBounds 102 1).setIfInBounds 103 0) := by
   exact propagate [nodes, []] 6 (by constructor <;> decide +kernel) (by constructor <;> decide +kernel)
     (by constructor <;> decide +kernel) (by constructor <;> decide +kernel) covered (by decide)
 
@@ -76,9 +80,15 @@ example (a : RupCheck.Assignment) (ext : Extends layout input a) :
 
 -- Making the third blocker false exposes its conflicting binary clause.
 -- The two preceding hits are retained. The second queue entry is unvisited.
-private def miss := (input.setIfInBounds 2 1).setIfInBounds 17 4
+private def miss := SignedLookup.fixture layout ((input.setIfInBounds 2 1).setIfInBounds 17 4)
 example : sat_propagate layout miss 6 =
-    some (2, ((miss.setIfInBounds 62 2).setIfInBounds 94 1).setIfInBounds 95 4294967295) := by decide +kernel
+    some (2, ((miss.setIfInBounds 70 2).setIfInBounds 102 1).setIfInBounds 103 4294967295) := by decide +kernel
+
+-- Flipping a signed entry without changing its assignment breaks coherence.
+example : ¬ SignedLookup.Coherent layout (input.setIfInBounds 60 2) := by
+  intro h
+  exact (by decide +kernel : SignedLookup.read layout (input.setIfInBounds 60 2) 5 ≠
+    SignedLookup.encode 2 5) (h 5 (by decide +kernel))
 
 -- A stale cache can skip a false clause; the representation premise detects it.
 private def stale := miss.setIfInBounds 53 3
@@ -108,17 +118,18 @@ example : Queue.watchList layout true (Queue.initial layout input) 4 =
 -- must visit slots three and two while leaving the two preceding hits intact.
 private def wideLayout : SatLayout :=
   { layout with
-    store_cap := 9, watch_head_at := 35, watch_next_at := 45, watch_block_at := 51, remap_at := 57, state_at := 60 }
+    store_cap := 9, watch_head_at := 35, watch_next_at := 45, watch_block_at := 51, literal_state_at := 57, remap_at := 65, state_at := 68 }
 
 private def wide (x2 : UInt32) : Array UInt32 :=
-  #[2,2,x2,1,0,                                -- assignments
+  SignedLookup.fixture wideLayout #[2,2,x2,1,0,                                -- assignments
     0,0,0,0,0, 0,0,0,0,0,                     -- levels and reasons
     3,1,6,4,0,                                 -- x2 is on the trail only in the conflict case
     0,2,5, 2,3,4,                              -- starts and widths
     0,3, 0,3,7, 0,5,2,7,                       -- widening the last clause shifts the watch tables
     0,SAT_NONE,SAT_NONE,1,SAT_NONE,5,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
     2,3,4,SAT_NONE,SAT_NONE,SAT_NONE,
-    3,0,3,0,5,0, 2,2,3,                        -- cursor 3 in the last clause
+    3,0,3,0,5,0,                               -- blockers
+    0,0,0,0,0,0,0,0, 2,2,3,                   -- signed slots filled by fixture; last cursor is 3
     0,0,0,(if x2 = 0 then 3 else 4),1,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,4294967294,4294967293,1,0]
@@ -146,7 +157,7 @@ private theorem atMiss (x2 : UInt32) (value : x2 = 0 ∨ x2 = 1) :
   · rcases value with rfl | rfl <;> refine ⟨by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals first | (unfold Fits; decide +kernel) | (intro; unfold Fits; decide +kernel)
   · rcases value with rfl | rfl <;> rfl
-  · rcases value with rfl | rfl <;> refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  · rcases value with rfl | rfl <;> refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_, SignedLookup.of_checks (by decide +kernel)⟩
     all_goals intro i hi; rcases fourSlots hi with rfl | rfl | rfl | rfl <;> decide +kernel
   · rcases value with rfl | rfl <;> decide
 
@@ -164,7 +175,7 @@ example : Exhausted layout miss (readWatch layout miss true 4) := by
 -- The public result is an actual conflict at clause two, with x3 and x2
 -- still queued. The other branch appends x2 and records the same clause.
 example : sat_propagate wideLayout (wide 1) 7 =
-    some (2, (((wide 1).setIfInBounds 64 2).setIfInBounds 96 1).setIfInBounds 97 4294967295) :=
+    some (2, (((wide 1).setIfInBounds 72 2).setIfInBounds 104 1).setIfInBounds 105 4294967295) :=
   (FirstWatchMiss.propagate_conflict (atMiss 1 (.inr rfl)) (by decide +kernel)
     (scanned 1 (.inr rfl)) (by decide)).2
 
@@ -189,11 +200,11 @@ example : ¬ FirstWatchMiss.NoMove wideLayout (wide 0) 0 2 4 (missed 0) 2 := by
   have enough := (FirstWatchMiss.scan_exhausted (w := missed 0) (Or.inr (by decide)) seen).2
   exact (by decide : ¬ (4 - 2 < 2)) enough
 
-example : ¬ FirstWatchMiss.NoMove wideLayout ((wide 0).setIfInBounds 3 0) 0 2 4 (missed 0) 3 := by
+example : ¬ FirstWatchMiss.NoMove wideLayout (SignedLookup.fixture wideLayout ((wide 0).setIfInBounds 3 0)) 0 2 4 (missed 0) 3 := by
   intro seen
   have falseSlot := (FirstWatchMiss.scan_exhausted (w := missed 0) (Or.inr (by decide)) seen).1.unavailable
     3 (by decide) (by decide)
-  exact (by decide +kernel : ¬ (WatchSearch.available wideLayout ((wide 0).setIfInBounds 3 0) 5 3 = false)) falseSlot
+  exact (by decide +kernel : ¬ (WatchSearch.available wideLayout (SignedLookup.fixture wideLayout ((wide 0).setIfInBounds 3 0)) 5 3 = false)) falseSlot
 
 end Checks
 
