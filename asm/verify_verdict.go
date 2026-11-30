@@ -12,6 +12,12 @@ type Verdict struct {
 	// verdict is relative to theirs, so the verified profile accepts the
 	// body only when every one of them is proven too (compiler.verifiedProfile).
 	Callees []string
+	// Rules names the spelling rules that fired while the verdict was
+	// decided (asm/rules.go), and those a realized callee was proved under.
+	// Each is a value identity whose algebra is machine-checked and whose
+	// Go implementation is not, so the verdict rests on it; Beyond reports
+	// one the decider could not itself confirm.
+	Rules []string
 }
 
 // verdictWithCallees attaches the exact dependency union accumulated by

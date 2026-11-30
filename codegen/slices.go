@@ -112,8 +112,10 @@ func (cg *CodeGenerator) scalarCastElement(cast typechecker.Reinterpretation) st
 // The checker has verified the record's stride, field offsets and alignment.
 // Pass the entire descriptor to a typed helper so its base and length come
 // from the same evaluation, including when computing the base has effects.
-// An enclosing packed field can lower the actual base alignment despite the
-// element type's natural alignment. Check it before converting the pointer.
+// No borrow the checker admits has a base misaligned for its elements: an
+// owned array that a packed record leaves unaligned is not borrowed
+// (docs/spec/50-borrowing.md section 2a). A descriptor built outside the
+// checker's reach can have one. Check it before converting the pointer.
 func (cg *CodeGenerator) emitScalarCast(kind string, call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
 	cast, known := tc.ReinterpretationAt(call.Token)
 	if !known {

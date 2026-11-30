@@ -71,3 +71,32 @@ func TestTrappingTheoremIsRefutedInEveryMode(t *testing.T) {
 		}
 	}
 }
+
+// A constant index past the end of a fixed array traps wherever the read
+// is reached, so its theorem is refuted in every mode alike; both
+// lowerings declined such a read and left the theorem open. A read the
+// body never reaches, behind a short-circuit, is no trap.
+func TestConstantIndexPastTheEndIsRefuted(t *testing.T) {
+	t.Setenv("OAK_SAT_SOLVER", "")
+	path := filepath.Join(t.TempDir(), "past.oak")
+	const source = `read_at: (xs: []u8, pos: u32): u8 = xs[pos]
+bad_read: theorem () { xs: [1]u8 = [1]u8{u8(7)}; read_at(view(&xs), u32(3)) == u8(0) }
+local_read: theorem (k: u8) { xs: [2]u8 = [2]u8{k, k}; xs[3] == k }
+guarded: theorem (k: u8) { xs: [2]u8 = [2]u8{k, k}; k == k || xs[3] == k }
+main: (): i32 = 0
+`
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range [][]string{nil, {"--solver", "go"}, {"--solver", "self"}} {
+		code, out := oak(t, append(append([]string{"prove"}, mode...), path)...)
+		for _, want := range []string{"refuted   bad_read: the body traps", "refuted   local_read: the body traps", "decided   guarded:"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: exit %d, missing %q in:\n%s", mode, code, want, out)
+			}
+		}
+		if len(mode) == 2 && mode[1] == "self" && !strings.Contains(out, "the Go ladder agrees on 3 of 3 rows") {
+			t.Errorf("--solver self disagrees with its Go ladder:\n%s", out)
+		}
+	}
+}

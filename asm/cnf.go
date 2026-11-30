@@ -404,7 +404,7 @@ func (c CNF) Counterexample(model []int) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeEnv(c.Names, env)
+	return describeTyped(c.Names, env, c.lowered.leafFormats())
 }
 
 // Evaluate decides the obligation clause under one parameter assignment by
