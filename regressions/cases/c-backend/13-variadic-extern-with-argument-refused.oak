@@ -1,0 +1,21 @@
+// A function C declares with a variable argument list is bound by exactly
+// its fixed parameters or not at all: C passes a variable argument by
+// another convention than a fixed one, and an extern binding has no
+// variadic parameter to pass one through. `open` has two fixed parameters,
+// so the binding below, which spells the mode as a third, is refused where
+// it is declared, with `open`'s C declaration and what to write instead.
+// The review found the binding accepted and the file created with the mode
+// `-rwx------` or `--wx--x---` where 0644 was passed: on darwin/arm64 the
+// function read its mode from the stack and the call had put it in a
+// register.
+// finding: c-backend F13
+// roadmap: A13
+// probe: verify-backends/cb/f13/d.oak
+// frontend: reject OAK-F0117
+c_open: (path: c.String, flags: c.Int, mode: c.Int): c.Int = c.extern("open")
+c_close: (fd: c.Int): c.Int = c.extern("close")
+
+main: (): i32 {
+  fd: c.Int = c_open(c.String("probe_created.txt"), c.Int(i32(513)), c.Int(i32(420)))
+  i32(c_close(fd))
+}

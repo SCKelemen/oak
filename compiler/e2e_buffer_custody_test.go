@@ -87,8 +87,8 @@ func TestE2EBufferCustodyTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"extern void mlrt_submit( f32 *b, size_t b_len );",
-		"extern void mlrt_complete( f32 *b, size_t b_len );",
+		`extern void oak_extern_submit( f32 *b, size_t b_len ) __asm__(OAK_EXTERN_LABEL("mlrt_submit"));`,
+		`extern void oak_extern_complete( f32 *b, size_t b_len ) __asm__(OAK_EXTERN_LABEL("mlrt_complete"));`,
 	} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("missing %q in the C", want)

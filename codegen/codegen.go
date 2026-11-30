@@ -110,11 +110,15 @@ type CodeGenerator struct {
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
 	// targetConstants are the program's `c.const` bindings and
-	// foreignHeaders the distinct headers they name, sorted; a program with
-	// any declares its extern bindings through asm labels so the headers'
-	// own prototypes cannot conflict (docs/spec/92-ffi.md section 2.11).
+	// foreignHeaders the distinct headers they name, sorted. Their
+	// prototypes cannot conflict with an extern binding's: every binding
+	// is declared under Oak's own identifier (docs/spec/92-ffi.md sections
+	// 2.3 and 2.11).
 	targetConstants map[string]*typechecker.TargetConstant
 	foreignHeaders  []string
+	// externLabelEmitted records that the label macro of the extern
+	// declarations is defined (emitExternPrototype).
+	externLabelEmitted bool
 	// globalErrors collects top-level initializers the backend could not
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
@@ -306,6 +310,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	// section 2.11), before the header is emitted.
 	cg.targetConstants = make(map[string]*typechecker.TargetConstant)
 	cg.foreignHeaders = nil
+	cg.externLabelEmitted = false
 	if tc != nil {
 		seen := map[string]bool{}
 		for _, constant := range tc.TargetConstants() {
@@ -483,7 +488,7 @@ func (cg *CodeGenerator) emitEntryPoint() {
 	}
 	entry := cg.cFunctionName(cg.entryFunction)
 	if mainFn.ExternSymbol != "" && typechecker.ValidCSymbol(mainFn.ExternSymbol) {
-		entry = mainFn.ExternSymbol
+		entry = cg.externCallee(mainFn)
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
 	if cg.usesHostArgs {
@@ -4192,7 +4197,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		_, isLocal := cg.localTypes[e.Value]
 		if target := cg.programFunctions[e.Value]; target != nil && target.Receiver == nil && !isLocal {
 			if target.ExternSymbol != "" && typechecker.ValidCSymbol(target.ExternSymbol) {
-				cg.output.WriteString(cg.externCallee(target.ExternSymbol))
+				cg.output.WriteString(cg.externCallee(target))
 			} else {
 				cg.output.WriteString(cg.cFunctionName(e.Value))
 			}
@@ -4586,13 +4591,13 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
 		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
-			// extern bindings use the validated foreign symbol raw
-			// (docs/spec/92-ffi.md section 2.3). A local of the same name — a
+			// extern bindings use Oak's declaration of the validated
+			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a
 			// function-typed parameter `step` in a package whose caller also
 			// declares a root function `step` — is a call through the local.
 			if target := cg.programFunctions[ident.Value]; target.ExternSymbol != "" {
 				if typechecker.ValidCSymbol(target.ExternSymbol) {
-					cg.output.WriteString(cg.externCallee(target.ExternSymbol))
+					cg.output.WriteString(cg.externCallee(target))
 				} else {
 					cg.output.WriteString("OAK_INVALID_EXTERN_SYMBOL")
 				}

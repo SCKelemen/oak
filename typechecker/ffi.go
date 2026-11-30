@@ -827,6 +827,10 @@ func (tc *TypeChecker) checkExternFunction(stmt *ast.FunctionStatement) {
 	if !valid {
 		return
 	}
+	// A variadic C function bound with other than its fixed parameters is
+	// refused (ffi_variadic.go). The binding is still declared, so the one
+	// diagnostic stands at the binding and not again at every call.
+	tc.checkVariadicExtern(stmt)
 	if tc.externFunctions == nil {
 		tc.externFunctions = make(map[string]bool)
 	}

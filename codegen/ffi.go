@@ -737,11 +737,49 @@ var hostBoundaryShims = map[string]bool{
 	"oak_time_native_monotonic_nanos": true,
 }
 
+// externLabelPrelude precedes the first extern declaration of a unit. The
+// macro spells a foreign symbol as the assembler knows it: the target's
+// user-label prefix ("_" on Mach-O, nothing on ELF and Wasm), then the
+// name. Its own name, beside the asm units' OAK_ASM_SYMBOL (which
+// stringifies a bare token) and the labels of addressed globals and of the
+// host boundary. A C compiler without assembler labels has no way to keep
+// the two declarations apart and stops here.
+const externLabelPrelude = `/* extern bindings (docs/spec/92-ffi.md section 2.3): each is declared under
+   Oak's own identifier and bound to its foreign symbol by an assembler
+   label, so what a header declares under the symbol's name stands beside it */
+#ifndef __USER_LABEL_PREFIX__
+#error "extern bindings (c.extern) need assembler labels: build the emitted C with GCC or Clang"
+#endif
+#define OAK_EXTERN_LABEL__(x) #x
+#define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
+#define OAK_EXTERN_LABEL(name) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) name
+`
+
 // emitExternPrototype emits the foreign declaration an extern binding
-// asserts (docs/spec/92-ffi.md section 2.3). The symbol is re-validated
-// against the C identifier grammar before emission (defense in depth behind
-// OAK-F0102): an invalid symbol fails closed as a compile-breaking marker,
-// never as interpolated C.
+// asserts (docs/spec/92-ffi.md section 2.3): the binding's own signature
+// under an identifier of Oak's (externCallee), bound to the symbol by an
+// assembler label. The C library's headers are in scope in a hosted unit
+// (<stdio.h>, <stdlib.h>, <string.h>, <math.h> with floats, a target
+// constant's header), and a second declaration of `printf`, `puts` or
+// `strlen` under its own name is checked against the header's: a conflict
+// where the two spell a type differently, a macro expansion where the
+// header defines the name as one. Under Oak's identifier the declaration
+// meets none of that, and the label still binds the call to the one symbol.
+// The identifier is the binding's, not the symbol's, so two bindings of one
+// symbol are two declarations that never meet each other either.
+//
+// A variadic C function bound by its fixed parameters
+// (typechecker.ExternDeclaredVariadic) is declared with `...` under a
+// second identifier (externVariadicDeclaration), and the binding's own
+// identifier is a wrapper of the binding's type that makes the variadic
+// call with no variable argument: the binding keeps one C type wherever it
+// is named, as a callee or as a function value.
+//
+// The symbol is re-validated against the C identifier grammar before
+// emission (defense in depth behind OAK-F0102): an invalid symbol fails
+// closed as a compile-breaking marker, never as interpolated C. So does a
+// binding of a variadic function the checker should have refused
+// (OAK-F0117).
 func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 	symbol := fn.ExternSymbol
 	if !typechecker.ValidCSymbol(symbol) {
@@ -751,6 +789,15 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 	if hostBoundaryShims[symbol] {
 		return
 	}
+	variadic := typechecker.ExternDeclaredVariadic(fn)
+	if _, _, isVariadic := typechecker.VariadicCFunction(symbol); isVariadic && !variadic {
+		cg.write("OAK_UNCALLABLE_VARIADIC_EXTERN;\n")
+		return
+	}
+	if !cg.externLabelEmitted {
+		cg.write(externLabelPrelude)
+		cg.externLabelEmitted = true
+	}
 	returnType := "void"
 	if fn.ReturnType != nil {
 		if _, returnsBuffer := bufferElementSyntax(fn.ReturnType); !returnsBuffer {
@@ -759,41 +806,60 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 		// A custody transition returns its buffer argument re-typed; the
 		// foreign function itself returns nothing (section 2.8.5).
 	}
-	cg.write(fmt.Sprintf("extern %s %s( ", returnType, cg.externCallee(symbol)))
-	if len(fn.Parameters) == 0 {
-		cg.write("void")
-	}
-	for i, param := range fn.Parameters {
+	var parameters, arguments []string
+	for _, param := range fn.Parameters {
+		name := cg.cVariable(param.Name.Value)
 		if element, isBuffer := bufferElementSyntax(param.Type); isBuffer {
 			// The buffer crosses as pointer and element count.
-			cg.write(fmt.Sprintf("%s *%s, size_t %s_len", cg.parseTypeExpression(element), cg.cVariable(param.Name.Value), cg.cVariable(param.Name.Value)))
-		} else {
-			cg.write(fmt.Sprintf("%s %s", cg.parseTypeExpression(param.Type), cg.cVariable(param.Name.Value)))
+			parameters = append(parameters, fmt.Sprintf("%s *%s", cg.parseTypeExpression(element), name), fmt.Sprintf("size_t %s_len", name))
+			arguments = append(arguments, name, name+"_len")
+			continue
 		}
-		if i < len(fn.Parameters)-1 {
-			cg.write(", ")
-		}
+		parameters = append(parameters, fmt.Sprintf("%s %s", cg.parseTypeExpression(param.Type), name))
+		arguments = append(arguments, name)
 	}
-	cg.write(" )")
-	if len(cg.foreignHeaders) != 0 {
-		// The declaration is Oak's own identifier bound to the foreign
-		// symbol by an asm label, so a header the program includes for a
-		// target constant may declare the same function with its own
-		// prototype without a conflicting redeclaration (section 2.11).
-		cg.write(fmt.Sprintf(" __asm__(OAK_ASM_SYMBOL(\"%s\"))", symbol))
+	list := "void"
+	if len(parameters) != 0 {
+		list = strings.Join(parameters, ", ")
 	}
-	cg.write(";\n")
+	callee := cg.externCallee(fn)
+	if !variadic {
+		cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_EXTERN_LABEL(\"%s\"));\n", returnType, callee, list, symbol))
+		return
+	}
+	declared := cg.externVariadicDeclaration(fn)
+	cg.write(fmt.Sprintf("extern %s %s( %s, ... ) __asm__(OAK_EXTERN_LABEL(\"%s\"));\n", returnType, declared, list, symbol))
+	result := "return "
+	if returnType == "void" {
+		result = ""
+	}
+	cg.write(fmt.Sprintf("static inline %s %s( %s ) { %s%s( %s ); }\n", returnType, callee, list, result, declared, strings.Join(arguments, ", ")))
 }
 
-// externCallee is the C identifier a call to an extern binding names: the
-// foreign symbol itself, or — in a program that includes foreign headers
-// for target constants — Oak's asm-labeled declaration of it (section
-// 2.11). The symbol has passed ValidCSymbol at the call sites that use this.
-func (cg *CodeGenerator) externCallee(symbol string) string {
-	if len(cg.foreignHeaders) != 0 && !hostBoundaryShims[symbol] {
-		return "oak_extern_" + symbol
+// externCallee is the C identifier a call to an extern binding names, and a
+// use of the binding as a function value: Oak's declaration of the foreign
+// symbol (emitExternPrototype), or the symbol itself for a shim the unit
+// defines. The identifier is the binding's own C name moved into the
+// emitter's extern family (oak_extern_putchar for a binding `putchar`,
+// oak_extern_c_open for `c_open`, oak_extern_net__port in a library
+// package): one for each binding, since the C names of functions are
+// distinct, and none a program, an export or another declaration can spell
+// (emitterFamilies). The binding has passed ValidCSymbol at the sites that
+// use this.
+func (cg *CodeGenerator) externCallee(fn *ast.FunctionStatement) string {
+	if hostBoundaryShims[fn.ExternSymbol] {
+		return fn.ExternSymbol
 	}
-	return symbol
+	return "oak_extern_" + strings.TrimPrefix(cg.cFunctionName(fn.Name.Value), "oak_")
+}
+
+// externVariadicDeclaration is the identifier under which a variadic C
+// function is declared with its `...` for a binding of its fixed
+// parameters. The second underscore keeps it apart from every binding's
+// own identifier: no C name of a function begins with one after `oak_`
+// (cSymbolAt escapes such a name).
+func (cg *CodeGenerator) externVariadicDeclaration(fn *ast.FunctionStatement) string {
+	return "oak_extern__" + strings.TrimPrefix(cg.cFunctionName(fn.Name.Value), "oak_")
 }
 
 // emitForeignHeaders emits the includes the program's target constants
@@ -807,7 +873,7 @@ func (cg *CodeGenerator) emitForeignHeaders() {
 	if len(cg.foreignHeaders) == 0 {
 		return
 	}
-	cg.write("/* target constants (docs/spec/92-ffi.md section 2.11): the headers that\n   define them, then Oak's extern declarations carry asm labels so these\n   headers' prototypes never conflict with them */\n")
+	cg.write("/* target constants (docs/spec/92-ffi.md section 2.11): the headers that\n   define them; Oak's extern declarations carry assembler labels, so these\n   headers' prototypes never conflict with them */\n")
 	cg.write("#if !__STDC_HOSTED__ || defined(OAK_FREESTANDING)\n#error \"target constants (c.const) need the hosted C library headers\"\n#endif\n")
 	cg.write("#if !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE) && !defined(_XOPEN_SOURCE) && !defined(_DEFAULT_SOURCE)\n#define _POSIX_C_SOURCE 200809L\n#endif\n")
 	for _, header := range cg.foreignHeaders {
@@ -817,8 +883,6 @@ func (cg *CodeGenerator) emitForeignHeaders() {
 		}
 		cg.write(fmt.Sprintf("#include %s\n", header))
 	}
-	cg.write("#define OAK_STRINGIFY_(x) #x\n#define OAK_STRINGIFY(x) OAK_STRINGIFY_(x)\n")
-	cg.write("#define OAK_ASM_SYMBOL(name) OAK_STRINGIFY(__USER_LABEL_PREFIX__) name\n")
 }
 
 // bufferElementSyntax recognizes the type syntax Buffer[T] or Buffer[T, S]

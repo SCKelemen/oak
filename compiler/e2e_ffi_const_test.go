@@ -58,9 +58,9 @@ main: (): i32 {
 		"static const int oak_const_CLOCK_MONOTONIC = CLOCK_MONOTONIC;",
 		"static const int oak_const_CLOCK_REALTIME = CLOCK_REALTIME;",
 		"read_clock( oak_const_CLOCK_MONOTONIC )",
-		`oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_ASM_SYMBOL("clock_gettime"))`,
+		`oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL("clock_gettime"))`,
 		"oak_extern_clock_gettime( id, ",
-		`__asm__(OAK_ASM_SYMBOL("strlen"))`,
+		`__asm__(OAK_EXTERN_LABEL("strlen"))`,
 	} {
 		if !strings.Contains(generated, want) {
 			t.Fatalf("generated C lacks %q:\n%s", want, generated)
@@ -72,10 +72,12 @@ main: (): i32 {
 	}
 }
 
-// A program without target constants keeps the plain extern prototype: the
-// asm-label declaration is confined to programs that include foreign
-// headers, so every existing program's C is unchanged.
-func TestE2ETargetConstantAbsentKeepsPlainExterns(t *testing.T) {
+// A program without target constants declares its externs the same way:
+// under Oak's identifier with an assembler label (docs/spec/92-ffi.md
+// section 2.3). The label was once confined to programs that include a
+// foreign header, and every other program met the C library's own
+// declarations in the preamble (compiler/e2e_ffi_extern_declarations_test.go).
+func TestE2ETargetConstantAbsentKeepsLabeledExterns(t *testing.T) {
 	src := `
 strlen: (s: c.String): c.UInt64 = c.extern("strlen")
 main: (): i32 { u64(strlen(c.String("abc"))) == u64(3) ? 42 | 0 }
@@ -84,11 +86,11 @@ main: (): i32 { u64(strlen(c.String("abc"))) == u64(3) ? 42 | 0 }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(generated, "__asm__(OAK_ASM_SYMBOL") || strings.Contains(generated, "oak_extern_") {
-		t.Fatalf("plain program gained asm-labeled externs:\n%s", generated)
+	if !strings.Contains(generated, `extern uint64_t oak_extern_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL("strlen"));`) {
+		t.Fatalf("labeled extern declaration missing:\n%s", generated)
 	}
-	if !strings.Contains(generated, "extern uint64_t strlen( const char * s );") {
-		t.Fatalf("plain extern prototype missing:\n%s", generated)
+	if strings.Contains(generated, "extern uint64_t strlen(") {
+		t.Fatalf("the symbol is declared under its own name beside <string.h>:\n%s", generated)
 	}
 }
 

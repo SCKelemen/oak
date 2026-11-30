@@ -796,7 +796,12 @@ identifier may (`83-modules.md` §7); a lifted literal and a method begin
 with a digit. Oak keywords (`struct`, `type`) cannot be identifiers at all.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
-are never mapped. The C stage refuses one the generated C already uses
+are never mapped. An export's wrapper is defined under its symbol. An
+extern binding's symbol stands only in the assembler label of Oak's own
+declaration of it, `oak_extern_` and the binding's name, which every call
+names: no declaration of the unit is spelled with a foreign symbol, so none
+meets a header's or a local of that spelling. The C stage refuses a symbol
+the generated C already uses
 (`OAK-F0102` for an extern binding, `OAK-F0108` and `OAK-F0109` for an
 export): a C keyword, a name the unit defines, a spelling it keeps for
 itself under `oak_`, or the C name of a top-level binding.
@@ -818,9 +823,6 @@ translation unit:
   global `close` in a program whose host shims include `<unistd.h>`, a
   global named like an intrinsic of `<arm_neon.h>`. Which programs these
   are depends on the target's libc;
-- a local spelled like the foreign symbol of an extern binding, in a
-  function that calls the binding: the call is written under the foreign
-  name;
 - names the emitter composes from two declarations (a trampoline
   `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
   the constructor of a variant `tag_V` beside the tag of a variant `V`):
