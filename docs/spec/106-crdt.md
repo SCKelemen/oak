@@ -418,7 +418,11 @@ which needs a stability frontier over a known membership that the caller
 would have to supply. `Full` is back-pressure.
 
 **Tested, model-checked, proved.** The state lattice is proved as a model
-(section 9). The order — that an element stays between its neighbors, and
+(section 9). Over the extracted code, `seq_valid` is proved to decide the
+state's invariant and `seq_len` and `seq_read` to return the document
+that the traversal above defines, given an index that describes the nodes
+(section 9, item 4); that `seq_index` and the mutators produce such an
+index is tested, not proved. The order — that an element stays between its neighbors, and
 non-interleaving — is tested against an independent model and
 model-checked on bounded instances (sections 9 and 10); it is **not
 proved** here. The paper proves it on paper; no mechanized proof of
@@ -1022,6 +1026,33 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`layout_canonical`, by `Sorted.ext`). Over the extraction: a failed
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
+4. **The sequence's validity check and reads, over the extraction**
+   (`CrdtSeqRefinement.lean`), for every input with span lengths below
+   `2^32`. The invariant of the state is `SeqValid`: the clauses of
+   `seq_valid` (section 6.1), and `seq_valid` decides it
+   (`seq_valid_spec`; `seq_find_spec` for its binary search, which is
+   sound on any array and complete on a sorted one). The document order
+   is defined from the nodes alone (`order`: the traversal from the root,
+   left children with their subtrees in id order, the node, right
+   children the same way) and the abstract value is the values of its
+   nodes that are not deleted (`doc`). Under `IndexReads` — the index is
+   long enough and records the node count, the nodes are a tree under the
+   root, order slot `q` names the `q`-th node of `order` with its deleted
+   bit, and word 1 is the length of `doc` — `seq_len` returns the length
+   of `doc` (`seq_len_spec`) and `seq_read` writes `doc` to the front of
+   `out`, leaves the rest and returns that length (`seq_read_spec`), or
+   answers `Full` with `out` untouched when `out` is shorter
+   (`seq_read_full`). Kernel-checked instances: on four nodes with a
+   left child, concurrent right siblings and a deletion, `order` is the
+   order `seq_index` writes (`sample_index`); a forged cycle of two nodes
+   passes `seq_valid` and is refused by `seq_index`, so `SeqValid` does
+   not make the nodes a tree (`seq_valid_cycle`); and the read functions
+   test only the node count the index records, so with an index built
+   before a deletion arrived `seq_len` answers 1 and `seq_read` writes
+   the deleted value where the document is empty
+   (`seq_read_stale_index`): `IndexReads` is a precondition the code
+   checks only in part, which is why the index must be rebuilt after
+   every `seq_merge`, also one that changes no count.
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1035,7 +1066,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — and the sequence's index (the depth columns, the block counts, the slot search of `seq_apply_insert`, `seq_index`) and in-place mutators against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — that `seq_index` establishes the index invariant `IndexReads` and that the sequence's in-place mutators (`seq_insert`, `seq_delete`, `seq_apply_insert`, `seq_apply_delete`) keep it, the rest of the index (the depth columns, the block counts, the slot search of `seq_apply_insert`), and those mutators and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked
