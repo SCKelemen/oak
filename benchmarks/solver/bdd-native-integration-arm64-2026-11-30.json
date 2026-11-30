@@ -1,0 +1,1562 @@
+{
+  "platform": "Apple M5 Max, macOS 26.6 (25G72), darwin/arm64, Go 1.27.3, Apple clang 21.0.0 (clang-2100.3.34.2); shared host.",
+  "base_revision": "060b274593a757fdc7f176ff887747c350b2eee9",
+  "compiler_patch_commit": "9f62f1013902f8c41c9aa4d323a3170bb4eb751c",
+  "compiler_patch_sha256": "3b987d9b7388409bccf3157839252a93bba8da70b915c4437b084065c9c41259",
+  "source_baseline_scope": "All four solvers contain identical 060b2745 driver, hosted main, SAT/LRAT stream entry, and source EOF/storage release code. The comparison excludes later source revisions including be814cea. Against that baseline, all-source changes only bdd.oak, as frozen from the production candidate, and the compiler changes only nativegen/inline.go.",
+  "staged": {
+    "base": {
+      "staged_filename_nul_sha256_newline_digest": "42e101093c63ce56ff7b96b7f725dbf0e0220dce063a2e1b227664729418bfd0",
+      "file_count": 21,
+      "key_file_sha256": {
+        "bdd.oak": "f1ff589b26172d0389dc3e03c79492427db4b1a72d31c67ef030706fc2073c82",
+        "driver.oak": "9c51355cae8ea9f28c30ba7ef0f2c55e31437f192dfbd0bd5124bd3b67315daa",
+        "main.oak": "edd792f7c6ec8b1cfdb445610f240132cc3d8d0c73cc2ed0539b9a5c35911eec",
+        "shell.oak": "e297598db56238f4a1608bf59c9e345355721ac816fc2dd1f4e96ed420643647",
+        "sat_entry.oak": "5fcfc2a695e231826c462a3fe8326a6af8373f755055beeee6990b40237c4df7",
+        "lrat_entry.oak": "c677ed7307f2190e7de01e8f5f665d2d5ba46c8d96bd76b2662b5d5a6563089f"
+      }
+    },
+    "all": {
+      "staged_filename_nul_sha256_newline_digest": "912802a73aa6e9a9f398db6f2d056df9950a1f3a517e0c95ecf8ada271c219b9",
+      "file_count": 21,
+      "key_file_sha256": {
+        "bdd.oak": "87a020c1e5e0d0505e8ff193514bde9fe5cc64a920f7ba0cffbe9b3596b4ccea",
+        "driver.oak": "9c51355cae8ea9f28c30ba7ef0f2c55e31437f192dfbd0bd5124bd3b67315daa",
+        "main.oak": "edd792f7c6ec8b1cfdb445610f240132cc3d8d0c73cc2ed0539b9a5c35911eec",
+        "shell.oak": "e297598db56238f4a1608bf59c9e345355721ac816fc2dd1f4e96ed420643647",
+        "sat_entry.oak": "5fcfc2a695e231826c462a3fe8326a6af8373f755055beeee6990b40237c4df7",
+        "lrat_entry.oak": "c677ed7307f2190e7de01e8f5f665d2d5ba46c8d96bd76b2662b5d5a6563089f"
+      }
+    }
+  },
+  "compiler_sha256": {
+    "base": "2342a1e7441eb17866b087f171966a9177214fd2a5171f82fa03dd4801620649",
+    "all": "5dde6d49802f28bc3107db0338e6649d7c1fd6a00374b246dfd61b48bc770a3a"
+  },
+  "binary_sha256": {
+    "base-mixed": "16398b4ef46c636a7f6af7200e53c2ec506ebd1615ae54be6d6c5a2304f9dc48",
+    "all-mixed": "5bb63d308f4dc7fe32a2a73c21ff68a576c80ac9c905e8ffa995b403e44215b2",
+    "base-direct": "10c81065bf290a9e3072303af157e1ce7166d29e01dca918b005625e52aeb936",
+    "all-direct": "4a74aa59917a3915347d5a618d98b33987d63565f107c4f363056d29c563128d"
+  },
+  "worker_selection": {
+    "base-mixed": {
+      "requested_names": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_record_word",
+        "sat_record_learnt",
+        "sat_record_words",
+        "lrat_words_at",
+        "sat_subsume"
+      ],
+      "removed_from_source_by_4f9a54ec": "lrat_words_at",
+      "actual_emitted_count": 10,
+      "native_workers": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_receipts": {
+        "bdd_apply": "native: native backend: bdd_apply left to the C backend (OAK_NATIVE_ONLY names other functions; this one is bdd_apply)",
+        "mk": "native: native backend: mk left to the C backend (OAK_NATIVE_ONLY names other functions; this one is mk)"
+      }
+    },
+    "all-mixed": {
+      "requested_names": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_record_word",
+        "sat_record_learnt",
+        "sat_record_words",
+        "lrat_words_at",
+        "sat_subsume"
+      ],
+      "removed_from_source_by_4f9a54ec": "lrat_words_at",
+      "actual_emitted_count": 10,
+      "native_workers": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_receipts": {
+        "bdd_apply": "native: native backend: bdd_apply left to the C backend (OAK_NATIVE_ONLY names other functions; this one is bdd_apply)",
+        "mk": "native: native backend: mk left to the C backend (OAK_NATIVE_ONLY names other functions; this one is mk)"
+      }
+    },
+    "base-direct": {
+      "requested_names": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_record_word",
+        "sat_record_learnt",
+        "sat_record_words",
+        "lrat_words_at",
+        "sat_subsume",
+        "bdd_apply",
+        "mk"
+      ],
+      "removed_from_source_by_4f9a54ec": "lrat_words_at",
+      "actual_emitted_count": 12,
+      "native_workers": [
+        "mk",
+        "bdd_apply",
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_receipts": {
+        "bdd_apply": "native: native backend: asm unit bdd_apply: not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "mk": "native: native backend: asm unit mk: not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      }
+    },
+    "all-direct": {
+      "requested_names": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_record_word",
+        "sat_record_learnt",
+        "sat_record_words",
+        "lrat_words_at",
+        "sat_subsume",
+        "bdd_apply",
+        "mk"
+      ],
+      "removed_from_source_by_4f9a54ec": "lrat_words_at",
+      "actual_emitted_count": 12,
+      "native_workers": [
+        "mk",
+        "bdd_apply",
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_receipts": {
+        "bdd_apply": "native: native backend: asm unit bdd_apply: not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "mk": "native: native backend: asm unit mk: not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      }
+    }
+  },
+  "build": "Stage prove/solver/*.oak and *.oakasm; use hosted/main.oak as main.oak with oak.mod containing module oak.prove.solver and oak 0.1.0. Build each compiler with go build. Build each solver separately via <side>-oak build --native -o <side>-<mode> solver-<side>, with GOMAXPROCS=2, OAKCACHE=off, OAKPROOFCACHE=off, OAK_VERIFY_CACHE=0, and OAK_NATIVE_ONLY set to the selected 11 or 13 worker names.",
+  "workload": "One named theorem plus all non-theorem lines from spec/oak/lattice.oak, layout.oak or extents.oak. Each fresh solver reads the Oak source with OAK_SOLVER_MODE=prove OAK_PROVE_CASES=65536 OAK_PROVE_FILE=<source>. Each measured output matched both independent base-oak and all-oak public --solver self --cross go results after removal of the cross-check footer.",
+  "workloads": {
+    "is_subtype_complete": {
+      "source_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "public_cross_checked_oracle_sha256": "d048c43a4bd8a13ebfabd01e3fbbcb8415817df6e40bc817b0aa58578709ff34",
+      "public_row": "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak"
+    },
+    "is_subtype_sound": {
+      "source_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "public_cross_checked_oracle_sha256": "e4b12a3b1a7a1ea466ad317a6a170a7cf22c46888148341941e2b8b4ae973502",
+      "public_row": "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak"
+    },
+    "align_up_minimal_8": {
+      "source_sha256": "6203500d1ac4fc027e7b3192546855871a73e173eb1c7bad6647082b324ad001",
+      "public_cross_checked_oracle_sha256": "99ad565e5516deb8277ad8c01be326792a8a8c0e6138a075f63e2b6d1eb4c84c",
+      "public_row": "decided   align_up_minimal_8: at the bit level (2098 BDD nodes); an LRAT certificate of 2921 steps, lowered to clauses in Oak and checked in Oak"
+    },
+    "offset_under_bound": {
+      "source_sha256": "d4ac61b660757142a29c8e304da0d455a07dce638a1b41ee387e157e878f1132",
+      "public_cross_checked_oracle_sha256": "9aa2bee6797fbeb465e27cfaadba1ba2490efd460cb551943959678636d0dfdc",
+      "public_row": "decided   offset_under_bound: at the bit level (70097 BDD nodes); an LRAT certificate of 42412 steps, lowered to clauses in Oak and checked in Oak"
+    },
+    "subtraction_under_bounds": {
+      "source_sha256": "10ea84ab683459bfc086cf5f30992b4f43a8b21c9a05661cf763f101c0d8e5d9",
+      "public_cross_checked_oracle_sha256": "817efac39bf0b31af2b871a085e00607838bbad40da36d098a0553c6b5292d8d",
+      "public_row": "decided   subtraction_under_bounds: at the bit level (85877 BDD nodes); an LRAT certificate of 79726 steps, lowered to clauses in Oak and checked in Oak"
+    }
+  },
+  "truth_table": "512 seeded serialized Boolean formulas checked against exhaustive truth tables on each of ten node-budget/bitmap configurations for all four binaries, including witness replay. All ten transcript hashes equal the previously verified controls.",
+  "truth_table_result_sha256": "3410c2a1b603ee6a1c48d3f9d243795dabc0ff29339fd6bf23b22b85422ef5bd",
+  "truth_table_result": [
+    [
+      2,
+      false,
+      {
+        "2": 512
+      },
+      "2aafb34c6b9461682d63a46df24d449bd0f18965c76a67d74179a5666d587c3a"
+    ],
+    [
+      2,
+      true,
+      {
+        "2": 409
+      },
+      "2744eccb28dd7174f5e8137ef497a1c7f4e0979868e24cab5ae1135b688c5a83"
+    ],
+    [
+      7,
+      false,
+      {
+        "2": 407,
+        "1": 66,
+        "0": 39
+      },
+      "4c614883d43a21cc350e143bb75afd69e6f4c88e7329c4c53ef593d4c38e9b3c"
+    ],
+    [
+      7,
+      true,
+      {
+        "1": 49,
+        "2": 331,
+        "0": 29
+      },
+      "ff5f928c8ceb8358cef3a8b4458d7088e778b2ae3c3140ab6d6a5215cbd3e416"
+    ],
+    [
+      17,
+      false,
+      {
+        "2": 259,
+        "1": 168,
+        "0": 85
+      },
+      "af16e7701310ce359260f54863c44ff4a403c4c4bcae6cb229042fd844e3a8f8"
+    ],
+    [
+      17,
+      true,
+      {
+        "1": 135,
+        "2": 206,
+        "0": 68
+      },
+      "418fd2c103829c6537ba25b2d83455a49619a4d38aff67ff524b142c00c0fa34"
+    ],
+    [
+      128,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      128,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ],
+    [
+      4096,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      4096,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ]
+  ],
+  "method": "After one warmup for each case and binary, run 24 independent four-build blocks per case with every order permutation exactly once and randomized source order each round. Each build appears six times in each position; each ordered pair is first 12 times. For each child use wait4 user+system CPU, CLOCK_MONOTONIC before posix_spawn through termination, and Darwin proc_pid_rusage(RUSAGE_INFO_V4) instructions and cycles before reaping. Percent is median within-block change, not the change between marginal medians. Negative means the second binary uses less. Distribution-free median paired intervals use the 7th and 18th ordered changes of 24 (97.734% coverage).",
+  "meter_source_sha256": "d57abb42254b3f37dfb34e4856070450ce1e389cb7efb06f4b6c7e069798539f",
+  "seed": 718457,
+  "binaries": [
+    "base-mixed",
+    "all-mixed",
+    "base-direct",
+    "all-direct"
+  ],
+  "blocks_per_law": 24,
+  "metric_order": [
+    "cpu_us",
+    "elapsed_us",
+    "instructions",
+    "cycles"
+  ],
+  "comparison_columns": [
+    "reference median",
+    "compared median",
+    "median paired absolute delta",
+    "median paired change %",
+    "compared lower pairs",
+    "median interval low %",
+    "median interval high %"
+  ],
+  "comparison_pairs": {
+    "mixed10_gain": [
+      "base-mixed",
+      "all-mixed"
+    ],
+    "direct12_gain": [
+      "base-direct",
+      "all-direct"
+    ],
+    "baseline_direct12_vs_mixed10": [
+      "base-mixed",
+      "base-direct"
+    ],
+    "final_direct12_vs_mixed10": [
+      "all-mixed",
+      "all-direct"
+    ],
+    "final_direct12_vs_baseline_mixed10": [
+      "base-mixed",
+      "all-direct"
+    ]
+  },
+  "comparisons": {
+    "mixed10_gain": {
+      "is_subtype_complete": [
+        [
+          1153793.5,
+          1111826.5,
+          -42346.0,
+          -3.742,
+          23,
+          -5.257,
+          -2.237
+        ],
+        [
+          2149656.5,
+          2053637.5,
+          -117388.0,
+          -5.722,
+          17,
+          -8.491,
+          0.609
+        ],
+        [
+          6972272897.0,
+          6774002287.5,
+          -200455877.5,
+          -2.876,
+          24,
+          -2.931,
+          -2.759
+        ],
+        [
+          3678527671.5,
+          3569097035.0,
+          -131170227.5,
+          -3.51,
+          17,
+          -5.898,
+          0.884
+        ]
+      ],
+      "is_subtype_sound": [
+        [
+          566986.0,
+          546271.5,
+          -25126.5,
+          -4.331,
+          23,
+          -5.763,
+          -3.311
+        ],
+        [
+          933521.0,
+          931587.5,
+          -53614.5,
+          -5.606,
+          18,
+          -11.353,
+          -0.303
+        ],
+        [
+          3641990365.0,
+          3506853903.0,
+          -133888164.5,
+          -3.669,
+          24,
+          -3.732,
+          -3.624
+        ],
+        [
+          1796784252.5,
+          1708582070.5,
+          -85310987.0,
+          -4.774,
+          19,
+          -6.99,
+          -1.0
+        ]
+      ],
+      "align_up_minimal_8": [
+        [
+          6265.5,
+          6131.5,
+          -98.0,
+          -1.546,
+          13,
+          -8.065,
+          5.627
+        ],
+        [
+          11777.0,
+          11978.5,
+          735.5,
+          5.826,
+          10,
+          -6.029,
+          12.722
+        ],
+        [
+          59130017.5,
+          59058095.0,
+          -70752.5,
+          -0.12,
+          16,
+          -0.25,
+          0.041
+        ],
+        [
+          18191996.0,
+          20353999.0,
+          1686157.5,
+          8.628,
+          7,
+          -1.102,
+          15.721
+        ]
+      ],
+      "offset_under_bound": [
+        [
+          170300.5,
+          168921.0,
+          -2400.0,
+          -1.403,
+          17,
+          -3.749,
+          0.119
+        ],
+        [
+          180746.5,
+          180123.5,
+          -2360.0,
+          -1.316,
+          16,
+          -6.195,
+          0.405
+        ],
+        [
+          1423821883.5,
+          1414627128.5,
+          -8945826.5,
+          -0.628,
+          24,
+          -0.664,
+          -0.602
+        ],
+        [
+          497504380.5,
+          484283168.5,
+          -11951951.5,
+          -2.437,
+          18,
+          -4.747,
+          -0.612
+        ]
+      ],
+      "subtraction_under_bounds": [
+        [
+          334289.0,
+          333048.5,
+          -1403.5,
+          -0.419,
+          16,
+          -1.591,
+          0.281
+        ],
+        [
+          494747.5,
+          496202.0,
+          -10141.5,
+          -1.964,
+          17,
+          -3.571,
+          0.366
+        ],
+        [
+          2929893868.0,
+          2920575411.5,
+          -9652284.5,
+          -0.329,
+          24,
+          -0.37,
+          -0.284
+        ],
+        [
+          1023865660.5,
+          1021098562.0,
+          13649459.5,
+          1.358,
+          10,
+          -2.447,
+          3.563
+        ]
+      ]
+    },
+    "direct12_gain": {
+      "is_subtype_complete": [
+        [
+          1409630.0,
+          1324622.5,
+          -92845.5,
+          -6.638,
+          24,
+          -8.607,
+          -5.754
+        ],
+        [
+          2565754.5,
+          2484169.5,
+          -178242.0,
+          -7.226,
+          19,
+          -15.554,
+          -1.481
+        ],
+        [
+          8804212029.5,
+          8114449059.5,
+          -692698367.5,
+          -7.862,
+          24,
+          -7.891,
+          -7.725
+        ],
+        [
+          4623679688.0,
+          4264865601.0,
+          -333422699.0,
+          -7.452,
+          24,
+          -10.052,
+          -5.673
+        ]
+      ],
+      "is_subtype_sound": [
+        [
+          729246.5,
+          667719.5,
+          -65060.5,
+          -8.623,
+          23,
+          -9.863,
+          -6.557
+        ],
+        [
+          1257555.5,
+          1132666.0,
+          -148778.0,
+          -11.763,
+          21,
+          -18.411,
+          -5.895
+        ],
+        [
+          4770575777.5,
+          4310778493.0,
+          -459954057.0,
+          -9.63,
+          24,
+          -9.689,
+          -9.591
+        ],
+        [
+          2311111504.5,
+          2103562207.5,
+          -200992503.0,
+          -8.743,
+          22,
+          -12.531,
+          -4.544
+        ]
+      ],
+      "align_up_minimal_8": [
+        [
+          6169.0,
+          6135.5,
+          -56.5,
+          -0.908,
+          15,
+          -6.166,
+          2.698
+        ],
+        [
+          11871.5,
+          11486.5,
+          -213.5,
+          -1.8,
+          15,
+          -5.622,
+          5.819
+        ],
+        [
+          60438345.5,
+          60096025.5,
+          -275053.5,
+          -0.455,
+          23,
+          -0.718,
+          -0.38
+        ],
+        [
+          20608954.5,
+          20250492.5,
+          -299070.5,
+          -1.419,
+          15,
+          -7.726,
+          1.87
+        ]
+      ],
+      "offset_under_bound": [
+        [
+          178303.0,
+          175502.0,
+          -2892.0,
+          -1.633,
+          19,
+          -3.679,
+          -0.782
+        ],
+        [
+          195758.5,
+          191040.0,
+          -4075.0,
+          -2.213,
+          18,
+          -4.859,
+          -0.233
+        ],
+        [
+          1534378300.5,
+          1500602751.0,
+          -33663848.0,
+          -2.195,
+          24,
+          -2.223,
+          -2.164
+        ],
+        [
+          506116843.5,
+          512700450.5,
+          1690150.5,
+          0.346,
+          12,
+          -2.476,
+          4.891
+        ]
+      ],
+      "subtraction_under_bounds": [
+        [
+          342014.0,
+          340541.5,
+          -3228.5,
+          -0.939,
+          16,
+          -2.369,
+          0.766
+        ],
+        [
+          538587.0,
+          525926.5,
+          -1383.5,
+          -0.3,
+          13,
+          -8.398,
+          4.294
+        ],
+        [
+          3054707567.5,
+          3016501080.0,
+          -37615618.5,
+          -1.231,
+          24,
+          -1.29,
+          -1.204
+        ],
+        [
+          1056716185.5,
+          1042552808.0,
+          -13471463.5,
+          -1.288,
+          15,
+          -3.901,
+          1.392
+        ]
+      ]
+    },
+    "baseline_direct12_vs_mixed10": {
+      "is_subtype_complete": [
+        [
+          1153793.5,
+          1409630.0,
+          265763.5,
+          23.247,
+          0,
+          22.025,
+          24.045
+        ],
+        [
+          2149656.5,
+          2565754.5,
+          495873.0,
+          25.286,
+          1,
+          22.107,
+          31.713
+        ],
+        [
+          6972272897.0,
+          8804212029.5,
+          1829951526.0,
+          26.24,
+          0,
+          26.171,
+          26.314
+        ],
+        [
+          3678527671.5,
+          4623679688.0,
+          922750167.5,
+          24.878,
+          0,
+          22.425,
+          26.613
+        ]
+      ],
+      "is_subtype_sound": [
+        [
+          566986.0,
+          729246.5,
+          159267.5,
+          28.19,
+          0,
+          25.569,
+          31.176
+        ],
+        [
+          933521.0,
+          1257555.5,
+          316067.5,
+          36.144,
+          0,
+          24.932,
+          40.748
+        ],
+        [
+          3641990365.0,
+          4770575777.5,
+          1128998602.0,
+          31.024,
+          0,
+          30.943,
+          31.16
+        ],
+        [
+          1796784252.5,
+          2311111504.5,
+          522718157.5,
+          29.804,
+          0,
+          25.754,
+          34.27
+        ]
+      ],
+      "align_up_minimal_8": [
+        [
+          6265.5,
+          6169.0,
+          -53.0,
+          -0.844,
+          14,
+          -5.722,
+          2.903
+        ],
+        [
+          11777.0,
+          11871.5,
+          -237.5,
+          -2.022,
+          15,
+          -8.71,
+          3.542
+        ],
+        [
+          59130017.5,
+          60438345.5,
+          1308274.5,
+          2.211,
+          0,
+          1.987,
+          2.338
+        ],
+        [
+          18191996.0,
+          20608954.5,
+          1237703.0,
+          5.953,
+          8,
+          -4.324,
+          22.528
+        ]
+      ],
+      "offset_under_bound": [
+        [
+          170300.5,
+          178303.0,
+          8150.5,
+          4.786,
+          2,
+          2.906,
+          5.439
+        ],
+        [
+          180746.5,
+          195758.5,
+          8708.0,
+          4.461,
+          3,
+          2.503,
+          6.84
+        ],
+        [
+          1423821883.5,
+          1534378300.5,
+          110535171.5,
+          7.763,
+          0,
+          7.719,
+          7.829
+        ],
+        [
+          497504380.5,
+          506116843.5,
+          15277975.0,
+          3.229,
+          9,
+          -2.678,
+          9.341
+        ]
+      ],
+      "subtraction_under_bounds": [
+        [
+          334289.0,
+          342014.0,
+          9192.5,
+          2.766,
+          2,
+          1.975,
+          3.377
+        ],
+        [
+          494747.5,
+          538587.0,
+          33699.0,
+          7.35,
+          5,
+          0.656,
+          11.271
+        ],
+        [
+          2929893868.0,
+          3054707567.5,
+          124521885.0,
+          4.25,
+          0,
+          4.223,
+          4.262
+        ],
+        [
+          1023865660.5,
+          1056716185.5,
+          28881696.5,
+          2.787,
+          4,
+          1.165,
+          6.296
+        ]
+      ]
+    },
+    "final_direct12_vs_mixed10": {
+      "is_subtype_complete": [
+        [
+          1111826.5,
+          1324622.5,
+          206618.5,
+          18.864,
+          0,
+          17.357,
+          20.694
+        ],
+        [
+          2053637.5,
+          2484169.5,
+          454303.0,
+          24.047,
+          3,
+          19.407,
+          28.127
+        ],
+        [
+          6774002287.5,
+          8114449059.5,
+          1341000267.0,
+          19.768,
+          0,
+          19.633,
+          19.93
+        ],
+        [
+          3569097035.0,
+          4264865601.0,
+          670213227.0,
+          18.847,
+          0,
+          15.923,
+          23.355
+        ]
+      ],
+      "is_subtype_sound": [
+        [
+          546271.5,
+          667719.5,
+          122862.0,
+          22.536,
+          0,
+          21.525,
+          24.46
+        ],
+        [
+          931587.5,
+          1132666.0,
+          226058.0,
+          25.473,
+          1,
+          22.191,
+          31.027
+        ],
+        [
+          3506853903.0,
+          4310778493.0,
+          803169510.5,
+          22.912,
+          0,
+          22.831,
+          22.947
+        ],
+        [
+          1708582070.5,
+          2103562207.5,
+          405848812.0,
+          23.92,
+          0,
+          21.37,
+          26.448
+        ]
+      ],
+      "align_up_minimal_8": [
+        [
+          6131.5,
+          6135.5,
+          -18.0,
+          -0.284,
+          14,
+          -3.514,
+          3.287
+        ],
+        [
+          11978.5,
+          11486.5,
+          -320.5,
+          -2.686,
+          13,
+          -10.844,
+          5.191
+        ],
+        [
+          59058095.0,
+          60096025.5,
+          1041382.0,
+          1.762,
+          0,
+          1.646,
+          1.867
+        ],
+        [
+          20353999.0,
+          20250492.5,
+          -165513.0,
+          -0.822,
+          14,
+          -7.557,
+          3.295
+        ]
+      ],
+      "offset_under_bound": [
+        [
+          168921.0,
+          175502.0,
+          8110.0,
+          4.831,
+          2,
+          1.9,
+          7.638
+        ],
+        [
+          180123.5,
+          191040.0,
+          10293.5,
+          5.84,
+          6,
+          1.425,
+          8.424
+        ],
+        [
+          1414627128.5,
+          1500602751.0,
+          85829213.0,
+          6.066,
+          0,
+          6.035,
+          6.097
+        ],
+        [
+          484283168.5,
+          512700450.5,
+          25138281.0,
+          5.108,
+          2,
+          2.633,
+          9.304
+        ]
+      ],
+      "subtraction_under_bounds": [
+        [
+          333048.5,
+          340541.5,
+          7116.0,
+          2.154,
+          0,
+          1.697,
+          3.432
+        ],
+        [
+          496202.0,
+          525926.5,
+          28834.0,
+          5.91,
+          7,
+          -0.056,
+          9.826
+        ],
+        [
+          2920575411.5,
+          3016501080.0,
+          95926160.0,
+          3.284,
+          0,
+          3.247,
+          3.307
+        ],
+        [
+          1021098562.0,
+          1042552808.0,
+          12657970.0,
+          1.248,
+          6,
+          0.407,
+          4.507
+        ]
+      ]
+    },
+    "final_direct12_vs_baseline_mixed10": {
+      "is_subtype_complete": [
+        [
+          1153793.5,
+          1324622.5,
+          168062.5,
+          14.435,
+          0,
+          13.61,
+          15.994
+        ],
+        [
+          2149656.5,
+          2484169.5,
+          357680.0,
+          17.532,
+          2,
+          14.902,
+          21.707
+        ],
+        [
+          6972272897.0,
+          8114449059.5,
+          1139816896.5,
+          16.358,
+          0,
+          16.282,
+          16.437
+        ],
+        [
+          3678527671.5,
+          4264865601.0,
+          544807385.0,
+          15.123,
+          0,
+          12.141,
+          17.434
+        ]
+      ],
+      "is_subtype_sound": [
+        [
+          566986.0,
+          667719.5,
+          97854.5,
+          17.178,
+          0,
+          15.629,
+          20.225
+        ],
+        [
+          933521.0,
+          1132666.0,
+          184911.5,
+          20.405,
+          4,
+          13.915,
+          25.776
+        ],
+        [
+          3641990365.0,
+          4310778493.0,
+          670093332.5,
+          18.401,
+          0,
+          18.3,
+          18.496
+        ],
+        [
+          1796784252.5,
+          2103562207.5,
+          311177811.0,
+          16.96,
+          0,
+          14.493,
+          26.512
+        ]
+      ],
+      "align_up_minimal_8": [
+        [
+          6265.5,
+          6135.5,
+          -104.0,
+          -1.722,
+          15,
+          -6.901,
+          1.046
+        ],
+        [
+          11777.0,
+          11486.5,
+          -219.0,
+          -1.839,
+          14,
+          -4.995,
+          7.356
+        ],
+        [
+          59130017.5,
+          60096025.5,
+          951513.5,
+          1.609,
+          0,
+          1.505,
+          1.795
+        ],
+        [
+          18191996.0,
+          20250492.5,
+          526945.5,
+          2.548,
+          8,
+          -1.583,
+          11.018
+        ]
+      ],
+      "offset_under_bound": [
+        [
+          170300.5,
+          175502.0,
+          5232.5,
+          3.06,
+          4,
+          0.927,
+          4.156
+        ],
+        [
+          180746.5,
+          191040.0,
+          6342.5,
+          3.477,
+          6,
+          0.099,
+          5.371
+        ],
+        [
+          1423821883.5,
+          1500602751.0,
+          76826517.5,
+          5.394,
+          0,
+          5.374,
+          5.425
+        ],
+        [
+          497504380.5,
+          512700450.5,
+          18738427.0,
+          3.811,
+          7,
+          -0.155,
+          7.368
+        ]
+      ],
+      "subtraction_under_bounds": [
+        [
+          334289.0,
+          340541.5,
+          6155.0,
+          1.83,
+          4,
+          1.119,
+          2.813
+        ],
+        [
+          494747.5,
+          525926.5,
+          21548.5,
+          4.648,
+          7,
+          -0.121,
+          8.821
+        ],
+        [
+          2929893868.0,
+          3016501080.0,
+          86129514.0,
+          2.939,
+          0,
+          2.908,
+          2.977
+        ],
+        [
+          1023865660.5,
+          1042552808.0,
+          25016334.5,
+          2.394,
+          6,
+          0.049,
+          3.282
+        ]
+      ]
+    }
+  },
+  "raw_columns": "Execution order as binary indices, then the four measurement vectors in fixed binary order.",
+  "measured_host_load_average": {
+    "interval_seconds": 20,
+    "measurements": 24,
+    "one_minute_load_min_median_max": [
+      161.29931640625,
+      199.52734375,
+      263.365234375
+    ]
+  },
+  "body_text": {
+    "base-mixed": {
+      "mk": {
+        "instructions": 111,
+        "linked_body_bytes": 444,
+        "sha256": "4d3e207d6ca1cf651f8d3d7dd6fc8046fe70e971cff23bd499017a56342ad182"
+      },
+      "bdd_apply": {
+        "instructions": 431,
+        "linked_body_bytes": 1724,
+        "sha256": "de87d699c3b446f5a47bc4f2f4f52e86f4d232e509e97e4b3e9263f6d8173ec7"
+      }
+    },
+    "all-mixed": {
+      "mk": {
+        "instructions": 111,
+        "linked_body_bytes": 444,
+        "sha256": "4d3e207d6ca1cf651f8d3d7dd6fc8046fe70e971cff23bd499017a56342ad182"
+      },
+      "bdd_apply": {
+        "instructions": 417,
+        "linked_body_bytes": 1668,
+        "sha256": "1e19c6f4fcb75e96d8668d81e2843d1819468199b3fbe7d346b4804e40bbf460"
+      }
+    },
+    "base-direct": {
+      "mk": {
+        "instructions": 147,
+        "linked_body_bytes": 588,
+        "sha256": "c1ebf66bbfb2db4a04fef66254b45d69640416b2cb40a6bb039899fc1b9a1a50"
+      },
+      "bdd_apply": {
+        "instructions": 524,
+        "linked_body_bytes": 2096,
+        "sha256": "945c78a459e7f12210c21d155bebec32e2e25b032038dd27bc4a119a5b81f163"
+      }
+    },
+    "all-direct": {
+      "mk": {
+        "instructions": 147,
+        "linked_body_bytes": 588,
+        "sha256": "c1ebf66bbfb2db4a04fef66254b45d69640416b2cb40a6bb039899fc1b9a1a50"
+      },
+      "bdd_apply": {
+        "instructions": 479,
+        "linked_body_bytes": 1916,
+        "sha256": "d42c95fd91cb697a8382529fbec2d468c9c322c6eb337bc72809dec5254025b7"
+      }
+    }
+  },
+  "exact_certificate_replay": {
+    "method": "Untimed hosted builds for each of the two staged 060b2745 solver variants copy the exact formula and raw LRAT record immediately after their source-level certification check. Each public row matches. An independent Go checker first binds each record to its formula with LRATWordsMatchFormula and then runs CheckLRATWords and verifies the exact public step count. The two solver variants produced identical records for all five inputs.",
+    "both_sources": {
+      "is_subtype_complete": {
+        "additions": 6037,
+        "deletions": 6736,
+        "formula_sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+        "record_sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+      },
+      "is_subtype_sound": {
+        "additions": 7004,
+        "deletions": 6709,
+        "formula_sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+        "record_sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+      },
+      "align_up_minimal_8": {
+        "additions": 1394,
+        "deletions": 1527,
+        "formula_sha256": "f272a356ea43455c151b02b714768e4549f882c72fcbc844ec45f314d04cdacd",
+        "record_sha256": "ae6f97c1804a9b1d3345965a6f60506e55fd1d50cf6d8d201acffa7d66d859d0"
+      },
+      "offset_under_bound": {
+        "additions": 22472,
+        "deletions": 19940,
+        "formula_sha256": "5fc30a784a2438bdc1eb45d198cf5ae290a9c7f469c3db75e3faf0985611d87c",
+        "record_sha256": "cef244fa83999322eed88f0547e5b16be44e563eb1ba66102c2a8384509dfea4"
+      },
+      "subtraction_under_bounds": {
+        "additions": 41081,
+        "deletions": 38645,
+        "formula_sha256": "1f6460fce91fa622f7ebdf39d31960b6f8e2537a66b934483cc1d7d848e676a2",
+        "record_sha256": "41582f95b7cc59f35227de16b88c0904344265df6532d988d80bba0623355823"
+      }
+    }
+  },
+  "compiler_build_info": {
+    "base": {
+      "revision": "060b274593a757fdc7f176ff887747c350b2eee9",
+      "time": "2026-11-30T20:52:37Z",
+      "modified": "false"
+    },
+    "all": {
+      "revision": "060b274593a757fdc7f176ff887747c350b2eee9",
+      "time": "2026-11-30T20:52:37Z",
+      "modified": "true"
+    }
+  },
+  "configuration_labels": {
+    "mixed": "10 emitted Oak ARM64 workers, bdd_apply and mk hosted",
+    "direct": "12 emitted Oak ARM64 workers including bdd_apply and mk"
+  },
+  "raw": {
+    "is_subtype_complete": [
+      [[1,0,3,2],[1156037,2149676,6971120731,3625518467],[1102895,2048463,6770963745,3469298956],[1416214,2687837,8801934269,4456399457],[1294321,2470025,8104160256,4021708886]],
+      [[2,3,0,1],[1148760,2048323,6969170991,3621292305],[1116214,2060804,6768416222,3593913541],[1441974,2569080,8797271749,4679532410],[1309833,2425938,8109203065,4154329190]],
+      [[2,0,3,1],[1146456,2094180,6969615242,3649590562],[1131740,2207387,6775684748,3632378085],[1403543,2562429,8793612379,4488205129],[1357420,2801145,8138561708,4358703134]],
+      [[2,1,0,3],[1152762,2215638,6993449980,3535466266],[1131501,2194090,6825870302,3627453267],[1449036,3162649,8840320242,4743286369],[1337131,2619903,8143350326,4254432699]],
+      [[3,1,0,2],[1202682,2379546,6991964047,3946316371],[1120567,2162229,6772204018,3538623805],[1396698,2495489,8795597603,4421344126],[1371410,3065944,8142092659,4389300761]],
+      [[3,2,0,1],[1138718,1860258,6963758203,3595747566],[1081966,1718488,6764617435,3390908805],[1383378,2335013,8796201389,4389657910],[1286652,2134535,8099924919,4010769647]],
+      [[3,1,2,0],[1147110,1991353,6967922938,3692527017],[1086809,1856341,6765616127,3466421808],[1399765,2431583,8796540554,4508349863],[1308860,2423617,8103866240,4189973106]],
+      [[1,3,2,0],[1151153,1983113,7006756359,3639321393],[1104870,1849550,6790526720,3555039049],[1410231,2435407,8816605391,4543839407],[1302362,2300113,8123686014,4172108290]],
+      [[1,3,0,2],[1158012,1963307,6999305305,3785423302],[1092999,1892325,6797210104,3440336155],[1406333,2457058,8831569308,4524800597],[1325409,2301052,8138907024,4268993902]],
+      [[0,1,3,2],[1148758,1993988,7003721614,3694167238],[1114086,1941996,6808022000,3652941459],[1400262,2427397,8824805779,4614090761],[1357798,2484458,8151830366,4391185245]],
+      [[0,3,1,2],[1160345,2149637,7012062959,3880249153],[1102962,1987210,6802632550,3560912114],[1433105,3015104,8842653427,4750407180],[1345384,2546147,8167341691,4515830786]],
+      [[3,0,1,2],[1131611,1939964,6972257177,3676421309],[1122549,2058812,6781689996,3716764870],[1397629,2555184,8801547312,4633268615],[1302843,2255771,8106553793,4317350597]],
+      [[2,0,1,3],[1135033,1913847,6966771837,3674282477],[1093034,1746757,6763953339,3568161533],[1382144,2272824,8796044267,4553479504],[1298637,2239154,8106971391,4271570655]],
+      [[1,0,2,3],[1128361,1907158,6969494156,3680634034],[1085668,1682146,6765213227,3511940269],[1405112,2329997,8793874101,4660155720],[1322808,2292310,8115104539,4390886408]],
+      [[2,1,3,0],[1113809,1741187,6964097669,3518184905],[1088889,1752863,6766536461,3549284733],[1363690,2239182,8793625731,4443761717],[1287900,2141217,8103337480,4095293076]],
+      [[0,2,3,1],[1178234,2870587,6979637143,3790320232],[1086449,1916419,6765678707,3566752802],[1461536,3896734,8816765890,4719472548],[1338596,2968234,8114084296,4450897552]],
+      [[3,0,2,1],[1143520,2177287,6971293904,3754402725],[1104460,2029566,6778972375,3585029078],[1409029,2825692,8802421121,4695119097],[1333014,2514291,8109698700,4428752808]],
+      [[2,3,1,0],[1218524,4212195,6980841726,4022757253],[1154313,3539788,6788453891,3856508486],[1389314,2475461,8798186881,4511988466],[1323836,2483881,8104187195,4266614278]],
+      [[0,2,1,3],[1193370,3929627,6979618836,3797687699],[1115773,3497893,6770710054,3404559120],[1475263,4048211,8809993826,4918925999],[1323380,2938758,8114813823,4199695691]],
+      [[1,2,0,3],[1167492,3224354,6980041432,3584484823],[1135680,3169164,6772319827,3650630466],[1439220,3627405,8806002938,4574738433],[1354965,4175176,8132254736,4141062708]],
+      [[3,2,1,0],[1188904,2624617,6972288617,3854199957],[1177324,3260366,6804985048,3910025347],[1492754,5270430,8867420218,4658415424],[1362820,4074314,8182376347,4190154548]],
+      [[0,1,2,3],[1178908,2295510,6971173711,3801570910],[1109567,2100590,6768735674,3570032537],[1461941,2955421,8810867795,4807367849],[1332096,2558633,8109949365,4263116924]],
+      [[1,2,3,0],[1154825,2225220,6969124903,3646216416],[1142739,2343779,6811117703,3757110520],[1459873,3069497,8824920542,4700098268],[1319936,2446003,8111813390,4094754290]],
+      [[0,3,2,1],[1182195,3105487,6990951158,3647547438],[1205232,7978916,6828212937,3732490650],[1530884,4719553,8834309037,5067962282],[1373183,3660151,8139504150,4379832717]]
+    ],
+    "is_subtype_sound": [
+      [[3,1,0,2],[556709,910168,3637786135,1699483157],[546121,903445,3504480884,1692860789],[730334,1260808,4766869264,2291437776],[667841,1130413,4310429536,2103770590]],
+      [[0,2,1,3],[573197,996289,3642818105,1816695952],[549202,928807,3506072700,1730536351],[734410,1391024,4767616907,2305614696],[665685,1134919,4310341619,2091296876]],
+      [[3,0,2,1],[570837,937980,3643080433,1817299746],[551938,900087,3505799762,1760908816],[728159,1245662,4768679705,2332590609],[660055,1122917,4309655942,2034689919]],
+      [[3,2,0,1],[577231,1159762,3678595022,1740968839],[557294,1047138,3542160433,1723560545],[772428,1954506,4801309851,2462097414],[677252,1144646,4332848200,2091886555]],
+      [[0,3,1,2],[564106,1003121,3661102302,1702357205],[552704,958163,3527935444,1719838111],[742993,1411870,4802851782,2272883105],[686369,1256604,4331077859,2160029214]],
+      [[0,2,3,1],[569866,879986,3638534861,1845426751],[534898,778533,3503563864,1648257770],[743240,1196797,4767448936,2375988104],[656365,1014489,4308698197,2049045593]],
+      [[1,3,2,0],[556104,856305,3638026170,1711694798],[524053,759087,3503868095,1615592497],[708558,1196567,4766578878,2217068991],[641253,977512,4305827641,1959774266]],
+      [[0,1,3,2],[556184,860365,3636336282,1706147503],[536396,850617,3505530191,1678910163],[713333,1172557,4767682498,2226381318],[667598,1088779,4308632615,2178028176]],
+      [[0,3,2,1],[572369,903826,3652102326,1789180014],[532876,798267,3517194670,1639019236],[716846,1157155,4783201806,2258630083],[669839,1045943,4323474525,2089709464]],
+      [[2,1,3,0],[592724,1028085,3669832089,1945096708],[550487,888424,3526968978,1815635120],[736107,1262290,4793599991,2427503723],[647526,1020487,4330059910,2072252421]],
+      [[2,3,0,1],[586564,1014857,3662377932,1957056519],[546796,1088383,3528017225,1707747725],[727304,1191573,4786734875,2387793617],[664110,1121331,4329463740,2157630978]],
+      [[3,1,2,0],[563787,1358712,3641162625,1745806006],[546422,1430835,3507544371,1751870053],[707942,1373645,4769728773,2271008506],[707090,1484656,4319842011,2475673955]],
+      [[3,2,1,0],[558786,817455,3635670455,1787141708],[528893,832069,3506186473,1662212489],[732995,1254303,4771988522,2368575158],[671802,1028161,4308106358,2260947621]],
+      [[3,0,1,2],[559218,835259,3636939204,1804388491],[532000,760511,3505142619,1668506044],[691595,1043507,4763768979,2178644771],[657457,1020145,4308187075,2103353825]],
+      [[2,0,3,1],[559999,858107,3637134449,1761021463],[539874,1330448,3508613333,1704637610],[714837,1136699,4767770671,2364517670],[655192,1179698,4311127450,2098801144]],
+      [[0,1,2,3],[546548,865028,3636481072,1688737621],[541503,953101,3508714135,1709416416],[728038,1333006,4771422782,2318316633],[660751,1081783,4309779918,2062541249]],
+      [[1,0,2,3],[554769,820290,3637766075,1842174076],[526203,789458,3504592798,1642220955],[721851,1135614,4768964591,2316608313],[641476,993324,4307789404,2000618654]],
+      [[1,2,3,0],[563593,925320,3638796678,1757541587],[538899,863049,3505840170,1673079214],[686874,1129892,4766457134,2162247843],[696471,1340675,4313171333,2312701169]],
+      [[2,0,1,3],[606634,2286667,3653602428,1885963945],[558300,1612116,3506749059,1762694706],[805272,3622143,4773976847,2596214727],[699391,2165024,4311440024,2178108996]],
+      [[2,1,0,3],[580266,1062871,3642915956,1841237944],[549753,1059650,3506958747,1736713629],[757012,1618552,4778047276,2424139474],[674681,1383800,4317866443,2120361473]],
+      [[1,0,3,2],[597104,1867788,3652333989,1879585911],[571545,1451821,3510473637,1852575693],[754235,2253300,4799047251,2292422607],[708935,2166526,4322016106,2201412083]],
+      [[1,2,0,3],[549836,929062,3639771333,1678428588],[554924,945836,3509296791,1790169601],[712931,1195718,4766010321,2275840636],[678928,1182095,4307808065,2182020407]],
+      [[1,3,0,2],[605712,1611535,3646059178,1961869254],[545897,934368,3505976204,1636296856],[734456,1801604,4782570569,2219352908],[662014,1159516,4309321097,2069070982]],
+      [[2,3,1,0],[611948,2479421,3648036943,1823637722],[602489,2293790,3527033306,1866774572],[823192,5296431,4803764070,2585199777],[756265,3428641,4327998278,2424612622]]
+    ],
+    "align_up_minimal_8": [
+      [[3,2,0,1],[5825,10928,59051807,20414847],[6221,16260,59052028,16382829],[6205,15370,60559704,21694282],[6220,11723,60024049,20994313]],
+      [[1,2,3,0],[6356,13553,59157365,17884940],[5566,11527,58974427,20573443],[6312,11538,60284678,16444800],[5893,12876,60190519,21785708]],
+      [[0,1,3,2],[6233,11086,59209282,16209050],[6187,12467,59103359,18438036],[6300,14173,60376029,18514161],[6232,12579,60100474,18860380]],
+      [[1,0,2,3],[6426,11302,59130548,17614977],[5873,10369,59236795,20855196],[6035,12129,60424065,22310817],[6418,11468,60247262,19279240]],
+      [[3,1,2,0],[6240,12049,59118764,16193015],[5707,12705,58985015,20921883],[6190,12397,60620816,21213353],[6357,11700,60160285,17866809]],
+      [[1,2,0,3],[6370,13128,59034788,17013019],[6220,13943,58988622,16720358],[6113,12231,60405617,19586229],[6068,14933,60131065,22430568]],
+      [[1,0,3,2],[5543,12255,59031760,21473249],[6719,14205,59055953,21600889],[5591,11000,60320787,21674762],[6609,16586,60091577,21816105]],
+      [[0,2,1,3],[5528,11505,59202806,20437132],[5735,12825,59139031,21148734],[5589,11495,60350004,20660328],[5559,11027,60008100,20547941]],
+      [[2,1,3,0],[6312,11485,59228559,16590015],[6524,13590,59423825,20158546],[6212,11767,60588256,20856531],[5767,10996,60339114,19888655]],
+      [[1,3,0,2],[5550,9901,59057264,20286142],[5626,11895,59228230,20062689],[6136,13336,60335672,18417968],[5160,10845,59985501,20001554]],
+      [[0,2,3,1],[5420,13999,59273304,21012576],[5725,12062,59018503,22193366],[6148,13071,60244509,16287212],[5543,10754,60048158,21487001]],
+      [[3,2,1,0],[6956,12206,59244459,17985492],[6149,12111,59176642,21834600],[6552,11871,60672467,18344975],[6248,11330,60006086,16249413]],
+      [[2,3,1,0],[6225,11389,59059390,16235246],[5660,10925,59095857,20922494],[5549,10397,60439994,20513390],[6162,11300,60040134,15978229]],
+      [[2,3,0,1],[6906,13814,59072182,16244154],[6018,11313,58989466,18797830],[5738,11101,60445253,22244820],[6155,11747,60066442,18440264]],
+      [[3,0,1,2],[5780,9720,59124049,19093192],[6116,11388,58976100,15925615],[6291,12380,60299100,17909906],[5635,10100,60039267,20990169]],
+      [[3,0,2,1],[5575,11411,59026598,20596796],[6147,10723,58952910,15974125],[6090,11174,60453978,20557581],[5931,11375,60332869,20786578]],
+      [[2,0,3,1],[6358,12097,59084978,17949353],[6413,14300,59035429,18935239],[5949,11859,60570905,21992946],[6388,11505,60013474,17287023]],
+      [[0,3,1,2],[5890,10644,59251990,21209030],[5415,11765,58961341,20014459],[6061,10566,60472668,22405001],[5593,11427,60038439,20674032]],
+      [[2,1,0,3],[6310,12764,59195966,16909743],[5845,10307,59085941,19415971],[6254,10643,60499529,16178625],[6376,10842,60027147,16139715]],
+      [[0,1,2,3],[6303,10994,59255913,20885747],[7189,11592,59065852,22342195],[6197,10678,60406791,18960380],[5868,10619,60168565,18023263]],
+      [[3,1,0,2],[6291,10871,59129487,18398500],[5935,12120,59338635,20799335],[5931,11890,60442473,20725345],[6138,11817,60577058,20135230]],
+      [[0,3,2,1],[5973,12141,59289016,21373269],[6530,11666,59048655,16504883],[6242,12571,60303780,16186335],[6077,14037,60219801,20365755]],
+      [[1,3,2,0],[6397,13135,59057684,16870676],[6188,11319,59122537,21671607],[6206,11872,60436697,21747529],[6177,11853,60169677,21648955]],
+      [[2,0,1,3],[6936,14251,59295740,18633585],[6472,16064,59060237,20549452],[6536,12561,60783898,21172323],[6133,11983,60135728,20686569]]
+    ],
+    "offset_under_bound": [
+      [[3,1,0,2],[169558,178720,1423580806,507130159],[168367,187460,1414597820,497312911],[176061,197995,1534668780,500532855],[181227,219274,1501463092,535587106]],
+      [[0,2,3,1],[174945,201866,1424732750,496901247],[169071,178178,1414239900,470679769],[184461,196624,1534218131,543318799],[174014,189236,1500159254,495732915]],
+      [[2,0,3,1],[170583,178738,1424453026,509254564],[169904,176728,1414753538,478863281],[178853,190364,1536397462,566423700],[171536,181114,1499824811,508466926]],
+      [[2,0,1,3],[175345,196714,1426496776,486261145],[168771,181610,1415450520,474785111],[177039,200283,1535123502,523859088],[174031,196908,1502537179,510886886]],
+      [[1,2,0,3],[176564,199105,1425983913,498107514],[171480,199331,1417271603,486968314],[178601,200251,1533664738,484768054],[170082,197148,1502808353,503705622]],
+      [[2,1,3,0],[175290,186032,1423463297,507766461],[167248,174508,1414612230,472634374],[184326,191363,1534586465,530857339],[181895,191416,1500249624,527184815]],
+      [[2,3,0,1],[168287,176172,1422552468,472301030],[169462,176120,1414203311,490482140],[185488,194130,1533991554,517726875],[177494,187389,1500336876,512565095]],
+      [[0,3,1,2],[168616,176155,1423778779,505795942],[166116,175263,1414517526,479581105],[177080,186240,1533674490,474276719],[174304,184856,1500476199,494414970]],
+      [[1,0,2,3],[167334,179805,1423221029,477644826],[165863,172870,1414642027,503169956],[184887,210402,1534768957,551821104],[179321,187106,1501380736,512835806]],
+      [[2,3,1,0],[169511,175034,1423053514,483176367],[171281,178637,1414605482,465284731],[177542,185907,1533333458,464114515],[176154,182640,1500260000,534673413]],
+      [[0,3,2,1],[176025,522542,1427218506,494375926],[167676,340794,1414129283,481948057],[167709,425715,1536964509,516620770],[180640,326951,1503381606,503922171]],
+      [[3,1,2,0],[164624,178355,1423914168,475613159],[160872,441927,1415551644,501823458],[175311,182819,1534538470,490070628],[177291,263636,1500729303,493671659]],
+      [[2,1,0,3],[173163,179808,1422945250,501936496],[169300,177098,1414363498,456908984],[172992,180150,1533588477,476131401],[181986,189293,1499773845,499417610]],
+      [[0,1,2,3],[169437,175509,1423654623,507424686],[169639,176219,1414232537,486618280],[175007,182763,1534100664,489381980],[171007,178730,1499572472,499430267]],
+      [[1,0,3,2],[168347,174252,1423196943,489025664],[167972,172617,1413674556,451004302],[176883,184040,1533348918,471528943],[176412,183611,1499675900,516880685]],
+      [[3,0,2,1],[169154,177135,1422678239,470895699],[172979,184580,1415098217,509817075],[172261,185510,1534059093,486994180],[170772,181393,1500181824,511044942]],
+      [[3,2,1,0],[173573,182415,1423864988,511816627],[165541,174861,1415399238,487553750],[179038,194893,1534034358,493148539],[172452,210360,1501138310,526846908]],
+      [[3,2,0,1],[170018,176790,1423058224,461102012],[163260,170269,1414135164,466271098],[174433,184205,1534009265,507881738],[172350,179477,1500402322,520102620]],
+      [[3,0,1,2],[174149,253944,1425096345,518615196],[163817,225248,1416127752,515441496],[179210,448732,1537279296,582410168],[179554,287628,1502181592,540664912]],
+      [[1,3,0,2],[172422,315463,1424918307,557797152],[164959,250093,1416406461,531321277],[192535,324504,1538384160,586655596],[179588,274044,1501894290,542262022]],
+      [[0,2,1,3],[167722,212624,1425488716,510965502],[171143,209135,1416017640,504638618],[178005,220863,1535292391,504351949],[172782,212245,1501162274,502357743]],
+      [[1,3,2,0],[173673,181685,1423679381,486349276],[171373,193017,1415113522,480327646],[182069,207212,1533398937,494232614],[179809,190664,1500309241,527157833]],
+      [[0,1,3,2],[171687,231691,1424074872,487171525],[172294,207873,1414121684,464854102],[178964,297153,1536893980,549527402],[172382,274615,1501327834,526348365]],
+      [[1,2,3,0],[169993,231366,1424707236,506911071],[171590,243406,1415257436,512298032],[181738,206144,1534689510,518970867],[174850,218783,1501541421,518750137]]
+    ],
+    "subtraction_under_bounds": [
+      [[1,2,0,3],[335026,483448,2929738256,1011213388],[335274,495539,2919667516,996312182],[347608,537936,3054465898,1077856877],[341631,481363,3016160440,1034195267]],
+      [[2,0,3,1],[341107,506047,2929530713,1002941574],[333632,496865,2921201068,1073206133],[342359,487703,3053683200,1002658618],[340509,542340,3018049387,1083140054]],
+      [[3,1,0,2],[352633,1261449,2939894339,1132358464],[336821,819998,2922835798,1023595010],[343888,915957,3055784588,1068412808],[340823,783992,3017208244,1072659411]],
+      [[0,3,2,1],[336800,669996,2930504455,1048892788],[336543,849406,2925999262,1026125666],[346538,857658,3058766807,1059653629],[350460,1137394,3020924004,1083318276]],
+      [[3,1,2,0],[339022,581885,2934456825,1030477056],[334191,561104,2923062426,1067194198],[335836,673665,3056543146,1056885056],[349673,598370,3020094518,1096742706]],
+      [[0,2,1,3],[336804,452676,2927908705,995416189],[335101,443112,2920213125,1001540964],[343966,473828,3052628499,1019122677],[340574,442866,3015694434,1013155535]],
+      [[2,3,1,0],[333562,432988,2928776550,1048013334],[325077,429428,2919470298,1022365083],[340149,433705,3053863264,1050646581],[327197,432463,3017109211,1072367526]],
+      [[3,2,0,1],[334230,456029,2929175251,1049419683],[333347,416864,2917768545,1001827061],[345267,500033,3052881910,1080775076],[334970,458039,3015493476,1031288452]],
+      [[3,0,1,2],[333323,463230,2932535520,1013975912],[334656,442785,2923062717,1051385654],[342203,466271,3057524384,1040208677],[346140,486294,3018892982,1041477292]],
+      [[1,2,3,0],[330522,463961,2932085698,1029614687],[325265,453242,2920905784,1009465557],[348636,481112,3054615659,1041610404],[339792,483994,3017348988,1004555617]],
+      [[0,2,3,1],[329309,677170,2932955674,1042122037],[331266,648562,2926258343,1082892853],[336094,650704,3056633740,1013438865],[336886,921922,3020504068,1067800514]],
+      [[0,1,3,2],[334348,1075339,2929995252,995052536],[330236,1064264,2919352746,1013297148],[341670,806628,3055021757,1065786663],[336447,747247,3014143567,1024207794]],
+      [[2,0,1,3],[328596,435241,2928428275,984015789],[329736,436832,2919240419,1006669177],[339693,457593,3052585255,1045967616],[342664,440160,3015262474,1060528370]],
+      [[3,2,1,0],[335036,447883,2929049806,1000888876],[327506,433431,2918466289,1011240553],[344728,484456,3058548964,1024164564],[334861,444902,3014990609,1015356047]],
+      [[0,3,1,2],[331818,770605,2930011502,1046089096],[332750,472832,2918989144,1019832041],[336499,604860,3054799476,1092221327],[336411,511558,3015378854,1048545278]],
+      [[2,1,3,0],[329217,406034,2929257089,994320221],[324874,463705,2920132276,1013337921],[341780,481034,3053290146,1056270371],[333482,438154,3015004933,1020995612]],
+      [[0,1,2,3],[331753,455577,2929792484,1007764294],[325970,457399,2918957231,1024711536],[341195,486402,3054283294,1056547315],[340620,484877,3013763343,1038412905]],
+      [[1,3,2,0],[327306,438322,2929065591,1033812779],[330581,603301,2921710633,996867086],[341457,487064,3052135438,1006640620],[336512,523608,3015827386,1006620744]],
+      [[2,3,0,1],[340002,707984,2937229903,1084224467],[334242,609691,2921269634,1019498462],[344289,764574,3054920520,1165750354],[349508,770438,3021335335,1137733471]],
+      [[1,3,0,2],[337881,653771,2931320544,1027178810],[334546,647137,2921488778,1052961597],[340386,705640,3055935645,1091690246],[343586,882554,3014787633,1024728250]],
+      [[1,0,2,3],[332882,522551,2929770745,1004922730],[331778,519349,2920338254,1041756072],[341825,539238,3054060641,1117181024],[337766,549539,3017003044,1088708478]],
+      [[1,0,3,2],[334575,518753,2930983762,1006521456],[334503,500958,2920630962,1051670814],[347397,686614,3059363010,1077001400],[339166,528245,3015790881,1004810952]],
+      [[2,1,0,3],[329979,469045,2928389667,1020552511],[331128,453196,2920519861,981205926],[339605,551697,3052942627,1037479475],[342207,552672,3016841720,1073397355]],
+      [[3,0,2,1],[343391,718586,2931779838,1043119326],[347277,1344722,2927143112,1147694402],[366082,1144475,3059562164,1127999767],[355701,1259086,3017413612,1043628324]]
+    ]
+  }
+}
