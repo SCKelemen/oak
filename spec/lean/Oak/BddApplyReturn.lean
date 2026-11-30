@@ -21,15 +21,16 @@ private def deliver (r : UInt32) : Stack A K → Stack A K
 
 -- Phase zero looks up the call, phase one starts its high child, and
 -- phase two publishes the node. Carry selects the register representation.
-def step (carry : Bool) (lookup : Lookup A K S) (publish : Publish K S) :
+-- Unwritten slots can contain arbitrary values from an earlier stack use.
+def step (carry : Bool) (lookup : Lookup A K S) (publish : Publish K S) (unused : UInt32) :
     Machine A K S → Machine A K S
   | ([], r, s) => ([], r, s)
   | (.fresh a :: xs, r, s) =>
     match lookup a s with
     | (.inl edge, s') => (if carry then xs else deliver edge xs, edge, s')
-    | (.inr (k, lo, hi), s') => (.fresh lo :: .low k hi 0 :: xs, r, s')
+    | (.inr (k, lo, hi), s') => (.fresh lo :: .low k hi unused :: xs, r, s')
   | (.low k hi slot :: xs, r, s) =>
-    (.fresh hi :: .high k (if carry then r else slot) 0 :: xs, r, s)
+    (.fresh hi :: .high k (if carry then r else slot) unused :: xs, r, s)
   | (.high k lo slot :: xs, r, s) =>
     let (edge, s') := publish k lo (if carry then r else slot) s
     (if carry then xs else deliver edge xs, edge, s')
@@ -64,8 +65,9 @@ inductive Related : Machine A K S → Machine A K S → Prop where
 theorem initial (a : A) (s : S) :
     Related (K := K) ([.fresh a], 0, s) ([.fresh a], 0, s) := .mk (.fresh .nil)
 
-theorem step_related (lookup : Lookup A K S) (publish : Publish K S) (h : Related x y) :
-    Related (step false lookup publish x) (step true lookup publish y) := by
+theorem step_related (lookup : Lookup A K S) (publish : Publish K S)
+    (oldSlot newSlot : UInt32) (h : Related x y) :
+    Related (step false lookup publish oldSlot x) (step true lookup publish newSlot y) := by
   cases h with
   | mk h =>
     cases h with
@@ -89,25 +91,27 @@ theorem observe (h : Related x y) :
     | nil => exact ⟨rfl, rfl⟩
     | fresh h | low h | high h => exact ⟨rfl, congrArg Nat.succ h.depth⟩
 
-def run (carry : Bool) (lookup : Lookup A K S) (publish : Publish K S) :
+def run (carry : Bool) (lookup : Lookup A K S) (publish : Publish K S) (unused : Nat → UInt32) :
     Nat → Machine A K S → Machine A K S
   | 0, m => m
-  | n+1, m => run carry lookup publish n (step carry lookup publish m)
+  | n+1, m => run carry lookup publish unused n (step carry lookup publish (unused n) m)
 
-theorem run_related (lookup : Lookup A K S) (publish : Publish K S) (n : Nat)
-    (h : Related x y) : Related (run false lookup publish n x) (run true lookup publish n y) := by
+theorem run_related (lookup : Lookup A K S) (publish : Publish K S)
+    (oldSlots newSlots : Nat → UInt32) (n : Nat) (h : Related x y) :
+    Related (run false lookup publish oldSlots n x) (run true lookup publish newSlots n y) := by
   induction n generalizing x y with
   | zero => exact h
-  | succ n ih => exact ih (step_related lookup publish h)
+  | succ n ih => exact ih (step_related lookup publish _ _ h)
 
 -- Any finite number of transitions preserves the externally carried value,
 -- the callback state (including its trace), and the exact live stack depth.
-theorem prefix_observations (lookup : Lookup A K S) (publish : Publish K S) (n : Nat)
+theorem prefix_observations (lookup : Lookup A K S) (publish : Publish K S)
+    (oldSlots newSlots : Nat → UInt32) (n : Nat)
     (a : A) (s : S) :
     let start : Machine A K S := ([.fresh a], 0, s)
-    let old := run false lookup publish n start
-    let new := run true lookup publish n start
+    let old := run false lookup publish oldSlots n start
+    let new := run true lookup publish newSlots n start
     old.2 = new.2 ∧ old.1.length = new.1.length :=
-  observe (run_related lookup publish n (initial a s))
+  observe (run_related lookup publish oldSlots newSlots n (initial a s))
 
 end Oak.BddApplyReturn
