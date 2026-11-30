@@ -4,7 +4,10 @@
 // and the quantifier is eliminated from the body's diagram by cofactors,
 // in the Go decider and in the solver written in Oak alike. One theorem
 // over a u8 parameter goes to the exhaustive rung, where the quantifier
-// is the evaluator's enumeration.
+// is the evaluator's enumeration. The last three index an array only
+// where the body's own guard keeps the index in range: the bit level
+// proves that no binder value traps before the quantifier term stands
+// for the quantifier, the body over every value.
 
 // low_byte_exists: every low byte is some u8.
 low_byte_exists: theorem (y: u32) { exists (x: u8) { u32(x) == (y & u32(255)) } }
@@ -24,3 +27,14 @@ complement_pairs: theorem (y: u32) { forall (a: u8) { exists (b: u8) { u32(a) + 
 
 // add_commutes_bounded: commutativity over a bounded partner, enumerated.
 add_commutes_bounded: theorem (y: u8) { forall (x: u8) { x + y == y + x } }
+
+// index_guarded: a read past the array would trap, and the guard keeps
+// every read inside it.
+index_guarded: theorem (a: [4]u32) { forall (i: u8) { i >= u8(4) || (a[u32(i)] | u32(1)) >= a[u32(i)] } }
+
+// pairs_guarded: two binders, both indices under one guard.
+pairs_guarded: theorem (a: [4]u32) { forall (i: u8, j: u8) { !(i < j && j < u8(4)) || (a[u32(i)] | a[u32(j)]) >= a[u32(j)] } }
+
+// first_found: an existential whose reads the guard keeps in range,
+// decided by the first element.
+first_found: theorem (a: [4]u32) { exists (i: u8) { i < u8(4) && a[u32(i)] == a[u32(0)] } }

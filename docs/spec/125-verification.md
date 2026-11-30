@@ -57,9 +57,20 @@ quantifier inside the body is an ordinary `Bool` expression the program
 can evaluate, and an existential over a wider type is stated by the
 function that produces the witness. In the exhaustive rung a quantifier
 uses the interpreter's ordered enumeration. The symbolic rung requires the
-body and its reachable calls to be free of observable writes and possible
-traps before eliminating the binder. If the symbolic rule cannot apply,
-ordered execution can still settle a finite claim within budget. At the
+body and its reachable calls to be free of observable writes, and it
+proves them free of traps before eliminating the binder: the trap
+conditions the body records, each under the body's own guards, are
+closed over the binders by an existential, and the bit level decides
+under the theorem's hypotheses that no assignment of the binders makes
+one hold (`asm/theorem.go` `dischargeQuantifierTraps`; in the lowering
+written in Oak, `driver.oak` `discharge_quantifier_traps` over the
+`LOWER_REACH` problem). So `forall (i: u8) { i >= u8(4) || a[u32(i)] <=
+… }` over a `[4]u32` is decided: its reads are in range wherever they
+run. Where a trap is possible the theorem is open at the bit level,
+whether or not an earlier assignment decides first: a trap the
+enumeration reaches refutes, one past the deciding assignment never
+runs, and telling the two apart is ordered execution's, which can still
+settle a finite claim within budget. At the
 bit level each admitted binder is a fresh
 leaf of the blast and the quantifier is eliminated from the body's
 diagram bit by bit — `forall` the conjunction and `exists` the disjunction
