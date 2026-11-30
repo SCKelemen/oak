@@ -52,6 +52,12 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-division", "zero_quotient", 1, "x=-128 (division by zero)"},
 		{"scalar-division", "zero_remainder", 1, "x=255 (modulo by zero)"},
 		{"scalar-division", "always_traps", 1, "(modulo by zero)"},
+		{"scalar-computed-divisors", "shifted_divisor", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "wrapped_divisor", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "computed_zero", 1, "x=-128 (modulo by zero)"},
+		{"scalar-computed-divisors", "divisor_overflow", 1, "x=31 (arithmetic overflow in u8_trapping_add)"},
+		{"scalar-computed-divisors", "skipped_divisor_trap", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "asserted_divisor", 1, "x=17 (assertion failed)"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {

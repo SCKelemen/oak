@@ -136,12 +136,8 @@ func scalarInduction(subject *synthesisSubject, retained []string, version int) 
 	if err != nil {
 		return nil, err
 	}
-	reconstruct := asm.ScalarSourceCNF
-	if version < 3 {
-		reconstruct = asm.UnsignedScalarSourceCNF
-	}
 	for _, name := range names {
-		cnf, err := reconstruct(fns[name], model.TypeChecker)
+		cnf, err := asm.ScalarInductionCNF(fns[name], model.TypeChecker, version)
 		if errors.Is(err, asm.ErrScalarFragment) {
 			return nil, nil
 		}

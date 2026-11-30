@@ -53,6 +53,15 @@ func UnsignedScalarSourceCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChec
 	return (scalarReader{tc: tc, legacyUnsigned: true}).sourceCNF(fn)
 }
 
+// ScalarInductionCNF reconstructs the source fragment admitted by a protocol
+// evidence version. Expanding it can add obligations to the same protocol.
+func ScalarInductionCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, version int) (CNF, error) {
+	if version < 3 {
+		return UnsignedScalarSourceCNF(fn, tc)
+	}
+	return (scalarReader{tc: tc, literalDivisorsOnly: version < 8}).sourceCNF(fn)
+}
+
 func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
 	source, err := s.read(fn)
 	if err != nil {
@@ -118,12 +127,38 @@ func scalarWiden(x *term, width int) *term {
 }
 
 type scalarReader struct {
-	legacyUnsigned bool
-	tc             *typechecker.TypeChecker
-	locals         map[string]*term
-	widths         map[string]int
-	path           *term    // nil at unconditional entry
-	traps          *[]*term // shared across lexical scopes and both arms
+	legacyUnsigned      bool
+	literalDivisorsOnly bool
+	tc                  *typechecker.TypeChecker
+	locals              map[string]*term
+	widths              map[string]int
+	path                *term    // nil at unconditional entry
+	traps               *[]*term // shared across lexical scopes and both arms
+}
+
+// Blast with no declared inputs and room only for the terminal node.
+// An input or a symbolic bit makes the divisor ineligible. expr has
+// already recorded the traps incurred in computing it on its source path.
+func (s scalarReader) divisor(t *term) (uint64, bool) {
+	if t.kind == termConst {
+		return t.value, true
+	}
+	if s.literalDivisorsOnly || t.kind == termParam {
+		return 0, false
+	}
+	bl := &blaster{bdd: newBDD(1)}
+	word := bl.blast(t)
+	if len(word) != t.width || bl.exceeded() {
+		return 0, false
+	}
+	var value uint64
+	for i, edge := range word {
+		if edge != bddFalse && edge != bddTrue {
+			return 0, false
+		}
+		value |= uint64(edge) << i
+	}
+	return value, true
 }
 
 // A signed negative word widens by complementing at the source width,
@@ -446,18 +481,22 @@ func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 	}
 	width := max(a.width, b.width)
 	if e.Operator == "/" || e.Operator == "%" {
-		if s.legacyUnsigned || w != width || min(a.width, b.width) <= 1 || b.kind != termConst {
+		if s.legacyUnsigned || w != width || min(a.width, b.width) <= 1 {
 			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
 		}
-		if b.value == 0 {
+		divisor, fixed := s.divisor(b)
+		if !fixed {
+			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+		}
+		if divisor == 0 {
 			// The value is unobservable on the path that reaches this trap.
 			s.trapIf(constTerm(1, 1))
 			return constTerm(0, w), nil
 		}
-		if signedScalar(s.typeName(e)) || bits.OnesCount64(b.value) != 1 {
+		if signedScalar(s.typeName(e)) || bits.OnesCount64(divisor) != 1 {
 			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
 		}
-		count := constTerm(uint64(bits.TrailingZeros64(b.value)), w)
+		count := constTerm(uint64(bits.TrailingZeros64(divisor)), w)
 		quotient := &term{kind: termBinary, op: "shr", width: w, left: a, right: count}
 		if e.Operator == "/" {
 			return quotient, nil

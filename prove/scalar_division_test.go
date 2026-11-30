@@ -14,11 +14,11 @@ func TestScalarDivisionAtEveryPowerOfTwo(t *testing.T) {
 		for k := range w {
 			d := uint64(1) << k
 			src := fmt.Sprintf(`split: theorem (x: u%[1]d, q: u%[1]d, r: u%[1]d) {
-  d: u%[1]d = %[2]d
+  d: u%[1]d = u%[1]d(1) << u%[1]d(%[2]d)
   x / d == q && x %% d == r
 }
 main: (): i32 = 0
-`, w, d)
+`, w, k)
 			model := check(t, src)
 			source, err := scalarFormula(model, "split")
 			if err != nil {
@@ -49,6 +49,8 @@ func TestDivisionTranslationRejectsChangedRemainderAndMissingTrap(t *testing.T) 
 four: theorem (x: u8) { x % u8(4) == u8(0) }
 partial: theorem (x: u8) { x != u8(255) || x / u8(0) == x }
 total: theorem (x: u8) { true }
+narrow: theorem (x: u8) { x != u8(17) || x % u16(u8(255) + u8(1)) == u16(x) }
+wide: theorem (x: u8) { x != u8(17) || x % (u16(255) + u16(1)) == u16(x) }
 main: (): i32 = 0
 `)
 	for _, tc := range []struct {
@@ -57,6 +59,7 @@ main: (): i32 = 0
 	}{
 		{"eight", "four", func(x uint64) bool { return x%8 == 4 }},
 		{"partial", "total", func(x uint64) bool { return x == 255 }},
+		{"narrow", "wide", func(x uint64) bool { return x == 17 }},
 	} {
 		wrong, reason, err := CNFFor(model, tc.lowered)
 		if err != nil || reason != "" {
@@ -91,21 +94,33 @@ consistent: theorem (s: SplitState, d: SplitData) {
 main: (): i32 = 0
 `}
 	solve, checker := evidenceTestSolver(t)
-	ev, err := ProduceEvidence(source, "consistent", SynthesisOptions{Cases: 1}, solve)
-	if err != nil || ev.Kind != "induction" || ev.Version != currentEvidenceVersion || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
-		t.Fatal(ev.Kind, ev.Version, len(ev.Obligations), err)
-	}
-	ev.Version = 7
-	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
-		t.Fatal(row, err)
-	}
-	ev.Obligations = ev.Obligations[:3]
-	if _, err := ReplayEvidence(source, "consistent", ev, 1, checker); err == nil {
-		t.Fatal("accepted missing division obligations")
-	}
-	ev.Version = 6
-	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
-		t.Fatal(row, err)
+	for _, tc := range []struct {
+		name, divisor string
+		version       int
+	}{
+		{"literal", "u8(8)", 7},
+		{"computed", "(u8(1) << u8(3))", 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			protocol := source
+			protocol.Text = strings.ReplaceAll(source.Text, "k / u8(8)", "k / "+tc.divisor)
+			ev, err := ProduceEvidence(protocol, "consistent", SynthesisOptions{Cases: 1}, solve)
+			if err != nil || ev.Kind != "induction" || ev.Version != currentEvidenceVersion || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
+				t.Fatal(ev.Kind, ev.Version, len(ev.Obligations), err)
+			}
+			ev.Version = tc.version
+			if row, err := ReplayEvidence(protocol, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
+				t.Fatal(row, err)
+			}
+			ev.Obligations = ev.Obligations[:3]
+			if _, err := ReplayEvidence(protocol, "consistent", ev, 1, checker); err == nil {
+				t.Fatal("accepted missing division obligations")
+			}
+			ev.Version--
+			if row, err := ReplayEvidence(protocol, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
+				t.Fatal(row, err)
+			}
+		})
 	}
 	source.Text = strings.Replace(source.Text, "k / u8(8)", "k / u8(4)", 1)
 	forms, err := inductionFormulas(source, "consistent", nil, currentEvidenceVersion)

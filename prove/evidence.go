@@ -16,7 +16,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-const currentEvidenceVersion = 7
+const currentEvidenceVersion = 8
 
 // Evidence is bound to one theorem in a self-contained checked source file.
 // Verdicts are computed by ReplayEvidence. The producer supplies no status.
