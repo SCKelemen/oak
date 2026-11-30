@@ -6,10 +6,10 @@
 // the review, with #1104: the interpreter built the value leaf by leaf,
 // whatever its type said its size was. `oak prove` held 0.9 GB for the
 // 32 MB of this global, and for a larger one it allocated until it was
-// stopped. The global has two dimensions so that it is the interpreter
-// that reads it: an array of integers in one dimension that nothing writes
-// is a constant table, which the theorem decider reads by value (section
-// 3). The compiled lanes are not held to the bound: the program builds and
+// stopped. The global has two dimensions, so it is no constant table at
+// any length (section 3) and it is the interpreter that reads it;
+// d26-prove-a-would-be-table-over-the-bound is the case in one dimension.
+// The compiled lanes are not held to the bound: the program builds and
 // runs.
 // finding: library-language-requests-2026-11 D26
 // roadmap: A13

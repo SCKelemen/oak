@@ -1,0 +1,24 @@
+// A theorem that reads a global array of integers in one dimension, of
+// more than 2^24 elements, that nothing writes is open with the
+// interpreter's reason, and the theorem beside it is decided. A small
+// array of that shape is a constant table, which the theorem decider
+// reads by value (docs/spec/125-verification.md section 3). At this
+// length it is not built as one, and the interpreter does not build its
+// zero value either (section 4.3). Found after the review, with #1104 and
+// again with #1129: `oak prove` built this global leaf by leaf in the
+// interpreter, at 0.9 GB, and then element by element as a table, at
+// 8.4 GB and thirteen seconds, whatever the theorems read. The compiled
+// lanes are held to neither bound: the program builds and runs.
+// finding: library-language-requests-2026-11 D26
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// prove: open reads
+// prove: decided same
+big: [33554432]u8
+
+reads: theorem (x: u8) { big[0] + x == x }
+
+same: theorem (x: u8) { x + u8(0) == x }
+
+main: (): i32 = i32(big[33554431]) + 42
