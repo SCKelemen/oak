@@ -3,6 +3,7 @@ package token
 import (
 	"sort"
 	"strconv"
+	"strings"
 )
 
 type TokenKind int
@@ -20,6 +21,26 @@ type Token struct {
 	ByteStart       int  // UTF-8 byte offset where token starts
 	ByteEnd         int  // UTF-8 byte offset where token ends (exclusive)
 	Synthetic       bool // true when introduced by normalization rather than source text
+}
+
+// Origin is the package and the source file the token was stamped with,
+// read from SemanticContext: `package#file` (docs/spec/83-modules.md
+// section 7), and `package#file|instance` on the tokens of a
+// specialization, which are the template's with the instance after them.
+// A context without `#` names a package only (the spliced prelude's `std`),
+// and an empty one yields two empty strings, the root package of a
+// single-source build. Every reader of the stamp goes through here: two
+// that took the text after the `#` for the file named a file that does not
+// exist, `<stdlib>/rings.oak|rings__mpsc_upublish_u32`.
+func (t Token) Origin() (pkg, file string) {
+	context := t.SemanticContext
+	if index := strings.IndexByte(context, '|'); index >= 0 {
+		context = context[:index]
+	}
+	if index := strings.IndexByte(context, '#'); index >= 0 {
+		return context[:index], context[index+1:]
+	}
+	return context, ""
 }
 
 const (

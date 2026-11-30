@@ -671,7 +671,10 @@ Closed record types continue to use exact shape matching where exact identity is
 `==` and `!=` on values of a declared record type compare field by field
 in declaration order, each field by its type's own equality
 (`30-adts-patterns.md` §14 lists the admitted types). An anonymous record
-shape has no equality: declare the shape as a struct to compare it. The
+shape has no equality: declare the shape as a struct to compare it. An
+instantiation of a generic record has none either. The
 comparison is refused (`OAK-T0601`) when any field's type has none, rather
-than compared by identity or by bytes; padding never takes part.
+than compared by identity or by bytes; padding never takes part. A float
+field compares as a float does alone (IEEE), so a record that holds a NaN
+differs from every record, its own copy included.
 
