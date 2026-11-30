@@ -103,19 +103,29 @@ private theorem Table.push {l a xs} (t : Table l a xs) (x : UInt32) (hx : key x<
       obtain ⟨y,hy,ey⟩ := t.source _ hv nzero
       exact ⟨y,List.mem_append_left _ hy,ey⟩
 
+/-- Two raw words select the same variable and the two different polarities. -/
+def Complementary (xs : List UInt32) : Prop :=
+  ∃ x∈xs, ∃ y∈xs, x/2=y/2 ∧ x%2≠y%2
+
+theorem Complementary.satisfies {xs} (h : Complementary xs) (a : RupCheck.Assignment) :
+    RupCheck.SatisfiesClause a (xs.map SATModel.literal) := by
+  obtain ⟨x,hx,y,hy,v,b⟩ := h
+  have ke := congrArg UInt32.toNat v
+  have bit : mark x≠mark y := fun eq => b (congrArg (fun w : UInt32 => w%2) (same_word ke eq))
+  rcases opposite ke bit a with ok|ok
+  · exact sat_iff.mpr ⟨x,hx,ok⟩
+  · exact sat_iff.mpr ⟨y,hy,ok⟩
+
 private def Meaning (taut : Bool) (xs raw : List UInt32) : Prop :=
-  if taut then ∀ a, Satisfied a raw else ∀ x, x∈xs ↔ x∈raw
+  if taut then Complementary raw else ∀ x, x∈xs ↔ x∈raw
 
 private theorem Meaning.hit {xs raw x y} (h : Meaning false xs raw) (hy : y∈xs)
-    (v : key y=key x) (bit : mark y≠mark x) : Meaning true xs (raw++[x]) := by
-  intro a
-  obtain hy|hx := opposite v bit a
-  · exact sat_iff.mpr ⟨y,List.mem_append_left _ ((h y).mp ‹y∈xs›),hy⟩
-  · exact sat_iff.mpr ⟨x,by simp,hx⟩
+    (v : key y=key x) (bit : mark y≠mark x) : Meaning true xs (raw++[x]) :=
+  ⟨y,List.mem_append_left _ ((h y).mp hy),x,by simp,UInt32.toNat_inj.mp v,fun eq => bit (by simp only [mark,eq])⟩
 
 private theorem Meaning.more {xs raw x} (h : Meaning true xs raw) : Meaning true xs (raw++[x]) := by
-  intro a; obtain ⟨y,hy,holds⟩ := sat_iff.mp (h a)
-  exact sat_iff.mpr ⟨y,List.mem_append_left _ hy,holds⟩
+  obtain ⟨y,hy,z,hz,both⟩ := h
+  exact ⟨y,List.mem_append_left _ hy,z,List.mem_append_left _ hz,both⟩
 
 private theorem Meaning.repeat {xs raw x} (h : Meaning false xs raw) (present : x∈xs) :
     Meaning false xs (raw++[x]) := by
@@ -247,6 +257,7 @@ structure Normalized (l : SatLayout) (out input : Array UInt32) (at_ n k : UInt3
   satisfies : k≠SAT_NONE → ∀ a, RupCheck.SatisfiesClause a
     ((SATModel.rawClause out l.learnt_at.toNat k.toNat).map SATModel.literal) ↔
     RupCheck.SatisfiesClause a ((SATModel.rawClause input at_.toNat n.toNat).map SATModel.literal)
+  skips : k=SAT_NONE ↔ Complementary (SATModel.rawClause input at_.toNat n.toNat)
   tautology : k=SAT_NONE → ∀ a, RupCheck.SatisfiesClause a ((SATModel.rawClause input at_.toNat n.toNat).map SATModel.literal)
 
 theorem read_normalized {l m out words at_ n k fuel} (p : Layout l m) (clear : SeenClear l m)
@@ -283,11 +294,18 @@ theorem read_normalized {l m out words at_ n k fuel} (p : Layout l m) (clear : S
         change l.learnt_at.toNat+(l.vars.toNat+1)<2^32 at limit
         have := table.bound; intro eq; rw [eq] at len; change xs.length=4294967295 at len; omega
       cases taut <;> simp [scanned,cleaned] at run <;> obtain ⟨rfl,rfl⟩ := run
-      · refine ⟨zero,fun _ => exactWords ▸ table.unique,fun _ => exactWords ▸ meaning,?_,fun bad => (countReal bad).elim⟩
-        intro _ a; rw [exactWords]
-        change Satisfied a xs ↔ Satisfied a (SATModel.rawClause words at_.toNat n.toNat)
-        rw [sat_iff,sat_iff]
-        exact exists_congr (fun x => and_congr_left (fun _ => meaning x))
-      · exact ⟨zero,by simp,by simp,by simp,fun _ => meaning⟩
+      · refine ⟨zero,fun _ => exactWords ▸ table.unique,fun _ => exactWords ▸ meaning,?_,?_,fun bad => (countReal bad).elim⟩
+        · intro _ a; rw [exactWords]
+          change Satisfied a xs ↔ Satisfied a (SATModel.rawClause words at_.toNat n.toNat)
+          rw [sat_iff,sat_iff]
+          exact exists_congr (fun x => and_congr_left (fun _ => meaning x))
+        · refine ⟨fun bad => (countReal bad).elim,?_⟩
+          rintro ⟨x,hx,y,hy,v,b⟩
+          have vx := (table.tracks _ ((meaning x).mpr hx)).2
+          have vy := (table.tracks _ ((meaning y).mpr hy)).2
+          have ke : key x=key y := congrArg UInt32.toNat v
+          rw [ke] at vx
+          exact (b (congrArg (fun w : UInt32 => w%2) (same_word ke (vx.symm.trans vy)))).elim
+      · exact ⟨zero,by simp,by simp,by simp,⟨fun _ => meaning,fun _ => rfl⟩,fun _ => Complementary.satisfies meaning⟩
 
 end Oak.SATPropagation.WatchLoad
