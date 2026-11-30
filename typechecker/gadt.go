@@ -235,19 +235,21 @@ func (tc *TypeChecker) instantiatedVariantPayload(adtName string, variant *objec
 	}
 	// An instance of a generic sum has the payloads its declaration's
 	// syntax gives under its arguments (typechecker/sum_instances.go).
+	// A payload may name a record that was declared after the sum
+	// (forward_records.go): what a reader gets is the record.
 	if payload, concrete := tc.instancePayload(adtName, variant, bindings); concrete {
-		return payload
+		return tc.declaredRecords(payload)
 	}
 	if variants := tc.adtPayloadTypes[adtName]; variants != nil {
 		if checked := variants[variant.Name]; checked != nil {
 			// The sum's own parameters stay in scope: an application the
 			// bindings leave open is still no instance.
-			return tc.withTemplateParameters(sumParameters(tc.sums.templates[adtName]), func() Type {
+			return tc.declaredRecords(tc.withTemplateParameters(sumParameters(tc.sums.templates[adtName]), func() Type {
 				return tc.substituteNamedADTParameters(checked, bindings)
-			})
+			}))
 		}
 	}
-	return tc.instantiateStoredType(variant.Payload, bindings)
+	return tc.declaredRecords(tc.instantiateStoredType(variant.Payload, bindings))
 }
 
 // variantIndexBindings is the first concrete GADT solver. Constructor-result

@@ -725,6 +725,40 @@ For a semantic shape constraint, field access is resolved against the concrete s
 
 The exact borrow rules are specified in `50-borrowing.md`.
 
+## 13a. A field that names a record it does not store
+
+A field's type may name a record without storing one: behind a view, a
+span or a `Buffer`, which hold a pointer to their element, and in a
+function type, which names its operands. The record named this way may be
+declared before the field's record, after it, or be that record:
+
+```oak
+Node: type = struct { value: u8, kids: []Node }
+Step: type = struct { value: u8, next: (Step) -> u8 }
+Ping: type = struct { value: u8, pongs: []Pong }
+Pong: type = struct { value: u8, pings: []Ping }
+```
+
+The name means that record wherever the field is read: `n.kids[0]` is a
+`Node`, with its fields, `n.kids[0].kids` is a view of `Node`, and a
+literal's `kids` takes a view of `Node`. The same holds for an instance of
+a generic record (`20-types.md` §11.2) and for a sum's payload that names
+a record declared after the sum. A record that stores itself, directly or
+through the types it stores, has no finite size and is refused
+(`recursive value type List has infinite size`).
+
+What may be done with a value that holds a view or a span is the borrow
+checker's rule (`50-borrowing.md` §8b, §8c), and it does not depend on what
+the view's elements are: a `Node` cannot cross a call any more than another
+record with a view field can. A record that names itself in a function
+type, or through a typed index (`20-types.md` §11.2), holds no borrow.
+
+Nor does that rule depend on the order of the declarations. A type that
+stores a record holds what the record holds, whichever of the two the
+source declares first: with `Forest: type = struct { trees: []Tree, n: u32
+}` and `Tree: type = Leaf: u8 | Fork: Forest`, a `Tree` holds a view in
+either order.
+
 ## 14. Formal verification targets
 
 Semantic-record proof targets:

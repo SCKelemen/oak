@@ -20,6 +20,19 @@ type borrowTypeInfo struct {
 	// regions is the erased region structure of functions and records
 	// (typechecker/regions.go), read by the borrow checker.
 	regions *regionInfo
+	// declaredRecord resolves a name written before the record it names
+	// was declared (forward_records.go); nil for any other name.
+	declaredRecord func(*ADTType) *RecordType
+}
+
+// forwardRecord is the record a name stands for when the name was written
+// before the record's declaration (forward_records.go): what the record
+// stores, the name stores.
+func (info *borrowTypeInfo) forwardRecord(name *ADTType) *RecordType {
+	if info == nil || info.declaredRecord == nil {
+		return nil
+	}
+	return info.declaredRecord(name)
 }
 
 func (e *TypeEnvironment) borrowMetadata() *borrowTypeInfo {
@@ -181,9 +194,17 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 				}
 				// An unmarked parameter is owned, even when its spelling
 				// shadows a global sum. Ordinary parameter reads need no scan.
-				if info.adts[t.Name] == nil || slices.Contains(context.definition.TypeParams, t.Name) {
+				if slices.Contains(context.definition.TypeParams, t.Name) {
 					return false
 				}
+			}
+			// A record named before its declaration stores what the
+			// record stores.
+			if record := info.forwardRecord(t); record != nil {
+				return visit(record, context)
+			}
+			if context.definition != nil && info.adts[t.Name] == nil {
+				return false
 			}
 		}
 		// Cache the expression before evaluating its arguments. In a DAG the
@@ -361,6 +382,11 @@ func (e *TypeEnvironment) BorrowPaths(typ Type) ([]BorrowPath, bool) {
 				if i := slices.Index(bindings.names, t.Name); i >= 0 && i < len(bindings.arguments) {
 					return visit(bindings.arguments[i], bindings.outer, bindings.expansion)
 				}
+			}
+			// A record named before its declaration carries the record's
+			// borrows.
+			if record := info.forwardRecord(t); record != nil {
+				return visit(record, bindings, expansion)
 			}
 		}
 		name, _, args, nominal := adtInstantiation(typ)

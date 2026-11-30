@@ -270,9 +270,15 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	fieldTypes := make([]string, len(recordLit.FieldOrder))
 	for i, field := range recordLit.FieldOrder {
 		fieldTypes[i] = cg.parseTypeExpression(field.Value)
+		// A function type names its operands in the member's declarator:
+		// one that is defined further down is named ahead of it
+		// (codegen/forward.go).
+		if fn, isFn := field.Value.(*ast.FunctionTypeExpression); isFn {
+			cg.declareFunctionOperands(fn)
+		}
 	}
 
-	cg.write(fmt.Sprintf("typedef struct %s {\n", cName))
+	cg.write(cg.structOpening(cName))
 	for i, field := range recordLit.FieldOrder {
 		// Declared per-field alignment lands on the member declarator
 		// (GNU attribute form, valid in every mode of the recorded C
@@ -296,7 +302,7 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	if spec.Align != 0 {
 		attributes += fmt.Sprintf(" __attribute__((aligned(%d)))", spec.Align)
 	}
-	cg.write(fmt.Sprintf("}%s %s;\n", attributes, cName))
+	cg.write(cg.structClosing(cName, attributes))
 
 	// The proven layout (Oak.RecordLayoutRefinement / Oak.LayoutSpec),
 	// enforced at C compile time: a mismatch makes the array type negative
@@ -322,4 +328,5 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 			typeName, cIdent(placed.Name), cName, cIdent(placed.Name), placed.Offset))
 	}
 	cg.write("\n")
+	cg.defined(cName)
 }
