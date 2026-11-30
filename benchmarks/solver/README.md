@@ -668,17 +668,19 @@ positive parents. If they do not fit, the solver keeps the original clauses.
 
 | Complete proof request | Previous stack (words) | New stack (words) | Median paired CPU change |
 | --- | ---: | ---: | ---: |
-| Alignment minimality | 5,914 | 2,848 | −3.14% |
-| Subtype completeness | 20,314 | 9,390 | +1.54% |
-| Subtype soundness | 19,902 | 9,208 | +0.04% |
-| Subtraction under bounds | 9,659 | 4,668 | +1.57% |
-| Offset under bound | 7,939 | 3,830 | +0.63% |
+| Alignment minimality | 5,914 | 2,848 | +3.24% |
+| Subtype completeness | 20,314 | 9,390 | +0.98% |
+| Subtype soundness | 19,902 | 9,208 | −0.81% |
+| Subtraction under bounds | 9,659 | 4,668 | +0.09% |
+| Offset under bound | 7,939 | 3,830 | +0.15% |
 
 The stack counts measure 32-bit words used within the solver's reserved
-arena. CPU measurements cover 24 balanced pairs of complete requests per
+arena. CPU measurements cover 32 balanced pairs of complete requests per
 proof on an Apple M5 Max. Each timed solver emitted the expected public
-result and identical LRAT bytes. On three short SAT controls the paired
-CPU change ranged from −2.28% to −0.25%.
+result and identical LRAT bytes. Across nine standalone SAT workloads, 16 pairs each,
+CPU changes ranged from −4.18% on planted 3-SAT to +4.15% on the unit chain.
+With direct constant-shift publication also enabled, 48 further pairs per subtype
+proof gave −0.08% on completeness and +0.27% on soundness.
 
 In a separate instrumented baseline build, median SAT search took 22.12 ms
 for subtype completeness and 27.57 ms for soundness. Loading and
