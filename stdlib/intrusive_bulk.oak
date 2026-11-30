@@ -101,7 +101,9 @@ tree_bits: (m: u32): u32 {
 // tree the fold of rb_insert_equal over `order` denotes: the same in-order
 // sequence. Preconditions: tree h is empty; every element of `order` is
 // initialized, unlinked and distinct; keys are non-decreasing along
-// `order` (equal keys stay in the order given).
+// `order` (equal keys stay in the order given). Not checked: the total
+// weight of the run is below 2^32 (the counts are sums modulo 2^32), and
+// no element of `order` is the header h.
 pub rb_build_sorted: (nodes: [*]TreeNode, h: u32, order: []u32): () {
   n: u32 = len(order)
   n != u32(0) ? {

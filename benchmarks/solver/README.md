@@ -806,3 +806,18 @@ entire updated arena in Lean.
 python3 benchmarks/solver/bdd_tick_projection.py /path/to/baseline-bdd.oak \
   prove/solver/bdd.oak --oak /path/to/oak
 ```
+
+## Combined subtype proof performance
+
+The BDD scheduling and signed SAT lookup changes together reduced CPU time
+for complete source-to-verdict requests by 2.46% on subtype completeness
+and 2.89% on soundness. Wall time fell 3.69% and 3.54%. The Apple M5 Max
+comparison used 18 randomized blocks per law, with all six execution orders
+represented equally. All three solvers used the same compiler, source and
+ARM64 worker selection, and returned the expected verdict and certificate
+statistics.
+
+Holding the BDD improvement fixed, adding the signed cache changed whole-request
+CPU by +0.78% on completeness and −0.68% on soundness. This measurement includes
+the BDD work that precedes the SAT solver. [Build identities, three-way comparisons
+and paired timings](combined-subtype-arm64-2026-11-30.json).

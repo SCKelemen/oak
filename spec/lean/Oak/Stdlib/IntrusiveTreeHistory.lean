@@ -1,6 +1,8 @@
 import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeEraseFixup
+import Oak.Stdlib.IntrusiveTreeBuild
+import Oak.Stdlib.IntrusiveTreeBulk
 
 /-!
 # Oak.Stdlib.IntrusiveTreeHistory — every history of inserts and erases is valid
@@ -70,13 +72,25 @@ spells a tree that the package's own validator accepts.
   false on the result. `insert_after_unfit_accepted`: `rb_insert_after`
   with the same finger and hook is accepted (the hint is checked).
 
+- `good_build_sorted`: `rb_build_sorted` (`IntrusiveTreeBuild.lean`) on an
+  empty `Good` tree and a run of distinct hooks in range, none the header,
+  with non-decreasing keys and total weight below `2 ^ 32`, gives a `Good`
+  tree whose in-order sequence is the run. A step of `Reach`, with fuel at
+  least `n + 34`.
+
+- `good_clear_unlink`: `tree_clear_unlink` (`IntrusiveTreeBulk.lean`) on a
+  well-formed tree, with fuel at least twice the size of the hook array,
+  gives the empty `Good` tree, returns the number of elements, leaves
+  every former element unlinked and every other hook but the header
+  untouched. `tree_clear` and `tree_clear_unlink` are steps of `Reach`.
+
 ## What is not proved
 
 Histories whose total weight reaches `2 ^ 32`: the count equations modulo
 `2 ^ 32` that `tree_validate` checks are proved to be kept only through
 the count invariant without overflow. `tree_set_weight` and
 `rb_try_erase` on a hook linked under another header of the same hook
-array, and the bulk operations, are not steps of `Reach`.
+array are not steps of `Reach`.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeHistory
@@ -87,6 +101,8 @@ open Oak.Stdlib.Intrusive.TreeUnique
 open Oak.Stdlib.Intrusive.TreeValidate
 open Oak.Stdlib.Intrusive.TreeErase
 open Oak.Stdlib.Intrusive.TreeEraseFixup
+open Oak.Stdlib.Intrusive.TreeBuild
+open Oak.Stdlib.Intrusive.TreeBulk
 
 /-- The invariant of a tree built by inserts and erases: everything
 `tree_validate` checks, the red-black coloring, and the count invariant
@@ -658,6 +674,89 @@ theorem good_try_erase {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns 
       · exact Or.inr (Or.inr (Or.inr ⟨hi, hih, hpar, hz⟩))
   · exact Or.inl ⟨by omega, rb_try_erase_out_of_bounds ht.size (Or.inr (by omega)) fuel⟩
 
+/-! ## The bulk operations -/
+
+/-- An empty root link spells the empty tree only. -/
+theorem tree_empty {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (he : (rd ns h).left = h) : t = .nil := by
+  cases t with
+  | nil => rfl
+  | node l i r =>
+    have hs := shape_node.mp ht.shape
+    exact absurd (hs.1.symm.trans he) hs.2.1
+
+/-- **`rb_build_sorted` on an empty `Good` tree gives a `Good` tree whose
+in-order sequence is the run.** The run: distinct hooks in range, none the
+header, keys non-decreasing along the run, total weight below `2 ^ 32`.
+The hooks of the run need not be unlinked. The tree is the median-split
+tree `build order 0 n`; keys of hooks other than the header and all
+weights are kept, and hooks outside the run other than the header are
+untouched. Fuel: `n + 34`. -/
+theorem good_build_sorted {ns : Array TreeNode} {h : UInt32} (hg : Good ns h .nil)
+    {order : Array UInt32} (hnd : order.toList.Nodup)
+    (hr : ∀ j ∈ order.toList, j.toNat < ns.size ∧ j ≠ h)
+    (hso : order.toList.Pairwise (fun a b => (rd ns a).key ≤ (rd ns b).key))
+    (hw : wl ns order.toList < 4294967296) (fuel : Nat) (hf : order.size + 34 ≤ fuel) :
+    ∃ ns' t', rb_build_sorted ns h order fuel = some ((), ns') ∧ Good ns' h t' ∧
+      t'.inorder = order.toList ∧ t' = build order 0 order.size ∧
+      (∀ j, j ≠ h → (rd ns' j).key = (rd ns j).key) ∧
+      (∀ j, (rd ns' j).weight = (rd ns j).weight) ∧
+      (∀ j, j ∉ order.toList → j ≠ h → rd ns' j = rd ns j) := by
+  have ht := hg.valid.tree
+  by_cases hne : order.size = 0
+  · have e0 : order.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hne)
+    refine ⟨ns, .nil, ?_, hg, by rw [e0]; rfl, by rw [hne, build_zero], fun _ _ => rfl,
+      fun _ => rfl, fun _ _ _ => rfl⟩
+    unfold rb_build_sorted
+    simp [hne]
+  · obtain ⟨ns', e, ht', hfc, hc, hcol, hbl, hhdr, hk, hwt, hfr⟩ :=
+      rb_build_sorted_spec ht.size ht.header hnd hr hne hw fuel hf
+    have hin : (build order 0 order.size).inorder = order.toList := by
+      rw [inorder_build, run_all]
+    refine ⟨ns', _, e, ⟨valid_of ht' ?_ hfc hc ?_ ?_ ?_, ⟨?_, hbl, hcol⟩, hc⟩, hin, rfl, hk, hwt,
+      hfr⟩
+    · unfold Sorted
+      rw [hin]
+      exact pairwise_key_congr (fun j hj => hk j (hr j hj).2) hso
+    · have hlt := TreeValidate.Tree.length_lt ht'
+      have hs' := ht'.size
+      rw [hin] at hlt
+      rw [hhdr, hin]
+      show (order.size.toUInt32.toUInt64).toNat = order.toList.length
+      rw [UInt32.toNat_toUInt64, Nat.toUInt32, UInt32.toNat_ofNat']
+      simp only [Array.length_toList] at hlt ⊢
+      exact Nat.mod_eq_of_lt (by omega)
+    · rw [hhdr]; exact hg.valid.black
+    · rw [hhdr]; exact hg.valid.count
+    · rw [hhdr]; exact hg.valid.black
+
+/-- **`tree_clear_unlink` gives the empty `Good` tree and unlinks every
+element.** On a well-formed tree, with fuel at least twice the size of the
+hook array: it returns the number of elements; every former element has
+its parent link at itself (the unlinked state `tree_is_linked` tests) and
+its child links at the header, and keeps its key, balance word, count and
+weight; hooks outside the tree other than the header are untouched. -/
+theorem good_clear_unlink {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (fuel : Nat) (hf : 2 * ns.size ≤ fuel) :
+    ∃ ns' cnt, tree_clear_unlink ns h fuel = some (cnt, ns') ∧ Good ns' h .nil ∧
+      cnt.toNat = t.inorder.length ∧
+      (∀ j ∈ t.inorder, rd ns' j = { rd ns j with parent := j, left := h, right := h }) ∧
+      (∀ j, j ∉ t.inorder → j ≠ h → rd ns' j = rd ns j) := by
+  have hlen := TreeValidate.Tree.length_lt ht
+  obtain ⟨ns', cnt, e, hc, hsz, hhdr, hin, hout⟩ := tree_clear_unlink_spec ht fuel (by omega)
+  have ht' : Tree ns' h .nil :=
+    ⟨by rw [hsz]; exact ht.size, by rw [hsz]; exact ht.header,
+      by show (rd ns' h).left = h; rw [hhdr], List.nodup_nil⟩
+  refine ⟨ns', cnt, e, ⟨valid_of ht' List.Pairwise.nil ?_ trivial ?_ ?_ ?_,
+    ⟨?_, trivial, trivial⟩, trivial⟩, hc, hin, hout⟩
+  · unfold FirstCached
+    rw [hhdr]
+    rfl
+  · rw [hhdr]; rfl
+  · rw [hhdr]
+  · rw [hhdr]
+  · rw [hhdr]
+
 /-! ## Histories -/
 
 /-- The hook arrays reached from `tree_init` by the extracted
@@ -730,6 +829,16 @@ inductive Reach (h : UInt32) : Array TreeNode → Prop
       Reach h ns →
       (∀ t, Tree ns h t → z.toNat < ns.size → z ≠ h → (rd ns z).parent ≠ z → z ∈ t.inorder) →
       66 ≤ fuel → rb_try_erase ns h z fuel = some (r, ns') → Reach h ns'
+  | buildSorted {ns ns' : Array TreeNode} {order : Array UInt32} {fuel : Nat} : Reach h ns →
+      (rd ns h).left = h → order.toList.Nodup →
+      (∀ j ∈ order.toList, j.toNat < ns.size ∧ j ≠ h) →
+      order.toList.Pairwise (fun a b => (rd ns a).key ≤ (rd ns b).key) →
+      wl ns order.toList < 4294967296 → order.size + 34 ≤ fuel →
+      rb_build_sorted ns h order fuel = some ((), ns') → Reach h ns'
+  | clear {ns ns' : Array TreeNode} {fuel : Nat} : Reach h ns →
+      tree_clear ns h fuel = some ((), ns') → Reach h ns'
+  | clearUnlink {ns ns' : Array TreeNode} {cnt : UInt32} {fuel : Nat} : Reach h ns →
+      2 * ns.size ≤ fuel → tree_clear_unlink ns h fuel = some (cnt, ns') → Reach h ns'
 
 /-- **Every reached hook array spells a `Good` tree.** -/
 theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t, Good ns h t := by
@@ -827,6 +936,24 @@ theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t,
     · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
       exact ⟨t2, hg2⟩
     · exact absurd (hadm t hg.valid.tree hi hih hpar) hz
+  | buildSorted _ hemp hnd hrg hso hw hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    have e0 := tree_empty hg.valid.tree hemp
+    rw [e0] at hg
+    obtain ⟨ns2, t2, e2, hg2, _⟩ := good_build_sorted hg hnd hrg hso hw _ hf
+    rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+    exact ⟨t2, hg2⟩
+  | clear _ e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, e2, hg2⟩ := good_init hg.valid.tree.size hg.valid.tree.header 0
+    have e3 : some ((), _) = some ((), ns2) := e.symm.trans e2
+    rw [(Prod.mk.inj (Option.some.inj e3)).2]
+    exact ⟨.nil, hg2⟩
+  | clearUnlink _ hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, cnt2, e2, hg2, _⟩ := good_clear_unlink hg.valid.tree _ hf
+    rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+    exact ⟨.nil, hg2⟩
 
 /-- **Histories stay valid and balanced.** The hook array after any
 sequence of the extracted inserts and erases from `tree_init` spells a
@@ -922,5 +1049,37 @@ argument. The walk that lowers the counts climbs from header 3, whose
 parent link is itself, and never meets header 0. -/
 theorem try_erase_foreign_stuck :
     (twoTreesStart.bind fun a => rb_try_erase a 0 2 66) = none := by decide
+
+/-! ## The unchecked preconditions of `rb_build_sorted` are needed -/
+
+/-- A header and two initialized hooks of weight `2 ^ 31`. -/
+def heavyNodes : Array TreeNode := #[
+  { key := 0, parent := 0, left := 0, right := 0, meta_ := 0, count := 0, weight := 0 },
+  { key := 1, parent := 1, left := 1, right := 1, meta_ := 0, count := 2147483648,
+    weight := 2147483648 },
+  { key := 2, parent := 2, left := 2, right := 2, meta_ := 0, count := 2147483648,
+    weight := 2147483648 }]
+
+/-- `tree_init`, `rb_build_sorted` on `order`, then the verdict of
+`rb_validate`, the hook `tree_select` gives for position 0, and the count
+stored at the root. -/
+def buildRun (order : Array UInt32) : Option (Bool × UInt32 × UInt32) := do
+  let (_, a) ← tree_init heavyNodes 0 8
+  let (_, a) ← rb_build_sorted a 0 order 40
+  let (b, a) ← rb_validate a 0 20
+  let (sel, a) ← tree_select a 0 0 20
+  pure (b, sel, (a.getD (a.getD 0 default).left.toNat default).count)
+
+/-- Total weight `2 ^ 32`: the validator accepts the result (its count
+equations are modulo `2 ^ 32`), the root's count is 0, and `tree_select`
+finds no element at position 0. The weight bound is the caller's. -/
+theorem build_overflow_accepted : buildRun #[1, 2] = some (true, NIL, 0) := by decide
+
+/-- The header in the run: the validator rejects the result. -/
+theorem build_header_rejected : (buildRun #[0]).map (·.1) = some false := by decide
+
+/-- A hook twice in the run: the call does not return within fuel 40,
+which suffices for every admissible run of two hooks. -/
+theorem build_duplicate_stuck : buildRun #[1, 1] = none := by decide
 
 end Oak.Stdlib.Intrusive.TreeHistory

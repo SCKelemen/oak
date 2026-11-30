@@ -3,11 +3,17 @@
 package buildcache
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"syscall"
 )
+
+// isNotDir reports whether err indicates a path component is not a directory.
+func isNotDir(err error) bool {
+	return errors.Is(err, syscall.ENOTDIR)
+}
 
 // checkPrivate reads the owner and the permission bits. Access control
 // lists are not consulted.

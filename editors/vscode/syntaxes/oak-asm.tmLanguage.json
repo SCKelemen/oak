@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Oak Assembly",
+  "scopeName": "source.oak-asm",
+  "patterns": [
+    { "name": "comment.line.double-slash.oak-asm", "match": "//.*$" },
+    { "name": "keyword.other.oak-asm", "match": "\\b(arch|unit|fn|data|rodata|align|requires|clobbers|arm64|rv64|ret|bl|b|cbz|cbnz|tbz|tbnz)\\b" },
+    { "name": "entity.name.label.oak-asm", "match": "^\\s*[A-Za-z_][A-Za-z0-9_]*:" },
+    { "name": "variable.other.register.oak-asm", "match": "\\b([xwvqd][0-9]{1,2}|sp|lr|xzr|wzr|fp|ra|gp|tp|zero|[ast][0-9]{1,2}|a[0-7]|s[0-9]|s1[01]|t[0-6]|v[0-9]{1,2})\\b" },
+    { "name": "constant.numeric.hex.oak-asm", "match": "#?-?0[xX][0-9a-fA-F_]+\\b" },
+    { "name": "constant.numeric.integer.oak-asm", "match": "#?-?[0-9]+\\b" }
+  ]
+}

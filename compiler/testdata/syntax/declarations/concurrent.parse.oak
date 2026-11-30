@@ -1,0 +1,12 @@
+cell: [1]u32
+
+bump: (c: [*]u32): () {
+  c[0] = c[0] + u32(1)
+}
+
+Bumps: concurrent {
+  setup { cell[0] = u32(0) }
+  thread { bump(span(&cell)) }
+  thread { bump(span(&cell)) }
+  check { cell[0] <= u32(2) }
+}

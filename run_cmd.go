@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
@@ -114,51 +116,127 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 2
 	}
-	comp, err := pkgargs.Compilation(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak run: %v\n", err)
-		return 1
+	var work string
+	var binary string
+	var releaseWork func()
+	createWork := func() error {
+		if work != "" {
+			return nil
+		}
+		dir, err := os.MkdirTemp("", "oak-run-")
+		if err != nil {
+			return err
+		}
+		work = dir
+		releaseWork = childproc.Scratch(work)
+		binary = filepath.Join(work, "program")
+		return nil
 	}
-	notes := newBuildReports(stderr)
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink)
-	if o.native {
-		comp = comp.WithNativeBodies()
+	defer func() {
+		if releaseWork != nil {
+			releaseWork()
+		}
+	}()
+
+	// Front-end build cache fast path: when eligible and verified, skip the
+	// compiler front end and C compiler and run the cached executable directly.
+	var feState frontendLookupState
+	feHit := false
+	if !o.native && !(reports && tgt.OS == target.OSDarwin) {
+		spec := frontendBuildSpec{
+			input:        dir,
+			target:       tgt,
+			cpu:          effectiveCPU(o.cpu),
+			optLevel:     cOptLevel,
+			debug:        reports,
+			lines:        reports,
+			sanitize:     o.sanitize,
+			profile:      o.profile,
+			entry:        "",
+			asmMode:      asmMode,
+			objectOutput: false,
+		}
+		hit, state, ok := lookupFrontendBuild(spec)
+		feState = state
+		if ok {
+			if err := createWork(); err != nil {
+				fmt.Fprintf(stderr, "oak run: %v\n", err)
+				return 1
+			}
+			delivered, deliverErr := deliverCachedArtifact(hit.binary, binary, hit.drvObject)
+			if deliverErr != nil {
+				fmt.Fprintf(stderr, "oak run: %v\n", deliverErr)
+				return 1
+			}
+			if delivered {
+				frontendCacheHits.Add(1)
+				if hit.stderr != "" {
+					_, _ = io.WriteString(stderr, hit.stderr)
+				}
+				feHit = true
+			}
+		}
 	}
-	if reports {
-		comp = comp.WithDebugInfo()
+	if !feHit {
+		frontendCompiles.Add(1)
+		comp, err := pkgargs.Compilation(dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak run: %v\n", err)
+			return 1
+		}
+		var diagBuf bytes.Buffer
+		diagStderr := io.MultiWriter(stderr, &diagBuf)
+		notes := newBuildReports(diagStderr)
+		comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink)
+		if o.native {
+			comp = comp.WithNativeBodies()
+		}
+		if reports {
+			comp = comp.WithDebugInfo()
+		}
+		if o.sanitize.Has(toolchain.Elision) {
+			comp = comp.WithElisionAudit()
+		}
+		comp = comp.WithEntryReachable() // oak run builds an executable
+		code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		if err := createWork(); err != nil {
+			fmt.Fprintf(stderr, "oak run: %v\n", err)
+			return 1
+		}
+		buildInputs, err := comp.BuildInputs()
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		var feManifest *buildcache.FrontendManifest
+		if feState.eligible {
+			defaultOut := defaultOutputName(dir, tgt, buildInputs.RootPackage, buildInputs.RootModule)
+			if prepared, ok := prepareFrontendManifest(feState, buildInputs, defaultOut); ok {
+				feManifest = prepared
+			}
+		}
+		drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: o.cpu}, nil, nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak run: %v\n", err)
+			return 1
+		}
+		_, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, code, object, buildInputs.Links, binary)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak run: %v\n", err)
+			return 1
+		}
+		// What the build has to say comes before the program's own output.
+		notes.flush()
+		if feManifest != nil && exeKey != "" {
+			feManifest.ExeKey = exeKey
+			feManifest.Stderr = diagBuf.String()
+			_ = buildcache.StoreFrontend(*feManifest)
+		}
 	}
-	if o.sanitize.Has(toolchain.Elision) {
-		comp = comp.WithElisionAudit()
-	}
-	comp = comp.WithEntryReachable() // oak run builds an executable
-	code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
-	work, err := os.MkdirTemp("", "oak-run-")
-	if err != nil {
-		fmt.Fprintf(stderr, "oak run: %v\n", err)
-		return 1
-	}
-	defer childproc.Scratch(work)()
-	binary := filepath.Join(work, "program")
-	inputs, err := comp.LinkInputs()
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
-	drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: o.cpu}, nil, nil)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak run: %v\n", err)
-		return 1
-	}
-	if _, err := compileC(stdout, stderr, tgt, drv, code, object, inputs, binary); err != nil {
-		fmt.Fprintf(stderr, "oak run: %v\n", err)
-		return 1
-	}
-	// What the build has to say comes before the program's own output.
-	notes.flush()
 	var program *exec.Cmd
 	if emulator == nil {
 		program = exec.Command(binary, programArgs...)
