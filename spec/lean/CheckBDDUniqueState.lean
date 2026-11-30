@@ -1,4 +1,4 @@
-import Oak.BDDUniqueState
+import Oak.BDDUnique
 import Lean
 
 open Oak.CNFEmission Oak.BDDUnique
@@ -47,8 +47,13 @@ example : ¬ State l a2 (store l b2 (.slot 4) (entry l b2 4 ^^^ 0x80000000)) := 
   exact (by decide +kernel : ¬ entry l (store l b2 (.slot 4) (entry l b2 4 ^^^ 0x80000000)) 4 =
       packed l.umask (nodeHash l a2 (entry l a2 4-1)) (entry l a2 4-1)) wrong
 
+-- A collision at the occupied home slot needs another probe and a final
+-- loop step. Both implementations report fuel exhaustion at the same point.
+example : Reference.mk l a1 6 3 2 2 = none ∧ mk l b1 6 3 2 2 = none ∧
+    Reference.mk l a1 6 3 2 3 = some (4,a2) ∧ mk l b1 6 3 2 3 = some (4,b2) := by decide +kernel
+
 run_cmd do
-  for name in [``geometry, ``State.initial, ``State.zeroTable, ``State.countEq, ``State.empty,
+  for name in [``intern, ``geometry, ``State.initial, ``State.zeroTable, ``State.countEq, ``State.empty,
       ``State.occupied, ``State.insert, ``State.exhaust] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
