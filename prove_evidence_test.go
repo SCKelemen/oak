@@ -31,6 +31,46 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-conversions", "signed_boundary", 1, "x=-128"},
 		{"scalar-conversions", "signed_add", 1, "x=127"},
 		{"scalar-conversions", "unsigned_roundtrip", 0, "checked scalar proof"},
+		{"scalar-saturation", "clamp_signed", 0, "checked scalar proof"},
+		{"scalar-saturation", "clamp_unsigned", 0, "checked scalar proof"},
+		{"scalar-saturation", "sat_is_trunc", 1, "x=-129"},
+		{"scalar-overflow", "guarded_increment", 0, "checked scalar proof"},
+		{"scalar-overflow", "unguarded_increment", 1, "x=18446744073709551615 (arithmetic overflow in u64_trapping_add)"},
+		{"scalar-overflow", "decrement_min", 1, "x=-128 (arithmetic overflow in i8_trapping_sub)"},
+		{"scalar-overflow", "subtract_negative", 1, "x=127"},
+		{"scalar-product", "wide_double", 0, "checked scalar proof"},
+		{"scalar-product", "mixed_width", 0, "checked scalar proof"},
+		{"scalar-product", "wrapped_before_widen", 1, "x=64"},
+		{"scalar-product", "guarded_double", 0, "checked scalar proof"},
+		{"scalar-product", "negate_min", 1, "x=-128 (arithmetic overflow in i8_trapping_mul)"},
+		{"scalar-product", "saturate_min", 1, "x=-128"},
+		{"scalar-product", "unsigned_boundary", 1, "x=128 (arithmetic overflow in u8_trapping_mul)"},
+		{"scalar-division", "split_high", 0, "checked scalar proof"},
+		{"scalar-division", "wider_divisor", 0, "checked scalar proof"},
+		{"scalar-division", "wrap_before_div", 1, "x=255"},
+		{"scalar-division", "skip_zero", 0, "checked scalar proof"},
+		{"scalar-division", "zero_quotient", 1, "x=-128 (division by zero)"},
+		{"scalar-division", "zero_remainder", 1, "x=255 (modulo by zero)"},
+		{"scalar-division", "always_traps", 1, "(modulo by zero)"},
+		{"scalar-computed-divisors", "shifted_divisor", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "wrapped_divisor", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "computed_zero", 1, "x=-128 (modulo by zero)"},
+		{"scalar-computed-divisors", "divisor_overflow", 1, "x=31 (arithmetic overflow in u8_trapping_add)"},
+		{"scalar-computed-divisors", "skipped_divisor_trap", 0, "checked scalar proof"},
+		{"scalar-computed-divisors", "asserted_divisor", 1, "x=17 (assertion failed)"},
+		{"scalar-signed-division", "rounds_to_zero", 0, "checked scalar proof"},
+		{"scalar-signed-division", "negative_remainder", 1, "x=-7"},
+		{"scalar-signed-division", "negative_quotient", 1, "x=-7"},
+		{"scalar-signed-division", "wrapping_quotient", 0, "checked scalar proof"},
+		{"scalar-signed-division", "wider_signed_divisor", 0, "checked scalar proof"},
+		{"scalar-signed-division", "divide_before_widen", 1, "x=-128"},
+		{"scalar-signed-division", "minimum_divisor", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "small_quotient", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "bounded_remainder", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "thirds", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "strict_thirds", 1, "x=255"},
+		{"unsigned-byte-division", "quotient_trap", 1, "d=0 (division by zero)"},
+		{"unsigned-byte-division", "remainder_trap", 1, "d=255 (modulo by zero)"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,6 +103,23 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 				t.Fatal("accepted altered obligation")
 			}
 		})
+	}
+}
+
+func TestSelfSolverSignedDivision(t *testing.T) {
+	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", "prove/testdata/scalar-signed-division.oak")
+	if code != 1 || !strings.Contains(out, "4 decided, 3 refuted") || !strings.Contains(out, "Go ladder agrees on 7 of 7") ||
+		!strings.Contains(out, "negative_remainder: counterexample x=-7") || !strings.Contains(out, "divide_before_widen: counterexample x=-128") {
+		t.Fatal(code, out)
+	}
+}
+
+func TestSelfSolverUnsignedByteDivision(t *testing.T) {
+	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", "prove/testdata/unsigned-byte-division.oak")
+	if code != 1 || !strings.Contains(out, "3 decided, 3 refuted") || !strings.Contains(out, "Go ladder agrees on 6 of 6") ||
+		!strings.Contains(out, "strict_thirds: counterexample x=255") || !strings.Contains(out, "quotient_trap: the body traps at d=0") ||
+		!strings.Contains(out, "remainder_trap: the body traps at d=255") {
+		t.Fatal(code, out)
 	}
 }
 

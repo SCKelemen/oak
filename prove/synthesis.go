@@ -318,18 +318,32 @@ func parseSynthesisPredicate(text string) (ast.Expression, error) {
 	return stmt.Expression, nil
 }
 
-func scalarConversionName(name string) bool {
+func scalarConversionName(name string, version int) bool {
 	target, op, source, ok := typechecker.ConversionParts(name)
-	if !ok || !decidableFieldTypes[target] || !decidableFieldTypes[source] {
+	if version < 3 || !ok || !decidableFieldTypes[target] || !decidableFieldTypes[source] {
 		return false
 	}
 	src, dst := typechecker.PrimitiveBits(source), typechecker.PrimitiveBits(target)
 	sameSign := source[0] == target[0]
-	return (op == "trunc" && sameSign && dst < src) || (op == "bits" && !sameSign && dst == src)
+	if op == "bits" {
+		return !sameSign && dst == src
+	}
+	return sameSign && dst < src && (op == "trunc" || version >= 4 && op == "saturating")
+}
+
+func scalarArithmeticMode(name string, version int) string {
+	prim, mode, op, ok := typechecker.ArithmeticParts(name)
+	if !ok || version < 5 || (mode != "saturating" && mode != "trapping") {
+		return ""
+	}
+	if op == "add" || op == "sub" || (op == "mul" && version >= 6 && typechecker.PrimitiveBits(prim) <= 32) {
+		return mode
+	}
+	return ""
 }
 
 // This whitelist is deliberately syntactic. Type checking still decides the
-// predicate's types. Calls only admit built-in integer casts.
+// predicate's types. Calls admit the supported integer casts and arithmetic forms.
 func synthesisPredicate(expr ast.Expression, state, data string, fields map[string]string) bool {
 	valid := func(e ast.Expression) bool { return synthesisPredicate(e, state, data, fields) }
 	switch e := expr.(type) {
@@ -352,7 +366,10 @@ func synthesisPredicate(expr ast.Expression, state, data string, fields map[stri
 		}
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
-		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value)) && valid(e.Arguments[0])
+		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(name.Value, currentEvidenceVersion) != "" {
+			return valid(e.Arguments[0]) && valid(e.Arguments[1])
+		}
+		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value, currentEvidenceVersion)) && valid(e.Arguments[0])
 	case *ast.BlockExpression:
 		if e.Block != nil && e.Block.Order == "" && e.Block.DeferredFrom == 0 && len(e.Block.Statements) == 1 {
 			stmt, ok := e.Block.Statements[0].(*ast.ExpressionStatement)

@@ -14,10 +14,14 @@ passes `heap_validate` after every push, after an erase by handle and
 after a decrease-key, and then pops its remaining keys in non-decreasing
 order; `heap_build` yields a valid heap that pops the same keys.
 
-Not proved: heap order, pop-returns-minimum and multiset preservation for
-every heap; every-member-in-its-bucket, lookup correctness and rehash
-preservation for every hash set. Their evidence is the differential tests
-`TestE2EStdlibIntrusiveHeapTrace` and `TestE2EStdlibIntrusiveHashTrace`.
+Proved elsewhere, for every input: the heap invariant, pop-returns-minimum,
+multiset preservation, `heap_validate` and `heap_build` in
+`IntrusiveHeap.lean`, `IntrusiveHeapValidate.lean`,
+`IntrusiveHeapBuild.lean` and `IntrusiveHeapSafe.lean`; the hash set
+invariant, lookup, insert and erase over one bucket array in
+`IntrusiveHashSet.lean`. Not proved: `hash_validate` and the incremental
+rehash, whose evidence is the differential test
+`TestE2EStdlibIntrusiveHashTrace`.
 -/
 
 namespace Oak.Stdlib.Intrusive

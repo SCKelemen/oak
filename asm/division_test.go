@@ -5,6 +5,29 @@ import (
 	"testing"
 )
 
+func TestUnsignedByteDivisionEveryNonzeroDivisor(t *testing.T) {
+	x, d := paramTerm("x", 8), paramTerm("d", 8)
+	for _, circuit := range []struct {
+		name  string
+		build func(*term, *term, bool) *term
+	}{{"source", scalarByteDivision}, {"lowered", unsignedByteDivision}} {
+		quot, rem := circuit.build(x, d, false), circuit.build(x, d, true)
+		ev := newTermEvaluator(quot, rem)
+		env := map[string]uint64{}
+		for x := range uint64(256) {
+			env["x"] = x
+			for d := uint64(1); d < 256; d++ {
+				env["d"] = d
+				ev.begin()
+				q, r := ev.eval(quot, env), ev.eval(rem, env)
+				if q != x/d || r != x%d {
+					t.Fatalf("%s: %d / %d gave (%d,%d), want (%d,%d)", circuit.name, x, d, q, r, x/d, x%d)
+				}
+			}
+		}
+	}
+}
+
 // Integer division and remainder as uninterpreted operations of the
 // operands (docs/spec/94-assembler.md §8, thirty-first increment): the
 // quotient is one function on both sides, the remainder a - (a / b) * b —

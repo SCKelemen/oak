@@ -254,7 +254,7 @@ class RequiredBackendTests(unittest.TestCase):
             "native-object": {"TestNativeBitwiseObjectLean"},
             "native-image": {"TestNativeBitwiseImageLean"},
             "strict-entry": {"TestRV64StrictEntryBitwiseCompilerMatchesLean", "TestRV64StrictEntryToolchainSelection"},
-            "cross-compiler": {"TestE2EInferredValueNativeRV64UnderQEMU", "TestE2EDispatchSelectsSVEUnderQEMU", "TestE2EFreestandingPartialLink", "TestE2ENativeConstantTablesExecutable", "TestRingsCrossTargets", "TestCrossDispatchProbeLinuxRISCV64"},
+            "cross-compiler": {"TestE2EInferredValueNativeRV64UnderQEMU", "TestE2EDispatchSelectsSVEUnderQEMU", "TestE2EFreestandingPartialLink", "TestE2ENativeConstantTablesExecutable", "TestRingsCrossTargets", "TestCrossDispatchProbeLinuxRISCV64", "TestCrossStackProbesLinuxTargets"},
             "cross-testrunner": {"TestForeignTargetRunsUnderEmulator", "TestTargetFlagBuildsWithoutRunning"},
             "lean-compiler": {"TestLeanFloatBitsAgreeWithHost", "TestE2ELeanFunctionArguments", "TestE2ELeanReduceLanesFunctionArgument", "TestE2ELeanNestedAssignment"},
             "lean-cli": {"TestBuildLeanNamespace"},
@@ -274,7 +274,7 @@ class RequiredBackendTests(unittest.TestCase):
                               'TestStatefulCopyConcreteLayoutAndNativeCall/rv64'},
             "strict-entry": {"TestRV64StrictEntryBitwiseCompilerMatchesLean/" + child
                              for child in ("interfaces", "pins", "audit")},
-            "cross-compiler": {"TestE2ENativeConstantTablesExecutable/freestanding/riscv64", "TestE2ENativeConstantTablesExecutable/freestanding/arm64", "TestRingsCrossTargets/linux/riscv64", "TestRingsCrossTargets/linux/arm64"},
+            "cross-compiler": {"TestE2ENativeConstantTablesExecutable/freestanding/riscv64", "TestE2ENativeConstantTablesExecutable/freestanding/arm64", "TestRingsCrossTargets/linux/riscv64", "TestRingsCrossTargets/linux/arm64", "TestCrossStackProbesLinuxTargets/linux/riscv64", "TestCrossStackProbesLinuxTargets/linux/arm64", "TestCrossStackProbesLinuxTargets/linux/amd64"},
             "lean-compiler": {"TestE2ELeanFunctionArguments/Lean", "TestE2ELeanReduceLanesFunctionArgument/Lean", "TestE2ELeanNestedAssignment/Lean"},
             "lean-cli": {"TestBuildLeanNamespace/LeanImports"},
             "sail-source": {"TestScalarADDPPinnedSailContract/vector_reduce_add_sisd_decode", "TestScalarADDPPinnedSailContract/vector_reduce_add_sisd", "TestScalarADDPPinnedSailContract/Reduce", "TestScalarADDPPinnedSailContract/aset_V"},

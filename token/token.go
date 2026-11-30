@@ -6,21 +6,56 @@ import (
 	"strings"
 )
 
-type TokenKind int
+// TokenKind is the kind of a token. It is 32 bits wide so that it shares
+// one word of a Token with Synthetic (see Token).
+type TokenKind int32
 
+// Token is one token of the source, or of syntax a compiler pass built.
+//
+// Every syntax node holds a token by value, most of them several, so the
+// size of a Token is paid for by every node of every program: it is 96
+// bytes, and TestTokenSize holds it there. A field more pushes a node into
+// the next allocation class (an identifier of 112 bytes is allocated as
+// 128), which measured as 6% of the peak memory of a compile. TokenKind
+// and Synthetic therefore share the word after SemanticContext, and
+// Generated takes the word they leave. A new field has to find its room
+// the same way.
 type Token struct {
 	// Distinguishes imported/specialized syntax at identical source positions.
 	// Lowering copies it with the token; it never changes diagnostic locations.
 	SemanticContext string `json:",omitempty"`
 	TokenKind       TokenKind
-	Literal         string
-	Line            int  // 1-based line number
-	Column          int  // 1-based UTF-16 column (VS Code/LSP compatible + 1)
-	EndLine         int  // 1-based line immediately after the token
-	EndColumn       int  // 1-based UTF-16 column immediately after the token
-	ByteStart       int  // UTF-8 byte offset where token starts
-	ByteEnd         int  // UTF-8 byte offset where token ends (exclusive)
 	Synthetic       bool // true when introduced by normalization rather than source text
+	Literal         string
+	Line            int // 1-based line number
+	Column          int // 1-based UTF-16 column (VS Code/LSP compatible + 1)
+	EndLine         int // 1-based line immediately after the token
+	EndColumn       int // 1-based UTF-16 column immediately after the token
+	ByteStart       int // UTF-8 byte offset where token starts
+	ByteEnd         int // UTF-8 byte offset where token ends (exclusive)
+	// Generated is set on the tokens of syntax the compiler generated for a
+	// clause of the program: a derived body, a codec, the machine of a
+	// protocol, the tables of a literal set. Such a token has no place of
+	// its own in a source file, so a diagnostic about it is reported at the
+	// clause and says what was generated (docs/spec/15-diagnostics.md
+	// section 10). Nothing else reads it: scoping and the records keyed by
+	// position use SemanticContext, Line and Column as before.
+	Generated *Generated `json:"-"`
+}
+
+// Generated says what a piece of compiler-generated syntax is, for the
+// reader of a diagnostic about it, and where the reader is sent.
+type Generated struct {
+	// What names the code as the program asked for it: "derive.hash of S",
+	// "the JSON reader of Inner", "protocol Utf8".
+	What string
+	// Package and File, with Line, Column, EndLine and EndColumn (1-based,
+	// as a token's), are the clause that asked for the code. A Line of 0
+	// with a File means that the generated syntax is the text of that
+	// file, one the reader can open, whose tokens keep their own lines; a
+	// Line of 0 without a File means that there is no clause to name.
+	Package, File                    string
+	Line, Column, EndLine, EndColumn int
 }
 
 // Origin is the package and the source file the token was stamped with,

@@ -5,10 +5,13 @@
 // AArch64, where the vectors lower to NEON (benchmarks/stdlib/RESULTS.md);
 // `uuid.uuid_format` stays the definition, and this package is tested to
 // produce the same bytes. Prefer `uuid.uuid_format` unless formatting is a
-// measured cost: its laws are proved on the extraction, and this package is
-// outside the extraction (the vector library is not in its subset), so the
-// evidence here is the differential test and the property test only. On a
-// target whose vectors lower to loops it is correct but need not be faster.
+// measured cost: its laws are proved on the extraction. Here only the
+// per-value kernel `chunk` is extracted and proved to compute the text
+// `uuid.uuid_format` writes (spec/lean/Oak/Stdlib/UuidSimdLaws.lean); the
+// loop stores through `simd.store_u8x16`, which is outside the extracted
+// subset, so the evidence for `uuidsimd_format` as a whole is the
+// differential test and the property test. On a target whose vectors lower
+// to loops it is correct but need not be faster.
 //
 // Parsing has no vector form: a version built from the same vocabulary
 // measured within 15% of `uuid.uuid_parse` and was not kept.

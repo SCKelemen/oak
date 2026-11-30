@@ -1,0 +1,33 @@
+shifted_divisor: theorem (x: u64) {
+  one: u64 = u8(1)
+  d: u64 = one << u64(63)
+  x / d == x >> u64(63) && x % d == (x & u64(9223372036854775807))
+}
+
+wrapped_divisor: theorem (x: u16) {
+  d: u16 = u8(255) + u8(9)
+  x / d == x >> u16(3) && x % d == (x & u16(7))
+}
+
+computed_zero: theorem (x: i8) {
+  x != i8(-128) || x % (i8(127) + i8(-127)) == x
+}
+
+divisor_overflow: theorem (x: u8) {
+  x != u8(31) || x / u8_trapping_add(255, 3) == x >> u8(1)
+}
+
+skipped_divisor_trap: theorem (x: u8) {
+  d: u8 = true ? (u8(16) / u8(2)) | u8_trapping_add(255, 3)
+  x % d == (x & u8(7))
+}
+
+asserted_divisor: theorem (x: u8) {
+  d: u8 = true ? {
+    assert(x != u8(17))
+    u8(4) + u8(4)
+  } | u8(8)
+  x % d == (x & u8(7))
+}
+
+main: (): i32 = 0

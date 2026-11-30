@@ -1054,8 +1054,9 @@ The scheduled-operation proof compares the complete extracted `scheduled_binary`
 and `bdd_apply` functions. It assumes four initial frame words before the
 sixteen scheduler words, with the scheduler area in bounds and no index
 wraparound. It preserves the result, arena, cancellation latch, polling
-cadence and read count for every runtime fuel value. A completed iteration
-and its empty-stack exit require two units of extraction recursion capacity.
+cadence and read count for every runtime fuel value. With the batched inner
+loop, a completed terminal iteration and its empty-stack exit require three
+units of Lean extraction recursion capacity.
 A pending frame or nonterminal request has fallback equivalence at every
 extraction fuel. The compiled checks run all 768 operator/operand pairs on
 two-variable Boolean functions under seven schedules, including a real
@@ -1064,3 +1065,159 @@ cancellation bitmap on file descriptor 3.
 ```sh
 python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak /path/to/oak --native
 ```
+
+### Batching binary BDD transitions
+
+After the first successful scheduler tick, `bdd_apply` can process frames up to
+the remaining fuel or the next bitmap read. A short operation charges only
+the transitions it used. Lean checks the production tick, window and final
+charge with the three scheduler cells projected onto independent words. The
+first tick must clear the latch. Every prefix inside the window preserves
+the scalar pause flag, latch, poll count, cadence and remaining fuel, for
+arbitrary incoming counters and an arbitrary bitmap signal at each step.
+Applying the result to the arena assumes the live frames, nodes and caches
+are within their assigned areas. The finite executable comparison checks all
+arena words at every pause.
+
+Run the scheduler proof and compiled comparison with the project's Lean
+toolchain on PATH. The optional baseline points at the previous scalar
+`bdd.oak` and checks that every frame transition is identical. The ARM64
+run uses Oak's emitter for `bdd_apply` and `mk`.
+
+```sh
+python3 benchmarks/solver/bdd_apply_batch_check.py prove/solver --oak /path/to/oak --native
+```
+
+On an Apple M5 Max, balanced pairs of complete source-to-verdict requests
+gave these median changes for batching alone. Each comparison kept the
+compiler and the native worker selection fixed.
+
+| ARM64 configuration | Pairs per law | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C-backed Oak solver | 20 | −4.66% | −5.90% | −5.13% | −6.16% |
+| Oak-native `bdd_apply` and `mk` | 16 | −1.09% | −1.40% | −4.66% | −5.40% |
+| Those two plus ten Oak-native SAT and certificate workers | 24 | −1.94% | −1.36% | −4.62% | −5.45% |
+
+With twelve native workers, median CPU changed by −0.46% for alignment,
+−0.14% for offset and +0.92% for subtraction. The emitted `bdd_apply`
+grew from 479 to 590 instructions and its frame from 352 to 384 bytes.
+The compiler still classifies the complete `bdd_apply` and `mk` machine
+bodies as trusted. Both captured clause formulas and both certificate
+streams matched the baseline byte for byte. Go replay checked 12,773 and
+13,713 LRAT steps and rejected each truncated certificate.
+[Binary identities, paired samples and certificate replay](bdd-apply-batches-arm64-2026-11-30.json).
+
+## Integrated ARM64 solver after the stream changes
+
+On solver revision `060b2745`, the stream decoder had removed `lrat_words_at`.
+The original list of eleven workers now emits ten. Selecting both `bdd_apply`
+and `mk` emits twelve. Each comparison here holds that placement fixed and
+changes both the solver's BDD source and the compiler's aggregate handling.
+
+| Full source-to-verdict measurement | Subtype completeness | Subtype soundness |
+| --- | ---: | ---: |
+| 10 Oak-native workers, median paired CPU | −3.74% | −4.33% |
+| 12 Oak-native workers, median paired CPU | −6.64% | −8.62% |
+| 12 Oak-native workers, median paired elapsed | −7.23% | −11.76% |
+| 12 Oak-native workers, median paired retired instructions | −7.86% | −9.63% |
+
+The experiment ran five laws across 24 four-build rounds on an Apple M5 Max.
+Every execution order appeared once per law. All 480 source-to-verdict runs
+matched their reference. An untimed hosted solver captured each version’s
+five exact formulas and proof records. Go independently replayed all ten
+records, and each pair was byte-identical. The alignment, offset, and subtraction controls
+used 0.42–1.55% less CPU on the ten-worker build and 0.91–1.63% less on the
+twelve-worker build. The short alignment control took 5.83% more elapsed
+time on the ten-worker build on this shared machine.
+
+With both changes present, the twelve-worker build still used 18.86% more
+CPU for completeness and 22.54% more for soundness than the ten-worker
+build. The corresponding gaps before these changes were 23.25% and 28.19%.
+[Compiler and solver identities, worker placement, confidence intervals and all samples](bdd-native-integration-arm64-2026-11-30.json).
+
+A second comparison uses the exact solver trees from the `38cfc732` merge and
+its first parent `9b1187e9`, with the merged compiler on both sides. This
+isolates the solver source change after the constant-lowering and Lean-projection
+changes landed. Across 16 balanced pairs per law, CPU fell 3.31% and 4.66%
+for completeness and soundness with the C-backed build. With twelve native
+workers CPU fell 5.41% and 5.68%, and retired instructions fell 6.44% and
+7.87%. All four binaries matched both public verdicts, produced the expected
+proof records on the serialized requests, and passed the ten Boolean
+truth-table settings. Constants, lattice laws and the Lean projection file
+also matched on the merged twelve-worker binary. The same
+[measurement file](bdd-native-integration-arm64-2026-11-30.json) includes
+the source manifests, compiler digest, actual placements and sample pairs.
+
+
+## Scalar witness graph on ARM64
+
+The concrete witness pass evaluates as many as 580 assignments before the
+BDD and certificate stages. Sharing repeated scalar rows for later inputs
+reduced the completeness witness graph from 32,875 to 6,939 terms and the
+soundness graph from 11,267 to 2,561. Six paired hosted process-clock runs
+put median witness time at 81.0 → 22.4 ms and 26.3 → 7.8 ms respectively.
+
+| Full source request, median paired change | Completeness | Soundness |
+| --- | ---: | ---: |
+| Hosted CPU | −5.671% | −2.981% |
+| Hosted retired instructions | −17.538% | −11.221% |
+| Twelve native workers, CPU | −4.929% | −2.94% |
+| Twelve native workers, retired instructions | −14.561% | −9.239% |
+
+The original graph handles the first assignment. Across 48 hosted pairs,
+first-assignment refutation and trap CPU rose 1.55% and 1.93%, with retired
+instructions within 0.02% of the baseline. A 3,076-term source with every
+row distinct cost 1.18% more CPU and 0.62% more instructions. A later
+refutation saved 1.63% CPU. Each public row, trap and witness matched. The
+Go checker replayed the unchanged 12,773- and 13,713-step LRAT records
+against the exact original ordered formulas. The measurement record contains
+the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
+build commands, source and binary hashes, phase samples and oracle details.
+[ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
+
+## Witness checking, BDD batching and ARM64 span stores
+
+The baseline and candidate both execute twelve Oak-native solver workers on
+an Apple M5 Max. The candidate deduplicates scalar witness terms after checking
+the first assignment, batches BDD stack transitions between scheduling boundaries,
+and lets checked span stores use an existing source register. Each timing covers
+one full Oak source-to-verdict request, including witness checking and certificate
+generation. The compiler runs before timing.
+
+| Full Oak request | Median paired CPU | Median paired elapsed | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −5.94% | −7.96% | −20.03% |
+| Subtype soundness | −4.38% | −4.88% | −15.54% |
+| Alignment | +2.22% | +1.37% | −0.57% |
+| Offset | −0.16% | −0.77% | −2.42% |
+| Subtraction | −0.89% | −1.73% | −1.59% |
+
+Each subtype proof used less CPU in all 20 pairs. The 95% sign intervals
+for the median CPU change were −7.86% to −4.98% for completeness and
+−5.41% to −3.18% for soundness. The three smaller workloads' CPU intervals
+included zero. Both subtype proofs produced byte-identical clause formulas
+and LRAT records. The candidate matched the public Go-cross-checked shell's
+output, exit status, and Lean projection bytes on all 22 specification files.
+
+A separate 16-pair comparison kept all source and the ten SAT and certificate
+workers fixed and changed how the two BDD functions were compiled. Using
+Oak-native `bdd_apply` and `mk` increased CPU by 25.77% for completeness
+and 31.09% for soundness. The native `bdd_apply` occupied 575 instructions
+and a 384-byte frame. The C-backed function occupied 454 instructions and
+a 192-byte frame. The machine verifier still marks both full native BDD
+workers as trusted.
+
+After the division-lowering changes at `8ed9c788`, twelve further pairs
+against the original baseline used 3.59% and 3.88% less CPU for completeness
+and soundness, respectively. Both subtype node counts, exact proof records
+and machine-verifier verdicts matched the initial integrated build.
+[Solver binaries, worker selection, paired samples and correctness checks](witness-bdd-span-stores-arm64-2026-12-01.json).
+
+Two standalone programs also exercised the emitter. In 128 paired runs, the
+indexed-store workload used 3.16% less median CPU (95% sign interval 2.01–5.70%
+less). Each process checked 4,096 words and both canaries after 6,291,456
+stores. Instruction count was essentially flat. The standard-library slice-fill
+program had identical native objects and both entry paths matched the independent
+C and Go checksum. The final compiler produced the same linked code for both
+programs as the compiler used for the timings.
+[Standalone program samples and code identities](../native/results/span-store-runtime-arm64-2026-11-30.json).

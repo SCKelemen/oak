@@ -1,0 +1,10 @@
+Divider: protocol = {
+  data { q: i8 }
+  init { q: i8(0) }
+  initial Run
+  divide(k: u8): Run -> Run when i8_bits_u8(k) / i8(-2) < i8(0) then {
+    data.q = i8_bits_u8(k) / i8(-2)
+  }
+}
+nonpositive: theorem (s: DividerState, d: DividerData) { d.q <= i8(0) }
+main: (): i32 = 0

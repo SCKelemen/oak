@@ -466,12 +466,80 @@ register receiving the observed value, `ldadd*`/`swp*`/`ldset*`/`ldclr*`/
 `ldeor*` and their `st*` forms the read-modify-write, and `stxr`/`stlxr`
 the store with the status register zero — the exclusive store succeeds in
 the sequential model, so the retry branch is decided and the loop runs
-once (`clrex` is a no-op). The ordering stays the checker's concern and
-the memory-model chapters' (§7, 69); the verifier compares values, so a
+once (`clrex` is a no-op). What an ordering *means* stays the
+memory-model chapters' (§7, 69). That the instruction's ordering form is
+**at least the table's** is the verifier's, since only the verifier holds
+both the instruction and the Oak operation (the seam checker sees the
+unit and its signature, not the body's orders): under the sequential
+model alone a plain `ldr` would be "equal" to `atomic_load_acquire`, so
+the form is held separately (`asm/ordering.go`).
+
+| Strength | Loads | Stores |
+| --- | --- | --- |
+| 0 | `ldr`, `ldxr`, an LSE form without `a` | `str`, `stxr`, an LSE form without `l` |
+| 1 | `ldapr` (the RCpc acquire load) | `stlr`, `stlxr`, an LSE form with `l` |
+| 2 | `ldar`, `ldaxr`, an LSE form with `a` | |
+
+An Oak load asks 0 when relaxed, 1 when it acquires (`acquire`,
+`acq_rel`), 2 when `seq_cst`; an Oak store asks 1 when it releases
+(`release`, `acq_rel`, `seq_cst`). A read-modify-write asks both at its
+order; a compare-exchange asks the load of the stronger of its two orders
+and the store of its success order. These are the table's rows read as
+minimums: `ldapr` is accepted for an acquire load (it is what clang emits
+on LRCPC cores) and not for a sequentially consistent one.
+
+The two sides' accesses do not pair one to one by instruction (the
+exclusive loop is two instructions for one operation; a load forwarded
+from a register is none), so the comparison pairs them by cell and order,
+path by path. Where the machine body's paths are separate — no loop; a
+verdict decided with its paths merged at a join is executed once more with
+every path run to its end — each machine access of a path takes, in order,
+the next Oak access of its kind (load or store) at the same cell, and must
+be at least as strong as that access asks. An Oak access left unpaired on
+a path must either not run there (its condition is refuted under the
+path's: the store of a compare-exchange on the path where the comparison
+failed) or ask no more than every machine access of its kind to its span
+provides on that path. A machine access that pairs with nothing is held to
+the strongest order asked of its span. So a body that reads one span
+relaxed and then acquiring, `ldr` then `ldar`, is proven, and the same two
+instructions the other way round are not.
+
+Where the paths are not separate (a loop on either side), or the pairing
+fails, the comparison is by span: **every machine load of a span's cells
+must be at least as strong as the strongest load any Oak operation asks of
+that span, and every store likewise.** Either way, whichever operation an
+access implements, the access is strong enough for it. A weaker access is
+never proven. It is a **mismatch** when it is definite — the span is a
+span of `Atomic[T]` cells, so every Oak access of it is an atomic
+operation, and every machine access of that kind is weaker than every
+Oak one asks: a plain `ldr` for `atomic_load_acquire`, `ldapr` for
+`atomic_load_seq_cst`, `str` for `atomic_store_release`, `ldxr`/`stxr`
+or a bare `ldadd`/`swp`/`cas` for an acquire-release operation.
+Otherwise the body is **trusted**: a weak access beside a strong one of
+the same kind on the same span is not proven and not called a bug.
+An access with no instruction —
+a load forwarded from the stored register — is judged by none. On the
+rv64 lane the A extension's bits are read the same way (`.aq` 1, `.aqrl`
+2 for a load; `.rl` for a store), but this chapter has no rv64 table, so
+a weak access there is trusted, never a mismatch, and a plain `lw`/`sw`
+for an ordered operation (RISC-V pairs those with fences the verifier
+does not read) is trusted. An atomic fence is a system effect
+(`94-assembler.md` §8, "System effects"): its `dmb` is proven in place
+when it is a top-level statement of a unit body, and a fence anywhere
+else is compared against a barrier only through a real call to the
+function that holds it.
+
+Before this rule every row's weaker form was proven: of the table, the
+verifier enforced no row's ordering (only the values), and the seam
+checker none (`asm/check.go` `atomicAccess` holds the access to a guarded
+writable element, not to an order).
+
+The verifier compares values under the sequential model, so a
 function of atomics is proven in its result and its span memory as any
 span writer is (`asm/atomics_test.go`: the LSE and exclusive-loop
 spellings of a compare-exchange, fetch-add and exchange; a wrong stored
-value refuted), and the prelude's compare-exchange helper is
+value refuted; `asm/ordering_test.go`: every row of the table at its
+form, stronger, and weaker), and the prelude's compare-exchange helper is
 translation-validated on both arm64 spellings
 (`codegen/translation_validation_test.go`). Not modeled: the minimum and
 maximum atomics, pair forms, and cells inside record elements; local

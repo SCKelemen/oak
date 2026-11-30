@@ -161,6 +161,25 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Floating point beyond `f32`/`f64` arithmetic and the two float vectors": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_floats_test.go", "compiler/e2e_float_simd_test.go"},
 	},
+	// The four rows below entered STABILITY.md with the specification index
+	// (5358599ff). None of them is a program a build runs, so none can name
+	// a hosted execution witness; each names the tests that drive the tool.
+	"CLI (`oak build`, `run`, `test`, `vet`, `prove`, `fmt`, `mod`, caches, exit codes)": {
+		Lane: sourceSurfaceTooling, Files: []string{"docs_cli_test.go", "app_test.go", "build_cache_cli_test.go"},
+		Reason: "the command line is a tool surface; the strongest observation is the commands run as processes, with their exit statuses, their output and their caches, and the manual held to the registered commands",
+	},
+	"`import(testing)` testing library, assertions, and generator/simulation hooks": {
+		Lane: sourceSurfaceTooling, Files: []string{"testrunner/runner_test.go", "testrunner/engine_test.go", "compiler/e2e_testing_samplers_test.go", "compiler/e2e_testing_simulation_test.go"},
+		Reason: "the testing prelude is observed through `oak test`; the strongest observation is the runner building and running a package's tests and reporting their outcomes, rather than an ordinary compiled program",
+	},
+	"`oak lsp` language server and editor support (`editors/vscode`)": {
+		Lane: sourceSurfaceTooling, Files: []string{"lsp/server/server_test.go", "lsp/server/lifecycle_test.go", "lsp/server/multifile_diagnostics_test.go"},
+		Reason: "a language server is observed through its protocol; the strongest observation is the requests it answers and the diagnostics it publishes over its pipes. The editor extension itself has no test in this tree",
+	},
+	"Data model and emitted C dialect (LP64/ILP32 targets, C99/C11)": {
+		Lane: sourceSurfaceStatic, Files: []string{"c_dialect_cli_test.go", "compiler/e2e_cross_test.go", "compiler/e2e_layout_test.go"},
+		Reason: "the contract is the widths a target gives the machine-sized integers and the dialect the generated C is compiled as; the ILP32 half cannot run on a host, so the strongest observation is the arguments a build passes and the layouts and objects each target produces",
+	},
 }
 
 func splitStabilityRow(line string) []string {

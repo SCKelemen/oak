@@ -31,4 +31,13 @@ pub bench_dedup: (items: [*]u32): u32 = sort.sort_dedup(items)
 same_group_of_eight: (a: u32, b: u32): Bool = (a >> u32(3)) == (b >> u32(3))
 pub bench_dedup_groups: (items: [*]u32): u32 = sort.sort_dedup_by(items, same_group_of_eight)
 
+record_order: (a: u32, b: u32): Ordering {
+  left: u32 = a >> u32(22)
+  right: u32 = b >> u32(22)
+  left < right ? .Less | (left == right ? .Equal | .Greater)
+}
+pub bench_stable_scratch_len: (n: u32): u32 = sort.sort_stable_scratch_len(n)
+pub bench_stable: (items: [*]u32, scratch: [*]u32): u32 =
+  sort.sort_stable_by(items, scratch, record_order) ? | .Ok(n) => n | .Err(_) => u32(0)
+
 main: (): i32 = 0
