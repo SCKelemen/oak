@@ -215,6 +215,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0202` | `compiler.CodeEntryPointSignature` | `main` takes parameters or type parameters, or binds a C symbol instead of having an Oak body. | `90-backend.md` §3a |
 | `OAK-C0203` | `compiler.CodeEntryPointResult` | The result of `main` is not a type the entry code returns as the exit status. | `90-backend.md` §3a |
 | `OAK-C0301` | `compiler.CodeMatchShapeNotLowered` | A match arm binds a name under a nested variant pattern, which the code generator does not lower yet. | `90-backend.md` §5a |
+| `OAK-C0302` | `reserved` | Taken by pull request #1081 (`sam/inferred-string-binding`): a `()` binding that the C lane does not lower. | `90-backend.md` |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
@@ -244,7 +245,7 @@ cases is a small tree with one of these defects.
 | `OAK-F0114` | `typechecker.CodeTargetConstant` | A `c.const` that is not the initializer of a top-level binding of a `c.*` scalar type, or whose identifier or header is malformed. | `92-ffi.md` §2.11.1 |
 | `OAK-F0115` | `typechecker.CodeMessageSend` | A `c.msg_send` whose bracket is not a boundary function type, that stands outside an `unsafe` block, or that is not the callee of a call. | `92-ffi.md` §2.12.1 |
 | `OAK-F0116` | `typechecker.CodeExternCustody` | An extern binding moves a `Buffer` without the shape of a custody transition. | `92-ffi.md` §2.8.5 |
-| `OAK-F0117` | `reserved` | Taken by the branch `sam/extern-prototypes`: an extern binding that cannot be called correctly. | `92-ffi.md` |
+| `OAK-F0117` | `typechecker.CodeExternVariadic` | An extern binding of a variadic C function that no call can make correctly: its parameters are not exactly the function's fixed ones, or the function needs a variable argument on every call. | `92-ffi.md` §2.3 |
 | `OAK-I0000` | `diagnostic.CodeInternalGeneric` | Fallback of the family: an invariant failure that a phase detects and reports as a diagnostic. | §13 |
 | `OAK-I0001` | `diagnostic.CodeInternalPanic` | A compiler panic, reported at a command boundary. | §13.1 |
 | `OAK-K0101` | `compiler.CodeKernelSubset` | A kernel, or a function it reaches, is outside the kernel subset. | `56-kernels.md` §2 |
@@ -291,7 +292,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |
 | `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
-| `OAK-R0305` | `reserved` | Taken by the branch `sam/c-compiler-leaks`: a record that the C lane cannot lay out. | `40-records.md` |
+| `OAK-R0305` | `reserved` | Taken by pull request #1084 (`sam/c-compiler-leaks`): a record that the C lane cannot lay out. | `40-records.md` |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -316,7 +317,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0605` | `typechecker.CodeAssertOperands` | The operands of `assert_eq` or `assert_ne` are not two values of one fixed-width integer, float or `Bool` type. | `85-discipline.md` §5 |
 | `OAK-T0701` | `typechecker.CodeGuardWrap` | Unsigned arithmetic inside an ordering comparison wraps before the guard sees it; information, never a rejection. | `85-discipline.md` §6a |
 | `OAK-T0801` | `typechecker.CodeCallableInitializer` | Storage that holds a function value has no initializer; there is no callable zero value. | `60-effects-allocation.md` §10a |
-| `OAK-T0901` | `reserved` | Taken by pull request #1053 (`sam/value-types`): a type without a runtime representation is written as the type of a value. | `20-types.md` |
+| `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
