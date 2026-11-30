@@ -421,6 +421,7 @@ import Oak.BddApplyReturn
 import Oak.BDDUnique
 import Oak.BDDUniqueInit
 import Oak.BDDUniqueARM64Key
+import Oak.BDDUniqueARM64Probe
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
