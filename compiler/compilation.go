@@ -747,6 +747,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// The names the program spells are read before a checker puts the
 		// symbol of an instance into the tree.
 		comp.names.written = writtenNames(tree.Root)
+		comp.names.generated = generatedNames(tree.Root)
 		newTypeChecker := func() *typechecker.TypeChecker {
 			tc := typechecker.NewWithPlatformSizes(object.NewEnvironment(), comp.options.IntSize, comp.options.PtrSize)
 			comp.names.observe(tc)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/SCKelemen/oak/packageapi"
 )
@@ -72,6 +73,48 @@ type Manifest struct {
 	// Frameworks lists the macOS frameworks this module links (`framework
 	// <Name>`), in declaration order; other hosts ignore them with a note.
 	Frameworks []string
+	// Lines says where each directive stands, so that a diagnostic about
+	// one names its line of oak.mod (docs/spec/15-diagnostics.md section
+	// 10). The key is the directive as written, single-spaced, and also
+	// its word with its first argument: `require example.com/lib`.
+	Lines map[string]DirectiveLine
+}
+
+// DirectiveLine is the place of one directive in a manifest: its line
+// (1-based) and the columns of its text on that line (1-based UTF-16
+// columns, the end exclusive, as a token's are).
+type DirectiveLine struct {
+	Line, Column, EndColumn int
+}
+
+// Directive finds the line of a directive by its word and its arguments:
+// Directive("replace", path), Directive("steady", pkg, function). The
+// first directive that matches is the one.
+func (m Manifest) Directive(word string, arguments ...string) (DirectiveLine, bool) {
+	at, found := m.Lines[strings.Join(append([]string{word}, arguments...), " ")]
+	return at, found
+}
+
+// noteDirective records where a directive stands.
+func (m *Manifest) noteDirective(fields []string, raw string, line int) {
+	if len(fields) < 2 {
+		return
+	}
+	text := strings.TrimSpace(stripComment(raw))
+	indent := strings.Index(raw, text)
+	if indent < 0 {
+		indent = 0
+	}
+	column := len(utf16.Encode([]rune(raw[:indent]))) + 1
+	at := DirectiveLine{Line: line, Column: column, EndColumn: column + len(utf16.Encode([]rune(text)))}
+	if m.Lines == nil {
+		m.Lines = map[string]DirectiveLine{}
+	}
+	for _, key := range []string{fields[0] + " " + fields[1], strings.Join(fields, " ")} {
+		if _, taken := m.Lines[key]; !taken {
+			m.Lines[key] = at
+		}
+	}
 }
 
 // AdmissibleAssumptions are the diagnostic codes an `admit` directive may
@@ -125,6 +168,7 @@ func ParseManifest(text string) (Manifest, error) {
 		}
 		fields := strings.Fields(line)
 		lineNumber := number + 1
+		manifest.noteDirective(fields, raw, lineNumber)
 		switch fields[0] {
 		case "module":
 			if len(fields) != 2 {

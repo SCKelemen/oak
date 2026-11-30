@@ -47,6 +47,10 @@ type diagnosticNames struct {
 	// checkers are the type checkers of the check, each with the symbols
 	// it chose.
 	checkers []*typechecker.TypeChecker
+	// generated are the functions of generated syntax that only the
+	// compiler can name, each with what it was generated for
+	// (compiler/generated.go).
+	generated map[string]string
 }
 
 // libraryFilePrefix begins the name of a standard library file in a
@@ -157,6 +161,12 @@ func (names instanceNames) empty() bool {
 // without a table (docs/spec/20-types.md section 11.2).
 func (n *diagnosticNames) instanceNames() instanceNames {
 	names := instanceNames{}
+	for name, what := range n.generated {
+		if names.symbols == nil {
+			names.symbols = map[string]string{}
+		}
+		names.symbols[name] = what
+	}
 	for _, tc := range n.checkers {
 		for symbol, application := range tc.InstanceSymbols() {
 			if n.written[symbol] || symbol == application {

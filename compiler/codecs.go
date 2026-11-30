@@ -104,6 +104,7 @@ func lowerDerivedCodecs(program *ast.Program) ([]CodecLayout, error) {
 			return nil, fmt.Errorf("codec: requires a concrete named type and the Json or Binary format")
 		}
 		operation := name
+		d.request = call
 		if format.Value == "Binary" {
 			// The fixed-layout codec (docs/spec/71-codecs.md section 22):
 			// one generator builds both directions.
@@ -183,6 +184,15 @@ type codecDeriver struct {
 	generated       map[string]bool
 	active          map[string]bool
 	output          []ast.Statement
+	// request is the codec call being lowered: what a reader or a writer
+	// is generated for (compiler/generated.go).
+	request ast.Node
+}
+
+// synth is the builder of one generated codec function for the call that
+// is being lowered.
+func (d *codecDeriver) synth(name, what, typ string) *synth {
+	return newSynth("codec:"+name, generatedFor(d.request, "%s of %s", what, typ))
 }
 
 type codecField struct {
@@ -372,7 +382,7 @@ func (d *codecDeriver) derive(typ string) error {
 		}
 	}
 	sizeName, uncheckedName, writeName, encodeName := codecName("encoded_size", typ), codecName("write_unchecked", typ), codecName("write", typ), codecName("encode", typ)
-	size := newSynth("codec:" + sizeName)
+	size := d.synth(sizeName, "the JSON writer", typ)
 	// The unchecked writer (docs/spec/71-codecs.md section 4a) writes a
 	// value the caller has already measured into storage the caller has
 	// already checked, and returns the byte count. It measures nothing and
@@ -380,7 +390,7 @@ func (d *codecDeriver) derive(typ string) error {
 	// entry, instead of one per field at every nesting level. Every store
 	// it makes is still a bounds-checked Oak store, so a caller that broke
 	// the contract traps rather than writes out of range.
-	write := newSynth("codec:" + uncheckedName)
+	write := d.synth(uncheckedName, "the JSON writer", typ)
 	var sizeBody, writeBody []ast.Statement
 	primitive := codecPrimitive(typ)
 	switch {
@@ -424,7 +434,7 @@ func (d *codecDeriver) derive(typ string) error {
 	// storage that fits. This retains fail-closed behavior for generated
 	// helpers exposed by the bootstrap's flat namespace; callers need no
 	// unsafe preflight capability, and the output is unchanged on failure.
-	checked := newSynth("codec:" + writeName)
+	checked := d.synth(writeName, "the JSON writer", typ)
 	writeFn := checked.fn(writeName,
 		[]*ast.FunctionParameter{checked.param("value", checked.id(typ)), checked.param("dst", checked.span(checked.id("u8"))), checked.param("offset", checked.id("u32"))},
 		jsonResult(checked),
@@ -436,7 +446,7 @@ func (d *codecDeriver) derive(typ string) error {
 				checked.not(checked.call("bytes_range_fits", checked.call("len", checked.id("dst")), checked.id("offset"), checked.call("json_result_value", checked.id("measured")))),
 				checked.block(checked.expr(errVariant(checked, "DestinationTooSmall"))),
 				checked.block(checked.expr(checked.variant("Ok", checked.call(uncheckedName, checked.id("value"), checked.id("dst"), checked.id("offset")))))))))
-	encode := newSynth("codec:" + encodeName)
+	encode := d.synth(encodeName, "the JSON writer", typ)
 	encodeFn := encode.fn(encodeName,
 		[]*ast.FunctionParameter{encode.param("value", encode.id(typ)), encode.param("dst", encode.span(encode.id("u8")))},
 		jsonResult(encode),

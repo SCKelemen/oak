@@ -20,6 +20,7 @@ import (
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/discipline"
+	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -150,6 +151,11 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 		}
 		var independence *metal.IndependenceError
 		if errors.As(err, &independence) {
+			// The checker names the access that breaks the rule: that is
+			// the place (docs/spec/15-diagnostics.md section 10).
+			if independence.Node != nil && diagnostic.NodeToRange(independence.Node) != (lsp.Range{}) {
+				node = independence.Node
+			}
 			report(CodeKernelIndependence, node, "kernel: %v; a launch runs positions in any order, so every span access must be at the grid position or within its proven tile (docs/spec/56-kernels.md section 6)", err)
 		} else {
 			report(CodeKernelSubset, node, "%v", err)
