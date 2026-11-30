@@ -383,9 +383,11 @@ new terminal miss. Nor is the compiler behind a launcher. On macOS
 `/usr/bin/cc` starts the compiler of the active developer directory, and the
 key holds the launcher's own content: a change of that directory that no
 variable makes (`xcode-select --switch`, an update of the tools) is not
-seen, and what the earlier compiler built is served until `oak clean
---cache`. A compiler replaced at its own path is seen, since its content is
-what the key holds.
+seen by `oak build`, `oak run` and `oak install`, which serve what the
+earlier compiler built until `oak clean --cache`. `oak test` sees it where
+the compiler's `--version` report changes: it asks for that report on every
+run, and its key holds the answer. A compiler replaced at its own path is
+seen, since its content is what the key holds.
 
 ### 3.2 The proof caches
 
