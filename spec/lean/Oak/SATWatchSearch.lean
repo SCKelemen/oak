@@ -24,8 +24,7 @@ def literal (l : SatLayout) (mem : Array UInt32) (start j : UInt32) : UInt32 :=
 
 def available (l : SatLayout) (mem : Array UInt32) (start j : UInt32) : Bool :=
   let lit := literal l mem start j
-  let value := mem.getD (l.assign_at + (lit >>> (1 : UInt32))).toNat 0
-  value == 0 || value == 1 + (lit &&& 1)
+  decide (mem.getD (l.literal_state_at + lit).toNat 0 < (2 : UInt32))
 
 /-- Swap the selected literal into the watched slot and move the watch-list node. -/
 def relocate (l : SatLayout) (mem : Array UInt32) (falsified prev node next k start j : UInt32) :
@@ -54,7 +53,7 @@ private theorem step (l : SatLayout) (a : Array UInt32) (f p node next k start n
       else sat_propagate.loop3 l a f p node next false k start n (r - 1) (advance n j) fuel := by
   unfold available relocate literal advance
   simp only [sat_propagate.loop3, positive, decide_true, Bool.not_false, Bool.and_self,
-    if_true, sat_lit_true, Option.pure_def]
+    if_true, Option.pure_def]
   split
   all_goals split <;> simp_all
   all_goals split <;> simp_all
