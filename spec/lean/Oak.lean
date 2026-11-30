@@ -190,6 +190,7 @@ import Oak.Stdlib.CrdtDotsMutatorRefinement
 import Oak.Stdlib.CrdtDotsAssignRefinement
 import Oak.Stdlib.CrdtWrapperRefinement
 import Oak.Stdlib.CrdtMapCounterRefinement
+import Oak.Stdlib.CrdtSeqRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement

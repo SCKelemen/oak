@@ -418,7 +418,13 @@ which needs a stability frontier over a known membership that the caller
 would have to supply. `Full` is back-pressure.
 
 **Tested, model-checked, proved.** The state lattice is proved as a model
-(section 9). The order — that an element stays between its neighbors, and
+(section 9). Over the extracted code, `seq_valid` is proved to decide the
+state's invariant and `seq_len` and `seq_read` to return the document
+that the traversal above defines, given an index that describes the nodes
+(section 9, item 4), and `seq_delete` and `seq_apply_delete` to keep the
+state and the index well formed and to remove exactly their element, so
+that deletes converge; that `seq_index`, `seq_insert` and
+`seq_apply_insert` produce such an index is tested, not proved. The order — that an element stays between its neighbors, and
 non-interleaving — is tested against an independent model and
 model-checked on bounded instances (sections 9 and 10); it is **not
 proved** here. The paper proves it on paper; no mechanized proof of
@@ -1022,6 +1028,75 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`layout_canonical`, by `Sorted.ext`). Over the extraction: a failed
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
+4. **The sequence's validity check, reads and deletes, over the
+   extraction**
+   (`CrdtSeqRefinement.lean`), for every input with span lengths below
+   `2^32`. The invariant of the state is `SeqValid`: the clauses of
+   `seq_valid` (section 6.1), and `seq_valid` decides it
+   (`seq_valid_spec`; `seq_find_spec` for its binary search, which is
+   sound on any array and complete on a sorted one). The document order
+   is defined from the nodes alone (`order`: the traversal from the root,
+   left children with their subtrees in id order, the node, right
+   children the same way) and the abstract value is the values of its
+   nodes that are not deleted (`doc`). Under `IndexReads` — the index is
+   long enough and records the node count, the nodes are a tree under the
+   root, order slot `q` names the `q`-th node of `order` with its deleted
+   bit, and word 1 is the length of `doc` — `seq_len` returns the length
+   of `doc` (`seq_len_spec`) and `seq_read` writes `doc` to the front of
+   `out`, leaves the rest and returns that length (`seq_read_spec`), or
+   answers `Full` with `out` untouched when `out` is shorter
+   (`seq_read_full`). Kernel-checked instances: on four nodes with a
+   left child, concurrent right siblings and a deletion, `order` is the
+   order `seq_index` writes (`sample_index`); a forged cycle of two nodes
+   passes `seq_valid` and is refused by `seq_index`, so `SeqValid` does
+   not make the nodes a tree (`seq_valid_cycle`); and the read functions
+   test only the node count the index records, so with an index built
+   before a deletion arrived `seq_len` answers 1 and `seq_read` writes
+   the deleted value where the document is empty
+   (`seq_read_stale_index`): `IndexReads` is a precondition the code
+   checks only in part, which is why the index must be rebuilt after
+   every `seq_merge`, also one that changes no count.
+   Remote deletes: the order is a function of ids, parents and sides
+   only (`order_map`), so marking a node deleted removes its element
+   from `doc` and moves nothing (`doc_markId`) and keeps `SeqValid`
+   (`valid_markId`). The mutators' index invariant is `Indexed`:
+   `IndexReads`, every node named by exactly one order slot, and each
+   block count equal to the number of visible slots of its block (the
+   depth columns are not stated yet). On a live prefix that satisfies
+   `SeqValid` with an index that satisfies `Indexed`, and node storage no
+   longer than the index's capacity, `seq_apply_delete` leaves the live
+   nodes with the node of the id marked, valid, with an index that
+   satisfies `Indexed` for them, and a document that is the old one
+   without that element; it answers `Invalid` for an id that is not held
+   and `Ok(false)` for a node already deleted, both with nothing
+   changed, and `Ok(true)` otherwise (`seq_apply_delete_spec`,
+   `seq_apply_delete_doc`; `seq_find_span_spec`, `seq_slot_of_spec`,
+   `seq_bury_eq`, `bury_indexed` for its parts). Local deletes:
+   `seq_locate` returns a visible slot with exactly `position` visible
+   slots before it, for a position below the visible length, in both
+   directions of its block search (`seq_locate_spec`); under the same
+   hypotheses and for a position below the length of `doc`, `seq_delete`
+   returns the id of a held node, leaves the live nodes with that node
+   marked, valid, with an index that satisfies `Indexed`, and a document
+   that is the old one with the element at the position erased
+   (`seq_delete_spec`); a position at or past the end is refused with
+   `Invalid` and nothing changes (`seq_delete_invalid`); and the returned
+   id is the delta, which `seq_apply_delete` at a replica with the same
+   live nodes answers with `Ok(true)` and the same live nodes
+   (`seq_delete_delta`). On the stale index of `seq_read_stale_index`,
+   `seq_delete` at position 0 returns the id of the node that is already
+   deleted (`seq_delete_stale_index`, kernel-checked). Hence deletes converge
+   over the extracted code: two replicas with the same live nodes that
+   apply delete deltas of the same set of ids, in any order and any
+   number of times, hold the same live nodes and read the same document
+   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` is not
+   refined yet; one precondition is known: two states that pass
+   `seq_valid` and hold different records under one id (a right child of
+   the root in one, a left child of node 1 in the other) merge into a
+   state `seq_valid` refuses (`seq_merge_disagree`, kernel-checked), so
+   that the merge keeps `SeqValid` needs records of one id to agree in
+   everything but the deleted bit, which correct replicas guarantee and
+   `seq_valid` on each state alone cannot check.
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1035,7 +1110,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — and the sequence's index (the depth columns, the block counts, the slot search of `seq_apply_insert`, `seq_index`) and in-place mutators against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — that `seq_index` establishes the index invariants `IndexReads` and `Indexed`, that the clause of `Indexed` that every node has exactly one order slot follows from the others on a valid state, the sequence's `seq_insert`, `seq_apply_insert` and `seq_place` (with the depth columns and the slot search), and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked
