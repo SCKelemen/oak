@@ -1531,9 +1531,12 @@ most; the kernel-decided facts use no axioms.
   run of distinct hooks in range, none the header, with non-decreasing
   keys and total weight below `2 ^ 32`, gives a `Good` tree whose
   in-order sequence is the run; it is a step of `Reach` (fuel `n + 34`).
-  Not steps of `Reach`: `tree_clear_unlink`, `tree_set_weight` and
-  `rb_try_erase` on a hook linked under another header, and any step that
-  takes the total weight to `2 ^ 32` or more.
+  `good_clear_unlink`: `tree_clear_unlink` on a well-formed tree gives
+  the empty `Good` tree; `tree_clear` and `tree_clear_unlink` (fuel at
+  least twice the size of the hook array) are steps of `Reach`.
+  Not steps of `Reach`: `tree_set_weight` and `rb_try_erase` on a hook
+  linked under another header, and any step that takes the total weight
+  to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveTreeBuild.lean`: the bulk build. `build order lo m`
   is the median-split tree of the run `order[lo .. lo + m)` and
   `inorder_build` its in-order sequence, the run. `painted_colored`: with
@@ -1557,6 +1560,17 @@ most; the kernel-decided facts use no axioms.
   `set_left`, `set_right`, `set_meta`, `set_cw` inside the same `simp
   only` that rewrites the conditions; without the fold the twelve stores
   of one iteration make a term on which `rfl` does not terminate.
+- `Oak/Stdlib/IntrusiveTreeBulk.lean`: `tree_clear_unlink`. `clear_eq`
+  is one iteration of the loop as a four-way case; `detach` the two
+  stores that remove a leaf. `clear_loop`, by induction on the fuel: the
+  walk is at the root of a subtree `S` in a context `c` (`Shape`,
+  `Path`), descends while `S` has a child and detaches the leaf
+  otherwise, moving to the parent with the smaller tree `plug c' S'`;
+  `2 * n < fuel + |c|` is kept by every iteration. `clear_finish` is the
+  bookkeeping of one detached leaf. `tree_clear_unlink_spec`: the count
+  returned, the header `tree_init` writes, every former element with its
+  parent link at itself and its child links at the header and its other
+  fields kept, every other hook untouched.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

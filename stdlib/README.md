@@ -1683,9 +1683,18 @@ hooks of the run need not be unlinked: every link, balance word and count
 of a hook of the run is overwritten. The total weight bound is the
 caller's: the code does not check it.
 
-Not proved for every tree: `tree_clear_unlink` and `tree_find_batch`, and
-that the count equations modulo 2^32 survive insert and erase when the
-total weight does not fit in 32 bits.
+`IntrusiveTreeBulk.lean` proves `tree_clear_unlink` for every well-formed
+tree: with fuel above twice the number of elements it returns that number
+and leaves the empty tree; every former element has its parent link at
+itself, which is what `tree_is_linked` tests, and its child links at the
+header (not at itself, as `tree_node_init` leaves them), and keeps its
+key, balance word, count and weight; every other hook is untouched
+(`tree_clear_unlink_spec`). `tree_clear` and `tree_clear_unlink` are steps
+of the histories above.
+
+Not proved for every tree: `tree_find_batch`, and that the count
+equations modulo 2^32 survive insert and erase when the total weight does
+not fit in 32 bits.
 
 ## Intrusive lists and queues
 

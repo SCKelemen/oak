@@ -2,6 +2,7 @@ import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeEraseFixup
 import Oak.Stdlib.IntrusiveTreeBuild
+import Oak.Stdlib.IntrusiveTreeBulk
 
 /-!
 # Oak.Stdlib.IntrusiveTreeHistory — every history of inserts and erases is valid
@@ -77,6 +78,12 @@ spells a tree that the package's own validator accepts.
   tree whose in-order sequence is the run. A step of `Reach`, with fuel at
   least `n + 34`.
 
+- `good_clear_unlink`: `tree_clear_unlink` (`IntrusiveTreeBulk.lean`) on a
+  well-formed tree, with fuel at least twice the size of the hook array,
+  gives the empty `Good` tree, returns the number of elements, leaves
+  every former element unlinked and every other hook but the header
+  untouched. `tree_clear` and `tree_clear_unlink` are steps of `Reach`.
+
 ## What is not proved
 
 Histories whose total weight reaches `2 ^ 32`: the count equations modulo
@@ -95,6 +102,7 @@ open Oak.Stdlib.Intrusive.TreeValidate
 open Oak.Stdlib.Intrusive.TreeErase
 open Oak.Stdlib.Intrusive.TreeEraseFixup
 open Oak.Stdlib.Intrusive.TreeBuild
+open Oak.Stdlib.Intrusive.TreeBulk
 
 /-- The invariant of a tree built by inserts and erases: everything
 `tree_validate` checks, the red-black coloring, and the count invariant
@@ -722,6 +730,33 @@ theorem good_build_sorted {ns : Array TreeNode} {h : UInt32} (hg : Good ns h .ni
     · rw [hhdr]; exact hg.valid.count
     · rw [hhdr]; exact hg.valid.black
 
+/-- **`tree_clear_unlink` gives the empty `Good` tree and unlinks every
+element.** On a well-formed tree, with fuel at least twice the size of the
+hook array: it returns the number of elements; every former element has
+its parent link at itself (the unlinked state `tree_is_linked` tests) and
+its child links at the header, and keeps its key, balance word, count and
+weight; hooks outside the tree other than the header are untouched. -/
+theorem good_clear_unlink {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (fuel : Nat) (hf : 2 * ns.size ≤ fuel) :
+    ∃ ns' cnt, tree_clear_unlink ns h fuel = some (cnt, ns') ∧ Good ns' h .nil ∧
+      cnt.toNat = t.inorder.length ∧
+      (∀ j ∈ t.inorder, rd ns' j = { rd ns j with parent := j, left := h, right := h }) ∧
+      (∀ j, j ∉ t.inorder → j ≠ h → rd ns' j = rd ns j) := by
+  have hlen := TreeValidate.Tree.length_lt ht
+  obtain ⟨ns', cnt, e, hc, hsz, hhdr, hin, hout⟩ := tree_clear_unlink_spec ht fuel (by omega)
+  have ht' : Tree ns' h .nil :=
+    ⟨by rw [hsz]; exact ht.size, by rw [hsz]; exact ht.header,
+      by show (rd ns' h).left = h; rw [hhdr], List.nodup_nil⟩
+  refine ⟨ns', cnt, e, ⟨valid_of ht' List.Pairwise.nil ?_ trivial ?_ ?_ ?_,
+    ⟨?_, trivial, trivial⟩, trivial⟩, hc, hin, hout⟩
+  · unfold FirstCached
+    rw [hhdr]
+    rfl
+  · rw [hhdr]; rfl
+  · rw [hhdr]
+  · rw [hhdr]
+  · rw [hhdr]
+
 /-! ## Histories -/
 
 /-- The hook arrays reached from `tree_init` by the extracted
@@ -800,6 +835,10 @@ inductive Reach (h : UInt32) : Array TreeNode → Prop
       order.toList.Pairwise (fun a b => (rd ns a).key ≤ (rd ns b).key) →
       wl ns order.toList < 4294967296 → order.size + 34 ≤ fuel →
       rb_build_sorted ns h order fuel = some ((), ns') → Reach h ns'
+  | clear {ns ns' : Array TreeNode} {fuel : Nat} : Reach h ns →
+      tree_clear ns h fuel = some ((), ns') → Reach h ns'
+  | clearUnlink {ns ns' : Array TreeNode} {cnt : UInt32} {fuel : Nat} : Reach h ns →
+      2 * ns.size ≤ fuel → tree_clear_unlink ns h fuel = some (cnt, ns') → Reach h ns'
 
 /-- **Every reached hook array spells a `Good` tree.** -/
 theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t, Good ns h t := by
@@ -904,6 +943,17 @@ theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t,
     obtain ⟨ns2, t2, e2, hg2, _⟩ := good_build_sorted hg hnd hrg hso hw _ hf
     rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
     exact ⟨t2, hg2⟩
+  | clear _ e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, e2, hg2⟩ := good_init hg.valid.tree.size hg.valid.tree.header 0
+    have e3 : some ((), _) = some ((), ns2) := e.symm.trans e2
+    rw [(Prod.mk.inj (Option.some.inj e3)).2]
+    exact ⟨.nil, hg2⟩
+  | clearUnlink _ hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, cnt2, e2, hg2, _⟩ := good_clear_unlink hg.valid.tree _ hf
+    rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+    exact ⟨.nil, hg2⟩
 
 /-- **Histories stay valid and balanced.** The hook array after any
 sequence of the extracted inserts and erases from `tree_init` spells a

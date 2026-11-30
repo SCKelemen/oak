@@ -356,6 +356,7 @@ import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeErase
 import Oak.Stdlib.IntrusiveTreeEraseFixup
 import Oak.Stdlib.IntrusiveTreeBuild
+import Oak.Stdlib.IntrusiveTreeBulk
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
