@@ -362,12 +362,14 @@ static_assert(align_of[Line]() == u32(64))
   gives it (`20-types.md` §11). An array is its elements, a view and a
   span are a pointer and a `u32`, and an atomic cell is its carrier. A
   type the model cannot place (§6: a `string`, a record or a tagged union
-  that holds one, an array of either) has no answer, and a builtin that
-  asks about it is refused: `OAK-R0303` at the call, with the model's
-  reason (`size_of[Msg]() has no value in Oak's layout model: tagged union
-  Msg has no layout: variant Text: the type string has no established
-  placement`), and in a `static_assert` the claim's own error (below). No
-  builtin is left to the C compiler's `sizeof`. The answer is what a
+  that holds one, an array of either; a machine-sized primitive inside an
+  array; a function value, a `Buffer`, an anonymous record shape) has no
+  answer, and a builtin that asks about it is refused: `OAK-R0303` at the
+  call, with the model's reason (`size_of[Msg]() has no value in Oak's
+  layout model: tagged union Msg has no layout: variant Text: the type
+  string has no established placement`), and in a `static_assert` the
+  claim's own error (below). No builtin is left to the C compiler's
+  `sizeof`. The answer is what a
   `static_assert` is decided with on every lane, what the C backend holds
   the C compiler to (below), and what the interpreter evaluates the
   builtin to, so `oak prove` and the REPL load a package that asks a
