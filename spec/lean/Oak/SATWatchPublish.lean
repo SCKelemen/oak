@@ -8,12 +8,15 @@ open Oak WatchSearch.Relocation WatchVisit.Semantics WatchCache WatchInstallList
 
 structure Published (l : SatLayout) (s : Queue.State) : Prop where
   world : World l (Queue.publish l s)
-  count : ActiveDB.count l (Queue.publish l s) = ActiveDB.count l s.mem
+  headers : ActiveDB.Headers l s.mem (Queue.publish l s)
   clauses : ∀ c, c.toNat < ActiveDB.count l s.mem → clauseAt l (Queue.publish l s) c = clauseAt l s.mem c
   assignments : ∀ a, Extends l (Queue.publish l s) a ↔ Extends l s.mem a
   completes : ∀ a, ActiveDB.Completes l (Queue.publish l s) a ↔ ActiveDB.Completes l s.mem a
   trailLength : Queue.word l (Queue.publish l s) ST_TRAIL_LEN = Queue.word l s.mem ST_TRAIL_LEN
   extendsTrail : Queue.Extends l s.mem (Queue.publish l s)
+
+theorem Published.count {l s} (p : Published l s) : ActiveDB.count l (Queue.publish l s) = ActiveDB.count l s.mem :=
+  p.headers.count_eq
 
 theorem publish {l s} (world : World l s.mem) : Published l s := by
   let out := Queue.publish l s
@@ -86,7 +89,7 @@ theorem publish {l s} (world : World l s.mem) : Published l s := by
       exact world.installed.cursors c hc hcWidth
   have trailCount : Queue.word l out ST_TRAIL_LEN = Queue.word l s.mem ST_TRAIL_LEN := by
     unfold Queue.word; rw [addr ST_TRAIL_LEN (by decide)]; exact low _ (Nat.le_refl _)
-  refine ⟨full,hdr.count_eq,clauses,ext,?_,trailCount,UInt32.le_of_eq trailCount.symm,?_⟩
+  refine ⟨full,hdr,clauses,ext,?_,trailCount,UInt32.le_of_eq trailCount.symm,?_⟩
   · intro a
     unfold ActiveDB.Completes ActiveDB.Models
     rw [ext,hdr.count_eq]

@@ -1,4 +1,4 @@
-import Oak.SATWatchTraversal
+import Oak.SATWatchTotality
 import Lean
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchSearch.Relocation Oak.SATPropagation.WatchReachability
@@ -95,8 +95,22 @@ example : 0 < ActiveDB.count l (result true).2 ∧
 example : ¬ ∃ a, ActiveDB.Completes l (arena true) a :=
   unsatisfiable_of_conflict (world true) (replay true) (by decide +kernel)
 
+-- Both mixed-visit paths run out of fuel at five and finish at six.
+-- The uniform layout bound also returns the same complete physical arena.
+example (alt : Bool) : sat_propagate l (arena alt) 5 = none ∧
+    sat_propagate l (arena alt) 6 = some (result alt) ∧
+    WatchTotality.fuelBound l (Queue.initial l (arena alt)).head = 24 ∧
+    sat_propagate l (arena alt) 24 = some (result alt) := by cases alt <;> decide +kernel
+
+example (alt : Bool) {fuel : Nat} (enough : 24 ≤ fuel) :
+    ∃ c m, sat_propagate l (arena alt) fuel = some (c,m) := by
+  apply WatchTotality.propagate (world alt)
+  have bound : WatchTotality.fuelBound l (Queue.initial l (arena alt)).head = 24 := by cases alt <;> decide +kernel
+  rwa [bound]
+
 run_cmd do
-  for n in [``hits_enqueue,``hits_move,``list_run,``watchList,``queue,``run_before_publish,``publish,``propagate,``unsatisfiable_of_conflict,``drains] do
+  for n in [``hits_enqueue,``hits_move,``list_run,``watchList,``queue,``run_before_publish,``publish,``propagate,``unsatisfiable_of_conflict,``drains,
+      ``list_total,``WatchTotality.bucket_length,``WatchTotality.watch_list,``WatchTotality.propagate] do
     for ax in ← Lean.collectAxioms n do
       unless [``propext,``Classical.choice,``Quot.sound].contains ax do
         throwError "{n} depends on nonstandard axiom {ax}"
