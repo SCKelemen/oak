@@ -1298,7 +1298,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
   `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
-  `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
   filters (`bloom_add_contains`, `blocked_add_contains`,
@@ -1334,7 +1334,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`).
+  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  input: each result equals its formula over the natural numbers, so no
+  intermediate value wraps; a returned configuration is one the insert
+  and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,
+  `counting_sized_ok`, `cuckoo_sized_ok`, `quotient_sized_ok`,
+  `xor_sized_ok`, `fuse_sized_ok`); the quotient, cuckoo and xor helpers
+  answer `.Ok` exactly up to a stated key count (`quotient_sized_ok_iff`,
+  `cuckoo_sized_ok_iff`, `xor_sized_ok_iff`; `fuse_sized_large` gives
+  `keys ≤ 3817515691` for `keys ≥ 2^31`); and a quotient filter of the
+  sized configuration takes `keys` insertions without a `.Full`
+  (`quotient_sized_no_full`). `log2_q16` is proved to return with an exact
+  integer part (`log2_q16_spec`); the accuracy of its fraction is not
+  proved.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
@@ -1343,7 +1355,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Atomic[u64]` cells and are excluded from the extraction; their probe
   functions are extracted and `…ConcurrentLaws.lean` shows them equal to
   `bloom_add`'s probe, and a hand model of the loop body equal to
-  `bloom_add`'s step. Their behavior between threads is model-checked
+  `bloom_add`'s step. `…SharedSequential.lean` writes all four bodies out
+  by hand in the extraction's style, calling the extracted helpers, with a
+  span of atomic words read as a plain array and the fetch-or as a plain
+  or: a sequential reading, not a concurrency proof, and not a theorem
+  about an extraction. Over those hand models the shared forms equal the
+  extracted plain functions on every outcome (`bloomAddSharedSeq_eq`,
+  `bloomContainsSharedSeq_eq`, `blockedAddSharedSeq_eq`,
+  `blockedContainsSharedSeq_eq`), so on one thread a shared insert sets
+  every bit of its key and clears none (`bloomAddSharedSeq_sets_bits`,
+  `blockedAddSharedSeq_sets_bits`), a shared query after it answers
+  `.Ok(true)` (`bloomSharedSeq_no_false_negative`,
+  `blockedSharedSeq_no_false_negative`), and a shared query answers
+  `.Ok(true)` only if every probed bit is set
+  (`bloomContainsSharedSeq_sound`, `blockedContainsSharedSeq_sound`).
+  That the Oak bodies are the hand models is by reading and by the
+  sequential test. Their behavior between threads is model-checked
   (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
@@ -1366,16 +1393,75 @@ most; the kernel-decided facts use no axioms.
   and an unchanged array, or `Ok` and the normal-mode result). The loops
   `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
   on every permutation of up to five elements under every assignment of
-  three keys (`Decided.list_sort_is_stable_sort` and its neighbors), not
-  proved universally.
+  three keys (`Decided.list_sort_is_stable_sort` and its neighbors);
+  `list_sort` is not proved universally, `list_reverse` and `list_merge`
+  are (next items).
 - `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
   abstraction. `list_size_spec`: on a ring structure, for the list with
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
   returns the length of `xs` and leaves the hook array unchanged
   (`size_loop` walks the chain; `length_le_of_bounded` shows the step
-  bound, the size of the hook array, is never reached). Not proved:
-  `list_validate`, `list_reverse`, `list_splice_range`, `list_merge`,
+  bound, the size of the hook array, is never reached).
+  `list_validate_spec`: for every hook array of fewer than 2^32 hooks,
+  every sentinel index and fuel at least the array size plus two,
+  `list_validate` returns, leaves the hook array unchanged, and answers
+  `true` exactly when some sequence `xs` satisfies `ValidAt links s xs`
+  (the sentinel is in range, the `next` walk from it visits the in-range
+  hooks `xs` without repetition and returns, and `prev` undoes every
+  `next` step of the walk); `validate_sound`, `validate_complete` and
+  `validate_total` are the loop, `nodup_of_prev` derives that the walk
+  repeats no hook. `ValidAt` is the invariant of one list, weaker than
+  `Ring`; `list_validate_ring`: on a ring structure every list is
+  accepted. `list_reverse_spec`: for every hook array of fewer than 2^32
+  hooks and every list satisfying `ValidAt links s xs`, with fuel above
+  the length plus one, `list_reverse` returns the array in which the two
+  links of every hook of the list (the sentinel included) are exchanged
+  and every other hook is untouched (`Reversed`, from `reverse_loop`), and
+  the list satisfies `ValidAt` for `xs.reverse` (`isList_reverse`: the
+  `prev` links of a list spell its reverse). `list_reverse_refines` is
+  the form on a ring structure: the result is a ring structure
+  (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
+  untouched and every list with another sentinel denotes what it did;
+  `list_reverse_twice`: two calls restore the hook array. Not proved:
   `list_sort`, `list_is_sorted`.
+- `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
+  structure. `list_splice_range_other`: the run `first :: ys` ending at
+  `last` is a segment of the list `src` and `pos` is the hook after a
+  split point of a disjoint list `dst`; afterwards `src` denotes its
+  sequence without the run and `dst` its sequence with the run inserted
+  at the split point. `list_splice_range_same`: `pos` is a hook of the
+  same list outside the run (the hook directly after the run included,
+  which changes nothing); the list denotes its sequence with the run
+  moved to before `pos`. Both give `Ring` of the result
+  (`ring_splice_range`, from `wf_splice_range`: the links are the old ones
+  composed with one 3-cycle). `list_splice_range_frame`: a list holding
+  none of `first`, `last`, `pos` denotes what it did. The six stores are
+  read as `cutArr` (the run bypassed) then `linkArr` (the run linked
+  before `pos`), over `isList_remove_run` and `isList_insert_run`.
+  `splice_range_pos_inside` (evaluated by the kernel): with `pos` inside
+  the run the call returns, the list is left empty and the hooks of the
+  run are in rings with no sentinel; the package does not check this.
+- `Oak/Stdlib/IntrusiveListMerge.lean`: `list_merge` against the model
+  `merge key as bs`, the stable two-way merge that takes the head of `bs`
+  only when its key is strictly less than the key of the head of `as`
+  (`key j` is `keys.getD j 0`). `list_merge_spec`: for every hook array,
+  every keys array and two lists with no hook in common that each satisfy
+  `ValidAt`, with fuel above the sum of the lengths, the call returns an
+  array in which `dst` satisfies `ValidAt` for `merge key as bs`, `src` is
+  the empty list and every hook outside the two lists is untouched.
+  `list_merge_refines`: on a ring structure the result is a ring
+  structure (`wf_local`) and every list with a sentinel outside the two
+  lists denotes what it did. Sortedness is not a hypothesis: it is needed
+  only for `merge_sorted` (the merge of two sorted sequences is sorted);
+  `merge_perm`: the merge is a permutation of `as ++ bs`. The loop is
+  `merge_loop` over the invariant `Inv` (a doubly linked prefix `DChain`
+  ending at `tail`, the two remaining parts `Rem`, all hooks distinct);
+  each iteration is `link2`, the two stores of one link. A key index out
+  of range reads 0 in the extraction and traps in compiled code, so the
+  documented bound on member indices stays a precondition of the compiled
+  function. `merge_self_empties` (evaluated by the kernel): with
+  `dst = src` the list is left empty and its elements are in no list; the
+  package does not check that the lists differ.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;

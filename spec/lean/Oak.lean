@@ -339,6 +339,8 @@ import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
+import Oak.Stdlib.ProbabilisticFiltersSharedSequential
+import Oak.Stdlib.ProbabilisticFiltersSizingLaws
 
 import Oak.Stdlib.TestingPropertyLaws
 import Oak.Stdlib.EqualRangeCheckLaws
@@ -352,6 +354,8 @@ import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveListLoops
+import Oak.Stdlib.IntrusiveListRange
+import Oak.Stdlib.IntrusiveListMerge
 import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveTreeColoring

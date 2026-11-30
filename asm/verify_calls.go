@@ -166,6 +166,11 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 			x.appliedCallees = make(map[string]bool)
 		}
 		lo.recordApplications = x.appliedCallees
+		lo.abstractAllPureCalls = x.abstractAllPureCalls
+		if x.pureMemo == nil {
+			x.pureMemo = map[pureCallKey]bool{}
+		}
+		lo.pureMemo = x.pureMemo
 	}
 	lo.arch = x.arch
 	lo.records, lo.adts, lo.constants = x.fn.Records, x.fn.ADTs, x.fn.Constants
@@ -599,6 +604,9 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	if trap := disjoinTraps(lo.traps); trap != nil && (trap.kind != termConst || trap.value&1 != 0) {
 		if path == nil {
 			path = constTerm(1, 1)
+		}
+		if !application {
+			x.hasNonAbstractTrap = true
 		}
 		recordLoopTrap(traps, path, trap)
 	}

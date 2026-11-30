@@ -295,7 +295,7 @@ func (s *Server) notify(method string, params interface{}) {
 }
 
 // semanticTokenTypes is the legend, in index order.
-var semanticTokenTypes = []string{"keyword", "function", "variable", "type", "string", "number", "comment", "operator", "namespace", "property"}
+var semanticTokenTypes = []string{"keyword", "function", "variable", "type", "string", "number", "comment", "operator", "namespace", "property", "enumMember"}
 
 const (
 	tokKeyword = iota
@@ -308,6 +308,7 @@ const (
 	tokOperator
 	tokNamespace
 	tokProperty
+	tokEnumMember
 )
 
 // contentChange is one element of textDocument/didChange's contentChanges.
@@ -348,9 +349,11 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 				"textDocumentSync":           1,
 				"hoverProvider":              true,
 				"definitionProvider":         true,
+				"referencesProvider":         true,
 				"documentSymbolProvider":     true,
 				"documentFormattingProvider": true,
 				"completionProvider":         map[string]interface{}{"triggerCharacters": []string{"."}},
+				"signatureHelpProvider":      map[string]interface{}{"triggerCharacters": []string{"(", ","}},
 				"codeLensProvider":           map[string]interface{}{"resolveProvider": false},
 				"executeCommandProvider":     map[string]interface{}{"commands": []string{cmdProveFile, cmdProveTheorem}},
 				"semanticTokensProvider": map[string]interface{}{
@@ -424,17 +427,27 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 	case "textDocument/hover":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.hover(path, p.Position))
+			s.reply(id, s.richHover(path, p.Position))
 		}
 	case "textDocument/definition":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.definition(path, p.Position))
+			s.reply(id, s.richDefinition(path, p.Position))
+		}
+	case "textDocument/references":
+		var p referencesParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.references(path, p.Position, p.Context.IncludeDeclaration))
 		}
 	case "textDocument/completion":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, s.completion(path, p.Position))
+		}
+	case "textDocument/signatureHelp":
+		var p positionParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.signatureHelp(path, p.Position))
 		}
 	case "textDocument/documentSymbol":
 		var p struct {
@@ -443,7 +456,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.documentSymbols(path))
+			s.reply(id, s.richDocumentSymbols(path))
 		}
 	case "textDocument/formatting":
 		var p struct {
@@ -461,7 +474,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, map[string]interface{}{"data": s.semanticTokens(path)})
+			s.reply(id, map[string]interface{}{"data": s.richSemanticTokens(path)})
 		}
 	case "textDocument/codeLens":
 		var p struct {

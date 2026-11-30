@@ -17,11 +17,14 @@ package compiler
 // type checker, borrow checker, lowering, and backend never see an import.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -281,6 +284,11 @@ type CachedModuleInput struct {
 // BuildInputs describes every file system input observed while loading a
 // compilation's sources, manifests, and native link inputs.
 type BuildInputs struct {
+	// FileDigests holds the SHA-256 of the consumed bytes for each path in Files.
+	// It is nil if repeated reads observed different contents or directory entries.
+	FileDigests map[string]string
+	// DirFiles lists the filenames selected from each scanned package directory.
+	DirFiles      map[string][]string
 	Files         []string
 	Dirs          []SourceDirInput
 	AbsentFiles   []string
@@ -462,16 +470,40 @@ type moduleLoader struct {
 	cachedModules map[string]CachedModuleInput
 }
 
-func (l *moduleLoader) recordFile(path string) {
+// A loader can visit one source more than once, e.g. for generic packages.
+// Different observations cannot describe a reusable build.
+type buildSourceSnapshot struct {
+	dirs    map[string][]string
+	files   map[string]string
+	changed bool
+}
+
+func newBuildSourceSnapshot() *buildSourceSnapshot {
+	return &buildSourceSnapshot{files: make(map[string]string), dirs: make(map[string][]string)}
+}
+
+func (s *buildSourceSnapshot) record(path, text string) {
+	sum := sha256.Sum256([]byte(text))
+	digest := hex.EncodeToString(sum[:])
+	if old, ok := s.files[path]; ok && old != digest {
+		s.changed = true
+	}
+	s.files[path] = digest
+}
+
+func (l *moduleLoader) recordFile(path, text string) {
 	if path == "" {
 		return
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		l.sourceFiles[abs] = true
+		if snap := l.comp.buildSnapshot; snap != nil {
+			snap.record(abs, text)
+		}
 	}
 }
 
-func (l *moduleLoader) recordDir(dir string, includeAsm, includeTests bool) {
+func (l *moduleLoader) recordDir(dir string, names []string, includeAsm, includeTests bool) {
 	if dir == "" || dir == "<stdlib>" {
 		return
 	}
@@ -480,6 +512,22 @@ func (l *moduleLoader) recordDir(dir string, includeAsm, includeTests bool) {
 		return
 	}
 	prev := l.sourceDirs[abs]
+	if snap := l.comp.buildSnapshot; snap != nil {
+		files := slices.Clone(names)
+		if includeAsm {
+			for _, unit := range l.comp.options.AsmUnits {
+				path, err := filepath.Abs(unit.Path)
+				if err == nil && filepath.Dir(path) == abs {
+					files = append(files, filepath.Base(path))
+				}
+			}
+			sort.Strings(files)
+		}
+		if old, ok := snap.dirs[abs]; ok && !slices.Equal(old, files) {
+			snap.changed = true
+		}
+		snap.dirs[abs] = files
+	}
 	prev.Path = abs
 	prev.IncludeAsm = prev.IncludeAsm || includeAsm
 	prev.IncludeTests = prev.IncludeTests || includeTests
@@ -620,7 +668,7 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 	}
 	if comp.sessionFiles == nil {
 		for _, unit := range comp.options.AsmUnits {
-			loader.recordFile(unit.Path)
+			loader.recordFile(unit.Path, unit.Text)
 		}
 	}
 	if comp.sessionFiles != nil {
@@ -811,7 +859,7 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 	l.statements = l.comp.topLevelStatements
 	for _, name := range names {
 		if info, err := os.Stat(name); err == nil && info.Mode().IsRegular() {
-			l.recordFile(name)
+			l.recordFile(name, files[name])
 		}
 		file, parsed := l.parseFile(name, files[name])
 		if !parsed {
@@ -878,8 +926,9 @@ func (l *moduleLoader) readManifest(path string) (modules.Manifest, bool) {
 		l.report(CodeManifest, nil, "%s: %v", path, err)
 		return modules.Manifest{}, false
 	}
-	l.recordFile(path)
-	manifest, err := modules.ParseManifest(string(text))
+	source := string(text)
+	l.recordFile(path, source)
+	manifest, err := modules.ParseManifest(source)
 	if err != nil {
 		l.report(CodeManifest, nil, "%s: %v", filepath.Dir(path), err)
 		return modules.Manifest{}, false
@@ -1070,6 +1119,9 @@ func (l *moduleLoader) readSource(path string) (string, error) {
 	if len(l.comp.overlay) != 0 {
 		if abs, err := filepath.Abs(path); err == nil {
 			if text, ok := l.comp.overlay[abs]; ok {
+				if l.comp.buildSnapshot != nil {
+					l.recordFile(path, text)
+				}
 				return text, nil
 			}
 		}
@@ -1078,8 +1130,9 @@ func (l *moduleLoader) readSource(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	l.recordFile(path)
-	return string(data), nil
+	text := string(data)
+	l.recordFile(path, text)
+	return text, nil
 }
 
 // loadPackage reads a package directory, checks its clause and imports, and
@@ -1113,7 +1166,6 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 		l.report(CodeImportUnresolvable, nil, "package %s: %v", path, err)
 		return nil
 	}
-	l.recordDir(dir, isRoot && l.comp.sessionFiles == nil, isRoot && l.comp.includeTests)
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
@@ -1126,6 +1178,7 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	l.recordDir(dir, names, isRoot && l.comp.sessionFiles == nil, isRoot && l.comp.includeTests)
 	if len(names) == 0 {
 		l.report(CodeImportUnresolvable, nil, "package %s: directory %s contains no .oak files", path, dir)
 		return nil

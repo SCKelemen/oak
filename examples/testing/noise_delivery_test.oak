@@ -1,0 +1,99 @@
+import(std)
+import(testing)
+
+TestNoiseSecurityHappyPath: (): () {
+  store: [1]NoiseChannelData
+  data: [*]NoiseChannelData = span(&store)
+  data[0] = noise_channel_initial_data()
+  s: NoiseChannelState = noise_channel_initial()
+
+  s = noise_channel_next(s, data, .Start)
+  test_check(s == .AwaitingPeer && data[0].local_ephemeral_ready, u32(7250))
+
+  s = noise_channel_next(s, data, .Receive_peer(true))
+  test_check(s == .AwaitingAuthentication, u32(7251))
+  test_check(data[0].remote_ephemeral_valid && data[0].dh_ready && data[0].transcript_bound, u32(7252))
+
+  s = noise_channel_next(s, data, .Authenticate(true))
+  test_check(s == .Established && data[0].peer_authenticated, u32(7253))
+  test_check(data[0].send_chain_live && data[0].recv_chain_live, u32(7254))
+
+  s = noise_channel_next(s, data, .Send)
+  s = noise_channel_next(s, data, .Receive)
+  test_check(data[0].send_sequence == u16(1), u32(7255))
+  test_check(data[0].recv_sequence == u16(1), u32(7256))
+
+  s = noise_channel_next(s, data, .Close)
+  test_check(s == .Closed && !data[0].send_chain_live && !data[0].recv_chain_live, u32(7257))
+}
+
+TestNoiseSecurityRejectsUnauthenticatedPeer: (): () {
+  store: [1]NoiseChannelData
+  data: [*]NoiseChannelData = span(&store)
+  data[0] = noise_channel_initial_data()
+  s: NoiseChannelState = noise_channel_initial()
+
+  s = noise_channel_next(s, data, .Start)
+  test_check(noise_channel_legal(s, data[0], .Reject_peer(false)), u32(7260))
+  test_check(!noise_channel_legal(s, data[0], .Receive_peer(false)), u32(7261))
+  s = noise_channel_next(s, data, .Reject_peer(false))
+  test_check(s == .Failed, u32(7262))
+  test_check(!data[0].send_chain_live && !data[0].recv_chain_live, u32(7263))
+}
+
+// Each delivery is one of two verdicts from the handshake. The low bit
+// selects the peer verdict (0) or authentication verdict (1). Repeated
+// entries deliver the same verdict again. An omitted verdict never arrives.
+noise_check_deliveries: (peer_valid: Bool, auth_valid: Bool, deliveries: []u8): () {
+  records: [1]NoiseChannelData
+  data: [*]NoiseChannelData = span(&records)
+  data[0] = noise_channel_initial_data()
+  monitors: [1]NoiseChannelMonitor
+  monitor: [*]NoiseChannelMonitor = span(&monitors)
+  monitor[0] = noise_channel_monitor()
+  test_check(noise_channel_observe(monitor, data, .Start), u32(7264))
+
+  expected: NoiseChannelState = .AwaitingPeer
+  bound: Bool = false
+  live: Bool = false
+  refused: u32 = u32(0)
+  test_check(monitor[0].state == expected && monitor[0].violations == refused, u32(7266))
+  i: u32 = u32(0)
+  while i < len(deliveries) {
+    peer: Bool = (deliveries[i] & u8(1)) == u8(0)
+    step: NoiseChannelStep = peer ?
+      (peer_valid ? .Receive_peer(true) | .Reject_peer(false)) |
+      (auth_valid ? .Authenticate(true) | .Reject_auth(false))
+    due: Bool = peer ? expected == .AwaitingPeer | expected == .AwaitingAuthentication
+    test_check(noise_channel_observe(monitor, data, step) == due, u32(7265))
+    due && peer ? {
+      bound = peer_valid
+      expected = bound ? .AwaitingAuthentication | .Failed
+    } | due ? {
+      live = auth_valid
+      expected = live ? .Established | .Failed
+    } | { refused = refused + u32(1) }
+
+    test_check(monitor[0].state == expected && monitor[0].violations == refused, u32(7266))
+    test_check(data[0].local_ephemeral_ready && data[0].remote_ephemeral_valid == bound &&
+      data[0].dh_ready == bound && data[0].transcript_bound == bound, u32(7267))
+    test_check(data[0].peer_authenticated == live && data[0].send_chain_live == live &&
+      data[0].recv_chain_live == live, u32(7268))
+    i = i + u32(1)
+  }
+}
+
+TestNoiseHandshakeRedelivery: (): () {
+  order: [5]u8 = [1, 0, 0, 1, 1]
+  noise_check_deliveries(true, true, view(&order))
+  noise_check_deliveries(true, false, view(&order))
+  noise_check_deliveries(false, true, view(&order))
+}
+
+SimNoiseHandshakeDelivery: (tape: []u8): () {
+  len(tape) > u32(0) ? {
+    verdicts: u8 = tape[0]
+    noise_check_deliveries((verdicts & u8(1)) != u8(0), (verdicts & u8(2)) != u8(0),
+      tape[u32(1):len(tape)])
+  }
+}
