@@ -79,7 +79,8 @@ func TestOakCNFRecordFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, reason, err := prove.ProblemFor(model, "advance_step", "interleaved", asm.NodeBudget)
+	// The mask leaves gates for the solver to discharge and a record to publish.
+	p, reason, err := prove.ProblemFor(model, "advance_mask_bound", "interleaved", asm.NodeBudget)
 	if err != nil || reason != "" {
 		t.Fatalf("lower theorem: %s, %v", reason, err)
 	}
@@ -87,17 +88,36 @@ func TestOakCNFRecordFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame := append([]uint32{uint32(len(p.Words)), uint32(asm.NodeBudget), uint32(p.Terms)*6144 + 65536, OakSATBudget}, p.Words...)
+	frame := encodeOakClauseProblem(p, OakSATBudget)
+	run := func(t *testing.T, path string) []byte {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, solver)
+		cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+path)
+		cmd.Stdin = bytes.NewReader(frame)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run clause engine: %v\n%s", err, out)
+		}
+		return out
+	}
+	t.Run("writable", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "proof")
+		out := run(t, path)
+		result, err := parseOakClauseOutput(out, path)
+		if err != nil || !result.Outcome.Unsatisfiable || !result.Checked || result.OakCheck.Status != 0 {
+			t.Fatalf("expected a checked refutation: %v\n%s", err, out)
+		}
+		if _, err := prove.CheckLRATWordsAgainst(result.Formula, result.Record); err != nil {
+			t.Fatalf("check published record: %v", err)
+		}
+	})
 	for name, path := range map[string]string{"directory": t.TempDir(), "overlong": strings.Repeat("x", 1100)} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, solver)
-			cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+path)
-			cmd.Stdin = bytes.NewReader(encodeSolverTestWords(frame))
-			out, err := cmd.CombinedOutput()
-			if err != nil || !bytes.Contains(out, []byte("\nlrat 7 ")) || !bytes.Contains(out, []byte("\ns UNKNOWN 5 ")) || bytes.Contains(out, []byte("s UNSATISFIABLE")) {
-				t.Fatalf("record failure did not produce an unknown verdict: %v\n%s", err, out[max(0, len(out)-256):])
+			out := run(t, path)
+			if !bytes.Contains(out, []byte("\nlrat 7 ")) || !bytes.Contains(out, []byte("\ns UNKNOWN 5 ")) || bytes.Contains(out, []byte("s UNSATISFIABLE")) {
+				t.Fatalf("record failure did not produce an unknown verdict:\n%s", out[max(0, len(out)-256):])
 			}
 		})
 	}
