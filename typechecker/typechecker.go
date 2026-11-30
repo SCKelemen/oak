@@ -3243,10 +3243,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		if len(expr.Arguments) < fixedParams {
 			tc.addError(expr, "function expects at least %d arguments, got %d", fixedParams, len(expr.Arguments))
+			tc.noteBuiltinNamedCallee(expr)
 			return nil
 		}
 	} else if effectiveArgs != len(fnType.Parameters) {
 		tc.addCodedError(expr, CodeArgumentCount, "function expects %d arguments, got %d", len(fnType.Parameters), effectiveArgs)
+		tc.noteBuiltinNamedCallee(expr)
 		return nil
 	}
 

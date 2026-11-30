@@ -74,6 +74,22 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 		}
 	}
 
+	// A unit names a function as the program does. A function the root
+	// declares under a builtin's name carries an internal spelling
+	// (compiler/builtin_shadow.go): a unit calls it by either, since both
+	// have one C symbol (codegen.CFunctionName), and a unit that realizes
+	// it takes the internal spelling, as a library's unit takes its
+	// package's (attachStdlibAsmUnits).
+	var shadowed []string
+	for name := range symbols {
+		if user, isShadowed := ast.BuiltinShadowed(name); isShadowed && !symbols[user] {
+			shadowed = append(shadowed, user)
+		}
+	}
+	for _, user := range shadowed {
+		symbols[user] = true
+	}
+
 	var functions []*asm.Function
 	seen := map[string]string{}
 	for _, unitText := range comp.options.AsmUnits {
@@ -85,6 +101,9 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 			continue
 		}
 		for _, fn := range unit.Functions {
+			if internal := ast.BuiltinShadowName(fn.Name); declarations[internal] != nil || fallbacks[internal] != nil {
+				fn.Name = internal
+			}
 			// One function, one unit per lane: an arm64 and an rv64 unit
 			// may both realize a signature (the target picks), two units of
 			// one lane may not.

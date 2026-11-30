@@ -774,7 +774,7 @@ func bitsAssembly(t *testing.T, compiler, code string, flags ...string) (assembl
 	if err := os.WriteFile(source, []byte(code), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := append(append([]string{}, flags...), "-ffreestanding", "-DOAK_FREESTANDING", "-std=c99", "-S", "-o", out, source)
+	args := append(append([]string{}, flags...), "-ffreestanding", "-DOAK_FREESTANDING", keepPrivateSymbols, "-std=c99", "-S", "-o", out, source)
 	if combined, err := exec.Command(compiler, args...).CombinedOutput(); err != nil {
 		t.Logf("%s %v: %v\n%s", compiler, flags, err, combined)
 		return "", false

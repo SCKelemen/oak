@@ -85,7 +85,7 @@ func TestAArch64DispatchRefinement(t *testing.T) {
 		sPath := filepath.Join(dir, strings.ReplaceAll(march, "+", "_")+".s")
 		cmd := exec.Command(clang,
 			"--target=aarch64-none-elf", "-march="+march, "-std=c11", "-O2", "-ffreestanding",
-			"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath)
+			"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("cross-compile dispatch at %s: %v\n%s\n--- C ---\n%s", march, err, output, generated)
 		}

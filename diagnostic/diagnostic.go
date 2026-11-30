@@ -190,6 +190,10 @@ func defaultCode(category Category) Code {
 }
 
 func newDiagnostic(rng lsp.Range, severity DiagnosticSeverity, source string, code Code, title string) *Diagnostic {
+	// A function declared under a builtin's name is checked under an
+	// internal spelling (ast.BuiltinShadowName); a message names it as the
+	// program does.
+	title = ast.SourceSpelling(title)
 	category := categoryForSource(source)
 	if code == "" {
 		code = defaultCode(category)
@@ -241,28 +245,28 @@ func (d *Diagnostic) SetPrimary(rng lsp.Range, msg string) *Diagnostic {
 			labels = append(labels, label)
 		}
 	}
-	d.Labels = append([]Label{{Range: rng, Style: LabelPrimary, Message: msg}}, labels...)
+	d.Labels = append([]Label{{Range: rng, Style: LabelPrimary, Message: ast.SourceSpelling(msg)}}, labels...)
 	d.Range = rng
 	return d
 }
 
 func (d *Diagnostic) AddSecondary(rng lsp.Range, msg string) *Diagnostic {
 	if d != nil {
-		d.Labels = append(d.Labels, Label{Range: rng, Style: LabelSecondary, Message: msg})
+		d.Labels = append(d.Labels, Label{Range: rng, Style: LabelSecondary, Message: ast.SourceSpelling(msg)})
 	}
 	return d
 }
 
 func (d *Diagnostic) AddNote(msg string) *Diagnostic {
 	if d != nil && msg != "" {
-		d.Advice = append(d.Advice, Advice{Kind: AdviceNote, Message: msg})
+		d.Advice = append(d.Advice, Advice{Kind: AdviceNote, Message: ast.SourceSpelling(msg)})
 	}
 	return d
 }
 
 func (d *Diagnostic) AddHelp(msg string) *Diagnostic {
 	if d != nil && msg != "" {
-		d.Advice = append(d.Advice, Advice{Kind: AdviceHelp, Message: msg})
+		d.Advice = append(d.Advice, Advice{Kind: AdviceHelp, Message: ast.SourceSpelling(msg)})
 	}
 	return d
 }

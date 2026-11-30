@@ -16,7 +16,11 @@ func TestInlinePreservesSourceCallObligations(t *testing.T) {
 	for _, test := range []struct{ name, src, code string }{
 		{"unused writable arguments", pair + "probe: (v: [*]u8): i32 = pair(v, v)", "OAK-B0108"},
 		{"suspended unused argument", "inspect: (x: [*]u8): i32 = 42\nprobe: (v: [*]u8): i32 { child: [*]u8 = v[0:1]; inspect(v) }", "OAK-B0107"},
-		{"intrinsic arity", "len: (a: i32, b: i32): i32 = 42\nprobe: (): i32 = len(1, 2)", "OAK-T1201"},
+		// A function declared under a builtin's name is what a call of the
+		// name means (docs/spec/83-modules.md section 3.4): a call that fits
+		// the builtin and not the function is refused, before and after
+		// inlining, as a wrong call of the function.
+		{"arity of a function named like a builtin", "len: (a: i32, b: i32): i32 = 42\nprobe: (v: []u8): i32 = len(v)", "OAK-T1201"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			comp := New().WithSource("original.oak", test.src+"\nmain: (): i32 = 42")
@@ -56,19 +60,23 @@ func TestInlineUsesCheckedFunctionBinding(t *testing.T) {
 	}{
 		{"disjoint writable arguments", disjointInlineSpans, "peek", true, 42},
 		{"shadowable float intrinsic", "abs: (v: i32): i32 = v + 1\nmain: (): i32 = abs(41)", "abs", true, 42},
-		{"intrinsic name as a value", `len: (data: [*]u8): u32 = 39
+		// A function declared under a builtin's name is the binding of every
+		// call of that name in its package, as a value and as a callee
+		// (docs/spec/83-modules.md section 3.4): the builtin `len` would
+		// give 3 here.
+		{"function named like a builtin, as a value", `len: (data: [*]u8): u32 = 21
 main: (): i32 {
   buffer: [3]u8
   data: [*]u8 = span(&buffer)
   f := len
   i32_bits_u32(f(data) + len(data))
 }`, "len", false, 42},
-		{"valid intrinsic", `len: (data: [*]u8): u32 = 42
+		{"function named like a builtin", `len: (data: [*]u8): u32 = 42
 main: (): i32 {
   buffer: [3]u8
   data: [*]u8 = span(&buffer)
   i32_bits_u32(len(data))
-}`, "len", false, 3},
+}`, "len", true, 42},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			comp := New().WithSource("binding.oak", test.src)

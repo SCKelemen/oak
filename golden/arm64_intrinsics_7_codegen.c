@@ -1,6 +1,13 @@
 /* Generated C code from Oak */
 #include <stdint.h>
 #include <stddef.h>
+/* linkage (docs/spec/90-backend.md section 9a): what the program does not
+   export is internal to this file; -DOAK_ALL_SYMBOLS keeps every function a symbol */
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_PRIVATE
+#else
+#define OAK_PRIVATE static
+#endif
 #if !__STDC_HOSTED__ || defined(OAK_FREESTANDING)
 /* freestanding host boundary (docs/spec/90-backend.md section 2a): a weak
    hook the kernel or firmware may define; diagnostics reach it, then trap */
@@ -498,11 +505,15 @@ static inline u32 oak_arm64_rev32( u32 x ) {
 #endif
 }
 
-/* forward declarations; OAK_INLINE marks private leaf helpers the C
-   compiler must inline at every optimization level (the external
-   definition is still emitted: C99 extern inline) */
+/* forward declarations; OAK_PRIVATE marks a function nothing outside this
+   file names, and OAK_INLINE a private leaf helper the C compiler must
+   inline at every optimization level */
 #ifndef OAK_INLINE
+#ifdef OAK_ALL_SYMBOLS
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#else
+#define OAK_INLINE static inline __attribute__((always_inline))
+#endif
 #endif
 i32 oak_main( void );
 

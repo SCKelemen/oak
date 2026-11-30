@@ -416,6 +416,7 @@ func (cg *CodeGenerator) recordPlaceable(recordLit *ast.RecordLiteral) bool {
 // instantiations through specialization (mirroring instantiateGenericADTs
 // for a single instantiation).
 func (cg *CodeGenerator) emitTypeUnit(unit typeEmissionUnit, tc *typechecker.TypeChecker) {
+	defer cg.headerItem()()
 	if unit.declared != nil {
 		cg.emitADTType(unit.declared, tc)
 		return
