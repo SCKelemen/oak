@@ -1936,7 +1936,25 @@ most; the kernel-decided facts use no axioms.
   safe-mode forms on a `Table` for every hook index.
   `try_erase_stale_drops_member` is a kernel-evaluated witness that the
   `prev != i` check of `hash_try_erase` does not establish membership.
-  The incremental rehash is not covered.
+- `Oak/Stdlib/IntrusiveHashRehash.lean`: the incremental rehash.
+  `Split old new nodes cursor co cn` is the invariant of a set in the
+  middle of one: a `Table` on each bucket array over the same hooks, the
+  buckets of `old` below the cursor empty, and every hook of `new` with
+  an old bucket index below the cursor; `SMember co cn` is the set.
+  `hash_insert_frame` and `hash_erase_frame` add to the single-array
+  statements the links they leave unchanged, and `Table.frame` carries
+  the other table across (`Split.insert_old`, `Split.insert_new`).
+  `hash_split_find_spec`, `hash_split_insert_spec`,
+  `hash_split_insert_unique_spec` and `hash_split_erase_spec` are the set
+  operations on `SMember`. `rehash_loop2` is the inner loop of a step
+  over `NChain`, the hooks still to move as a chain of `next` links only
+  (their `prev` links are stale once the first has moved);
+  `rehash_loop1` is the outer loop; `hash_rehash_step_spec` keeps `Split`
+  and the members with fuel above `old.size + nodes.size` and returns the
+  cursor `min old.size (cursor + budget)`; `hash_rehash_all_spec` ends in
+  a `Table` on `new` with the members of `old`. `try_erase_wrong_array`
+  and `rehash_into_empty_loses` are kernel-evaluated witnesses of two
+  conditions that are not checked.
 
 ## 7. Next
 

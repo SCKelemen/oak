@@ -1639,7 +1639,14 @@ members with a hash in chain order, and the safe-mode forms return the
 stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
 `hash_try_erase` accepts any hook whose `prev` link is not itself, so a
 hook that is linked into another bucket array is outside the proved
-cases); the incremental rehash is tested only;
+cases); the incremental rehash is proved for every pair of bucket arrays
+(`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
+middle of a rehash (both arrays well formed, the buckets of the old one
+below the cursor empty, every element of the new one with an old bucket
+below the cursor) and keeps the members, the `hash_split_*` forms are
+lookup, insert, unique insert and erase on that set, and
+`hash_rehash_all` leaves a well-formed set with the same members on the
+new array;
 everything is tested against independent models with `validate` after
 every operation.
 

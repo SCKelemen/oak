@@ -45,9 +45,9 @@ hook (`prev` at itself) is in no chain (`Table.unlinked`).
 ## Elsewhere
 
 `hash_validate`, `hash_count`, `hash_find_next` and the `Ok` cases of the
-safe-mode forms are in `Oak.Stdlib.IntrusiveHashWalk`. The incremental
-rehash (`hash_rehash_step`, `hash_rehash_all`, `hash_split_*`) is not
-proved.
+safe-mode forms are in `Oak.Stdlib.IntrusiveHashWalk`; the incremental
+rehash (`hash_rehash_step`, `hash_rehash_all`, `hash_split_*`) is in
+`Oak.Stdlib.IntrusiveHashRehash`.
 -/
 
 namespace Oak.Stdlib.Intrusive.HashSet
