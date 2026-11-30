@@ -73,6 +73,7 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		tc.functionTemplates = make(map[string]*ast.FunctionStatement)
 	}
 	tc.functionTemplates[stmt.Name.Value] = stmt
+	tc.noteTemplateLiterals(stmt)
 	tc.predeclareFunctionSignature(stmt)
 	if scheme, ok := tc.env.Get(stmt.Name.Value); ok && scheme != nil {
 		factsEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -431,17 +432,17 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		return "", false
 	}
 	unnamed := func(index int) (string, bool) {
-		parameter := template.TypeParams[index].Name.Value
+		parameter := tc.typeParameterPhrase(template, template.TypeParams[index].Name.Value)
 		kind, taken := unnamedArgument(args[index])
 		if !taken {
 			// Not a type a function takes a value of, generic or not.
 			tc.reportNotSpecialized(template, notSpecialized{at: call, mistake: true,
-				what: fmt.Sprintf("its type parameter %s is %s here, which is not a type a function is specialized at", parameter, tc.SourceSpelling(args[index]))})
+				what: fmt.Sprintf("%s is %s here, which is not a type a function is specialized at", parameter, tc.SourceSpelling(args[index]))})
 			return "", false
 		}
 		tc.reportNotSpecialized(template, notSpecialized{
 			at:   call,
-			what: fmt.Sprintf("its type parameter %s is %s here, and a specialization is named by its type arguments: %s has no name", parameter, tc.SourceSpelling(args[index]), kind),
+			what: fmt.Sprintf("%s is %s here, and a specialization is named by its type arguments: %s has no name", parameter, tc.SourceSpelling(args[index]), kind),
 			help: "write the function at that type, or declare a record that holds the value and instantiate at the record",
 		})
 		return "", false
@@ -515,17 +516,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		tc.reportNotSpecialized(template, *refused)
 		return "", false
 	}
-	if len(copying.literals) != 0 {
-		// What a literal of this specialization cannot capture
-		// (reportGenericCapture).
-		if tc.specializedLiterals == nil {
-			tc.specializedLiterals = make(map[*ast.FunctionLiteral]*genericCaptures)
-		}
-		captures := &genericCaptures{template: template.Name.Value, declared: copying.declaredGeneric}
-		for _, literal := range copying.literals {
-			tc.specializedLiterals[literal] = captures
-		}
-	}
+	// What a literal of this specialization cannot capture
+	// (reportGenericCapture).
+	tc.noteGenericLiterals(template.Name.Value, copying.declaredGeneric, copying.literals)
 	// A refinement applied to a const parameter (IrqId[N]) is now an
 	// application to a literal: specialize it before the clone is checked
 	// (typechecker/refinement_templates.go).
@@ -578,7 +571,7 @@ func (tc *TypeChecker) reportNotSpecialized(template *ast.FunctionStatement, ref
 		tc.addError(refused.at, "cannot instantiate %s: %s", ast.SourceSpelling(template.Name.Value), refused.what)
 		return
 	}
-	d := tc.addTypeDiagnostic(refused.at, CodeNotSpecialized, fmt.Sprintf("the generic function %s is not specialized: %s", ast.SourceSpelling(template.Name.Value), refused.what))
+	d := tc.addTypeDiagnostic(refused.at, CodeNotSpecialized, fmt.Sprintf("%s is not specialized: %s", tc.templatePhrase(template.Name.Value), refused.what))
 	note := refused.note
 	if note == "" {
 		note = "a specialization is a copy of the function with each type parameter replaced by its argument (docs/spec/20-types.md section 11.2); this is a limit of that copy and no rule about the function, which is checked as any other when it is written at the type"
@@ -587,6 +580,57 @@ func (tc *TypeChecker) reportNotSpecialized(template *ast.FunctionStatement, ref
 	if refused.help != "" {
 		d.AddHelp(refused.help)
 	}
+}
+
+// templatePhrase names the function a diagnostic is about: a generic
+// function, or a function with an extensible-record parameter, which is a
+// template of that parameter's type and has no type parameter the source
+// wrote (rowfn.go, docs/spec/40-records.md section 15).
+func (tc *TypeChecker) templatePhrase(template string) string {
+	if tc.rowFunctionTemplates[template] {
+		return "the function " + ast.SourceSpelling(template)
+	}
+	return "the generic function " + ast.SourceSpelling(template)
+}
+
+// typeParameterPhrase names a type parameter of a template as the source
+// has it: by its name, or, for the private parameter that stands for an
+// extensible record, as the type of the parameter that is declared with
+// one.
+func (tc *TypeChecker) typeParameterPhrase(template *ast.FunctionStatement, parameter string) string {
+	if _, row := tc.functionTemplateRowRequirements[template.Name.Value][parameter]; row {
+		for _, declared := range template.Parameters {
+			if written, isName := declared.Type.(*ast.Identifier); isName && written.Value == parameter && declared.Name != nil {
+				return "the type of its extensible-record parameter " + declared.Name.Value
+			}
+		}
+		return "the type of its extensible-record parameter"
+	}
+	return "its type parameter " + parameter
+}
+
+// extensibleRecordSpelling writes the requirement of an extensible-record
+// parameter as the source writes the type, `{ r | a: u8 }`.
+func (tc *TypeChecker) extensibleRecordSpelling(requirement *RecordType) string {
+	row := requirement.Row
+	if row == "" {
+		row = "r"
+	}
+	// The order of the fields is kept for a declared record; a
+	// requirement has them by name.
+	names := requirement.Order
+	if len(names) != len(requirement.Fields) {
+		names = make([]string, 0, len(requirement.Fields))
+		for name := range requirement.Fields {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+	}
+	fields := make([]string, 0, len(names))
+	for _, name := range names {
+		fields = append(fields, name+": "+tc.SourceSpelling(requirement.Fields[name]))
+	}
+	return "{ " + row + " | " + strings.Join(fields, ", ") + " }"
 }
 
 // unnamedArgument says what kind of type an argument without a name is,
@@ -624,17 +668,59 @@ func unnamedArgument(arg Type) (kind string, taken bool) {
 	return "", false
 }
 
-// genericCaptures is what the function literals of one specialization
-// cannot capture: the bindings its template declares with a type that
+// genericCaptures is what the function literals of a generic function
+// cannot capture: the bindings the function declares with a type that
 // names a type parameter.
 type genericCaptures struct {
 	template string
 	declared map[string]ast.Expression
 }
 
-// reportGenericCapture reports a function literal of a specialization that
-// captures a binding its template declares with a type parameter, and
-// reports true when it did. A literal that captures in the one shape with
+// noteGenericLiterals records what the given literals cannot capture.
+func (tc *TypeChecker) noteGenericLiterals(template string, declared map[string]ast.Expression, literals []*ast.FunctionLiteral) {
+	if len(literals) == 0 {
+		return
+	}
+	if tc.genericLiterals == nil {
+		tc.genericLiterals = make(map[*ast.FunctionLiteral]*genericCaptures)
+	}
+	captures := &genericCaptures{template: template, declared: declared}
+	for _, literal := range literals {
+		tc.genericLiterals[literal] = captures
+	}
+}
+
+// noteTemplateLiterals records the same for the literals a generic function
+// is written with. A template with a constraint is checked once at its
+// declaration (docs/spec/20-types.md section 11.2), where its own literals
+// are judged; the literals of a template without one are never checked,
+// only their copies in its specializations.
+func (tc *TypeChecker) noteTemplateLiterals(template *ast.FunctionStatement) {
+	if template == nil || template.Name == nil || template.Body == nil {
+		return
+	}
+	var literals []*ast.FunctionLiteral
+	walkSyntax(reflect.ValueOf(template.Body), func(node any) {
+		if literal, isLiteral := node.(*ast.FunctionLiteral); isLiteral {
+			literals = append(literals, literal)
+		}
+	})
+	if len(literals) == 0 {
+		return
+	}
+	parameters := &specialization{bindings: map[string]ast.Expression{}}
+	for _, parameter := range template.TypeParams {
+		if parameter != nil && parameter.Name != nil {
+			parameters.bindings[parameter.Name.Value] = nil
+		}
+	}
+	tc.noteGenericLiterals(template.Name.Value, parameters.genericDeclarations(template), literals)
+}
+
+// reportGenericCapture reports a function literal of a generic function,
+// in a specialization or in a constrained template checked at its
+// declaration, that captures a binding the function declares with a type
+// parameter, and reports true when it did. A literal that captures in the one shape with
 // justified storage is rewritten before the checker runs: the callee is
 // cloned for the call and the captured values are passed as arguments
 // (compiler/closures.go, docs/spec/60-effects-allocation.md section 11).
@@ -645,22 +731,33 @@ type genericCaptures struct {
 // passed. The ordinary rejection (OAK-T0401) names a shape the source
 // already has; this one names what is in the way.
 func (tc *TypeChecker) reportGenericCapture(fn *ast.FunctionLiteral, captures []string) bool {
-	facts := tc.specializedLiterals[fn]
+	facts := tc.genericLiterals[fn]
 	if facts == nil {
 		return false
 	}
 	var generic []string
+	with := "a type parameter"
 	for _, name := range captures {
-		if written, declared := facts.declared[name]; declared {
-			generic = append(generic, fmt.Sprintf("%s: %s", name, ast.SourceSpelling(written.String())))
+		written, declared := facts.declared[name]
+		if !declared {
+			continue
 		}
+		spelled := ast.SourceSpelling(written.String())
+		// The private parameter that stands for an extensible record is
+		// the record type the source wrote.
+		if private, isName := written.(*ast.Identifier); isName {
+			if requirement, row := tc.functionTemplateRowRequirements[facts.template][private.Value]; row && requirement != nil {
+				spelled, with = tc.extensibleRecordSpelling(requirement), "an extensible record type"
+			}
+		}
+		generic = append(generic, fmt.Sprintf("%s: %s", name, spelled))
 	}
 	if len(generic) == 0 {
 		return false
 	}
-	d := tc.addTypeDiagnostic(fn, CodeNotSpecialized, fmt.Sprintf("the function literal captures %s, which the generic function %s declares with a type parameter: a specialization has no storage for that capture",
-		strings.Join(generic, ", "), ast.SourceSpelling(facts.template)))
-	d.AddNote("a captured value is passed to the callee as an argument, and the callee is cloned for that before a generic function is specialized (docs/spec/60-effects-allocation.md section 11): a type parameter is not yet a type the clone could take a value at")
+	d := tc.addTypeDiagnostic(fn, CodeNotSpecialized, fmt.Sprintf("the function literal captures %s, which %s declares with %s: a specialization has no storage for that capture",
+		strings.Join(generic, ", "), tc.templatePhrase(facts.template), with))
+	d.AddNote(fmt.Sprintf("a captured value is passed to the callee as an argument, and the callee is cloned for that before the function is specialized (docs/spec/60-effects-allocation.md section 11): %s is not yet a type the clone could take a value at", with))
 	d.AddNote("the same function written at the type is held to the rule for captures as it stands (docs/spec/10-syntax.md section 3c)")
 	d.AddHelp("pass the value to the callee as a parameter, or declare what the literal reads with a type that names no type parameter")
 	return true
@@ -898,38 +995,46 @@ func (c *specialization) genericDeclarations(template *ast.FunctionStatement) ma
 			note(param.Name, param.Type)
 		}
 	}
-	var walk func(value reflect.Value)
-	walk = func(value reflect.Value) {
-		switch value.Kind() {
-		case reflect.Pointer, reflect.Interface:
-			if value.IsNil() {
-				return
-			}
-			if declaration, isDeclaration := value.Interface().(*ast.VariableDeclaration); isDeclaration {
-				note(declaration.Name, declaration.Type)
-			}
-			walk(value.Elem())
-		case reflect.Struct:
-			if value.Type() == reflect.TypeOf(token.Token{}) {
-				return
-			}
-			for i := 0; i < value.NumField(); i++ {
-				if value.Type().Field(i).IsExported() {
-					walk(value.Field(i))
-				}
-			}
-		case reflect.Slice:
-			for i := 0; i < value.Len(); i++ {
-				walk(value.Index(i))
-			}
-		case reflect.Map:
-			for _, key := range value.MapKeys() {
-				walk(value.MapIndex(key))
+	walkSyntax(reflect.ValueOf(template.Body), func(node any) {
+		if declaration, isDeclaration := node.(*ast.VariableDeclaration); isDeclaration {
+			note(declaration.Name, declaration.Type)
+		}
+	})
+	return declared
+}
+
+// walkSyntax visits every node of the syntax under value: what a pointer
+// points at, through the exported fields of each node, the elements of
+// each list and the values of each map.
+func walkSyntax(value reflect.Value, visit func(node any)) {
+	switch value.Kind() {
+	case reflect.Pointer:
+		if !value.IsNil() {
+			visit(value.Interface())
+			walkSyntax(value.Elem(), visit)
+		}
+	case reflect.Interface:
+		if !value.IsNil() {
+			walkSyntax(value.Elem(), visit)
+		}
+	case reflect.Struct:
+		if value.Type() == reflect.TypeOf(token.Token{}) {
+			return
+		}
+		for i := 0; i < value.NumField(); i++ {
+			if value.Type().Field(i).IsExported() {
+				walkSyntax(value.Field(i), visit)
 			}
 		}
+	case reflect.Slice:
+		for i := 0; i < value.Len(); i++ {
+			walkSyntax(value.Index(i), visit)
+		}
+	case reflect.Map:
+		for _, key := range value.MapKeys() {
+			walkSyntax(value.MapIndex(key), visit)
+		}
 	}
-	walk(reflect.ValueOf(template.Body))
-	return declared
 }
 
 // namesTypeParameter reports whether a type expression names one of the

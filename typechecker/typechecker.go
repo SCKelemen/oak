@@ -755,11 +755,12 @@ type TypeChecker struct {
 	specializationNames        map[string]Instantiation
 	specializationReserved     map[string]bool
 	functionInstantiationOrder []string
-	// specializedLiterals holds, for each function literal of a
-	// specialization, what its template declares with a type parameter:
-	// a capture of one of those has no storage (genericfn.go,
-	// reportGenericCapture).
-	specializedLiterals map[*ast.FunctionLiteral]*genericCaptures
+	// genericLiterals holds, for each function literal of a generic
+	// function (of a specialization, and of a constrained template as it
+	// is checked at its declaration), what the function declares with a
+	// type parameter: a capture of one of those has no storage
+	// (genericfn.go, reportGenericCapture).
+	genericLiterals map[*ast.FunctionLiteral]*genericCaptures
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary
 	// function monomorphizer after rowfn.go replaces each open parameter

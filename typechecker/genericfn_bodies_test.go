@@ -37,8 +37,9 @@ func TestSpecializationHoldsItsLiteralAndItsQuantifier(t *testing.T) {
 	if body := bodies["refl_u8"]; !strings.Contains(body, "forall (v: u8)") {
 		t.Errorf("the quantifier of refl[u8] is %q, want its binder at u8", body)
 	}
-	if len(tc.specializedLiterals) != 1 {
-		t.Errorf("%d literals of specializations are recorded, want the one of dbl[u8]", len(tc.specializedLiterals))
+	// The literal dbl is written with, and its copy in dbl[u8].
+	if len(tc.genericLiterals) != 2 {
+		t.Errorf("%d literals of generic functions are recorded, want the template's and the one of dbl[u8]", len(tc.genericLiterals))
 	}
 }
 

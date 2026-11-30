@@ -732,18 +732,23 @@ same function written at the type is not refused for it.
   parameter of a function literal, a binder of a quantifier. The copy
   would read the name as the type.
 - A function literal's capture of a parameter or an annotated local whose
-  declared type names a type parameter. The storage of a capture is the
-  argument list of a callee that is cloned for the call before any
-  function is specialized (`60-effects-allocation.md` §11), and a type
-  parameter is not yet a type the clone could take a value at. A capture
-  of a binding of any other capturable type is specialized away there, in
-  a generic function as in any other. Whether the capture should be
-  settled on the specialization instead is open.
+  declared type names a type parameter, or is an extensible record type
+  in a function that is a template of one (`40-records.md` §15). The
+  storage of a capture is the argument list of a callee that is cloned
+  for the call before any function is specialized
+  (`60-effects-allocation.md` §11), and such a type is not yet a type the
+  clone could take a value at. A capture of a binding of any other
+  capturable type is specialized away there, in a generic function as in
+  any other. Whether the capture should be settled on the specialization
+  instead is open.
 
 A type argument that has no name of its own is the fourth limit, and the
 call is refused under the same code: a specialization is named by its type
 arguments, and an array, a view, a span, a function type and a record
-shape that no declaration names have none.
+shape that no declaration names have none. What no function written at
+the arguments would be accepted with is not a limit and is an error of
+the call: a length computed from const parameters that is no length there
+(`[N-4]T` at `N = 2`), a `Buffer` as a type argument.
 
 What a template declares about itself beyond its signature, its body and
 its effect clauses is not settled for its specializations. A `(kernel)`

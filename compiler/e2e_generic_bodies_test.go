@@ -103,6 +103,20 @@ var genericBodyCases = []specializationCase{
 		was:     wasNotInstantiated,
 	},
 	{
+		name:    "function literal and quantifier in a function with a constraint",
+		generic: applyU32 + "Shape: type = { a: u8 }\nS: type = struct { a: u8 }\ntwice[T: Shape]: (x: T, v: u32): u32 = apply(fn(n: u32): u32 = n * 2, v)\nall[T: Shape]: (x: T): Bool = forall (n: u8) { n + x.a == x.a + n }\nmain: (): i32 = all(S { a: 1 }) ? i32_bits_u32(twice(S { a: 1 }, u32(21))) | 1\n",
+		rewrite: []string{"twice[T: Shape]: (x: T,", "twice_S: (x: S,", "twice(S {", "twice_S(S {", "all[T: Shape]: (x: T)", "all_S: (x: S)", "all(S {", "all_S(S {"},
+		want:    42,
+		was:     wasNotInstantiated,
+	},
+	{
+		name:    "function literal in a function with an extensible-record parameter",
+		generic: applyU32 + "S: type = struct { a: u8, b: u8 }\ntwice: (p: { r | a: u8 }, v: u32): u32 = apply(fn(n: u32): u32 = n * 2, v) + u32(p.a)\nmain: (): i32 = i32_bits_u32(twice(S { a: 2, b: 0 }, u32(20)))\n",
+		rewrite: []string{"twice: (p: { r | a: u8 },", "twice_S: (p: S,", "twice(S {", "twice_S(S {"},
+		want:    42,
+		was:     wasNotInstantiated,
+	},
+	{
 		name:    "variant of the type parameter with a payload",
 		generic: "Status: type =\n  | Ok: u8\n  | Bad\nmake[T]: (v: u8): T = T.Ok(v)\nmain: (): i32 {\n  s: Status = make[Status](u8(42))\n  s ? | .Ok(v) => i32(v) | .Bad => 1\n}\n",
 		rewrite: []string{"make[T]: (v: u8): T = T.Ok(v)", "make_Status: (v: u8): Status = Status.Ok(v)", "make[Status](", "make_Status("},
@@ -208,6 +222,33 @@ var notSpecializedCases = []notSpecializedCase{
 		at:     "4:9",
 		title:  "the function literal captures k: T, which the generic function addk declares with a type parameter: a specialization has no storage for that capture",
 		help:   "pass the value to the callee as a parameter",
+		lines:  1,
+	},
+	{
+		// The body of a function with a constraint is checked once at
+		// its declaration, where the capture was the ordinary rejection,
+		// with notes about a shape the source has.
+		name:   "function literal that captures a parameter of a constrained type parameter",
+		source: applyU32 + "Shape: type = { a: u8 }\nS: type = struct { a: u8 }\nadda[T: Shape]: (x: T, v: u32): u32 = apply(fn(n: u32): u32 = n + u32(x.a), v)\nmain: (): i32 = i32_bits_u32(adda(S { a: 2 }, u32(40)))\n",
+		at:     "4:45",
+		title:  "the function literal captures x: T, which the generic function adda declares with a type parameter: a specialization has no storage for that capture",
+		help:   "pass the value to the callee as a parameter",
+		lines:  1,
+	},
+	{
+		name:   "function literal that captures an extensible-record parameter",
+		source: applyU32 + "S: type = struct { a: u8, b: u8 }\nadda: (p: { r | a: u8 }, v: u32): u32 = apply(fn(n: u32): u32 = n + u32(p.a), v)\nmain: (): i32 = i32_bits_u32(adda(S { a: 2, b: 0 }, u32(40)))\n",
+		at:     "3:47",
+		title:  "the function literal captures p: { r | a: u8 }, which the function adda declares with an extensible record type: a specialization has no storage for that capture",
+		help:   "pass the value to the callee as a parameter",
+		lines:  1,
+	},
+	{
+		name:   "record shape as the argument of an extensible-record parameter",
+		source: "keepa: (p: { r | a: u8 }): u8 = p.a\nmain: (): i32 = i32(keepa({ a: u8(42), b: u8(0) }))\n",
+		at:     "2:26",
+		title:  "the function keepa is not specialized: the type of its extensible-record parameter p is struct{ a: u8, b: u8 } here, and a specialization is named by its type arguments: a record shape that no declaration names has no name",
+		help:   "write the function at that type",
 		lines:  1,
 	},
 	{
