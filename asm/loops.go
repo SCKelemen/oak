@@ -7016,6 +7016,12 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	if wordsEqual(a, b, width) {
 		return true, true
 	}
+	// The element reads as unknowns, before any diagram builds their
+	// indices (asm/read_abstraction.go): a proof under the abstraction is
+	// a proof, and anything else leaves the decision to the diagrams.
+	if impliesEqualReadsAbstracted(premise, a, b, widthOf, budget, depth) {
+		return true, true
+	}
 	blasters := equalityBlasters(names, widths, a, b)
 	if cb := componentBlaster(names, widths, premise, a, b); cb != nil && !verifyOff("components") {
 		blasters = append(blasters, cb)
@@ -7466,7 +7472,7 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 // verifyOff reports a rule named in OAK_VERIFY_OFF (a comma list): the
 // bisection switch that attributed a pilot regression to one canonical
 // form in minutes (docs/spec/94-assembler.md §9). Rules: selfprune,
-// onesided, components, bounded. Read once.
+// onesided, components, bounded, reads. Read once.
 func verifyOff(name string) bool {
 	verifyOffOnce.Do(func() {
 		verifyOffRules = map[string]bool{}

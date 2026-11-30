@@ -10855,6 +10855,79 @@ validator's exit comparison past the node budget for nothing. The
 vectorized map's hoisted form — the form the search prices lowest — is
 proven with it where it was witnessed before ("loop 2's continue
 conditions were not proven equal").
+
+**Reads as unknowns (2026-11-30).** A page probe — an outer loop over the
+probes, a binary search over the page heads `keys[mid * 512]`, then a
+binary search inside the page, `subslice(keys, (lo - 1) * 512, 512)` —
+was never proven, in its plain lowering or any other: both were
+witness-checked ("the coupling search exceeded its budget", "the loop
+proof's implication budget ran out in the coupling search"), and the
+guard-elided body was selected on evidence until only a proven verdict
+selected a body (`opt.Search.RequireProven`), after which the plain
+lowering stood with its three element guards
+(`TestNativeShapesSearchElidesGuards`). The coupling itself is the plain
+one (`a↔r14, b↔r23, found↔r26`); what did not decide was one iteration of
+the innermost loop preserving it, the body's `k == target ? a : (k <
+target ? m + 1 : a)` against the machine's `k >= target ? a : m + 1`,
+with `k` the one read `keys[(lo - 1) * 512 + m]` on both sides. The two
+are equal whatever `k` and the target are, but the decider tells reads
+apart by their index bits and so builds the index first (`selectBits`),
+and this index adds a word shifted by nine to a midpoint: under an
+interleaved order the adder carries nine bits of `lo` past every bit of
+the other operand, under a blocked one all of them, and every order
+exceeded its allowance — a shortcut's 250,000 nodes, then what the proof
+had left — on the index alone, before any comparison
+(`asm/read_abstraction_test.go` pins the index's cost). Each undecided implication cost the proof a
+sixteenth of its nodes and sent the search to the other pairings, which
+is where the two budgets went.
+
+The rule (`abstractReads`, `impliesEqualReadsAbstracted`;
+`asm/read_abstraction.go`): after the structural rules (arm, one-sided
+arm, congruence) and before any diagram, a loop proof's implication is
+tried with every element read replaced by an unknown of the read's width
+— one unknown for each span, width and index term, the index compared
+structurally (`equalTerms`). The implication over the unknowns
+generalizes the one over the reads: each valuation of the original's
+parameters and memory is the valuation of the abstraction in which each
+unknown takes its read's value, so an abstraction that holds for every
+valuation holds for those. Two reads at structurally different indices
+are two unknowns, which only forgets that they may be one element; two
+reads share an unknown only when they are one term. The rule therefore
+proves and never refutes: an abstraction that does not hold, or does not
+decide, leaves the implication to the diagrams exactly as before (`i = j
+→ keys[i] = keys[j]` is not proven by it and is still proven). It is a
+bounded shortcut (`nodeBudget.bounded`, 250,000 nodes, undecided results
+not cached), taken only under a loop proof's budget, and it refuses
+terms with a quantifier (a read beneath one may mention the bound
+parameter and has no single value), reads wider than a word, and terms
+that already hold a parameter spelled like an unknown (`read#k`). No
+budget changed, and the search's policy did not: the candidates, their
+order, and the rule that only a proven body is selected are as they
+were. `OAK_VERIFY_OFF=reads` turns the rule off.
+
+`page_probe` is proven with it in its lowest-priced form — strength
+reduction, guard elision, hoisting, rotation, fusion, scheduling — on the
+first candidate verified, "3 nested data-dependent loops coupled
+inductively", under the reach abstraction's sixteenth of the allowance
+and with three uses of the rule; the loop proof takes about 130 ms where
+each failed attempt took 0.8 to 3 seconds, and the search
+verifies one candidate where it verified three. The verdict is pinned
+(`TestNativeShapesSearchVerdictsProven`, which also proves the selected
+body five times over), and the bodies obtained from it by taking any one
+conditional branch the other way are each refused a proof
+(`TestNativeShapesSearchWrongBranchIsNotProven`), as a step whose machine
+arm is taken under any other condition is
+(`TestReadAbstractionDoesNotProveAWrongStep`).
+
+A limit that stands: the variable orders of one decision race, and the
+proof is charged the largest diagram among them when the first answers,
+so what a decision costs is not one number from run to run (the
+abstracted step alone differed by nine thousand nodes between two runs).
+No budget is a clock, and a proof far inside its allowance — this one
+spent about a quarter of the abstracted attempt's million when traced,
+with the full attempt's sixteen behind it —
+is found every time; a proof at the edge of its allowance may be found in
+one run and not in another, as `utf16_to_utf8` is.
 ### 9.aj The divided bound (2026-09-16)
 
 The class §9.ai measured as the largest remaining refusal, closed. Three
