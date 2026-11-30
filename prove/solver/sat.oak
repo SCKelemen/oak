@@ -1474,7 +1474,7 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
           a: u32 = mem[l.occ_list_at + k]
           mem[l.lock_at + a] != u32(2) ? {
             fits = sat_push_eliminated(l, mem, a, pos)
-            mem[l.lock_at + a] = u32(2)
+            fits ? { mem[l.lock_at + a] = u32(2) } | { }
           } | { }
           k = k + u32(1)
         }
@@ -1486,9 +1486,11 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
           } | { }
           k = k + u32(1)
         }
-        mem[l.assign_at + v] = SAT_ELIMINATED
-        sat_set(l, mem, ST_ELIMINATED, sat_state(l, mem, ST_ELIMINATED) + u32(1))
-        any_marked = true
+        fits ? {
+          mem[l.assign_at + v] = SAT_ELIMINATED
+          sat_set(l, mem, ST_ELIMINATED, sat_state(l, mem, ST_ELIMINATED) + u32(1))
+          any_marked = true
+        } | { sat_set(l, mem, ST_STATUS, SAT_EXCEEDED_STORE) }
       } | { }
     } | { }
     v = v + u32(1)
