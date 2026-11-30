@@ -33,6 +33,12 @@ func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 	if len(captures) == 0 {
 		return
 	}
+	// A capture that a specialization of a generic function is left with
+	// because its type is a type parameter has a diagnostic of its own
+	// (genericfn.go).
+	if tc.reportGenericCapture(fn, captures) {
+		return
+	}
 	d := tc.addTypeDiagnostic(fn, CodeClosureCaptureStorage,
 		fmt.Sprintf("closure captures %v without established environment storage", captures))
 	d.AddNote("a capturing closure's environment must live in explicitly justified storage: a non-escaping stack frame, caller-owned storage, an arena/region, or static storage (Oak.ClosureCapture)")

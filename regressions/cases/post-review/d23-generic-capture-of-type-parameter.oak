@@ -1,0 +1,15 @@
+// A function literal in a generic function may not capture a binding that
+// is declared with a type parameter: the storage of a capture is the
+// argument list of a callee cloned for the call before any function is
+// specialized, and `T` is no type yet that the clone could take a value at.
+// The refusal says so, at the literal, once for the two specializations.
+// Found after the review: the call was refused with `cannot instantiate
+// addx: type arguments must be mangleable concrete types`.
+// finding: library-language-requests-2026-11 D23
+// roadmap: A9
+// frontend: reject OAK-T1007
+apply: (f: (u32) -> u32, v: u32): u32 = f(v)
+
+addx[T]: (x: T, v: u32): u32 = apply(fn(n: u32): u32 = n + u32(x), v)
+
+main: (): i32 = i32_bits_u32(addx[u8](u8(2), u32(20)) + addx[u16](u16(2), u32(18)))
