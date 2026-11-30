@@ -67,10 +67,14 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	if !ok || resultBits > callApplicationInputBits {
 		return nil, false
 	}
-	// An application is a candidate, not an obligation. Small straight-line
-	// bodies are cheaper and more precise when expanded; loops and wide value
-	// boundaries are where suppressing the body pays for the Ackermann input.
-	if !bodyHasLoop(callee.Body, lo.functions) && bits+resultBits < callApplicationMinBits {
+	// When compositional call summaries are active (Tier 1 of verifyChunk),
+	// every pure finite callee is abstracted as an uninterpreted application so
+	// verification of a call chain is O(1) per function rather than re-inlining
+	// the entire transitive call graph. Outside Tier 1 (including the Tier 2
+	// fallback when an optimization relies on a small callee's body or a
+	// concrete mismatch must be witnessed), small straight-line bodies expand
+	// as before while loops and wide value boundaries stay compact.
+	if !lo.abstractAllPureCalls && !bodyHasLoop(callee.Body, lo.functions) && bits+resultBits < callApplicationMinBits {
 		return nil, false
 	}
 	if lo.recordApplications != nil {
@@ -130,25 +134,55 @@ func appendApplicationLeaves(value *oakValue, typ *oakType, into *[]*term, bits 
 	return false
 }
 
+type pureCallKey struct {
+	name               string
+	allowReadOnlyViews bool
+	conditionalOperand bool
+}
+
 func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visiting map[string]bool) bool {
-	return lo.pureCall(callee, visiting, false)
+	memo := lo.pureMemo
+	if memo == nil {
+		memo = map[pureCallKey]bool{}
+	}
+	return lo.pureCallWithMemo(callee, visiting, false, memo)
 }
 
 // A replayed header may read borrowed input through a helper. Its result is
 // expanded in the original memory domain. An opaque value application needs
 // finite arguments instead. Neither mode admits external effects.
 func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[string]bool, allowReadOnlyViews bool) bool {
+	memo := lo.pureMemo
+	if memo == nil || allowReadOnlyViews {
+		memo = map[pureCallKey]bool{}
+	}
+	return lo.pureCallWithMemo(callee, visiting, allowReadOnlyViews, memo)
+}
+
+func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting map[string]bool, allowReadOnlyViews bool, memo map[pureCallKey]bool) bool {
 	if callee == nil || callee.Name == nil || callee.Name.Value == "" || callee.Body == nil ||
 		callee.ExternSymbol != "" || callee.Receiver != nil || len(callee.TypeParams) != 0 ||
 		len(callee.Effects) != 0 || unitFunction(callee) {
 		return false
 	}
 	name := callee.Name.Value
+	key := pureCallKey{
+		name:               name,
+		allowReadOnlyViews: allowReadOnlyViews,
+		conditionalOperand: allowReadOnlyViews && lo.conditionalOperand,
+	}
+	if cached, ok := memo[key]; ok {
+		return cached
+	}
 	if visiting[name] {
 		return false
 	}
 	visiting[name] = true
 	defer delete(visiting, name)
+	record := func(safe bool) bool {
+		memo[key] = safe
+		return safe
+	}
 
 	// With borrowed inputs, writes are permitted only to the helper's
 	// own scalar bindings. A whole aggregate assignment may write through
@@ -165,23 +199,23 @@ func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[stri
 	}
 	for _, param := range callee.Parameters {
 		if param == nil || param.Name == nil || param.Variadic {
-			return false
+			return record(false)
 		}
 		declare(param.Name, param.Type)
 		if isBorrowType(param.Type) {
 			if allowReadOnlyViews && !isWritableSpan(param.Type) {
 				continue
 			}
-			return false
+			return record(false)
 		}
 		typ, ok := lo.oakTypeOf(param.Type)
 		if !ok || !finiteApplicationType(typ) {
-			return false
+			return record(false)
 		}
 	}
 	result, ok := lo.oakTypeOf(callee.ReturnType)
 	if !ok || !finiteApplicationType(result) {
-		return false
+		return record(false)
 	}
 
 	safe := true
@@ -251,7 +285,7 @@ func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[stri
 				return
 			}
 			if nested := lo.functions[ident.Value]; nested != nil {
-				safe = lo.pureCall(nested, visiting, allowReadOnlyViews)
+				safe = lo.pureCallWithMemo(nested, visiting, allowReadOnlyViews, memo)
 				return
 			}
 			if external := lo.externs[ident.Value]; external != nil || !finiteApplicationBuiltin(ident.Value, node) {
@@ -261,10 +295,10 @@ func (lo *oakLowering) pureCall(callee *ast.FunctionStatement, visiting map[stri
 	})
 	for _, name := range assigned {
 		if !privateScalars[name] {
-			return false
+			return record(false)
 		}
 	}
-	return safe
+	return record(safe)
 }
 
 func readOnlyHeaderSIMD(member string) bool {

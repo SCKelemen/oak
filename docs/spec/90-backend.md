@@ -1217,7 +1217,7 @@ with the same placement.
 **Container names.** A view, a span and an owned array are named after
 their element, and so are their helpers: `oak_view_<e>`, `oak_span_<e>`,
 `oak_arr_<e>_<n>`, `oak_view_index_<e>`, `oak_span_store_<e>`,
-`oak_volatile_zero_<e>` (§10). `<e>`
+`oak_volatile_zero_<e>` (§12a). `<e>`
 is the element's C spelling made a fragment of an identifier: `*` becomes
 `ptr`, every other character outside the letters and digits becomes an
 underscore, and runs of underscores are collapsed and trimmed. `void *`
@@ -1296,7 +1296,7 @@ translation unit:
 - an identifier containing `__` that the single-file loader lets through
   (`83-modules.md` §7 reserves it; the package loaders enforce that).
 
-## 9. Small helpers
+## 12. Small helpers
 
 Naming an operation must not cost a call. A private (not `pub`), named,
 non-generic, non-method function with an Oak body that calls no user-defined
@@ -1603,7 +1603,7 @@ into one program.
 **Internal** (`static`) is everything else the unit defines: a function
 that is not `pub`; a `pub` function with an export marker, whose wrapper
 is the export; every function of an imported package and of the prelude;
-methods and dispatch realizations; the forced-inline helpers of §9;
+methods and dispatch realizations; the forced-inline helpers of §12;
 top-level bindings and constant tables (§8a); string literals (§8b); and
 the runtime helpers. The emitted C spells the storage class of such a
 function `OAK_PRIVATE`, a macro it defines as `static`. A build that needs
@@ -1632,7 +1632,7 @@ A C host that called a private function of an Oak object by its symbol
 does not link against it: declare the function `pub`, give it an export
 marker, or build that object with `-DOAK_ALL_SYMBOLS`.
 
-## 10. Owned arrays as values
+## 12a. Owned arrays as values
 
 An owned array `[N]T` is a value, and its C representation is a struct
 carrying the array: `typedef struct oak_arr_T_N { T v[ N ]; } oak_arr_T_N;`
@@ -2279,7 +2279,7 @@ remain outside the graph. The design is
    is believed correct.
 4. **Facts cross the seam as facts.** A caller's proof reaches a callee
    only as a stated proposition on the callee's signature
-   (`50-borrowing.md` extent propositions) or through inlining (§9);
+   (`50-borrowing.md` extent propositions) or through inlining (§12);
    the native lane's checker admits an elision only from a fact it can
    read at the seam.
 5. **Measured, with the verdict.** An optimization lands with the kernel

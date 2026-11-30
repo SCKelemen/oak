@@ -55,7 +55,7 @@ XY: type = {
   y: f32
 }
 
-fn length2[T: XY](value: T): f32
+length2[T: XY]: (value: T): f32 =
   value.x * value.x + value.y * value.y
 ```
 

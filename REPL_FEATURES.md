@@ -1,5 +1,10 @@
 # Oak REPL Features Guide
 
+> **Historical note (superseded).** For current CLI and REPL documentation, see
+> [`docs/cli/README.md`](docs/cli/README.md),
+> [`docs/spec/115-tooling.md`](docs/spec/115-tooling.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 ## ✅ Working Features
 
 The Oak REPL now supports the following features:

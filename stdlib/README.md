@@ -1605,8 +1605,22 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode), and so is `list_size` (it returns the length of the sequence,
-`IntrusiveListLoops.lean`); the other list loops and the heap are decided
+safe mode), and so are `list_size` (it returns the length of the sequence),
+`list_validate` (it returns true exactly when the links of that list
+form a ring back to the sentinel with consistent `prev` links) and
+`list_reverse` (the list denotes the reversed sequence, the ring
+invariant is kept, hooks outside the list are untouched;
+`IntrusiveListLoops.lean`), and `list_splice_range` (the run leaves its
+list and enters the destination at `pos`, within one list or between two;
+`IntrusiveListRange.lean`), and `list_merge` (the destination denotes the
+stable merge of the two sequences and the source is empty, for any two
+disjoint lists; `IntrusiveListMerge.lean`), and `list_is_sorted` (true
+exactly when the keys are non-decreasing along the sequence;
+`IntrusiveListSort.lean`), and `list_sort` (the list denotes the stable
+sort of its sequence: sorted by key, a permutation of the input, equal
+keys in input order; the ring invariant is kept and hooks outside the
+list are untouched; for a list of any length, with only the sentinel's
+`prev` link read; `IntrusiveListSortLoops.lean`); the heap is decided
 on the extraction for every order of up to five elements (not proved for
 every input);
 everything is tested against independent models with `validate` after
@@ -1762,6 +1776,8 @@ list and one doubly linked list simultaneously; multiple independently named hoo
 of the same family and generic hook adapters are future work.
 
 ```oak
+import(std)
+
 Task: type = struct {
   value: u32
   slist: SListHook
