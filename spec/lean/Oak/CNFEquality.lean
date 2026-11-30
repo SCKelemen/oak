@@ -9,7 +9,7 @@ open Oak.CNFEmission Oak.CNFEqualityExtracted
 
 abbrev edge (a : Bits) (i : Nat) := a.at_.getD i 0
 abbrev Clean (l : Layout) (m : Array UInt32) := m.getD (l.state_at+STATE_EXCEEDED).toNat 0 = 0
-abbrev Clauses (l : Layout) (m : Array UInt32) := m.getD (l.state_at+STATE_MODE).toNat 0 = 1
+abbrev Clauses (l : Layout) (m : Array UInt32) := m.getD (l.state_at+CNFEqualityExtracted.STATE_MODE).toNat 0 = 1
 
 structure Remaining (a b : Bits) (w n : UInt32) : Prop where
   bound : n.toNat ≤ w.toNat
@@ -127,7 +127,7 @@ theorem other_mode (l : Layout) (m : Array UInt32) (bare : UInt32) (a b : Bits) 
     (fuel : Nat) (mode : ¬ Clauses l m) :
     bit_equality l m bare a b w fuel = full_bit_equality l m bare a b w fuel := by
   unfold Clauses at mode
-  have h : (m.getD (l.state_at+STATE_MODE).toNat 0 == 1) = false := beq_eq_false_iff_ne.mpr mode
+  have h : (m.getD (l.state_at+CNFEqualityExtracted.STATE_MODE).toNat 0 == 1) = false := beq_eq_false_iff_ne.mpr mode
   simp only [bit_equality,full_bit_equality,exceeded,h,Bool.false_and,
     Bool.false_eq_true,if_false,loops,Option.pure_def,bind,Option.bind_some]
 

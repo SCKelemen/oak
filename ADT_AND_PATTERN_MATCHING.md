@@ -1,5 +1,11 @@
 # ADT and Pattern Matching
 
+> **Historical design note (superseded).** This early draft may contain
+> superseded syntax or unimplemented ideas. For the current normative contract,
+> see [`docs/spec/30-adts-patterns.md`](docs/spec/30-adts-patterns.md),
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md), and the
+> [Tour of Oak](docs/tour/README.md).
+
 This canvas defines Oak's algebraic data types (ADTs) and pattern matching syntax, using only the current surface decisions:
 
 * ADTs are declared with `Name: type = ...`

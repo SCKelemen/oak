@@ -40,7 +40,7 @@ func register(name, backend string, setup func(float64), run func() uint64) *wor
 
 // ---- sort ------------------------------------------------------------------
 
-var sortRandom, sortSorted, sortReversed, sortWork []uint32
+var sortRandom, sortSorted, sortReversed, sortWork, sortLinear []uint32
 
 func sortSetup(scale float64) {
 	n := scaled(scale, 100000)
@@ -52,6 +52,10 @@ func sortSetup(scale float64) {
 		sortReversed[i] = sortSorted[n-1-i]
 	}
 	sortWork = make([]uint32, n)
+	sortLinear = make([]uint32, n)
+	for i := range sortLinear {
+		sortLinear[i] = uint32(i)
+	}
 	for _, w := range workloads {
 		if len(w.name) > 5 && w.name[:5] == "sort/" {
 			w.items, w.bytes = uint64(n), uint64(n)*4
@@ -63,6 +67,14 @@ func sortRun(input []uint32) uint64 {
 	copy(sortWork, input)
 	slices.Sort(sortWork)
 	return fnvU32(sortWork)
+}
+
+func sortDedup(grouped bool) uint64 {
+	copy(sortWork, sortLinear)
+	if grouped {
+		return fnvU32(slices.CompactFunc(sortWork, func(a, b uint32) bool { return a>>3 == b>>3 }))
+	}
+	return fnvU32(slices.Compact(sortWork))
 }
 
 func sortLowerBound() uint64 {
@@ -902,6 +914,8 @@ func init() {
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
 	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
+	register("sort/dedup_unique", "go", sortSetup, func() uint64 { return sortDedup(false) })
+	register("sort/dedup_groups", "go", sortSetup, func() uint64 { return sortDedup(true) })
 	register("sort/equal_range_by", "go", sortSetup, sortEqualRange)
 	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
 	register("bits/zeros", "go", bitsSetup, bitsZeros)

@@ -62,6 +62,48 @@ const (
 	lawInputTrace = 1279350612
 )
 
+func TestDedupLawRejectsIncorrectPrefixes(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/dedup-law\n",
+		"laws_test.oak": `package main
+import("testing/laws")
+same_key: (a: u32, b: u32): Bool = (a >> u32(8)) == (b >> u32(8))
+same_value: (a: u32, b: u32): Bool = a == b
+check: (prefix: []u32): () {
+  before: [3]u32 = [257, 258, 513]
+  laws.law_dedup_by(view(&before), prefix, same_key, same_value, u32(7300))
+}
+TestWrongFirst: (): () {
+  prefix: [2]u32 = [258, 513]
+  check(view(&prefix))
+}
+TestMissingRun: (): () {
+  prefix: [1]u32 = [257]
+  check(view(&prefix))
+}
+TestExtraRun: (): () {
+  prefix: [3]u32 = [257, 513, 1280]
+  check(view(&prefix))
+}`,
+	})
+	want := map[string][]TraceEvent{
+		"TestWrongFirst": {{ID: lawInputTrace, A: 0}, {ID: lawTrace, A: 29, B: 12}},
+		"TestMissingRun": {{ID: lawInputTrace, A: 2}, {ID: lawTrace, A: 29, B: 12}},
+		"TestExtraRun":   {{ID: lawTrace, A: 29, B: 16}},
+	}
+	code, results, stderr := runCLI(t, dir)
+	if code != 1 || len(results) != len(want) {
+		t.Fatalf("expected three failing law checks, got exit %d: %+v\n%s", code, results, stderr)
+	}
+	for _, result := range results {
+		trace, ok := want[result.Name]
+		if !ok || result.Failure != "invariant:7300" || !reflect.DeepEqual(result.Trace, trace) {
+			t.Errorf("%s: got %s, trace %+v, want invariant:7300, trace %+v", result.Name, result.Failure, result.Trace, trace)
+		}
+		delete(want, result.Name)
+	}
+}
+
 // Mutation tests (docs/spec/111-test-properties.md section 10): each case
 // breaks one instance or one line of a system under test in a single
 // place and requires the ready-made property to reject it — with the

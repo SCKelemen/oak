@@ -89,9 +89,11 @@ the way the encoding parameter carries *which validity*.
 
 ## What's still missing
 
-Reusable intrusive *libraries* need generic functions
-(`unlink[T, N](pool: [*]T, id: u32)` does not monomorphize yet) — the top
-item on the gap list. Enforced single-membership (an element cannot be
-enqueued twice) is a typestate/resource-types question (`OAK-B0111`);
-today it is an invariant you assert, which is still one rung better than
-the kernels this chapter surveyed, where it is an invariant you hope.
+Monomorphized generic functions (`20-types.md` §11.2) and typestate/resource
+protocols (`112-protocols.md` §5a) are now implemented in the compiler, so
+generic pool helpers and typestate-tracked handles are expressible directly in
+Oak. What remains open for reusable intrusive *libraries* is first-class
+single-membership ownership ergonomics over arbitrary pools without manual
+assertions (`OAK-B0111` tracks move/ownership rules); asserting pool membership
+invariants today is still one rung better than the kernels this chapter
+surveyed, where it is an invariant you hope.
