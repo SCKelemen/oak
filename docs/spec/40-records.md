@@ -385,7 +385,11 @@ static_assert(align_of[Line]() == u32(64))
   call, with the model's reason (`size_of[Msg]() has no value in Oak's
   layout model: tagged union Msg has no layout: variant Text: the type
   string has no established placement`), and in a `static_assert` the
-  claim's own error (below). No builtin is left to the C compiler's
+  claim's own error (below). The refusal, a claim and the model's reason
+  name a type as the source writes it, an instance as the application of
+  its template (`size_of[Option[string]]()`, `tagged union Option[string]
+  has no layout`), never by the symbol of its specialization
+  (`15-diagnostics.md` §4). No builtin is left to the C compiler's
   `sizeof`. The answer is what a
   `static_assert` is decided with on every lane, what the C backend holds
   the C compiler to (below), and what the interpreter evaluates the
@@ -418,6 +422,9 @@ static_assert(align_of[Line]() == u32(64))
   is answered for each: `size_of[T]()` is 1 in `f1[u8]` and 8 in
   `f1[u64]` on every lane. A claim that is false at one instantiation is
   one diagnostic, which names it: `static_assert in f1[u64] failed: …`.
+  A builtin the model refuses at one instantiation names it the same way:
+  `size_of[string]() in size[string] has no value in Oak's layout
+  model: …`.
 - **One arithmetic decides a claim, or none does.** Untyped literals take
   their type from where they stand (`25-type-inference.md` §3a), and an
   operator between them is computed at that type on every lane: the C
