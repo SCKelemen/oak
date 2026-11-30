@@ -671,11 +671,17 @@ fold_invariants: (le: Lem, ew: [*]u32): () {
         set_row(le, ew, i, ROW_REFUTED, sb_end(le, ew))
       } | {
       sk == ROW_REFUTED ? {
+        // A counterexample to induction need not be a state any run
+        // reaches: the row stays open until the reachable states decide
+        // it (prove.NotInductive spells the same words).
         sb_begin(le, ew)
-        ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x746F6E2073692074), u32(16))  // invariant is not preserved: 
-        ap_lits(le, ew, u64(0x7672657365727020), u64(0x203A6465), u32(12))
+        ap_lits(le, ew, u64(0x6E61697261766E69), u64(0x746F6E2073692074), u32(16))  // invariant is not inductive, and the step's failing state may be unreachable: 
+        ap_lits(le, ew, u64(0x69746375646E6920), u64(0x20646E61202C6576), u32(16))
+        ap_lits(le, ew, u64(0x7065747320656874), u64(0x696C696166207327), u32(16))
+        ap_lits(le, ew, u64(0x657461747320676E), u64(0x2065622079616D20), u32(16))
+        ap_lits(le, ew, u64(0x6168636165726E75), u64(0x203A656C62), u32(13))
         sb_str(le, ew, sd)
-        set_row(le, ew, i, ROW_REFUTED, sb_end(le, ew))
+        set_row(le, ew, i, ROW_OPEN, sb_end(le, ew))
       } | {
         bs: u32 = status_word(le, ew, bk)
         ss: u32 = status_word(le, ew, sk)

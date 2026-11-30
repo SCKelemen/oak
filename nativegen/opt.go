@@ -214,8 +214,9 @@ func Transforms() []opt.Transform {
 			// as a shift and an unsigned division or remainder by one as a
 			// shift or a mask, each site decided at the bit level before it
 			// applies (Oak.StrengthReduction states the laws); on the
-			// AArch64 lane also a division by a nonzero constant without
-			// its zero test, the verifier judging the body.
+			// AArch64 also lowers products by 1 + 2^k to a shifted add
+			// and omits the zero test for a nonzero constant divisor.
+			// The verifier checks the emitted body.
 			name: TransformStrength, phase: opt.PhaseCanonical, proof: opt.Canonical,
 			arches:  bothLanes,
 			applied: func(l Lane) bool { return l.Strength },

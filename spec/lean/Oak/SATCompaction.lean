@@ -132,7 +132,7 @@ private theorem past {l m w i j} (h : i<j) (k : keptAt l m i) :
   have h' := mono (l := l) (m := m) (w := w) (Nat.succ_le_of_lt h)
   simpa only [sumKept, if_pos k] using h'
 
-private theorem rank_le (l m i) : rank l m i ≤ i := by
+theorem rank_le (l m i) : rank l m i ≤ i := by
   induction i with
   | zero => exact Nat.le_refl _
   | succ i ih => unfold rank at *; rw [sumKept]; split <;> omega
@@ -444,6 +444,33 @@ private theorem loop {l m n} (r : Ready l m n) (fuel : Nat) (a : Array UInt32) (
 
 abbrev state (l : SatLayout) (a : Array UInt32) (i : Nat) := a.getD (l.state_at.toNat+i) 0
 
+/-- The preprocessing decision reads the physical status and pending clause slots
+    and leaves the complete arena intact. Clause index zero is a live index. -/
+theorem preprocessing_guard {l m} (p : Physical l m) (fuel : Nat) :
+    sat_preprocessing_open l m fuel =
+      some ((state l m 8 == SAT_RUNNING && state l m 2 == SAT_NONE), m) := by
+  have bound := p.noWrap
+  unfold heapCountAt at bound
+  have hs : (l.state_at + ST_STATUS).toNat = l.state_at.toNat + 8 := by
+    apply addAddr; change l.state_at.toNat + 8 < 2^32; omega
+  have hp : (l.state_at + ST_PENDING).toNat = l.state_at.toNat + 2 := by
+    apply addAddr; change l.state_at.toNat + 2 < 2^32; omega
+  simp [sat_preprocessing_open, sat_state, hs, hp, state]
+
+/-- Skipping a preprocessing pass or its final compaction preserves every
+    clause, certificate ID, and reason at its original address. The result is
+    independent of which pass was selected or how many clauses it marked. -/
+theorem pending_preserves_arena {l m} (p : Physical l m) (fuel : Nat)
+    (closed : state l m 8 ≠ SAT_RUNNING ∨ state l m 2 ≠ SAT_NONE)
+    (selected : Bool) (pass : Array UInt32 → Option (Unit × Array UInt32)) :
+    (do let (allow, arena) ← sat_preprocessing_open l m fuel
+        if selected && allow then pass arena else pure ((), arena)) = some ((), m) := by
+  rw [preprocessing_guard p]
+  have blocked : (state l m 8 == SAT_RUNNING && state l m 2 == SAT_NONE) = false := by
+    simpa only [Bool.and_eq_false_iff, beq_eq_false_iff_ne] using closed
+  rw [blocked]
+  simp
+
 private def publish (l : SatLayout) (a : Array UInt32) (n k u : UInt32) :=
   ((a.setIfInBounds (l.state_at.toNat+0) k).setIfInBounds (l.state_at.toNat+1) u).setIfInBounds
     (l.state_at.toNat+20) (state l a 20 + (n-k))
@@ -480,6 +507,94 @@ structure Compacted (l : SatLayout) (m out : Array UInt32) (n : UInt32) : Prop w
   activity : ∀ i, i<n.toNat → keptAt l m i → read l out .activity (rank l m i)=read l m .activity i / 2
   literals : ∀ i, i<n.toNat → keptAt l m i → ∀ j, j<width l m i →
     read l out .literals (packed l m i+j)=read l m .literals (start l m i+j)
+
+/-- Every live output descriptor has a kept input row at that rank. This
+also covers zero-width rows, which increment the rank without moving the
+literal-store frontier. -/
+private theorem rank_origin {l m} (n k : Nat) (live : k < rank l m n) :
+    ∃ i, i < n ∧ keptAt l m i ∧ rank l m i = k := by
+  induction n with
+  | zero => contradiction
+  | succ n ih =>
+    by_cases kept : keptAt l m n
+    · rw [keepRank kept] at live
+      by_cases last : rank l m n = k
+      · exact ⟨n,Nat.lt_succ_self _,kept,last⟩
+      · obtain ⟨i,hi,hk,hr⟩ := ih (by omega)
+        exact ⟨i,Nat.lt_succ_of_lt hi,hk,hr⟩
+    · rw [skipRank kept] at live
+      obtain ⟨i,hi,hk,hr⟩ := ih live
+      exact ⟨i,Nat.lt_succ_of_lt hi,hk,hr⟩
+
+theorem Compacted.count_nat {l m out n} (done : Compacted l m out n) :
+    (state l out 0).toNat = rank l m n.toNat := by
+  rw [done.count]
+  change _ % 2^32 = _
+  apply Nat.mod_eq_of_lt
+  have := rank_le l m n.toNat
+  have := n.toNat_lt
+  omega
+
+/-- Every surviving reason maps into the newly published live prefix. -/
+theorem Compacted.live_rank {l m out n} (done : Compacted l m out n) {c : UInt32}
+    (live : c.toNat < n.toNat) (kept : keptAt l m c.toNat) :
+    (ReasonRemap.mapped l out c).toNat < (state l out 0).toNat := by
+  have last := n.toNat_lt
+  have valid : c ≠ SAT_NONE := by intro eq; rw [eq] at live; change 4294967295 < n.toNat at live; omega
+  have bound := past (w := fun _ => 1) live kept
+  change rank l m c.toNat + 1 ≤ rank l m n.toNat at bound
+  have small := rank_le l m n.toNat
+  have mapped := done.mapping c.toNat live
+  rw [if_pos kept] at mapped
+  change out.getD (l.remap_at.toNat+c.toNat) 0 = _ at mapped
+  rw [ReasonRemap.mapped,if_neg valid,mapped,done.count_nat]
+  change rank l m c.toNat % 2^32 < _
+  rw [Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- The surviving row's literals, width and packed start all refer to the
+same original row. This is a backward lookup for an arbitrary output row. -/
+theorem Compacted.row_origin {l m out n} (r : Ready l m n) (done : Compacted l m out n) (k : Nat)
+    (live : k < (state l out 0).toNat) :
+    ∃ i, i < n.toNat ∧ keptAt l m i ∧ rank l m i = k ∧
+      start l out k = packed l m i ∧ width l out k = width l m i ∧
+      ∀ j, j < width l out k → read l out .literals (start l out k+j) = read l m .literals (start l m i+j) := by
+  rw [done.count_nat] at live
+  obtain ⟨i,hi,kept,rfl⟩ := rank_origin _ _ live
+  have off := congrArg UInt32.toNat (done.starts i hi kept)
+  have inside := sliding r hi
+  have end_ := r.spans i hi
+  have limit := l.store_cap.toNat_lt
+  change start l out (rank l m i) = packed l m i % 2^32 at off
+  rw [Nat.mod_eq_of_lt (by omega)] at off
+  have widthEq : width l out (rank l m i) = width l m i := congrArg UInt32.toNat (done.lengths i hi kept)
+  exact ⟨i,hi,kept,rfl,off,widthEq,fun j hj => by
+    rw [off]; exact done.literals i hi kept j (by rwa [← widthEq])⟩
+
+/-- Compaction produces sorted, bounded descriptors for its published count.
+No descriptor validity assumption is needed on the post-compaction arena. -/
+theorem Compacted.ready {l m out n} (r : Ready l m n) (done : Compacted l m out n) :
+    Ready l out (state l out 0) := by
+  have count := done.count_nat
+  have room := r.physical.room
+  refine ⟨⟨r.physical.ordered,by rw [done.size]; exact room,r.physical.noWrap⟩,
+    count ▸ Nat.le_trans (rank_le l m n.toNat) r.count,?_,?_⟩
+  · intro k hk
+    obtain ⟨i,hi,_,_,hs,hw,_⟩ := done.row_origin r k hk
+    rw [hs,hw]
+    exact Nat.le_trans (Nat.add_le_add_right (sliding r hi) _) (r.spans i hi)
+  · intro k hk
+    obtain ⟨i,hi,kept,ri,si,wi,_⟩ := done.row_origin r k (by omega)
+    obtain ⟨j,hj,_,rj,sj,_,_⟩ := done.row_origin r (k+1) hk
+    have lt : i < j := by
+      by_cases lt : i < j
+      · exact lt
+      have rev : j ≤ i := by omega
+      have inv := mono (l := l) (m := m) (w := fun _ => 1) rev
+      change rank l m j ≤ rank l m i at inv
+      omega
+    rw [si,wi,sj]
+    exact past lt kept
 
 theorem compact {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat+l.store_cap.toNat<fuel) :
     ∃ out, sat_compact_clauses_pass l m n fuel=some ((),out) ∧ Compacted l m out n := by

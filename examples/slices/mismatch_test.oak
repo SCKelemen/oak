@@ -1,0 +1,104 @@
+package main
+
+import(testing)
+import("slices")
+
+// Zero encodes agreement. A mismatch is always below the longer length,
+// so its one-based position fits in u32 even for a maximum-length view.
+mismatch_pos: (x: Option[u32]): u32 = x ? | .Some(i) => i + u32(1) | .None => u32(0)
+
+// Walk backward so each earlier difference replaces the one already found.
+reference_mismatch: (a: []u32, b: []u32): u32 {
+  i: u32 = len(a) < len(b) ? len(a) | len(b)
+  found: u32 = len(a) == len(b) ? u32(0) | i+u32(1)
+  while i > u32(0) {
+    a[i-u32(1)] != b[i-u32(1)] ? { found = i }
+    i = i - u32(1)
+  }
+  found
+}
+
+same_widened_word: (a: u32, b: u64): Bool = u64(a) == b
+
+check_mismatch: (left_len: u32, right_len: u32, mask: u32): () {
+  left: [18]u32
+  right: [18]u32
+  wide: [18]u64
+  i: u32 = 0
+  while i < u32(16) {
+    word: u32 = u32(65537) * i
+    left[i+u32(2)] = word
+    changed: u32 = (mask & (u32(1) << i)) == u32(0) ? word | word ^ u32(2147483648)
+    right[i+u32(1)] = changed
+    wide[i+u32(1)] = u64(changed)
+    i = i + u32(1)
+  }
+  a: []u32 = view(&left)[2:left_len+u32(2)]
+  b: []u32 = view(&right)[1:right_len+u32(1)]
+  expected: u32 = reference_mismatch(a, b)
+  test_check(mismatch_pos(slices.first_mismatch(a,b)) == expected, u32(60))
+  test_check(mismatch_pos(slices.first_mismatch(b,a)) == expected, u32(61))
+  test_check(mismatch_pos(slices.first_mismatch_by(a, view(&wide)[1:right_len+u32(1)], same_widened_word)) == expected, u32(62))
+  test_check(slices.equal(a,b) == (expected == u32(0)), u32(63))
+}
+
+TestSliceMismatch: (): () {
+  n: u32 = 0
+  while n <= u32(6) {
+    m: u32 = 0
+    while m <= u32(6) {
+      mask: u32 = 0
+      while mask < u32(64) {
+        check_mismatch(n, m, mask)
+        mask = mask + u32(1)
+      }
+      m = m + u32(1)
+    }
+    n = n + u32(1)
+  }
+}
+
+PropertySliceMismatch: (tape: []u8): () {
+  choices: [1]TestChoices
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  m: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  mask: u32 = test_range(span(&choices), tape, u32(0), u32(65535))
+  check_mismatch(n, m, mask)
+  check_mismatch(n, m, u32(0))
+}
+
+FuzzSliceMismatch: (data: []u8): () {
+  len(data) < u32(4) ? { return }
+  check_mismatch(u32(data[0]) % u32(17), u32(data[1]) % u32(17), u32(data[2]) | (u32(data[3]) << u32(8)))
+}
+
+// Compare independently chunked streams. Only their common available
+// prefix can be compared until one side reaches its actual end.
+SimSliceMismatch: (tape: []u8): () {
+  choices: [1]TestChoices
+  a: [32]u32
+  b: [32]u32
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  m: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  bad: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  i: u32 = 0
+  while i < u32(32) {
+    a[i] = u32(65536)+i
+    b[i] = i == bad ? i | u32(65536)+i
+    i = i + u32(1)
+  }
+  left_end: u32 = 0
+  right_end: u32 = 0
+  at: u32 = 0
+  found: u32 = 0
+  while found == u32(0) && at < n && at < m {
+    at == left_end ? { left_end = at + test_range(span(&choices), tape, u32(1), n-at) }
+    at == right_end ? { right_end = at + test_range(span(&choices), tape, u32(1), m-at) }
+    end: u32 = left_end < right_end ? left_end | right_end
+    hit: Option[u32] = slices.first_mismatch(view(&a)[at:end], view(&b)[at:end])
+    found = hit ? | .Some(j) => at+j+u32(1) | .None => u32(0)
+    at = end
+  }
+  found == u32(0) && n != m ? { found = at+u32(1) }
+  test_check(found == reference_mismatch(view(&a)[0:n], view(&b)[0:m]), u32(64))
+}

@@ -15,10 +15,13 @@ model: (src: []u16, pat: []u16, off: u32): Bool {
 }
 
 same: (x: u16, y: u16): Bool = x == y
+same_wide: (x: u16, y: u32): Bool = u32(x) == y
 
 check_matches: (src: []u16, pat: []u16, off: u32): () {
   at: Bool = model(src, pat, off)
   prefix: Bool = model(src, pat, u32(0))
+  whole: Bool = len(src) == len(pat) && prefix
+  test_check(slices.equal(src, pat) == whole && slices.equal_by(src, pat, same) == whole, u32(7))
   suffix: Bool = len(pat) <= len(src) && model(src, pat, len(src) - len(pat))
   test_check(slices.match_at(src, pat, off) == at && slices.match_at_by(src, pat, off, same) == at, u32(1))
   test_check(slices.has_prefix(src, pat) == prefix && slices.has_prefix_by(src, pat, same) == prefix, u32(2))
@@ -45,10 +48,14 @@ TestSliceMatch: (): () {
 PropertySliceMatch: (data: []u8): () {
   choices: [1]TestChoices
   words: [64]u16
+  copy: [64]u16
+  wide: [64]u32
   n: u32 = test_range(span(&choices), data, u32(0), u32(64))
   i: u32 = 0
   while i < n {
     words[i] = u16_trunc_u32(test_range(span(&choices), data, u32(0), u32(65535)))
+    copy[i] = words[i]
+    wide[i] = u32(words[i])
     i = i + u32(1)
   }
   src: []u16 = view(&words)[0:n]
@@ -59,6 +66,15 @@ PropertySliceMatch: (data: []u8): () {
   check_matches(src, pat, b)
   check_matches(src[a:n], pat, u32(0))
   check_matches(src[0:b], pat, a)
+  check_matches(src[a:b], pat, u32(0))
+  test_check(slices.equal(src, view(&copy)[0:n]), u32(9))
+  test_check(slices.equal_by(src, view(&wide)[0:n], same_wide), u32(10))
+  a < n ? {
+    copy[a] = copy[a] ^ u16(1)
+    wide[a] = wide[a] + u32(65536)
+    test_check(!slices.equal(src, view(&copy)[0:n]), u32(11))
+    test_check(!slices.equal_by(src, view(&wide)[0:n], same_wide), u32(12))
+  }
 }
 
 FuzzSliceMatch: (data: []u8): () {
@@ -76,6 +92,9 @@ FuzzSliceMatch: (data: []u8): () {
   cut: u32 = u32(data[0]) % (n+u32(1))
   off: u32 = data[1] == u8(255) ? u32(4294967295) | u32(data[1])
   check_matches(v[0:cut], v[cut:n], off)
+  // Equal-width windows exercise element mismatches even when the split is uneven.
+  width: u32 = cut < n-cut ? cut | n-cut
+  check_matches(v[0:width], v[cut:cut+width], off)
 }
 
 // Write a stream of samples in chunks, then reborrow its received prefix.
@@ -93,5 +112,8 @@ SimSliceMatch: (tape: []u8): () {
     }
     r: []u16 = view(s)
     test_check(slices.has_suffix(r[0:n], view(&tail)) == (n == u32(16)), u32(6))
+    n >= u32(2) ? {
+      test_check(slices.equal(r[n-u32(2):n], view(&tail)) == (n == u32(16)), u32(8))
+    }
   }
 }

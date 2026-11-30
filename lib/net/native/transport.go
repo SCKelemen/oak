@@ -50,7 +50,12 @@ func wireCode(err error) int64 {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return -int64(status.FromContextError(err).Code())
 	}
-	return -int64(status.Code(err))
+	code := status.Code(err)
+	if code == codes.OK || code > codes.Unauthenticated {
+		// Canonical gRPC status codes are 0..16; -17 is reserved for io.EOF.
+		code = codes.Unknown
+	}
+	return -int64(code)
 }
 
 // Integer handles keep Go pointers out of Oak. IDs are never recycled.

@@ -7,17 +7,17 @@ pub(opaque) Channel: type = struct { id: i64 }
 pub(opaque) Stream: type = struct { id: i64 }
 pub Received: type = Message: u32 | End | Failed: status.Code
 
-native_connect: (target: c.Ptr, n: c.Size, secure: c.UInt32, roots: c.Ptr, rn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_connect")
+native_connect: (target: c.Ptr, n: c.Size, secure: c.UInt32, roots: c.Ptr, rn: c.Size): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall } = c.extern("oak_rpc_connect")
 native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_disconnect")
-native_unary: (id: c.Int64, path: c.Ptr, pn: c.Size, body: c.Ptr, n: c.Size, dst: c.Ptr, cap: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_unary")
-native_stream: (id: c.Int64, path: c.Ptr, pn: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_open_stream")
-native_half_close: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_half_close")
+native_unary: (id: c.Int64, path: c.Ptr, pn: c.Size, body: c.Ptr, n: c.Size, dst: c.Ptr, cap: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_unary")
+native_stream: (id: c.Int64, path: c.Ptr, pn: c.Size, ms: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_open_stream")
+native_half_close: (id: c.Int64): c.Int64 effects { Host.Write, Os.Syscall, Thread.Block } = c.extern("oak_rpc_half_close")
 native_release: (id: c.Int64): () effects { Os.Syscall } = c.extern("oak_rpc_release")
-native_recv: (id: c.Int64, dst: c.Ptr, cap: c.Size, unary: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_recv")
-native_send: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_send")
-native_finish: (id: c.Int64, code: c.UInt32, msg: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_finish")
+native_recv: (id: c.Int64, dst: c.Ptr, cap: c.Size, unary: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_recv")
+native_send: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_send")
+native_finish: (id: c.Int64, code: c.UInt32, msg: c.Ptr, n: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_finish")
 native_is_grpc: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_is_grpc")
-native_match: (id: c.Int64, method: c.Ptr, mn: c.Size, path: c.Ptr, pn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_match")
+native_match: (id: c.Int64, method: c.Ptr, mn: c.Size, path: c.Ptr, pn: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_rpc_match")
 
 connect_with: (target: string, secure: u32, roots: string): Result[Channel, status.Code] {
   target_bytes: []u8 = str_bytes(target)
@@ -79,14 +79,14 @@ pub server_stream: (channel: Channel, method: string, message: []u8, timeout_ms:
   }
 }
 
-native_client_reply: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_client_reply")
+native_client_reply: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_client_reply")
 
 // Half-close a client-streaming call, receive its single reply and final
 // status, and release the stream on every path.
 pub close_and_receive: (stream: Stream, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_client_reply(c.Int64(stream.id), c.span_mut_of(dst))))
 
-native_stub: (path: c.Ptr, pn: c.Size, wanted: c.Ptr, wn: c.Size, response: c.Ptr, n: c.Size, code: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_stub_unary")
+native_stub: (path: c.Ptr, pn: c.Size, wanted: c.Ptr, wn: c.Size, response: c.Ptr, n: c.Size, code: c.UInt32): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_rpctest_stub_unary")
 
 // The returned channel answers matching unary calls until grpc.close.
 pub test_unary_channel: (method: string, expected: []u8, response: []u8, code: status.Code): Result[Channel, status.Code] {

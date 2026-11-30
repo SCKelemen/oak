@@ -75,11 +75,15 @@ func (v Version) String() string {
 // Type is canonical semantic identity: parameter and result types, generic
 // constraints, effects, and record shapes. ABI is canonical representation:
 // calling convention, size/alignment, field offsets/order, tags and ownership.
+// Effects and Forbids record the canonical declared/reachable effects and
+// declared forbids clause of exported functions and methods when present.
 // Documentation and implementation bodies intentionally do not appear.
 type Export struct {
-	Kind string `json:"kind"`
-	Type string `json:"type"`
-	ABI  string `json:"abi,omitempty"`
+	Kind    string `json:"kind"`
+	Type    string `json:"type"`
+	ABI     string `json:"abi,omitempty"`
+	Effects string `json:"effects,omitempty"`
+	Forbids string `json:"forbids,omitempty"`
 }
 
 type Snapshot struct {
@@ -112,6 +116,10 @@ func Compare(previous, current Snapshot) Report {
 			report.add(name, Major, "semantic type changed")
 		case old.ABI != now.ABI:
 			report.add(name, Major, "public ABI or layout changed")
+		case old.Effects != now.Effects:
+			report.add(name, Major, "effect signature changed")
+		case old.Forbids != now.Forbids:
+			report.add(name, Major, "forbids clause changed")
 		}
 	}
 	for name := range current.Exports {
