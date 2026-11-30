@@ -230,8 +230,8 @@ to the one symbol. What follows from that:
   place.
 - **An object-like macro of the symbol's name still applies**, as it does
   to any identifier of the unit: the label is the symbol after macro
-  replacement. None of the C libraries Oak targets defines one for a
-  function in the headers the generated C includes. A build can:
+  replacement. None of the C libraries Oak targets renames a function
+  with one in the headers the generated C includes. A build can:
   `-Dread=oak_solver_read` on the C compiler's command line binds every
   `read` of the program to the host's own function, which is how the WASI
   solver is given its `read` (`tools/solver-wasi/build.sh`).
