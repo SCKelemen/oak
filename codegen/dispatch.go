@@ -91,14 +91,18 @@ static u64 oak_cpu_probe(void) {
   return f;
 }
 #elif defined(__riscv) && defined(__linux__)
-#include <unistd.h>
-#include <sys/syscall.h>
-/* riscv_hwprobe (syscall 258): key RISCV_HWPROBE_KEY_IMA_EXT_0 (4), bit RISCV_HWPROBE_IMA_V (1 << 2) */
+/* riscv_hwprobe (syscall 258): key RISCV_HWPROBE_KEY_IMA_EXT_0 (4), bit RISCV_HWPROBE_IMA_V (1 << 2).
+   syscall is the C library's, declared here under Oak's own identifier and bound to the
+   symbol by an assembler label (docs/spec/92-ffi.md section 2.3), as the host boundary
+   declares write: <unistd.h> withholds it under -std=c99 unless a feature-test macro
+   precedes the first header (glibc and musl alike), and such a macro would change what
+   every other header of the unit declares. ELF has no user-label prefix. */
+extern long oak_host_libc_syscall(long number, ...) __asm__("syscall");
 struct oak_riscv_hwprobe { long long key; unsigned long long value; };
 static u64 oak_cpu_probe(void) {
   struct oak_riscv_hwprobe pair = { 4, 0 };
   u64 f = 0;
-  if (syscall(258, &pair, (size_t)1, (size_t)0, (void *)0, 0u) == 0 && (pair.value & 4u)) { f |= OAK_CPU_RVV; }
+  if (oak_host_libc_syscall(258, &pair, (size_t)1, (size_t)0, (void *)0, 0u) == 0 && (pair.value & 4u)) { f |= OAK_CPU_RVV; }
   return f;
 }
 #else
