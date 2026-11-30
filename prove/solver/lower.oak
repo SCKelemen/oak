@@ -3632,6 +3632,73 @@ mentioned_leaves: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, leaves: u32): u
   m
 }
 
+// Build a temporary scalar witness graph behind the published problem. A
+// direct-mapped bucket is a candidate only: all eight normalized words must
+// match before reusing a term. A collision simply keeps a separate term.
+// The lowerer's frame and known-bits regions are dead during witness checking.
+witness_graph: (lw: Lower, w: [*]u32, b: [*]u32, dest: u32): Bool {
+  terms: u32 = b[u32(0)]
+  roots: u32 = b[u32(2)]
+  base: u32 = state(lw, w, LS_TERMS_AT)
+  i: u32 = 0
+  while i < u32(8192) {
+    w[lw.frames_at + i] = NONE
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < base {
+    b[dest + i] = b[i]
+    i = i + u32(1)
+  }
+  count: u32 = 0
+  t: u32 = 0
+  while t < terms {
+    src: u32 = base + t * TERM_WORDS
+    at: u32 = dest + base + count * TERM_WORDS
+    kind: u32 = b[src]
+    // Quantifier bodies can revisit earlier terms with changed binder values.
+    // Keep quantifiers, selects and floating operations on the original path.
+    kind > KIND_ITE ? { return false }
+    hash: u32 = 0
+    i = u32(0)
+    while i < TERM_WORDS {
+      v: u32 = b[src + i]
+      is_input_word: Bool = kind >= KIND_BINARY && (i == u32(3) || i == u32(4) || (kind == KIND_ITE && i == u32(5)))
+      (is_input_word && v != NONE) ? {
+        v >= t ? { return false }
+        v = w[lw.known_at + v]
+      } | { }
+      b[at + i] = v
+      hash = (hash ^ v) * u32(16777619)
+      i = i + u32(1)
+    }
+    bucket: u32 = lw.frames_at + ((hash ^ (hash >> u32(16))) % u32(8192))
+    prev: u32 = w[bucket]
+    same: Bool = prev != NONE
+    i = u32(0)
+    while same && i < TERM_WORDS {
+      same = b[at + i] == b[dest + base + prev * TERM_WORDS + i]
+      i = i + u32(1)
+    }
+    same ? { w[lw.known_at + t] = prev } | {
+      w[lw.known_at + t] = count
+      w[bucket] = count
+      count = count + u32(1)
+    }
+    t = t + u32(1)
+  }
+  count == terms ? { return false }
+  b[dest] = count
+  i = u32(0)
+  while i < roots {
+    root: u32 = b[base + terms * TERM_WORDS + i]
+    root >= terms ? { return false }
+    b[dest + base + count * TERM_WORDS + i] = w[lw.known_at + root]
+    i = i + u32(1)
+  }
+  true
+}
+
 // witness_pass evaluates the roots on every witness input: 1 when an input
 // falsifies the claim, 4 when one fires a trap obligation, else 0 (the
 // input's leaf values stay in the snapshot region for the report).
