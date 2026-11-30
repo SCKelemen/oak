@@ -79,10 +79,13 @@ fn add3(a: i32, b: i32): i32 {
 
 fn add4(a: i32, b: i32): i32 = { a + b }
 
-x: i32
-sum: i32 = add(5, 3)
-x = add(4, 2)
-x = add(6, 4)
+main: (): i32 {
+  x: i32
+  sum: i32 = add(5, 3)
+  x = add(4, 2)
+  x = add(6, 4)
+  sum + x
+}
 `,
 		},
 		{
@@ -287,11 +290,14 @@ fn all_text(buf: [16]u8) -> Bool {
 			// section 3) carries its own static iteration bound.
 			Name: "bounded_loop",
 			SourceCode: `
-total: i32 = 0
-i: i32 = 0
-while i < 10 {
-  total = total + i
-  i = i + 1
+main: (): i32 {
+  total: i32 = 0
+  i: i32 = 0
+  while i < 10 {
+    total = total + i
+    i = i + 1
+  }
+  total
 }
 `,
 		},
@@ -529,9 +535,13 @@ main: (): i32 {
 			Name: "unsafe_block",
 			SourceCode: `
 buf: [16]u8
-unsafe {
-  a: [*]u8 = span(&buf)
-  b: [*]u8 = span(&buf)
+
+main: (): i32 {
+  unsafe {
+    a: [*]u8 = span(&buf)
+    b: [*]u8 = span(&buf)
+  }
+  0
 }
 `,
 		},
