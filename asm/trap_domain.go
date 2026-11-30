@@ -255,7 +255,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				continue
 			}
 			path := binaryTerm("and", premise, truncate(trap, 1))
-			if !never && proof.onPath(path, 0) {
+			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine)) {
 				continue
 			}
 			if !never {
@@ -367,24 +367,111 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		}
 		return out
 	}
-	coveredUnder := func(premise, passed, oakTrap, machineTrap *term) bool {
+	// bounds is a source-only inductive invariant of loop k over its own
+	// loop-carried scalars: each stays at or below, or at or above, the
+	// value it entered the loop with (unsigned), and the guard's closure
+	// holds. Every candidate holds at the header by its form; the ones one
+	// iteration does not preserve, under the scope's premise, the guard and
+	// the candidates still standing, are dropped until none is (Houdini).
+	// No machine fact enters it, so it is a fact of every iteration the
+	// source reaches. It is what lets the converse obligation re-derive a
+	// bound the typechecker proved and the lowering elided: `hi <=
+	// len(keys)` in a binary search, under which `keys[mid]` cannot trap.
+	bounds := func(k int, premise *term) *term {
+		ev := source.loops[k]
+		if ev.cond == nil {
+			return nil
+		}
+		afterBody := map[string]*term{}
+		for _, local := range ev.vars {
+			if next := ev.next[local]; next != nil {
+				afterBody[ev.freshName(local)] = next
+			}
+		}
+		var candidates []*term
+		own := fmt.Sprintf("loop%d.", ev.index)
+		mentionsOwn := func(t *term) bool {
+			mentioned := map[string]bool{}
+			collectParams(t, mentioned)
+			for name := range mentioned {
+				if strings.HasPrefix(name, own) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, local := range ev.vars {
+			fresh, header := ev.fresh[local], ev.header[local]
+			if fresh == nil || header == nil || ev.next[local] == nil || ev.floats[local] || fresh.width != header.width || fresh.width > 64 || mentionsOwn(header) {
+				continue
+			}
+			candidates = append(candidates, cmpTerm("ls", fresh, header), cmpTerm("hs", fresh, header))
+		}
+		if guard := ev.cond; guard.kind == termCmp {
+			weakened := map[string]string{"lo": "ls", "ls": "ls", "hi": "hs", "hs": "hs"}
+			if code, ok := weakened[guard.op]; ok {
+				inv := cmpTerm(code, guard.left, guard.right)
+				atHeader := map[string]*term{}
+				for _, local := range ev.vars {
+					atHeader[ev.freshName(local)] = ev.header[local]
+				}
+				if holds, decided := newImplies()(premise, truncate(substitute(inv, atHeader), 1), constTerm(1, 1)); decided && holds {
+					candidates = append(candidates, inv)
+				}
+			}
+		}
+		if len(candidates) == 0 || len(candidates) > 16 {
+			return nil
+		}
+		for changed := true; changed; {
+			changed = false
+			standing := truncate(ev.cond, 1)
+			for _, c := range candidates {
+				standing = binaryTerm("and", standing, truncate(c, 1))
+			}
+			step := binaryTerm("and", premise, standing)
+			kept := candidates[:0:0]
+			for _, c := range candidates {
+				if holds, decided := newImplies()(step, truncate(substitute(c, afterBody), 1), constTerm(1, 1)); decided && holds {
+					kept = append(kept, c)
+				} else {
+					changed = true
+				}
+			}
+			candidates = kept
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+		return conjoinAll(candidates)
+	}
+	coveredUnder := func(k int, premise, passed, oakTrap, machineTrap *term) bool {
 		if covered(premise, oakTrap, machineTrap) {
 			return true
 		}
-		return passed != nil && covered(binaryTerm("and", premise, passed), oakTrap, machineTrap)
+		if passed != nil {
+			premise = binaryTerm("and", premise, passed)
+			if covered(premise, oakTrap, machineTrap) {
+				return true
+			}
+		}
+		if invariant := bounds(k, scopePremise(k)); invariant != nil {
+			return covered(binaryTerm("and", premise, truncate(invariant, 1)), oakTrap, machineTrap)
+		}
+		return false
 	}
 	for k, machine := range exec.loops {
 		oak := source.loops[k]
 		premise := scopePremise(k)
 		passed := hoisted(machine)
-		if !coveredUnder(premise, passed, oak.headerTrap, machine.headerTrap) {
+		if !coveredUnder(k, premise, passed, oak.headerTrap, machine.headerTrap) {
 			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
 		}
 		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
 		// A machine header trap likewise ends the iteration the source
 		// body traps in.
 		machineTrap := binaryTerm("or", trapOrFalse(machine.headerTrap), trapOrFalse(machine.bodyTrap))
-		if !coveredUnder(bodyPremise, passed, oak.bodyTrap, withInner(machineTrap, k+1)) {
+		if !coveredUnder(k, bodyPremise, passed, oak.bodyTrap, withInner(machineTrap, k+1)) {
 			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
 		}
 	}
@@ -514,41 +601,53 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			Message: fmt.Sprintf("asm unit %s: value/effect comparison proven (evidence, not proof: the machine trap-domain obligation is not proven; %s)", fn.Name, reason),
 		}, result.Callees)
 	}
-	source := prepareLowering(fn, sig, nil)
-	source.expandCallApplications = len(exec.appliedCallees) == 0
-	source.allowedApplications = exec.appliedCallees
-	source.abstractAllPureCalls = exec.abstractAllPureCalls
-	source.pureMemo = exec.pureMemo
-	source.trapDomainTracked = true
-	source.resultChunk = exec.resultChunk
-	if exec.notes != nil {
-		source.shiftGuardMax = exec.notes.shiftGuardMax
-	}
-	for name, width := range exec.freshSyms {
-		source.fresh[name] = width
-	}
-	var reason string
-	var ok bool
-	if _, isVector := vectorShape(sig.ReturnType); isVector {
-		typ, modeled := source.oakTypeOf(sig.ReturnType)
-		if !modeled {
-			return unproven("a vector result type without a model")
+	// lowerSource collects the Oak body's traps. With expand false the
+	// calls the machine left opaque stay call applications, as the value
+	// proof spelled them; with expand true every call is lowered from its
+	// body, so a trap the machine decided by inlining a callee is a term
+	// of the same arithmetic on the Oak side.
+	lowerSource := func(expand bool) (*oakLowering, string, bool) {
+		source := prepareLowering(fn, sig, nil)
+		source.expandCallApplications = expand || len(exec.appliedCallees) == 0
+		source.allowedApplications = exec.appliedCallees
+		source.abstractAllPureCalls = exec.abstractAllPureCalls && !expand
+		source.pureMemo = exec.pureMemo
+		source.trapDomainTracked = true
+		source.resultChunk = exec.resultChunk
+		if exec.notes != nil {
+			source.shiftGuardMax = exec.notes.shiftGuardMax
 		}
-		_, reason, ok = source.aggregateValue(oakBody, typ)
-	} else if exec.hasResult {
-		words := 1
-		if exec.resultArea != nil && exec.resultChunks > 1 {
-			words = exec.resultChunks
+		for name, width := range exec.freshSyms {
+			source.fresh[name] = width
 		}
-		_, _, reason, ok = source.resultTerms(fn, sig, oakBody, words)
-	} else {
-		reason, ok = source.lowerUnitBody(oakBody)
+		var reason string
+		var ok bool
+		if _, isVector := vectorShape(sig.ReturnType); isVector {
+			typ, modeled := source.oakTypeOf(sig.ReturnType)
+			if !modeled {
+				return nil, "a vector result type without a model", false
+			}
+			_, reason, ok = source.aggregateValue(oakBody, typ)
+		} else if exec.hasResult {
+			words := 1
+			if exec.resultArea != nil && exec.resultChunks > 1 {
+				words = exec.resultChunks
+			}
+			_, _, reason, ok = source.resultTerms(fn, sig, oakBody, words)
+		} else {
+			reason, ok = source.lowerUnitBody(oakBody)
+		}
+		if !ok {
+			return nil, "source trap lowering contains " + reason, false
+		}
+		if len(source.loops) != 0 {
+			return nil, "source trap lowering requires a loop invariant", false
+		}
+		return source, "", true
 	}
+	source, reason, ok := lowerSource(false)
 	if !ok {
-		return unproven("source trap lowering contains " + reason)
-	}
-	if len(source.loops) != 0 {
-		return unproven("source trap lowering requires a loop invariant")
+		return unproven(reason)
 	}
 	oakTrap := constTerm(0, 1)
 	for _, trap := range source.traps {
@@ -563,6 +662,16 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// implies a machine trap (oakTrapsCovered).
 	admit := func() Verdict {
 		reason, covered := oakTrapsCovered(fn, source, machineTrap)
+		if !covered && !source.expandCallApplications {
+			// The Oak side summarized a call the machine inlined: its trap
+			// speaks of the call's uninterpreted result where the machine
+			// decided the same guard from the callee's arithmetic (an
+			// assert over `step(s, 3)` the machine folded away). The same
+			// trap set, lowered again from the callees' bodies.
+			if expanded, _, lowered := lowerSource(true); lowered {
+				_, covered = oakTrapsCovered(fn, expanded, machineTrap)
+			}
+		}
 		if covered {
 			result.trapsAdmitted = true
 			return result
@@ -662,9 +771,16 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 			continue
 		}
 		if !never {
-			if proof.onPath(trap, 0) {
+			lifted := liftTrapFacts(trap)
+			if proof.onPath(lifted, 0) {
 				if trace {
 					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered on its path\n", fn.Name, k)
+				}
+				continue
+			}
+			if guardChainCovers(lifted, machineTrap) {
+				if trace {
+					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered along the machine's guard chain\n", fn.Name, k)
 				}
 				continue
 			}
@@ -684,6 +800,136 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 		}
 	}
 	return "", true
+}
+
+// liftTrapFacts respells a source trap's path, an and-chain, so that the
+// syntactic decisions can read it against the machine's branch conditions.
+// The Oak lowering carries a status computed through conditionals as one
+// term, `(c ? 5 : (d ? 4 : 0)) eq 0`, and a short-circuit as `not (a or
+// b)`; the machine's path to the same guard holds each test as its own
+// branch condition. A comparison of a conditional with a constant is the
+// conditional of the two comparisons, which the path decision splits on
+// (sourceTrapProof.onPath), and a negated disjunction is the conjunction
+// of the negations. Both are identities, so the path keeps its meaning.
+func liftTrapFacts(path *term) *term {
+	boolean := map[*term]bool{}
+	budget := sourceTrapPathLimit
+	var lift func(t *term) *term
+	lift = func(t *term) *term {
+		if budget <= 0 {
+			return t
+		}
+		budget--
+		if t.kind == termBinary && t.op == "xor" && t.right.kind == termConst && t.right.value == 1 {
+			inner := t.left
+			if inner.kind == termBinary && inner.op == "or" && booleanValued(inner, boolean) {
+				return binaryTerm("and", lift(notTerm(truncate(inner.left, 1))), lift(notTerm(truncate(inner.right, 1))))
+			}
+			if neg := negatedCmp(inner); neg != nil {
+				return lift(neg)
+			}
+			return t
+		}
+		if t.kind == termCmp && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termIte {
+			arm := func(value *term) *term {
+				if value.kind == termConst {
+					return constTerm((mapMemo{}).eval(cmpTerm(t.op, value, t.right), nil)&1, 1)
+				}
+				return lift(cmpTerm(t.op, value, t.right))
+			}
+			return iteTerm(truncate(t.left.cond, 1), arm(t.left.left), arm(t.left.right))
+		}
+		return t
+	}
+	parts := conjunctsOf(truncate(path, 1))
+	for i, part := range parts {
+		parts[i] = truncate(lift(part), 1)
+	}
+	return conjoinAll(parts)
+}
+
+// guardChainCovers decides, without a diagram, that a path implies the
+// machine's trap condition when the machine's trapping ends form a chain
+// of guards: the end of guard k is `passed(1) and ... and passed(k-1) and
+// failed(k)`, while the source trap the path comes from carries only its
+// own condition, since the Oak lowering does not conjoin "every earlier
+// assert held" onto a later trap. No single end then holds on the path,
+// and the terms may hold a summarized call's application, which no
+// diagram decides (main's `assert(absorb(view(&buf)) == ...)` after two
+// other asserts).
+//
+// An end is covered when each of its conjuncts, in order, either holds on
+// the path or is the exact negation of the last conjunct of another end
+// whose earlier conjuncts are this end's earlier conjuncts. By induction
+// along the conjuncts: either the machine has trapped at one of those
+// other ends, or every conjunct so far holds; at the last conjunct the end
+// itself holds. Only the identity of terms and the negation of a
+// comparison are used.
+func guardChainCovers(path, machineTrap *term) bool {
+	table, boolean := newCanonicalTable(), map[*term]bool{}
+	normalize := func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), table, boolean)) }
+	facts := newTrapFacts(conjunctsOf(normalize(path)))
+	if facts.contradictory() {
+		return true
+	}
+	type guardEnd struct {
+		parts []*term
+		ids   []int
+	}
+	var ends []guardEnd
+	for _, end := range disjunctsOf(truncate(machineTrap, 1)) {
+		var e guardEnd
+		for _, part := range conjunctsOf(end) {
+			part = normalize(part)
+			e.parts = append(e.parts, part)
+			e.ids = append(e.ids, facts.predicate(part))
+		}
+		ends = append(ends, e)
+		if len(ends) > sourceTrapPathLimit {
+			return false
+		}
+	}
+	negates := func(a, b *term) bool {
+		if a.kind == termBinary && a.op == "xor" && a.right.kind == termConst && a.right.value == 1 && facts.predicate(a.left) == facts.predicate(b) {
+			return true
+		}
+		if b.kind == termBinary && b.op == "xor" && b.right.kind == termConst && b.right.value == 1 && facts.predicate(b.left) == facts.predicate(a) {
+			return true
+		}
+		if neg := negatedCmp(a); neg != nil && facts.predicate(neg) == facts.predicate(b) {
+			return true
+		}
+		return false
+	}
+	// escaped reports another end that is `parts[:i] and not parts[i]`.
+	escaped := func(e guardEnd, i int) bool {
+	candidates:
+		for _, other := range ends {
+			if len(other.parts) != i+1 {
+				continue
+			}
+			for k := 0; k < i; k++ {
+				if other.ids[k] != e.ids[k] {
+					continue candidates
+				}
+			}
+			if negates(e.parts[i], other.parts[i]) {
+				return true
+			}
+		}
+		return false
+	}
+ends:
+	for _, e := range ends {
+		for i, part := range e.parts {
+			if facts.onPath(part) || escaped(e, i) {
+				continue
+			}
+			continue ends
+		}
+		return true
+	}
+	return false
 }
 
 // oakTrapsWhereMachineYields is machineTrapsWhereOakYields in the other
@@ -715,15 +961,33 @@ func oakTrapsWhereMachineYields(fn *Function, sig *ast.FunctionStatement, oakBod
 		if !concrete.witnessTrapped {
 			continue
 		}
-		asmValue, _, _, okA := executeBodyChunk(fn, sig, env, 0, chunk)
+		asmValue, run, _, okA := executeBodyChunk(fn, sig, env, 0, chunk)
 		if os.Getenv("OAK_VERIFY_TRACE") != "" {
 			fmt.Fprintf(os.Stderr, "trap witness %s %s: Oak traps; machine ok=%v trapped=%v\n", fn.Name, describeEnvSorted(env), okA, asmValue == trapPath)
 		}
-		if okA && asmValue != trapPath {
+		if okA && asmValue != trapPath && machineRunDoesNotTrap(run, env) {
 			return env, true
 		}
 	}
 	return nil, false
+}
+
+// machineRunDoesNotTrap reports a witness run of the machine that trapped
+// on no path the input takes. A witness input does not bind everything a
+// body reads (a package cell, the length of a span of records): the run
+// then forks on what is left open and returns a value on one side while
+// trapping on the other. Its trap condition is evaluated on the input as
+// the Oak side's trap notes are (an unbound name reads zero, an element
+// the fixed memory), so the two sides are read under one valuation and a
+// mismatch is reported only where the machine's condition is false in it.
+func machineRunDoesNotTrap(run *pathExecutor, env map[string]uint64) bool {
+	if run == nil {
+		return false
+	}
+	if run.trap == nil {
+		return true
+	}
+	return (mapMemo{}).eval(truncate(run.trap, 1), env)&1 == 0
 }
 
 // sourceTrapOnPath decides, without a diagram, that some source trap

@@ -80,13 +80,61 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	if lo.recordApplications != nil {
 		lo.recordApplications[name] = true
 	}
-	if lo.trapDomainTracked {
+	if lo.trapDomainTracked && !lo.calleeNeverTraps(callee) {
 		// The argument tuple determines whether this pure call returns
 		// normally as well as its result. Its trap bit is uninterpreted:
 		// equal calls share it, and a speculated call must still justify it.
+		// A callee whose body holds no trap at all has the constant-false
+		// bit (calleeNeverTraps), on both sides alike.
 		lo.addTrap(applyTerm("call:"+name+":trap", 1, args...))
 	}
 	return args, true
+}
+
+// calleeNeverTraps reports a pure finite callee whose body, lowered on its
+// own with every call expanded and every trap collected, collects none: no
+// input makes it trap, so its uninterpreted trap bit is the constant false.
+// The two-way trap-domain obligation needs this where the machine inlines
+// such a call the Oak side summarizes: the Oak side's trap bit then has no
+// machine trap to cover it, though the call cannot trap (`step` in
+// compiler/e2e_native_aggregate_inline_test.go). Anything the isolated
+// lowering declines, a loop, or a trap that is not the constant false
+// leaves the bit in place. The answer is the callee's alone and is shared
+// through the purity memo; without one the bit is kept.
+func (lo *oakLowering) calleeNeverTraps(callee *ast.FunctionStatement) bool {
+	if lo.pureMemo == nil || callee == nil || callee.Name == nil || callee.Body == nil {
+		return false
+	}
+	key := pureCallKey{name: "\x00never-traps:" + callee.Name.Value}
+	if cached, known := lo.pureMemo[key]; known {
+		return cached
+	}
+	lo.pureMemo[key] = false // a recursive callee keeps its bit
+	sub := newLowering(callee)
+	sub.arch = lo.arch
+	sub.records, sub.adts, sub.constants = lo.records, lo.adts, lo.constants
+	sub.functions = lo.functions
+	sub.pureMemo = lo.pureMemo
+	sub.inlining = map[string]bool{callee.Name.Value: true}
+	sub.trapDomainTracked = true
+	sub.expandCallApplications = true
+	sub.bindAggregateParams(callee)
+	ok := false
+	if width, _, scalar := contractBits(callee.ReturnType); scalar {
+		_, _, ok = sub.lower(callee.Body, width)
+	} else if typ, modeled := sub.oakTypeOf(callee.ReturnType); modeled && typ.kind != oakScalar {
+		_, _, ok = sub.aggregateValue(callee.Body, typ)
+	}
+	if !ok || len(sub.loops) != 0 || len(sub.writes) != 0 || len(sub.writtenCells()) != 0 {
+		return false
+	}
+	for _, trap := range sub.traps {
+		if trap.kind != termConst || trap.value&1 != 0 {
+			return false
+		}
+	}
+	lo.pureMemo[key] = true
+	return true
 }
 
 // appendApplicationLeaves follows the declared type, never map iteration, so

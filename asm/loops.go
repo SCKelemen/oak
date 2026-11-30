@@ -4054,10 +4054,7 @@ func loopWitnessInputs(fn *Function, sig *ast.FunctionStatement) []map[string]ui
 	}
 	var vectors []vectorParam
 	for _, param := range sig.Parameters {
-		if _, _, isSpan := spanShapeIn(param.Type, fn.Composites); isSpan {
-			// A span of records has a length as a span of scalars does:
-			// left out, the machine's bound check stayed symbolic on a
-			// witness input while the Oak side read the length as zero.
+		if _, _, isSpan := spanShape(param.Type); isSpan {
 			names = append(names, spanLenName(param.Name.Value))
 			continue
 		}
@@ -4505,10 +4502,10 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// trapping inputs are not the same on the two sides.
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}, true
 		}
-		if okA && asmValue != trapPath && concrete.witnessTrapped {
+		if okA && asmValue != trapPath && concrete.witnessTrapped && machineRunDoesNotTrap(asmRun, env) {
 			// The other direction: the Oak body traps on this input (its
 			// witness run noted a trap of its own on a live path) and the
-			// machine ran to a value.
+			// machine ran to a value, trapping on no path the input takes.
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnv(names, env))}, true
 		}
 		if !okA || !okO || asmValue == trapPath || concrete.witnessTrapped {
