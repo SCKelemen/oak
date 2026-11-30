@@ -340,6 +340,7 @@ import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
 import Oak.Stdlib.ProbabilisticFiltersSharedSequential
+import Oak.Stdlib.ProbabilisticFiltersSizingLaws
 
 import Oak.Stdlib.TestingPropertyLaws
 import Oak.Stdlib.EqualRangeCheckLaws
