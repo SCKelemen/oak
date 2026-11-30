@@ -1,5 +1,9 @@
 # oak
 
+> **Historical document (superseded).** See [`README.md`](README.md),
+> [`docs/tour/README.md`](docs/tour/README.md), and
+> [`docs/spec/README.md`](docs/spec/README.md) for current documentation.
+
 ## syntax
 
 The Oak syntax is very simple. There are only a few constructs, so rather than 

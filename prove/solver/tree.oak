@@ -145,6 +145,11 @@ PS_BLOCK_DEPTH: u32 = 21
 PS_NDECLS: u32 = 22
 PS_NPEXTRA: u32 = 23
 PS_NPROTOS: u32 = 24
+// The top-level statements other than functions, types and protocols (the
+// file's global declarations among them) as one list: its start and count
+// (header words 13 and 14; syntax.oak sr_constant reads a constant there).
+PS_GLOBALS: u32 = 25
+PS_NGLOBALS: u32 = 26
 
 // Frame kinds.
 P_EXPR: u32 = 0
@@ -2004,7 +2009,13 @@ step_block_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
     k: u32 = cur_kind(p, w)
     ended: Bool = top ? { k == T_EOF } | { k == T_RBRACE || k == T_EOF }
     ended ? {
-      top ? { px_deliver(p, w, NONE) } | {
+      top ? {
+        base_top: u32 = w[at + u32(3)]
+        count_top: u32 = pst(p, w, PS_ACC_SP) - base_top
+        set_pst(p, w, PS_GLOBALS, px_acc_list(p, w, base_top))
+        set_pst(p, w, PS_NGLOBALS, count_top)
+        px_deliver(p, w, NONE)
+      } | {
         set_pst(p, w, PS_BLOCK_DEPTH, pst(p, w, PS_BLOCK_DEPTH) - u32(1))
         set_pst(p, w, PS_ARM_DEPTH, w[at + u32(4)])
         base: u32 = w[at + u32(3)]
@@ -2124,7 +2135,9 @@ px_write_table: (p: Par, w: [*]u32, out: [*]u32, out_at: u32): u32 {
   out[out_at + u32(10)] = nvariants
   out[out_at + u32(11)] = NONE
   out[out_at + u32(12)] = pst(p, w, PS_NPROTOS)
-  k: u32 = 13
+  out[out_at + u32(13)] = pst(p, w, PS_GLOBALS)
+  out[out_at + u32(14)] = pst(p, w, PS_NGLOBALS)
+  k: u32 = 15
   while k < RAW_HEADER {
     out[out_at + k] = u32(0)
     k = k + u32(1)

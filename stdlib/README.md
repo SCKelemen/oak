@@ -1614,9 +1614,47 @@ invariant is kept, hooks outside the list are untouched;
 list and enters the destination at `pos`, within one list or between two;
 `IntrusiveListRange.lean`), and `list_merge` (the destination denotes the
 stable merge of the two sequences and the source is empty, for any two
-disjoint lists; `IntrusiveListMerge.lean`); `list_sort` and the heap are decided
-on the extraction for every order of up to five elements (not proved for
-every input);
+disjoint lists; `IntrusiveListMerge.lean`), and `list_is_sorted` (true
+exactly when the keys are non-decreasing along the sequence;
+`IntrusiveListSort.lean`), and `list_sort` (the list denotes the stable
+sort of its sequence: sorted by key, a permutation of the input, equal
+keys in input order; the ring invariant is kept and hooks outside the
+list are untouched; for a list of any length, with only the sentinel's
+`prev` link read; `IntrusiveListSortLoops.lean`); the addressable heap is
+proved for every heap array and hook array (`IntrusiveHeap.lean` and the
+three modules after it): push, pop, erase by handle, update and
+decrease-key keep the invariant (size below the array length, slots and
+hooks inverse to each other, heap order) and change the key of the one
+element as stated, pop returns an element with a least key,
+`heap_validate` returns true exactly when the invariant holds,
+`heap_build` gives a heap of exactly the items, and the safe-mode forms
+are total on a heap; the chained hash set outside a rehash is proved for
+every bucket array and hook array (`IntrusiveHashSet.lean`): find returns
+a member with the hash exactly when one exists, insert, unique insert and
+erase keep the invariant (every chain well formed, every member in the
+bucket of its hash) and add or remove exactly the hook; `hash_validate`
+returns true exactly when that invariant holds, `hash_count` returns the
+number of members, `hash_find` followed by `hash_find_next` visits the
+members with a hash in chain order, and the safe-mode forms return the
+stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
+`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
+hook that is linked into another bucket array is outside the proved
+cases); the incremental rehash is proved for every pair of bucket arrays
+(`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
+middle of a rehash (both arrays well formed, the buckets of the old one
+below the cursor empty, every element of the new one with an old bucket
+below the cursor) and keeps the members, the `hash_split_*` forms are
+lookup, insert, unique insert and erase on that set, and
+`hash_rehash_all` leaves a well-formed set with the same members on the
+new array; the singly linked list and the FIFO queue are proved against a
+sequence (`IntrusiveForward.lean`): `forward_insert_after`,
+`forward_push_front`, `forward_erase_after` and `forward_pop_front` insert
+after or remove after the given position, and `queue_push_back`,
+`queue_push_front` and `queue_pop_front` add at the back or the front and
+remove the oldest element, so a queue is first in, first out; the counted
+header's pushes and pops keep its count equal to the length
+(`IntrusiveCounted.lean`); the remaining singly linked list and queue
+functions and the timer wheel are tested only;
 everything is tested against independent models with `validate` after
 every operation.
 
@@ -1770,6 +1808,8 @@ list and one doubly linked list simultaneously; multiple independently named hoo
 of the same family and generic hook adapters are future work.
 
 ```oak
+import(std)
+
 Task: type = struct {
   value: u32
   slist: SListHook
@@ -2066,6 +2106,49 @@ A failure identifies invalid endpoints or the first misplaced row in the
 supplied view. For a runnable example using a phantom-tagged account ID, see
 [the record-search tests](../examples/sort/search_test.oak). Run them with
 `oak test examples/sort`.
+
+To keep the first revision in each consecutive run of an account ID, pass a
+pure equivalence function to `sort_dedup_by`. For example, IDs
+`[7, 7, 2, 7]` produce `[7, 2, 7]` with the original revisions from
+positions 0, 2 and 3. Sort or group the input first if you need one entry
+per ID across the entire span.
+
+```oak
+same_account: (a: Entry, b: Entry): Bool = a.id == b.id
+
+// Inside a function with a local array of entries:
+kept: u32 = sort.sort_dedup_by(span(&rows), same_account)
+entries: []Entry = view(&rows)[0:kept]
+```
+
+Both compaction functions take O(n) time and O(1) auxiliary space. They
+allocate nothing and make no writes until they encounter a duplicate.
+Only the returned prefix has specified contents. To check a compactor
+in your own program, give `laws.law_dedup_by` a snapshot of the input,
+the returned prefix, the key relation and a full-record equality function.
+[Runnable Oak tests](../examples/sort/dedup_test.oak)
+
+To sort records by account ID while preserving revision order within an ID,
+pass a comparator to `sort_stable_by`. Use a separate scratch span of the
+same element type. A fixed array of 32 scratch records covers batches of
+up to 96 records, including the final partial batch.
+
+```oak
+account_order: (a: Entry, b: Entry): Ordering = cmp.compare(a.id, b.id)
+
+sort_batch: (rows: [*]Entry, scratch: [*]Entry): Result[u32, sort.SortError] =
+  sort.sort_stable_by(rows, scratch, account_order)
+```
+
+`sort_stable_scratch_len(n)` returns the largest right-hand run the sort
+can copy. Batches of up to 16 records need no scratch, 17 need one slot,
+and 100,000 need 34,464 slots. Size the workspace once for the largest
+batch you expect and reuse it for shorter batches. A short workspace returns
+`.Err(.ScratchTooSmall)` before any writes. Success returns the input
+length. An already sorted batch costs one scan. To check a read-only
+view, call `sort.sort_is_sorted_by(rows, account_order)`. For tests with
+duplicate keys, `laws.law_stable_sort_by` checks the complete output
+against the original records. [Runnable example with tagged IDs](../examples/sort/stable_test.oak)
 
 ## Variable-length integers
 
@@ -3034,6 +3117,8 @@ laws apply to records as well as scalars. Functions and operations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
 Use `law_total_order_views` for comparators on whole views and
 `law_equal_range_by` for a sorted lookup's half-open result.
+`law_dedup_by` checks the compacted prefix against the original records.
+`law_stable_sort_by` checks a stable permutation against a snapshot.
 Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
 `law_join_order`, `law_meet_order` (the induced order, the bound, the least or
 greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,

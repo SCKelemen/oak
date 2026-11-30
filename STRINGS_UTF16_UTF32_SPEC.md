@@ -1,5 +1,10 @@
 # UTF-16 and UTF-32 String Encoding Support
 
+> **Historical design note (superseded).** For the current normative string and
+> UTF-8 contracts, see [`docs/spec/70-strings.md`](docs/spec/70-strings.md),
+> [`docs/spec/72-utf8.md`](docs/spec/72-utf8.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 This document describes the implementation of UTF-16 and UTF-32 string encoding support in Oak, building on the canonical UTF-8 string system.
 
 ## Overview

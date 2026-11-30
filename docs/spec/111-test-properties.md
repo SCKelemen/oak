@@ -92,9 +92,10 @@ telling apart in the signature takes two ids (`law_partition`, `law_decides`,
 **What a failure says.** Before failing, a law records one trace event with id
 `laws.TRACE` (1279350611, the bytes `LAWS`): payload `a` is the law's code and
 payload `b` the clause that failed in its low byte, with the two case indices
-of a case-analysis failure in bits 8..31 and 32..55. The whole-domain forms
-and equal-range row failures first record `laws.TRACE_INPUT` with the
-offending element's index in payload `a`. A consistency verdict records `consistency.TRACE`
+of a case-analysis failure in bits 8..31 and 32..55. The whole-domain forms,
+equal-range row failures and missing or incorrect run representatives first
+record `laws.TRACE_INPUT` with the offending element's index in payload `a`.
+A consistency verdict records `consistency.TRACE`
 (1129270867, `CONS`): the result and reason in `a`, the two witness
 operations in `b`. `examples/testing/laws/oak-trace.json` and
 `examples/testing/consistency/oak-trace.json` are the trace schemas
@@ -149,6 +150,8 @@ reassociation; these functions are the executable check of such a claim.
 | `law_total_order(a, b, c, le, eq, id)` | total (connex), antisymmetric, transitive |
 | `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
 | `law_equal_range_by(items, key, bounds, compare, id)` | ordered, in-bounds endpoints and the expected ordering before, within and after the half-open range |
+| `law_dedup_by(before, prefix, same_run, same_value, id)` | the prefix contains exactly the first original value from each adjacent run |
+| `law_stable_sort_by(before, after, compare, same_value, id)` | every original record occurs at its stable rank in the output |
 | `law_connex(a, b, rel, id)` | `rel(a, b)` or `rel(b, a)` |
 
 For `law_total_order_views[T]`, both callbacks receive two complete
@@ -167,6 +170,21 @@ visited row, expecting `.Less` before `start`, `.Equal` from `start` up to
 when the range is empty. The first mismatch records its view-relative index
 and the corresponding `CLAUSE_BEFORE`, `CLAUSE_WITHIN` or `CLAUSE_AFTER`.
 The check takes O(n) time and O(1) auxiliary space.
+
+`law_dedup_by[T]` takes a snapshot from before compaction and a view of
+the compacted prefix. Use `same_run` to compare adjacent input keys and
+`same_value` to compare whole records, including payloads. A missing or
+wrong representative reports `CLAUSE_RESULT` and the input index where the
+run began. Extra output reports `CLAUSE_BOUND`. The checker makes one
+forward pass and uses constant space. [Record and batch examples](../../examples/sort/dedup_test.oak)
+
+For `law_stable_sort_by`, take a snapshot before sorting. The checker
+counts the records that precede each input record, including equal-key
+records at earlier input positions. It checks full-record equality at that
+rank. An incorrect output length reports `CLAUSE_BOUND`. An incorrect
+record reports `CLAUSE_RESULT` and its original input index. The checker
+uses constant space and O(n²) comparisons, so use it on small generated
+batches. [Stable sort example](../../examples/sort/stable_test.oak)
 
 ### 3.3 Semilattices and lattices
 

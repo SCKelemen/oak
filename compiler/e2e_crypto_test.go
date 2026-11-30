@@ -338,6 +338,106 @@ main: (): i32 {
 	}
 }
 
+func TestE2ECryptoDRBGNistCAVP(t *testing.T) {
+	// Official NIST CAVP HMAC_DRBG.rsp, [SHA-256], no prediction resistance,
+	// 256-bit entropy, 128-bit nonce, COUNT = 0: two 1024-bit generations
+	// after instantiation, executed directly in Oak (interpreted + compiled).
+	entropy := cryptoHex(t, "ca851911349384bffe89de1cbdc46e6831e44d34a4fb935ee285dd14b71a7488")
+	nonce := cryptoHex(t, "659ba96c601dc69fc902940805ec0ca8")
+	seed := append(append([]byte{}, entropy...), nonce...)
+	wantSecond := cryptoHex(t, "e528e9abf2dece54d47c7e75e5fe302149f817ea9fb4bee6f4199697d04d5b89d54fbb978a15b5c443c9ec21036d2460b6f73ebad0dc2aba6e624abf07745bc107694bb7547bb0995f70de25d6b29e2d3011bb19d27676c07162c8b5ccde0668961df86803482cb37ed6d5c0bb8d50cf1f50d476aa0458bdaba806f48be9dcb8")
+
+	var s strings.Builder
+	s.WriteString("import(\"crypto/drbg\")\nimport(\"crypto/subtle\")\nmain: (): i32 {\n")
+	writeBytes(&s, "seed", seed)
+	writeBytes(&s, "want", wantSecond)
+	s.WriteString(`
+  none: [1]u8
+  none_view: []u8 = view(&none)
+  empty: []u8 = subslice(none_view, u32(0), u32(0))
+  st: [1]drbg.Drbg
+  state: [*]drbg.Drbg = span(&st)
+  state[0] = drbg.drbg_empty()
+  // Uninstantiated generator refuses without mutating output.
+  first: [128]u8
+  i: u32 = 0
+  while i < u32(128) { first[i] = u8(90); i = i + u32(1) }
+  assert(!drbg.drbg_generate(state, span(&first), empty))
+  i = u32(0)
+  while i < u32(128) { assert(first[i] == u8(90)); i = i + u32(1) }
+  // 31-byte seed is refused; 48-byte NIST seed succeeds.
+  assert(!drbg.drbg_instantiate(state, subslice(seed, u32(0), u32(31))))
+  assert(!state[0].instantiated)
+  assert(drbg.drbg_instantiate(state, seed))
+  assert(state[0].instantiated && state[0].reseed_counter == u64(1))
+  // First 128-byte generate, then second 128-byte generate must match NIST CAVP COUNT=0.
+  assert(drbg.drbg_generate(state, span(&first), empty))
+  second: [128]u8
+  assert(drbg.drbg_generate(state, span(&second), empty))
+  assert(subtle.equal(view(&second), want))
+  assert(state[0].reseed_counter == u64(3))
+  // Reseed interval boundary: 2^48 succeeds, 2^48 + 1 refuses without mutating output.
+  state[0].reseed_counter = u64(281474976710656)
+  probe: [16]u8
+  assert(drbg.drbg_generate(state, span(&probe), empty))
+  assert(state[0].reseed_counter == u64(281474976710657))
+  i = u32(0)
+  while i < u32(16) { probe[i] = u8(91); i = i + u32(1) }
+  assert(!drbg.drbg_generate(state, span(&probe), empty))
+  i = u32(0)
+  while i < u32(16) { assert(probe[i] == u8(91)); i = i + u32(1) }
+  // Short reseed refused; valid 32-byte reseed resets reseed_counter to 1.
+  assert(!drbg.drbg_reseed(state, subslice(seed, u32(0), u32(31))))
+  assert(drbg.drbg_reseed(state, subslice(seed, u32(0), u32(32))))
+  assert(state[0].reseed_counter == u64(1))
+  assert(drbg.drbg_generate(state, span(&probe), empty))
+  // Failed re-instantiation with a short seed wipes prior K/V state cleanly.
+  assert(!drbg.drbg_instantiate(state, subslice(seed, u32(0), u32(31))))
+  assert(!state[0].instantiated && state[0].reseed_counter == u64(0))
+  i = u32(0)
+  while i < u32(32) {
+    assert(state[0].k[i] == u8(0) && state[0].v[i] == u8(0))
+    i = i + u32(1)
+  }
+  42
+}
+`)
+	runHashProgram(t, "crypto_drbg_cavp", s.String())
+
+	// Compiled-only request-size boundary: 65536 bytes succeeds, 65537 bytes
+	// refuses without mutating output.
+	var lim strings.Builder
+	lim.WriteString("package main\nimport(\"crypto/drbg\")\nmain: (): i32 {\n")
+	writeBytes(&lim, "seed", seed)
+	lim.WriteString(`
+  none: [1]u8
+  none_view: []u8 = view(&none)
+  empty: []u8 = subslice(none_view, u32(0), u32(0))
+  st: [1]drbg.Drbg
+  state: [*]drbg.Drbg = span(&st)
+  state[0] = drbg.drbg_empty()
+  assert(drbg.drbg_instantiate(state, seed))
+  max_buf: [65536]u8
+  assert(drbg.drbg_generate(state, span(&max_buf), empty))
+  over: [65537]u8
+  over[0] = u8(91)
+  over[65536] = u8(91)
+  assert(!drbg.drbg_generate(state, span(&over), empty))
+  assert(over[0] == u8(91) && over[65536] == u8(91))
+  drbg.drbg_uninstantiate(state)
+  42
+}
+`)
+	root := writeModule(t, map[string]string{
+		"oak.mod":  "module example.com/crypto_drbg_limits\noak 0.1.0\n",
+		"main.oak": lim.String(),
+	})
+	code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root))
+	if abnormal || code != 42 {
+		t.Fatalf("drbg request-limit program exited %d, abnormal=%v", code, abnormal)
+	}
+}
+
 func extractDisasmSymbol(disasm, symbol string) string {
 	lines := strings.Split(disasm, "\n")
 	var out []string

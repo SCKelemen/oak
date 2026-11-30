@@ -1,5 +1,11 @@
 # C Backend Specification (Draft)
 
+> **Historical design note (superseded).** This early draft may contain
+> superseded details. For the current normative backend and FFI contracts, see
+> [`docs/spec/90-backend.md`](docs/spec/90-backend.md),
+> [`docs/spec/92-ffi.md`](docs/spec/92-ffi.md), and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 > **Target:** Readable, idiomatic C suitable for firmware engineers
 
 > **Goal:** Oak code must lower to simple, auditable C that matches how an experienced embedded engineer would structure code by hand.

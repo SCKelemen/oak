@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/machine"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/opt"
@@ -92,8 +93,12 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// The verdict cache (compiler/verdict_cache.go), the optimization
 	// report (opt.Report; printed under --opt-report or OAK_OPT_REPORT), and
 	// the lane's candidate search, shared by every body.
+	//
+	// Verified-profile builds (--verified) always verify every body fresh and
+	// never admit an executable on the strength of an unsigned .verdict file
+	// on disk (docs/notes/v1-roadmap-2026-11.md B7, cli-dx 2).
 	cacheDir := verdictCacheDir()
-	if comp.options.VerifyFresh {
+	if comp.options.VerifyFresh || comp.options.VerifiedProfile {
 		cacheDir = ""
 	}
 	report := &opt.Report{}
@@ -180,11 +185,17 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		keptLane  nativegen.Lane
 		keptFacts *opt.Facts
 		keptWeak  *opt.Verdict
-		spent     []*nativeDriver // every driver the job ran, for the tallies
 		report    *opt.Report
 		search    opt.Search
-		selection *opt.Selection
-		err       error
+		// Only the selected body and its evidence survive the parallel search.
+		candidate   *opt.Candidate
+		validation  opt.Verdict
+		proof       asm.Verdict
+		verified    int
+		fromCache   int
+		allocations machine.ReallocationCacheStats
+		assembly    string
+		err         error
 	}
 	type nativeBodyItem struct {
 		name           string
@@ -367,40 +378,43 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	if workers > len(jobs) {
 		workers = len(jobs)
 	}
-	if workers < 1 || os.Getenv("OAK_NATIVE_DUMP") != "" {
+	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
+	dump := os.Getenv("OAK_NATIVE_DUMP") != ""
+	if workers < 1 || dump {
 		workers = 1
 	}
 	runJob := func(job *nativeBodyJob) {
-		job.selection, job.err = job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.lane)), job.facts, job.driver)
-		job.spent = append(job.spent, job.driver)
-		if job.err != nil || job.kept == nil {
-			return
+		// Workers own these drivers. Leaving either in the job retains its
+		// discarded assembly candidates and lowering caches until every
+		// function in the package has finished.
+		driver, kept := job.driver, job.kept
+		job.driver, job.kept = nil, nil
+		selected, err := job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.lane)), job.facts, driver)
+		job.verified, job.fromCache = driver.verifiedCount, driver.fromCacheCount
+		if err == nil && kept != nil && selected.Verdict.Outcome != opt.Proven && selected.Verdict.Outcome != opt.Refused {
+			// A body containing a realization (its own or a callee's) may
+			// ship only with proof (docs/spec/90-backend.md §16 rule 3).
+			// Judge the as-written lowering under its original call map and
+			// keep that result, along with the reason for the fallback.
+			weak := selected.Verdict
+			job.keptWeak = &weak
+			driver = kept
+			selected, err = job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.keptLane)), job.keptFacts, driver)
+			job.verified += driver.verifiedCount
+			job.fromCache += driver.fromCacheCount
 		}
-		weak := job.selection.Verdict
-		if weak.Outcome == opt.Proven || weak.Outcome == opt.Refused {
-			return
+		if timing {
+			job.allocations = driver.compileSession.ReallocationStats()
 		}
-		// The body holds a realization's instructions — its own, or those
-		// of the functions it calls — and the verifier did not prove it.
-		// Only a proven verdict ships a body other than the plain lowering
-		// of what was written (opt.Search.RequireProven,
-		// docs/spec/90-backend.md §16 rule 3), and a realization is such a
-		// change: the body is lowered again as it would be with no
-		// realization in the program — its own body and its callees' as
-		// written, a call to an instruction helper left a call, which the
-		// verifier summarizes at the callee's written body on both sides,
-		// as it does any call — and that form is the one kept, whatever
-		// its verdict. So a realization never costs a body its proof, and
-		// never ships in a body that has none.
-		//
-		// This runs inside the body's own job: it reads only the job's
-		// first selection and inputs fixed before the parallel phase, so
-		// its result is the same under any schedule, and it shares the
-		// phase's workers instead of following them sequentially.
-		job.spent = append(job.spent, job.kept)
-		second, err := job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.keptLane)), job.keptFacts, job.kept)
-		job.keptWeak = &weak
-		job.selection, job.err, job.driver = second, err, job.kept
+		job.err = err
+		if err == nil {
+			job.candidate, job.validation = selected.Candidate, selected.Verdict
+			body := job.candidate.Body.(*asm.Function)
+			job.proof = driver.verdicts[body]
+			if dump {
+				job.assembly = driver.describe(body)
+			}
+		}
 	}
 	if workers == 1 {
 		for idx := range jobs {
@@ -429,8 +443,6 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	}
 	// Phase 3 (sequential, in exact declaration order): merge remarks,
 	// diagnostics, AST flags, verdicts, and lowered functions deterministically.
-	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
-	dump := os.Getenv("OAK_NATIVE_DUMP") != ""
 	for _, item := range items {
 		if item.jobIndex < 0 {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason)))
@@ -440,12 +452,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		job := &jobs[item.jobIndex]
 		fn := job.written
 		realization := job.realization
-		driver := job.driver
 		report.Remarks = append(report.Remarks, job.report.Remarks...)
-		for _, ran := range job.spent {
-			verified += ran.verifiedCount
-			fromCache += ran.fromCacheCount
-		}
+		verified += job.verified
+		fromCache += job.fromCache
 		if realization != nil && job.keptWeak == nil {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", describeRealization(fn.Name.Value, realization)))
 		}
@@ -454,7 +463,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		} else if job.keptWeak != nil {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s keeps its calls (with its callees' instructions in place it was judged %s: %s)", fn.Name.Value, job.keptWeak.Outcome, job.keptWeak.Message)))
 		}
-		if stats := driver.compileSession.ReallocationStats(); timing && stats.Requests > 0 {
+		if stats := job.allocations; timing && stats.Requests > 0 {
 			fmt.Fprintf(os.Stderr, "timing: %s allocation reuse: %d/%d hits, %d entries, %d retained payload bytes\n",
 				fn.Name.Value, stats.Hits, stats.Requests, stats.Entries, stats.PayloadBytes)
 		}
@@ -467,21 +476,20 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, job.err)))
 			continue
 		}
-		selection := job.selection
-		asmFn := selection.Candidate.Body.(*asm.Function)
-		chosen := selection.Candidate.Config.(nativegen.Lane)
+		asmFn := job.candidate.Body.(*asm.Function)
+		chosen := job.candidate.Config.(nativegen.Lane)
 		if dump {
 			// A debugging aid: the lowered assembly of every function, as the
 			// checker sees it.
-			fmt.Fprint(os.Stderr, driver.describe(asmFn))
+			fmt.Fprint(os.Stderr, job.assembly)
 		}
-		if selection.Verdict.Outcome == opt.Refused {
-			for _, finding := range selection.Verdict.Findings {
+		if job.validation.Outcome == opt.Refused {
+			for _, finding := range job.validation.Findings {
 				diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: the checker refuses the lowering of %s: %s", fn.Name.Value, finding)))
 			}
 			continue
 		}
-		for _, reason := range setAsideReasons(job.report, fn.Name.Value, selection.Candidate) {
+		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+reason))
 		}
 		// Layer A's rewrites and their obligations (nativegen/rewrite.go,
@@ -496,7 +504,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %d element guard(s) elided under the checker's own facts", fn.Name.Value, elided)))
 			}
 		}
-		verdict := driver.verdicts[asmFn]
+		verdict := job.proof
 		// A body compared against a callee's realization rests on the rules
 		// the realization was proved under, whether or not one fired in
 		// its own comparison.
@@ -1070,20 +1078,55 @@ func ProofSpecializations(root *ast.Program, tc *typechecker.TypeChecker) []*ast
 	return specializedInstantiationDeclarations(tc, templates)
 }
 
+// proofTableElements bounds the constant tables the theorem decider reads
+// by value: every read builds a value per element, and a read at a
+// data-dependent index merges them all, so a larger table is left to the
+// other rungs (the interpreter's enumeration), as every table was before
+// the decider read tables. 4096 elements hold the lookup tables programs
+// verify (a CRC or an S-box is 256).
+const proofTableElements = 4096
+
 // ProofConstantTables is the program's constant tables of fixed-width
-// integers (nativeGlobalArrays: top-level arrays with literal initializers
-// that no statement writes), each with its elements' width, signedness,
-// and bit patterns, the bytes the native backend's read-only data holds:
-// the theorem decider reads a lookup into one by value
-// (docs/spec/125-verification.md section 3).
+// integers that some function or theorem reads (a top-level array with a
+// literal initializer that no statement writes, nativeGlobalArrays's
+// rule), each with its elements' width, signedness, and bit patterns, the
+// bytes the native backend's read-only data holds: the theorem decider
+// reads a lookup into one by value (docs/spec/125-verification.md section
+// 3). A table no body names, or one past proofTableElements, is never
+// built: `oak prove` on a package with a large zeroed buffer took
+// gigabytes, and one of 2^60 bytes failed to allocate, though no theorem
+// read it.
 func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
-	tables, data := nativeGlobalArrays(root)
-	bytesOf := make(map[string][]byte, len(data))
-	for _, symbol := range data {
-		bytesOf[symbol.Name] = symbol.Bytes
+	if root == nil {
+		return nil
 	}
+	named := namesInFunctions(root)
+	var mutated map[string]bool
 	out := map[string]asm.ConstantTable{}
-	for name, table := range tables {
+	for _, statement := range root.Statements {
+		decl, isDecl := statement.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Section != "" || !named[decl.Name.Value] {
+			continue
+		}
+		// The declared length, before anything is allocated for it.
+		shape, isIndex := decl.Type.(*ast.IndexExpression)
+		if !isIndex || shape.Dot {
+			continue
+		}
+		length, isLiteral := shape.Index.(*ast.IntegerLiteral)
+		if !isLiteral || length.Value <= 0 || length.Value > proofTableElements {
+			continue
+		}
+		if mutated == nil {
+			mutated = mutatedTables(root)
+		}
+		if mutated[decl.Name.Value] {
+			continue
+		}
+		table, bytes, ok := nativegen.GlobalArrayOf(decl)
+		if !ok {
+			continue
+		}
 		var signed bool
 		switch table.Elem {
 		case "u8", "u16", "u32", "u64":
@@ -1093,7 +1136,6 @@ func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
 			continue // a float or Bool table stays out
 		}
 		size := table.ElemSize()
-		bytes := bytesOf[table.Symbol]
 		if int64(len(bytes)) != table.Length*size {
 			continue
 		}
@@ -1103,9 +1145,49 @@ func ProofConstantTables(root *ast.Program) map[string]asm.ConstantTable {
 				values[i] |= uint64(bytes[int64(i)*size+b]) << (8 * uint(b))
 			}
 		}
-		out[name] = asm.ConstantTable{Width: int(size * 8), Signed: signed, Values: values}
+		out[decl.Name.Value] = asm.ConstantTable{Width: int(size * 8), Signed: signed, Values: values}
 	}
 	return out
+}
+
+// namesInFunctions is every identifier spelled in a function's or a
+// theorem's body: the names a theorem, or a function it calls, can read.
+func namesInFunctions(program *ast.Program) map[string]bool {
+	names := map[string]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Interface, reflect.Pointer:
+			if v.IsNil() {
+				return
+			}
+			if ident, isIdent := v.Interface().(*ast.Identifier); isIdent {
+				names[ident.Value] = true
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				walk(v.MapIndex(key))
+			}
+		}
+	}
+	for _, statement := range program.Statements {
+		if fn, isFn := statement.(*ast.FunctionStatement); isFn && fn.Body != nil {
+			walk(reflect.ValueOf(fn.Body))
+		}
+	}
+	return names
 }
 
 func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]asm.Constant {

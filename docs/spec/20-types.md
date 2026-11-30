@@ -206,21 +206,6 @@ A record definition does not promise byte offsets, padding, field alignment, tot
 
 This allows a record shape to participate in compile-time reasoning without requiring a runtime representation.
 
-### 5.1 Record shapes as constraints
-
-In a generic constraint position, a record shape may act as a structural predicate over members:
-
-```oak
-XY: type = { x: f32, y: f32 }
-
-fn length2[T: XY](value: T): f32
-  value.x * value.x + value.y * value.y
-```
-
-The intended rule is: `T` satisfies `XY` when it provides fields with the required semantic names/types. This does not require matching memory offsets or an identical layout, and does not create a runtime interface object.
-
-Shape satisfaction is a **constraint relation**, not global width subtyping. Its compiler implementation and formal laws must be completed before this surface use is considered implemented.
-
 ### 5.1 Nominal identity of declared structs
 
 A **declared struct** type is a nominal island: two named struct types are
@@ -272,6 +257,21 @@ The decision is open, and it is the owner's:
 
 - **Constraint-only.** A shape is satisfied in a constraint position and nowhere else, and a position whose type is a declared shape takes values of that declaration. This is what the C backend implements.
 - **Implicit specialization.** A struct that flows to a shape-typed position specializes the function, as the constraint form does and as an extensible-record parameter does (`40-records.md` §15).
+
+### 5.2 Record shapes as constraints
+
+In a generic constraint position, a record shape may act as a structural predicate over members:
+
+```oak
+XY: type = { x: f32, y: f32 }
+
+length2[T: XY]: (value: T): f32 =
+  value.x * value.x + value.y * value.y
+```
+
+The intended rule is: `T` satisfies `XY` when it provides fields with the required semantic names/types. This does not require matching memory offsets or an identical layout, and does not create a runtime interface object.
+
+Shape satisfaction is a **constraint relation**, not global width subtyping. Its compiler implementation and formal laws must be completed before this surface use is considered implemented.
 
 ## 6. Structs select runtime product representation
 
@@ -326,7 +326,7 @@ storage for those members is a `struct` declared with them.
 An interface constraint describes requirements on a type's operations. It is best understood as a predicate over types, not as a runtime interface object.
 
 ```oak
-fn copy[T: Reader & Writer](x: T): ()
+copy[T: Reader & Writer]: (x: T): () = {}
 ```
 
 uses `&` as **constraint conjunction**: `T` must satisfy both predicates.
@@ -1199,20 +1199,6 @@ third option), floating-point atomics, a decimal type, and `f128` are not
 part of v1. Each is a separate proposal; none may weaken §11.3.3 for
 programs that do not opt in.
 
-## 12. Formal obligations
-
-The executable type lattice must satisfy the laws in §3.
-
-Record/struct verification is split deliberately:
-
-- semantic record proofs cover member uniqueness, shape satisfaction and composition;
-- struct representation proofs cover ordered placement, alignment, padding, non-overlap and final size;
-- a representation refinement must prove that a concrete `struct` declaration is lowered according to its selected representation policy.
-
-The initial Lean type-lattice model proves its laws over semantic type denotations. Go property/unit tests must exercise the implementation against the same laws.
-
-An implementation is not called refined until we explicitly relate concrete compiler structures/operations to the formal denotation and representation models.
-
 ## 12. Refinement types
 
 ```oak
@@ -1268,7 +1254,7 @@ a base value (`65-machine-memory.md` §1): a cell starts at zero and
 `atomic_fetch_add_*` adds in place, so `Atomic[Slot]` is not a type. Both
 are declared at the base, and a value read from them returns to the
 refinement through `Slot(v)`. The third way storage comes to hold a value
-with no construction, zero initialization, is decided below.
+with no construction, zero initialization, is decided in §12.2 below.
 
 That fact is the point (`50-borrowing.md`, extent facts): a parameter or a
 binding of a refined type contributes `pred` with `value` read as the
@@ -1332,35 +1318,6 @@ Slot(x & u16(7))` must construct (returning the bare `u16` is refused), and
 a caller may index through the call directly — `TABLE[low(x)]` is proven,
 because any expression of a refined type is below the bound.
 
-Function values have no zero value. A binding whose storage contains a
-function, directly or through owned record fields, nonempty owned arrays,
-or sum payloads, requires an explicit initializer (`OAK-T0801`). This rule
-also applies after alias resolution and generic specialization. Sum storage
-is checked conservatively across all payload alternatives; use an explicit
-constructor to choose an empty alternative. An empty owned array or a
-borrowed view/span constructs no element values. Declaring a callable field
-in a type does not construct storage and is permitted; constructing the
-record must supply the field. Function definitions and forward references
-are unaffected. Assigning a function later does not excuse a missing
-initializer: the checker does not implement definite-assignment analysis.
-
-A binding declared without an initializer (`state: Sha256State`) is
-zero-initialized, so it is admitted only when zero satisfies every
-refinement its zero value holds, field by field (`OAK-T0602` otherwise:
-`the zero value of Rec.p is outside the refinement Pos; initialize it`) —
-nothing else produces a refined value. The walk is over the storage the
-declaration constructs, at any depth and through record templates and
-generic sums at their instantiation: every field of a record, the
-elements of a nonempty owned array, and the payload of a sum's **first**
-variant, which is the variant zero-initialized storage holds
-(`30-adts-patterns.md` §2). With `V: type = A: Pos | B: u32`, `v: V` is
-`A` with payload 0 and is refused (`the zero value of V::A is outside the
-refinement Pos`), as is `o: Optional[Pos]`, whose zero is `Some(0)`. The
-other variants are not constructed, so `B: u32 | A: Pos` and
-`None | Some: T` at `Pos` are admitted; an empty owned array, a view and
-a span construct no element. A predicate the checker does not decide at
-zero refuses the declaration too.
-
 A record field of a refinement
 type has its base's representation, and a store through a refined index
 is proven like a read — the shape of a hash state whose fill field is a
@@ -1374,6 +1331,7 @@ guarded at run time, so the checks a program still pays are never hidden.
 ### 12.1 Generic refinements
 
 ```oak
+Handler: type = struct { id: u32 }
 IrqId[N: u32]: type = u16 where value < N
 
 route: (table: [4]Handler, i: IrqId[4]): Handler = table[i]
@@ -1407,3 +1365,48 @@ base's representation in the backend.
 Not yet: refinements over records and floats, and the discharge of a
 construction from a declared theorem rather than the facts in scope. Each
 stays a runtime check until then, never a silent one.
+
+### 12.2 Zero initialization
+
+Function values have no zero value. A binding whose storage contains a
+function, directly or through owned record fields, nonempty owned arrays,
+or sum payloads, requires an explicit initializer (`OAK-T0801`). This rule
+also applies after alias resolution and generic specialization. Sum storage
+is checked conservatively across all payload alternatives; use an explicit
+constructor to choose an empty alternative. An empty owned array or a
+borrowed view/span constructs no element values. Declaring a callable field
+in a type does not construct storage and is permitted; constructing the
+record must supply the field. Function definitions and forward references
+are unaffected. Assigning a function later does not excuse a missing
+initializer: the checker does not implement definite-assignment analysis.
+
+A binding declared without an initializer (`state: Sha256State`) is
+zero-initialized, so it is admitted only when zero satisfies every
+refinement its zero value holds, field by field (`OAK-T0602` otherwise:
+`the zero value of Rec.p is outside the refinement Pos; initialize it`) —
+nothing else produces a refined value. The walk is over the storage the
+declaration constructs, at any depth and through record templates and
+generic sums at their instantiation: every field of a record, the
+elements of a nonempty owned array, and the payload of a sum's **first**
+variant, which is the variant zero-initialized storage holds
+(`30-adts-patterns.md` §2). With `V: type = A: Pos | B: u32`, `v: V` is
+`A` with payload 0 and is refused (`the zero value of V::A is outside the
+refinement Pos`), as is `o: Optional[Pos]`, whose zero is `Some(0)`. The
+other variants are not constructed, so `B: u32 | A: Pos` and
+`None | Some: T` at `Pos` are admitted; an empty owned array, a view and
+a span construct no element. A predicate the checker does not decide at
+zero refuses the declaration too.
+
+## 13. Formal obligations
+
+The executable type lattice must satisfy the laws in §3.
+
+Record/struct verification is split deliberately:
+
+- semantic record proofs cover member uniqueness, shape satisfaction and composition;
+- struct representation proofs cover ordered placement, alignment, padding, non-overlap and final size;
+- a representation refinement must prove that a concrete `struct` declaration is lowered according to its selected representation policy.
+
+The initial Lean type-lattice model proves its laws over semantic type denotations. Go property/unit tests must exercise the implementation against the same laws.
+
+An implementation is not called refined until we explicitly relate concrete compiler structures/operations to the formal denotation and representation models.

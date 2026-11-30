@@ -18,6 +18,11 @@ func TestInlineSpanHelperSnapshot(t *testing.T) {
 	}{
 		{"read", "= mem[r.i + k]", "u32", "k", 0},
 		{"store", "{ mem[k] = r.i }", "()", "k", 0},
+		{"read by scalar before writes", "{ at: u32 = r.i + k; mem[at] = 4; mem[at+1] = 5 }", "()", "k", 0},
+		{"first store reads aggregate", "{ at: u32 = r.i; mem[k] = r.i + at; mem[k+1] = 5 }", "()", "k", 0},
+		{"later store reads aggregate", "{ at: u32 = r.i; mem[k] = at; mem[k+1] = r.i }", "()", "k", 1},
+		{"later expression reads aggregate", "{ at: u32 = r.i; mem[k] = at; r.i + at }", "u32", "k", 1},
+		{"effect in scalar prefix", "{ old: u32 = effect(mem); mem[k] = r.i + old }", "()", "k", 1},
 		{"prior span write", "{ mem[k] = 9; r.i }", "u32", "k", 1},
 		{"call in value", "{ mem[k] = effect(mem) + r.i }", "()", "k", 1},
 		{"call in place", "{ mem[effect(mem)] = r.i }", "()", "k", 1},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -40,11 +41,18 @@ func register(name, backend string, setup func(float64), run func() uint64) *wor
 
 // ---- sort ------------------------------------------------------------------
 
-var sortRandom, sortSorted, sortReversed, sortWork []uint32
+var sortRandom, sortSorted, sortReversed, sortWork, sortLinear []uint32
+var sortRecords, sortOrderedRecords []uint32
 
 func sortSetup(scale float64) {
 	n := scaled(scale, 100000)
 	sortRandom = fillU32(n, 1)
+	sortRecords = make([]uint32, n)
+	for i, word := range sortRandom {
+		sortRecords[i] = word&0xffc00000 | uint32(i)
+	}
+	sortOrderedRecords = slices.Clone(sortRecords)
+	slices.Sort(sortOrderedRecords)
 	sortSorted = slices.Clone(sortRandom)
 	slices.Sort(sortSorted)
 	sortReversed = make([]uint32, n)
@@ -52,6 +60,10 @@ func sortSetup(scale float64) {
 		sortReversed[i] = sortSorted[n-1-i]
 	}
 	sortWork = make([]uint32, n)
+	sortLinear = make([]uint32, n)
+	for i := range sortLinear {
+		sortLinear[i] = uint32(i)
+	}
 	for _, w := range workloads {
 		if len(w.name) > 5 && w.name[:5] == "sort/" {
 			w.items, w.bytes = uint64(n), uint64(n)*4
@@ -62,6 +74,22 @@ func sortSetup(scale float64) {
 func sortRun(input []uint32) uint64 {
 	copy(sortWork, input)
 	slices.Sort(sortWork)
+	return fnvU32(sortWork)
+}
+
+func sortDedup(grouped bool) uint64 {
+	copy(sortWork, sortLinear)
+	if grouped {
+		return fnvU32(slices.CompactFunc(sortWork, func(a, b uint32) bool { return a>>3 == b>>3 }))
+	}
+	return fnvU32(slices.Compact(sortWork))
+}
+
+func sortStable(input []uint32) uint64 {
+	copy(sortWork, input)
+	slices.SortStableFunc(sortWork, func(a, b uint32) int {
+		return cmp.Compare(a>>22, b>>22)
+	})
 	return fnvU32(sortWork)
 }
 
@@ -902,6 +930,10 @@ func init() {
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
 	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
+	register("sort/dedup_unique", "go", sortSetup, func() uint64 { return sortDedup(false) })
+	register("sort/dedup_groups", "go", sortSetup, func() uint64 { return sortDedup(true) })
+	register("sort/stable_random", "go", sortSetup, func() uint64 { return sortStable(sortRecords) })
+	register("sort/stable_sorted", "go", sortSetup, func() uint64 { return sortStable(sortOrderedRecords) })
 	register("sort/equal_range_by", "go", sortSetup, sortEqualRange)
 	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
 	register("bits/zeros", "go", bitsSetup, bitsZeros)

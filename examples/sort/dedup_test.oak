@@ -1,0 +1,80 @@
+package main
+
+import(testing)
+import("sort")
+import("cmp")
+import("testing/laws")
+
+same_account: (a: Entry, b: Entry): Bool = a.id.raw == b.id.raw
+same_entry: (a: Entry, b: Entry): Bool = same_account(a, b) && a.revision == b.revision
+
+// Each byte supplies a key. The source position is a distinct payload, so
+// keeping the last record instead of the first changes the result.
+check_compaction: (keys: []u8, chunk: u32): () {
+  n: u32 = cmp.min(len(keys), u32(256))
+  original: [256]Entry
+  work: [258]Entry
+  guard: Entry = Entry { id: account_id(u32(999)), revision: u32(77) }
+  work[0] = guard
+  work[n + u32(1)] = guard
+  used: u32 = 0
+  next: u32 = 0
+  while next < n {
+    count: u32 = cmp.min(n - next, chunk)
+    j: u32 = 0
+    while j < count {
+      row: Entry = Entry { id: account_id(u32(keys[next])), revision: next }
+      original[next] = row
+      work[used + u32(1)] = row
+      used = used + u32(1)
+      next = next + u32(1)
+      j = j + u32(1)
+    }
+    used = sort.sort_dedup_by(span(&work)[1:used + u32(1)], same_account)
+    test_check(used <= next, u32(20))
+    laws.law_dedup_by(view(&original)[0:next], view(&work)[1:used + u32(1)], same_account, same_entry, u32(21))
+  }
+  again: u32 = sort.sort_dedup_by(span(&work)[1:used + u32(1)], same_account)
+  test_check(again == used, u32(22))
+  laws.law_dedup_by(view(&original)[0:n], view(&work)[1:again + u32(1)], same_account, same_entry, u32(23))
+  test_check(same_entry(work[0], guard) && same_entry(work[n + u32(1)], guard), u32(24))
+}
+
+TestDedupRuns: (): () {
+  keys: [10]u8 = [7, 7, 2, 2, 2, 7, 7, 1, 3, 3]
+  check_compaction(view(&keys)[0:0], u32(1))
+  check_compaction(view(&keys), u32(3))
+  check_compaction(view(&keys), u32(10))
+
+  // The scalar API uses the last retained value for its ordering comparisons.
+  // Preserve the sign of the first zero and the finite value after a NaN.
+  minus_zero: f64 = f64_bits_u64(u64(0x8000000000000000))
+  nan: f64 = f64_bits_u64(u64(0x7ff8000000000001))
+  values: [6]f64 = [minus_zero, 0.0, 1.0, 1.0, nan, 2.0]
+  kept: u32 = sort.sort_dedup(span(&values))
+  test_check(kept == u32(3) && u64_bits_f64(values[0]) == u64_bits_f64(minus_zero), u32(25))
+  test_check(values[1] == 1.0 && values[2] == 2.0, u32(26))
+}
+
+PropertyDedupRuns: (tape: []u8): () {
+  choices: [1]TestChoices
+  keys: [256]u8
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(256))
+  width: u32 = test_range(span(&choices), tape, u32(1), u32(32))
+  i: u32 = 0
+  while i < n {
+    keys[i] = u8_trunc_u32(i / width)
+    i = i + u32(1)
+  }
+  check_compaction(view(&keys)[0:n], u32(256))
+}
+
+FuzzDedupRuns: (data: []u8): () = check_compaction(data, u32(256))
+
+// Incremental compaction must coalesce a run across a batch boundary.
+SimDedupBatches: (data: []u8): () {
+  len(data) > u32(0) ? {
+    chunk: u32 = u32(1) + u32(data[0] & u8(15))
+    check_compaction(data[u32(1):len(data)], chunk)
+  }
+}

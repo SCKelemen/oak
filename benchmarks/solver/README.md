@@ -689,6 +689,22 @@ OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
 
+## BDD unique-table fingerprints
+
+The Oak BDD interner puts a node's ID and the upper bits of its key hash in
+the same table word. On a collision it can reject a different fingerprint
+before reading the node's variable and two child edges. A matching fingerprint
+still requires checking all three fields. The table occupies the same number
+of words and probes the same slots in the same order.
+
+On an Apple M5 Max, 48 balanced pairs of complete source-to-verdict requests
+used 6.39% less CPU for subtype completeness and 6.01% less for subtype
+soundness. Selecting the interner itself for Oak's AArch64 emitter gave
+reductions of 5.71% and 4.21% across another 16 pairs per law. All pairs
+produced the exact verdict and certificate step count from the Go-cross-checked
+oracle. Three layout and extent laws ranged from 0.16% to 0.99% less CPU.
+[Build configurations, paired samples and probe counts](bdd-unique-fingerprint-arm64-2026-11-30.json)
+
 ## Signed literal state during propagation
 
 The Oak solver keeps one word per literal for its current assignment status.
@@ -803,8 +819,11 @@ arbitrary poll result, and checks equality of the returned Boolean and
 entire updated arena in Lean.
 
 ```sh
-python3 benchmarks/solver/bdd_tick_projection.py /path/to/baseline-bdd.oak \
-  prove/solver/bdd.oak --oak /path/to/oak
+offset_dir=$(mktemp -d)
+git show ba3fba5f^:prove/solver/bdd.oak > "$offset_dir/before.oak"
+git show ba3fba5f:prove/solver/bdd.oak > "$offset_dir/after.oak"
+python3 benchmarks/solver/bdd_tick_projection.py "$offset_dir/before.oak" \
+  "$offset_dir/after.oak" --oak /path/to/oak
 ```
 
 ## Cancellation bitmap reads
@@ -827,6 +846,34 @@ fewer instructions. After the upstream BDD apply and sum-lowering changes, ten
 additional pairs measured −0.43% and −3.92% CPU for the two active subtype
 workers and −4.01% for the settled-row stream. The baseline again skipped the read under allocation
 failure, and the candidate observed the set flag. [Inputs, fault controls and paired samples](cancellation-byte-arm64-2026-11-30.json).
+
+## BDD scheduling with cancellation disabled
+
+The prover accounts for each BDD transition against its quantum. When external
+cancellation is disabled and the flag is clear, the cancellation hook leaves
+the counter and the solver state untouched. The scheduler now executes the
+quantum check directly on that path. An enabled poll or a previously set
+cancellation flag follows the existing order of arena updates and polling.
+
+| Whole request on Apple M5 Max | Subtype completeness CPU | Subtype soundness CPU |
+| --- | ---: | ---: |
+| Mixed ARM64 solver, 32 pairs | −6.41% | −5.67% |
+| All-hosted solver, 24 pairs | −4.68% | −5.71% |
+
+Each timed request starts from Oak source and returns the cross-checked verdict
+and certificate statistics. The three layout and extent controls changed by
+−0.96% to +0.49% CPU. [Build identities and paired timings](bdd-disabled-cancellation-arm64-2026-11-30.json).
+
+Formal CI extracts the Oak workers and proves equality of the returned Boolean
+and entire arena for every schedule, fuel value, and admissible poll result.
+It also proves that a disabled hook preserves the tick counter and never calls
+the external poll. To check the active path's exact poll and write order
+against the previous source, run this with Lean on the path.
+
+```sh
+python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver \
+  --baseline /path/to/previous/bdd.oak --oak /path/to/oak
+```
 
 ## Combined subtype proof performance
 
@@ -878,7 +925,183 @@ the current Oak compiler. On ARM64, add `--native` to select the candidate apply
 worker for direct code generation.
 
 ```sh
-git show ac4e0508:prove/solver/bdd.oak > /tmp/oak-bdd-apply-before.oak
-python3 benchmarks/solver/bdd_apply_return_check.py /tmp/oak-bdd-apply-before.oak \
-  prove/solver/bdd.oak --oak /path/to/oak
+apply_dir=$(mktemp -d)
+git show 14719197^:prove/solver/bdd.oak > "$apply_dir/before.oak"
+git show 14719197:prove/solver/bdd.oak > "$apply_dir/after.oak"
+git show 14719197:prove/solver/cnf.oak > "$apply_dir/cnf.oak"
+python3 benchmarks/solver/bdd_apply_return_check.py "$apply_dir/before.oak" \
+  "$apply_dir/after.oak" --oak /path/to/oak
 ```
+
+## Integrated BDD changes on ARM64
+
+The Oak solver carries child results through BDD apply, checks a stored hash
+fingerprint before fetching a node, and skips cancellation polling when it is
+disabled and clear. Enabled workers read the cancellation bitmap into a local
+byte. Each measurement starts a fresh process on the Oak source of one subtype
+law and includes certificate checking.
+
+| ARM64 build | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Oak compiled through C | −12.99% | −12.75% | −8.83% | −9.57% |
+| 11 Oak-native SAT and certificate workers | −12.96% | −13.34% | −8.74% | −9.32% |
+| 13 Oak-native workers, including BDD apply and node interning | −14.18% | −13.83% | −8.28% | −8.54% |
+
+The comparisons use 24 balanced CPU pairs per law and build on an Apple M5 Max.
+Retired instructions come from eight additional balanced pairs. The sources
+span specification revisions `69d33c94` to `7a42c5a5`. Rebuilding with the
+merged compiler reproduced every byte of all six timed executables. Each verdict
+and its BDD node and LRAT step counts matched the independent Go cross-check.
+A fresh 16-pair mixed-build replay measured 13.66% less CPU for completeness
+and 12.42% less for soundness.
+The direct ARM64 verifier classified both BDD workers as trusted. Its loop
+budget limits the interner proof and its cancellation foreign call limits the
+apply proof.
+
+With the updated sources on both sides, selecting the Oak ARM64 backend for
+`bdd_apply` and `mk` increased CPU by 20.32% for completeness and 22.67%
+for soundness against compiling those two functions through C. The mixed build
+used less CPU in all 16 pairs per law. An eight-pair counter run measured
+26.22% and 30.64% more retired instructions with the two directly emitted
+workers. Both configurations run ARM64 machine code.
+
+In a separate 36-pair mixed-build run, offset and subtraction proofs used
+0.61% and 1.65% less CPU. The short alignment proof used 1.55% more CPU
+(a median paired increase of 0.095 ms). For 64 separately named copies of that
+law in one source file, CPU fell 0.91% across 24 pairs and retired instructions
+fell 0.96%, with fewer instructions in every pair. The paired CPU interval
+included zero. Go and Oak independently checked all 64 LRAT certificates.
+[Build identities, hardware counters and individual runs](bdd-integrated-arm64-2026-11-30.json).
+
+Repeat the paired subtype timings with the two solver executables and an Oak
+compiler for the independent cross-check.
+
+```sh
+python3 benchmarks/solver/proof_pairs.py /path/to/baseline-solver \
+  /path/to/candidate-solver --oak /path/to/oak --pairs 24 --seed 381743
+```
+
+The independent Boolean oracle generates 512 formulas on two to seven
+variables and evaluates all assignments. It checks every returned refuting
+assignment, exhausted rows and suppressed rows at five node budgets, with
+and without a cancellation bitmap. To compare built solvers, pass their
+hosted-protocol executables to the replay script.
+
+```sh
+python3 benchmarks/solver/bdd_boolean_differential.py /path/to/baseline-solver \
+  /path/to/candidate-solver
+```
+
+## Cost of emitting individual BDD workers on ARM64
+
+On the same Oak source at `2679a3c4`, four solver builds shared eleven native
+SAT and certificate workers. The other workers compiled through C. Each row
+adds the named BDD functions to Oak's ARM64 emitter. The table gives the
+median paired increase against the eleven-worker build on an Apple M5 Max.
+
+| Additional Oak-native functions | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `mk` | +1.73% | +1.16% | +3.31% | +3.25% |
+| `bdd_apply` | +18.68% | +24.16% | +22.95% | +27.73% |
+| Both | +21.52% | +27.37% | +26.08% | +30.87% |
+
+Each law ran in 16 balanced four-build rounds. Selecting `bdd_apply` alone
+increased CPU in all 16 rounds for each law. Every timed public verdict
+matched. All four builds also reproduced the exact proof records from the
+shell's SAT fallback, and the independent Go checker verified 12,773 LRAT
+steps for completeness and 13,713 for soundness against the captured formulas.
+[Build selections, checked certificates and individual samples](bdd-worker-placement-arm64-2026-11-30.json).
+
+## Terminal folds and cofactor selection in BDD apply
+
+The original completeness proof reached the BDD apply loop body 22,966,225
+times. Of 2,052,768 worker entries, 2,034,244 folded on the root operands.
+A fresh, foldable scheduled operation now publishes its initial frame and
+charges one ordinary scheduler tick before returning. Inside the iterative
+worker, distinct nonterminal node IDs bypass terminal classification, and
+each top-variable comparison selects both children of its operand.
+
+| Fixed compiler and ARM64 placement | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Oak compiled through C, 20 pairs | −4.21% | −3.53% | −2.72% | −3.61% |
+| Oak compiled through C with the updated shell, 20 pairs | −2.58% | −3.59% | −2.95% | −3.63% |
+| 13 Oak-native workers including apply and interning, 16 pairs | −3.19% | −4.08% | −6.35% | −7.90% |
+
+Each pair varies only the Oak solver source. All three comparisons use compiler
+`2679a3c4`. The updated-shell pair stages the remaining solver files from
+`66e271eb`. The 13-worker build retired fewer instructions in all
+16 pairs per law and used less CPU time in 15 of those pairs for each law. The
+Go checker accepted both exact certificates and rejected their truncated forms.
+[Source and binary identities, raw measurements and paired intervals](bdd-phase-zero-arm64-2026-11-30.json).
+
+Changing the solver and the compiler together reduced CPU by 5.69% for
+completeness and 7.45% for soundness in a separate 16-pair run on the original
+13-worker package. The linked ARM64 body of `bdd_apply` shrank from 524 to 479
+instructions and its stack frame from 560 to 352 bytes. Eight builds spanning
+the source, compiler, shell and worker placements reproduced the same public
+verdicts, checked proof bytes, and truth-table results at five node budgets
+with cancellation enabled and disabled.
+
+The cofactor projection checks the folded value, child edges, the order of
+arena reads, and the first out-of-bounds index. Run it from the repository root
+with the project's Lean toolchain on PATH.
+
+```sh
+python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak /path/to/oak
+```
+
+The scheduled-operation proof compares the complete extracted `scheduled_binary`
+and `bdd_apply` functions. It assumes four initial frame words before the
+sixteen scheduler words, with the scheduler area in bounds and no index
+wraparound. It preserves the result, arena, cancellation latch, polling
+cadence and read count for every runtime fuel value. A completed iteration
+and its empty-stack exit require two units of extraction recursion capacity.
+A pending frame or nonterminal request has fallback equivalence at every
+extraction fuel. The compiled checks run all 768 operator/operand pairs on
+two-variable Boolean functions under seven schedules, including a real
+cancellation bitmap on file descriptor 3.
+
+```sh
+python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak /path/to/oak --native
+```
+
+## Integrated ARM64 solver after the stream changes
+
+On solver revision `060b2745`, the stream decoder had removed `lrat_words_at`.
+The original list of eleven workers now emits ten. Selecting both `bdd_apply`
+and `mk` emits twelve. Each comparison here holds that placement fixed and
+changes both the solver's BDD source and the compiler's aggregate handling.
+
+| Full source-to-verdict measurement | Subtype completeness | Subtype soundness |
+| --- | ---: | ---: |
+| 10 Oak-native workers, median paired CPU | −3.74% | −4.33% |
+| 12 Oak-native workers, median paired CPU | −6.64% | −8.62% |
+| 12 Oak-native workers, median paired elapsed | −7.23% | −11.76% |
+| 12 Oak-native workers, median paired retired instructions | −7.86% | −9.63% |
+
+The experiment ran five laws across 24 four-build rounds on an Apple M5 Max.
+Every execution order appeared once per law. All 480 source-to-verdict runs
+matched their reference. An untimed hosted solver captured each version’s
+five exact formulas and proof records. Go independently replayed all ten
+records, and each pair was byte-identical. The alignment, offset, and subtraction controls
+used 0.42–1.55% less CPU on the ten-worker build and 0.91–1.63% less on the
+twelve-worker build. The short alignment control took 5.83% more elapsed
+time on the ten-worker build on this shared machine.
+
+With both changes present, the twelve-worker build still used 18.86% more
+CPU for completeness and 22.54% more for soundness than the ten-worker
+build. The corresponding gaps before these changes were 23.25% and 28.19%.
+[Compiler and solver identities, worker placement, confidence intervals and all samples](bdd-native-integration-arm64-2026-11-30.json).
+
+A second comparison uses the exact solver trees from the `38cfc732` merge and
+its first parent `9b1187e9`, with the merged compiler on both sides. This
+isolates the solver source change after the constant-lowering and Lean-projection
+changes landed. Across 16 balanced pairs per law, CPU fell 3.31% and 4.66%
+for completeness and soundness with the C-backed build. With twelve native
+workers CPU fell 5.41% and 5.68%, and retired instructions fell 6.44% and
+7.87%. All four binaries matched both public verdicts, produced the expected
+proof records on the serialized requests, and passed the ten Boolean
+truth-table settings. Constants, lattice laws and the Lean projection file
+also matched on the merged twelve-worker binary. The same
+[measurement file](bdd-native-integration-arm64-2026-11-30.json) includes
+the source manifests, compiler digest, actual placements and sample pairs.

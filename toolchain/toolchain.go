@@ -64,7 +64,9 @@ type Options struct {
 //
 // Freestanding targets always add -ffreestanding -nostdlib, drop unwind
 // tables (no runtime to read them), and compile to a relocatable object.
-// WASI targets link with -Wl,--strip-debug.
+// Linux targets add -fstack-clash-protection for every driver, OAK_CC
+// included, and the 4 KiB guard size for a GNU AArch64 compiler
+// (stackProbeFlags). WASI targets link with -Wl,--strip-debug.
 // A processor (opts.CPU, else OAKCPU, else the target's default) is spelled
 // for the driver that was found (processorFlags), so every driver builds
 // the same instruction set and float ABI; one that cannot be told the
@@ -111,6 +113,11 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 		} else if t.StaticLink() && !t.IsHost() {
 			d.Static = true
 		}
+		// A frame is probed as it is allocated where the target has a guard
+		// page below the stack and its compilers implement the probe
+		// (stackprobe.go). This follows OAK_CFLAGS, as the dialect does, so
+		// an argument there does not take it from a build.
+		d.Args = append(d.Args, stackProbeFlags(d.Kind, t)...)
 		if t.WASI() && d.Kind != "explicit" {
 			// wasi-libc's objects carry DWARF: about 900 KB of a 1.5 MB
 			// module that is 22 KB without it. OAK_CC with OAK_CFLAGS keeps

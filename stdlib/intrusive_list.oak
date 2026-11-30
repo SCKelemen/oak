@@ -160,7 +160,9 @@ list_merge_runs: (links: [*]Link, keys: []u64, first: u32, second: u32): u32 {
 // of that size has been seen (the 2:1 balance that keeps every merge
 // cache-sized), then the prev links are rebuilt in one final pass.
 // O(n log n) comparisons, no recursion, O(1) extra space.
-// Precondition: every member index is below len(keys).
+// Precondition: every member index is below len(keys), and the sentinel's
+// prev link is the last element (as in any list that passes
+// list_validate): it is the one prev link read, and it is not checked.
 pub list_sort: (links: [*]Link, keys: []u64, s: u32): () {
   first: u32 = links[s].next
   first != s && links[first].next != s ? {
@@ -373,6 +375,8 @@ pub forward_front: (next: [*]u32, s: u32): u32 {
 }
 
 // forward_insert_after links hook i directly after pos. Two stores.
+// Preconditions: pos is the sentinel or an element of a list; i is in no
+// list or queue.
 pub forward_insert_after: (next: [*]u32, pos: u32, i: u32): () {
   next[i] = next[pos]
   next[pos] = i
@@ -384,6 +388,7 @@ pub forward_push_front: (next: [*]u32, s: u32, i: u32): () {
 // forward_erase_after unlinks and returns the hook after pos in list s, or
 // returns NIL and changes nothing when pos is the last element. The
 // removed hook is reset to unlinked.
+// Precondition: pos is s or an element of list s.
 pub forward_erase_after: (next: [*]u32, s: u32, pos: u32): u32 {
   victim: u32 = next[pos]
   victim == s ? NIL | {
@@ -530,6 +535,7 @@ pub queue_push_back: (q: [*]Queue, next: [*]u32, i: u32): () {
   tail == NIL ? { q[0].head = i } | { next[tail] = i }
   q[0].tail = i
 }
+// queue_push_front prepends hook i. Precondition: i is in no list or queue.
 pub queue_push_front: (q: [*]Queue, next: [*]u32, i: u32): () {
   head: u32 = q[0].head
   next[i] = head

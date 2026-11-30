@@ -94,7 +94,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `views[id].shape[d] = v`, nested field/element stores | rebuild the target path from its leaf to the named owner: update `shape` with `setIfInBounds`, replace the record's field, then store the record back into `views`. Other fields and elements are preserved; loops, branches, span windows and package state thread the owner as for a direct store |
 | `is_valid_utf8(v)` | `Oak.Utf8Exec.valid v` — the same Table 3-7 decision procedure over the carrier (section 3), imported only when used |
 | `^x` | `~~~x`, the complement over the operand's width |
-| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` — the window as the array it views (section 3 on the clamp); bound to a writable span it is a window written back like a slice (the row above), and passed directly as a writable argument it is refused (section 3a) |
+| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` gives the window as an array, with the clamp described in section 3. Binding a writable window gives it the slice writeback from the row above. A call statement `clear(subslice(dst, start, n))` also writes back to its named writable span under the single-argument rule in section 3a |
 | `f32`, `f64` | `Float32`, `Float` — the host's binary32 and binary64 (section 3) |
 | `1.5`, `0x1p-126` (a float literal) | `Float.ofBits (0x3FF8000000000000 : UInt64)`: the checker's own rounding of the text to its width (`typechecker.FloatLiteralValue`, correct from the exact value), spelled by bit pattern so Lean parses no decimal |
 | `a + b`, `a * b`, `a / b`, `-x`, `a < b`, `a == b` on floats | the same operators on `Float`/`Float32`: one IEEE rounding each, `-x` the sign flip (`0 - x` would lose the sign of zero), comparisons and equality as IEEE (`NaN == NaN` is false) |
@@ -177,6 +177,7 @@ Modeled (the write reaches the owner):
 | `s: [*]T = span(&owner)`, `owner` a local array or package state | the whole owner, written back by assignment |
 | `s: [*]T = other`, `other` a span variable | the whole of `other`, written back by assignment |
 | the same four with the type inferred (`s := subslice(owner, a, n)`) | as annotated; the checked type decides that the binding is a span |
+| a package function call `clear(subslice(dst, a, n))` as a statement in a block, with a single span parameter | `dst` must name a writable span in scope. Both bounds must extract as pure terms, and the callee must be independent of mutable package state. The emitter binds the start once, takes the window of length `n`, and splices the callee's returned array into `dst` at that start. An enclosing loop or arm carries the updated owner. Named ancestor windows receive the write in the same order as for a named local |
 | a window of a window, to any depth, in any mix of the forms above | each write-back is followed by its owner's, innermost first |
 | sibling windows of one span, live together | each is spliced into its own range; the borrow checker has proved the ranges disjoint (`50-borrowing.md` section 7) |
 | a window declared or written inside a loop, a conditional arm, or a match arm | the window's owner joins the write set of the loop helper or arm |
@@ -196,7 +197,7 @@ Refused, with the function and the binding named:
 | a span chosen by a conditional or match | the owner depends on the path taken |
 | a span bound from a record field or any other expression (`subslice(h.data, a, n)`, `r.data`) | the owner is not a variable |
 | a **local** record holding a span (`t: MutTensor2 = tensor_mut_of(span(&buf), ...)`) | its stores would stay in the record; a function that takes such a record as a parameter is modeled, and so is the function that builds and returns one |
-| a window, slice, or field passed directly as a writable argument (`fill(subslice(dst, a, n), v)`, `fill(dst[a:b], v)`, `fill(h.data, v)`) | the argument names no owner to rebind; bind the window to a local first |
+| a directly passed writable window outside the standalone single-span rule (including `fill(subslice(dst, a, n), v)`, calls inside expressions, or calls whose bounds need a do binding), a bracket slice such as `fill(dst[a:b], v)`, or a field such as `fill(h.data, v)` | use a named writable window with a tracked owner where section 3a admits its declaration |
 | a match pattern that binds a span payload | the payload's owner is not tracked |
 | assignment to a span variable | a borrow keeps the owner it was declared with |
 | one owner passed as two writable arguments | the two results would compete for one owner |
@@ -712,6 +713,30 @@ the compiler compiles, up to the extractor and the compiler being correct:
   budget of one on the reversed sixteen; its universal laws are the two
   entries below (the extraction drops an out-of-range store, so permutation
   itself depends on the in-bounds proof of every swap).
+- The extracted stable record sort uses the upper 24 bits of a word as its key.
+  `sort_stable_end_spec` proves that endpoint addition clamps without overflow,
+  and `sort_stable_next_pass` identifies the next merge width.
+  `sort_stable_scratch_exact` proves that for every `u32` input length,
+  at most 28 loop checks suffice to compute the maximum scheduled right
+  run. `sort_stable_peak_pair` identifies a first pair
+  attaining this maximum for every length above 16.
+  `sort_stable_merge_fits` covers partial pairs anywhere in a pass, and
+  `sort_stable_scratch_mono` proves that sizing once for the largest
+  batch covers every shorter batch. [Workspace proofs](../../spec/lean/Oak/Stdlib/SortStableWorkspace.lean)
+  `sort_stable_short_scratch` proves that rejection preserves both arrays.
+  `sort_records_sorted_spec` characterizes the view check on every representable
+  input. `sort_stable_ordered` proves that an ordered input preserves both arrays
+  with sufficient workspace. `sort_stable_merge_tie` shows that each tied
+  backward merge step takes the full right record for the later slot.
+  [SortStableLaws.lean](../../spec/lean/Oak/Stdlib/SortStableLaws.lean)
+- [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
+  proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
+  The upper 24 bits identify a key and the low byte carries its payload.
+  For every input of length `n < 2^32`, fuel `n + 1` suffices to return
+  the exact first original record from each adjacent run in order. The
+  returned length fits the input and the backing array keeps its size.
+  `sort_u32_dedup_distinct` proves that scalar compaction returns the full
+  original array and length when neighboring values differ.
 - `Oak/Stdlib/PdqsortLaws.lean`: `sort_span_perm`, `sort_span_budget_perm`
   and `sort_u32_span_perm` — the pattern-defeating quicksort returns a
   permutation of its input for every array below `2^32` elements, every
@@ -1312,18 +1337,67 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `dots_apply_delta`) and returns the position after the record;
   `sync_apply_join` — that state is the model's join with the record's
   delta. The last two inherit the `bv_decide` axioms of the dot-store
-  lemmas they reuse.
+  lemmas they reuse. `Oak/Stdlib/CrdtSyncDeltasRefinement.lean`:
+  `sync_fits_iff` — on sorted entries `sync_fits` answers `true`
+  exactly when the record fits; `sync_skip_eq`, `receive_fwd1`,
+  `receive_fwd2` — the skip and apply loops of `sync_receive_deltas`,
+  forward; `Run`, `Run.stopped`, `Run.join` — the records applied in
+  order until one does not fit, and the join they denote;
+  `sync_receive_deltas_msg`, `sync_send_receive_deltas` — for a deltas
+  message that is the encoding of records (what `sync_send` wrote), at
+  a valid state without a cloud and a log with the invariant,
+  `sync_receive` returns and the outcome is `Received`: `Full` with
+  nothing changed when the first record from `seen` on does not fit,
+  otherwise a receipt whose `seen` advanced by the records applied,
+  whose state is a `Run` of the records from `seen` on and whose log
+  has the invariant; `Received.join`; and five kernel-checked instances
+  (`sync_receive_later_full`, `sync_receive_first_full`,
+  `sync_receive_live_dead`, `sync_receive_two_keys`,
+  `sync_receive_unchecked_state`). These inherit the same `bv_decide`
+  axioms through `sync_apply_spec` and `Applied.refines`.
+  `Oak/Stdlib/CrdtSyncCanonRefinement.lean`: `getV_canon`, `item_canon`,
+  `scan_loop2_at`, `scan_loop1_at`; `sync_scan_canonical` — a deltas
+  message `sync_scan` accepts is byte for byte `msgOf lo hi rs` for the
+  records it reads as; `scan_records_at` — each of its records is in
+  place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
+  is `Received` for every deltas message it accepts.
+  `Oak/Stdlib/CrdtCodecEncodeRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecDecodeRefinement.lean` are the dot-store codec
+  against one byte model, `encDots`: `enc_word_eq`, `wordN_canon`,
+  `enc_put_word_spec`; `dots_put_spec` — `dots_put` writes exactly the
+  canonical bytes; `dots_size_spec`; `dots_encode_spec` — every outcome
+  of `dots_encode`; `dots_seen_spec`; `dots_scan_spec` — the scan is
+  total and what it accepts is the canonical encoding of a state
+  `dots_valid` accepts; `dots_scan_encoded`, `dots_scan_reject` — it
+  accepts every such encoding; `dots_fill_spec`; `dots_decode_spec` —
+  every outcome of `dots_decode`; `dots_encode_decode` and
+  `dots_decode_encode` — the two round trips through the extracted
+  functions. These depend on the three standard axioms only.
+  `Oak/Stdlib/CrdtCodecWordsRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecSetRefinement.lean` are the registers, the three
+  counters and the G-Set the same way (`encReg`, `encLww`, `encWords`,
+  `encGSet`): `vals_at`, `vals_canon`; `reg_encode_spec`,
+  `lww_encode_spec`, `words_encode_spec`, `gset_encode_spec`;
+  `reg_decode_spec`, `lww_decode_spec`, `words_scan_spec`,
+  `gset_scan_spec` — total, and what is accepted is canonical;
+  `reg_decode_encoded`, `lww_decode_encoded`, `words_scan_encoded`,
+  `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
+  `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
+  `gset_encode_decode`; and the counter wrappers
+  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
+  and the sequence codecs are not refined.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
-  message and its receive loop (`sync_join`, `sync_send_state`,
-  `sync_receive_deltas`),
+  message (`sync_join`, `sync_send_state`, `sync_receive_state`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…CuckooRemoveLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
-  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`,
+  `…QuotientCanonical.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1339,7 +1413,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
   re-check; `fuse8_build_sound` likewise for binary fuse, with
   `fuse_index_bounds` placing a key's three cells in three consecutive
-  segments) and that every failed call returns its storage unchanged. The
+  segments) and that every failed call returns its storage unchanged. A
+  cuckoo removal that returns answers `.Ok true` exactly when the key is
+  found by `cuckoo_contains` (`cuckoo_remove_ok_iff`,
+  `cuckoo_remove_stored`); that it returns is proved for an absent key
+  and for an empty stash, not through the kick loop. The
   quotient filter has bounds, failure frames, the empty-slot path and
   kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
   states its structural invariant and the abstraction to a multiset of
@@ -1360,7 +1438,21 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  `qfRun`). `…QuotientCanonical.lean` proves the layout canonical: two
+  states satisfying the invariant with the same multiset agree on the
+  slot cells and the two count cells (`qfRep_canonical`; with
+  `qfRep_unique`, `qfRep_storage_iff`: those cells and the multiset
+  determine each other; later cells are unconstrained, `qfRep_congr`).
+  Over the extracted insert and delete this gives history independence
+  (`qfRun_reset_history_independent`: two successful histories from a
+  reset filter leave the same cells exactly when every fingerprint has
+  the same net count in both; with storage of exactly `slots + 2` cells
+  the arrays are equal, `qfRun_reset_history_independent_exact`), order
+  independence (`qfRun_perm`,
+  `qfAddAll_perm`), and that an insert followed by a delete of the same
+  key, or the reverse, restores the cells
+  (`quotient_add_remove_restores`, `quotient_remove_add_restores`).
+  `…SizingLaws.lean` covers the sizing helpers for every `u32`
   input: each result equals its formula over the natural numbers, so no
   intermediate value wraps; a returned configuration is one the insert
   and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,
@@ -1419,9 +1511,8 @@ most; the kernel-decided facts use no axioms.
   and an unchanged array, or `Ok` and the normal-mode result). The loops
   `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
   on every permutation of up to five elements under every assignment of
-  three keys (`Decided.list_sort_is_stable_sort` and its neighbors);
-  `list_sort` is not proved universally, `list_reverse` and `list_merge`
-  are (next items).
+  three keys (`Decided.list_sort_is_stable_sort` and its neighbors); all
+  three are also proved universally (next items).
 - `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
   abstraction. `list_size_spec`: on a ring structure, for the list with
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
@@ -1448,8 +1539,7 @@ most; the kernel-decided facts use no axioms.
   the form on a ring structure: the result is a ring structure
   (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
   untouched and every list with another sentinel denotes what it did;
-  `list_reverse_twice`: two calls restore the hook array. Not proved:
-  `list_sort`, `list_is_sorted`.
+  `list_reverse_twice`: two calls restore the hook array.
 - `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
   structure. `list_splice_range_other`: the run `first :: ys` ending at
   `last` is a segment of the list `src` and `pos` is the hook after a
@@ -1488,6 +1578,53 @@ most; the kernel-decided facts use no axioms.
   function. `merge_self_empties` (evaluated by the kernel): with
   `dst = src` the list is left empty and its elements are in no list; the
   package does not check that the lists differ.
+- `Oak/Stdlib/IntrusiveListSort.lean`: `list_is_sorted_spec`: for every
+  hook array of fewer than 2^32 hooks, every keys array and every list
+  whose `next` walk from the sentinel visits the in-range hooks `xs` and
+  returns (the `prev` links are not read), with fuel above the length
+  plus one, `list_is_sorted` returns the hook array unchanged and answers
+  `true` exactly when the keys are non-decreasing along `xs`
+  (`sorted_loop`; the step bound of the loop is never reached). The model
+  of `list_sort` is `msort key xs`: `feed` takes the elements one at a
+  time onto a stack of pending runs, newest first, each as a run of its
+  own on top of `reduce count rs` (skip one run per trailing one bit of
+  the count of elements taken; if a bit is left, merge the run reached
+  with the one below it, the older run first), and `collapse` merges what
+  is pending, newest first. `msort_sorted`, `msort_perm` and
+  `msort_stable` (for every key, the elements with that key are in input
+  order, `byKey`) hold for every input; `msort_unique`: a sorted sequence
+  that keeps the input order of the elements of every key is `msort`, so
+  the model is the stable sort. `merge_runs_spec`: `list_merge_runs` on
+  two non-empty NIL-terminated runs (`Run`) with no hook in common, with
+  fuel above the sum of the lengths, returns the head of a run that
+  spells `merge` of the two and changes no `prev` link and no hook
+  outside the runs.
+- `Oak/Stdlib/IntrusiveListSortLoops.lean`: `list_sort` against `msort`.
+  `list_sort_spec`: for every hook array of fewer than 2^32 hooks, every
+  keys array and every list satisfying `ValidAt links s xs`, with fuel at
+  least twice the length plus two (the inner loops and `list_merge_runs`
+  run on the fuel left by the first loop), the call returns an array in
+  which the list satisfies `ValidAt` for `msort key xs` and every hook
+  outside the list is untouched; `list_sort_sorted_stable` states the
+  result as sorted, a permutation and stable. `list_sort_refines`: on a
+  ring structure the result is a ring structure (`wf_local`) and every
+  list with another sentinel denotes what it did. The pending runs are
+  stacked through the `prev` links of their heads (`Stk`), so no bound on
+  the length is needed beyond the size of the hook array; the number of
+  pending runs is the number of binary digits of the count (`Depth`,
+  `reduce_length`, `depth_push`), which keeps the walk over the trailing
+  one bits inside the stack. `phase_spec` is one iteration before the
+  push, by induction over the stack with the link to the current run
+  (`pending` itself, or the `prev` of a hook) as a parameter;
+  `sort_loop1`, `sort_loop3` and `sort_loop4` are the three loops.
+  `list_sort_repairs`: with two or more elements the only `prev` link
+  read is the sentinel's, and every `prev` link of the list is rebuilt.
+  `sort_stale_prev_drops` (evaluated by the kernel): that link is needed
+  and not checked; with the `next` links a ring through 1 and 2 and
+  `prev[s] = 1` the call returns and the list holds 1 only.
+  `sort_single_keeps_prev`: a list of fewer than two elements is returned
+  as it is. A key index out of range reads 0 in the extraction and traps
+  in compiled code, as for `list_merge`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
@@ -1729,6 +1866,119 @@ most; the kernel-decided facts use no axioms.
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
   up to five elements.
+- `Oak/Stdlib/IntrusiveHeap.lean`: the addressable heap. The reads are
+  `K`, `Nd` (key and element of a slot) and `Pn` (the hook of an element,
+  as a number); the invariants are stated over these three functions, so
+  a store is a pointwise update (`upd`, `K_set`, `Nd_set`, `Pn_set`).
+  `Heap slots pos`: the size in the header slot is below the array length,
+  the slots `1..size` and the nonzero hooks are inverse to each other
+  (`Links`), and no slot has a key smaller than its parent's (`Ord`). The
+  abstract value is `val slots pos i`, the key of element `i` or `none`.
+  A sift is proved with a hole (`Hole`: `Linked`, the links with one slot
+  empty and one element in transit, and `HoleOrd`, the order around the
+  hole): `up_loop`/`sift_up_spec` when the children of the hole are not
+  below the key, `down_loop`/`sift_down_spec` when its parent is not above
+  it, with fuel `h < 2 ^ fuel` and `n < h * 2 ^ fuel` for a hole at `h`.
+  `heap_push_spec`, `heap_pop_spec`, `heap_erase_spec`,
+  `heap_update_spec` and `heap_decrease_key_spec` return with fuel 32,
+  keep `Heap` and change `val` at one element; `heap_pop_spec` also
+  states that no key of the heap is below the key of the returned
+  element.
+- `Oak/Stdlib/IntrusiveHeapValidate.lean`: `heap_validate_decides` (sizes
+  that fit `u32`, fuel above their sum: true exactly when `Heap` holds;
+  the validator counts nonzero hooks, and `links_iff_count` shows that the
+  count equals the size exactly when every nonzero hook names its slot),
+  and the multiset form of the operations over `entries` with `List.Perm`
+  (`heap_push_perm`, `heap_pop_perm`, `heap_erase_perm`,
+  `heap_update_perm`, `heap_decrease_key_perm`).
+- `Oak/Stdlib/IntrusiveHeapBuild.lean`: `heap_build_spec` and
+  `heap_build_perm` (an empty heap, distinct items in range, fuel at least
+  their number plus 34). `sift_down_spec` is used with heap order assumed
+  only for parents after the current slot. Keys are read as 0 past the
+  end of `keys`.
+- `Oak/Stdlib/IntrusiveHeapSafe.lean`: `heap_try_push_heap`,
+  `heap_try_pop_heap`, `heap_try_erase_heap`, `heap_try_update_heap` (on a
+  `Heap`, every argument: an error and unchanged arrays, or `Ok` and the
+  normal-mode effect), and kernel-evaluated witnesses that the unchecked
+  preconditions are needed: a larger key in `heap_decrease_key` and a
+  present element in `heap_push` give arrays `heap_validate` rejects;
+  `heap_erase` and `heap_update` of an element that is not in the heap do
+  not return.
+- `Oak/Stdlib/IntrusiveHashSet.lean`: the chained hash set over one
+  bucket array. The reads are `Hs`, `Nx`, `Pv` (hash and links of a hook)
+  and `Bk` (the head of a bucket); `Chain Nx Pv m p x xs` says the chain
+  from `x` with predecessor link `p` spells `xs` and ends in `NIL`.
+  `Table buckets nodes ch` gives every bucket its chain `ch b` and puts
+  every hook in the bucket of its stored hash (`ix`). `hash_insert_eq`
+  and `hash_erase_eq` state the stores as updates of the read functions;
+  `insert_chain` and `erase_seg` are the chain arguments on those
+  functions. `hash_find_spec`, `hash_insert_spec`,
+  `hash_insert_unique_spec`, `hash_erase_spec`, `hash_buckets_init_spec`
+  and `hash_node_init_spec` are the statements on the extraction;
+  `member_insert` and `member_erase` read them as set operations.
+- `Oak/Stdlib/IntrusiveHashWalk.lean`: the walks over a `Table`.
+  `flat ch n` concatenates the chains of buckets `0 .. n - 1`; on a
+  `Table` it has no repetition, lists exactly the members and is no
+  longer than the hook array (`Table.flat_nodup`, `Table.member_flat`,
+  `Table.flat_le`). `hash_count_spec` returns its length.
+  `hash_find_first` and `hash_find_next_spec` return `firstWith`, the
+  first hook of a list that stores the hash (`NIL` when none does), of
+  the bucket's chain and of the part of the chain after the hook.
+  `hash_validate_decides`: for arrays of any contents whose sizes fit
+  `u32`, with fuel above `buckets.size + nodes.size + 3`, the validator
+  returns and is true exactly when some `ch` makes the arrays a `Table`.
+  `validate_loop2` is the inner loop from any state (it keeps `ok`
+  exactly when the links spell a chain of the bucket within the
+  remaining step budget), `Chain.unique` identifies that chain with the
+  one of a given `Table`, and `Table.flat_le` shows the budget is never
+  exceeded on a `Table`. `hash_try_insert_table`,
+  `hash_try_insert_unique_table` and `hash_try_erase_table` are the
+  safe-mode forms on a `Table` for every hook index.
+  `try_erase_stale_drops_member` is a kernel-evaluated witness that the
+  `prev != i` check of `hash_try_erase` does not establish membership.
+- `Oak/Stdlib/IntrusiveHashRehash.lean`: the incremental rehash.
+  `Split old new nodes cursor co cn` is the invariant of a set in the
+  middle of one: a `Table` on each bucket array over the same hooks, the
+  buckets of `old` below the cursor empty, and every hook of `new` with
+  an old bucket index below the cursor; `SMember co cn` is the set.
+  `hash_insert_frame` and `hash_erase_frame` add to the single-array
+  statements the links they leave unchanged, and `Table.frame` carries
+  the other table across (`Split.insert_old`, `Split.insert_new`).
+  `hash_split_find_spec`, `hash_split_insert_spec`,
+  `hash_split_insert_unique_spec` and `hash_split_erase_spec` are the set
+  operations on `SMember`. `rehash_loop2` is the inner loop of a step
+  over `NChain`, the hooks still to move as a chain of `next` links only
+  (their `prev` links are stale once the first has moved);
+  `rehash_loop1` is the outer loop; `hash_rehash_step_spec` keeps `Split`
+  and the members with fuel above `old.size + nodes.size` and returns the
+  cursor `min old.size (cursor + budget)`; `hash_rehash_all_spec` ends in
+  a `Table` on `new` with the members of `old`. `try_erase_wrong_array`
+  and `rehash_into_empty_loses` are kernel-evaluated witnesses of two
+  conditions that are not checked.
+- `Oak/Stdlib/IntrusiveForward.lean`: the singly linked list and the FIFO
+  queue against a sequence. `Fn next i` reads a link; `Seg nx m t x xs`
+  says that following `nx` from `x` spells `xs` and then reaches `t`;
+  `seg_insert` and `seg_erase` are insertion after and removal after a
+  hook on the link function. `FList next s xs` is the circular list with
+  sentinel `s` (`Seg` from `s` over `s :: xs` back to `s`, no
+  repetition), so the sentinel is a position like any element:
+  `forward_insert_after_spec` and `forward_erase_after_spec` take the
+  position as a split `s :: xs = pre ++ pos :: post`, and
+  `forward_push_front_spec` and `forward_pop_front_spec` are the case
+  `pre = []`. `QList q next xs` is the queue (`Seg` from the cached head
+  to `NIL`, no repetition, the cached tail the last hook):
+  `queue_push_back_spec`, `queue_push_front_spec`,
+  `queue_pop_front_spec`, `queue_front_spec`, `queue_init_spec`.
+  `insert_after_member_drops`, `erase_after_foreign_pos` and
+  `push_back_member_drops` are kernel-evaluated witnesses that the
+  preconditions are needed. The search, reverse, splice, size and
+  validate functions and the safe-mode forms are not covered.
+- `Oak/Stdlib/IntrusiveCounted.lean`: the counted header over the ring
+  model of `IntrusiveListLaws.lean`. `CList list links xs` adds to `Ring`
+  and `ListAt` that the count is the length; `counted_push_front_spec`,
+  `counted_push_back_spec`, `counted_pop_front_spec`,
+  `counted_pop_back_spec` and `counted_size_spec` follow from the list
+  statements. The insert, erase, splice and init forms are not covered.
 
 ## 7. Next
 

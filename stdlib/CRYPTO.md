@@ -18,6 +18,7 @@ No production-security or FIPS-validation claim follows from this increment.
 | Import | Exports | Meaning and failure contract |
 | --- | --- | --- |
 | `crypto/subtle` | `equal(a, b)` | Byte equality; lengths public. Unequal lengths return false. Equal lengths scan every byte in Oak source. No machine-level timing guarantee yet. |
+| `crypto/subtle` | `zero(dst)` | Optimization-resistant zeroization via `volatile_zero` (volatile byte stores plus compiler memory barrier) so dead-store elimination cannot elide the wipe. |
 | `crypto/hmac` | `sum256(key, message, out)` | RFC 2104 HMAC-SHA-256. Writes 32 bytes; short output returns false without mutation; a larger output retains its suffix. |
 | `crypto/hmac` | `sum256_parts(key, a, b, c, out)` | Same MAC over `a ++ b ++ c`, without allocating the concatenation. Supports HKDF's previous-block/info/counter input. |
 | `crypto/hmac` | `verify256(key, message, tag)` | Accepts only a matching full 32-byte tag. Other lengths return false. |
@@ -43,9 +44,11 @@ below SHA-256's byte-length limit. Key length and message/output lengths are
 public metadata. No function silently obtains randomness. HKDF is not a
 password hashing function and raw DH output is not an application key.
 
-The value-based SHA implementation copies secret intermediates. Guaranteed
-erasure of copies, stack spills, and registers is future compiler/runtime
-work; adding an ordinary clearing loop would not close that obligation.
+Local key blocks, HMAC pads, PRK/OKM working buffers, DRBG working state, and
+`drbg_uninstantiate` erase their storage with `volatile_zero` (volatile byte
+stores plus a compiler memory barrier). The value-based SHA implementation
+still copies secret intermediates across calls; guaranteed erasure of ABI
+copies, stack spills, and registers remains future compiler/runtime work.
 These APIs deliberately do not expose a forgeable public incremental MAC
 state. A later streaming API needs an opaque, invariant-preserving state and
 checked total-length accounting.
@@ -189,10 +192,12 @@ This increment embeds all seven SHA-256 cases from RFC 4231 in
 `compiler/e2e_crypto_test.go`, including the case whose published tag is
 truncated (tested as an output prefix; the verification API rejects truncated
 tags). It embeds SHA-256 cases A.1–A.3 from RFC 5869, checking both PRK and
-OKM, and the combined API. The tests run the Oak interpreter and C-backed
-executable. Additional Go-oracle tests cover HMAC key/message boundaries and
-HKDF output lengths 0, 1, 31, 32, 33 and 8160; invalid lengths and untouched
-output regions are checked. The maximum HKDF case runs compiled only.
+OKM, and the combined API, plus the NIST CAVP `HMAC_DRBG.rsp` SHA-256 vector
+executed directly in Oak (both interpreted and compiled). The tests run the Oak
+interpreter and C-backed executable. Additional Go-oracle tests cover HMAC
+key/message boundaries and HKDF output lengths 0, 1, 31, 32, 33 and 8160;
+invalid lengths and untouched output regions are checked. The maximum HKDF and
+DRBG request-limit cases run compiled.
 
 As primitives land, import applicable NIST CAVP/ACVP and Wycheproof files by
 immutable upstream commit plus SHA-256 and license/provenance. Preserve test

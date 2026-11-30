@@ -4185,6 +4185,31 @@ its constant element count takes the span-parameter alias, and `len` over
 the callee's parameter resolves through the alias to the table's count, so
 `table_sum` is proven too (`compiler/e2e_native_tables_test.go`).
 
+**The whole table's bound through the alias (2026-11-30).** The machine
+side of such a call binds the callee's parameter with the length the ABI
+passes, the constant element count (`summarizeCallAt`). The Oak side
+resolved `len` through the alias, but took the bound of the callee's index
+from a table of the parameter's own spelling (`witnessBound`), and so
+spelled the bound of `set[i]` under `feed_prepared(c, bytes,
+view(&hits_literal_bytes), …)` as the free symbol
+`len(hits_literal_bytes)`. The machine's trap `starts[0] hs 6` then implied
+no source trap, and a literal set's generated `name_feed` and its caller
+were trusted ("loop 1 body trap-domain obligation is not proven"). Worse, a
+parameter spelled like another table took that table's count, and a
+correct call was reported as a mismatch. The index bound of a span
+parameter that aliases a root whole (no derived extent of its own) is now
+the root's declared count, read from the table's or the top-level array's
+declaration and never from the machine. The trap-domain obligation is
+unchanged and decides the same implication, between the constant the
+machine passes and the constant the source declares: a call that passes a
+shorter length traps where Oak does not and is refused
+(`asm/table_view_call_bounds_test.go`); a longer length traps only where
+Oak already traps, which the one-way trap-domain admission rule leaves
+without a result obligation. `hits_feed` and the `main` that feeds two chunks are
+proven under the verified profile, each resting on its callees taken at
+their Oak bodies and so on their own verdicts
+(`TestE2EVerifiedLiteralStream`).
+
 An owned frame array of records passed the same way (`span(&t)` over `t:
 [2]Table`, `view(&stages)` over an array of stages) binds each element's
 leaves from the frame at their offsets inside the element — the layout
@@ -6810,6 +6835,17 @@ result stored into existing storage, `next.h = f(next.h, …)`, whose
 target may alias an argument passed in place — the temp stays; a callee
 with a writable span parameter; a parameter the callee passes to its own
 recursive call.
+
+When a native helper is inlined, its scalar initializers can read a by-value
+aggregate directly from the caller's storage before a write through a span.
+A scalar store can also use its evaluated index and value. The inliner checks
+each aggregate separately. A later use of that argument after a possible
+write, or a later call argument that could change it, requires the original
+snapshot. This permits overlap between the span and the aggregate.
+`Oak.BoundaryCopies.scalar_prefix_before_writes` proves that these prefix
+reads produce the same scalar locals and the same result through subsequent
+writes. `TestE2ENativeSpanHelperReads` exercises both orders with an
+overlapping span.
 
 The named-local result-area rule also admits integer arrays on AArch64
 (`nativegen/array_result.go`, 2026-09-17). The local must have the exact
@@ -9989,7 +10025,7 @@ rewrites the verifier still checks against the original body:
   type parameters, variadic parameters, extern or asm bodies, and matches
   that bind payloads are left as calls, and an expansion the lowering
   refuses falls back to the body as written. The source-level inliner
-  (`compiler/inline.go`, `90-backend.md` §9) covers scalar leaf helpers for
+  (`compiler/inline.go`, `90-backend.md` §12) covers scalar leaf helpers for
   both backends; this expansion covers the vector helpers its rule
   excludes, on the native lane only.
 - **Liveness (`nativegen/liveness.go`).** A variable is dead after the
@@ -10024,7 +10060,7 @@ kernel that declares some forty vector locals over its expansions. What
 would take the rest: an allocator with liveness across the whole body
 instead of declaration order within it.
 
-### 9.x The region rules refined (2026-09-14)
+### 9.ya The region rules refined (2026-09-14)
 
 The seam checker's derived-base rules — `elementRegion` (what
 `xE = xB + wI·size` addresses under the index guard: one element of a frame
@@ -11038,6 +11074,111 @@ validator's exit comparison past the node budget for nothing. The
 vectorized map's hoisted form — the form the search prices lowest — is
 proven with it where it was witnessed before ("loop 2's continue
 conditions were not proven equal").
+
+**Reads as unknowns (2026-11-30).** A page probe — an outer loop over the
+probes, a binary search over the page heads `keys[mid * 512]`, then a
+binary search inside the page, `subslice(keys, (lo - 1) * 512, 512)` —
+was never proven, in its plain lowering or any other: both were
+witness-checked ("the coupling search exceeded its budget", "the loop
+proof's implication budget ran out in the coupling search"), and the
+guard-elided body was selected on evidence until only a proven verdict
+selected a body (`opt.Search.RequireProven`), after which the plain
+lowering stood with its three element guards
+(`TestNativeShapesSearchElidesGuards`). The coupling itself is the plain
+one (`a↔r14, b↔r23, found↔r26`); what did not decide was one iteration of
+the innermost loop preserving it, the body's `k == target ? a : (k <
+target ? m + 1 : a)` against the machine's `k >= target ? a : m + 1`,
+with `k` the one read `keys[(lo - 1) * 512 + m]` on both sides. The two
+are equal whatever `k` and the target are, but the decider tells reads
+apart by their index bits and so builds the index first (`selectBits`),
+and this index adds a word shifted by nine to a midpoint: under an
+interleaved order the adder carries nine bits of `lo` past every bit of
+the other operand, under a blocked one all of them, and every order
+exceeded its allowance — a shortcut's 250,000 nodes, then what the proof
+had left — on the index alone, before any comparison
+(`asm/read_abstraction_test.go` pins the index's cost). Each undecided implication cost the proof a
+sixteenth of its nodes and sent the search to the other pairings, which
+is where the two budgets went.
+
+The rule (`abstractReads`, `impliesEqualReadsAbstracted`;
+`asm/read_abstraction.go`): after the structural rules (arm, one-sided
+arm, congruence) and before any diagram, a loop proof's implication is
+tried with every element read replaced by an unknown of the read's width
+— one unknown for each span, width and index term, the index compared
+structurally (`equalTerms`). The implication over the unknowns
+generalizes the one over the reads: each valuation of the original's
+parameters and memory is the valuation of the abstraction in which each
+unknown takes its read's value, so an abstraction that holds for every
+valuation holds for those. Two reads at structurally different indices
+are two unknowns, which only forgets that they may be one element; two
+reads share an unknown only when they are one term. The rule therefore
+proves and never refutes: an abstraction that does not hold, or does not
+decide, leaves the implication to the diagrams exactly as before (`i = j
+→ keys[i] = keys[j]` is not proven by it and is still proven). It is
+taken only under a loop proof's budget, and it refuses terms with a
+quantifier (a read beneath one may mention the bound parameter and has no
+single value), reads wider than a word, and terms that already hold a
+parameter spelled like an unknown (`read#k`). `OAK_VERIFY_OFF=reads`
+turns the rule off.
+
+The rule spends an allowance of its own and none of the proof's. Each
+attempt is bounded like a shortcut (250,000 nodes, undecided results not
+cached) and charged to a meter the proof's budget and every shortcut
+under it share: two implications' worth, 2,000,000 nodes a loop proof
+(`readAbstractionNodeBudget`, `nodeBudget.readAllowance`); a spent meter
+ends the attempts. The proof's own nodes and its implication count are
+left as they were whatever an attempt comes to, so an implication the
+rule does not prove is decided afterwards under exactly the budget it
+would have had without the rule, and one it does prove costs the proof
+its terms and no diagram: no proof that fit its allowance before is
+pushed out of it by the rule's failures, and the diagrams a proof builds
+grow by at most the meter, an eighth of its allowance. No other budget
+changed, and the search's policy did not: the candidates, their order,
+and the rule that only a proven body is selected are as they were.
+
+The rule is tried on small sides only — the two sides together within
+400 term nodes, the bound of the premise-free shortcut (`smallSides`).
+The bound is measured on the standard library's string functions
+(`examples/stdlib_strings.oak`, 43 native bodies). Tried on every
+implication with a read, about two hundred attempts were made and half
+ran to their bound undecided: charged to the proof as ordinary shortcuts
+the build ran one to two percent longer, and charged to the meter, where
+a failing proof no longer ends sooner for them, five to seven. In a
+sample of those attempts nearly all that proved had sides within the
+bound (31 of 33), and nearly all that ran out undecided had sides past a
+thousand nodes (38 of 40). Under the bound the same build makes 107 attempts, 58 of which
+prove and 8 of which do not decide, and paired builds of two string
+programs — the compiler before and after, started together — differ by
+−0.6 to +1.9 percent, inside what the machine's load moves them; their
+verdicts are the same body for body.
+
+`page_probe` is proven with it in its lowest-priced form — strength
+reduction, guard elision, hoisting, rotation, fusion, scheduling — on the
+first candidate verified, "3 nested data-dependent loops coupled
+inductively", under the reach abstraction's sixteenth of the allowance
+and with three uses of the rule; the loop proof takes 0.1 to 0.3 seconds
+where each failed attempt took 0.8 to 3, and the search verifies one
+candidate where it verified three. The verdict is pinned
+(`TestNativeShapesSearchVerdictsProven`, which also proves the selected
+body five times over), and the bodies obtained from it by taking any one
+conditional branch the other way are each refused a proof
+(`TestNativeShapesSearchWrongBranchIsNotProven`), as a step whose machine
+arm is taken under any other condition is
+(`TestReadAbstractionDoesNotProveAWrongStep`).
+
+A limit that stands: the variable orders of one decision race, and the
+decision is charged the largest diagram among them when the first
+answers, so what a decision costs is not one number from run to run (one
+of this proof's three attempts was charged 120,000 nodes in one run and
+its whole bound in another). No budget is a clock, and whether an
+attempt proves does not depend on the race — an order's diagram is the
+same every time, and the attempt proves when one of them fits its bound.
+This proof is inside its budgets whatever the races do: its three
+attempts cost the meter at most three bounds, 750,000 of 2,000,000, and
+the proof's own allowance, a million nodes under the reach abstraction,
+was spent to under a thousand when traced, with the full attempt's
+sixteen million behind it. A proof at the edge of its allowance may
+still be found in one run and not in another, as `utf16_to_utf8` is.
 ### 9.aj The divided bound (2026-09-16)
 
 The class §9.ai measured as the largest remaining refusal, closed. Three

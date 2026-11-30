@@ -94,6 +94,13 @@ jobs:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
         run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack|ProbingReusedWorkspace)' -count=1 -timeout=10m -v
 
+      - name: Prove the BDD scheduler and apply fast paths from their Oak source
+        run: |
+          go build -o "$RUNNER_TEMP/oak-scheduler" .
+          python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
+
   assembler-entry-provenance:
     name: Native verifier entry provenance
     runs-on: ubuntu-24.04
@@ -156,6 +163,14 @@ jobs:
         working-directory: spec/lean
         run: lake env lean CheckBddCache.lean
 
+      - name: Check BDD node interning and its unique table
+        working-directory: spec/lean
+        run: |
+          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Key
+          lake env lean CheckBDDUniqueState.lean
+          lake env lean CheckBDDUniqueInit.lean
+          lake env lean CheckBDDUniqueARM64Key.lean
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -172,7 +187,8 @@ jobs:
           OAK_REQUIRE_LRAT_BINDING_LEAN: '1'
         run: |
           command -v cc
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -270,10 +286,10 @@ jobs:
           OAK_REQUIRE_BORROW_PRESENCE_LEAN: '1'
         run: go test ./typechecker -run '^Test(BorrowStorageGraphOracle|BorrowSourcesLean)$' -count=1 -v
 
-      - name: Check parsed scalar expressions against the typed core
+      - name: Check scalar elaboration, generic projection and writable window extraction
         env:
           OAK_REQUIRE_SCALAR_ELABORATION_LEAN: '1'
-        run: go test ./compiler -run '^(TestScalarFrontendElaboration|TestGenericProjectionUsesSpecializationSymbols)$' -count=1 -timeout=15m -v
+        run: go test ./compiler -run '^(TestScalarFrontendElaboration|TestGenericProjectionUsesSpecializationSymbols|TestLeanDirectWritableWindow)$' -count=1 -timeout=15m -v
 
       - name: Require generated Lean namespace imports
         run: python3 .github/scripts/required_backend_tests.py lean-cli
