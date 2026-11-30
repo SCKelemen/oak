@@ -1010,6 +1010,15 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 				return nil, false
 			}
 			if id := ast.ViewedSpan(e); id != nil {
+				// `view(s)` of a named span lends s for reading
+				// (docs/spec/50-borrowing.md section 2): what is derived from
+				// it is a reader of s that other readers may overlap, as the
+				// binding of `view(s)` is (checkViewCall), and not a writable
+				// reborrow of s. The source says so by its kind
+				// (reborrowSource).
+				if info, tracked := bc.activeBorrows[id.Value]; tracked && info.kind == BorrowSpan {
+					return []borrowSource{{name: id.Value, kind: BorrowView}}, true
+				}
 				return bc.sourceBorrows(id, env)
 			}
 			kind := BorrowView
@@ -1023,7 +1032,7 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 			// s, or the span or view binding s the result reborrows
 			// (docs/spec/50-borrowing.md section 2). A writable field span
 			// needs s to be a span; checkElementFieldBorrow reports that.
-			source, isElementField := bc.elementFieldSource(e.Arguments[0])
+			source, isElementField := bc.elementFieldBorrowSource(e.Arguments[0])
 			if !isElementField || (!source.isOwner && kind == BorrowSpan && source.kind != BorrowSpan) {
 				return nil, false
 			}
@@ -1111,7 +1120,7 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 		}
 		switch {
 		case !source.isOwner:
-			bc.createSubsliceWithRegion(source.name, name, nil, origin)
+			bc.reborrowSource(source, name, origin)
 		case span:
 			bc.createSpanBorrowWithRegion(source.name, name, nil, origin)
 		default:
@@ -1134,6 +1143,19 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 		bc.retainBacking(target, choices)
 	}
 	return true
+}
+
+// reborrowSource makes name a reborrow of the live borrow a source names. A
+// source of view kind over a span is `view(s)` (sourceBorrows): a read-only
+// reborrow that other readers of s may overlap and that a writable sibling
+// must be disjoint from (docs/spec/50-borrowing.md section 2). Any other
+// source is reborrowed with the borrow's own kind, as subslice(s, …) is.
+func (bc *BorrowChecker) reborrowSource(source borrowSource, name string, origin ast.Node) {
+	if info, live := bc.activeBorrows[source.name]; live && info.kind == BorrowSpan && source.kind == BorrowView {
+		bc.createDerivedBorrow(source.name, name, nil, origin, BorrowView)
+		return
+	}
+	bc.createSubsliceWithRegion(source.name, name, nil, origin)
 }
 
 // Private backing loans cannot be mistaken for fields of a returned
@@ -1216,7 +1238,7 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			case source.isOwner:
 				bc.createViewBorrowWithRegion(source.name, borrowName, bc.wholeOwnerRegion(source.name, env), call)
 			default:
-				bc.createSubsliceWithRegion(source.name, borrowName, nil, call)
+				bc.reborrowSource(source, borrowName, call)
 			}
 			if origins != nil {
 				if info, ok := bc.activeBorrows[borrowName]; ok {

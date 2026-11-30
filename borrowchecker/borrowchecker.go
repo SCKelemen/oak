@@ -1154,7 +1154,7 @@ func elementFieldBase(expr ast.Expression) (string, bool) {
 // live writable reborrows of one span are checked for overlap (region
 // unknown: they conflict). Reports whether the argument had this shape.
 func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression, kind borrowKind, targetVar string) bool {
-	source, ok := bc.elementFieldSource(call.Arguments[0])
+	source, ok := bc.elementFieldBorrowSource(call.Arguments[0])
 	if !ok {
 		return false
 	}
@@ -1179,7 +1179,7 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 	return true
 }
 
-// elementFieldSource resolves `&s[i].field`, the operand of view() or
+// elementFieldBorrowSource resolves `&s[i].field`, the operand of view() or
 // span(), to what the borrow is taken of (docs/spec/50-borrowing.md section
 // 2): the owned array of records s, whole, or the span or view binding s,
 // which the result reborrows and whose kind the source carries. It is the
@@ -1187,7 +1187,7 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 // and for an expression that only derives from one (sourceBorrows), so a
 // slice of the view written in place has the owner the bound view has.
 // Reports false for any other operand, and when s is neither.
-func (bc *BorrowChecker) elementFieldSource(operand ast.Expression) (borrowSource, bool) {
+func (bc *BorrowChecker) elementFieldBorrowSource(operand ast.Expression) (borrowSource, bool) {
 	base, ok := elementFieldBase(operand)
 	if !ok {
 		return borrowSource{}, false
