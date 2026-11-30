@@ -1,6 +1,13 @@
 /* Generated C code from Oak */
 #include <stdint.h>
 #include <stddef.h>
+/* linkage (docs/spec/90-backend.md section 9a): what the program does not
+   export is internal to this file; -DOAK_ALL_SYMBOLS keeps every function a symbol */
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_PRIVATE
+#else
+#define OAK_PRIVATE static
+#endif
 #if !__STDC_HOSTED__ || defined(OAK_FREESTANDING)
 /* freestanding host boundary (docs/spec/90-backend.md section 2a): a weak
    hook the kernel or firmware may define; diagnostics reach it, then trap */

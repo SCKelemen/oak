@@ -1,0 +1,199 @@
+package compiler
+
+import (
+	"fmt"
+	"reflect"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// Functions of the root package spelled like a compiler builtin
+// (docs/spec/83-modules.md section 3.4).
+//
+// An unqualified name means a declaration of the package before it means a
+// compiler builtin, so a root function `assert` is what `assert(a, b)`
+// calls in the root. The members of every other package get internal names
+// when the package is elaborated, which is why a package could always
+// declare `len`; the root's keep their spelling, and a call to the root's
+// `len` was typed, lowered and emitted as the builtin, by the checker and
+// by each stage after it. The function could be declared and not called.
+//
+// So the root's functions of such names are renamed too, before anything
+// reads the tree: the declaration and every use of the name in the root
+// package take ast.BuiltinShadowName. A use is every identifier of that
+// spelling that is not a member label, binders included, exactly as the
+// elaborator renames a package's members, so what a binder hides stays
+// hidden. The C name is the one the program's spelling gives
+// (codegen.cSymbolAt), and a diagnostic names the function as the program
+// does (diagnostic.newDiagnostic).
+//
+// A binding of function type is called by its name as a function is: a
+// parameter `len: (u32) -> u32`, a local or a top-level binding that holds
+// a function. It is renamed the same way, a top-level binding through the
+// package and a parameter or a local through the function that binds it.
+// A binding that holds no function is never called, so it keeps its name
+// and the builtin keeps its calls: `len: u32 = len(v)` means what it did.
+//
+// A primitive type is a name in scope in every package, and its
+// constructor is a call of that name. A function may not take it, generic
+// or not, in any package: the declaration is OAK-T1003. (A value may: it
+// is not called, and a type position never names it.)
+
+// builtinShadowRename is the internal name a root declaration takes, or ""
+// when the declaration keeps its spelling: a function, with a body, bound
+// to a C symbol or left to an asm unit (which names it as the program
+// does, stitchAsmUnits), or a top-level binding of function type.
+func builtinShadowRename(stmt ast.Statement) string {
+	switch decl := stmt.(type) {
+	case *ast.FunctionStatement:
+		if decl.Name == nil || decl.Receiver != nil {
+			return ""
+		}
+		if calledLikeBuiltin(decl.Name.Value, decl.Body != nil && decl.ExternSymbol == "") {
+			return ast.BuiltinShadowName(decl.Name.Value)
+		}
+	case *ast.VariableDeclaration:
+		if decl.Name != nil && holdsFunction(decl.Type, decl.Value) && calledLikeBuiltin(decl.Name.Value, false) {
+			return ast.BuiltinShadowName(decl.Name.Value)
+		}
+	}
+	return ""
+}
+
+// calledLikeBuiltin reports whether some stage would read a plain call of
+// this name as a builtin, so that a callable of the name takes the internal
+// spelling. bodied is a function with an Oak body. The layout queries are
+// written with a type argument (`size_of[T]()`), and a plain call of a
+// function with a body was always that function in every stage; the C
+// backend still takes a plain call of an extern binding, or of a binding of
+// function type, spelled like one for the query.
+func calledLikeBuiltin(name string, bodied bool) bool {
+	return typechecker.CallBuiltinName(name) || (!bodied && typechecker.LayoutQueryName(name))
+}
+
+// holdsFunction reports whether a binding of this annotation and
+// initializer is a function: its type is a function type, or it is
+// initialized with a function literal.
+func holdsFunction(annotation, value ast.Expression) bool {
+	if _, isFunctionType := annotation.(*ast.FunctionTypeExpression); isFunctionType {
+		return true
+	}
+	_, isLiteral := value.(*ast.FunctionLiteral)
+	return isLiteral
+}
+
+// shadowCallableBinders renames, in each function of the root, the
+// parameters and locals of function type that are spelled like a builtin:
+// the binder and every use of the name in that function.
+func shadowCallableBinders(root *ast.Program) {
+	if root == nil {
+		return
+	}
+	for _, stmt := range root.Statements {
+		fn, isFunction := stmt.(*ast.FunctionStatement)
+		if !isFunction {
+			continue
+		}
+		renames := map[string]string{}
+		note := func(name *ast.Identifier, annotation, value ast.Expression) {
+			if name != nil && holdsFunction(annotation, value) && calledLikeBuiltin(name.Value, false) {
+				renames[name.Value] = ast.BuiltinShadowName(name.Value)
+			}
+		}
+		var find func(reflect.Value)
+		find = func(value reflect.Value) {
+			switch value.Kind() {
+			case reflect.Pointer, reflect.Interface:
+				if value.IsNil() {
+					return
+				}
+				switch node := value.Interface().(type) {
+				case *ast.FunctionParameter:
+					note(node.Name, node.Type, nil)
+				case *ast.VariableDeclaration:
+					note(node.Name, node.Type, node.Value)
+				}
+				find(value.Elem())
+			case reflect.Struct:
+				if value.Type() == tokenType {
+					return
+				}
+				for i := 0; i < value.NumField(); i++ {
+					if value.Type().Field(i).IsExported() {
+						find(value.Field(i))
+					}
+				}
+			case reflect.Slice, reflect.Array:
+				for i := 0; i < value.Len(); i++ {
+					find(value.Index(i))
+				}
+			}
+		}
+		find(reflect.ValueOf(fn))
+		if len(renames) == 0 {
+			continue
+		}
+		visitor := &syntaxVisitor{
+			ident: func(id *ast.Identifier, label bool) {
+				if label {
+					return
+				}
+				if internal, renamed := renames[id.Value]; renamed {
+					id.Value = internal
+				}
+			},
+		}
+		visitor.walk(reflect.ValueOf(fn), false)
+	}
+}
+
+// constructorNameDiagnostic reports a root function declared under the
+// name of a primitive type.
+func constructorNameDiagnostic(stmt ast.Statement) *diagnostic.Diagnostic {
+	fn, isFunction := stmt.(*ast.FunctionStatement)
+	if !isFunction || fn.Name == nil || fn.Receiver != nil || !typechecker.ConstructorTypeName(fn.Name.Value) {
+		return nil
+	}
+	d := diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "typechecker", typechecker.CodeRedeclared,
+		fmt.Sprintf("%s names a primitive type, and %s(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)", fn.Name.Value, fn.Name.Value))
+	d.AddHelp("give the function another name; a method, a field, a parameter or a local may be spelled like the type")
+	return d
+}
+
+// shadowBuiltinFunctions renames the functions of a single-file root that
+// are spelled like a builtin, in the declaration and at every use, and
+// reports the ones spelled like a primitive type.
+func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
+	if root == nil {
+		return nil
+	}
+	renames := map[string]string{}
+	var diags []*diagnostic.Diagnostic
+	for _, stmt := range root.Statements {
+		if internal := builtinShadowRename(stmt); internal != "" {
+			name, _ := ast.BuiltinShadowed(internal)
+			renames[name] = internal
+		}
+		if d := constructorNameDiagnostic(stmt); d != nil {
+			diags = append(diags, d)
+		}
+	}
+	shadowCallableBinders(root)
+	if len(renames) == 0 {
+		return diags
+	}
+	visitor := &syntaxVisitor{
+		ident: func(id *ast.Identifier, label bool) {
+			if label {
+				return
+			}
+			if internal, renamed := renames[id.Value]; renamed {
+				id.Value = internal
+			}
+		},
+	}
+	visitor.walk(reflect.ValueOf(root), false)
+	return diags
+}

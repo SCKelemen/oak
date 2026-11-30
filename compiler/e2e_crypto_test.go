@@ -279,7 +279,7 @@ main: (): i32 {
 	}
 	for _, opt := range []string{"-O0", "-O1", "-O2", "-O3"} {
 		binPath := filepath.Join(dir, "zeroize_"+opt[1:])
-		cmd := exec.Command(cc, "-std=c99", opt, "-ffp-contract=off", "-o", binPath, cPath, "-lm")
+		cmd := exec.Command(cc, "-std=c99", opt, "-ffp-contract=off", keepPrivateSymbols, "-o", binPath, cPath, "-lm")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("cc %s failed: %v\n%s", opt, err, out)
 		}

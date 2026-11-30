@@ -1,0 +1,17 @@
+// A package that declares a function `assert` calls that function wherever
+// it writes `assert(...)`: the builtin is not reachable there, so a call
+// with the builtin's one Bool argument is a wrong call of the function, at
+// the call (docs/spec/83-modules.md section 3.4). The re-run of the review
+// found the declaration accepted and the two-argument call rejected as a
+// wrong use of the builtin.
+// finding: c-backend F11
+// roadmap: A13
+// probe: verify-backends/cb/p28/f_assert.oak
+// frontend: reject OAK-T1201
+assert: (a: u32, b: u32): u32 = a + b + u32(1)
+
+main: (): i32 {
+  assert(u32(1) == u32(1))
+  x: u32 = assert(u32(20), u32(21))
+  i32_bits_u32(x)
+}

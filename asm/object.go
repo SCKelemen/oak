@@ -99,6 +99,14 @@ type ObjectOptions struct {
 	// data section after the text; relocations of kind adrl21 (AArch64)
 	// and riscv_pcrel (RV64) reach them.
 	Data []DataSymbol
+	// Exported, when it is not nil, names the symbols other objects link
+	// against: every other symbol the object defines, function or data, is
+	// written with local binding, so two objects with a private function
+	// of one name link (docs/spec/90-backend.md section 9a). It is for an
+	// object that holds a whole library (EmitNativeObject, an ELF object).
+	// A companion object leaves it nil: the emitted C beside it names its
+	// functions by symbol.
+	Exported map[string]bool
 }
 
 // WriteObjectWith is WriteObject with the target facts.
@@ -136,6 +144,7 @@ func writeObjectFor(arch string, format ObjectFormat, functions []EncodedFunctio
 	if err := layout.addData(options.Data); err != nil {
 		return nil, err
 	}
+	layout.exported = options.Exported
 	switch options.RV64FloatABI {
 	case "", "soft":
 	case "double":
@@ -174,6 +183,9 @@ type textLayout struct {
 	data      []byte
 	dataAlign int64
 	dataSyms  []definedSymbol
+	// exported is ObjectOptions.Exported: nil when every defined symbol
+	// is global.
+	exported map[string]bool
 }
 
 // addData lays the constant data symbols out after the text, in order,
@@ -613,12 +625,33 @@ func writeELF(l *textLayout) ([]byte, error) {
 			symbols = append(symbols, elfSym{name: fmt.Sprintf(".Lpcrel_hi%d", r.offset), info: 0x00 /* LOCAL NOTYPE */, shndx: 1, value: uint64(r.offset)})
 		}
 	}
+	// A symbol no other object names is local (ObjectOptions.Exported), and
+	// the local symbols of an ELF symbol table come before the global ones.
+	local := func(name string) bool { return l.exported != nil && !l.exported[name] }
+	for _, d := range l.defined {
+		if local(d.name) {
+			index[d.name] = uint32(len(symbols))
+			symbols = append(symbols, elfSym{name: d.name, info: 0x02 /* LOCAL FUNC */, shndx: 1, value: uint64(d.offset), size: uint64(d.size)})
+		}
+	}
+	for _, d := range l.dataSyms {
+		if local(d.name) {
+			index[d.name] = uint32(len(symbols))
+			symbols = append(symbols, elfSym{name: d.name, info: 0x01 /* LOCAL OBJECT */, shndx: 2, value: uint64(d.offset), size: uint64(d.size)})
+		}
+	}
 	firstGlobal := uint32(len(symbols))
 	for _, d := range l.defined {
+		if local(d.name) {
+			continue
+		}
 		index[d.name] = uint32(len(symbols))
 		symbols = append(symbols, elfSym{name: d.name, info: 0x12 /* GLOBAL FUNC */, shndx: 1, value: uint64(d.offset), size: uint64(d.size)})
 	}
 	for _, d := range l.dataSyms {
+		if local(d.name) {
+			continue
+		}
 		index[d.name] = uint32(len(symbols))
 		symbols = append(symbols, elfSym{name: d.name, info: 0x11 /* GLOBAL OBJECT */, shndx: 2, value: uint64(d.offset), size: uint64(d.size)})
 	}

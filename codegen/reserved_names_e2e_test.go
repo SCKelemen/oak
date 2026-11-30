@@ -310,7 +310,7 @@ var reviewNames = map[string][]string{
 	"field":     {"int", "register", "short", "double", "default", "NULL", "EOF", "errno", "stdout", "u8", "string"},
 	"type":      {"view_u8", "Comparison", "add_u8", "store", "index", "report", "register", "double"},
 	"variant":   {"NULL", "EOF", "FILE", "INT8_MIN", "OAK_INLINE"},
-	"generic":   {"add", "add_u8", "store", "index", "report", "int", "register", "view_u8"},
+	"generic":   {"add", "add_u8", "store", "index", "report", "register", "view_u8"},
 	"instance":  {"add", "sub", "mul", "div", "rem", "neg", "shl", "shr", "pun", "view_index", "span_store"},
 }
 

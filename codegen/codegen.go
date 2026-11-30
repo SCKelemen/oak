@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"errors"
 	"fmt"
 	"github.com/SCKelemen/oak/asm"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/token"
@@ -219,6 +221,15 @@ type CodeGenerator struct {
 	typeNames        map[string]string
 	elementFragments map[string]string
 	fragmentOwners   map[string]bool
+	// assemblyLinked says the unit carries assembly, an asm unit or a
+	// natively lowered body, which names functions by symbol: every
+	// function of such a unit keeps external linkage (externalLinkage).
+	assemblyLinked bool
+	// headerItems is set while a header is written: each definition is
+	// wrapped in an include guard of its own (codegen/header.go,
+	// headerItem), and the parts of the prelude that belong to the object
+	// and not to its surface are left out.
+	headerItems bool
 }
 
 // localContainer classifies a local binding for element-access lowering.
@@ -301,6 +312,9 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		}
 	}
 	cg.prepareNames(program, tc)
+	// Linkage is one decision for the unit, made before the first
+	// declaration of a function is written (linkage).
+	cg.assemblyLinked = cg.nativeAsm || len(cg.asmFunctions) > 0 || programCarriesAssembly(program)
 
 	// Target constants and the foreign headers they need (docs/spec/92-ffi.md
 	// section 2.11), before the header is emitted.
@@ -469,7 +483,13 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		output = output[:sliceHelperOffset] + helpers.String() + output[sliceHelperOffset:]
 	}
 	if len(cg.globalErrors) > 0 {
-		return "", cg.globalErrors[0]
+		// A refusal names a function as the program does
+		// (ast.BuiltinShadowName).
+		refusal := cg.globalErrors[0]
+		if text := refusal.Error(); ast.SourceSpelling(text) != text {
+			return "", errors.New(ast.SourceSpelling(text))
+		}
+		return "", refusal
 	}
 	return output, nil
 }
@@ -766,15 +786,37 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.emitForeignHeaders()
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
+	if !cg.headerItems && !cg.assemblyLinked {
+		// The storage class of a function nothing outside the unit names
+		// (linkage). A macro, so one flag gives every function back its
+		// symbol where a build needs them all: to read the assembly, or
+		// for a C host that calls a private function by name.
+		cg.write("/* linkage (docs/spec/90-backend.md section 9a): what the program does not\n   export is internal to this file; -DOAK_ALL_SYMBOLS keeps every function a symbol */\n")
+		cg.write("#ifdef OAK_ALL_SYMBOLS\n#define OAK_PRIVATE\n#else\n#define OAK_PRIVATE static\n#endif\n")
+	}
 	cg.usesHostWrite = programBindsExtern(program, "oak_host_write_call")
 	cg.usesHostRead = programBindsExtern(program, "oak_host_read_call")
 	cg.usesHostArgs = programBindsExtern(program, "oak_host_arg_count") || programBindsExtern(program, "oak_host_arg_copy")
 	cg.usesHostEnv = programBindsExtern(program, "oak_host_env_copy")
 	cg.usesHostEntropy = programBindsExtern(program, "oak_host_entropy_call")
-	cg.emitHostBoundary()
-	cg.emitHostReads()
-	cg.emitNativeClocks()
-	cg.emitPages()
+	if cg.headerItems {
+		// The host boundary is the object's: a header that defined the
+		// write hook would define it again in every file that includes it.
+		// A header keeps the part its own helpers call, the report a
+		// freestanding build makes before it traps, which defines no
+		// external symbol and is the same text in every header.
+		endReport := cg.headerItem()
+		hostWrite := cg.usesHostWrite
+		cg.usesHostWrite = false
+		cg.emitHostBoundary()
+		cg.usesHostWrite = hostWrite
+		endReport()
+	} else {
+		cg.emitHostBoundary()
+		cg.emitHostReads()
+		cg.emitNativeClocks()
+		cg.emitPages()
+	}
 	// <math.h> and the float helpers only when the program uses floating
 	// point, so every other program stays freestanding.
 	usesFloats := programUsesFloats(program)
@@ -801,13 +843,16 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.write("\n")
 
 	// Emit primitive type aliases
-	cg.write("/* the test host's launch recorder (docs/spec/110-testing.md, \"Launch targets\"): defined by the oak test harness */\n")
-	cg.write("extern void oak_test_host_launch_begin(const char *kernel, uint32_t grid);\n")
-	cg.write("extern void oak_test_host_launch_arg(const char *name, const char *kind, const char *element, const void *base, uint32_t bytes);\n")
-	cg.write("extern void oak_test_host_launch_out(const char *name, const void *base, uint32_t bytes);\n")
-	cg.write("extern void oak_test_host_launch_end(void);\n")
+	if !cg.headerItems {
+		cg.write("/* the test host's launch recorder (docs/spec/110-testing.md, \"Launch targets\"): defined by the oak test harness */\n")
+		cg.write("extern void oak_test_host_launch_begin(const char *kernel, uint32_t grid);\n")
+		cg.write("extern void oak_test_host_launch_arg(const char *name, const char *kind, const char *element, const void *base, uint32_t bytes);\n")
+		cg.write("extern void oak_test_host_launch_out(const char *name, const void *base, uint32_t bytes);\n")
+		cg.write("extern void oak_test_host_launch_end(void);\n")
+	}
+	endScalars := cg.headerItem()
 	cg.write("typedef uint8_t  u8;\n")
-	if programReturnsNever(program) {
+	if programReturnsNever(program) && !cg.headerItems {
 		// The uninhabited bottom carrier, emitted once and only when some
 		// function (Oak-bodied or asm-backed) is declared never to return.
 		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n")
@@ -836,10 +881,21 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.write("typedef uint8_t f8e4m3; /* OCP FP8 E4M3 storage: no infinities, NaN is S.1111.111 */\n")
 	cg.write("typedef uint8_t f8e5m2; /* OCP FP8 E5M2 storage: IEEE-like */\n")
 	cg.write("\n")
+	endScalars()
+	if programReturnsNever(program) && cg.headerItems {
+		// An item of its own in a header: the scalars above are then one
+		// text in every header, whatever the program declares.
+		endNever := cg.headerItem()
+		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n\n")
+		endNever()
+	}
 	if usesFloats {
+		endFloats := cg.headerItem()
 		cg.writeRaw(floatPreamble)
+		endFloats()
 	}
 	// Emit string type definition
+	defer cg.headerItem()()
 	cg.write("typedef struct oak_string {\n")
 	cg.indentLevel++
 	cg.write("  u8* data;  /* UTF-8 bytes, not necessarily null-terminated */\n")
@@ -1402,11 +1458,11 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 
 	// Emit function signature (C style: space inside parentheses)
 	cg.emitLineDirective(fn.Token)
-	linkage := cg.linkage(funcName)
+	linkage := cg.linkage(fn)
 	if dispatched {
 		linkage = "static inline "
 	}
-	cg.write(fmt.Sprintf("%s%s%s %s( ", attribute, linkage, returnType, cFuncName))
+	cg.write(fmt.Sprintf("%s%s%s %s( ", linkage, attribute, returnType, cFuncName))
 
 	// If method, add receiver as first parameter
 	if fn.Receiver != nil {
@@ -2753,15 +2809,98 @@ var codecHotHelpers = []string{
 }
 
 // linkage returns the storage-class prefix for a function's prototype and
-// definition. Forced-inline helpers are C99 `extern inline` with the
-// always-inline attribute: every call inlines at every optimization level
-// and the external definition is still emitted, so the symbol stays
-// available to linkers and to assembly inspection.
-func (cg *CodeGenerator) linkage(name string) string {
-	if cg.inlineHelpers[name] {
+// definition (docs/spec/90-backend.md section 9a). A function is a symbol
+// of the object only when something outside the translation unit names it:
+// an exported function, the entry function, or any function of a unit that
+// carries assembly. Every other function is OAK_PRIVATE, which is `static`,
+// so two Oak objects with a private function of one name link; and a
+// forced-inline helper is OAK_INLINE, `static inline` with the
+// always-inline attribute: every call inlines at every optimization level.
+func (cg *CodeGenerator) linkage(fn *ast.FunctionStatement) string {
+	if fn.Receiver == nil && cg.inlineHelpers[fn.Name.Value] {
 		return "OAK_INLINE "
 	}
-	return ""
+	if cg.externalLinkage(fn) {
+		return ""
+	}
+	return "OAK_PRIVATE "
+}
+
+// externalLinkage reports whether a function's definition is a symbol other
+// objects link against (docs/spec/90-backend.md section 9a,
+// docs/spec/92-ffi.md section 2.9):
+//
+//   - a `pub` function of the root package without an export marker, which
+//     is exported under its C name. A function with a marker is exported by
+//     its wrapper (emitExportWrappers) and is itself internal. The core
+//     prelude is spliced into the root's statements and is no part of the
+//     root's surface, and neither is an imported package;
+//   - the entry function: the start code of a freestanding image calls it
+//     by its symbol, past the C `main` that wraps it;
+//   - every function of a unit that carries assembly: an asm unit or a
+//     natively lowered body is assembled apart from the C text and names
+//     the functions it calls, and the ones it defines, by symbol.
+func (cg *CodeGenerator) externalLinkage(fn *ast.FunctionStatement) bool {
+	if cg.assemblyLinked {
+		return true
+	}
+	if fn == nil || fn.Name == nil || fn.Receiver != nil || len(fn.TypeParams) != 0 {
+		return false
+	}
+	if fn.Name.Value == cg.entryFunction {
+		return true
+	}
+	return rootExport(fn) && fn.ExportSymbol == ""
+}
+
+// ExportedSymbols are the symbols of the program other objects link
+// against when one object holds all of it and no C wraps it (the Oak
+// assembler's object, compiler.EmitNativeObject): the root package's `pub`
+// functions and the entry function, under their C names
+// (docs/spec/92-ffi.md section 2.9, docs/spec/90-backend.md section 9a).
+// The object defines no forwarding function for an `export("symbol")`
+// marker, so a marked function is reached by its own C name there, from
+// whichever package declares it.
+func ExportedSymbols(program *ast.Program, packageName, entry string) map[string]bool {
+	exported := map[string]bool{}
+	if program == nil {
+		return exported
+	}
+	for _, stmt := range program.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Name == nil || fn.Receiver != nil {
+			continue
+		}
+		if rootExport(fn) || fn.ExportSymbol != "" || fn.Name.Value == entry {
+			exported[cSymbol(packageName, fn.Name.Value)] = true
+		}
+	}
+	return exported
+}
+
+// programCarriesAssembly reports whether a body of the program is realized
+// by assembly: an asm-backed declaration or a natively lowered function.
+func programCarriesAssembly(program *ast.Program) bool {
+	for _, stmt := range program.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && (fn.AsmBacked || fn.NativeBacked) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootExport reports whether a function is a `pub` function the root
+// package itself declares: not one of an imported package, whose names the
+// elaborator mangled, and not one of the standard prelude, whose tokens
+// carry the prelude's package (compiler/stdlib.go).
+func rootExport(fn *ast.FunctionStatement) bool {
+	if fn == nil || fn.Name == nil || !fn.Exported || fn.Receiver != nil || fn.ExternSymbol != "" || len(fn.TypeParams) != 0 {
+		return false
+	}
+	if _, _, mangled := modules.Demangle(fn.Name.Value); mangled {
+		return false
+	}
+	return !strings.HasPrefix(fn.Token.SemanticContext, "std#") && !strings.HasPrefix(fn.Name.Token.SemanticContext, "std#")
 }
 
 func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
@@ -2782,11 +2921,18 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cName = cg.cMethodName(typeName, method)
 		}
 		if !emitted {
-			cg.write("/* forward declarations; OAK_INLINE marks private leaf helpers the C\n   compiler must inline at every optimization level (the external\n   definition is still emitted: C99 extern inline) */\n")
 			// A sanitized build defines OAK_INLINE without always_inline so
 			// each Oak function keeps its own frame and line in a report
 			// (toolchain.Sanitizers.CompileFlags).
-			cg.write("#ifndef OAK_INLINE\n#define OAK_INLINE extern inline __attribute__((always_inline))\n#endif\n")
+			if cg.assemblyLinked {
+				// Assembly may call a helper by its symbol, so the definition
+				// is emitted whether or not the C calls it: C99 extern inline.
+				cg.write("/* forward declarations; OAK_INLINE marks private leaf helpers the C\n   compiler must inline at every optimization level (the external\n   definition is still emitted: C99 extern inline) */\n")
+				cg.write("#ifndef OAK_INLINE\n#define OAK_INLINE extern inline __attribute__((always_inline))\n#endif\n")
+			} else {
+				cg.write("/* forward declarations; OAK_PRIVATE marks a function nothing outside this\n   file names, and OAK_INLINE a private leaf helper the C compiler must\n   inline at every optimization level */\n")
+				cg.write("#ifndef OAK_INLINE\n#ifdef OAK_ALL_SYMBOLS\n#define OAK_INLINE extern inline __attribute__((always_inline))\n#else\n#define OAK_INLINE static inline __attribute__((always_inline))\n#endif\n#endif\n")
+			}
 			emitted = true
 		}
 		// An extern binding declares the foreign symbol it asserts
@@ -2801,7 +2947,7 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cg.write(fmt.Sprintf("#if (%s) && (defined(%s) || %s)\n", dispatchArchCondition(feature.Arch), feature.BaselineMacro, dispatchMacro(feature)))
 			attribute = feature.Attribute + " "
 		}
-		cg.write(fmt.Sprintf("%s%s%s %s( ", attribute, cg.linkage(fn.Name.Value), returnType, cName))
+		cg.write(fmt.Sprintf("%s%s%s %s( ", cg.linkage(fn), attribute, returnType, cName))
 		if fn.Receiver != nil {
 			cg.write(cg.cParameter(fn.Receiver.Type, fn.Receiver.Name.Value))
 			if len(fn.Parameters) > 0 {
@@ -3080,7 +3226,15 @@ func (cg *CodeGenerator) emitUtf8Helper(program *ast.Program) {
 	cg.write("/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
 	if programDefinesFunction(program, "utf8__valid") {
 		cg.write("/* is_valid_utf8: lowered to the standard library's vector validator utf8.valid\n   (stdlib/utf8.oak), which Oak.Utf8Blocks.program_valid proves decides Oak.Utf8Validity.Valid */\n")
-		cg.write(fmt.Sprintf("Bool %s( %s bytes );\n", cg.cFunctionName("utf8__valid"), viewType))
+		// The validator is declared here, ahead of the forward declarations,
+		// with the linkage its definition has (linkage).
+		storage := "OAK_PRIVATE "
+		for _, stmt := range program.Statements {
+			if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == "utf8__valid" && cg.externalLinkage(fn) {
+				storage = ""
+			}
+		}
+		cg.write(fmt.Sprintf("%sBool %s( %s bytes );\n", storage, cg.cFunctionName("utf8__valid"), viewType))
 		cg.write(fmt.Sprintf("static inline Bool oak_is_valid_utf8(%s v) { return %s( v ); }\n\n", viewType, cg.cFunctionName("utf8__valid")))
 		return
 	}
@@ -3624,7 +3778,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		guarded := cg.beginNativeFallback(fn)
-		cg.write(fmt.Sprintf("%s %s( ", returnType, cg.cFunctionName(member)))
+		cg.write(fmt.Sprintf("%s%s %s( ", cg.linkage(fn), returnType, cg.cFunctionName(member)))
 		for i, param := range fn.Parameters {
 			if i > 0 {
 				cg.write(", ")
@@ -5145,6 +5299,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 		return viewTypeName
 	}
 	cg.types[viewTypeName] = true
+	defer cg.headerItem()()
 
 	// Emit view struct (read-only slice)
 	cg.write(fmt.Sprintf("typedef struct %s {\n", viewTypeName))
@@ -5202,6 +5357,7 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 		return spanTypeName
 	}
 	cg.types[spanTypeName] = true
+	defer cg.headerItem()()
 
 	// Emit span struct (mutable slice)
 	cg.write(fmt.Sprintf("typedef struct %s {\n", spanTypeName))
@@ -5309,11 +5465,13 @@ func (cg *CodeGenerator) emitSourceLocationComment(metadata SourceMetadata) {
 	cg.write("// @source: " + metadata.Source + "\n")
 	cg.write("// @package: " + metadata.Package + "\n")
 	cg.write("// @kind: " + metadata.Kind + "\n")
+	// A function declared under a builtin's name is named as the program
+	// names it (ast.BuiltinShadowName).
 	if metadata.Identifier != "" {
-		cg.write("// @identifier: " + metadata.Identifier + "\n")
+		cg.write("// @identifier: " + ast.SourceSpelling(metadata.Identifier) + "\n")
 	}
 	if metadata.Signature != "" {
-		cg.write("// @signature: " + metadata.Signature + "\n")
+		cg.write("// @signature: " + ast.SourceSpelling(metadata.Signature) + "\n")
 	}
 }
 
@@ -6093,6 +6251,7 @@ func (cg *CodeGenerator) emitBoolADT() {
 		return
 	}
 	cg.types["Bool"] = true
+	defer cg.headerItem()()
 
 	cg.write("typedef enum oak_Bool {\n")
 	cg.indentLevel++
@@ -6109,6 +6268,7 @@ func (cg *CodeGenerator) emitComparisonADT() {
 		return
 	}
 	cg.types["Comparison"] = true
+	defer cg.headerItem()()
 
 	// Comparison enum with explicit signed values
 	cg.write("typedef enum oak_Comparison {\n")

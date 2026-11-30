@@ -29,7 +29,7 @@ func TestAArch64EretIsExactNonReturningControlTransfer(t *testing.T) {
 	}
 	cmd := exec.Command(clang,
 		"--target=aarch64-none-elf", "-march=armv8-a", "-std=c11", "-O2", "-ffreestanding",
-		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath)
+		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cross-compile ERET: %v\n%s\n--- C ---\n%s", err, output, generated)
 	}
@@ -66,7 +66,7 @@ fn enter(sp: u64, arg: u64) -> never {
 	}
 	cmd := exec.Command(clang,
 		"--target=aarch64-none-elf", "-march=armv8-a", "-std=c11", "-O2", "-ffreestanding",
-		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath)
+		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cross-compile eret_x0: %v\n%s\n--- C ---\n%s", err, output, generated)
 	}

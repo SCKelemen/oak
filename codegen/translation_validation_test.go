@@ -584,7 +584,7 @@ func TestTranslationValidationArm64(t *testing.T) {
 	}
 	validateTranslation(t, asm.ArchArm64, func(cPath, sPath string) error {
 		out, err := exec.Command(clang, "--target=aarch64-none-elf", "-std=c11", "-O1", "-ffreestanding",
-			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath).CombinedOutput()
+			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%v\n%s", err, out)
 		}
@@ -604,7 +604,7 @@ func TestTranslationValidationArm64Apple(t *testing.T) {
 	}
 	validateTranslation(t, asm.ArchArm64, func(cPath, sPath string) error {
 		out, err := exec.Command(clang, "--target=aarch64-none-elf", "-mcpu=apple-m1", "-std=c11", "-O1", "-ffreestanding",
-			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath).CombinedOutput()
+			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%v\n%s", err, out)
 		}
@@ -621,7 +621,7 @@ func TestTranslationValidationArm64LSE(t *testing.T) {
 	}
 	validateTranslation(t, asm.ArchArm64, func(cPath, sPath string) error {
 		out, err := exec.Command(clang, "--target=aarch64-none-elf", "-march=armv8.1-a", "-std=c11", "-O1", "-ffreestanding",
-			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath).CombinedOutput()
+			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%v\n%s", err, out)
 		}
@@ -649,7 +649,7 @@ func TestTranslationValidationRV64(t *testing.T) {
 	}
 	validateTranslation(t, asm.ArchRV64, func(cPath, sPath string) error {
 		out, err := exec.Command(gcc, "-march=rv64gc", "-mabi=lp64d", "-std=c11", "-O1", "-ffreestanding",
-			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-S", cPath, "-o", sPath).CombinedOutput()
+			"-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", keepPrivateSymbols, "-S", cPath, "-o", sPath).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%v\n%s", err, out)
 		}
