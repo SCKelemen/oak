@@ -508,8 +508,8 @@ theorem satisfies_of_agreeOff {x : Nat} {a b : Assignment} {c : Clause}
   exact hv
 
 /-- An eliminated clause with its pivot: the literal of the eliminated
-variable it holds. `sat_eliminate` pushes each clause of the variable so,
-`sat_extend` walks the stack backward. -/
+variable it holds. The full parent stack specifies model reconstruction.
+`SATEliminationReplay` proves when the positive parents alone suffice. -/
 abbrev Stack := List (Clause × Literal)
 
 open Classical in
