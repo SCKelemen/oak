@@ -104,7 +104,8 @@ a valid state; `seq_merge` beyond `seq_merge_failure_frame`
 (`CrdtLaws.lean`); any property of the order itself (the strong list
 specification, non-interleaving). The inserts are in
 `CrdtSeqTreeRefinement.lean`, `CrdtSeqPlaceRefinement.lean`,
-`CrdtSeqInsertRefinement.lean` and `CrdtSeqApplyRefinement.lean`.
+`CrdtSeqInsertRefinement.lean`, `CrdtSeqApplyRefinement.lean` and
+`CrdtSeqLocalRefinement.lean`.
 -/
 
 set_option autoImplicit false

@@ -1214,11 +1214,17 @@ the compiler compiles, up to the extractor and the compiler being correct:
   one with the node at that slot and `doc` gains exactly its value;
   `seq_apply_insert_held` — a held node gets the delta's deleted bit;
   `seq_apply_insert_refused` — the refusals write nothing.
+  `Oak/Stdlib/CrdtSeqLocalRefinement.lean` is the local insert:
+  `seq_insert_spec` — `doc` afterwards is the old one with the value at
+  the position, the state stays valid and the index keeps both
+  invariants; `seq_insert_delta` — the returned node replayed by
+  `seq_apply_insert` at a replica with the same live nodes gives the
+  same live nodes.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`,
-  local insert and merge.
+  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`
+  and merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,

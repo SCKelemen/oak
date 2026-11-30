@@ -33,8 +33,10 @@ node storage no longer than the index's capacity and span lengths below
 * **The deletes keep the stronger invariant**
   (`seq_apply_delete_depths`, `seq_delete_depths`).
 
-**Not proved:** `seq_insert` (the local insert); that `seq_index`
-establishes the invariants; `seq_merge`; any property of the order itself.
+The local insert `seq_insert` is in `CrdtSeqLocalRefinement.lean`.
+
+**Not proved:** that `seq_index` establishes the invariants; `seq_merge`;
+any property of the order itself.
 -/
 
 set_option autoImplicit false
