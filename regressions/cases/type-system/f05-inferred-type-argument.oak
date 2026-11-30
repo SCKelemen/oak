@@ -1,0 +1,31 @@
+// A constructor of a generic sum type takes its arguments from the type its
+// position expects. An inferred binding gives it none, so `x` is an Option
+// of nothing: a compiled lane has no instantiation to lay out, and refuses
+// the binding where it is written, naming the parameter and the annotation
+// that gives it, `x: Option[u8] = .None` (docs/spec/90-backend.md section
+// 5b). The interpreter builds the value, so `oak prove` decides the
+// theorem. The fix of this finding left the binding open: `oak vet`
+// accepted it and the build stopped in the C compiler on an undeclared
+// `oak_Option`.
+// finding: type-system F5
+// roadmap: A9, A13
+// probe: fixes/probes/batch5/a1-none-binding.oak
+// frontend: reject OAK-T1005
+// prove: decided none_is_none
+Option[T]: type =
+  | Some: T
+  | None
+
+is_none: (n: u8): Bool {
+  x := Option.None
+  x ?
+    | .Some(v) => false
+    | .None => true
+}
+
+none_is_none: theorem (n: u8) { is_none(n) }
+
+main: (): i32 {
+  x := Option.None
+  0
+}

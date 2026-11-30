@@ -5667,10 +5667,17 @@ type oakLowering struct {
 	// being lowered (nil outside one); reach the theorem's quantifier
 	// traps, each closed over its binders (lowerQuantifier), which the
 	// decider proves impossible before a quantifier term stands for its
-	// quantifier (lowerTheorem, dischargeQuantifierTraps).
+	// quantifier (lowerTheorem, dischargeObligations).
 	quantifierTraps    *[]*term
 	reach              []*term
 	conditionalOperand bool // a nonconstant short-circuit guard controls this operand
+	// unwinding is, in the theorem decider, how many iterations a
+	// data-dependent loop is unrolled to (unwindLoop; 0 elsewhere, where
+	// such a loop is an induction event), and unwound the conditions,
+	// each under its path, under which a loop would run past them: the
+	// decider proves them false (lowerTheorem, dischargeObligations).
+	unwinding int
+	unwound   []*term
 	// resultChunk: for a record result of two register chunks, the chunk
 	// this lowering's resultTerm packs (Verify runs one chunk at a time).
 	resultChunk int
@@ -8576,7 +8583,7 @@ func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
 			return reason, false
 		}
 		loop = form.loop
-		if lo.concrete == nil {
+		if lo.concrete == nil && lo.unwinding == 0 {
 			loopsBefore := len(lo.loops)
 			entry, reason, ok := lo.lowerCondition(form.original)
 			if !ok {
@@ -8609,6 +8616,9 @@ func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
 			// fn_callees) are the summary's events, not the test's — kept,
 			// the Oak side counted one loop more than the machine.
 			lo.loops = lo.loops[:loopsBefore]
+			if lo.unwinding > 0 {
+				return lo.unwindLoop(loop, cond)
+			}
 			return lo.loopEvent(loop)
 		}
 		if cond.value == 0 {
@@ -8626,6 +8636,48 @@ func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
 			return reason, false
 		}
 	}
+}
+
+// unwindLoop unrolls a data-dependent loop for the theorem decider, cond
+// its condition on entry. Each iteration runs the body on the locals under
+// its condition and keeps them otherwise (forkLocals), so a loop that has
+// exited stays exited however many iterations follow: the unrolled loop is
+// the loop wherever it exits within lo.unwinding iterations. The condition
+// after them, under the path, goes to lo.unwound for the decider to prove
+// false; a body's traps are the theorem's, each under its iteration's
+// condition. A condition that folds to false ends the unrolling early.
+func (lo *oakLowering) unwindLoop(loop *ast.WhileStatement, cond *term) (string, bool) {
+	for k := 0; k < lo.unwinding; k++ {
+		switch {
+		case cond.kind == termConst && cond.value&1 == 0:
+			return "", true
+		case cond.kind == termConst:
+			if reason, ok := lo.lowerLoopBody(loop.Body); !ok {
+				return reason, false
+			}
+		default:
+			reason, ok := lo.forkLocals(cond,
+				func() (string, bool) { return lo.lowerLoopBody(loop.Body) },
+				func() (string, bool) { return "", true })
+			if !ok {
+				return reason, false
+			}
+		}
+		next, reason, ok := lo.lowerCondition(loop.Condition)
+		if !ok {
+			return reason, false
+		}
+		cond = next
+	}
+	if cond.kind == termConst && cond.value&1 == 0 {
+		return "", true
+	}
+	running := truncate(cond, 1)
+	if lo.path != nil {
+		running = binaryTerm("and", lo.path, running)
+	}
+	lo.unwound = append(lo.unwound, running)
+	return "", true
 }
 
 // countedUnrollLimit is the trip count from which a counted loop over a
@@ -10729,7 +10781,7 @@ func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, s
 	restore()
 	if len(traps) > 0 && (!lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked) {
 		// Only the theorem decider proves a body's traps impossible
-		// (dischargeQuantifierTraps).
+		// (dischargeObligations).
 		return nil, "a quantifier body may trap before or after its deciding assignment", false
 	}
 	if !ok {

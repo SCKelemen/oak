@@ -304,19 +304,277 @@ main: (): i32 = {
 	}
 }
 
-// TestConstantArgumentOfASumTypeIsNotMisreported holds the check to its own
-// answer. `Slot[8]` matches `Slot[N: u32]`, so it passes. The resolver does
-// not implement const parameters on sum types: it reads an application that
-// ends in a constant as an array of what stands before it, and resolves
-// that prefix alone. The prefix is part of an application the check
-// accepted, not `Slot` written without arguments.
-func TestConstantArgumentOfASumTypeIsNotMisreported(t *testing.T) {
-	tc := checkTypeArgumentSource(t, "Slot[N: u32]: type = | Full: [N]u8 | Empty\n"+
-		"Tagged[T, N: u32]: type = | Full: [N]T | Empty\n"+
-		"f: (s: Slot[8], t: Tagged[u8, 8]): u32 = 5\n"+
-		"main: (): i32 = 0\n")
-	if d := findDiagnosticByCode(tc, CodeTypeArguments); d != nil {
-		t.Fatalf("an application that matches its declaration was reported: %s", d.Message)
+// constParameterSumDeclarations are two sum types declared with a const
+// parameter. The specification gives a record's const parameter an
+// instance and says nothing of a sum type's (docs/spec/20-types.md section
+// 11.0), and no lane makes one: the resolver read `Slot[8]` as the array
+// `[8]Slot`, which reached the C compiler as the undeclared `oak_Slot`. A
+// case's own source starts on line 3.
+const constParameterSumDeclarations = "Slot[N: u32]: type = | Full: [N]u8 | Empty\n" +
+	"Tagged[T, N: u32]: type = | Full: [N]T | Empty\n"
+
+// TestConstParameterOfASumTypeTakesNoArgument writes an application of such
+// a sum type in the positions a type is written in. Each is one error where
+// it is written, for a check that generates nothing as for one held to the
+// code generator: it is not a restriction of the compiled lanes, because no
+// lane has an instance to give it.
+func TestConstParameterOfASumTypeTakesNoArgument(t *testing.T) {
+	for _, c := range []struct {
+		name, source string
+		line, column int
+		message      string
+	}{
+		{"binding", "main: (): i32 {\n  s: Slot[8]\n  0\n}\n", 4, 6, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"binding with an initializer", "main: (): i32 {\n  s: Slot[8] = .Empty\n  0\n}\n", 4, 6, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"parameter", "f: (s: Slot[8]): u32 = 5\nmain: (): i32 = 0\n", 3, 8, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"result", "f: (): Slot[8] = .Empty\nmain: (): i32 = 0\n", 3, 8, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"type and const parameter", "f: (t: Tagged[u8, 8]): u32 = 5\nmain: (): i32 = 0\n", 3, 8, "Tagged[u8, 8]: const parameter N of the sum type Tagged takes no argument"},
+		{"field", "Holder: type = struct { s: Slot[8] }\nmain: (): i32 = 0\n", 3, 28, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"payload", "Wrap: type = | W: Slot[8] | Nothing\nmain: (): i32 = 0\n", 3, 19, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"element", "main: (): i32 {\n  xs: [4]Slot[8]\n  0\n}\n", 4, 10, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"argument of another application", "Option[T]: type = Some: T | None\nf: (o: Option[Slot[8]]): u32 = 5\nmain: (): i32 = 0\n", 4, 15, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+		{"size_of", "main: (): i32 = i32_bits_u32(size_of[Slot[8]]())\n", 3, 38, "Slot[8]: const parameter N of the sum type Slot takes no argument"},
+	} {
+		for _, held := range []bool{true, false} {
+			name := c.name + ", checked alone"
+			if held {
+				name = c.name + ", held to the code generator"
+			}
+			t.Run(name, func(t *testing.T) {
+				tc := checkInferredArgumentSource(t, constParameterSumDeclarations+c.source, held)
+				var applications []*diagnostic.Diagnostic
+				for _, d := range diagnosticsWithCode(tc, CodeConstParameterNotTaken) {
+					if !tc.CompiledLaneRefusal(d) {
+						applications = append(applications, d)
+					}
+				}
+				if len(applications) != 1 {
+					t.Fatalf("want one %s for the application, got %d among %v", CodeConstParameterNotTaken, len(applications), tc.Errors())
+				}
+				d := applications[0]
+				if !strings.Contains(d.Message, c.message) {
+					t.Fatalf("the diagnostic says %q, want a message containing %q", d.Message, c.message)
+				}
+				if line, column := d.Range.Start.Line+1, d.Range.Start.Character+1; line != c.line || column != c.column {
+					t.Fatalf("reported at %d:%d, want %d:%d (%q)", line, column, c.line, c.column, d.Message)
+				}
+				// The application matches its declaration, so it is not a
+				// mismatch of arguments, and it is not the array it
+				// resembles.
+				if found := diagnosticsWithCode(tc, CodeTypeArguments); len(found) != 0 {
+					t.Fatalf("an application that matches its declaration was reported as a mismatch: %s", found[0].Message)
+				}
+				for _, message := range tc.Errors() {
+					if strings.Contains(message, "]Slot") || strings.Contains(message, "]Tagged") {
+						t.Fatalf("the application was read as an array: %s", message)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestConstParameterOfASumTypeIsDeclaredForTheInterpreterOnly holds the
+// declaration to what the lanes do with it. The interpreter builds a
+// constructor that no position types as a value of the declaration, so a
+// check that generates nothing keeps the declaration and the binding. A
+// compilation held to the code generator refuses the declaration, at the
+// parameter (docs/spec/90-backend.md section 5b), and reports nothing more:
+// the binding's undetermined parameter is the same cause, and no annotation
+// could give it.
+func TestConstParameterOfASumTypeIsDeclaredForTheInterpreterOnly(t *testing.T) {
+	const source = constParameterSumDeclarations +
+		"main: (): i32 {\n  s := Slot.Empty\n  s ? | .Full(b) => 1 | .Empty => 7\n}\n"
+	alone := checkInferredArgumentSource(t, source, false)
+	if errors := alone.Errors(); len(errors) != 0 {
+		t.Fatalf("a check that generates nothing refused the program: %v", errors)
+	}
+	held := checkInferredArgumentSource(t, source, true)
+	var errors []*diagnostic.Diagnostic
+	for _, d := range held.Diagnostics() {
+		if d.Severity == diagnostic.SeverityError {
+			errors = append(errors, d)
+		}
+	}
+	want := []struct {
+		line, column int
+		message      string
+	}{
+		{1, 6, "sum type Slot: const parameter N:"},
+		{2, 11, "sum type Tagged: const parameter N:"},
+	}
+	if len(errors) != len(want) {
+		t.Fatalf("want one diagnostic for each declaration, got %v", held.Errors())
+	}
+	for i, d := range errors {
+		if d.Code != CodeConstParameterNotTaken || !held.CompiledLaneRefusal(d) {
+			t.Fatalf("want %s as a restriction of the compiled lanes, got %s %s", CodeConstParameterNotTaken, d.Code, d.Message)
+		}
+		if !strings.Contains(d.Message, want[i].message) || !strings.Contains(d.Message, "not settled") {
+			t.Fatalf("the diagnostic says %q, want %q and that the point is not settled", d.Message, want[i].message)
+		}
+		if line, column := d.Range.Start.Line+1, d.Range.Start.Character+1; line != want[i].line || column != want[i].column {
+			t.Fatalf("reported at %d:%d, want %d:%d (%q)", line, column, want[i].line, want[i].column, d.Message)
+		}
+	}
+}
+
+// TestConstParametersStayWhereTheSpecificationGivesThem is the control: a
+// record and a refinement take const parameters, and the shared
+// declarations of this file, which have one of each, raise nothing on
+// either setting.
+func TestConstParametersStayWhereTheSpecificationGivesThem(t *testing.T) {
+	const source = typeArgumentDeclarations +
+		"Block[N: u32]: type = struct { bytes: [N]u8 }\n" +
+		"main: (): i32 {\n  events: Ring[u8, 8]\n  block: Block[16]\n  ids: [4]IrqId[4]\n  0\n}\n"
+	for _, held := range []bool{true, false} {
+		tc := checkInferredArgumentSource(t, source, held)
+		if errors := tc.Errors(); len(errors) != 0 {
+			t.Fatalf("held=%v: a record or a refinement with a const parameter was refused: %v", held, errors)
+		}
+	}
+}
+
+// TestRegionArgumentsOfViewsAndSpans holds the second argument of
+// View[T, R] and Span[T, R] to a region (docs/spec/50-borrowing.md section
+// 8c). Where the enclosing function or record declares the region the
+// application is erased before a type is resolved; what is still an
+// application has a type, a constant or a parameter that is no region in
+// the region's place. Each resolved to a generic type called View that
+// nothing declares, and `View[u8, u32]` reached the C compiler as
+// `oak_View_u8_u32`.
+func TestRegionArgumentsOfViewsAndSpans(t *testing.T) {
+	cases := []typeArgumentCase{
+		{name: "a type as the region of a view", source: "f: (v: View[u8, u32]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 8, message: "View[u8, u32]: u32 is a type; the second argument of View[T, R] is a region"},
+		{name: "a type as the region of a span", source: "f: (v: Span[u8, u32]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 8, message: "Span[u8, u32]: u32 is a type; the second argument of Span[T, R] is a region"},
+		{name: "a declared type as the region", source: "f: (v: View[u8, Point]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 8, message: "View[u8, Point]: Point is a type"},
+		{name: "an application as the region", source: "f: (v: View[u8, Option[u8]]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 8, message: "View[u8, Option[u8]]: Option[u8] is a type"},
+		{name: "a constant as the region", source: "f: (v: View[u8, 8]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 8, message: "View[u8, 8]: 8 is a constant"},
+		{name: "binding", source: "main: (): i32 {\n  x: View[u8, u32]\n  0\n}\n", code: CodeTypeArguments, line: 9, column: 6, message: "View[u8, u32]: u32 is a type"},
+		{name: "result", source: "f: (v: []u8): View[u8, u32] = v\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 15, message: "View[u8, u32]: u32 is a type"},
+		{name: "field", source: "Holder: type = struct { v: View[u8, u32] }\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 28, message: "View[u8, u32]: u32 is a type"},
+		{name: "alias", source: "Bytes: type = View[u8, u32]\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 15, message: "View[u8, u32]: u32 is a type"},
+		{name: "argument of another application", source: "f: (o: Option[View[u8, u32]]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 8, column: 15, message: "View[u8, u32]: u32 is a type"},
+		{name: "element", source: "main: (): i32 {\n  xs: [2]View[u8, u32]\n  0\n}\n", code: CodeTypeArguments, line: 9, column: 10, message: "View[u8, u32]: u32 is a type"},
+		{name: "size_of", source: "main: (): i32 = i32_bits_u32(size_of[View[u8, u32]]())\n", code: CodeTypeArguments, line: 8, column: 38, message: "View[u8, u32]: u32 is a type"},
+		// A parameter of some other declaration is not in scope, and the
+		// report of unknown names passes over a name that spells one.
+		{name: "the parameter of another declaration", source: "id[Q]: (v: Q): Q = v\nf: (v: View[u8, Q]): u32 = 5\nmain: (): i32 = 0\n", code: CodeTypeArguments, line: 9, column: 8, message: "View[u8, Q]: Q is a type parameter of another declaration and no region where this type is written"},
+		// A name that nothing declares is the unknown name it is in a type
+		// position, and is reported once.
+		{name: "a name nothing declares", source: "f: (v: View[u8, Q]): u32 = 5\nmain: (): i32 = 0\n", code: CodeUnknownType, line: 8, column: 17, message: "unknown type Q"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { expectOneTypeArgumentDiagnostic(t, c) })
+	}
+}
+
+// TestRegionTemplatesAreJudgedWhenInstantiated holds the check to what was
+// read before it. A generic declaration that applies View or Span to one of
+// its own parameters is a template: no lane emits it, and a sum type that
+// writes one in a payload is still used through its other variants, which
+// the interpreter runs. The declaration alone raises nothing; its instances
+// are the cases of TestRegionArgumentsOfViewsAndSpans. Whether a sum type
+// may carry a region is not settled (docs/spec/50-borrowing.md section 8c).
+func TestRegionTemplatesAreJudgedWhenInstantiated(t *testing.T) {
+	for _, c := range []struct{ name, source string }{
+		{"function whose parameter is also the element type", "f[T]: (v: View[T, T]): u32 = 5\nmain: (): i32 = 0\n"},
+		{"function with a const parameter as the region", "f[N: u32]: (v: View[u8, N]): u32 = 5\nmain: (): i32 = 0\n"},
+		{"sum type whose parameter is the region", "Msg[R]: type = | Data: View[u8, R] | End\nmain: (): i32 = 0\n"},
+		{"sum type whose parameter is the region, nested", "Msg[R]: type = | Data: Option[View[u8, R]] | Rows: []View[u8, R] | End\nmain: (): i32 = 0\n"},
+		{"record whose parameter is also the element type", "Rec[T]: type = struct { v: View[T, T], n: u8 }\nmain: (): i32 = 0\n"},
+	} {
+		for _, held := range []bool{true, false} {
+			name := c.name + ", checked alone"
+			if held {
+				name = c.name + ", held to the code generator"
+			}
+			t.Run(name, func(t *testing.T) {
+				tc := checkInferredArgumentSource(t, typeArgumentDeclarations+c.source, held)
+				if errors := tc.Errors(); len(errors) != 0 {
+					t.Fatalf("a template that nothing instantiates was refused: %v", errors)
+				}
+			})
+		}
+	}
+	// The other variants of such a sum type are values of the declaration
+	// for the interpreter, as any constructor that no position types is.
+	const used = typeArgumentDeclarations + "Msg[R]: type = | Data: View[u8, R] | End\n" +
+		"main: (): i32 {\n  m := Msg.End\n  m ? | .Data(v) => 1 | .End => 7\n}\n"
+	if errors := checkInferredArgumentSource(t, used, false).Errors(); len(errors) != 0 {
+		t.Fatalf("a check that generates nothing refused the other variant: %v", errors)
+	}
+	held := checkInferredArgumentSource(t, used, true)
+	if found := diagnosticsWithCode(held, CodeUndeterminedTypeParameter); len(found) != 1 || len(held.Errors()) != 1 {
+		t.Fatalf("held to the code generator: want %s alone, got %v", CodeUndeterminedTypeParameter, held.Errors())
+	}
+}
+
+// TestRegionTemplateInstanceIsTheCompiledLanesToRefuse holds the instance of
+// such a template to what the lanes do with it. `Msg[u8]` has the payload
+// `View[u8, u8]`, which reached the C compiler as `oak_View_u8_u8`: a
+// compilation held to the code generator refuses it where the template
+// writes it, once, and leaves the type as it was read. The interpreter
+// never builds that payload and evaluates `m: Msg[u8] = .End`, so a check
+// that generates nothing reports nothing new.
+func TestRegionTemplateInstanceIsTheCompiledLanesToRefuse(t *testing.T) {
+	for _, c := range []struct {
+		name, source string
+		line, column int
+		message      string
+		clean        bool // the instance is the program's only fault
+	}{
+		{"sum type", "Msg[R]: type = | Data: View[u8, R] | End\nmain: (): i32 {\n  m: Msg[u8] = .End\n  n: Msg[u8] = .End\n  m ? | .Data(v) => 1 | .End => 7\n}\n", 8, 24, "View[u8, u8]: u8 is a type", true},
+		{"record", "Rec[T]: type = struct { v: View[T, T], n: u8 }\nmain: (): i32 {\n  r: Rec[u8]\n  0\n}\n", 8, 28, "View[u8, u8]: u8 is a type", true},
+		{"function", "f[T]: (v: View[T, T]): u32 = 5\nmain: (): i32 {\n  a: [4]u8\n  i32_bits_u32(f[u8](a[0:4]))\n}\n", 8, 11, "View[u8, u8]: u8 is a type", false},
+		{"function with a const parameter", "f[N: u32]: (v: View[u8, N]): u32 = 5\nmain: (): i32 {\n  a: [4]u8\n  i32_bits_u32(f[8](a[0:4]))\n}\n", 8, 16, "View[u8, 8]: 8 is a constant", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			held := checkInferredArgumentSource(t, typeArgumentDeclarations+c.source, true)
+			found := diagnosticsWithCode(held, CodeTypeArguments)
+			if len(found) != 1 {
+				t.Fatalf("held to the code generator: want one %s, got %d among %v", CodeTypeArguments, len(found), held.Errors())
+			}
+			d := found[0]
+			if !strings.Contains(d.Message, c.message) || !held.CompiledLaneRefusal(d) {
+				t.Fatalf("want a restriction of the compiled lanes saying %q, got %q", c.message, d.Message)
+			}
+			if line, column := d.Range.Start.Line+1, d.Range.Start.Character+1; line != c.line || column != c.column {
+				t.Fatalf("reported at %d:%d, want %d:%d (%q)", line, column, c.line, c.column, d.Message)
+			}
+			if c.clean && len(held.Errors()) != 1 {
+				t.Fatalf("held to the code generator: the restriction is not the only error: %v", held.Errors())
+			}
+			alone := checkInferredArgumentSource(t, typeArgumentDeclarations+c.source, false)
+			if found := diagnosticsWithCode(alone, CodeTypeArguments); len(found) != 0 {
+				t.Fatalf("checked alone: the instance was refused: %s", found[0].Message)
+			}
+			if c.clean && len(alone.Errors()) != 0 {
+				t.Fatalf("checked alone: %v", alone.Errors())
+			}
+		})
+	}
+}
+
+// TestRegionsOfTheEnclosingDeclarationAreAccepted is the control: a region
+// that the enclosing function or record declares is erased with its
+// application, beside a type parameter, in a parameter, a result, a field
+// and a local declaration, for views and for spans.
+func TestRegionsOfTheEnclosingDeclarationAreAccepted(t *testing.T) {
+	for _, c := range []struct{ name, source string }{
+		{"view parameter", "first[R]: (v: View[u8, R]): u8 = v[0]\nmain: (): i32 = 0\n"},
+		{"view result", "rest[R]: (v: View[u8, R]): View[u8, R] = v[1:len(v)]\nmain: (): i32 = 0\n"},
+		{"span parameter and result", "fill[R]: (s: Span[u8, R], b: u8): Span[u8, R] {\n  s[0] = b\n  s\n}\nmain: (): i32 = 0\n"},
+		{"beside a type parameter", "head[T, R]: (v: View[T, R]): T = v[0]\nmain: (): i32 {\n  a: [4]u8\n  i32(head(a[0:4]))\n}\n"},
+		{"local declaration", "first[R]: (v: View[u8, R]): u8 {\n  w: View[u8, R] = v\n  w[0]\n}\nmain: (): i32 = 0\n"},
+		{"record that carries the region", "peek[R]: (c: Cursor[R]): u8 = c.data[c.pos]\nmain: (): i32 = 0\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tc := checkTypeArgumentSource(t, typeArgumentDeclarations+c.source)
+			if errors := tc.Errors(); len(errors) != 0 {
+				t.Fatalf("a region of the enclosing declaration was refused: %v", errors)
+			}
+		})
 	}
 }
 

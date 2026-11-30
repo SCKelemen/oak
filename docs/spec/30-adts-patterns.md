@@ -101,6 +101,23 @@ interpreter holds declarations, not instantiations, and evaluates it
 record. There the interpreter accepts a variant name that exactly one sum
 type has and stops on any other; it never chooses among several.
 
+A constructor of a generic sum type takes its instantiation from the type
+its position expects: an annotated binding, a parameter, a result, a field,
+an element, an assignment. Where no position expects one, the constructor
+is a value of its declaration with no argument given: `x := Option.None`
+has the type `Option`, and so has each element of `a := [Option.None,
+Option.None]`. **What the language says of that value is not settled.** It
+may come to require the annotation for every command, or to let a later use
+of the binding give the argument; the checker does neither today, and
+`y: Option[u8] = x` is a mismatch. The interpreter builds the value (§1a),
+so `oak prove` decides theorems that use it and the REPL evaluates it. A
+compiled lane emits one tagged union for each instantiation and has none
+for it, so a compilation that lowers for the code generator refuses the
+value where its type is accepted without an annotation, and names the
+parameter and the annotation that gives it, `x: Option[u8] = .None`
+(`OAK-T1005`, `90-backend.md` §5b): at an inferred binding, at the value a
+match inspects, and at an expression evaluated for nothing.
+
 Storage declared without an initializer holds a sum type's **first variant**
 with a zero payload — tag zero, what the backend's zero-initialized storage
 reads and what the interpreter constructs — so a `[1]NameMonitor` or a

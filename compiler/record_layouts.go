@@ -56,6 +56,14 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 		if err == nil {
 			continue
 		}
+		// A record over the size limit of the compiled lanes, by the type
+		// of a field or as a whole, has that as its reason and not a
+		// missing placement: the size check reports it
+		// (compiler/type_sizes.go, OAK-R0306).
+		var tooLarge *typeSizeError
+		if errors.As(err, &tooLarge) || model.overLimit("", model.extentOf(name)) != nil {
+			continue
+		}
 		record := model.records[name]
 		var own *recordLayoutError
 		if !errors.As(err, &own) || own.record != name {

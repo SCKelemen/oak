@@ -1,0 +1,13 @@
+// A constructor of a generic sum type takes its instantiation from the type
+// its position expects. An inferred binding gives it none, so a compiled
+// lane has no instantiation of Option to lay out for `x`
+// (docs/spec/90-backend.md section 5b). The interpreter builds the value;
+// a compilation that generates code refuses it before C emission.
+Option[T]: type =
+  | Some: T
+  | None
+
+main: (): i32 {
+  x := Option.None
+  0
+}
