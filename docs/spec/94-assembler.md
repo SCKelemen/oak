@@ -8687,9 +8687,55 @@ Two refinements keep legitimate loop proofs:
   and is left out of the enclosing scope's direction 2; where it reaches
   the comparison respelled, the machine's own first-iteration trap of the
   same loop, under the machine's path to the loop, covers it.
+- *A bound the body establishes across iterations.* The typechecker
+  proves `keys[mid]` in range in a binary search from `hi <= len(keys)`,
+  and the lowering elides the guard. That fact is no premise, so
+  direction 2 re-derives it: for each loop it computes a source-only
+  inductive invariant over the loop's own scalars (each stays at or
+  below, or at or above, its value at the loop's entry, unsigned; and the
+  guard's closure), keeping the candidates one iteration preserves under
+  the guard and the candidates still standing. No machine fact enters it.
+  Under it the elided guard's source trap holds nowhere. A bound that
+  needs more than this (the division in `lo + (hi - lo) / 3`, which the
+  bit-level decision does not model) is not re-derived, and that body is
+  `witness-checked`.
+
+Four decisions keep legitimate straight-line proofs, each sound on its
+own and none a premise:
+
+- *The machine's guard chain.* The machine's end for its k-th guard is
+  "guards 1 to k-1 passed and guard k failed"; the Oak lowering does not
+  conjoin "every earlier assert held" onto a later trap. A source trap is
+  covered when each conjunct of some machine end either holds on the
+  trap's path or is the exact negation of the last conjunct of another
+  end with the same earlier conjuncts (`guardChainCovers`): by induction
+  along the conjuncts, the machine trapped at one of those ends or at
+  this one (`Oak.TrapDomainAdmission.guard_chain_covers`). It uses term
+  identity and the negation of a comparison only,
+  so it decides traps over a summarized call's uninterpreted result,
+  which no diagram does.
+- *Status chains.* The Oak side carries a status computed through
+  conditionals as one term, `(c ? 5 : (d ? 4 : 0)) eq 0`, and a
+  short-circuit as `not (a or b)`; the machine's path holds each test as a
+  branch condition. A comparison of a conditional with a constant is
+  rewritten to the conditional of the comparisons and a negated
+  disjunction to the conjunction of negations before the path decision
+  (`liftTrapFacts`). Both are identities.
+- *A callee that cannot trap.* A summarized pure call's trap bit is
+  uninterpreted. Where the machine inlines the call, the Oak side's bit
+  has no machine trap to cover it. A callee whose body, lowered alone
+  with every call expanded and every trap collected, collects none has
+  the constant-false bit on both sides (`calleeNeverTraps`).
+- *A guard the machine decided by inlining.* Where direction 2 fails with
+  call applications on the Oak side, the Oak traps are collected once
+  more with every call lowered from its body, and that trap set is
+  compared with the same machine trap set.
 
 *Verdict kinds.* A concrete input on which the Oak witness run traps and
-the machine's concrete run completes with a value is a `mismatch`, "Oak
+the machine's concrete run completes with a value, its trap condition
+false under the same valuation (a witness input does not bind a package
+cell or the length of a span of records, and the machine run forks on
+what is left open), is a `mismatch`, "Oak
 traps where the machine yields a value", with the input
 (`oakTrapsWhereMachineYields`; the witness pass of a loop proof). The
 search runs only after direction 2 was left undecided or refuted. Without
@@ -8709,12 +8755,24 @@ mismatch at the first witness index past the table. A `Check` rule that a
 span argument's (base, length) pair names a region the caller holds would
 be a second, independent guard and is not added here.
 
-*Two fixes the converse exposed.* The bound of a subslice over a table
-was the free symbol `len(T)`, so `subslice(T, 1, 2)` over four elements
+*A fix the converse exposed.* The bound of a subslice over a table was
+the free symbol `len(T)`, so `subslice(T, 1, 2)` over four elements
 collected a trap no input reaches; it is now the declared count, as an
-index bound is. A span of records had no length among the witness inputs,
-so the machine's bound check stayed symbolic on a witness run while the
-Oak side read the length as zero.
+index bound is.
+
+*What the converse costs.* A body whose machine form is correct can lose
+its proof where the decision procedure cannot re-derive why a source
+trap is unreachable or covered; it is then `witness-checked` and the
+candidate search (`opt.Search.RequireProven`) does not select it. Two
+kinds are known. First, guard elision resting on a bound through
+arithmetic the bit-level decision does not model (above). Second, a
+realization that is not equal on trapping inputs and never was:
+`rotr32(x, n) = (x >> n) | (x << (32 - n))` traps at `n = 0` and at
+`n >= 32`, `RORV` does not, and the realization of §9.as was admitted
+only because the one-way rule said nothing there. It is now a mismatch
+at `n = 0` and the function keeps its body as written. A rotation meant
+to be total is spelled with `bits.rotate_right_u32`, which has no
+trapping count and is still realized.
 
 The verdict-cache namespace changes (`verdict-cache-15-two-way-traps`):
 a proof stored under the one-way rule is not read. Adversarial cases are

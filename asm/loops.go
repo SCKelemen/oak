@@ -1350,8 +1350,18 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 		return nil, reason, false
 	}
 	ev := &loopEvent{index: eventIndex, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, reached: state.pathCondition(), at: shape.header}
+	// A site reached again (another path to the same loop) keeps only the
+	// ends its first reach had recorded: an end recorded since may lie
+	// past the loop on the earlier path, where the machine has not yet
+	// evaluated it when an iteration runs.
+	before := map[*term]bool{}
+	if prior != nil {
+		for _, cond := range prior.trapsBefore {
+			before[cond] = true
+		}
+	}
 	for _, end := range x.ends {
-		if end.result == trapPath && end.cond != nil {
+		if end.result == trapPath && end.cond != nil && (prior == nil || before[end.cond]) {
 			ev.trapsBefore = append(ev.trapsBefore, end.cond)
 		}
 	}

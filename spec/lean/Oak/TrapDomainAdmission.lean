@@ -132,6 +132,45 @@ theorem coverage_under_established_fact {Input : Type}
     ∀ i, typed i → sourceTrap i → machineTrap i :=
   fun i hi traps => coveredUnderFact i hi (established i hi) traps
 
+/-- The machine's end for its k-th guard is "guards 1 to k-1 passed and
+guard k failed", while a source trap carries only its own condition. The
+checker walks one end's conjuncts in order: each either follows from the
+source trap's path, or failing it (with the earlier conjuncts holding) is
+itself a machine trap, namely another end with the same earlier conjuncts
+and the negated last one. Then the path implies the machine trap: at the
+first conjunct that fails the machine trapped there, and if none fails the
+end itself holds. This is `guardChainCovers` in `asm/trap_domain.go`; that
+the Go code finds such ends by term identity is not established here. -/
+theorem guard_chain_covers (path machineTrap : Prop) (conjuncts : List Prop)
+    (step : ∀ pre q post, conjuncts = pre ++ q :: post →
+      (path → q) ∨ ((∀ p ∈ pre, p) → ¬ q → machineTrap))
+    (last : (∀ q ∈ conjuncts, q) → machineTrap) : path → machineTrap := by
+  intro onPath
+  have go : ∀ (post pre : List Prop), conjuncts = pre ++ post →
+      (∀ p ∈ pre, p) → machineTrap := by
+    intro post
+    induction post with
+    | nil =>
+      intro pre h hpre
+      apply last
+      intro q hq
+      rw [h, List.append_nil] at hq
+      exact hpre q hq
+    | cons q rest ih =>
+      intro pre h hpre
+      by_cases hq : q
+      · apply ih (pre ++ [q])
+        · rw [h]; simp
+        · intro p hp
+          rcases List.mem_append.mp hp with h1 | h1
+          · exact hpre p h1
+          · have same : p = q := by simpa using h1
+            rw [same]; exact hq
+      · cases step pre q rest h with
+        | inl holds => exact absurd (holds onPath) hq
+        | inr escape => exact escape hpre hq
+  exact go conjuncts [] (by simp) (by intro p hp; cases hp)
+
 /-- One well-typed input on which the source traps and the machine returns
 refutes the converse coverage, whatever fact the elision relied on. -/
 theorem uncovered_source_trap_refutes {Input : Type}

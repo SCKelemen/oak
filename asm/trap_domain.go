@@ -233,6 +233,16 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 	// premise (a bound the loop condition or an earlier trap of the path
 	// already establishes) is covered by no machine guard at all, which is
 	// how a guard the body itself justifies is elided.
+	// The converse decisions past the syntactic ones share one allowance,
+	// as the first direction's do: a diagram left undecided costs its whole
+	// budget, and a nest of loops holds hundreds of source traps
+	// (literals.oak). A fresh allowance is spent only on terms small
+	// enough to be decided within it.
+	backImplies := newImplies()
+	smallTerms := func(terms ...*term) bool {
+		_, large := dagNodes(smallTrapNodes, terms...)
+		return !large
+	}
 	covered := func(premise, oakTrap, machineTrap *term) bool {
 		oak := trapOrFalse(oakTrap)
 		machine := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma)))
@@ -258,12 +268,19 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine)) {
 				continue
 			}
-			if !never {
+			// A source trap that holds nowhere under the premise needs no
+			// machine guard: decided without the machine's terms.
+			if smallTerms(premise, trap) {
+				if holds, decided := newImplies()(premise, truncate(trap, 1), constTerm(0, 1)); decided && holds {
+					continue
+				}
+			}
+			if !never && smallTerms(path, machine) {
 				if holds, decided := newImplies()(path, machine, constTerm(1, 1)); decided && holds {
 					continue
 				}
 			}
-			if holds, decided := implies(premise, binaryTerm("and", truncate(trap, 1), notTerm(machine)), constTerm(0, 1)); decided && holds {
+			if holds, decided := backImplies(premise, binaryTerm("and", truncate(trap, 1), notTerm(machine)), constTerm(0, 1)); decided && holds {
 				continue
 			}
 			if trace {
@@ -423,6 +440,8 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if len(candidates) == 0 || len(candidates) > 16 {
 			return nil
 		}
+		// One allowance for the whole fixpoint.
+		preserved := newImplies()
 		for changed := true; changed; {
 			changed = false
 			standing := truncate(ev.cond, 1)
@@ -432,7 +451,12 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			step := binaryTerm("and", premise, standing)
 			kept := candidates[:0:0]
 			for _, c := range candidates {
-				if holds, decided := newImplies()(step, truncate(substitute(c, afterBody), 1), constTerm(1, 1)); decided && holds {
+				after := truncate(substitute(c, afterBody), 1)
+				if !smallTerms(step, after) {
+					changed = true
+					continue
+				}
+				if holds, decided := preserved(step, after, constTerm(1, 1)); decided && holds {
 					kept = append(kept, c)
 				} else {
 					changed = true
@@ -445,6 +469,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		}
 		return conjoinAll(candidates)
 	}
+	boundsOf := map[int]*term{} // computed once per loop, on first need
 	coveredUnder := func(k int, premise, passed, oakTrap, machineTrap *term) bool {
 		if covered(premise, oakTrap, machineTrap) {
 			return true
@@ -455,7 +480,12 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				return true
 			}
 		}
-		if invariant := bounds(k, scopePremise(k)); invariant != nil {
+		invariant, computed := boundsOf[k]
+		if !computed {
+			invariant = bounds(k, scopePremise(k))
+			boundsOf[k] = invariant
+		}
+		if invariant != nil {
 			return covered(binaryTerm("and", premise, truncate(invariant, 1)), oakTrap, machineTrap)
 		}
 		return false
@@ -784,11 +814,13 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 				}
 				continue
 			}
-			if holds, decided := impliesEqual(trap, machineTrap, constTerm(1, 1), source.declaredWidth); decided && holds {
-				if trace {
-					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered by implication\n", fn.Name, k)
+			if _, large := dagNodes(smallTrapNodes, trap, machineTrap); !large {
+				if holds, decided := impliesEqual(trap, machineTrap, constTerm(1, 1), source.declaredWidth); decided && holds {
+					if trace {
+						fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered by implication\n", fn.Name, k)
+					}
+					continue
 				}
-				continue
 			}
 		}
 		decision := decideEqual(fn, source, binaryTerm("and", trap, missed), constTerm(0, 1), 1, " (Oak trap-domain obligation)")
