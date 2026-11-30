@@ -50,6 +50,10 @@ type layoutModel struct {
 	refinements map[string]ast.Expression
 	placed      map[string]layoutPlacement
 	placing     map[string]bool
+	// recordOrder lists the records in the order the model read them: the
+	// declared ones in source order, then the instantiations as the checker
+	// recorded them (compiler/record_layouts.go reports in this order).
+	recordOrder []string
 }
 
 // layoutPlacement is one type's placement, or why it has none.
@@ -84,6 +88,7 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 		}
 		if literal, isRecord := recordShape(declaration); isRecord {
 			model.records[name] = literal
+			model.recordOrder = append(model.recordOrder, name)
 			return
 		}
 		model.unions[name] = declaration
@@ -237,7 +242,9 @@ func (m *layoutModel) named(name string) (semir.Representation, error) {
 // asserts it (codegen/records.go, emitRecordTypeDef).
 func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir.Representation, error) {
 	if len(record.FieldOrder) == 0 {
-		return semir.Representation{}, fmt.Errorf("record %s has no fields, and so no layout", m.spelling(name))
+		empty := m.unplacedRecord(name, "", "has no fields, and so no layout", nil)
+		empty.empty = true
+		return semir.Representation{}, empty
 	}
 	spec := semir.RecordLayoutSpec{}
 	if record.Layout != nil {
@@ -249,21 +256,21 @@ func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir
 	for _, field := range record.FieldOrder {
 		rep, err := m.member(field.Value)
 		if err != nil {
-			return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s: %w", m.spelling(name), field.Name, err)
+			return semir.Representation{}, m.unplacedRecord(name, field.Name, fmt.Sprintf("has no layout: field %s: %v", field.Name, err), err)
 		}
 		if spec.Packed {
 			// Dense placement can land an atomic cell unaligned, and a
 			// raised member alignment contradicts it (section 6a).
 			if _, isAtomic := atomicCarrierOf(field.Value); isAtomic {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot hold the atomic field %s", m.spelling(name), field.Name)
+				return semir.Representation{}, m.unplacedRecord(name, field.Name, fmt.Sprintf("has no layout: a packed record cannot hold the atomic field %s", field.Name), nil)
 			}
 			if field.Align != 0 {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot raise the alignment of field %s", m.spelling(name), field.Name)
+				return semir.Representation{}, m.unplacedRecord(name, field.Name, fmt.Sprintf("has no layout: a packed record cannot raise the alignment of field %s", field.Name), nil)
 			}
 		}
 		if field.Align != 0 {
 			if field.Align < rep.Alignment {
-				return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s declares alignment %d, below its natural alignment %d", m.spelling(name), field.Name, field.Align, rep.Alignment)
+				return semir.Representation{}, m.unplacedRecord(name, field.Name, fmt.Sprintf("has no layout: field %s declares alignment %d, below its natural alignment %d", field.Name, field.Align, rep.Alignment), nil)
 			}
 			rep.Alignment = field.Align
 		}
@@ -272,9 +279,38 @@ func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir
 	}
 	layout, err := semir.RecordLayoutWithSpec(fields, spec)
 	if err != nil {
-		return semir.Representation{}, fmt.Errorf("record %s has no layout: %w", m.spelling(name), err)
+		return semir.Representation{}, m.unplacedRecord(name, "", fmt.Sprintf("has no layout: %v", err), err)
 	}
 	return layout, nil
+}
+
+// recordLayoutError is why a record has no layout: the record by the name
+// the model knows it by and as the source spells it (an instance is its
+// template applied, docs/spec/15-diagnostics.md section 4), the field the
+// reason is about ("" when it is about the record as a whole), and what is
+// wrong, worded to follow the record's name. cause is the placement error
+// of the field's type, so a caller can tell the record that holds the cause
+// from one that only holds such a record by value
+// (compiler/record_layouts.go).
+type recordLayoutError struct {
+	record  string
+	spelled string
+	field   string
+	what    string
+	cause   error
+	// empty marks a record with no fields. It has no layout to ask about
+	// and none to give a field of its type, and it is not a struct a
+	// backend emits (docs/spec/40-records.md section 11).
+	empty bool
+}
+
+func (e *recordLayoutError) Error() string { return "record " + e.spelled + " " + e.what }
+
+func (e *recordLayoutError) Unwrap() error { return e.cause }
+
+// unplacedRecord is the error of a record without a layout.
+func (m *layoutModel) unplacedRecord(name, field, what string, cause error) *recordLayoutError {
+	return &recordLayoutError{record: name, spelled: m.spelling(name), field: field, what: what, cause: cause}
 }
 
 // placeUnion is the placement of a tagged union as the C backend emits it
@@ -348,6 +384,9 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 		}
 		// An owned array [N]T is N contiguous elements at the element's
 		// alignment.
+		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed && length.Value <= 0 {
+			return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s has no elements, and so no placement", m.typeSpelling(typeExpr))
+		}
 		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed && length.Value > 0 {
 			element, err := m.member(index.Left)
 			if err != nil {

@@ -296,9 +296,10 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 	cg.emitAbstractAliases()
 }
 
-// unionPayloadNames lists the type names a union's variant payloads name:
-// a generic application by its mangled specialization, a plain type by
-// its name.
+// unionPayloadNames lists the types a union's variant payloads hold by
+// value (heldTypeName): a generic application by its mangled
+// specialization, a plain type by its name, and either as the element of
+// an owned array.
 func (cg *CodeGenerator) unionPayloadNames(unit typeEmissionUnit) []string {
 	adt := unit.declared
 	if adt == nil {
@@ -317,31 +318,60 @@ func (cg *CodeGenerator) unionPayloadNames(unit typeEmissionUnit) []string {
 		if variant.Payload == nil {
 			continue
 		}
-		if name, generic := cg.genericAnnotationName(variant.Payload); generic {
+		if name, held := cg.heldTypeName(variant.Payload); held {
 			names = append(names, name)
-		} else if ident, isIdent := variant.Payload.(*ast.Identifier); isIdent {
-			names = append(names, ident.Value)
 		}
 	}
 	return names
 }
 
+// heldTypeName is the declared type a field or payload type holds by
+// value: a generic application by its mangled specialization, a plain type
+// by its name, and the element of an owned array `[N]T` (of any depth),
+// which lies in the holder N times. A view, a span and a function type
+// hold nothing by value.
+//
+// The emission order asked only about a field or payload that named a
+// type outright. A record that holds tagged unions in an owned array
+// (`slots: [4]Slot`, `[2]Option[u32]`) was therefore emitted before the
+// union it needed, found no layout for the field, and reached the C
+// compiler as the unsupported-layout marker although it has a layout
+// (compiler/layout_queries.go places it); a union that holds an array of
+// a union declared after it was emitted first, and the C compiler met an
+// unknown type name.
+func (cg *CodeGenerator) heldTypeName(typeExpr ast.Expression) (string, bool) {
+	for {
+		if name, generic := cg.genericAnnotationName(typeExpr); generic {
+			return name, true
+		}
+		index, isIndex := typeExpr.(*ast.IndexExpression)
+		if !isIndex {
+			break
+		}
+		if _, isFixed := index.Index.(*ast.IntegerLiteral); !isFixed {
+			return "", false
+		}
+		typeExpr = index.Left
+	}
+	if ident, isIdent := typeExpr.(*ast.Identifier); isIdent {
+		return ident.Value, true
+	}
+	return "", false
+}
+
 // emitRecordUnions emits, ahead of a stuck record, the tagged unions its
-// fields name — a nullable field's concrete Option, or any declared union —
-// provided every payload is placeable, so the union's proven layout
-// (semir.TaggedUnionLayout, asserted by emitUnionLayout) makes the record
-// placeable in turn. A union with an unplaceable payload is left for the
-// ordinary emission pass and the record fails closed as before.
+// fields hold by value — a nullable field's concrete Option, any declared
+// union, an owned array of either — provided every payload is placeable,
+// so the union's proven layout (semir.TaggedUnionLayout, asserted by
+// emitUnionLayout) makes the record placeable in turn. A union with an
+// unplaceable payload is left for the ordinary emission pass and the
+// record fails closed as before.
 func (cg *CodeGenerator) emitRecordUnions(record *ast.RecordLiteral, unions []typeEmissionUnit, emitted map[string]bool, tc *typechecker.TypeChecker) bool {
 	progressed := false
 	for _, field := range record.FieldOrder {
-		name, generic := cg.genericAnnotationName(field.Value)
-		if !generic {
-			ident, isIdent := field.Value.(*ast.Identifier)
-			if !isIdent {
-				continue
-			}
-			name = ident.Value
+		name, held := cg.heldTypeName(field.Value)
+		if !held {
+			continue
 		}
 		if _, placed := cg.recordLayouts[name]; placed {
 			continue

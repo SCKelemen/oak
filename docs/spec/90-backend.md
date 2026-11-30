@@ -522,6 +522,8 @@ representation resolved
 
 The backend may lower only from a representation state sufficient for the operation it is performing. It must fail closed rather than fabricate offsets or sizes.
 
+A record whose representation cannot be resolved does not reach a backend: a compilation that lowers for the code generator refuses it first, with `OAK-R0305` at the field that has no placement (`40-records.md` §6), and `oak vet` applies the same rule. The emitter's own refusal, a marker that stops the C compiler, stays behind that check as the backstop.
+
 Target layout computes sizes, alignment, padding and offsets from ordered struct fields plus explicit representation constraints. The backend must not derive representation field order from unordered maps.
 
 FFI/wire/persisted layouts require explicit stable representation contracts rather than relying on incidental target ABI layout.

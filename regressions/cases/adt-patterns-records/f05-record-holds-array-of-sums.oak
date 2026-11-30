@@ -1,0 +1,51 @@
+// A record that holds sum types in an owned array, and one that holds a
+// sum whose payload is a sum, are laid out and run: 1 + 3 + 4 from the
+// array, and 6 from the nested sum, is 14. Found while the layout check of
+// `compiler-pipeline` F5 was written: the C backend emitted each record
+// before the sum it needed, found no layout for the field, and the C
+// compiler stopped on `oak_record_oak_Row_has_no_supported_C_layout` for a
+// record that has one.
+// finding: adt-patterns-records F5; compiler-pipeline F5
+// roadmap: A13
+// frontend: accept
+// build: exit 14
+// sanitize: clean
+Slot: type =
+  | Full: i32
+  | Empty
+
+Row: type = struct { slots: [4]Slot, n: u8 }
+
+Inner: type =
+  | A: i32
+  | B
+
+Outer: type =
+  | Has: Inner
+  | Not
+
+Nest: type = struct { o: Outer, n: u8 }
+
+worth: (s: Slot): i32 {
+  s ?
+    | .Full(v) => v
+    | .Empty => 0
+}
+
+inner: (x: Inner): i32 {
+  x ?
+    | .A(v) => v
+    | .B => 2
+}
+
+outer: (o: Outer): i32 {
+  o ?
+    | .Has(x) => inner(x)
+    | .Not => 3
+}
+
+main: (): i32 {
+  row: Row = { slots: [.Full(3), .Empty, .Full(4), .Empty], n: 1 }
+  nest: Nest = { o: .Has(.A(6)), n: 0 }
+  i32(row.n) + worth(row.slots[0]) + worth(row.slots[1]) + worth(row.slots[2]) + worth(row.slots[3]) + outer(nest.o) + i32(nest.n)
+}

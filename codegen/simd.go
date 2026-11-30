@@ -170,10 +170,7 @@ func (cg *CodeGenerator) collectSimdUsage(program *ast.Program) (ops []string, a
 	opSet := map[string]bool{}
 	vecSet := map[string]bool{}
 
-	mentionsSimd := func(typeExpr ast.Expression) bool {
-		ident, isIdent := typeExpr.(*ast.Identifier)
-		return isIdent && strings.HasPrefix(ident.Value, "simd.")
-	}
+	mentionsSimd := mentionsSimdType
 	for _, stmt := range program.Statements {
 		if fn, isFn := stmt.(*ast.FunctionStatement); isFn {
 			if fn.ReturnType != nil && mentionsSimd(fn.ReturnType) {
@@ -182,6 +179,27 @@ func (cg *CodeGenerator) collectSimdUsage(program *ast.Program) (ops []string, a
 			for _, param := range fn.Parameters {
 				if mentionsSimd(param.Type) {
 					typesMentioned = true
+				}
+			}
+		}
+		// A record field or a union payload of vector type is a member of
+		// an emitted struct, whether or not any function touches a vector:
+		// `R: type = struct { w: simd.F32x4 }` alone reached the C compiler
+		// as `unknown type name 'f32x4'`.
+		if adt, isADT := stmt.(*ast.ADTType); isADT {
+			for _, variant := range adt.Variants {
+				if variant == nil {
+					continue
+				}
+				if variant.Payload != nil && mentionsSimd(variant.Payload) {
+					typesMentioned = true
+				}
+				if record, isRecord := variant.Literal.(*ast.RecordLiteral); isRecord {
+					for _, field := range record.FieldOrder {
+						if mentionsSimd(field.Value) {
+							typesMentioned = true
+						}
+					}
 				}
 			}
 		}
@@ -209,6 +227,27 @@ func (cg *CodeGenerator) collectSimdUsage(program *ast.Program) (ops []string, a
 	sort.Strings(ops)
 	sort.Strings(arm64Vector)
 	return ops, arm64Vector, typesMentioned
+}
+
+// mentionsSimdType reports a vector type anywhere in a type expression: the
+// type itself, the element of an array, a view or a span, a type argument,
+// or a parameter or the result of a function type. Each of them is spelled
+// with the vector's typedef in the emitted C.
+func mentionsSimdType(typeExpr ast.Expression) bool {
+	switch t := typeExpr.(type) {
+	case *ast.Identifier:
+		return strings.HasPrefix(t.Value, "simd.")
+	case *ast.IndexExpression:
+		return mentionsSimdType(t.Left) || mentionsSimdType(t.Index)
+	case *ast.FunctionTypeExpression:
+		for _, parameter := range t.Parameters {
+			if mentionsSimdType(parameter) {
+				return true
+			}
+		}
+		return t.Return != nil && mentionsSimdType(t.Return)
+	}
+	return false
 }
 
 // emitSimdSupport emits the vector typedefs and one helper per used simd
@@ -323,7 +362,7 @@ func (cg *CodeGenerator) programMentionsSimdLocals(program *ast.Program) bool {
 	scanStmt = func(stmt ast.Statement) {
 		switch s := stmt.(type) {
 		case *ast.VariableDeclaration:
-			if ident, isIdent := s.Type.(*ast.Identifier); isIdent && strings.HasPrefix(ident.Value, "simd.") {
+			if s.Type != nil && mentionsSimdType(s.Type) {
 				found = true
 			}
 		case *ast.FunctionStatement:
