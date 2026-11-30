@@ -343,7 +343,9 @@ before any backend runs, in `oak build`, `oak run` and `oak install` alike
 
 Each is one error at a position: the declaration that holds the name, the
 first parameter, the result type, or, for a missing `main`, the file (the
-first file of a package directory).
+first file of a package directory). A package without `main` that `oak
+build` reaches through a pattern alone is not linked, so it is not held to
+them: it is checked (`115-tooling.md` §1, "Package patterns").
 
 **Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
 the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the
