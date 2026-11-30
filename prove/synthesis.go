@@ -331,9 +331,12 @@ func scalarConversionName(name string, version int) bool {
 	return sameSign && dst < src && (op == "trunc" || version >= 4 && op == "saturating")
 }
 
-func scalarArithmeticMode(name string) string {
-	_, mode, op, ok := typechecker.ArithmeticParts(name)
-	if ok && (op == "add" || op == "sub") && (mode == "saturating" || mode == "trapping") {
+func scalarArithmeticMode(name string, version int) string {
+	prim, mode, op, ok := typechecker.ArithmeticParts(name)
+	if !ok || version < 5 || (mode != "saturating" && mode != "trapping") {
+		return ""
+	}
+	if op == "add" || op == "sub" || (op == "mul" && version >= 6 && typechecker.PrimitiveBits(prim) <= 32) {
 		return mode
 	}
 	return ""
@@ -363,7 +366,7 @@ func synthesisPredicate(expr ast.Expression, state, data string, fields map[stri
 		}
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
-		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(name.Value) != "" {
+		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(name.Value, currentEvidenceVersion) != "" {
 			return valid(e.Arguments[0]) && valid(e.Arguments[1])
 		}
 		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value, currentEvidenceVersion)) && valid(e.Arguments[0])

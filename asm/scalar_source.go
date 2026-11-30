@@ -227,15 +227,16 @@ func (s scalarReader) expr(expr ast.Expression) (*term, error) {
 	return nil, fmt.Errorf("%w: %s", ErrScalarFragment, expr)
 }
 
-// Without overflow, adding a negative operand decreases a and subtracting
-// one increases it. At a wrap the order reverses, even at the 64-bit limits.
 func (s scalarReader) arithmetic(call *ast.InvocationExpression, target string, w int) (*term, error) {
 	id, ok := call.Function.(*ast.Identifier)
 	if !ok || call.CheckedBinding != ast.CallIntrinsic || s.legacyUnsigned || w <= 1 {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
 	}
 	prim, mode, op, ok := typechecker.ArithmeticParts(id.Value)
-	if !ok || prim != target || (op != "add" && op != "sub") || (mode != "saturating" && mode != "trapping") {
+	if !ok || prim != target || (mode != "saturating" && mode != "trapping") {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	if op != "add" && op != "sub" && !(op == "mul" && w <= 32) {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
 	}
 	var operands [2]*term
@@ -250,6 +251,11 @@ func (s scalarReader) arithmetic(call *ast.InvocationExpression, target string, 
 		operands[i] = x
 	}
 	a, b := operands[0], operands[1]
+	if op == "mul" {
+		return s.product(call, mode, a, b), nil
+	}
+	// Without overflow, adding a negative operand decreases a and
+	// subtracting one increases it. At a wrap the order reverses.
 	result := &term{kind: termBinary, op: op, width: w, left: a, right: b}
 	left, right := result, a
 	if op == "sub" {
@@ -276,6 +282,36 @@ func (s scalarReader) arithmetic(call *ast.InvocationExpression, target string, 
 	}
 	bound := &term{kind: termIte, width: w, cond: down, left: low, right: high}
 	return &term{kind: termIte, width: w, cond: overflow, left: bound, right: result}, nil
+}
+
+// The product is exact at double width. Compare it to the mathematical
+// bounds before projecting the low bits to the declared result width.
+func (s scalarReader) product(call *ast.InvocationExpression, mode string, a, b *term) *term {
+	w := a.width
+	wide := 2 * w
+	product := &term{kind: termBinary, op: "mul", width: wide,
+		left: s.extend(a, call.Arguments[0], wide), right: s.extend(b, call.Arguments[1], wide)}
+	low := &term{kind: termBinary, op: "and", width: w, left: product, right: constTerm(mask(w), w)}
+	limit := mask(w)
+	aboveOp := "hi"
+	var below *term
+	if signedScalar(s.typeName(call)) {
+		limit, aboveOp = mask(w-1), "gt"
+		below = &term{kind: termCmp, op: "lt", width: 1, left: product, right: constTerm(-(limit + 1), wide)}
+	}
+	above := &term{kind: termCmp, op: aboveOp, width: 1, left: product, right: constTerm(limit, wide)}
+	if mode == "trapping" {
+		s.trapIf(above)
+		if below != nil {
+			s.trapIf(below)
+		}
+		return low
+	}
+	result := &term{kind: termIte, width: w, cond: above, left: constTerm(limit, w), right: low}
+	if below != nil {
+		result = &term{kind: termIte, width: w, cond: below, left: constTerm(limit+1, w), right: result}
+	}
+	return result
 }
 
 func (s scalarReader) conversion(call *ast.InvocationExpression, target string, width int) (*term, error) {
@@ -408,7 +444,10 @@ func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 		return nil, err
 	}
 	width := max(a.width, b.width)
-	if op := map[string]string{"+": "add", "-": "sub", "&": "and", "|": "or", "^": "xor"}[e.Operator]; op != "" && min(a.width, b.width) > 1 && w == width {
+	if e.Operator == "*" && s.legacyUnsigned {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	if op := map[string]string{"+": "add", "-": "sub", "*": "mul", "&": "and", "|": "or", "^": "xor"}[e.Operator]; op != "" && min(a.width, b.width) > 1 && w == width {
 		// Unsigned child words already zero-extend in the term operation.
 		if signedScalar(s.typeName(e)) {
 			a, b = s.extend(a, e.Left, w), s.extend(b, e.Right, w)

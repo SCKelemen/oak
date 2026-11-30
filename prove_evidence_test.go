@@ -38,6 +38,13 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-overflow", "unguarded_increment", 1, "x=18446744073709551615 (arithmetic overflow in u64_trapping_add)"},
 		{"scalar-overflow", "decrement_min", 1, "x=-128 (arithmetic overflow in i8_trapping_sub)"},
 		{"scalar-overflow", "subtract_negative", 1, "x=127"},
+		{"scalar-product", "wide_double", 0, "checked scalar proof"},
+		{"scalar-product", "mixed_width", 0, "checked scalar proof"},
+		{"scalar-product", "wrapped_before_widen", 1, "x=64"},
+		{"scalar-product", "guarded_double", 0, "checked scalar proof"},
+		{"scalar-product", "negate_min", 1, "x=-128 (arithmetic overflow in i8_trapping_mul)"},
+		{"scalar-product", "saturate_min", 1, "x=-128"},
+		{"scalar-product", "unsigned_boundary", 1, "x=128 (arithmetic overflow in u8_trapping_mul)"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {

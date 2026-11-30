@@ -192,7 +192,7 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		}
 	case *ast.InvocationExpression:
 		id, ok := e.Function.(*ast.Identifier)
-		if ok && syntax.version >= 5 && len(e.Arguments) == 2 && scalarArithmeticMode(id.Value) != "" {
+		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(id.Value, syntax.version) != "" {
 			a, aOK := child(e.Arguments[0])
 			b, bOK := child(e.Arguments[1])
 			return id.Value + "(" + a + ", " + b + ")", aOK && bOK
@@ -213,8 +213,11 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		if syntax.version < 2 && (e.Operator == "<<" || e.Operator == ">>") {
 			return "", false
 		}
+		if e.Operator == "*" && syntax.version < 6 {
+			return "", false
+		}
 		switch e.Operator {
-		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "&", "|", "^", "<<", ">>":
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "&", "|", "^", "<<", ">>":
 			a, ok := child(e.Left)
 			b, bok := child(e.Right)
 			return "(" + a + " " + e.Operator + " " + b + ")", ok && bok

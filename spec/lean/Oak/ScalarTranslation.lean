@@ -117,6 +117,36 @@ theorem signedSubOverflow {w : Nat} (a b : BitVec w) :
     simp only [BitVec.slt, BitVec.msb_eq_toInt] at *
     grind
 
+/-- The widened unsigned product exceeds the largest destination value
+exactly when the mathematical product overflows. -/
+theorem unsignedProductAbove {w : Nat} (a b : BitVec w) :
+    ((BitVec.allOnes w).zeroExtend (w * 2)).ult
+      (a.zeroExtend (w * 2) * b.zeroExtend (w * 2)) = a.umulOverflow b := by
+  have h : w ≤ w * 2 := by omega
+  simp only [BitVec.ult_eq_decide, BitVec.umulOverflow, BitVec.zeroExtend_eq_setWidth,
+    BitVec.toNat_mul, BitVec.toNat_setWidth_of_le h, BitVec.toNat_allOnes,
+    Nat.mod_eq_of_lt (BitVec.toNat_mul_toNat_lt (x := a) (y := b)), decide_eq_decide]
+  have := Nat.two_pow_pos w
+  omega
+
+/-- Each signed bound selects the corresponding mathematical overflow. The
+in-range arm keeps exactly the low word of the product. -/
+theorem signedProductClamp {w : Nat} (a b : BitVec w) :
+    let p := a.signExtend (w * 2) * b.signExtend (w * 2)
+    (if p.slt ((BitVec.intMin w).signExtend (w * 2)) then BitVec.intMin w
+     else if ((BitVec.intMax w).signExtend (w * 2)).slt p then BitVec.intMax w
+     else p.truncate w) =
+    (if a.toInt * b.toInt < -2 ^ (w - 1) then BitVec.intMin w
+     else if 2 ^ (w - 1) ≤ a.toInt * b.toInt then BitVec.intMax w else a * b) := by
+  have h : w ≤ w * 2 := by omega
+  have low : (a.signExtend (w * 2) * b.signExtend (w * 2)).truncate w = a * b := by
+    calc
+      _ = (a.signExtend (w * 2)).truncate w * (b.signExtend (w * 2)).truncate w :=
+        BitVec.setWidth_mul _ _ h
+      _ = _ := by rw [truncate_signedExtension h, truncate_signedExtension h]
+  simp only [← BitVec.toInt_mul_toInt_lt_neg_two_pow_iff,
+    ← BitVec.two_pow_le_toInt_mul_toInt_iff, low]
+
 /-- A scalar theorem can trap, return false, or return true. -/
 def outcome (a : Assignment) (traps : List BoolTerm) (claim : BoolTerm) : Option Bool :=
   if traps.any (fun t => t.eval a) then none else some (claim.eval a)
