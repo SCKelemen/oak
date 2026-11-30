@@ -230,6 +230,7 @@ import Oak.TrapArms
 import Oak.StackArguments
 import Oak.Subslice
 import Oak.UnitBodies
+import Oak.SystemEffects
 import Oak.FrameIndex
 import Oak.SpanLocals
 import Oak.Shifts
@@ -396,6 +397,7 @@ import Oak.Rings
 import Oak.Sync
 import Oak.BinaryCodec
 import Oak.BddApplyReturn
+import Oak.BDDUnique
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence

@@ -11,12 +11,14 @@ import (
 // in a callee, the element at a data-dependent index the elements merged
 // under the index with the bounds check as a trap obligation. Before, each
 // theorem here was open with `an index into T (not a span parameter)`. A
-// table some statement writes is no constant and stays out.
+// table some statement writes is no constant and stays out, and so does
+// one past compiler.proofTableElements.
 func TestConstantTableLookups(t *testing.T) {
 	src := `
 T: [8]u32 = [8]u32{ 1, 2, 3, 4, 5, 6, 7, 8 }
 S: [4]i8 = [4]i8{ -1, 2, -3, 4 }
 M: [2]u32 = [2]u32{ 1, 2 }
+Z: [4097]u32
 
 pick: (i: u32, sh: u32): u32 = {
   assert(i < u32(8))
@@ -60,6 +62,10 @@ written_table: theorem (i: u32) {
   i >= u32(2) || M[i] >= u32(1)
 }
 
+past_bound: theorem (i: u32) {
+  i >= u32(4097) || Z[i] == u32(0)
+}
+
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -70,6 +76,8 @@ main: (): i32 = 0
 		"pick_total": Decided, "increasing": Decided, "successor": Decided, "signed_elements": Decided,
 		"pick_total_wrong": Refuted, "above_one": Refuted, "unguarded": Refuted,
 		"written_table": Open,
+		// Past compiler.proofTableElements a table is not read by value.
+		"past_bound": Open,
 	}
 	counterexamples := map[string]string{
 		"pick_total_wrong": "sh=32", "above_one": "i=0", "unguarded": "i=8",
@@ -87,6 +95,9 @@ main: (): i32 = 0
 		}
 		if r.Name == "written_table" && !strings.Contains(r.Detail, "an index into M") {
 			t.Errorf("written_table: %q, want the refusal to name the index into M", r.Detail)
+		}
+		if r.Name == "past_bound" && !strings.Contains(r.Detail, "an index into Z") {
+			t.Errorf("past_bound: %q, want the refusal to name the index into Z", r.Detail)
 		}
 	}
 }

@@ -264,6 +264,11 @@ func stepISA(instr Instruction, state *symbolicState) (handled bool, reason stri
 		if name == "prfm" || name == "dc" || name == "ic" || name == "tlbi" || name == "at" {
 			return true, name + " (a maintenance operation)", false
 		}
+		if systemEffectMnemonics[name] {
+			// wfi, wfe, sev: observable events, executed only as such
+			// (pathExecutor.systemEffect); never a silent no-op here.
+			return true, fmt.Sprintf("instruction %s", name), false
+		}
 		return true, "", true // hints have no value semantics
 	}
 	if isAtomic(name) || isExclusiveStore(name) {

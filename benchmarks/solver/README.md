@@ -689,6 +689,22 @@ OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
 
+## BDD unique-table fingerprints
+
+The Oak BDD interner puts a node's ID and the upper bits of its key hash in
+the same table word. On a collision it can reject a different fingerprint
+before reading the node's variable and two child edges. A matching fingerprint
+still requires checking all three fields. The table occupies the same number
+of words and probes the same slots in the same order.
+
+On an Apple M5 Max, 48 balanced pairs of complete source-to-verdict requests
+used 6.39% less CPU for subtype completeness and 6.01% less for subtype
+soundness. Selecting the interner itself for Oak's AArch64 emitter gave
+reductions of 5.71% and 4.21% across another 16 pairs per law. All pairs
+produced the exact verdict and certificate step count from the Go-cross-checked
+oracle. Three layout and extent laws ranged from 0.16% to 0.99% less CPU.
+[Build configurations, paired samples and probe counts](bdd-unique-fingerprint-arm64-2026-11-30.json)
+
 ## Signed literal state during propagation
 
 The Oak solver keeps one word per literal for its current assignment status.
@@ -805,6 +821,55 @@ entire updated arena in Lean.
 ```sh
 python3 benchmarks/solver/bdd_tick_projection.py /path/to/baseline-bdd.oak \
   prove/solver/bdd.oak --oak /path/to/oak
+```
+
+## Cancellation bitmap reads
+
+Each active solver poll now reads the host's cancellation flag into a one-byte
+local array. On a two-theorem worker stream with the first flag set, forcing
+every one-byte heap allocation to fail made the previous worker report both
+theorems. The updated worker made both reads and reported only the live second
+theorem. The source-compiled test checks all 256 flag bytes for a read error,
+EOF, a one-byte read and an unexpected return length. It also checks the
+descriptor, offset, poll cadence and latched state.
+
+On ARM64, both serialized subtype workers made 2,219 bitmap reads and removed
+2,219 allocations per request. Median CPU changed +0.35% for completeness and
+−1.13% for soundness across 16 paired runs. Both diagram workers exhausted
+their two-million-node budget. The separate complete source-to-verdict requests
+with cancellation disabled changed CPU by +0.17% and −0.86%. A stream of 32,768
+settled rows followed by one live row used 4.06% less CPU and retired 5.45%
+fewer instructions. After the upstream BDD apply and sum-lowering changes, ten
+additional pairs measured −0.43% and −3.92% CPU for the two active subtype
+workers and −4.01% for the settled-row stream. The baseline again skipped the read under allocation
+failure, and the candidate observed the set flag. [Inputs, fault controls and paired samples](cancellation-byte-arm64-2026-11-30.json).
+
+## BDD scheduling with cancellation disabled
+
+The prover accounts for each BDD transition against its quantum. When external
+cancellation is disabled and the flag is clear, the cancellation hook leaves
+the counter and the solver state untouched. The scheduler now executes the
+quantum check directly on that path. An enabled poll or a previously set
+cancellation flag follows the existing order of arena updates and polling.
+
+| Whole request on Apple M5 Max | Subtype completeness CPU | Subtype soundness CPU |
+| --- | ---: | ---: |
+| Mixed ARM64 solver, 32 pairs | −6.41% | −5.67% |
+| All-hosted solver, 24 pairs | −4.68% | −5.71% |
+
+Each timed request starts from Oak source and returns the cross-checked verdict
+and certificate statistics. The three layout and extent controls changed by
+−0.96% to +0.49% CPU. [Build identities and paired timings](bdd-disabled-cancellation-arm64-2026-11-30.json).
+
+Formal CI extracts the Oak workers and proves equality of the returned Boolean
+and entire arena for every schedule, fuel value, and admissible poll result.
+It also proves that a disabled hook preserves the tick counter and never calls
+the external poll. To check the active path's exact poll and write order
+against the previous source, run this with Lean on the path.
+
+```sh
+python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver \
+  --baseline /path/to/previous/bdd.oak --oak /path/to/oak
 ```
 
 ## Combined subtype proof performance

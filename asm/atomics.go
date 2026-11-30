@@ -123,6 +123,13 @@ func (lo *oakLowering) atomicValue(place atomicPlace) *term {
 // operands left it.
 func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.InvocationExpression, width int) (*term, string, bool) {
 	if spec.Kind == semir.AtomicBuiltinFence {
+		// A fence has no value and no store. Among the top-level
+		// statements of the verified body it is a system effect
+		// (lowerSystemEffect, which never reaches here); anywhere else it
+		// is passed over as before, and the lowering says so: a machine
+		// body that performs the barrier itself is then not compared
+		// against an event list that lacks it (verifySystemEffects).
+		lo.sysSkipped = true
 		return nil, "", true
 	}
 	if len(call.Arguments) != int(spec.Arity) {
