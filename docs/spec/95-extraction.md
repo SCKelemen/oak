@@ -1353,8 +1353,10 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…CuckooRemoveLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
-  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`,
+  `…QuotientCanonical.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1370,7 +1372,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
   re-check; `fuse8_build_sound` likewise for binary fuse, with
   `fuse_index_bounds` placing a key's three cells in three consecutive
-  segments) and that every failed call returns its storage unchanged. The
+  segments) and that every failed call returns its storage unchanged. A
+  cuckoo removal that returns answers `.Ok true` exactly when the key is
+  found by `cuckoo_contains` (`cuckoo_remove_ok_iff`,
+  `cuckoo_remove_stored`); that it returns is proved for an absent key
+  and for an empty stash, not through the kick loop. The
   quotient filter has bounds, failure frames, the empty-slot path and
   kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
   states its structural invariant and the abstraction to a multiset of
@@ -1391,7 +1397,21 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  `qfRun`). `…QuotientCanonical.lean` proves the layout canonical: two
+  states satisfying the invariant with the same multiset agree on the
+  slot cells and the two count cells (`qfRep_canonical`; with
+  `qfRep_unique`, `qfRep_storage_iff`: those cells and the multiset
+  determine each other; later cells are unconstrained, `qfRep_congr`).
+  Over the extracted insert and delete this gives history independence
+  (`qfRun_reset_history_independent`: two successful histories from a
+  reset filter leave the same cells exactly when every fingerprint has
+  the same net count in both; with storage of exactly `slots + 2` cells
+  the arrays are equal, `qfRun_reset_history_independent_exact`), order
+  independence (`qfRun_perm`,
+  `qfAddAll_perm`), and that an insert followed by a delete of the same
+  key, or the reverse, restores the cells
+  (`quotient_add_remove_restores`, `quotient_remove_add_restores`).
+  `…SizingLaws.lean` covers the sizing helpers for every `u32`
   input: each result equals its formula over the natural numbers, so no
   intermediate value wraps; a returned configuration is one the insert
   and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,

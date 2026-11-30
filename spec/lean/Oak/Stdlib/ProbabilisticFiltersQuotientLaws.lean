@@ -97,15 +97,19 @@ and `qfAdequate storage cfg`, the negation of the extracted guard
   `ProbabilisticFiltersQuotientRemove.lean` (`qfRun_contains`,
   `qfRun_reset_contains`, and `qfRun_reset_balanced`: removing as many
   fingerprints as were added restores the all-zero slots). The canonical
-  layout claim as an equation between storages for a non-empty multiset is
-  not proved beyond the fixed vectors of section 5.
+  layout claim as an equation between storages is in
+  `ProbabilisticFiltersQuotientCanonical.lean` (`qfRep_canonical`: two
+  states satisfying the invariant with the same multiset agree on the slot
+  cells and the count cells; history and order independence follow).
 * The general case of `quotient_shift_out` and `quotient_remove`
   (including that their loops return for fuel `2 * slots + 2` on a state
   satisfying the invariant) is in
   `ProbabilisticFiltersQuotientRemove.lean`; the slow path of
   `quotient_add` and `quotient_shift_in` are in
   `ProbabilisticFiltersQuotientInvariant.lean`.
-* `quotient_sized` and the false-positive rate are not treated.
+* `quotient_sized` is in `ProbabilisticFiltersSizingLaws.lean`
+  (`quotient_sized_spec`, `quotient_sized_ok_iff`,
+  `quotient_sized_no_full`). The false-positive rate is not treated.
 -/
 
 namespace Oak.Stdlib.ProbabilisticFilters

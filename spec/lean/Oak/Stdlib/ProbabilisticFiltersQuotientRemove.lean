@@ -94,7 +94,10 @@ and remainder are one fingerprint, and removing either removes a copy.
 
 * The canonical-layout claim as an equation between storages for a
   non-empty multiset (two histories with the same multiset leave identical
-  slots), `quotient_sized`, and the false-positive rate.
+  slots) is in `ProbabilisticFiltersQuotientCanonical.lean`
+  (`qfRep_canonical`, `qfRun_reset_history_independent`), and
+  `quotient_sized` in `ProbabilisticFiltersSizingLaws.lean`. The
+  false-positive rate is not treated.
 * That a history succeeds: `qfRun` assumes every call answered `.Ok true`
   (an addition does when the stored count is below `slots - 1`, a removal
   when the fingerprint is present; `quotient_add_correct`,

@@ -227,6 +227,11 @@ type Declarations struct {
 	// callee, is the array of its element values, so a lookup into a
 	// top-level table is decided rather than refused.
 	Tables map[string]ConstantTable
+	// LiteralConstants names the constants whose initializer is a literal
+	// (an integer, a negated integer, true or false): the constants the
+	// serializer written in Oak reads (prove/solver/syntax.oak
+	// sr_constant), and so the only ones its Go twin, ExportSyntax, reads.
+	LiteralConstants map[string]bool
 }
 
 // ConstantTable is a top-level array of fixed-width integers that no
