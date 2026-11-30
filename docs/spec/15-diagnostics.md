@@ -292,7 +292,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |
 | `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
-| `OAK-R0305` | `reserved` | Taken by pull request #1084 (`sam/c-compiler-leaks`): a record that the C lane cannot lay out. | `40-records.md` |
+| `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
