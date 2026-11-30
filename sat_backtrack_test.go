@@ -42,9 +42,21 @@ main: (): i32 {
   sat_set(l, span(&m), ST_LEVEL, u32(3))
   sat_set(l, span(&m), ST_HEAP_LEN, u32(2))
 
+  // Populate the signed lookup independently from the represented assignment.
+  lit: u32 = 0
+  while lit < u32(8) {
+    assignment: u32 = m[l.assign_at + lit / u32(2)]
+    m[l.literal_state_at + lit] = assignment == u32(1) + lit % u32(2) ? u32(1) | u32(2)
+    lit = lit + u32(1)
+  }
+
   expected: [256]u32 = m
   expected[l.assign_at + u32(2)] = u32(0)
   expected[l.assign_at + u32(3)] = u32(0)
+  expected[l.literal_state_at + u32(4)] = u32(0)
+  expected[l.literal_state_at + u32(5)] = u32(0)
+  expected[l.literal_state_at + u32(6)] = u32(0)
+  expected[l.literal_state_at + u32(7)] = u32(0)
   expected[l.reason_at + u32(2)] = SAT_NONE
   expected[l.phase_at + u32(2)] = u32(0)
   expected[l.phase_at + u32(3)] = u32(1)

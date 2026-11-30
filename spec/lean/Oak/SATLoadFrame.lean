@@ -93,8 +93,10 @@ theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.siz
     change (l.watch_block_at+n).toNat = _ at ad
     rw [ad,oppositeEq n live]
     exact (same .blockers _ (by simp [preserved]) hv).trans (by simpa only [cached,ad] using old.cache n live)
+  have signed := signed_frame s.layout s.world.signed (fun i => same .assign i (by simp [preserved]))
+    (fun i => same .signed i (by simp [preserved]))
   refine ⟨⟨s.world.layout.of_size size,size.symm ▸ s.world.storage,coherent,
-    ⟨hdr.transport old.db,bound,fun c hc i hi => codes _ (bound c hc i hi)⟩,forest,cache,?_⟩,
+    ⟨⟨hdr.transport old.db,bound,fun c hc i hi => codes _ (bound c hc i hi)⟩,forest,cache,?_⟩,signed⟩,
     s.layout.of_size size,?_,?_,codes,reset,
     (same .state 4 (by simp [preserved]) (by simp [cap])).trans s.qhead,s.ordered.headers hdr⟩
   · intro c hc wide
@@ -134,16 +136,19 @@ theorem LoaderState.enqueue {l m out w c fuel} (s : LoaderState l m)
   have e := of_run room run
   have hdr := (ActiveDB.enqueue_frame s.world.layout s.world.installed.db room run).1
   have same (r : Region) (i : Nat) (hi : i < cap l r)
-      (safe : r≠.assign ∧ r≠.level ∧ r≠.reason ∧ r≠.trail ∧ (r=.state → i≠3)) :
+      (safe : r≠.assign ∧ r≠.level ∧ r≠.reason ∧ r≠.trail ∧ (r=.state → i≠3) ∧ r≠.signed) :
       get l out r i = get l m r i := by
     have neq (t : Region) (j : Nat) (ne : r≠t) (hj : j<cap l t) :=
       s.layout.apart r t i j ne hi hj
     have counter : addr l r i≠countSlot l := by
       by_cases eq : r=.state
-      · subst r; change l.state_at.toNat+i≠l.state_at.toNat+3; have := safe.2.2.2.2 rfl; omega
+      · subst r; change l.state_at.toNat+i≠l.state_at.toNat+3; have := safe.2.2.2.2.1 rfl; omega
       · exact neq .state 3 eq (by simp [cap])
+    have poles := signed_poles valid
     have unchanged := e.frame _ (neq .assign _ safe.1 valid) (neq .level _ safe.2.1 valid)
       (neq .reason _ safe.2.2.1 valid) (neq .trail _ safe.2.2.2.1 room.trailRoom) counter
+      (neq .signed _ safe.2.2.2.2.2 poles.1)
+      (neq .signed _ safe.2.2.2.2.2 poles.2)
     simp only [get,Array.getD_eq_getD_getElem?,unchanged]
   have u : used l out = used l m := same .state 1 (by simp [cap]) (by simp)
   refine ⟨s.world.enqueue room free (fun _ => live) run,s.layout.of_size e.size,?_,u ▸ s.usedBound,?_,?_,

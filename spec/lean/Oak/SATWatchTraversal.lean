@@ -140,7 +140,7 @@ private theorem checked_walk {l s circ f pre todo count hits fuel}
         (forest.membership _ vf _).mp (bucket ▸ mem)
       obtain ⟨active,key⟩ := entry n (by simp)
       obtain ⟨phys,valid,wide,policy⟩ := WatchReachability.node (circ := circ) world.layout world.installed.db
-        world.installed.bounded world.installed.codes world.installed.cursors world.installed.cache active key
+        world.installed.bounded world.installed.codes world.installed.cursors world.installed.cache world.signed active key
       have links := ((chain_append _ _ _ _ _).mp position.chain.2).2
       have live := links.2.1
       have saved : w.next = tail.headD SAT_NONE := by
@@ -179,7 +179,7 @@ private theorem checked_walk {l s circ f pre todo count hits fuel}
             simpa [apart,after] using keep
           have frame := extends_move atN world.layout world.installed.db world.storage world.trail row scan'
           have oldHits := hits_move atN world.layout world.installed.db world.installed.bounded world.installed.cache
-            active (key.trans position.trigger) scan'
+            active (key.trans position.trigger) scan' (world.move atN row scan').signed
           have pos := position.changed frame repped (fun q hq => oldHits q (entry q (by simp [hq])).1 (position.prior q hq))
           rw [moved_tail live (w:=w) rfl yes scan,saved]
           exact Checked.advance (ih (count:=count+1) (hits:=hits) (world.step one) pos) (fun later => later.prepend one frame)
@@ -197,7 +197,7 @@ private theorem checked_walk {l s circ f pre todo count hits fuel}
               have physical := updated.physical f vf
               simpa only [bucket,List.append_assoc,List.singleton_append] using physical
             obtain ⟨current,older⟩ := hits_enqueue (circ:=circ) world.layout world.installed.db world.installed.bounded
-              world.installed.cache ready fresh active (show cached l s.mem n = w.other from rfl) enq
+              world.installed.cache world.signed ready fresh active (show cached l s.mem n = w.other from rfl) enq
             have frame := Queue.Extends.enqueued ready writes
             have pos := position.changed frame repped (by
               intro q hq; rcases List.mem_append.mp hq with h | single

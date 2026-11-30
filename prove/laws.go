@@ -57,6 +57,9 @@ func lawOperandDecidable(typ ast.Expression, records map[string]*ast.RecordLiter
 	if !isIdent {
 		return false
 	}
+	if decidableFieldTypes[name.Value] {
+		return true
+	}
 	record, isRecord := records[name.Value]
 	if !isRecord || len(record.FieldOrder) == 0 {
 		return false

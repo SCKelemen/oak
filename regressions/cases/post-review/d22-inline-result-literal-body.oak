@@ -1,0 +1,40 @@
+// A literal body has the type its function declares, wherever the call
+// stands: `one()` is a u64, so `x + 4294967295` is 4294967296, and
+// `sum()` is a u8, where 200 + 100 wraps to 44, also in a u64 binding and
+// as the result of a u64 function. The program exits 7. Found after the
+// review: the source inliner put the literal where the call stood, where it
+// took the type of its new place. `x := one()` declared an int and the
+// program was refused (`literal 4294967295 does not fit in type int`);
+// `k: u64 = sum()` and `wider()` held 300 with no diagnostic.
+// finding: library-language-requests-2026-11 D22
+// roadmap: A3, A4
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided folded_in_the_declared_width
+one: (): u64 = 1
+
+sum: (): u8 = 200 + 100
+
+wider: (): u64 = sum()
+
+picked: (first: Bool): u64 {
+  first ?
+    | true => sum()
+    | false => 0
+}
+
+total: (first: Bool): u64 {
+  x := one()
+  k: u64 = sum()
+  assigned: u64 = 0
+  assigned = sum()
+  x + 4294967295 + k + assigned + wider() + picked(first)
+}
+
+folded_in_the_declared_width: theorem (first: Bool) {
+  total(first) == (first ? u64(4294967472) | u64(4294967428))
+}
+
+main: (): i32 = total(true) == 4294967472 ? 7 | 1

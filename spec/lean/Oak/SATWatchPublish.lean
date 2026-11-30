@@ -58,8 +58,20 @@ theorem publish {l s} (world : World l s.mem) : Published l s := by
   have oppositeWord (q : UInt32) (active : Watched l s.mem q) : opposite l out q = opposite l s.mem q := by
     apply literalWord _ active.1
     rw [otherIndex]; have := active.2; omega
+  have signed : SignedLookup.Coherent l out := by
+    intro lit valid
+    have gap := world.layout.signedRemap
+    have st := world.layout.state
+    have top := l.state_at.toNat_lt
+    have a := SignedLookup.address valid (by omega)
+    have x : lit.toNat < 2*l.vars.toNat := by unfold SATEnqueue.varIndex at valid; omega
+    have assign := world.storage.assignLevel; have level := world.storage.levelReason
+    have reason := world.storage.reasonTrail; have trail := world.storage.trailState
+    change out.getD (l.literal_state_at+lit).toNat 0 = SignedLookup.encode (out.getD (l.assign_at.toNat+SATEnqueue.varIndex lit) 0) lit
+    rw [a,low _ (by unfold SATEnqueue.signedSlot;omega),low _ (by omega)]
+    simpa only [SignedLookup.read,a] using world.signed lit valid
   have full : World l out := by
-    refine ⟨world.layout.of_size size,size ▸ world.storage,world.trail.published world.layout world.storage,?_⟩
+    refine ⟨world.layout.of_size size,size ▸ world.storage,world.trail.published world.layout world.storage,?_,signed⟩
     refine ⟨⟨hdr.transport world.installed.db,?_,?_⟩,?_,?_,?_⟩
     · intro c hc i hi
       rw [hdr.count_eq] at hc; rw [hdr.widths _ hc] at hi
