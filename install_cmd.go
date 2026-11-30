@@ -11,6 +11,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/envcmd"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/target"
 )
 
@@ -45,6 +46,12 @@ func newInstallCommand() *clix.Command {
 // installPackage builds the package's executable into $OAKBIN (default
 // $HOME/.oak/bin), named after the package (executableName).
 func installPackage(stdout, stderr io.Writer, o installOptions, dir string) int {
+	if pkgargs.IsPattern(dir) {
+		// One program, one name in $OAKBIN (docs/spec/115-tooling.md
+		// section 1, "Package patterns").
+		fmt.Fprintf(stderr, "oak install: %s is a package pattern, and oak install installs one program: name its package directory\n", dir)
+		return 2
+	}
 	if err := applyOptLevel(o.opt); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

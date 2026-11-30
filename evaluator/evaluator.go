@@ -482,6 +482,12 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 	// quantifier binder whose spelling is also the name of a type.
 	if value, found := lookupCached(node, env); found {
 		observeGlobal(env, node.Value, value, false, node.Token)
+		if nans := env.NaNs(); nans != nil && env.DerivedGlobal(node.Value) {
+			// The global's value was computed from which NaN an
+			// operation yielded: reading it observes that NaN, in the
+			// reader's record (object.Environment.MarkDerivedGlobal).
+			nans.Observe()
+		}
 		return value
 	}
 	if !notTypeCached(node, env) {
