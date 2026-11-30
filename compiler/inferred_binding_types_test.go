@@ -357,40 +357,54 @@ bump: (): () {
 	executable := func(source string) Compilation {
 		return New().WithSource("probe.oak", source).WithEntryReachable()
 	}
+	linux := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
 	for _, tc := range []struct {
-		name  string
-		comp  Compilation
-		phase string
+		name string
+		comp Compilation
+		// linked: the build is an executable the Oak assembler links, whose
+		// start code calls main; every other build is asked for its C.
+		linked bool
+		phase  string
 		// refused is the code and the start of each diagnostic, in order.
 		refused [][2]string
 	}{
-		{"an executable", executable("main: ()\n"), "entry",
+		{"an executable", executable("main: ()\n"), false, "entry",
+			[][2]string{{CodeEntryPointMissing, "probe.oak:1:1: an executable starts at a function named main, and main is a variable here"}}},
+		{"an executable the Oak assembler links", New().WithSource("probe.oak", "main: ()\n").WithTarget(linux), true, "entry",
 			[][2]string{{CodeEntryPointMissing, "probe.oak:1:1: an executable starts at a function named main, and main is a variable here"}}},
 		// A call the optimizer may inline has the program checked ahead of
 		// the ordinary type check (compiler/inline_validation.go).
-		{"an executable with a helper to inline", executable("inc: (n: i32): i32 = n + 1\nuse: (): i32 = inc(41)\nmain: ()\n"), "entry",
+		{"an executable with a helper to inline", executable("inc: (n: i32): i32 = n + 1\nuse: (): i32 = inc(41)\nmain: ()\n"), false, "entry",
 			[][2]string{{CodeEntryPointMissing, "probe.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
-		{"an executable with another unit binding", executable(bump + "use: (): i32 {\n  x := bump()\n  calls\n}\n\nmain: ()\n"), "values",
+		{"an executable with another unit binding", executable(bump + "use: (): i32 {\n  x := bump()\n  calls\n}\n\nmain: ()\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
-		{"an executable with another unit global", executable("g: ()\nmain: ()\n"), "values",
+		{"an executable with another unit global", executable("g: ()\nmain: ()\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
-		{"an executable that starts at a named function", executable("start: (): i32 = 0\nmain: ()\n").WithEntryFunction("start"), "values",
+		{"an executable that starts at a named function", executable("start: (): i32 = 0\nmain: ()\n").WithEntryFunction("start"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "2:1: variable main: no compiled lane stores a binding of type ()"}}},
-		{"emitted C", New().WithSource("probe.oak", "main: ()\n"), "values",
+		{"emitted C", New().WithSource("probe.oak", "main: ()\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable main: no compiled lane stores a binding of type ()"}}},
-		{"an object", New().WithSource("probe.oak", "main: ()\n").WithEntryWrapper(), "values",
+		{"an object", New().WithSource("probe.oak", "main: ()\n").WithEntryWrapper(), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable main: no compiled lane stores a binding of type ()"}}},
-		{"a library", New().WithSource("shape.oak", "g: ()\ntwice: (x: u32): u32 = x + x\n"), "values",
+		{"a library", New().WithSource("shape.oak", "g: ()\ntwice: (x: u32): u32 = x + x\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
-		{"a library built as an executable", executable("g: ()\ntwice: (x: u32): u32 = x + x\n"), "values",
+		{"a library built as an executable", executable("g: ()\ntwice: (x: u32): u32 = x + x\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
-		{"an executable with a unit local", executable(bump + "main: (): i32 {\n  x := bump()\n  calls\n}\n"), "values",
+		{"an executable with a unit local", executable(bump + "main: (): i32 {\n  x := bump()\n  calls\n}\n"), false, "values",
 			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			generated, err := tc.comp.EmitC().Get()
-			if generated != "" {
-				t.Fatalf("the C backend ran:\n%s", generated)
+			var err error
+			if tc.linked {
+				var image []byte
+				if image, err = tc.comp.EmitExecutable().Get(); len(image) != 0 {
+					t.Fatal("an executable was linked")
+				}
+			} else {
+				var generated string
+				if generated, err = tc.comp.EmitC().Get(); generated != "" {
+					t.Fatalf("the C backend ran:\n%s", generated)
+				}
 			}
 			var rejected *DiagnosticError
 			if !errors.As(err, &rejected) || rejected.Phase != tc.phase || len(rejected.Diagnostics) != len(tc.refused) {
