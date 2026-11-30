@@ -29,6 +29,13 @@ import (
 // the machine may be busy and the wait says nothing about the command.
 // Waiting for a child to be gone after the signal is given one second,
 // which is the promise under test.
+//
+// What a signal or a limit has to find running is held there by something
+// that does not finish by itself, never by work that merely takes long: a
+// program that reads input nobody sends, a FIFO nobody reads, a C compiler
+// or a solver that is a script asleep. Work that is slow today is fast
+// after the next change to the compiler or the prover, and the command
+// has then ended before the signal comes.
 
 // waitingProgram prints "ready" and then reads standard input to its end,
 // which the test never sends: a program that runs until something stops it
@@ -61,13 +68,17 @@ const trappingProgram = `main: (): i32 {
 }
 `
 
-// hardTheorems keeps the solver busy for far longer than a test runs:
-// each theorem nests three quantifiers over a byte under a 32-bit
-// parameter, which no rung decides quickly, and a solver process works
-// through all of them.
-const hardTheorems = `sum: theorem (y: u32) { forall (a: u8) { forall (c: u8) { exists (b: u8) { (u32(a) + u32(b) + u32(c)) & u32(255) == (y & u32(255)) } } } }
+// solverTheorems are theorems that `oak prove` hands to its solver. The
+// first three quantify over bytes under a 32-bit parameter, a domain the
+// ladder does not enumerate, and no normal form decides them; the fourth
+// has a domain small enough for the solver's own exhaustive rung, which the
+// ladder leaves to the solver whatever the claim is. None of them has to
+// be hard: the solver of these tests is a stand-in that never answers
+// (silentSolver).
+const solverTheorems = `sum: theorem (y: u32) { forall (a: u8) { forall (c: u8) { exists (b: u8) { (u32(a) + u32(b) + u32(c)) & u32(255) == (y & u32(255)) } } } }
 difference: theorem (y: u32) { forall (a: u8) { forall (c: u8) { exists (b: u8) { (u32(a) - u32(b) + u32(c)) & u32(255) == (y & u32(255)) } } } }
 mixed: theorem (y: u32) { forall (a: u8) { forall (c: u8) { exists (b: u8) { ((u32(a) ^ u32(b)) + u32(c)) & u32(255) == (y & u32(255)) } } } }
+small: theorem (a: u8) { (a ^ a) == u8(0) }
 `
 
 const (
@@ -279,14 +290,14 @@ func (p *oakProcess) awaitChild(what string, match func(command string) bool) in
 	}
 }
 
-// signal sends sig to the command alone and returns when.
+// signal sends sig to the command alone and returns the time at which it
+// had been sent.
 func (p *oakProcess) signal(sig syscall.Signal) time.Time {
 	p.t.Helper()
-	sent := time.Now()
 	if err := syscall.Kill(p.cmd.Process.Pid, sig); err != nil {
 		p.t.Fatal(err)
 	}
-	return sent
+	return time.Now()
 }
 
 // status waits for the command to end and returns its exit status, or -1
@@ -305,22 +316,31 @@ func (p *oakProcess) status() int {
 // nothingLeft checks that no process found below the command still runs,
 // the watchdog included, and that its temporary directory holds what it
 // held before. The watchdog leaves when it reads the end of its pipe, which
-// a watchdog that was still starting does only once it has started.
+// a watchdog that was still starting does only once it has started. How
+// long a process takes to start is the machine's affair, so a watchdog
+// gets as long as anything that starts; whatever else the command left
+// gets half a minute.
 func (p *oakProcess) nothingLeft() {
 	p.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	began, limit := time.Now(), 30*time.Second
 	for {
+		var pids []int
 		var running []string
 		for pid, command := range p.seen {
 			if processAlive(pid) {
+				pids = append(pids, pid)
 				running = append(running, fmt.Sprintf("%d %s", pid, command))
 			}
 		}
 		if len(running) == 0 {
 			break
 		}
-		if time.Now().After(deadline) {
-			p.t.Errorf("still running after the command ended:\n%s", strings.Join(running, "\n"))
+		if time.Since(began) > limit {
+			if limit < startLimit && onlyWatchdogs(pids) {
+				limit = startLimit
+				continue
+			}
+			p.t.Errorf("still running %s after the command ended:\n%s", limit, strings.Join(running, "\n"))
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -328,6 +348,19 @@ func (p *oakProcess) nothingLeft() {
 	if left := p.leftBehind(); len(left) != 0 {
 		p.t.Errorf("left in the temporary directory: %v", left)
 	}
+}
+
+// onlyWatchdogs reports whether each of the processes that still runs is a
+// watchdog, by the command line it has now: the one it was found with may
+// be that of the command it was forked from.
+func onlyWatchdogs(pids []int) bool {
+	for _, pid := range pids {
+		// ps fails for a process that is gone.
+		if out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output(); err == nil && !isWatchdog(string(out)) {
+			return false
+		}
+	}
+	return true
 }
 
 // processAlive reports whether a process is running. A zombie is not: it
@@ -350,10 +383,14 @@ func processAlive(pid int) bool {
 }
 
 // endedWithin fails the test unless every process has ended within the
-// limit, counted from since.
+// limit, counted from since. It fails for a process it found running later
+// than that and for nothing else: the clock is read before the processes
+// are looked at, so the time for which the test itself was kept from
+// running, on a busy machine, is not counted against them.
 func endedWithin(t *testing.T, since time.Time, limit time.Duration, pids ...int) {
 	t.Helper()
 	for {
+		looked := time.Now()
 		running := 0
 		for _, pid := range pids {
 			if processAlive(pid) {
@@ -364,8 +401,8 @@ func endedWithin(t *testing.T, since time.Time, limit time.Duration, pids ...int
 			t.Logf("%d child processes ended %s after the signal", len(pids), time.Since(since).Round(time.Millisecond))
 			return
 		}
-		if time.Since(since) > limit {
-			t.Fatalf("%d of %d child processes still run %s after the signal", running, len(pids), limit)
+		if after := looked.Sub(since); after > limit {
+			t.Fatalf("%d of %d child processes still run %s after the signal; the limit is %s", running, len(pids), after.Round(time.Millisecond), limit)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -453,101 +490,256 @@ func TestBuildEndsTheCompilerOnASignal(t *testing.T) {
 	}
 }
 
-// solverCacheIn makes the compiled solver of this binary available under
-// tmp, the temporary directory of a command about to run, so that the
-// command neither compiles the solver again nor shares its temporary
-// directory with anything else. The solver's directory is linked, not
-// copied; where the solver is kept outside the temporary directory the
-// link is simply unused.
-func solverCacheIn(t *testing.T, tmp string) {
+// silentSolverStarted names, in the environment of a command, the
+// directory in which the stand-in solver leaves a file when it starts.
+// Nothing but the stand-in reads it: a script that this file writes.
+const silentSolverStarted = "OAK_TEST_SOLVER_STAND_IN_STARTED"
+
+// silentSolverAsleep is the command line of a stand-in solver once it has
+// started: it sleeps for longer than any limit these tests set, and not
+// forever, so that a test that fails cannot leave one behind for good.
+const silentSolverAsleep = "sleep 600"
+
+// A silentSolver is a solver for `oak prove` that never answers.
+//
+// The tests of a proof under a signal and under --timeout need a solver
+// that is still at work when the signal or the limit comes. No theorem
+// keeps the real one at work: every rung of the prover has a budget, and a
+// theorem that exhausts them all is open within a second or two. So the
+// commands of these tests get another solver, through what a command
+// reads anyway. A command builds its solver with the C compiler that
+// OAK_CC names and keeps it in the proof cache that OAKPROOFCACHE names
+// (oakSolverBinary). Here the C compiler is a script whose output,
+// whatever it is given to compile, is the stand-in, and the proof cache is
+// the test's own. A command compiles the solver's Oak sources, gets the
+// stand-in for an executable, publishes it under the key of its solver,
+// and from then on starts it, signals it and collects it as it does a
+// solver, in the solver's place in its process tree. Nothing in the
+// command knows of the stand-in.
+//
+// The stand-in leaves a file named by its process id in the directory that
+// silentSolverStarted names and then becomes a sleep, which reads nothing
+// and writes nothing. The file is how a test knows that the command has
+// reached its solver, and which processes the solver is.
+type silentSolver struct {
+	// env makes a command build, keep and run the stand-in.
+	env []string
+	// laws is the law file the proofs are of.
+	laws string
+}
+
+// newSilentSolver writes the stand-in's compiler and the law file for the
+// commands of one test, and has a first command build the stand-in. That
+// takes as long as the solver's Oak sources take to compile, which is the
+// machine's affair; the commands after it find the stand-in in the cache,
+// and get to it at once.
+func newSilentSolver(t *testing.T) *silentSolver {
 	t.Helper()
-	solver, err := oakSolverBinary()
+	dir := t.TempDir()
+	solver := fmt.Sprintf("#!/bin/sh\n[ -n \"$%[1]s\" ] && : > \"$%[1]s/$$\"\nexec %[2]s\n", silentSolverStarted, silentSolverAsleep)
+	compiler := filepath.Join(dir, "cc")
+	script := "#!/bin/sh\n# A C compiler whose output is a solver that never answers\n# (child_signals_cli_test.go).\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=$2; fi\n  shift\ndone\ncat > \"$out\" <<'SOLVER'\n" + solver + "SOLVER\nchmod 700 \"$out\"\n"
+	if err := os.WriteFile(compiler, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(dir, "proofs")
+	if err := os.Mkdir(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	laws := filepath.Join(dir, "laws.oak")
+	if err := os.WriteFile(laws, []byte(solverTheorems), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &silentSolver{env: []string{"OAK_CC=" + compiler, "OAKPROOFCACHE=" + cache, "OAK_SOLVER_CACHE="}, laws: laws}
+	// --solver self asks for the solver whatever the theorems are.
+	first := s.prove(t, "--solver", "self")
+	first.awaitSolver()
+	first.signal(syscall.SIGTERM)
+	first.status()
+	if kept, err := os.ReadDir(cache); err != nil || len(kept) == 0 {
+		t.Fatalf("the command that built the stand-in solver kept nothing in the proof cache %s for the commands after it (%v)", cache, err)
+	}
+	return s
+}
+
+// A silentProof is `oak prove` running on the law file with the stand-in
+// for its solver.
+type silentProof struct {
+	*oakProcess
+	// started is the directory in which this command's stand-ins leave
+	// their files.
+	started string
+}
+
+// prove runs `oak prove`, with args before the law file.
+func (s *silentSolver) prove(t *testing.T, args ...string) *silentProof {
+	t.Helper()
+	started := t.TempDir()
+	env := append([]string{silentSolverStarted + "=" + started}, s.env...)
+	command := startOak(t, t.TempDir(), env, append(append([]string{"prove"}, args...), s.laws)...)
+	return &silentProof{oakProcess: command, started: started}
+}
+
+// solvers lists the stand-in processes this command has started, and
+// remembers them for the cleanup and for the check that nothing is left.
+func (p *silentProof) solvers() []int {
+	p.t.Helper()
+	entries, err := os.ReadDir(p.started)
 	if err != nil {
-		t.Fatal(err)
+		p.t.Fatal(err)
 	}
-	dir := filepath.Dir(solver)
-	if err := os.Symlink(dir, filepath.Join(tmp, filepath.Base(dir))); err != nil {
-		t.Fatal(err)
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			p.t.Fatalf("the stand-in solver left a file named %q, not a process id", entry.Name())
+		}
+		pids = append(pids, pid)
+		p.seen[pid] = "the stand-in solver"
 	}
+	return pids
 }
 
-func isSolver(command string) bool {
-	return strings.HasPrefix(filepath.Base(strings.Fields(command + " -")[0]), "solver-")
-}
-
-// startHardProof runs `oak prove`, with args before the file, on theorems
-// the solver cannot finish.
-func startHardProof(t *testing.T, args ...string) *oakProcess {
-	t.Helper()
-	file := filepath.Join(t.TempDir(), "hard.oak")
-	if err := os.WriteFile(file, []byte(hardTheorems), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	tmp := t.TempDir()
-	solverCacheIn(t, tmp)
-	return startOak(t, tmp, nil, append(append([]string{"prove"}, args...), file)...)
-}
-
-// One SIGTERM or SIGINT to `oak prove` ends it with the signal's status,
-// and no solver process and no scratch file remains (review report
-// prover-performance, finding 4).
-func TestProveEndsTheSolverOnASignal(t *testing.T) {
-	for _, c := range interruptions {
-		t.Run(c.sig.String(), func(t *testing.T) {
-			command := startHardProof(t)
-			command.awaitChild("the solver", isSolver)
-			var solvers []int
-			for pid, command := range command.descendants() {
-				if isSolver(command) {
-					solvers = append(solvers, pid)
+// awaitSolver waits until the command runs its solver, and returns the
+// solver's processes: those that have left their file, once the process
+// table shows each of them below the command, where the command's solver
+// runs, and asleep. A stand-in that is still starting is not one to time a
+// signal against: how long a process takes to start is the machine's
+// affair, and nothing ends it before it has started.
+func (p *silentProof) awaitSolver() []int {
+	p.t.Helper()
+	deadline := time.Now().Add(startLimit)
+	for {
+		started, asleep := p.solvers(), 0
+		if len(started) != 0 {
+			below := p.descendants()
+			for _, pid := range started {
+				if below[pid] == silentSolverAsleep {
+					asleep++
 				}
 			}
-			sent := command.signal(c.sig)
-			endedWithin(t, sent, endLimit, solvers...)
-			if status := command.status(); status != c.status {
-				t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+			if asleep == len(started) {
+				return started
 			}
-			command.nothingLeft()
-		})
+		}
+		select {
+		case <-p.exited:
+			p.t.Fatalf("the command ended before its solver ran: %s", p.outcome())
+		case <-time.After(20 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the command did not get its solver running within %s: %d stand-ins have started, and %d of them are processes below the command that sleep", startLimit, len(started), asleep)
+		}
 	}
 }
 
+// nothingLeft is the check of every command (oakProcess.nothingLeft), with
+// the stand-ins that started after the test last looked among the
+// processes that have to be gone.
+func (p *silentProof) nothingLeft() {
+	p.t.Helper()
+	p.solvers()
+	p.oakProcess.nothingLeft()
+}
+
+// One SIGTERM or SIGINT to `oak prove` while its solver runs ends the
+// solver within a second and the command with the signal's status, and no
+// solver process and no scratch file remains (review report
+// prover-performance, finding 4). The solver is asked both ways the command
+// asks it: as the pool of processes that race a theorem's orders, which the
+// command starts and collects when they answer, and as the one process of
+// --solver self, which it runs and waits for. --solver self runs the
+// solver whatever the theorems are; the pool is started for theorems the
+// ladder leaves pending, which solverTheorems are.
+func TestProveEndsTheSolverOnASignal(t *testing.T) {
+	standIn := newSilentSolver(t)
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"pool", nil},
+		{"self", []string{"--solver", "self"}},
+	} {
+		for _, c := range interruptions {
+			t.Run(mode.name+"/"+c.sig.String(), func(t *testing.T) {
+				command := standIn.prove(t, mode.args...)
+				solvers := command.awaitSolver()
+				sent := command.signal(c.sig)
+				endedWithin(t, sent, endLimit, solvers...)
+				if status := command.status(); status != c.status {
+					t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+				}
+				command.nothingLeft()
+			})
+		}
+	}
+}
+
+// proveLimits are the limits a test of --timeout tries in turn. The state a
+// test is about has to be reached before the limit expires, and how long
+// that takes is the machine's affair: the first is short, for the machine
+// that reaches it at once, and each is tried only when the one before it
+// expired too early.
+var proveLimits = []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second, 24 * time.Second, 48 * time.Second, 96 * time.Second}
+
 // --timeout ends `oak prove` as a signal does, with a status of its own
-// and no row for what it had not decided.
+// and no row for what it had not decided. The limit has to expire while
+// the solver runs. It starts short, and one that expired before the command
+// had started its solver, as it can on a slow machine, is tried again
+// doubled: such a run ends with the limit's status all the same.
 func TestProveTimeout(t *testing.T) {
-	command := startHardProof(t, "--timeout", "3s")
-	// Watch for the solver until the limit ends the command.
-	started := time.Now()
-	for running := true; running; {
-		command.descendants()
-		select {
-		case <-command.exited:
-			running = false
-		case <-time.After(100 * time.Millisecond):
-		}
-		if time.Since(started) > startLimit {
-			t.Fatalf("the command still runs %s after it started with a limit of 3s", startLimit)
-		}
-	}
-	if status := command.status(); status != proveTimeoutStatus {
-		t.Errorf("the command did not run into the limit (want exit status %d): %s", proveTimeoutStatus, command.outcome())
-	}
-	if text := command.stderr.String(); strings.Count(text, "oak prove: no verdict within 3s (--timeout)\n") != 1 {
-		t.Errorf("standard error does not say once that the limit expired:\n%s", text)
-	}
-	for drained := false; !drained; {
-		select {
-		case line, open := <-command.lines:
-			if open {
-				t.Errorf("a line was printed for theorems left undecided: %s", line)
+	standIn := newSilentSolver(t)
+	limits := proveLimits
+	reached := false
+	for _, limit := range limits {
+		command := standIn.prove(t, "--timeout", limit.String())
+		// Watch for the solver until the limit ends the command.
+		started, looked := time.Now(), time.Time{}
+		for running := true; running; {
+			if len(command.solvers()) != 0 && time.Since(looked) > time.Second {
+				// For the check that nothing is left: the watchdog as well.
+				command.descendants()
+				looked = time.Now()
 			}
-			drained = !open
-		case <-time.After(10 * time.Second):
-			t.Error("standard output is still open 10 s after the command ended")
-			drained = true
+			select {
+			case <-command.exited:
+				running = false
+			case <-time.After(20 * time.Millisecond):
+			}
+			if time.Since(started) > limit+startLimit {
+				t.Fatalf("the command still runs %s after its limit of %s expired", startLimit, limit)
+			}
 		}
+		if status := command.status(); status != proveTimeoutStatus {
+			t.Fatalf("with --timeout %s the command did not run into the limit (want exit status %d): %s", limit, proveTimeoutStatus, command.outcome())
+		}
+		solvers := command.solvers()
+		message := fmt.Sprintf("oak prove: no verdict within %s (--timeout)\n", limit)
+		if text := command.stderr.String(); strings.Count(text, message) != 1 {
+			t.Errorf("standard error does not say once that the limit of %s expired:\n%s", limit, text)
+		}
+		for drained := false; !drained; {
+			select {
+			case line, open := <-command.lines:
+				if open {
+					t.Errorf("a line was printed for theorems left undecided: %s", line)
+				}
+				drained = !open
+			case <-time.After(10 * time.Second):
+				t.Error("standard output is still open 10 s after the command ended")
+				drained = true
+			}
+		}
+		command.nothingLeft()
+		if len(solvers) != 0 {
+			reached = true
+			break
+		}
+		t.Logf("--timeout %s expired before the command had started its solver; trying a longer limit", limit)
 	}
-	command.nothingLeft()
+	if !reached {
+		t.Fatalf("the command did not get as far as its solver within a limit of %s", limits[len(limits)-1])
+	}
 
 	if code, out := oak(t, "prove", "--timeout=-1s", "nothing.oak"); code != 2 || !strings.Contains(out, "invalid --timeout value") {
 		t.Errorf("a negative limit: exit %d, want a usage error\n%s", code, out)
@@ -742,7 +934,7 @@ func TestProveRemovesItsPrivateSolverOnASignal(t *testing.T) {
 // expired before the command had made the directory, as it can on a slow
 // machine, is tried again doubled.
 func TestProveRemovesItsPrivateSolverAtTheTimeLimit(t *testing.T) {
-	limits := []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second, 24 * time.Second}
+	limits := proveLimits
 	for _, limit := range limits {
 		command := startPrivateSolverBuild(t, "--timeout", limit.String())
 		built, started := false, time.Now()
