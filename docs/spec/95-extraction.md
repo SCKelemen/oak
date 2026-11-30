@@ -1539,6 +1539,9 @@ most; the kernel-decided facts use no axioms.
   run of distinct hooks in range, none the header, with non-decreasing
   keys and total weight below `2 ^ 32`, gives a `Good` tree whose
   in-order sequence is the run; it is a step of `Reach` (fuel `n + 34`).
+  `build_overflow_accepted`, `build_header_rejected` and
+  `build_duplicate_stuck` evaluate in the kernel what happens without
+  the weight bound, with the header in the run, and with a repeated hook.
   `good_clear_unlink`: `tree_clear_unlink` on a well-formed tree gives
   the empty `Good` tree; `tree_clear` and `tree_clear_unlink` (fuel at
   least twice the size of the hook array) are steps of `Reach`.

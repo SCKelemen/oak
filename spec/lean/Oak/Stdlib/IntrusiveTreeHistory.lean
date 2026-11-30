@@ -1050,4 +1050,36 @@ parent link is itself, and never meets header 0. -/
 theorem try_erase_foreign_stuck :
     (twoTreesStart.bind fun a => rb_try_erase a 0 2 66) = none := by decide
 
+/-! ## The unchecked preconditions of `rb_build_sorted` are needed -/
+
+/-- A header and two initialized hooks of weight `2 ^ 31`. -/
+def heavyNodes : Array TreeNode := #[
+  { key := 0, parent := 0, left := 0, right := 0, meta_ := 0, count := 0, weight := 0 },
+  { key := 1, parent := 1, left := 1, right := 1, meta_ := 0, count := 2147483648,
+    weight := 2147483648 },
+  { key := 2, parent := 2, left := 2, right := 2, meta_ := 0, count := 2147483648,
+    weight := 2147483648 }]
+
+/-- `tree_init`, `rb_build_sorted` on `order`, then the verdict of
+`rb_validate`, the hook `tree_select` gives for position 0, and the count
+stored at the root. -/
+def buildRun (order : Array UInt32) : Option (Bool × UInt32 × UInt32) := do
+  let (_, a) ← tree_init heavyNodes 0 8
+  let (_, a) ← rb_build_sorted a 0 order 40
+  let (b, a) ← rb_validate a 0 20
+  let (sel, a) ← tree_select a 0 0 20
+  pure (b, sel, (a.getD (a.getD 0 default).left.toNat default).count)
+
+/-- Total weight `2 ^ 32`: the validator accepts the result (its count
+equations are modulo `2 ^ 32`), the root's count is 0, and `tree_select`
+finds no element at position 0. The weight bound is the caller's. -/
+theorem build_overflow_accepted : buildRun #[1, 2] = some (true, NIL, 0) := by decide
+
+/-- The header in the run: the validator rejects the result. -/
+theorem build_header_rejected : (buildRun #[0]).map (·.1) = some false := by decide
+
+/-- A hook twice in the run: the call does not return within fuel 40,
+which suffices for every admissible run of two hooks. -/
+theorem build_duplicate_stuck : buildRun #[1, 1] = none := by decide
+
 end Oak.Stdlib.Intrusive.TreeHistory

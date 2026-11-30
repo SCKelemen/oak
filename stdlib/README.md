@@ -1683,7 +1683,11 @@ are non-decreasing the result is accepted by `rb_validate`
 (`good_build_sorted`), and the call is a step of the histories above. The
 hooks of the run need not be unlinked: every link, balance word and count
 of a hook of the run is overwritten. The total weight bound is the
-caller's: the code does not check it.
+caller's: the code does not check it, and two hooks of weight 2^31 give a
+tree that `rb_validate` accepts but on which `tree_select` finds nothing
+(`build_overflow_accepted`). The header in the run gives an array
+`rb_validate` rejects (`build_header_rejected`), and a hook twice in the
+run does not return (`build_duplicate_stuck`).
 
 `IntrusiveTreeBulk.lean` proves `tree_clear_unlink` for every well-formed
 tree: with fuel above twice the number of elements it returns that number
