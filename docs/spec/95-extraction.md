@@ -1347,9 +1347,9 @@ most; the kernel-decided facts use no axioms.
   count, `rb_erase` of an element returns, with fuel above the height, a
   result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
   search order and the count invariant to hypothesis and conclusion and
-  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
-  that the count equations modulo `2 ^ 32` are kept when the total weight
-  does not fit in 32 bits.
+  takes fuel above `2 * log2 (n + 1)`. Not proved here: `rb_try_erase`
+  (see `good_try_erase` below), and that the count equations modulo
+  `2 ^ 32` are kept when the total weight does not fit in 32 bits.
 - `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
   is `Valid` (everything `tree_validate` checks), `RedBlack` and the
   count invariant without overflow. `good_init`, `good_insert_equal`,
@@ -1380,10 +1380,21 @@ most; the kernel-decided facts use no axioms.
   whose parent link is itself, any weight: only that hook's weight and
   count change; `elem_parent_ne` shows such a hook is not an element).
   `set_weight_header_rejected`: on the header after `tree_init` it sets
-  the header's count and `rb_validate` returns false. Not steps of
-  `Reach`: the `rb_try_*` forms, the bulk operations, `tree_set_weight`
-  on a hook linked under another header, and any step that takes the
-  total weight to `2 ^ 32` or more.
+  the header's count and `rb_validate` returns false. The safe-mode
+  forms are steps for every hook index (the inserts given only that the
+  total weight stays below `2 ^ 32` when the hook is inserted, the erase
+  given that the hook is not linked outside the tree):
+  `rb_try_insert_equal_ok`, `rb_try_insert_unique_ok` and
+  `rb_try_erase_ok` (on an argument that passes the check the safe-mode
+  form is the normal-mode form), `good_try_insert_equal`,
+  `good_try_insert_unique` and `good_try_erase` (on a `Good` tree: an
+  error and the unchanged array, or the normal-mode operation and a
+  `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
+  of a tree under another header of the same hook array passes the check
+  and does not return within fuel 66 (kernel evaluation). Not steps of
+  `Reach`: the bulk operations, `tree_set_weight` and `rb_try_erase` on a
+  hook linked under another header, and any step that takes the total
+  weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

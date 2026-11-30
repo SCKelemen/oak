@@ -10,9 +10,10 @@ The closing corollary of the red-black tree refinement
 `IntrusiveTreeUnique.lean`, `IntrusiveTreeValidate.lean`,
 `IntrusiveTreeErase.lean`, `IntrusiveTreeEraseFixup.lean`): the hook array
 after any sequence of the extracted `rb_insert_equal`, `rb_insert_unique`,
-`rb_insert_after`, `rb_link_after`, `rb_link_before`, `rb_erase` and
-`tree_set_weight`, started from `tree_init`, spells a tree that the
-package's own validator accepts.
+`rb_insert_after`, `rb_link_after`, `rb_link_before`, `rb_erase`,
+`tree_set_weight` and the safe-mode `rb_try_insert_equal`,
+`rb_try_insert_unique` and `rb_try_erase`, started from `tree_init`,
+spells a tree that the package's own validator accepts.
 
 ## What is proved
 
@@ -40,6 +41,23 @@ package's own validator accepts.
   `set_weight_header_rejected`: on the header itself it is not admissible;
   after `tree_init` it sets the header's count and `rb_validate` returns
   false (evaluated in the kernel).
+- The safe-mode forms. `rb_try_insert_equal_ok`, `rb_try_insert_unique_ok`,
+  `rb_try_erase_ok`: for any hook array, on an argument that passes the
+  check (`tree_insert_check_ok`, `tree_erase_check_ok`) the safe-mode
+  form is the normal-mode form with `Ok i` (or `Err Duplicate` when
+  `rb_insert_unique` returns another hook). On a `Good` tree, for every
+  hook index: `good_try_insert_equal` and `good_try_insert_unique`
+  (`Err OutOfBounds` or `Err AlreadyLinked` with the array unchanged, or
+  the normal-mode insert and a `Good` result, or for the unique form
+  `Err Duplicate` with the array unchanged; the only hypothesis is that
+  the total weight stays below `2 ^ 32` when the hook is inserted) and
+  `good_try_erase` (`Err OutOfBounds` or `Err NotLinked` with the array
+  unchanged, or for an element the normal-mode erase and a `Good` result;
+  the fourth case, a hook that is linked but is not an element of this
+  tree, passes the check and is not covered). `try_erase_foreign_stuck`
+  evaluates that case in the kernel on two trees in one hook array: the
+  safe-mode erase of an element of the other tree does not return within
+  fuel 66.
 - `Reach h ns`: `ns` is the hook array after such a sequence.
   `reach_good`, and from it `reach_valid` (a reached array spells a tree
   that is `Valid` and `RedBlack`, of height at most `2 * log2 (n + 1)`
@@ -56,9 +74,9 @@ package's own validator accepts.
 
 Histories whose total weight reaches `2 ^ 32`: the count equations modulo
 `2 ^ 32` that `tree_validate` checks are proved to be kept only through
-the count invariant without overflow. `tree_set_weight` on a hook linked
-under another header of the same hook array, the `rb_try_*` forms and the
-bulk operations are not steps of `Reach`.
+the count invariant without overflow. `tree_set_weight` and
+`rb_try_erase` on a hook linked under another header of the same hook
+array, and the bulk operations, are not steps of `Reach`.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeHistory
@@ -473,12 +491,179 @@ theorem good_set_weight_unlinked {ns : Array TreeNode} {h : UInt32} {t : T} (hg 
       colored_congr (fun j _ => hm j) hg.rb.colored⟩
   · rw [hrd, if_pos rfl]
 
+/-! ## The safe-mode forms -/
+
+/-- The insertion check passes (0) on an unlinked hook in range that is
+not the header. -/
+theorem tree_insert_check_ok {nodes : Array TreeNode} (hsz : nodes.size < 4294967296)
+    {h i : UInt32} (hh : h.toNat < nodes.size) (hi : i.toNat < nodes.size) (hih : i ≠ h)
+    (hpar : (rd nodes i).parent = i) (fuel : Nat) :
+    tree_insert_check nodes h i fuel = some (0, nodes) := by
+  have h1 : ¬ h ≥ nodes.size.toUInt32 := by rw [tree_ge_size hsz]; omega
+  have h2 : ¬ i ≥ nodes.size.toUInt32 := by rw [tree_ge_size hsz]; omega
+  unfold tree_insert_check
+  simp only [getD_rd]
+  simp [h1, h2, hih, hpar]
+
+/-- The erase check passes (0) on a linked hook in range that is not the
+header. -/
+theorem tree_erase_check_ok {nodes : Array TreeNode} (hsz : nodes.size < 4294967296)
+    {h i : UInt32} (hh : h.toNat < nodes.size) (hi : i.toNat < nodes.size) (hih : i ≠ h)
+    (hpar : (rd nodes i).parent ≠ i) (fuel : Nat) :
+    tree_erase_check nodes h i fuel = some (0, nodes) := by
+  have h1 : ¬ h ≥ nodes.size.toUInt32 := by rw [tree_ge_size hsz]; omega
+  have h2 : ¬ i ≥ nodes.size.toUInt32 := by rw [tree_ge_size hsz]; omega
+  unfold tree_erase_check
+  simp only [getD_rd]
+  simp [h1, h2, hih, hpar]
+
+/-- **`rb_try_insert_equal` on a hook that passes the check** is
+`rb_insert_equal` returning `Ok i`. -/
+theorem rb_try_insert_equal_ok {nodes : Array TreeNode} (hsz : nodes.size < 4294967296)
+    {h i : UInt32} (hh : h.toNat < nodes.size) (hi : i.toNat < nodes.size) (hih : i ≠ h)
+    (hpar : (rd nodes i).parent = i) (fuel : Nat) :
+    rb_try_insert_equal nodes h i fuel =
+      (rb_insert_equal nodes h i fuel).map (fun r => (Result_u32_Error.Ok i, r.2)) := by
+  unfold rb_try_insert_equal
+  rw [tree_insert_check_ok hsz hh hi hih hpar]
+  rcases e : rb_insert_equal nodes h i fuel with _ | v <;> simp [e]
+
+/-- **`rb_try_insert_unique` on a hook that passes the check** is
+`rb_insert_unique`, returning `Ok i` when that returns `i` and
+`Err Duplicate` otherwise. -/
+theorem rb_try_insert_unique_ok {nodes : Array TreeNode} (hsz : nodes.size < 4294967296)
+    {h i : UInt32} (hh : h.toNat < nodes.size) (hi : i.toNat < nodes.size) (hih : i ≠ h)
+    (hpar : (rd nodes i).parent = i) (fuel : Nat) :
+    rb_try_insert_unique nodes h i fuel =
+      (rb_insert_unique nodes h i fuel).map (fun r =>
+        (if r.1 == i then Result_u32_Error.Ok i else Result_u32_Error.Err Error.Duplicate,
+          r.2)) := by
+  unfold rb_try_insert_unique
+  rw [tree_insert_check_ok hsz hh hi hih hpar]
+  rcases e : rb_insert_unique nodes h i fuel with _ | v <;> simp [e]
+
+/-- **`rb_try_erase` on a hook that passes the check** is `rb_erase`
+returning `Ok i`. -/
+theorem rb_try_erase_ok {nodes : Array TreeNode} (hsz : nodes.size < 4294967296)
+    {h i : UInt32} (hh : h.toNat < nodes.size) (hi : i.toNat < nodes.size) (hih : i ≠ h)
+    (hpar : (rd nodes i).parent ≠ i) (fuel : Nat) :
+    rb_try_erase nodes h i fuel =
+      (rb_erase nodes h i fuel).map (fun r => (Result_u32_Error.Ok i, r.2)) := by
+  unfold rb_try_erase
+  rw [tree_erase_check_ok hsz hh hi hih hpar]
+  rcases e : rb_erase nodes h i fuel with _ | v <;> simp [e]
+
+/-- **`rb_try_insert_equal` on a `Good` tree, for every hook index.** It
+returns `Err OutOfBounds` and the unchanged array when the index is out of
+range; `Err AlreadyLinked` and the unchanged array when the hook is the
+header or linked; and otherwise `Ok i` and the array `rb_insert_equal`
+gives, which is `Good` (given that the new total weight is below
+`2 ^ 32`). -/
+theorem good_try_insert_equal {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    (i : UInt32)
+    (hw : i ∉ t.inorder → wsum ns t + (rd ns i).weight.toNat < 4294967296) (fuel : Nat)
+    (hf : 66 ≤ fuel) :
+    (ns.size ≤ i.toNat ∧
+      rb_try_insert_equal ns h i fuel = some (.Err .OutOfBounds, ns)) ∨
+    (i.toNat < ns.size ∧ (i = h ∨ (rd ns i).parent ≠ i) ∧
+      rb_try_insert_equal ns h i fuel = some (.Err .AlreadyLinked, ns)) ∨
+    (i.toNat < ns.size ∧ i ≠ h ∧ (rd ns i).parent = i ∧ i ∉ t.inorder ∧
+      ∃ ns' t' pre post, rb_try_insert_equal ns h i fuel = some (.Ok i, ns') ∧
+        rb_insert_equal ns h i fuel = some ((), ns') ∧ Good ns' h t' ∧
+        t.inorder = pre ++ post ∧ t'.inorder = pre ++ i :: post) := by
+  have ht := hg.valid.tree
+  by_cases hi : i.toNat < ns.size
+  · by_cases hl : i = h ∨ (rd ns i).parent ≠ i
+    · exact Or.inr (Or.inl ⟨hi, hl, rb_try_insert_equal_already_linked ht.size ht.header hi hl fuel⟩)
+    · have hih : i ≠ h := fun e => hl (Or.inl e)
+      have hpar : (rd ns i).parent = i := Classical.byContradiction fun e => hl (Or.inr e)
+      have hit : i ∉ t.inorder := fun hm => elem_parent_ne ht hm hpar
+      obtain ⟨ns', t', pre, post, e, hg', ho, hn⟩ :=
+        good_insert_equal hg hi hih hit (hw hit) fuel hf
+      refine Or.inr (Or.inr ⟨hi, hih, hpar, hit, ns', t', pre, post, ?_, e, hg', ho, hn⟩)
+      rw [rb_try_insert_equal_ok ht.size ht.header hi hih hpar, e]
+      rfl
+  · exact Or.inl ⟨by omega,
+      rb_try_insert_equal_out_of_bounds ht.size (Or.inr (by omega)) fuel⟩
+
+/-- **`rb_try_insert_unique` on a `Good` tree, for every hook index.**
+`Err OutOfBounds` or `Err AlreadyLinked` and the unchanged array as for
+`rb_try_insert_equal`; otherwise either `Ok i` and the array
+`rb_insert_unique` gives, which is `Good` with `i` a new element, or
+`Err Duplicate` and the unchanged array, when an element has the key of
+`i`. -/
+theorem good_try_insert_unique {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    (i : UInt32)
+    (hw : i ∉ t.inorder → wsum ns t + (rd ns i).weight.toNat < 4294967296) (fuel : Nat)
+    (hf : 66 ≤ fuel) :
+    (ns.size ≤ i.toNat ∧
+      rb_try_insert_unique ns h i fuel = some (.Err .OutOfBounds, ns)) ∨
+    (i.toNat < ns.size ∧ (i = h ∨ (rd ns i).parent ≠ i) ∧
+      rb_try_insert_unique ns h i fuel = some (.Err .AlreadyLinked, ns)) ∨
+    (i.toNat < ns.size ∧ i ≠ h ∧ (rd ns i).parent = i ∧ i ∉ t.inorder ∧
+      ((∃ ns' t' pre post, rb_try_insert_unique ns h i fuel = some (.Ok i, ns') ∧
+          rb_insert_unique ns h i fuel = some (i, ns') ∧ Good ns' h t' ∧
+          t.inorder = pre ++ post ∧ t'.inorder = pre ++ i :: post) ∨
+        (rb_try_insert_unique ns h i fuel = some (.Err .Duplicate, ns) ∧
+          ∃ e ∈ t.inorder, (rd ns e).key = (rd ns i).key))) := by
+  have ht := hg.valid.tree
+  by_cases hi : i.toNat < ns.size
+  · by_cases hl : i = h ∨ (rd ns i).parent ≠ i
+    · exact Or.inr (Or.inl ⟨hi, hl,
+        rb_try_insert_unique_already_linked ht.size ht.header hi hl fuel⟩)
+    · have hih : i ≠ h := fun e => hl (Or.inl e)
+      have hpar : (rd ns i).parent = i := Classical.byContradiction fun e => hl (Or.inr e)
+      have hit : i ∉ t.inorder := fun hm => elem_parent_ne ht hm hpar
+      refine Or.inr (Or.inr ⟨hi, hih, hpar, hit, ?_⟩)
+      rcases rb_insert_unique_spec ht hg.valid.sorted hg.rb hi hih hit fuel (fuel_ok ht hf) with
+        ⟨ns', t', pre, post, e, hfx, _, _, hso', hrb'⟩ | ⟨r, e, hr, hk⟩
+      · refine Or.inl ⟨ns', t', pre, post, ?_, e, good_of_fixed hg hfx hso' hrb' (hw hit),
+          hfx.old, hfx.new⟩
+        rw [rb_try_insert_unique_ok ht.size ht.header hi hih hpar, e]
+        simp
+      · refine Or.inr ⟨?_, r, hr, hk⟩
+        have hri : r ≠ i := mem_ne hr hit
+        rw [rb_try_insert_unique_ok ht.size ht.header hi hih hpar, e]
+        simp [hri]
+  · exact Or.inl ⟨by omega,
+      rb_try_insert_unique_out_of_bounds ht.size (Or.inr (by omega)) fuel⟩
+
+/-- **`rb_try_erase` on a `Good` tree.** `Err OutOfBounds` and the
+unchanged array when the index is out of range; `Err NotLinked` and the
+unchanged array when the hook is the header or unlinked; and for an
+element, `Ok z` and the array `rb_erase` gives, which is `Good`. A hook
+that is linked but is not an element of this tree (it is linked under
+another header of the same hook array) passes the check and is not
+covered. -/
+theorem good_try_erase {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    (z : UInt32) (fuel : Nat) (hf : 66 ≤ fuel) :
+    (ns.size ≤ z.toNat ∧ rb_try_erase ns h z fuel = some (.Err .OutOfBounds, ns)) ∨
+    (z.toNat < ns.size ∧ (z = h ∨ (rd ns z).parent = z) ∧
+      rb_try_erase ns h z fuel = some (.Err .NotLinked, ns)) ∨
+    (z ∈ t.inorder ∧ ∃ ns' t' pre rest, rb_try_erase ns h z fuel = some (.Ok z, ns') ∧
+      rb_erase ns h z fuel = some ((), ns') ∧ Good ns' h t' ∧
+      t.inorder = pre ++ z :: rest ∧ t'.inorder = pre ++ rest) ∨
+    (z.toNat < ns.size ∧ z ≠ h ∧ (rd ns z).parent ≠ z ∧ z ∉ t.inorder) := by
+  have ht := hg.valid.tree
+  by_cases hi : z.toNat < ns.size
+  · by_cases hl : z = h ∨ (rd ns z).parent = z
+    · exact Or.inr (Or.inl ⟨hi, hl, rb_try_erase_not_linked ht.size ht.header hi hl fuel⟩)
+    · have hih : z ≠ h := fun e => hl (Or.inl e)
+      have hpar : (rd ns z).parent ≠ z := fun e => hl (Or.inr e)
+      by_cases hz : z ∈ t.inorder
+      · obtain ⟨ns', t', pre, rest, e, hg', ho, hn⟩ := good_erase hg hz fuel hf
+        refine Or.inr (Or.inr (Or.inl ⟨hz, ns', t', pre, rest, ?_, e, hg', ho, hn⟩))
+        rw [rb_try_erase_ok ht.size ht.header hi hih hpar, e]
+        rfl
+      · exact Or.inr (Or.inr (Or.inr ⟨hi, hih, hpar, hz⟩))
+  · exact Or.inl ⟨by omega, rb_try_erase_out_of_bounds ht.size (Or.inr (by omega)) fuel⟩
+
 /-! ## Histories -/
 
 /-- The hook arrays reached from `tree_init` by the extracted
 `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`,
-`rb_link_before`, `rb_erase` and `tree_set_weight`, each run to completion
-(with fuel at least 66 where a descent or a climb needs it) on an
+`rb_link_before`, `rb_erase`, `tree_set_weight` and the `rb_try_*` forms,
+each run to completion (with fuel at least 66 where a descent or a climb needs it) on an
 admissible argument: an insert takes a hook in range that is not
 the header and not an element, whose weight keeps the total weight below
 `2 ^ 32`; `rb_insert_after` takes a finger that is `NIL` or an element;
@@ -486,7 +671,10 @@ the header and not an element, whose weight keeps the total weight below
 element and a hook whose key agrees with that position (`KeyFits`: they
 compare no keys); an erase takes an element; `tree_set_weight` takes an
 element and a weight that keeps the total below `2 ^ 32`, or an unlinked
-hook in range that is not the header and any weight. -/
+hook in range that is not the header and any weight. The safe-mode
+inserts take any hook index, given that the total weight stays below
+`2 ^ 32` if the hook is inserted; the safe-mode erase takes any hook index
+that is not a linked hook outside the tree. -/
 inductive Reach (h : UInt32) : Array TreeNode → Prop
   | init {ns ns' : Array TreeNode} {fuel : Nat} : ns.size < 4294967296 → h.toNat < ns.size →
       tree_init ns h fuel = some ((), ns') → Reach h ns'
@@ -528,6 +716,20 @@ inductive Reach (h : UInt32) : Array TreeNode → Prop
   | setWeightUnlinked {ns ns' : Array TreeNode} {i w : UInt32} {fuel : Nat} : Reach h ns →
       i.toNat < ns.size → i ≠ h → (rd ns i).parent = i →
       tree_set_weight ns h i w fuel = some ((), ns') → Reach h ns'
+  | tryInsertEqual {ns ns' : Array TreeNode} {i : UInt32} {r : Result_u32_Error} {fuel : Nat} :
+      Reach h ns →
+      (∀ t, Tree ns h t → i ∉ t.inorder →
+        wsum ns t + (rd ns i).weight.toNat < 4294967296) →
+      66 ≤ fuel → rb_try_insert_equal ns h i fuel = some (r, ns') → Reach h ns'
+  | tryInsertUnique {ns ns' : Array TreeNode} {i : UInt32} {r : Result_u32_Error} {fuel : Nat} :
+      Reach h ns →
+      (∀ t, Tree ns h t → i ∉ t.inorder →
+        wsum ns t + (rd ns i).weight.toNat < 4294967296) →
+      66 ≤ fuel → rb_try_insert_unique ns h i fuel = some (r, ns') → Reach h ns'
+  | tryErase {ns ns' : Array TreeNode} {z : UInt32} {r : Result_u32_Error} {fuel : Nat} :
+      Reach h ns →
+      (∀ t, Tree ns h t → z.toNat < ns.size → z ≠ h → (rd ns z).parent ≠ z → z ∈ t.inorder) →
+      66 ≤ fuel → rb_try_erase ns h z fuel = some (r, ns') → Reach h ns'
 
 /-- **Every reached hook array spells a `Good` tree.** -/
 theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t, Good ns h t := by
@@ -591,6 +793,40 @@ theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t,
     have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
     rw [e3]
     exact ⟨t, hg2⟩
+  | tryInsertEqual _ hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    rcases good_try_insert_equal hg _ (hadm t hg.valid.tree) _ hf with
+      ⟨_, e2⟩ | ⟨_, _, e2⟩ | ⟨_, _, _, _, ns2, t2, _, _, e2, _, hg2, _⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t2, hg2⟩
+  | tryInsertUnique _ hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    rcases good_try_insert_unique hg _ (hadm t hg.valid.tree) _ hf with
+      ⟨_, e2⟩ | ⟨_, _, e2⟩ |
+      ⟨_, _, _, _, ⟨ns2, t2, _, _, e2, _, hg2, _⟩ | ⟨e2, _⟩⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t2, hg2⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+  | @tryErase ns ns' z r fuel _ hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    rcases good_try_erase hg z fuel hf with
+      ⟨_, e2⟩ | ⟨_, _, e2⟩ | ⟨_, ns2, t2, _, _, e2, _, hg2, _⟩ | ⟨hi, hih, hpar, hz⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t, hg⟩
+    · rw [(Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2]
+      exact ⟨t2, hg2⟩
+    · exact absurd (hadm t hg.valid.tree hi hih hpar) hz
 
 /-- **Histories stay valid and balanced.** The hook array after any
 sequence of the extracted inserts and erases from `tree_init` spells a
@@ -653,5 +889,38 @@ theorem set_weight_header_rejected :
       let (_, a) ← tree_set_weight a 0 0 1 8
       let (b, _) ← rb_validate a 0 20
       pure b) = some false := by decide
+
+/-! ## The safe-mode erase does not detect a hook of another tree -/
+
+/-- Two headers (0 and 3) and two initialized hooks (1 and 2). -/
+def twoTrees : Array TreeNode := #[
+  { key := 0, parent := 0, left := 0, right := 0, meta_ := 0, count := 0, weight := 0 },
+  { key := 5, parent := 1, left := 1, right := 1, meta_ := 0, count := 1, weight := 1 },
+  { key := 3, parent := 2, left := 2, right := 2, meta_ := 0, count := 1, weight := 1 },
+  { key := 0, parent := 3, left := 3, right := 3, meta_ := 0, count := 0, weight := 0 }]
+
+/-- Hook 1 inserted under header 0 and hook 2 under header 3. -/
+def twoTreesStart : Option (Array TreeNode) := do
+  let (_, a) ← tree_init twoTrees 0 8
+  let (_, a) ← tree_init a 3 8
+  let (_, a) ← rb_insert_equal a 0 1 8
+  let (_, a) ← rb_insert_equal a 3 2 8
+  pure a
+
+/-- Both trees of `twoTreesStart` are accepted by `rb_validate`. -/
+theorem twoTrees_valid :
+    (do
+      let a ← twoTreesStart
+      let (b0, a) ← rb_validate a 0 20
+      let (b3, _) ← rb_validate a 3 20
+      pure (b0, b3)) = some (true, true) := by decide
+
+/-- `rb_try_erase` under header 0 of hook 2, an element of the tree under
+header 3: the check passes (the hook is linked) and the erase does not
+return within fuel 66, the fuel that suffices for every admissible
+argument. The walk that lowers the counts climbs from header 3, whose
+parent link is itself, and never meets header 0. -/
+theorem try_erase_foreign_stuck :
+    (twoTreesStart.bind fun a => rb_try_erase a 0 2 66) = none := by decide
 
 end Oak.Stdlib.Intrusive.TreeHistory

@@ -1654,7 +1654,10 @@ finger or position that is `NIL` or an element; for `rb_link_after` and
 than the key of the element directly before the position and not greater
 than the key of the element directly after; erases of elements;
 `tree_set_weight` on an element with the total weight staying below 2^32,
-or on an unlinked hook that is not the header) spells a
+or on an unlinked hook that is not the header; and the safe-mode
+`rb_try_insert_equal`, `rb_try_insert_unique` and `rb_try_erase` on any
+hook index, which return an error and leave the array unchanged or are
+the normal-mode operation) spells a
 tree that `rb_validate` accepts, of height at most `2 * log2 (n + 1)`.
 The key condition of the positional links is the caller's: linking a hook
 with key 3 directly after an element with key 5 gives an array that
@@ -1663,8 +1666,11 @@ hook whose weight may be set: `tree_set_weight` on it after `tree_init`
 sets the header's count and `rb_validate` rejects the array
 (`set_weight_header_rejected`).
 
-Not proved for every tree: `rb_try_erase`, the bulk operations, and that
-the
+`rb_try_erase` does not detect a hook linked under another header of the
+same hook array: on an element of another tree it does not return within
+the fuel that suffices for every element (`try_erase_foreign_stuck`).
+
+Not proved for every tree: the bulk operations, and that the
 count equations modulo 2^32 survive insert and erase when the total
 weight does not fit in 32 bits.
 
