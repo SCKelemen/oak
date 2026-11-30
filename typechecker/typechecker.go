@@ -690,6 +690,10 @@ type TypeChecker struct {
 	// body is checked, so functions may mention globals declared later in
 	// the file; the defining declaration consumes its entry.
 	predeclaredGlobals map[string]bool
+	// failed are the expressions that did not check, and failures their
+	// number (failed.go).
+	failed   map[ast.Node]bool
+	failures int
 	// expressionTypes records the checked type of every expression by
 	// position (the shift-width pattern), so a backend working on lowered
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
@@ -1901,7 +1905,13 @@ func (tc *TypeChecker) checkExpression(expr ast.Expression, expectedType ...Type
 // expression. Recursive operands call checkExpression and are value-position
 // expressions even when the enclosing invocation is itself a statement.
 func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosition bool, expectedType ...Type) (result Type) {
+	reported, failures := len(tc.Diagnostics()), tc.failures
 	defer func() {
+		// An expression without a type that reported an error, or that
+		// holds an expression that failed, has failed (failed.go).
+		if expr != nil && result == nil && (tc.failures != failures || tc.hasErrorsSince(reported)) {
+			tc.markFailed(expr)
+		}
 		if info := tc.env.borrowMetadata(); info != nil && expr != nil && result != nil {
 			info.expressions[expr] = result
 		}
@@ -2829,6 +2839,13 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	// Restore environment
 	tc.env = oldEnv
 
+	if typed && tc.valueFailed(fn.Body) {
+		// The body's value did not check and has said why: the literal
+		// has no type, and the mismatch against a body that reads as unit
+		// is not reported after it (failed.go).
+		tc.markFailed(fn)
+		return nil
+	}
 	if typed && !tc.isAssignable(returnType, declaredReturn) {
 		// A result that only the compiled lanes refuse leaves the literal
 		// with its declared type, so the refusal is the only error
@@ -2928,22 +2945,42 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 
 	// Check if this is a primitive type constructor: u32(x), u64(y), etc.
 	if ident, ok := expr.Function.(*ast.Identifier); ok {
+		// Each form below answers nil for a callee that is not its own, and
+		// also for a call of its own that it refused. A form that refused
+		// the call has given the call its meaning: the callee is not then
+		// looked up as an ordinary function, which reported the same call
+		// again, "undefined variable: i32" after the refused conversion
+		// `i32(x)` (failed.go, docs/spec/15-diagnostics.md section 9).
+		forms := len(tc.Diagnostics())
+		refused := func() bool { return tc.hasErrorsSince(forms) }
 		// A refinement's checked construction: Small(v)
 		// (typechecker/refinements.go).
 		if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
 			return refinedType
 		}
+		if refused() {
+			return nil
+		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
 			return constructorType
+		}
+		if refused() {
+			return nil
 		}
 		// Check if this is a narrowing function: u8_trunc_u32(x), u8_checked_u32(x), etc.
 		if narrowingType := tc.checkNarrowingFunction(ident.Value, expr.Arguments, expr); narrowingType != nil {
 			return narrowingType
 		}
+		if refused() {
+			return nil
+		}
 		// Checked and saturating arithmetic: u32_checked_add(a, b),
 		// i64_saturating_mul(a, b) (docs/spec/20-types.md section 11.1a).
 		if arithmeticType := tc.checkArithmeticFunction(ident.Value, expr.Arguments, expr); arithmeticType != nil {
 			return arithmeticType
+		}
+		if refused() {
+			return nil
 		}
 		// Floating-point intrinsics (docs/spec/20-types.md section 11.3.5):
 		// fma, sqrt, min, max, is_nan, ... unless a program binding shadows
@@ -2951,9 +2988,15 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		if floatType := tc.checkFloatIntrinsic(ident.Value, expr); floatType != nil {
 			return floatType
 		}
+		if refused() {
+			return nil
+		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
 		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
 			return castableType
+		}
+		if refused() {
+			return nil
 		}
 	}
 
@@ -5072,6 +5115,20 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// Defense in depth against parser error-recovery artifacts.
 		return
 	}
+	// A declaration that is refused still introduces its name, with the
+	// type it declares. The uses of the name are then checked against that
+	// type, and none of them is "undefined variable" for the one cause
+	// that has been reported (docs/spec/15-diagnostics.md section 9).
+	var declared Type
+	scope := tc.env
+	defer func() {
+		if declared == nil || scope == nil || !tc.hasErrorsSince(beforeDeclaration) {
+			return
+		}
+		if _, bound := scope.store[stmt.Name.Value]; !bound {
+			scope.SetType(stmt.Name.Value, declared)
+		}
+	}()
 	// The defining declaration of a predeclared global is not a redeclaration.
 	if tc.env == tc.globalEnv && tc.predeclaredGlobals[stmt.Name.Value] {
 		delete(tc.predeclaredGlobals, stmt.Name.Value)
@@ -5113,6 +5170,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.addError(stmt.Type, "variable %s: invalid type annotation", stmt.Name.Value)
 			return
 		}
+		declared = varType
 		if stmt.Value == nil {
 			if tc.zeroContainsNever(varType) {
 				tc.addError(stmt.Name, "variable %s: uninhabited type never requires an initializer; never has no zero value", stmt.Name.Value)
@@ -5713,7 +5771,12 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// Check the body through the same expected-position relation as arguments,
 	// initializers, assignments, and match arms. In particular, never is
 	// bottom and a refined value may flow to its base representation.
-	if !tc.isAssignable(bodyType, returnType) {
+	if tc.valueFailed(stmt.Body) {
+		// The body's value did not check and has said why. It is not the
+		// unit value, and there is no type to hold the result to: "expected
+		// return type i32, got ()" would be the same cause again
+		// (failed.go, docs/spec/15-diagnostics.md section 9).
+	} else if !tc.isAssignable(bodyType, returnType) {
 		if bodyType.Equals(returnType) && !tc.alignmentAssignable(bodyType, returnType) {
 			// The declared fact on a returned view or span is a claim about
 			// the body, checked like any other position (docs/spec/50-borrowing.md
@@ -6275,13 +6338,21 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	lastStmt := block.Statements[len(block.Statements)-1]
 	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
-		if statementPosition {
-			return tc.checkExpressionContext(exprStmt.Expression, true)
+		var tailType Type
+		switch {
+		case statementPosition:
+			tailType = tc.checkExpressionContext(exprStmt.Expression, true)
+		case expected != nil:
+			tailType = tc.checkExpression(exprStmt.Expression, expected)
+		default:
+			tailType = tc.checkExpression(exprStmt.Expression)
 		}
-		if expected != nil {
-			return tc.checkExpression(exprStmt.Expression, expected)
+		if tailType == nil && tc.valueFailed(exprStmt.Expression) {
+			// The block's value is the expression that did not check
+			// (failed.go).
+			tc.markFailed(block)
 		}
-		return tc.checkExpression(exprStmt.Expression)
+		return tailType
 	}
 
 	// If the last statement is not an expression, return unit
@@ -6340,6 +6411,12 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 			checkAsStatement(i)
 		}
 		if tailType == nil {
+			// The block's value is the expression that did not check: the
+			// block has no value either, though it reads as unit here
+			// (failed.go).
+			if tc.valueFailed(tail.Expression) {
+				tc.markFailed(block)
+			}
 			return &UnitType{}
 		}
 		return tailType

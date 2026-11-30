@@ -789,6 +789,27 @@ A mismatch is not reported against a type that did not check. The payload of
 error at the payload; "variant Err payload: expected Fail, got ..." after it
 would report the same cause again, with no type to print.
 
+The checker keeps a record of the expressions that did not check
+(`typechecker/failed.go`): an expression has failed when it has no type
+and either reported an error or holds an expression that failed, and a
+block has failed when the expression that is its value has. What depends
+on a failed expression has nothing to hold it to, and does not report the
+cause again in its own words:
+
+- a form that knows its callee and refuses the call (a conversion, a
+  narrowing, a checked arithmetic function) is the call's meaning, and the
+  callee is not then looked up as a function;
+- a function or a function literal whose body failed is not told that its
+  body yields `()`;
+- a declaration that is refused still introduces its name, with the type
+  it declares, so a use of the name is checked against that type.
+
+`i32(s.n)` for a `u32` field is the one error `cannot widen u32 to i32`.
+It was followed by `undefined variable: i32` and by `function main:
+expected return type i32, got ()`. An error that has a cause of its own is
+still reported: a body with no value at all, a value of the wrong type
+beside an unrelated mistake.
+
 ## 10. Exact locations and links
 
 Diagnostics use Oak's canonical UTF-8 byte spans and source identity internally.
