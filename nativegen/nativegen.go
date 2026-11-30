@@ -10421,9 +10421,15 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if err != nil {
 		return err
 	}
-	value, err := g.expr(s.Value, &sp.elem)
-	if err != nil {
-		return err
+	// Only a constant or a speculable index is deferred past the value by
+	// captureStoreIndex. The guard reads registers without changing the
+	// source home. Store integer zero directly from the zero register.
+	value, fixedValue := 31, true
+	if zero, constant := constantValue(s.Value); !constant || zero != 0 || sp.elem.isFloat || sp.elem.isVec {
+		value, fixedValue, err = g.operand(s.Value, sp.elem, s.Target.Index)
+		if err != nil {
+			return err
+		}
 	}
 	if r < 0 {
 		r, err = g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
@@ -10459,7 +10465,9 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if !fixed {
 		g.release(r)
 	}
-	g.release(value)
+	if !fixedValue {
+		g.release(value)
+	}
 	return nil
 }
 
