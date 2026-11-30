@@ -1659,11 +1659,8 @@ solve_race_scheduled: (l: Layout, m0: [*]u32, p0: []u32, m1: [*]u32, p1: []u32, 
   }
 }
 
-// witness_vars lists the variables set on a path to the true terminal of
-// the first failing root (a trap root that is not false, or the negated
-// claim), into out; the count listed. Every variable not listed is zero on
-// that path, which the caller reads as a counterexample.
-witness_vars: (l: Layout, mem: [*]u32, p: []u32, out: [*]u32): u32 {
+// Pick the first failing trap or the negated claim, preserving root order.
+witness_root: (l: Layout, mem: [*]u32, p: []u32): u32 {
   roots: u32 = problem_roots(p)
   failing: u32 = NONE
   r: u32 = 0
@@ -1674,13 +1671,22 @@ witness_vars: (l: Layout, mem: [*]u32, p: []u32, out: [*]u32): u32 {
     failing = last ? { bit != BDD_TRUE ? { bdd_not(l, mem, bit) } | { NONE } } | { bit != BDD_FALSE ? { bit } | { NONE } }
     r = r + u32(1)
   }
+  failing == NONE ? { BDD_FALSE } | { failing }
+}
+
+WitnessChunk: type = struct { count: u32, rest: u32 }
+
+// Follow the high-first path. If its next set variable does not fit, rest
+// is the node to resume at, including its complement bit.
+witness_chunk: (l: Layout, mem: [*]u32, root: u32, out: [*]u32): WitnessChunk {
   count: u32 = 0
-  n: u32 = failing == NONE ? { BDD_FALSE } | { failing }
-  while (n >> u32(1)) != u32(0) && count < len(out) {
+  n: u32 = root
+  while (n >> u32(1)) != u32(0) {
     idx: u32 = n >> u32(1)
     parity: u32 = n & u32(1)
     high: u32 = mem[l.high_at + idx] ^ parity
     high != BDD_FALSE ? {
+      count == len(out) ? { break }
       out[count] = mem[l.var_at + idx]
       count = count + u32(1)
       n = high
@@ -1688,5 +1694,5 @@ witness_vars: (l: Layout, mem: [*]u32, p: []u32, out: [*]u32): u32 {
       n = mem[l.low_at + idx] ^ parity
     }
   }
-  count
+  WitnessChunk { count: count, rest: n }
 }

@@ -445,17 +445,12 @@ race_views: (l: Layout, m0: [*]u32, w0: []u32, n0: u32, m1: [*]u32, w1: []u32, n
   out[u32(2)] = r.nodes
   out[u32(3)] = u32(0)
   r.status == STATUS_REFUTED ? {
-    vars: [512]u32
-    listed: u32 = r.winner == u32(0) ? { witness_vars(l, m0, p0, span(&vars)) } | { r.winner == u32(1) ? { witness_vars(l, m1, p1, span(&vars)) } | { witness_vars(l, m2, p2, span(&vars)) } }
-    kept: u32 = 0
-    i: u32 = 0
-    while i < listed && kept + u32(4) < len(out) {
-      lb: u32 = r.winner == u32(0) ? { leaf_bit_of(p0, vars[i]) } | { r.winner == u32(1) ? { leaf_bit_of(p1, vars[i]) } | { leaf_bit_of(p2, vars[i]) } }
-      lb == NONE ? { } | {
-        out[u32(4) + kept] = lb
-        kept = kept + u32(1)
-      }
-      i = i + u32(1)
+    kept: u32 = r.winner == u32(0) ? { witness_leaf_bits(l, m0, p0, out[4:len(out)]) } | { r.winner == u32(1) ? { witness_leaf_bits(l, m1, p1, out[4:len(out)]) } | { witness_leaf_bits(l, m2, p2, out[4:len(out)]) } }
+    kept == NONE ? {
+      out[u32(0)] = STATUS_EXCEEDED
+      out[u32(1)] = u32(0)
+      out[u32(2)] = u32(0)
+      return
     }
     marked: u32 = r.winner == u32(0) ? { mentioned_marks(p0, out, u32(4) + kept) } | { r.winner == u32(1) ? { mentioned_marks(p1, out, u32(4) + kept) } | { mentioned_marks(p2, out, u32(4) + kept) } }
     out[u32(3)] = marked - u32(4)
@@ -505,8 +500,8 @@ Counts: type = struct { decided: u32, refuted: u32, open: u32, failing: u32 }
 // Small races have small tables and reset costs. Retry only an exhausted
 // race, increasing fourfold up to the caller's exact maximum. Terms are
 // sized from the lowered graph. Unsupported input never gains a verdict.
-// Diagnostic words 517..519 report cleared table entries, peak allocated
-// BDD words, and attempts. They are outside the 512-bit witness region.
+// The last three words report cleared table entries, peak allocated BDD
+// words, and attempts. Keep them out of the witness passed to the race.
 race_bounded: (lw: Lower, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, n0: u32, n1: u32, n2: u32, variants: u32, budget: u32, out: [*]u32): () {
   terms: u32 = 0
   unsafe {
@@ -516,25 +511,28 @@ race_bounded: (lw: Lower, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, n0: u32, n1: u32, n2:
   }
   cap: u32 = budget < u32(4096) ? { budget } | { u32(4096) }
   done: Bool = false
+  stats_at: u32 = len(out) - u32(3)
   attempts: u32 = 0
   cleared: u32 = 0
   while !done {
     bdd_allocation_fits(cap, terms, variants) ? {
       l: Layout = layout_for(cap, terms)
-      race_in_oak(l, lw, b0, b1, b2, n0, n1, n2, variants, out)
+      race_in_oak(l, lw, b0, b1, b2, n0, n1, n2, variants, out[0:stats_at])
       attempts = attempts + u32(1)
       cleared = cleared + (l.umask + l.cmask + u32(2)) * variants
-      out[u32(517)] = cleared
-      out[u32(518)] = (l.total + (variants > u32(1) ? { REPLAY_WORDS } | { u32(0) })) * variants + u32(3) - variants
-      out[u32(519)] = attempts
+      out[stats_at] = cleared
+      out[stats_at + u32(1)] = (l.total + (variants > u32(1) ? { REPLAY_WORDS } | { u32(0) })) * variants + u32(3) - variants
+      out[stats_at + u32(2)] = attempts
       done = out[u32(0)] != STATUS_EXCEEDED || cap >= budget
       !done ? { cap = cap > budget / u32(4) ? { budget } | { cap * u32(4) } } | { }
     } | {
       out[u32(0)] = STATUS_EXCEEDED
+      out[u32(1)] = u32(0)
       out[u32(2)] = u32(0)
-      out[u32(517)] = cleared
-      attempts == u32(0) ? { out[u32(518)] = u32(0) } | { }
-      out[u32(519)] = attempts
+      out[u32(3)] = u32(0)
+      out[stats_at] = cleared
+      attempts == u32(0) ? { out[stats_at + u32(1)] = u32(0) } | { }
+      out[stats_at + u32(2)] = attempts
       done = true
     }
   }
@@ -546,11 +544,11 @@ race_bounded: (lw: Lower, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, n0: u32, n1: u32, n2:
     write_byte(u8(100))
     write_byte(u8(100))
     write_byte(u8(32))
-    write_u32(out[u32(518)] * u32(4))
+    write_u32(out[stats_at + u32(1)] * u32(4))
     write_byte(u8(32))
-    write_u32(out[u32(517)])
+    write_u32(out[stats_at])
     write_byte(u8(32))
-    write_u32(out[u32(519)])
+    write_u32(out[stats_at + u32(2)])
     write_byte(u8(32))
     write_u32(out[u32(2)])
     write_byte(u8(10))
@@ -584,14 +582,15 @@ decide_one: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
 
 decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, work_raw: c.Ptr, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, rx: []u32, raw: Raw, name: u32, whole: []u32, n_syn: u32, cases: u32, budget: u32): u32 {
   sx: []u32 = subslice(whole, u32(0), n_syn)
-  witness: [512]u32
+  witness_storage: WitnessWords
+  witness: [*]u32 = span(&witness_storage.words)
   dom: [256]u64
   kind: u32 = ROW_OPEN
   total: u64 = theorem_domain(sx, u64(cases), span(&dom))
   exhaustive: Bool = total != DOMAIN_INFINITE && !has_loop(sx)
-  n0: u32 = lower_in_oak(lw, work_raw, b0, sx, budget, u32(0), span(&witness), !exhaustive)
+  n0: u32 = lower_in_oak(lw, work_raw, b0, sx, budget, u32(0), witness, !exhaustive)
   (exhaustive && n0 < u32(0x80000000)) ? {
-    verdict: u32 = enumerate_in_oak(lw, work_raw, b0, sx, span(&dom), total, span(&witness))
+    verdict: u32 = enumerate_in_oak(lw, work_raw, b0, sx, span(&dom), total, witness)
     verdict == u32(5) ? {
       kind = ROW_DECIDED
       ap_all(le, ew)
@@ -602,13 +601,12 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         // 4: the assignment fires a trap obligation, which refutes the
         // theorem there (125-verification.md section 3).
         kind = ROW_REFUTED
-        first: u32 = witness[u32(0)] + u32(1)
-        marked: u32 = signed_marks(sx, span(&witness), first)
-        bits: []u32 = view(&witness)
-        verdict == u32(4) ? { ap_traps(le, ew, subslice(bits, u32(1), marked - u32(1)), marked - u32(1)) } | { ap_counterexample_word(le, ew) }
+        listed: u32 = witness[u32(0)]
+        bits: []u32 = view(witness)
+        verdict == u32(4) ? { ap_traps(le, ew, subslice(bits, u32(1), listed), listed) } | { ap_counterexample_word(le, ew) }
         // Spaced as the interpreter's enumeration prints an assignment;
         // a trap as the witness pass and the default mode print it.
-        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), verdict == u32(7))
+        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), listed), listed, verdict == u32(7))
       } | {
         built_nan_leaves(lw, b0) != u32(0) ? { ap_case_some_nan(le, ew) } | { ap_eval_failed(le, ew) }
       }
@@ -618,8 +616,8 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     verdict: u32 = witness[u32(0)] / u32(65536)
     listed: u32 = witness[u32(0)] % u32(65536)
     kind = ROW_REFUTED
-    marked: u32 = signed_marks(sx, span(&witness), listed + u32(1))
-    bits: []u32 = view(&witness)
+    marked: u32 = signed_marks(sx, witness, listed + u32(1))
+    bits: []u32 = view(witness)
     verdict == u32(4) ? { ap_traps(le, ew, subslice(bits, u32(1), marked - u32(1)), marked - u32(1)) } | { ap_counterexample_word(le, ew) }
     ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), false)
   } | {
@@ -635,25 +633,28 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     has2: Bool = n2 < u32(0x80000000)
     // Variants are packed in order: the second slot takes order 2 when 1 does not apply.
     variants: u32 = u32(1) + (has1 ? { u32(1) } | { u32(0) }) + (has2 ? { u32(1) } | { u32(0) })
-    out: [520]u32
+    // The witness pass is finished; reuse its words for the race result.
+    out: [*]u32 = witness
     in_order: Bool = has1 || !has2
-    in_order ? { race_bounded(lw, b0, b1, b2, n0, has1 ? { n1 } | { n0 }, has2 ? { n2 } | { n0 }, variants, budget, span(&out)) } | {
-      race_bounded(lw, b0, b2, b1, n0, n2, n0, variants, budget, span(&out))
+    in_order ? { race_bounded(lw, b0, b1, b2, n0, has1 ? { n1 } | { n0 }, has2 ? { n2 } | { n0 }, variants, budget, out) } | {
+      race_bounded(lw, b0, b2, b1, n0, n2, n0, variants, budget, out)
     }
     status: u32 = out[u32(0)]
     // A refutation stands only where the evaluation confirms it
     // (refutation_confirmed): otherwise the diagrams differed under the
     // abstraction of an uninterpreted operation alone, and the bit level
     // is undecided.
-    status = (status == STATUS_REFUTED && !refutation_confirmed(lw, work_raw, b0, view(&out), u32(4), out[u32(3)])) ? { STATUS_EXCEEDED } | { status }
+    race_count: u32 = out[u32(3)]
+    status = (status == STATUS_REFUTED && !refutation_confirmed(lw, work_raw, b0, view(out), u32(4), race_count)) ? { STATUS_EXCEEDED } | { status }
     winner: u32 = out[u32(1)]
     order: u32 = winner == u32(0) ? { u32(0) } | { (winner == u32(1) && has1) ? { u32(1) } | { u32(2) } }
     // The certificate rung (certify.oak): the interleaved problem lowered
     // to clauses, solved, and the certificate checked, all here; a
     // cross-check of the diagram's verdict, or the verdict when the
     // diagram exceeded its budget.
-    cert: [520]u32
-    certify_in_oak(lw, b0, n0, budget, span(&cert))
+    cert_storage: WitnessWords
+    cert: [*]u32 = span(&cert_storage.words)
+    certify_in_oak(lw, b0, n0, budget, cert)
     status == STATUS_PROVEN ? {
       kind = ROW_DECIDED
       ap_bit_level(le, ew)
@@ -661,16 +662,15 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       ap_bdd_nodes(le, ew)
       order == u32(1) ? { ap_blocks(le, ew) } | { order == u32(2) ? { ap_control(le, ew) } | { } }
       ap_close(le, ew)
-      ap_certificate_after_proven(le, ew, view(&cert)) ? { } | { kind = ROW_OPEN }
+      ap_certificate_after_proven(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
     } | {
     status == STATUS_REFUTED ? {
       kind = ROW_REFUTED
       ap_counterexample_word(le, ew)
-      listed: u32 = out[u32(3)]
-      marked: u32 = signed_marks(sx, span(&out), u32(4) + listed)
-      bits: []u32 = view(&out)
+      marked: u32 = signed_marks(sx, out, u32(4) + race_count)
+      bits: []u32 = view(out)
       ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(4), marked - u32(4)), marked - u32(4), false)
-      ap_certificate_after_refuted(le, ew, view(&cert)) ? { } | { kind = ROW_OPEN }
+      ap_certificate_after_refuted(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
     } | {
       cert[u32(0)] == CERT_PROVEN ? {
         kind = ROW_DECIDED
@@ -686,12 +686,12 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         ap_cert_constant(le, ew)
         ap_close(le, ew)
       } | {
-      (cert[u32(0)] == CERT_MODEL && refutation_confirmed(lw, work_raw, b0, view(&cert), u32(4), cert[u32(3)])) ? {
+      cert_count: u32 = cert[u32(3)]
+      (cert[u32(0)] == CERT_MODEL && refutation_confirmed(lw, work_raw, b0, view(cert), u32(4), cert_count)) ? {
         kind = ROW_REFUTED
         ap_counterexample_word(le, ew)
-        listed: u32 = cert[u32(3)]
-        marked: u32 = signed_marks(sx, span(&cert), u32(4) + listed)
-        cbits: []u32 = view(&cert)
+        marked: u32 = signed_marks(sx, cert, u32(4) + cert_count)
+        cbits: []u32 = view(cert)
         ap_counterexample_of(le, ew, ser, ser_raw, subslice(cbits, u32(4), marked - u32(4)), marked - u32(4), false)
         ap_cert_model(le, ew)
       } | {

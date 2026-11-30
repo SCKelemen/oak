@@ -84,6 +84,9 @@ func TestWASISolver(t *testing.T) {
 			t.Fatalf("overlong CNF frame: %q", invalid)
 		}
 	})
+	t.Run("wide serialized counterexamples", func(t *testing.T) {
+		checkWideBDDFrames(t, func(frame []byte) string { return run(t, "bdd", frame) })
+	})
 	t.Run("CNF proof", func(t *testing.T) {
 		src, err := os.ReadFile(filepath.Join("prove", "testdata", "solver-backends.oak"))
 		if err != nil {
