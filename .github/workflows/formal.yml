@@ -45,7 +45,7 @@ jobs:
         run: |
           lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATBlockedWatchList Oak.SATFirstWatchMiss Oak.SATWatchReplacement Oak.SATActivePropagation Oak.SATPropagationTrail Oak.SATWatchCache Oak.SATRecordCopy Oak.SATHeap
           lake build Oak.SATBacktrack Oak.SATBacktrackLayout Oak.SATReasonRemap Oak.SATHeapDown Oak.SATHeapRebuild Oak.SATReduceLocks Oak.SATCompaction Oak.SATDeleteTrace
-          lake build Oak.SATLoadedReduction
+          lake build Oak.SATLoadedReduction Oak.SATRawModels Oak.SATInsertAssignments
           lake env lean CheckSATReasonRemap.lean
           lake env lean CheckSATBacktrackLayout.lean
           lake env lean CheckSATBacktrack.lean
@@ -71,6 +71,8 @@ jobs:
           lake env lean CheckSATLoadedPropagation.lean
           lake env lean CheckSATReductionHandoff.lean
           lake env lean CheckSATLoadedReduction.lean
+          lake env lean CheckSATRawModels.lean
+          lake env lean CheckSATInsertSemantics.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5
