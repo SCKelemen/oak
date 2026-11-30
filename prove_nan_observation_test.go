@@ -27,8 +27,9 @@ import (
 // way of carrying it there.
 
 // nanObservationPrelude is the program the probes share. keep() compares
-// two records, which neither lowering takes, so every theorem that calls
-// it is settled by the interpreter.
+// two u128 values, which neither lowering takes, so every theorem that
+// calls it is settled by the interpreter. (It compared two records until
+// both lowerings took a record comparison, asm/verify.go aggregateEqual.)
 const nanObservationPrelude = `
 putchar: (ch: c.Int): c.Int = c.extern("putchar")
 
@@ -42,7 +43,7 @@ mk: (x: f64): R {
   r.n = u8(1)
   r
 }
-keep: (): Bool = mk(f64(1.0)) == mk(f64(1.0))
+keep: (): Bool = u128(1) == u128(1)
 
 // An operation's NaN, at run time and in every lane: 0/0.
 zero: (): f64 = 0.0
