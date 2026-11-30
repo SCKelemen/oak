@@ -416,6 +416,23 @@ workers, gave intervals spanning zero for both subtype proofs. All five
 frames produced identical binary clauses, stdout and LRAT records.
 [Per-frame timings, sample pairs and digests](constant-shift-publication-arm64-2026-11-30.json).
 
+### Skipping matching high lanes in clause-mode equality
+
+On the frozen subtype frames, 78,920 of 83,648 active equality lanes in
+completeness and 26,456 of 28,352 in soundness were leading pairs of
+identical literal edges. Each such pair contributed true and left the
+CNF arena unchanged. Skipping that work reduced lowering CPU by 11.69%
+and 9.90% in 60 confirmatory pairs on the M5 Max. The other three frozen
+proofs did not enter the equality loop. Two smaller subtype frames generated
+from the mask-based DNF coverage implementation reproduced the phase
+reductions at 11.00% and 11.26%.
+
+Complete-request measurements included 44 pairs per frozen proof through
+hosted C and 56 through the eleven-worker mixed ARM64 backend. Full-process
+changes varied with the workload, and the mixed subtype intervals included
+zero. Every measurement reproduced its binary clause or full output and
+certificate oracle. [Sample pairs, counters and digests](equality-prefix-arm64-2026-11-30.json).
+
 ### Combined ARM64 subtype proofs with native heap insertion
 
 An Apple M5 Max ran 80 alternating pairs per proof, comparing revisions

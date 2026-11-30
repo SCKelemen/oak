@@ -998,7 +998,7 @@ def sort_span_budget_u32 (items : Array UInt32) (depth_limit : UInt32) (fuel : N
       let (r1, items) ← sort_insertion_u32 items fuel
       pure items)
     else (do
-      let stack : Array UInt32 := Array.replicate 144 (0 : UInt32)
+      let stack : Array UInt32 := Array.replicate 87 (0 : UInt32)
       let depth : UInt32 := (0 : UInt32)
       let a : UInt32 := (0 : UInt32)
       let b : UInt32 := n

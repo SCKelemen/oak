@@ -254,5 +254,15 @@ func TestImportedGenericInstancesAreDecided(t *testing.T) {
 	if err != nil {
 		t.Fatalf("check failed: %v", err)
 	}
-	allDecided(t, model, "search_finds", "encode_fits", "encode_refuses")
+	// Each body calls a function with a loop (sort_search, varint_encode),
+	// so the bit level is tried first (loopHeavy), and it takes the
+	// instances (compiler.ProofSpecializations). The interpreter's
+	// enumeration, the rung this fixture is for, decides each theorem on
+	// its whole domain as well.
+	allDecided(t, model)
+	for _, name := range []string{"search_finds", "encode_fits", "encode_refuses"} {
+		if r, ran := GoEnumeration(model, name, 0); !ran || r.Status != Decided || r.Detail != "all 256 cases" {
+			t.Errorf("%s: enumerated %s (%s), want decided on all 256 cases", name, r.Status, r.Detail)
+		}
+	}
 }

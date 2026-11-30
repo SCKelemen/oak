@@ -1135,18 +1135,32 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		decls.CheckedTypes = tc.Env()
 	}
 	decls.Tables = compiler.ProofConstantTables(program)
+	declare := func(adt *ast.ADTType) {
+		if len(adt.Variants) == 1 && adt.Variants[0].Literal != nil {
+			if literal, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
+				decls.Records[adt.Name.Value] = literal
+				return
+			}
+		}
+		decls.ADTs[adt.Name.Value] = adt
+	}
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)
 		if !isADT || adt.Name == nil || len(adt.TypeParams) != 0 || adt.Refinement != nil {
 			continue
 		}
-		if len(adt.Variants) == 1 && adt.Variants[0].Literal != nil {
-			if literal, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
-				decls.Records[adt.Name.Value] = literal
-				continue
-			}
+		declare(adt)
+	}
+	// Each instantiation of a generic type under the name the checker gave
+	// it (Option_u32), the template's variants at the argument types; a
+	// declared type keeps a name it owns.
+	for _, specialized := range compiler.ProofSpecializations(program, tc) {
+		name := specialized.Name.Value
+		_, isRecord := decls.Records[name]
+		_, isADT := decls.ADTs[name]
+		if !isRecord && !isADT {
+			declare(specialized)
 		}
-		decls.ADTs[adt.Name.Value] = adt
 	}
 	return decls
 }

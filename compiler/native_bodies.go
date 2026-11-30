@@ -1049,6 +1049,27 @@ func ProofConstantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[st
 	return constantGlobalsUnder(root, tc, &object.NaNs{})
 }
 
+// ProofSpecializations is every generic type instantiation the checker
+// recorded (Option[u32], Result[u32, Overflow], Pair[u8]) as a monomorphic
+// declaration under its mangled name: the declarations the native backend
+// and the verifier lower (specializedInstantiationDeclarations), handed to
+// the theorem decider so a local, a callee's result, or a match scrutinee
+// of an instantiated type is an aggregate of leaves like a declared one
+// (docs/spec/30-adts-patterns.md section 1a).
+func ProofSpecializations(root *ast.Program, tc *typechecker.TypeChecker) []*ast.ADTType {
+	if root == nil || tc == nil {
+		return nil
+	}
+	templates := map[string]*ast.ADTType{}
+	for _, statement := range root.Statements {
+		declaration, isADT := statement.(*ast.ADTType)
+		if isADT && declaration.Name != nil && len(declaration.TypeParams) > 0 {
+			templates[declaration.Name.Value] = declaration
+		}
+	}
+	return specializedInstantiationDeclarations(tc, templates)
+}
+
 // ProofConstantTables is the program's constant tables of fixed-width
 // integers (nativeGlobalArrays: top-level arrays with literal initializers
 // that no statement writes), each with its elements' width, signedness,

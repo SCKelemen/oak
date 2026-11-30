@@ -258,7 +258,7 @@ theorem disj_split (stack stack' : Array UInt32) (depth a mid b clo chi plo phi 
       exact hdisj.2 k l hkl (by omega)
 
 /-- Writing a range at stack level `depth` leaves the lower levels alone. -/
-theorem push_slots (stack : Array UInt32) (depth : Nat) (pa pb : UInt32) (hs : stack.size = 144) (hd : depth ≤ 27) :
+theorem push_slots (stack : Array UInt32) (depth : Nat) (pa pb : UInt32) (room : 3 * depth + 2 < stack.size) :
     ∀ pk : UInt32,
     (∀ k, k < depth →
       Rlo (((stack.setIfInBounds (3 * depth) pa).setIfInBounds (3 * depth + 1) pb).setIfInBounds (3 * depth + 2) pk) k =
@@ -286,11 +286,11 @@ theorem push_slots (stack : Array UInt32) (depth : Nat) (pa pb : UInt32) (hs : s
     have h2 : 3 * depth + 1 ≠ 3 * depth := by omega
     unfold Rlo
     rw [getD_setIfInBounds_ne _ _ _ _ h1, getD_setIfInBounds_ne _ _ _ _ h2,
-      getD_setIfInBounds_self _ _ _ (by rw [hs]; omega)]
+      getD_setIfInBounds_self _ _ _ (by omega)]
   · have h1 : 3 * depth + 2 ≠ 3 * depth + 1 := by omega
     unfold Rhi
     rw [getD_setIfInBounds_ne _ _ _ _ h1,
-      getD_setIfInBounds_self _ _ _ (by rw [Array.size_setIfInBounds, hs]; omega)]
+      getD_setIfInBounds_self _ _ _ (by rw [Array.size_setIfInBounds]; omega)]
 
 /-! ## The main loop -/
 
@@ -301,7 +301,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
     (balanced partitioned working : Bool) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool),
     sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel =
       some (ys, stack', d', a', b', l', bl', pt', w') →
-    items.size < 2 ^ 31 → stack.size = 144 → depth.toNat ≤ 28 →
+    items.size < 2 ^ 32 → stack.size = 87 → depth.toNat ≤ 29 →
     a.toNat ≤ b.toNat → b.toNat ≤ items.size → (b.toNat - a.toNat) * 2 ^ depth.toNat ≤ items.size →
     StackInv stack depth.toNat items.size →
     (working = true → Ord items stack depth.toNat a.toNat b.toNat ∧ Disj stack depth.toNat a.toNat b.toNat) →
@@ -327,7 +327,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
       simp only at hpop hrec
       have hlenNat : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
       -- Step 1: the body keeps the invariant on (items2, stack2, depth2, a2, b2).
-      have hbody' : items2.size = items.size ∧ stack2.size = 144 ∧ depth2.toNat ≤ 28 ∧ a2.toNat ≤ b2.toNat ∧
+      have hbody' : items2.size = items.size ∧ stack2.size = 87 ∧ depth2.toNat ≤ 29 ∧ a2.toNat ≤ b2.toNat ∧
           b2.toNat ≤ items.size ∧ (b2.toNat - a2.toNat) * 2 ^ depth2.toNat ≤ items.size ∧
           StackInv stack2 depth2.toNat items.size ∧
           (done2 = true → Ord items2 stack2 depth2.toNat 0 0 ∧ Disj stack2 depth2.toNat 0 0) ∧
@@ -481,15 +481,9 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                 obtain ⟨rfl, rfl, rfl⟩ := hpe
                 exact ⟨hsize8, Nat.le_refl _, hab, fun h => ⟨rfl, rfl, h⟩, fun h => Or.inl ⟨h, rfl, rfl⟩⟩
             obtain ⟨hsize9, ha9a, ha9b, hh9f, hh9t⟩ := hp9
-            -- the range has at least 13 elements, so the depth is at most 27 before a push
-            have hd27 : depth.toNat ≤ 27 := by
-              apply Nat.le_of_not_lt
-              intro hlt
-              have h28 : 2 ^ 28 ≤ 2 ^ depth.toNat := Nat.pow_le_pow_right (by decide) hlt
-              have h13' : 13 * 2 ^ depth.toNat ≤ (b.toNat - a.toNat) * 2 ^ depth.toNat := Nat.mul_le_mul_right _ h13
-              omega
+            have room := partition_push_depth hsmall h13 hlen
             -- (f) the partition and the push of the larger side
-            have hp10 : items10.size = items.size ∧ stack10.size = 144 ∧ depth10.toNat ≤ 28 ∧ a10.toNat ≤ b10.toNat ∧
+            have hp10 : items10.size = items.size ∧ stack10.size = 87 ∧ depth10.toNat ≤ 29 ∧ a10.toNat ≤ b10.toNat ∧
                 b10.toNat ≤ items.size ∧ (b10.toNat - a10.toNat) * 2 ^ depth10.toNat ≤ items.size ∧
                 StackInv stack10 depth10.toNat items.size ∧
                 (done8 = true → Ord items10 stack10 depth10.toNat 0 0 ∧ Disj stack10 depth10.toNat 0 0) ∧
@@ -517,7 +511,8 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                 have hR : ∀ y, sp.mid.toNat < y → y < b.toNat →
                     (items10'.getD sp.mid.toNat 0).toNat ≤ (items10'.getD y 0).toNat := by
                   intro y hy1 hy2; rw [hmidv]; exact hge10 y hy1 hy2
-                obtain ⟨hi0, hi1, hi2⟩ := stack_index_toNat depth hd
+                obtain ⟨hi0, hi1, hi2, fits⟩ := stack_index_toNat depth room
+                rw [← hs] at fits
                 have hd1 : (depth + 1).toNat = depth.toNat + 1 := by
                   rw [toNat_add_of_lt _ _ (by rw [toNat_one']; omega), toNat_one']
                 have hmidNat : (sp.mid - a).toNat = sp.mid.toNat - a.toNat := toNat_sub_of_le' _ _ hmid_a
@@ -526,7 +521,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                   rw [toNat_add_of_lt _ _ (by rw [toNat_one']; omega), toNat_one']
                 have hstack_size : ∀ pa pb pk : UInt32,
                     (((stack.setIfInBounds (depth * 3).toNat pa).setIfInBounds (depth * 3 + 1).toNat pb).setIfInBounds
-                      (depth * 3 + 2).toNat pk).size = 144 := by
+                      (depth * 3 + 2).toNat pk).size = 87 := by
                   intro pa pb pk
                   simp only [Array.size_setIfInBounds, hs]
                 have hpush : ∀ pa pb pk : UInt32, pa.toNat ≤ pb.toNat → pb.toNat ≤ items.size →
@@ -535,7 +530,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                       (depth * 3 + 2).toNat pk) (depth.toNat + 1) items.size := by
                   intro pa pb pk h1 h2 h3
                   rw [hi0, hi1, hi2]
-                  exact StackInv.push stack depth.toNat items.size pa pb pk hs hd27 hinv h1 h2 h3
+                  exact StackInv.push stack depth.toNat items.size pa pb pk fits hinv h1 h2 h3
                 have hdouble : 2 ^ (depth.toNat + 1) = 2 * 2 ^ depth.toNat := Nat.pow_succ'
                 have hsize10 : items10'.size = items.size := by rw [hw10.1, hsize8]
                 split at hsides
@@ -556,7 +551,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                     rw [hmid1]
                     exact Nat.le_trans (Nat.mul_le_mul_right _ (by omega)) hlen
                   · rw [hi0, hi1, hi2, hd1]
-                    have hps := push_slots stack depth.toNat (sp.mid + 1) b hs hd27
+                    have hps := push_slots stack depth.toNat (sp.mid + 1) b fits
                     exact ⟨ord_split _ stack _ depth.toNat a.toNat sp.mid.toNat b.toNat a.toNat sp.mid.toNat
                         (sp.mid.toNat + 1) b.toNat hord10 hmid_a hmid_b hL hR (hps _).1
                         (by rw [(hps _).2.1, hmid1]) (hps _).2.2 (Or.inl ⟨rfl, rfl, rfl, rfl⟩),
@@ -581,7 +576,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
                   · rw [hd1]
                     exact hpush _ _ _ hmid_a (by omega) (Nat.le_trans (Nat.mul_le_mul_right _ (by omega)) hlen)
                   · rw [hi0, hi1, hi2, hd1, hmid1]
-                    have hps := push_slots stack depth.toNat a sp.mid hs hd27
+                    have hps := push_slots stack depth.toNat a sp.mid fits
                     exact ⟨ord_split _ stack _ depth.toNat a.toNat sp.mid.toNat b.toNat (sp.mid.toNat + 1) b.toNat
                         a.toNat sp.mid.toNat hord10 hmid_a hmid_b hL hR (hps _).1 (hps _).2.1 (hps _).2.2
                         (Or.inr ⟨rfl, rfl, rfl, rfl⟩),
@@ -613,7 +608,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
             exact hp10
       obtain ⟨hsize2, hs2, hd2, hab2, hb2, hlen2, hinv2, hdone2, hndone2⟩ := hbody'
       -- Step 2: the pop keeps the invariant on (depth3, a3, b3).
-      have hpop' : depth3.toNat ≤ 28 ∧ a3.toNat ≤ b3.toNat ∧ b3.toNat ≤ items.size ∧
+      have hpop' : depth3.toNat ≤ 29 ∧ a3.toNat ≤ b3.toNat ∧ b3.toNat ≤ items.size ∧
           (b3.toNat - a3.toNat) * 2 ^ depth3.toNat ≤ items.size ∧ StackInv stack2 depth3.toNat items.size ∧
           (w3 = true → Ord items2 stack2 depth3.toNat a3.toNat b3.toNat ∧ Disj stack2 depth3.toNat a3.toNat b3.toNat) ∧
           (w3 = false → SortedPrefix items2 items2.size) := by
@@ -660,7 +655,7 @@ theorem span_loop_sorted (fuel : Nat) : ∀ (items stack : Array UInt32) (depth 
 
 /-- `sort_span_budget_u32` returns a sorted array whenever it returns. -/
 theorem sort_span_budget_sorted (xs : Array UInt32) (limit : UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_span_budget_u32 xs limit fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) :
+    (h : sort_span_budget_u32 xs limit fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) :
     SortedPrefix ys ys.size := by
   have hn : (xs.size.toUInt32).toNat = xs.size := by
     rw [Nat.toUInt32, UInt32.toNat_ofNat']
@@ -681,7 +676,7 @@ theorem sort_span_budget_sorted (xs : Array UInt32) (limit : UInt32) (fuel : Nat
     simp only [Option.some.injEq] at hz
     subst hz
     have h0 : (0 : UInt32).toNat = 0 := rfl
-    refine span_loop_sorted fuel xs (Array.replicate 144 0) 0 0 (xs.size.toUInt32) limit true true true
+    refine span_loop_sorted fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true
       zs stack' d' a' b' l' bl' pt' w' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
       (Nat.le_of_eq hn) (by rw [hn]; simp) (fun k hk => absurd hk (Nat.not_lt_zero k)) (fun _ => ⟨?_, ?_⟩)
       (fun hf => Bool.noConfusion hf)
@@ -692,7 +687,7 @@ theorem sort_span_budget_sorted (xs : Array UInt32) (limit : UInt32) (fuel : Nat
 
 /-- `sort_span_u32` (pdqsort with the default depth budget) returns a sorted array. -/
 theorem sort_span_sorted (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_span_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : SortedPrefix ys ys.size := by
+    (h : sort_span_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : SortedPrefix ys ys.size := by
   unfold sort_span_u32 at h
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨bits, -, ⟨u, zs⟩, hbudget, hz⟩ := h
@@ -702,7 +697,7 @@ theorem sort_span_sorted (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
 
 /-- The public entry point `sort_u32_span` returns a sorted array. -/
 theorem sort_u32_span_sorted (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : SortedPrefix ys ys.size := by
+    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : SortedPrefix ys ys.size := by
   unfold sort_u32_span at h
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨⟨u, zs⟩, hspan, hz⟩ := h
@@ -713,7 +708,7 @@ theorem sort_u32_span_sorted (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32
 /-- Full functional correctness of the extracted pdqsort: whenever
 `sort_u32_span` returns, the result is a sorted permutation of the input. -/
 theorem sort_u32_span_correct (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) :
+    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) :
     ys.Perm xs ∧ SortedPrefix ys ys.size :=
   ⟨sort_u32_span_perm xs fuel ys h hsmall, sort_u32_span_sorted xs fuel ys h hsmall⟩
 
