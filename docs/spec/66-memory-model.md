@@ -284,7 +284,8 @@ AArch64 instructions.
 Package `modelcheck` produces such executions from Oak code. It runs Oak
 thread bodies on the checked interpreter under every execution within a
 preemption bound and a stale-read bound, with atomic operations as the
-scheduling points and plain element and field accesses recorded. An atomic
+scheduling points and plain element, field and scalar-global accesses
+recorded. An atomic
 load may read any store of its cell that its thread's view allows: views
 enforce coherence and move with this chapter's synchronizes-with edges, and
 seq_cst operations keep the global order of chapter 68, with seq_cst
