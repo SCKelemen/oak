@@ -84,7 +84,7 @@ jobs:
       - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack)' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
