@@ -138,6 +138,10 @@ func TestTypeArgumentsMatchTheDeclaration(t *testing.T) {
 		parameter("arguments to a sum type that takes none", "Color[u8, u8]", 8, "Color takes no type arguments, got 2"),
 		parameter("arguments to an integer type", "u32[u8]", 8, "u32 takes no type arguments, got 1"),
 		parameter("arguments to Bool", "Bool[u8]", 8, "Bool takes no type arguments, got 1"),
+		// A length after the element, as C writes an array, was read as the
+		// array it resembles: `u8[4]` as `[4]u8`.
+		parameter("a length after the element type", "u8[4]", 8, "u8 takes no type arguments, got 1; an array of 4 is written [4]u8"),
+		parameter("a length after a record", "Point[2]", 8, "Point takes no type arguments, got 1; an array of 2 is written [2]Point"),
 		parameter("arguments to string", "string[u8]", 8, "string takes no type arguments, got 1"),
 		parameter("a constant for a type parameter", "Ring[8, 8]", 8, "Ring: type parameter T takes a type, got constant 8"),
 		parameter("a constant for the type parameter of a sum type", "Option[4]", 8, "Option: type parameter T takes a type, got constant 4"),
@@ -297,6 +301,22 @@ main: (): i32 = {
 				t.Fatalf("a well-formed program was rejected: %v", errors)
 			}
 		})
+	}
+}
+
+// TestConstantArgumentOfASumTypeIsNotMisreported holds the check to its own
+// answer. `Slot[8]` matches `Slot[N: u32]`, so it passes. The resolver does
+// not implement const parameters on sum types: it reads an application that
+// ends in a constant as an array of what stands before it, and resolves
+// that prefix alone. The prefix is part of an application the check
+// accepted, not `Slot` written without arguments.
+func TestConstantArgumentOfASumTypeIsNotMisreported(t *testing.T) {
+	tc := checkTypeArgumentSource(t, "Slot[N: u32]: type = | Full: [N]u8 | Empty\n"+
+		"Tagged[T, N: u32]: type = | Full: [N]T | Empty\n"+
+		"f: (s: Slot[8], t: Tagged[u8, 8]): u32 = 5\n"+
+		"main: (): i32 = 0\n")
+	if d := findDiagnosticByCode(tc, CodeTypeArguments); d != nil {
+		t.Fatalf("an application that matches its declaration was reported: %s", d.Message)
 	}
 }
 

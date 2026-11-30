@@ -378,7 +378,8 @@ parameter and an integer literal for a value parameter (`Option[u32]`,
   parameters (`Option[u32, u32]`, `Ring[u8]`, `Ring[u8, 8, 8]`);
 - arguments to a type that declares no parameters: a primitive, a record
   or sum type without parameters, a type parameter (`u32[u8]`,
-  `Point[u8]`, `T[u8]`);
+  `Point[u8]`, `T[u8]`). A length written after its element is one of
+  these: `u8[4]` applies `u8` to a constant, and the array is `[4]u8`;
 - a type where a value parameter is declared, or a constant where a type
   parameter is declared (`Ring[u8, u8]`, `Ring[8, 8]`).
 

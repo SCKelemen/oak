@@ -304,6 +304,10 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 		if refinement {
 			return tc.reportTypeArguments(head, node, CodeRefinementShape, "refinement %s takes %d constant argument(s), got %d", name, count, len(args))
 		}
+		if length, isLength := args[0].(*ast.IntegerLiteral); isLength && count == 0 && len(args) == 1 && note == "" {
+			// `u8[4]` used to be read as the array it resembles.
+			note = fmt.Sprintf("; an array of %d is written [%d]%s", length.Value, length.Value, name)
+		}
 		return tc.reportTypeArguments(head, node, CodeTypeArguments, "%s takes %s%s, got %d%s", what, typeArgumentCount(count), detail, len(args), note)
 	}
 	constant := false
