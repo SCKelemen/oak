@@ -41,6 +41,17 @@ Every theorem is about the extracted functions, for every input.
   accepts they denote the model's `OrMap.put` and `OrMap.remove`
   (`ormap_put_delta_refines`, `ormap_put_refines`,
   `ormap_remove_delta_refines`, `ormap_remove_refines`).
+* **The delta-mutator law, wrapper by wrapper** (`DeltaLaw`;
+  `awset_add_delta_law`, `awset_remove_delta_law`,
+  `mvreg_write_delta_law`, `rwset_add_delta_law`,
+  `rwset_remove_delta_law`, `ormap_put_delta_law`,
+  `ormap_remove_delta_law`). For each public function that returns a
+  delta: on a state in which a dot is attached to one key
+  (`DotsFunctional`) and a count below `2 ^ 32 - 1`, `dots_apply_delta`
+  given the state the function started from, the returned live entry and
+  the entries it recorded in `dead` returns `Ok` and leaves the entries,
+  the vector and the cloud the function left. The flags and the
+  set-valued map are covered through their `_eq` theorems.
 
 The hypotheses are those of `dots_assign_refines` and `dots_clear_refines`
 with the range and the sort guarantee discharged: sizes below `2 ^ 32`,
@@ -950,6 +961,282 @@ theorem ormap_remove_refines (entries : Array Dotted) (count : UInt32) (vv : Arr
     rfl
   · rw [hmodel]
     exact mapStore_clear _ k
+
+/-! ## The delta-mutator law, wrapper by wrapper
+
+`dots_assign_eq_apply_delta` and `dots_clear_eq_apply_delta` restated for
+each public function that returns a delta: applying the returned delta to
+the state the function started from, with `dots_apply_delta`, leaves the
+state the function left. Beyond the hypotheses of the refinement theorems:
+a state in which a dot is attached to one key (`DotsFunctional`), the cloud
+as a span, and a count below `2 ^ 32 - 1`. -/
+
+/-- The conclusion of the law: `dots_apply_delta`, on the state before and
+the delta — `has_live`, `live`, and the first `n` entries of `out_dead` as
+the span `dv` — returns `Ok` and leaves the live state `(out, count', vv')`
+over the same cloud. -/
+def DeltaLaw (entries : Array Dotted) (count cc : UInt32) (vv cloud : Array UInt64)
+    (has_live : Bool) (live : Dotted) (out_dead : Array Dotted) (n : Nat) (out : Array Dotted)
+    (count' : UInt32) (vv' : Array UInt64) (fuel : Nat) : Prop :=
+  ∀ dv : Array Dotted, dv.toList = out_dead.toList.take n →
+    ∃ sz out₂ vv₂ cloud₂,
+      dots_apply_delta entries ⟨count, cc⟩ vv cloud has_live live dv fuel =
+        some (.Ok sz, out₂, vv₂, cloud₂) ∧
+      liveOf out₂ sz.count vv₂ (cloud₂.toList.take sz.cloud.toNat) =
+        liveOf out count' vv' (cloud.toList.take cc.toNat)
+
+/-- **The law for `rwset_event`** with a recorded delta. -/
+theorem rwset_event_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor : UInt32) (elem : UInt64) (b : Bool) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (helem : elem ≤ I64_MAX_U64)
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, RwRange entries count elem lo hi ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          rwset_event entries count vv actor elem (polBit b) dead true fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨rwKey elem b, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          DeltaLaw entries count cc vv cloud true ⟨rwKey elem b, nextDot vv actor⟩ out_dead
+            (hi.toNat - lo.toNat) out (count + 1 - (hi - lo))
+            (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel) := by
+  obtain ⟨lo, hi, hr, heq⟩ := rwset_event_eq entries count vv actor elem b dead true he hcount
+    c.1.entries_sorted helem fuel (by omega)
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq', hlaw⟩ :=
+    dots_assign_eq_apply_delta entries count vv cloud cc actor (rwKey elem b) lo hi dead
+      (fun k => k >>> 1 = elem) he hd hc h1 h2 hcount hcc (by omega) c hfun ha hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (rw_below elem e.key b (r1 e h)).2)))
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (rw_above elem e.key b (r3 e h)).2)))
+      (fun e h => (rw_below elem e.key b (r1 e h)).1) r2
+      (fun e h => (rw_above elem e.key b (r3 e h)).1) hcloud fuel (by omega)
+  exact ⟨out, out_dead, heq.trans heq', hlaw⟩
+
+/-- **The law for `rwset_add_delta`.** -/
+theorem rwset_add_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor : UInt32) (elem : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (helem : elem ≤ I64_MAX_U64)
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, RwRange entries count elem lo hi ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          rwset_add_delta entries count vv actor elem dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨rwKey elem true, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          DeltaLaw entries count cc vv cloud true ⟨rwKey elem true, nextDot vv actor⟩ out_dead
+            (hi.toNat - lo.toNat) out (count + 1 - (hi - lo))
+            (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel) := by
+  rw [rwset_add_delta_eq]
+  exact rwset_event_delta_law entries count vv cloud cc actor elem true dead he hd hc hcount hcc
+    hsmall c hfun helem ha hv hcloud fuel hf
+
+/-- **The law for `rwset_remove_delta`.** -/
+theorem rwset_remove_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor : UInt32) (elem : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (helem : elem ≤ I64_MAX_U64)
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, RwRange entries count elem lo hi ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          rwset_remove_delta entries count vv actor elem dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨rwKey elem false, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          DeltaLaw entries count cc vv cloud true ⟨rwKey elem false, nextDot vv actor⟩ out_dead
+            (hi.toNat - lo.toNat) out (count + 1 - (hi - lo))
+            (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel) := by
+  rw [rwset_remove_delta_eq]
+  exact rwset_event_delta_law entries count vv cloud cc actor elem false dead he hd hc hcount hcc
+    hsmall c hfun helem ha hv hcloud fuel hf
+
+/-- **The law for `ormap_put_delta`.** -/
+theorem ormap_put_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor k value : UInt32) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          ormap_put_delta entries count vv actor k value dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨ormapKey k value, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          DeltaLaw entries count cc vv cloud true ⟨ormapKey k value, nextDot vv actor⟩ out_dead
+            (hi.toNat - lo.toNat) out (count + 1 - (hi - lo))
+            (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel) := by
+  obtain ⟨lo, hi, hr, heq⟩ := ormap_put_event_eq entries count vv actor k value dead true he
+    hcount c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq', hlaw⟩ :=
+    dots_assign_eq_apply_delta entries count vv cloud cc actor (ormapKey k value) lo hi dead
+      (fun key => key >>> 32 = k.toUInt64) he hd hc h1 h2 hcount hcc (by omega) c hfun ha hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (map_lt_key k value e.key (r1 e h)))))
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (map_key_lt k value e.key (r3 e h)))))
+      (fun e h hk => by have := r1 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) r2
+      (fun e h hk => by have := r3 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this)
+      hcloud fuel (by omega)
+  refine ⟨out, out_dead, ?_, hlaw⟩
+  rw [ormap_put_delta_eq]
+  exact heq.trans heq'
+
+/-- **The law for `ormap_remove_delta`.** The delta has no live entry;
+`live` is whatever the caller passes with `has_live = false`. -/
+theorem ormap_remove_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (k : UInt32) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (live : Dotted) (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ dead.size < hi.toNat - lo.toNat →
+        ∃ out out_dead,
+          ormap_remove_delta entries count k dead fuel =
+            some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, hi - lo⟩, out, out_dead) ∧
+          DeltaLaw entries count cc vv cloud false live out_dead (hi.toNat - lo.toNat) out
+            (count - (hi - lo)) vv fuel) := by
+  obtain ⟨lo, hi, hspan, hr⟩ :=
+    ormap_span_spec entries count k hcount c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq, hlaw⟩ :=
+    dots_clear_eq_apply_delta entries count vv cloud cc lo hi dead
+      (fun key => key >>> 32 = k.toUInt64) he hd hc h1 h2 hcount hcc (by omega) c hfun hroom
+      (fun e h hk => by have := r1 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) r2
+      (fun e h hk => by have := r3 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this)
+      live fuel (by omega)
+  refine ⟨out, out_dead, ?_, hlaw⟩
+  rw [ormap_remove_delta_of_span entries count k dead lo hi fuel he hcount hspan]
+  exact heq
+
+/-- **The law for `awset_add_delta`.** -/
+theorem awset_add_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor : UInt32) (key : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          awset_add_delta entries count vv actor key dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨key, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          DeltaLaw entries count cc vv cloud true ⟨key, nextDot vv actor⟩ out_dead
+            (hi.toNat - lo.toNat) out (count + 1 - (hi - lo))
+            (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel) := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, h1, h2, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, hlaw⟩ :=
+    dots_assign_eq_apply_delta entries count vv cloud cc actor key lo hi dead (· = key) he hd hc
+      h1 h2 hcount hcc (by omega) c hfun ha hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r1 e h))))
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r3 e h))))
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) hcloud fuel (by omega)
+  refine ⟨out, out_dead, ?_, hlaw⟩
+  unfold awset_add_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def]
+
+/-- **The law for `awset_remove_delta`.** -/
+theorem awset_remove_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (key : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (live : Dotted) (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ lo hi, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (¬ dead.size < hi.toNat - lo.toNat →
+        ∃ out out_dead,
+          awset_remove_delta entries count key dead fuel =
+            some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, hi - lo⟩, out, out_dead) ∧
+          DeltaLaw entries count cc vv cloud false live out_dead (hi.toNat - lo.toNat) out
+            (count - (hi - lo)) vv fuel) := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, h1, h2, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, hlaw⟩ :=
+    dots_clear_eq_apply_delta entries count vv cloud cc lo hi dead (· = key) he hd hc h1 h2 hcount
+      hcc (by omega) c hfun hroom
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) live fuel (by omega)
+  refine ⟨out, out_dead, ?_, hlaw⟩
+  unfold awset_remove_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def]
+
+/-- **The law for `mvreg_write_delta`.** -/
+theorem mvreg_write_delta_law (entries : Array Dotted) (count : UInt32) (vv cloud : Array UInt64)
+    (cc : UInt32) (actor : UInt32) (value : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (hsmall : count.toNat + 1 < 2 ^ 32)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hroom : ¬ AssignFull entries dead count 0 count true)
+    (hcloud : ∀ d, d ∈ cloud.toList.take cc.toNat → dotActor d ≠ actor)
+    (fuel : Nat) (hf : count.toNat + entries.size + cloud.size + 3 < fuel) :
+    ∃ out out_dead,
+      mvreg_write_delta entries count vv actor value dead fuel =
+        some (.Ok ⟨count + 1 - (count - 0), ⟨value, nextDot vv actor⟩, true, count - 0⟩,
+          out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+      DeltaLaw entries count cc vv cloud true ⟨value, nextDot vv actor⟩ out_dead
+        (count.toNat - (0 : UInt32).toNat) out (count + 1 - (count - 0))
+        (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) fuel := by
+  have hz : (0 : UInt32).toNat = 0 := rfl
+  obtain ⟨out, out_dead, heq, hlaw⟩ :=
+    dots_assign_eq_apply_delta entries count vv cloud cc actor value 0 count dead (fun _ => True)
+      he hd hc (by rw [hz]; omega) (Nat.le_refl _) hcount hcc (by rw [hz]; omega) c hfun ha hv hroom
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun _ _ => trivial)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      hcloud fuel (by rw [hz]; omega)
+  refine ⟨out, out_dead, ?_, hlaw⟩
+  unfold mvreg_write_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    heq, Option.bind_some, Option.pure_def]
 
 end WrapperRefinement
 

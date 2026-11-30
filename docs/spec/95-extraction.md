@@ -1163,7 +1163,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   after satisfies `DotsChecked` and, read through the packing
   `k << 32 | value` (`mapStore`, which loses no entry:
   `mapStore_entries`), is `OrMap.put` or `OrMap.remove` of
-  `CrdtMapLaws.lean`.
+  `CrdtMapLaws.lean`. The delta-mutator law is restated there for each
+  public function that returns a delta (`DeltaLaw`;
+  `awset_add_delta_law`, `awset_remove_delta_law`,
+  `mvreg_write_delta_law`, `rwset_add_delta_law`,
+  `rwset_remove_delta_law`, `ormap_put_delta_law`,
+  `ormap_remove_delta_law`), for a count below `2^32 - 1`.
   Not over the extraction: `ormap_counter_inc`, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

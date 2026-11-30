@@ -860,7 +860,21 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    satisfies `DotsChecked`, and `mapStore` of it is `OrMap.put` of
    `mapStore` of the state before, under the actor's next dot.
    `ormap_remove_delta_refines` (when `dead` holds the range) and
-   `ormap_remove_refines` (always): `Ok` and `OrMap.remove`. The
+   `ormap_remove_refines` (always): `Ok` and `OrMap.remove`.
+   **The delta-mutator law, function by function**, in the same file
+   (`DeltaLaw`): `awset_add_delta_law`, `awset_remove_delta_law`,
+   `mvreg_write_delta_law`, `rwset_add_delta_law`,
+   `rwset_remove_delta_law`, `ormap_put_delta_law`,
+   `ormap_remove_delta_law`. Under the hypotheses of the function's
+   refinement theorem, a state in which a dot is attached to one key
+   (`DotsFunctional`), the cloud as a span and a count below `2^32 - 1`
+   (so that the range has fewer than `2^32 - 1` entries, the bound of
+   `dots_apply_delta_spec`): the function returns `Ok` with its delta,
+   and `dots_apply_delta` called on the state the function started
+   from, with the delta's live entry and the entries the function
+   recorded in `dead`, returns `Ok` and leaves the same live entries,
+   vector and cloud. The delta forms of the flags and of the set-valued
+   map are these functions at key 0 and at the packed key. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -917,9 +931,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`seq_merge_failure_frame`).
 
 Not proved: anything
-about `ormap_counter_event` over the extraction; the delta-mutator law
-stated for the wrappers (it is proved for `dots_assign` and `dots_clear`,
-which the direct wrappers call with the range their searches return);
+about `ormap_counter_event` over the extraction, the delta-mutator law
+for `ormap_counter_inc_delta` included;
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
