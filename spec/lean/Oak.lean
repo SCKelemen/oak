@@ -189,6 +189,9 @@ import Oak.Stdlib.CrdtSyncRefinement
 import Oak.Stdlib.CrdtSyncReceiveRefinement
 import Oak.Stdlib.CrdtSyncRelogRefinement
 import Oak.Stdlib.CrdtSyncAckRefinement
+import Oak.Stdlib.CrdtSyncWireRefinement
+import Oak.Stdlib.CrdtSyncSendRefinement
+import Oak.Stdlib.CrdtSyncApplyRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
@@ -227,6 +230,7 @@ import Oak.TrapArms
 import Oak.StackArguments
 import Oak.Subslice
 import Oak.UnitBodies
+import Oak.SystemEffects
 import Oak.FrameIndex
 import Oak.SpanLocals
 import Oak.Shifts
@@ -339,6 +343,8 @@ import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
+import Oak.Stdlib.ProbabilisticFiltersSharedSequential
+import Oak.Stdlib.ProbabilisticFiltersSizingLaws
 
 import Oak.Stdlib.TestingPropertyLaws
 import Oak.Stdlib.EqualRangeCheckLaws
@@ -352,6 +358,8 @@ import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveListLoops
+import Oak.Stdlib.IntrusiveListRange
+import Oak.Stdlib.IntrusiveListMerge
 import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveTreeColoring
@@ -388,7 +396,9 @@ import Oak.Freestanding
 import Oak.Rings
 import Oak.Sync
 import Oak.BinaryCodec
+import Oak.BddApplyReturn
 import Oak.BddComplement
+import Oak.BddCache
 import Oak.IndexCongruence
 import Oak.IndexBounds
 import Oak.SolverScheduling

@@ -225,11 +225,14 @@ func realizedRules(fn *ast.FunctionStatement, functions map[string]*ast.Function
 // that rests on a spelling rule the verifier cannot itself decide is
 // counted within the proven and named apart.
 func verdictTotals(verdicts map[string]asm.Verdict) string {
-	proven, beyond, ruled, witnessed, trusted := 0, 0, 0, 0, 0
+	proven, beyond, ruled, witnessed, trusted, effects := 0, 0, 0, 0, 0, 0
 	for _, verdict := range verdicts {
 		switch verdict.Kind {
 		case asm.VerdictProven:
 			proven++
+			if len(verdict.SystemEffects) > 0 {
+				effects++
+			}
 			if verdict.Beyond() {
 				beyond++
 			}
@@ -242,5 +245,11 @@ func verdictTotals(verdicts map[string]asm.Verdict) string {
 			trusted++
 		}
 	}
-	return fmt.Sprintf("verdicts: %d proven (%d of them using a spelling rule, %d of those a rule the verifier does not decide), %d witness-checked, %d trusted", proven, ruled, beyond, witnessed, trusted)
+	totals := fmt.Sprintf("verdicts: %d proven (%d of them using a spelling rule, %d of those a rule the verifier does not decide), %d witness-checked, %d trusted", proven, ruled, beyond, witnessed, trusted)
+	if effects > 0 {
+		// Counted within the proven and named apart: what the system
+		// instructions do is trusted (asm.Verdict.SystemEffects).
+		totals += fmt.Sprintf("; %d of the proven as ordered system effects (what the instructions do is trusted)", effects)
+	}
+	return totals
 }

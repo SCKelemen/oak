@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-12-sound-native-model"
-	verdictCacheFormatVersion = 3 // 3: the spelling rules a verdict used
+	verdictCacheNamespace     = "verdict-cache-14-system-effects"
+	verdictCacheFormatVersion = 4 // 4: the system effects a proof is relative to
 )
 
 type storedVerdict struct {
@@ -33,6 +33,11 @@ type storedVerdict struct {
 	Callees []string        `json:"callees"`
 	// Rules are the spelling rules the verdict used (asm.Verdict.Rules).
 	Rules []string `json:"rules"`
+	// SystemEffects are the system instructions a proof under the
+	// system-effect model names (asm.Verdict.SystemEffects). Dropping them
+	// would turn that proof into one without a trusted part, so every
+	// entry states the list, empty or not.
+	SystemEffects []string `json:"system_effects"`
 }
 
 // decodedVerdict uses pointers so a missing or null field cannot silently
@@ -44,6 +49,7 @@ type decodedVerdict struct {
 	Message *string          `json:"message"`
 	Callees *[]string        `json:"callees"`
 	Rules   *[]string        `json:"rules"`
+	Effects *[]string        `json:"system_effects"`
 }
 
 // The verdict cache (docs/spec/94-assembler.md §9). A body's verdict is a
@@ -96,43 +102,244 @@ func verdictCacheKey(asmFn *asm.Function, fn *ast.FunctionStatement, functions m
 // verdictCacheKeyFor is verdictCacheKey for the compiler whose executable
 // has the given content digest.
 func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, declarations string) string {
-	return verdictCacheKeyWith(compiler, nativegen.Describe(asmFn), fn.String(), nil, nil, asmFn, fn, functions, declarations)
+	return verdictCacheKeyWithDigests(compiler, nativegen.Describe(asmFn), fn.String(), nil, nil, nil, asmFn, fn, functions, declarations)
 }
 
-// baseReachedCallees collects the sorted transitive callee names reachable
-// from fn.Body so a driver validating multiple candidates of one function
-// avoids repeating the reflection walk over fn and its callees.
-func baseReachedCallees(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []string {
-	reached := map[string]bool{}
-	var reach func(f *ast.FunctionStatement)
-	var reachName func(name string)
-	reachName = func(name string) {
-		callee, isFunction := functions[name]
-		if !isFunction || reached[name] {
-			return
+// directCalleeNames collects the sorted unique function names referenced
+// directly by identifiers inside node.
+func directCalleeNames(node ast.Node, functions map[string]*ast.FunctionStatement) []string {
+	if node == nil || len(functions) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	identifiersUnder(node, func(name string) {
+		if _, isFunction := functions[name]; isFunction {
+			seen[name] = true
 		}
-		reached[name] = true
-		reach(callee)
+	})
+	if len(seen) == 0 {
+		return nil
 	}
-	reach = func(f *ast.FunctionStatement) {
-		identifiersUnder(f.Body, reachName)
-	}
-	reach(fn)
-	names := make([]string, 0, len(reached))
-	for name := range reached {
+	names := make([]string, 0, len(seen))
+	for name := range seen {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	return names
 }
 
+// baseReachedCallees returns the sorted direct callee names referenced by
+// fn.Body. Transitive callee dependencies are folded into each callee's
+// Merkle digest (computeCalleeDigests) so keying a call chain of depth N is
+// O(1) per function rather than O(N^2).
+func baseReachedCallees(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []string {
+	if fn == nil {
+		return nil
+	}
+	return directCalleeNames(fn.Body, functions)
+}
+
+// buildCalleeDigestGraph precomputes direct callee lists and transitive Merkle
+// SHA-256 digests for every function in functions in O(V + E) time.
+func buildCalleeDigestGraph(functions map[string]*ast.FunctionStatement, fnStrings map[string]string) (map[string][]string, map[string]string) {
+	direct := make(map[string][]string, len(functions))
+	roots := make([]string, 0, len(functions))
+	for name, fn := range functions {
+		roots = append(roots, name)
+		if fn != nil {
+			direct[name] = directCalleeNames(fn.Body, functions)
+		}
+	}
+	sort.Strings(roots)
+	digests := computeCalleeDigests(roots, functions, fnStrings, direct)
+	return direct, digests
+}
+
+// computeCalleeDigests computes deterministic transitive Merkle SHA-256
+// digests for every function reachable from roots using Tarjan's SCC
+// decomposition. Because a node's SCC and all outgoing edges depend solely on
+// the subgraph reachable from that node, computing digests from any subset of
+// roots produces byte-for-byte identical digests to precomputing the whole
+// program graph.
+func computeCalleeDigests(
+	roots []string,
+	functions map[string]*ast.FunctionStatement,
+	fnStrings map[string]string,
+	directCache map[string][]string,
+) map[string]string {
+	digests := make(map[string]string, len(roots))
+	if len(roots) == 0 {
+		return digests
+	}
+	localDirect := directCache
+	if localDirect == nil {
+		localDirect = map[string][]string{}
+	}
+	directOf := func(name string) []string {
+		if edges, ok := localDirect[name]; ok {
+			return edges
+		}
+		var edges []string
+		if fn := functions[name]; fn != nil {
+			edges = directCalleeNames(fn.Body, functions)
+		}
+		if directCache == nil {
+			localDirect[name] = edges
+		}
+		return edges
+	}
+	textOf := func(name string) string {
+		if text, ok := fnStrings[name]; ok {
+			return text
+		}
+		if fn := functions[name]; fn != nil {
+			return fn.String()
+		}
+		return ""
+	}
+	writePart := func(h io.Writer, parts ...string) {
+		for _, part := range parts {
+			_, _ = h.Write([]byte(part))
+			_, _ = h.Write([]byte{0})
+		}
+	}
+
+	nextIndex := 1
+	index := map[string]int{}
+	lowlink := map[string]int{}
+	onStack := map[string]bool{}
+	var stack []string
+
+	var strongConnect func(v string)
+	strongConnect = func(v string) {
+		index[v] = nextIndex
+		lowlink[v] = nextIndex
+		nextIndex++
+		stack = append(stack, v)
+		onStack[v] = true
+
+		for _, w := range directOf(v) {
+			if _, ok := functions[w]; !ok {
+				continue
+			}
+			if index[w] == 0 {
+				strongConnect(w)
+				if lowlink[w] < lowlink[v] {
+					lowlink[v] = lowlink[w]
+				}
+			} else if onStack[w] && index[w] < lowlink[v] {
+				lowlink[v] = index[w]
+			}
+		}
+
+		if lowlink[v] != index[v] {
+			return
+		}
+		var comp []string
+		for {
+			w := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[w] = false
+			comp = append(comp, w)
+			if w == v {
+				break
+			}
+		}
+		sort.Strings(comp)
+
+		selfLoop := false
+		if len(comp) == 1 {
+			u := comp[0]
+			for _, c := range directOf(u) {
+				if c == u {
+					selfLoop = true
+					break
+				}
+			}
+		}
+		if len(comp) == 1 && !selfLoop {
+			u := comp[0]
+			h := sha256.New()
+			writePart(h, "callee-node-v1", u, textOf(u))
+			for _, c := range directOf(u) {
+				if _, ok := functions[c]; !ok {
+					continue
+				}
+				writePart(h, c, digests[c])
+			}
+			digests[u] = hex.EncodeToString(h.Sum(nil))
+			return
+		}
+
+		inComp := make(map[string]bool, len(comp))
+		for _, u := range comp {
+			inComp[u] = true
+		}
+		extSet := map[string]bool{}
+		h := sha256.New()
+		writePart(h, "callee-scc-v1")
+		for _, u := range comp {
+			writePart(h, "member", u, textOf(u))
+			for _, c := range directOf(u) {
+				if _, ok := functions[c]; !ok {
+					continue
+				}
+				if inComp[c] {
+					writePart(h, "internal", c)
+				} else {
+					writePart(h, "external", c)
+					extSet[c] = true
+				}
+			}
+		}
+		extNames := make([]string, 0, len(extSet))
+		for c := range extSet {
+			extNames = append(extNames, c)
+		}
+		sort.Strings(extNames)
+		for _, c := range extNames {
+			writePart(h, "ext-digest", c, digests[c])
+		}
+		sccHash := hex.EncodeToString(h.Sum(nil))
+		for _, u := range comp {
+			mh := sha256.New()
+			writePart(mh, "callee-scc-member-v1", u, sccHash)
+			digests[u] = hex.EncodeToString(mh.Sum(nil))
+		}
+	}
+
+	for _, root := range roots {
+		if _, ok := functions[root]; !ok || index[root] != 0 {
+			continue
+		}
+		strongConnect(root)
+	}
+	return digests
+}
+
 // verdictCacheKeyWith computes the exact same SHA-256 verdict key as
 // verdictCacheKeyFor while reusing precomputed assembly text, source text,
-// base reachable callees, and program function spellings when provided.
+// base direct callees, and program function spellings when provided.
 func verdictCacheKeyWith(
 	compiler, description, sourceText string,
-	baseReached []string,
+	baseDirect []string,
 	fnStrings map[string]string,
+	asmFn *asm.Function,
+	fn *ast.FunctionStatement,
+	functions map[string]*ast.FunctionStatement,
+	declarations string,
+) string {
+	return verdictCacheKeyWithDigests(compiler, description, sourceText, baseDirect, fnStrings, nil, asmFn, fn, functions, declarations)
+}
+
+// verdictCacheKeyWithDigests computes the SHA-256 verdict key using precomputed
+// per-callee Merkle digests when provided so hashing scales O(out-degree(fn))
+// per candidate instead of O(transitive callees).
+func verdictCacheKeyWithDigests(
+	compiler, description, sourceText string,
+	baseDirect []string,
+	fnStrings map[string]string,
+	calleeDigests map[string]string,
 	asmFn *asm.Function,
 	fn *ast.FunctionStatement,
 	functions map[string]*ast.FunctionStatement,
@@ -165,37 +372,40 @@ func verdictCacheKeyWith(
 	}
 	sort.Strings(composites)
 	write(composites...)
-	// The functions the body can reach through calls, transitively: every
-	// identifier under the body that names a program function (an
-	// over-approximation of the calls, the safe direction for a key).
-	reached := make(map[string]bool, len(baseReached))
-	addedBeyondBase := false
-	var reach func(f *ast.FunctionStatement)
-	var reachName func(name string)
-	reachName = func(name string) {
-		callee, isFunction := functions[name]
-		if !isFunction || reached[name] {
+	// Collect direct callee roots from the source body, any verified rewrite
+	// body, and direct machine calls; each root's Merkle digest folds in its
+	// entire transitive call subgraph.
+	var rootCallees []string
+	var extra map[string]bool
+	addExtra := func(name string) {
+		if _, isFunction := functions[name]; !isFunction {
 			return
 		}
-		reached[name] = true
-		addedBeyondBase = true
-		reach(callee)
-	}
-	reach = func(f *ast.FunctionStatement) {
-		identifiersUnder(f.Body, reachName)
-	}
-	if baseReached != nil {
-		for _, name := range baseReached {
-			reached[name] = true
+		if extra == nil {
+			// Check whether name is already in baseDirect before allocating.
+			if baseDirect != nil {
+				idx := sort.SearchStrings(baseDirect, name)
+				if idx < len(baseDirect) && baseDirect[idx] == name {
+					return
+				}
+			}
+			extra = make(map[string]bool, len(baseDirect)+4)
+			for _, existing := range baseDirect {
+				extra[existing] = true
+			}
 		}
-	} else {
-		reach(fn)
+		extra[name] = true
+	}
+	if baseDirect == nil {
+		if fn != nil {
+			baseDirect = directCalleeNames(fn.Body, functions)
+		}
 	}
 	if asmFn.Body != nil {
 		// A theorem-licensed rewrite is the verifier's reference body. Its
 		// call graph may differ from the original body even though both texts
 		// are already part of the key.
-		identifiersUnder(asmFn.Body, reachName)
+		identifiersUnder(asmFn.Body, addExtra)
 	}
 	// Candidate construction is untrusted. Include every known Oak function
 	// named by a direct machine call even when the original source body did not
@@ -214,27 +424,38 @@ func verdictCacheKeyWith(
 		if !resolved {
 			continue
 		}
-		name := callee.Name.Value
-		if reached[name] {
-			continue
-		}
-		reached[name] = true
-		addedBeyondBase = true
-		reach(callee)
+		addExtra(callee.Name.Value)
 	}
-	names := baseReached
-	if baseReached == nil || addedBeyondBase {
-		names = make([]string, 0, len(reached))
-		for name := range reached {
-			names = append(names, name)
+	if extra != nil {
+		rootCallees = make([]string, 0, len(extra))
+		for name := range extra {
+			rootCallees = append(rootCallees, name)
 		}
-		sort.Strings(names)
+		sort.Strings(rootCallees)
+	} else {
+		rootCallees = baseDirect
 	}
-	for _, name := range names {
-		if text, ok := fnStrings[name]; ok {
-			write(name, text)
-		} else {
-			write(name, functions[name].String())
+	if len(rootCallees) > 0 {
+		var missing []string
+		for _, name := range rootCallees {
+			if calleeDigests == nil {
+				missing = rootCallees
+				break
+			}
+			if _, ok := calleeDigests[name]; !ok {
+				missing = append(missing, name)
+			}
+		}
+		var computed map[string]string
+		if len(missing) > 0 {
+			computed = computeCalleeDigests(missing, functions, fnStrings, nil)
+		}
+		for _, name := range rootCallees {
+			digest, ok := calleeDigests[name]
+			if !ok {
+				digest = computed[name]
+			}
+			write("callee-digest", name, digest)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -320,15 +541,17 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 	}
 	if stored.Version == nil || *stored.Version != verdictCacheFormatVersion ||
 		stored.Kind == nil || !validVerdictKind(*stored.Kind) ||
-		stored.Message == nil || stored.Callees == nil || stored.Rules == nil ||
-		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) {
+		stored.Message == nil || stored.Callees == nil || stored.Rules == nil || stored.Effects == nil ||
+		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) ||
+		!asm.ValidSystemEffects(*stored.Kind, *stored.Effects) {
 		return asm.Verdict{}, false
 	}
 	return asm.Verdict{
-		Kind:    *stored.Kind,
-		Message: *stored.Message,
-		Callees: append([]string(nil), (*stored.Callees)...),
-		Rules:   append([]string(nil), (*stored.Rules)...),
+		Kind:          *stored.Kind,
+		Message:       *stored.Message,
+		Callees:       append([]string(nil), (*stored.Callees)...),
+		Rules:         append([]string(nil), (*stored.Rules)...),
+		SystemEffects: append([]string(nil), (*stored.Effects)...),
 	}, true
 }
 
@@ -336,15 +559,17 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 // into place, so a concurrent build never reads a partial one).
 func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if dir == "" || !validVerdictCacheKey(key) || !validVerdictKind(verdict.Kind) ||
-		!validVerdictCallees(verdict.Callees, nil, false) || !validVerdictRules(verdict.Rules) {
+		!validVerdictCallees(verdict.Callees, nil, false) || !validVerdictRules(verdict.Rules) ||
+		!asm.ValidSystemEffects(verdict.Kind, verdict.SystemEffects) {
 		return
 	}
 	data, err := json.Marshal(storedVerdict{
-		Version: verdictCacheFormatVersion,
-		Kind:    verdict.Kind,
-		Message: verdict.Message,
-		Callees: append([]string{}, verdict.Callees...),
-		Rules:   append([]string{}, verdict.Rules...),
+		Version:       verdictCacheFormatVersion,
+		Kind:          verdict.Kind,
+		Message:       verdict.Message,
+		Callees:       append([]string{}, verdict.Callees...),
+		Rules:         append([]string{}, verdict.Rules...),
+		SystemEffects: append([]string{}, verdict.SystemEffects...),
 	})
 	if err != nil {
 		return

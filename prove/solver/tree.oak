@@ -1662,16 +1662,16 @@ AP_VARIANT_TYPED: u32 = 2
 AP_FIELD_TYPED: u32 = 3
 AP_ALIAS_TYPED: u32 = 4
 
-// adt_variant_done records the variant (tag: its index) and reads on: the
-// next variant after `|`, or the declaration's end.
-adt_variant_done: (p: Par, w: [*]u32, src: []u32, at: u32, payload: u32): () {
+// Record the variant and resume this frame at the next name after a pipe.
+// The parser loop visits one variant at a time, including payload-free ones.
+adt_variant_done: (p: Par, w: [*]u32, at: u32, payload: u32): () {
   peek_kind(p, w) == T_FAT_ARROW ? { px_fail(p, w, u32(362)) } | {
     px_add_variant(p, w, w[at + u32(5)], w[at + u32(4)], payload)
     w[at + u32(4)] = w[at + u32(4)] + u32(1)
     peek_kind(p, w) == T_PIPE ? {
       px_advance(p, w)
       px_advance(p, w)
-      adt_variant(p, w, src, at)
+      w[at + u32(1)] = AP_VARIANT
     } | {
       px_add_adt(p, w, w[at + u32(2)], w[at + u32(3)], w[at + u32(4)])
       px_deliver(p, w, NONE)
@@ -1688,7 +1688,7 @@ adt_variant: (p: Par, w: [*]u32, src: []u32, at: u32): () {
     peek_kind(p, w) == T_COLON ? {
       px_advance(p, w)
       px_advance(p, w)
-      (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, src, at, NONE) } | {
+      (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, at, NONE) } | {
         w[at + u32(1)] = AP_VARIANT_TYPED
         px_push(p, w, P_TYPE, NONE, NONE)
       }
@@ -1696,8 +1696,8 @@ adt_variant: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       peek_kind(p, w) == T_COLON_ASSIGN ? {
         px_advance(p, w)
         px_advance(p, w)
-        (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, src, at, NONE) } | { px_fail(p, w, u32(361)) }
-      } | { adt_variant_done(p, w, src, at, NONE) }
+        (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, at, NONE) } | { px_fail(p, w, u32(361)) }
+      } | { adt_variant_done(p, w, at, NONE) }
     }
   }
 }
@@ -1768,12 +1768,13 @@ step_adt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       } | { }
     }
   } | {
+  phase == AP_VARIANT ? { adt_variant(p, w, src, at) } | {
   phase == AP_VARIANT_TYPED ? {
     peek_kind(p, w) == T_ASSIGN ? {
       px_advance(p, w)
       px_advance(p, w)
-      (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, src, at, ret) } | { px_fail(p, w, u32(375)) }
-    } | { adt_variant_done(p, w, src, at, ret) }
+      (cur_kind(p, w) == T_INT || cur_kind(p, w) == T_STRING) ? { adt_variant_done(p, w, at, ret) } | { px_fail(p, w, u32(375)) }
+    } | { adt_variant_done(p, w, at, ret) }
   } | {
   phase == AP_FIELD_TYPED ? {
     // A `type =` manifest member is outside the subset.
@@ -1806,7 +1807,7 @@ step_adt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       px_add_adt(p, w, w[at + u32(2)], w[at + u32(3)], u32(1))
       px_deliver(p, w, NONE)
     }
-  } } }
+  } } } }
 }
 
 // --- statements and blocks --------------------------------------------------------------------------------------

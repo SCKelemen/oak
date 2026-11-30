@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,59 @@ func TestDiscoveryAndValidation(t *testing.T) {
 		t.Fatal("accepted invalid signature")
 	}
 }
+
+func TestSelectTestsByFile(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/sample\noak 0.1.0\n",
+		"lib.oak": "package sample\nready: (): Bool = true",
+		"a_test.oak": `package sample
+selected_law: theorem (x: u8) { x == x }
+PropertySelected: (data: []u8): () { assert(helper()) }`,
+		"b_test.oak": `package sample
+other_law: theorem (x: u8) { x == x }
+helper: (): Bool = ready()
+GeneratePropertySelected: (data: []u8): () {}
+TestOther: (): () { assert(false) }`,
+		"c_test.oak":       "package sample\nTestThird: (): () {}",
+		".hidden_test.oak": "ignored",
+	})
+	a, b := filepath.Join(dir, "a_test.oak"), filepath.Join(dir, "b_test.oak")
+	pattern := filepath.Join(dir, "...")
+	for _, tc := range []struct {
+		paths []string
+		tests []string
+	}{
+		{[]string{a}, []string{"PropertySelected"}},
+		{[]string{b, a, a}, []string{"PropertySelected", "TestOther"}},
+		{[]string{dir, a}, []string{"PropertySelected", "TestOther", "TestThird"}},
+		{[]string{a, pattern}, []string{"PropertySelected", "TestOther", "TestThird"}},
+	} {
+		pkgs, err := Discover(tc.paths)
+		if err != nil || len(pkgs) != 1 {
+			t.Fatalf("Discover(%v): %d packages, %v", tc.paths, len(pkgs), err)
+		}
+		var names []string
+		for _, test := range pkgs[0].Tests {
+			names = append(names, test.Name)
+		}
+		if !slices.Equal(names, tc.tests) || pkgs[0].Tests[0].Generator != "GeneratePropertySelected" {
+			t.Fatalf("Discover(%v): %+v", tc.paths, pkgs[0].Tests)
+		}
+	}
+	for _, name := range []string{"lib.oak", ".hidden_test.oak", "missing_test.oak"} {
+		if _, err := Discover([]string{filepath.Join(dir, name)}); err == nil {
+			t.Errorf("accepted %s as a test file", name)
+		}
+	}
+	code, listed, stderr := runText("--list", a)
+	if code != 0 || !strings.Contains(listed, "selected_law") || strings.Contains(listed, "other_law") {
+		t.Fatalf("file listing: %d %s %s", code, listed, stderr)
+	}
+	code, results, stderr := runCLI(t, "--runs", "3", a)
+	if code != 0 || len(results) != 1 || results[0].Name != "PropertySelected" {
+		t.Fatalf("file run with sibling helper and generator: %d %+v %s", code, results, stderr)
+	}
+}
 func TestNativeUnitPropertyFuzzAndSim(t *testing.T) {
 	dir := fixture(t, map[string]string{
 		"production.oak": "double: (x: u32): u32 = x + x\nmain: (): i32 = 42",
@@ -142,14 +196,16 @@ SimOrder: (data: []u8): () {
 	}
 }
 func TestFailureShrinkReplayAndCorpus(t *testing.T) {
-	dir := fixture(t, map[string]string{"a_test.oak": `import(testing)
-TestOther: (): () {}
+	dir := fixture(t, map[string]string{
+		"b_test.oak": "TestOther: (): () {}",
+		"a_test.oak": `import(testing)
 PropertyFails: (data: []u8): () {
  state: [1]TestChoices
  choices: [*]TestChoices = span(&state)
  value: u8 = test_byte(choices, data)
  test_check(value < u8(7), u32(7001))
-}`})
+}`,
+	})
 	code, results, stderr := runCLI(t, "--runs", "4", dir)
 	if code != 1 || len(results) != 2 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
@@ -170,7 +226,7 @@ PropertyFails: (data: []u8): () {
 	if !bytes.Equal(a.Input, []byte{7}) {
 		t.Fatalf("not minimized: %v", a.Input)
 	}
-	code, results, stderr = runCLI(t, "--replay", failure.Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", failure.Artifact, filepath.Join(dir, "a_test.oak"))
 	if code != 1 || len(results) != 1 || results[0].Failure != "reproduced invariant:7001" {
 		t.Fatalf("replay: %d %+v %s", code, results, stderr)
 	}
@@ -442,6 +498,7 @@ func TestTableRowLimit(t *testing.T) {
 		"a_test.oak": `import(testing)
 TableWide: (row: []u8): () { test_check(len(row) == u32(600), u32(1)) }
 TableNarrow: (row: []u8): () { test_check(len(row) == u32(600), u32(2)) }`,
+		"b_test.oak":                            "import(testing)\nTestSibling: (): () { test_check(false, u32(3)) }",
 		"testdata/oak/TableWide/rows/001.bin":   big,
 		"testdata/oak/TableWide/max_bytes":      "1024\n",
 		"testdata/oak/TableNarrow/rows/001.bin": big,
@@ -454,5 +511,38 @@ TableNarrow: (row: []u8): () { test_check(len(row) == u32(600), u32(2)) }`,
 	code, results, _ = runCLI(t, "--run", "TableNarrow", dir)
 	if code == 0 || len(results) != 1 || results[0].Status != "error" || !strings.Contains(results[0].Failure, "exceeds the input limit") {
 		t.Fatalf("run limit: %d %+v", code, results)
+	}
+
+	// A wide row and another target from the same build can each be
+	// replayed by file, with the original native capacity and target IDs.
+	if err := os.WriteFile(filepath.Join(dir, "testdata/oak/TableWide/rows/002.bin"), []byte(big+"x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, results, stderr = runCLI(t, "--run", "^(TableWide|TestSibling)$", dir)
+	if code != 1 || len(results) != 2 {
+		t.Fatalf("expected two failures: %d %+v %s", code, results, stderr)
+	}
+	for _, failed := range results {
+		saved, err := readArtifact(failed.Artifact, 1<<20)
+		if err != nil || saved.MaxBytes != 256 || saved.HarnessMaxBytes != 1024 {
+			t.Fatalf("input limits: %+v %v", saved, err)
+		}
+		code, replayed, stderr := runCLI(t, "--replay", failed.Artifact, filepath.Join(dir, failed.File))
+		if code != 1 || len(replayed) != 1 || replayed[0].Failure != "reproduced "+saved.Signature {
+			t.Fatalf("replay %s: %d %+v %s", failed.Name, code, replayed, stderr)
+		}
+		if saved.Kind == "table" {
+			// Older artifacts already contain the whole row. The table's own
+			// limit reconstructs this build without the newer capacity field.
+			saved.HarnessMaxBytes = 0
+			path, err := saveArtifact(Package{Dir: dir}, failed.Test, saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, replayed, stderr = runCLI(t, "--replay", path, filepath.Join(dir, failed.File))
+			if code != 1 || len(replayed) != 1 || replayed[0].Failure != "reproduced "+saved.Signature {
+				t.Fatalf("legacy table replay: %d %+v %s", code, replayed, stderr)
+			}
+		}
 	}
 }

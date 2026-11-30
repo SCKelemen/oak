@@ -132,7 +132,7 @@ func prepareNativeEqualityTerms(fn *Function, decl *ast.FunctionStatement) (nati
 	if exec.trap != nil {
 		return refuse("machine trap paths are outside the native certificate slice")
 	}
-	if len(exec.cells) != 0 || len(exec.writes) != 0 {
+	if len(exec.cells) != 0 || len(exec.writes) != 0 || exec.sysSeen {
 		return refuse("externally visible machine effects are outside the native certificate slice")
 	}
 

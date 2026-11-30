@@ -11,6 +11,12 @@ type termEvaluator struct {
 	value []uint64
 	stamp []uint32
 	gen   uint32
+	// quantBudget, when > 0, bounds total quantifier body iterations across
+	// evaluations using this evaluator. Exhaustion sets quantAborted and
+	// unwinds immediately without caching or committing partial values.
+	quantBudget  int64
+	quantSteps   int64
+	quantAborted bool
 }
 
 func newTermEvaluator(roots ...*term) *termEvaluator {
@@ -28,9 +34,10 @@ func newTermEvaluator(roots ...*term) *termEvaluator {
 // The source evaluator must be fully constructed before any forks start.
 func (ev *termEvaluator) fork() *termEvaluator {
 	return &termEvaluator{
-		terms: ev.terms,
-		value: make([]uint64, len(ev.terms)+1),
-		stamp: make([]uint32, len(ev.terms)+1),
+		terms:       ev.terms,
+		value:       make([]uint64, len(ev.terms)+1),
+		stamp:       make([]uint32, len(ev.terms)+1),
+		quantBudget: ev.quantBudget,
 	}
 }
 
@@ -75,7 +82,25 @@ func (ev *termEvaluator) evaluate(t *term, env map[string]uint64) uint64 {
 	return ev.eval(t, env)
 }
 
+// evaluateBounded evaluates t under env respecting ev.quantBudget, returning
+// (value, true) when evaluation finished and (0, false) when the quantifier
+// step budget was exhausted.
+func (ev *termEvaluator) evaluateBounded(t *term, env map[string]uint64) (uint64, bool) {
+	if ev.quantAborted {
+		return 0, false
+	}
+	ev.begin()
+	val := ev.eval(t, env)
+	if ev.quantAborted {
+		return 0, false
+	}
+	return val, true
+}
+
 func (ev *termEvaluator) eval(t *term, env map[string]uint64) uint64 {
+	if ev.quantAborted {
+		return 0
+	}
 	if t.kind == termConst {
 		return t.value & mask(t.width)
 	}
@@ -88,12 +113,18 @@ func (ev *termEvaluator) eval(t *term, env map[string]uint64) uint64 {
 		return ev.value[id]
 	}
 	value := ev.evalDirect(t, env)
+	if ev.quantAborted {
+		return 0
+	}
 	ev.stamp[id] = ev.gen
 	ev.value[id] = value
 	return value
 }
 
 func (ev *termEvaluator) evalDirect(t *term, env map[string]uint64) uint64 {
+	if ev.quantAborted {
+		return 0
+	}
 	m := mask(t.width)
 	switch t.kind {
 	case termConst:
@@ -112,6 +143,42 @@ func (ev *termEvaluator) evalDirect(t *term, env map[string]uint64) uint64 {
 			return value & m
 		}
 		return elementValue(t.name, k, t.width) & m
+	case termQuant:
+		saved, wasBound := env[t.name]
+		universal := t.op == "forall"
+		holds := universal
+		limit := uint64(1) << uint(t.value)
+		for v := uint64(0); v < limit; v++ {
+			if ev.quantBudget > 0 {
+				if ev.quantSteps >= ev.quantBudget {
+					ev.quantAborted = true
+					break
+				}
+				ev.quantSteps++
+			}
+			env[t.name] = v
+			ev.begin()
+			got := ev.eval(t.left, env)
+			if ev.quantAborted {
+				break
+			}
+			if (got&1 == 1) != universal {
+				holds = !universal
+				break
+			}
+		}
+		if wasBound {
+			env[t.name] = saved
+		} else {
+			delete(env, t.name)
+		}
+		if ev.quantAborted {
+			return 0
+		}
+		if holds {
+			return 1
+		}
+		return 0
 	case termCmp:
 		if conditionHolds(t.op, ev.eval(t.left, env), ev.eval(t.right, env), t.left.width) {
 			return 1

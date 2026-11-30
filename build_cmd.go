@@ -571,7 +571,6 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	// build is a cross build; the host is only the default target.
 	// In native mode the C carries prototypes for the units the object
 	// realizes; the inline-__asm__ C emitted above is for --emit-c only.
-	var object []byte
 	if !objectOutput {
 		// An executable: native lowering covers what main reaches.
 		comp = comp.WithEntryReachable()
@@ -581,20 +580,15 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		// (docs/spec/90-backend.md §3a).
 		comp = comp.WithEntryWrapper()
 	}
-	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
-	buildInputs, err := comp.BuildInputs()
+	out, err := emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	var feManifest *buildcache.FrontendManifest
 	if feState.eligible {
-		defaultOut := defaultOutputName(dir, tgt, buildInputs.RootPackage, buildInputs.RootModule)
-		if prepared, ok := prepareFrontendManifest(feState, buildInputs, defaultOut); ok {
+		defaultOut := defaultOutputName(dir, tgt, out.Inputs.RootPackage, out.Inputs.RootModule)
+		if prepared, ok := prepareFrontendManifest(feState, out.Inputs, defaultOut); ok {
 			feManifest = prepared
 		}
 	}
@@ -606,7 +600,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if objectOutput {
 		drv.Object = true
 	}
-	cached, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, code, object, buildInputs.Links, output)
+	cached, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, output)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
