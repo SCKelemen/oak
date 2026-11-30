@@ -274,3 +274,30 @@ temps: (x: u32): u32 {
 		}
 	}
 }
+
+// A direct window is admitted only when it has a single named owner and
+// the call has no other explicit or implicit borrowed state.
+func TestExtractionDirectWindowBoundary(t *testing.T) {
+	const prelude = `
+global: u32 = 0
+clear: (dst: [*]u32): () { dst[0] = 0 }
+step: (dst: [*]u32): u32 { dst[0] = 1; dst[0] }
+next: (): u32 { global = global + u32(1); global }
+touch: (dst: [*]u32): () { dst[0] = global; global = 1 }
+`
+	for _, tc := range []struct{ name, source, want string }{
+		{"computed owner", `clear(subslice(subslice(dst, u32(0), u32(2)), u32(0), u32(1)))`, "it must name its owner"},
+		{"bracket slice", `clear(dst[0:1])`, "it must name its owner"},
+		{"package state", `touch(subslice(dst, u32(0), u32(1)))`, "it must name its owner"},
+		{"nested argument", `value: u32 = step(subslice(dst, u32(0), u32(1)))`, "it must name its owner"},
+		{"effectful start", `clear(subslice(dst, next(), u32(1)))`, "bound that needs a do binding"},
+		{"effectful count", `clear(subslice(dst, u32(0), next()))`, "bound that needs a do binding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := extract(t, prelude+"\nrun: (dst: [*]u32): () { "+tc.source+" }")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want refusal containing %q", err, tc.want)
+			}
+		})
+	}
+}

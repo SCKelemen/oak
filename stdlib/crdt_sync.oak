@@ -709,6 +709,11 @@ sync_receive_state: (entries: [*]Dotted, size: u32, vv: [*]u64, log: SyncLog, sr
 // decoded full state: as many entries as the neighbor's store, and len(vv)
 // words; their contents after a call are unspecified.
 //
+// The state is one dots_valid accepts, held without a cloud: that is the
+// caller's to keep, and it is not checked here. A dot names one event: a
+// delta whose dot the state holds under another key, or that lists its new
+// entry as removed, is applied as written and the result is not the join.
+//
 //   - A message that starts after `seen` (lo > seen) would skip changes: it
 //     is refused. Nothing changes; the receipt says `refused`, and the
 //     acknowledgement built from it tells the sender where this replica is.

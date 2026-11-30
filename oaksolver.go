@@ -214,7 +214,13 @@ func oakSolverCached(key string, build func(work, binary string) error) (string,
 		buildErr = build(work, binary)
 		return buildErr
 	}
-	cache, err := buildcache.ProofCacheDir(buildcache.ProofSolver)
+	var cache string
+	var err error
+	if os.Getenv("OAK_SOLVER_CACHE") == "0" {
+		err = buildcache.ErrDisabled
+	} else {
+		cache, err = buildcache.ProofCacheDir(buildcache.ProofSolver)
+	}
 	if err == nil {
 		var binary string
 		if binary, err = oakSolverCachedBinary(filepath.Join(cache, key), key, tracked); err == nil || buildErr != nil {
@@ -387,7 +393,12 @@ func oakSolverCacheEntry(dir, key string) (string, bool) {
 		return "", false
 	}
 	var manifest oakSolverCacheManifest
-	if json.Unmarshal(data, &manifest) != nil || manifest.Key != key {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil || manifest.Key != key {
+		return "", false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return "", false
 	}
 	digest, err := hex.DecodeString(manifest.Digest)

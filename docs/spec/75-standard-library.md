@@ -233,6 +233,16 @@ most 32 comparisons. To find all occurrences in one call, use
 fields equal the insertion position. These operations accept the same pure
 comparator, use constant auxiliary space, and allocate no storage.
 
+`sort.sort_dedup_by(items, same)` takes a writable `[*]T` and a pure
+equivalence relation `(T, T) -> Bool`. It keeps the original first element
+of each consecutive run in order, even when a key reappears after a different
+key. Its `u32` return value selects the compacted prefix. For an empty span
+the result is zero. The suffix has unspecified contents. An input of length
+`n > 0` takes exactly `n - 1` calls to `same`, with the earlier element
+first. The algorithm uses constant space and makes no writes before the first
+duplicate. `sort.sort_dedup(items)` uses the element's ordering and keeps the
+first representative when compacting a sorted span.
+
 `slices.move_within(storage, dst, src, count)` copies elements between two
 ranges of one writable span. Offsets and count are in elements, relative
 to that span. A successful move returns `.Ok(count)`. Every destination

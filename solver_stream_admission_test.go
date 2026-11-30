@@ -212,37 +212,42 @@ func TestOakSolverStreamAllocationFailures(t *testing.T) {
 reset_stream: (mask: c.UInt32, source: c.UInt32): () = c.extern("stream_test_reset")
 reset_sat: (mask: c.UInt32): () = c.extern("sat_test_reset")
 reset_cnf: (mask: c.UInt32): () = c.extern("cnf_test_reset")
+calls: (): c.UInt32 = c.extern("lrat_test_calls")
 outstanding: (): c.UInt32 = c.extern("lrat_test_live")
 bad: (): c.UInt32 = c.extern("lrat_test_bad")
 main: (): i32 {
  mask: u32 = 0
- while mask < u32(1024) {
+ while mask < u32(256) {
   reset_stream(c.UInt32(mask), c.UInt32(1))
   result: i32 = stream_main()
   assert(result == (mask == u32(0) ? { i32(0) } | { i32(3) }))
+  mask == u32(0) ? { assert(calls() == c.UInt32(8)) }
   assert(outstanding() == c.UInt32(0))
   assert(bad() == c.UInt32(0))
   mask = mask + u32(1)
  }
  mask = u32(0)
- while mask < u32(16) {
+ while mask < u32(4) {
   reset_stream(c.UInt32(mask), c.UInt32(0))
   assert(stream_main() == (mask == u32(0) ? { i32(0) } | { i32(3) }))
+  mask == u32(0) ? { assert(calls() == c.UInt32(2)) }
   assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
   mask = mask + u32(1)
  }
  mask = u32(0)
- while mask < u32(8) {
+ while mask < u32(4) {
   reset_sat(c.UInt32(mask))
   assert(sat_main() == i32(0))
+  mask == u32(0) ? { assert(calls() == c.UInt32(2)) }
   write_flush()
   assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
   mask = mask + u32(1)
  }
  mask = u32(0)
- while mask < u32(16) {
+ while mask < u32(8) {
   reset_cnf(c.UInt32(mask))
   assert(cnf_main() == i32(0))
+  mask == u32(0) ? { assert(calls() == c.UInt32(3)) }
   write_flush()
   assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
   mask = mask + u32(1)
@@ -304,8 +309,8 @@ void cnf_test_reset(uint32_t mask) {lrat_test_reset_mask(mask);stream_at=0;input
 		t.Fatalf("failure masks: %v\n%s", err, out)
 	} else {
 		text := string(out)
-		if !strings.Contains(text, "s SATISFIABLE\nv 1 0\n"+strings.Repeat("s UNKNOWN 5 0\n", 7)) ||
-			!strings.Contains(text, "s SATISFIABLE\nv -1 0\n") || strings.Count(text, "s UNKNOWN 7\n") != 15 {
+		if !strings.Contains(text, "s SATISFIABLE\nv 1 0\n"+strings.Repeat("s UNKNOWN 5 0\n", 3)) ||
+			!strings.Contains(text, "s SATISFIABLE\nv -1 0\n") || strings.Count(text, "s UNKNOWN 7\n") != 7 {
 			t.Fatalf("unexpected SAT or CNF outcomes across allocation masks:\n%s", out)
 		}
 	}

@@ -11615,8 +11615,13 @@ func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBod
 
 // witnessBound checks an index against the current span's extent. A root
 // table has its declared length and a caller-provided span has len(v).
+// A callee's parameter that aliases a table whole (no derived extent) has
+// the table's length too: the count is the declaration's, looked up by the
+// alias's root and never by the parameter's own spelling, so the bound
+// agrees with the constant the machine passes as the ABI length
+// (summarizeCallAt) without being read from it.
 func (lo *oakLowering) witnessBound(name string) *term {
-	if length, isTable := lo.tableLens[name]; isTable && lo.spanLen[name] == nil {
+	if length, isTable := lo.tableLens[lo.spanRoot(name)]; isTable && lo.spanLen[name] == nil {
 		return constTerm(uint64(length), 32)
 	}
 	return lo.spanLenTerm(name, 32)
