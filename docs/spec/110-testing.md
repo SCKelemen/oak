@@ -145,6 +145,19 @@ finished. A thread re-reading cells nothing has written since it last read
 them is spinning, and runs only when no other thread can, so a spin-wait
 ends.
 
+Two orders of independent operations reach the same state, and the same
+executions follow from it. So an execution stops at a state an earlier
+execution reached having used up no more of either bound: everything that
+can follow it within the bounds was explored from the earlier visit
+(`modelcheck/states.go`). The state is each thread's history of
+operations, naming the store each load read and the store each write
+follows by its writer, together with the order of the seq_cst operations
+and each thread's spinning state. The thread that ran last enters only
+through the cost of the next decision. Pruning by state, rather than by
+reordering as sleep sets do, keeps every execution within the bounds: a
+reordering may need more preemptions than the bound allows. The count of
+executions includes the ones stopped early.
+
 **Weak memory.** Each atomic cell keeps its stores in modification order,
 and each thread keeps a view: per cell, the oldest store it may still read.
 A load may read any store from its view on. Coherence keeps a thread from
@@ -186,9 +199,10 @@ A load that read an older store says so in the schedule: `thread 1:
 atomic_load_relaxed at handoff_test.oak:32:33 reads the initial value 0, not
 the latest store`.
 
-A passing test reads `PASS <dir>/SpscHandoff (1360 executions, 2 threads,
-preemption bound 2, stale-read bound 1)`; 226 of those executions are
-sequentially consistent. A JSON record has `kind` `concurrent`, with
+A passing test reads `PASS <dir>/SpscHandoff (750 executions, 2 threads,
+preemption bound 2, stale-read bound 1)`; 194 of those executions are
+sequentially consistent, and 544 stopped at a state an earlier one had
+explored. A JSON record has `kind` `concurrent`, with
 `threads` and, when present, `setup` and `check`.
 
 **Limits.** A store takes the end of its cell's modification order, and a
