@@ -19,19 +19,29 @@ def Coherent (l : SatLayout) (m : Array UInt32) : Prop :=
   ∀ lit : UInt32, varIndex lit < l.vars.toNat →
     read l m lit = encode (m.getD (l.assign_at.toNat + varIndex lit) 0) lit
 
+private theorem polarity (p : UInt32) : p &&& 1 = 0 ∨ p &&& 1 = 1 := by
+  have lo := UInt32.le_iff_toNat_le.mp (UInt32.and_le_right (a:=p) (b:=(1 : UInt32)))
+  rw [← UInt32.toNat_inj, ← UInt32.toNat_inj]
+  simp at *; omega
+
+private theorem flip (p : UInt32) : ((p ^^^ 1) &&& 1) = (p &&& 1) ^^^ 1 := by
+  apply UInt32.toNat_inj.mp
+  simp only [UInt32.toNat_and,UInt32.toNat_xor,UInt32.toNat_one,Nat.and_xor_distrib_right,Nat.and_self]
+
 theorem open_iff (a p : UInt32) : encode a p < 2 ↔ a = 0 ∨ a = 1 + (p &&& 1) := by
-  unfold encode
-  bv_decide
+  rcases polarity p with e | e <;> by_cases z : a = 0 <;> simp [encode,e,z] <;> split <;> simp_all
 
 theorem decode_encode (a p : UInt32) (valid : a ≤ 2) : decode (encode a p) p = a := by
-  unfold encode decode
-  bv_decide
+  have h := UInt32.le_iff_toNat_le.mp valid
+  have cases : a = 0 ∨ a = 1 ∨ a = 2 := by
+    rw [← UInt32.toNat_inj,← UInt32.toNat_inj,← UInt32.toNat_inj]; simp at *; omega
+  rcases cases with rfl | rfl | rfl <;> rcases polarity p with e | e <;> simp [encode,decode,e]
 
 @[simp] theorem decode_zero (s p : UInt32) : decode s p = 0 ↔ s = 0 := by
-  unfold decode; bv_decide
+  rcases polarity p with e | e <;> by_cases hz : s=0 <;> by_cases ho : s=1 <;> simp [decode,e,hz,ho]
 
 @[simp] theorem decode_satisfied (s p : UInt32) : decode s p = 1 + (p &&& 1) ↔ s = 1 := by
-  unfold decode; bv_decide
+  rcases polarity p with e | e <;> by_cases hz : s=0 <;> by_cases ho : s=1 <;> simp [decode,e,hz,ho]
 
 theorem oppositeIndex (p : UInt32) : varIndex (p ^^^ 1) = varIndex p := by
   unfold varIndex
@@ -39,6 +49,14 @@ theorem oppositeIndex (p : UInt32) : varIndex (p ^^^ 1) = varIndex p := by
   change (p.toNat ^^^ 1) / 2^1 = p.toNat / 2^1
   rw [← Nat.shiftRight_eq_div_pow,Nat.shiftRight_xor_distrib]
   simp [Nat.shiftRight_eq_div_pow]
+
+theorem protectedCells {l : SatLayout} {p : UInt32} {q : Nat} (valid : varIndex p < l.vars.toNat)
+    (outside : q < l.literal_state_at.toNat ∨ l.literal_state_at.toNat + 2*l.vars.toNat ≤ q) :
+    q ≠ signedSlot l p ∧ q ≠ signedSlot l (p ^^^ 1) := by
+  have opp := oppositeIndex p
+  unfold varIndex at *
+  unfold signedSlot
+  omega
 
 theorem address {l : SatLayout} {p : UInt32} (valid : varIndex p < l.vars.toNat)
     (bound : l.literal_state_at.toNat + 2*l.vars.toNat ≤ 2^32) :
@@ -61,16 +79,20 @@ theorem enqueue {l m out lit reason fuel} (prior : Coherent l m) (r : Ready l m 
     Option.some.inj (by simpa only [sat_lit_true,Option.pure_def] using (SATEnqueue.literal_true lit 0).1.symm)
   by_cases same : p = lit
   · subst p; rw [read,addr,e.signedTrue,e.assignment,code]
-    unfold encode; bv_decide
+    rcases polarity lit with e | e <;> simp [encode,e]
   by_cases opposite : p = lit ^^^ 1
   · subst p; rw [read,addr,e.signedFalse,opp,e.assignment,code]
-    unfold encode; bv_decide
+    rcases polarity lit with e | e <;> simp [encode,flip,e]
   have varNe : varIndex p ≠ varIndex lit := by
     intro h
-    have hw : p >>> (1 : UInt32) = lit >>> (1 : UInt32) := by
-      apply UInt32.toNat_inj.mp
-      simpa only [UInt32.toNat_shiftRight,UInt32.toNat_one,Nat.shiftRight_eq_div_pow, Nat.reducePow] using h
-    bv_decide
+    change p.toNat / 2 = lit.toNat / 2 at h
+    have odd : ((lit.toNat ^^^ 1)%2 = 1) ↔ lit.toNat%2 ≠ 1 := by simp
+    have pn : p.toNat ≠ lit.toNat := fun e => same (UInt32.toNat_inj.mp e)
+    have po : p.toNat ≠ (lit ^^^ 1).toNat := fun e => opposite (UInt32.toNat_inj.mp e)
+    have hi := oppositeIndex lit
+    unfold varIndex at hi
+    rw [UInt32.toNat_xor,UInt32.toNat_one] at po hi
+    omega
   have pneq : p.toNat ≠ lit.toNat := fun h => same (UInt32.toNat_inj.mp h)
   have oneq : p.toNat ≠ (lit ^^^ 1).toNat := fun h => opposite (UInt32.toNat_inj.mp h)
   have sc := e.frame (signedSlot l p)

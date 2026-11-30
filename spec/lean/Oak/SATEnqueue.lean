@@ -1,4 +1,3 @@
-import Std.Tactic.BVDecide
 import Oak.SATPropagationExtracted
 import Oak.SATModelExtracted
 
@@ -119,7 +118,10 @@ theorem enqueue (l : SatLayout) (mem : Array UInt32) (lit reason : UInt32) (fuel
   have df : f ≠ g := by
     dsimp [f,g,signedSlot]; intro h
     have eq : lit = lit ^^^ 1 := UInt32.toNat_inj.mp (by omega)
-    have ne : lit ≠ lit ^^^ 1 := by bv_decide
+    have ne : lit ≠ lit ^^^ 1 := by
+      intro h
+      have e := congrArg (fun y => lit ^^^ y) h
+      simp [← UInt32.xor_assoc] at e
     exact ne eq
   have addF : (l.literal_state_at + lit).toNat = f := addAddr _ _ (by change f < 2^32; omega)
   have addG : (l.literal_state_at + (lit ^^^ 1)).toNat = g := addAddr _ _ (by change g < 2^32; omega)

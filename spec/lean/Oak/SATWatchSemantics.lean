@@ -54,6 +54,7 @@ structure Represented (l : SatLayout) (m : Array UInt32) (w : Watch) (f : UInt32
   active : ∀ i : UInt32, i < w.width →
     let v := SATEnqueue.varIndex (literal l m w.start i)
     v < l.vars.toNat ∧ (value l m v).toNat ≤ 2
+  signed : SignedLookup.Coherent l m
 
 private theorem addr {m : Array UInt32} {base off : UInt32} {len : Nat} (span : Fits m base len)
     (index : off.toNat < len) : (base + off).toNat = base.toNat + off.toNat := by
@@ -183,10 +184,13 @@ theorem blocker_satisfies {l : SatLayout} {m : Array UInt32} {f node : UInt32} {
     change 2 ≤ w.width.toNat at this
     change 1 - w.slot.toNat < w.width.toNat
     omega
-  have valid := (r.active _ inside).1
-  rw [r.cached] at valid
+  have validCode := r.active _ inside
+  rw [r.cached] at validCode
+  have valid := validCode.1
   have raw : w.value = value l m (SATEnqueue.varIndex w.other) := by
-    subst w; exact assignment_read p valid
+    have physical : w.value = SignedLookup.decode (SignedLookup.read l m w.other) w.other := read ▸ rfl
+    rw [physical,r.signed w.other valid]
+    exact SignedLookup.decode_encode _ _ (UInt32.le_iff_toNat_le.mpr validCode.2)
   have code := raw.symm.trans hit
   have boolean : value l m (SATEnqueue.varIndex w.other) = 1 ∨ value l m (SATEnqueue.varIndex w.other) = 2 := by
     rw [code, code_eq]; unfold SATEnqueue.assignedValue; split <;> simp
@@ -258,9 +262,9 @@ theorem other_slots_false {l : SatLayout} {m : Array UInt32} {f node i : UInt32}
       change 2 ≤ i.toNat
       omega
     have miss := closed.unavailable i suffix hi
-    simp only [available] at miss
-    rw [assignment_read p valid] at miss
-    simpa [AssignedFalse] using miss
+    change decide (SignedLookup.read l m (literal l m w.start i) < 2) = false at miss
+    rw [r.signed _ valid] at miss
+    simpa [AssignedFalse,SignedLookup.open_iff,value] using miss
 
 /-- Once the suffix search is exhausted and the triggered watch is false,
 the original physical clause is satisfied precisely when its cached opposite
@@ -294,8 +298,9 @@ theorem other_value {l : SatLayout} {m : Array UInt32} {f node : UInt32} {circ :
   have ok := r.active _ inside
   rw [r.cached] at ok
   refine ⟨?_, ok⟩
-  have reads : w.value = m.getD (l.assign_at + (w.other >>> (1 : UInt32))).toNat 0 := read ▸ rfl
-  exact reads.trans (assignment_read p ok.1)
+  have physical : w.value = SignedLookup.decode (SignedLookup.read l m w.other) w.other := read ▸ rfl
+  rw [physical,r.signed w.other ok.1]
+  exact SignedLookup.decode_encode _ _ (UInt32.le_iff_toNat_le.mpr ok.2)
 
 private theorem agrees_enqueued (a : RupCheck.Assignment) (word : UInt32) :
     ((SATEnqueue.assignedValue word = 1 → a (SATEnqueue.varIndex word) = false) ∧
@@ -316,10 +321,12 @@ theorem assignment_unchanged {l : SatLayout} {m out : Array UInt32} {word reason
   have lr := ready.levelBeforeReason
   have rt := ready.reasonBeforeTrail
   have ts := ready.trailBeforeState
+  have cache := ready.trailBeforeSigned
   have distinct := step.frame (l.assign_at.toNat + v)
     (by unfold SATEnqueue.assignSlot; omega)
     (by unfold SATEnqueue.levelSlot; omega) (by unfold SATEnqueue.reasonSlot; omega)
     (by unfold SATEnqueue.trailSlot; omega) (by unfold SATEnqueue.countSlot; omega)
+    (by unfold SATEnqueue.signedSlot; omega) (by unfold SATEnqueue.signedSlot; omega)
   simp only [value, Array.getD_eq_getD_getElem?, distinct]
 
 /-- Enqueuing into a free slot preserves precisely the old completions in
