@@ -1,0 +1,21 @@
+// A forbids clause sees what a machine operation performs: a write through
+// a register is `Memory.MMIOWrite` (docs/spec/96-aarch64-mmio.md section 4),
+// so a function that forbids it and calls arm64.mmio_write_rw_u64 is
+// rejected (docs/spec/60-effects-allocation.md section 2). The review found
+// machine members charged with no effect: the clause held and the program
+// built.
+// finding: effects-discipline-memory F7
+// roadmap: A10
+// probe: effects-discipline-memory/unsafe/u01_mmio_arbitrary_write.oak
+// frontend: reject OAK-E0101
+poke: (addr: u64, value: u64): () forbids { Memory.Allocate, Os.Syscall, Memory.MMIOWrite } {
+  unsafe {
+    reg := arm64.mmio_unsafe_rw_u64(addr)
+    arm64.mmio_write_rw_u64(reg, value)
+  }
+}
+
+main: (): i32 {
+  poke(u64(4096), u64(42))
+  i32(0)
+}

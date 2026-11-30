@@ -1249,6 +1249,14 @@ func (bc *BorrowChecker) checkProjectedBorrowUse(index *ast.IndexExpression, env
 
 // checkInvocationExpression checks function calls for borrow operations
 func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
+	// A register constructor (docs/spec/96-aarch64-mmio.md section 2) makes
+	// typed authority from an address the program vouches for. The type
+	// checker admits it only inside an unsafe block; the contract is
+	// recorded here, under its own code, so a module accepts it explicitly
+	// (`admit OAK-B0123`).
+	if spec, constructs := typechecker.MmioConstructionCall(call); constructs {
+		bc.reportMachineRegisterAssumption(call, spec.Member, spec.Width.Carrier(), string(spec.Access))
+	}
 	// An Objective-C message send (docs/spec/92-ffi.md section 2.12) calls
 	// the runtime under a signature the program asserts for the selector's
 	// implementation: the same kind of contract c.fn_at records, under the
