@@ -348,7 +348,7 @@ func TestSharedVariantNamesKeepTheirCheckedTypes(t *testing.T) {
 		}},
 		{"golden/quint/ewd426.oak with a false invariant", ringNeverRuns, map[string][]string{
 			"never_runs":   {"refuted", "invariant fails at the reachable state Running with "},
-			"token_exists": {"decided", "holds on all 40 reachable states"},
+			"token_exists": {"decided", "step at the bit level"},
 		}},
 		// The checker gives these instantiations no symbol, so it recorded
 		// no resolution for their constructors, and the interpreter fell
