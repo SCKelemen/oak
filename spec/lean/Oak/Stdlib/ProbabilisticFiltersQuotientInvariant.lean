@@ -106,8 +106,10 @@ layout in every frame whose slot is still empty.
   `ProbabilisticFiltersQuotientReframe.lean` (`qfRep_unique`,
   `layout_reframe_mult`, `qfRep_of_frame`).
 * The canonical-layout claim as an equation between storages (two
-  histories with the same multiset leave identical slots), and
-  `quotient_sized` and the false-positive rate.
+  histories with the same multiset leave identical slots) is in
+  `ProbabilisticFiltersQuotientCanonical.lean` (`qfRep_canonical`), and
+  `quotient_sized` in `ProbabilisticFiltersSizingLaws.lean`. The
+  false-positive rate is not treated.
 -/
 
 namespace Oak.Stdlib.ProbabilisticFilters.QuotientInvariant
