@@ -717,11 +717,11 @@ func (d *codecDeriver) deriveBinary(typ string) error {
 		return s.view(s.id("u8"))
 	}
 
-	sizeS := newSynth("codec:" + sizeName)
+	sizeS := d.synth(sizeName, "the binary codec", typ)
 	sizeFn := sizeS.fnRegions(sizeName, regions, []*ast.FunctionParameter{sizeS.param("value", valueType(sizeS))}, result(sizeS),
 		sizeS.expr(sizeS.variant("Ok", sizeS.u32(size))))
 
-	encode := newSynth("codec:" + encodeName)
+	encode := d.synth(encodeName, "the binary codec", typ)
 	var stores []ast.Statement
 	if binaryWidth(typ) != 0 {
 		stores = binaryStores(encode, typ, false, func() ast.Expression { return encode.id("value") }, binaryOffset{}, 0)
@@ -749,7 +749,7 @@ func (d *codecDeriver) deriveBinary(typ string) error {
 		result(encode),
 		encode.expr(encodeBody))
 
-	decode := newSynth("codec:" + decodeName)
+	decode := d.synth(decodeName, "the binary codec", typ)
 	body := []ast.Statement{decode.decl("fault", decode.id("u32"), decode.intLit(0))}
 	if binaryWidth(typ) != 0 {
 		body = append(body, decode.decl("value", decode.id(typ), binaryLoad(decode, typ, false, binaryOffset{}, 0)))

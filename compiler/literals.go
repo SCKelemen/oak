@@ -13,6 +13,7 @@ import (
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/stdlib"
+	"github.com/SCKelemen/oak/token"
 )
 
 // CodeLiteralsShape reports a literals declaration that does not describe a
@@ -58,6 +59,7 @@ func lowerLiterals(tree *SyntaxTree) error {
 	}
 	var out []ast.Statement
 	var kernelContext string
+	var kernelOwner *ast.Identifier
 	for _, stmt := range program.Statements {
 		decl, isLiterals := stmt.(*ast.LiteralsDeclaration)
 		if !isLiterals {
@@ -66,6 +68,7 @@ func lowerLiterals(tree *SyntaxTree) error {
 		}
 		if kernelContext == "" && decl.Name != nil {
 			kernelContext = decl.Name.Token.SemanticContext
+			kernelOwner = decl.Name
 		}
 		projected, ok := projectLiterals(decl, declared, report)
 		if ok {
@@ -73,7 +76,7 @@ func lowerLiterals(tree *SyntaxTree) error {
 		}
 	}
 	if len(diags) == 0 {
-		kernel, err := literalsKernel(kernelContext)
+		kernel, err := literalsKernel(kernelContext, kernelOwner)
 		if err != nil {
 			return err
 		}
@@ -217,7 +220,7 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	write("%s%s_carry: (): %sCarry = %scarry()\n", pub, prefix, literalsKernelTypePrefix, literalsKernelPrefix)
 	possible := fmt.Sprintf("%sboundary_possible(c, bytes, view(&%s))", literalsKernelPrefix, pairsName)
 	write("%s%s_feed: (c: [*]%sCarry, bytes: []u8): u32 = %sfeed_prepared(c, bytes, %s, view(&%s_literal_tables), u32(%d), %s)\n", pub, prefix, literalsKernelTypePrefix, literalsKernelPrefix, set, prefix, longest-1, possible)
-	statements, err := parseGeneratedOak(src.String(), helperContext(decl.Name.Token.SemanticContext, name+"Literals"))
+	statements, err := parseGeneratedOak(src.String(), helperContext(decl.Name.Token.SemanticContext, name+"Literals"), generatedFor(decl.Name, "literals %s", name))
 	if err != nil {
 		report(CodeLiteralsShape, decl.Name, "literals %s: %v", name, err)
 		return nil, false
@@ -227,13 +230,16 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 
 // literalsKernel parses the standard library's literals package and returns
 // its functions renamed under literalsKernelPrefix, unexported, stamped with
-// the given context.
-func literalsKernel(context string) ([]ast.Statement, error) {
+// the given context. The kernel is the text of stdlib/literals.oak, spliced
+// into the package of the first literal set (owner): a diagnostic inside
+// it names that file and the line of that file
+// (docs/spec/15-diagnostics.md section 10).
+func literalsKernel(context string, owner *ast.Identifier) ([]ast.Statement, error) {
 	source, ok := stdlib.Packages["literals"]
 	if !ok {
 		return nil, fmt.Errorf("compiler: standard library package literals is missing")
 	}
-	statements, err := parseGeneratedOak(source, helperContext(context, "LiteralsKernel"))
+	statements, err := parseGeneratedOak(source, helperContext(context, "LiteralsKernel"), generatedFromFile(owner, libraryFilePrefix+"literals.oak"))
 	if err != nil {
 		return nil, fmt.Errorf("compiler: literals kernel: %w", err)
 	}
@@ -266,14 +272,17 @@ func literalsKernel(context string) ([]ast.Statement, error) {
 }
 
 // parseGeneratedOak parses compiler-generated Oak source and stamps every
-// token with the context, so scoping and diagnostics attribute it to the
-// declaration it was generated for.
-func parseGeneratedOak(src, context string) ([]ast.Statement, error) {
+// token with the context, so scoping attributes it to the declaration it
+// was generated for, and with the record of what it is, so a diagnostic
+// about it is placed at that declaration and not at a line of the generated
+// text (compiler/generated.go).
+func parseGeneratedOak(src, context string, generated *token.Generated) ([]ast.Statement, error) {
 	p := parser.New(layout.New(scanner.New(src)))
 	program := p.ParseProgram()
 	if errs := p.Errors(); len(errs) != 0 {
 		return nil, fmt.Errorf("generated source does not parse: %v", errs[0])
 	}
 	stampSemanticContext(reflect.ValueOf(program), context)
+	stampGenerated(reflect.ValueOf(program), generated)
 	return program.Statements, nil
 }

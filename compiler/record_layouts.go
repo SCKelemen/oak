@@ -111,7 +111,7 @@ func recordLayoutDiagnostic(record *ast.RecordLiteral, field *ast.RecordField, t
 		at = record.Token
 	}
 	diag := diagnostic.NewDiagnosticFromTokenWithCode(&at, "compiler", CodeRecordLayout, title)
-	diag.Package, diag.File = at.Origin()
+	diag.Package, diag.File = diagnostic.TokenOrigin(&at)
 	diag.AddNote("code is generated for every record of a program, used or not, and a record is a struct there: without a layout there is no struct to generate (docs/spec/40-records.md section 6)")
 	if unplacedType {
 		diag.AddHelp("give the field a type the layout model places: a fixed-width scalar or vector, an atomic cell, an owned array `[N]T` of at least one element, a view, a span, a `Buffer`, a function type, or a record or tagged union made of those")

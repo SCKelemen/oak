@@ -21,6 +21,29 @@ type Token struct {
 	ByteStart       int  // UTF-8 byte offset where token starts
 	ByteEnd         int  // UTF-8 byte offset where token ends (exclusive)
 	Synthetic       bool // true when introduced by normalization rather than source text
+	// Generated is set on the tokens of syntax the compiler generated for a
+	// clause of the program: a derived body, a codec, the machine of a
+	// protocol, the tables of a literal set. Such a token has no place of
+	// its own in a source file, so a diagnostic about it is reported at the
+	// clause and says what was generated (docs/spec/15-diagnostics.md
+	// section 10). Nothing else reads it: scoping and the records keyed by
+	// position use SemanticContext, Line and Column as before.
+	Generated *Generated `json:"-"`
+}
+
+// Generated says what a piece of compiler-generated syntax is, for the
+// reader of a diagnostic about it, and where the reader is sent.
+type Generated struct {
+	// What names the code as the program asked for it: "derive.hash of S",
+	// "the JSON reader of Inner", "protocol Utf8".
+	What string
+	// Package and File, with Line, Column, EndLine and EndColumn (1-based,
+	// as a token's), are the clause that asked for the code. A Line of 0
+	// with a File means that the generated syntax is the text of that
+	// file, one the reader can open, whose tokens keep their own lines; a
+	// Line of 0 without a File means that there is no clause to name.
+	Package, File                    string
+	Line, Column, EndLine, EndColumn int
 }
 
 // Origin is the package and the source file the token was stamped with,

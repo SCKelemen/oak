@@ -26,8 +26,10 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf16"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
@@ -156,10 +158,13 @@ func reservedIdentifierDiagnostics(root *ast.Program, path string, packageNames 
 		} else {
 			return
 		}
+		// The file is the diagnostic's own, not a part of its text
+		// (docs/spec/15-diagnostics.md section 10).
+		d := diagnostic.NewDiagnosticFromNodeWithCode(id, "compiler", CodeReservedIdentifier, title)
 		if path != "" {
-			title = path + ": " + title
+			d.File = path
 		}
-		diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(id, "compiler", CodeReservedIdentifier, title))
+		diagnostics = append(diagnostics, d)
 	}}).walk(reflect.ValueOf(root), false)
 	return diagnostics
 }
@@ -437,6 +442,9 @@ type moduleRoot struct {
 }
 
 type moduleLoader struct {
+	// importing is the import whose package is being loaded, where a
+	// package directory that cannot be read is reported (reportPackage).
+	importing *importBinding
 	// realizations maps a library import path replaced by a standard
 	// library realization (`replace io => ionative`) to that realization,
 	// so the realization's shim links (collectLinks).
@@ -716,6 +724,19 @@ func (l *moduleLoader) report(code string, node ast.Node, format string, args ..
 	return d
 }
 
+// The loader's diagnostics name a place in one of four ways, and every
+// report goes through the helper of its kind
+// (docs/spec/15-diagnostics.md section 10):
+//
+//   - reportIn, and reportAt, which is its older name: a node of a source
+//     file. The file is the diagnostic's own, so it is rendered
+//     `file:line:column` as a diagnostic of a later phase is.
+//   - reportDirective: a directive of an oak.mod, which has no syntax tree:
+//     the manifest and the line of the directive.
+//   - reportFile: a file as a whole, which could not be read.
+//   - reportBuild: the build as a whole, or a directory, where there is no
+//     file to name.
+
 func (l *moduleLoader) reportAt(code string, file string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
 	return l.reportIn(code, file, node, format, args...)
 }
@@ -729,16 +750,123 @@ func (l *moduleLoader) reportIn(code string, file string, node ast.Node, format 
 	return d
 }
 
+// reportFile records a diagnostic about a file as a whole.
+func (l *moduleLoader) reportFile(code string, file string, format string, args ...interface{}) *diagnostic.Diagnostic {
+	d := l.report(code, nil, format, args...)
+	d.File = file
+	return d
+}
+
+// reportBuild records a diagnostic about the build as a whole: a
+// directory that is not a package, a module that nothing provides.
+func (l *moduleLoader) reportBuild(code string, format string, args ...interface{}) *diagnostic.Diagnostic {
+	return l.report(code, nil, format, args...)
+}
+
+// reportPackage records a diagnostic about a package directory that cannot
+// be read: at the import that asks for the package, and about the build as
+// a whole for the root package, which the command named.
+func (l *moduleLoader) reportPackage(isRoot bool, code string, format string, args ...interface{}) *diagnostic.Diagnostic {
+	if isRoot || l.importing == nil || l.importing.Statement == nil {
+		return l.reportBuild(code, format, args...)
+	}
+	return l.reportIn(code, l.importing.File, l.importing.Statement, format, args...)
+}
+
+// reportDirective records a diagnostic about a directive of a module's
+// manifest, `require path` or `link lib.a`: at its line of that oak.mod
+// when the manifest has the directive, and about the manifest otherwise.
+func (l *moduleLoader) reportDirective(code string, root *moduleRoot, directive []string, format string, args ...interface{}) *diagnostic.Diagnostic {
+	if root == nil {
+		return l.reportBuild(code, format, args...)
+	}
+	d := l.reportFile(code, filepath.Join(root.Dir, modules.ManifestFile), format, args...)
+	if len(directive) != 0 {
+		if at, found := root.Manifest.Directive(directive[0], directive[1:]...); found {
+			d.Range = manifestRange(at)
+		}
+	}
+	return d
+}
+
+// manifestErrorLine reads the line out of an error of the manifest parser,
+// `oak.mod:3: duplicate module directive`: the message without it, and the
+// range of that line's text.
+func manifestErrorLine(message, text string) (string, lsp.Range) {
+	rest, found := strings.CutPrefix(message, modules.ManifestFile+":")
+	if !found {
+		return message, lsp.Range{}
+	}
+	number, title, found := strings.Cut(rest, ": ")
+	line, err := strconv.Atoi(number)
+	lines := strings.Split(text, "\n")
+	if !found || err != nil || line < 1 || line > len(lines) {
+		return message, lsp.Range{}
+	}
+	raw := lines[line-1]
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return message, lsp.Range{}
+	}
+	start := utf16Length(raw[:strings.Index(raw, trimmed)])
+	return title, lsp.Range{
+		Start: lsp.Position{Line: line - 1, Character: start},
+		End:   lsp.Position{Line: line - 1, Character: start + utf16Length(trimmed)},
+	}
+}
+
+// byteOffsetRange is the place of one byte of a text: its line, and the
+// column after the text that precedes it on that line.
+func byteOffsetRange(text string, offset int) lsp.Range {
+	if offset < 0 || offset > len(text) {
+		return lsp.Range{}
+	}
+	before := text[:offset]
+	line := strings.Count(before, "\n")
+	column := utf16Length(before[strings.LastIndexByte(before, '\n')+1:])
+	return lsp.Range{
+		Start: lsp.Position{Line: line, Character: column},
+		End:   lsp.Position{Line: line, Character: column + 1},
+	}
+}
+
+// utf16Length is the length of a text in UTF-16 code units, the unit of a
+// column (docs/spec/15-diagnostics.md section 10).
+func utf16Length(text string) int {
+	return len(utf16.Encode([]rune(text)))
+}
+
+// manifestRange is the range of a directive's line.
+func manifestRange(at modules.DirectiveLine) lsp.Range {
+	return lsp.Range{
+		Start: lsp.Position{Line: at.Line - 1, Character: at.Column - 1},
+		End:   lsp.Position{Line: at.Line - 1, Character: at.EndColumn - 1},
+	}
+}
+
+// requirementDirective is the directive of the root manifest that says
+// where a required module comes from: its replace directive when it has
+// one, its require directive otherwise.
+func (l *moduleLoader) requirementDirective(path string) []string {
+	if l.root == nil {
+		return nil
+	}
+	if _, replaced := l.root.Manifest.Replaces[path]; replaced {
+		return []string{"replace", path}
+	}
+	return []string{"require", path}
+}
+
 // load drives the build: module root, package graph, order, elaboration.
 func (l *moduleLoader) load(dir string) (*SyntaxTree, bool) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
-		l.report(CodeManifest, nil, "package directory %s: %v", dir, err)
+		l.reportBuild(CodeManifest, "package directory %s: %v", dir, err)
 		return nil, false
 	}
 	info, err := os.Stat(absDir)
 	if err != nil || !info.IsDir() {
-		l.report(CodeManifest, nil, "package directory %s is not a directory", dir)
+		l.reportBuild(CodeManifest, "package directory %s is not a directory", dir)
 		return nil, false
 	}
 	rootPath := "main"
@@ -748,7 +876,7 @@ func (l *moduleLoader) load(dir string) (*SyntaxTree, bool) {
 		}
 		rel, err := filepath.Rel(root.Dir, absDir)
 		if err != nil {
-			l.report(CodeManifest, nil, "package directory %s is outside module root %s", absDir, root.Dir)
+			l.reportBuild(CodeManifest, "package directory %s is outside module root %s", absDir, root.Dir)
 			return nil, false
 		}
 		rootPath = root.Manifest.Path
@@ -778,7 +906,7 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 	// implicitly, so the backend can call it.
 	if l.reachesUtf8Builtin() {
 		if existing, loaded := l.packages["utf8"]; loaded && existing.Dir != "<stdlib>" {
-			l.report(CodeImportUnresolvable, nil, "the import path %q is taken by a module package, but is_valid_utf8 lowers to the standard library's utf8 package", "utf8")
+			l.reportBuild(CodeImportUnresolvable, "the import path %q is taken by a module package, but is_valid_utf8 lowers to the standard library's utf8 package", "utf8")
 			return nil, false
 		} else if !loaded {
 			if l.loadStdlibPackage("utf8", stdlib.Packages["utf8"]) == nil || len(l.diagnostics) != 0 {
@@ -827,7 +955,7 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*SyntaxTree, bool) {
 	absDir, err := filepath.Abs(moduleDir)
 	if err != nil {
-		l.report(CodeManifest, nil, "session directory %s: %v", moduleDir, err)
+		l.reportBuild(CodeManifest, "session directory %s: %v", moduleDir, err)
 		return nil, false
 	}
 	rootPath := "main"
@@ -869,7 +997,7 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 	}
 	l.statements = false
 	if len(pkg.Files) == 0 {
-		l.report(CodeManifest, nil, "session has no source")
+		l.reportBuild(CodeManifest, "session has no source")
 		return nil, false
 	}
 	if l.finishPackage(pkg, nil, nil) == nil || len(l.diagnostics) != 0 {
@@ -914,23 +1042,26 @@ func (l *moduleLoader) findModuleRoot(dir string) (*moduleRoot, bool) {
 func (l *moduleLoader) readManifest(path string) (modules.Manifest, bool) {
 	info, err := os.Stat(path)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: %v", path, err)
+		l.reportFile(CodeManifest, path, "%v", err)
 		return modules.Manifest{}, false
 	}
 	if info.Size() > modules.MaxManifestSize {
-		l.report(CodeManifest, nil, "%s exceeds %d bytes", path, modules.MaxManifestSize)
+		l.reportFile(CodeManifest, path, "the manifest exceeds %d bytes", modules.MaxManifestSize)
 		return modules.Manifest{}, false
 	}
 	text, err := os.ReadFile(path)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: %v", path, err)
+		l.reportFile(CodeManifest, path, "%v", err)
 		return modules.Manifest{}, false
 	}
 	source := string(text)
 	l.recordFile(path, source)
 	manifest, err := modules.ParseManifest(source)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: %v", filepath.Dir(path), err)
+		// The parser names the line of the directive it refused,
+		// `oak.mod:3: ...`: the diagnostic is at that line.
+		message, at := manifestErrorLine(err.Error(), string(text))
+		l.reportFile(CodeManifest, path, "%s", message).Range = at
 		return modules.Manifest{}, false
 	}
 	return manifest, true
@@ -951,7 +1082,7 @@ func (l *moduleLoader) locateDependencies() bool {
 			for _, req := range requirements {
 				if req.Path == path && req.Version == version && req.Digest != "" {
 					if pinnedDigest != "" && pinnedDigest != req.Digest {
-						l.report(CodeManifest, nil, "module %s v%s has conflicting pinned digests %s and %s", path, version, pinnedDigest, req.Digest)
+						l.reportDirective(CodeManifest, l.root, []string{"require", path}, "module %s v%s has conflicting pinned digests %s and %s", path, version, pinnedDigest, req.Digest)
 						return false
 					}
 					pinnedDigest = req.Digest
@@ -977,7 +1108,7 @@ func (l *moduleLoader) locateDependencies() bool {
 			return true
 		}
 	}
-	l.report(CodeManifest, nil, "module graph did not stabilize")
+	l.reportDirective(CodeManifest, l.root, nil, "module graph did not stabilize")
 	return false
 }
 
@@ -998,7 +1129,7 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 			}
 		} else {
 			if l.cache == "" {
-				l.report(CodeManifest, nil, "module %s v%s is required but no replace directive and no module cache ($OAKMODCACHE) provide it", path, version)
+				l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module %s v%s is required but no replace directive and no module cache ($OAKMODCACHE) provide it", path, version)
 				return nil, false
 			}
 			dir = filepath.Join(l.cache, filepath.FromSlash(path)+"@v"+version.String())
@@ -1007,23 +1138,23 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		l.report(CodeManifest, nil, "module %s: %v", path, err)
+		l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module %s: %v", path, err)
 		return nil, false
 	}
 	manifestPath := filepath.Join(dir, modules.ManifestFile)
 	if _, err := os.Stat(manifestPath); err != nil {
-		l.report(CodeManifest, nil, "module %s v%s: %s has no %s", path, version, dir, modules.ManifestFile)
+		l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module %s v%s: %s has no %s", path, version, dir, modules.ManifestFile)
 		return nil, false
 	}
 	if fromCache {
 		_, hasRecord := os.Stat(filepath.Join(dir, modules.RecordFile))
 		if pinnedDigest != "" || hasRecord == nil {
 			if state, detail := modules.VerifyCachedEntry(dir, pinnedDigest); state != "ok" {
-				l.report(CodeManifest, nil, "module %s v%s: cached entry failed verification (%s: %s)", path, version, state, detail)
+				l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module %s v%s: cached entry failed verification (%s: %s)", path, version, state, detail)
 				return nil, false
 			}
 		} else if _, err := modules.TreeHash(dir); err != nil {
-			l.report(CodeManifest, nil, "module %s v%s: %v", path, version, err)
+			l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module %s v%s: %v", path, version, err)
 			return nil, false
 		}
 	}
@@ -1032,7 +1163,7 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 		return nil, false
 	}
 	if manifest.Path != path {
-		l.report(CodeManifest, nil, "module at %s declares path %q but was required as %q", dir, manifest.Path, path)
+		l.reportDirective(CodeManifest, l.root, l.requirementDirective(path), "module at %s declares path %q but was required as %q", dir, manifest.Path, path)
 		return nil, false
 	}
 	if fromCache {
@@ -1095,7 +1226,9 @@ func (l *moduleLoader) resolveImportDir(path string) (string, bool) {
 // id. The loader calls it through parseFile (compiler/phases.go).
 func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	if offset, ok := source.ValidateUTF8(text); !ok {
-		l.report(CodeManifest, nil, "%s: source is not valid UTF-8 at byte offset %d", path, offset)
+		// The place is the first byte that is not UTF-8: the line it is
+		// on, and the column after the text before it.
+		l.reportFile(CodeManifest, path, "source is not valid UTF-8 at byte offset %d", offset).Range = byteOffsetRange(text, offset)
 		return nil, false
 	}
 	l.nextFileID++
@@ -1163,7 +1296,7 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 	l.packages[path] = pkg
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		l.report(CodeImportUnresolvable, nil, "package %s: %v", path, err)
+		l.reportPackage(isRoot, CodeImportUnresolvable, "package %s: %v", path, err)
 		return nil
 	}
 	var names []string
@@ -1180,7 +1313,7 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 	sort.Strings(names)
 	l.recordDir(dir, names, isRoot && l.comp.sessionFiles == nil, isRoot && l.comp.includeTests)
 	if len(names) == 0 {
-		l.report(CodeImportUnresolvable, nil, "package %s: directory %s contains no .oak files", path, dir)
+		l.reportPackage(isRoot, CodeImportUnresolvable, "package %s: directory %s contains no .oak files", path, dir)
 		return nil
 	}
 	ok := true
@@ -1188,7 +1321,7 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 		filePath := filepath.Join(dir, name)
 		text, err := l.readSource(filePath)
 		if err != nil {
-			l.report(CodeImportUnresolvable, nil, "%s: %v", filePath, err)
+			l.reportFile(CodeImportUnresolvable, filePath, "%v", err)
 			return nil
 		}
 		file, parsed := l.parseFile(filePath, text)
@@ -1377,7 +1510,13 @@ func (l *moduleLoader) finishPackage(pkg *loadedPackage, arguments []ast.Express
 			}
 			continue
 		}
-		if l.loadPackage(depDir, binding.Path, false) == nil {
+		// A package that cannot be read is reported at the import that
+		// asks for it (reportPackage).
+		asked := l.importing
+		l.importing = binding
+		loaded := l.loadPackage(depDir, binding.Path, false)
+		l.importing = asked
+		if loaded == nil {
 			continue
 		}
 	}
@@ -1571,7 +1710,7 @@ func (l *moduleLoader) checkPackageClause(pkg *loadedPackage) bool {
 			if pkg.Name == "" {
 				pkg.Name = "main"
 			} else if pkg.Name != "main" {
-				l.reportAt(CodePackageClause, file.Path, nil, "file without a package clause is package main, but a sibling declares %q", pkg.Name)
+				l.reportFile(CodePackageClause, file.Path, "file without a package clause is package main, but a sibling declares %q", pkg.Name)
 				ok = false
 			}
 			continue
@@ -2001,11 +2140,19 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 					id.Value = internal
 				}
 			},
-			tag: func(name *string) {
+			tag: func(name *string, at *token.Token) {
 				if library, member, qualified := splitDotted(*name); qualified {
 					if binding := pkg.Imports[library]; binding != nil {
 						binding.Used = true
-						*name = l.resolveMember(pkg, file, binding, member, nil)
+						// A tag's namespace is a string of its field, not a
+						// node: a member the package lacks is reported at
+						// the tag, and where the node has no token at the
+						// import that the name goes through.
+						var node ast.Node = binding.Statement
+						if at != nil && at.Line > 0 {
+							node = &ast.Identifier{Token: *at, Value: *name}
+						}
+						*name = l.resolveMember(pkg, file, binding, member, node)
 					}
 					return
 				}
@@ -2610,12 +2757,12 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		for _, entry := range l.root.Manifest.Steady {
 			pkg := l.packages[entry.Path]
 			if pkg == nil || moduleOf[entry.Path] != rootModule {
-				l.report(CodeManifest, nil, "oak.mod: steady entry %s %s names a package this module does not contain", entry.Path, entry.Name)
+				l.reportDirective(CodeManifest, l.root, []string{"steady", entry.Path, entry.Name}, "steady entry %s %s names a package this module does not contain", entry.Path, entry.Name)
 				continue
 			}
 			member, ok := pkg.Exports[entry.Name]
 			if !ok || member.Kind != modules.KindValue {
-				l.report(CodeManifest, nil, "oak.mod: steady entry %s %s names no function of that package", entry.Path, entry.Name)
+				l.reportDirective(CodeManifest, l.root, []string{"steady", entry.Path, entry.Name}, "steady entry %s %s names no function of that package", entry.Path, entry.Name)
 				continue
 			}
 			internal := entry.Name
@@ -2672,8 +2819,9 @@ type syntaxVisitor struct {
 	expr  func(slot reflect.Value)
 	ident func(id *ast.Identifier, label bool)
 	// tag is called on every field tag namespace (a string, not an
-	// identifier node): package-scoped tag schemas rename through it.
-	tag func(name *string)
+	// identifier node): package-scoped tag schemas rename through it. at
+	// is the token the name was written at, when the node has one.
+	tag func(name *string, at *token.Token)
 }
 
 var (
@@ -2719,14 +2867,14 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 			return
 		}
 		if t == fieldTagType && sv.tag != nil && v.CanAddr() {
-			sv.tag(v.FieldByName("Name").Addr().Interface().(*string))
+			sv.tag(v.FieldByName("Name").Addr().Interface().(*string), v.FieldByName("Token").Addr().Interface().(*token.Token))
 		}
 		if t == dispatchSlotType && sv.tag != nil && v.CanAddr() {
 			// A dispatch slot names its realization as a string
 			// (docs/spec/93-simd.md section 6): a library package's
 			// realization resolves to the package's internal name like any
 			// other reference.
-			sv.tag(v.FieldByName("Realization").Addr().Interface().(*string))
+			sv.tag(v.FieldByName("Realization").Addr().Interface().(*string), nil)
 		}
 		for _, vf := range visitorFields(t) {
 			slotLabel := label || vf.alwaysLabel
@@ -3129,31 +3277,31 @@ func (l *moduleLoader) resolveLinkInput(root *moduleRoot, rel string) (string, b
 	path := filepath.Join(root.Dir, filepath.FromSlash(rel))
 	info, err := os.Stat(path)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s: %v", root.Manifest.Path, rel, err)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s: %v", root.Manifest.Path, rel, err)
 		return "", false
 	}
 	if !info.Mode().IsRegular() {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s is not a regular file", root.Manifest.Path, rel)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s is not a regular file", root.Manifest.Path, rel)
 		return "", false
 	}
 	rootReal, err := filepath.EvalSymlinks(root.Dir)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s: %v", root.Manifest.Path, rel, err)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s: %v", root.Manifest.Path, rel, err)
 		return "", false
 	}
 	pathReal, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s: %v", root.Manifest.Path, rel, err)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s: %v", root.Manifest.Path, rel, err)
 		return "", false
 	}
 	relCheck, err := filepath.Rel(rootReal, pathReal)
 	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s resolves outside the module root", root.Manifest.Path, rel)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s resolves outside the module root", root.Manifest.Path, rel)
 		return "", false
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		l.report(CodeManifest, nil, "%s: oak.mod: link %s: %v", root.Manifest.Path, rel, err)
+		l.reportDirective(CodeManifest, root, []string{"link", rel}, "module %s: link %s: %v", root.Manifest.Path, rel, err)
 		return "", false
 	}
 	return abs, true
