@@ -276,5 +276,243 @@
         }
       }
     }
+  },
+  "combined_13_worker_control": {
+    "before_solver_revision": "2679a3c4ff41046baa07f362108ed209f28739f6",
+    "after_solver": "Same staged package with only bdd.oak replaced by git blob 497ebaf4f4c9b54d70627eabfbeff8dc7b804693",
+    "selection": "oak build --native with OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,lrat_words_at,sat_subsume,bdd_apply,mk",
+    "baseline_sha256": "c9640b89979a38360a9ec43d4ee26d66f727dcc851a98daf6a3e6025e53117eb",
+    "candidate_sha256": "b93fd5d73dcae2aba3b2674aab9884e475dbb328ea5ca2fcf3f3d9cddbfb8bdf",
+    "seed": 811513,
+    "laws": {
+      "is_subtype_complete": {
+        "pairs": 16,
+        "median_before": [1435016.0, 2826536.5, 8813073656.0, 4522886789.5],
+        "median_after": [1343400.5, 2659535.5, 8125737310.0, 4257406232.0],
+        "median_paired_percent": [-5.6882, -6.8785, -7.831, -5.4293],
+        "cpu_median_confidence": 0.978729248046875,
+        "cpu_median_interval_percent": [-8.138, -4.1357],
+        "cpu_wins": 16,
+        "instruction_wins": 16,
+        "observations": [
+          [1, [1549848, 3472612, 8861922574, 4963734742], [1457305, 3385912, 8199747038, 4658579269]],
+          [1, [1488611, 3433003, 8851229230, 4645707608], [1462873, 3270513, 8182515616, 4668984073]],
+          [1, [1428756, 2858576, 8797151750, 4520983294], [1385163, 2740688, 8166040665, 4354158927]],
+          [1, [1442435, 2804420, 8831322125, 4503730975], [1323420, 2550436, 8107157277, 4119078541]],
+          [1, [1439925, 2869023, 8801255822, 4476071792], [1380374, 2880432, 8172086221, 4332666103]],
+          [0, [1416616, 2731712, 8800704849, 4417584366], [1339263, 2480115, 8111814925, 4222892474]],
+          [1, [1411123, 2682135, 8798356456, 4406033190], [1327642, 2536343, 8109062339, 4124736766]],
+          [0, [1430107, 2711571, 8806882606, 4525938629], [1330814, 2515752, 8108717692, 4192684995]],
+          [0, [1452466, 2736005, 8804152253, 4617714197], [1300040, 2349270, 8108642426, 4148148599]],
+          [0, [1392395, 2491445, 8798954158, 4355882619], [1327884, 2456184, 8110776557, 4195706888]],
+          [0, [1411700, 2591710, 8802803858, 4484058073], [1309518, 2422332, 8103694889, 4102130241]],
+          [1, [1487150, 4314752, 8819264706, 4804873104], [1347538, 2842831, 8133860095, 4308175892]],
+          [1, [1422926, 2800906, 8822282681, 4524790285], [1379106, 3559224, 8140599369, 4385381345]],
+          [0, [1419213, 2848653, 8840549113, 4484497263], [1350399, 2640621, 8136357023, 4291919990]],
+          [0, [1445974, 3148204, 8855854060, 4558819828], [1328301, 2678450, 8149787722, 4179206601]],
+          [0, [1444787, 3181000, 8825108185, 4597117186], [1368514, 2826762, 8117614525, 4380551100]]
+        ]
+      },
+      "is_subtype_sound": {
+        "pairs": 16,
+        "median_before": [735750.5, 1369647.5, 4776257060.5, 2288139800.0],
+        "median_after": [676200.5, 1215889.0, 4313089055.5, 2097695950.5],
+        "median_paired_percent": [-7.4534, -8.8941, -9.626, -8.9429],
+        "cpu_median_confidence": 0.978729248046875,
+        "cpu_median_interval_percent": [-8.5567, -6.2157],
+        "cpu_wins": 16,
+        "instruction_wins": 16,
+        "observations": [
+          [0, [811772, 1913954, 4798353904, 2602955376], [761315, 1834776, 4362360228, 2416833774]],
+          [1, [740321, 1416457, 4808823632, 2269093016], [697542, 1370145, 4336982781, 2149003828]],
+          [1, [767874, 1572546, 4776641912, 2436074122], [719565, 1507809, 4316629170, 2322858567]],
+          [0, [764201, 1653029, 4779072511, 2410008867], [687824, 1427742, 4317647936, 2112263062]],
+          [1, [732537, 1294875, 4768849969, 2274162902], [671370, 1170690, 4309095474, 2058289884]],
+          [0, [714684, 1299291, 4768051429, 2214690525], [666039, 1154913, 4312873406, 2027832905]],
+          [1, [734178, 1295549, 4768655171, 2286756067], [677506, 1200903, 4310918504, 2063730563]],
+          [1, [736383, 1354246, 4769706447, 2321861146], [671073, 1242538, 4311949934, 2083128839]],
+          [0, [726205, 1271371, 4767575238, 2260483019], [674895, 1149242, 4309069706, 2078279386]],
+          [0, [727793, 1260602, 4772432096, 2289503914], [670067, 1140348, 4312022919, 2073177859]],
+          [0, [718222, 1212449, 4768370892, 2252411984], [666014, 1145147, 4312834458, 2032183834]],
+          [1, [724369, 1385049, 4781232927, 2268200273], [669043, 1127164, 4310450700, 2126482936]],
+          [0, [740335, 1691095, 4775872209, 2360202869], [708991, 2041849, 4313304705, 2270555174]],
+          [0, [735118, 1341486, 4795528456, 2304486054], [671194, 1201167, 4334125958, 2079793913]],
+          [1, [740862, 1491199, 4810774333, 2286775686], [706109, 1744692, 4347197458, 2223938561]],
+          [1, [752148, 1432734, 4789416392, 2386028151], [687789, 1230611, 4332774059, 2155411623]]
+        ]
+      }
+    },
+    "compiler_before": {
+      "revision": "2679a3c4ff41046baa07f362108ed209f28739f6",
+      "sha256": "6baded3e09fbcf92f96074f4d6b503d94f3fd38abb2d509121e68212b20118fe"
+    },
+    "compiler_after": {
+      "revision": "9f62f1013902f8c41c9aa4d323a3170bb4eb751c",
+      "sha256": "2bd4f3734f38bdadc17de99805dedb886231ea3748ba2d1e1c5a137681e3b50e"
+    },
+    "linked_bdd_apply": {
+      "before": {
+        "instructions": 524,
+        "stack_frame_bytes": 560
+      },
+      "after": {
+        "instructions": 479,
+        "stack_frame_bytes": 352
+      },
+      "method": "Instructions in the linked _oak_bdd_apply Mach-O symbol. Frame size comes from its initial sub sp,sp,immediate."
+    }
+  },
+  "correctness": {
+    "method": "Eight binaries ran each source proof and its corresponding serialized CNF/record request and LRAT replay. Normal C and Oak-native placements also ran 512 Boolean DAGs at five node budgets, with and without a cancellation bitmap. All verdict lines, witnesses, node counts and proof records agreed. The returned truth-table counts and digest are recorded once per setting.",
+    "binaries": {
+      "base-mixed": "f6f7abd01256568df9527436974193e82ae5859bed20b0907c98617e9bf1d5b9",
+      "chosen-mixed": "3888cce52df8c3c2f479f89325410b8c7350678b38fdc48737f790430417131a",
+      "base-direct": "c9640b89979a38360a9ec43d4ee26d66f727dcc851a98daf6a3e6025e53117eb",
+      "chosen-direct": "d86875d3efe5daee2497ae5c2b7a0f7ff7bf4635e6e70b781d7d3bc73c9522c7",
+      "integrated-mixed": "dd51f2ee4bf80dcd5e57e7d356291508e0db5abde35c00d16122277009a2adee",
+      "integrated-direct": "b93fd5d73dcae2aba3b2674aab9884e475dbb328ea5ca2fcf3f3d9cddbfb8bdf",
+      "latest-after-host": "a4a5afdcd278d36e7555353e9d3354e30bbede4a194fb51990ba9fe791cb0bdd",
+      "latest-after-direct": "cd8c1398be5bead9ae2fdf221189d06440b082d3c3d09e12b297a9fd20a1491f"
+    },
+    "truth_table_settings": [
+      [
+        2,
+        false,
+        {
+          "2": 512
+        },
+        "2aafb34c6b9461682d63a46df24d449bd0f18965c76a67d74179a5666d587c3a"
+      ],
+      [
+        2,
+        true,
+        {
+          "2": 409
+        },
+        "2744eccb28dd7174f5e8137ef497a1c7f4e0979868e24cab5ae1135b688c5a83"
+      ],
+      [
+        7,
+        false,
+        {
+          "2": 407,
+          "1": 66,
+          "0": 39
+        },
+        "4c614883d43a21cc350e143bb75afd69e6f4c88e7329c4c53ef593d4c38e9b3c"
+      ],
+      [
+        7,
+        true,
+        {
+          "1": 49,
+          "2": 331,
+          "0": 29
+        },
+        "ff5f928c8ceb8358cef3a8b4458d7088e778b2ae3c3140ab6d6a5215cbd3e416"
+      ],
+      [
+        17,
+        false,
+        {
+          "2": 259,
+          "1": 168,
+          "0": 85
+        },
+        "af16e7701310ce359260f54863c44ff4a403c4c4bcae6cb229042fd844e3a8f8"
+      ],
+      [
+        17,
+        true,
+        {
+          "1": 135,
+          "2": 206,
+          "0": 68
+        },
+        "418fd2c103829c6537ba25b2d83455a49619a4d38aff67ff524b142c00c0fa34"
+      ],
+      [
+        128,
+        false,
+        {
+          "0": 150,
+          "1": 362
+        },
+        "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+      ],
+      [
+        128,
+        true,
+        {
+          "1": 291,
+          "0": 118
+        },
+        "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+      ],
+      [
+        4096,
+        false,
+        {
+          "0": 150,
+          "1": 362
+        },
+        "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+      ],
+      [
+        4096,
+        true,
+        {
+          "1": 291,
+          "0": 118
+        },
+        "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+      ]
+    ],
+    "real_proofs": {
+      "is_subtype_complete": {
+        "shared_cnf_output_sha256": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+        "cnf_frame_sha256": "ce726d9e624504057a16eb20532fe7c0b6343fd1e0b3d33dfe4b210273633d17",
+        "public_verdict_sha256": "d92e778aabfa726e1a15ab18ea4e40305430e0274d7daf877471228756420b1d",
+        "go_replay": {
+          "additions": 6037,
+          "deletions": 6736,
+          "exact_formula_match": true,
+          "formula": {
+            "bytes": 92768,
+            "clauses": 6690,
+            "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+            "vars": 2139
+          },
+          "public_step_count": 12773,
+          "record": {
+            "bytes": 614372,
+            "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+          },
+          "truncation_rejected": true
+        }
+      },
+      "is_subtype_sound": {
+        "shared_cnf_output_sha256": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+        "cnf_frame_sha256": "e6599d64a12a2e57836134b81c7ff23e067e3782b019bcd3b5c09e9a7fabfb4e",
+        "public_verdict_sha256": "e0fb677c64c8b931b185c440b1c431eec8926484108d6cf9c0b2ce56c4e563ef",
+        "go_replay": {
+          "additions": 7004,
+          "deletions": 6709,
+          "exact_formula_match": true,
+          "formula": {
+            "bytes": 91008,
+            "clauses": 6558,
+            "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+            "vars": 2103
+          },
+          "public_step_count": 13713,
+          "record": {
+            "bytes": 764396,
+            "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+          },
+          "truncation_rejected": true
+        }
+      }
+    }
   }
 }

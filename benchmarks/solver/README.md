@@ -1033,3 +1033,19 @@ Each pair varies only the Oak solver source. All three comparisons use compiler
 16 pairs per law and used less CPU time in 15 of those pairs for each law. The
 Go checker accepted both exact certificates and rejected their truncated forms.
 [Source and binary identities, raw measurements and paired intervals](bdd-phase-zero-arm64-2026-11-30.json).
+
+Changing the solver and the compiler together reduced CPU by 5.69% for
+completeness and 7.45% for soundness in a separate 16-pair run on the original
+13-worker package. The linked ARM64 body of `bdd_apply` shrank from 524 to 479
+instructions and its stack frame from 560 to 352 bytes. Eight builds spanning
+the source, compiler, shell and worker placements reproduced the same public
+verdicts, checked proof bytes, and truth-table results at five node budgets
+with cancellation enabled and disabled.
+
+The cofactor projection checks the folded value, child edges, the order of
+arena reads, and the first out-of-bounds index. Run it from the repository root
+with the project's Lean toolchain on PATH.
+
+```sh
+python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak /path/to/oak
+```
