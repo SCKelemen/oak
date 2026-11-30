@@ -347,6 +347,8 @@ int main(int argc, char **argv) {
 	// (docs/spec/93-simd.md section 6.2).
 	flags := append(toolchain.SemanticFlags(), "-O1", "-g", "-DOAK_CHECK_DISPATCH=1")
 	versionArgs := []string{"--version"}
+	// The host's compiler is --cc's word, and what it is is not known.
+	kind := "explicit"
 	if pkg.Target.OS != "" && !pkg.Target.IsHost() {
 		// A foreign target compiles through the toolchain `oak build --target`
 		// resolves — zig cc, a cross clang, a GNU cross compiler — with the
@@ -356,7 +358,7 @@ int main(int argc, char **argv) {
 		if err != nil {
 			return nil, fmt.Errorf("oak test --target %s: %w", pkg.Target, err)
 		}
-		cc = drv.Path
+		cc, kind = drv.Path, drv.Kind
 		flags = append(append([]string{}, drv.Args...), flags...)
 		// `zig cc --version`, not `zig --version`: the identity query goes
 		// through the driver's own arguments.
@@ -405,7 +407,10 @@ int main(int argc, char **argv) {
 	// sanitized build there compiles (as an `oak build --debug` does).
 	cacheable := !(sanitized && runtime.GOOS == "darwin")
 	if identity, err := buildcache.CompilerIdentity(cc); err == nil && cacheable {
-		cacheKey = buildcache.Key("oak-test-v1", hex.EncodeToString(hash[:]), identity)
+		// As a build's key, this one holds the variables the compiler reads
+		// from its environment (toolchain.EnvironmentIdentity;
+		// docs/spec/115-tooling.md section 3.1).
+		cacheKey = buildcache.Key("oak-test-v2", hex.EncodeToString(hash[:]), identity, toolchain.EnvironmentIdentity(kind, os.Environ()))
 	}
 	cached := false
 	if cacheKey != "" {

@@ -2,8 +2,9 @@
 // `oak install`, and `oak test` skip the C compiler when nothing that
 // determines the binary has changed (docs/spec/115-tooling.md section 3).
 //
-// Keys cover emitted C, asm objects, compiler executable contents, flags and
-// host identity. This is a development cache, not hermetic build provenance:
+// Keys cover emitted C, asm objects, compiler executable contents, flags,
+// the environment variables the compiler reads (toolchain.EnvironmentIdentity)
+// and host identity. This is a development cache, not hermetic build provenance:
 // system headers, libraries and subordinate compiler tools remain external.
 // Entries live under $OAKCACHE (default: the user cache directory, `oak/`).
 // Digest-verified artifacts are published before an atomic manifest update;

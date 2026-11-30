@@ -213,7 +213,9 @@ func ccArgs() []string {
 // compiles with a fixed argument list and stores the result. The driver is
 // the target's resolved C compiler (package toolchain): its path and
 // arguments, the target, and the exact flag list are part of the cache
-// identity, so the same C built for two targets never shares an entry.
+// identity, so the same C built for two targets never shares an entry, and
+// so is the environment the compiler reads, so a build under one SDKROOT
+// is not served under another.
 // The manifests' native inputs (`link`, `framework`; docs/spec/83-modules.md
 // section 4.6) follow the program on the command line, objects by path and
 // frameworks as `-framework Name` for Darwin targets; their contents are
@@ -259,7 +261,16 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 	// which the cache does not hold, so a debug build there compiles.
 	cacheable := !(cDebugInfo && tgt.OS == target.OSDarwin)
 	if identity, err := buildcache.CompilerIdentity(drv.Path); err == nil && cacheable {
-		key = buildcache.Key("oak-exe-v2", tgt.String(), code, string(object), identity, strings.Join(flags, " "), linkIdentity)
+		// What the key covers (docs/spec/115-tooling.md §3.1): the target;
+		// the emitted C and the asm companion object; the driver, by its
+		// resolved path and the content of that file; the flag list, which
+		// holds the driver's target arguments and OAK_CFLAGS; the native
+		// link inputs; and the variables the compiler reads from its
+		// environment (toolchain.EnvironmentIdentity), an unset one told
+		// apart from an empty one. Not covered: headers and libraries, the
+		// tools the driver starts, and the compiler behind a launcher (on
+		// macOS /usr/bin/cc is one, and its own content is what is hashed).
+		key = buildcache.Key("oak-exe-v3", tgt.String(), code, string(object), identity, strings.Join(flags, " "), linkIdentity, toolchain.EnvironmentIdentity(drv.Kind, os.Environ()))
 		if cached, ok := buildcache.Lookup(key); ok {
 			if err := buildcache.Copy(cached, binary); err == nil {
 				return true, nil
