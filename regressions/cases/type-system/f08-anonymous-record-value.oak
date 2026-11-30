@@ -1,0 +1,22 @@
+// A record value whose shape no declaration names is refused where the code
+// generator lowers: field order is not part of a shape, so no compiled lane
+// lays one out (docs/spec/90-backend.md section 5b). The interpreter carries
+// the value, so `oak prove` decides both theorems. `oak vet` accepted the
+// binding and the literal, and the build stopped in the C compiler, which
+// could not parse what was emitted for them.
+// finding: type-system F8
+// roadmap: A13
+// frontend: reject OAK-T0901
+// prove: decided anon
+// prove: decided bound
+anon: theorem (x: u8) { { code: 42 }.code == 42 }
+
+bound: theorem (x: u8) {
+  r := { code: x }
+  r.code == x
+}
+
+main: (): i32 = {
+  r: { code: i32 } = { code: 200 }
+  r.code
+}

@@ -32,8 +32,11 @@ declared payload types. `Oak.Monomorphization` (Lean) proves substitution
 preserves the variant count and every tag in order — so the tag-guarded
 dispatch laws of `Oak.ADTSemantics` transfer to every instantiation — and
 that payloads are substituted exactly; both models are restated in Oak and decided by `oak prove` (`spec/oak/adts.oak`, `spec/oak/mono.oak`; `125-verification.md` §6.3). Templates themselves are never
-emitted; instantiations whose arguments cannot be named (views, functions,
-anonymous shapes) fail closed. The C shape of every emitted union — a
+emitted; instantiations whose arguments cannot be named (views, functions)
+fail closed. An anonymous shape as an argument that a payload stores has
+no compiled representation either, and a compilation that lowers for the
+code generator refuses it (`90-backend.md` §5b).
+The C shape of every emitted union — a
 fixed-width `u32` tag holding the declaration index, then the payload union,
 with its layout asserted at C compile time — is specified in `92-ffi.md`
 §2.6, which is what lets a `pub` function hand a union to C directly.
@@ -356,6 +359,13 @@ comparison at all (`20-types.md` §11.3.1). A `c.*` value is an operand type
 only: it is not among the payload and field types. A declared record or sum
 type may bind `==` to a function of its own (`10-syntax.md` §14), and the
 operator is then that call.
+
+Two declared records with the same fields, at least one of them a shape,
+are one operand type to the checker (`20-types.md` §5.1), and the
+interpreter compares them field by field. The C backend compares through
+the equality function of one declared type, so a compilation that lowers
+for the code generator refuses the pair (`OAK-T1103`, `90-backend.md` §5b)
+until §5.1 is decided.
 
 **Not settled: function values and register handles.** Two operand types
 are accepted without a rule. They were accepted before the operands were

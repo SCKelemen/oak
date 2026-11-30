@@ -1,0 +1,26 @@
+// `==` between values of two declared records with the same fields is
+// refused where the code generator lowers: the C backend compares through
+// the equality function of one declared type, and the other operand is
+// another representation (docs/spec/90-backend.md section 5b). The
+// interpreter compares the fields, so `oak prove` decides the theorem. It is
+// the flow of finding F8 at the one position where no value flows:
+// `oak vet` accepted the program and the C compiler refused `oak_u8_ab` for
+// a parameter of `oak_AB`.
+// finding: type-system F8
+// roadmap: A13
+// frontend: reject OAK-T1103
+// prove: decided same
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+
+same: theorem (x: u8) {
+  s: AB = AB { a: x, b: 2 }
+  v: u8_ab = u8_ab { a: x, b: 2 }
+  s == v
+}
+
+main: (): i32 = {
+  s: AB = AB { a: 1, b: 2 }
+  v: u8_ab = u8_ab { a: 1, b: 2 }
+  s == v ? 0 | 1
+}
