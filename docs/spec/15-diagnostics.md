@@ -646,6 +646,11 @@ inspects `(matched value)`:
 error[OAK-B0105]: 11:48: writable span "(argument 2)" cannot be created while "data" has read-only views
 ```
 
+A binding that borrows from one of several sources, `v: []u8 = flag ?
+view(&a) | view(&b)`, holds a loan of each, which the checker also keeps
+under names of its own. A conflict with one of them names the binding,
+which is the view the program has: `read-only view "v" is still active`.
+
 The checker's diagnostics leave it in one place, which writes the name
 this way in every title, label and note (`borrowchecker/diagnostics.go`),
 so no reporting site can print the checker's name, and with it an address

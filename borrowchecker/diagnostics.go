@@ -44,6 +44,10 @@ const (
 
 type diagnosticsState struct {
 	collector *diagnostic.DiagnosticCollector
+	// backed are the bindings that the checker's backing loans stand
+	// behind, by the prefix of the loans' names (regions.go). A diagnostic
+	// names the binding (displayLoanNames).
+	backed map[string]string
 }
 
 func newDiagnosticsState() *diagnosticsState {
@@ -74,7 +78,7 @@ func (s *diagnosticsState) errorStrings() []string {
 	s.ensure()
 	out := make([]string, 0, len(s.collector.Errors()))
 	for _, d := range s.collector.Errors() {
-		out = append(out, displayLoanNames(d.PlainText()))
+		out = append(out, s.displayLoanNames(d.PlainText()))
 	}
 	return out
 }
@@ -86,7 +90,7 @@ func (s *diagnosticsState) errorStrings() []string {
 func (bc *BorrowChecker) Diagnostics() []*diagnostic.Diagnostic {
 	diagnostics := bc.recorded()
 	for _, d := range diagnostics {
-		d.MapText(displayLoanNames)
+		d.MapText(bc.diagnostics.displayLoanNames)
 	}
 	return diagnostics
 }
@@ -103,21 +107,47 @@ func (bc *BorrowChecker) recorded() []*diagnostic.Diagnostic {
 	return bc.diagnostics.collector.Diagnostics()
 }
 
-// argumentLoanName is the name argumentLoan gives the loan of a borrow
-// written directly as an argument: `$argument:1:0x14000a2c0`, the index of
-// the argument and the address of the call, which keeps two calls apart.
-var argumentLoanName = regexp.MustCompile(regexp.QuoteMeta(argumentLoanPrefix) + `[0-9]+:0x[0-9a-f]+`)
+// The names the checker gives a loan that the program has no name for.
+var (
+	// argumentLoanName is the loan of a borrow written directly as an
+	// argument (argumentLoan): `$argument:1:0x14000a2c0`, the index of the
+	// argument and the address of the call, which keeps two calls apart.
+	argumentLoanName = regexp.MustCompile(regexp.QuoteMeta(argumentLoanPrefix) + `[0-9]+:0x[0-9a-f]+`)
+	// backingLoanName is one of the loans behind a binding that borrows
+	// from one of several sources (freshBackingPrefix): `$backing:3:0`, a
+	// number for the binding and the index of the source.
+	backingLoanName = regexp.MustCompile(regexp.QuoteMeta(backingLoanPrefix) + `[0-9]+:[0-9]+`)
+)
 
-// displayLoanNames writes such a loan as a reader can place it, "(argument
-// 2)". The checker's name for it is nothing the program has, and with the
-// address in it a message differed from one run to the next
-// (docs/spec/15-diagnostics.md sections 4 and 11). Twenty-odd reporting
+// nameBacking records the binding that the backing loans with a prefix
+// stand behind.
+func (s *diagnosticsState) nameBacking(prefix, binding string) {
+	if s.backed == nil {
+		s.backed = make(map[string]string)
+	}
+	s.backed[prefix] = binding
+}
+
+// displayLoanNames writes such a loan as a reader can place it: the
+// argument by its position, "(argument 2)", and a backing loan as the
+// binding it stands behind. The checker's name is nothing the program has,
+// and with an address in it a message differed from one run to the next
+// (docs/spec/15-diagnostics.md sections 6 and 11). Twenty-odd reporting
 // sites print the name of a loan and six of them printed it as it was, so
 // the name is put right here, once, for every text of every diagnostic that
 // leaves the checker.
-func displayLoanNames(text string) string {
-	if !strings.Contains(text, argumentLoanPrefix) {
+func (s *diagnosticsState) displayLoanNames(text string) string {
+	if !strings.Contains(text, "$") {
 		return text
+	}
+	if s != nil && len(s.backed) != 0 {
+		text = backingLoanName.ReplaceAllStringFunc(text, func(name string) string {
+			binding, known := s.backed[name[:strings.LastIndex(name, ":")+1]]
+			if !known {
+				return name
+			}
+			return borrowDisplayName(binding)
+		})
 	}
 	return argumentLoanName.ReplaceAllStringFunc(text, func(name string) string {
 		position, _ := argumentLoanPosition(name)
