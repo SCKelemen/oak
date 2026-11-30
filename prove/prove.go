@@ -723,7 +723,7 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 		case has && v.Lowered && v.Status == 1:
 			settled = Result{Name: r.Name, Status: Refuted, Detail: "counterexample " + leafCounterexample(v.LeafNames, v.Vars) + " (lowered and decided in Oak)"}
 		case has && v.Lowered && v.Status == 4:
-			settled = Result{Name: r.Name, Status: Refuted, Detail: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + leafCounterexample(v.LeafNames, v.Vars) + " (lowered and decided in Oak)"}
+			settled = Result{Name: r.Name, Status: Refuted, Detail: asm.TrapRefutation(leafCounterexample(v.LeafNames, v.Vars)) + " (lowered and decided in Oak)"}
 		case has && v.Lowered && v.Status == 5:
 			settled = Result{Name: r.Name, Status: Decided, Detail: fmt.Sprintf("all %d cases; enumerated in Oak", v.Nodes)}
 		case has && v.Lowered && v.Status == 7:
@@ -773,14 +773,10 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 func leafCounterexample(leafNames []string, setBits []uint32) string {
 	values := make([]uint64, len(leafNames))
 	var mentioned map[int]bool
-	signedWidth := map[int]uint32{}
+	formats := map[int]asm.LeafFormat{}
 	for _, lb := range setBits {
-		if lb&leafMentioned == 0 && lb&leafSigned != 0 {
-			// A signed leaf prints as the interpreter would, from its width.
-			signedWidth[int((lb&^leafSigned)/64)] = (lb &^ leafSigned) % 64
-			continue
-		}
-		if lb&leafMentioned != 0 {
+		switch {
+		case lb&leafMentioned != 0:
 			// The Oak solver names the leaves the theorem reads: the
 			// counterexample lists those, as the Go decider lists the
 			// parameters the claim mentions.
@@ -788,6 +784,16 @@ func leafCounterexample(leafNames []string, setBits []uint32) string {
 				mentioned = map[int]bool{}
 			}
 			mentioned[int(lb&^leafMentioned)] = true
+			continue
+		case lb&leafSigned != 0:
+			// A signed leaf prints as the interpreter would, from its width.
+			mark := lb &^ leafSigned
+			formats[int(mark/64)] = asm.LeafFormat{Width: int(mark%64) + 1, Signed: true}
+			continue
+		case lb&leafFloat != 0:
+			// A floating-point leaf prints as an IEEE value.
+			mark := lb &^ leafFloat
+			formats[int(mark/64)] = asm.LeafFormat{Width: int(mark%64) + 1, Float: true}
 			continue
 		}
 		leaf, bit := int(lb/64), lb%64
@@ -800,16 +806,12 @@ func leafCounterexample(leafNames []string, setBits []uint32) string {
 		if mentioned != nil && !mentioned[i] {
 			continue
 		}
-		if width, signed := signedWidth[i]; signed && width > 0 && width < 64 && values[i]>>(width-1) != 0 {
-			parts = append(parts, fmt.Sprintf("%s=-%d", name, (uint64(1)<<width)-values[i]))
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s=%d", name, values[i]))
+		parts = append(parts, name+"="+asm.FormatLeaf(values[i], formats[i]))
 	}
 	// Leaves past the parameters are the fresh symbols a NaN min or max
 	// yields, which no law may pin down.
 	for _, lb := range setBits {
-		if lb&leafMentioned != 0 || lb&leafSigned != 0 {
+		if lb&(leafMentioned|leafSigned|leafFloat) != 0 {
 			continue
 		}
 		if leaf := int(lb / 64); leaf >= len(leafNames) {
@@ -821,11 +823,14 @@ func leafCounterexample(leafNames []string, setBits []uint32) string {
 }
 
 // leafMentioned marks, in the Oak solver's variable list, a leaf the
-// theorem's terms read rather than a set bit; leafSigned marks a signed
-// leaf with its width (leaf * 64 + width).
+// theorem's terms read rather than a set bit; leafSigned and leafFloat
+// mark a signed or a floating-point leaf with its width (leaf * 64 +
+// width - 1, so a 64-bit leaf stays in its own slot; prove/solver/
+// driver.oak, signed_marks).
 const (
 	leafMentioned = uint32(1) << 31
 	leafSigned    = uint32(1) << 30
+	leafFloat     = uint32(1) << 29
 )
 
 // GoDecision runs the Go decider on the named theorem: the cross-check of
