@@ -1394,8 +1394,8 @@ most; the kernel-decided facts use no axioms.
   `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
   on every permutation of up to five elements under every assignment of
   three keys (`Decided.list_sort_is_stable_sort` and its neighbors);
-  `list_sort` and `list_merge` are not proved universally, `list_reverse`
-  is (next item).
+  `list_sort` is not proved universally, `list_reverse` and `list_merge`
+  are (next items).
 - `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
   abstraction. `list_size_spec`: on a ring structure, for the list with
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
@@ -1423,7 +1423,7 @@ most; the kernel-decided facts use no axioms.
   (`wf_reverse`), the list denotes `xs.reverse`, hooks outside it are
   untouched and every list with another sentinel denotes what it did;
   `list_reverse_twice`: two calls restore the hook array. Not proved:
-  `list_merge`, `list_sort`, `list_is_sorted`.
+  `list_sort`, `list_is_sorted`.
 - `Oak/Stdlib/IntrusiveListRange.lean`: `list_splice_range` on a ring
   structure. `list_splice_range_other`: the run `first :: ys` ending at
   `last` is a segment of the list `src` and `pos` is the hook after a
@@ -1441,6 +1441,27 @@ most; the kernel-decided facts use no axioms.
   `splice_range_pos_inside` (evaluated by the kernel): with `pos` inside
   the run the call returns, the list is left empty and the hooks of the
   run are in rings with no sentinel; the package does not check this.
+- `Oak/Stdlib/IntrusiveListMerge.lean`: `list_merge` against the model
+  `merge key as bs`, the stable two-way merge that takes the head of `bs`
+  only when its key is strictly less than the key of the head of `as`
+  (`key j` is `keys.getD j 0`). `list_merge_spec`: for every hook array,
+  every keys array and two lists with no hook in common that each satisfy
+  `ValidAt`, with fuel above the sum of the lengths, the call returns an
+  array in which `dst` satisfies `ValidAt` for `merge key as bs`, `src` is
+  the empty list and every hook outside the two lists is untouched.
+  `list_merge_refines`: on a ring structure the result is a ring
+  structure (`wf_local`) and every list with a sentinel outside the two
+  lists denotes what it did. Sortedness is not a hypothesis: it is needed
+  only for `merge_sorted` (the merge of two sorted sequences is sorted);
+  `merge_perm`: the merge is a permutation of `as ++ bs`. The loop is
+  `merge_loop` over the invariant `Inv` (a doubly linked prefix `DChain`
+  ending at `tail`, the two remaining parts `Rem`, all hooks distinct);
+  each iteration is `link2`, the two stores of one link. A key index out
+  of range reads 0 in the extraction and traps in compiled code, so the
+  documented bound on member indices stays a precondition of the compiled
+  function. `merge_self_empties` (evaluated by the kernel): with
+  `dst = src` the list is left empty and its elements are in no list; the
+  package does not check that the lists differ.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;

@@ -1612,7 +1612,9 @@ form a ring back to the sentinel with consistent `prev` links) and
 invariant is kept, hooks outside the list are untouched;
 `IntrusiveListLoops.lean`), and `list_splice_range` (the run leaves its
 list and enters the destination at `pos`, within one list or between two;
-`IntrusiveListRange.lean`); `list_merge`, `list_sort` and the heap are decided
+`IntrusiveListRange.lean`), and `list_merge` (the destination denotes the
+stable merge of the two sequences and the source is empty, for any two
+disjoint lists; `IntrusiveListMerge.lean`); `list_sort` and the heap are decided
 on the extraction for every order of up to five elements (not proved for
 every input);
 everything is tested against independent models with `validate` after

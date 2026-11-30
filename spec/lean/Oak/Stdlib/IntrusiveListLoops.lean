@@ -38,8 +38,8 @@ Universal theorems about the loops of `stdlib/intrusive_list.oak` that
 
 ## What is not proved
 
-`list_merge`, `list_sort`, `list_is_sorted`. `list_splice_range` is in
-`IntrusiveListRange.lean`.
+`list_sort`, `list_is_sorted`. `list_splice_range` is in
+`IntrusiveListRange.lean`, `list_merge` in `IntrusiveListMerge.lean`.
 -/
 
 namespace Oak.Stdlib.Intrusive.ListLoops
