@@ -46,6 +46,7 @@ func TestScalarFunctionLawsAreDecidedAndRefuted(t *testing.T) {
 	src := `
 join: (a: u32, b: u32): u32 laws { associative, commutative, idempotent, identity(u32(0)) } = a | b
 minus: (a: u32, b: u32): u32 laws { associative, commutative, identity(u32(0)) } = a - b
+plus: (a: f32, b: f32): f32 laws { associative, commutative, identity(0.0) } = a + b
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -55,6 +56,10 @@ main: (): i32 = 0
 	status := map[string]Result{}
 	for _, r := range results {
 		status[r.Name] = r
+		// A float law is the permission to regroup, not a fact: unstated.
+		if strings.HasPrefix(r.Name, "law_plus_") {
+			t.Errorf("%s: a float law was stated (%s %s)", r.Name, r.Status, r.Detail)
+		}
 	}
 	for _, name := range []string{
 		"law_join_associative",
