@@ -49,7 +49,8 @@ restores the red-black coloring invariant for every tree and applies
 
 Not proved, here or there: the extracted erase (the count invariant, the
 order and the balance after `tree_unlink` and the erase fix-up), beyond
-the decided instances below.
+the decided instances below and `tree_unlink` of an element with at most
+one child (`IntrusiveTreeErase.lean`).
 -/
 
 namespace Oak.Stdlib.IntrusiveTree
