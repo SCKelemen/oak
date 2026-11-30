@@ -192,6 +192,11 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		}
 	case *ast.InvocationExpression:
 		id, ok := e.Function.(*ast.Identifier)
+		if ok && syntax.version >= 5 && len(e.Arguments) == 2 && scalarArithmeticMode(id.Value) != "" {
+			a, aOK := child(e.Arguments[0])
+			b, bOK := child(e.Arguments[1])
+			return id.Value + "(" + a + ", " + b + ")", aOK && bOK
+		}
 		if ok && len(e.Arguments) == 1 {
 			constructor := syntax.scalarType(id.Value) && id.Value != "Bool"
 			if constructor || scalarConversionName(id.Value, syntax.version) {

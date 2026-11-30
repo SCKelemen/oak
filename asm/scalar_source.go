@@ -187,6 +187,9 @@ func (s scalarReader) expr(expr ast.Expression) (*term, error) {
 		}
 		return constTerm(0, 1), nil
 	case *ast.InvocationExpression:
+		if len(e.Arguments) == 2 {
+			return s.arithmetic(e, name, w)
+		}
 		return s.conversion(e, name, w)
 	case *ast.PrefixExpression:
 		if !s.legacyUnsigned && e.Operator == "-" && w > 1 {
@@ -222,6 +225,57 @@ func (s scalarReader) expr(expr ast.Expression) (*term, error) {
 		return s.infix(e, w)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrScalarFragment, expr)
+}
+
+// Without overflow, adding a negative operand decreases a and subtracting
+// one increases it. At a wrap the order reverses, even at the 64-bit limits.
+func (s scalarReader) arithmetic(call *ast.InvocationExpression, target string, w int) (*term, error) {
+	id, ok := call.Function.(*ast.Identifier)
+	if !ok || call.CheckedBinding != ast.CallIntrinsic || s.legacyUnsigned || w <= 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	prim, mode, op, ok := typechecker.ArithmeticParts(id.Value)
+	if !ok || prim != target || (op != "add" && op != "sub") || (mode != "saturating" && mode != "trapping") {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	var operands [2]*term
+	for i, arg := range call.Arguments {
+		if s.typeName(arg) != target {
+			return nil, fmt.Errorf("%w: operand of %s", ErrScalarFragment, call)
+		}
+		x, err := s.expr(arg)
+		if err != nil {
+			return nil, err
+		}
+		operands[i] = x
+	}
+	a, b := operands[0], operands[1]
+	result := &term{kind: termBinary, op: op, width: w, left: a, right: b}
+	left, right := result, a
+	if op == "sub" {
+		left, right = a, result
+	}
+	compare := "lo"
+	negative := constTerm(0, 1)
+	low, high := constTerm(0, w), constTerm(mask(w), w)
+	if signedScalar(prim) {
+		compare = "lt"
+		negative = scalarNegative(b)
+		low, high = constTerm(uint64(1)<<(w-1), w), constTerm(mask(w-1), w)
+	}
+	less := &term{kind: termCmp, op: compare, width: 1, left: left, right: right}
+	overflow := scalarBit("xor", negative, less)
+	if mode == "trapping" {
+		s.trapIf(overflow)
+		return result, nil
+	}
+	// A negative addend sends an overflow down. Subtraction reverses it.
+	down := negative
+	if op == "sub" {
+		down = scalarNot(negative)
+	}
+	bound := &term{kind: termIte, width: w, cond: down, left: low, right: high}
+	return &term{kind: termIte, width: w, cond: overflow, left: bound, right: result}, nil
 }
 
 func (s scalarReader) conversion(call *ast.InvocationExpression, target string, width int) (*term, error) {

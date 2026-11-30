@@ -533,9 +533,10 @@ func TestSaturatingProtocolEvidenceVersions(t *testing.T) {
 	source := compiler.SourceText{Path: "saturating.oak", Text: strings.Replace(signedProtocol, "i8_trunc_i32", "i8_saturating_i32", 1)}
 	solve, checker := evidenceTestSolver(t)
 	ev, err := ProduceEvidence(source, "consistent", SynthesisOptions{Cases: 1}, solve)
-	if err != nil || ev.Kind != "induction" || ev.Version != 4 || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
+	if err != nil || ev.Kind != "induction" || ev.Version != currentEvidenceVersion || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
 		t.Fatal(ev.Kind, ev.Version, len(ev.Obligations), err)
 	}
+	ev.Version = 4
 	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
 		t.Fatal(row, err)
 	}

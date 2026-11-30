@@ -272,8 +272,8 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   word-level simplifier. It supports Bool and signed and unsigned integers
   at 8, 16, 32, and 64 bits. It checks exact literals, widening, named
   integer `trunc`, `saturating`, and `bits` conversions, wrapping addition, subtraction
-  and negation, comparisons, Boolean operations, unsigned bitwise
-  operations and shifts, checked assertions,
+  and negation, saturating and trapping addition and subtraction, comparisons,
+  Boolean operations, unsigned bitwise operations and shifts, checked assertions,
   two-arm Boolean conditionals, and initialized scalar locals. Each operation
   runs at its checked width. A shift count at or above the operand width and
   a failed assertion trap only on paths that reach them. The checker requires
@@ -301,6 +301,11 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   Otherwise it returns the destination bound selected by the input's sign.
   At `x = -129`, saturating to `i8` returns `-128` and truncating returns `127`.
   [Saturating conversion fixtures](../../prove/testdata/scalar-saturation.oak)
+  For `u64_trapping_add(x, 1)`, a guard excluding the largest `u64` proves
+  the increment safe. Without the guard, replay runs the theorem at
+  `x = 18446744073709551615` and confirms the overflow. For signed subtraction,
+  replay confirms that `i8_trapping_sub(-128, 1)` traps.
+  [Arithmetic overflow fixtures](../../prove/testdata/scalar-overflow.oak)
 - **Induction.** The synthesizer proposes predicates, optionally supplied
   with `--candidates`. Replay reconstructs the conjunction from the
   requested property and those predicates. It checks all required guard
@@ -314,8 +319,9 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   evidence. Version 2 added preservation checks for supported shift effects.
   Version 3 also checks signed fields, integer truncation, and bit
   reinterpretation in predicates and transition effects. Version 4 extends
-  those checks to saturating integer narrowing. Older evidence replays
-  against its original obligations.
+  those checks to saturating integer narrowing. Version 5 adds saturating
+  and trapping addition and subtraction in predicates, guards, and field updates.
+  Older evidence replays against its original obligations.
   [Guarded shift protocol](../../prove/testdata/guarded-shift-protocol.oak) · [Signed field protocol](../../prove/testdata/signed-protocol.oak)
 - **Finite reachability.** A trace carries action ranks as nonnegative 64-bit
   integers. Replay decodes only the supplied actions, using declaration order

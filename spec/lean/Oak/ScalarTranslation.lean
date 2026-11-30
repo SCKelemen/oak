@@ -65,6 +65,58 @@ theorem signedNarrowFits {src dst : Nat} (hd : 0 < dst) (h : dst ≤ src) (x : B
     have low : x.truncate dst = y := by rw [← wide, truncate_signedExtension h]
     rw [low, wide]
 
+/-- Without unsigned wrap, adding cannot decrease the first operand and
+subtracting cannot increase it. -/
+theorem unsignedAddOverflow {w : Nat} (a b : BitVec w) :
+    (a + b).ult a = a.uaddOverflow b := by
+  simp only [BitVec.ult_eq_decide, BitVec.uaddOverflow, BitVec.toNat_add, decide_eq_decide]
+  have ha := a.isLt
+  have hb := b.isLt
+  by_cases h : a.toNat + b.toNat < 2 ^ w
+  · rw [Nat.mod_eq_of_lt h]
+    omega
+  · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+    omega
+
+theorem unsignedSubOverflow {w : Nat} (a b : BitVec w) :
+    a.ult (a - b) = a.usubOverflow b := by
+  simp only [BitVec.ult_eq_decide, BitVec.usubOverflow, decide_eq_decide]
+  by_cases h : a < b
+  · rw [BitVec.toNat_sub_of_lt h]
+    have := b.isLt
+    rw [BitVec.lt_def] at h
+    omega
+  · rw [BitVec.toNat_sub_of_le (BitVec.not_lt.mp h)]
+    rw [BitVec.lt_def] at h
+    omega
+
+/-- For a signed word a negative right operand reverses the expected
+direction. When the exact result fits, this follows from integer arithmetic.
+When it overflows, the result crosses the sign boundary. -/
+theorem signedAddOverflow {w : Nat} (a b : BitVec w) :
+    (b.msb ^^ (a + b).slt a) = a.saddOverflow b := by
+  cases h : a.saddOverflow b with
+  | false =>
+    have exactSum := BitVec.toInt_add_of_not_saddOverflow (x := a) (y := b) (by simp [h])
+    simp [BitVec.msb_eq_toInt, BitVec.slt, exactSum]
+    omega
+  | true =>
+    rw [BitVec.saddOverflow_eq] at h
+    simp only [BitVec.slt, BitVec.msb_eq_toInt] at *
+    grind
+
+theorem signedSubOverflow {w : Nat} (a b : BitVec w) :
+    (b.msb ^^ a.slt (a - b)) = a.ssubOverflow b := by
+  cases h : a.ssubOverflow b with
+  | false =>
+    have exactSub := BitVec.toInt_sub_of_not_ssubOverflow (x := a) (y := b) (by simp [h])
+    simp [BitVec.msb_eq_toInt, BitVec.slt, exactSub]
+    omega
+  | true =>
+    rw [BitVec.ssubOverflow_eq] at h
+    simp only [BitVec.slt, BitVec.msb_eq_toInt] at *
+    grind
+
 /-- A scalar theorem can trap, return false, or return true. -/
 def outcome (a : Assignment) (traps : List BoolTerm) (claim : BoolTerm) : Option Bool :=
   if traps.any (fun t => t.eval a) then none else some (claim.eval a)
