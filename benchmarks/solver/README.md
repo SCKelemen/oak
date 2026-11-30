@@ -647,3 +647,29 @@ The wide benchmark accepts a prebuilt solver.
 OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
+
+## Model reconstruction after variable elimination
+
+The solver reserves space for all positive parents before eliminating a
+variable. During model reconstruction it starts that variable false, which
+already satisfies its negative parents. The stack therefore stores only
+positive parents. If they do not fit, the solver keeps the original clauses.
+
+| Complete proof request | Previous stack (words) | New stack (words) | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| Alignment minimality | 5,914 | 2,848 | −3.14% |
+| Subtype completeness | 20,314 | 9,390 | +1.54% |
+| Subtype soundness | 19,902 | 9,208 | +0.04% |
+| Subtraction under bounds | 9,659 | 4,668 | +1.57% |
+| Offset under bound | 7,939 | 3,830 | +0.63% |
+
+The stack counts measure 32-bit words used within the solver's reserved
+arena. CPU measurements cover 24 balanced pairs of complete requests per
+proof on an Apple M5 Max. Each timed solver emitted the expected public
+result and identical LRAT bytes. On three short SAT controls the paired
+CPU change ranged from −2.28% to −0.25%.
+
+In a separate instrumented baseline build, median SAT search took 22.12 ms
+for subtype completeness and 27.57 ms for soundness. Loading and
+preprocessing took 1.29 ms and 1.31 ms respectively. [Build settings,
+phase measurements and paired samples](elimination-parents-arm64-2026-11-30.json).
