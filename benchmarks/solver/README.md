@@ -828,6 +828,34 @@ additional pairs measured −0.43% and −3.92% CPU for the two active subtype
 workers and −4.01% for the settled-row stream. The baseline again skipped the read under allocation
 failure, and the candidate observed the set flag. [Inputs, fault controls and paired samples](cancellation-byte-arm64-2026-11-30.json).
 
+## BDD scheduling with cancellation disabled
+
+The prover accounts for each BDD transition against its quantum. When external
+cancellation is disabled and the flag is clear, the cancellation hook leaves
+the counter and the solver state untouched. The scheduler now executes the
+quantum check directly on that path. An enabled poll or a previously set
+cancellation flag follows the existing order of arena updates and polling.
+
+| Whole request on Apple M5 Max | Subtype completeness CPU | Subtype soundness CPU |
+| --- | ---: | ---: |
+| Mixed ARM64 solver, 32 pairs | −6.41% | −5.67% |
+| All-hosted solver, 24 pairs | −4.68% | −5.71% |
+
+Each timed request starts from Oak source and returns the cross-checked verdict
+and certificate statistics. The three layout and extent controls changed by
+−0.96% to +0.49% CPU. [Build identities and paired timings](bdd-disabled-cancellation-arm64-2026-11-30.json).
+
+Formal CI extracts the Oak workers and proves equality of the returned Boolean
+and entire arena for every schedule, fuel value, and admissible poll result.
+It also proves that a disabled hook preserves the tick counter and never calls
+the external poll. To check the active path's exact poll and write order
+against the previous source, run this with Lean on the path.
+
+```sh
+python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver \
+  --baseline /path/to/previous/bdd.oak --oak /path/to/oak
+```
+
 ## Combined subtype proof performance
 
 The BDD scheduling and signed SAT lookup changes together reduced CPU time

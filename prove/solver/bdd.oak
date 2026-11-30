@@ -192,7 +192,7 @@ paused: (l: Layout, mem: [*]u32): Bool = mem[l.state_at + STATE_PAUSED] != u32(0
 
 // A quantum counts explicit BDD stack transitions, not completed terms.
 // The bounded bit-vector scaffold is reconstructed from its result tape.
-work_tick: (state_at: u32, mem: [*]u32): Bool {
+charge_quantum: (state_at: u32, mem: [*]u32): Bool {
   available: Bool = true
   mem[state_at + STATE_SCHEDULED] != u32(0) ? {
     fuel: u32 = mem[state_at + STATE_FUEL]
@@ -201,12 +201,21 @@ work_tick: (state_at: u32, mem: [*]u32): Bool {
       mem[state_at + STATE_PAUSED] = u32(1)
     }
   } | { }
+  available
+}
+
+work_tick_polled: (state_at: u32, mem: [*]u32): Bool {
+  available: Bool = charge_quantum(state_at, mem)
   cancel_tick() ? {
     available = false
     mem[state_at + STATE_PAUSED] = u32(1)
   } | { }
   available
 }
+
+// A disabled, clear cancellation flag makes cancel_tick an identity step.
+work_tick: (state_at: u32, mem: [*]u32): Bool =
+  (stream_cancel_enabled || stream_cancelled) ? { work_tick_polled(state_at, mem) } | { charge_quantum(state_at, mem) }
 
 // Dispatch through a per-term transcript. Completed calls replay without
 // touching the node/cache/stack state; the first unfinished call resumes.
