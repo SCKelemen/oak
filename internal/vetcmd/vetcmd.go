@@ -63,7 +63,10 @@ func vetOne(stdout, stderr io.Writer, target, profile string) int {
 		fmt.Fprintf(stderr, "oak vet: %v\n", err)
 		return 1
 	}
-	model, err := comp.WithProfile(profile).SemanticModel().Get()
+	// vet generates no code, and is held to what the code generator lowers
+	// all the same: a program it accepts is one `oak build` does not then
+	// refuse for a shape the backend lacks (docs/spec/90-backend.md §5a).
+	model, err := comp.WithProfile(profile).WithCodegenChecks().SemanticModel().Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1

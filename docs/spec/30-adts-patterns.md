@@ -143,7 +143,10 @@ literal            literal equality
 .Case(pattern)     constructor with payload pattern
 ```
 
-Nested constructor patterns compose recursively.
+Nested constructor patterns compose recursively. The code generator does
+not yet lower one nested shape, a name bound under a nested constructor
+pattern (`.Some(.Ok(v))`): a build refuses it with `OAK-C0301`
+(`90-backend.md` §5a).
 
 Record destructuring may extend the same algebra later rather than adding a parallel pattern system.
 
