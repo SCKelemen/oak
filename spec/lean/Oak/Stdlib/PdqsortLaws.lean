@@ -20,10 +20,9 @@ the main loop works on satisfies `a ≤ b ≤ items.size`, and every range on th
 explicit stack does too (`StackInv`, carried through the main loop by fuel
 induction in `span_loop_perm`; a range at depth `k` has at most `n / 2^k`
 elements because the loop continues with the smaller side, so the depth stays
-below 29 and no stack index wraps or leaves the 144 slots).
+at most 29 and all three slots of each frame lie within the 87-word stack).
 
-Sortedness on the pattern-defeating path is not stated here; it remains
-decided on adversarial inputs in `Oak.Stdlib.SortLaws`.
+Sortedness on the pattern-defeating path is proved in `Oak.Stdlib.PdqsortSorted`.
 -/
 
 namespace Oak.Stdlib.SortU32
@@ -379,6 +378,40 @@ theorem bit_length_spec (n : UInt32) (fuel : Nat) (bits : UInt32) (h : sort_bit_
 Three swaps inside `[a, b)`: the middle positions `middle - 1 + step` and the
 random positions `a + other` with `other < length`. -/
 
+/-- Every offset selected by the mask is below twice the nonempty range length.
+At 32 significant bits the extracted code uses the full u32 mask. -/
+theorem pattern_mask_bound (length bits : UInt32) (fuel : Nat)
+    (run : sort_bit_length length fuel = some bits) (positive : length.toNat ≠ 0) :
+    (if decide (bits ≥ (32 : UInt32)) then (4294967295 : UInt32)
+     else ((1 : UInt32) <<< bits) - 1).toNat + 1 ≤ 2 * length.toNat := by
+  obtain ⟨width, upper, lower⟩ := bit_length_spec length fuel bits run
+  have floor := lower positive
+  split
+  · rename_i full
+    have ge := UInt32.le_iff_toNat_le.mp (of_decide_eq_true full)
+    change 32 ≤ bits.toNat at ge
+    rw [show bits.toNat = 32 by omega] at floor
+    change 2 ^ 31 ≤ length.toNat at floor
+    change 2 ^ 32 ≤ 2 * length.toNat
+    omega
+  · rename_i narrow
+    have small : bits.toNat < 32 := by
+      apply Nat.lt_of_not_ge
+      exact fun h => narrow (decide_eq_true (UInt32.le_iff_toNat_le.mpr h))
+    have shift : ((1 : UInt32) <<< bits).toNat = 2 ^ bits.toNat := by
+      rw [UInt32.toNat_shiftLeft, toNat_one', Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt small]
+      exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) small)
+    have nonzero : bits.toNat ≠ 0 := by
+      intro zero
+      rw [zero, Nat.pow_zero] at upper
+      omega
+    rw [toNat_sub_of_le' _ 1 (by rw [shift, toNat_one']; exact Nat.one_le_two_pow),
+      shift, toNat_one', Nat.sub_add_cancel (Nat.two_pow_pos _)]
+    calc
+      2 ^ bits.toNat = 2 ^ ((bits.toNat - 1) + 1) := by congr 1; omega
+      _ = 2 * 2 ^ (bits.toNat - 1) := Nat.pow_succ'
+      _ ≤ 2 * length.toNat := Nat.mul_le_mul_left 2 floor
+
 theorem break_loop_perm (fuel : Nat) : ∀ (xs : Array UInt32) (a length mask : UInt32) (random : UInt64)
     (middle step : UInt32) (ys : Array UInt32) (r' : UInt64) (s' : UInt32),
     sort_break_patterns_u32.loop1 xs a length mask random middle step fuel = some (ys, r', s') →
@@ -432,7 +465,7 @@ theorem break_loop_perm (fuel : Nat) : ∀ (xs : Array UInt32) (a length mask : 
 /-- Whenever the pattern breaker returns on a range `[a, b)` of the array, it
 returns a permutation. -/
 theorem break_patterns_perm (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_break_patterns_u32 xs a b fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31)
+    (h : sort_break_patterns_u32 xs a b fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32)
     (hab : a.toNat ≤ b.toNat) (hb : b.toNat ≤ xs.size) : ys.Perm xs := by
   unfold sort_break_patterns_u32 at h
   have hlen : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
@@ -445,41 +478,7 @@ theorem break_patterns_perm (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys 
     obtain ⟨items, ⟨bits, hbits, ⟨xs2, r2, s2⟩, hloop, h2⟩, h1⟩ := h
     simp only [Option.some.injEq, Prod.mk.injEq, true_and] at h1 h2
     subst h1 h2
-    obtain ⟨hb32, hlt, hlow⟩ := bit_length_spec (b - a) fuel bits hbits
-    rw [hlen] at hlt hlow
-    have hbits31 : bits.toNat ≤ 31 := by
-      apply Nat.le_of_not_lt
-      intro hgt
-      have h32 : bits.toNat = 32 := by omega
-      have := hlow (by omega)
-      rw [h32] at this
-      have : 2 ^ 31 ≤ b.toNat - a.toNat := this
-      omega
-    have hmask : (if decide (bits ≥ (32 : UInt32)) = true then (4294967295 : UInt32)
-        else ((1 : UInt32) <<< bits) - 1).toNat + 1 ≤ 2 * (b.toNat - a.toNat) := by
-      have hnot : decide (bits ≥ (32 : UInt32)) = false := by
-        apply decide_eq_false
-        intro hge32
-        have := UInt32.le_iff_toNat_le.mp hge32
-        simp at this; omega
-      rw [hnot]
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      have hshift : ((1 : UInt32) <<< bits).toNat = 2 ^ bits.toNat := by
-        rw [UInt32.toNat_shiftLeft, toNat_one', Nat.shiftLeft_eq, Nat.one_mul,
-          Nat.mod_eq_of_lt (by omega : bits.toNat < 32)]
-        exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))
-      have hmask_val : ((1 : UInt32) <<< bits - 1).toNat = 2 ^ bits.toNat - 1 := by
-        rw [toNat_sub_of_le' _ 1 (by rw [hshift, toNat_one']; exact Nat.one_le_two_pow), hshift, toNat_one']
-      have hlow' := hlow (by omega)
-      have hbpos : 1 ≤ bits.toNat := by
-        apply Nat.one_le_iff_ne_zero.mpr
-        intro h0
-        rw [h0, Nat.pow_zero] at hlt
-        omega
-      have h2 : 2 ^ bits.toNat = 2 * 2 ^ (bits.toNat - 1) := by
-        rw [← Nat.pow_succ']; congr 1; omega
-      rw [hmask_val, Nat.sub_add_cancel (Nat.two_pow_pos _), h2]
-      exact Nat.mul_le_mul_left 2 hlow'
+    have hmask := pattern_mask_bound (b - a) bits fuel hbits (by omega)
     have hquarter : ((b - a) / 4).toNat = (b.toNat - a.toNat) / 4 := by
       rw [UInt32.toNat_div, hlen]; rfl
     have hq2 : (((b - a) / 4) * 2).toNat = (b.toNat - a.toNat) / 4 * 2 := by
@@ -488,7 +487,7 @@ theorem break_patterns_perm (xs : Array UInt32) (a b : UInt32) (fuel : Nat) (ys 
       rw [toNat_sub_of_le' _ 1 (by rw [toNat_add_of_lt _ _ (by rw [hq2]; omega), hq2, toNat_one']; omega),
         toNat_add_of_lt _ _ (by rw [hq2]; omega), hq2, toNat_one']
     exact break_loop_perm fuel xs a (b - a) _ _ _ 0 xs2 r2 s2 hloop (by omega) (by rw [hlen]; omega)
-      (by rw [hlen]; exact hmask) (by rw [hmid]; omega) (by rw [hmid, hlen]; omega)
+      hmask (by rw [hmid]; omega) (by rw [hmid, hlen]; omega)
   · simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq, true_and] at h
     rw [h]
 
@@ -1017,8 +1016,8 @@ Entry `k` of the stack occupies slots `3k`, `3k + 1`, `3k + 2`: a range
 the main loop says every pushed range is inside the array and, because the
 loop always continues with the smaller side of a split and pushes the larger,
 a range at depth `k` has length at most `n / 2^k`; pushes happen only for
-ranges of thirteen or more elements, so the depth never exceeds 28 for arrays
-below `2^31` elements and no stack index wraps or leaves the 144 slots. -/
+ranges of thirteen or more elements. At depth 29 such a range would require
+at least `13 * 2^29` elements, beyond the largest Oak span. -/
 
 def StackInv (stack : Array UInt32) (depth n : Nat) : Prop :=
   ∀ k, k < depth →
@@ -1037,9 +1036,19 @@ theorem getD_setIfInBounds_self (xs : Array UInt32) (i : Nat) (v : UInt32) (hi :
 theorem StackInv.mono {stack : Array UInt32} {depth n : Nat} (h : StackInv stack depth n) (d : Nat) (hd : d ≤ depth) :
     StackInv stack d n := fun k hk => h k (by omega)
 
+/-- A partition needs at least thirteen elements. Each descent at least halves
+the active range, so a u32-length input can push at depths 0 through 28. -/
+theorem partition_push_depth {n width depth : Nat} (fits : n < 2 ^ 32)
+    (partition : 13 ≤ width) (halving : width * 2 ^ depth ≤ n) : depth ≤ 28 := by
+  apply Nat.le_of_not_lt
+  intro deep
+  have power : 2 ^ 29 ≤ 2 ^ depth := Nat.pow_le_pow_right (by decide) deep
+  have needed := Nat.mul_le_mul_right (2 ^ depth) partition
+  omega
+
 /-- Pushing a valid range at the current depth keeps the invariant one level deeper. -/
-theorem StackInv.push (stack : Array UInt32) (depth n : Nat) (pa pb pk : UInt32) (hs : stack.size = 144)
-    (hd : depth ≤ 27) (hinv : StackInv stack depth n) (hab : pa.toNat ≤ pb.toNat) (hb : pb.toNat ≤ n)
+theorem StackInv.push (stack : Array UInt32) (depth n : Nat) (pa pb pk : UInt32)
+    (room : 3 * depth + 2 < stack.size) (hinv : StackInv stack depth n) (hab : pa.toNat ≤ pb.toNat) (hb : pb.toNat ≤ n)
     (hlen : (pb.toNat - pa.toNat) * 2 ^ depth ≤ n) :
     StackInv (((stack.setIfInBounds (3 * depth) pa).setIfInBounds (3 * depth + 1) pb).setIfInBounds (3 * depth + 2) pk)
       (depth + 1) n := by
@@ -1047,8 +1056,8 @@ theorem StackInv.push (stack : Array UInt32) (depth n : Nat) (pa pb pk : UInt32)
   by_cases hkd : k = depth
   · subst hkd
     rw [getD_setIfInBounds_ne _ _ _ _ (by omega), getD_setIfInBounds_ne _ _ _ _ (by omega),
-      getD_setIfInBounds_self _ _ _ (by simp [hs]; omega),
-      getD_setIfInBounds_ne _ _ _ _ (by omega), getD_setIfInBounds_self _ _ _ (by simp [hs]; omega)]
+      getD_setIfInBounds_self _ _ _ (by omega),
+      getD_setIfInBounds_ne _ _ _ _ (by omega), getD_setIfInBounds_self _ _ _ (by simp only [Array.size_setIfInBounds]; omega)]
     exact ⟨hab, hb, hlen⟩
   · have hk' : k < depth := by omega
     rw [getD_setIfInBounds_ne _ _ _ _ (by omega), getD_setIfInBounds_ne _ _ _ _ (by omega),
@@ -1056,12 +1065,13 @@ theorem StackInv.push (stack : Array UInt32) (depth n : Nat) (pa pb pk : UInt32)
       getD_setIfInBounds_ne _ _ _ _ (by omega), getD_setIfInBounds_ne _ _ _ _ (by omega)]
     exact hinv k hk'
 
+/-- All three offsets of a live frame are exact, and even its last word fits. -/
 theorem stack_index_toNat (depth : UInt32) (hd : depth.toNat ≤ 28) :
     (depth * 3).toNat = 3 * depth.toNat ∧ (depth * 3 + 1).toNat = 3 * depth.toNat + 1 ∧
-    (depth * 3 + 2).toNat = 3 * depth.toNat + 2 := by
+    (depth * 3 + 2).toNat = 3 * depth.toNat + 2 ∧ 3 * depth.toNat + 2 < 87 := by
   have h0 : (depth * 3).toNat = 3 * depth.toNat := by
     rw [UInt32.toNat_mul, show (3 : UInt32).toNat = 3 from rfl, Nat.mod_eq_of_lt (by omega)]; omega
-  refine ⟨h0, ?_, ?_⟩
+  refine ⟨h0, ?_, ?_, by omega⟩
   · rw [toNat_add_of_lt _ _ (by rw [h0, toNat_one']; omega), h0, toNat_one']
   · rw [toNat_add_of_lt _ _ (by rw [h0, toNat_two]; omega), h0, toNat_two]
 
@@ -1077,7 +1087,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
     (balanced partitioned working : Bool) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool),
     sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel =
       some (ys, stack', d', a', b', l', bl', pt', w') →
-    items.size < 2 ^ 31 → stack.size = 144 → depth.toNat ≤ 28 →
+    items.size < 2 ^ 32 → stack.size = 87 → depth.toNat ≤ 29 →
     a.toNat ≤ b.toNat → b.toNat ≤ items.size → (b.toNat - a.toNat) * 2 ^ depth.toNat ≤ items.size →
     StackInv stack depth.toNat items.size → ys.Perm items := by
   induction fuel with
@@ -1099,7 +1109,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
       simp only at hpop hrec
       have hlenNat : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
       -- Step 1: the body keeps the invariant on (items2, stack2, depth2, a2, b2).
-      have hbody' : items2.Perm items ∧ stack2.size = 144 ∧ depth2.toNat ≤ 28 ∧ a2.toNat ≤ b2.toNat ∧
+      have hbody' : items2.Perm items ∧ stack2.size = 87 ∧ depth2.toNat ≤ 29 ∧ a2.toNat ≤ b2.toNat ∧
           b2.toNat ≤ items.size ∧ (b2.toNat - a2.toNat) * 2 ^ depth2.toNat ≤ items.size ∧
           StackInv stack2 depth2.toNat items.size := by
         split at hbody
@@ -1208,15 +1218,9 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                 exact ⟨Array.Perm.refl _, Nat.le_refl _, hab, fun _ => rfl⟩
             obtain ⟨hp9, ha9a, ha9b, hh9⟩ := hp9
             have hsize9 : items9.size = items.size := by rw [hp9.size_eq, hsize8]
-            -- the range has at least 13 elements, so the depth is at most 27 before a push
-            have hd27 : depth.toNat ≤ 27 := by
-              apply Nat.le_of_not_lt
-              intro hlt
-              have h28 : 2 ^ 28 ≤ 2 ^ depth.toNat := Nat.pow_le_pow_right (by decide) hlt
-              have h13' : 13 * 2 ^ depth.toNat ≤ (b.toNat - a.toNat) * 2 ^ depth.toNat := Nat.mul_le_mul_right _ h13
-              omega
+            have room := partition_push_depth hsmall h13 hlen
             -- (f) the partition and the push of the larger side
-            have hp10 : items10.Perm items9 ∧ stack10.size = 144 ∧ depth10.toNat ≤ 28 ∧ a10.toNat ≤ b10.toNat ∧
+            have hp10 : items10.Perm items9 ∧ stack10.size = 87 ∧ depth10.toNat ≤ 29 ∧ a10.toNat ≤ b10.toNat ∧
                 b10.toNat ≤ items.size ∧ (b10.toNat - a10.toNat) * 2 ^ depth10.toNat ≤ items.size ∧
                 StackInv stack10 depth10.toNat items.size := by
               split at hpt
@@ -1230,7 +1234,8 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                 obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
                 obtain ⟨hperm, hmid_a, hmid_b⟩ :=
                   partition_spec items9 a b pivot7 fuel sp items10' hpart (by omega) (by omega) hpiv7_a hpiv7_b
-                obtain ⟨hi0, hi1, hi2⟩ := stack_index_toNat depth hd
+                obtain ⟨hi0, hi1, hi2, fits⟩ := stack_index_toNat depth room
+                rw [← hs] at fits
                 have hd1 : (depth + 1).toNat = depth.toNat + 1 := by
                   rw [toNat_add_of_lt _ _ (by rw [toNat_one']; omega), toNat_one']
                 have hmidNat : (sp.mid - a).toNat = sp.mid.toNat - a.toNat := toNat_sub_of_le' _ _ hmid_a
@@ -1239,7 +1244,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                   rw [toNat_add_of_lt _ _ (by rw [toNat_one']; omega), toNat_one']
                 have hstack_size : ∀ pa pb pk : UInt32,
                     (((stack.setIfInBounds (depth * 3).toNat pa).setIfInBounds (depth * 3 + 1).toNat pb).setIfInBounds
-                      (depth * 3 + 2).toNat pk).size = 144 := by
+                      (depth * 3 + 2).toNat pk).size = 87 := by
                   intro pa pb pk
                   simp only [Array.size_setIfInBounds, hs]
                 have hpush : ∀ pa pb pk : UInt32, pa.toNat ≤ pb.toNat → pb.toNat ≤ items.size →
@@ -1248,7 +1253,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                       (depth * 3 + 2).toNat pk) (depth.toNat + 1) items.size := by
                   intro pa pb pk h1 h2 h3
                   rw [hi0, hi1, hi2]
-                  exact StackInv.push stack depth.toNat items.size pa pb pk hs hd27 hinv h1 h2 h3
+                  exact StackInv.push stack depth.toNat items.size pa pb pk fits hinv h1 h2 h3
                 have hdouble : 2 ^ (depth.toNat + 1) = 2 * 2 ^ depth.toNat := Nat.pow_succ'
                 split at hsides
                 · -- the left side is smaller: continue with [a, mid), push [mid + 1, b)
@@ -1291,7 +1296,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
       obtain ⟨hp2, hs2, hd2, hab2, hb2, hlen2, hinv2⟩ := hbody'
       have hsize2 : items2.size = items.size := hp2.size_eq
       -- Step 2: the pop keeps the invariant on (depth3, a3, b3).
-      have hpop' : depth3.toNat ≤ 28 ∧ a3.toNat ≤ b3.toNat ∧ b3.toNat ≤ items.size ∧
+      have hpop' : depth3.toNat ≤ 29 ∧ a3.toNat ≤ b3.toNat ∧ b3.toNat ≤ items.size ∧
           (b3.toNat - a3.toNat) * 2 ^ depth3.toNat ≤ items.size ∧ StackInv stack2 depth3.toNat items.size := by
         split at hpop
         · split at hpop
@@ -1324,7 +1329,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
 
 /-- `sort_span_budget_u32` returns a permutation of its input whenever it returns. -/
 theorem sort_span_budget_perm (xs : Array UInt32) (limit : UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_span_budget_u32 xs limit fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : ys.Perm xs := by
+    (h : sort_span_budget_u32 xs limit fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : ys.Perm xs := by
   have hn : (xs.size.toUInt32).toNat = xs.size := by
     rw [Nat.toUInt32, UInt32.toNat_ofNat']
     exact Nat.mod_eq_of_lt (by omega)
@@ -1343,13 +1348,13 @@ theorem sort_span_budget_perm (xs : Array UInt32) (limit : UInt32) (fuel : Nat) 
     obtain ⟨⟨zs, stack', d', a', b', l', bl', pt', w'⟩, hloop, hz⟩ := hbranch
     simp only [Option.some.injEq] at hz
     subst hz
-    exact span_loop_perm fuel xs (Array.replicate 144 0) 0 0 (xs.size.toUInt32) limit true true true
+    exact span_loop_perm fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true
       zs stack' d' a' b' l' bl' pt' w' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
       (Nat.le_of_eq hn) (by rw [hn]; simp) (fun k hk => absurd hk (Nat.not_lt_zero k))
 
 /-- `sort_span_u32` (pdqsort with the default depth budget) returns a permutation of its input. -/
 theorem sort_span_perm (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_span_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : ys.Perm xs := by
+    (h : sort_span_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : ys.Perm xs := by
   unfold sort_span_u32 at h
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨bits, -, ⟨u, zs⟩, hbudget, hz⟩ := h
@@ -1359,7 +1364,7 @@ theorem sort_span_perm (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
 
 /-- The public entry point `sort_u32_span` returns a permutation of its input. -/
 theorem sort_u32_span_perm (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : ys.Perm xs := by
+    (h : sort_u32_span xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : ys.Perm xs := by
   unfold sort_u32_span at h
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨⟨u, zs⟩, hspan, hz⟩ := h
