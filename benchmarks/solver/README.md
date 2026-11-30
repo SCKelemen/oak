@@ -752,3 +752,37 @@ earlier lattice source and the version under test.
 python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
   spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
 ```
+
+## BDD scheduling inside subtype proofs
+
+Each transition of the BDD apply, ITE and restriction loops polls the
+scheduler. Passing the scheduler's arena offset eliminates a 68-byte
+layout copy at the call site on ARM64. The helper still polls for
+cancellation once per transition.
+
+| Single-law source-to-verdict workload | Baseline CPU (ms) | Candidate CPU (ms) | Median paired change |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | 1193.58 | 1168.34 | −3.11% |
+| Subtype soundness | 596.55 | 582.11 | −2.26% |
+
+The table covers 48 balanced pairs on an Apple M5 Max. A fresh build
+with the specification branch compiler reduced CPU time by 3.16% and
+2.14% in 24 additional pairs. The mixed ARM64 solver builds the
+scheduling helper with the hosted C backend. The all-hosted solver used
+1.99% and 2.89% less CPU in 16 pairs. Selecting
+the helper for Oak native code generation as well gave −3.48% and −3.54%
+over 24 pairs. Both native helper bodies use the verifier's trusted path
+for the cancellation hook. The median CPU changes for three layout and
+extent controls ranged from −0.55% to +1.16%.
+[Build settings, inputs and paired CPU and wall samples](bdd-state-offset-arm64-2026-11-30.json).
+
+To reproduce the scheduling proof, supply the two versions of
+`prove/solver/bdd.oak` and put Lean on the path. The script checks all
+three caller substitutions, extracts both Oak step bodies with the same
+arbitrary poll result, and checks equality of the returned Boolean and
+entire updated arena in Lean.
+
+```sh
+python3 benchmarks/solver/bdd_tick_projection.py /path/to/baseline-bdd.oak \
+  prove/solver/bdd.oak --oak /path/to/oak
+```
