@@ -107,6 +107,12 @@ const (
 // witness input trapped), which variant (variable order) decided, its
 // node count, and, for a refuted theorem, the variables set on a path to
 // the failing root (or the witness input's set bits).
+// OakSkeletonProven is the status the solver written in Oak reports when
+// the Oak lowering's problem exceeded its node budget and the problem's
+// control skeleton proved it (prove/solver/driver.oak skeleton_in_oak, the
+// twin of asm/skeleton.go): decided, at the skeleton's node count.
+const OakSkeletonProven = 10
+
 type SolverVerdict struct {
 	Status int
 	Winner int
@@ -835,6 +841,8 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 				label = ", " + map[string]string{"blocks": "parameters in blocks", "control": "control bits first"}[order]
 			}
 			settled = Result{Name: r.Name, Status: Decided, Detail: fmt.Sprintf("at the bit level (%d BDD nodes%s; lowered and decided in Oak)", v.Nodes, label), Order: order, Nodes: v.Nodes}
+		case has && v.Lowered && v.Status == OakSkeletonProven:
+			settled = Result{Name: r.Name, Status: Decided, Detail: fmt.Sprintf("at the bit level over the control skeleton (%d BDD nodes; lowered and decided in Oak)", v.Nodes), Nodes: v.Nodes}
 		case has && v.Lowered && v.Status == 1:
 			settled = Result{Name: r.Name, Status: Refuted, Detail: "counterexample " + leafCounterexample(v.LeafNames, v.Vars) + " (lowered and decided in Oak)"}
 		case has && v.Lowered && v.Status == 4:

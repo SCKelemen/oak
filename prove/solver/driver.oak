@@ -22,6 +22,9 @@ stream_cancel_index: u32 = 0
 stream_cancelled: Bool = false
 stream_cancel_ticks: u32 = 0
 STATUS_CANCELLED: u32 = 9
+// The Oak lowering's problem exceeded the budget and its control skeleton
+// proved it (skeleton_in_oak); oaksolver.go reads it as decided.
+STATUS_SKELETON_PROVEN: u32 = 10
 
 cancel_poll: (): Bool {
   (stream_cancel_enabled && !stream_cancelled) ? {
@@ -1058,6 +1061,10 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
 // built buffer's memory) from the theorem's syntax sx and reports it as
 // lowered in Oak, a refutation with its leaves' type marks.
 solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr, sx: []u32, vars: [*]u32): () {
+  status: u32 = STATUS_EXCEEDED
+  kept: u32 = 0
+  nodes: u32 = 0
+  budget: u32 = 0
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     tbuf: Buffer[u32] = c.own[u32](table_raw, l.total)
@@ -1070,16 +1077,27 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // An unconfirmed path over NaN leaves is the Go decider's to settle
     // (status 3, as a term outside this solver); any other is the
     // abstraction's alone.
-    status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
-    kept: u32 = confirmed ? { solved.kept } | { u32(0) }
+    status = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
+    kept = confirmed ? { solved.kept } | { u32(0) }
     status == STATUS_REFUTED ? {
       kept = mentioned_marks_of(view(&bbuf), n, vars, kept)
       kept = signed_marks(sx, vars, kept)
     }
-    report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(vars), kept, ser, ser_raw)
+    nodes = node_count(l, span(&tbuf))
+    budget = problem_budget(view(&bbuf))
     released_w: c.Ptr = c.disown(wbuf)
     released_t: c.Ptr = c.disown(tbuf)
     released_b: c.Ptr = c.disown(bbuf)
+  }
+  // Past the budget, the control skeleton (skeleton_in_oak): a proof there
+  // is a proof of the theorem, reported as STATUS_SKELETON_PROVEN.
+  skeleton: [2]u32
+  skeleton[u32(0)] = STATUS_EXCEEDED
+  status == STATUS_EXCEEDED ? { skeleton_in_oak(lw, built_raw, n, budget, span(&skeleton)) } | { }
+  skeleton[u32(0)] == STATUS_PROVEN ? {
+    report_lowered(index, STATUS_SKELETON_PROVEN, skeleton[u32(1)], u32(1), view(vars), u32(0), ser, ser_raw)
+  } | {
+    report_lowered(index, status, nodes, u32(1), view(vars), kept, ser, ser_raw)
   }
 }
 
