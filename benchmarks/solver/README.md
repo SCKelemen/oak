@@ -1011,3 +1011,25 @@ matched. All four builds also reproduced the exact proof records from the
 shell's SAT fallback, and the independent Go checker verified 12,773 LRAT
 steps for completeness and 13,713 for soundness against the captured formulas.
 [Build selections, checked certificates and individual samples](bdd-worker-placement-arm64-2026-11-30.json).
+
+## Terminal folds and cofactor selection in BDD apply
+
+The original completeness proof reached the BDD apply loop body 22,966,225
+times. Of 2,052,768 worker entries, 2,034,244 folded on the root operands.
+A fresh, foldable scheduled operation now publishes its initial frame and
+charges one ordinary scheduler tick before returning. Inside the iterative
+worker, distinct nonterminal node IDs bypass terminal classification, and
+each top-variable comparison selects both children of its operand.
+
+| Fixed compiler and ARM64 placement | Completeness CPU | Soundness CPU | Completeness instructions | Soundness instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Oak compiled through C, 20 pairs | −4.21% | −3.53% | −2.72% | −3.61% |
+| Oak compiled through C with the updated shell, 20 pairs | −2.58% | −3.59% | −2.95% | −3.63% |
+| 13 Oak-native workers including apply and interning, 16 pairs | −3.19% | −4.08% | −6.35% | −7.90% |
+
+Each pair varies only the Oak solver source. All three comparisons use compiler
+`2679a3c4`. The updated-shell pair stages the remaining solver files from
+`66e271eb`. The 13-worker build retired fewer instructions in all
+16 pairs per law and used less CPU time in 15 of those pairs for each law. The
+Go checker accepted both exact certificates and rejected their truncated forms.
+[Source and binary identities, raw measurements and paired intervals](bdd-phase-zero-arm64-2026-11-30.json).
