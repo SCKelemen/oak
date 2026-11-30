@@ -55,7 +55,7 @@ func observeGlobal(env *object.Environment, name string, value object.Object, wr
 		return
 	}
 	switch value.(type) {
-	case *object.Integer, *object.Float, *object.Boolean:
+	case *object.Integer, *object.Float, object.SomeNaN, *object.Boolean:
 	default:
 		return
 	}

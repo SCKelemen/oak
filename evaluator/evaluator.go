@@ -173,7 +173,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			if isAbrupt(value) {
 				return value
 			}
-			return applyFunction(constructor, []object.Object{value}, env.Observer())
+			return applyFunction(constructor, []object.Object{value}, env.Evaluation())
 		}
 		// view_as[U](v) and span_as[U](s) name their target type in the
 		// source (docs/spec/50-borrowing.md section 8d); the type checker
@@ -284,7 +284,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
-		return applyFunction(function, args, env.Observer())
+		return applyFunction(function, args, env.Evaluation())
 
 	case *ast.IndexExpression:
 		return evalIndexExpression(node, env)
@@ -742,7 +742,7 @@ func evalPrimitiveConstructor(typeName string, args []ast.Expression, env *objec
 		return arg
 	}
 	if typechecker.IsFloatName(typeName) {
-		return evalFloatConstructor(typeName, arg)
+		return evalFloatConstructor(typeName, arg, env)
 	}
 	if typeName == "u128" {
 		// Widening from an unsigned type or a literal: the checker admits
@@ -912,6 +912,9 @@ func evalMinusPrefixOperatorExpression(right object.Object) object.Object {
 		// section 11.3.5).
 		return &object.Float{Value: -f.Value, Bits: f.Bits}
 	}
+	if some, isSome := right.(object.SomeNaN); isSome {
+		return negateSomeNaN(some)
+	}
 	if wide, isWide := right.(*object.U128); isWide {
 		// Total negation mod 2^128 (docs/spec/20-types.md section 11.1).
 		return evalU128Infix("-", &object.U128{}, wide)
@@ -956,7 +959,8 @@ func evalInfixExpression(operator string, left, right object.Object, tok token.T
 	case left.Type() == object.FLOAT_OBJ && right.Type() == object.FLOAT_OBJ:
 		// Before the identity fallbacks below: float equality is IEEE
 		// (NaN != NaN, +0.0 == -0.0), never object identity.
-		return evalFloatInfixExpression(operator, left.(*object.Float), right.(*object.Float))
+		// Either operand may be an operation's NaN (nan_observation.go).
+		return evalFloatInfix(operator, left, right, env)
 	case left.Type() == object.STRING_OBJ && right.Type() == object.STRING_OBJ:
 		return evalStringInfixExpression(operator, left, right)
 	case operator == "==":
@@ -1073,6 +1077,11 @@ func valuesEqual(left, right object.Object) bool {
 	case *object.Float:
 		r, ok := right.(*object.Float)
 		return ok && l.Value == r.Value
+	case object.SomeNaN:
+		// IEEE equality, field by field: a NaN equals nothing, whichever
+		// NaN it is (nan_observation.go, useAggregateEqual). A Float on
+		// the left beside one is not equal either, by the case above.
+		return false
 	case *object.String:
 		r, ok := right.(*object.String)
 		return ok && l.Value == r.Value
@@ -1151,7 +1160,7 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 // mutate any aggregate in args that the caller retains (e.g. read-only
 // protocol guards and invariant predicates).
 func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
-	return applyFunction(fn, args, nil)
+	return applyFunction(fn, args, object.Evaluation{})
 }
 
 // ApplyNoCopyCapture runs fn(args...) without snapshotting aggregates and,
@@ -1161,7 +1170,7 @@ func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
 func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
 	fn, ok := fnObj.(*object.Function)
 	if !ok {
-		return applyFunction(fnObj, args, nil), nil
+		return applyFunction(fnObj, args, object.Evaluation{}), nil
 	}
 	if realization, selected := selectRealization(fn); selected {
 		return ApplyNoCopyCapture(realization, args, localName)
@@ -1173,7 +1182,7 @@ func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
 	}
-	extendedEnv := extendFunctionEnv(fn, args, nil)
+	extendedEnv := extendFunctionEnv(fn, args, object.Evaluation{})
 	var result object.Object = NULL
 	for _, stmt := range fn.Body.Statements {
 		result = Eval(stmt, extendedEnv)
@@ -1212,11 +1221,16 @@ func smallInt(v int64) *object.Integer {
 // the prover uses to run a theorem over concrete inputs
 // (docs/spec/125-verification.md). Aggregates pass by value as in a call.
 func Apply(fn object.Object, args []object.Object) object.Object {
-	// A direct caller retains its argument slice and values. Scalar-only
-	// calls can reuse the slice because their snapshots are identical.
+	return applyFunction(fn, snapshotArguments(args), object.Evaluation{})
+}
+
+// snapshotArguments copies the aggregates among a direct caller's
+// arguments. The caller retains its argument slice and values; scalar-only
+// calls can reuse the slice because their snapshots are identical.
+func snapshotArguments(args []object.Object) []object.Object {
 	var snapshots []object.Object
 	for i, arg := range args {
-		if snapshot := copyValue(arg); snapshot != arg {
+		if snapshot := copyValue(arg); isCopy(snapshot, arg) {
 			if snapshots == nil {
 				snapshots = append([]object.Object(nil), args...)
 			}
@@ -1224,18 +1238,19 @@ func Apply(fn object.Object, args []object.Object) object.Object {
 		}
 	}
 	if snapshots != nil {
-		args = snapshots
+		return snapshots
 	}
-	return applyFunction(fn, args, nil)
+	return args
 }
 
-// applyFunction calls fn with args. observer is the caller's memory
-// observer, which the callee's scope reports to.
-func applyFunction(fn object.Object, args []object.Object, observer any) object.Object {
+// applyFunction calls fn with args. evaluation is the caller's: its memory
+// observer, which the callee's scope reports to, and its record of
+// operation NaNs.
+func applyFunction(fn object.Object, args []object.Object, evaluation object.Evaluation) object.Object {
 	switch fn := fn.(type) {
 	case *object.Function:
 		if realization, selected := selectRealization(fn); selected {
-			return applyFunction(realization, args, observer)
+			return applyFunction(realization, args, evaluation)
 		}
 		fixed := len(fn.Parameters)
 		if fn.Variadic {
@@ -1244,7 +1259,7 @@ func applyFunction(fn object.Object, args []object.Object, observer any) object.
 		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
 		}
-		extendedEnv := extendFunctionEnv(fn, args, observer)
+		extendedEnv := extendFunctionEnv(fn, args, evaluation)
 		evaluated := Eval(fn.Body, extendedEnv)
 		object.ReleaseEnvironment(extendedEnv)
 		return unwrapReturnValue(evaluated)
@@ -1268,9 +1283,9 @@ func applyFunction(fn object.Object, args []object.Object, observer any) object.
 	}
 }
 
-func extendFunctionEnv(fn *object.Function, args []object.Object, observer any) *object.Environment {
+func extendFunctionEnv(fn *object.Function, args []object.Object, evaluation object.Evaluation) *object.Environment {
 	env := object.NewEnclosedEnvironment(fn.Env)
-	env.SetObserver(observer)
+	env.SetEvaluation(evaluation)
 
 	fixed := len(fn.Parameters)
 	if fn.Variadic && fixed > 0 {
@@ -1590,7 +1605,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args 
 	allArgs := append([]object.Object{recv}, methodArgs...)
 
 	// Call the method
-	return applyFunction(method, allArgs, env.Observer())
+	return applyFunction(method, allArgs, env.Evaluation())
 }
 
 // Evaluate while statement
