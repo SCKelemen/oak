@@ -3,8 +3,9 @@
 Status: normative. The qualified package and its portable definitions are
 stabilizing. The C backend realizes the counts, the carry and borrow, and
 the 64-bit product through compiler builtins proved equal to the
-definitions (section 3.1); the same selection in the native backend is
-future work.
+definitions (section 3.1); the native AArch64 lane emits the instruction
+for each count, reversal, rotation, and the 64-bit product, each admitted
+by a per-function proof (section 3.3), and not yet the carry and borrow.
 
 ## 1. Scope and API
 
@@ -308,18 +309,16 @@ Limits, recorded rather than hidden:
   counts (`benchmarks/stdlib/RESULTS.md`, `bits/zeros`); the same loop over
   the C builtins measures the same.
 - **The native backend** (`nativegen/`) lowers every Oak body and proves
-  each emitted AArch64 unit equal to it, and performs no idiom
-  recognition. Where a body is natively lowered the C definition, builtin
-  form included, is compiled only off that lane. For the native lane to
-  match the table above it has to select `cnt`/`addv`, `clz`, `rbit`+`clz`,
-  `rbit`, and `rev` — licensed by the decided equalities of
-  `spec/oak/stdlib_bits` — and `umulh`, `adcs`, and `sbcs`, for which no
-  instruction function exists yet: an `arm64.umulh` (and carry-flag)
-  semantics with an equality to `mul_wide_u64` (a 64-bit multiplier is
-  not a reasonable SAT problem, so that equality is `mul_wide_u64_exact`'s
-  arithmetic, not a decided one), or its own per-unit proof against the
-  Oak body. Nothing in the C realization changes the Oak bodies the native
-  lane consumes.
+  each emitted AArch64 unit equal to it. Where a body is natively lowered
+  the C definition, builtin form included, is compiled only off that lane.
+  The lane selects `cnt`/`addv`, `clz`, `rbit`+`clz`, `rbit`, `rev`, `ror`,
+  and `umulh` itself, by a per-unit proof against the Oak body (section
+  3.3): `arm64.umulh` and `arm64.rorv32`/`rorv64` exist (`92-ffi.md` §3.2),
+  and the product's equality is `mul_wide_u64_exact`'s arithmetic, restated
+  as `mul_wide_u64_high_is_umulh`, not a decided one. It still lacks `adcs`
+  and `sbcs`: a carry flag is not a value an instruction function can
+  return, so `add_carry` and `sub_borrow` lower as written there. Nothing
+  in the C realization changes the Oak bodies the native lane consumes.
 - **Core Wasm** has `i32.popcnt`, `i32.clz`, and `i32.ctz`; no realization
   selects them, and a C-to-Wasm build compiles the Oak bodies (the gates
   name no Wasm target).
@@ -333,6 +332,142 @@ compiled anywhere, and the definition would move from Oak source that all
 of them already read into five implementations to be kept equal. Keeping
 the body as the definition and proving one backend's substitution against
 it changes nothing any other realization consumes.
+
+### 3.3 The native AArch64 lane's instruction realizations
+
+The native lane selects by proof, not by shape (`94-assembler.md` §9.as), and independently of the C backend's builtin forms: where a body is natively lowered, the C definition is compiled only off that lane.
+From a function's signature it proposes the instruction expressions the
+function could equal, lowers one, and keeps it only when the verifier
+proves that one lowered body equal both to the Oak body as written and to
+the expression, for every operand. The function is then lowered from the
+expression — and still judged against its written body — and a call to it
+is the expression in the caller, so the call disappears. Nothing names the
+`bits` package: a user function that computes the same value in another
+spelling is realized the same way, and a body one constant away from an
+idiom equals no instruction and lowers as written
+(`TestNativeShapesIdiomsAndNearMisses`).
+
+Emitted per operation, the return aside (pinned by
+`TestNativeShapesBitsInstructionSelection`). The last column counts the
+instructions one `u32` call executes, returns and callees included, as
+written and now; a call from natively lowered code no longer executes the
+call and return either.
+
+| Operation | `u8` | `u16` | `u32` | `u64` | Executed, `u32` |
+| --- | --- | --- | --- | --- | ---: |
+| `count_ones` | `and`, then as `u32` | as `u8` | `fmov`, `cnt`, `addv`, `umov` | as `u32` | 14 → 5 |
+| `leading_zeros` | `and`, `clz`, `sub` | as `u8` | `clz` | `clz`, `mov` | 57 → 2 |
+| `trailing_zeros` | `and`, `orr`, `rbit`, `clz` | as `u8` | `rbit`, `clz` | `rbit`, `clz`, `mov` | 23 → 3 |
+| `bit_len` | `and`, `movz`, `clz`, `sub` | as `u8` | `movz`, `clz`, `sub` | as `u32` | 68 → 4 |
+| `reverse_bits` | `and`, `rbit`, `lsr`, `and` | as `u8` | `rbit` | `rbit` | 27 → 2 |
+| `reverse_bytes` | — | `and`, `rev`, `lsr`, `and` | `rev` | `rev` | 9 → 2 |
+| `rotate_right` | `and`, three `orr`, `ror`, `and` | `and`, `orr`, `ror`, `and`, `mov` | `ror` | `mov`, `ror` | 12 → 2 |
+| `rotate_left` | as right, with `neg` | as right, with `neg` | `neg`, `ror` | `neg`, `ror` | 12 → 3 |
+| `mul_wide` | — | — | as written | `umulh`, `mul`, `mov` between an unused frame's `sub` and `add` | 18 → 6 (`u64`) |
+
+A narrow operand is masked on entry, since the ABI leaves its upper bits
+unspecified. AArch64 has no scalar population count, so `count_ones` is
+the four instructions through a vector register that a C compiler selects.
+A narrow rotation has no instruction: the operand is repeated across a
+32-bit word, whose period is then the operand's width, and that word is
+rotated. Each of these 32 bodies keeps a verdict of "proven equal to its
+Oak body": the counts, reversals, and rotations by a bit-level decision
+(or term for term, where the body calls an operation already realized),
+and the product term for term, its by-parts high word being spelled
+`umulh` by the verifier under the Lean theorem above
+(`asm/high_product.go`).
+
+A caller holds the instruction where the call was, and is compared with
+its own Oak body with the callee taken at the proved expression. A
+realization never costs a caller its proof: a caller the verifier does not
+prove in that form is lowered again with the call left a call and its
+callee as written, and keeps the verdict it had
+(`TestNativeRealizationKeepsCallersProven`). That happens to a narrow count
+or a 64-bit rotation placed beside arithmetic no diagram decides, such as a
+product of two unknown words.
+
+**Trust base of the native realizations.**
+
+- **Proved**, by the native verifier, in every compilation, for every
+  operand (`94-assembler.md` §8): each of the 45 emitted units equals its
+  Oak body as written, the 32 that are instructions included; and for each
+  of the 28 realized functions, that the instruction expression it stands
+  as equals that body — two verdicts about one lowered body, both proven,
+  never witness-checked (`TestNativeWitnessedEqualityDoesNotRealize`).
+  By `oak prove` (`spec/oak/stdlib_bits`, 80 theorems): each count and
+  reversal equals `CNT`, `CLZ`, `CLZ` of `RBIT`, `RBIT`, or `REV`, and each
+  rotation `RORV`, at every width. In Lean (`BitsInstructions.lean`):
+  `mul_wide_u64_high_is_umulh` and `by_parts_high_is_umulh` — the 64-bit
+  product is `UMULH` and `MUL` — with Lean's standard axioms only, and
+  the 32- and 64-bit rotations as `RORV` (`rotate_right_u32_is_rorv`,
+  `rotate_left_u32_is_rorv`, and the `u64` pair).
+- **Checked mechanically, not proved:** the verifier's spelling rules a
+  verdict used, which the verdict names (`94-assembler.md` §8 "Spelling
+  rules"). Their algebra is machine-checked; their Go matchers are not.
+  `popcount_of_word` and the mask rules are identities the bit-level
+  decider confirms. `high_product` — the by-parts high word as `umulh` —
+  is not: a 64-bit multiplier is beyond the decider, so `mul_wide_u64`'s
+  proof, and that of every body that reaches it, rests on that matcher.
+  It is the same code run exhaustively at 8 bits (all 65,536 operand pairs
+  for each of its 64 accepted spellings, 22,464 mutated sums refused) and
+  densely at 16, and each use at 64 bits is evaluated on 233 operand pairs
+  before the rule fires; that is evidence, not proof. The Oak prover does
+  not decide the product's equality with `UMULH` for every operand, only
+  on boundary operands and all byte pairs spread across the two words.
+- **Trusted:** the verifier itself — its term semantics of `clz`, `rbit`,
+  `rev`, `cnt`, `ror`, and `umulh` and its decision procedures, as for
+  every native body; the 250 lines of compiler code that ask the two
+  questions and substitute the expression for the callee
+  (`compiler/native_realize.go`), with the verdict cache keyed by the
+  compiler's digest, the lowered assembly, the text of the body judged
+  against, and the realizations in force
+  (`TestNativeRealizationCacheFollowsTheBody`); the extractor's
+  correspondence for the Lean statements (`95-extraction.md`); and
+  `bv_decide`'s native-evaluation axiom under the rotation theorems.
+- **Tested:** `TestNativeShapesBitsInstructionSelection` pins the native
+  lane's instruction sequence and expression per operation and width
+  (`TestStdlibBitsArm64InstructionSelection` is the C lane's pin, of what
+  a C compiler selects); `TestNativeShapesBitsCallsDisappear`,
+  `TestNativeShapesIdiomsAndNearMisses`, and
+  `TestE2EStdlibBitsPackageNativeDifferential`, the boundary, exhaustive
+  `u8`/`u16`, and random differential program run with the bodies and
+  their callers lowered natively.
+
+Statically the 45 bodies fall from 726 instructions to 446, and the six
+`benchmarks/stdlib` bits loops, lowered natively, from 243 to 170 with no
+call left to a realized operation; those counts do not depend on the
+machine. Timed on a heavily loaded machine (`benchmarks/native/README.md`,
+"Bits: instruction realizations"; nanoseconds a word, median with the
+minimum in parentheses, 155 samples): `count_ones` 1.32 (1.29) to 0.41
+(0.38), the zero counts and bit length 11.0 (9.54) to 0.98 (0.97), the
+reversals 6.68 (5.69) to 0.97 (0.97), the rotations 1.96 (1.81) to 0.98
+(0.91), the 64-bit product 11.0 (7.84) to 6.28 (6.00); the carry chain is
+unchanged. The reversals and rotations are then at the C backend's `-O2`
+speed and `count_ones` at Go's; the zero counts are 2.4 times behind the C
+backend and the product 3.7 times, for reasons that are not instruction
+selection (a repeated `clz`, and the record a product is returned in), and
+the carry chain ten times, which is.
+
+Not selected, and why:
+
+- **`add_carry`, `sub_borrow`.** The instruction is `ADCS`/`SBCS`, which
+  reads and writes the carry flag. An instruction function has no flags
+  (`92-ffi.md` §3.2), so there is no expression for the search to propose,
+  and the bodies lower as written: two additions, two compares, and a
+  conditional branch. The C lane has these through
+  `__builtin_add_overflow` and `__builtin_sub_overflow` (section 3.1); the
+  native lane does not.
+- **`mul_wide_u32`.** The body is already one widening multiply and a
+  shift; what remains of its ten instructions is the record's trip through
+  the frame, which is the lowering of small records and not a selection.
+- **`is_power_of_two`, `next_power_of_two`.** No single instruction
+  computes either.
+- **RV64.** The lane's assembler has the base ISA and M, not Zbb, so only
+  `mulhu` is available to it. The by-parts high word is spelled `umulh` on
+  that lane's verifier too, but the search is not run there: the
+  instruction expressions are `arm64` functions. The bodies lower as
+  written, proven, except `mul_wide_u32`, which the RV64 verifier leaves at
+  "agrees on every witness input" (a node budget), as it did before.
 
 ## 4. Evidence and remaining work
 
@@ -369,6 +504,11 @@ it changes nothing any other realization consumes.
   dependent accumulation chain that clang leaves at `-O1`, not the count.
   At `-O2` all six measured 0.33× to 1.06×. The machine was loaded and
   differences under about 10% are noise (`benchmarks/stdlib/RESULTS.md`).
+  The native lane's selection has its own tests
+  (`compiler/e2e_stdlib_bits_native_selection_test.go`,
+  `compiler/native_realization_trust_test.go`; section 3.3) and its own
+  timing of the same six workloads (`benchmarks/native/run_bits.py`,
+  `benchmarks/native/README.md`).
 - **Modeled:** `spec/lean/Oak/Stdlib/BitsExtracted.lean` is generated from the
   checked Oak package and held by the extraction drift test.
 - **Proved:** `BitsLaws.lean` proves 133 theorems, each for every operand:
@@ -386,29 +526,37 @@ it changes nothing any other realization consumes.
   sum, difference, and product over the natural numbers at 32 and 64 bits.
   The bit-level theorems use `bv_decide` and so rest on its
   native-evaluation axiom; the six arithmetic theorems use only Lean's
-  standard axioms. `spec/oak/stdlib_bits` decides 61 Oak theorems with the
-  built-in prover, including the instruction equalities of section 3.1.
+  standard axioms. `spec/oak/stdlib_bits` decides 80 Oak theorems with the
+  built-in prover, including the instruction equalities of section 3.1 at
+  every width, the rotations as `RORV`, and the laws of `RORV`.
+  `BitsInstructions.lean` proves 6 theorems: `mul_wide_u64` is `UMULH` and
+  `MUL`, and the 32- and 64-bit rotations are `RORV` (section 3.3 states
+  the trust base).
   `BitsRealization.lean` proves 21 theorems: each builtin form the C
   backend emits equals the extracted definition for every operand, over
   the builtins' documented contract, and never evaluates a count-zeros
   builtin at zero (section 3.1 states the trust base).
 - **Refined:** partially. The native AArch64 lane proves each of the 45
   emitted units equal to its Oak body
-  (`TestE2EStdlibBitsPackageNative`). On the C path, the 21 builtin forms
+  (`TestE2EStdlibBitsPackageNative`), the 32 it emits as instructions
+  included; `mul_wide_u64`'s proof rests on a verifier rule whose matcher
+  is checked, not proved, and says so (section 3.3). On the C path, the 21 builtin forms
   are proved equal to the definitions and their emitted text is pinned to
   the proof; the C backend's emission of the Oak bodies and of the
   surrounding functions, the C compiler's implementation of the builtins,
   and its instruction selection (pinned, not proved) have no
-  machine-checked correspondence, and the RV64 native lane is not
-  exercised.
+  machine-checked correspondence, and the RV64 native lane lowers the
+  bodies as written.
 
 Not proved, and why: that rotation preserves the population count at 32 and
 64 bits, and the additive composition of right rotations (the left form is
 proved at every width) — the SAT problems did not finish in a reasonable
-budget and no arithmetic proof was written. Remaining work: instruction
-selection in the native backend (section 3.2: the counts and reversals
-from the decided equalities; `umulh`, `adcs`, and `sbcs` need instruction
-semantics that do not exist yet); builtin or instruction forms for
+budget and no arithmetic proof was written. Remaining work: `adcs` and
+`sbcs` in the native backend (section 3.3: a carry flag is not a value an
+instruction function returns), a proof of the `high_product` matcher or
+its generation from the Lean statement, the product's equality with
+`UMULH` in the Oak prover, and Zbb and `mulhu` realizations on the RV64
+native lane; builtin or instruction forms for
 reversal and rotation where a compiler does not recognize the body; a
 gcc that targets the host, to run and not only compile the gcc path; a
 Core Wasm realization; execution evidence on a big-endian and on a 32-bit

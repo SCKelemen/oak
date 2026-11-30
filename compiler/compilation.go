@@ -753,6 +753,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			rewriteOperatorCalls(tree.Root, tc)
 		}
 
+		// Borrows inside packed records (compiler/packed_borrows.go): a view
+		// or span over an owned array that a packed record leaves unaligned
+		// for its elements is refused here, by the layout model, before any
+		// backend forms the pointer.
+		if err := comp.gate("layout", checkPackedBorrows(tree.Root, tc), tree.Modules); err != nil {
+			return nil, err
+		}
+
 		// static_assert (compiler/static_assert.go): Oak decides every claim
 		// here, with its own arithmetic and layout model, before the first
 		// backend runs, so a false claim is the same diagnostic on every
