@@ -1,0 +1,35 @@
+// An owned array is the argument of a generic sum and of a generic record:
+// `Opt[[4]u8]` holds four bytes, its match arm indexes them, and
+// `Box[[2]u8]` is a record whose field is the array. `probe` returns its
+// argument through both, and `oak prove` decides that over every byte.
+// Found after the review, left open by three fixes for
+// `adt-patterns-records` F5: an instance is named by its arguments, an
+// array has no name, and the instance had no symbol. The C backend
+// declared the binding `void o` and the C compiler stopped on `variable
+// has incomplete type 'void'`; the generic record was refused by the
+// checker, `cannot instantiate Box with these arguments`.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// probe: fixes/probes/batch6/g1-opt-of-array.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided array_argument_keeps_its_bytes
+Opt[T]: type =
+  | Some: T
+  | None
+
+Box[T]: type = struct { v: T, n: u8 }
+
+probe: (x: u8): u8 {
+  o: Opt[[4]u8] = .Some([u8(1), u8(2), u8(3), x])
+  b: Box[[2]u8] = Box { v: [u8(0), u8(6)], n: u8(1) }
+  o ?
+  | .Some(a) => (a[0] + a[1] + a[2] == b.v[1] ? a[3] | b.n)
+  | .None => b.n
+}
+
+array_argument_keeps_its_bytes: theorem (x: u8) { probe(x) == x }
+
+main: (): i32 = i32(probe(u8(42)))

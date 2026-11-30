@@ -198,7 +198,9 @@ func variantPayloadSyntax(template *ast.ADTType, variant string) ast.Expression 
 // for substitution. It reports false for arguments that are not all
 // concrete: a type variable, a type with no spelling, and a type whose
 // spelling does not read back as the type (Str[Utf16] is spelled
-// `string`), which the substitution would replace by another.
+// `string`), which the substitution would replace by another. The
+// alignment fact of a view or a span is no part of an instance, and the
+// spelling reads back without it (structural_atoms.go).
 func (tc *TypeChecker) sumArgumentSpellings(template *ast.ADTType, args []Type) (map[string]ast.Expression, bool) {
 	if len(args) != len(template.TypeParams) {
 		return nil, false
@@ -209,7 +211,7 @@ func (tc *TypeChecker) sumArgumentSpellings(template *ast.ADTType, args []Type) 
 			return nil, false
 		}
 		spelling, ok := tc.argumentSpelling(args[i])
-		if !ok || !latticeAtomIdentical(tc.resolveInPackageScope(spelling), args[i]) {
+		if !ok || !latticeAtomIdentical(tc.resolveInPackageScope(spelling), alignmentFree(args[i])) {
 			return nil, false
 		}
 		spellings[parameter.Name.Value] = spelling
@@ -255,6 +257,12 @@ func (tc *TypeChecker) instancePayload(adtName string, variant *object.ADTVarian
 	// A binding that names one of the sum's own parameters is the
 	// declaration's payload under no arguments, not an instance.
 	if tc.mentionsParameterOf(template, args...) {
+		return nil, false
+	}
+	// The instance keeps no alignment fact, and these arguments carry one:
+	// the payload of this use is the declaration's under its own
+	// arguments (structural_atoms.go).
+	if carriesAlignmentFact(args...) {
 		return nil, false
 	}
 	symbol, recorded := tc.ADTInstantiationName(adtName, args)

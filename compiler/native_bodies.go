@@ -937,8 +937,12 @@ func specializeInstantiations(tc *typechecker.TypeChecker, templates map[string]
 }
 
 // argumentExpressionOf spells an instantiation argument atom as a type
-// expression: an integer constant, or a type name.
+// expression: an integer constant, an array, view, span or function type
+// (typechecker/structural_atoms.go), or a type name.
 func argumentExpressionOf(atom string) ast.Expression {
+	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
+		return structural
+	}
 	if n, err := strconv.ParseInt(atom, 10, 64); err == nil {
 		return &ast.IntegerLiteral{Value: n}
 	}

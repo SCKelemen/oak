@@ -117,8 +117,13 @@ func specializeADT(template *ast.ADTType, inst typechecker.Instantiation) (*ast.
 	return specialized, true
 }
 
-// atomExpression renders a mangled argument atom back to type syntax.
+// atomExpression renders a mangled argument atom back to type syntax: the
+// atom of an array, a view, a span or a function type as that type
+// (typechecker/structural_atoms.go).
 func atomExpression(atom string) ast.Expression {
+	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
+		return structural
+	}
 	numeric := atom != ""
 	for i := 0; i < len(atom); i++ {
 		if atom[i] < '0' || atom[i] > '9' {

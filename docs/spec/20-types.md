@@ -729,6 +729,39 @@ record binds its type parameters from the types the argument's instance
 was built from: `unbox[T]: (b: Box[T]): T` at a `Box[Box[u8]]` binds
 `T := Box[u8]`.
 
+An argument of a generic type may be a type that has no name of its own:
+an owned array, a view, a span, a function type. `Opt[[4]u8]`,
+`Box[(u8) -> u8]` and `Opt[[]u8]` are instances like any other, each with
+its own representation on every lane. The template and its ordered
+arguments identify the instance, as above, and such an argument is
+identified by its spelling over its components: `[4]u8`, `[]u8`, `[*]u8`,
+`(u8,u16)->u32`. No declaration can be spelled that way, so `Opt[[4]u8]`
+is never the instance `Opt[arr_u8_4]` of a record the program names
+`arr_u8_4`. In the instance's symbol the argument stands as a fragment of
+an identifier, `Opt_arr_u8_4`, `Opt_view_u8`, `Opt_span_u8`,
+`Opt_fn_u8_u16_to_u32`; two instances that would share a symbol are told
+apart by their arguments, and the second takes the distinct internal
+symbol, as above (`typechecker/structural_atoms.go`). Two things a type
+carries are not part of the argument. The alignment fact of a view or a
+span (`50-borrowing.md` §2a) says nothing about representation, so
+`Opt[[align 64]f32]` and `Opt[[]f32]` have one symbol and one
+representation. They remain two types: neither sum is assignable to the
+other, a payload read through `Opt[[align 64]f32]` has the fact its
+argument states, and one read through `Opt[[]f32]` has none. A generic
+record is one nominal record for both applications, and its field claims
+no alignment. The effect row of a function type is syntax the checked
+type does not hold. Before this an
+instance at such an argument had no symbol: a generic sum at one passed
+`oak vet` and stopped in the C compiler (`void o`), and a generic record
+refused the argument.
+
+That is about the argument of a generic type. A generic function whose
+own type parameter binds to an array, a view or a function type still
+fails closed, as the paragraph on unmangleable arguments above says, and
+an instance of a generic type is a named argument whatever it holds:
+`keep(o)` with `o: Opt[[2]u8]` specializes. Whether a generic function
+should take an argument that has no name is not settled here.
+
 A generic type may apply another generic type to its own parameters, in a
 record's field or a sum's payload and at any depth:
 `Envelope[T]: type = Wrap: Box[Pair[T, u8]] | Empty`. The declaration is a

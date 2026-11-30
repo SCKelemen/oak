@@ -121,6 +121,6 @@ func (cg *CodeGenerator) emitIndirectVariadicCall(call *ast.InvocationExpression
 		return true
 	}
 	cg.emitExpressionFragment(call.Function, tc)
-	cg.emitVariadicArguments(fixed, cg.parseTypeExpression(element), call, tc)
+	cg.emitVariadicArguments(fixed, cg.elementCType(element), call, tc)
 	return true
 }
