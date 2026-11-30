@@ -20,7 +20,7 @@ import (
 // typechecker/type_arguments.go). Most reports had no such list and were
 // made once for every specialization.
 
-func placed(code, message string, line int) *diagnostic.Diagnostic {
+func diagnosticOnLine(code, message string, line int) *diagnostic.Diagnostic {
 	at := lsp.Range{Start: lsp.Position{Line: line, Character: 4}, End: lsp.Position{Line: line, Character: 9}}
 	return diagnostic.NewDiagnosticWithCode(at, "compiler", code, message)
 }
@@ -31,7 +31,7 @@ func TestDistinctDiagnostics(t *testing.T) {
 		return d
 	}
 	first := func() *diagnostic.Diagnostic {
-		return placed("OAK-C0301", "one line of the template", 5).AddHelp("write it another way")
+		return diagnosticOnLine("OAK-C0301", "one line of the template", 5).AddHelp("write it another way")
 	}
 	for _, tt := range []struct {
 		name   string
@@ -78,8 +78,8 @@ func TestDistinctDiagnostics(t *testing.T) {
 
 	// The order is the order they were found in, and a list with nothing
 	// said twice is returned as it is.
-	a, b, c := placed("OAK-C0301", "a", 1), placed("OAK-C0301", "b", 2), placed("OAK-C0301", "c", 3)
-	if kept := distinctDiagnostics([]*diagnostic.Diagnostic{a, b, placed("OAK-C0301", "a", 1), c, placed("OAK-C0301", "b", 2)}); len(kept) != 3 || kept[0] != a || kept[1] != b || kept[2] != c {
+	a, b, c := diagnosticOnLine("OAK-C0301", "a", 1), diagnosticOnLine("OAK-C0301", "b", 2), diagnosticOnLine("OAK-C0301", "c", 3)
+	if kept := distinctDiagnostics([]*diagnostic.Diagnostic{a, b, diagnosticOnLine("OAK-C0301", "a", 1), c, diagnosticOnLine("OAK-C0301", "b", 2)}); len(kept) != 3 || kept[0] != a || kept[1] != b || kept[2] != c {
 		t.Errorf("kept %v, want a, b, c in that order", kept)
 	}
 	all := []*diagnostic.Diagnostic{a, b, c}
@@ -95,7 +95,7 @@ func TestDistinctDiagnostics(t *testing.T) {
 func TestGateSaysOneLineOnceAndJudgesEveryReport(t *testing.T) {
 	const module = "example.com/app"
 	loop := func() *diagnostic.Diagnostic {
-		d := placed("OAK-D0103", "loop has no statically evident bound", 3)
+		d := diagnosticOnLine("OAK-D0103", "loop has no statically evident bound", 3)
 		d.Severity, d.Package, d.File = diagnostic.SeverityWarning, module, "main.oak"
 		return d
 	}
@@ -168,7 +168,7 @@ func TestGateSaysOneLineOnceAndJudgesEveryReport(t *testing.T) {
 // types. A defect of the template's text is one diagnostic. A defect whose
 // message names the specialization is one for each, and the two say which.
 //
-// `tip` is how many a compiler built from specification @ e9431cdb
+// `tip` is how many a compiler built from specification @ fe48464d
 // reported. The nested binding was one because the two specializations
 // shared the pattern, the anonymous record because the checker reports a
 // written type once by its range (typechecker/value_types.go), and every
@@ -183,7 +183,8 @@ func TestOneDiagnosticForOneLineOfAGenericFunction(t *testing.T) {
 		// default profile accepts, and rejects under the strict profile.
 		strict bool
 		// named is set where the message says which specialization it is
-		// about: the type argument of each, however the name is spelled.
+		// about: the type argument of each, however the name is spelled,
+		// or the name where the message holds the argument elsewhere too.
 		named []string
 	}{
 		{name: "nested binding pattern", phase: "patterns", code: "OAK-C0301", want: 1, tip: 1,
@@ -198,6 +199,8 @@ func TestOneDiagnosticForOneLineOfAGenericFunction(t *testing.T) {
 			source: "Wire: type = struct(packed) { tag: u8, words: [2]u32 }\ntotal: (v: []u32): u32 = v[0] + v[1]\nread[T]: (x: T): u32 {\n  w: Wire\n  w.tag = u8(1)\n  w.words = [u32(1), u32(2)]\n  total(view(&w.words))\n}\nmain: (): i32 = i32_bits_u32(read[u8](u8(1)) + read[u16](u16(1)))\n"},
 		{name: "record template without a layout", phase: "layout", code: "OAK-R0305", want: 2, tip: 2, named: []string{"u8", "u16"},
 			source: "Ring[T, N: u32]: type = struct { head: u32, buffer: [N]T }\nhold[T]: (x: T): u32 {\n  r: Ring[T, 0]\n  r.head = u32(1)\n  r.head\n}\nmain: (): i32 = i32_bits_u32(hold[u8](u8(1)) + hold[u16](u16(1)))\n"},
+		{name: "local over the size limit", phase: "layout", code: "OAK-R0306", want: 2, tip: 2, named: []string{"big[u8]", "big[u16]"},
+			source: "big[T]: (x: T): u32 {\n  a: [65536][65536][65536][65536]u8\n  u32(1)\n}\nmain: (): i32 = i32_bits_u32(big[u8](u8(1)) + big[u16](u16(1)))\n"},
 		{name: "false static_assert", phase: "static_assert", code: "OAK-R0302", want: 2, tip: 2, named: []string{"u8", "u16"},
 			source: "claim[T]: (x: T): u32 {\n  static_assert(size_of[u32]() == u32(5))\n  1\n}\nmain: (): i32 = i32_bits_u32(claim[u8](u8(1)) + claim[u16](u16(1)))\n"},
 		{name: "layout query without a layout", phase: "static_assert", code: "OAK-R0303", want: 2, tip: 2, named: []string{"u8", "u16"},
