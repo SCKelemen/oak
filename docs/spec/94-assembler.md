@@ -10895,23 +10895,39 @@ are two unknowns, which only forgets that they may be one element; two
 reads share an unknown only when they are one term. The rule therefore
 proves and never refutes: an abstraction that does not hold, or does not
 decide, leaves the implication to the diagrams exactly as before (`i = j
-→ keys[i] = keys[j]` is not proven by it and is still proven). It is a
-bounded shortcut (`nodeBudget.bounded`, 250,000 nodes, undecided results
-not cached), taken only under a loop proof's budget, and it refuses
-terms with a quantifier (a read beneath one may mention the bound
-parameter and has no single value), reads wider than a word, and terms
-that already hold a parameter spelled like an unknown (`read#k`). No
-budget changed, and the search's policy did not: the candidates, their
-order, and the rule that only a proven body is selected are as they
-were. `OAK_VERIFY_OFF=reads` turns the rule off.
+→ keys[i] = keys[j]` is not proven by it and is still proven). It is
+taken only under a loop proof's budget, and it refuses terms with a
+quantifier (a read beneath one may mention the bound parameter and has no
+single value), reads wider than a word, and terms that already hold a
+parameter spelled like an unknown (`read#k`). `OAK_VERIFY_OFF=reads`
+turns the rule off.
+
+The rule spends an allowance of its own and none of the proof's. Each
+attempt is bounded like a shortcut (250,000 nodes, undecided results not
+cached) and charged to a meter the proof's budget and every shortcut
+under it share: two implications' worth, 2,000,000 nodes a loop proof
+(`readAbstractionNodeBudget`, `nodeBudget.readAllowance`); a spent meter
+ends the attempts. The proof's own nodes and its implication count are
+left as they were whatever an attempt comes to, so an implication the
+rule does not prove is decided afterwards under exactly the budget it
+would have had without the rule, and one it does prove costs the proof
+its terms and no diagram: no proof that fit its allowance before is
+pushed out of it by the rule's failures, and the diagrams a proof builds
+grow by at most the meter, an eighth of its allowance. (Charged to the
+proof as an ordinary shortcut, the attempts that did not decide — about
+half of two hundred in the standard library's string functions — would
+each have cost the proof a quarter of an implication, and builds of two
+string programs ran one to two percent longer.) No other budget changed,
+and the search's policy did not: the candidates, their order, and the
+rule that only a proven body is selected are as they were.
 
 `page_probe` is proven with it in its lowest-priced form — strength
 reduction, guard elision, hoisting, rotation, fusion, scheduling — on the
 first candidate verified, "3 nested data-dependent loops coupled
 inductively", under the reach abstraction's sixteenth of the allowance
-and with three uses of the rule; the loop proof takes about 130 ms where
-each failed attempt took 0.8 to 3 seconds, and the search
-verifies one candidate where it verified three. The verdict is pinned
+and with three uses of the rule; the loop proof takes 0.1 to 0.3 seconds
+where each failed attempt took 0.8 to 3, and the search verifies one
+candidate where it verified three. The verdict is pinned
 (`TestNativeShapesSearchVerdictsProven`, which also proves the selected
 body five times over), and the bodies obtained from it by taking any one
 conditional branch the other way are each refused a proof
@@ -10920,14 +10936,18 @@ arm is taken under any other condition is
 (`TestReadAbstractionDoesNotProveAWrongStep`).
 
 A limit that stands: the variable orders of one decision race, and the
-proof is charged the largest diagram among them when the first answers,
-so what a decision costs is not one number from run to run (the
-abstracted step alone differed by nine thousand nodes between two runs).
-No budget is a clock, and a proof far inside its allowance — this one
-spent about a quarter of the abstracted attempt's million when traced,
-with the full attempt's sixteen behind it —
-is found every time; a proof at the edge of its allowance may be found in
-one run and not in another, as `utf16_to_utf8` is.
+decision is charged the largest diagram among them when the first
+answers, so what a decision costs is not one number from run to run (one
+of this proof's three attempts was charged 120,000 nodes in one run and
+its whole bound in another). No budget is a clock, and whether an
+attempt proves does not depend on the race — an order's diagram is the
+same every time, and the attempt proves when one of them fits its bound.
+This proof is inside its budgets whatever the races do: its three
+attempts cost the meter at most three bounds, 750,000 of 2,000,000, and
+the proof's own allowance, a million nodes under the reach abstraction,
+was spent to under a thousand when traced, with the full attempt's
+sixteen million behind it. A proof at the edge of its allowance may
+still be found in one run and not in another, as `utf16_to_utf8` is.
 ### 9.aj The divided bound (2026-09-16)
 
 The class §9.ai measured as the largest remaining refusal, closed. Three

@@ -6641,6 +6641,10 @@ type nodeBudget struct {
 	// an implication left undecided under it is not recorded as
 	// undecided, since the full allowance may still decide it.
 	optimistic bool
+	// reads is the allowance of the proof's attempts with element reads
+	// as unknowns (asm/read_abstraction.go), shared by the proof's budget
+	// and every shortcut's under it; nil until the first attempt.
+	reads *int
 }
 
 // bounded runs attempt under at most limit of the budget's nodes (the
@@ -6657,7 +6661,7 @@ func (budget *nodeBudget) bounded(limit int, attempt func(*nodeBudget) (bool, bo
 	if budget.decided == nil {
 		budget.decided = map[decisionKey]decisionResult{}
 	}
-	child := &nodeBudget{remaining: limit, calls: budget.calls, decided: budget.decided, loop: budget.loop, optimistic: true}
+	child := &nodeBudget{remaining: limit, calls: budget.calls, decided: budget.decided, loop: budget.loop, optimistic: true, reads: budget.readAllowance()}
 	holds, decided = attempt(child)
 	budget.remaining -= limit - child.remaining
 	budget.calls = child.calls

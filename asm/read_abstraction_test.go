@@ -1,6 +1,9 @@
 package asm
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // pageStep builds the third loop of a page probe as the loop proof meets
 // it: the Oak side's next value of the lower bound `a` and the machine's,
@@ -42,9 +45,12 @@ func TestReadAbstractionProvesAStepOverACostlyIndex(t *testing.T) {
 	if spent := loopProofNodeBudget - budget.remaining; spent > loopDecisionNodeBudget {
 		t.Fatalf("the proof spent %d nodes, more than one implication's allowance of %d: the abstraction did not decide it", spent, loopDecisionNodeBudget)
 	}
-	// The decision holds every time it is made. (What it is charged is not
-	// one number: the variable orders race, and the proof pays the largest
-	// diagram among them when the first one answers.)
+	if budget.reads == nil || *budget.reads >= readAbstractionNodeBudget || *budget.reads < 0 {
+		t.Fatalf("the attempt must be charged to the rule's allowance, left at %v", budget.reads)
+	}
+	// The decision holds every time it is made. (What an attempt is charged
+	// is not one number: the variable orders race, and the largest diagram
+	// among them when the first one answers is the charge.)
 	for round := 0; round < 8; round++ {
 		again := loopBudgetForTest()
 		oak, machine, _ := pageStep("hs")
@@ -80,9 +86,10 @@ func TestReadAbstractionDoesNotProveAWrongStep(t *testing.T) {
 func TestReadAbstractionKeepsReadsApart(t *testing.T) {
 	widthOf := func(string) int { return 32 }
 	i, j := paramTerm("i", 32), paramTerm("j", 32)
-	atI, atJ := selectTerm("keys", i, 64), selectTerm("keys", j, 64)
+	half := func(x *term) *term { return binaryTerm("shr", x, constTerm(1, 32)) }
+	atI, atJ := selectTerm("keys", half(i), 64), selectTerm("keys", half(j), 64)
 
-	abstracted, ok := abstractReads(atI, atJ, selectTerm("keys", paramTerm("i", 32), 64), selectTerm("probes", i, 64), selectTerm("keys", i, 32))
+	abstracted, ok := abstractReads(atI, atJ, selectTerm("keys", half(paramTerm("i", 32)), 64), selectTerm("probes", half(i), 64), selectTerm("keys", half(i), 32))
 	if !ok {
 		t.Fatal("reads must be abstracted")
 	}
@@ -104,31 +111,52 @@ func TestReadAbstractionKeepsReadsApart(t *testing.T) {
 	}
 
 	if impliesEqualReadsAbstracted(constTerm(1, 1), atI, atJ, widthOf, loopBudgetForTest(), 0) {
-		t.Fatal("keys[i] = keys[j] must not hold under the abstraction")
+		t.Fatal("keys[i/2] = keys[j/2] must not hold under the abstraction")
 	}
 	if holds, decided := impliesEqualWithin(constTerm(1, 1), atI, atJ, widthOf, loopBudgetForTest()); decided && holds {
-		t.Fatal("keys[i] = keys[j] must not be proven")
+		t.Fatal("keys[i/2] = keys[j/2] must not be proven")
 	}
 	same := truncate(cmpTerm("eq", i, j), 1)
 	if impliesEqualReadsAbstracted(same, atI, atJ, widthOf, loopBudgetForTest(), 0) {
-		t.Fatal("the abstraction knows nothing of the indices and must not prove i = j → keys[i] = keys[j]")
+		t.Fatal("the abstraction knows nothing of the indices and must not prove i = j → keys[i/2] = keys[j/2]")
 	}
 	if holds, decided := impliesEqualWithin(same, atI, atJ, widthOf, loopBudgetForTest()); !decided || !holds {
-		t.Fatalf("i = j → keys[i] = keys[j] holds and the diagrams must still prove it: holds=%v decided=%v", holds, decided)
+		t.Fatalf("i = j → keys[i/2] = keys[j/2] holds and the diagrams must still prove it: holds=%v decided=%v", holds, decided)
 	}
 }
 
-// The rule applies to a loop proof's implications only, and not at all
-// beneath a quantifier, where a read has no single value.
+// The rule applies to a loop proof's implications over small sides only,
+// and not at all beneath a quantifier, where a read has no single value.
 func TestReadAbstractionRefusals(t *testing.T) {
 	widthOf := func(string) int { return 32 }
 	i := paramTerm("i", 32)
-	read := selectTerm("keys", i, 64)
+	half := func(x *term) *term { return binaryTerm("shr", x, constTerm(1, 32)) }
+	read := selectTerm("keys", half(i), 64)
+	if _, ok := abstractReads(read); !ok {
+		t.Fatal("a read must be abstracted")
+	}
 	if _, ok := abstractReads(constTerm(1, 1), i, binaryTerm("add", i, constTerm(1, 32))); ok {
 		t.Fatal("terms without reads have nothing to abstract")
 	}
+	// Large sides are left to the diagrams: the same step beneath a sum
+	// too long for the small-sides bound is not tried.
+	oakStep, machineStep, _ := pageStep("hs")
+	long := paramTerm("x0", 32)
+	for k := 1; termSize(long, map[*term]int{}) <= smallSides; k++ {
+		long = binaryTerm("xor", binaryTerm("add", long, paramTerm(fmt.Sprintf("x%d", k), 32)), constTerm(uint64(k), 32))
+	}
+	if !impliesEqualReadsAbstracted(constTerm(1, 1), oakStep, machineStep, widthOf, loopBudgetForTest(), 0) {
+		t.Fatal("the step alone is within the small-sides bound and must be tried and proven")
+	}
+	large := loopBudgetForTest()
+	if impliesEqualReadsAbstracted(constTerm(1, 1), binaryTerm("add", oakStep, long), binaryTerm("add", machineStep, long), widthOf, large, 0) {
+		t.Fatal("sides past the small-sides bound must not take the rule")
+	}
+	if *large.readAllowance() != readAbstractionNodeBudget {
+		t.Fatal("an attempt not made must cost the rule's allowance nothing")
+	}
 	bound := paramTerm("q", 8)
-	all := quantTerm("forall", "q", 8, cmpTerm("eq", selectTerm("keys", zeroExtend(bound, 32), 64), constTerm(0, 64)), bound)
+	all := quantTerm("forall", "q", 8, cmpTerm("eq", selectTerm("keys", half(zeroExtend(bound, 32)), 64), constTerm(0, 64)), bound)
 	if _, ok := abstractReads(all, read, read); ok {
 		t.Fatal("a read beneath a quantifier must not be abstracted")
 	}
@@ -141,5 +169,51 @@ func TestReadAbstractionRefusals(t *testing.T) {
 	}
 	if impliesEqualReadsAbstracted(constTerm(1, 1), oak, machine, widthOf, nil, 0) {
 		t.Fatal("a decision without a budget must not take the rule")
+	}
+}
+
+// The rule spends an allowance of its own: an attempt, proving or not,
+// leaves the proof's nodes and calls as they were, so what it does not
+// prove is decided under the budget it would have had without the rule;
+// the shortcuts of one proof share the allowance, and a spent allowance
+// ends the attempts.
+func TestReadAbstractionSpendsItsOwnAllowance(t *testing.T) {
+	widthOf := func(string) int { return 32 }
+	for _, code := range []string{"hs", "hi"} {
+		oak, machine, _ := pageStep(code)
+		budget := loopBudgetForTest()
+		budget.calls = 7
+		proven := impliesEqualReadsAbstracted(constTerm(1, 1), oak, machine, widthOf, budget, 0)
+		if proven != (code == "hs") {
+			t.Fatalf("the step under %q: proven=%v", code, proven)
+		}
+		if budget.remaining != loopProofNodeBudget || budget.calls != 7 {
+			t.Fatalf("the attempt under %q must leave the proof's budget alone: %d nodes of %d, %d calls of 7", code, budget.remaining, loopProofNodeBudget, budget.calls)
+		}
+		if budget.reads == nil || *budget.reads >= readAbstractionNodeBudget {
+			t.Fatalf("the attempt under %q must be charged to the rule's allowance", code)
+		}
+	}
+
+	budget := loopBudgetForTest()
+	allowance := budget.readAllowance()
+	budget.bounded(optimisticNodeBudget, func(shortcut *nodeBudget) (bool, bool) {
+		if shortcut.readAllowance() != allowance {
+			t.Fatal("a shortcut must share its proof's allowance for the rule")
+		}
+		return false, false
+	})
+	if (&nodeBudget{remaining: loopProofNodeBudget}).readAllowance() != nil {
+		t.Fatal("a straight-line decision's budget has no allowance for the rule")
+	}
+
+	oak, machine, _ := pageStep("hs")
+	spent := loopBudgetForTest()
+	*spent.readAllowance() = 0
+	if impliesEqualReadsAbstracted(constTerm(1, 1), oak, machine, widthOf, spent, 0) {
+		t.Fatal("a spent allowance must end the attempts")
+	}
+	if *spent.reads != 0 {
+		t.Fatalf("a refused attempt must cost nothing, the allowance is %d", *spent.reads)
 	}
 }

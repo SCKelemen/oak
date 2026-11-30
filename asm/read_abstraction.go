@@ -34,6 +34,12 @@ import (
 //
 // A read beneath a quantifier may mention the bound parameter and has no
 // single value, so terms with quantifiers are left alone.
+//
+// The rule is tried on small sides only (smallSides, the bound of the
+// premise-free shortcut): in the standard library's string functions every
+// attempt that proved but two had sides within it, and every attempt that
+// ran to its bound undecided — half an implication's nodes for nothing —
+// had sides well past it.
 
 // readUnknownPrefix names the unknowns standing for element reads.
 const readUnknownPrefix = "read#"
@@ -129,12 +135,42 @@ func abstractReads(terms ...*term) (out readAbstraction, ok bool) {
 	return out, true
 }
 
+// readAbstractionNodeBudget is one loop proof's allowance for its attempts
+// with reads as unknowns, in diagram nodes: two implications' worth. The
+// attempts spend from it and never from the proof's own nodes or calls,
+// so an implication the rule does not prove is decided afterwards under
+// exactly the budget it would have had without the rule, and the diagrams
+// a proof builds grow by at most this allowance.
+const readAbstractionNodeBudget = 2 * loopDecisionNodeBudget
+
+// readAllowance is the proof's allowance for the read abstraction: nil for
+// a budget that is not a loop proof's, and otherwise the one meter the
+// proof's budget and the shortcuts under it share.
+func (budget *nodeBudget) readAllowance() *int {
+	if budget == nil || !budget.loop {
+		return nil
+	}
+	if budget.reads == nil {
+		allowance := readAbstractionNodeBudget
+		budget.reads = &allowance
+	}
+	return budget.reads
+}
+
 // impliesEqualReadsAbstracted tries premise → (a = b) with the element
-// reads as unknowns, as a bounded shortcut of a loop proof. It answers
-// only a proof: holds is true when the abstraction holds, and false means
-// "not shown this way".
+// reads as unknowns, for a loop proof's implication over small sides. It
+// answers only a proof: holds is true when the abstraction holds, and
+// false means "not shown this way".
+// An attempt is bounded like a shortcut (optimisticNodeBudget) and by
+// what is left of the proof's allowance for the rule, which it is charged
+// to (readAbstractionNodeBudget); the proof's nodes and calls are left as
+// they were, whatever the attempt comes to.
 func impliesEqualReadsAbstracted(premise, a, b *term, widthOf func(string) int, budget *nodeBudget, depth int) (holds bool) {
-	if budget == nil || !budget.loop || verifyOff("reads") {
+	allowance := budget.readAllowance()
+	if allowance == nil || *allowance <= 0 || verifyOff("reads") {
+		return false
+	}
+	if termSize(a, map[*term]int{})+termSize(b, map[*term]int{}) > smallSides {
 		return false
 	}
 	abstracted, ok := abstractReads(premise, a, b)
@@ -147,11 +183,18 @@ func impliesEqualReadsAbstracted(premise, a, b *term, widthOf func(string) int, 
 		}
 		return widthOf(name)
 	}
-	proven, decided := budget.bounded(optimisticNodeBudget, func(attempt *nodeBudget) (bool, bool) {
-		return impliesEqualDepth(abstracted.terms[0], abstracted.terms[1], abstracted.terms[2], widths, attempt, depth)
-	})
+	limit := optimisticNodeBudget
+	if limit > *allowance {
+		limit = *allowance
+	}
+	if budget.decided == nil {
+		budget.decided = map[decisionKey]decisionResult{}
+	}
+	attempt := &nodeBudget{remaining: limit, calls: budget.calls, decided: budget.decided, loop: true, optimistic: true, reads: allowance}
+	proven, decided := impliesEqualDepth(abstracted.terms[0], abstracted.terms[1], abstracted.terms[2], widths, attempt, depth)
+	*allowance -= limit - attempt.remaining
 	if os.Getenv("OAK_VERIFY_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "verify: reads as unknowns (%d of them): holds=%v decided=%v\n", len(abstracted.widths), proven, decided)
+		fmt.Fprintf(os.Stderr, "verify: reads as unknowns (%d of them): holds=%v decided=%v, %d of %d nodes, %d of the rule's allowance left; sides %d term nodes, premise %d\n", len(abstracted.widths), proven, decided, limit-attempt.remaining, limit, *allowance, termSize(a, map[*term]int{})+termSize(b, map[*term]int{}), termSize(premise, map[*term]int{}))
 	}
 	return decided && proven
 }
