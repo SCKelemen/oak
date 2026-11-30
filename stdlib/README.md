@@ -1653,8 +1653,17 @@ after or remove after the given position, and `queue_push_back`,
 `queue_push_front` and `queue_pop_front` add at the back or the front and
 remove the oldest element, so a queue is first in, first out; the counted
 header's pushes and pops keep its count equal to the length
-(`IntrusiveCounted.lean`); the remaining singly linked list and queue
-functions and the timer wheel are tested only;
+(`IntrusiveCounted.lean`); the timer wheel is proved for every `u64` tick
+and deadline (`IntrusiveWheel.lean`, `IntrusiveWheelTick.lean`): arming
+and cancelling add and remove exactly the given timer, a tick appends to
+the caller's list exactly the armed timers with deadline at or before the
+current tick, in slot order, and keeps the others, and over any run of
+ticks each armed timer fires once, at its deadline tick (a deadline in
+the past fires on the next tick; one further than `64^4` ticks ahead is
+re-placed when the wheel reaches it and is as exact as any other), given
+that the timer has a `deadlines` entry and that `wheel_cancel` is not
+given one of the wheel's sentinels; the remaining singly linked list and
+queue functions are tested only;
 everything is tested against independent models with `validate` after
 every operation.
 
