@@ -11,6 +11,51 @@ is [the requirements ledger](../proofs/selfhost-solver-v1-requirements.json).
 Existing normative behavior remains in [verification](../spec/125-verification.md);
 [the verification chain](../spec/126-verification-chain.md) describes proof boundaries.
 
+## Delivery order after evidence v10 (2026-12-01)
+
+At `8ed9c788`, Oak can replay scalar proofs against checked source, rerun a
+scalar counterexample in the interpreter, check a protocol induction proof,
+and replay an action trace or a finite closure. Evidence v10 adds exact
+unsigned byte division for runtime divisors. The 288-state two-phase-commit
+fixture exercises finite closure for three participants. Its bad property
+has a replayable trace. [Merged arithmetic work](https://github.com/SCKelemen/oak/pull/1176) · [Evidence contract](../spec/125-verification.md#replayable-safety-evidence) · [Protocol replay tests](../../prove/evidence_test.go)
+
+The next deliverable should be a release test for the evidence Oak already
+accepts. After that, the critical dependency is a proof connecting the typed
+source reader to the clauses actually consumed by the checker. The order
+below applies the existing S01–S15 gates to this baseline.
+
+For the first release, keep exact runtime division at `u8` and use finite
+closure for fixed-size array protocols such as two-phase commit. Treat
+general signed or wider runtime division, array induction and proofs for
+arbitrary participant counts as separate profile extensions. Each extension
+needs its own source semantics, evidence and refusal cases.
+
+| Order | Work to land | How to tell it is done |
+| --- | --- | --- |
+| 1. Freeze the supported profile and replay corpus (S01, S02, S10) | List the supported operations by width, signedness and trap behavior. Record the evidence kinds and versions each CLI mode can check. For v1, qualify the Oak proof engine with a versioned checked-input boundary and name the Go frontend as the source-admission dependency. | A clean checkout replays saved producer output for v1–v10 with SAT search disabled. Changed widths, guards, source hashes and missing obligations fail. Cases outside the profile have a documented outcome. The standalone Oak mode has its own results in the matrix. |
+| 2. Connect source semantics to the actual CNF (S04–S06) | Start with unsigned widening, wrapping addition and comparison. Relate the checked AST and types to source values and traps. Carry that relation through term traversal, variable allocation, memo reuse, emitted clauses and the final root. Then extend it over the frozen profile. | A kernel-checked theorem for the implemented path ties an accepted proof to the original claim. The valid widening law passes, `no_wrap` replays at `4294967295`, and changing the addition width invalidates its evidence. Include a short-circuited trap to check definedness. [Widening fixture](../../prove/testdata/scalar-widening.oak) · [Existing outcome theorem](../../spec/lean/Oak/ScalarTranslation.lean) |
+| 3. Qualify every verdict and protocol proof (S07, S08) | Account for folds, enumeration, BDDs and SAT separately. Replay each settled row through its declared evidence path. For induction, bind initialization, all enabled transitions and implication to the requested invariant. | The unreachable 1→3 step leaves its parent open at one case. A reachable violation replays from initialization. The three-participant fixture checks all 288 states. Removing a successor from a closure certificate or a preservation step from an induction certificate causes rejection. Run these cases in each CLI mode that advertises the capability. [Cycle fixture](../../prove/testdata/unreachable-cycle.oak) · [Two-phase commit](../../golden/quint/two_phase_commit.oak) |
+| 4. Qualify failures and shipped executables (S02, S03, S09–S13) | Start malformed-input, allocation, cancellation and reproducible-build work alongside the semantics proof. Once verdict checking is complete, connect the checker entry point to each produced binary and run the whole solver on ARM64, RV64 and Wasm. | A truncated proof, exhausted budget, interrupted worker or stale cache entry cannot produce an accepted verdict. Clean builds reproduce the recorded artifact hashes. Each target executes the same positive, negative and refusal corpus with its target, backend and toolchain recorded. |
+| 5. Qualify cost and publish one candidate (S14, S15) | Set per-target time and memory budgets on compiler obligations, protocol checks and synthetic SAT cases. Record solve plus replay time, proof bytes, peak memory and verdict coverage. Attach the proofs, artifacts, CI runs and remaining trust assumptions to one candidate revision. | Each required gate has reviewed completion evidence for that revision in the [requirements ledger](../proofs/selfhost-solver-v1-requirements.json). A missing target run or unexplained skip keeps the release open. |
+
+**First PR.** Collect one genuine archived certificate per evidence version
+in the repository and wire them into the existing CLI replay test. Give the
+unreachable-cycle and two-phase-commit fixtures explicit verdict and evidence-kind
+expectations. Compare the v9 byte-division protocol's three obligations with
+v10's six, then remove a preservation obligation and check that replay rejects
+it. This gives the source-to-CNF work a compatibility test independent of the
+current producer. [CLI replay harness](../../prove_evidence_test.go) · [Versioned protocol tests](../../prove/scalar_division_test.go)
+
+**Experiments.** Keep vivification opt-in. The existing trial grew proofs on
+all three compiler obligations and found no end-to-end speedup. Reconsider
+the default after a repeatable solve-plus-replay improvement on the release
+corpus within its memory budget. The mixed-width pilot already covers 2,080
+width pairs. Its next experiment is one real optimizer rewrite with checked
+width substitutions, a replayable offline rule proof, and a negative case
+for an invalid side condition. Both experiments can proceed alongside the
+release work. [Vivification measurements](../../benchmarks/solver/README.md#bounded-clause-vivification) · [Mixed-width pilot](../spec/125-verification.md#offline-mixed-width-rewrite-pilot)
+
 ## What complete means
 
 A release is complete when an operator can reproduce and run the advertised
