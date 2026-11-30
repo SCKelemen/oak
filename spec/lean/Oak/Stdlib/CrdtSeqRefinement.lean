@@ -92,6 +92,10 @@ version vector and the derived index.
   empty. `IndexReads` is a precondition the code checks only in part.
 * `seq_delete_stale_index`: on the same state `seq_delete` at position 0
   answers `Ok` with the id of the node that is already deleted.
+* `seq_merge_disagree`: two states that pass `seq_valid` and hold
+  different records under one id merge into a state `seq_valid` refuses.
+  That `seq_merge` keeps `SeqValid` needs the hypothesis that records of
+  one id agree in everything but the deleted bit.
 
 **Not proved:** that `seq_index` establishes `IndexReads` or `Indexed`;
 that the `once` clause of `Indexed` follows from the others on a valid
@@ -2450,5 +2454,31 @@ theorem seq_delete_stale_index :
     (seq_delete #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] 1
         #[1, 1, 0, 1, 0, 1] 0 8).map (·.1) = some (.Ok 1) := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-! ## `seq_merge` needs states that agree -/
+
+/-- **`seq_merge` of two valid states need not be valid** (kernel-checked).
+Both states pass `seq_valid` and hold a node with id 5, as a right child of
+the root in one and as a left child of node 1 in the other. The merge joins
+the two records field by field into a right child whose right origin is
+its parent, which `seq_valid` refuses. No correct replica produces two
+records under one id; a theorem that `seq_merge` keeps `SeqValid` needs
+the hypothesis that records of one id agree in everything but the deleted
+bit. -/
+theorem seq_merge_disagree :
+    seq_valid #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+        { id_ := 5, parent := 0, right := 0, value := 9, flags := 1 }] #[5] 40 = some true ∧
+    seq_valid #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+        { id_ := 5, parent := 1, right := 1, value := 9, flags := 0 }] #[5] 40 = some true ∧
+    (seq_merge #[default, default] #[0]
+        #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+          { id_ := 5, parent := 0, right := 0, value := 9, flags := 1 }] #[5]
+        #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+          { id_ := 5, parent := 1, right := 1, value := 9, flags := 0 }] #[5] 40) =
+      some (.Ok 2, #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+        { id_ := 5, parent := 1, right := 1, value := 9, flags := 1 }], #[5]) ∧
+    seq_valid #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
+        { id_ := 5, parent := 1, right := 1, value := 9, flags := 1 }] #[5] 40 = some false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 end Oak.Stdlib.Crdt.SeqRefinement

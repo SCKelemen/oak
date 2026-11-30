@@ -1089,7 +1089,14 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    over the extracted code: two replicas with the same live nodes that
    apply delete deltas of the same set of ids, in any order and any
    number of times, hold the same live nodes and read the same document
-   (`applyDeletes_spec`, `applyDeletes_converges`).
+   (`applyDeletes_spec`, `applyDeletes_converges`). `seq_merge` is not
+   refined yet; one precondition is known: two states that pass
+   `seq_valid` and hold different records under one id (a right child of
+   the root in one, a left child of node 1 in the other) merge into a
+   state `seq_valid` refuses (`seq_merge_disagree`, kernel-checked), so
+   that the merge keeps `SeqValid` needs records of one id to agree in
+   everything but the deleted bit, which correct replicas guarantee and
+   `seq_valid` on each state alone cannot check.
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
