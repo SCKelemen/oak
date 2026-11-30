@@ -1955,6 +1955,30 @@ most; the kernel-decided facts use no axioms.
   a `Table` on `new` with the members of `old`. `try_erase_wrong_array`
   and `rehash_into_empty_loses` are kernel-evaluated witnesses of two
   conditions that are not checked.
+- `Oak/Stdlib/IntrusiveForward.lean`: the singly linked list and the FIFO
+  queue against a sequence. `Fn next i` reads a link; `Seg nx m t x xs`
+  says that following `nx` from `x` spells `xs` and then reaches `t`;
+  `seg_insert` and `seg_erase` are insertion after and removal after a
+  hook on the link function. `FList next s xs` is the circular list with
+  sentinel `s` (`Seg` from `s` over `s :: xs` back to `s`, no
+  repetition), so the sentinel is a position like any element:
+  `forward_insert_after_spec` and `forward_erase_after_spec` take the
+  position as a split `s :: xs = pre ++ pos :: post`, and
+  `forward_push_front_spec` and `forward_pop_front_spec` are the case
+  `pre = []`. `QList q next xs` is the queue (`Seg` from the cached head
+  to `NIL`, no repetition, the cached tail the last hook):
+  `queue_push_back_spec`, `queue_push_front_spec`,
+  `queue_pop_front_spec`, `queue_front_spec`, `queue_init_spec`.
+  `insert_after_member_drops`, `erase_after_foreign_pos` and
+  `push_back_member_drops` are kernel-evaluated witnesses that the
+  preconditions are needed. The search, reverse, splice, size and
+  validate functions and the safe-mode forms are not covered.
+- `Oak/Stdlib/IntrusiveCounted.lean`: the counted header over the ring
+  model of `IntrusiveListLaws.lean`. `CList list links xs` adds to `Ring`
+  and `ListAt` that the count is the length; `counted_push_front_spec`,
+  `counted_push_back_spec`, `counted_pop_front_spec`,
+  `counted_pop_back_spec` and `counted_size_spec` follow from the list
+  statements. The insert, erase, splice and init forms are not covered.
 
 ## 7. Next
 

@@ -1646,7 +1646,15 @@ below the cursor empty, every element of the new one with an old bucket
 below the cursor) and keeps the members, the `hash_split_*` forms are
 lookup, insert, unique insert and erase on that set, and
 `hash_rehash_all` leaves a well-formed set with the same members on the
-new array;
+new array; the singly linked list and the FIFO queue are proved against a
+sequence (`IntrusiveForward.lean`): `forward_insert_after`,
+`forward_push_front`, `forward_erase_after` and `forward_pop_front` insert
+after or remove after the given position, and `queue_push_back`,
+`queue_push_front` and `queue_pop_front` add at the back or the front and
+remove the oldest element, so a queue is first in, first out; the counted
+header's pushes and pops keep its count equal to the length
+(`IntrusiveCounted.lean`); the remaining singly linked list and queue
+functions and the timer wheel are tested only;
 everything is tested against independent models with `validate` after
 every operation.
 
