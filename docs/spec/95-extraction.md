@@ -1079,6 +1079,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   is `uuid_compare` order and distinct words are distinct values, whatever
   the random bits). Not proved: every concurrent property, which is
   model-checked in `spec/tla/uuid` and stress-tested.
+- `Oak/Stdlib/UuidSharedSequential.lean`: NOT about an extraction. The
+  extraction fails closed on atomics, so `uuidshared_v7` has no extracted
+  form; `v7Seq` is a hand transcription of its body, line for line, over a
+  cell that only the call touches (`casSeq` is a compare-exchange with no
+  other writer), whose pure callees are the extracted
+  `uuidshared_exhausted`, `uuidshared_next` and `uuidshared_value`. For
+  every word, clock reading and random word: `v7Seq_outcome` and
+  `v7Seq_ok_iff` (DestinationTooSmall, TimestampOutOfRange, CounterOverflow
+  exactly when the cell is `2^64 - 1`, otherwise the cell becomes
+  `next word now` and the value is that word's UUID; a refusal changes
+  nothing); `v7Seq_increasing` (two successive successful calls: the second
+  value is greater under `uuid_compare`, whatever the two clock readings);
+  `seqRun_increasing` (any number of calls later, for every sequence of
+  clock readings); `seqRun_overflow` and `seqRun_stale` (a run stops only
+  at a reading above `2^48 - 1` or at the cell `2^64 - 1`; while no reading
+  passes the cell's timestamp exactly `2^64 - 1 - w` calls succeed from the
+  word `w`). This is the sequential step. Linearizability, and distinctness
+  and order across threads, are model-checked in `spec/tla/uuid` only.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
