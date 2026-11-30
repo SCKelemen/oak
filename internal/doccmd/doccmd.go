@@ -29,14 +29,15 @@ import (
 func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("doc")
 	cmd.Short = "print the public declarations of a module, package, or standard library package"
-	cmd.Usage = "oak doc [--package P] [dir|std-pkg] [name]"
+	cmd.Usage = "oak doc [--package P] [dir|package] [name]"
+	cmd.Long = "A standard library package is documented from any directory: oak doc bytes, oak doc bytes equal, oak doc bytes.equal, and oak doc std for the prelude. In a module a qualified name takes a package's import path or its own name: oak doc geometry.make."
 	var packageName string
 	var args []string
 	cmd.Flags.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "document one package under this import path (including standard library packages)"},
 		Value:       &packageName,
 	})
-	cmd.Flags.ArgsVar(clix.ArgsVarOptions{Name: "args", Usage: "a module/package directory or standard library package (default .) and an optional declaration name", Value: &args})
+	cmd.Flags.ArgsVar(clix.ArgsVarOptions{Name: "args", Usage: "a module or package directory, a standard library package, or a qualified name such as bytes.equal (default .), and an optional declaration name", Value: &args})
 	cmd.Run = func(ctx *clix.Context) error {
 		return cliapp.Status(document(ctx.App.Out, ctx.App.Err, packageName, args))
 	}
@@ -53,7 +54,11 @@ func isStdlibPackage(name string) bool {
 
 // document prints the public declarations; an argument that names a
 // directory selects it, a standard library package name documents the
-// embedded library, and any remaining name filters the listing.
+// embedded library, a qualified name (`bytes.equal`) is a declaration of a
+// package, and any remaining name filters the listing. Where one name
+// could be several of these, a directory comes before a declaration of the
+// module, and that before a standard library package
+// (docs/spec/115-tooling.md section 1, the row of `oak doc`).
 func document(stdout, stderr io.Writer, packageName string, args []string) int {
 	dir := "."
 	dirExplicit := false
@@ -70,6 +75,20 @@ func document(stdout, stderr io.Writer, packageName string, args []string) int {
 			return 1
 		}
 		nonDir = append(nonDir, arg)
+	}
+
+	// A qualified name, as the source spells a use of it: `bytes.equal` is
+	// `equal` of the package `bytes`. The package is a standard library
+	// package or a package of the module the directory is in, by its
+	// import path or by its own name when one package has it.
+	if packageName == "" && len(nonDir) == 1 {
+		if qualifier, member, ok := splitQualified(nonDir[0]); ok {
+			if isStdlibPackage(qualifier) {
+				packageName, nonDir = qualifier, []string{member}
+			} else if path, found := modulePackage(dir, qualifier); found {
+				packageName, nonDir = path, []string{member}
+			}
+		}
 	}
 
 	// Explicit `--package <stdlib-pkg>` always documents the embedded stdlib.
@@ -126,6 +145,46 @@ func document(stdout, stderr io.Writer, packageName string, args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// splitQualified splits `package.name` at its last dot. An import path
+// has dots of its own (`example.com/hello/geometry.make`); a declaration's
+// name has none.
+func splitQualified(arg string) (qualifier, member string, ok bool) {
+	dot := strings.LastIndexByte(arg, '.')
+	if dot <= 0 || dot == len(arg)-1 || strings.ContainsAny(arg[dot+1:], `/\`) {
+		return "", "", false
+	}
+	return arg[:dot], arg[dot+1:], true
+}
+
+// modulePackage resolves a qualifier to the import path of a package of
+// the module that dir is in: the import path itself, or the last element
+// of exactly one package's path, which is the name a file that imports
+// the package uses it under.
+func modulePackage(dir, qualifier string) (string, bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	moduleDir := pkgargs.EnclosingModule(abs)
+	if moduleDir == "" {
+		return "", false
+	}
+	_, packages, err := compiler.ModulePackages(moduleDir)
+	if err != nil {
+		return "", false
+	}
+	if _, ok := packages[qualifier]; ok {
+		return qualifier, true
+	}
+	match, matches := "", 0
+	for path := range packages {
+		if path[strings.LastIndexByte(path, '/')+1:] == qualifier {
+			match, matches = path, matches+1
+		}
+	}
+	return match, matches == 1
 }
 
 func loadModuleSnapshots(dir, packageName string) ([]packageapi.Snapshot, error) {
