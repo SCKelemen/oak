@@ -1,0 +1,18 @@
+// A register constructor makes typed authority from an address the program
+// vouches for, so it is admitted only inside an unsafe block
+// (docs/spec/96-aarch64-mmio.md section 2). The review found one in safe
+// code: the program wrote to an arbitrary address, died of SIGSEGV, and the
+// strict audit recorded no assumption.
+// finding: effects-discipline-memory F8
+// roadmap: A10
+// probe: effects-discipline-memory/unsafe/u01_mmio_arbitrary_write.oak
+// frontend: reject OAK-B0124
+poke: (addr: u64, value: u64): () forbids { Memory.Allocate, Os.Syscall } {
+  reg := arm64.mmio_unsafe_rw_u64(addr)
+  arm64.mmio_write_rw_u64(reg, value)
+}
+
+main: (): i32 {
+  poke(u64(4096), u64(42))
+  i32(0)
+}

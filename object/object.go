@@ -1011,6 +1011,25 @@ func Float32Bits(value float64) uint32 {
 type NaNs struct {
 	observed atomic.Uint64
 	yielded  atomic.Uint64
+	// global is the first derived package global read since TakeGlobal.
+	global atomic.Pointer[string]
+}
+
+// ObserveGlobal counts the read of a package global derived from which
+// NaN an operation yielded (Environment.MarkDerivedGlobal) and remembers
+// the first such name for the reader's report.
+func (n *NaNs) ObserveGlobal(name string) {
+	n.global.CompareAndSwap(nil, &name)
+	n.observed.Add(1)
+}
+
+// TakeGlobal returns the first derived global read since the last call,
+// or "", and forgets it.
+func (n *NaNs) TakeGlobal() string {
+	if name := n.global.Swap(nil); name != nil {
+		return *name
+	}
+	return ""
 }
 
 // Yielded is the number of NaNs the record's operations have yielded.

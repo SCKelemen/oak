@@ -42,7 +42,9 @@
 // store). A thread that re-reads a cell nothing has written since it last
 // read it is spinning: it runs only when no other thread can, which keeps
 // spin-waits finite and fair, and every thread spinning at once is a
-// livelock.
+// livelock. An execution that reaches a state an earlier one reached with
+// no less of either bound left stops there, everything after it explored
+// (states.go).
 package modelcheck
 
 import (
@@ -103,6 +105,10 @@ type Options struct {
 	// operations: an infinite loop on plain memory never reaches one
 	// (default 10 seconds).
 	StepTimeout time.Duration
+	// RevisitStates runs every execution to its end, even past a state an
+	// earlier execution explored everything after (states.go): the
+	// exploration without its reduction, to check the reduction against.
+	RevisitStates bool
 }
 
 // Step is one scheduling decision of an execution: the thread that ran and
@@ -165,6 +171,10 @@ type Report struct {
 	StaleReadsExplored int
 	// Failure is the first failing execution, or nil.
 	Failure *Failure
+	// Pruned counts the executions, among Executions, that stopped at a
+	// state an earlier execution had reached with at least as much of each
+	// bound left, so that everything after it was explored (states.go).
+	Pruned int
 }
 
 const (
@@ -220,6 +230,10 @@ func Explore(model *compiler.SemanticModel, opts Options) (Report, error) {
 	}()
 	tick := time.NewTicker(max(opts.StepTimeout/8, time.Millisecond))
 	defer tick.Stop()
+	// The step the watchdog last saw running, and when it first saw it: a
+	// step is timed from the first tick that sees it, so that taking a step
+	// costs a counter increment and no clock read.
+	seen, since := int64(-1), time.Time{}
 	for {
 		select {
 		case out := <-done:
@@ -227,9 +241,16 @@ func Explore(model *compiler.SemanticModel, opts Options) (Report, error) {
 				panic(fmt.Sprintf("modelcheck: %v\n%s", out.panic, out.stack))
 			}
 			return out.report, out.err
-		case <-tick.C:
-			running, since := w.running.Load(), w.since.Load()
-			if running == 0 || time.Since(time.Unix(0, since)) < opts.StepTimeout {
+		case now := <-tick.C:
+			running, step := w.running.Load(), w.step.Load()
+			if running == 0 {
+				continue
+			}
+			if step != seen {
+				seen, since = step, now
+				continue
+			}
+			if now.Sub(since) < opts.StepTimeout {
 				continue
 			}
 			w.abandoned.Store(true)
@@ -243,9 +264,8 @@ func Explore(model *compiler.SemanticModel, opts Options) (Report, error) {
 // watch is what Explore's watchdog sees of the exploration.
 type watch struct {
 	// running is the running thread's index plus one while a step runs and
-	// zero between steps; since is when the step began, in Unix
-	// nanoseconds.
-	running, since atomic.Int64
+	// zero between steps; step counts the steps begun.
+	running, step atomic.Int64
 	// executions counts the finished executions.
 	executions atomic.Int64
 	// abandoned stops the exploration once its stuck thread returns, if it
@@ -261,6 +281,10 @@ type watch struct {
 // exploration stopped by MaxExecutions has finished its early rounds.
 func search(model *compiler.SemanticModel, opts Options, w *watch) (Report, error) {
 	report := Report{StaleReadsExplored: -1}
+	var cache *stateCache
+	if !opts.RevisitStates {
+		cache = newStateCache()
+	}
 	subtrees := [][]int32{nil}
 	// whole reports that subtrees holds every subtree of the round, none
 	// dropped for want of executions.
@@ -274,11 +298,14 @@ func search(model *compiler.SemanticModel, opts Options, w *watch) (Report, erro
 				if report.Executions >= opts.MaxExecutions {
 					return report, nil
 				}
-				run, err := execute(model, opts, prefix, w)
+				run, err := execute(model, opts, prefix, w, cache)
 				if err != nil {
 					return report, err
 				}
 				report.Executions++
+				if run.pruned {
+					report.Pruned++
+				}
 				w.executions.Store(int64(report.Executions))
 				if run.failure != nil || w.abandoned.Load() {
 					report.Failure = run.failure
@@ -435,11 +462,17 @@ type thread struct {
 	view, acquired, released view
 	// loaded is the store its current load chose (LoadValue).
 	loaded int
+	// history hashes the thread's operations for the state fingerprint
+	// (states.go).
+	history history
 }
 
 type readMark struct {
 	value  int64
 	writes int // the cell's store count when it was read
+	// sequence is the thread's sequence number at the read, which orders
+	// the marks in a fingerprint.
+	sequence uint32
 }
 
 // view maps a cell to the index of the oldest of its stores a thread may
@@ -533,6 +566,14 @@ type execution struct {
 	plain        map[any]semir.MemoryLocationID
 	elementUsers map[semir.MemoryLocationID]map[int]bool
 	nextLocation semir.MemoryLocationID
+	// The reduction (states.go): the cache of explored states, nil when
+	// every execution runs to its end; the order of the seq_cst
+	// operations, hashed; and whether this execution stopped at a state
+	// already explored.
+	cache   *stateCache
+	seqCst  history
+	scratch []byte
+	pruned  bool
 }
 
 // abortSignal unwinds a thread the explorer stops early.
@@ -590,7 +631,7 @@ func (x *execution) abandon() {
 }
 
 // execute runs one execution: the prefix's decisions, then the defaults.
-func execute(model *compiler.SemanticModel, opts Options, prefix []int32, w *watch) (*execution, error) {
+func execute(model *compiler.SemanticModel, opts Options, prefix []int32, w *watch, cache *stateCache) (*execution, error) {
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
 	if failed, ok := evaluator.Eval(model.Tree.Root, env).(*object.Error); ok {
@@ -621,9 +662,16 @@ func execute(model *compiler.SemanticModel, opts Options, prefix []int32, w *wat
 		cells:        map[*object.AtomicCell]*cellState{},
 		plain:        map[any]semir.MemoryLocationID{},
 		elementUsers: map[semir.MemoryLocationID]map[int]bool{},
+		cache:        cache,
+	}
+	if cache != nil {
+		x.seqCst.init(cache.seeds)
 	}
 	for i, entry := range opts.Threads {
 		t := &thread{index: i, name: entry, call: calls[i], reads: map[*object.AtomicCell]readMark{}, view: view{}, acquired: view{}}
+		if cache != nil {
+			t.history.init(cache.seeds)
+		}
 		t.next, t.stop = iter.Pull(x.body(t, evaluator.ObserveMemory(env, observer{x: x, t: t})))
 		x.threads = append(x.threads, t)
 	}
@@ -634,6 +682,11 @@ func execute(model *compiler.SemanticModel, opts Options, prefix []int32, w *wat
 	}
 	if race := x.firstRace(); race != nil {
 		x.failure = race
+		return x, nil
+	}
+	if x.pruned {
+		// The threads did not finish: the state they stopped in was
+		// explored to every end, each checked there.
 		return x, nil
 	}
 	if opts.Check != "" {
@@ -716,6 +769,21 @@ func (x *execution) schedule() {
 			x.fail("bound", fmt.Sprintf("an execution took more than %d atomic operations (MaxSteps)", x.opts.MaxSteps))
 			return
 		}
+		// A state an earlier execution reached with no less of either
+		// bound left has had everything after it explored (states.go). A
+		// replayed decision is not checked: its state is the earlier
+		// execution's own.
+		if x.cache != nil && len(x.choices) >= len(x.prefix) {
+			preemptions, stale := x.used()
+			free := -1
+			if slices.Contains(enabled, current) {
+				free = current
+			}
+			if x.cache.explored(x.fingerprint(spinSteps), preemptions, stale, free) {
+				x.pruned = true
+				return
+			}
+		}
 		chosen := x.decide(choice{options: scheduleOptions(enabled, current), current: current})
 		if x.failure != nil {
 			return
@@ -729,7 +797,7 @@ func (x *execution) schedule() {
 		x.steps = append(x.steps, Step{Thread: t.index, Operation: operation, Position: pos})
 		t.started = true
 		current = t.index
-		x.watch.since.Store(time.Now().UnixNano())
+		x.watch.step.Add(1)
 		x.watch.running.Store(int64(t.index) + 1)
 		ev, suspended := t.next()
 		x.watch.running.Store(0)
@@ -782,6 +850,14 @@ func (x *execution) staleReads() int {
 		return x.choices[n-1].stale
 	}
 	return 0
+}
+
+// used is the preemptions and stale reads the execution has made.
+func (x *execution) used() (preemptions, stale int) {
+	if n := len(x.choices); n > 0 {
+		return x.choices[n-1].preemptions, x.choices[n-1].stale
+	}
+	return 0, 0
 }
 
 // stop unwinds every thread still suspended at an atomic operation, one at
@@ -859,6 +935,7 @@ func (x *execution) recordAtomic(t *thread, c *object.AtomicCell, spec semir.Ato
 	info := eventInfo{operation: spec.Name, pos: pos}
 	if spec.Kind == semir.AtomicBuiltinFence {
 		x.record(t, semir.MemoryEvent{Access: semir.MemoryAccessFence, Atomic: true, Order: spec.Order}, info)
+		x.noteEvent(t, 'F', spec.Name, spec.Order, pos, 0, noName, noName)
 		x.fence(t, spec.Order)
 		return
 	}
@@ -879,18 +956,22 @@ func (x *execution) recordAtomic(t *thread, c *object.AtomicCell, spec semir.Ato
 		event := semir.MemoryEvent{Location: state.location, Access: semir.MemoryAccessRead, Atomic: true, Order: order}
 		readsFrom(&event, from)
 		x.record(t, event, info)
+		x.noteEvent(t, 'L', spec.Name, order, pos, value, x.storeName(state, from), noName)
 		x.read(t, state, from, order)
 		x.noteRead(t, c, state, value)
 	case spec.Kind == semir.AtomicBuiltinStore:
 		event := semir.MemoryEvent{Location: state.location, Access: semir.MemoryAccessWrite, Atomic: true, Order: spec.Order,
 			HasModification: true, Modification: uint32(latest)}
-		x.write(t, state, x.record(t, event, info), spec.Order, c.Load(), nil)
+		id := x.record(t, event, info)
+		x.noteEvent(t, 'S', spec.Name, spec.Order, pos, c.Load(), noName, x.storeName(state, latest))
+		x.write(t, state, id, spec.Order, c.Load(), nil)
 		x.noteWrite(t, c)
 	default: // the read-modify-writes and a successful compare-exchange
 		event := semir.MemoryEvent{Location: state.location, Access: semir.MemoryAccessReadWrite, Atomic: true, Order: spec.Order,
 			HasModification: true, Modification: uint32(latest)}
 		readsFrom(&event, latest)
 		id := x.record(t, event, info)
+		x.noteEvent(t, 'M', spec.Name, spec.Order, pos, value, x.storeName(state, latest), x.storeName(state, latest))
 		x.read(t, state, latest, spec.Order)
 		x.write(t, state, id, spec.Order, c.Load(), state.stores[latest].released)
 		x.noteWrite(t, c)
@@ -967,7 +1048,7 @@ func (x *execution) fence(t *thread, order semir.MemoryOrder) {
 func (x *execution) noteRead(t *thread, c *object.AtomicCell, state *cellState, value int64) {
 	mark, seen := t.reads[c]
 	repeated := seen && mark.value == value && mark.writes == len(state.stores)
-	t.reads[c] = readMark{value: value, writes: len(state.stores)}
+	t.reads[c] = readMark{value: value, writes: len(state.stores), sequence: t.sequence}
 	if !repeated {
 		t.repeats, t.spinning = 0, false
 		return
@@ -1003,6 +1084,7 @@ func (x *execution) recordPlain(t *thread, key any, write bool, pos token.Token)
 		access, operation = semir.MemoryAccessWrite, "write"
 	}
 	x.record(t, semir.MemoryEvent{Location: location, Access: access}, eventInfo{operation: operation, pos: pos})
+	x.noteEvent(t, 'P', operation, "", pos, 0, noName, noName)
 }
 
 // firstRace builds the execution's memory-model witness and reports its

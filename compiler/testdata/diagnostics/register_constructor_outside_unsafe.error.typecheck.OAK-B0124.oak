@@ -1,0 +1,6 @@
+poke: (addr: u64, value: u64): () {
+  reg := arm64.mmio_unsafe_rw_u64(addr)
+  arm64.mmio_write_rw_u64(reg, value)
+}
+
+main: (): i32 = i32(0)
