@@ -42,7 +42,7 @@ a reviewed edit to the golden rather than silently.
 | --- | --- | --- |
 | `two_phase_commit.oak` | `classic/distributed/TwoPhaseCommit/two_phase_commit.qnt` | `agreement`, the inductive strengthening of `consistency`, is decided by induction, its step at the bit level; `consistency`, which is not inductive, holds on all 288 reachable states of three participants; the all-committed observation is witnessed. |
 | `fairness.oak` | `language-features/weakFairness.qnt`, `strongFairness.qnt` | Weak fairness makes `eventually Done` hold and its absence refutes it; the kettle needs strong fairness on the sensor step. |
-| `ewd426.oak` | `classic/distributed/ewd426/ewd426.qnt` | Dijkstra's K-state token ring converges from every configuration (`Ring`, one step per node), and its invariants `token_exists` and `values_in_range` are decided by induction, their steps at the bit level over the refined data fields. `RingDemon` keeps Quint's exact fairness and pins the first-line reading's divergence from Quint's nondeterministic daemon. |
+| `ewd426.oak` | `classic/distributed/ewd426/ewd426.qnt` | Dijkstra's K-state token ring converges from every configuration (`Ring`, one step per node), and its invariants `token_exists` and `values_in_range` are decided by induction, their steps at the bit level. `RingDemon` keeps Quint's exact fairness and pins the first-line reading's divergence from Quint's nondeterministic daemon. |
 
 ## Adding an example
 
