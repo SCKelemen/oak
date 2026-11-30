@@ -124,7 +124,10 @@ ask: (): u32 = size_of[Ring]() + offset_of[Ring](tail) + size_of[Ring]() + align
 // record or sum under the symbol of its specialization; any other type is
 // recorded under a spelling over those names and travels as the type
 // expression the backends read, so that one type is one query however the
-// source writes it.
+// source writes it. Beside the name, the query keeps the type as the source
+// writes it, which is what a diagnostic prints
+// (docs/spec/15-diagnostics.md section 4): the application for an
+// instance, and the refinement's own name where the query is its base's.
 func TestLayoutQueriesNameEveryKindOfType(t *testing.T) {
 	input := `Box[A]: type = struct { a: A }
 Opt[T]: type = Some: T | None
@@ -144,20 +147,20 @@ ask: (): u32 = size_of[Opt[u8]]() + offset_of[Opt[u64]](payload) + size_of[[4]Op
 		}
 	}
 	want := []struct {
-		name, field, expression string
-		record                  bool
+		name, field, expression, spelling string
+		record                            bool
 	}{
-		{"Opt_u8", "", "", true},
-		{"Opt_u64", "payload", "", true},
-		{"[4]Opt_u8", "", "[4]Opt_u8", false},
-		{"[]Box_u8", "", "[]Box_u8", false},
-		{"[*]u8", "", "[*]u8", false},
-		{"Bool", "", "", false},
-		{"Atomic[u32]", "", "(Atomic[u32])", false},
-		{"[2]u16", "", "[2]u16", false},
+		{"Opt_u8", "", "", "Opt[u8]", true},
+		{"Opt_u64", "payload", "", "Opt[u64]", true},
+		{"[4]Opt_u8", "", "[4]Opt_u8", "[4]Opt[u8]", false},
+		{"[]Box_u8", "", "[]Box_u8", "[]Box[u8]", false},
+		{"[*]u8", "", "[*]u8", "[*]u8", false},
+		{"Bool", "", "", "Bool", false},
+		{"Atomic[u32]", "", "(Atomic[u32])", "Atomic[u32]", false},
+		{"[2]u16", "", "[2]u16", "[2]Slot", false},
 		// A string has no expression the backends read, and so no layout.
-		{"string", "", "", false},
-		{"[2][3]Box_Opt_u8", "", "[2][3]Box_Opt_u8", false},
+		{"string", "", "", "string", false},
+		{"[2][3]Box_Opt_u8", "", "[2][3]Box_Opt_u8", "[2][3]Box[Opt[u8]]", false},
 	}
 	if len(callees) != len(want) {
 		t.Fatalf("found %d rewritten layout calls, want %d", len(callees), len(want))
@@ -174,12 +177,20 @@ ask: (): u32 = size_of[Opt[u8]]() + offset_of[Opt[u64]](payload) + size_of[[4]Op
 		if query.TypeName != want[i].name || query.Field != want[i].field || query.Record != want[i].record || expression != want[i].expression {
 			t.Errorf("call %d: recorded %s[%s](%s) record=%v as %q, want %+v", i, query.Kind, query.TypeName, query.Field, query.Record, expression, want[i])
 		}
+		if query.Spelling != want[i].spelling {
+			t.Errorf("call %d: %s[%s](%s) is spelled %q for a diagnostic, want %q", i, query.Kind, query.TypeName, query.Field, query.Spelling, want[i].spelling)
+		}
 	}
 	// offset_of asks about a field: an array has none, and a tagged
-	// union's are tag and payload.
+	// union's are tag and payload. Each refusal names the type as the
+	// source wrote it.
+	const generics = "Opt[T]: type = Some: T | None\nBox[A]: type = struct { a: A }\nSlot: type = u16 where value < u16(4)\n"
 	for source, message := range map[string]string{
 		"ask: (): u32 = offset_of[[4]u8](x)\n":                                     "offset_of requires a record or tagged union, declared or an instance of a generic one, and [4]u8 is neither",
-		"Opt[T]: type = Some: T | None\nask: (): u32 = offset_of[Opt[u8]](Some)\n": "offset_of: tagged union Opt_u8 has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
+		"Opt[T]: type = Some: T | None\nask: (): u32 = offset_of[Opt[u8]](Some)\n": "offset_of: tagged union Opt[u8] has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
+		generics + "ask: (): u32 = offset_of[Box[Opt[u8]]](b)\n":                   "offset_of: Box[Opt[u8]] has no field b",
+		generics + "ask: (): u32 = offset_of[[4]Opt[u8]](x)\n":                     "offset_of requires a record or tagged union, declared or an instance of a generic one, and [4]Opt[u8] is neither",
+		generics + "ask: (): u32 = offset_of[Slot](x)\n":                           "offset_of requires a record or tagged union, declared or an instance of a generic one, and Slot is neither",
 	} {
 		refusing := setupTypeChecker(source)
 		refusing.CheckProgram(parseProgram(source))

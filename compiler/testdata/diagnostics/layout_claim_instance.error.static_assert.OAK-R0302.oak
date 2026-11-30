@@ -1,0 +1,6 @@
+Opt[T]: type = Some: T | None
+Box[T]: type = struct { v: T }
+static_assert(size_of[Opt[u8]]() == u32(9))
+static_assert(align_of[[4]Opt[Box[u8]]]() == u32(9))
+
+main: (): i32 = 0

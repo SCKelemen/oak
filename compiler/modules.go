@@ -1436,6 +1436,10 @@ func declarationsOf(file *packageFile) []ast.Statement {
 func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 	seen := map[string]string{}
 	for _, file := range pkg.Files {
+		// A parameter or a local of function type spelled like a builtin is
+		// what a call of the name means in its function, in any package
+		// (compiler/builtin_shadow.go).
+		shadowCallableBinders(file.Root)
 		for _, stmt := range file.Root.Statements {
 			name, kind, exported, opaque, renamable := declarationMember(stmt)
 			if name == "" {
@@ -1449,6 +1453,18 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 			pkg.Exports[name] = modules.Member{Name: name, Kind: kind, Exported: exported, Opaque: opaque}
 			if renamable && !pkg.IsRoot {
 				pkg.Renames[name] = modules.Mangle(pkg.Path, name)
+			}
+			if pkg.IsRoot {
+				// The root's members keep their names, except a function
+				// spelled like a builtin (compiler/builtin_shadow.go).
+				if internal := builtinShadowRename(stmt); internal != "" {
+					pkg.Renames[name] = internal
+				}
+			}
+			// A primitive type is in scope in every package, so no package
+			// declares a function of its name.
+			if refused := constructorNameDiagnostic(stmt); refused != nil {
+				l.diagnostics = append(l.diagnostics, refused)
 			}
 			if opaque {
 				internal := name

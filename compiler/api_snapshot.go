@@ -59,6 +59,11 @@ func snapshotDeclarations(packageName, version string, program *ast.Program, che
 }
 
 func snapshotDeclarationsWithModel(packageName, version string, program *ast.Program, fullProgram *ast.Program, checker *typechecker.TypeChecker, options Options, spell func(string) string) (packageapi.Snapshot, error) {
+	// A function declared under a builtin's name is compiled under an
+	// internal spelling (compiler/builtin_shadow.go); the snapshot names
+	// it as the package does.
+	written := spell
+	spell = func(text string) string { return ast.SourceSpelling(written(text)) }
 	layouts, err := resolvePublicStructLayoutsWithModel(program, fullProgram, checker, options)
 	if err != nil {
 		return packageapi.Snapshot{}, fmt.Errorf("public ABI projection failed: %w", err)

@@ -1,6 +1,9 @@
 package evaluator
 
 import (
+	"runtime"
+	"strings"
+
 	"github.com/SCKelemen/oak/object"
 )
 
@@ -211,6 +214,29 @@ func evalFloatInfix(operator string, left, right object.Object, env *object.Envi
 func negateSomeNaN(operand object.SomeNaN) object.Object {
 	f := operand.Carried()
 	return operand.Record().Some(&object.Float{Value: -f.Value, Bits: f.Bits, Format: f.Format})
+}
+
+// GuardSomeNaN runs eval, an evaluation that tracks NaNs under nans, and
+// turns the stop the representation of an operation's NaN forces on code
+// nobody classified — comparing one by identity, hashing one, asserting
+// one to be a Float without a check: each a runtime error that names
+// object.SomeNaN — into an observation and a failed evaluation, reported
+// by stopped. Any other panic continues: one that is not a runtime error,
+// whatever its text, and a runtime error about anything else.
+func GuardSomeNaN(nans *object.NaNs, eval func() object.Object) (outcome object.Object, stopped bool) {
+	defer func() {
+		raised := recover()
+		if raised == nil {
+			return
+		}
+		failure, isRuntime := raised.(runtime.Error)
+		if !isRuntime || !strings.Contains(failure.Error(), "object.SomeNaN") {
+			panic(raised)
+		}
+		nans.Observe()
+		outcome, stopped = &object.Error{Message: "the interpreter has no rule for an operation's NaN here: " + failure.Error()}, true
+	}()
+	return eval(), false
 }
 
 // ApplyTrackingNaNs is Apply in an evaluation that tracks the NaNs its

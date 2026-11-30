@@ -42,6 +42,10 @@ type LayoutQuery struct {
 	// (Option_u8), and any other type by its spelling over those names
 	// ([4]Option_u8).
 	TypeName string
+	// Spelling is the queried type as the source writes it, which is what
+	// a diagnostic prints: Option[u8] and [4]Option[u8], where TypeName has
+	// the symbol (SourceSpelling, docs/spec/15-diagnostics.md section 4).
+	Spelling string
 	Record   bool   // TypeName is a record or tagged union (an emitted struct)
 	Field    string // offset_of only
 	// Type is the queried type as an expression, for a type TypeName only
@@ -203,7 +207,7 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 	if queried == nil {
 		return nil, true
 	}
-	query := LayoutQuery{Kind: callee.Value}
+	query := LayoutQuery{Kind: callee.Value, Spelling: tc.SourceSpelling(queried)}
 	query.TypeName, query.Record = tc.layoutTypeName(queried)
 	switch queried.(type) {
 	case *PrimitiveType, *BoolType:
@@ -226,7 +230,7 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 		record, isRecord := queried.(*RecordType)
 		isUnion := query.Record && !isRecord
 		if !query.Record {
-			tc.addError(expr, "offset_of requires a record or tagged union, declared or an instance of a generic one, and %s is neither", query.TypeName)
+			tc.addError(expr, "offset_of requires a record or tagged union, declared or an instance of a generic one, and %s is neither", query.Spelling)
 			return nil, true
 		}
 		if len(expr.Arguments) != 1 {
@@ -240,11 +244,11 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 		}
 		if isUnion {
 			if fieldIdent.Value != "tag" && fieldIdent.Value != "payload" {
-				tc.addError(expr.Arguments[0], "offset_of: tagged union %s has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not %s", query.TypeName, fieldIdent.Value)
+				tc.addError(expr.Arguments[0], "offset_of: tagged union %s has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not %s", query.Spelling, fieldIdent.Value)
 				return nil, true
 			}
 		} else if _, exists := record.Fields[fieldIdent.Value]; !exists {
-			tc.addError(expr.Arguments[0], "offset_of: %s has no field %s", record.Name, fieldIdent.Value)
+			tc.addError(expr.Arguments[0], "offset_of: %s has no field %s", query.Spelling, fieldIdent.Value)
 			return nil, true
 		}
 		query.Field = fieldIdent.Value

@@ -96,6 +96,13 @@ func layoutZooQueries() []string {
 // a template is named by its instantiation.
 var recordedSpelling = strings.NewReplacer("Slot[u32]", "Slot_u32", "Pair[u8, u64]", "Pair_u8_u64", "Table[u16, 4]", "Table_u16_4")
 
+// recordedQuery is a query under the name it is recorded and answered by,
+// which is the name of the emitted type: `size_of[Slot_u32]()`. A
+// diagnostic prints the source's spelling instead (renderLayoutQuery).
+func recordedQuery(query typechecker.LayoutQuery) string {
+	return fmt.Sprintf("%s[%s](%s)", query.Kind, query.TypeName, query.Field)
+}
+
 // The layout model answers every query from semir's table and placement
 // policies, with no C compiler in sight: this is what `oak vet`, the
 // native and WebAssembly lanes and the interpreter read.
@@ -111,7 +118,7 @@ func TestLayoutModelAnswers(t *testing.T) {
 	}
 	got := map[string]uint32{}
 	for _, entry := range model.TypeChecker.AnsweredLayoutQueries() {
-		got[renderLayoutQuery(entry.Query)] = entry.Query.Value
+		got[recordedQuery(entry.Query)] = entry.Query.Value
 	}
 	for query, value := range layoutZooAnswers {
 		answer, answered := got[recordedSpelling.Replace(query)]
@@ -152,7 +159,7 @@ func TestLayoutModelMachineSizedPrimitives(t *testing.T) {
 			}
 			got := map[string]uint32{}
 			for _, entry := range model.TypeChecker.AnsweredLayoutQueries() {
-				got[renderLayoutQuery(entry.Query)] = entry.Query.Value
+				got[recordedQuery(entry.Query)] = entry.Query.Value
 			}
 			if fmt.Sprint(got) != fmt.Sprint(c.want) {
 				t.Fatalf("answers:\n got %v\nwant %v", got, c.want)
@@ -403,7 +410,7 @@ Named: type = struct { name: string, n: u8 }
 		"size_of[string]()":      "size_of[string]() has no value in Oak's layout model: the type string has no established placement",
 		"align_of[[4]string]()":  "align_of[[4]string]() has no value in Oak's layout model: the type [4]string has no established placement",
 		"size_of[Msg]()":         "size_of[Msg]() has no value in Oak's layout model: tagged union Msg has no layout: variant Text: the type string has no established placement",
-		"size_of[Opt[string]]()": "size_of[Opt_string]() has no value in Oak's layout model: tagged union Opt_string has no layout: variant Some: the type string has no established placement",
+		"size_of[Opt[string]]()": "size_of[Opt[string]]() has no value in Oak's layout model: tagged union Opt[string] has no layout: variant Some: the type string has no established placement",
 		"size_of[[2]Msg]()":      "size_of[[2]Msg]() has no value in Oak's layout model: tagged union Msg has no layout: variant Text: the type string has no established placement",
 		"size_of[[]Msg]()":       "",
 		"size_of[Named]()":       "size_of[Named]() has no value in Oak's layout model: record Named has no layout: field name: the type string has no established placement",
@@ -448,7 +455,7 @@ Named: type = struct { name: string, n: u8 }
 	for query, want := range map[string]string{
 		"offset_of[[4]u8](x)":      "offset_of requires a record or tagged union, declared or an instance of a generic one, and [4]u8 is neither",
 		"offset_of[Bool](x)":       "offset_of requires a record or tagged union, declared or an instance of a generic one, and Bool is neither",
-		"offset_of[Opt[u8]](Some)": "offset_of: tagged union Opt_u8 has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
+		"offset_of[Opt[u8]](Some)": "offset_of: tagged union Opt[u8] has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
 	} {
 		src := declarations + "main: (): i32 {\n  n: u32 = " + query + "\n  i32_bits_u32(n)\n}\n"
 		_, err := New().WithSource("field.oak", src).Check().Get()

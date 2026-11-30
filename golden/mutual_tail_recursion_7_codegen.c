@@ -1,6 +1,13 @@
 /* Generated C code from Oak */
 #include <stdint.h>
 #include <stddef.h>
+/* linkage (docs/spec/90-backend.md section 9a): what the program does not
+   export is internal to this file; -DOAK_ALL_SYMBOLS keeps every function a symbol */
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_PRIVATE
+#else
+#define OAK_PRIVATE static
+#endif
 #if !__STDC_HOSTED__ || defined(OAK_FREESTANDING)
 /* freestanding host boundary (docs/spec/90-backend.md section 2a): a weak
    hook the kernel or firmware may define; diagnostics reach it, then trap */
@@ -466,14 +473,18 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-/* forward declarations; OAK_INLINE marks private leaf helpers the C
-   compiler must inline at every optimization level (the external
-   definition is still emitted: C99 extern inline) */
+/* forward declarations; OAK_PRIVATE marks a function nothing outside this
+   file names, and OAK_INLINE a private leaf helper the C compiler must
+   inline at every optimization level */
 #ifndef OAK_INLINE
+#ifdef OAK_ALL_SYMBOLS
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#else
+#define OAK_INLINE static inline __attribute__((always_inline))
 #endif
-i32 oak_ping( i32 n );
-i32 oak_pong( i32 n );
+#endif
+OAK_PRIVATE i32 oak_ping( i32 n );
+OAK_PRIVATE i32 oak_pong( i32 n );
 
 /* trampoline for mutual tail recursion: ping, pong */
 typedef enum {
@@ -506,11 +517,11 @@ static i32 oak_tramp_ping_pong( oak_tramp_ping_pong_state __oak_state, i32 n ) {
   }
 }
 
-i32 oak_ping( i32 n ) {
+OAK_PRIVATE i32 oak_ping( i32 n ) {
   return oak_tramp_ping_pong( oak_tramp_ping_pong_ping, n );
 }
 
-i32 oak_pong( i32 n ) {
+OAK_PRIVATE i32 oak_pong( i32 n ) {
   return oak_tramp_ping_pong( oak_tramp_ping_pong_pong, n );
 }
 

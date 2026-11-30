@@ -17,7 +17,10 @@ cp "$root/prove/solver/hosted/main.oak" "$work/source/main.oak"
 "$OAK" build --emit-c -o "$work/solver.c" "$work/source"
 # Keep the framed entry points reachable from the WASI command.
 # LTO drops the host-only proof shell and its POSIX dependencies.
-"${ZIG:-zig}" cc -target wasm32-wasi -O2 -flto -DOAK_PORTABLE_INTRINSICS \
+# main.c calls the entry points by name, and they are private functions of
+# the package: -DOAK_ALL_SYMBOLS keeps every function a symbol of the object
+# (docs/spec/90-backend.md section 9a).
+"${ZIG:-zig}" cc -target wasm32-wasi -O2 -flto -DOAK_PORTABLE_INTRINSICS -DOAK_ALL_SYMBOLS \
   -Dmain=oak_solver_host_main -Dread=oak_solver_read -Dpread=oak_solver_pread -c "$work/solver.c" -o "$work/solver.o"
 "${ZIG:-zig}" cc -target wasm32-wasi -O2 -flto -s \
   "$root/tools/solver-wasi/main.c" "$work/solver.o" -o "$work/solver.wasm"

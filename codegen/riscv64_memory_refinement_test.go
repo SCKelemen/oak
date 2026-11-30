@@ -60,7 +60,7 @@ _Static_assert(__atomic_always_lock_free(sizeof(u64), 0), "u64 atomics must be l
 		"--target=riscv64-unknown-none-elf", "-march=rv64gc",
 		"-std=c11", "-O2", "-ffreestanding",
 		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-parentheses-equality",
-		"-S", cPath, "-o", sPath)
+		keepPrivateSymbols, "-S", cPath, "-o", sPath)
 	if compiler[0] != "clang" && strings.HasSuffix(compiler[0], "zig") {
 		// zig spells the target its own way.
 		for i, a := range args {
