@@ -68,9 +68,9 @@ func TestScalarRefinementReinterpretationRejected(t *testing.T) {
 		{"array field", slot + "Rec: type = struct { ps: [2]Slot }\nmain: (): i32 {\n  recs: [1]Rec = [1]Rec{ Rec { ps: [2]Slot{ Slot(1), Slot(2) } } }\n  true ? {\n    sp: [*]Rec = span(&recs)\n    s: [*]u16 = span_as[u16](sp)\n    s[1] = 999\n  }\n  0\n}",
 			"span_as[u16]: field ps of Rec holds the refinement Slot", 7, 30},
 		{"record template at a refinement", slot + "Pair[T]: type = struct { a: T, b: T }\nmain: (): i32 {\n  recs: [1]Pair[Slot]\n  true ? {\n    sp: [*]Pair[Slot] = span(&recs)\n    s: [*]u16 = span_as[u16](sp)\n    s[0] = 999\n  }\n  0\n}",
-			"span_as[u16]: field a of Pair_Slot holds the refinement Slot", 7, 30},
+			"span_as[u16]: field a of Pair[Slot] holds the refinement Slot", 7, 30},
 		{"template application", "IrqId[N: u32]: type = u16 where value < N\nRec: type = struct { p: IrqId[4], q: IrqId[4] }\nmain: (): i32 {\n  recs: [1]Rec = [1]Rec{ Rec { p: 1, q: 2 } }\n  true ? {\n    sp: [*]Rec = span(&recs)\n    s: [*]u16 = span_as[u16](sp)\n    s[0] = 999\n  }\n  0\n}",
-			"span_as[u16]: field p of Rec holds the refinement IrqId_4", 7, 30},
+			"span_as[u16]: field p of Rec holds the refinement IrqId[4]", 7, 30},
 		// A refined target would read storage as a refinement.
 		{"view to a refined target", slot + table + plain + "main: (): i32 {\n" + raws + "  flat: []Slot = view_as[Slot](view(&raws))\n  i32(get(flat[0]))\n}",
 			"view_as[Slot]: the target is a fixed-width integer or floating-point type, not the refinement Slot", 7, 26},
@@ -203,19 +203,19 @@ func TestScalarRefinementZeroValueRejected(t *testing.T) {
 		{"array of generic sums", pos + opt + "main: (): i32 {\n  os: [3]Opt[Pos]\n  0\n}",
 			"variable os: the zero value of [3]Opt[Pos][]::Some is outside the refinement Pos", 4, 3},
 		{"record template", pos + box + "main: (): i32 {\n  b: Box[Pos]\n  0\n}",
-			"variable b: the zero value of Box_Pos.v is outside the refinement Pos", 4, 3},
+			"variable b: the zero value of Box[Pos].v is outside the refinement Pos", 4, 3},
 		{"record template of two", pos + "Pair[A, B]: type = struct { a: A, b: B }\nmain: (): i32 {\n  p: Pair[u32, Pos]\n  0\n}",
-			"variable p: the zero value of Pair_u32_Pos.b is outside the refinement Pos", 4, 3},
+			"variable p: the zero value of Pair[u32, Pos].b is outside the refinement Pos", 4, 3},
 		{"record template holding a generic sum", pos + opt + "Holder[T]: type = struct { o: Opt[T], n: u32 }\nmain: (): i32 {\n  h: Holder[Pos]\n  0\n}",
-			"variable h: the zero value of Holder_Pos.o::Some is outside the refinement Pos", 5, 3},
+			"variable h: the zero value of Holder[Pos].o::Some is outside the refinement Pos", 5, 3},
 		{"record template of a generic sum", pos + opt + box + "main: (): i32 {\n  b: Box[Opt[Pos]]\n  0\n}",
-			"variable b: the zero value of Box_Opt_Pos.v::Some is outside the refinement Pos", 5, 3},
+			"variable b: the zero value of Box[Opt[Pos]].v::Some is outside the refinement Pos", 5, 3},
 		{"generic sum of a record template", pos + opt + box + "main: (): i32 {\n  o: Opt[Box[Pos]]\n  0\n}",
-			"variable o: the zero value of Opt[Box_Pos]::Some.v is outside the refinement Pos", 5, 3},
+			"variable o: the zero value of Opt[Box[Pos]]::Some.v is outside the refinement Pos", 5, 3},
 		{"generic sum over a record template", pos + box + "Wrap[T]: type = W: Box[T] | E\nmain: (): i32 {\n  w: Wrap[Pos]\n  0\n}",
 			"variable w: the zero value of Wrap[Pos]::W.v is outside the refinement Pos", 5, 3},
 		{"const template", pos + "Ring[T, N: u32]: type = struct { items: [N]T, n: u32 }\nmain: (): i32 {\n  r: Ring[Pos, 4]\n  0\n}",
-			"variable r: the zero value of Ring_Pos_4.items[] is outside the refinement Pos", 4, 3},
+			"variable r: the zero value of Ring[Pos, 4].items[] is outside the refinement Pos", 4, 3},
 		{"generic function body", pos + opt + "make[T]: (): Opt[T] {\n  o: Opt[T]\n  o\n}\nmain: (): i32 {\n  o: Opt[Pos] = make[Pos]()\n  0\n}",
 			"variable o: the zero value of Opt[Pos]::Some is outside the refinement Pos", 4, 3},
 		{"standard Optional", "import(std)\n" + pos + "main: (): i32 {\n  o: Optional[Pos]\n  0\n}",
@@ -225,7 +225,7 @@ func TestScalarRefinementZeroValueRejected(t *testing.T) {
 
 		// A refinement's own instances and shapes without a declared name.
 		{"template application in a sum", "Id[N: u32]: type = u16 where value >= N\nW: type = X: Id[1] | Y\nmain: (): i32 {\n  w: W\n  0\n}",
-			"variable w: the zero value of W::X is outside the refinement Id_1", 4, 3},
+			"variable w: the zero value of W::X is outside the refinement Id[1]", 4, 3},
 		{"anonymous record", pos + "main: (): i32 {\n  r: { p: Pos, q: u32 }\n  0\n}",
 			"is outside the refinement Pos", 3, 3},
 		// The checker does not evaluate 128-bit predicates: the zero value
@@ -351,7 +351,7 @@ func TestScalarRefinementAtomicCellRejected(t *testing.T) {
 		{"span of cells", slot + "bump: (cells: [*]Atomic[Slot]): () {\n  atomic_store_relaxed(cells[0], Slot(1))\n}\nmain: (): i32 = 0",
 			"Atomic[Slot]: an atomic cell holds a fixed-width integer, not the refinement Slot", 2, 25},
 		{"template application", "IrqId[N: u32]: type = u16 where value < N\nmain: (): i32 {\n  cell: Atomic[IrqId[4]]\n  0\n}",
-			"Atomic[IrqId_4]: an atomic cell holds a fixed-width integer, not the refinement IrqId_4", 3, 23},
+			"Atomic[IrqId[4]]: an atomic cell holds a fixed-width integer, not the refinement IrqId[4]", 3, 23},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			expectRefinementRejected(t, tc.source, typechecker.CodeRefinementStorage, tc.message, tc.line, tc.column)

@@ -117,11 +117,11 @@ func TestGenericEffectClausesSurviveSpecialization(t *testing.T) {
 		{"declared", `
 grow[T]: (x: T): T effects { Memory.Allocate } = x
 hot: (x: u32): u32 forbids { Memory.Allocate } = grow(x)
-main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot -> grow_u32"},
+main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot -> grow[u32]"},
 		{"forbidden", `
 grow[T]: (x: T): T effects { Memory.Allocate } = x
 hot[T]: (x: T): T forbids { Memory.Allocate } = grow(x)
-main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot_u32 -> grow_u32"},
+main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot[u32] -> grow[u32]"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			msg := effectError(t, "generic_"+test.name, test.source, CodeEffectForbidden)

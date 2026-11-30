@@ -503,6 +503,7 @@ import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
 import Oak.CNFTermBits
+import Oak.CNFShift
 import Oak.CNFNodes
 import Oak.CNFTable
 import Oak.CNFObligation
