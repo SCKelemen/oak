@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -105,5 +107,51 @@ func TestE2EVerifiedProfileRefusesCBodies(t *testing.T) {
 	_, err := New().WithSource("verified.oak", source).WithTarget(target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv64}).WithVerifiedProfile().EmitExecutable().Get()
 	if err == nil || !strings.Contains(err.Error(), "left to the C backend: ") || !strings.Contains(err.Error(), "scale") {
 		t.Fatalf("a C body linked under the verified profile, or the reason is missing: %v", err)
+	}
+}
+
+// cli-dx 2 / optimizer F6 / native-arm64 F3: tampering with .verdict files in
+// the user's proof cache (flipping `"kind":0` trusted to `"kind":1` proven)
+// must never turn a refused --verified build into an admitted executable.
+func TestE2EVerifiedProfileIgnoresTamperedVerdictCache(t *testing.T) {
+	verdictCacheEnvironment(t)
+	cacheRoot := t.TempDir()
+	t.Setenv("OAKCACHE", cacheRoot)
+	tgt := target.Target{OS: target.OSFreestanding, Arch: target.ArchArm64}
+
+	// First run a plain native build so the verdict cache is populated with
+	// the `trusted` verdict for `held`.
+	if _, err := New().WithSource("verified.oak", verifiedProfileHeldProgram).WithTarget(tgt).EmitExecutable().Get(); err != nil {
+		t.Fatalf("plain native build failed: %v", err)
+	}
+	verdictDir := filepath.Join(cacheRoot, "proof", "verdict")
+	entries, err := filepath.Glob(filepath.Join(verdictDir, "*.verdict"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("expected plain native build to populate verdict cache in %s", verdictDir)
+	}
+	flipped := 0
+	for _, path := range entries {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"kind":0`) {
+			mutated := strings.ReplaceAll(string(raw), `"kind":0`, `"kind":1`)
+			if err := os.WriteFile(path, []byte(mutated), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			flipped++
+		}
+	}
+	if flipped == 0 {
+		t.Fatalf("expected at least one trusted (kind:0) verdict entry in %s", verdictDir)
+	}
+
+	// Now --verified must still refuse held, ignoring the tampered verdict file.
+	if _, err := New().WithSource("verified.oak", verifiedProfileHeldProgram).WithTarget(tgt).WithVerifiedProfile().EmitExecutable().Get(); err == nil || !strings.Contains(err.Error(), "held") {
+		t.Fatalf("verified profile must ignore tampered verdict cache files and refuse held, got: %v", err)
 	}
 }

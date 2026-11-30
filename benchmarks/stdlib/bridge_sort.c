@@ -6,7 +6,7 @@
 #include "runner.h"
 
 static size_t sort_count;
-static uint32_t *sort_random, *sort_sorted, *sort_reversed, *sort_work;
+static uint32_t *sort_random, *sort_sorted, *sort_reversed, *sort_work, *sort_linear;
 
 static int compare_u32(const void *a, const void *b) {
   uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -19,6 +19,8 @@ static void sort_setup(double scale) {
   sort_sorted = bench_alloc(sort_count * sizeof *sort_sorted);
   sort_reversed = bench_alloc(sort_count * sizeof *sort_reversed);
   sort_work = bench_alloc(sort_count * sizeof *sort_work);
+  sort_linear = bench_alloc(sort_count * sizeof *sort_linear);
+  for (size_t i = 0; i < sort_count; ++i) sort_linear[i] = (uint32_t)i;
   bench_fill_u32(sort_random, sort_count, 1);
   memcpy(sort_sorted, sort_random, sort_count * sizeof *sort_sorted);
   qsort(sort_sorted, sort_count, sizeof *sort_sorted, compare_u32);
@@ -101,9 +103,30 @@ static uint64_t run_equal_range(int backend) {
   return hash;
 }
 
+static uint64_t run_dedup(int backend, int grouped) {
+  memcpy(sort_work, sort_linear, sort_count * sizeof *sort_work);
+  size_t kept = 0;
+  if (backend == 0) {
+    oak_span_u32 span = {sort_work, (u32)sort_count};
+    kept = grouped ? oak_bench_dedup_groups(span) : oak_bench_dedup(span);
+  } else {
+    unsigned shift = grouped ? 3 : 0;
+    for (size_t i = 0; i < sort_count; ++i) {
+      if (i == 0 || (sort_work[i] >> shift) != (sort_work[i - 1] >> shift)) {
+        if (kept != i) sort_work[kept] = sort_work[i];
+        ++kept;
+      }
+    }
+  }
+  return bench_fnv_u32(sort_work, kept);
+}
+
+static uint64_t run_dedup_unique(int backend) { return run_dedup(backend, 0); }
+static uint64_t run_dedup_groups(int backend) { return run_dedup(backend, 1); }
+
 static void teardown(void) {
-  free(sort_random); free(sort_sorted); free(sort_reversed); free(sort_work);
-  sort_random = sort_sorted = sort_reversed = sort_work = NULL;
+  free(sort_random); free(sort_sorted); free(sort_reversed); free(sort_work); free(sort_linear);
+  sort_random = sort_sorted = sort_reversed = sort_work = sort_linear = NULL;
 }
 
 BenchWorkload bench_workloads[] = {
@@ -111,6 +134,8 @@ BenchWorkload bench_workloads[] = {
   { "sort/sorted", { "oak", "c_qsort" }, 2, setup_all, run_sorted, teardown, 0, 0 },
   { "sort/reversed", { "oak", "c_qsort" }, 2, setup_all, run_reversed, teardown, 0, 0 },
   { "sort/lower_bound_by", { "oak", "c_lower_bound" }, 2, setup_all, run_lower_bound, teardown, 0, 0 },
+  { "sort/dedup_unique", { "oak", "c" }, 2, setup_all, run_dedup_unique, teardown, 0, 0 },
+  { "sort/dedup_groups", { "oak", "c" }, 2, setup_all, run_dedup_groups, teardown, 0, 0 },
   { "sort/equal_range_by", { "oak", "c_equal_range" }, 2, setup_all, run_equal_range, teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

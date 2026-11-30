@@ -26,4 +26,9 @@ pub bench_equal_range_by: (items: []u32, key: u64): u64 {
   (u64(bounds.start) << u64(32)) | u64(bounds.end)
 }
 
+pub bench_dedup: (items: [*]u32): u32 = sort.sort_dedup(items)
+
+same_group_of_eight: (a: u32, b: u32): Bool = (a >> u32(3)) == (b >> u32(3))
+pub bench_dedup_groups: (items: [*]u32): u32 = sort.sort_dedup_by(items, same_group_of_eight)
+
 main: (): i32 = 0

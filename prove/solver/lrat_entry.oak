@@ -4,35 +4,31 @@
 lrat_main: (): i32 {
   status: u32 = LRAT_CAPACITY
   out: [3]u32 = [3]u32{7, 0, 0}
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  chunk_raw != c.null() ? {
-    header_bytes: [32]u8
-    h: [8]u32
-    header_ok: Bool = read_fully(chunk_raw, span(&header_bytes), u32(32))
-    header_ok ? {
-      words_of(view(&header_bytes), span(&h), LRAT_HEADER_WORDS)
-      h[u32(0)] == LRAT_MAGIC ? {
-      lrat_header_fits(view(&h)) ? {
-        body_words: u32 = h[u32(3)] + h[u32(4)]
-        total: u32 = LRAT_HEADER_WORDS + body_words
-        // The header guard bounds total * 4, and total is at least eight.
-        words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-        unsafe {
-          words_raw != c.null() ? {
-            words: Buffer[u32] = c.own[u32](words_raw, total)
-            lrat_fill(span(&words), view(&h), LRAT_HEADER_WORDS)
-            read_final_words(chunk_raw, span(&words), LRAT_HEADER_WORDS) ? {
-              status = lrat_check_allocated(view(&words), span(&out))
-            } | { status = LRAT_MALFORMED }
-            released_words: c.Ptr = c.disown(words)
-          } | { }
-          free(words_raw)
-        }
-      } | { }
-      } | { status = LRAT_MALFORMED }
+  header_bytes: [32]u8
+  h: [8]u32
+  header_ok: Bool = read_fully(span(&header_bytes))
+  header_ok ? {
+    words_of(view(&header_bytes), span(&h), LRAT_HEADER_WORDS)
+    h[u32(0)] == LRAT_MAGIC ? {
+    lrat_header_fits(view(&h)) ? {
+      body_words: u32 = h[u32(3)] + h[u32(4)]
+      total: u32 = LRAT_HEADER_WORDS + body_words
+      // The header guard bounds total * 4, and total is at least eight.
+      words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
+      unsafe {
+        words_raw != c.null() ? {
+          words: Buffer[u32] = c.own[u32](words_raw, total)
+          lrat_fill(span(&words), view(&h), LRAT_HEADER_WORDS)
+          read_final_words(span(&words), LRAT_HEADER_WORDS) ? {
+            status = lrat_check_allocated(view(&words), span(&out))
+          } | { status = LRAT_MALFORMED }
+          released_words: c.Ptr = c.disown(words)
+        } | { }
+        free(words_raw)
+      }
+    } | { }
     } | { status = LRAT_MALFORMED }
-    free(chunk_raw)
-  } | { }
+  } | { status = LRAT_MALFORMED }
   write_byte(u8(108))
   write_byte(u8(114))
   write_byte(u8(97))

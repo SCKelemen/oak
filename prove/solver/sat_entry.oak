@@ -3,20 +3,16 @@
 // 7 the conflict budget), solves it, and writes the certificate lines as
 // they are learned, then the verdict line and, when satisfiable, the model.
 sat_main: (): i32 {
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  chunk_raw == c.null() ? { sat_report_unknown(SAT_EXCEEDED_STORE, u32(0)) } | {
-    header_bytes: [32]u8
-    h: [8]u32
-    read_fully(chunk_raw, span(&header_bytes), u32(32)) ? {
-      words_of(view(&header_bytes), span(&h), LRAT_HEADER_WORDS)
-      sat_read_formula(chunk_raw, view(&h))
-    } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
-    free(chunk_raw)
-  }
+  header_bytes: [32]u8
+  h: [8]u32
+  read_fully(span(&header_bytes)) ? {
+    words_of(view(&header_bytes), span(&h), LRAT_HEADER_WORDS)
+    sat_read_formula(view(&h))
+  } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
   0
 }
 
-sat_read_formula: (chunk_raw: c.Ptr, h: []u32): () {
+sat_read_formula: (h: []u32): () {
   n: u32 = h[u32(3)]
   h[u32(0)] == LRAT_MAGIC && h[u32(4)] == u32(0) && h[u32(2)] <= n ? {
     // Leave room for the header and the extra slot in each arena capacity.
@@ -30,7 +26,7 @@ sat_read_formula: (chunk_raw: c.Ptr, h: []u32): () {
         unsafe {
           words: Buffer[u32] = c.own[u32](raw, total)
           lrat_fill(span(&words), h, LRAT_HEADER_WORDS)
-          read_final_words(chunk_raw, span(&words), LRAT_HEADER_WORDS) ? {
+          read_final_words(span(&words), LRAT_HEADER_WORDS) ? {
             sat_run_formula(view(&words))
           } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
           free(c.disown(words))
