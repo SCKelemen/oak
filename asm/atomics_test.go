@@ -40,7 +40,19 @@ func TestVerifyAtomicsReadModifyWrite(t *testing.T) {
 	decl := "bump_cell: (v: [*]Atomic[u32], i: u32, x: u32) -> u32"
 	head := "  bind x0, w1 = v\n  bind w2 = i\n  bind w3 = x\n  clobber x8, x9, x10\n  cmp w2, w1\n  b.hs trap\n  add x8, x0, w2, uxtw #2\n"
 	tail := "\ntrap:\n  brk #1"
-	fetchAddLoop := head + "retry:\n  ldxr w0, [x8]\n  add w9, w0, w3\n  stxr w10, w9, [x8]\n  cbnz w10, retry\n  ret" + tail
+	// The acquire-release loop takes the acquire load and the release store
+	// (docs/spec/65-machine-memory.md section 7a). The plain exclusive pair
+	// this case used before is the relaxed loop's form: against an
+	// acquire-release operation it is too weak, a mismatch (below, and
+	// asm/ordering_test.go).
+	fetchAddLoop := head + "retry:\n  ldaxr w0, [x8]\n  add w9, w0, w3\n  stlxr w10, w9, [x8]\n  cbnz w10, retry\n  ret" + tail
+	plainLoop := head + "retry:\n  ldxr w0, [x8]\n  add w9, w0, w3\n  stxr w10, w9, [x8]\n  cbnz w10, retry\n  ret" + tail
+	if relaxed := verifyCase(t, decl, "atomic_fetch_add_relaxed(v[i], x)", plainLoop); relaxed.Kind != VerdictProven || !strings.Contains(relaxed.Message, "the span memory it writes (v)") {
+		t.Errorf("the plain exclusive loop must be proven against the relaxed fetch-add, got %s: %s", relaxed.Kind, relaxed.Message)
+	}
+	if weak := verifyCase(t, decl, "atomic_fetch_add_acq_rel(v[i], x)", plainLoop); weak.Kind != VerdictMismatch {
+		t.Errorf("the plain exclusive loop must be too weak for an acquire-release fetch-add, got %s: %s", weak.Kind, weak.Message)
+	}
 	fetchAddLSE := head + "  ldaddal w3, w0, [x8]\n  ret" + tail
 	exchangeLSE := head + "  swpal w3, w0, [x8]\n  ret" + tail
 	for name, c := range map[string][2]string{

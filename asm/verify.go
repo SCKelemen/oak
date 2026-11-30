@@ -1980,6 +1980,9 @@ type symbolicState struct {
 	// effects the path has performed, oldest first (asm/system_effects.go).
 	trapped   *term
 	sysEvents []*sysEvent
+	// orderLog: the path's accesses of span cells, in order, each with the
+	// strength of its instruction (asm/ordering.go).
+	orderLog []orderAccess
 }
 
 type frameSlot struct {
@@ -2596,6 +2599,9 @@ func executeBodyChunkJoiningWithMode(fn *Function, sig *ast.FunctionStatement, c
 	}
 	exec := &pathExecutor{items: fn.Items, labels: labels, resultClass: resultClass, spans: spans, declared: declared, concrete: concrete != nil, env: concrete, records: composites, arch: fn.Arch, globals: fn.Globals, fn: fn, notes: state.notes, recordSpans: recordSpans, abstractAllPureCalls: abstractAllPure}
 	exec.resultReg = Register{Class: resultClass, Num: chunk}
+	// The loads are recorded for a body with system instructions: their
+	// place among the events is compared (asm/system_effects.go).
+	exec.spanReader.record = concrete == nil && hasSystemEffects(fn, nil)
 	exec.resultHalf = half
 	exec.floatResult = floatResult
 	exec.resultChunk = chunk
@@ -2832,6 +2838,19 @@ type pathExecutor struct {
 	sysSeen, controlSeen bool
 	sysEnds              int
 	sysTrace             []*sysEvent
+	// cellRead: a package cell was loaded (its place among the events is
+	// not recorded, so a body with events that reads one is trusted).
+	cellRead bool
+	// Ordering and fences (asm/ordering.go): the instruction whose form
+	// the span access being executed takes, what the body's accesses
+	// provide span by span, the fences its callees' summaries passed over
+	// by call site, and the Oak lowering the verdict was decided against.
+	accessMnemonic string
+	orderMerged    bool
+	orderSupplies  map[string]*orderSupply
+	fenceSites     map[int]string
+	fenceConflict  bool
+	oakSide        *oakLowering
 }
 
 // compositeArg is a record or union parameter: its scalar leaves and size
@@ -3048,7 +3067,7 @@ func (s *symbolicState) clone() *symbolicState {
 			termBounds[t] = bound
 		}
 	}
-	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path, trapped: s.trapped, sysEvents: s.sysEvents[:len(s.sysEvents):len(s.sysEvents)]}
+	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path, trapped: s.trapped, sysEvents: s.sysEvents[:len(s.sysEvents):len(s.sysEvents)], orderLog: s.orderLog[:len(s.orderLog):len(s.orderLog)]}
 }
 
 // pathNode is one fork on a path: the condition (1 bit) the path took
@@ -3965,7 +3984,7 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			// the equivalence: it drops from the fork it came from, and
 			// the condition that reached it leaves the input domain
 			// (pathEffects.trap).
-			x.ends = append(x.ends, pathEnd{result: trapPath, cond: state.pathCondition(), path: state.path})
+			x.ends = append(x.ends, pathEnd{result: trapPath, cond: state.pathCondition(), path: state.path, order: state.orderLog, ordered: true})
 			return nil, nil, "", true
 		case "bl":
 			x.callAt = pc
@@ -4231,12 +4250,17 @@ type pathEnd struct {
 	effects *pathEffects
 	cond    *term
 	path    *pathNode
+	// order: the path's accesses of span cells when it ended (ordered set):
+	// a return, an exception return, or a trap reached at its own block. A
+	// guard's trapping side is no end of its own (the path goes on).
+	order   []orderAccess
+	ordered bool
 }
 
 // end records a path that returned result from state.
 func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffects, string, bool) {
 	x.noteSystemTrace(state)
-	x.ends = append(x.ends, pathEnd{result: result, effects: state.effects(), path: state.path})
+	x.ends = append(x.ends, pathEnd{result: result, effects: state.effects(), path: state.path, order: state.orderLog, ordered: true})
 	return nil, nil, "", true
 }
 
@@ -4244,7 +4268,7 @@ func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffe
 // through memory: the first is the path's result, the rest ride along.
 func (x *pathExecutor) endWords(words []*term, state *symbolicState) (*term, *pathEffects, string, bool) {
 	x.noteSystemTrace(state)
-	x.ends = append(x.ends, pathEnd{result: words[0], more: words[1:], effects: state.effects(), path: state.path})
+	x.ends = append(x.ends, pathEnd{result: words[0], more: words[1:], effects: state.effects(), path: state.path, order: state.orderLog, ordered: true})
 	return nil, nil, "", true
 }
 
@@ -4581,6 +4605,9 @@ func (x *pathExecutor) mergeTwo(cond *term, a, b *symbolicState) (*symbolicState
 	}
 	out.globals = x.mergeCells(cond, a.globals, b.globals)
 	out.writes = mergeWrites(cond, a.writes, b.writes)
+	// A merged path's accesses are no longer one path's: the ordering is
+	// then decided by span alone (asm/ordering.go).
+	x.orderMerged = true
 	// No system effect follows a fork (pathExecutor.noteControl), so the
 	// merged path's trap condition is kept only for completeness.
 	switch {
@@ -4761,6 +4788,9 @@ func (x *pathExecutor) loadPair(instr Instruction, state *symbolicState) (string
 }
 
 func (x *pathExecutor) load(instr Instruction, state *symbolicState) (string, bool) {
+	// The instruction whose ordering form the span read takes (asm/ordering.go).
+	x.accessMnemonic = instr.Mnemonic
+	defer func() { x.accessMnemonic = "" }()
 	dest, isReg := instr.Operands[0].(Register)
 	if !isReg || dest.Class == ClassV {
 		return "a vector-register load", false
@@ -4774,6 +4804,7 @@ func (x *pathExecutor) load(instr Instruction, state *symbolicState) (string, bo
 		return "a load through a register that is not a span base", false
 	}
 	if name, isGlobal := globalAddrOf(base); isGlobal {
+		x.cellRead = true
 		// The global's cell: its value on entry, a parameter of the proof
 		// (a store to it leaves the body trusted, so the value never
 		// changes along a verified path).
@@ -5883,6 +5914,20 @@ type oakLowering struct {
 	// (reached through a call, in a conditional or a loop, in a value):
 	// the event list is then not the body's whole.
 	sysSkipped bool
+	// Ordering and fences (asm/ordering.go): the fences passed over, each
+	// with the outermost inlined call it was reached through (fenceCall
+	// numbers those calls; 0 outside any), and what the atomic operations
+	// ask of each span's cells.
+	passedFences []passedFence
+	fenceCall    int
+	fenceCalls   int
+	fenceCallee  string
+	orderDemands map[string]*orderDemand
+	// orderLog: the atomic operations' accesses in evaluation order, each
+	// with the order it asks and the condition under which it runs;
+	// lastRead is the latest read through a span's write log.
+	orderLog []orderAccess
+	lastRead spanRead
 }
 
 // oakLocal is a typed local of a statement body: its current symbolic
@@ -9609,6 +9654,9 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 		// are named by this call's line, as the machine side names them
 		// by the `bl`'s line when it summarizes the same callee.
 		lo.externSite, lo.externSeq = call.Token.Line, 0
+		// A fence met inside is this call's (asm/ordering.go).
+		lo.fenceCalls++
+		lo.fenceCall, lo.fenceCallee = lo.fenceCalls, name
 	}
 	bound := map[string]*oakLocal{}
 	calleeFloats := map[string]int{}
@@ -9839,6 +9887,9 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 			}
 		}
 		delete(lo.inlining, name)
+		if len(lo.inlining) == 0 {
+			lo.fenceCall, lo.fenceCallee = 0, ""
+		}
 		lo.locals = saved
 	}, "", true
 }
@@ -11497,6 +11548,13 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 	var verdict Verdict
 	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
 	verdict.Rules = rules
+	if verdict.Kind == VerdictProven && !verdict.orderingDecided && fn != nil && reachesOrdering(oakBody, fn.Callees) {
+		// A body that reaches an atomic fence or an ordered atomic access
+		// is proven only once its barriers and the strength of its
+		// accesses were decided (verifyOrdering).
+		verdict = Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
+			Message: fmt.Sprintf("asm unit %s: not verified (atomic fences or ordered atomic accesses on a path that does not decide them) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
+	}
 	if verdict.Kind == VerdictProven && len(verdict.SystemEffects) == 0 && hasSystemEffects(fn, oakBody) {
 		// A body with system instructions is proven only through the
 		// event model (verifySystemEffects, which names the events): a
@@ -11573,7 +11631,7 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 			return first
 		}
 		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)"},
+			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", orderingDecided: first.orderingDecided && second.orderingDecided},
 			first.Callees, second.Callees,
 		)
 	}
@@ -11764,6 +11822,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (every path traps) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
 	lowering := prepareLowering(fn, sig, nil)
+	exec.oakSide = lowering // what the ordering and the fences are decided against
 	lowering.expandCallApplications = expandCalls || len(exec.appliedCallees) == 0
 	lowering.allowedApplications = exec.appliedCallees
 	lowering.abstractAllPureCalls = exec.abstractAllPureCalls

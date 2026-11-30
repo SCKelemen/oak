@@ -127,7 +127,22 @@ type spanReader struct {
 	recentIndexes [8]*term
 	nextIndex     int
 	predicates    map[storePredicateKey]*term
+	// record keeps every read made through the reader, in order (loads):
+	// the system-effect comparison places them among the events
+	// (asm/system_effects.go). Past loadRecordLimit the record overflows
+	// and decides nothing.
+	record   bool
+	loads    []spanLoad
+	overflow bool
 }
+
+// spanLoad is one read of a span's memory: the index and the entry
+// element the read falls through to, which names the span and the cell.
+type spanLoad struct {
+	index, base *term
+}
+
+const loadRecordLimit = 1 << 14
 
 const maxRetainedSpanEntries = 32 * 1024
 
@@ -177,6 +192,13 @@ func memoryAt(log []*spanWrite, index, base *term) *term {
 // against a constant write index folds, so straight-line code at literal
 // indices costs no conditional.
 func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
+	if reader.record {
+		if len(reader.loads) >= loadRecordLimit {
+			reader.overflow = true
+		} else {
+			reader.loads = append(reader.loads, spanLoad{index: index, base: base})
+		}
+	}
 	if len(log) == 0 {
 		return base
 	}
@@ -468,6 +490,7 @@ func withTrap(effects *pathEffects, trap *term) *pathEffects {
 // the newest store on the path at that index, else the entry memory
 // (element), which in a concrete run is the witness memory's value.
 func (x *pathExecutor) elementIn(state *symbolicState, span string, index *term, width int) *term {
+	x.noteLoadStrength(state, span, index) // by the instruction being executed (asm/ordering.go)
 	return x.noteRead(span, len(state.writes[span]), index, x.spanReader.memoryAt(state.writes[span], index, x.element(span, index, width)))
 }
 
@@ -605,6 +628,7 @@ func (x *pathExecutor) spanStore(instr Instruction, state *symbolicState) (handl
 			}
 			state.writes = appendWrite(state.writes, param, at, truncate(lane, bits), nil)
 		}
+		x.noteStoreStrength(state, param, index, instr.Mnemonic)
 		return true, "", true
 	}
 	value, okValue := state.read(src)
@@ -612,6 +636,7 @@ func (x *pathExecutor) spanStore(instr Instruction, state *symbolicState) (handl
 		return true, "unbound register read", false
 	}
 	state.writes = appendWrite(state.writes, param, index, truncate(value, int(elem)*8), nil)
+	x.noteStoreStrength(state, param, index, instr.Mnemonic)
 	return true, "", true
 }
 
@@ -865,6 +890,7 @@ func (x *pathExecutor) noteRead(span string, depth int, index, t *term) *term {
 }
 
 func (lo *oakLowering) noteRead(span string, depth int, index, t *term) *term {
+	lo.lastRead = spanRead{span: span, depth: depth, index: index} // the cell an atomic load names (asm/ordering.go)
 	if lo.concrete != nil {
 		return t
 	}

@@ -26,8 +26,9 @@ import (
 //     store succeeds, so the retry branch is decided and the loop runs once.
 //     `clrex` is a no-op.
 //
-// The ordering is the checker's concern and the memory-model chapters'
-// (65 §7a, 69); the values are these terms.
+// The values are these terms. What an ordering means is the memory-model
+// chapters' (65 §7a, 69); that each access's form is at least the order
+// its Oak operation asks is held beside the values (asm/ordering.go).
 
 // atomicPlace is the cell an atomic builtin names, after its storage path
 // has been evaluated: the span, and the element's index in the root span.
@@ -130,13 +131,20 @@ func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.Invoc
 		// body that performs the barrier itself is then not compared
 		// against an event list that lacks it (verifySystemEffects).
 		lo.sysSkipped = true
+		lo.passedFences = append(lo.passedFences, passedFence{call: lo.fenceCall, callee: lo.fenceCallee, key: fenceKey(spec.Order)})
 		return nil, "", true
 	}
+	lo.noteAtomicDemand(spec, call)
 	if len(call.Arguments) != int(spec.Arity) {
 		return nil, "the atomic " + spec.Name + " with the wrong number of arguments", false
 	}
 	if spec.Kind == semir.AtomicBuiltinLoad {
-		return lo.lower(call.Arguments[0], width)
+		lo.lastRead = spanRead{}
+		value, reason, ok := lo.lower(call.Arguments[0], width)
+		if ok {
+			lo.noteAtomicLoad(spec, call.Arguments[0])
+		}
+		return value, reason, ok
 	}
 	place, reason, ok := lo.atomicCell(call.Arguments[0])
 	if !ok {
@@ -175,6 +183,7 @@ func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.Invoc
 	default:
 		return nil, "the atomic " + spec.Name, false
 	}
+	lo.noteAtomicAccesses(spec, place, guard)
 	lo.writes = appendWrite(lo.writes, place.root, place.index, truncate(value, w), guard)
 	if old == nil {
 		return nil, "", true
@@ -254,7 +263,10 @@ func (x *pathExecutor) atomicInstruction(instr Instruction, state *symbolicState
 		return true, fmt.Sprintf("a %d-byte atomic over %d-byte elements", size, elem), false
 	}
 	w := int(elem) * 8
+	x.accessMnemonic = name
 	old := x.elementIn(state, span, index, w)
+	x.accessMnemonic = ""
+	x.noteStoreStrength(state, span, index, name)
 	if isExclusiveStore(name) {
 		// stxr Ws, Wt, [Xn]: the store of Wt, the status Ws zero.
 		value, okValue := state.read(regs[1])
