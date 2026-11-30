@@ -2105,14 +2105,29 @@ most; the kernel-decided facts use no axioms.
   `queue_pop_front_spec`, `queue_front_spec`, `queue_init_spec`.
   `insert_after_member_drops`, `erase_after_foreign_pos` and
   `push_back_member_drops` are kernel-evaluated witnesses that the
-  preconditions are needed. The search, reverse, splice, size and
-  validate functions and the safe-mode forms are not covered.
+  preconditions are needed.
+- `Oak/Stdlib/IntrusiveForwardWalk.lean`: the walks over `FList` and
+  `QList`. `forward_size_spec` and `queue_size_spec`: the result is the
+  length of the sequence and nothing changes; the step bound is never
+  reached (`FList.length_lt`). `forward_previous_spec`: for a hook other
+  than the sentinel, the hook directly before it in `s :: xs`, or `NIL`
+  when it is not an element. `forward_erase_spec`: an element leaves the
+  sequence and is reset to unlinked, with result `true` (from
+  `forward_previous_spec`, `forward_erase_after_spec` and `split_unique`);
+  `forward_erase_absent`: the sentinel or a hook that is not an element
+  gives `false` and no change. `forward_reverse`, `forward_splice_after`,
+  `forward_validate`, `queue_append`, `queue_validate` and the safe-mode
+  forms are not covered.
 - `Oak/Stdlib/IntrusiveCounted.lean`: the counted header over the ring
   model of `IntrusiveListLaws.lean`. `CList list links xs` adds to `Ring`
   and `ListAt` that the count is the length; `counted_push_front_spec`,
   `counted_push_back_spec`, `counted_pop_front_spec`,
   `counted_pop_back_spec` and `counted_size_spec` follow from the list
-  statements. The insert, erase, splice and init forms are not covered.
+  statements, as do `counted_init_spec`, `counted_insert_before_spec`,
+  `counted_insert_after_spec` (insertion at a split point),
+  `counted_erase_spec` (an element) and `counted_splice_spec` (two
+  counted lists of one array that share no hook: the second is appended
+  to the first and emptied; the sum of the counts does not wrap).
 - `Oak/Stdlib/IntrusiveWheelPlace.lean`, `IntrusiveWheelSlots.lean`,
   `IntrusiveWheelModel.lean`, `IntrusiveWheel.lean`,
   `IntrusiveWheelTick.lean`: the hierarchical timer wheel, for every `u64`
