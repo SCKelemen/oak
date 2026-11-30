@@ -250,3 +250,24 @@ func TestTwoWayTrapDomainInBodyElision(t *testing.T) {
 	requireRefused(t, twoWayCase{"the weaker guard kept", "f: (a: u64) -> u64", "{ assert(a > u64(7)); assert(a > u64(3)); a }",
 		"  bind x0 = a\n  cmp x0, #3\n  b.ls trap\n  ret" + trapEpilogue}, true)
 }
+
+// A guard kept on one path and dropped on the other: the converse is
+// decided on every returning end of the machine, and the end that passed
+// no guard refutes no source trap.
+func TestTwoWayTrapDomainGuardDroppedOnOnePath(t *testing.T) {
+	decl := "f: (a, b: u64) -> u64"
+	oak := "{\n assert(b != u64(0))\n a > u64(3) ? a / b | b\n}"
+	both := "  bind x0 = a\n  bind x1 = b\n  cbz x1, trap\n  cmp x0, #3\n  b.ls other\n  udiv x0, x0, x1\n  ret\nother:\n  mov x0, x1\n  ret" + trapEpilogue
+	requireProven(t, twoWayCase{"the guard before the fork", decl, oak, both})
+	each := "  bind x0 = a\n  bind x1 = b\n  cmp x0, #3\n  b.ls other\n  cbz x1, trap\n  udiv x0, x0, x1\n  ret\nother:\n  cbz x1, trap\n  mov x0, x1\n  ret" + trapEpilogue
+	requireProven(t, twoWayCase{"the guard on each side of the fork", decl, oak, each})
+	one := "  bind x0 = a\n  bind x1 = b\n  cmp x0, #3\n  b.ls other\n  cbz x1, trap\n  udiv x0, x0, x1\n  ret\nother:\n  mov x0, x1\n  ret" + trapEpilogue
+	requireRefused(t, twoWayCase{"the guard on one side only", decl, oak, one}, true)
+	// A status computed through conditionals guards the trapping operation
+	// on the Oak side; the machine branches on each test.
+	status := "{\n st: u64 = a > u64(3) ? u64(4) | u64(0)\n ok: Bool = st == u64(0)\n ok ? a / b | u64(7)\n}"
+	branched := "  bind x0 = a\n  bind x1 = b\n  cmp x0, #3\n  b.hi seven\n  cbz x1, trap\n  udiv x0, x0, x1\n  ret\nseven:\n  mov x0, #7\n  ret" + trapEpilogue
+	requireProven(t, twoWayCase{"a status chain against branches", decl, status, branched})
+	unguarded := "  bind x0 = a\n  bind x1 = b\n  cmp x0, #3\n  b.hi seven\n  udiv x0, x0, x1\n  ret\nseven:\n  mov x0, #7\n  ret"
+	requireRefused(t, twoWayCase{"a status chain, the divisor unchecked", decl, status, unguarded}, true)
+}

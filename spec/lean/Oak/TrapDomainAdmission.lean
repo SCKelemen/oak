@@ -171,6 +171,25 @@ theorem guard_chain_covers (path machineTrap : Prop) (conjuncts : List Prop)
         | inr escape => exact escape hpre hq
   exact go conjuncts [] (by simp) (by intro p hp; cases hp)
 
+/-- The converse decided from the machine's side. The ends of a run cover
+every input, so an input on which the machine does not trap satisfies the
+facts of some returning end; if on each returning end those facts (the
+branch conditions and the negation of every guard passed) refute every
+source trap, the source traps only where the machine does. That the Go
+executor's ends cover every input is the hypothesis `cover`, not a result
+here. -/
+theorem converse_from_returning_ends {Input : Type}
+    (typed machineTrap sourceTrap : Input → Prop)
+    (returning : List (Input → Prop))
+    (cover : ∀ i, typed i → ¬ machineTrap i → ∃ e ∈ returning, e i)
+    (refute : ∀ e ∈ returning, ∀ i, typed i → e i → ¬ machineTrap i → ¬ sourceTrap i) :
+    ∀ i, typed i → sourceTrap i → machineTrap i := by
+  intro i hi traps
+  apply Classical.byContradiction
+  intro returns
+  obtain ⟨e, he, holds⟩ := cover i hi returns
+  exact refute e he i hi holds returns traps
+
 /-- One well-typed input on which the source traps and the machine returns
 refutes the converse coverage, whatever fact the elision relied on. -/
 theorem uncovered_source_trap_refutes {Input : Type}

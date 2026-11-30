@@ -258,8 +258,14 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if oak.kind == termConst && oak.value&1 == 0 {
 			return true
 		}
-		proof := sourceTrapProof{source: machine}
+		proof := sourceTrapProof{source: machine, splitDisjunctions: true}
 		never := machine.kind == termConst && machine.value&1 == 0
+		// The implication deciders of the first direction, with the two
+		// sides exchanged: each proves its second argument implies its
+		// third under the premise, whichever side the arguments are.
+		if !never && (guardedTrapsImply(premise, oak, machine, backImplies) || decideAbstractingShared(premise, oak, machine, widthOf, true)) {
+			return true
+		}
 		for k, trap := range disjunctsOf(oak) {
 			if trap.kind == termConst && trap.value&1 == 0 {
 				continue
@@ -279,6 +285,9 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				if holds, decided := newImplies()(path, machine, constTerm(1, 1)); decided && holds {
 					continue
 				}
+			}
+			if !never && decideAbstractingShared(premise, truncate(trap, 1), machine, widthOf, true) {
+				continue
 			}
 			if holds, decided := backImplies(premise, binaryTerm("and", truncate(trap, 1), notTerm(machine)), constTerm(0, 1)); decided && holds {
 				continue
@@ -505,7 +514,11 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
 		}
 	}
-	if !covered(typed, rootTraps, withInner(exec.trap, 0)) {
+	rootDirect := trapOrFalse(rootTraps)
+	if len(source.projectedTraps) != 0 {
+		rootDirect = trapOrFalse(omitProjectedTraps(rootDirect, source.projectedTraps, map[*term]*term{}))
+	}
+	if !machineReturnsRefuteTraps(exec, sigma, typed, disjunctsOf(rootDirect)) && !covered(typed, rootTraps, withInner(exec.trap, 0)) {
 		return "root trap-domain obligation around the loops is not proven: Oak may trap where the machine does not", false
 	}
 	return "", true
@@ -691,6 +704,11 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// The other direction, decided after the first: every source trap
 	// implies a machine trap (oakTrapsCovered).
 	admit := func() Verdict {
+		typed := source.domainCondition()
+		if machineReturnsRefuteTraps(exec, nil, typed, source.traps) {
+			result.trapsAdmitted = true
+			return result
+		}
 		reason, covered := oakTrapsCovered(fn, source, machineTrap)
 		if !covered && !source.expandCallApplications {
 			// The Oak side summarized a call the machine inlined: its trap
@@ -699,7 +717,9 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// assert over `step(s, 3)` the machine folded away). The same
 			// trap set, lowered again from the callees' bodies.
 			if expanded, _, lowered := lowerSource(true); lowered {
-				_, covered = oakTrapsCovered(fn, expanded, machineTrap)
+				if covered = machineReturnsRefuteTraps(exec, nil, expanded.domainCondition(), expanded.traps); !covered {
+					_, covered = oakTrapsCovered(fn, expanded, machineTrap)
+				}
 			}
 		}
 		if covered {
@@ -793,7 +813,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (string, bool) {
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	never := machineTrap.kind == termConst && machineTrap.value&1 == 0
-	proof := sourceTrapProof{source: machineTrap}
+	proof := sourceTrapProof{source: machineTrap, splitDisjunctions: true}
 	missed := notTerm(machineTrap)
 	for k, trap := range source.traps {
 		trap = truncate(trap, 1)
@@ -832,6 +852,150 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 		}
 	}
 	return "", true
+}
+
+// machineReturnsRefuteTraps decides the converse obligation from the
+// machine's side: on every returning end of the machine, no source trap
+// holds. The ends of a run cover every input (each fork keeps both sides),
+// so an input on which the machine does not trap follows a returning end;
+// there its path's branch conditions hold, and so does the negation of
+// every guard the path passed: a trapping end is `path and guard`, and
+// where its path's conditions hold and the machine did not trap, the guard
+// did not fire. A summarized callee's traps are passed the same way. Under
+// those facts, which are the machine's own atomic tests, each source trap
+// is pruned (its status conditionals settled) and must come out refuted:
+// the constant false, or a conjunction holding a conjunct the facts
+// refute. This is the first direction's path decision turned around, and
+// it is cheap where a source trap decided against the machine's whole trap
+// condition is not (a page walker's status chains). An end whose facts
+// contradict one another is infeasible. Anything undecided reports false
+// and leaves the obligation to the other decisions.
+func machineReturnsRefuteTraps(exec *pathExecutor, sigma map[string]*term, premise *term, traps []*term) bool {
+	if exec == nil || len(exec.ends) == 0 {
+		return false
+	}
+	table, boolean := newCanonicalTable(), map[*term]bool{}
+	norm := func(t *term) *term {
+		if sigma != nil {
+			t = substitute(t, sigma)
+		}
+		return respell(canonicalMemo(truncate(t, 1), table, boolean))
+	}
+	// negated is the facts `not t` gives: a negated disjunction is each
+	// disjunct negated.
+	var negated func(t *term, into []*term) []*term
+	negated = func(t *term, into []*term) []*term {
+		t = truncate(t, 1)
+		if t.kind == termBinary && t.op == "or" && booleanValued(t, boolean) {
+			return negated(t.right, negated(t.left, into))
+		}
+		return append(into, conjunctsOf(norm(notTerm(t)))...)
+	}
+	type guard struct {
+		path  []*term
+		fired *term
+	}
+	var guards []guard
+	addGuards := func(trap *term) {
+		for _, end := range disjunctsOf(truncate(trap, 1)) {
+			g := guard{fired: end}
+			if end.kind == termBinary && end.op == "and" {
+				g.path, g.fired = conjunctsOf(norm(end.left)), end.right
+			}
+			guards = append(guards, g)
+		}
+	}
+	for _, end := range exec.ends {
+		if end.result != trapPath {
+			continue
+		}
+		if end.cond == nil {
+			return false // an end that traps on every input it is reached on, unconditioned
+		}
+		addGuards(end.cond)
+	}
+	if exec.callTraps != nil {
+		addGuards(exec.callTraps)
+	}
+	if len(guards) > sourceTrapPathLimit {
+		return false
+	}
+	returning := 0
+	for _, end := range exec.ends {
+		if end.result == trapPath {
+			continue
+		}
+		returning++
+		if returning > 64 {
+			return false
+		}
+		var facts []*term
+		if premise != nil {
+			facts = append(facts, conjunctsOf(respell(canonicalMemo(truncate(premise, 1), table, boolean)))...)
+		}
+		if cond := end.path.condition(); cond != nil {
+			facts = append(facts, conjunctsOf(norm(cond))...)
+		}
+		passed := make([]bool, len(guards))
+		for changed := true; changed; {
+			changed = false
+			known := newTrapFacts(facts)
+			for k, g := range guards {
+				if passed[k] {
+					continue
+				}
+				onPath := true
+				for _, part := range g.path {
+					if !known.onPath(part) {
+						onPath = false
+						break
+					}
+				}
+				if onPath {
+					passed[k], changed = true, true
+					facts = negated(g.fired, facts)
+				}
+			}
+		}
+		known := newTrapFacts(facts)
+		if known.contradictory() {
+			continue
+		}
+		contradicted := false
+		for _, fact := range facts {
+			if fact.kind == termConst && fact.value&1 == 0 {
+				contradicted = true
+			}
+		}
+		if contradicted {
+			continue
+		}
+		path := conjoinAll(facts)
+		for _, trap := range traps {
+			trap = truncate(trap, 1)
+			if trap.kind == termConst && trap.value&1 == 0 {
+				continue
+			}
+			pruned := pruneUnderFacts(path, []*term{trap})[0]
+			settled := respell(canonicalMemo(truncate(known.settle(respell(canonicalMemo(truncate(pruned, 1), table, boolean))), 1), table, boolean))
+			for _, disjunct := range disjunctsOf(settled) {
+				refuted := false
+				for _, part := range conjunctsOf(disjunct) {
+					if (part.kind == termConst && part.value&1 == 0) || known.refuted[known.predicate(part)] {
+						refuted = true
+						break
+					}
+				}
+				if !refuted {
+					if os.Getenv("OAK_VERIFY_TRACE_TRAPS") != "" {
+						fmt.Fprintf(os.Stderr, "  returning end %d: source trap not refuted: %s\n", returning, disjunct)
+					}
+					return false
+				}
+			}
+		}
+	}
+	return returning > 0
 }
 
 // liftTrapFacts respells a source trap's path, an and-chain, so that the
@@ -1050,6 +1214,12 @@ type sourceTrapProof struct {
 	source     *term
 	pathsLeft  int
 	normalized [sourceTrapSplitDepth + 1]*term
+	// splitDisjunctions reads a path fact `not (a or b)` as the two facts
+	// `not a` and `not b` (the converse obligation's paths: the Oak side
+	// carries a short-circuit as one term where the machine's ends hold
+	// each test apart). An identity; the first direction's paths are the
+	// machine's branch conditions and are read as they were.
+	splitDisjunctions bool
 }
 
 func (p *sourceTrapProof) onPath(path *term, depth int) bool {
@@ -1078,6 +1248,23 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 	// summary's result carries the callee's branch as a conditional, and
 	// the path holds the branch as a fact), then respelled again.
 	facts := conjunctsOf(path)
+	if p.splitDisjunctions {
+		boolean := map[*term]bool{}
+		for i := 0; i < len(facts) && len(facts) < sourceTrapPathLimit; i++ {
+			fact := facts[i]
+			if fact.kind != termBinary || fact.op != "xor" || fact.right.kind != termConst || fact.right.value != 1 {
+				continue
+			}
+			inner := fact.left
+			if inner.kind != termBinary || inner.op != "or" || !booleanValued(inner, boolean) {
+				continue
+			}
+			facts[i] = respell(canonicalMemo(notTerm(truncate(inner.left, 1)), cmemo, cbool))
+			facts = append(facts, respell(canonicalMemo(notTerm(truncate(inner.right, 1)), cmemo, cbool)))
+			i-- // the replacement may itself be a negated disjunction
+		}
+		facts = conjunctsOf(conjoinAll(facts))
+	}
 	// Each fact's conditionals are settled by the other facts' spellings
 	// first (`(d0 invalid ? free_count ne 0 : 1)` under the fact `d0
 	// invalid`), so only a conditional the path leaves open is split on.

@@ -8700,9 +8700,29 @@ Two refinements keep legitimate loop proofs:
   bit-level decision does not model) is not re-derived, and that body is
   `witness-checked`.
 
-Four decisions keep legitimate straight-line proofs, each sound on its
-own and none a premise:
+Direction 2 is decided by whichever of these succeeds first; each is
+sound on its own and none is a premise:
 
+- *From the machine's returning ends.* The ends of a run cover every
+  input, since each fork keeps both sides, so an input on which the
+  machine does not trap follows a returning end. On that end the path's
+  branch conditions hold, and so does the negation of every guard the
+  path passed: a trapping end is "path and guard", and where its path
+  holds and the machine did not trap, the guard did not fire. A summarized
+  callee's traps are passed the same way. Under those facts, the machine's
+  own atomic tests, each source trap is pruned and must come out refuted
+  (`machineReturnsRefuteTraps`;
+  `Oak.TrapDomainAdmission.converse_from_returning_ends`, which takes the
+  coverage as a hypothesis). This is direction 1's path decision turned
+  around, and it decides a page walker's status chains where a source
+  trap set against the machine's whole trap condition is beyond the
+  diagrams. It applies to a straight-line body and to the root scope of a
+  loop proof; a loop's header and body have no returning ends of their
+  own.
+- *The implication deciders of direction 1, the sides exchanged*
+  (`guardedTrapsImply`, `decideAbstractingShared`): each proves one
+  Boolean term implies another under a premise, whichever side its
+  arguments come from.
 - *The machine's guard chain.* The machine's end for its k-th guard is
   "guards 1 to k-1 passed and guard k failed"; the Oak lowering does not
   conjoin "every earlier assert held" onto a later trap. A source trap is
