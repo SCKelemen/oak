@@ -628,7 +628,7 @@ simdjson, simdutf, Hyperscan, data-oriented design (DOD), langsec.
       rule itself is not written — gap.
 - [ ] **No signed/unsigned mixing.** Are comparisons and arithmetic across
       signedness or width rejected rather than promoted? (MISRA essential
-      types, Go, Rust) — Oak: `20-types.md`; `OAK-T0601` for assertions.
+      types, Go, Rust) — Oak: `20-types.md`; `OAK-T0605` for assertions.
 - [ ] **Float addition is not associative, and the language knows it.**
       Is the grouping of every reduction a stated fact (`reduce.tree`'s
       balanced counter tree, `reduce.left`), so two backends and the Lean

@@ -1,0 +1,10 @@
+// A function declared without a definition, which no asm unit provides, is
+// refused with OAK-C0401. The review's re-run found it refused with
+// `OAK-0000`, which has no family letter and is not a code: the source of
+// the diagnostic belonged to no family.
+// finding: diagnostics F6
+// roadmap: T3
+// frontend: reject OAK-C0401
+add: (a: u32, b: u32): u32
+
+main: (): i32 = 0

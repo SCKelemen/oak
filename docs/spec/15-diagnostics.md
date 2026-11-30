@@ -55,10 +55,13 @@ Codes use the `OAK-<category><number>` family. Initial category prefixes are:
 | `F` | foreign interface (`92-ffi.md`) |
 | `D` | discipline profile (`85-discipline.md`) |
 | `M` | modules / packages / imports / visibility (`83-modules.md`) |
+| `K` | kernels (`56-kernels.md`) |
+| `V` | verification: theorems (`125-verification.md`) |
 
 `0000` is the migration fallback for an otherwise structured diagnostic whose
 specific stable code has not yet been assigned. User-facing production errors
-should migrate toward specific nonzero codes.
+should migrate toward specific nonzero codes. Section 2.1 lists every code,
+and section 2.2 says how a new one is taken.
 
 **Core type codes.** The type errors a program most often meets carry these
 codes wherever they arise; the message names the position (a variable, an
@@ -132,10 +135,246 @@ they are not module conditions: `OAK-M0301` (protocol declaration shape,
 §2d). A lowering that refuses a form reports it once, at the form, with a
 position; every node that carries a token has that token's range in the
 position projection (`diagnostic.NodeToRange`), whatever kind of node it is
-(§10).
+(§10). `OAK-S0401` carries the `S` prefix in the same way: it is the
+locality rule of scalable vectors (`93-simd.md` §4), not a condition of
+the source text.
 
 Severity is not encoded into the code. A code identifies the semantic condition,
 not how one particular compiler mode chooses to display it.
+
+### 2.1 The code registry
+
+A code is `OAK-`, the letter of its family and four digits: two for a block
+of the family, which holds the codes of one subject, and two for the number
+in the block, from `01`. `0000` is the fallback of a family and the only
+code that ends in `00`.
+
+The table below lists every code the compiler has. A code has one row, one
+meaning and one constant; the row names the constant that carries the code
+and the chapter that states the rule (a section number alone is a section
+of this chapter). In place of a constant, `reserved` holds the number of a
+code that the specification plans or that a change in review has taken, and
+`retired` holds the number of a code the compiler no longer prints, so that
+it is not given out again.
+
+`diagnostic/registry_test.go` reads this table and parses the Go source of
+every package of the module; it imports none of them, so it sees every
+package's codes. It fails on:
+
+- a code with two rows or with two constants, which is a code with two
+  meanings;
+- a constant without a row, a row without a constant, and a row that names
+  another constant than the one that carries the code;
+- a code that a string of the source names and the table lacks, such as a
+  code written into a message;
+- a code that the table lacks and that a chapter of the specification,
+  the book, a checklist or a case of the diagnostic or regression corpus
+  names (the dated notes under `docs/notes` record what a code was on
+  their day, and are not held);
+- a constant, or a whole string, that is written like a code and is not
+  one (`OAK-0000`, `OAK-LSP`);
+- a code of a family the table above does not declare, rows out of order,
+  and a number that is not the next of its block (section 2.2);
+- a diagnostic built without a code from a source that belongs to no
+  family, and a fallback printed by a package that the test does not list
+  for it, with the reason.
+
+`TestCodeRegistryRefuses` holds the test itself to this list: each of its
+cases is a small tree with one of these defects.
+
+| Code | Constant | Meaning | Chapter |
+| --- | --- | --- | --- |
+| `OAK-B0000` | `diagnostic.CodeBorrowGeneric` | Fallback of the family: a borrow error that has no code of its own yet. | §2 |
+| `OAK-B0101` | `borrowchecker.CodeBorrowReassign` | A view or span binding is reassigned while it still carries borrowed access. | §6 |
+| `OAK-B0102` | `borrowchecker.CodeOwnerUsedDuringSpan` | An owner is used directly while a writable span has exclusive access. | §6 |
+| `OAK-B0103` | `borrowchecker.CodeOwnerWrittenDuringView` | An owner is mutated while read-only views are active. | §6 |
+| `OAK-B0104` | `borrowchecker.CodeViewConflictsWithSpan` | A read-only view is requested while writable span access is active. | §6 |
+| `OAK-B0105` | `borrowchecker.CodeSpanConflictsWithView` | A writable span is requested while read-only views are active. | §6 |
+| `OAK-B0106` | `borrowchecker.CodeSpanOverlap` | Writable span regions overlap or cannot be proved disjoint. | §6 |
+| `OAK-B0107` | `borrowchecker.CodeBorrowSuspended` | A span is used while a reborrow of it that a call returned is live. | `50-borrowing.md` §8c |
+| `OAK-B0108` | `borrowchecker.CodeReborrowOverlap` | One writable span is passed to two parameters of a call, or a reborrow may overlap a live reborrow of the same span. | `50-borrowing.md` §8c |
+| `OAK-B0109` | `borrowchecker.CodeBorrowEscape` | A view or span escapes the lifetime established for its owner. | §6, `50-borrowing.md` §5 |
+| `OAK-B0110` | `borrowchecker.CodeUnsafeAssumption` | The recorded assumption of an `unsafe` block: writable regions that the safe analysis could not prove disjoint, or the contract of a foreign buffer. | §6, `92-ffi.md` §2.7 |
+| `OAK-B0111` | `typechecker.CodeResourceUsedAfterConsume` | A resource, or an alias of it, is used after its authority was consumed. | §6, `50-borrowing.md` §9 |
+| `OAK-B0112` | `typechecker.CodeResourceCallAliasConflict` | A call requires exclusive authority over a resource that two of its mode-marked arguments alias. | §6 |
+| `OAK-B0113` | `borrowchecker.CodeReturnedBorrowRegion` | A region-indexed signature is invalid, its body returns a borrow outside the region, or a call's region argument is not a traceable borrow. | §6, `50-borrowing.md` §8c |
+| `OAK-B0114` | `typechecker.CodeResourceParameterForwarded` | A callee forwards a mode-marked resource parameter beyond its entry authority, or retains a borrowed one. | §6 |
+| `OAK-B0115` | `typechecker.CodeResourceUnknownCallable` | A resource is passed through a callable whose resource contract is unknown. | §6 |
+| `OAK-B0116` | `typechecker.CodeResourceCallableContractMismatch` | A function value does not carry the callable contract that its function-typed parameter requires. | §6 |
+| `OAK-B0117` | `typechecker.CodeResourceResultContract` | A function body does not produce its declared result identity. | §6 |
+| `OAK-B0118` | `typechecker.CodeResourceDependentResult` | The dependency of a borrowed result on its owner is violated. | §6 |
+| `OAK-B0119` | `typechecker.CodeResourceSuspendedOwner` | A resource is used while a live mutable reborrow suspends it. | §6 |
+| `OAK-B0120` | `typechecker.CodeResourceUnclosed` | An owned resource with terminal states leaves scope without having reached one or passed its custody on. | §6 |
+| `OAK-B0121` | `typechecker.CodeResourceTypestateConstruction` | A literal of a typestate-indexed resource is built in a state that is neither initial nor entered by the enclosing transition. | §6, `112-protocols.md` §5a |
+| `OAK-B0122` | `borrowchecker.CodeForeignFunctionAssumption` | The recorded assumption of `c.fn_at` and `c.msg_send`: the pointer is a function of the annotated signature. | `92-ffi.md` §2.10.3, §2.12.3 |
+| `OAK-B0123` | `borrowchecker.CodeMachineRegisterAssumption` | The recorded assumption of an `unsafe` block that makes a machine register from an address (`arm64.mmio_unsafe_*`). | `96-aarch64-mmio.md` §2 |
+| `OAK-B0124` | `typechecker.CodeMmioConstructionPlacement` | A machine register constructor (`arm64.mmio_unsafe_*`) stands outside an `unsafe` block. | `96-aarch64-mmio.md` §2 |
+| `OAK-C0000` | `diagnostic.CodeCompilerGeneric` | Fallback of the family: a report of the build pipeline that has no code of its own yet, such as those of the assembler stitcher and the native backend. | §2 |
+| `OAK-C0101` | `compiler.CodeCodecLayout` | The layout report of a derived Binary codec; information, never a rejection. | `71-codecs.md` §22 |
+| `OAK-C0201` | `compiler.CodeEntryPointMissing` | The root package of an executable declares no function `main`. | `90-backend.md` §3a |
+| `OAK-C0202` | `compiler.CodeEntryPointSignature` | `main` takes parameters or type parameters, or binds a C symbol instead of having an Oak body. | `90-backend.md` §3a |
+| `OAK-C0203` | `compiler.CodeEntryPointResult` | The result of `main` is not a type the entry code returns as the exit status. | `90-backend.md` §3a |
+| `OAK-C0301` | `compiler.CodeMatchShapeNotLowered` | A match arm binds a name under a nested variant pattern, which the code generator does not lower yet. | `90-backend.md` §5a |
+| `OAK-C0302` | `reserved` | Taken by pull request #1081 (`sam/inferred-string-binding`): a `()` binding that the C lane does not lower. | `90-backend.md` |
+| `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
+| `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
+| `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
+| `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
+| `OAK-D0104` | `reserved` | Planned: a result that is neither used nor discarded. | `85-discipline.md` §6 |
+| `OAK-E0000` | `diagnostic.CodeEffectGeneric` | Fallback of the family; nothing prints it. | §2 |
+| `OAK-E0101` | `compiler.CodeEffectForbidden` | A forbidden effect is reachable from the function that forbids it. | `60-effects-allocation.md` §2 |
+| `OAK-E0102` | `compiler.CodeEffectContradiction` | A function declares an effect that it also forbids. | `60-effects-allocation.md` §2 |
+| `OAK-E0103` | `compiler.CodeEffectUnknown` | A forbidding function reaches code whose effects the compiler cannot know. | `60-effects-allocation.md` §2 |
+| `OAK-E0104` | `compiler.CodeSteadyAllocation` | A steady-state entry point reaches an allocation, or code whose effects cannot be known. | `85-discipline.md` §4 |
+| `OAK-E0105` | `compiler.CodeEffectRow` | A function value does not fit the effect row of the function type it is passed or bound to. | `60-effects-allocation.md` §2a |
+| `OAK-E0106` | `compiler.CodeEffectUndeclared` | A `forbids` clause or an effect row names an effect that nothing in the build declares. | `60-effects-allocation.md` §2c |
+| `OAK-E0107` | `compiler.CodeEffectBody` | A function with an Oak body reaches an effect that its `effects` clause omits. | `60-effects-allocation.md` §2 |
+| `OAK-F0101` | `typechecker.CodeExternSignatureNotC` | The signature of an extern binding names a type that does not cross the C boundary. | `92-ffi.md` §2.3 |
+| `OAK-F0102` | `typechecker.CodeExternSymbolInvalid` | An extern symbol is not a C identifier. | `92-ffi.md` §2.3 |
+| `OAK-F0103` | `typechecker.CodeExternOutsideDefinition` | `c.extern` anywhere but as the whole definition of a declaration, or a boundary argument form anywhere but as an extern argument. | `92-ffi.md` §2.3, §2.5 |
+| `OAK-F0104` | `typechecker.CodeSpanElementNotABI` | The element type of a boundary span or of an inbound buffer has no single meaning on both sides of the C boundary. | `92-ffi.md` §2.5.1 |
+| `OAK-F0105` | `typechecker.CodeSpanParameterPair` | `c.span_of` or `c.span_mut_of` does not line up with a `c.Ptr, c.Size` parameter pair. | `92-ffi.md` §2.5.1 |
+| `OAK-F0106` | `typechecker.CodeCStringNotLiteral` | `c.String` over anything but a string literal. | `92-ffi.md` §2.5.3 |
+| `OAK-F0107` | `typechecker.CodeForeignBorrowPlacement` | The placement rule of the `c` forms that take foreign memory or a foreign function pointer on trust: `c.borrow`, `c.borrow_mut`, `c.borrow_string`, `c.own` or `c.fn_at` outside an `unsafe` block, or not as the initializer of a named binding. | `92-ffi.md` §2.7.3, §2.8, §2.10.1 |
+| `OAK-F0108` | `typechecker.CodeExportSymbolConflict` | Two C ABI exports would share one symbol. | `92-ffi.md` §2.9.3 |
+| `OAK-F0109` | `typechecker.CodeExportInvalid` | An `export` whose symbol is not a C identifier, or whose function has no single C ABI shape. | `92-ffi.md` §2.9.3 |
+| `OAK-F0110` | `typechecker.CodeCStringArgument` | A `c.cstr` argument that does not stand for a `c.String` parameter, whose operand is not a named `[]u8` view or a string literal, or whose literal is not NUL-terminated. | `92-ffi.md` §2.5.3 |
+| `OAK-F0111` | `typechecker.CodeArgvArgument` | A `c.argv_of` argument that does not stand for a `c.Ptr` parameter, or whose operands are not a named `[]u8` view and a named `[*]c.Ptr` span. | `92-ffi.md` §2.5.6 |
+| `OAK-F0112` | `typechecker.CodeOutArgument` | A `c.out` argument that does not stand for a `c.Ptr` parameter, or whose operand is not a local binding of a boundary type. | `92-ffi.md` §2.5.7 |
+| `OAK-F0113` | `typechecker.CodeForeignFunctionType` | A `c.Fn` type or a `c.fn_at` outside the one form that admits them, or a `c.Fn` signature that is not made of boundary types. | `92-ffi.md` §2.10.1 |
+| `OAK-F0114` | `typechecker.CodeTargetConstant` | A `c.const` that is not the initializer of a top-level binding of a `c.*` scalar type, or whose identifier or header is malformed. | `92-ffi.md` §2.11.1 |
+| `OAK-F0115` | `typechecker.CodeMessageSend` | A `c.msg_send` whose bracket is not a boundary function type, that stands outside an `unsafe` block, or that is not the callee of a call. | `92-ffi.md` §2.12.1 |
+| `OAK-F0116` | `typechecker.CodeExternCustody` | An extern binding moves a `Buffer` without the shape of a custody transition. | `92-ffi.md` §2.8.5 |
+| `OAK-F0117` | `typechecker.CodeExternVariadic` | An extern binding of a variadic C function that no call can make correctly: its parameters are not exactly the function's fixed ones, or the function needs a variable argument on every call. | `92-ffi.md` §2.3 |
+| `OAK-I0000` | `diagnostic.CodeInternalGeneric` | Fallback of the family: an invariant failure that a phase detects and reports as a diagnostic. | §13 |
+| `OAK-I0001` | `diagnostic.CodeInternalPanic` | A compiler panic, reported at a command boundary. | §13.1 |
+| `OAK-K0101` | `compiler.CodeKernelSubset` | A kernel, or a function it reaches, is outside the kernel subset. | `56-kernels.md` §2 |
+| `OAK-K0102` | `compiler.CodeKernelLoop` | A kernel reaches a loop without a statically evident bound. | `56-kernels.md` §2 |
+| `OAK-K0103` | `compiler.CodeKernelEffect` | A kernel reaches an effect, or code whose effects the compiler cannot know. | `56-kernels.md` §2 |
+| `OAK-K0104` | `compiler.CodeKernelIndependence` | A span access of a kernel cannot be proved disjoint across grid positions. | `56-kernels.md` §6 |
+| `OAK-M0101` | `compiler.CodeImportPathInvalid` | An import path is outside the grammar of import paths. | `83-modules.md` §3.1 |
+| `OAK-M0102` | `compiler.CodeImportUnresolvable` | An import path names no package the build can see. | `83-modules.md` §8 |
+| `OAK-M0103` | `compiler.CodePackageClause` | A package clause is missing, invalid, at odds with another file of the directory, or not the directory's import-path segment. | `83-modules.md` §2 |
+| `OAK-M0104` | `compiler.CodeImportCycle` | The package graph has an import cycle. | `83-modules.md` §5 |
+| `OAK-M0105` | `compiler.CodeNoSuchMember` | `alias.name` where the package declares no such name. | `83-modules.md` §6.1 |
+| `OAK-M0106` | `compiler.CodeMemberNotExported` | `alias.name` where the declaration is not `pub`. | `83-modules.md` §6.1 |
+| `OAK-M0107` | `compiler.CodeImportAlias` | An import alias is misused: used as a value, redeclared, bound to two paths, colliding with a declaration, or unused. | `83-modules.md` §3.3 |
+| `OAK-M0108` | `compiler.CodeReservedIdentifier` | An identifier contains `__` or ends in a native vector-ABI suffix; both are reserved. | `83-modules.md` §7 |
+| `OAK-M0109` | `compiler.CodeSignatureMismatch` | A sealed import whose package lacks a signature member of the demanded kind, or an access through it to a member outside the signature. | `83-modules.md` §6.3 |
+| `OAK-M0110` | `typechecker.CodeOpaqueProjection` | A `pub(opaque)` type is constructed, destructured, matched or read outside its package. | `83-modules.md` §6.2 |
+| `OAK-M0111` | `compiler.CodeImportPlacement` | `import(...)` anywhere but a top-level import statement or binding initializer, or an import after a declaration. | `83-modules.md` §3.2 |
+| `OAK-M0112` | `compiler.CodeManifest` | `oak.mod` is unreadable or malformed, a dependency module cannot be located, or a module's manifest disagrees with the path it is required under. | `83-modules.md` §4.1 |
+| `OAK-M0113` | `typechecker.CodeSignatureType` | A member of a sealed import has another type than the signature promises. | `83-modules.md` §6.3 |
+| `OAK-M0114` | `compiler.CodeMethodOrphan` | A method is declared outside the package of its receiver type. | `83-modules.md` §6.5 |
+| `OAK-M0115` | `compiler.CodeOpenCollision` | An `open import` binds a name that is already bound. | `83-modules.md` §3.2 |
+| `OAK-M0116` | `compiler.CodeNestedModule` | A nested module is ill-formed: an invalid or reserved name, a name declared twice, or one a subdirectory package also claims. | `83-modules.md` §3.5 |
+| `OAK-M0117` | `compiler.CodeUnqualifiedMember` | A name is used unqualified that is in scope only as a member of an imported package. | `83-modules.md` §3.4 |
+| `OAK-M0201` | `compiler.CodeDeriveUnknown` | `derive.<kind>` for a kind the compiler does not implement. | `83-modules.md` §6.6 |
+| `OAK-M0202` | `compiler.CodeDeriveSignature` | The signature of a derived declaration does not match its kind. | `83-modules.md` §6.6 |
+| `OAK-M0203` | `compiler.CodeDeriveUnsupported` | A derivation over a type the generator cannot traverse. | `83-modules.md` §6.6 |
+| `OAK-M0204` | `compiler.CodeDeriveOrphan` | A derivation outside the package that declares the type. | `83-modules.md` §6.6 |
+| `OAK-M0301` | `compiler.CodeProtocolShape` | A protocol declaration does not describe a machine, or a `via` clause or a typestate-indexed resource of one is ill-formed. | `112-protocols.md` §1, §5 |
+| `OAK-M0302` | `compiler.CodeGenericPackageArgument` | An argument of a generic package does not resolve to a type or a constant. | `83-modules.md` §6.7 |
+| `OAK-M0303` | `typechecker.CodeParameterConstraint` | An argument of a generic package does not satisfy the declared constraint of its parameter. | `83-modules.md` §6.7 |
+| `OAK-M0304` | `compiler.CodeLiteralsShape` | A `literals` declaration does not describe a scannable set. | `113-literals.md` §1 |
+| `OAK-M0305` | `compiler.CodeGenericPackageArity` | A generic package is imported without arguments or with the wrong number of them, a package that is not generic is imported with arguments, or a generic package is the root of a build. | `83-modules.md` §6.7 |
+| `OAK-M0401` | `compiler.CodeTryShape` | A `try` that the lowering cannot give a meaning. | `10-syntax.md` §2d |
+| `OAK-P0000` | `diagnostic.CodeParserGeneric` | Fallback of the family: a syntax error from a parser site that has no code of its own yet. | §2 |
+| `OAK-P1001` | `parser.CodeUnexpectedToken` | The grammar requires a different token next. | §2 |
+| `OAK-P1002` | `parser.CodeExpectedExpression` | An expression is required and none begins here. | §2 |
+| `OAK-P1003` | `parser.CodeStrayToken` | A token cannot begin a statement, such as one closing brace too many. | §2 |
+| `OAK-P1004` | `parser.CodeUnclosedBlock` | A block is still open at the end of the input. | §2 |
+| `OAK-P1005` | `parser.CodeMalformedToken` | The scanner could not form a token. | §2 |
+| `OAK-P1006` | `parser.CodeMalformedNumber` | A numeric literal does not parse or is out of range. | §2 |
+| `OAK-P1007` | `parser.CodeTopLevelStatement` | A statement stands at the top level of a source file. | §2, `83-modules.md` §2 |
+| `OAK-R0000` | `diagnostic.CodeReprGeneric` | Fallback of the family; nothing prints it. | §2 |
+| `OAK-R0301` | `compiler.CodeLayoutClaim` | The declared layout claim of a record does not hold. | `40-records.md` §6a |
+| `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |
+| `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
+| `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
+| `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
+| `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
+| `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
+| `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
+| `OAK-S0401` | `typechecker.CodeScalableLocality` | A scalable vector or an active extent is not block-local: it is a record field, a global, a parameter, a result or an array element. | `93-simd.md` §4 |
+| `OAK-T0000` | `diagnostic.CodeTypeGeneric` | Fallback of the family: a type error that has no code of its own yet. | §2 |
+| `OAK-T0101` | `typechecker.CodeConstraintRequirementMissing` | A generic constraint refers to a requirement that nothing declares. | `20-types.md` §8 |
+| `OAK-T0102` | `typechecker.CodeConstraintRequirementInvalid` | A generic constraint names something that is neither a record shape nor an interface. | `20-types.md` §8 |
+| `OAK-T0103` | `typechecker.CodeConstraintInferenceFailed` | A type argument that a constraint requires cannot be inferred. | `20-types.md` §11.2 |
+| `OAK-T0104` | `typechecker.CodeConstraintUnsatisfied` | An inferred type argument does not satisfy its constraint. | `20-types.md` §11.2 |
+| `OAK-T0201` | `typechecker.CodeMatchNonExhaustive` | A match does not cover every case. | `35-pattern-analysis.md` §10 |
+| `OAK-T0202` | `typechecker.CodeMatchRedundantArm` | A match arm is covered by the arms before it. | `35-pattern-analysis.md` §10 |
+| `OAK-T0203` | `typechecker.CodeMatchImpossibleArm` | A match arm that a refinement makes impossible or unreachable. | `35-pattern-analysis.md` §10 |
+| `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
+| `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
+| `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. | `60-effects-allocation.md` §11 |
+| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant. | `60-effects-allocation.md` §10a |
+| `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
+| `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
+| `OAK-T0602` | `typechecker.CodeRefinementShape` | A refinement declaration is outside the shape: a base that is not a machine integer, or a predicate that is not `Bool`. | `20-types.md` §12 |
+| `OAK-T0603` | `typechecker.CodeRefinementLiteral` | An integer literal stands where a refined type is expected and the predicate is not proven of it. | `20-types.md` §12 |
+| `OAK-T0604` | `typechecker.CodeRefinementStorage` | A refinement names storage that a form fills at the base type. | `20-types.md` §12 |
+| `OAK-T0605` | `typechecker.CodeAssertOperands` | The operands of `assert_eq` or `assert_ne` are not two values of one fixed-width integer, float or `Bool` type. | `85-discipline.md` §5 |
+| `OAK-T0701` | `typechecker.CodeGuardWrap` | Unsigned arithmetic inside an ordering comparison wraps before the guard sees it; information, never a rejection. | `85-discipline.md` §6a |
+| `OAK-T0801` | `typechecker.CodeCallableInitializer` | Storage that holds a function value has no initializer; there is no callable zero value. | `60-effects-allocation.md` §10a |
+| `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
+| `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
+| `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
+| `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
+| `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a |
+| `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
+| `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
+| `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
+| `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
+| `OAK-T1202` | `typechecker.CodeNotCallable` | The callee of a call is not a function. | §2 |
+| `OAK-T1301` | `typechecker.CodeUnknownField` | A field access or a literal names a field the record lacks. | §2 |
+| `OAK-T1302` | `typechecker.CodeMissingField` | A record literal omits a required field. | §2 |
+| `OAK-T1401` | `typechecker.CodeUnknownVariant` | A variant that the ADT does not declare. | §2 |
+| `OAK-T1402` | `typechecker.CodeVariantPayload` | A payload given to a bare variant, or missing from one that needs it. | §2 |
+| `OAK-T1501` | `typechecker.CodeLiteralRange` | A literal lies outside the range of its type. | §2 |
+| `OAK-T1502` | `typechecker.CodeArrayLength` | The element count of an array literal differs from the length of its type. | §2 |
+| `OAK-T1503` | `typechecker.CodeShiftCountRange` | A constant shift count is at or beyond the width of the operand. | §2 |
+| `OAK-V0001` | `typechecker.CodeTheoremShape` | A theorem declaration is outside the statable shape. | `125-verification.md` §2 |
+
+### 2.2 Taking a new code
+
+Three codes once had two meanings each (`## Changes`): each of two changes
+took "the next free number" from its own copy of the source, and the two
+merged without a textual conflict. The rule that prevents it:
+
+1. **The number is the next one.** A new diagnostic of a subject that has
+   a block takes the number after the last row of that block, `reserved`
+   and `retired` rows included. A new subject takes the block after the
+   last one of its family and starts at `01`. The numbers of a block run
+   from `01` without a gap, so there is one number a change can take.
+2. **The row comes with the constant.** The change that adds the constant
+   adds its row to the table of section 2.1, at its place in the order of
+   the codes. Two changes that take one number then add a line at the same
+   place of one file: the second to merge has a conflict to resolve, and
+   takes the number after. If the two merge all the same, the test fails
+   on the tree that holds both.
+3. **One definition.** A code is written once in Go, as the value of its
+   constant. A package that needs a code another package defines refers to
+   that constant (`borrowchecker.CodeResourceUsedAfterConsume` is
+   `typechecker.CodeResourceUsedAfterConsume`), and no message spells a
+   code.
+4. **A number that is spoken for has a row.** A change in review whose
+   number other work must not take is given a `reserved` row that names
+   it, and replaces that row with its own when it lands. A code the
+   specification plans is `reserved` in the same way.
+5. **A code keeps its meaning.** A diagnostic whose condition becomes
+   another one takes a new code. A code the compiler stops printing keeps
+   its row, as `retired`. A change of a code's number, or of the code a
+   diagnostic prints, is listed under `## Changes`.
+6. **A new diagnostic has a code.** A diagnostic built without one
+   (`diagnostic.NewDiagnostic` and its relatives) prints the fallback of
+   the family of its source. Only the packages that
+   `diagnostic/registry_test.go` lists for a fallback, each with its
+   reason, may print it, and that list is there to shrink.
+
+The test holds one tree to this rule. Two changes that are both still open
+are held apart by the table, as item 2 describes, and by a `reserved` row
+where one of them is known to the other.
 
 ## 3. Primary and secondary causes
 
@@ -697,3 +936,32 @@ For every new checker feature ask:
 > becoming the compiler's constraint solver?
 
 If not, the feature is not complete from Oak's user-experience perspective.
+
+## Changes
+
+A code is part of the compiler's interface: `admit` in `oak.mod` names one
+(`85-discipline.md` §7), and tests, editors and scripts match on one. Every
+change of a code's number, or of the code a diagnostic prints, is listed
+here, newest first (section 2.2, item 5).
+
+### 2026-11-30: one meaning for each code
+
+`OAK-F0110`, `OAK-M0301` and `OAK-T0601` each had two constants and two
+meanings (v1 review 2026-11, `diagnostics` finding 6). Each keeps the
+meaning that is the older one (`OAK-F0110`, `OAK-T0601`) or by far the more
+widely documented (`OAK-M0301`), and the other meaning takes the next free
+number of its block. Three more diagnostics printed something that is not a
+code of the registry, and now print one.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-F0110` | `OAK-F0116` | An extern binding that moves a `Buffer` without the shape of a custody transition (`92-ffi.md` §2.8.5). `OAK-F0110` is the `c.cstr` argument rule alone (`92-ffi.md` §2.5.3). |
+| `OAK-M0301` | `OAK-M0305` | Generic package arity (`83-modules.md` §6.7). `OAK-M0301` is protocol declaration shape alone (`112-protocols.md`). |
+| `OAK-T0601` | `OAK-T0605` | The operands of `assert_eq` and `assert_ne` (`85-discipline.md` §5). `OAK-T0601` is `==` or `!=` on a type without an equality alone (`30-adts-patterns.md` §14.1). |
+| `OAK-0000` | `OAK-C0401` | A function declared without a definition that no asm unit provides (`94-assembler.md` §2). |
+| `OAK-0000` | `OAK-C0000` | Every other report of the assembler stitcher and of the native backend (the sources `asm` and `native`), which have no code of their own yet. No family had claimed the two sources, so their fallback had no family letter. |
+| `OAK-T0000`, with `OAK-S0401:` at the head of the message | `OAK-S0401` | Scalable vector locality (`93-simd.md` §4). The code was text in the message of a diagnostic whose code was the type fallback; it is now the diagnostic's code, and the message no longer spells it. |
+| `OAK-LSP` | `OAK-C0000` | The diagnostic the language server publishes for an analysis that failed without a diagnostic of its own. |
+
+No code that an `admit` directive may name (`OAK-B0110`, `OAK-B0122`,
+`OAK-B0123`, `OAK-D0102`, `OAK-D0103`) changed.

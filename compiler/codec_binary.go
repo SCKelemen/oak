@@ -47,6 +47,11 @@ type CodecLayoutField struct {
 	Endian string
 }
 
+// CodeCodecLayout is the layout report of a derived Binary codec
+// (docs/spec/71-codecs.md section 22, "The layout report"): information,
+// listed by `oak vet` and never a rejection.
+const CodeCodecLayout = "OAK-C0101"
+
 // codecLayoutDiagnostics reports every derived layout as information, one
 // line per record: `OAK-C0101 derived Binary layout Header: 36 bytes —
 // magic@0:4 u32 be, version@4:2 u16 le, …`.
@@ -66,8 +71,8 @@ func codecLayoutDiagnostics(layouts []CodecLayout) []*diagnostic.Diagnostic {
 				b.WriteString(" " + field.Endian)
 			}
 		}
-		d := diagnostic.NewInformation(lsp.Range{}, "codec", b.String())
-		d.Code = "OAK-C0101"
+		d := diagnostic.NewDiagnosticWithCode(lsp.Range{}, "codec", CodeCodecLayout, b.String())
+		d.Severity = diagnostic.SeverityInformation
 		out = append(out, d)
 	}
 	return out

@@ -81,11 +81,13 @@ func (s *Server) checkPackage(dir string, overlay map[string]string) (model *com
 // failureDiagnostic is the diagnostic of an analysis that failed without
 // diagnostics of its own, placed in an open document: an internal error as
 // OAK-I0001, anything else (a manifest problem, an unreadable dependency)
-// under the server's own code.
+// under the fallback of the compiler family: the failure is one of the
+// build as a whole, and it has no code of its own. It was sent as
+// `OAK-LSP`, which is not a code (docs/spec/15-diagnostics.md section 2.1).
 func failureDiagnostic(file string, err error) *diagnostic.Diagnostic {
 	var crashed *internalError
 	if errors.As(err, &crashed) {
 		return crashed.diagnostic(file)
 	}
-	return &diagnostic.Diagnostic{File: file, Severity: diagnostic.SeverityError, Code: "OAK-LSP", Message: err.Error()}
+	return &diagnostic.Diagnostic{File: file, Severity: diagnostic.SeverityError, Code: string(diagnostic.CodeCompilerGeneric), Message: err.Error()}
 }

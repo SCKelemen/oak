@@ -24,7 +24,7 @@ const (
 	// CodeAssertOperands rejects assert_eq/assert_ne operands that are not
 	// two values of one fixed-width integer, float, or Bool type
 	// (docs/spec/85-discipline.md section 5).
-	CodeAssertOperands = "OAK-T0601"
+	CodeAssertOperands = "OAK-T0605"
 
 	// CodeGuardWrap reports unsigned `+`, `-` or `*` computed inside an
 	// ordering comparison (`off + len <= cap`): the sum wraps before the

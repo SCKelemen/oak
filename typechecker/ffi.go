@@ -21,7 +21,7 @@ const (
 	CodeExternSignatureNotC = "OAK-F0101"
 	// CodeExternCustody reports an extern binding that moves a Buffer without
 	// the shape of a custody transition (docs/spec/92-ffi.md section 2.8.5).
-	CodeExternCustody = "OAK-F0110"
+	CodeExternCustody = "OAK-F0116"
 	// CodeExternSymbolInvalid rejects extern symbols that are not C
 	// identifiers. This is the injection-freedom rule: the symbol is
 	// emitted verbatim into generated C source, and the identifier grammar

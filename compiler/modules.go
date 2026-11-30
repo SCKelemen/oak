@@ -102,7 +102,7 @@ const (
 	// CodeGenericPackageArity rejects importing a generic package without
 	// arguments, a non-generic package with arguments, or with the wrong
 	// number of arguments (section 6.7).
-	CodeGenericPackageArity = "OAK-M0301"
+	CodeGenericPackageArity = "OAK-M0305"
 	// CodeGenericPackageArgument rejects an instantiation argument the
 	// loader cannot resolve to a type or constant.
 	CodeGenericPackageArgument = "OAK-M0302"

@@ -14,6 +14,14 @@ import (
 	"github.com/SCKelemen/oak/target"
 )
 
+// CodeMissingDefinition reports a function declared without a definition
+// that no asm unit provides a body for (docs/spec/94-assembler.md section
+// 2): a declaration without a body is legal only as the interface of an asm
+// unit. It printed `OAK-0000`, which is not a code. The other reports of the
+// stitcher have no code of their own and print the fallback of the compiler
+// family (docs/spec/15-diagnostics.md section 2.1).
+const CodeMissingDefinition = "OAK-C0401"
+
 // stitchAsmUnits parses the compilation's `.oakasm` units, pairs each unit
 // function with the source's definition-less declaration of the same name
 // (marking it AsmBacked), and runs the assembler's seam checker
@@ -215,7 +223,7 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 			// one about a place in the Oak source and not about a unit. It
 			// had no position, for the commonest cause there is, a
 			// function written without its `=` and body.
-			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNode(declaration, "asm",
+			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(declaration, "asm", CodeMissingDefinition,
 				fmt.Sprintf("function %s is declared without a definition and no asm unit provides its body (docs/spec/94-assembler.md)", name)))
 		}
 	}
