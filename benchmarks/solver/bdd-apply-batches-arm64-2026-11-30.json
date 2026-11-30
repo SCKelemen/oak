@@ -207,22 +207,27 @@
         "is_subtype_complete": {
           "n": 20,
           "cpu_wins": 20,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
           "paired_median_sign_intervals_pct": [
             [
-              -5.714,
-              -3.809
+              -5.887,
+              -3.581
             ],
             [
-              -4.161,
-              7.538
+              -7.5,
+              12.811
             ],
             [
-              -5.266,
-              -5.065
+              -5.286,
+              -5.04
             ],
             [
-              -5.942,
-              -2.842
+              -6.048,
+              -2.03
             ]
           ],
           "paired_medians_pct": [
@@ -259,22 +264,27 @@
         "is_subtype_sound": {
           "n": 20,
           "cpu_wins": 18,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
           "paired_median_sign_intervals_pct": [
             [
-              -6.632,
-              -4.426
+              -6.647,
+              -3.44
             ],
             [
-              -12.239,
-              2.076
+              -12.72,
+              3.883
             ],
             [
-              -6.267,
-              -6.11
+              -6.271,
+              -6.084
             ],
             [
-              -6.77,
-              -0.529
+              -7.438,
+              -0.375
             ]
           ],
           "paired_medians_pct": [
@@ -318,22 +328,27 @@
         "is_subtype_complete": {
           "n": 16,
           "cpu_wins": 13,
+          "sign_interval_one_based_ranks": [
+            4,
+            13
+          ],
+          "sign_interval_nominal_coverage": 0.978729248046875,
           "paired_median_sign_intervals_pct": [
             [
-              -2.684,
-              -0.444
+              -3.154,
+              -0.416
             ],
             [
-              -16.593,
-              5.661
+              -16.874,
+              12.569
             ],
             [
-              -4.719,
-              -4.552
+              -4.785,
+              -4.529
             ],
             [
-              -2.795,
-              0.874
+              -3.075,
+              3.534
             ]
           ],
           "paired_medians_pct": [
@@ -366,22 +381,27 @@
         "is_subtype_sound": {
           "n": 16,
           "cpu_wins": 11,
+          "sign_interval_one_based_ranks": [
+            4,
+            13
+          ],
+          "sign_interval_nominal_coverage": 0.978729248046875,
           "paired_median_sign_intervals_pct": [
             [
-              -2.569,
-              0.185
+              -3.898,
+              0.954
             ],
             [
-              -4.3,
-              3.331
+              -8.907,
+              7.526
             ],
             [
-              -5.505,
-              -5.286
+              -5.617,
+              -5.254
             ],
             [
-              -3.966,
-              1.391
+              -4.679,
+              1.447
             ]
           ],
           "paired_medians_pct": [
@@ -421,22 +441,27 @@
         "is_subtype_complete": {
           "n": 24,
           "cpu_wins": 22,
+          "sign_interval_one_based_ranks": [
+            7,
+            18
+          ],
+          "sign_interval_nominal_coverage": 0.9773441553115845,
           "paired_median_sign_intervals_pct": [
             [
-              -2.528,
-              -1.171
+              -2.545,
+              -0.985
             ],
             [
-              -11.012,
-              0.562
+              -11.104,
+              0.652
             ],
             [
-              -4.753,
-              -4.515
+              -4.802,
+              -4.513
             ],
             [
-              -4.175,
-              -0.858
+              -4.429,
+              0.098
             ]
           ],
           "paired_medians_pct": [
@@ -477,22 +502,27 @@
         "is_subtype_sound": {
           "n": 24,
           "cpu_wins": 17,
+          "sign_interval_one_based_ranks": [
+            7,
+            18
+          ],
+          "sign_interval_nominal_coverage": 0.9773441553115845,
           "paired_median_sign_intervals_pct": [
             [
-              -2.41,
-              -0.299
+              -2.465,
+              0.094
             ],
             [
-              -8.683,
-              4.243
+              -8.93,
+              5.9
             ],
             [
-              -5.503,
-              -5.168
+              -5.511,
+              -5.167
             ],
             [
-              -2.453,
-              0.402
+              -3.181,
+              2.101
             ]
           ],
           "paired_medians_pct": [
@@ -533,22 +563,27 @@
         "align_up_minimal_8": {
           "n": 24,
           "cpu_wins": 13,
+          "sign_interval_one_based_ranks": [
+            7,
+            18
+          ],
+          "sign_interval_nominal_coverage": 0.9773441553115845,
           "paired_median_sign_intervals_pct": [
             [
-              -2.204,
-              4.188
+              -2.783,
+              4.264
             ],
             [
-              -12.941,
-              8.868
+              -14.254,
+              11.567
             ],
             [
-              -0.414,
-              0.041
+              -0.436,
+              0.115
             ],
             [
-              -7.233,
-              9.029
+              -8.137,
+              9.408
             ]
           ],
           "paired_medians_pct": [
@@ -589,22 +624,27 @@
         "offset_under_bound": {
           "n": 24,
           "cpu_wins": 12,
+          "sign_interval_one_based_ranks": [
+            7,
+            18
+          ],
+          "sign_interval_nominal_coverage": 0.9773441553115845,
           "paired_median_sign_intervals_pct": [
             [
-              -2.526,
-              0.704
+              -2.608,
+              0.774
             ],
             [
-              -3.105,
-              7.337
+              -5.111,
+              10.374
             ],
             [
-              -1.621,
-              -1.53
+              -1.628,
+              -1.51
             ],
             [
-              -2.564,
-              4.033
+              -3.058,
+              4.072
             ]
           ],
           "paired_medians_pct": [
@@ -645,22 +685,27 @@
         "subtraction_under_bounds": {
           "n": 24,
           "cpu_wins": 7,
+          "sign_interval_one_based_ranks": [
+            7,
+            18
+          ],
+          "sign_interval_nominal_coverage": 0.9773441553115845,
           "paired_median_sign_intervals_pct": [
             [
-              0.105,
-              1.993
+              -0.469,
+              2.071
             ],
             [
-              -13.064,
-              4.106
+              -13.611,
+              4.452
             ],
             [
-              -0.946,
-              -0.803
+              -0.966,
+              -0.793
             ],
             [
-              -1.128,
-              1.273
+              -1.171,
+              2.137
             ]
           ],
           "paired_medians_pct": [
