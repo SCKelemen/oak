@@ -689,6 +689,26 @@ OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
 
+## Signed literal state during propagation
+
+The Oak solver keeps one word per literal for its current assignment status.
+A watch can test its blocker or a replacement candidate with a single indexed
+read. Enqueue updates both signs and backtracking clears both. The table
+occupies existing arena space. Failed-literal probing uses the occurrence
+offset workspace after preprocessing has finished with it.
+
+On an Apple M5 Max, median paired process CPU fell 2.53% for subtype
+completeness and 2.56% for soundness across 80 pairs per proof. A second
+encoding of the same two laws gave reductions of 1.81% and 2.73% across
+another 80 pairs each. Each process lowered the input, ran the Oak SAT solver,
+checked the certificate and wrote the complete LRAT record. All timed public
+outputs and certificate bytes matched their references.
+
+Across 36 pairs per standalone SAT case, the three larger pigeonhole
+workloads took 4.59% to 6.08% less CPU. Planted 32-SAT took 3.01% more CPU
+and the unit chain took 1.05% more. The measurement file includes all nine
+cases, input hashes and native worker selections. [ARM64 measurements](signed-literal-state-arm64-2026-11-30.json)
+
 ## Model reconstruction after variable elimination
 
 The solver reserves space for all positive parents before eliminating a
