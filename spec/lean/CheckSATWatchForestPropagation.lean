@@ -1,5 +1,8 @@
+import Oak.SATSignedFixture
 import Oak.SATWatchForestPropagation
 import Lean
+
+set_option maxRecDepth 2048
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchVisit Oak.SATPropagation.WatchVisit.Semantics
 open Oak.SATPropagation.WatchSearch Oak.SATPropagation.WatchSearch.Relocation
@@ -11,15 +14,15 @@ private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 3, clause_cap := 1, store_cap := 3, level_at := 4, reason_at := 8, trail_at := 12,
     starts_at := 16, lengths_at := 17, store_at := 18, watch_head_at := 21, watch_next_at := 29,
-    watch_block_at := 31, learnt_at := 33, remap_at := 33, state_at := 34 }
+    watch_block_at := 31, learnt_at := 33, literal_state_at := 33, remap_at := 39, state_at := 40 }
 
 -- The clause [0,2,4] is active. The queued word 1 falsifies the watch on 0.
 private def initial : Array UInt32 :=
-  #[2,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 0,3, 0,2,4,
+  SignedLookup.reserve l (#[2,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 0,3, 0,2,4,
     SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
-    99,99, 99,99, 0, 1,0,0,1,0,0]
+    99,99, 99,99, 0, 1,0,0,1,0,0])
 
-private def first := (((initial.setIfInBounds 33 2).setIfInBounds 29 SAT_NONE).setIfInBounds 21 0).setIfInBounds 31 2
+private def first := (((initial.setIfInBounds 39 2).setIfInBounds 29 SAT_NONE).setIfInBounds 21 0).setIfInBounds 31 2
 private def input := ((first.setIfInBounds 30 SAT_NONE).setIfInBounds 23 1).setIfInBounds 32 0
 private def lists := push (push (fun _ => []) 0 0) 2 1
 private def installed (q : UInt32) := q = 1 ∨ q = 0 ∨ False
@@ -54,7 +57,7 @@ private theorem reached : FirstWatchMiss.Reached l s false [] 0 w := by
     Or.inr (by decide),by decide⟩
   · exact ⟨[],forest.physical 0 (by unfold Pointer.valid; decide)⟩
   · constructor <;> first | decide +kernel | (intro; unfold Fits; decide +kernel) | (unfold Fits; decide +kernel)
-  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_, SignedLookup.of_checks (by decide +kernel)⟩
     intro i hi
     have bound : i.toNat < 3 := UInt32.lt_iff_toNat_lt.mp hi
     have split : i.toNat = 0 ∨ i.toNat = 1 ∨ i.toNat = 2 := by omega
@@ -63,7 +66,7 @@ private theorem reached : FirstWatchMiss.Reached l s false [] 0 w := by
 
 private def moved := (((((input.setIfInBounds 20 0).setIfInBounds 18 4).setIfInBounds 32 4).setIfInBounds
   21 SAT_NONE).setIfInBounds 29 SAT_NONE).setIfInBounds 25 0
-private def after := moved.setIfInBounds 33 2
+private def after := moved.setIfInBounds 39 2
 private theorem scan : sat_propagate.loop3 l input 0 SAT_NONE 0 SAT_NONE false 0 0 3 1 2 2 =
     some (moved,true,0,2) := by decide +kernel
 private theorem relocated : State l after installed (rekey lists 0 4 0 []) := by
@@ -86,7 +89,7 @@ example : Represents l after 0 [] ∧ Represents l after 2 [1] ∧ Represents l 
   have impossible := represents_unique (relocated.physical 0 (by unfold Pointer.valid; decide)) also
   contradiction
 
-private def enqueued := (((after.setIfInBounds 2 1).setIfInBounds 10 0).setIfInBounds 13 4).setIfInBounds 37 2
+private def enqueued := SignedLookup.fixture l ((((after.setIfInBounds 2 1).setIfInBounds 10 0).setIfInBounds 13 4).setIfInBounds 43 2)
 example : State l enqueued installed (rekey lists 0 4 0 []) := by
   have ran : sat_enqueue l after 4 0 2 = some ((),enqueued) := by decide +kernel
   exact enqueue relocated (layout.of_size (by decide +kernel)) (db rfl (by decide +kernel))

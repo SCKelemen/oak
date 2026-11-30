@@ -67,7 +67,7 @@ theorem watched_eq {l m n circ} (p : Physical l m n circ) (db : ActiveDB.Represe
 a bucket for the actual watched literal and the installed cache and cursor. -/
 theorem node {l m n circ f} (lay : ActiveDB.Layout l m) (db : ActiveDB.RepresentedDB l m)
     (bounded : BoundedWords l m) (codes : ActiveCodes l m) (cursors : Cursors l m)
-    (cache : Exact l m) (live : Watched l m n) (bucket : opposite l m (n ^^^ 1) = f) :
+    (cache : Exact l m) (signed : SignedLookup.Coherent l m) (live : Watched l m n) (bucket : opposite l m (n ^^^ 1) = f) :
     let w := readWatch l m circ n
     Physical l m n circ ∧ Represented l m w f ∧
       2 ≤ w.width ∧ (w.width = 2 ∨ (2 ≤ w.cursor ∧ w.cursor < w.width)) := by
@@ -78,7 +78,7 @@ theorem node {l m n circ f} (lay : ActiveDB.Layout l m) (db : ActiveDB.Represent
   have wide := live.2
   have wideW : 2 ≤ w.width := UInt32.le_iff_toNat_le.mpr (by change 2 ≤ (readWatch _ _ _ _).width.toNat; omega)
   refine ⟨p,⟨by rw [← hs,← hw]; exact fit,(watched_eq p db live).trans bucket,
-    cache.read db live p rfl,?_⟩,wideW,?_⟩
+    cache.read db live p rfl,?_,signed⟩,wideW,?_⟩
   · intro i hi
     have inside : i.toNat < ActiveDB.width l m (owner n) := by rw [hw]; exact hi
     rw [literal_eq p db live i inside]
@@ -118,7 +118,7 @@ node bounds, trigger assignment or per-node reads. -/
 theorem dispatch {l s circ} (lay : ActiveDB.Layout l s.mem) (db : ActiveDB.RepresentedDB l s.mem)
     (storage : PropagationTrail.Storage l s.mem.size) (trail : PropagationTrail.Coherent l s.mem)
     (bounded : BoundedWords l s.mem) (codes : ActiveCodes l s.mem) (cursors : Cursors l s.mem)
-    (cache : Exact l s.mem) (running : s.conflict = SAT_NONE) (pending : s.head < Queue.length l s)
+    (cache : Exact l s.mem) (signed : SignedLookup.Coherent l s.mem) (running : s.conflict = SAT_NONE) (pending : s.head < Queue.length l s)
     (xs : List UInt32) (bucket : Represents l s.mem (Queue.literal l s ^^^ 1) xs)
     (members : ∀ n ∈ xs, Watched l s.mem n ∧ opposite l s.mem (n ^^^ 1) = Queue.literal l s ^^^ 1) :
     (∀ fuel, Queue.watchList l circ s (fuel+1+xs.length) =
@@ -127,7 +127,7 @@ theorem dispatch {l s circ} (lay : ActiveDB.Layout l s.mem) (db : ActiveDB.Repre
       (owner n).toNat < ActiveDB.count l s.mem := by
   obtain ⟨onTrail,_,headIndex⟩ := trail.dequeued storage pending
   have each (n : UInt32) (hn : n ∈ xs) :=
-    node (circ := circ) lay db bounded codes cursors cache (members n hn).1 (members n hn).2
+    node (circ := circ) lay db bounded codes cursors cache signed (members n hn).1 (members n hn).2
   rcases first_failure (Hit l s.mem circ) xs with all | ⟨pre,n,tail,same,hits,miss⟩
   · left
     have links := lay.regions.links
@@ -150,7 +150,7 @@ theorem installed_dispatch {l s circ installed lists}
     (lay : ActiveDB.Layout l s.mem) (db : ActiveDB.RepresentedDB l s.mem)
     (storage : PropagationTrail.Storage l s.mem.size) (trail : PropagationTrail.Coherent l s.mem)
     (bounded : BoundedWords l s.mem) (codes : ActiveCodes l s.mem) (cursors : Cursors l s.mem)
-    (cache : Exact l s.mem) (running : s.conflict = SAT_NONE) (pending : s.head < Queue.length l s) :
+    (cache : Exact l s.mem) (signed : SignedLookup.Coherent l s.mem) (running : s.conflict = SAT_NONE) (pending : s.head < Queue.length l s) :
     let xs := lists (Queue.literal l s ^^^ 1)
     (∀ fuel, Queue.watchList l circ s (fuel+1+xs.length) =
       some (s.mem,SAT_NONE,s.visits+xs.length.toUInt32,s.hits+xs.length.toUInt32,xs.getLastD SAT_NONE,SAT_NONE)) ∨
@@ -158,7 +158,7 @@ theorem installed_dispatch {l s circ installed lists}
       (owner n).toNat < ActiveDB.count l s.mem := by
   let f := Queue.literal l s ^^^ 1
   have bound := (trail.dequeued storage pending).2.2
-  apply dispatch lay db storage trail bounded codes cursors cache running pending (lists f) (forest.physical f bound)
+  apply dispatch lay db storage trail bounded codes cursors cache signed running pending (lists f) (forest.physical f bound)
   intro n hn
   obtain ⟨belongs,key⟩ := (forest.membership f bound n).mp hn
   exact ⟨forest.active n belongs,key⟩

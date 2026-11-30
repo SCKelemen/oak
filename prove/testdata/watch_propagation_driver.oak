@@ -10,6 +10,20 @@ send_test_word: (v: u32): () {
   _ = send_char(c.Int(i32_bits_u32(v & u32(255))))
 }
 
+// Compare both polarities against the original assignment representation,
+// including entries that propagation has no reason to consult in this batch.
+check_signed_assignments: (l: SatLayout, mem: []u32): () {
+  v: u32 = 0
+  while v < l.vars {
+    a: u32 = mem[l.assign_at + v]
+    negative: u32 = mem[l.literal_state_at + u32(2) * v]
+    positive: u32 = mem[l.literal_state_at + u32(2) * v + u32(1)]
+    assert(negative == (a == u32(0) ? { u32(0) } | { a == u32(1) ? { u32(1) } | { u32(2) } }))
+    assert(positive == (a == u32(0) ? { u32(0) } | { a == u32(2) ? { u32(1) } | { u32(2) } }))
+    v = v + u32(1)
+  }
+}
+
 main: (): i32 {
   l := sat_layout(u32(8), u32(12), u32(96), u32(0))
   m: [672]u32
@@ -44,14 +58,17 @@ main: (): i32 {
   step: u32 = 0
   while step < steps {
     sat_backtrack(l, span(&m), u32(0))
+    check_signed_assignments(l, view(&m))
     sat_set(l, span(&m), ST_LEVEL, u32(1))
     assigned: u32 = read_test_word()
     i = u32(0)
     while i < assigned {
       sat_enqueue(l, span(&m), read_test_word(), SAT_NONE)
+      check_signed_assignments(l, view(&m))
       i = i + u32(1)
     }
     send_test_word(sat_propagate(l, span(&m)))
+    check_signed_assignments(l, view(&m))
     send_test_word(sat_state(l, span(&m), ST_QHEAD))
     send_test_word(sat_state(l, span(&m), ST_WATCH_VISITS))
     send_test_word(sat_state(l, span(&m), ST_BLOCK_HITS))

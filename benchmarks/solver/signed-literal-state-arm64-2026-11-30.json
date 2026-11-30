@@ -1,0 +1,203 @@
+{
+  "date": "2026-11-30",
+  "host": "Apple M5 Max, macOS 26.6 (25G72), darwin/arm64, shared host",
+  "compiler_revision": "4d80886cf798a8b2f33723bd93bf9ee0b71ef1a2",
+  "runtime_revisions": {
+    "baseline": "4d80886cf798a8b2f33723bd93bf9ee0b71ef1a2",
+    "signed": "1f8e92f2ccde64178f652e640d4d6a476c325778"
+  },
+  "sha256": {
+    "oak": "2c460bc6e597c4b9e6c193eea5416fb5a9e4dd9ee79748afee22aa48f54c12e7",
+    "base/sat.oak": "b73cda9d5df3bec6a27c40567ad6e39d9bfaed9104c3cb60925a82609cabdfd4",
+    "active/sat.oak": "ad6a2f77a4d336ad6c1f5e16e8990d72399440aff38a0ff42f5ea95e6a049f58",
+    "base-arm": "e1eaf21b3d0a4c9062d51d107ef3ed047498690f53bf67a57772a09c6b27d84d",
+    "active-arm": "1b763dd8113d3ceb9359443eec1b5143576997a6894ea0b1284f9ec9bfd65e97"
+  },
+  "build": "Build the common compiler with Go 1.27.3. For each runtime revision stage prove/solver/*.oak and *.oakasm, replace main.oak with hosted/main.oak, and write oak.mod with module oak.prove.solver and oak 0.1.0. Use the same compiler for oak build --native, GOMAXPROCS=4 and OAK_NATIVE_ONLY set to the comma-separated workers below.",
+  "native_workers": [
+    "sat_watch",
+    "sat_propagate",
+    "sat_mark_clause",
+    "sat_analyze_from",
+    "sat_heap_up",
+    "sat_heap_down",
+    "sat_record_word",
+    "sat_record_learnt",
+    "sat_record_words",
+    "lrat_words_at",
+    "sat_subsume"
+  ],
+  "native_check": "The selected sat_propagate used Oak AArch64 instructions. Its assembly checker reported agreement with the Oak body on 96 concrete inputs and exhausted its diagram budget for the general loop proof. The universal Lean results cover the extracted Oak source.",
+  "inputs": "BenchmarkOakClauseEngine builds the spec/oak/lattice.oak obligations via ProblemFor with interleaved order and encodes binary CNF requests. Frozen inputs match the files in subtype-search-arm64-2026-11-30.json. The holdout uses the bounded lattice source at 3d7d507aa386a49c920739030cb1154ab1fb5ef7. BenchmarkOakSAT supplies the nine fixed standalone SAT formulas.",
+  "method": "One untimed warmup of each binary per case. Each timed pair runs two fresh processes with the same binary input via stdin, checking complete stdout against its reference. CNF mode writes a complete OAK_RECORD_FILE which must equal the reference after each run. Process CPU is the child user plus system time. Wall time spans process launch through termination. Randomize binary order with equal numbers baseline-first and signed-first per case and shuffle case order each round.",
+  "units": "Times are median microseconds for each binary. Paired changes are the median of 100 * (signed / baseline - 1) within each pair. A faster pair is one whose signed CPU time is strictly lower.",
+  "correctness": "The independent BenchmarkOakClauseEngine check ran all five spec laws, checking the same records against their formulas with both Oak and Go. BenchmarkOakSAT ran all nine SAT workloads. A separate run poisoned all signed slots with 77 before initialization and checked sign states during active search. It reproduced the complete baseline output for 256 seeded formulas with 101 independently validated models and 155 brute-force and Go-LRAT-checked UNSAT results. The same instrumented binary passed the five laws and nine SAT workloads.",
+  "cases": {
+    "frozen": {
+      "is_subtype_complete": {
+        "pairs": 80,
+        "baseline_cpu_us": 28493.0,
+        "signed_cpu_us": 27173.5,
+        "paired_cpu_change_pct": -2.53,
+        "faster_cpu_pairs": 55,
+        "baseline_wall_us": 41014.0,
+        "signed_wall_us": 42285.0,
+        "paired_wall_change_pct": -2.09,
+        "input_sha256": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+        "stdout_sha256": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+        "record_sha256": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527"
+      },
+      "is_subtype_sound": {
+        "pairs": 80,
+        "baseline_cpu_us": 31138.0,
+        "signed_cpu_us": 30830.5,
+        "paired_cpu_change_pct": -2.56,
+        "faster_cpu_pairs": 61,
+        "baseline_wall_us": 44887.5,
+        "signed_wall_us": 41582.5,
+        "paired_wall_change_pct": -2.04,
+        "input_sha256": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+        "stdout_sha256": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+        "record_sha256": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5"
+      }
+    },
+    "holdout": {
+      "is_subtype_complete": {
+        "pairs": 80,
+        "baseline_cpu_us": 28399.0,
+        "signed_cpu_us": 27784.5,
+        "paired_cpu_change_pct": -1.81,
+        "faster_cpu_pairs": 54,
+        "baseline_wall_us": 37085.0,
+        "signed_wall_us": 37281.0,
+        "paired_wall_change_pct": -0.53,
+        "input_sha256": "ad4ebe4ef890d2c4accb885a1c0e6a13163d0caeee014a48cdb2689719fe3373",
+        "stdout_sha256": "22aae5656c9d5d05c1cd62038d9cfaea2c8ce917b6a43e412953d8b3e90f182d",
+        "record_sha256": "59b6801c8495dab0eae3e9c687b8cd319d074e2a013d4caa01a8412080133419"
+      },
+      "is_subtype_sound": {
+        "pairs": 80,
+        "baseline_cpu_us": 35202.0,
+        "signed_cpu_us": 34524.5,
+        "paired_cpu_change_pct": -2.73,
+        "faster_cpu_pairs": 64,
+        "baseline_wall_us": 42398.5,
+        "signed_wall_us": 41566.0,
+        "paired_wall_change_pct": -2.03,
+        "input_sha256": "fe6f48ab323996ee9df723ad6b4bb73f5689e29c50780802a1015d42f4cba3cb",
+        "stdout_sha256": "d34c4846dfd8d102db813d95460cb7c20f8ccc5887d6638c7bdec395fd098566",
+        "record_sha256": "02d70d4d7cc7e0fd40aaee05e476c56cf0bfac1c1931e746247b3239e8a82563"
+      }
+    },
+    "sat": {
+      "pigeonhole-7-into-6": {
+        "pairs": 36,
+        "baseline_cpu_us": 5923.5,
+        "signed_cpu_us": 5948.5,
+        "paired_cpu_change_pct": -0.34,
+        "faster_cpu_pairs": 18,
+        "baseline_wall_us": 14036.0,
+        "signed_wall_us": 13587.5,
+        "paired_wall_change_pct": 5.59,
+        "input_sha256": "3f2470a7844d39b4912948e996aa3434df69e63de94694ec2d5b32c420c8e5f1",
+        "stdout_sha256": "f453ece00420b669f7d1a970291be9b47580c791a18fe5f0ad324a07faa2ad0e"
+      },
+      "pigeonhole-8-into-7": {
+        "pairs": 36,
+        "baseline_cpu_us": 46662.5,
+        "signed_cpu_us": 44174.5,
+        "paired_cpu_change_pct": -4.59,
+        "faster_cpu_pairs": 30,
+        "baseline_wall_us": 56205.5,
+        "signed_wall_us": 52214.5,
+        "paired_wall_change_pct": -3.54,
+        "input_sha256": "e7ad9525a4027799416071f15c58537a678855133704420ff5c313cbbbd2a202",
+        "stdout_sha256": "1cd8c604c05f5ef927469a0fca9a53a26561281ed6a6cc5fac7771ac45f6430a"
+      },
+      "pigeonhole-8-into-7-fixed-roots": {
+        "pairs": 36,
+        "baseline_cpu_us": 71892.0,
+        "signed_cpu_us": 69008.0,
+        "paired_cpu_change_pct": -5.31,
+        "faster_cpu_pairs": 34,
+        "baseline_wall_us": 81276.0,
+        "signed_wall_us": 81888.5,
+        "paired_wall_change_pct": -4.67,
+        "input_sha256": "c7ccae9d041f743e841d9ef1fe9e94edce04cb1e1bda434bfbdc11cef85e2c47",
+        "stdout_sha256": "f7de72174fc12753fad10b46102e517922a54deecbef65a378a929b0dd3473b5"
+      },
+      "pigeonhole-9-into-8": {
+        "pairs": 36,
+        "baseline_cpu_us": 879303.5,
+        "signed_cpu_us": 830244.5,
+        "paired_cpu_change_pct": -6.08,
+        "faster_cpu_pairs": 33,
+        "baseline_wall_us": 1014372.5,
+        "signed_wall_us": 914875.0,
+        "paired_wall_change_pct": -8.39,
+        "input_sha256": "3cd4fd899c5ec1baeb34b6a57bf18f903bd7c43eebc49c34156679f8af82ad2f",
+        "stdout_sha256": "2aa68c78929efc6c063f3936ea7f8bbc5991fd721590856d857c7de923a5be48"
+      },
+      "planted-16sat": {
+        "pairs": 36,
+        "baseline_cpu_us": 9046.0,
+        "signed_cpu_us": 9002.0,
+        "paired_cpu_change_pct": -0.78,
+        "faster_cpu_pairs": 22,
+        "baseline_wall_us": 20095.0,
+        "signed_wall_us": 18916.5,
+        "paired_wall_change_pct": -4.17,
+        "input_sha256": "7f0c62296e1be70d7e0647f4d931ccdcee845dcad438dd6162f759fd595ad4b4",
+        "stdout_sha256": "709de850c3b1f8f51ace5d3f237587cc9cea144bb4e4258864cb9ad4b293236d"
+      },
+      "planted-32sat": {
+        "pairs": 36,
+        "baseline_cpu_us": 9735.0,
+        "signed_cpu_us": 9998.5,
+        "paired_cpu_change_pct": 3.01,
+        "faster_cpu_pairs": 11,
+        "baseline_wall_us": 22170.5,
+        "signed_wall_us": 21561.0,
+        "paired_wall_change_pct": 2.44,
+        "input_sha256": "dd87b6bf274820e1901d84ad34dd21cacd862611584c6f536be1272d9267e0e3",
+        "stdout_sha256": "fc596533c937b26f8e566bc4f8f4c782fc8b4bbc5be5d5f4ca3314b23e54c20a"
+      },
+      "planted-3sat": {
+        "pairs": 36,
+        "baseline_cpu_us": 2999.0,
+        "signed_cpu_us": 3079.5,
+        "paired_cpu_change_pct": 1.7,
+        "faster_cpu_pairs": 13,
+        "baseline_wall_us": 10650.5,
+        "signed_wall_us": 11033.0,
+        "paired_wall_change_pct": 3.58,
+        "input_sha256": "45890efca18deafce797c3913b403f0f7040e776758cbe144c5eea7ab7417ab0",
+        "stdout_sha256": "7be8cc20d7cda03bdbe1ed7ef13fc4656dc1058f8f5a78b247840e1869839a0a"
+      },
+      "planted-8sat": {
+        "pairs": 36,
+        "baseline_cpu_us": 11861.0,
+        "signed_cpu_us": 11737.5,
+        "paired_cpu_change_pct": -1.08,
+        "faster_cpu_pairs": 21,
+        "baseline_wall_us": 20432.5,
+        "signed_wall_us": 20770.5,
+        "paired_wall_change_pct": -0.98,
+        "input_sha256": "6e3ff954c96826560016490364014647a33b97f6851dbbe9db09f9aa7b90628b",
+        "stdout_sha256": "a2bfb5c776a31e0f8b0cabbd4d2080c0acb28d092057190fc58bad8d1beb13c9"
+      },
+      "unit-chain": {
+        "pairs": 36,
+        "baseline_cpu_us": 2829.0,
+        "signed_cpu_us": 2860.0,
+        "paired_cpu_change_pct": 1.05,
+        "faster_cpu_pairs": 15,
+        "baseline_wall_us": 9577.5,
+        "signed_wall_us": 10257.0,
+        "paired_wall_change_pct": 12.01,
+        "input_sha256": "d44d93afe328209aaf28956c640abca2aba143b680baa7adfa5d9a0902adb31d",
+        "stdout_sha256": "3a3a1eae1f4c6288124a0f7a52c4e4c92be279b8e7c3a19c21478a07186cba8c"
+      }
+    }
+  }
+}

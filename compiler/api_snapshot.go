@@ -173,6 +173,7 @@ func snapshotDeclarationsWithModel(packageName, version string, program *ast.Pro
 					Effects: effectsText,
 					Forbids: forbidsText,
 				}
+				exportFunctionLaws(snapshot.Exports, name, typeIdentity, declaration, spell)
 				continue
 			}
 			name, kind = declaration.Name.Value, "function"
@@ -183,28 +184,24 @@ func snapshotDeclarationsWithModel(packageName, version string, program *ast.Pro
 			if declaration.ExportSymbol != "" {
 				abi = "c-export " + declaration.ExportSymbol
 			}
+			var typeIdentity string
 			scheme, ok := checker.Env().Get(name)
 			if !ok || scheme == nil || scheme.Type == nil {
-				typeIdentity, err := canonicalFunctionDeclaration(declaration)
+				typeIdentity, err = canonicalFunctionDeclaration(declaration)
 				if err != nil {
 					return packageapi.Snapshot{}, fmt.Errorf("public function %q: %w", name, err)
 				}
-				snapshot.Exports[spell(name)] = packageapi.Export{
-					Kind:    kind,
-					Type:    spell(typeIdentity),
-					ABI:     abi,
-					Effects: effectsText,
-					Forbids: forbidsText,
-				}
-				continue
+			} else {
+				typeIdentity = canonicalSchemeWithFunction(scheme, declaration)
 			}
 			snapshot.Exports[spell(name)] = packageapi.Export{
 				Kind:    kind,
-				Type:    spell(canonicalSchemeWithFunction(scheme, declaration)),
+				Type:    spell(typeIdentity),
 				ABI:     abi,
 				Effects: effectsText,
 				Forbids: forbidsText,
 			}
+			exportFunctionLaws(snapshot.Exports, name, typeIdentity, declaration, spell)
 		case *ast.VariableDeclaration:
 			if declaration.Name == nil || !declaration.Exported {
 				continue
@@ -214,9 +211,13 @@ func snapshotDeclarationsWithModel(packageName, version string, program *ast.Pro
 			if !ok || scheme == nil || scheme.Type == nil {
 				return packageapi.Snapshot{}, fmt.Errorf("public %s %q has no checked type", kind, name)
 			}
+			typeIdentity := canonicalSchemeWithSyntax(scheme, declaration.Type)
+			if declaration.Measured != nil {
+				typeIdentity += fmt.Sprintf(" (measured: %d, %d)", declaration.Measured.Lo, declaration.Measured.Hi)
+			}
 			snapshot.Exports[spell(name)] = packageapi.Export{
 				Kind: kind,
-				Type: spell(canonicalSchemeWithSyntax(scheme, declaration.Type)),
+				Type: spell(typeIdentity),
 			}
 		default:
 			continue
@@ -531,6 +532,41 @@ func canonicalTheoremDeclaration(declaration *ast.FunctionStatement, checker *ty
 		bodyText = "{ " + bodyText + " }"
 	}
 	return "theorem(" + strings.Join(params, ",") + ")" + bodyText, nil
+}
+
+// exportFunctionLaws records each declared algebraic law (`laws { ... }`,
+// docs/spec/10-syntax.md section 14a) on an exported function, operator, or
+// method as its own public "law" export so removing or weakening a law is a
+// major change, reordering laws is a patch, and adding a new law is minor,
+// while leaving the function's own signature intact for sealed imports.
+func exportFunctionLaws(exports map[string]packageapi.Export, ownerName, fnTypeIdentity string, declaration *ast.FunctionStatement, spell func(string) string) {
+	if declaration == nil || len(declaration.Laws) == 0 {
+		return
+	}
+	ownerPrefix := spell(ownerName)
+	subject := fnTypeIdentity
+	if declaration.Operator != "" {
+		subject = "operator(" + declaration.Operator + ") " + subject
+	}
+	for _, law := range declaration.Laws {
+		if law == nil || law.Name == "" {
+			continue
+		}
+		exports[ownerPrefix+"::law::"+law.Name] = packageapi.Export{
+			Kind: "law",
+			Type: spell("law(" + canonicalLawClause(law) + "): " + subject),
+		}
+	}
+}
+
+func canonicalLawClause(law *ast.LawClause) string {
+	if law == nil {
+		return ""
+	}
+	if law.Argument == nil {
+		return law.Name
+	}
+	return law.Name + "(" + canonicalNodeText(law.Argument) + ")"
 }
 
 func canonicalBlockText(block *ast.BlockStatement) string {

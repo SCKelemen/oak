@@ -1,5 +1,6 @@
 import Oak.SATBacktrackHeap
-import Oak.SATWatchSemantics
+import Oak.SATTrailDecoding
+import Oak.SATSignedLookup
 
 /-! Backtracking in the extracted solver. Reverse pops clear exactly the
 variables in the discarded suffix. The retained reason clauses keep their
@@ -19,6 +20,8 @@ structure Layout (l : SatLayout) : Prop extends HeapRegions l where
   startsLengths : l.starts_at.toNat + l.clause_cap.toNat ≤ l.lengths_at.toNat
   lengthsStore : l.lengths_at.toNat + l.clause_cap.toNat ≤ l.store_at.toNat
   storeState : l.store_at.toNat + l.store_cap.toNat ≤ l.state_at.toNat
+  storeSigned : l.store_at.toNat + l.store_cap.toNat ≤ l.literal_state_at.toNat
+  signedState : l.literal_state_at.toNat + 2*l.vars.toNat ≤ l.state_at.toNat
 
 abbrev entry (l : SatLayout) (m : Array UInt32) (i : Nat) := m.getD (SATEnqueue.trailSlot l i) 0
 abbrev varOf (lit : UInt32) := lit / 2
@@ -26,30 +29,45 @@ abbrev varOf (lit : UInt32) := lit / 2
 private theorem varNat (lit : UInt32) : (varOf lit).toNat = SATEnqueue.varIndex lit := by
   rw [varOf, UInt32.toNat_div]; rfl
 
+/-- A signed trail word and its complement index the two cache entries of one variable. -/
+theorem signedPair (word : UInt32) :
+    (word.toNat=2*(varOf word).toNat ∧ (word ^^^ 1).toNat=2*(varOf word).toNat+1) ∨
+    (word.toNat=2*(varOf word).toNat+1 ∧ (word ^^^ 1).toNat=2*(varOf word).toNat) := by
+  have index := SignedLookup.oppositeIndex word
+  have parity : ((word ^^^ 1).toNat % 2=1) ↔ word.toNat % 2≠1 := by
+    simp [UInt32.toNat_xor]
+  rw [varNat]; unfold SATEnqueue.varIndex at *
+  omega
+
 structure VariableWords where
   assignment : UInt32
   reason : UInt32
   phase : UInt32
+  negative : UInt32
+  positive : UInt32
   deriving DecidableEq, Repr
 
 def fields (l : SatLayout) (m : Array UInt32) (v : Nat) : VariableWords :=
-  ⟨value l m v, m.getD (l.reason_at.toNat + v) 0, m.getD (l.phase_at.toNat + v) 0⟩
+  ⟨value l m v, m.getD (l.reason_at.toNat + v) 0, m.getD (l.phase_at.toNat + v) 0,
+   m.getD (l.literal_state_at.toNat + 2*v) 0, m.getD (l.literal_state_at.toNat + 2*v+1) 0⟩
 
-def released (word : UInt32) : VariableWords := ⟨0, SAT_NONE, word % 2⟩
+def released (word : UInt32) : VariableWords := ⟨0, SAT_NONE, word % 2, 0, 0⟩
 
 /-- The trail, limits and physical clause headers and literal store. -/
-def Stable (l : SatLayout) (q : Nat) : Prop := l.trail_at.toNat ≤ q ∧ q < l.state_at.toNat
+def Stable (l : SatLayout) (q : Nat) : Prop := l.trail_at.toNat ≤ q ∧ q < l.state_at.toNat ∧
+  (q < l.literal_state_at.toNat ∨ l.literal_state_at.toNat + 2*l.vars.toNat ≤ q)
 
 private theorem stableEntry {l : SatLayout} (r : Layout l) {i : Nat} (hi : i < l.vars.toNat) :
     Stable l (SATEnqueue.trailSlot l i) := by
   have a := r.trailLimit; have b := r.limitStarts; have c := r.startsLengths
-  have d := r.lengthsStore; have e := r.storeState
+  have d := r.lengthsStore; have e := r.storeState; have := r.storeSigned
   unfold Stable SATEnqueue.trailSlot; omega
 
 private def clear (l : SatLayout) (m : Array UInt32) (word : UInt32) :=
   let v := (varOf word).toNat
-  ((m.setIfInBounds (l.phase_at.toNat + v) (word % 2)).setIfInBounds (l.assign_at.toNat + v) 0).setIfInBounds
-    (l.reason_at.toNat + v) SAT_NONE
+  let a := (m.setIfInBounds (l.phase_at.toNat + v) (word % 2)).setIfInBounds (l.assign_at.toNat + v) 0
+  let a := (a.setIfInBounds (SATEnqueue.signedSlot l word) 0).setIfInBounds (SATEnqueue.signedSlot l (word ^^^ 1)) 0
+  a.setIfInBounds (l.reason_at.toNat + v) SAT_NONE
 
 private theorem clear_size (l : SatLayout) (m : Array UInt32) (word : UInt32) :
     (clear l m word).size = m.size := by simp [clear]
@@ -73,43 +91,62 @@ private theorem pop {l : SatLayout} {m out : Array UInt32} {word : UInt32} {fuel
   have ar := r.assignReason; have rp := r.reasonPhase; have ph := r.phaseHeap
   have hp := r.heapBeforePos; have pt := r.posBeforeTrail; have ts := r.trailBeforeState
   have top := r.stateNoWrap
+  have sl := r.storeSigned; have lt := r.trailLimit; have ls := r.limitStarts
+  have sw := r.startsLengths; have ws := r.lengthsStore; have ss := r.signedState
   let v := (varOf word).toNat
+  have pair := signedPair word
+  change (word.toNat=2*v ∧ (word ^^^ 1).toNat=2*v+1) ∨
+    (word.toNat=2*v+1 ∧ (word ^^^ 1).toNat=2*v) at pair
+  have f : word.toNat<2*l.vars.toNat := by dsimp [v] at pair;omega
+  have g : (word ^^^ 1).toNat<2*l.vars.toNat := by dsimp [v] at pair;omega
+  have vv : v<l.vars.toNat := valid
   let a := clear l m word
   have sz : a.size = m.size := clear_size _ _ _
   have reads (q : Nat) : a.getD q 0 = if q = l.reason_at.toNat + v then SAT_NONE
+      else if q=l.literal_state_at.toNat+(word ^^^ 1).toNat then 0 else if q=l.literal_state_at.toNat+word.toNat then 0
       else if q = l.assign_at.toNat + v then 0 else if q = l.phase_at.toNat + v then word % 2 else m.getD q 0 := by
     have fits : l.state_at.toNat + 34 < m.size := physical
-    unfold a clear
+    unfold a clear SATEnqueue.signedSlot
     rw [readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega),
+      readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega), readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega),
       readWrite _ _ _ _ (by simp only [Array.size_setIfInBounds]; omega), readWrite _ _ _ _ (by omega)]
-  have outside (q : Nat) (hq : l.heap_at.toNat ≤ q) : a.getD q 0 = m.getD q 0 := by
-    simp (disch := dsimp [v] at * <;> omega) only [reads, if_neg]
-  have count : heapCount l a = heapCount l m := outside _ (by unfold heapCountAt; omega)
+  have outside (q : Nat) (hq : l.heap_at.toNat ≤ q) (away : q<l.literal_state_at.toNat ∨ l.literal_state_at.toNat+2*l.vars.toNat≤q) : a.getD q 0 = m.getD q 0 := by
+    simp (disch := omega) only [reads, if_neg]
+  have count : heapCount l a = heapCount l m := outside _ (by unfold heapCountAt; omega) (by unfold heapCountAt;omega)
   have position (x : UInt32) (hv : x.toNat < l.vars.toNat) : pos l a x = pos l m x := by
     apply outside
-    rw [addAddr _ _ (by have := l.trail_at.toNat_lt; omega)]; omega
+    all_goals rw [addAddr _ _ (by have := l.trail_at.toNat_lt; omega)]; omega
   have validA : HeapValues l a (heapCount l a).toNat := by
     rw [count]; intro j hj
-    rw [outside _ (by rw [addAddr _ _ (by have := l.trail_at.toNat_lt; omega)]; omega)]; exact vals j hj
-  obtain ⟨size, frame, final, bound, growth, occupied⟩ := insert r.toHeapRegions (sz ▸ physical) valid validA
-    (count ▸ cap) (by
-      intro absent
-      rw [count]
-      exact room (by simpa only [← position (varOf word) valid] using absent)) run
+    rw [outside _ (by rw [addAddr _ _ (by have := l.trail_at.toNat_lt; omega)]; omega) (by rw [addAddr _ _ (by have := l.trail_at.toNat_lt; omega)]; omega)]; exact vals j hj
+  have available : pos l a (varOf word) = 0 → (heapCount l a).toNat < l.vars.toNat := by
+    rw [position _ valid,count]; exact room
+  have fits : heapCountAt l<a.size := by rw [sz]; exact physical
+  have capacity : (heapCount l a).toNat≤l.vars.toNat := by rw [count]; exact cap
+  change sat_heap_insert l a (varOf word) fuel=some ((),out) at run
+  have heapResult := @insert l a out (varOf word) fuel r.toHeapRegions fits valid validA capacity available run
+  obtain ⟨size,frame,final,bound,growth,occupied⟩ := heapResult
   refine ⟨size.trans sz, ?_, ?_, final, bound, ?_, ?_⟩
   · intro q stable
-    obtain ⟨lo, hi⟩ := stable
-    rw [frame _ (Or.inr lo) (by unfold heapCountAt; omega), outside _ (by omega)]
+    obtain ⟨lo, hi, apart⟩ := stable
+    rw [frame _ (Or.inr lo) (by unfold heapCountAt; omega), outside _ (by omega) apart]
   · intro x hx
     have field (q : Nat) (h : q < l.heap_at.toNat) := frame q (Or.inl h) (by unfold heapCountAt; omega)
+    have cache (k : Nat) (hk : k<2*l.vars.toNat) := frame (l.literal_state_at.toNat+k) (Or.inr (by omega)) (by unfold heapCountAt;omega)
     unfold fields value released
     simp only [field _ (show l.assign_at.toNat+x < l.heap_at.toNat by omega),
-      field _ (show l.reason_at.toNat+x < l.heap_at.toNat by omega), field _ (show l.phase_at.toNat+x < l.heap_at.toNat by omega), reads]
+      field _ (show l.reason_at.toNat+x < l.heap_at.toNat by omega), field _ (show l.phase_at.toNat+x < l.heap_at.toNat by omega),cache (2*x) (by omega),
+      show l.literal_state_at.toNat+2*x+1=l.literal_state_at.toNat+(2*x+1) by omega,cache (2*x+1) (by omega),reads]
     by_cases same : x = (varOf word).toNat
-    · subst x; dsimp [v]; simp (disch := omega) only [if_neg, if_true]
-    · dsimp [v]; simp (disch := omega) only [if_neg]
-  · rw [count, position _ valid] at growth; exact growth
-  · intro x hx old; exact occupied x hx (position x hx ▸ old)
+    · change x=v at same
+      subst x
+      rcases pair with ⟨even,odd⟩|⟨odd,even⟩ <;> simp (disch := omega) only [if_neg, if_pos, if_true]
+    · change x≠v at same
+      simp (disch := omega) only [if_neg]
+  · rw [count,position _ valid] at growth; exact growth
+  · intro x hx old
+    have previous : pos l a x≠0 := by rw [position x hx]; exact old
+    exact occupied x hx previous
 
 /-- A variable already present in the heap consumes no free slot during a pop. -/
 def needed (l : SatLayout) (m : Array UInt32) (target : Nat) : Nat → Nat
@@ -181,8 +218,13 @@ private theorem rollback_loop {l : SatLayout} (r : Layout l) (target : UInt32) (
       have c := addAddr l.phase_at (varOf word) (by have := l.trail_at.toNat_lt; omega)
       change (sat_heap_insert l _ _ fuel).bind (fun ⟨_,after⟩ => sat_backtrack.loop1 l after target prev fuel) = _ at run
       rw [trailAddr] at run
-      change (sat_heap_insert l (((m.setIfInBounds _ _).setIfInBounds _ _).setIfInBounds _ _) (varOf word) fuel).bind _ = _ at run
-      rw [a,b,c] at run
+      have pair := signedPair word
+      have signed := r.signedState
+      have bound := l.state_at.toNat_lt
+      have f := addAddr l.literal_state_at word (by omega)
+      have g := addAddr l.literal_state_at (word ^^^ 1) (by omega)
+      change (sat_heap_insert l (((((m.setIfInBounds _ _).setIfInBounds _ _).setIfInBounds _ _).setIfInBounds _ _).setIfInBounds _ _) (varOf word) fuel).bind _ = _ at run
+      rw [a,b,c,f,g] at run
       change (sat_heap_insert l (clear l m word) (varOf word) fuel).bind _ = _ at run
       cases h : sat_heap_insert l (clear l m word) (varOf word) fuel with
       | none => rw [h] at run; contradiction
@@ -291,11 +333,12 @@ theorem active {l : SatLayout} {m out : Array UInt32} {to : UInt32} {fuel : Nat}
     have kept (v : Nat) (hv : v < l.vars.toNat) : fields l b v = fields l a v := by
       have ar := r.layout.assignReason; have rp := r.layout.reasonPhase; have ph := r.layout.phaseHeap
       have hp := r.layout.heapBeforePos; have pt := r.layout.posBeforeTrail; have ts := r.layout.trailBeforeState
+      have ss := r.layout.signedState
       simp (disch := omega) only [fields, value, reads, if_neg]
     refine ⟨⟨by simp [b,size], ?_, fun v hv outside => (kept v hv).trans (effect.retained v hv outside),
       fun i lo hi => (kept _ (r.trail.boundedVar i hi)).trans (effect.popped i lo hi)⟩, ?_, ?_, ?_⟩
     · intro q stable
-      have hi := stable.2
+      have hi := stable.2.1
       simp (disch := omega) only [reads, if_neg, effect.stable q stable]
     · change b.getD (l.state_at.toNat+3) 0 = _
       simp (disch := omega) only [reads, if_neg, if_true]
@@ -386,6 +429,40 @@ theorem retained_variable {l : SatLayout} {m out : Array UInt32} {to : UInt32} (
   have eq := r.trail.unique _ _ upper live (UInt32.toNat_inj.mp same)
   omega
 
+/-- Every returning rollback preserves the signed cache. Retained variables keep
+their fields; both cached polarities of each popped variable are zero. -/
+theorem signed_lookup {l m out to fuel} (r : Ready l m to) (prior : SignedLookup.Coherent l m)
+    (run : sat_backtrack l m to fuel=some ((),out)) : SignedLookup.Coherent l out := by
+  by_cases lower : to < level l m
+  · have done_ := active r lower run
+    intro p valid
+    let v := SATEnqueue.varIndex p
+    have hv : v<l.vars.toNat := valid
+    let atPolarity (s : VariableWords) := if p.toNat=2*v then s.negative else s.positive
+    have slot (a : Array UInt32) : SignedLookup.read l a p = atPolarity (fields l a v) := by
+      have geometry := r.layout.signedState
+      have bound := l.state_at.toNat_lt
+      rw [SignedLookup.read, SignedLookup.address valid (by omega)]
+      have div : (varOf p).toNat=v := varNat p
+      obtain ⟨neg,_⟩|⟨pos,_⟩ := signedPair p
+      · rw [div] at neg; simp [atPolarity,neg,fields,SATEnqueue.signedSlot]
+      · rw [div] at pos; simp [atPolarity,pos,fields,SATEnqueue.signedSlot,Nat.add_assoc]
+    let interpretation (s : VariableWords) := atPolarity s = SignedLookup.encode s.assignment p
+    have original : interpretation (fields l m v) := by
+      change atPolarity (fields l m v)=_
+      rw [←slot]; exact prior p valid
+    rw [slot]
+    change interpretation (fields l out v)
+    by_cases dropped : ∃ i, (boundary l m to).toNat≤i ∧ i<(SATEnqueue.trailCount l m).toNat ∧
+        (varOf (entry l m i)).toNat=v
+    · obtain ⟨i,lo,hi,eq⟩ := dropped
+      have h := done_.popped i lo hi
+      rw [eq] at h; rw [h]; simp [interpretation,atPolarity,released,SignedLookup.encode]
+    · rw [done_.retained _ hv (fun i lo hi eq => dropped ⟨i,lo,hi,eq⟩)]
+      exact original
+  · have same := inactive r.layout.toHeapRegions (UInt32.not_lt.mp lower) fuel
+    rw [same] at run; exact (Prod.mk.inj (Option.some.inj run)).2 ▸ prior
+
 /-- A reason clause has a valid descriptor and an in-bounds literal span. -/
 def ClauseFits (l : SatLayout) (m : Array UInt32) (c : UInt32) : Prop :=
   c.toNat < l.clause_cap.toNat ∧
@@ -395,7 +472,7 @@ private theorem clause_frame {l : SatLayout} {m out : Array UInt32} {to c : UInt
     (r : Ready l m to) (result : Backtracked l m out to) (valid : ClauseFits l m c) :
     ClauseFits l out c ∧ clauseAt l out c = clauseAt l m c := by
   have ts := r.layout.trailLimit; have ls := r.layout.limitStarts; have sl := r.layout.startsLengths
-  have le := r.layout.lengthsStore; have end_ := r.layout.storeState
+  have le := r.layout.lengthsStore; have end_ := r.layout.storeState; have := r.layout.storeSigned
   obtain ⟨index, span⟩ := valid
   have start := result.stable (l.starts_at.toNat+c.toNat) (by unfold Stable; omega)
   have width := result.stable (l.lengths_at.toNat+c.toNat) (by unfold Stable; omega)

@@ -1,5 +1,6 @@
 import Oak.SATWatchReplacement
 import Oak.SATCompaction
+import Oak.SATSignedStorage
 
 /-! Satisfying completions of the active clause database during propagation. -/
 namespace Oak.SATPropagation.ActiveDB
@@ -28,6 +29,8 @@ structure Layout (l : SatLayout) (m : Array UInt32) : Prop extends WatchReplacem
   trailLengths : l.trail_at.toNat + l.vars.toNat ≤ l.lengths_at.toNat
   state : l.remap_at.toNat + l.clause_cap.toNat ≤ l.state_at.toNat
   allocated : l.state_at.toNat < m.size
+  blocksSigned : l.watch_block_at.toNat + 2*l.clause_cap.toNat ≤ l.literal_state_at.toNat
+  signedRemap : l.literal_state_at.toNat + 2*l.vars.toNat ≤ l.remap_at.toNat
 
 /-- The extracted production allocator supplies all static separation and
 address bounds once its word budget and returned allocation size are met. -/
@@ -35,6 +38,7 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
     (ok : Oak.CNFEmission.sat_allocation_fits vars clauses store record fuel = some true)
     (made : sat_layout vars clauses store record fuel = some l) (size : l.total.toNat ≤ m.size) :
     Layout l m := by
+  have signed := SignedLookup.allocated ok made
   have memSize := (Backtrack.allocated m ok made size).2
   unfold Backtrack.heapCountAt at memSize
   have fields :
@@ -57,11 +61,11 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
   obtain ⟨store,heads,links,blocks,scratch,state,starts,lengths,assign,ts,tl⟩ := fields
   have word := l.state_at.toNat_lt
   exact ⟨⟨⟨store,heads,links,blocks,by omega⟩,starts,lengths,scratch,⟨by omega,by omega⟩⟩,
-    assign,ts,tl,state,by omega⟩
+    assign,ts,tl,state,by omega,signed.blocksSigned,signed.signedRemap⟩
 
 theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
-  obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
-  exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room⟩
+  obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room,blocksSigned,signedRemap⟩ := layout
+  exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room,blocksSigned,signedRemap⟩
 
 /-- Active descriptors fit in the tables and their literal spans are pairwise
 disjoint. The spans may appear in any order and may have zero length. -/
@@ -229,22 +233,25 @@ theorem enqueue_frame {l m out word reason fuel} (layout : Layout l m) (db : Rep
   have scratch := layout.scratch
   have state := layout.state
   have index := db.bounded
-  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat) :
+  have signedBefore := layout.blocksSigned
+  have signedEnd := layout.signedRemap
+  have frame (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat)
+      (outside : q < l.literal_state_at.toNat ∨ l.literal_state_at.toNat+2*l.vars.toNat ≤ q) :
       out.getD q 0 = m.getD q 0 := by
+    have cache := SignedLookup.protectedCells varOk outside
     have words := enq.frame q (by dsimp [SATEnqueue.assignSlot]; omega) (by dsimp [SATEnqueue.levelSlot]; omega)
       (by dsimp [SATEnqueue.reasonSlot]; omega) (by dsimp [SATEnqueue.trailSlot]; omega)
-      (by change q ≠ l.state_at.toNat+3; omega)
+      (by change q ≠ l.state_at.toNat+3; omega) cache.1 cache.2
     simp only [Array.getD_eq_getD_getElem?,words]
   have h : Headers l m out := by
     refine ⟨?_,?_,?_⟩
-    · simp only [count,Queue.word,ST_CLAUSES,UInt32.add_zero,frame _ (by omega) (Nat.le_refl _)]
+    · simp only [count,Queue.word,ST_CLAUSES,UInt32.add_zero,frame _ (by omega) (Nat.le_refl _) (Or.inr (by omega))]
     · intro c hc
-      exact congrArg UInt32.toNat (frame _ (by omega) (by omega))
+      exact congrArg UInt32.toNat (frame _ (by omega) (by omega) (Or.inl (by omega)))
     · intro c hc
-      exact congrArg UInt32.toNat (frame _ (by omega) (by omega))
-  refine ⟨h, fun c hc => decode_eq h hc (fun i hi => frame _ (by omega) ?_)⟩
-  have cap := db.store c hc
-  omega
+      exact congrArg UInt32.toNat (frame _ (by omega) (by omega) (Or.inl (by omega)))
+  refine ⟨h, fun c hc => decode_eq h hc (fun i hi => frame _ (by omega) ?_ (Or.inl ?_))⟩
+  all_goals have cap := db.store c hc; omega
 
 /-- The actual nonmoving scan enqueues a live reason's only possible literal.
 Its new assignment preserves every model of the active CNF that extends the

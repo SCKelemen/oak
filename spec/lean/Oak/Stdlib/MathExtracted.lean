@@ -138,6 +138,8 @@ def EXPM1_Q4 : Float := (Float.ofBits (0x3ED0CFCA86E65239 : UInt64) /- 0x1.0cfca
 
 def EXPM1_Q5 : Float := (-(Float.ofBits (0x3E8AFDB76E09C32D : UInt64) /- 0x1.afdb76e09c32dp-23 -/))
 
+def LOG1P_REDUCE_HI : UInt64 := (1071284858 : UInt64)
+
 def INVPIO2 : Float := (Float.ofBits (0x3FE45F306DC9C883 : UInt64) /- 0x1.45f306dc9c883p-1 -/)
 
 def PIO2_1 : Float := (Float.ofBits (0x3FF921FB54400000 : UInt64) /- 0x1.921fb544p0 -/)
@@ -471,41 +473,41 @@ def log_reduced (x : Float) (k : Int64) (mant : UInt64) (fuel : Nat) : Option (F
       pure r3))
   pure r1
 
-def log_normalized (x0 : Float) (k0 : Int64) (fuel : Nat) : Option (Float) := do
-  let r1 ← high_word x0 fuel
-  let subnormal : Bool := (decide (r1 < (1048576 : UInt64)))
-  let x : Float := (if subnormal then (x0 * TWO54) else x0)
-  let r2 ← high_word x fuel
-  let hx : UInt64 := r2
-  let k : Int64 := (((if subnormal then (k0 - (54 : Int64)) else k0) + ((hx >>> (20 : UInt64)).toInt64)) - (1023 : Int64))
-  let mant : UInt64 := (hx &&& (1048575 : UInt64))
-  let i : UInt64 := ((mant + (614244 : UInt64)) &&& (1048576 : UInt64))
-  let r3 ← with_high_word x (mant ||| (i ^^^ (1072693248 : UInt64))) fuel
-  let xn : Float := r3
-  let r4 ← log_reduced xn (k + ((i >>> (20 : UInt64)).toInt64)) mant fuel
-  pure r4
+def log_significand (x : Float) (k : Int64) (fuel : Nat) : Option (Float) := do
+  pure (Float.ofBits ((x.toBits) - ((k.toUInt64) <<< (52 : UInt64))))
+
+def log_normalized (x : Float) (k0 : Int64) (fuel : Nat) : Option (Float) := do
+  let r1 ← high_word x fuel
+  let hx : UInt64 := r1
+  let k : Int64 := ((((hx + (614244 : UInt64)) >>> (20 : UInt64)).toInt64) - (1023 : Int64))
+  let r2 ← log_significand x k fuel
+  let r3 ← log_reduced r2 (k0 + k) (hx &&& (1048575 : UInt64)) fuel
+  pure r3
 
 def log (x : Float) (fuel : Nat) : Option (Float) := do
-  let bits : UInt64 := (x.toBits)
-  let hx : UInt64 := (bits >>> (32 : UInt64))
-  let magnitude : UInt64 := (bits &&& (9223372036854775807 : UInt64))
-  let negative : Bool := (((hx &&& (2147483648 : UInt64)) != (0 : UInt64)) && (magnitude != (0 : UInt64)))
+  let e : UInt64 := ((x.toBits) >>> (52 : UInt64))
   let r1 ← (
-    if negative then (do
-      let r2 ← nan  fuel
+    if ((decide (e > (0 : UInt64))) && (decide (e < (2047 : UInt64)))) then (do
+      let r2 ← log_normalized x (0 : Int64) fuel
       pure r2)
     else (do
       let r3 ← (
-        if (magnitude == (0 : UInt64)) then (do
+        if (x == (Float.ofBits (0x0000000000000000 : UInt64) /- 0.0 -/)) then (do
           let r4 ← infinity  fuel
           pure (-r4))
         else (do
           let r5 ← (
-            if (decide (hx >= (2146435072 : UInt64))) then (do
-              pure (x + x))
+            if (e == (0 : UInt64)) then (do
+              let r6 ← log_normalized (x * TWO54) (0 - (54 : Int64)) fuel
+              pure r6)
             else (do
-              let r6 ← log_normalized x (0 : Int64) fuel
-              pure r6))
+              let r7 ← (
+                if (e == (2047 : UInt64)) then (do
+                  pure (x + x))
+                else (do
+                  let r8 ← nan  fuel
+                  pure r8))
+              pure r7))
           pure r5))
       pure r3))
   pure r1
@@ -728,6 +730,10 @@ def tanh (x : Float) (fuel : Nat) : Option (Float) := do
       pure (Oak.FloatOps.copysign64 z x)))
   pure r1
 
+def log1p_exponent (u : Float) (fuel : Nat) : Option (Int64) := do
+  let r1 ← high_word u fuel
+  pure ((((r1 + (614242 : UInt64)) >>> (20 : UInt64)).toInt64) - (1023 : Int64))
+
 def log1p_tail (f : Float) (k : Int64) (c : Float) (fuel : Nat) : Option (Float) := do
   let hfsq : Float := (((Float.ofBits (0x3FE0000000000000 : UInt64) /- 0.5 -/) * f) * f)
   let s : Float := (f / ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) + f))
@@ -739,17 +745,19 @@ def log1p_tail (f : Float) (k : Int64) (c : Float) (fuel : Nat) : Option (Float)
   let dk : Float := (k.toFloat)
   pure (((((s * (hfsq + r)) + ((dk * LN2_LO) + c)) - hfsq) + f) + (dk * LN2_HI))
 
+def log1p_reduce (u : Float) (k : Int64) (c : Float) (fuel : Nat) : Option (Float) := do
+  let r1 ← log_significand u k fuel
+  let f : Float := (r1 - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))
+  let r2 ← log1p_tail f k c fuel
+  pure r2
+
 def log1p_scaled (x : Float) (fuel : Nat) : Option (Float) := do
   let u : Float := ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) + x)
-  let r1 ← high_word u fuel
-  let hu0 : UInt64 := (r1 + (614242 : UInt64))
-  let k : Int64 := (((hu0 >>> (20 : UInt64)).toInt64) - (1023 : Int64))
+  let r1 ← log1p_exponent u fuel
+  let k : Int64 := r1
   let c : Float := (if (decide (k < (54 : Int64))) then ((if (decide (k >= (2 : Int64))) then ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) - (u - x)) else (x - (u - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))) / u) else (Float.ofBits (0x0000000000000000 : UInt64) /- 0.0 -/))
-  let hu : UInt64 := ((hu0 &&& (1048575 : UInt64)) + (1072079006 : UInt64))
-  let r2 ← with_high_word u hu fuel
-  let f : Float := (r2 - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))
-  let r3 ← log1p_tail f k c fuel
-  pure r3
+  let r2 ← log1p_reduce u k c fuel
+  pure r2
 
 def log1p (x : Float) (fuel : Nat) : Option (Float) := do
   let r1 ← high_word x fuel
@@ -776,7 +784,7 @@ def log1p (x : Float) (fuel : Nat) : Option (Float) := do
               pure x)
             else (do
               let r8 ← (
-                if (((!negative) && (decide (hx < (1071284858 : UInt64)))) || (negative && (decide (hx <= (3218259652 : UInt64))))) then (do
+                if (((!negative) && (decide (hx < LOG1P_REDUCE_HI))) || (negative && (decide (hx <= (3218259652 : UInt64))))) then (do
                   let r9 ← log1p_tail x (0 : Int64) (Float.ofBits (0x0000000000000000 : UInt64) /- 0.0 -/) fuel
                   pure r9)
                 else (do
@@ -1831,27 +1839,42 @@ def asinh (x : Float) (fuel : Nat) : Option (Float) := do
   let r8 ← high_word x fuel
   pure (if (decide (r8 >= (2147483648 : UInt64))) then (-v) else v)
 
+def acosh_below_two (x : Float) (fuel : Nat) : Option (Float) := do
+  let r1 ← (
+    if (decide (x < (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))) then (do
+      let r2 ← nan  fuel
+      pure r2)
+    else (do
+      let delta : Float := (x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))
+      let t : Float := (delta + (Float.sqrt ((delta * delta) + ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * delta))))
+      let r3 ← high_word t fuel
+      let r4 ← (
+        if (decide (r3 < LOG1P_REDUCE_HI)) then (do
+          let r5 ← log1p_tail t (0 : Int64) (Float.ofBits (0x0000000000000000 : UInt64) /- 0.0 -/) fuel
+          pure r5)
+        else (do
+          let u : Float := ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) + t)
+          let c : Float := ((t - (u - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))) / u)
+          let r6 ← log1p_exponent u fuel
+          let r7 ← log1p_reduce u r6 c fuel
+          pure r7))
+      pure r4))
+  pure r1
+
 def acosh (x : Float) (fuel : Nat) : Option (Float) := do
   let r1 ← (
     if (decide (x < (Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/))) then (do
-      let r2 ← (
-        if (decide (x < (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))) then (do
-          let r3 ← nan  fuel
-          pure r3)
-        else (do
-          let delta : Float := (x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))
-          let r4 ← log1p (delta + (Float.sqrt ((delta * delta) + ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * delta)))) fuel
-          pure r4))
+      let r2 ← acosh_below_two x fuel
       pure r2)
     else (do
-      let r5 ← (
+      let r3 ← (
         if (decide (x < (Float.ofBits (0x4190000000000000 : UInt64) /- 0x1p26 -/))) then (do
-          let r6 ← log (((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * x) - ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) / (x + (Float.sqrt ((x * x) - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))))) fuel
-          pure r6)
+          let r4 ← log_normalized (((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * x) - ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) / (x + (Float.sqrt ((x * x) - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))))) (0 : Int64) fuel
+          pure r4)
         else (do
-          let r7 ← log x fuel
-          pure (r7 + POW_LG2)))
-      pure r5))
+          let r5 ← log x fuel
+          pure (r5 + POW_LG2)))
+      pure r3))
   pure r1
 
 def atanh (x : Float) (fuel : Nat) : Option (Float) := do
