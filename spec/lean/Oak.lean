@@ -347,6 +347,7 @@ import Oak.Stdlib.UuidTextLaws
 import Oak.Stdlib.UuidFormsLaws
 import Oak.Stdlib.UuidSharedSequential
 import Oak.Stdlib.UuidSimdLaws
+import Oak.Stdlib.SyncWordLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant

@@ -552,6 +552,18 @@ at-most-once for the once cell and the wait group's count proved as
 invariants of every reachable state, and the publication each primitive
 relies on stated over `Oak.HappensBefore`. Nothing relates the compiled
 code to the model but the tests (`stdlib/VERIFICATION.md`, the `sync` row).
+The only functions of the package without an atomic operation are `waiter`
+(a record literal) and `step_of` (a five-way case), so no extraction is
+kept. `Oak/Stdlib/SyncWordLaws.lean` is likewise a hand transcription, of
+the word expressions the functions compute inline, with their field laws
+at the real widths and with wraparound, each under exactly the bound its
+function asserts or tests: the semaphore's `u64` (`sem_pack`, `sem_take`,
+`sem_take_registered`, `sem_give`, `sem_register`), the reader-writer
+mutex's `u32` (`rw_idle`, `rw_count`, `rw_uncount`, `rw_last_reader`,
+`rw_write_release`, `rw_write_take`, `rw_mark`) and the wait group's `u32`
+(`wg_raise`, `wg_lower`, `wg_mark`), with four words decided in the kernel
+on which a law fails without its bound. Mutual exclusion and progress are
+not in it.
 
 `Oak/Stdlib/BytesLaws.lean` proves `copy_into_spec` and `copy_at_spec`:
 for representable array lengths, a source that fits, and fuel above its length,
