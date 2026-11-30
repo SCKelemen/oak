@@ -74,7 +74,7 @@ const (
 	// binder outermost): a = the binder's symbol, b = the body, c = 1 for
 	// forall and 0 for exists, d = the binder's leaf, vlo = the leaf's
 	// width, vhi = the binder's scalar type; the node's type is Bool.
-	synQuant   = 29
+	synQuant = 29
 	// synArith is a saturating or trapping operation of the checked
 	// arithmetic family (docs/spec/20-types.md section 11.1a; asm/verify.go
 	// lowerArithmetic): a = width, b = signedness, c = left, d = right,
@@ -857,7 +857,7 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 		// (floatConversion); a bits row stays a bit move either way.
 		target := ""
 		floatConv := false
-		truncTrap := false // a float truncated to an integer: it traps out of range
+		truncTrap := false  // a float truncated to an integer: it traps out of range
 		saturating := false // an integer clamped to a narrower type of its signedness
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
