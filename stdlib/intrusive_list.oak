@@ -160,7 +160,9 @@ list_merge_runs: (links: [*]Link, keys: []u64, first: u32, second: u32): u32 {
 // of that size has been seen (the 2:1 balance that keeps every merge
 // cache-sized), then the prev links are rebuilt in one final pass.
 // O(n log n) comparisons, no recursion, O(1) extra space.
-// Precondition: every member index is below len(keys).
+// Precondition: every member index is below len(keys), and the sentinel's
+// prev link is the last element (as in any list that passes
+// list_validate): it is the one prev link read, and it is not checked.
 pub list_sort: (links: [*]Link, keys: []u64, s: u32): () {
   first: u32 = links[s].next
   first != s && links[first].next != s ? {
