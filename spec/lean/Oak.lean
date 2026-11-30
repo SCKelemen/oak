@@ -224,6 +224,7 @@ import Oak.TrapArms
 import Oak.StackArguments
 import Oak.Subslice
 import Oak.UnitBodies
+import Oak.SystemEffects
 import Oak.FrameIndex
 import Oak.SpanLocals
 import Oak.Shifts
