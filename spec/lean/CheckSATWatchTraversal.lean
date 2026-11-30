@@ -1,4 +1,5 @@
 import Oak.SATWatchTotality
+import Oak.SATSignedFixture
 import Lean
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchSearch.Relocation Oak.SATPropagation.WatchReachability
@@ -12,16 +13,17 @@ private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 6, clause_cap := 4, store_cap := 9,
     level_at := 6, reason_at := 12, trail_at := 18, starts_at := 24, lengths_at := 28, store_at := 32,
-    watch_head_at := 41, watch_next_at := 55, watch_block_at := 63, learnt_at := 71, remap_at := 71, state_at := 75 }
+    watch_head_at := 41, watch_next_at := 55, watch_block_at := 63, learnt_at := 71, literal_state_at := 71, remap_at := 83, state_at := 87 }
 
 -- Build the four active clauses [0,8], [0,4,6], [0,10], [0,2].
 -- The alternate replaces 8 with 11, the negation of the previously forced 10.
 -- Initial trail [1,2] makes 0 false and 2 true.
 private def raw (alt : Bool) : Array UInt32 :=
-  #[2,1,0,0,0,0,0,0,0,0,0,0,
+  SignedLookup.fixture l <| #[2,1,0,0,0,0,0,0,0,0,0,0,
     SAT_NONE,SAT_NONE,0,0,0,0,1,2,0,0,0,0,
     0,2,5,7,2,3,2,2,0,if alt then 11 else 8,0,4,
     6,0,10,0,2,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,4,0,0,2] ++ Array.replicate 41 0
@@ -64,7 +66,7 @@ private theorem world (alt : Bool) : World l (arena alt) := by
   obtain ⟨out,run,frame,installed⟩ := (rows alt).rebuilt (layout alt) (kept:=4) (fuel:=32)
     (by cases alt <;> decide +kernel) (by decide) (by decide)
   have eq : arena alt = out := by simp only [arena,run,Option.getD_some]
-  refine ⟨(layout alt).of_size (eq ▸ frame.size),?_,?_,eq ▸ installed⟩
+  refine ⟨(layout alt).of_size (eq ▸ frame.size),?_,?_,eq ▸ installed, SignedLookup.of_checks (by cases alt <;> decide +kernel)⟩
   · constructor <;> cases alt <;> decide +kernel
   · have words : trail l (arena alt) = [1,2] := by cases alt <;> decide +kernel
     constructor
