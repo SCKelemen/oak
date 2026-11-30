@@ -288,16 +288,38 @@ func decideTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 	return decideLowered(lowered)
 }
 
+// theoremUnwindings are the iteration counts a theorem's data-dependent
+// loops are unrolled to, in turn, until the decider proves that every loop
+// has exited by then (unwindLoop): a few iterations decide a search over a
+// short array cheaply, and the last bounds the unrolling's terms.
+var theoremUnwindings = []int{4, 16, 64}
+
 // lowerTheorem lowers a theorem to the decider's terms, or says why it
 // cannot be decided at the bit level.
 func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, guards map[string]Guard, decls Declarations) (*loweredTheorem, *Decision) {
-	undecided := func(message string) (*loweredTheorem, *Decision) {
-		return nil, &Decision{Kind: DecisionUndecided, Message: message}
+	var refusal *Decision
+	for _, unwinding := range theoremUnwindings {
+		lowered, refused, deeper := lowerTheoremUnwound(sig, functions, guards, decls, unwinding)
+		if !deeper {
+			return lowered, refused
+		}
+		refusal = refused
+	}
+	return nil, refusal
+}
+
+// lowerTheoremUnwound is lowerTheorem with the data-dependent loops
+// unrolled to the given iterations; deeper reports a refusal that more
+// iterations may lift (a loop not proved to have exited).
+func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, guards map[string]Guard, decls Declarations, unwinding int) (_ *loweredTheorem, _ *Decision, deeper bool) {
+	undecided := func(message string) (*loweredTheorem, *Decision, bool) {
+		return nil, &Decision{Kind: DecisionUndecided, Message: message}, false
 	}
 	if sig == nil || sig.Name == nil || sig.Body == nil {
 		return undecided("no body")
 	}
 	lowering := newLowering(sig)
+	lowering.unwinding = unwinding
 	// Standalone theorems need the callee's body, not merely congruence
 	// between opaque applications. Native comparison may summarize the same
 	// call on both sides; a law about its result must expand the definition.
@@ -347,9 +369,9 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	if len(lowering.loops) > 0 {
 		return undecided("the body has a data-dependent loop")
 	}
-	if len(lowering.reach) > 0 {
-		if refusal := lowering.dischargeQuantifierTraps(assume); refusal != nil {
-			return nil, refusal
+	if len(lowering.reach) > 0 || len(lowering.unwound) > 0 {
+		if refusal := lowering.dischargeObligations(assume); refusal != nil {
+			return nil, refusal, len(lowering.unwound) > 0
 		}
 	}
 	// Unsigned division is an uninterpreted function of its operands, so
@@ -364,7 +386,7 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	assume = binaryTerm("and", assume, unsignedDivisionFacts(append([]*term{t}, lowering.traps...)))
 	// Under the tag hypothesis: the claim holds, and no trap fires.
 	t, traps := assembleTheoremRoots(assume, t, lowering.traps)
-	return lowering.theoremOver(t, traps), nil
+	return lowering.theoremOver(t, traps), nil, false
 }
 
 // theoremOver is the lowered theorem of the roots: the parameters they
@@ -392,31 +414,44 @@ func (lo *oakLowering) theoremOver(claim *term, traps []*term) *loweredTheorem {
 	return lowered
 }
 
-// dischargeQuantifierTraps proves, under the hypotheses on the parameters,
-// that no quantifier body of the theorem traps at any assignment of its
-// binders (lo.reach, lowerQuantifier). The theorem decider summarizes a
-// quantifier by its term — the body over every assignment — only where it
-// establishes that the body evaluates without trapping
-// (docs/spec/10-syntax.md section 3e, 125-verification.md section 2), so
-// nil means every quantifier term stands for its quantifier. Otherwise the
-// theorem is open at the bit level: a trap at an assignment the
-// enumeration reaches would refute it, one past the deciding assignment
-// never runs, and which of the two happens is the ordered enumeration's to
-// say (the exhaustive rung, where the domain is small enough).
-func (lo *oakLowering) dischargeQuantifierTraps(assume *term) *Decision {
-	reach := disjoinTraps(lo.reach)
-	assume = binaryTerm("and", assume, unsignedDivisionFacts([]*term{reach}))
-	claim, _ := assembleTheoremRoots(assume, notTerm(reach), nil)
+// dischargeObligations proves, under the hypotheses on the parameters,
+// what the lowering left for the decider to settle before its terms are
+// the theorem's meaning (docs/spec/125-verification.md section 2):
+//
+//   - No quantifier body traps at any assignment of its binders (lo.reach,
+//     lowerQuantifier). The decider summarizes a quantifier by its term —
+//     the body over every assignment — only where it establishes that the
+//     body evaluates without trapping (docs/spec/10-syntax.md section 3e).
+//     A trap at an assignment the enumeration reaches would refute the
+//     theorem, one past the deciding assignment never runs, and which of
+//     the two happens is the ordered enumeration's to say (the exhaustive
+//     rung, where the domain is small enough).
+//   - Every data-dependent loop has exited by the iterations it was
+//     unrolled to (lo.unwound, unwindLoop), so the unrolled loop is the
+//     loop.
+//
+// nil means both hold; otherwise the theorem is open at the bit level, and
+// lowerTheorem unrolls the loops further while it can.
+func (lo *oakLowering) dischargeObligations(assume *term) *Decision {
+	obligations := disjoinTraps(append(append([]*term{}, lo.reach...), lo.unwound...))
+	assume = binaryTerm("and", assume, unsignedDivisionFacts([]*term{obligations}))
+	claim, _ := assembleTheoremRoots(assume, notTerm(obligations), nil)
 	decision := decideLowered(lo.theoremOver(claim, nil))
 	if decision.Kind == DecisionProven {
 		return nil
 	}
-	message := "a quantifier body may trap before or after its deciding assignment"
+	var kinds []string
+	if len(lo.unwound) > 0 {
+		kinds = append(kinds, fmt.Sprintf("a loop may run more than %d iterations", lo.unwinding))
+	}
+	if len(lo.reach) > 0 {
+		kinds = append(kinds, "a quantifier body may trap before or after its deciding assignment")
+	}
+	message := strings.Join(kinds, ", or ")
 	switch {
 	case decision.Kind == DecisionRefuted && strings.HasPrefix(decision.Message, "counterexample ") && decision.Message != "counterexample ":
-		message += " (a binder assignment traps at " + strings.TrimPrefix(decision.Message, "counterexample ") + ")"
+		message += " (at " + strings.TrimPrefix(decision.Message, "counterexample ") + ")"
 	case decision.Kind == DecisionRefuted:
-		message += " (a binder assignment traps)"
 	default:
 		message += " (" + decision.Message + ")"
 	}
