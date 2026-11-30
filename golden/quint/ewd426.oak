@@ -20,8 +20,12 @@ Value: type = u8 where value < u8(3)
 // reading's divergence from Quint's nondeterministic daemon until the
 // every-line reading lands, when this row and ring_demon_live1's meaning
 // change together.
-// expect "token_exists" decided quint=holds "holds on all 40 reachable states"
-// expect "values_in_range" decided quint=holds "holds on all 40 reachable states"
+// expect "token_exists" decided quint=holds "step at the bit level"
+// expect "values_in_range" decided quint=holds "step at the bit level"
+// expect "token_exists__base" decided quint=holds
+// expect "token_exists__step" decided quint=holds "at the bit level"
+// expect "values_in_range__base" decided quint=holds
+// expect "values_in_range__step" decided quint=holds "at the bit level"
 // expect "RingDemon: guards of move from Running" refuted quint=none "lines 0 and 1 can both fire"
 // expect "ring_live1" decided quint=holds
 // expect "ring_demon_live1" decided quint=holds

@@ -140,6 +140,46 @@ mark: (ok: Bool): () {
 	if t.Failed() {
 		t.Logf("oak prove:\n%s", out)
 	}
+	// Each rung by its own words: a u8 theorem over a derived global is
+	// open because the exhaustive rung counted the read, and names the
+	// global; a u64 one because the lowering was refused the global as a
+	// constant; and the controls are decided over all 256 cases and at
+	// the bit or word level. A probe open for another reason, or decided
+	// by another rung, is not the probe this test means.
+	_, rows := nanReachRows(out)
+	reads, refused := 0, 0
+	for _, name := range open {
+		switch {
+		case strings.HasPrefix(name, "control_"):
+		case strings.HasSuffix(name, "_narrow"):
+			if strings.Contains(rows[name], "the claim reads ") && strings.Contains(rows[name], ", computed at load from which NaN an operation yielded") {
+				reads++
+			} else {
+				t.Errorf("%s left the exhaustive rung's path: it is not open for reading a derived global:\n%s", name, rows[name])
+			}
+		case strings.HasSuffix(name, "_wide"):
+			if strings.Contains(rows[name], "(bit-level: the body contains") {
+				refused++
+			} else {
+				t.Errorf("%s left the bit-level path: it does not carry the lowering's refusal of the derived global:\n%s", name, rows[name])
+			}
+		}
+	}
+	if reads != len(nanGlobalsOpen) || refused != len(nanGlobalsOpen) {
+		t.Errorf("%d u8 probes are open for reading a derived global and %d u64 probes for the lowering's refusal, want %d of each", reads, refused, len(nanGlobalsOpen))
+	}
+	if !strings.Contains(rows["t1_narrow"], "the claim reads GI,") || !strings.Contains(rows["t1_wide"], "the body contains identifier GI (not a parameter)") {
+		t.Errorf("the sentinels left their paths: t1_narrow must be open for reading GI and t1_wide for the lowering's refusal of GI:\n%s\n%s", rows["t1_narrow"], rows["t1_wide"])
+	}
+	for _, name := range decided {
+		narrow := strings.HasSuffix(name, "_narrow")
+		if narrow && !strings.Contains(rows[name], "all 256 cases") {
+			t.Errorf("%s left the exhaustive rung's path:\n%s", name, rows[name])
+		}
+		if !narrow && !strings.Contains(rows[name], "word-level") && !strings.Contains(rows[name], "at the bit level") {
+			t.Errorf("%s left the bit-level path: it is not decided at the bit or word level:\n%s", name, rows[name])
+		}
+	}
 
 	// The controls, true compiled at both levels.
 	program.WriteString("\nmain: (): i32 {\n")

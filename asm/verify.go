@@ -5793,15 +5793,19 @@ type oakLocal struct {
 // union (the u32 tag and one payload per carrying variant), or an owned
 // array of a fixed length.
 type oakType struct {
-	kind     oakKind
-	width    int
-	signed   bool
-	float    bool // a scalar that is an IEEE bit pattern (the syntax table only)
-	name     string
-	fields   []oakField   // record
-	variants []oakVariant // adt
-	elem     *oakType     // array
-	length   int64
+	kind   oakKind
+	width  int
+	signed bool
+	float  bool // a scalar that is an IEEE bit pattern (the syntax table only)
+	// refinement names the refinement a scalar's type is (lo.guards): the
+	// scalar is its base, and a theorem's parameter leaf of it holds the
+	// predicate as a hypothesis (refinementHypothesis).
+	refinement string
+	name       string
+	fields     []oakField   // record
+	variants   []oakVariant // adt
+	elem       *oakType     // array
+	length     int64
 }
 
 type oakKind int
@@ -5953,6 +5957,18 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 	}
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if guard, isRefinement := lo.guards[e.Value]; isRefinement {
+			// A refinement is its base (docs/spec/20-types.md section 12),
+			// a field of one included; the predicate is a construction's
+			// trap obligation and a parameter's hypothesis.
+			base, ok := lo.oakTypeOf(guard.Base)
+			if !ok || base.kind != oakScalar {
+				return nil, false
+			}
+			refined := *base
+			refined.refinement = e.Value
+			return &refined, true
+		}
 		return lo.namedType(e.Value)
 	case *ast.IndexExpression:
 		if e.Dot {
@@ -9713,15 +9729,7 @@ func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, 
 	if !ok {
 		return nil, reason, false
 	}
-	saved := lo.locals
-	lo.locals = map[string]*oakLocal{"value": {value: value, width: baseWidth, signed: signed}}
-	savedPrimitiveScope := lo.primitiveScope
-	// A refinement predicate cannot borrow the caller's lexical type scope.
-	// Its implicit value binding is outside the inferred primitive fragment.
-	lo.primitiveScope = map[string]ast.Expression{"value": nil}
-	holds, reason, ok := lo.lowerCondition(guard.Predicate)
-	lo.primitiveScope = savedPrimitiveScope
-	lo.locals = saved
+	holds, reason, ok := lo.guardHolds(guard, value, baseWidth, signed)
 	if !ok {
 		return nil, fmt.Sprintf("a construction of %s whose predicate contains %s", name, reason), false
 	}
@@ -13404,4 +13412,79 @@ func aggregateEqual(left, right *oakValue) (*term, string, bool) {
 		return acc, "", true
 	}
 	return nil, "an equality over a value outside the subset", false
+}
+
+// guardHolds is a refinement's predicate over value, a term of its base at
+// width bits: one bit.
+func (lo *oakLowering) guardHolds(guard Guard, value *term, width int, signed bool) (*term, string, bool) {
+	saved := lo.locals
+	lo.locals = map[string]*oakLocal{"value": {value: value, width: width, signed: signed}}
+	savedPrimitiveScope := lo.primitiveScope
+	// A refinement predicate cannot borrow the caller's lexical type scope.
+	// Its implicit value binding is outside the inferred primitive fragment.
+	lo.primitiveScope = map[string]ast.Expression{"value": nil}
+	holds, reason, ok := lo.lowerCondition(guard.Predicate)
+	lo.primitiveScope = savedPrimitiveScope
+	lo.locals = saved
+	return holds, reason, ok
+}
+
+// refinementHypothesis is what a value's refined leaves hold by their types
+// (docs/spec/20-types.md section 12): each leaf of a refinement type
+// satisfies its predicate. A payload's leaves hold it only where the tag
+// names the payload's variant, since an inactive payload is no value of its
+// type. A theorem over a parameter of a record with a refined field is
+// about the values its type admits, as one over a refined parameter is
+// (prove/prove.go forDecider), so this is its hypothesis.
+func (lo *oakLowering) refinementHypothesis(v *oakValue) (*term, string, bool) {
+	holds := constTerm(1, 1)
+	if v == nil || v.typ == nil {
+		return holds, "", true
+	}
+	both := func(acc, next *term) *term { return binaryTerm("and", truncate(acc, 1), truncate(next, 1)) }
+	switch v.typ.kind {
+	case oakScalar:
+		if v.typ.refinement == "" {
+			return holds, "", true
+		}
+		guard, known := lo.guards[v.typ.refinement]
+		if !known {
+			return nil, fmt.Sprintf("the refinement %s (not given to the decider)", v.typ.refinement), false
+		}
+		pred, reason, ok := lo.guardHolds(guard, v.scalar, v.typ.width, v.typ.signed)
+		if !ok {
+			return nil, fmt.Sprintf("the predicate of %s over a parameter's leaf, which contains %s", v.typ.refinement, reason), false
+		}
+		return truncate(pred, 1), "", true
+	case oakRecord:
+		for _, f := range v.typ.fields {
+			field, reason, ok := lo.refinementHypothesis(v.fields[f.name])
+			if !ok {
+				return nil, reason, false
+			}
+			holds = both(holds, field)
+		}
+	case oakArray:
+		for _, element := range v.elems {
+			value, reason, ok := lo.refinementHypothesis(element)
+			if !ok {
+				return nil, reason, false
+			}
+			holds = both(holds, value)
+		}
+	case oakADT:
+		tag := v.fields["tag"].scalar
+		for _, variant := range v.typ.variants {
+			if variant.payload == nil {
+				continue
+			}
+			payload, reason, ok := lo.refinementHypothesis(v.fields[variant.name])
+			if !ok {
+				return nil, reason, false
+			}
+			elsewhere := notTerm(truncate(cmpTerm("eq", tag, constTerm(uint64(variant.tag), tag.width)), 1))
+			holds = both(holds, binaryTerm("or", elsewhere, payload))
+		}
+	}
+	return holds, "", true
 }
