@@ -74,7 +74,7 @@ func TestStatefulCopySourceClosure(t *testing.T) {
 	for _, dependency := range []struct {
 		path, embedded, digest string
 	}{
-		{"bytes.oak", stdlib.Packages["bytes"], "d969aa7f9f48a191cf2c5cc65aa6eb103633d8bf3323a3de560836ea301bcdc4"},
+		{"bytes.oak", stdlib.Packages["bytes"], "0464af222f38a2c18992fa6cefda6605c8d10f4d5dda3598155e5a608ed6d9b4"},
 		{"std.oak", stdlib.Prelude, "145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d"},
 	} {
 		disk, err := os.ReadFile(filepath.Join("..", "stdlib", dependency.path))

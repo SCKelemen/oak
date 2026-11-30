@@ -74,13 +74,22 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `d969aa7f9f48a191cf2c5cc65aa6eb103633d8bf3323a3de560836ea301bcdc4` |
+| `stdlib/bytes.oak` | `0464af222f38a2c18992fa6cefda6605c8d10f4d5dda3598155e5a608ed6d9b4` |
 | `stdlib/std.oak` | `145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d` |
-| `BytesExtracted.lean` | `b32f9bdfca48d8056f0d33bc9a2c621438382dad65e8db1db46822c8383ec783` |
+| `BytesExtracted.lean` | `7f30e615419658dfcc1126d8c098d27705e8515d3d381932df68234d03eca9a3` |
 
 The binary pattern predicates and vector equality refreshed the bytes source and
 extraction digests on 2026-11-29. The reviewed `copy_into` and its extracted
 loop are byte-for-byte identical to the preceding revision.
+
+The blockwise ordering scan (`prefix_len`, `order_word`) and the bounded-word
+comparison refreshed the bytes source and extraction digests again on
+2026-11-30. `CopyError`, `copy_into`, and the extracted `copy_into.loop1` and
+`copy_into` are byte-for-byte identical to the 2026-11-29 revision.
+`BytesLaws` now imports `Oak.Stdlib.BytesOrderWords` (81 lines, importing only
+`BytesExtracted`, with no `sorry`, axiom or `native_decide`), so that module
+joins the proof's fresh source closure between `BytesExtracted` and
+`BytesLaws`.
 
 Adding `bytes.find_last` on 2026-11-29 refreshed the bytes source and
 extraction digests. The extraction now imports `Oak.Simd` for reverse search.
