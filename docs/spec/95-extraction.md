@@ -1136,8 +1136,56 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
   `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
   `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
-  Not over the extraction: the wrappers of the remove-wins set,
-  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  `Oak/Stdlib/CrdtWrapperRefinement.lean` adds the remove-wins set,
+  whose keys are packed words. `rwset_event_eq`: on a sorted store and an
+  element below `2^63`, `rwset_event` is one `dots_assign` at the range
+  of the element's entries of either polarity (`RwRange`; `dots_lower`
+  and two `dots_upper` calls that do not write) under the key
+  `2e + polarity` (`rwKey`), for every outcome of `dots_assign`;
+  `rwset_event_invalid`: a larger element is `Err(.Invalid)` with
+  nothing written. `rwset_event_refines` and the four public wrappers
+  (`rwset_add_delta_refines`, `rwset_add_refines`,
+  `rwset_remove_delta_refines`, `rwset_remove_refines`): on a state
+  `dots_valid` accepts, the state after satisfies `DotsChecked` and,
+  read through the packing (`rwStore`, an instance of `DotStore.unpack`
+  that loses no entry: `rwStore_entries`), is `rwAdd` or `rwRemove` of
+  `CrdtRemoveWinsLaws.lean`. The packing facts (`rwKey_inj`,
+  `rwKey_shift`, `rwKey_surj` and the order facts) are `bv_decide`
+  facts. The map of registers, in the same file: `ormap_span_spec` —
+  on a sorted store `ormap_span` returns the range of the entries whose
+  high 32 bits are `k` (`MapRange`; two `dots_lower` calls, or one and
+  `count` for `k = 2^32 - 1`) and writes nothing; `ormap_put_event_eq`
+  and `ormap_remove_delta_eq` — `ormap_put_event` is one `dots_assign`
+  and `ormap_remove_delta` one `dots_clear` at that range, for every
+  outcome; `ormap_put_event_refines`, `ormap_put_delta_refines`,
+  `ormap_put_refines`, `ormap_remove_delta_refines`,
+  `ormap_remove_refines` — on a state `dots_valid` accepts, the state
+  after satisfies `DotsChecked` and, read through the packing
+  `k << 32 | value` (`mapStore`, which loses no entry:
+  `mapStore_entries`), is `OrMap.put` or `OrMap.remove` of
+  `CrdtMapLaws.lean`. The delta-mutator law is restated there for each
+  public function that returns a delta (`DeltaLaw`;
+  `awset_add_delta_law`, `awset_remove_delta_law`,
+  `mvreg_write_delta_law`, `rwset_add_delta_law`,
+  `rwset_remove_delta_law`, `ormap_put_delta_law`,
+  `ormap_remove_delta_law`), for a count below `2^32 - 1`.
+  `Oak/Stdlib/CrdtMapCounterRefinement.lean` adds the increment of the
+  counter-valued map, the one mutator that is not a single `dots_assign`
+  or `dots_clear`: `ormap_counter_event_refines` — on a state
+  `dots_valid` accepts in which the actor holds at most one entry of the
+  key (`OwnOnce`, which the code does not check), the search stops at
+  the actor's entry or at the end of the key's range
+  (`counter_search_loop`), and both success paths — a new entry
+  (`counter_event_new`), or `dots_clear` of the actor's entry and
+  `dots_assign` of the sum on the intermediate state, neither of which
+  fails (`counter_event_replace`) — return `Ok`, leave a state that
+  satisfies `DotsChecked`, and denote `OrMap.counterInc` through
+  `counterStore`, which reads the actor from the entry's dot and the
+  count from the low 32 bits of its key. `ormap_counter_event_two_own`
+  is a kernel-checked state with two entries of the actor: the code
+  replaces the first and keeps the second.
+  Not over the extraction: the error outcomes of `ormap_counter_inc`
+  and its delta law, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
