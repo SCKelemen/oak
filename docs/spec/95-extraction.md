@@ -1353,6 +1353,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…CuckooRemoveLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
   `…QuotientReframe.lean`, `…QuotientRemove.lean`,
   `…QuotientCanonical.lean`, `…XorLaws.lean`,
@@ -1371,7 +1372,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
   re-check; `fuse8_build_sound` likewise for binary fuse, with
   `fuse_index_bounds` placing a key's three cells in three consecutive
-  segments) and that every failed call returns its storage unchanged. The
+  segments) and that every failed call returns its storage unchanged. A
+  cuckoo removal that returns answers `.Ok true` exactly when the key is
+  found by `cuckoo_contains` (`cuckoo_remove_ok_iff`,
+  `cuckoo_remove_stored`); that it returns is proved for an absent key
+  and for an empty stash, not through the kick loop. The
   quotient filter has bounds, failure frames, the empty-slot path and
   kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
   states its structural invariant and the abstraction to a multiset of

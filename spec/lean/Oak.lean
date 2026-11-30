@@ -344,6 +344,7 @@ import Oak.Stdlib.ProbabilisticFiltersQuotientRemove
 import Oak.Stdlib.ProbabilisticFiltersQuotientCanonical
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
+import Oak.Stdlib.ProbabilisticFiltersCuckooRemoveLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
