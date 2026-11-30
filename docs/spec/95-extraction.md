@@ -1298,7 +1298,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
   `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
-  `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  `…FuseLaws.lean`, `…BatchLaws.lean`, `…SizingLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
   filters (`bloom_add_contains`, `blocked_add_contains`,
@@ -1334,7 +1334,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and that after any list of successful inserts and deletes from a reset
   filter a key is found exactly when its fingerprint was inserted more
   often than deleted (`qfRun_reset_contains`, over the hand-written driver
-  `qfRun`).
+  `qfRun`). `…SizingLaws.lean` covers the sizing helpers for every `u32`
+  input: each result equals its formula over the natural numbers, so no
+  intermediate value wraps; a returned configuration is one the insert
+  and build theorems accept (`bloom_sized_ok`, `blocked_sized_ok`,
+  `counting_sized_ok`, `cuckoo_sized_ok`, `quotient_sized_ok`,
+  `xor_sized_ok`, `fuse_sized_ok`); the quotient, cuckoo and xor helpers
+  answer `.Ok` exactly up to a stated key count (`quotient_sized_ok_iff`,
+  `cuckoo_sized_ok_iff`, `xor_sized_ok_iff`; `fuse_sized_large` gives
+  `keys ≤ 3817515691` for `keys ≥ 2^31`); and a quotient filter of the
+  sized configuration takes `keys` insertions without a `.Full`
+  (`quotient_sized_no_full`). `log2_q16` is proved to return with an exact
+  integer part (`log2_q16_spec`); the accuracy of its fraction is not
+  proved.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
@@ -1343,7 +1355,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Atomic[u64]` cells and are excluded from the extraction; their probe
   functions are extracted and `…ConcurrentLaws.lean` shows them equal to
   `bloom_add`'s probe, and a hand model of the loop body equal to
-  `bloom_add`'s step. Their behavior between threads is model-checked
+  `bloom_add`'s step. `…SharedSequential.lean` writes all four bodies out
+  by hand in the extraction's style, calling the extracted helpers, with a
+  span of atomic words read as a plain array and the fetch-or as a plain
+  or: a sequential reading, not a concurrency proof, and not a theorem
+  about an extraction. Over those hand models the shared forms equal the
+  extracted plain functions on every outcome (`bloomAddSharedSeq_eq`,
+  `bloomContainsSharedSeq_eq`, `blockedAddSharedSeq_eq`,
+  `blockedContainsSharedSeq_eq`), so on one thread a shared insert sets
+  every bit of its key and clears none (`bloomAddSharedSeq_sets_bits`,
+  `blockedAddSharedSeq_sets_bits`), a shared query after it answers
+  `.Ok(true)` (`bloomSharedSeq_no_false_negative`,
+  `blockedSharedSeq_no_false_negative`), and a shared query answers
+  `.Ok(true)` only if every probed bit is set
+  (`bloomContainsSharedSeq_sound`, `blockedContainsSharedSeq_sound`).
+  That the Oak bodies are the hand models is by reading and by the
+  sequential test. Their behavior between threads is model-checked
   (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
