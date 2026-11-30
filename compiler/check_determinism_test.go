@@ -32,7 +32,8 @@ func TestCheckDiagnosticsAreDeterministic(t *testing.T) {
 		{
 			name:   "definition-less declarations",
 			source: "zeta: (x: u32): u32\nalpha: (x: u32): u32\nmain: (): i32 = 0\n",
-			want:   []string{"function alpha is declared without a definition", "function zeta is declared without a definition"},
+			// In name order, each at its declaration.
+			want: []string{"2:1: function alpha is declared without a definition", "1:1: function zeta is declared without a definition"},
 		},
 	}
 	for _, tc := range cases {
