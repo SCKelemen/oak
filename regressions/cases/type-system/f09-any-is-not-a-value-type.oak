@@ -1,0 +1,11 @@
+// `any` has no runtime representation (docs/spec/20-types.md section 2), so
+// it is not the type of a binding (section 3.2). The review found the
+// binding accepted and the C compiler reporting an undeclared `oak_any`.
+// finding: type-system F9
+// roadmap: A13
+// probe: type-system/probes/s/y03_any_zero.oak
+// frontend: reject OAK-T0901
+main: (): i32 = {
+  x: any
+  0
+}

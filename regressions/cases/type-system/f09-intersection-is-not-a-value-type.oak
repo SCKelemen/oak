@@ -1,0 +1,15 @@
+// An intersection of two structs is not the type of a value
+// (docs/spec/20-types.md section 3.2): `&` composes records in a type
+// declaration and joins constraints. The review found the binding accepted
+// and emitted as a C variable of type `void`.
+// finding: type-system F9
+// roadmap: A13
+// probe: type-system/probes/s/y09_intersection_value.oak
+// frontend: reject OAK-T0901
+A: type = struct { x: u8 }
+B: type = struct { y: u8 }
+
+main: (): i32 = {
+  v: A & B
+  0
+}

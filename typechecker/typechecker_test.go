@@ -221,9 +221,13 @@ func TestTypeChecker_RecordFieldAccess(t *testing.T) {
 		input    string
 		hasError bool
 	}{
-		{"r: { code: i32 } = { code: 200 }; r.code", false},
-		{"r := { code: 200 }; r.code", false},  // type inference
-		{"r := { code: 200 }; r.status", true}, // field doesn't exist
+		{"R: type = { code: i32 }; r: R = { code: 200 }; r.code", false},
+		{"R: type = { code: i32 }; r := R { code: 200 }; r.code", false},  // type inference
+		{"R: type = { code: i32 }; r := R { code: 200 }; r.status", true}, // field doesn't exist
+		// A shape that no declaration names is not a value type
+		// (docs/spec/20-types.md section 3.2).
+		{"r: { code: i32 } = { code: 200 }; r.code", true},
+		{"r := { code: 200 }; r.code", true},
 	}
 
 	for _, tt := range tests {

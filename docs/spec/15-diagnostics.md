@@ -283,6 +283,24 @@ tells it apart where two types are spelled alike (above), and a function
 type, a union or an anonymous record shape that mentions an instance
 prints the symbol inside it wherever it is named.
 
+A declared semantic record is spelled by its shape, which another
+declaration with the same fields shares. A mismatch between two declared
+records names each by its declaration. Where the flow is refused because
+the C backend does not lower it and the language has not decided it
+(`90-backend.md` §5b, `20-types.md` §5.1), the message says so, and gives
+the forms that every lane accepts:
+
+```text
+argument 1: expected u8_ab, got AB
+  = note: AB and u8_ab are separate declared records, and the C backend converts neither to the other: the flow is refused for every command held to the code generator, until the language decides it (docs/spec/90-backend.md section 5b)
+  = help: build the u8_ab from the fields, `u8_ab { ... }`, or accept every record with those fields through a constraint on a type parameter, [T: u8_ab]
+```
+
+Such a rejection is reported by the `values` phase, and a program the
+language refuses by `typecheck` (`90-backend.md` §5b): the first line a
+command prints, `values failed:`, says that the program is Oak and that a
+lane cannot build it.
+
 A message never prints a name the program cannot write. A name with two
 adjacent underscores is the compiler's (`83-modules.md` §7), and every
 renderer spells it as the source does (`modules.DemangleText`): a

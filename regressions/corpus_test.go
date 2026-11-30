@@ -66,6 +66,12 @@ main: (): i32 = 7
 	if trap, err := ParseCase("area/trap", []byte("// Traps.\n// finding: c-backend F1\n// roadmap: A1\n// frontend: accept\n// build: trap\n")); err != nil || !trap.Build.Trap {
 		t.Errorf("trap case: %+v, %v", trap, err)
 	}
+	// A program that only the compiled lanes refuse: `oak vet` rejects it
+	// and `oak prove` decides its theorems (docs/spec/90-backend.md §5b).
+	lanes, err := ParseCase("area/lanes", []byte("// Refused where code is generated.\n// finding: type-system F8\n// roadmap: A13\n// frontend: reject OAK-T0901\n// prove: decided anon\n"))
+	if err != nil || lanes.Frontend.Accept || lanes.Frontend.Code != "OAK-T0901" || !lanes.HasLane(LaneProve) || lanes.HasLane(LaneBuild) || lanes.HasLane(LaneNative) {
+		t.Errorf("a rejected program with a prove line: %+v, %v", lanes, err)
+	}
 }
 
 // Every way a header can be wrong is an error that names what to fix: a
@@ -91,14 +97,14 @@ func TestParseCaseRejectsMalformedHeaders(t *testing.T) {
 		{"unknown build result", "// Title.\n" + fields + "// build: ok\n", "build \"ok\" is not `exit N`"},
 		{"unknown native result", "// Title.\n" + fields + "// native: same\n", "native \"same\" is not `exit N`"},
 		{"native stated twice", "// Title.\n" + fields + "// native: exit 1\n// native: trap\n", "native is stated twice"},
-		{"native of a rejected program", "// Title.\n// finding: c-backend F1\n// roadmap: A1\n// frontend: reject\n// native: exit 0\n", "has no build, native or prove expectation"},
+		{"native of a rejected program", "// Title.\n// finding: c-backend F1\n// roadmap: A1\n// frontend: reject\n// native: exit 0\n", "has no build or native expectation"},
 		{"sanitize without build", "// Title.\n" + fields + "// sanitize: clean\n", "sanitize needs a build line"},
 		{"sanitize not clean", "// Title.\n" + fields + "// build: exit 0\n// sanitize: dirty\n", "is not clean"},
 		{"unknown status", "// Title.\n" + fields + "// prove: settled t\n", "not a list of distinct statuses"},
 		{"status listed twice", "// Title.\n" + fields + "// prove: open|open t\n", "not a list of distinct statuses"},
 		{"theorem stated twice", "// Title.\n" + fields + "// prove: decided t\n// prove: open t\n", "theorem t is stated twice"},
 		{"prove without a theorem", "// Title.\n" + fields + "// prove: decided\n", "is not `status theorem`"},
-		{"build of a rejected program", "// Title.\n// finding: c-backend F1\n// roadmap: A1\n// frontend: reject\n// build: exit 0\n", "has no build, native or prove expectation"},
+		{"build of a rejected program", "// Title.\n// finding: c-backend F1\n// roadmap: A1\n// frontend: reject\n// build: exit 0\n", "has no build or native expectation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ParseCase("area/case", []byte(tc.source))

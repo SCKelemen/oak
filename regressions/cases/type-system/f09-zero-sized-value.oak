@@ -1,0 +1,26 @@
+// A value of a struct with no fields is refused where the code generator
+// lowers: no compiled lane represents a zero-sized value
+// (docs/spec/90-backend.md section 5b). The interpreter carries it, so
+// `oak prove` decides both theorems. The review found the binding and the
+// parameter accepted and the C compiler refusing a record with no layout.
+// finding: type-system F9; adt-patterns-records F12
+// roadmap: A13
+// probe: adt-patterns-records/p/r11.oak
+// frontend: reject OAK-T0901
+// prove: decided zero
+// prove: decided made
+Marker: type = struct { }
+
+keep: (m: Marker, x: u8): u8 = x
+
+zero: theorem (x: u8) {
+  m: Marker
+  keep(m, x) == x
+}
+
+made: theorem (x: u8) { keep(Marker { }, x) == x }
+
+main: (): i32 = {
+  m: Marker
+  i32(keep(m, 7))
+}

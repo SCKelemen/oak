@@ -1,0 +1,6 @@
+// `any` has no runtime representation, so it is not the type of a value
+// (docs/spec/20-types.md section 3.2). Reject before C emission.
+main: (): i32 {
+  x: any
+  0
+}

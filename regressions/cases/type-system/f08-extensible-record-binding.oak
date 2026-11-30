@@ -1,0 +1,23 @@
+// An extensible record as the type of a binding is refused where the code
+// generator lowers: it constrains the parameter of a function declaration,
+// and no compiled lane stores one (docs/spec/90-backend.md section 5b). The
+// interpreter carries the binding, so `oak prove` decides the theorem.
+// `oak vet` accepted the program, and the build stopped in the C compiler:
+// the emitted C read the binding and never declared it.
+// finding: type-system F8
+// roadmap: A13
+// frontend: reject OAK-T0901
+// prove: decided ext
+S: type = struct { a: u8 }
+
+ext: theorem (x: u8) {
+  s: S = S { a: x }
+  e: { r | a: u8 } = s
+  e.a == x
+}
+
+main: (): i32 = {
+  s: S = S { a: 7 }
+  e: { r | a: u8 } = s
+  i32(e.a)
+}
