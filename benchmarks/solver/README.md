@@ -164,7 +164,6 @@ workers. All 960 timed runs reproduced the reference responses and LRAT
 certificates. The experiment was excluded from the solver.
 [Candidate patch, counters and paired CPU samples](true-blocker-cache-arm64-2026-11-30.json).
 
-
 On the two subtype obligations, main-thread sampling placed 41% of completeness
 samples and 51% of soundness samples in the native Oak propagation worker.
 Across 15 search variants, all 3,144 timed processes reproduced their reference
