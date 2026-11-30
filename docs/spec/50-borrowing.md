@@ -132,7 +132,7 @@ element's alignment.
 So a `[5]u8` field of a packed record is borrowed like any other field, as
 is a field holding an array of packed records, and so is `words: [4]u64`
 at offset eight of a `struct(packed, align: 8)`. The `[4]u64` at offset
-one is refused where the borrow is written (`OAK-R0303`). The diagnostic
+one is refused where the borrow is written (`OAK-R0304`). The diagnostic
 states the alignment the record leaves the array and the alignment its
 elements need, and names the two ways to write the program: copy the field
 into a local and borrow the local (a local that was spanned is assigned

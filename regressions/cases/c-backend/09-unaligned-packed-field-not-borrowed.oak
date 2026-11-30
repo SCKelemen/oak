@@ -10,7 +10,7 @@
 // roadmap: A13, A18
 // probe: c-backend/final/f9.oak
 // probe: verify-backends/cb/f9.oak
-// frontend: reject OAK-R0303
+// frontend: reject OAK-R0304
 P: type = struct(packed) { tag: u8, words: [4]u64 }
 
 fill: (s: [*]u64, x: u64): () {

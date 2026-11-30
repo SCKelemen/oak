@@ -259,7 +259,7 @@ Semantics (`semir.RecordLayoutWithSpec`, the transliteration of
   admitted when the record's alignment and the array's offset are
   multiples of the element's alignment — a byte array anywhere, a
   `[4]u64` at offset eight of a `struct(packed, align: 8)` — and refused
-  otherwise (`OAK-R0303`), in the record itself, in an array or view of
+  otherwise (`OAK-R0304`), in the record itself, in an array or view of
   such records, and through any nesting of records around or inside it
   (`50-borrowing.md` §2a). Reading or writing the field through the record
   (`p.field[i]`, `p.field[i] = x`, copying it into a local) is always
@@ -612,7 +612,7 @@ Borrowing a field preserves ownership/aliasing facts about the containing storag
 
 A view/span of a field or subrange cannot manufacture an independent owner. Derived borrows retain provenance to the owning object/region.
 
-A view/span of a field is a pointer to the field's elements, so the field must be aligned for them. Every field of a natural record is. A field of a packed record (§6a) is borrowed only where its layout shows it aligned, and refused otherwise with `OAK-R0303` (`50-borrowing.md` §2a).
+A view/span of a field is a pointer to the field's elements, so the field must be aligned for them. Every field of a natural record is. A field of a packed record (§6a) is borrowed only where its layout shows it aligned, and refused otherwise with `OAK-R0304` (`50-borrowing.md` §2a).
 
 For a semantic shape constraint, field access is resolved against the concrete specialized type before executable lowering; the constraint itself does not contain runtime storage.
 

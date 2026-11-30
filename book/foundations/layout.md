@@ -57,7 +57,7 @@ Three things are rejected rather than approximated:
   its elements, and every access through it is an aligned one, in the
   function that borrowed and in every function it is handed to. A
   `words: [4]u64` after a `u8` in a packed record starts at offset 1,
-  so `span(&p.words)` is refused (`OAK-R0303`); `p.words[i]` is not,
+  so `span(&p.words)` is refused (`OAK-R0304`); `p.words[i]` is not,
   since that access goes through the record. Byte arrays, and arrays
   the layout does align (offset 8 of a `struct(packed, align: 8)`), are
   borrowed as usual. Otherwise copy the field into a local first.

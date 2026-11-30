@@ -38,7 +38,7 @@ import (
 // CodePackedBorrow reports a view or span taken over an owned array inside a
 // packed record that the record's layout does not align for the array's
 // elements.
-const CodePackedBorrow = "OAK-R0303"
+const CodePackedBorrow = "OAK-R0304"
 
 // packedPlacement is what the layout model knows of a borrowed array inside
 // a packed record.
