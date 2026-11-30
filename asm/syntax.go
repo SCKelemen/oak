@@ -171,6 +171,8 @@ type synFunction struct {
 type syntaxWriter struct {
 	lo        *oakLowering
 	functions map[string]*ast.FunctionStatement
+	// literalConstants are the constants a name may read (constant).
+	literalConstants map[string]bool
 	order     []*synFunction
 	byName    map[string]*synFunction
 	types     []*synType
@@ -198,7 +200,8 @@ func ExportSyntax(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	lo.functions = functions
 	lo.records, lo.adts = decls.Records, decls.ADTs
 	lo.checkedTypes = decls.CheckedTypes
-	w := &syntaxWriter{lo: lo, functions: functions, byName: map[string]*synFunction{}, typeIndex: map[string]int{}}
+	lo.constants = decls.Constants
+	w := &syntaxWriter{lo: lo, functions: functions, literalConstants: decls.LiteralConstants, byName: map[string]*synFunction{}, typeIndex: map[string]int{}}
 	theorem, reason, ok := w.function(sig, true)
 	if !ok {
 		return nil, nil, reason, false
@@ -474,6 +477,36 @@ func (w *syntaxWriter) function(sig *ast.FunctionStatement, theorem bool) (*synF
 	return f, "", true
 }
 
+// constantTypes are the declared types a serialized constant may have: the
+// Go command's constant scalar types (compiler constantScalarTypes) less
+// the floats, which the serializer written in Oak reads alike
+// (syntax.oak raw_constant).
+var constantTypes = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "i8": true, "i16": true, "i32": true, "i64": true, "byte": true, "Bool": true}
+
+// constant serializes a name that is no parameter or local as the
+// program's constant of that name, when its initializer is a literal
+// (Declarations.LiteralConstants): its value at the declared type, the
+// nodes `T(v)` writes, a negative value as its two's-complement pattern at
+// the width; a Bool as its literal. The serializer written in Oak reads
+// the same constants alike (syntax.oak sr_constant).
+func (w *syntaxWriter) constant(name string) (uint32, bool) {
+	c, isConstant := w.lo.constants[name]
+	if !isConstant || !w.literalConstants[name] || !constantTypes[c.Type] {
+		return 0, false
+	}
+	width, signed, _ := contractBits(&ast.Identifier{Value: c.Type})
+	if width == 1 {
+		return w.node(synBoolLit, uint32(c.Value&1), 0, 0, 0, 0, 0, w.scalarType(1, false)), true
+	}
+	v := c.Value & mask(width)
+	literal := w.node(synIntLit, 0, 0, 0, 0, uint32(v), uint32(v>>32), -1)
+	signedWord := uint32(0)
+	if signed {
+		signedWord = 1
+	}
+	return w.node(synConv, uint32(width), signedWord, literal, 0, 0, 0, w.scalarType(width, signed)), true
+}
+
 func (w *syntaxWriter) node(kind, a, b, c, d, vlo, vhi uint32, typ int) uint32 {
 	id := uint32(len(w.nodes) / 8)
 	t := problemNone
@@ -543,6 +576,9 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 	case *ast.Identifier:
 		sym, known := f.symbols[e.Value]
 		if !known {
+			if node, isConstant := w.constant(e.Value); isConstant {
+				return node, "", true
+			}
 			return 0, fmt.Sprintf("identifier %s (not a parameter or local)", e.Value), false
 		}
 		return w.node(synSym, uint32(sym), 0, 0, 0, 0, 0, f.symTypes[sym]), "", true
