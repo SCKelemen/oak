@@ -102,6 +102,7 @@ func TestSessionArithmeticAtTheEndsOfTheRange(t *testing.T) {
 		{"top / 3", "6148914691236517205"},
 		{"top % 10", "5"},
 		{"top >> 63", "1"},
+		{"top << (top >> 58)", "9223372036854775808"},
 		{"top > u64(1)", "true"},
 		{"u64(9223372036854775808) < u64(9223372036854775807)", "false"},
 		{"least", "-9223372036854775808"},
@@ -118,14 +119,12 @@ func TestSessionArithmeticAtTheEndsOfTheRange(t *testing.T) {
 	for expression, message := range map[string]string{
 		"top / (top - top)":  "division by zero",
 		"top % (top - top)":  "modulo by zero",
-		"top << (top >> 58)": "shift count out of range: 63",
+		"top << (top >> 57)": "shift count out of range: 127",
+		"top << u64(64)":     "shift count out of range: 64",
 	} {
-		if _, err := session.Submit(expression); expression != "top << (top >> 58)" && (err == nil || err.Error() != "ERROR: "+message) {
+		if _, err := session.Submit(expression); err == nil || err.Error() != "ERROR: "+message {
 			t.Errorf("%s: %v, want %s", expression, err, message)
 		}
-	}
-	if _, err := session.Submit("top << u64(64)"); err == nil || err.Error() != "ERROR: shift count out of range: 64" {
-		t.Errorf("top << u64(64): %v, want the shift count refused", err)
 	}
 }
 
