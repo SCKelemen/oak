@@ -27,9 +27,9 @@ specification of `dots_apply_delta` (`Applied`,
   model's join of the state before with the record's delta (`deltaOf`).
 
 Not here: the loop of `sync_receive_deltas` over the records of a message
-(`CrdtSyncDeltasRefinement.lean`), `sync_join`, and a record of a message
-that `sync_scan` accepted but that is not known to be the canonical
-encoding of the record it reads as.
+(`CrdtSyncDeltasRefinement.lean`), `sync_join`, and that a record of a
+message `sync_scan` accepted is in place (`scan_records_at`,
+`CrdtSyncCanonRefinement.lean`).
 -/
 
 set_option maxRecDepth 8000

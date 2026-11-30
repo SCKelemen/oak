@@ -38,9 +38,10 @@ inherit the `bv_decide` certificate axioms of `dotSeq_le`, `dot_inj` and
 `dot_lt_seq` (`CrdtMergeRefinement.lean`) through `sync_apply_spec` and
 `Applied.refines`; `sync_fits_iff` and the skip loop do not.
 
-Not here: a message `sync_scan` accepted that is not the canonical
-encoding of its records, the full-state path (`sync_receive_state`,
-`sync_join`), and the per-actor bound on reachable states.
+Not here: that every message `sync_scan` accepts is such an encoding
+(`CrdtSyncCanonRefinement.lean`), the full-state path
+(`sync_receive_state`, `sync_join`), and the per-actor bound on reachable
+states.
 -/
 
 set_option maxRecDepth 8000

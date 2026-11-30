@@ -1331,6 +1331,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_receive_live_dead`, `sync_receive_two_keys`,
   `sync_receive_unchecked_state`). These inherit the same `bv_decide`
   axioms through `sync_apply_spec` and `Applied.refines`.
+  `Oak/Stdlib/CrdtSyncCanonRefinement.lean`: `getV_canon`, `item_canon`,
+  `scan_loop2_at`, `scan_loop1_at`; `sync_scan_canonical` — a deltas
+  message `sync_scan` accepts is byte for byte `msgOf lo hi rs` for the
+  records it reads as; `scan_records_at` — each of its records is in
+  place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
+  is `Received` for every deltas message it accepts.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
   message (`sync_join`, `sync_send_state`, `sync_receive_state`),

@@ -2545,11 +2545,30 @@ the state it is given: at a store that holds `(7, dot 1)` under a vector
 that has not seen dot 1, receiving that entry stores it twice
 (`sync_receive_unchecked_state`).
 
+An accepted deltas message is canonical
+(`spec/lean/Oak/Stdlib/CrdtSyncCanonRefinement.lean`).
+`sync_scan_canonical`: **the bytes of a deltas message `sync_scan`
+accepts are exactly `msgOf lo hi rs`** for the header's interval and the
+`hi - lo` records read from the header's position — the version, the
+type, the shortest encodings of `lo` and `hi`, then each record as its
+head and its entries, and nothing else; the interval is not empty and
+ends within `2^63 - 1`, and every record holds an entry and is one
+`sync_delta_ok` accepts. It follows from `enc_get` accepting only the
+shortest encoding and from the two bounds the scan checks on every item
+(`item_canon`: an actor below `DOT_ACTOR_LIMIT` and a sequence number
+within `DOT_SEQ_MAX` make the item the encoding of the entry it
+denotes). An interval of records therefore has one accepted encoding.
+`scan_records_at`: each record of an accepted message is in place, so
+`sync_fits_iff`, `sync_apply_spec` and `sync_apply_join` hold at every
+record of every accepted message. `sync_receive_deltas_accepted`: **for
+any bytes `sync_scan` accepts as a deltas message, under the receiver
+conditions above, `sync_receive` returns for every fuel from
+`len(src) + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records the message reads as, from `seen` on** —
+nothing is assumed about who wrote the bytes.
+
 Not proved: that `sync_join` computes the model's join (related to this
-section by the differential test, not by a theorem); `sync_apply` on a
-record of an accepted message that is not known to be the canonical
-encoding of the record it reads as, and with it the receive loop on such
-a message (both are proved for the encoding `sync_send` writes); what
+section by the differential test, not by a theorem); what
 `sync_send` writes for a counter below the log (the full-state message of
 `sync_send_state`, and its scan), and what `sync_receive_state` makes of
 it; the protocol — that `seen` and the acknowledgements make the
