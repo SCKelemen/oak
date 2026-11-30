@@ -887,6 +887,12 @@ func leafCounterexample(leafNames []string, setBits []uint32) string {
 		if mentioned != nil && !mentioned[i] {
 			continue
 		}
+		if strings.Contains(name, "@q") {
+			// A quantifier's binder (`x@q1`): the body ranged over every
+			// value of it, so it is no part of the counterexample, which
+			// names the theorem's parameters only (asm describeTyped).
+			continue
+		}
 		parts = append(parts, name+"="+asm.FormatLeaf(values[i], formats[i]))
 	}
 	// Leaves past the parameters are the fresh symbols a NaN min or max

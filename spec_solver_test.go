@@ -195,6 +195,40 @@ unchanged: theorem (s: CounterState, d: CounterData) { d.value == u32(0) }
 	}
 }
 
+// TestOakCounterexamplesOmitBinders: a refuted quantified claim names the
+// theorem's parameters only (docs/spec/125-verification.md section 2), from
+// the prover written in Oak and through the hosted lowering alike. A
+// binder's leaf is read by its own parameter term, and the body ranges over
+// every value of it; the rows named one (`y=0, i@q1=0`).
+func TestOakCounterexamplesOmitBinders(t *testing.T) {
+	const source = `below: theorem (y: u32) { forall (i: u8) { u32(i) < y } }
+small: theorem (a: [2]u32) { forall (i: u8) { a[u32(i) & u32(1)] < u32(7) } }
+closed: theorem () { forall (x: u8) { x < u8(200) } }
+halves: theorem (y: u8) { exists (x: u8) { x + x == y } }
+`
+	file := filepath.Join(t.TempDir(), "binders.oak")
+	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"self", "oak"} {
+		code, output := oak(t, "prove", "--solver", solver, "--cross", "go", file)
+		if code != 1 || strings.Contains(output, "@q") || strings.Contains(output, "disagrees") {
+			t.Errorf("--solver %s: exit %d:\n%s", solver, code, output)
+			continue
+		}
+		for _, want := range []string{
+			"refuted   below: counterexample y=0",
+			"refuted   small: counterexample a[0]=0, a[1]=7",
+			"refuted   closed: counterexample ",
+			"refuted   halves: counterexample y = 1",
+		} {
+			if !strings.Contains(output, want) {
+				t.Errorf("--solver %s: missing %q in:\n%s", solver, want, output)
+			}
+		}
+	}
+}
+
 // TestOakLeanAgrees projects the law files whose theorems are left to Lean
 // (the ones the ladder reports open) with the prover written in Oak and
 // requires the Go extractor to agree byte for byte; the rows may be open.
