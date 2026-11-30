@@ -74,6 +74,14 @@ private theorem add (a b : UInt32) (h : a.toNat+b.toNat<2^32) :
 theorem address {l m} (p : Layout l m) (r : Region) {i : UInt32} (hi : i.toNat<cap l r) :
     (base l r+i).toNat = addr l r i.toNat := add _ _ (p.fits r _ hi).2
 
+theorem signed_poles {l : SatLayout} {w : UInt32} (valid : SATEnqueue.varIndex w < l.vars.toNat) :
+    w.toNat < cap l .signed ∧ (w ^^^ 1).toNat < cap l .signed := by
+  have opposite := SignedLookup.oppositeIndex w
+  change (w ^^^ 1).toNat/2 = w.toNat/2 at opposite
+  change w.toNat/2 < l.vars.toNat at valid
+  change w.toNat < 2*l.vars.toNat ∧ (w ^^^ 1).toNat < 2*l.vars.toNat
+  omega
+
 /-- Preserving the variable words and both polarity slots is enough to carry
 coherence through reader scratch, clause publication, and watch installation. -/
 theorem signed_frame {l m out} (p : Layout l m) (h : SignedLookup.Coherent l m)

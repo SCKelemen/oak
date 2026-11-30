@@ -1,3 +1,5 @@
+import Oak.SATBacktrackHeap
+import Oak.SATModelSoundness
 import Oak.SATWatchRead
 
 /-! Clause normalization and cleanup in the extracted framed SAT reader. -/
