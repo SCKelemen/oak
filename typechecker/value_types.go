@@ -84,7 +84,7 @@ type refusedRecordFlow struct {
 
 // SetCompiledLaneChecks sets whether the checker refuses what has a
 // meaning and no compiled representation yet: the restriction of
-// docs/spec/90-backend.md section 5a, which docs/spec/20-types.md section
+// docs/spec/90-backend.md section 5b, which docs/spec/20-types.md section
 // 3.2 lists beside the rule. It is on unless a caller turns it off, so a
 // checker made without a compilation is held to what the code generator
 // lowers; the compilation sets it for every checker it makes

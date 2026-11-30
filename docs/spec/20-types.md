@@ -306,9 +306,9 @@ Composition does not imply that the resulting type has the same runtime represen
 
 No form establishes it yet. A composed record constrains a type parameter
 (`[T: Point3]`) on every lane. As a value it has a meaning that the
-interpreter runs and no compiled representation, so it is refused where
-code is generated (§3.2); storage for those members is a `struct` declared
-with them.
+interpreter runs and no compiled representation, so a compilation that
+lowers for the code generator refuses it (§3.2, `90-backend.md` §5b);
+storage for those members is a `struct` declared with them.
 
 ## 8. Interface constraints are predicates
 
