@@ -1,0 +1,43 @@
+// A comparison between a binding inferred from an integer literal and a
+// narrower fixed-width operand is made on the values: 128 is above an i8 of
+// 1, -129 is below an i8 of -1, 40000 is above an i16 of 1 and is not
+// -25536, and the program exits 42. The comparisons that widen (an `int`
+// beside an i64, a u8 beside a u16 constant it cannot hold) still build
+// without a line from the C compiler. Found after the review, by the re-run
+// of 2026-11-30: the C backend converted each comparison operand to the type
+// the checker recorded, which for these is the narrower one, so `x > b` was
+// `((i8)( x )) > b`, -128 > 1, and the program exited 127 without a
+// diagnostic. `oak prove` decided the theorem that says 128 is above 1.
+// finding: library-language-requests-2026-11 D21
+// roadmap: A4
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided wide_cmp
+wide_cmp: theorem () {
+  x := 128
+  b: i8 = 1
+  x > b
+}
+
+main: (): i32 {
+  r: i32 = 0
+  x := 128
+  b: i8 = 1
+  x > b ? { r = r + 1 }
+  z := -129
+  e: i8 = -1
+  z < e ? { r = r + 2 }
+  y := 40000
+  c: i16 = 1
+  y > c ? { r = r + 4 }
+  d: i16 = -25536
+  y == d ? { r = r + 100 }
+  y != d ? { r = r + 8 }
+  w := 5
+  g: i64 = 3
+  w > g ? { r = r + 16 }
+  n: u8 = 200
+  n < u16(300) ? { r = r + 11 }
+  r
+}

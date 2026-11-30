@@ -4523,14 +4523,19 @@ func (cg *CodeGenerator) integerComparisonType(expr *ast.InfixExpression, tc *ty
 //     same effect, and then reports a constant peer the narrow type cannot
 //     hold: `x < u16(300)` over a u8 was `( x < ((u16)( 300 )) )`, "result
 //     of comparison of constant 300 with expression of type 'u8' is always
-//     true".
+//     true". The conversion is written only where it keeps every value of
+//     the operand (integerWidens). The type the checker records for a
+//     comparison is not always the wider one: beside an `i8`, a binding
+//     inferred from a literal (`x := 128`, an `int`) is recorded at `i8`,
+//     and a cast to it would cut 128 to -128. Such an operand is left to
+//     C's own conversions, which compare the two at the wider type.
 //   - A logical not on the left of a comparison or a bitwise operator is
 //     parenthesized: `!a == b` was `( !( a ) == b )`, "logical not is only
 //     applied to the left hand side of this comparison".
 func (cg *CodeGenerator) emitComparisonOperand(expr *ast.InfixExpression, operand ast.Expression, left bool, tc *typechecker.TypeChecker) {
 	if wide, isInteger := cg.integerComparisonType(expr, tc); isInteger && !typechecker.IsLiteralOnlyExpression(operand) {
 		if own, isPrimitive := cg.checkedType(operand, tc).(*typechecker.PrimitiveType); isPrimitive {
-			if narrow := tc.FixedWidthName(own.Name); narrow != "" && narrow != wide {
+			if narrow := tc.FixedWidthName(own.Name); narrow != "" && narrow != wide && integerWidens(narrow, tc.FixedWidthName(wide)) {
 				cg.output.WriteString(fmt.Sprintf("((%s)( ", wide))
 				cg.emitExpressionFragment(operand, tc)
 				cg.output.WriteString(" ))")
@@ -4548,6 +4553,47 @@ func (cg *CodeGenerator) emitComparisonOperand(expr *ast.InfixExpression, operan
 		}
 	}
 	cg.emitExpressionFragment(operand, tc)
+}
+
+// integerWidens reports that every value of the fixed-width integer type
+// from is a value of the fixed-width integer type to, so converting an
+// operand from the one to the other changes no value: the same signedness
+// and no fewer bits, or an unsigned type into a signed one with more bits.
+// A name that is not a fixed-width integer widens to nothing.
+func integerWidens(from, to string) bool {
+	fromBits, fromSigned, ok := fixedWidthShape(from)
+	if !ok {
+		return false
+	}
+	toBits, toSigned, ok := fixedWidthShape(to)
+	if !ok {
+		return false
+	}
+	if fromSigned == toSigned {
+		return fromBits <= toBits
+	}
+	return !fromSigned && fromBits < toBits
+}
+
+// fixedWidthShape reads the width and the signedness from a fixed-width
+// integer name as typechecker.FixedWidthName spells one (`u8` to `u128`,
+// `i8` to `i64`).
+func fixedWidthShape(name string) (bits int, signed bool, ok bool) {
+	switch name {
+	case "u8", "i8":
+		bits = 8
+	case "u16", "i16":
+		bits = 16
+	case "u32", "i32":
+		bits = 32
+	case "u64", "i64":
+		bits = 64
+	case "u128":
+		bits = 128
+	default:
+		return 0, false, false
+	}
+	return bits, name[0] == 'i', true
 }
 
 // startsWithLogicalNot reports an operand whose C begins with `!`: a prefix
