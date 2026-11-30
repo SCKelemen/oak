@@ -26,13 +26,20 @@ private def rowWidth (a b c d : Nat) : Nat :=
 private theorem lead_fields : ∀ i : Fin 256,
     let info := (UTF8_LEAD.getD i.val 0).toUInt32
     let w := info &&& 7
-    let k := ((info >>> 4) &&& 7).toNat
     decide (info ≤ 1) = decide (leadWidth i.val ≤ 1) ∧
     (leadWidth i.val ≤ 1 → info = (leadWidth i.val).toUInt32) ∧
     (w == 2) = decide (leadWidth i.val = 2) ∧
-    (w == 3) = decide (leadWidth i.val = 3) ∧
-    (UTF8_SECOND_LO.getD k 0).toNat = (secondRange i.val).1 ∧
-    (UTF8_SECOND_HI.getD k 0).toNat = (secondRange i.val).2 := by decide +kernel
+    (w == 3) = decide (leadWidth i.val = 3) := by decide +kernel
+
+private theorem second_rejected (a b : UInt8) (multi : 2 ≤ leadWidth a.toNat) :
+    (((UTF8_SECOND.getD b.toUInt32.toNat 0).toUInt32 &&&
+      (UTF8_LEAD.getD a.toNat 0).toUInt32) == 0) =
+      decide (b.toNat < (secondRange a.toNat).1 ∨ (secondRange a.toNat).2 < b.toNat) := by
+  rw [UInt8.toNat_toUInt32, second_class_block ⟨b.toNat, b.toNat_lt⟩,
+    lead_second_range ⟨a.toNat, a.toNat_lt⟩ multi ⟨b.toNat / 16, by have := b.toNat_lt; omega⟩]
+  dsimp only
+  unfold secondRange
+  (repeat' split) <;> simp only [Nat.reduceDiv, decide_eq_decide] <;> omega
 
 private theorem continuation_mask (b : UInt8) :
     (b.toUInt32 &&& 192 != 128) = decide (¬continuation b.toNat) := by
@@ -46,9 +53,9 @@ theorem lead_index_mask (a : UInt8) : a.toUInt32 &&& 255 = a.toUInt32 := by
   simpa using mask ⟨a.toNat, a.toNat_lt⟩
 
 private theorem kernel_row (a b c d : UInt8) (fuel : Nat) :
-    utf8_sequence_width a.toUInt32 b.toUInt32 c.toUInt32 d.toUInt32 fuel =
+    utf8_sequence_width a.toUInt32 b c.toUInt32 d.toUInt32 fuel =
       some (rowWidth a.toNat b.toNat c.toNat d.toNat).toUInt32 := by
-  obtain ⟨small, value, two, three, lo, hi⟩ := lead_fields ⟨a.toNat, a.toNat_lt⟩
+  obtain ⟨small, value, two, three⟩ := lead_fields ⟨a.toNat, a.toNat_lt⟩
   simp only [utf8_sequence_width, lead_index_mask, UInt8.toNat_toUInt32, small, decide_eq_true_eq]
   by_cases direct : leadWidth a.toNat ≤ 1
   · rw [if_pos direct, value direct]
@@ -57,8 +64,7 @@ private theorem kernel_row (a b c d : UInt8) (fuel : Nat) :
   rw [if_neg direct]
   have z : leadWidth a.toNat ≠ 0 := by omega
   have o : leadWidth a.toNat ≠ 1 := by omega
-  simp only [utf8_multibyte_width, two, three, UInt32.lt_iff_toNat_lt, UInt8.toNat_toUInt32,
-    gt_iff_lt, lo, hi, continuation_mask, Bool.or_eq_true, decide_eq_true_eq,
+  simp only [utf8_multibyte_width, second_rejected a b (by omega), two, three, continuation_mask, decide_eq_true_eq,
     pure, rowWidth, z, o, apply_ite Nat.toUInt32]
   rfl
 
@@ -121,7 +127,7 @@ private theorem row_of_prefix (a b c d n scalar : Nat) (pos : 0 < n) (bound : n 
 four-byte input window and reports their exact width. -/
 theorem sequence_width_spec (a b c d : UInt8) (fuel : Nat) :
     ∃ w : Nat, w ≤ 4 ∧
-      utf8_sequence_width a.toUInt32 b.toUInt32 c.toUInt32 d.toUInt32 fuel = some w.toUInt32 ∧
+      utf8_sequence_width a.toUInt32 b c.toUInt32 d.toUInt32 fuel = some w.toUInt32 ∧
       ∀ n, 0 < n → n ≤ 4 → (w = n ↔
         ∃ s, Seq ([a.toNat, b.toNat, c.toNat, d.toNat].take n) s) := by
   refine ⟨_, rowWidth_le .., kernel_row a b c d fuel, ?_⟩

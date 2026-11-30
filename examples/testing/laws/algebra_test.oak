@@ -11,6 +11,7 @@ package main
 import(std)
 import(testing)
 import("testing/laws")
+import("slices")
 
 eq_u64: (a: u64, b: u64): Bool = a == b
 le_u64: (a: u64, b: u64): Bool = a <= b
@@ -60,6 +61,15 @@ PropertyAlgebra: (data: []u8): () {
   laws.law_partial_order(a, b, c, divides_or_equal, eq_u64, u32(7012))
   laws.law_total_order(a, b, c, le_u64, eq_u64, u32(7013))
   laws.law_connex(a, b, le_u64, u32(7014))
+}
+
+word_view_le: (a: []u32, b: []u32): Bool = slices.order(a, b) != Ordering.Greater
+word_view_eq: (a: []u32, b: []u32): Bool = slices.equal(a, b)
+
+TestViewOrder: (): () {
+  words: [2]u32 = [u32(10), u32(20)]
+  keys: []u32 = view(&words)
+  laws.law_total_order_views(keys[0:0], keys[0:1], keys, word_view_le, word_view_eq, u32(7015))
 }
 
 // Lattices: max and min on integers, union and intersection on bit sets.

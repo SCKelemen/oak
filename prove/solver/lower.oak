@@ -3431,9 +3431,10 @@ set_param_value: (lw: Lower, w: [*]u32, sx: []u32, dom: [*]u64, t0: u32, idx0: u
 
 // enumerate_theorem evaluates the built terms on every assignment of the
 // parameters: 5 when the claim holds on all (count in *out_count), 7 with
-// the falsifying assignment left in the snapshot region, 6 when an
-// assignment fires a trap obligation or the terms are outside the
-// evaluator (the Go interpreter then decides).
+// the falsifying assignment left in the snapshot region, 4 with the
+// assignment that fires a trap obligation left there (the theorem is
+// refuted), 6 when the terms are outside the evaluator (the Go interpreter
+// then decides).
 enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nterms: u32, ntraps: u32, claim: u32, leaves: u32, total: u64): u32 {
   f: u32 = syn_theorem(sx)
   nparams: u32 = fn_param_count(sx, f)
@@ -3458,9 +3459,12 @@ enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nte
       rest = rest / d
     }
     (verdict == u32(0) && eval_terms(lw, w, b, nterms)) ? {
+      // A trap obligation that fires refutes the theorem at this input
+      // (125-verification.md section 3): verdict 4, as the witness pass
+      // reports a trapping input.
       r: u32 = 0
       while r < ntraps && verdict == u32(0) {
-        verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(6) } | { u32(0) }
+        verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(4) } | { u32(0) }
         r = r + u32(1)
       }
       verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(7) } | { verdict }

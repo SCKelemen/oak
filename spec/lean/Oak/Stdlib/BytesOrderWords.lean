@@ -1,5 +1,4 @@
 import Oak.Stdlib.BytesExtracted
-import Std.Tactic.BVDecide
 
 namespace Oak.Stdlib.Bytes
 
@@ -21,14 +20,25 @@ theorem word_read (s : Array UInt8) (i : UInt32) (f : Nat) (fits : i.toNat+8 ≤
   simp (disch := decide) only [order_word, UInt32.reduceToNat, word, pack, lane]
   rfl
 
+-- Nonoverlapping byte fields add as ordinary base-256 digits.
+private theorem pack_nat (a : Nat → UInt8) :
+    (pack a).toNat =
+      (a 0).toNat * 2^56 + (a 1).toNat * 2^48 + (a 2).toNat * 2^40 + (a 3).toNat * 2^32 +
+      (a 4).toNat * 2^24 + (a 5).toNat * 2^16 + (a 6).toNat * 2^8 + (a 7).toNat := by
+  simp only [pack, UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64,
+    UInt64.reduceToNat, Nat.reduceMod, Nat.or_assoc]
+  simp (disch := (simp only [Nat.shiftLeft_eq, Nat.reducePow]; grind only [UInt8.toNat_lt])) only
+    [Nat.mod_eq_of_lt, ← Nat.shiftLeft_add_eq_or_of_lt]
+  simp only [Nat.shiftLeft_eq, Nat.add_assoc]
+
 -- The most significant unequal byte decides unsigned comparison of the pack.
 private theorem pack_lt (a b : Nat → UInt8) :
     pack a < pack b ↔
       a 0 < b 0 ∨ a 0 = b 0 ∧ (a 1 < b 1 ∨ a 1 = b 1 ∧ (a 2 < b 2 ∨ a 2 = b 2 ∧
       (a 3 < b 3 ∨ a 3 = b 3 ∧ (a 4 < b 4 ∨ a 4 = b 4 ∧ (a 5 < b 5 ∨ a 5 = b 5 ∧
       (a 6 < b 6 ∨ a 6 = b 6 ∧ a 7 < b 7)))))) := by
-  unfold pack
-  bv_decide
+  simp only [UInt64.lt_iff_toNat_lt, pack_nat, UInt8.lt_iff_toNat_lt, ← UInt8.toNat_inj, Nat.reducePow]
+  grind only [UInt8.toNat_lt]
 
 private theorem equal_word (a b : Array UInt8) (i : Nat)
     (eq : ∀ j < 8, a.getD (i+j) 0 = b.getD (i+j) 0) : word a i = word b i := by

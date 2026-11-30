@@ -25,7 +25,10 @@ main: (): i32 = 0
 	if code != 1 {
 		t.Fatalf("status %d: %s", code, out)
 	}
-	for _, want := range []string{"open      bad_read:", "open      bad_div:", "source totality for array or view indexing", "source totality for division or remainder", "proved    safe_div:"} {
+	// bad_div divides by zero: the trap refutes it on the ladder
+	// (125-verification.md section 3) before the Lean rung is asked, so
+	// no projection can award it.
+	for _, want := range []string{"open      bad_read:", "refuted   bad_div: the body traps", "source totality for array or view indexing", "proved    safe_div:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}
