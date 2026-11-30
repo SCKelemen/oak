@@ -17,7 +17,6 @@ type diagnosticEvidence struct {
 var sourceDiagnosticDeclaration = regexp.MustCompile(`\bCode[A-Za-z0-9_]+[^=\n]*=\s*"(OAK-[A-Z][0-9]{4})"`)
 
 var diagnosticEvidenceOutsideCorpus = map[string]diagnosticEvidence{
-	"OAK-B0000": {Reason: "generic migration fallback; specific stable borrow diagnostics are required for user-facing semantics"},
 	"OAK-B0111": {File: "compiler/resource_function_type_contracts_test.go"},
 	"OAK-B0112": {File: "compiler/resource_call_exclusivity_test.go"},
 	"OAK-B0113": {File: "compiler/e2e_region_returns_test.go"},

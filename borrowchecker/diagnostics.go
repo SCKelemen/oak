@@ -10,7 +10,10 @@ import (
 )
 
 const (
-	CodeBorrowGeneric          diagnostic.Code = "OAK-B0000"
+	// CodeBorrowGeneric is the fallback of the family. A code is defined
+	// once (docs/spec/15-diagnostics.md section 2.2), and this one in
+	// package diagnostic.
+	CodeBorrowGeneric          diagnostic.Code = diagnostic.CodeBorrowGeneric
 	CodeBorrowReassign         diagnostic.Code = "OAK-B0101"
 	CodeOwnerUsedDuringSpan    diagnostic.Code = "OAK-B0102"
 	CodeOwnerWrittenDuringView diagnostic.Code = "OAK-B0103"
