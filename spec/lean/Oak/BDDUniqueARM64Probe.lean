@@ -303,7 +303,6 @@ private theorem home_live {l arena mem s} (v : View l arena mem s.regs) :
 collision and through the second load, together with the continuation of the
 actual extracted Oak mk on those same inputs. -/
 theorem home_collision (l : Layout) (arena : Array UInt32) (s : ARM64Key.State) (mem : Memory) (fuel : Nat)
-    (different : read s.regs 4 ≠ read s.regs 5)
     (p : Physical l arena s mem) (g : Geometry l) (space : l.total.toNat ≤ arena.size)
     (occupied : entry l arena (ARM64Key.key s &&& l.umask) ≠ 0)
     (mismatch : l.umask < (entry l arena (ARM64Key.key s &&& l.umask) ^^^ ARM64Key.key s)) :
@@ -313,22 +312,13 @@ theorem home_collision (l : Layout) (arena : Array UInt32) (s : ARM64Key.State) 
         let advanced ← round image mem start
         let hit ← header image mem advanced
         pure (read hit 23, read hit 26)) = some (next,entry l arena next) ∧
-    Oak.CNFEmission.mk l arena (read s.regs 3) (read s.regs 4) (read s.regs 5) (fuel+1) =
-      (Oak.CNFEmission.mk.loop1 l arena (read s.regs 3) (ARM64Key.flip s) (ARM64Key.low s)
-        (ARM64Key.high s) (ARM64Key.key s) next NONE fuel).map (fun t => (t.2.2,t.1)) := by
+    Oak.CNFEmission.mk.loop1 l arena (read s.regs 3) (ARM64Key.flip s) (ARM64Key.low s)
+        (ARM64Key.high s) (ARM64Key.key s) home NONE (fuel+1) =
+      Oak.CNFEmission.mk.loop1 l arena (read s.regs 3) (ARM64Key.flip s) (ARM64Key.low s)
+        (ARM64Key.high s) (ARM64Key.key s) next NONE fuel := by
   obtain ⟨out,run,live⟩ := home_live (View.physical p g space)
-  obtain ⟨native,source⟩ := next_bucket live occupied mismatch (read s.regs 3)
+  rw [run]
+  exact next_bucket live occupied mismatch (read s.regs 3)
     (ARM64Key.flip s) (ARM64Key.low s) (ARM64Key.high s) fuel
-  refine ⟨by rw [run]; exact native,?_⟩
-  rw [Oak.CNFEmission.mk]
-  simp only [beq_eq_false_iff_ne.mpr different,Bool.false_eq_true,if_false]
-  let cont n h := Oak.CNFEmission.mk.loop1 l arena (read s.regs 3) (ARM64Key.flip s)
-    (ARM64Key.low s) (ARM64Key.high s) (ARM64Key.key s) h NONE n
-  let home := ARM64Key.key s &&& l.umask
-  change ((cont (fuel+1) home).bind (fun t => some (t.2.2,t.1))).bind (fun t => some (t.1,t.2)) =
-    (cont fuel (successor l home)).map _
-  change cont (fuel+1) home = cont fuel (successor l home) at source
-  rw [source]
-  cases cont fuel (successor l home) <;> rfl
 
 end Oak.BDDUnique.ARM64Probe
