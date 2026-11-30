@@ -1,0 +1,104 @@
+import Oak.CNFTermRoot
+
+/-! Agreement of a scalar source claim and a lowered claim, given their
+Boolean values and trap conditions. The executable checker constructs this
+Boolean obligation after reading the checked expressions. -/
+
+set_option autoImplicit false
+
+namespace Oak.ScalarTranslation
+
+open Oak.RupCheck Oak.TseitinCNF Oak.CNFFinalObligation Oak.CNFTermRoot
+
+/-- The source reader tests the high bit with an unsigned threshold and
+complements at the two declared widths when the source is negative. -/
+theorem signedExtension {src dst : Nat} (x : BitVec src) :
+    (if 2 ^ (src - 1) ≤ x.toNat then ~~~((~~~x).setWidth dst) else x.setWidth dst) =
+      x.signExtend dst := by
+  cases h : x.msb with
+  | false =>
+    have low := h
+    rw [BitVec.msb_eq_decide] at low
+    simp [of_decide_eq_false low, BitVec.signExtend_eq_setWidth_of_msb_false h]
+  | true =>
+    have high := h
+    rw [BitVec.msb_eq_decide] at high
+    simp [of_decide_eq_true high, BitVec.signExtend_eq_not_setWidth_not_of_msb_true h]
+
+/-- Truncating a sign-extended result recovers the source word for every
+ordered pair of widths. -/
+theorem truncate_signedExtension {src dst : Nat} (h : src ≤ dst) (x : BitVec src) :
+    (x.signExtend dst).truncate src = x := by
+  ext i hi
+  simp only [BitVec.getElem_setWidth]
+  rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_signExtend]
+  simp [hi]
+
+/-- A scalar theorem can trap, return false, or return true. -/
+def outcome (a : Assignment) (traps : List BoolTerm) (claim : BoolTerm) : Option Bool :=
+  if traps.any (fun t => t.eval a) then none else some (claim.eval a)
+
+def anyTrap (traps : List BoolTerm) : BoolTerm :=
+  traps.foldl BoolTerm.orTerm (.constant false)
+
+/-- The Boolean obligation used by ScalarTranslationCNF. The total-source
+case omits the conditional whose selector would be constant false. -/
+def translationClaim (sTraps cTraps : List BoolTerm) (source compiled : BoolTerm) : BoolTerm :=
+  let equalValues := BoolTerm.complement (.xorTerm source compiled)
+  let defined := cTraps.foldl (fun acc t => .andTerm acc (.complement t)) equalValues
+  if sTraps.isEmpty then defined else .iteTerm (anyTrap sTraps) (anyTrap cTraps) defined
+
+private theorem eval_or_fold (a : Assignment) (ts : List BoolTerm) (initial : BoolTerm) :
+    (ts.foldl BoolTerm.orTerm initial).eval a =
+      (initial.eval a || ts.any (fun t => t.eval a)) := by
+  induction ts generalizing initial with
+  | nil => simp
+  | cons t ts ih => simp [ih, BoolTerm.eval, Bool.or_assoc]
+
+private theorem eval_defined_fold (a : Assignment) (ts : List BoolTerm) (initial : BoolTerm) :
+    (ts.foldl (fun acc t => .andTerm acc (.complement t)) initial).eval a =
+      (initial.eval a && !(ts.any (fun t => t.eval a))) := by
+  induction ts generalizing initial with
+  | nil => simp
+  | cons t ts ih => simp [ih, BoolTerm.eval, Bool.and_assoc]
+
+theorem translationClaim_iff (a : Assignment) (sTraps cTraps : List BoolTerm)
+    (source compiled : BoolTerm) :
+    (translationClaim sTraps cTraps source compiled).eval a = true ↔
+      outcome a sTraps source = outcome a cTraps compiled := by
+  have value : (translationClaim sTraps cTraps source compiled).eval a =
+      (if sTraps.any (fun t => t.eval a) then cTraps.any (fun t => t.eval a)
+       else !(xor (source.eval a) (compiled.eval a)) && !(cTraps.any (fun t => t.eval a))) := by
+    cases sTraps <;> simp [translationClaim, anyTrap, eval_or_fold, eval_defined_fold, BoolTerm.eval]
+  rw [value]
+  unfold outcome
+  cases sTraps.any (fun t => t.eval a) <;> cases cTraps.any (fun t => t.eval a) <;>
+    cases source.eval a <;> cases compiled.eval a <;> decide
+
+/-- A checked allocation trace, a supplied encoding of the Boolean obligation,
+and either a proven fold or an accepted clause proof suffice for pointwise
+agreement on the induced assignment. -/
+theorem checked_outcomes {events : List CNFBuilderTrace.AllocationEvent}
+    {gates : List RawGate} (trace : CNFBuilderTrace.check events = some gates)
+    {sTraps cTraps : List BoolTerm} {source compiled : BoolTerm} {root : Root}
+    (encoded : Encodes gates (translationClaim sTraps cTraps source compiled) root)
+    (discharged : build [] root = .proven ∨
+      ∃ clause, build [] root = .pending clause ∧
+        Accepted (databaseOfClauses (builderClauses gates clause)))
+    (inputs : Assignment) :
+    outcome (evalSequence gates inputs) sTraps source =
+      outcome (evalSequence gates inputs) cTraps compiled := by
+  let a := evalSequence gates inputs
+  apply (translationClaim_iff a sTraps cTraps source compiled).mp
+  cases h : (translationClaim sTraps cTraps source compiled).eval a with
+  | true => rfl
+  | false =>
+    exfalso
+    have ce : TermCounterexample a [] (translationClaim sTraps cTraps source compiled) := Or.inr h
+    rcases discharged with folded | ⟨clause, pending, proof⟩
+    · have consistent := evalSequence_gateConsistent (CNFBuilderTrace.check_wellFormed trace) inputs
+      exact proven_not_counterexample folded a ((counterexample_iff Forall₂.nil encoded a consistent).mpr ce)
+    · exact accepted_unsatisfiable proof a
+        ((checkedTrace_models_pending_iff trace inputs Forall₂.nil encoded pending).mpr ce)
+
+end Oak.ScalarTranslation

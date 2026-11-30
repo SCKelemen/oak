@@ -186,13 +186,13 @@ func TestClauseAgreementCannotPromoteUncheckedRows(t *testing.T) {
 	}
 	for _, status := range []prove.Status{prove.Open, prove.Decided, prove.Refuted} {
 		r := prove.Result{Name: "claim", Status: status, Detail: "prior evidence"}
-		got := reconcileOakClauseRun(r, agreementCNF(agreementOther), asm.Problem{}, run,
+		got := reconcileOakClauseRun(nil, r, agreementCNF(agreementOther), asm.Problem{}, run,
 			func(asm.CNF) (prove.SATOutcome, error) { return prove.SATOutcome{Unsatisfiable: true}, nil }, neverCheck)
 		if got.Status != status || !strings.Contains(got.Detail, "no checked cross-engine verdict") {
 			t.Fatalf("unconfirmed fallback changed %v: %+v", status, got)
 		}
 		// Same-sized but satisfiable Go clauses conflict with the Oak proof.
-		got = reconcileOakClauseRun(r, agreementCNF(agreementSat), asm.Problem{}, run,
+		got = reconcileOakClauseRun(nil, r, agreementCNF(agreementSat), asm.Problem{}, run,
 			func(asm.CNF) (prove.SATOutcome, error) {
 				return prove.SATOutcome{Satisfiable: true, Model: []int{1}}, nil
 			}, neverCheck)
@@ -202,7 +202,7 @@ func TestClauseAgreementCannotPromoteUncheckedRows(t *testing.T) {
 	}
 	// Refuse the primary certificate before attempting to cross-check it.
 	run.Record = nil
-	got := reconcileOakClauseRun(prove.Result{Status: prove.Open}, agreementCNF(agreementOther), asm.Problem{}, run,
+	got := reconcileOakClauseRun(nil, prove.Result{Status: prove.Open}, agreementCNF(agreementOther), asm.Problem{}, run,
 		func(asm.CNF) (prove.SATOutcome, error) {
 			t.Fatal("unchecked Oak certificate reached cross-check")
 			return prove.SATOutcome{}, nil
@@ -211,7 +211,7 @@ func TestClauseAgreementCannotPromoteUncheckedRows(t *testing.T) {
 		t.Fatalf("unchecked primary certificate accepted: %+v", got)
 	}
 	for _, constant := range []int{2, 3} {
-		got := reconcileOakClauseRun(prove.Result{Status: prove.Open},
+		got := reconcileOakClauseRun(nil, prove.Result{Status: prove.Open},
 			asm.CNF{Settled: &asm.Decision{Kind: asm.DecisionUndecided}}, asm.Problem{}, OakClauseRun{Constant: constant}, nil, nil)
 		if got.Status != prove.Open {
 			t.Fatalf("unknown constant evidence promoted the row: %+v", got)
@@ -227,7 +227,7 @@ func TestClauseAgreementPromotesOnlyCheckedRows(t *testing.T) {
 	proved := OakClauseRun{Formula: agreementUnsat, Outcome: prove.SATOutcome{Unsatisfiable: true},
 		Record: record, Checked: true, OakCheck: OakLRATVerdict{Additions: 1}}
 	for _, formula := range []string{agreementUnsat, agreementOther} {
-		got := reconcileOakClauseRun(prove.Result{Status: prove.Open}, agreementCNF(formula), asm.Problem{}, proved,
+		got := reconcileOakClauseRun(nil, prove.Result{Status: prove.Open}, agreementCNF(formula), asm.Problem{}, proved,
 			func(cnf asm.CNF) (prove.SATOutcome, error) {
 				if formula == agreementUnsat || cnf.Text != formula {
 					t.Fatal("exact formula did not reuse its checked certificate")
@@ -243,13 +243,18 @@ func TestClauseAgreementPromotesOnlyCheckedRows(t *testing.T) {
 	// Driver-only fixture: source-term evaluation has no symbolic terms here.
 	// The existing theorem integration suite covers real term confirmation.
 	model := OakClauseRun{Formula: agreementSat, Outcome: prove.SATOutcome{Satisfiable: true, Model: []int{1}}}
-	got := reconcileOakClauseRun(prove.Result{Status: prove.Open}, agreementCNF(agreementSat), asm.Problem{}, model, nil, nil)
+	got := reconcileOakClauseRun(nil, prove.Result{Status: prove.Open}, agreementCNF(agreementSat), asm.Problem{}, model, nil, nil)
 	if got.Status != prove.Refuted {
 		t.Fatalf("checked exact-formula model did not refute: %+v", got)
 	}
+	rejectWitness := func(map[string]uint64) (string, error) { return "", errors.New("source returns true") }
+	got = reconcileOakClauseRun(rejectWitness, prove.Result{Status: prove.Refuted}, agreementCNF(agreementSat), asm.Problem{}, model, nil, nil)
+	if got.Status != prove.Open || !strings.Contains(got.Detail, "source returns true") {
+		t.Fatalf("reported a scalar violation that did not replay: %+v", got)
+	}
 	// A SAT row cannot agree with a fallback that returned no outcome, even
 	// though both of their raw Unsatisfiable flags are false.
-	got = reconcileOakClauseRun(prove.Result{Status: prove.Open}, agreementCNF("p cnf 2 1\n1 0\n"), asm.Problem{}, model,
+	got = reconcileOakClauseRun(nil, prove.Result{Status: prove.Open}, agreementCNF("p cnf 2 1\n1 0\n"), asm.Problem{}, model,
 		func(asm.CNF) (prove.SATOutcome, error) { return prove.SATOutcome{}, nil }, nil)
 	if got.Status != prove.Open || !strings.Contains(got.Detail, "no checked cross-engine verdict") {
 		t.Fatalf("UNKNOWN was mistaken for SAT agreement: %+v", got)

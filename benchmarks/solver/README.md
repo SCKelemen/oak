@@ -549,3 +549,62 @@ ran in 100 paired processes per build configuration.
 
 All 2,000 processes matched the same checked result and certificate bytes.
 [Paired samples for the four changes together](downward-sift-arm64-2026-11-29.json).
+
+## Bounded clause vivification
+
+This experimental pass attempts to drop the last literal of unassigned
+input clauses of length 3–32. It assumes the negation of the retained
+prefix, propagates, and adds the shorter clause on conflict, with RUP hints
+in trail order. The original clause stays available to the solver and
+checker. A budget of 16,384 limits the sum of clause visits and trial trail
+entries. The benchmark links the pass into a standalone solver and runs
+the same executable with the pass off and on. Production uses the existing
+preprocessing configuration. [Benchmark pass](vivification.oak) · [2025 vivification study](https://ceur-ws.org/Vol-4008/POS_paper05.pdf)
+
+On an Apple M4 Max with Go 1.27.1, each time is the median of three batches
+of three fresh processes. Wall time includes solver startup, solving, output
+parsing and independent Go LRAT replay or SAT model checking against the
+original clauses. RSS is the process high-water mark in MiB from an
+additional run, with replay measured in a fresh Go process including its
+runtime. In each cell the first value is the baseline and the second has
+vivification enabled.
+
+| Formula | Solve + replay (s) | LRAT bytes | Solver peak (MiB) | Replay peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 4.041 / 4.047 | 99,152 / 165,993 | 2.02 / 2.03 | 28.78 / 28.77 |
+| Subtype completeness | 4.101 / 4.090 | 693,658 / 781,218 | 2.64 / 2.66 | 33.80 / 34.73 |
+| Offset under bound | 4.369 / 4.707 | 3,792,965 / 4,162,567 | 2.72 / 2.53 | 54.44 / 49.98 |
+| Seven pigeons, six holes | 4.169 / 4.242 | 104,776 / 89,778 | 1.80 / 1.80 | 28.11 / 28.20 |
+| Satisfiable unit chain | 4.140 / 4.137 | 0 / 0 | 1.86 / 1.86 | 27.39 / 27.16 |
+
+All three compiler obligations produced larger proofs. The pigeonhole proof
+shrank by 14%. Wall times on this shared host varied between batches, and
+the trial did not establish an end-to-end speedup.
+
+```sh
+go test . -run '^$' -bench '^BenchmarkOakVivification$' -benchtime=3x -count=3
+```
+
+## Scalar translation preparation
+
+The scalar checker can build the equivalence obligation directly from the
+independently read source terms. The earlier path exported a standalone
+source CNF, then used only its term roots to construct the same obligation.
+The benchmark compares both paths in one process. Before timing each
+theorem it checks for identical DIMACS text and identical constant-fold
+results. Type checking, SAT search, and certificate replay are outside the
+timed region.
+
+| Theorem | Export first (ms) | Direct (ms) | Export first (bytes/op) | Direct (bytes/op) |
+| --- | ---: | ---: | ---: | ---: |
+| Wide addition | 3.948 | 0.237 | 571,076 | 254,209 |
+| Guarded shift | 0.257 | 0.072 | 102,382 | 49,968 |
+| Mixed-width mask roundtrip | 6.829 | 3.518 | 4,093,865 | 1,761,836 |
+
+These are medians of five runs on a shared Apple M4 Max running Go 1.27.1.
+Elapsed times varied with load. Direct preparation used 51–57% fewer
+allocated bytes across the three fixtures.
+
+```sh
+go test ./prove -run '^$' -bench '^BenchmarkScalarTranslationPreparation$' -benchtime=300ms -count=5
+```

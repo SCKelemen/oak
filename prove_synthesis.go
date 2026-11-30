@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
@@ -20,29 +19,10 @@ func synthesizeCommand(path, property, candidatePath string, cases, rounds int, 
 		return 2
 	}
 	options := prove.SynthesisOptions{Cases: cases, MaxRounds: rounds}
-	if candidatePath != "" {
-		file, err := os.Open(candidatePath)
-		if err != nil {
-			fmt.Fprintf(stderr, "oak prove: synthesis: %v\n", err)
-			return 2
-		}
-		defer file.Close()
-		// Bound the transport before decoding, as well as each parsed predicate.
-		bytes, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
-		if err != nil || len(bytes) > 1<<20 {
-			fmt.Fprintln(stderr, "oak prove: synthesis: cannot read candidates within the 1 MiB input limit")
-			return 2
-		}
-		decoder := json.NewDecoder(strings.NewReader(string(bytes)))
-		if err := decoder.Decode(&options.Candidates); err != nil || options.Candidates == nil {
-			fmt.Fprintln(stderr, "oak prove: synthesis: candidates must be a JSON array of predicate strings (not null)")
-			return 2
-		}
-		var trailing interface{}
-		if err := decoder.Decode(&trailing); err != io.EOF {
-			fmt.Fprintln(stderr, "oak prove: synthesis: trailing candidate data")
-			return 2
-		}
+	options.Candidates, err = readSynthesisCandidates(candidatePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak prove: synthesis: %v\n", err)
+		return 2
 	}
 	report, err := prove.SynthesizeInvariant(compiler.SourceText{Path: path, Text: string(source)}, property, options)
 	if err != nil {
@@ -73,4 +53,24 @@ func synthesizeCommand(path, property, candidatePath string, cases, rounds int, 
 		return 0
 	}
 	return 1
+}
+
+func readSynthesisCandidates(path string) ([]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 {
+		return nil, fmt.Errorf("cannot read candidates within the 1 MiB input limit")
+	}
+	var predicates []string
+	if err := json.Unmarshal(data, &predicates); err != nil || predicates == nil {
+		return nil, fmt.Errorf("candidates must be a JSON array of predicate strings")
+	}
+	return predicates, nil
 }

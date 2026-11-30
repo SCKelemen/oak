@@ -910,7 +910,12 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
       kind: u32 = decide_one(le, ew, lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, rx, raw, fi, cases, budget)
       !le_failed(le, ew) ? {
         role: u32 = rf_word(rx, raw, fi, u32(5)) & (RAW_PROOF_OBLIGATION | RAW_PROOF_GUARD)
-        set_row_flags(le, ew, lst(le, ew, LN_NROWS) - u32(1), role)
+        ri: u32 = lst(le, ew, LN_NROWS) - u32(1)
+        set_row_flags(le, ew, ri, role)
+        // Only induction or reachable-state evidence may decide a candidate.
+        (raw.nprotos > u32(0) && role == u32(0) && candidate_proto(rx, raw, fi) != NONE) ? {
+          set_row(le, ew, ri, ROW_OPEN, lstr(le, ew, u64(0x6f69746375646e69), u64(0x6e65706f206e), u32(14)))
+        } | { }
       } | { }
     } | { }
     fi = fi + u32(1)

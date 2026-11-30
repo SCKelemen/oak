@@ -2,9 +2,12 @@ package prove
 
 import (
 	"fmt"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
 )
 
@@ -35,5 +38,61 @@ func BenchmarkScalarLawPackage(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// Compare preparing the same translation obligation with and without first
+// exporting the source as standalone CNF. Type checking, solving and replay
+// are outside the timed region.
+func BenchmarkScalarTranslationPreparation(b *testing.B) {
+	mask, err := os.ReadFile("../experiments/mixed-width/roundtrip.oak")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct{ name, source string }{
+		{"wide", scalarWideningSource}, {"guarded_shift", scalarShiftSource}, {"masked_roundtrip", string(mask)},
+	} {
+		m, err := compiler.New().WithSource(tc.name+".oak", tc.source).Check().Get()
+		if err != nil {
+			b.Fatal(err)
+		}
+		fns, err := proofFunctions(m.Tree.Root)
+		if err != nil {
+			b.Fatal(err)
+		}
+		fn := fns[tc.name]
+		produced, why, err := CNFFor(m, tc.name)
+		if err != nil || why != "" {
+			b.Fatal(why, err)
+		}
+		exportFirst := func() (asm.CNF, error) {
+			source, err := asm.ScalarSourceCNF(fn, m.TypeChecker)
+			if err != nil {
+				return asm.CNF{}, err
+			}
+			return asm.ScalarTranslationCNF(fn, source, produced)
+		}
+		direct := func() (asm.CNF, error) { return asm.CheckedScalarTranslation(fn, m.TypeChecker, produced) }
+		before, err := exportFirst()
+		if err != nil {
+			b.Fatal(err)
+		}
+		after, err := direct()
+		if err != nil || before.Text != after.Text || !reflect.DeepEqual(before.Settled, after.Settled) {
+			b.Fatalf("%s: translation obligation changed: %v", tc.name, err)
+		}
+		for _, variant := range []struct {
+			name    string
+			prepare func() (asm.CNF, error)
+		}{{"export-first", exportFirst}, {"direct", direct}} {
+			b.Run(tc.name+"/"+variant.name, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := variant.prepare(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

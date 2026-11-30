@@ -12,6 +12,7 @@ package main
 // both, as the Oak-solver cross-check does.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,6 +54,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	// An invariant candidate's own row summarizes its generated base and
 	// step obligations (prove/protocols.go); the predicate alone is not a
 	// theorem over every state, so the rung reads the obligations instead.
+	var sourceChecked []int
 	for i, r := range results {
 		if r.Advisory || r.Invariant {
 			continue
@@ -69,8 +71,26 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 		if solve == nil {
 			continue
 		}
+		var replay scalarReplay
+		agreement, err := checkScalarTranslation(model, r.Name, cnf, solve)
+		switch {
+		case errors.Is(err, asm.ErrScalarFragment):
+			// The ordinary rung also serves non-scalar obligations.
+		case err != nil:
+			results[i].Detail += "; scalar translation check gave no verdict (" + err.Error() + ")"
+			continue
+		case agreement == clauseSAT:
+			results[i].Status = prove.Open
+			results[i].Detail = "the translated SAT obligation disagrees with the checked scalar expression"
+			continue
+		case agreement == clauseUNSAT:
+			sourceChecked = append(sourceChecked, i)
+			replay = func(params map[string]uint64) (string, error) {
+				return prove.ReplayScalarCounterexample(model, r.Name, cnf, params)
+			}
+		}
 		if oakPath {
-			results[i] = oakClauseRung(model, r, cnf, conflicts)
+			results[i] = oakClauseRung(model, r, cnf, conflicts, replay)
 			continue
 		}
 		if cnf.Settled != nil {
@@ -121,13 +141,16 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 				results[i].Detail += "; the SAT solver's model is not a counterexample under the clause engine's evaluation, so its verdict does not count"
 				continue
 			}
-			if !cnf.Confirms(params) {
+			if replay == nil && !cnf.Confirms(params) {
 				// The model falsifies the clauses' abstraction of an
 				// uninterpreted operation, not the claim: no counterexample.
 				results[i].Detail += "; the SAT solver's model is not a counterexample on the terms (it falsifies only the abstraction of an uninterpreted operation), so its verdict does not count"
 				continue
 			}
-			counterexample := cnf.Counterexample(outcome.Model)
+			counterexample, ok := replay.witness(&results[i], params, cnf.Counterexample(outcome.Model))
+			if !ok {
+				continue
+			}
 			switch r.Status {
 			case prove.Refuted:
 				results[i].Detail += "; the certificate rung agrees (counterexample " + counterexample + ")"
@@ -140,7 +163,33 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 			}
 		}
 	}
+	for _, i := range sourceChecked {
+		results[i].Detail += "; scalar source translation checked"
+	}
 	return results
+}
+
+// Check equivalence at every input before accepting the ordinary SAT result.
+func checkScalarTranslation(model *compiler.SemanticModel, name string, produced asm.CNF, solve clauseSolver) (clauseEvidence, error) {
+	cnf, err := prove.ScalarTranslationFor(model, name, produced)
+	if err != nil {
+		return clauseUnknown, err
+	}
+	if cnf.Settled != nil {
+		switch cnf.Settled.Kind {
+		case asm.DecisionProven:
+			return clauseUNSAT, nil
+		case asm.DecisionRefuted:
+			return clauseSAT, nil
+		default:
+			return clauseUnknown, fmt.Errorf("inconclusive scalar translation fold")
+		}
+	}
+	outcome, err := solve(cnf)
+	if err != nil {
+		return clauseUnknown, err
+	}
+	return checkedClauseOutcome(cnf, outcome, runOakLRAT)
 }
 
 // agreeSettled compares a ladder row with an obligation the clause engine
@@ -171,7 +220,7 @@ func agreeSettled(r prove.Result, settled *asm.Decision) prove.Result {
 // Go clause engine's lowering (goCNF) is the cross-check: exact initial
 // database identity reuses checked evidence; a different encoding must have
 // its own checked answer. Unchecked or unknown answers cannot advance a row.
-func oakClauseRung(model *compiler.SemanticModel, r prove.Result, goCNF asm.CNF, conflicts int) prove.Result {
+func oakClauseRung(model *compiler.SemanticModel, r prove.Result, goCNF asm.CNF, conflicts int, replay scalarReplay) prove.Result {
 	problem, reason, err := prove.ProblemFor(model, r.Name, "interleaved", asm.NodeBudget)
 	if err != nil || reason != "" {
 		return r
@@ -181,11 +230,11 @@ func oakClauseRung(model *compiler.SemanticModel, r prove.Result, goCNF asm.CNF,
 		r.Detail += "; the certificate rung gave no verdict (" + err.Error() + ")"
 		return r
 	}
-	return reconcileOakClauseRun(r, goCNF, problem, run,
+	return reconcileOakClauseRun(replay, r, goCNF, problem, run,
 		func(cnf asm.CNF) (prove.SATOutcome, error) { return runOakSATWithin(cnf, conflicts) }, runOakLRAT)
 }
 
-func reconcileOakClauseRun(r prove.Result, goCNF asm.CNF, problem asm.Problem, run OakClauseRun, solve clauseSolver, checkOak clauseProofChecker) prove.Result {
+func reconcileOakClauseRun(replay scalarReplay, r prove.Result, goCNF asm.CNF, problem asm.Problem, run OakClauseRun, solve clauseSolver, checkOak clauseProofChecker) prove.Result {
 	if run.Constant != 0 {
 		if run.Constant != 1 && run.Constant != 2 {
 			r.Detail += "; the clause engine returned an invalid constant outcome"
@@ -266,10 +315,15 @@ func reconcileOakClauseRun(r prove.Result, goCNF asm.CNF, problem asm.Problem, r
 				}
 			}
 		}
-		if !goCNF.Confirms(problem.Params(set)) {
+		params := problem.Params(set)
+		if replay == nil && !goCNF.Confirms(params) {
 			// The model falsifies the clauses' abstraction of an
 			// uninterpreted operation, not the claim: no counterexample.
 			r.Detail += "; the Oak solver's model is not a counterexample on the terms (it falsifies only the abstraction of an uninterpreted operation), so its verdict does not count"
+			return r
+		}
+		counterexample, ok := replay.witness(&r, params, problem.Counterexample(set))
+		if !ok {
 			return r
 		}
 		agreement, engines := checkClauseAgreement(goCNF, run.Formula, clauseSAT, solve, checkOak)
@@ -277,7 +331,6 @@ func reconcileOakClauseRun(r prove.Result, goCNF asm.CNF, problem asm.Problem, r
 			return refuseClauseAgreement(r, agreement, engines)
 		}
 		engines = "; " + engines
-		counterexample := problem.Counterexample(set)
 		switch r.Status {
 		case prove.Refuted:
 			r.Detail += "; the certificate rung agrees (counterexample " + counterexample + ", lowered to clauses in Oak" + engines + ")"
@@ -290,6 +343,23 @@ func reconcileOakClauseRun(r prove.Result, goCNF asm.CNF, problem asm.Problem, r
 		}
 	}
 	return r
+}
+
+type scalarReplay func(map[string]uint64) (string, error)
+
+// For a checked scalar translation the interpreter must reach the predicted
+// outcome. Other fragments retain their bit-level model diagnostics.
+func (replay scalarReplay) witness(r *prove.Result, params map[string]uint64, raw string) (string, bool) {
+	if replay == nil {
+		return raw, true
+	}
+	witness, err := replay(params)
+	if err != nil {
+		r.Status = prove.Open
+		r.Detail = "scalar counterexample replay failed: " + err.Error()
+		return "", false
+	}
+	return witness, true
 }
 
 func refuseClauseAgreement(r prove.Result, agreement clauseAgreement, detail string) prove.Result {
