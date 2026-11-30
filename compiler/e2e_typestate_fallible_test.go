@@ -88,7 +88,7 @@ both: (s: Segment[Fresh]): Result[Segment[Offloaded], Segment[Fresh]] {
   .Ok(o)
 }
 main: (): i32 = 0
-`, "variant Err payload: expected Segment_Fresh, got Segment_Published"},
+`, "variant Err payload: expected Segment[Fresh], got Segment[Published]"},
 	}
 	for name, c := range cases {
 		_, err := New().WithSource("fallible.oak", c[0]).Check().Get()

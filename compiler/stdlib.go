@@ -11,6 +11,15 @@ import (
 	"github.com/SCKelemen/oak/stdlib"
 )
 
+// The spliced bootstrap library is one package, `std`, and its text is
+// parsed under one file name that names no file of the library: a position
+// in it is mapped to the library file it came from before a diagnostic
+// prints it (compiler/diagnostic_names.go, stdlib.Splice).
+const (
+	splicedLibraryPackage = "std"
+	splicedLibraryFile    = "stdlib.oak"
+)
+
 // loadStandardLibrary resolves the bootstrap import explicitly. The initial
 // module exports unqualified names; aliases and arbitrary packages fail closed.
 // Parsing library source separately preserves its tokens and source identity.
@@ -40,18 +49,19 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	if !imported && !testingImported && !coreOnly {
 		return nil
 	}
-	librarySource := ""
+	prelude := stdlib.SpliceNone
 	if imported {
-		librarySource = stdlib.FlatSource()
+		prelude = stdlib.SpliceFull
 	} else if coreOnly {
 		// Standard library packages build on the core prelude (std.oak)
 		// unqualified (docs/spec/83-modules.md section 9).
-		librarySource = stdlib.Prelude
+		prelude = stdlib.SpliceCore
 	}
-	if testingImported {
-		librarySource += "\n" + stdlib.TestingSource
-	}
-	lib, err := New().WithSource("stdlib.oak", librarySource).Parse().Get()
+	// The spliced text is parsed as one file, and it knows which library
+	// file each of its lines came from: a diagnostic inside it is placed in
+	// that file (compiler/diagnostic_names.go).
+	tree.library = stdlib.Spliced(prelude, testingImported)
+	lib, err := New().WithSource(splicedLibraryFile, tree.library.Text()).Parse().Get()
 	if err != nil {
 		return fmt.Errorf("standard library: %w", err)
 	}
@@ -60,7 +70,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	// `std#stdlib.oak`, so a local in the prelude is checked against the
 	// prelude's scope rather than the root's, and a discipline diagnostic
 	// inside the prelude names its file and line.
-	stampSemanticContext(reflect.ValueOf(lib.Root), "std#stdlib.oak")
+	stampSemanticContext(reflect.ValueOf(lib.Root), splicedLibraryPackage+"#"+splicedLibraryFile)
 	if err := transformSyntax(reflect.ValueOf(lib.Root), func(e ast.Expression) (ast.Expression, error) {
 		switch n := e.(type) {
 		case *ast.InfixExpression:

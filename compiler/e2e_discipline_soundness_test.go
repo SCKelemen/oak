@@ -530,7 +530,7 @@ main: (): i32 = i32(Dev.Uart.quiet(c.Int(33)))
 main: (): i32 = i32(gquiet(u32(1), c.Int(33)))
 `,
 			code: CodeEffectBody,
-			want: "gquiet_u32 declares effects { }, but reaches Os.Syscall, which sys performs: gquiet_u32 -> sys",
+			want: "gquiet[u32] declares effects { }, but reaches Os.Syscall, which sys performs: gquiet[u32] -> sys",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

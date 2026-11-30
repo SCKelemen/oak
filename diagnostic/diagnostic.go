@@ -360,6 +360,43 @@ func (d *Diagnostic) PlainText() string {
 	return out.String()
 }
 
+// MapText applies rewrite to every text the diagnostic prints: its title
+// and message, the message of each label, each note and help line, and the
+// message of each related location. A pass that changes how a diagnostic
+// names something goes through here, so that no text of it is left as it
+// was (docs/spec/15-diagnostics.md section 4).
+func (d *Diagnostic) MapText(rewrite func(string) string) {
+	if d == nil {
+		return
+	}
+	d.Title = rewrite(d.Title)
+	d.Message = rewrite(d.Message)
+	for i := range d.Labels {
+		d.Labels[i].Message = rewrite(d.Labels[i].Message)
+	}
+	for i := range d.Advice {
+		d.Advice[i].Message = rewrite(d.Advice[i].Message)
+	}
+	for i := range d.RelatedInformation {
+		d.RelatedInformation[i].Message = rewrite(d.RelatedInformation[i].Message)
+	}
+}
+
+// MapRanges applies place to every range of the diagnostic that lies in
+// its own file: its range and the range of each label. A related location
+// names its own document and is left alone. A pass that moves a diagnostic
+// to another file moves all of them (docs/spec/15-diagnostics.md section
+// 10).
+func (d *Diagnostic) MapRanges(place func(lsp.Range) lsp.Range) {
+	if d == nil {
+		return
+	}
+	d.Range = place(d.Range)
+	for i := range d.Labels {
+		d.Labels[i].Range = place(d.Labels[i].Range)
+	}
+}
+
 type DiagnosticReporter interface {
 	AddDiagnostic(*Diagnostic)
 	Diagnostics() []*Diagnostic

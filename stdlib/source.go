@@ -640,17 +640,62 @@ var Prelude = baseSource
 // load `import(std)` pay no regex or allocation cost at process startup.
 func FlatSource() string {
 	flatSourceOnce.Do(func() {
-		flatSourceValue = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
-			flattenLegacy(flatStringOps(stringsSource)) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
-			flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
-			flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
+		flatSourceParts = flatParts()
+		texts := make([]string, len(flatSourceParts))
+		for i, part := range flatSourceParts {
+			texts[i] = part.flat
+		}
+		flatSourceValue = strings.Join(texts, "\n")
 	})
 	return flatSourceValue
+}
+
+// flatParts are the library files the flat prelude is made of, in the order
+// it holds them, each with the text it contributes and the derivation that
+// produced that text from the file. FlatSource joins the texts; a Splice
+// (splice.go) reads the same list to say which file a line of the prelude
+// came from.
+func flatParts() []*splicePart {
+	legacy := func(file, text string) *splicePart { return derivedPart(file, text, flattenLegacy) }
+	return []*splicePart{
+		writtenPart("std.oak", baseSource),
+		derivedPart("bytes.oak", bytesSource, flattenBytes),
+		derivedPart("bitset.oak", bitsetSource, flattenBitset),
+		derivedPart("endian.oak", endianSource, flattenEndian),
+		// The utf8 leaf, as flattenUtf8 derives it: the Table 3-7 kernel,
+		// then the scalar file under its flat names.
+		derivedPart("utf8_table.oak", utf8TableSource, flatten),
+		derivedPart("utf8_scalar.oak", utf8ScalarSource, func(text string) string {
+			text = flatten(text)
+			return utf8ScalarFlatName.ReplaceAllStringFunc(text, utf8FlatName)
+		}),
+		derivedPart("strconv.oak", strconvSource, flattenStrconv),
+		derivedPart("buffer.oak", bufferSource, flattenBuffer),
+		derivedPart("array_list.oak", arrayListSource, flattenArrayList),
+		legacy("causal_frontier.oak", causalFrontierSource),
+		legacy("unicode.oak", unicodeSource),
+		derivedPart("strings.oak", stringsSource, func(text string) string { return flattenLegacy(flatStringOps(text)) }),
+		legacy("json.oak", jsonSource),
+		legacy("filters.oak", filtersSource),
+		legacy("hash_table.oak", hashTableSource),
+		legacy("bitset_algebra.oak", bitsetAlgebraSource),
+		legacy("encoding.oak", encodingSource),
+		legacy("sort.oak", sortSource),
+		legacy("varint.oak", varintSource),
+		legacy("random.oak", randomSource),
+		legacy("url.oak", urlSource),
+		legacy("uuid.oak", uuidSource),
+		legacy("path.oak", pathSource),
+		legacy("grapheme.oak", graphemeSource),
+		legacy("float.oak", floatSource),
+		legacy("normalize.oak", normalizeSource),
+	}
 }
 
 var (
 	flatSourceOnce  sync.Once
 	flatSourceValue string
+	flatSourceParts []*splicePart
 
 	flattenOnce        sync.Once
 	clauseLine         *regexp.Regexp
