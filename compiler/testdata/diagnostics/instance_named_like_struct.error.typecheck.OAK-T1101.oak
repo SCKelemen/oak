@@ -1,0 +1,10 @@
+Thread: type = struct { id: u8 }
+Idx[P]: type = struct { raw: u32 }
+Idx_Thread: type = struct { a: u8, b: u8 }
+take: (i: Idx[Thread]): u32 = i.raw
+
+main: (): i32 {
+  fake: Idx_Thread = Idx_Thread { a: 1, b: 2 }
+  _ = take(fake)
+  0
+}

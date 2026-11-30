@@ -1,0 +1,7 @@
+Result[T, E]: type = | Ok: T | Err: E
+Fail: type = | Bad | Worse
+half: (x: u32): Result[u32, Fail] = x % 2 == 0 ? .Ok(x / 2) | .Err(.Missing)
+
+main: (): i32 {
+  half(8) ? | .Ok(v) => i32_bits_u32(v) | .Err(e) => 99
+}

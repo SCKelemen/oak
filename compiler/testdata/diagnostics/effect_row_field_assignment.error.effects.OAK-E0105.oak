@@ -1,0 +1,9 @@
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+pure: (n: u32): u32 = n
+Step: type = struct { run: (u32) -> u32 effects { } }
+
+main: (): i32 {
+  st: Step = Step { run: pure }
+  st.run = grow
+  0
+}

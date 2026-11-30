@@ -1,0 +1,9 @@
+IrqId[N: u32]: type = u16 where value < N
+IrqId_4: type = u16 where value < u16(1000)
+Table: type = struct { slots: [4]u8, spare: [4]u8 }
+at: (t: Table, i: IrqId[4]): u8 = t.slots[i]
+
+main: (): i32 {
+  t: Table = Table { slots: [0, 0, 0, 0], spare: [61, 62, 63, 64] }
+  i32(at(t, IrqId_4(u16(7))))
+}

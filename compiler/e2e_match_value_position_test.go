@@ -536,8 +536,10 @@ main: (): i32 {
   (w ? .Some(.Ok(v)) => v | .Some(.Err(e)) => e + 1 | .None => 0) + 1
 }
 `
+	// A binding under a nested variant is refused before the backend runs,
+	// with a code, at the binding (compiler/match_lowering.go).
 	_, err := New().WithSource("nested.oak", src).EmitC().Get()
-	if err == nil || !locatedBackendError.MatchString(err.Error()) || !strings.Contains(err.Error(), "nests a pattern inside a payload") {
+	if err == nil || !strings.Contains(err.Error(), "error["+CodeMatchShapeNotLowered+"]: 9:18: ") || !strings.Contains(err.Error(), "nests a pattern inside a payload") {
 		t.Fatalf("EmitC = %v, want the located nested-payload refusal", err)
 	}
 	// An index inside an assigned field path has no statement position

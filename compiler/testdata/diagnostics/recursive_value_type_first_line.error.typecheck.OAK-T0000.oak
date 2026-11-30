@@ -1,0 +1,6 @@
+Node: type = struct { value: i32, next: Node }
+
+main: (): i32 {
+  n: Node
+  n.value
+}

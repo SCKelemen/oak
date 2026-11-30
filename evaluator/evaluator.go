@@ -1025,13 +1025,21 @@ func evalIntegerInfixExpression(operator string, leftVal, rightVal int64) object
 }
 
 func evalStringInfixExpression(operator string, left, right object.Object) object.Object {
-	if operator != "+" {
-		return newError("unknown operator: %s %s %s", left.Type(), operator, right.Type())
-	}
-
 	leftVal := left.(*object.String).Value
 	rightVal := right.(*object.String).Value
-	return &object.String{Value: leftVal + rightVal}
+	switch operator {
+	case "+":
+		return &object.String{Value: leftVal + rightVal}
+	case "==":
+		// Strings compare by their bytes (docs/spec/30-adts-patterns.md
+		// section 14, docs/spec/70-strings.md), as the compiled
+		// oak_eq_string does. Before this the interpreter had no `==` on
+		// two strings, though it compared a string inside a record.
+		return nativeBoolToBooleanObject(leftVal == rightVal)
+	case "!=":
+		return nativeBoolToBooleanObject(leftVal != rightVal)
+	}
+	return newError("unknown operator: %s %s %s", left.Type(), operator, right.Type())
 }
 
 // Bool is the interpreter's Boolean for a Go bool: the shared TRUE and

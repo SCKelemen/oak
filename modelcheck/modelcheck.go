@@ -1181,8 +1181,8 @@ func where(pos token.Token) string {
 		return ""
 	}
 	file := ""
-	if hash := strings.LastIndex(pos.SemanticContext, "#"); hash >= 0 && hash < len(pos.SemanticContext)-1 {
-		file = filepath.Base(pos.SemanticContext[hash+1:]) + ":"
+	if _, stamped := pos.Origin(); stamped != "" {
+		file = filepath.Base(stamped) + ":"
 	}
 	return fmt.Sprintf(" at %s%d:%d", file, pos.Line, pos.Column)
 }
