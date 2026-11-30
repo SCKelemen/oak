@@ -2672,9 +2672,35 @@ and holds that state. `sync_send_state_scan` composes them: **the bytes
 invariant; a state message numbered above it is refused by the scan.
 These theorems depend on the three standard axioms only.
 
-Not proved: that `sync_join` computes the model's join (related to this
-section by the differential test, not by a theorem), and so what
-`sync_receive_state` makes of a state message; the protocol — that `seen` and the acknowledgements make the
+The join of a received state is refined in
+`spec/lean/Oak/Stdlib/CrdtSyncJoinRefinement.lean`. `sync_join` does not
+build the join in a third array: it compacts the receiver's entries in
+place, collects at the front of the scratch the other side's entries the
+receiver has not seen, merges the two runs from the back, and joins the
+vectors. Each of its five loops is characterized on lists (`keepL` and
+`addL`, the two runs; `bmerge`, the merge from the back), with the
+aliasing argument explicit: a write is never above the read position, so
+the unread entries are as they were (`join_loop1`, `join_loop2`,
+`join_loop4`, `join_loop5`). `merge_eq_join`: for sorted entry lists the
+merge of the two runs is the entry join of `dots_merge` (`dotsJoin`),
+because both are strictly increasing lists with the same members.
+`sync_join_spec` and `sync_join_live`: **on two prefixes with sorted
+entries, vectors of one length and a join that fits the receiver's array,
+`sync_join` returns the join's count, leaves the join's entries in the
+first `count` positions and the join's vector, keeps the array sizes, and
+reports `changed = false` exactly when the join is the receiver's
+state** — the join being `dotsJoinState`, the one `dots_merge` is proved
+to compute. `sync_join_checked`: on two states `dots_valid` accepts the
+result is again one and denotes `DotStore.join` of the two.
+`sync_join_count_spec`: `sync_join_count` returns the number of entries of
+that join and the four arrays as given, so the `Full` it decides is
+decided before anything is written. `sync_join_checked` inherits the
+three `bv_decide` axioms of `CrdtMergeRefinement.lean` through
+`dotsJoinState_checked` and `dotsJoinState_refines`; the other theorems
+depend on the three standard axioms only.
+
+Not proved: what `sync_receive_state` makes of a state message (the
+decode into the scratch, then this join); the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

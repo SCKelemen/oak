@@ -1494,9 +1494,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   receiver's scan accepts the bytes the sender wrote, with the state
   header for `log.next`, holding the sender's state. Three standard
   axioms only.
+  `Oak/Stdlib/CrdtSyncJoinRefinement.lean` is the in-place join:
+  `join_loop1`, `join_loop2`, `join_loop3_eq`, `join_loop4`,
+  `join_loop5` — the five loops of `sync_join` on lists (`keepL`, `addL`,
+  `bmerge`); `merge_eq_join` — the merge of the two runs is `dotsJoin`
+  for sorted entries; `sync_join_spec`, `sync_join_live` — the state
+  `sync_join` leaves is `dotsJoinState` of the two states, and `changed`
+  is false exactly when that is the receiver's state;
+  `sync_join_checked` — it is valid and denotes `DotStore.join` (this one
+  inherits the `bv_decide` axioms of `CrdtMergeRefinement.lean`);
+  `sync_join_count_spec` — the count of that join, nothing written.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's full-state join and
-  its receive path (`sync_join`, `sync_receive_state`),
+  and its delta law, the anti-entropy layer's receive path of a full
+  state (`sync_receive_state`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
