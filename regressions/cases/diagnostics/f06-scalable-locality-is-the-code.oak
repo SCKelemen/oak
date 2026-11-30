@@ -1,0 +1,9 @@
+// A scalable vector is block-local: one as a parameter is refused with
+// OAK-S0401. The review found that code only as text at the head of the
+// message; the diagnostic's code was the type fallback OAK-T0000.
+// finding: diagnostics F6
+// roadmap: T3
+// frontend: reject OAK-S0401
+f: (a: simd.Active): u32 { simd.count(a) }
+
+main: (): i32 { 0 }

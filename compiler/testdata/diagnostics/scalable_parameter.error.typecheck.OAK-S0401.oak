@@ -1,0 +1,2 @@
+f: (a: simd.Active): u32 { simd.count(a) }
+main: (): i32 { 0 }
