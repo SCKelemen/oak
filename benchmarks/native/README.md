@@ -2866,3 +2866,19 @@ for completeness CPU extended to +0.06%. Three layout and extent controls
 ranged from 0.05% to 1.13% less median paired CPU. The output preserved
 the BDD node and checked LRAT step counts for every run.
 [Build configurations, paired samples and certificate hashes](results/aggregate-prefix-arm64-2026-11-30.json)
+
+## Scalar span stores on ARM64
+
+Oak can store a scalar directly from the register that holds it. A literal
+integer zero uses `wzr` or `xzr`. In the Oak-written solver this removed 14
+moves from `bdd_apply`, three from `mk` and seven from `sat_propagate`.
+Their store and bounds-check counts stayed the same.
+
+On an Apple M5 Max, 56 paired source-to-verdict runs per subtype law with
+12 Oak-native workers used 1.46% less CPU for completeness and 2.51% less
+for soundness. The respective 95.6% median intervals were 0.25–1.99% and
+0.61–3.25% less CPU. Retired instructions fell in every pair, by median
+values of 0.77% and 0.90%. Median elapsed time changed by +0.42% and
+−4.48% on the shared machine. The first 24-pair batch measured +0.02% CPU
+for soundness and the separate 32-pair confirmation measured −3.13%.
+[Source revisions, worker verdicts, paired samples and control results](results/span-store-operands-arm64-2026-11-30.json)
