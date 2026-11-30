@@ -300,6 +300,15 @@ func (d *Diagnostic) Validate() error {
 	return nil
 }
 
+// HasPosition reports whether the diagnostic names a place in its source: a
+// line and a column (docs/spec/15-diagnostics.md section 10). The zero Range
+// is the one value that names none: a diagnostic about a file or a build as
+// a whole, or an internal error. Line 1, column 1 is a place like any
+// other. A token there has a width, so its range is not the zero Range.
+func (d *Diagnostic) HasPosition() bool {
+	return d != nil && d.Range != (lsp.Range{})
+}
+
 // PlainText renders the semantic diagnostic without source snippets. CLI code
 // can add file/excerpt rendering around this while LSP consumes the same object.
 func (d *Diagnostic) PlainText() string {
@@ -310,10 +319,12 @@ func (d *Diagnostic) PlainText() string {
 	switch {
 	case d.File != "":
 		fmt.Fprintf(&out, "%s[%s]: %s:%d:%d: %s", d.Severity.String(), d.Code, d.File, d.Range.Start.Line+1, d.Range.Start.Character+1, d.Title)
-	case d.Range.Start.Line != 0 || d.Range.Start.Character != 0:
+	case d.HasPosition():
 		// A known position is rendered even when the file is unknown
 		// (single-source compilations): docs/spec/15-diagnostics.md
 		// section 10 — never drop an exact location the value carries.
+		// Line 1, column 1 is one: testing the start against 0:0 dropped
+		// the position of every diagnostic at the first token of a file.
 		fmt.Fprintf(&out, "%s[%s]: %d:%d: %s", d.Severity.String(), d.Code, d.Range.Start.Line+1, d.Range.Start.Character+1, d.Title)
 	default:
 		fmt.Fprintf(&out, "%s[%s]: %s", d.Severity.String(), d.Code, d.Title)
@@ -405,11 +416,21 @@ func TokenToEndPosition(tok *token.Token) lsp.Position {
 	return lsp.Position{Line: start.Line, Character: start.Character + utf16Width(tok.Literal)}
 }
 
+// TokenToRange is the range of a token of the source. A token without a
+// line is not one: a compiler pass built it, and it has the zero range,
+// which names no place (HasPosition). Converting its coordinates gave line
+// 0, column 0, which no source has.
 func TokenToRange(tok *token.Token) lsp.Range {
+	if tok.Line <= 0 {
+		return lsp.Range{}
+	}
 	return lsp.Range{Start: TokenToPosition(tok), End: TokenToEndPosition(tok)}
 }
 
 func TokenPairToRange(startTok, endTok *token.Token) lsp.Range {
+	if startTok.Line <= 0 {
+		return lsp.Range{}
+	}
 	return lsp.Range{Start: TokenToPosition(startTok), End: TokenToEndPosition(endTok)}
 }
 
@@ -421,6 +442,9 @@ func NewDiagnosticFromTokenWithCode(tok *token.Token, source, code, message stri
 	return NewDiagnosticWithCode(TokenToRange(tok), source, code, message)
 }
 
+// NodeToRange is the position projection of the syntax tree: the range of
+// the token a node carries, or the zero range for a node that carries none
+// or whose token a compiler pass built.
 func NodeToRange(node ast.Node) lsp.Range {
 	switch n := node.(type) {
 	case *ast.Identifier:
@@ -480,7 +504,16 @@ func NodeToRange(node ast.Node) lsp.Range {
 	case *ast.EffectName:
 		return TokenToRange(&n.Token)
 	default:
-		return lsp.Range{Start: lsp.Position{Line: 0, Character: 0}, End: lsp.Position{Line: 0, Character: 0}}
+		// Every other kind of node has the range of the token it carries
+		// (docs/spec/15-diagnostics.md section 2: every node a diagnostic
+		// can be reported at has a range in this projection). The cases
+		// above are the frequent kinds, read without reflection. A node
+		// with no case used to get the zero range, so a diagnostic at a
+		// field assignment, a return or an if had no position.
+		if tok, ok := firstToken(reflect.ValueOf(node), 0); ok {
+			return TokenToRange(&tok)
+		}
+		return lsp.Range{}
 	}
 }
 
@@ -516,14 +549,7 @@ func NodeOrigin(node ast.Node) (pkg, file string) {
 	if !ok {
 		return "", ""
 	}
-	context := tok.SemanticContext
-	if index := strings.IndexByte(context, '|'); index >= 0 {
-		context = context[:index]
-	}
-	if index := strings.IndexByte(context, '#'); index >= 0 {
-		return context[:index], context[index+1:]
-	}
-	return context, ""
+	return tok.Origin()
 }
 
 var tokenReflectType = reflect.TypeOf(token.Token{})

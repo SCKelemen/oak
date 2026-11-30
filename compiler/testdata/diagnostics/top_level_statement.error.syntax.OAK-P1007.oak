@@ -1,0 +1,3 @@
+counter: i32 = 0
+counter = 1
+main: (): i32 = counter

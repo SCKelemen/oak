@@ -106,6 +106,32 @@ func TestDemangleText(t *testing.T) {
 	}
 }
 
+// The symbol of an instance whose customary symbol is taken is no name a
+// program can write, so no message may print it. DemangleText rewrites it
+// to the application the source writes. The re-run of the review found
+// "argument 1: expected __oak_spec__Idx__Thread__, got Idx_Thread".
+func TestDemangleTextSpellsInstances(t *testing.T) {
+	for _, tt := range []struct{ text, want string }{
+		{"argument 1: expected __oak_spec__Idx__Thread__, got Idx_Thread", "argument 1: expected Idx[Thread], got Idx_Thread"},
+		{"argument 2: expected __oak_spec__IrqId__4__, got IrqId_4", "argument 2: expected IrqId[4], got IrqId_4"},
+		// Several arguments, and underscores inside a name.
+		{"[2]__oak_spec__Pair__u8__Box_uu8__ here", "[2]Pair[u8, Box_u8] here"},
+		// An argument that is itself such a symbol.
+		{"__oak_spec__Box___u_uoak_uspec_u_uBox_u_uu8_u_u__", "Box[Box[u8]]"},
+		// A declaration and an argument of an imported package.
+		{"__oak_spec__example_udcom_usgeo_u_uIdx__example_udcom_usgeo_u_uThread__", "example.com/geo.Idx[example.com/geo.Thread]"},
+		// Text that only resembles one is left as it is.
+		{"__oak_spec__", "__oak_spec__"},
+		{"__oak_spec__Idx", "__oak_spec__Idx"},
+		{"__oak_spec__Idx__Thread", "__oak_spec__Idx__Thread"},
+		{"oak___oak_spec__add__u8__", "oak___oak_spec__add__u8__"},
+	} {
+		if got := DemangleText(tt.text); got != tt.want {
+			t.Errorf("DemangleText(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+}
+
 // Dependency order (section 5, Oak.Modules.Order).
 
 func TestOrderPlacesImportsFirst(t *testing.T) {

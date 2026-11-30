@@ -1026,6 +1026,34 @@ func nestedPatternGuardable(pattern *ast.VariantPattern) bool {
 	return false
 }
 
+// NestedBinding returns the name a variant pattern binds under a nested
+// variant (`v` in `.Some(.Ok(v))`), or nil. It is the pattern shape that
+// nestedPatternGuardable refuses: a nested variant joins the arm's guard as
+// a test of the payload's tag, and a guard has nowhere to declare a name.
+// The compiler reports it before any backend runs
+// (compiler/match_lowering.go), with this procedure, so the report and the
+// backend's guard cannot disagree.
+func NestedBinding(pattern *ast.VariantPattern) *ast.BindingPattern {
+	if pattern == nil {
+		return nil
+	}
+	nested, isVariant := pattern.Payload.(*ast.VariantPattern)
+	for isVariant && nested != nil {
+		switch inner := nested.Payload.(type) {
+		case *ast.BindingPattern:
+			if inner != nil && inner.Name != nil && inner.Name.Value != "_" {
+				return inner
+			}
+			return nil
+		case *ast.VariantPattern:
+			nested = inner
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
 // lowerableTailInvocations returns the invocations at positions the backend
 // lowers to rebind-plus-continue: the body result, block trailing
 // expressions, and arm bodies of lowerable-shape matches in those positions.

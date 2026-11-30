@@ -14,7 +14,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-var diagnosticCorpusName = regexp.MustCompile(`^(?P<name>.+?)(?P<strict>\.strict)?\.error\.(?P<phase>syntax|typecheck|borrowcheck|discipline)\.(?P<code>OAK-[A-Z][0-9]{4})\.oak$`)
+var diagnosticCorpusName = regexp.MustCompile(`^(?P<name>.+?)(?P<strict>\.strict)?\.error\.(?P<phase>syntax|typecheck|borrowcheck|discipline|effects|patterns)\.(?P<code>OAK-[A-Z][0-9]{4})\.oak$`)
 
 func TestDiagnosticCorpus(t *testing.T) {
 	root := filepath.Join("testdata", "diagnostics")
@@ -99,6 +99,7 @@ func TestDiagnosticCorpusCoversStableSourceDiagnostics(t *testing.T) {
 		parser.CodeUnclosedBlock,
 		parser.CodeMalformedToken,
 		parser.CodeMalformedNumber,
+		parser.CodeTopLevelStatement,
 		typechecker.CodeConstraintRequirementMissing,
 		typechecker.CodeConstraintRequirementInvalid,
 		typechecker.CodeConstraintInferenceFailed,

@@ -411,6 +411,32 @@ Payload defaults/metadata are not automatically discriminant values.
 
 A compact enum-like representation is valid only when constructor payload semantics allow it and the representation mapping is injective over observable constructor values.
 
+## 5a. Match shapes the code generator does not lower yet
+
+The pattern algebra nests (`30-adts-patterns.md` §4). The checker, the
+interpreter and the Lean extraction take a nested pattern as it is written.
+The C backend lowers a nested variant pattern to a guard that tests the
+tags and the literals all the way down (`.Some(.Some(true))`,
+`.Some(.None)`). It does not yet lower a name bound under a nested variant
+(`.Some(.Ok(v))`): a guard has nowhere to declare the name. The native
+backends leave every match with a nested payload pattern to the C backend
+(`94-assembler.md` §9).
+
+A compilation that lowers for the code generator (emitted C, a native
+build, an object, an executable) therefore refuses that shape, after type
+checking and before any backend runs, with one error at each such binding:
+
+| Code | Rule |
+| --- | --- |
+| `OAK-C0301` | No arm of a match binds a name under a nested variant pattern. Bind the payload and match it in its own arm: `.Some(r) => r ? .Ok(v) => ...`. |
+
+`oak vet` applies the rule too (`115-tooling.md` §2), so a program it
+accepts is not one `oak build` then refuses for this shape. A check that
+generates no code and does not ask for the rule keeps the pattern:
+`Compilation.Check`, `oak prove`, the Lean extraction. The decision is the
+one the backend's guard makes (`discipline.NestedBinding`), so the two
+cannot disagree. The rule goes when the backend lowers the shape.
+
 ## 6. Records and structs
 
 A binding declared without a value is the zero of its type in every

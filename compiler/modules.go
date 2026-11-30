@@ -412,6 +412,10 @@ type moduleLoader struct {
 	// imports first and uses later.
 	session     bool
 	obligations []typechecker.SignatureObligation
+	// statements is set while a session's own sources are parsed, when the
+	// compilation admits statements at their top level
+	// (compiler/top_level.go). Every other source is a file.
+	statements bool
 }
 
 // WithPackageDir configures a whole-package build: dir is compiled as the
@@ -686,6 +690,7 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	l.statements = l.comp.topLevelStatements
 	for _, name := range names {
 		file, parsed := l.parseFile(name, files[name])
 		if !parsed {
@@ -693,6 +698,7 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 		}
 		pkg.Files = append(pkg.Files, file)
 	}
+	l.statements = false
 	if len(pkg.Files) == 0 {
 		l.report(CodeManifest, nil, "session has no source")
 		return nil, false
@@ -919,6 +925,9 @@ func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
 	root, original := parseWithSourceNameChecks(p, text, path, true)
+	if !l.statements {
+		p.RejectTopLevelStatements(root)
+	}
 	if errors := syntaxErrors(p, path); len(errors) != 0 {
 		l.diagnostics = append(l.diagnostics, errors...)
 		return nil, false

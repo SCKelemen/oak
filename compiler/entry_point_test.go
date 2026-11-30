@@ -105,7 +105,9 @@ func TestEntryPointRejectedBeforeTheCBackend(t *testing.T) {
 		{"only an import", "import(std)\n", []entryWant{{CodeEntryPointMissing, 1, 1, "probe.oak declares nothing", "an object"}}},
 		{"capitalized", "Main: (): i32 = 7\n", []entryWant{{CodeEntryPointMissing, 1, 1, "probe.oak declares none", "rename Main (line 1) to main"}}},
 		{"a variable", "limit: i32 = 3\nmain: i32 = 7\n", []entryWant{{CodeEntryPointMissing, 2, 1, "main is a variable here", "main: (): i32 = 0"}}},
-		{"a unit variable", "main: () { }\n", []entryWant{{CodeEntryPointMissing, 1, 1, "main is a variable here", "main: (): () { ... }"}}},
+		// `main: () { }` is this variable followed by a block, which a file
+		// cannot hold: TestBlockAfterAVariableSpellsTheFunction.
+		{"a unit variable", "main: ()\n", []entryWant{{CodeEntryPointMissing, 1, 1, "main is a variable here", "main: (): () { ... }"}}},
 		{"variadic parameter", "main: (rest: ...i32): i32 = 7\n", []entryWant{{CodeEntryPointSignature, 1, 8, "main cannot take parameters", "processnative"}}},
 		{"type parameter", "main[T]: (): i32 = 7\n", []entryWant{{CodeEntryPointSignature, 1, 1, "main cannot take type parameters", "main: (): i32 = 0"}}},
 		{"extern binding", "main: (): c.Int = c.extern(\"getpid\")\n", []entryWant{{CodeEntryPointSignature, 1, 1, "main is an extern binding to \"getpid\"", "a body that calls the binding"}}},

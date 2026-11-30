@@ -479,7 +479,9 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				if field, ok := v.Target.Index.(*ast.Identifier); ok && v.Target.Dot {
 					recordName := rc.recordTypeName(v.Target.Left)
 					if row, rowed, _ := rc.fieldRow(recordName, field.Value); rowed {
-						check(v, v.Value, row, fmt.Sprintf("field %s of %s", field.Value, modules.DemangleText(recordName)))
+						// Reported at the value, as a field of a record
+						// literal is below.
+						check(v.Value, v.Value, row, fmt.Sprintf("field %s of %s", field.Value, modules.DemangleText(recordName)))
 					}
 				}
 			case *ast.RecordLiteral:
