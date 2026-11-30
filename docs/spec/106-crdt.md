@@ -269,6 +269,12 @@ side's cloud by binary search.
     the old entry and inserts the new one at its own place, atomically
     (every check first), and returns one `Delta` (new entry live, old
     entry dead). The 32-bit count is checked: `Overflow`, nothing written.
+    The increment has a precondition it does not check: the acting actor
+    holds at most one entry under the key. The replica that owns the
+    actor meets it as long as it keeps its state (section 9 gives the
+    argument, and what the increment does on a state that does not meet
+    it); a replica that lost state and kept its actor index need not
+    (section 8).
     A G-Counter or PN-Counter under a key is not offered: those have no
     dots, so a key removal cannot cover them; the removal would drop the
     vector and the next merge with a replica that still holds it would
@@ -470,10 +476,21 @@ counter-valued key reads the sum of both contributions (an increment of
 arrives). Convergence is unaffected. The bound of one entry per actor
 holds wherever every earlier event of that actor has been observed: at a
 replica for its own actor, under causal delivery of an actor's deltas,
-after a full-state merge, and in the join of all replicas
+after a full-state merge with a replica that has observed them, and in
+the join of all replicas
 (`TestOrMapRemovalInFlight` in `examples/testing/laws` pins the reduced
 history; [111-test-properties.md](111-test-properties.md) section 4.3).
-Section 11 gives the consequence for sizing.
+Section 11 gives the consequence for sizing. The replica that holds the
+two entries is not the one that owns the actor (short of the state loss
+of section 8), so the counter's
+increment, which replaces one entry of the acting actor, still meets its
+precondition there (sections 6 and 9): an increment the replica makes
+under its own actor adds its amount, and once the removal arrives the
+replica holds what the actor holds. Nothing is lost or counted twice
+(`TestE2EStdlibCrdtCounterOwnOnce`: with a further 1 by the actor and 4
+by the replica, the replica reads 7, 11, 12 and then 7 with the removal,
+as the actor does; a replica that never receives the removal's delta
+reads 8 until a full-state merge with the actor).
 
 The anti-entropy layer of section 15 delivers deltas that way: a replica
 joins another replica's deltas only as contiguous intervals, from where it
@@ -524,7 +541,26 @@ What the caller must do:
   MACs over deltas, or a transport that binds a peer to its index);
 - bound timestamps against the local clock before merging LWW state
   (`hlc_recv` does not), and treat a clock near its maximum as an incident;
-- treat `Full` as back-pressure, not as a reason to truncate a state.
+- treat `Full` as back-pressure, not as a reason to truncate a state;
+- give an actor index to one replica, and never use it again after that
+  replica has lost state (a store restored from an older backup, a
+  vector that went backward): rejoin under a new index. The library
+  cannot detect the reuse, and the states it leads to pass `dots_valid`.
+  Two outcomes are pinned for the counter-valued map by
+  `TestE2EStdlibCrdtCounterOwnOnce`, both outside what this chapter
+  promises. A restored replica that mutates before it has merged a full
+  state gives its next event a dot that already names another event:
+  after increments of 5 and 1, a restore to the state after the 5 and an
+  increment of 3, the restored replica reads 8 and its neighbor 6 with
+  equal vectors, the neighbor ignores the delta, and a full-state merge
+  drops both entries and reads 0, where the increments sum to 9. A
+  restored replica that instead joins the delta of one of its own later
+  increments (`dots_apply_delta`; a full-state merge does not do this)
+  keeps its old entry beside the later one, because that delta lists
+  only the entry it replaced: after increments of 5, 1 and 1 and a
+  restore to the state after the 5, joining the third increment's delta
+  leaves the entries 5 and 7, and the counter reads 12, not 7. Both
+  entries are in the value from then on (section 9).
 
 None of the operations is constant-time; element values, counts, and
 timestamps influence timing.
@@ -898,11 +934,38 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `ormap_counter_event_two_own`, where actor 0 holds the counts 5 and 7
    under one key, an increment by 1 leaves the entries 6 and 7, and the
    model's increment leaves the actor one entry. `OwnOnce` is the
-   caller's: the expected argument, not proved, is that a replica which
-   applies its own increments in order holds one entry of its own actor
-   per key (each increment replaces it), while a replica that takes an
-   actor's entries from deltas delivered out of causal order can hold
-   two (section 7) and must not then increment as that actor. The public forms are
+   caller's: the argument, not proved, is that a replica which keeps its
+   state holds one entry of its own actor per key. Its own increments
+   each replace that entry and a key removal clears it; its context
+   covers every dot of its actor, so neither `dots_merge` nor
+   `dots_apply_delta` inserts an entry under one; and they remove
+   entries, never add a second. A replica that takes another actor's
+   entries from deltas delivered out of causal order can hold two of
+   that actor (section 7), but does not increment as that actor. Tested,
+   in `TestE2EStdlibCrdtCounterOwnOnce`
+   (`compiler/e2e_stdlib_crdt_counter_own_test.go`, compiled and
+   interpreted): one entry after each of an actor's own increments and
+   key removals, after full-state merges, and after its increments are
+   delivered in the wrong order. The same test reaches the two-entry
+   state of the instance through the public API, by the one route
+   found: a replica that lost state and kept its actor index (section 8,
+   outside the contract) joins the delta of its own later increment.
+   What the code does there, stated because it is not the model's
+   increment: the scan stops at the actor's first entry in key order,
+   its smallest count; that entry is replaced and is the one entry the
+   delta lists; the other stays. The value grows by exactly the amount
+   (12, then 13, 14, 15 under increments of 1, where the actor's
+   increments sum to 8, 9, 10: the restored 5 stays counted twice, and
+   no increment is lost), the actor holds two entries after every later
+   increment until the key is removed, and replicas that exchange the
+   deltas or their states hold the same two entries. The anti-entropy
+   layer of section 15 does not prevent it once its own durability rule
+   is broken: a restored replica whose `seen` is ahead of its store
+   accepts an interval whose dots each extend its vector by one (after
+   an increment of 5, a key removal and an increment of 2, restored to
+   the state after the 5, it takes the relayed increment of 2, reads 7,
+   and after an increment of 1 reads 8, where it read 2 before the
+   loss). The public forms are
    `ormap_counter_event` with and without recording
    (`ormap_counter_inc_delta_eq`, `ormap_counter_inc_eq`). The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
@@ -963,7 +1026,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
 delta-mutator law for `ormap_counter_inc_delta`; that an actor's own
-replica holds at most one entry of the actor per key (`OwnOnce`);
+replica holds at most one entry of the actor per key (`OwnOnce`; tested,
+with the state loss that breaks it);
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the

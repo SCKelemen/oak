@@ -181,3 +181,17 @@ gain. [Per-round measurements](nested-stack-expression-2026-11-28.json).
 OAK_REQUIRE_WASM_TESTS=1 OAK_WASM_TEST_ENGINE=node OAK_WASM_BENCHMARKS=1 \
   go test ./compiler -run '^TestWasmNestedLoopTiming$' -count=5 -v
 ```
+
+## Literal scalar shifts
+
+The direct emitter places a single-use, in-range literal shift count on the
+operand stack. The Base64 encoder shrank from 2,342 to 2,075 bytes. Encoding
+131,069 bytes used 14.11% less Wasmtime fuel on both ARM64 hosts. A 200,000-round
+xorshift32 loop used 32.73% less fuel. UTF-8 to UTF-16 conversion used the
+same fuel on ASCII and 4.07% less on four-byte scalars.
+
+Base64 execution CPU time changed by less than 0.4% on macOS and in the Linux
+ARM64 VM. Building that module took 0.57% more CPU time on macOS and 1.53%
+more in the VM across 25 paired builds. On mixed UTF-8 text, conversion CPU
+time was flat on macOS and 3.55% higher in the VM. The record includes the
+source, hashes, inputs and paired samples. [ARM64 measurements](literal-shifts-arm64-2026-11-30.json)

@@ -81,6 +81,40 @@ func TestStackPlanRetainsEffectsTrapsAndDivisionOperands(t *testing.T) {
 	}
 }
 
+func TestStackPlanShiftOperands(t *testing.T) {
+	// Both inputs have a single use. The left expression can always be
+	// consumed on the stack. A count that still needs a guard must have a local.
+	literal := func(value string) optir.Operation {
+		op := stackOperation(optir.OpConstInt, 3)
+		op.Attributes = []optir.Attribute{{Name: optir.AttributeValue, Value: value}}
+		return op
+	}
+	for _, tc := range []struct {
+		name       string
+		count      optir.Operation
+		stackCount bool
+	}{
+		{"in range", literal("31"), true},
+		{"at width", literal("32"), false},
+		{"computed", stackOperation(optir.OpIntAdd, 3, 1, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shift := stackOperation(optir.OpIntShr, 4, 2, 3)
+			shift.Effects = []optir.Effect{optir.EffectTrap}
+			cfg := optir.CFG{Name: "shift", Entry: 1, Results: []optir.Type{"u32"}, Blocks: []optir.Block{{
+				ID: 1, Parameters: []optir.Value{stackValue(1)},
+				Operations: []optir.Operation{stackOperation(optir.OpIntAdd, 2, 1, 1), tc.count, shift},
+				Terminator: optir.Terminator{Kind: optir.TerminatorReturn, Values: []optir.ValueID{4}},
+			}}}
+			plan := stackPlan(cfg)
+			_, countOnStack := plan[3]
+			if plan[2].Code != optir.OpIntAdd || countOnStack != tc.stackCount {
+				t.Fatalf("unexpected shift operand plan: %v", plan)
+			}
+		})
+	}
+}
+
 func TestStackPlanMaterializesEdgeValuesBeforePhiWrites(t *testing.T) {
 	cfg := forwardTestCFG([]int{2, 2})
 	module, err := Emit([]optir.CFG{cfg})

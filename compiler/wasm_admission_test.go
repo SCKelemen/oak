@@ -230,6 +230,20 @@ func TestWasmNarrowIntegerExecution(t *testing.T) {
 		fmt.Fprintf(&source, "shr_%s: (x: %s, c: %s): %s = x >> c\n", n, n, n, n)
 		fmt.Fprintf(&source, "inv_%s: (x: %s): %s = ^x\n", n, n, n)
 		fmt.Fprintf(&source, "mask_%s: (x: %s, y: %s): %s = (x & y) | (x ^ y)\n", n, n, n, n)
+		fmt.Fprintf(&source, "width_%s: (x: %s): %s { n: %s = %d; x << n }\n", n, n, n, n, typ.bits)
+		cases = append(cases, wasmCase{"width_" + n, []string{"1"}, "trap"})
+		// Constants exercise the direct stack form, including wrap at the top bit.
+		for _, shift := range []uint{0, typ.bits - 1} {
+			left, right := fmt.Sprintf("shl_%s_%d", n, shift), fmt.Sprintf("shr_%s_%d", n, shift)
+			fmt.Fprintf(&source, "%s: (x: %s): %s = x << %s(%d)\n", left, n, n, n, shift)
+			fmt.Fprintf(&source, "%s: (x: %s): %s = x >> %s(%d)\n", right, n, n, n, shift)
+			for _, x := range typ.edges() {
+				args := []string{x.String()}
+				cases = append(cases,
+					wasmCase{left, args, typ.wrap(new(big.Int).Lsh(x, shift)).String()},
+					wasmCase{right, args, new(big.Int).Rsh(x, shift).String()})
+			}
+		}
 		for _, x := range typ.edges() {
 			cases = append(cases, wasmCase{"inv_" + n, []string{x.String()}, new(big.Int).Xor(x, typ.max()).String()})
 			for _, y := range typ.edges() {
