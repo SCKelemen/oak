@@ -11,8 +11,9 @@ local notation "shift" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sor
 local notation "insertLoop" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1
 local notation "insertRun" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder
 
-private abbrev desc (a b : UInt32) : Bool := decide (stableRecordKey b ≤ stableRecordKey a)
-private abbrev insertRev (x : UInt32) (acc : List UInt32) := List.merge [x] acc desc
+/-- Nonincreasing key comparison on runs read backward. -/
+abbrev stableRecordDesc (a b : UInt32) : Bool := decide (stableRecordKey b ≤ stableRecordKey a)
+private abbrev insertRev (x : UInt32) (acc : List UInt32) := List.merge [x] acc stableRecordDesc
 
 /-- All full records with a given key, in their current order. -/
 def recordsWithKey (key : UInt32) (records : List UInt32) : List UInt32 :=
@@ -28,7 +29,7 @@ private theorem ties_insert (key x : UInt32) (acc : List UInt32) :
     split <;> rename_i cond
     · simp
     · have diff : stableRecordKey x ≠ stableRecordKey y := by
-        intro eq; simp [desc, eq] at cond
+        intro eq; simp [stableRecordDesc, eq] at cond
       unfold recordsWithKey at *
       simp only [List.filter_cons]
       rw [ih]
@@ -38,7 +39,7 @@ private theorem ties_insert (key x : UInt32) (acc : List UInt32) :
 private abbrev finish (acc rest : List UInt32) :=
   (rest.foldl (fun rev x => insertRev x rev) acc).reverse
 
-private theorem finish_spec (rest acc : List UInt32) (sorted : acc.Pairwise (fun a b => desc a b = true)) :
+private theorem finish_spec (rest acc : List UInt32) (sorted : acc.Pairwise (fun a b => stableRecordDesc a b = true)) :
     let out := finish acc rest
     out.Pairwise (fun a b => stableRecordKey a ≤ stableRecordKey b) ∧
     out.Perm (acc.reverse ++ rest) ∧
@@ -46,16 +47,16 @@ private theorem finish_spec (rest acc : List UInt32) (sorted : acc.Pairwise (fun
   induction rest generalizing acc with
   | nil =>
     simp only [finish, List.foldl_nil, List.append_nil, List.pairwise_reverse]
-    exact ⟨by simpa [desc] using sorted, .refl _, fun _ => trivial⟩
+    exact ⟨by simpa [stableRecordDesc] using sorted, .refl _, fun _ => trivial⟩
   | cons x xs ih =>
     let next := insertRev x acc
-    have nextSorted : next.Pairwise (fun a b => desc a b = true) := by
+    have nextSorted : next.Pairwise (fun a b => stableRecordDesc a b = true) := by
       apply List.pairwise_merge _ _ _ _ (by simp) sorted
       · intro a b c ab bc
         exact decide_eq_true (UInt32.le_trans (of_decide_eq_true bc) (of_decide_eq_true ab))
-      · intro a b; simpa [desc] using UInt32.le_total (stableRecordKey b) (stableRecordKey a)
+      · intro a b; simpa [stableRecordDesc] using UInt32.le_total (stableRecordKey b) (stableRecordKey a)
     obtain ⟨order, perm, ties⟩ := ih next nextSorted
-    have p : next.Perm (x :: acc) := by simpa [next] using (List.merge_perm_append desc (xs := [x]) (ys := acc))
+    have p : next.Perm (x :: acc) := by simpa [next] using (List.merge_perm_append stableRecordDesc (xs := [x]) (ys := acc))
     have revPerm : next.reverse.Perm (acc.reverse ++ [x]) := by
       simpa using ((List.reverse_perm next).trans (p.trans (List.reverse_perm (x::acc)).symm))
     refine ⟨order, perm.trans (by simpa [List.append_assoc] using revPerm.append_right xs), ?_⟩
@@ -65,11 +66,11 @@ private theorem finish_spec (rest acc : List UInt32) (sorted : acc.Pairwise (fun
     by_cases hx : stableRecordKey x = k <;>
       simpa [recordsWithKey, next, List.filter_cons, hx, eq, List.append_assoc] using ties k
 
-private theorem read_at (pre tail : List UInt32) (x : UInt32) :
+theorem record_at_split (pre tail : List UInt32) (x : UInt32) :
     (pre ++ x::tail).toArray.getD pre.length 0 = x := by
   simp [Array.getD_eq_getD_getElem?]
 
-private theorem write_at (pre tail : List UInt32) (x y : UInt32) :
+theorem record_set_at_split (pre tail : List UInt32) (x y : UInt32) :
     (pre ++ x::tail).toArray.setIfInBounds pre.length y = (pre ++ y::tail).toArray := by
   simp [List.set_append_right]
 
@@ -80,12 +81,12 @@ private def layout (pre acc : List UInt32) (hole : UInt32) (post : List UInt32) 
 
 private theorem read_cursor (pre acc : List UInt32) (hole : UInt32) (post : List UInt32) :
     (layout pre acc hole post).getD (pre.length + acc.length) 0 = hole := by
-  simpa only [layout, List.length_append, List.length_reverse] using read_at (pre ++ acc.reverse) post hole
+  simpa only [layout, List.length_append, List.length_reverse] using record_at_split (pre ++ acc.reverse) post hole
 
 private theorem write_cursor (pre acc : List UInt32) (hole : UInt32) (post : List UInt32) (x : UInt32) :
     (layout pre acc hole post).setIfInBounds (pre.length + acc.length) x =
       layout pre acc x post := by
-  simpa only [layout, List.length_append, List.length_reverse] using write_at (pre ++ acc.reverse) post hole x
+  simpa only [layout, List.length_append, List.length_reverse] using record_set_at_split (pre ++ acc.reverse) post hole x
 
 private theorem shift_spec (acc : List UInt32) (pre : List UInt32) (lo held : UInt32)
     (base : lo.toNat = pre.length) :
@@ -127,10 +128,10 @@ private theorem shift_spec (acc : List UInt32) (pre : List UInt32) (lo held : UI
       have left : pos < j := UInt32.lt_iff_toNat_lt.mpr (by have := UInt32.le_iff_toNat_le.mp le; omega)
       refine ⟨out, pos, by simpa [move, step] using run, UInt32.le_of_lt left,
         fun eq => False.elim ((UInt32.ne_of_lt left) eq), ?_⟩
-      have drop : ¬ desc held y = true := by simp [desc, UInt32.not_le.mpr move]
+      have drop : ¬ stableRecordDesc held y = true := by simp [stableRecordDesc, UInt32.not_le.mpr move]
       simpa only [insertRev, List.cons_merge_cons_neg _ _ _ drop, List.reverse_cons,
         List.append_assoc, List.singleton_append] using restored
-    · have stay : desc held y = true := decide_eq_true (UInt32.not_lt.mp move)
+    · have stay : stableRecordDesc held y = true := decide_eq_true (UInt32.not_lt.mp move)
       refine ⟨_, j, by simp [move], UInt32.le_refl _, fun _ => rfl, ?_⟩
       rw [show j.toNat = pre.length + (y::ys).length from idx, write_cursor]
       simp [layout, insertRev, List.cons_merge_cons_pos _ _ _ stay, List.append_assoc]
@@ -211,7 +212,8 @@ theorem sort_stable_insert_window (pre body post : List UInt32) (nonempty : body
     simp only [List.reverse_singleton, List.append_assoc, List.singleton_append] at run ⊢
     rw [run]; rfl
 
-private theorem adjacent_sorted (xs : List UInt32)
+/-- Global pairwise key order implies the adjacent-key predicate used by the public sort. -/
+theorem records_ordered_of_pairwise (xs : List UInt32)
     (ordered : xs.Pairwise (fun a b => stableRecordKey a ≤ stableRecordKey b)) :
     RecordsOrderedFrom xs.toArray 1 := by
   intro j pos bound
@@ -270,7 +272,7 @@ theorem sort_stable_short_spec (xs scratch : Array UInt32) (short : xs.size ≤ 
       simp only [live, decide_true, ↓reduceIte, endRun, Option.bind_eq_bind, Option.bind_some, ins, stop]
     have done_ : passes sorted.toArray scratch n 16 n (f+1) = some (sorted.toArray, scratch, 16, n) := by
       rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]; simp [noMerge]
-    refine ⟨sorted.toArray, ?_, adjacent_sorted _ order, by simpa using perm, by simpa using ties⟩
+    refine ⟨sorted.toArray, ?_, records_ordered_of_pairwise _ order, by simpa using perm, by simpa using ties⟩
     simp only [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
       ← show n = xs.size.toUInt32 from rfl, noScratch, UInt32.not_lt_zero, decide_false,
       Bool.false_eq_true, ↓reduceIte, scan, sort_stable_block, built, done_,

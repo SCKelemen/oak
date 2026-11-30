@@ -322,6 +322,7 @@ import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.SortDedupLaws
 import Oak.Stdlib.SortStableLaws
 import Oak.Stdlib.SortStableInsertion
+import Oak.Stdlib.SortStablePair
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted

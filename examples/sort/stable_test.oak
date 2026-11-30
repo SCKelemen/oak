@@ -98,6 +98,36 @@ check_stable_batch: (keys: []u8, batch: u32): () {
   laws.law_stable_sort_by(view(&before)[0:n], view(&rows)[1:n + u32(1)], account_order, same_entry, u32(107))
 }
 
+// Enumerate every sorted two-key left run of length 16 paired with every
+// sorted right run of lengths 1 through 16. The original positions in
+// check_stable_batch distinguish equal keys from opposite sides of the merge.
+TestStableMergeRuns: (): () {
+  keys: [32]u8
+  left_zeros: u32 = 0
+  while left_zeros <= u32(16) {
+    i: u32 = 0
+    while i < u32(16) {
+      keys[i] = i < left_zeros ? u8(0) | u8(1)
+      i = i + u32(1)
+    }
+    right_size: u32 = 1
+    while right_size <= u32(16) {
+      right_zeros: u32 = 0
+      while right_zeros <= right_size {
+        j: u32 = 0
+        while j < right_size {
+          keys[u32(16) + j] = j < right_zeros ? u8(0) | u8(1)
+          j = j + u32(1)
+        }
+        check_stable_batch(view(&keys)[0:u32(16) + right_size], u32(32))
+        right_zeros = right_zeros + u32(1)
+      }
+      right_size = right_size + u32(1)
+    }
+    left_zeros = left_zeros + u32(1)
+  }
+}
+
 TestStableRecords: (): () {
   test_check(sort.sort_stable_scratch_len(u32(16)) == u32(0) && sort.sort_stable_scratch_len(u32(17)) == u32(1), u32(114))
   test_check(sort.sort_stable_scratch_len(u32(0xffffffff)) == u32(0x7fffffff), u32(115))

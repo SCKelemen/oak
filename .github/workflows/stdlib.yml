@@ -100,7 +100,7 @@ jobs:
           go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|SortSearchBy|SortBudgetFallback|SortDedupMatchesGo|SortStableBy|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
           go run . test --run '^PropertySortAdversarial$' --seed 42 --runs 500 examples/testing
           go test ./testrunner -run '^Test(DedupLawRejectsIncorrectPrefixes|StableSortLawRejectsIncorrectRecords)$' -count=1
-          go run . test --run '^(TestSortNestedPartitions|TestStableWorkspace|(Test|Property)(RecordSearch|DedupRuns|StableRecords))$' --seed 42 --runs 500 examples/sort
+          go run . test --run '^(TestSortNestedPartitions|TestStableWorkspace|TestStableMergeRuns|(Test|Property)(RecordSearch|DedupRuns|StableRecords))$' --seed 42 --runs 500 examples/sort
           go run . test --sim '^Sim(RecordSearch|DedupBatches|StableBatches)$' --seed 42 --runs 500 examples/sort
           go run . test --sanitize --fuzz '^Fuzz(RecordSearch|HeapSortWindow|SortSpanWindow|DedupRuns|StableRecords)$' --seed 42 --runs 1000 examples/sort
           go run . prove spec/oak/stdlib_varint

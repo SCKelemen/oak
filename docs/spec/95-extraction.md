@@ -748,6 +748,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   through the public entry point for every batch of length `n ≤ 16`.
   Fuel `2n + 4` suffices, and every scratch element keeps its initial value.
   [Insertion proofs](../../spec/lean/Oak/Stdlib/SortStableInsertion.lean)
+  `sort_stable_merge_window` proves that merging any two adjacent sorted
+  runs with sufficient scratch preserves the full record sequence for each
+  key, both surrounding ranges and the unused scratch tail. The result is a
+  sorted permutation even when one run is empty. [Merge proof](../../spec/lean/Oak/Stdlib/SortStableMerge.lean)
+  `sort_stable_first_pass_spec` proves the public sort returns a stable, sorted
+  permutation for every batch of length `n ≤ 32` with sufficient scratch and
+  fuel `2n + 4`. It covers both the merge and the boundary check that skips
+  it when the two runs are already in order. [First-pass proof](../../spec/lean/Oak/Stdlib/SortStablePair.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.
