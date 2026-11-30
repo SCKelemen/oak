@@ -1143,9 +1143,10 @@ is_constructor_name: (nm: Name16): Bool {
 // source or target; asm/floats_lowering.go floatConversion), whether the
 // name is an integer constructor (over a float operand, an operation
 // term too), whether it truncates a float to an integer (the trunc row,
-// which traps out of range), and whether the name is a conversion of the
-// subset at all.
-Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, constructor: u32, trunc_trap: u32, ok: Bool }
+// which traps out of range), whether it clamps an integer to a narrower
+// type of its signedness (the saturating row between integers, a
+// SYN_SATCONV), and whether the name is a conversion of the subset at all.
+Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, constructor: u32, trunc_trap: u32, int_saturating: u32, ok: Bool }
 
 // conversion_target reads a call name: a primitive constructor, or
 // `target_op_source` with op trunc or bits, or round or saturating with
@@ -1154,10 +1155,10 @@ Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, c
 conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
   whole: Name16 = rs_name(rx, raw, name)
   n: u32 = rs_len(rx, raw, name)
-  out: Conv = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: false }
+  out: Conv = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), ok: false }
   target: Name16 = whole
-  is_constructor_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(1), trunc_trap: u32(0), ok: true } } | {
-  is_float_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: u32(0), ok: true } } | {
+  is_constructor_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(1), trunc_trap: u32(0), int_saturating: u32(0), ok: true } } | {
+  is_float_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), ok: true } } | {
     last: u32 = NONE
     k: u32 = n
     while k > u32(0) && last == NONE {
@@ -1182,18 +1183,75 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
           bits_row: Bool = is_name(op, u64(0x73746962), u64(0), u32(4))
           trunc_row: Bool = is_name(op, u64(0x636E757274), u64(0), u32(5))
           rounding: Bool = is_name(op, u64(0x646E756F72), u64(0), u32(5)) || is_name(op, u64(0x6974617275746173), u64(0x676E), u32(10))
-          bits_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: true } } | {
+          bits_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), ok: true } } | {
           trap: u32 = (trunc_row && is_float_name(source) && !is_float_name(target)) ? { u32(1) } | { u32(0) }
-          (through_float && (trunc_row || rounding)) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: trap, ok: true } } | {
-          trunc_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: true } } | { } } }
+          (through_float && (trunc_row || rounding)) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: trap, int_saturating: u32(0), ok: true } } | {
+          trunc_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), ok: true } } | {
+          // The saturating row between integers: a narrower target of the
+          // source's signedness (the checker admits no other).
+          tc: Contract = scalar_name_contract(target)
+          sc: Contract = scalar_name_contract(source)
+          (!through_float && !rounding_only(op) && is_constructor_name(target) && is_constructor_name(source) && tc.ok && sc.ok && tc.signed == sc.signed && tc.width < sc.width) ? {
+            out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(1), ok: true }
+          } | { } } } }
         } | { }
       }
     }
   } }
   out.ok ? {
     ct: Contract = scalar_name_contract(target)
-    out = Conv { width: ct.ok ? { ct.width } | { u32(0) }, signed: ct.signed ? { u32(1) } | { u32(0) }, is_float: is_float_name(target) ? { u32(1) } | { u32(0) }, float_conv: out.float_conv, constructor: out.constructor, trunc_trap: out.trunc_trap, ok: true }
+    out = Conv { width: ct.ok ? { ct.width } | { u32(0) }, signed: ct.signed ? { u32(1) } | { u32(0) }, is_float: is_float_name(target) ? { u32(1) } | { u32(0) }, float_conv: out.float_conv, constructor: out.constructor, trunc_trap: out.trunc_trap, int_saturating: out.int_saturating, ok: true }
   } | { }
+  out
+}
+
+// rounding_only reports the round row, which between integers is no
+// conversion of the subset.
+rounding_only: (op: Name16): Bool = is_name(op, u64(0x646E756F72), u64(0), u32(5))
+
+// Arith is a call of the checked arithmetic family's saturating or
+// trapping form (docs/spec/20-types.md section 11.1a; asm/syntax.go
+// synArith, typechecker.ArithmeticParts): the type's width and
+// signedness, the kind (ARITH_ADD, ARITH_SUB, ARITH_MUL), and 1 for the
+// trapping form, 0 for the saturating one.
+Arith: type = struct { width: u32, signed: u32, kind: u32, trapping: u32, ok: Bool }
+
+ARITH_ADD: u32 = 0
+ARITH_SUB: u32 = 1
+ARITH_MUL: u32 = 2
+
+// arithmetic_form reads `{type}_{saturating|trapping}_{add|sub|mul}` over a
+// fixed-width integer type. The checked form returns a Result and is not
+// of the subset.
+arithmetic_form: (rx: []u32, raw: Raw, name: u32): Arith {
+  n: u32 = rs_len(rx, raw, name)
+  out: Arith = Arith { width: u32(0), signed: u32(0), kind: u32(0), trapping: u32(0), ok: false }
+  first: u32 = NONE
+  j: u32 = 0
+  while j < n && first == NONE {
+    rs_byte(rx, raw, name, j) == u32(95) ? { first = j } | { }
+    j = j + u32(1)
+  }
+  last: u32 = NONE
+  k: u32 = n
+  while k > u32(0) && last == NONE {
+    k = k - u32(1)
+    rs_byte(rx, raw, name, k) == u32(95) ? { last = k } | { }
+  }
+  (first == NONE || last == NONE || last <= first) ? { } | {
+    prim: Name16 = rs_segment(rx, raw, name, u32(0), first)
+    op: Name16 = rs_segment(rx, raw, name, first + u32(1), last - first - u32(1))
+    kind: Name16 = rs_segment(rx, raw, name, last + u32(1), n - last - u32(1))
+    ct: Contract = scalar_name_contract(prim)
+    saturating: Bool = is_name(op, u64(0x6974617275746173), u64(0x676E), u32(10))
+    trapping: Bool = is_name(op, u64(0x676E697070617274), u64(0), u32(8))
+    code: u32 = is_name(kind, u64(0x646461), u64(0), u32(3)) ? { ARITH_ADD } | {
+      is_name(kind, u64(0x627573), u64(0), u32(3)) ? { ARITH_SUB } | {
+        is_name(kind, u64(0x6C756D), u64(0), u32(3)) ? { ARITH_MUL } | { NONE } } }
+    (is_constructor_name(prim) && ct.ok && (saturating || trapping) && code != NONE) ? {
+      out = Arith { width: ct.width, signed: ct.signed ? { u32(1) } | { u32(0) }, kind: code, trapping: trapping ? { u32(1) } | { u32(0) }, ok: true }
+    } | { }
+  }
   out
 }
 
@@ -1235,6 +1293,8 @@ CP_INSTR: u32 = 10
 CP_FLOAT_FIRST: u32 = 20
 CP_FLOAT_NEXT: u32 = 21
 CP_CONV: u32 = 30
+CP_ARITH_FIRST: u32 = 31
+CP_ARITH_NEXT: u32 = 32
 CP_LEN: u32 = 40
 CP_UTF8: u32 = 41
 
@@ -1366,6 +1426,22 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
             w[at + u32(2)] = CP_FLOAT_FIRST
           } | {
             other_float_intrinsic(nm) ? { sr_fail(s, w, u32(112)) } | {
+            arith: Arith = arithmetic_form(rx, raw, name)
+            arith.ok ? {
+              // A saturating or trapping operation: both operands at the
+              // named type, then one SYN_ARITH. A 64-bit product's
+              // overflow needs its high half, which no term models.
+              nargs != u32(2) ? { sr_fail(s, w, u32(200)) } | {
+              (arith.kind == ARITH_MUL && arith.width > u32(32)) ? { sr_fail(s, w, u32(201)) } | {
+                w[at + u32(5)] = arith.width
+                w[at + u32(6)] = arith.signed
+                w[at + u32(9)] = arith.kind
+                w[at + u32(10)] = arith.trapping
+                w[at + u32(4)] = sst(s, w, ST_ACC_SP)
+                w[at + u32(8)] = u32(0)
+                w[at + u32(2)] = CP_ARITH_FIRST
+              } }
+            } | {
               nargs != u32(1) ? { sr_fail(s, w, u32(113)) } | {
                 cv: Conv = conversion_target(rx, raw, name)
                 !cv.ok ? { sr_fail(s, w, u32(114)) } | {
@@ -1375,11 +1451,12 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   w[at + u32(9)] = cv.float_conv
                   w[at + u32(10)] = cv.constructor
                   w[at + u32(12)] = cv.trunc_trap
+                  w[at + u32(13)] = cv.int_saturating
                   w[at + u32(2)] = CP_CONV
                   sr_push(s, w, X_EXPR, rl_item(rx, raw, args, u32(0)), f)
                 }
               }
-            }
+            } }
           } } } }
         }
       }
@@ -1395,6 +1472,27 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
         w[at + u32(8)] = u32(0)
         w[at + u32(2)] = CP_ARGS_FIRST
       }
+    }
+  } | {
+  (phase == CP_ARITH_FIRST || phase == CP_ARITH_NEXT) ? {
+    // The operands at the named type, left then right (asm/syntax.go
+    // synArith); the result's type after both, as the Go serializer
+    // makes it.
+    phase == CP_ARITH_NEXT ? { acc_push(s, w, sst(s, w, ST_RET)) } | { }
+    i: u32 = w[at + u32(8)]
+    width: u32 = w[at + u32(5)]
+    signed: u32 = w[at + u32(6)]
+    i < u32(2) ? {
+      w[at + u32(8)] = i + u32(1)
+      w[at + u32(2)] = CP_ARITH_NEXT
+      sr_push_typed(s, w, rl_item(rx, raw, args, i), f, sr_scalar_type(s, w, width, signed, u32(0)))
+    } | {
+      base: u32 = w[at + u32(4)]
+      left: u32 = w[s.acc_at + base]
+      right: u32 = w[s.acc_at + base + u32(1)]
+      set_sst(s, w, ST_ACC_SP, base)
+      typ: u32 = sr_scalar_type(s, w, width, signed, u32(0))
+      sr_deliver(s, w, sr_emit(s, w, SYN_ARITH, width, signed, left, right, w[at + u32(9)], w[at + u32(10)], typ))
     }
   } | {
   (phase == CP_ARGS_FIRST || phase == CP_ARGS_NEXT || phase == CP_FLOAT_FIRST || phase == CP_FLOAT_NEXT) ? {
@@ -1467,9 +1565,13 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
     // integer (lower.oak step_float_conv), as asm/syntax.go writes it.
     d: u32 = w[at + u32(12)] != u32(0) ? { u32(2) } | { w[at + u32(7)] }
     through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op, d, u32(0), u32(0), typ)) } | {
-      sr_deliver(s, w, sr_emit(s, w, SYN_CONV, width, signed, op, u32(0), u32(0), u32(0), typ))
+      // The saturating row between integers clamps (asm/syntax.go
+      // synSatConv); the trunc and bits rows are contract changes.
+      w[at + u32(13)] != u32(0) ? { sr_deliver(s, w, sr_emit(s, w, SYN_SATCONV, width, signed, op, u32(0), u32(0), u32(0), typ)) } | {
+        sr_deliver(s, w, sr_emit(s, w, SYN_CONV, width, signed, op, u32(0), u32(0), u32(0), typ))
+      }
     }
-  } | { sr_fail(s, w, u32(118)) } } } } } } }
+  } | { sr_fail(s, w, u32(118)) } } } } } } } }
 }
 
 // step_literal_x serializes a record or array literal: the type first,
