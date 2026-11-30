@@ -16,7 +16,7 @@ import (
 // Extract from the complete production solver package, not a copied helper.
 func TestOakCNFEmissionExtraction(t *testing.T) {
 	extracted, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.CNFEmission", []string{"cnf_store_literal", "cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"}).Get()
+		EmitLeanRoots("Oak.CNFEmission", []string{"cnf_store_shift", "shift_const", "load_bits", "store_bits", "const_count", "cnf_store_literal", "cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"}).Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +126,66 @@ check_literal_rows: (): () {
    w = w + u32(1)
  }
 }
+// The externally packed count may exceed its declared lane width. Exercise
+// the decoder's existing full 64-bit modulo and dirty inactive source lanes.
+check_shift_rows: (): () {
+ l: Layout = layout_for_clauses(u32(8), u32(4), u32(128))
+ mem: [16384]u32
+ p: [33]u32
+ p[0] = 3
+ p[2] = 1
+ p[3] = 8
+ p[8] = KIND_CONST
+ p[14] = 2779096485
+ p[15] = 2147483649
+ p[16] = KIND_CONST
+ p[18] = 1
+ p[24] = KIND_BINARY
+ p[27] = 0
+ p[28] = 1
+ p[32] = 2
+ widths: [7]u32 = [7]u32{1,7,31,32,33,63,64}
+ counts: [6]u64 = [6]u64{0,1,64,4294967296,9223372036854775809,18446744073709551615}
+ s: u32 = 0
+ while s < len(widths) {
+   sw: u32 = widths[s]
+   p[10] = sw
+   w: u32 = 1
+   while w <= u32(64) {
+     p[26] = w
+     sample: u32 = 0
+     while sample < len(counts) {
+       count: u64 = counts[sample]
+       p[22] = u32_trunc_u64(count)
+       p[23] = u32_trunc_u64(count >> u64(32))
+       k: u32 = u32_trunc_u64(count % u64(w))
+       op: u32 = BOP_SHL
+       while op <= BOP_SHR {
+         p[25] = op
+         i: u32 = 0
+         while i < u32(256) { mem[l.bits_at+i] = u32(1000) + i; i = i+u32(1) }
+         outcome: u32 = cnf_lower(l, span(&mem), view(&p))
+         ref: Bits = shift_const(load_bits(l, span(&mem), u32(0), sw, w), k, op == BOP_SHL, w)
+         expected: u32 = ref.at[0] == BDD_TRUE ? { CNF_PROVEN } | { CNF_REFUTED }
+         assert(outcome == expected)
+         i = 0
+         while i < u32(128) {
+           word: u32 = i < w ? { ref.at[i] } | { u32(1128) + i }
+           assert(mem[l.bits_at + u32(128) + i] == word)
+           i = i + u32(1)
+         }
+         op = op + u32(1)
+       }
+       sample = sample + u32(1)
+     }
+     w = w + u32(1)
+   }
+   s = s + u32(1)
+ }
+}
 main: (): i32 {
 check_literal_rows()
+check_shift_rows()
 `)
 	cases := 0
 	for _, capacity := range []uint32{0, 7, 8, 9, 10, 11, 12, 16, 32} {
@@ -191,7 +249,7 @@ check_literal_rows()
 	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
 		t.Fatalf("emitter: %v\n%s", err, out)
 	}
-	t.Logf("checked all 96 words after %d production emissions and 168 guard boundaries", cases)
+	t.Logf("checked all 96 words after %d production emissions, 168 guard boundaries, and 5376 packed constant shifts", cases)
 }
 
 func TestOakCNFEmissionLean(t *testing.T) {
@@ -205,6 +263,7 @@ func TestOakCNFEmissionLean(t *testing.T) {
 	var contract strings.Builder
 	contract.WriteString(`import Oak.CNFEmission
 import Oak.CNFTermBits
+import Oak.CNFShift
 open Oak.CNFEmission
 example (used n capacity : UInt32) (fuel : Nat) :
     cnf_clause_fits used n capacity fuel = some true ↔
@@ -243,6 +302,14 @@ example (l : Layout) (mem out : Array UInt32) (a b c : UInt32) (fuel k : Nat)
 -- This is the prior overflow admission; the revised production guard refuses.
 example : decide (((4294967290 : UInt32) + 1 + 1 + 8) ≤ 16) = true := by decide +kernel
 example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
+-- Dirty input padding and inactive destination lanes have distinct values.
+private def shiftMem : Array UInt32 := (Array.range 192).map (fun i => (100+i).toUInt32)
+example : ((cnf_store_shift default shiftMem 1 0 2 4 1 true 5).map (fun r => r.2.extract 64 69)) =
+  some #[0,100,101,0,168] := by decide +kernel
+example : ((cnf_store_shift default shiftMem 1 0 2 4 1 false 5).map (fun r => r.2.extract 64 69)) =
+  some #[101,0,0,0,168] := by decide +kernel
+example : ((cnf_store_shift default shiftMem 1 0 64 1 0 false 2).map (fun r => r.2.extract 64 66)) =
+  some #[100,165] := by decide +kernel
 `)
 	for _, used := range []uint32{0, 0xfffffff0, 0xfffffff4, 0xfffffff5, 0xfffffff6, 0xfffffff7, 0xffffffff} {
 		for _, n := range []uint32{0, 1, 2, 3, 4, 0xffffffff} {
@@ -258,7 +325,8 @@ example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
 	for _, name := range names {
 		qualified = append(qualified, "CNFEmission."+name)
 	}
-	qualified = append(qualified, "CNFTermBits.cursor_next", "CNFTermBits.packed_digit", "CNFTermBits.store_literal_frame")
+	qualified = append(qualified, "CNFTermBits.cursor_next", "CNFTermBits.packed_digit", "CNFTermBits.store_literal_frame",
+		"CNFShift.publish", "CNFShift.materialized", "CNFShift.both_operands", "CNFShift.count_mod", "CNFShift.from_table", "CNFShift.constructed")
 	for _, name := range qualified {
 		fmt.Fprintf(&contract, "#print axioms Oak.%s\n", name)
 	}
@@ -268,7 +336,7 @@ example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	for _, args := range [][]string{{"build", "Oak.CNFEmission", "Oak.CNFTermBits"}, {"env", "lean", path}} {
+	for _, args := range [][]string{{"build", "Oak.CNFEmission", "Oak.CNFTermBits", "Oak.CNFShift"}, {"env", "lean", path}} {
 		cmd := exec.CommandContext(ctx, lake, args...)
 		cmd.Dir = filepath.Join("spec", "lean")
 		out, err := cmd.CombinedOutput()

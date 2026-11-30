@@ -304,6 +304,35 @@ cnf_store_literal: (l: Layout, mem: [*]u32, t: u32, w: u32, lo: u32, hi: u32): (
   }
 }
 
+// A constant logical shift copies one contiguous run of existing literal
+// edges. The rest of the destination prefix is zero, including lanes the
+// narrower input never wrote. Oak.CNFShift.materialized proves the same
+// arena as load_bits, shift_const and store_bits.
+cnf_store_shift: (l: Layout, mem: [*]u32, t: u32, lhs: u32, source_width: u32, width: u32, count: u32, left: Bool): () {
+  from: u32 = left ? { u32(0) } | { count }
+  start: u32 = left ? { count } | { u32(0) }
+  active: u32 = source_width < width ? { source_width } | { width }
+  available: u32 = active > from ? { active - from } | { u32(0) }
+  copied: u32 = width - start < available ? { width - start } | { available }
+  source: u32 = l.bits_at + lhs * u32(64) + from
+  dest: u32 = l.bits_at + t * u32(64)
+  i: u32 = 0
+  while i < start {
+    mem[dest + i] = BDD_FALSE
+    i = i + u32(1)
+  }
+  j: u32 = 0
+  while j < copied {
+    mem[dest + i] = mem[source + j]
+    i = i + u32(1)
+    j = j + u32(1)
+  }
+  while i < width {
+    mem[dest + i] = BDD_FALSE
+    i = i + u32(1)
+  }
+}
+
 // cnf_lower blasts every term of the problem in clause mode and appends
 // the obligation; the result is a CNF_ outcome, or NONE when a term is
 // unsupported or a budget was exceeded.
@@ -318,7 +347,15 @@ cnf_lower: (l: Layout, mem: [*]u32, p: []u32): u32 {
     kind: u32 = p[at]
     kind == KIND_CONST ? {
       cnf_store_literal(l, mem, t, p[at + u32(2)], p[at + u32(6)], p[at + u32(7)])
-    } | { supported = blast_term_kind(l, mem, p, t, kind) }
+    } | {
+      op: u32 = p[at + u32(1)]
+      rhs: u32 = p[at + u32(4)]
+      kind == KIND_BINARY && (op == BOP_SHL || op == BOP_SHR) && term_kind(p, rhs) == KIND_CONST ? {
+        width: u32 = p[at + u32(2)]
+        lhs: u32 = p[at + u32(3)]
+        cnf_store_shift(l, mem, t, lhs, term_width(p, lhs), width, const_count(p, rhs, width), op == BOP_SHL)
+      } | { supported = blast_term_kind(l, mem, p, t, kind) }
+    }
     at = at + TERM_WORDS
     t = t + u32(1)
   }
