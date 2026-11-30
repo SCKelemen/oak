@@ -2316,6 +2316,15 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 // localContainerOf resolves the container represented by an expression.
 // Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
+	// A typed list literal is the container its shape states: `[]T{ ... }`
+	// a view of its own storage, `[N]T{ ... }` an owned array. A bare
+	// literal that no context typed arrives here as the first: the
+	// lowering gives it the view the checker made of it
+	// (docs/spec/90-backend.md section 6a). Measured or indexed where it
+	// stands (`len([a, b])`, `[a, b][i]`), it was an unknown container.
+	if literal, ok := expr.(*ast.ArrayLiteral); ok && literal.Type != nil {
+		return cg.classifyContainer(literal.Type)
+	}
 	if call, ok := expr.(*ast.InvocationExpression); ok {
 		if id, ok := call.Function.(*ast.Identifier); ok {
 			switch id.Value {
@@ -2540,7 +2549,15 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 			return
 		}
 		cg.output.WriteString("oak_0index( ")
-		cg.emitExpressionFragment(seq, tc)
+		if _, isLiteral := seq.(*ast.ArrayLiteral); isLiteral {
+			// oak_0index is a macro, and the braces of a compound literal
+			// do not group its commas for the preprocessor.
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(" )")
+		} else {
+			cg.emitExpressionFragment(seq, tc)
+		}
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
 		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ) )")
@@ -6258,6 +6275,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		return
 	}
 	stmt = cg.inferredCallableDeclaration(stmt, tc)
+	stmt = cg.borrowedLiteralDeclaration(stmt)
 	if stmt.Value != nil {
 		if value := cg.sequence(stmt.Value, tc); value != stmt.Value {
 			sequenced := *stmt
@@ -6373,6 +6391,35 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 	}
 
 	cg.write(";\n")
+}
+
+// borrowedLiteralDeclaration is the backend's own reading of a view or a
+// span declared over a list literal that reaches it without a shape: the
+// literal is the declaration's storage, so it takes the declaration's type
+// and is emitted as a view over an unnamed array, as the typed literal
+// `[]T{ ... }` is (emitArrayLiteral, emitFileScopeInitializer).
+//
+// A literal normally arrives typed: the checker stamps the shape a context
+// gives it, and the lowering the shape of its checked type where the
+// checker left none (docs/spec/90-backend.md section 6a). One whose element
+// type neither can spell does not, and the declaration's own annotation
+// spells it. Emitted as the brace initializer of an owned array, the
+// literal gave the view's pointer its first element: the C compiler refuses
+// that, except where the element is a constant zero, and the view was then
+// empty.
+func (cg *CodeGenerator) borrowedLiteralDeclaration(stmt *ast.VariableDeclaration) *ast.VariableDeclaration {
+	literal, isLiteral := stmt.Value.(*ast.ArrayLiteral)
+	if !isLiteral || literal.Type != nil || stmt.Type == nil {
+		return stmt
+	}
+	if info := cg.classifyContainer(stmt.Type); info.kind != containerView && info.kind != containerSpan {
+		return stmt
+	}
+	typed := *literal
+	typed.Type = stmt.Type
+	shaped := *stmt
+	shaped.Value = &typed
+	return &shaped
 }
 
 // refuseBindingWithoutStorage is the backend's own guard against a local

@@ -640,7 +640,13 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 	case *ast.ArrayLiteral:
 		// Elements are ordinary value expressions. Keep the optional typed
 		// literal prefix unchanged: it is type syntax, not an index expression.
+		// A bare literal that left the checker without a shape takes the
+		// one its checked type spells, so a backend reads a typed literal:
+		// `[]T{ ... }` for a literal that no context typed, which the
+		// checker makes a view of its own storage
+		// (docs/spec/90-backend.md section 6a).
 		lowered := *e
+		lowered.Type = tc.LoweredListLiteralShape(e)
 		lowered.Elements = make([]ast.Expression, 0, len(e.Elements))
 		for _, element := range e.Elements {
 			lowered.Elements = append(lowered.Elements, lowerExpression(element, tc))

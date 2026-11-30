@@ -670,11 +670,42 @@ written out:
 | `p := malloc(n)`, an extern binding that returns `c.Ptr` | `c.Ptr` |
 | `f := flag ? { ...; inc } \| dec` | `(u8) -> u8` |
 | `y := o` in an arm that narrowed `o: Option[u8]` to `.Some` | `Option[u8]` |
+| `a := [x, y]` with `x, y: u8` | `[]u8`, a view of the literal's own storage |
 
 An array, a view or a span of any of these is declared the same way. An
 MMIO register handle has no type syntax (`arm64.` names instruction
 functions only); its binding is declared with its representation, the
 `u64` address.
+
+**List literals.** A bare list literal reaches a backend as a typed one,
+by the same rule: the lowering writes the shape of its checked type onto
+every literal the checker left without one. The checker stamps the shape a
+context gives a literal (`10-syntax.md` §2c). It leaves two literals bare.
+One is in a context whose element type its stamp does not spell, an
+instance of a generic sum type or a member of the `c` library:
+`os: []Option[u8] = [x, y]`, `first([x, y])`. The other has no context,
+and the checker types it as a view of its own storage: `a := [x, y]`,
+`len([x, y])`, `[x, y][i]`. Whether that literal should have a type at all
+is not settled (`10-syntax.md` §2c); the backend lowers the type the
+checker gives it.
+
+A view or span literal, `[]T{ x, y }` written or lowered, is a view over
+an unnamed array. In a function body the array is a C99 compound literal
+of the block that holds the literal, which is the scope of a binding
+declared over it: `oak_view_u8 a = (oak_view_u8){ (u8[]){ x, y }, 2 };`.
+At the top level it is a compound literal at file scope, which has static
+storage duration, and the global holds its address and its length:
+`static oak_view_u8 TABLE = { (u8[]){ 1, 2, 3 }, 3 };`, for
+`TABLE := [u8(1), u8(2), u8(3)]`, `TABLE: []u8 = [1, 2, 3]` and a span
+`BUF: [*]u8 = [1, 2, 3]` alike. A literal measured or indexed where it
+stands is that view or, for `[N]T{ ... }`, the owned array's value.
+
+The brace form `{ { x, y } }` initializes an owned array and nothing else.
+The backend emitted it for every bare literal, and at the top level for
+every literal, so a view declared over one had its pointer initialized
+with the first element. The C compiler refuses that for most elements and
+takes a constant zero for a null pointer: `a := [u8(0), u8(7)]` built, and
+`a` was an empty view.
 
 Two bindings carry no annotation into a backend:
 
