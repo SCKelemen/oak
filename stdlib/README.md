@@ -2691,11 +2691,15 @@ the flat `import(std)` prelude.
   plus_as_space)` accepts either hex case and decodes `+` as a space only
   when asked, and a `%` not followed by two hex digits is
   `InvalidCharacter`. `percent_encoded_size(src, keep)` and
-  `percent_decoded_size(src, plus_as_space)`.
+  `percent_decoded_size(src, plus_as_space)`. Percent encoding reports
+  `SizeOverflow` when the actual byte count exceeds `u32`. It writes in one
+  pass when the destination has room for three bytes per input byte.
+  Tighter destinations get an exact size check before the first write.
 
-Every symbol lookup is a 256-entry table read (`stdlib/generate_codec_tables.py`
-emits the tables into `encoding.oak`; CI re-runs it and diffs). A decoder
-makes two passes by design: the first ORs every byte's table value, which is
+The hex, Base64 and Base32 decoders look up bytes in 256-entry tables.
+CI checks these tables against `stdlib/generate_codec_tables.py`. The hex
+and Base64 decoders make two passes. The first ORs every body byte's table
+value, which is
 below the alphabet size exactly when every byte is valid, so the whole
 input is validated before the first store and a rejected input leaves the
 destination untouched; the second decodes four base64 symbols per 24-bit

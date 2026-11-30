@@ -798,14 +798,16 @@ the compiler compiles, up to the extractor and the compiler being correct:
   scan's accumulated `|||` stays below 64 on symbols; `decoded_size_spec`
   and the group loop with its tails close the decode. The kernel checks the
   24-bit word identities at each bit position and evaluates the symbol tables directly.
-- `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every source
-  below the size limit and every keep set that holds no `%` (and no `+`
+- `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every representable source
+  whose encoded output fits the destination, and every keep set that holds no `%` (and no `+`
   when `+` decodes as a space), `percent_encode` reports the length of the
   blocks it writes (`encFrom`: a kept byte as itself, any other as `%` and
   two upper-case digits) and `percent_decode` of those bytes reports the
   source length and writes the source back. `kept_spec` relates the
-  keep-set scan to `unres || anyFrom`; `percent_encode_loop` characterizes
-  the encoder position by position; `decoded_size_loop` shows the
+  keep-set scan to `unres || anyFrom`. `percent_encoded_size_spec` proves exact
+  sizing and overflow. `percent_encode_short` proves error precedence and
+  preservation of a short destination. `percent_write_loop` characterizes
+  each output position; `decoded_size_loop` shows the
   validation scan stays valid on the blocks (every `%` has three bytes and
   two digits below sixteen); `percent_decode_loop` reads each block back,
   the two digits through `upper_digits_join'` (decided over the 256 bytes).

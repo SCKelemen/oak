@@ -474,7 +474,14 @@ pub base32_decode: (dst: [*]u8, src: []u8, hex: Bool): Result[u32, EncodingError
 // ---- percent-encoding -----------------------------------------------------
 
 // RFC 3986 §2.3 unreserved: ALPHA / DIGIT / "-" / "." / "_" / "~".
-pub percent_unreserved: (unit: u8): Bool = (unit >= u8(65) && unit <= u8(90)) || (unit >= u8(97) && unit <= u8(122)) || (unit >= u8(48) && unit <= u8(57)) || unit == u8(45) || unit == u8(46) || unit == u8(95) || unit == u8(126)
+pub percent_unreserved: (unit: u8): Bool {
+  // Folding ASCII case puts both letter ranges at 97..122. In the low
+  // 64-byte block, bits 45, 46 and 48..57 select the dash, dot and digits.
+  lower: u8 = unit | u8(32)
+  lower - u8(97) < u8(26) || (unit < u8(64) ?
+    ((u64(0x03ff600000000000) >> u64(unit & u8(63))) & u64(1)) != u64(0) |
+    (unit == u8(95) || unit == u8(126)))
+}
 
 percent_kept: (unit: u8, keep: []u8): Bool {
   found: Bool = percent_unreserved(unit)
@@ -487,34 +494,37 @@ percent_kept: (unit: u8, keep: []u8): Bool {
 }
 
 pub percent_encoded_size: (src: []u8, keep: []u8): Result[u32, EncodingError] {
-  len(src) > u32(1431655765) ? .Err(.SizeOverflow) | {
-    total: u32 = u32(0)
-    i: u32 = u32(0)
-    while i < len(src) {
-      total = total + (percent_kept(src[i], keep) ? u32(1) | u32(3))
-      i = i + u32(1)
-    }
-    .Ok(total)
+  // Each input byte contributes at most three, so a u64 holds the exact sum.
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(src) {
+    total = total + (percent_kept(src[i], keep) ? u64(1) | u64(3))
+    i = i + u32(1)
   }
+  total > u64(4294967295) ? .Err(.SizeOverflow) | .Ok(u32_trunc_u64(total))
+}
+
+// The caller has checked capacity for the whole encoding.
+percent_write: (dst: [*]u8, src: []u8, keep: []u8): u32 {
+  i: u32 = u32(0)
+  out: u32 = u32(0)
+  while i < len(src) {
+    unit: u8 = src[i]
+    percent_kept(unit, keep) ? { dst[out] = unit; out = out + u32(1) } | {
+      dst[out] = u8(37)
+      dst[out + u32(1)] = hex_digit(unit >> u8(4), true)
+      dst[out + u32(2)] = hex_digit(unit & u8(15), true)
+      out = out + u32(3)
+    }
+    i = i + u32(1)
+  }
+  out
 }
 
 pub percent_encode: (dst: [*]u8, src: []u8, keep: []u8): Result[u32, EncodingError] {
-  size: Result[u32, EncodingError] = percent_encoded_size(src, keep)
-  size ?
-   | .Err(reason) => .Err(reason)
-   | .Ok(needed) => needed > len(dst) ? .Err(.DestinationTooSmall) | {
-    i: u32 = u32(0)
-    out: u32 = u32(0)
-    while i < len(src) {
-      percent_kept(src[i], keep) ? { dst[out] = src[i]; out = out + u32(1) } | {
-        dst[out] = u8(37)
-        dst[out + u32(1)] = hex_digit(src[i] >> u8(4), true)
-        dst[out + u32(2)] = hex_digit(src[i] & u8(15), true)
-        out = out + u32(3)
-      }
-      i = i + u32(1)
-    }
-    .Ok(needed)
+  len(src) <= len(dst) / u32(3) ? .Ok(percent_write(dst, src, keep)) | {
+    needed: u32 = try percent_encoded_size(src, keep)
+    needed > len(dst) ? .Err(.DestinationTooSmall) | .Ok(percent_write(dst, src, keep))
   }
 }
 
