@@ -59,6 +59,20 @@ version vector and the derived index.
   otherwise `Ok(true)`. `seq_find_span`, `seq_slot_of` and `seq_bury` have
   their own statements (`seq_find_span_spec`, `seq_slot_of_spec`,
   `seq_bury_eq`, `bury_indexed`).
+* `seq_locate` returns the slot of the visible element of a rank below
+  the visible length: a visible slot with exactly that many visible slots
+  before it (`seq_locate_spec`, both directions of the block search, from
+  the block counts and the visible length alone: `Locatable`).
+* `seq_delete` (`seq_delete_spec`), under the hypotheses of
+  `seq_apply_delete` and for a position below the length of the document:
+  it returns the id of a held node, the live nodes afterwards are the old
+  ones with that node marked, they are valid, the index satisfies
+  `Indexed` for them, and the document is the old one with the element at
+  the position erased. A position at or past the end is refused with
+  `Invalid` and nothing changes (`seq_delete_invalid`). The returned id is
+  the delta: `seq_apply_delete` of it at a replica with the same live
+  nodes answers `Ok(true)` and leaves the same live nodes
+  (`seq_delete_delta`).
 * Deletes converge (`applyDeletes_spec`, `applyDeletes_converges`): a run
   of delete deltas leaves the live nodes with every node of a listed id
   marked, so two replicas with the same live nodes that apply deltas of
@@ -76,16 +90,21 @@ version vector and the derived index.
   index records. With an index built before a deletion arrived, `seq_len`
   answers 1 and `seq_read` writes the deleted value where the document is
   empty. `IndexReads` is a precondition the code checks only in part.
+* `seq_delete_stale_index`: on the same state `seq_delete` at position 0
+  answers `Ok` with the id of the node that is already deleted.
 
 **Not proved:** that `seq_index` establishes `IndexReads` or `Indexed`;
 that the `once` clause of `Indexed` follows from the others on a valid
-state; `seq_locate`, and with it `seq_delete`; `seq_insert`,
-`seq_apply_insert` and `seq_place`; `seq_merge` beyond
+state; `seq_insert`, `seq_apply_insert` and `seq_place` (so the two
+depth columns are not in `Indexed`, and insert positions are not related
+to `doc`); `seq_merge` beyond
 `seq_merge_failure_frame` (`CrdtLaws.lean`); any property of the order
 itself (the strong list specification, non-interleaving).
 -/
 
 set_option autoImplicit false
+-- `omega` over multiples of the block size 256 recurses past the default depth.
+set_option maxRecDepth 8000
 
 namespace Oak.Stdlib.Crdt.SeqRefinement
 
@@ -1907,5 +1926,529 @@ theorem applyDeletes_converges (count : UInt32) (fuel : Nat) (ids ids' : List UI
   have heq : live n count = live n' count := by
     rw [hl1, hl2, markAll_congr ids ids' same, hsame]
   exact ⟨n, x, n', x', h1, h2, heq, hx1, hx2, by rw [heq]⟩
+
+/-! ## `seq_locate` -/
+
+theorem liveUpTo_succ_gone (index : Array UInt32) (q : Nat) (h : slotGone (slotWord index q) = true) :
+    liveUpTo index (q + 1) = liveUpTo index q := by
+  show liveUpTo index q + _ = _
+  rw [h]; rfl
+
+theorem liveUpTo_succ_live (index : Array UInt32) (q : Nat) (h : slotGone (slotWord index q) = false) :
+    liveUpTo index (q + 1) = liveUpTo index q + 1 := by
+  show liveUpTo index q + _ = _
+  rw [h]; rfl
+
+/-- What `seq_locate` needs of an index for `n` nodes: the capacity word,
+the block counts and the visible length. -/
+structure Locatable (index : Array UInt32) (c n : UInt32) : Prop where
+  size : index.size < 2 ^ 32
+  cap : c.toNat = cap index
+  fits : n.toNat ≤ SeqRefinement.cap index
+  blocks : ∀ b, b * 256 < n.toNat →
+    (index.getD (2 + 3 * SeqRefinement.cap index + b) 0).toNat =
+      liveUpTo index (min n.toNat (b * 256 + 256)) - liveUpTo index (b * 256)
+  total : (index.getD 1 0).toNat = liveUpTo index n.toNat
+
+theorem Locatable.rank {index : Array UInt32} {c n : UInt32} (h : Locatable index c n) (b : UInt32)
+    (hb : b.toNat * 256 < n.toNat) :
+    (SEQ_HEAD + 3 * c + b).toNat = 2 + 3 * SeqRefinement.cap index + b.toNat := by
+  have hlong := cap_long index (by have := h.fits; omega)
+  have hsz := h.size
+  have h3 : (3 * c).toNat = 3 * c.toNat := by
+    rw [UInt32.toNat_mul]; exact Nat.mod_eq_of_lt (by show 3 * c.toNat < 2 ^ 32; rw [h.cap]; omega)
+  have hf := h.fits
+  rw [UInt32.toNat_add, UInt32.toNat_add, h3, h.cap]
+  show (((2 + 3 * SeqRefinement.cap index) % 2 ^ 32) + b.toNat) % 2 ^ 32 = _
+  rw [Nat.mod_eq_of_lt (show 2 + 3 * SeqRefinement.cap index < 2 ^ 32 by omega),
+    Nat.mod_eq_of_lt (show 2 + 3 * SeqRefinement.cap index + b.toNat < 2 ^ 32 by omega)]
+
+theorem Locatable.word {index : Array UInt32} {c n : UInt32} (h : Locatable index c n) (q : UInt32)
+    (hq : q.toNat < n.toNat) :
+    index.getD (SEQ_HEAD + c - 1 - q).toNat 0 = slotWord index q.toNat := by
+  have hlong := cap_long index (by have := h.fits; omega)
+  have hsz := h.size
+  have hf := h.fits
+  rw [seqo_toNat c q (by rw [h.cap]; omega) (by rw [h.cap]; omega), h.cap]
+  rfl
+
+/-- The block loop from the front: whole blocks are skipped while their
+visible slots do not reach the position. -/
+theorem seq_locate_loop1 (index : Array UInt32) (c n : UInt32) (h : Locatable index c n) (P : Nat)
+    (hP : P < liveUpTo index n.toNat) (fuel : Nat) :
+    ∀ (skip b : UInt32), b.toNat * 256 < n.toNat → liveUpTo index (b.toNat * 256) + skip.toNat = P →
+    n.toNat - b.toNat * 256 < fuel →
+    ∃ skip' b', seq_locate.loop1 index (SEQ_HEAD + 3 * c) skip b fuel = some (skip', b') ∧
+      b'.toNat * 256 < n.toNat ∧ liveUpTo index (b'.toNat * 256) + skip'.toNat = P ∧
+      P < liveUpTo index (min n.toNat (b'.toNat * 256 + 256)) := by
+  induction fuel with
+  | zero => intro skip b _ _ hf; omega
+  | succ fuel ih =>
+    intro skip b hb hinv hf
+    unfold seq_locate.loop1
+    rw [h.rank b hb]
+    have hcnt := h.blocks b.toNat hb
+    have hmono := liveUpTo_le index (b.toNat * 256) (min n.toNat (b.toNat * 256 + 256)) (by omega)
+    have hmono2 := liveUpTo_le index (min n.toNat (b.toNat * 256 + 256)) n.toNat (by omega)
+    generalize index.getD (2 + 3 * cap index + b.toNat) 0 = w at hcnt
+    by_cases hle : w.toNat ≤ skip.toNat
+    · have hc : decide (w ≤ skip) = true := decide_eq_true (UInt32.le_iff_toNat_le.mpr hle)
+      simp only [hc, ↓reduceIte]
+      have hfit := h.fits
+      have hcsz : cap index < 2 ^ 30 := by have := h.size; unfold cap; omega
+      have hb1 := toNat_succ b (by omega)
+      have hnext : (b.toNat + 1) * 256 < n.toNat := by
+        apply Classical.byContradiction
+        intro hx
+        have : min n.toNat (b.toNat * 256 + 256) = n.toNat := by omega
+        rw [this] at hcnt hmono
+        omega
+      have hmin : min n.toNat (b.toNat * 256 + 256) = (b.toNat + 1) * 256 := by omega
+      rw [hmin] at hcnt hmono
+      refine ih _ (b + 1) (by rw [hb1]; exact hnext) ?_ (by rw [hb1]; omega)
+      rw [hb1, UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr hle)]
+      omega
+    · have hc : decide (w ≤ skip) = false :=
+        decide_eq_false (fun hx => hle (UInt32.le_iff_toNat_le.mp hx))
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨skip, b, rfl, hb, hinv, by omega⟩
+
+/-- The slot scan from the front. -/
+theorem seq_locate_loop2 (index : Array UInt32) (c n : UInt32) (h : Locatable index c n) (P hi : Nat)
+    (hhi : hi ≤ n.toNat) (hP : P < liveUpTo index hi) (fuel : Nat) :
+    ∀ (q skip : UInt32), q.toNat < hi → liveUpTo index q.toNat + skip.toNat = P →
+    hi - q.toNat < fuel →
+    ∃ q' skip', seq_locate.loop2 index c q skip false fuel = some (q', skip', true) ∧
+      q'.toNat < hi ∧ slotGone (slotWord index q'.toNat) = false ∧ liveUpTo index q'.toNat = P := by
+  induction fuel with
+  | zero => intro q skip _ _ hf; omega
+  | succ fuel ih =>
+    intro q skip hq hinv hf
+    unfold seq_locate.loop2
+    simp only [Bool.not_false, ↓reduceIte, seq_o, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some]
+    rw [h.word q (by omega)]
+    have hfit := h.fits
+    have hcsz : cap index < 2 ^ 30 := by have := h.size; unfold cap; omega
+    have hq1 := toNat_succ q (by omega)
+    cases hg : slotGone (slotWord index q.toNat)
+    · have hb : ((slotWord index q.toNat &&& SEQ_GONE) != 0) = false := hg
+      have hl := liveUpTo_succ_live index q.toNat hg
+      have hmono := liveUpTo_le index (q.toNat + 1) hi (by omega)
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      by_cases hz : skip = 0
+      · subst hz
+        simp only [beq_self_eq_true, ↓reduceIte, Option.bind_some]
+        cases fuel with
+        | zero => omega
+        | succ fuel =>
+          unfold seq_locate.loop2
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.pure_def]
+          exact ⟨q, 0, rfl, hq, hg, by simpa using hinv⟩
+      · have hsk : 1 ≤ skip.toNat := by
+          apply Nat.pos_of_ne_zero
+          intro h0; exact hz (UInt32.toNat.inj h0)
+        simp only [beq_false_of_ne hz, Bool.false_eq_true, ↓reduceIte, Option.bind_some]
+        have hnext : q.toNat + 1 < hi := by
+          apply Classical.byContradiction
+          intro hx
+          have hhq : hi = q.toNat + 1 := by omega
+          rw [hhq] at hP
+          omega
+        refine ih (q + 1) (skip - 1) (by rw [hq1]; exact hnext) ?_ (by rw [hq1]; omega)
+        rw [hq1, toNat_pred skip hsk]; omega
+    · have hb : ((slotWord index q.toNat &&& SEQ_GONE) != 0) = true := hg
+      have hl := liveUpTo_succ_gone index q.toNat hg
+      have hmono := liveUpTo_le index (q.toNat + 1) hi (by omega)
+      simp only [hb, ↓reduceIte, Option.bind_some]
+      have hnext : q.toNat + 1 < hi := by
+        apply Classical.byContradiction
+        intro hx
+        have hhq : hi = q.toNat + 1 := by omega
+        rw [hhq] at hP
+        omega
+      refine ih (q + 1) skip (by rw [hq1]; exact hnext) ?_ (by rw [hq1]; omega)
+      rw [hq1]; omega
+
+/-- The block loop from the back: whole blocks are skipped while the
+position lies before them. -/
+theorem seq_locate_loop3 (index : Array UInt32) (c n : UInt32) (h : Locatable index c n) (P : Nat)
+    (fuel : Nat) :
+    ∀ (back b : UInt32), b.toNat * 256 < n.toNat →
+    back.toNat + P = liveUpTo index (min n.toNat (b.toNat * 256 + 256)) → 1 ≤ back.toNat →
+    b.toNat < fuel →
+    ∃ back' b', seq_locate.loop3 index (SEQ_HEAD + 3 * c) back b fuel = some (back', b') ∧
+      b'.toNat * 256 < n.toNat ∧
+      back'.toNat + P = liveUpTo index (min n.toNat (b'.toNat * 256 + 256)) ∧ 1 ≤ back'.toNat ∧
+      liveUpTo index (b'.toNat * 256) ≤ P := by
+  induction fuel with
+  | zero => intro back b _ _ _ hf; omega
+  | succ fuel ih =>
+    intro back b hb hinv hback hf
+    unfold seq_locate.loop3
+    rw [h.rank b hb]
+    have hcnt := h.blocks b.toNat hb
+    have hmono := liveUpTo_le index (b.toNat * 256) (min n.toNat (b.toNat * 256 + 256)) (by omega)
+    generalize index.getD (2 + 3 * cap index + b.toNat) 0 = w at hcnt
+    by_cases hlt : w.toNat < back.toNat
+    · have hc : decide (w < back) = true := decide_eq_true (UInt32.lt_iff_toNat_lt.mpr hlt)
+      simp only [hc, ↓reduceIte]
+      have hpos : 1 ≤ b.toNat := by
+        apply Nat.pos_of_ne_zero
+        intro h0
+        rw [h0] at hcnt hinv
+        have : liveUpTo index (0 * 256) = 0 := rfl
+        omega
+      have hb1 := toNat_pred b hpos
+      have hmin : min n.toNat ((b.toNat - 1) * 256 + 256) = b.toNat * 256 := by omega
+      refine ih _ (b - 1) (by rw [hb1]; omega) ?_ ?_ (by rw [hb1]; omega)
+      · rw [hb1, hmin, UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]
+        omega
+      · rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]
+        omega
+    · have hc : decide (w < back) = false :=
+        decide_eq_false (fun hx => hlt (UInt32.lt_iff_toNat_lt.mp hx))
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨back, b, rfl, hb, hinv, hback, by omega⟩
+
+/-- The slot scan from the back. -/
+theorem seq_locate_loop4 (index : Array UInt32) (c n : UInt32) (h : Locatable index c n) (P lo : Nat)
+    (hlo : liveUpTo index lo ≤ P) (fuel : Nat) :
+    ∀ (q back : UInt32), lo ≤ q.toNat → q.toNat < n.toNat →
+    back.toNat + P = liveUpTo index (q.toNat + 1) → 1 ≤ back.toNat → q.toNat - lo + 1 < fuel →
+    ∃ q' back', seq_locate.loop4 index c q back false fuel = some (q', back', true) ∧
+      q'.toNat < n.toNat ∧ slotGone (slotWord index q'.toNat) = false ∧
+      liveUpTo index q'.toNat = P := by
+  induction fuel with
+  | zero => intro q back _ _ _ _ hf; omega
+  | succ fuel ih =>
+    intro q back hql hq hinv hback hf
+    unfold seq_locate.loop4
+    simp only [Bool.not_false, ↓reduceIte, seq_o, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some]
+    rw [h.word q hq]
+    have hstep : ∀ (v : Nat), v + P = liveUpTo index q.toNat → 1 ≤ v → lo < q.toNat := by
+      intro v hv hv1
+      apply Classical.byContradiction
+      intro hx
+      have hhq : q.toNat = lo := by omega
+      rw [hhq] at hv
+      omega
+    cases hg : slotGone (slotWord index q.toNat)
+    · have hb : ((slotWord index q.toNat &&& SEQ_GONE) != 0) = false := hg
+      have hl := liveUpTo_succ_live index q.toNat hg
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      by_cases hz : back = 1
+      · subst hz
+        simp only [beq_self_eq_true, ↓reduceIte, Option.bind_some]
+        cases fuel with
+        | zero => omega
+        | succ fuel =>
+          unfold seq_locate.loop4
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.pure_def]
+          refine ⟨q, 1, rfl, hq, hg, ?_⟩
+          have : (1 : UInt32).toNat = 1 := rfl
+          omega
+      · have hbk : 2 ≤ back.toNat := by
+          apply Classical.byContradiction
+          intro hx
+          exact hz (UInt32.toNat.inj (by show back.toNat = 1; omega))
+        simp only [beq_false_of_ne hz, Bool.false_eq_true, ↓reduceIte, Option.bind_some]
+        have hb1 := toNat_pred back (by omega)
+        have hgt := hstep (back.toNat - 1) (by omega) (by omega)
+        have hq1 := toNat_pred q (by omega)
+        refine ih (q - 1) (back - 1) (by rw [hq1]; omega) (by rw [hq1]; omega) ?_
+          (by rw [hb1]; omega) (by rw [hq1]; omega)
+        rw [hq1, hb1, show q.toNat - 1 + 1 = q.toNat by omega]; omega
+    · have hb : ((slotWord index q.toNat &&& SEQ_GONE) != 0) = true := hg
+      have hl := liveUpTo_succ_gone index q.toNat hg
+      simp only [hb, ↓reduceIte, Option.bind_some]
+      have hgt := hstep back.toNat (by omega) hback
+      have hq1 := toNat_pred q (by omega)
+      refine ih (q - 1) back (by rw [hq1]; omega) (by rw [hq1]; omega) ?_ hback
+        (by rw [hq1]; omega)
+      rw [hq1, show q.toNat - 1 + 1 = q.toNat by omega]; omega
+
+/-- **`seq_locate` returns the slot of the visible element of rank
+`position`**: a visible slot with exactly `position` visible slots before
+it. -/
+theorem seq_locate_spec (index : Array UInt32) (c n position : UInt32) (h : Locatable index c n)
+    (hP : position.toNat < liveUpTo index n.toNat) (fuel : Nat) (hf : n.toNat + 1 < fuel) :
+    ∃ q, seq_locate index c n position fuel = some (q, index) ∧ q.toNat < n.toNat ∧
+      slotGone (slotWord index q.toNat) = false ∧ liveUpTo index q.toNat = position.toNat := by
+  have hfit := h.fits
+  have hcsz : cap index < 2 ^ 30 := by have := h.size; unfold cap; omega
+  have hn1 : 1 ≤ n.toNat := by
+    apply Nat.pos_of_ne_zero
+    intro h0
+    rw [h0] at hP
+    exact absurd hP (Nat.not_lt_zero _)
+  unfold seq_locate
+  simp only [Option.pure_def, Option.bind_eq_bind]
+  by_cases hfront : position < index.getD 1 0 / 2
+  · simp only [hfront, decide_true, ↓reduceIte]
+    obtain ⟨skip', b', heq1, hb', hinv', hP'⟩ := seq_locate_loop1 index c n h position.toNat hP fuel
+      position 0 (by show 0 * 256 < n.toNat; omega) (by show 0 + position.toNat = position.toNat; omega)
+      (by show n.toNat - 0 * 256 < fuel; omega)
+    have hq0 : (b' * SEQ_BLOCK).toNat = b'.toNat * 256 := by
+      rw [UInt32.toNat_mul]
+      exact Nat.mod_eq_of_lt (by show b'.toNat * 256 < 2 ^ 32; omega)
+    obtain ⟨q', skip'', heq2, hq', hlive, hrank⟩ := seq_locate_loop2 index c n h position.toNat
+      (min n.toNat (b'.toNat * 256 + 256)) (by omega) hP' fuel (b' * SEQ_BLOCK) skip'
+      (by rw [hq0]; omega) (by rw [hq0]; exact hinv') (by rw [hq0]; omega)
+    rw [heq1, Option.bind_some, heq2]
+    exact ⟨q', rfl, by omega, hlive, hrank⟩
+  · simp only [hfront, decide_false, Bool.false_eq_true, ↓reduceIte]
+    have hple : position ≤ index.getD 1 0 := by
+      rw [UInt32.le_iff_toNat_le, h.total]; omega
+    have hback : (index.getD 1 0 - position).toNat = liveUpTo index n.toNat - position.toNat := by
+      rw [UInt32.toNat_sub_of_le _ _ hple, h.total]
+    have hb0 : ((n - 1) / SEQ_BLOCK).toNat = (n.toNat - 1) / 256 := by
+      rw [UInt32.toNat_div, toNat_pred n hn1]; rfl
+    obtain ⟨back', b', heq1, hb', hinv', hback', hlo⟩ := seq_locate_loop3 index c n h position.toNat
+      fuel (index.getD 1 0 - position) ((n - 1) / SEQ_BLOCK) (by rw [hb0]; omega)
+      (by
+        rw [hb0, hback, show min n.toNat ((n.toNat - 1) / 256 * 256 + 256) = n.toNat by omega]
+        omega)
+      (by rw [hback]; omega) (by rw [hb0]; omega)
+    have hb1 : (b' + 1).toNat = b'.toNat + 1 := toNat_succ b' (by omega)
+    have hmul : ((b' + 1) * SEQ_BLOCK).toNat = b'.toNat * 256 + 256 := by
+      rw [UInt32.toNat_mul, hb1]
+      show (b'.toNat + 1) * 256 % 2 ^ 32 = _
+      rw [Nat.mod_eq_of_lt (by omega)]; omega
+    have hq0 : (if (b' + 1) * SEQ_BLOCK > n then n - 1 else (b' + 1) * SEQ_BLOCK - 1).toNat =
+        min n.toNat (b'.toNat * 256 + 256) - 1 := by
+      by_cases hgt : (b' + 1) * SEQ_BLOCK > n
+      · rw [if_pos hgt, toNat_pred n hn1]
+        have : n.toNat < b'.toNat * 256 + 256 := by
+          rw [← hmul]; exact UInt32.lt_iff_toNat_lt.mp hgt
+        omega
+      · rw [if_neg hgt, toNat_pred _ (by rw [hmul]; omega), hmul]
+        have : ¬ n.toNat < b'.toNat * 256 + 256 := by
+          rw [← hmul]; exact fun hx => hgt (UInt32.lt_iff_toNat_lt.mpr hx)
+        omega
+    obtain ⟨q', back'', heq2, hq', hlive, hrank⟩ := seq_locate_loop4 index c n h position.toNat
+      (b'.toNat * 256) hlo fuel
+      (if (b' + 1) * SEQ_BLOCK > n then n - 1 else (b' + 1) * SEQ_BLOCK - 1) back'
+      (by rw [hq0]; omega) (by rw [hq0]; omega)
+      (by
+        rw [hq0, show min n.toNat (b'.toNat * 256 + 256) - 1 + 1 =
+          min n.toNat (b'.toNat * 256 + 256) by omega]
+        exact hinv')
+      hback' (by rw [hq0]; omega)
+    rw [heq1, Option.bind_some]
+    simp only [decide_eq_true_eq]
+    rw [heq2]
+    exact ⟨q', rfl, hq', hlive, hrank⟩
+
+/-! ## `seq_delete` -/
+
+theorem valsOf_append (nodes : Array SeqNode) (a b : List UInt32) :
+    valsOf nodes (a ++ b) = valsOf nodes a ++ valsOf nodes b := by
+  unfold valsOf
+  rw [List.filter_append, List.map_append]
+
+theorem value_map (nodes : Array SeqNode) (id : UInt64) (k : Nat) :
+    ((nodes.map (markId id)).getD k default).value = (nodes.getD k default).value := by
+  by_cases hk : k < nodes.size
+  · rw [getD_map nodes _ k hk]
+    unfold markId
+    by_cases hc : (nodes.getD k default).id_ = id
+    · rw [if_pos hc]; rfl
+    · rw [if_neg hc]
+  · rw [getD_ge _ k default (by rw [Array.size_map]; omega), getD_ge nodes k default (by omega)]
+
+theorem valsOf_map (nodes : Array SeqNode) (id : UInt64) (ws : List UInt32) :
+    valsOf (nodes.map (markId id)) ws = valsOf nodes ws := by
+  unfold valsOf
+  apply List.map_congr_left
+  intro w _
+  exact value_map nodes id w.toNat
+
+/-- The values read through a buried index: those read before, without
+the element of the buried slot. -/
+theorem buried_vals (nodes : Array SeqNode) (index : Array UInt32) (q : Nat) (hq : q < cap index)
+    (hlive : slotGone (slotWord index q) = false) :
+    ∀ m, m ≤ cap index → valsOf nodes (slotWords (buried index q) m) =
+      if q < m then (valsOf nodes (slotWords index m)).eraseIdx (liveUpTo index q)
+      else valsOf nodes (slotWords index m) := by
+  intro m
+  induction m with
+  | zero => intro _; rfl
+  | succ m ih =>
+    intro hm
+    have ih' := ih (by omega)
+    rw [slotWords_succ, slotWords_succ, valsOf_append, valsOf_append, ih',
+      buried_slotWord index q hq m (by omega)]
+    by_cases hmq : m = q
+    · subst hmq
+      rw [if_neg (Nat.lt_irrefl _), if_pos rfl, if_pos (Nat.lt_succ_self _),
+        valsOf_cons_gone _ _ _ (slotGone_gone _), valsOf_cons_live _ _ _ (by rw [hlive]; decide)]
+      show _ ++ [] = (_ ++ [_]).eraseIdx _
+      rw [List.append_nil, List.eraseIdx_append_of_length_le (by rw [valsOf_length]; exact Nat.le_refl _),
+        valsOf_length, Nat.sub_self]
+      show _ = _ ++ []
+      rw [List.append_nil]
+    · rw [if_neg hmq]
+      by_cases hlt : q < m
+      · rw [if_pos hlt, if_pos (show q < m + 1 by omega)]
+        rw [List.eraseIdx_append_of_lt_length]
+        rw [valsOf_length]
+        have h1 := liveUpTo_succ_live index q hlive
+        have h2 := liveUpTo_le index (q + 1) m (by omega)
+        omega
+      · rw [if_neg hlt, if_neg (show ¬ q < m + 1 by omega)]
+
+/-- The `Locatable` facts of an index that satisfies `Indexed`. -/
+theorem Indexed.locatable {nodes : Array SeqNode} {index : Array UInt32} (h : Indexed nodes index)
+    (hi : index.size < 2 ^ 32) (count : UInt32) (hcount : count.toNat = nodes.size) :
+    Locatable index (capWord index) count := by
+  refine ⟨hi, capWord_toNat index hi h.head, by rw [hcount]; exact h.fits, ?_, ?_⟩
+  · intro b hb
+    rw [hcount] at hb ⊢
+    exact h.blocks b hb
+  · rw [hcount, h.visible, liveUpTo_doc nodes index h.toIndexReads]
+
+/-- **`seq_delete` deletes the visible element at `position`**: on a valid
+live prefix with an index that satisfies `Indexed`, for a position below
+the length of the document, it returns the id of a held node, the live
+nodes afterwards are the old ones with that node marked deleted, they are
+valid, the index satisfies `Indexed` for them, and the document is the old
+one with the element at `position` erased. -/
+theorem seq_delete_spec (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32)
+    (vv : Array UInt64) (position : UInt32) (hn : nodes.size < 2 ^ 32) (hi : index.size < 2 ^ 32)
+    (hc : count.toNat ≤ nodes.size) (hcap : nodes.size ≤ cap index)
+    (hv : SeqValid (live nodes count) vv) (hx : Indexed (live nodes count) index)
+    (hp : position.toNat < (doc (live nodes count)).length) (fuel : Nat)
+    (hf : count.toNat + 1 < fuel) :
+    ∃ id nodes' index', seq_delete nodes count index position fuel = some (.Ok id, nodes', index') ∧
+      nodes'.size = nodes.size ∧ index'.size = index.size ∧ Holds (live nodes count) id ∧
+      live nodes' count = (live nodes count).map (markId id) ∧
+      SeqValid (live nodes' count) vv ∧ Indexed (live nodes' count) index' ∧
+      doc (live nodes' count) = (doc (live nodes count)).eraseIdx position.toNat := by
+  have hL := live_size nodes count hc
+  have hs := hv.sorted
+  have hidL : ∀ p, p < count.toNat → idAt (live nodes count) p = idAt nodes p := by
+    intro p hp
+    show ((live nodes count).getD p default).id_ = _
+    rw [getD_live _ _ hc p hp]
+  have hcount : (index.getD 0 0).toNat = count.toNat := by rw [hx.count, hL]
+  have hloc := hx.locatable hi count hL.symm
+  have hdoc := liveUpTo_doc _ index hx.toIndexReads
+  rw [hL] at hdoc
+  obtain ⟨q, hlocate, hq, hgone, hrank⟩ := seq_locate_spec index (capWord index) count position hloc
+    (by rw [hdoc]; exact hp) fuel hf
+  have hqc : q.toNat < cap index := by have := hx.fits; omega
+  obtain ⟨ha, _, hdel⟩ := hx.slot q.toNat (by rw [hL]; exact hq)
+  rw [hL] at ha
+  have hat : (index.getD (SEQ_HEAD + capWord index - 1 - q).toNat 0 &&& SEQ_SLOT).toNat =
+      slotAt (slotWord index q.toNat) := by rw [hloc.word q hq]; rfl
+  unfold seq_delete
+  rw [seq_index_fits_eq nodes count index hn hi]
+  simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_some]
+  rw [decide_eq_true ⟨hx.head, hc, hcap, hcount⟩]
+  have hpos : ¬ (position ≥ index.getD 1 0) := by
+    show ¬ (index.getD 1 0 ≤ position)
+    rw [UInt32.le_iff_toNat_le, hx.visible]; omega
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, hpos, decide_false, seq_capacity_eq,
+    Option.bind_some, hlocate, seq_o, Option.pure_def,
+    seq_bury_eq index hi (capWord index) q (capWord_toNat index hi hx.head) hqc, hat]
+  generalize hae : slotAt (slotWord index q.toNat) = a at ha hdel
+  have hlive' : live (nodes.setIfInBounds a (mark (nodes.getD a default))) count =
+      (live nodes count).map (markId (idAt nodes a)) := by
+    rw [live_set nodes count hc _ ha, ← getD_live nodes count hc _ ha,
+      set_mark_eq_map _ hs _ (by rw [hL]; exact ha), hidL _ ha]
+  have hind := bury_indexed (live nodes count) index hx hs q.toNat (by rw [hL]; exact hq) hgone
+  rw [hae, hidL _ ha] at hind
+  have hid : ((nodes.setIfInBounds a (mark (nodes.getD a default))).getD a default).id_ =
+      idAt nodes a := by
+    rw [getD_set, if_pos ⟨rfl, by omega⟩]; rfl
+  refine ⟨idAt nodes a, nodes.setIfInBounds a (mark (nodes.getD a default)), buried index q.toNat,
+    ?_, Array.size_setIfInBounds .., buried_size .., ⟨a, by rw [hL]; exact ha, hidL a ha⟩, hlive',
+    by rw [hlive']; exact valid_markId _ vv hv _, by rw [hlive']; exact hind, ?_⟩
+  · show some (Result_u64_Error.Ok
+        ((nodes.setIfInBounds a (mark (nodes.getD a default))).getD a default).id_, _, _) = _
+    rw [hid]
+    rfl
+  · rw [hlive', ← valsOf_slotWords _ _ hind.toIndexReads, Array.size_map, hL, valsOf_map,
+      buried_vals _ index q.toNat hqc hgone count.toNat (by have := hx.fits; omega), if_pos hq,
+      hrank, ← hL, valsOf_slotWords _ _ hx.toIndexReads]
+
+/-- **`seq_delete` refuses a position at or past the end** with `Invalid`
+and changes nothing. -/
+theorem seq_delete_invalid (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32)
+    (position : UInt32) (hn : nodes.size < 2 ^ 32) (hi : index.size < 2 ^ 32)
+    (hc : count.toNat ≤ nodes.size) (hcap : nodes.size ≤ cap index)
+    (hx : IndexReads (live nodes count) index)
+    (hp : (doc (live nodes count)).length ≤ position.toNat) (fuel : Nat) :
+    seq_delete nodes count index position fuel = some (.Err .Invalid, nodes, index) := by
+  have hcount : (index.getD 0 0).toNat = count.toNat := by rw [hx.count, live_size nodes count hc]
+  unfold seq_delete
+  rw [seq_index_fits_eq nodes count index hn hi]
+  simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_some]
+  rw [decide_eq_true ⟨hx.head, hc, hcap, hcount⟩]
+  have hpos : position ≥ index.getD 1 0 := by
+    show index.getD 1 0 ≤ position
+    rw [UInt32.le_iff_toNat_le, hx.visible]; exact hp
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, hpos, decide_true, Option.bind_some]
+
+/-- **The id `seq_delete` returns is the delta of the delete**: applied
+with `seq_apply_delete` at a replica that holds the same live nodes, it
+leaves the live nodes `seq_delete` left, hence the same document. -/
+theorem seq_delete_delta (nodes nodes₂ : Array SeqNode) (count : UInt32) (index index₂ : Array UInt32)
+    (vv : Array UInt64) (position : UInt32) (hn : nodes.size < 2 ^ 32) (hi : index.size < 2 ^ 32)
+    (hc : count.toNat ≤ nodes.size) (hcap : nodes.size ≤ cap index) (hn₂ : nodes₂.size < 2 ^ 32)
+    (hi₂ : index₂.size < 2 ^ 32) (hc₂ : count.toNat ≤ nodes₂.size) (hcap₂ : nodes₂.size ≤ cap index₂)
+    (hsame : live nodes count = live nodes₂ count) (hv : SeqValid (live nodes count) vv)
+    (hx : Indexed (live nodes count) index) (hx₂ : Indexed (live nodes₂ count) index₂)
+    (hp : position.toNat < (doc (live nodes count)).length) (fuel : Nat)
+    (hf : count.toNat + 1 < fuel) :
+    ∃ id n x n' x', seq_delete nodes count index position fuel = some (.Ok id, n, x) ∧
+      seq_apply_delete nodes₂ count index₂ id fuel = some (.Ok true, n', x') ∧
+      live n count = live n' count ∧ Indexed (live n count) x ∧ Indexed (live n' count) x' := by
+  obtain ⟨id, n, x, h1, _, _, hheld, hl1, _, hx1, hd1⟩ :=
+    seq_delete_spec nodes count index vv position hn hi hc hcap hv hx hp fuel hf
+  obtain ⟨r, n', x', h2, _, _, hl2, hx2', _, hres⟩ :=
+    seq_apply_delete_spec nodes₂ count index₂ id hn₂ hi₂ hc₂ hcap₂ (by rw [← hsame]; exact hv.sorted)
+      hx₂ fuel (by omega)
+  obtain ⟨a, ha, hida, hwas, hnot⟩ := hres (by rw [← hsame]; exact hheld)
+  have hvis : isDeleted (nodes₂.getD a default) = false := by
+    -- the document lost an element, so the node was visible
+    apply Classical.byContradiction
+    intro hx'
+    have hdel : isDeleted (nodes₂.getD a default) = true := by
+      cases h : isDeleted (nodes₂.getD a default)
+      · exact absurd h hx'
+      · rfl
+    have hunch : (live nodes count).map (markId id) = live nodes count := by
+      rw [hsame]
+      apply map_markId_same
+      intro p hp' hpid
+      rw [live_size _ _ hc₂] at hp'
+      have hpa : p = a := by
+        apply (show IdSorted (live nodes₂ count) by rw [← hsame]; exact hv.sorted).inj p a
+          (by rw [live_size _ _ hc₂]; exact hp') (by rw [live_size _ _ hc₂]; exact ha)
+        rw [hpid]
+        show _ = ((live nodes₂ count).getD a default).id_
+        rw [getD_live _ _ hc₂ a ha]; exact hida.symm
+      rw [getD_live _ _ hc₂ p hp', hpa]; exact hdel
+    rw [hl1, hunch] at hd1
+    have := congrArg List.length hd1
+    rw [List.length_eraseIdx, if_pos hp] at this
+    omega
+  obtain ⟨hr, _, _⟩ := hnot hvis
+  rw [hr] at h2
+  exact ⟨id, n, x, n', x', h1, h2, by rw [hl1, hl2, hsame], hx1, hx2'⟩
+
+/-- **A stale index makes `seq_delete` return a delta for an element the
+document does not have** (kernel-checked; the state of
+`seq_read_stale_index`). The one node is already deleted and the document
+is empty; with the index built before the deletion arrived, `seq_delete`
+at position 0 answers `Ok` with that node's id. -/
+theorem seq_delete_stale_index :
+    doc #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] = [] ∧
+    (seq_delete #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] 1
+        #[1, 1, 0, 1, 0, 1] 0 8).map (·.1) = some (.Ok 1) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 end Oak.Stdlib.Crdt.SeqRefinement

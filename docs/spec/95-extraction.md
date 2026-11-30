@@ -1197,13 +1197,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   instance in which the header test of the reads passes on a stale index.
   `seq_apply_delete_spec`, `seq_apply_delete_doc` — a remote delete
   keeps `SeqValid` and the mutators' index invariant `Indexed` and
-  removes exactly its element from `doc`; `applyDeletes_converges` —
+  removes exactly its element from `doc`; `seq_locate_spec`,
+  `seq_delete_spec` — a local delete erases the element at its position
+  and returns its delta (`seq_delete_delta`); `applyDeletes_converges` —
   deletes converge.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`,
-  `seq_delete`, inserts and merge.
+  inserts and merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
