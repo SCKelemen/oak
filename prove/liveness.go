@@ -472,10 +472,13 @@ func (g *liveGraph) add(state, data object.Object) int {
 func (g *liveGraph) evaluate(env *object.Environment, predicate string) ([]bool, string) {
 	element := func() string { return "the predicate " + predicate }
 	var out []bool
+	// The graph's record has counted nothing while the graph was built,
+	// but an earlier predicate may have observed: this one starts here.
+	before := g.nans.Observed()
 	reason := tracked(g.nans, element, func() string {
 		var reason string
-		out, reason = g.evaluateTracked(env, predicate)
-		if reason == "" && g.nans.Observed() != 0 {
+		out, reason = g.evaluateTracked(env, predicate, before)
+		if reason == "" && g.nans.Observed() != before {
 			return observedIn(element(), g.nans.TakeGlobal())
 		}
 		return reason
@@ -486,7 +489,7 @@ func (g *liveGraph) evaluate(env *object.Environment, predicate string) ([]bool,
 	return out, ""
 }
 
-func (g *liveGraph) evaluateTracked(env *object.Environment, predicate string) ([]bool, string) {
+func (g *liveGraph) evaluateTracked(env *object.Environment, predicate string, before uint64) ([]bool, string) {
 	fn, found := env.Get(predicate)
 	if !found {
 		return nil, fmt.Sprintf("the projection %s is not loaded", predicate)
@@ -510,7 +513,7 @@ func (g *liveGraph) evaluateTracked(env *object.Environment, predicate string) (
 			args1[0] = st.state
 			res = evaluator.ApplyNoCopyTrackingNaNs(fn, args1, g.nans)
 		}
-		if g.nans.Observed() != 0 {
+		if g.nans.Observed() != before {
 			// The predicate's value here is the interpreter's choice.
 			return nil, ""
 		}
