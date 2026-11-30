@@ -413,7 +413,7 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 	if !isOp || op != "store" {
 		return false, "", false
 	}
-	if lo.quantifierTrap != nil || lo.conditionalOperand {
+	if lo.quantifierTraps != nil || lo.conditionalOperand {
 		return true, "a memory store under a quantifier or short-circuit guard", false
 	}
 	if len(call.Arguments) != 3 {

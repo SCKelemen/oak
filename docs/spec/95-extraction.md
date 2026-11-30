@@ -1347,9 +1347,9 @@ most; the kernel-decided facts use no axioms.
   count, `rb_erase` of an element returns, with fuel above the height, a
   result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
   search order and the count invariant to hypothesis and conclusion and
-  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
-  that the count equations modulo `2 ^ 32` are kept when the total weight
-  does not fit in 32 bits.
+  takes fuel above `2 * log2 (n + 1)`. Not proved here: `rb_try_erase`
+  (see `good_try_erase` below), and that the count equations modulo
+  `2 ^ 32` are kept when the total weight does not fit in 32 bits.
 - `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
   is `Valid` (everything `tree_validate` checks), `RedBlack` and the
   count invariant without overflow. `good_init`, `good_insert_equal`,
@@ -1364,10 +1364,37 @@ most; the kernel-decided facts use no axioms.
   `Reach h ns` is the set of hook arrays reached from `tree_init` by such
   steps; `reach_valid`: a reached array spells a tree that is `Valid` and
   `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
-  `rb_validate` returns true on it and leaves it unchanged. Not steps of
-  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
-  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
-  step that takes the total weight to `2 ^ 32` or more.
+  `rb_validate` returns true on it and leaves it unchanged. The
+  positional inserts are steps too: `good_insert_after` (a finger that is
+  `NIL` or an element), `good_link_after` and `good_link_before` (a
+  position that is `NIL` or an element, and a hook whose key agrees with
+  the position, `KeyFits`: not less than the key of the element directly
+  before, not greater than the key of the element directly after). The
+  key condition is needed and the package does not check it:
+  `link_after_unfit_rejected` and `link_before_unfit_rejected` evaluate
+  in the kernel a positional link of a hook with key 3 after an element
+  with key 5, and `rb_validate` returns false on the result.
+  `tree_set_weight` is a step in two forms: `good_set_weight` (an element
+  and a weight that keeps the total below `2 ^ 32`) and
+  `good_set_weight_unlinked` (a hook in range that is not the header and
+  whose parent link is itself, any weight: only that hook's weight and
+  count change; `elem_parent_ne` shows such a hook is not an element).
+  `set_weight_header_rejected`: on the header after `tree_init` it sets
+  the header's count and `rb_validate` returns false. The safe-mode
+  forms are steps for every hook index (the inserts given only that the
+  total weight stays below `2 ^ 32` when the hook is inserted, the erase
+  given that the hook is not linked outside the tree):
+  `rb_try_insert_equal_ok`, `rb_try_insert_unique_ok` and
+  `rb_try_erase_ok` (on an argument that passes the check the safe-mode
+  form is the normal-mode form), `good_try_insert_equal`,
+  `good_try_insert_unique` and `good_try_erase` (on a `Good` tree: an
+  error and the unchanged array, or the normal-mode operation and a
+  `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
+  of a tree under another header of the same hook array passes the check
+  and does not return within fuel 66 (kernel evaluation). Not steps of
+  `Reach`: the bulk operations, `tree_set_weight` and `rb_try_erase` on a
+  hook linked under another header, and any step that takes the total
+  weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

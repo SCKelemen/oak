@@ -255,6 +255,9 @@ pub tree_total_weight: (nodes: [*]TreeNode, h: u32): u32 = nodes[nodes[h].left].
 
 // tree_set_weight changes the weight of hook i and, when it is linked,
 // the count of every ancestor. O(log n) linked, O(1) unlinked.
+// Preconditions, not checked: i is not the header h (that would set the
+// header's count, which every operation relies on being 0), and i is an
+// element of tree h or unlinked, not an element under another header.
 pub tree_set_weight: (nodes: [*]TreeNode, h: u32, i: u32, weight: u32): () {
   old: u32 = nodes[i].weight
   nodes[i].weight = weight
@@ -302,6 +305,10 @@ pub tree_rank: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
 // rb_link_after inserts hook i directly after element `finger` in order
 // (NIL: at the front), comparing no keys. O(log n). Preconditions: finger
 // is an element of tree h or NIL; i is initialized and unlinked.
+// The key of i is not compared. In a tree that also uses the key-ordered
+// operations or rb_validate, the caller guarantees the key of i is not less
+// than the key of the element before it and not greater than the key of
+// the element after it; rb_link_before likewise.
 pub rb_link_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32): () {
   tree_attach_after(nodes, h, finger, i, u32(1))
   rb_insert_fixup(nodes, h, i)
