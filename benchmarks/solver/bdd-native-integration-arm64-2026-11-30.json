@@ -1427,6 +1427,220 @@
     "mixed": "10 emitted Oak ARM64 workers, bdd_apply and mk hosted",
     "direct": "12 emitted Oak ARM64 workers including bdd_apply and mk"
   },
+  "merge_parent_comparison": {
+    "comparison": "Source change alone from the first parent to the merge of PR 1161. Both sides include the aggregate-copy optimization and the intervening constant lowering/projection changes. Identical compiler for all four builds.",
+    "source_revisions": {
+      "before": "9b1187e99e9a6fcb5aa5206f72beb4897e70548d",
+      "after": "38cfc73238a370216eca3a4bc7c42f01eec2f3f7"
+    },
+    "compiler": "38cfc73238a370216eca3a4bc7c42f01eec2f3f7",
+    "compiler_sha256": "7baf78059222ac71bb1dd659072b8fccbf8de8a688c77438b82726da3b3d243f",
+    "staged_manifest_digest": {
+      "before": "d648b4c9d13dad629bf77492fcb4a412c8f6e1814ccfa6e68a3836415fe719a2",
+      "after": "2967756d8ce53a8bf7f6079fb281e6c5ac055ebb4b5cffbb24861330f1a16c7e"
+    },
+    "build": "Stage all checked solver source and .oakasm files; overlay hosted/main.oak and oak.mod as above. Oak build with OAKCACHE=off GOMAXPROCS=2. Native selection in the per-binary records. Same compiler compiled from the merge revision on both sides.",
+    "method": "16 pairs per law and placement, equal counts of each execution order, one warm-up per law and executable. CPU is child user+system time from getrusage around Darwin /usr/bin/time -l, including its wrapper. Elapsed includes launch/output. Retired instructions and cycles from Darwin time -l for the solver. All stdout matched oak prove --solver self --cross go on the merged compiler. The original captured CNF request and LRAT replay also matched, including exact proof bytes.",
+    "binary": {
+      "merged-before-host": {
+        "sha256": "bbb1194349609874d35e6738cade7f2857bec7e61d7c4902af0b6fba05f7bb0b",
+        "emitted_native_workers": []
+      },
+      "merged-after-host": {
+        "sha256": "cd7319cb5223bdbf5deade398a15310b35a34d272776eb5d87676d5815080a0d",
+        "emitted_native_workers": []
+      },
+      "merged-before-direct": {
+        "sha256": "bb08d50ded7872ddafc2cea51ca81dd0679b9d7834cf4447a11663e47ddcc9f6",
+        "emitted_native_workers": ["mk", "bdd_apply", "sat_watch", "sat_propagate", "sat_heap_up", "sat_heap_down", "sat_mark_clause", "sat_analyze_from", "sat_subsume", "sat_record_word", "sat_record_words", "sat_record_learnt"]
+      },
+      "merged-after-direct": {
+        "sha256": "dfa9caff089f7528cd66dc37d10e92a8eb479d19df875c3c4bcf2e8484ee061e",
+        "emitted_native_workers": ["mk", "bdd_apply", "sat_watch", "sat_propagate", "sat_heap_up", "sat_heap_down", "sat_mark_clause", "sat_analyze_from", "sat_subsume", "sat_record_word", "sat_record_words", "sat_record_learnt"]
+      }
+    },
+    "control": {
+      "public": {
+        "is_subtype_complete": {
+          "additions": 6037,
+          "deletions": 6736,
+          "exact_formula_match": true,
+          "formula": {
+            "bytes": 92768,
+            "clauses": 6690,
+            "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+            "vars": 2139
+          },
+          "public_step_count": 12773,
+          "record": {
+            "bytes": 614372,
+            "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+          },
+          "truncation_rejected": true
+        },
+        "is_subtype_sound": {
+          "additions": 7004,
+          "deletions": 6709,
+          "exact_formula_match": true,
+          "formula": {
+            "bytes": 91008,
+            "clauses": 6558,
+            "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+            "vars": 2103
+          },
+          "public_step_count": 13713,
+          "record": {
+            "bytes": 764396,
+            "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+          },
+          "truncation_rejected": true
+        }
+      },
+      "truth_table_sha256": "3410c2a1b603ee6a1c48d3f9d243795dabc0ff29339fd6bf23b22b85422ef5bd"
+    },
+    "metric_order": ["CPU us", "elapsed us", "instructions retired", "cycles elapsed"],
+    "sample_columns": ["order (0 baseline first, 1 candidate first)", "before vector", "after vector"],
+    "results": {
+      "host": {
+        "seed": 811514,
+        "laws": {
+          "is_subtype_complete": {
+            "median_before": [1168206.5, 2428172.0, 6951000583.5, 3663151704.5],
+            "median_after": [1133154.5, 2338400.0, 6756693013.5, 3541516668.5],
+            "median_paired_percent": [-3.3084, -2.7745, -2.8241, -4.589],
+            "lower_pairs": [16, 13, 16, 15],
+            "cpu_sign_interval_percent_97_87": [-3.8624, -2.7158],
+            "pairs": [
+              [0, [1174374, 2832982, 6952449955, 3570729133], [1163738, 2993617, 6755080869, 3595972982]],
+              [1, [1181208, 2467611, 6965497048, 3724857801], [1146346, 2467589, 6774815514, 3535202969]],
+              [1, [1164840, 2310241, 6928515114, 3662970573], [1114307, 2217331, 6730675873, 3447282082]],
+              [0, [1159082, 2305930, 6930617140, 3654320326], [1119698, 2298192, 6743956853, 3497555056]],
+              [1, [1162752, 2486286, 6927363239, 3663332836], [1124116, 2919361, 6733256675, 3504425529]],
+              [0, [1167574, 2292986, 6931355859, 3750646988], [1128983, 2156379, 6729401908, 3561003933]],
+              [1, [1161139, 2236582, 6930901446, 3640575274], [1122964, 2210888, 6730771189, 3602038105]],
+              [1, [1167097, 2210651, 6948166531, 3654377693], [1122019, 2152581, 6726099995, 3463397082]],
+              [1, [1158408, 2338255, 6936444112, 3643240655], [1120046, 2055848, 6742538493, 3544067446]],
+              [0, [1212104, 3132885, 6981090431, 3911101216], [1173630, 2556134, 6778085714, 3720886891]],
+              [0, [1164795, 2366716, 6950568226, 3714882611], [1147708, 2884366, 6758305158, 3511399125]],
+              [1, [1172594, 2495570, 6957007075, 3651474398], [1132554, 2349470, 6761560739, 3538965891]],
+              [0, [1188794, 2493149, 6967497088, 3750437015], [1133755, 2320348, 6761156333, 3502054721]],
+              [1, [1168839, 2479109, 6951432941, 3637545030], [1141123, 2406667, 6762749174, 3556812711]],
+              [0, [1203580, 2767770, 6957895365, 3817103831], [1154217, 2635038, 6777904428, 3632349904]],
+              [0, [1181015, 2388733, 6971899126, 3699188520], [1148941, 2327330, 6765805648, 3584442890]]
+            ]
+          },
+          "is_subtype_sound": {
+            "median_before": [580569.5, 1122296.5, 3586921649.5, 1819521662.5],
+            "median_after": [557725.0, 1074230.0, 3457235171.0, 1708778892.0],
+            "median_paired_percent": [-4.6554, -6.3411, -3.7134, -5.3137],
+            "lower_pairs": [16, 15, 16, 16],
+            "cpu_sign_interval_percent_97_87": [-6.0958, -2.7594],
+            "pairs": [
+              [0, [589501, 1322984, 3587268926, 1837916535], [545705, 1081411, 3454627052, 1708404984]],
+              [0, [577447, 1161895, 3582887172, 1791033428], [561322, 1102381, 3457272487, 1721639065]],
+              [1, [581231, 1090988, 3586182644, 1833748788], [562844, 1145308, 3457197855, 1748985239]],
+              [0, [572511, 1085899, 3586574373, 1766726622], [560060, 1026015, 3450111337, 1740153589]],
+              [1, [596244, 1175203, 3593286740, 1887888298], [552584, 1026590, 3450719350, 1709152800]],
+              [1, [570968, 994122, 3584526238, 1790442496], [537811, 918887, 3451089302, 1610261709]],
+              [1, [559005, 958172, 3585494868, 1674437438], [549801, 955059, 3450871868, 1655651677]],
+              [0, [566507, 968934, 3582542403, 1718077296], [549181, 928123, 3449907107, 1670010483]],
+              [1, [574808, 990965, 3585912676, 1768470835], [546807, 919937, 3452372001, 1684082626]],
+              [0, [609599, 1657448, 3610336131, 1832606465], [572439, 1446356, 3471485682, 1734269047]],
+              [1, [594513, 1226932, 3612770462, 1909692397], [550575, 1038138, 3459874999, 1674062237]],
+              [1, [576503, 1110391, 3587652777, 1824041990], [560595, 1105624, 3465025742, 1715227902]],
+              [0, [579908, 1118311, 3593790272, 1804162792], [565445, 1109584, 3483128074, 1712560345]],
+              [0, [590748, 1234227, 3598451586, 1837811046], [557502, 1131085, 3464759019, 1688863879]],
+              [1, [590916, 1126282, 3586547886, 1839532461], [557948, 1067049, 3465241247, 1676056960]],
+              [0, [592008, 1196062, 3602273326, 1815001335], [565726, 1104684, 3468573234, 1719508255]]
+            ]
+          }
+        }
+      },
+      "direct": {
+        "seed": 811515,
+        "laws": {
+          "is_subtype_complete": {
+            "median_before": [1217476.5, 1306976.0, 8700636618.5, 4519838046.0],
+            "median_after": [1152250.5, 1207593.0, 8136004694.0, 4176296392.0],
+            "median_paired_percent": [-5.4099, -5.2299, -6.4396, -6.6937],
+            "lower_pairs": [15, 13, 16, 16],
+            "cpu_sign_interval_percent_97_87": [-7.4302, -4.2773],
+            "pairs": [
+              [0, [1260579, 1334259, 8705199793, 4516347964], [1190851, 1272394, 8147321093, 4279426485]],
+              [0, [1304491, 1473437, 8694556695, 4741570417], [1245590, 1537727, 8145142009, 4419981383]],
+              [1, [1306886, 1467879, 8704463248, 4783191266], [1203051, 1322912, 8154873592, 4262464147]],
+              [1, [1260532, 1346403, 8697005249, 4523328128], [1196400, 1300721, 8160698911, 4248037516]],
+              [1, [1299806, 1401858, 8700960914, 4718001370], [1176602, 1241398, 8137330252, 4250220844]],
+              [1, [1208788, 1354328, 8714973329, 4219542385], [1169728, 1213710, 8129239195, 4178258197]],
+              [0, [1271746, 1560035, 8706848406, 4619656826], [1198798, 1663816, 8140660263, 3973901882]],
+              [0, [1316377, 1498357, 8709718923, 4584638315], [1149922, 1229459, 8134017750, 4082703578]],
+              [1, [1219048, 1272001, 8720254067, 4488375283], [1154579, 1201476, 8148568979, 4211956187]],
+              [0, [1210247, 1279693, 8703740589, 4538923333], [1140097, 1181494, 8141062256, 4112158767]],
+              [0, [1215905, 1265797, 8700312323, 4523766705], [1139960, 1195964, 8134679136, 4174334587]],
+              [0, [1191381, 1236394, 8692785212, 4296007781], [1102859, 1124346, 8133741218, 4167128665]],
+              [1, [1096928, 1127059, 8646049612, 4285232094], [1108106, 1154639, 8100293756, 4232970794]],
+              [1, [1058812, 1079969, 8647702147, 4202995856], [1013523, 1043907, 8090099956, 3925381528]],
+              [0, [1044991, 1066355, 8644977095, 4143267407], [1038378, 1061187, 8092239961, 4121438913]],
+              [1, [1060945, 1083214, 8645904264, 4279762844], [1009709, 1029671, 8090105646, 3971329709]]
+            ]
+          },
+          "is_subtype_sound": {
+            "median_before": [638044.0, 667943.0, 4700617346.0, 2277003603.0],
+            "median_after": [593322.5, 625374.0, 4335995576.5, 2119871451.0],
+            "median_paired_percent": [-5.6783, -5.1868, -7.8666, -5.4759],
+            "lower_pairs": [16, 16, 16, 16],
+            "cpu_sign_interval_percent_97_87": [-7.5543, -3.4629],
+            "pairs": [
+              [1, [653359, 686472, 4701804461, 2345533029], [618115, 655339, 4336005681, 2236279740]],
+              [1, [643105, 696174, 4703036595, 2307406930], [620835, 685322, 4345348582, 2215509544]],
+              [0, [643115, 694759, 4698947800, 2279615990], [629262, 688262, 4347173948, 2213010703]],
+              [1, [651405, 725051, 4714929390, 2305260591], [612566, 662080, 4345035475, 2160760992]],
+              [0, [640627, 677097, 4698062232, 2285370051], [584749, 624496, 4325530518, 2069772965]],
+              [0, [635461, 667575, 4713791114, 2271344938], [601432, 641377, 4347715790, 2117950383]],
+              [1, [647282, 711328, 4710962587, 2317224281], [601084, 626252, 4335985472, 2121792519]],
+              [1, [652754, 688818, 4715508407, 2324212017], [601949, 648602, 4336265372, 2146512794]],
+              [0, [645616, 668311, 4700445165, 2377722214], [616340, 653398, 4345024148, 2297055710]],
+              [1, [610064, 636474, 4700789527, 2154911250], [585561, 612938, 4339939981, 2095174754]],
+              [1, [627989, 659528, 4701736823, 2274391216], [580549, 617368, 4330857931, 2105794402]],
+              [1, [567436, 594325, 4673271859, 2181036270], [553542, 571498, 4321722518, 2169006165]],
+              [0, [573236, 598339, 4672989226, 2149778301], [535439, 546633, 4303612916, 2044078931]],
+              [0, [558874, 577901, 4673011930, 2155182774], [519537, 537907, 4303325150, 1992753416]],
+              [0, [533099, 545544, 4673539313, 2093145093], [517167, 534339, 4303696294, 2035624860]],
+              [0, [557771, 571216, 4673192015, 2180610173], [514245, 530483, 4304129595, 2049011481]]
+            ]
+          }
+        }
+      }
+    },
+    "additional_spec_corpus": {
+      "source": "66e271eb14dc14a5235fc391bc962054c197d9b9 with the merged bdd.oak and compiler change",
+      "method": "The 12-native-worker executable ran all top-level spec/oak files, including the Lean projection file, with production compiled witnesses on the regular files. Source-to-verdict output and emitted Lean matched the independently Go-cross-checked hosted solver including verdict and witness annotations (same output path on both sides). The filenames are accompanied by output and Lean SHA-256 digests.",
+      "columns": ["source", "stdout SHA-256 (includes temporary output path)", "Lean SHA-256"],
+      "files": [
+        ["adts.oak", "f3e348f7f080347210469d6a823d2a41e51e0bcc95620d5555a586dd4d32ae89", "3d10f0a071fb9f4b0b98db83c69973e573608b640c82a17365a2a15994b80c6e"],
+        ["aggregate_equality.oak", "b4411970d29b582e6919f11b2a6e94bc32eafa48b9d7589dc693ec8cc30571a5", "25c9343f7b2c066373687374175efdb46e0a746969d66b569745b9c08886e515"],
+        ["arithmetic.oak", "c11a8e8120cc0d42b9f5ea56ba6bde68b45a03626dffce347d10550f5077bf08", "8996af270c7a56c3ddeffac7e85cbafb9fec4a44210b79457a9772b9f746bf01"],
+        ["discharge.oak", "8167793b5931f6b78ca8303dc1d56f85b80eb37e14e5937b5a2177896e317271", "72935454c90a121dfbd443bb440e8ccc1739a67bca45fefdca296f10de6a1085"],
+        ["effects.oak", "eee222e65f92ad8ab69ed3bf6f07ea71c1257aaaba666bab4d75ae9377276391", "973df1ab8c62c555666b6c0812ca96617e93af5a27955f551f95a5282fb51be3"],
+        ["extents.oak", "243cc7932ec28ecccc9dbbf0a245a16ea2063748c9f468b46b17dfdd3e20d2fc", "44feced3713eef3dc3c6296197183983cd0bf8c05b23b95c89bbb544a899af47"],
+        ["extents_lean.oak", "be74cc87566a5efdcaecf7ef94c47276f7057117fa801101fd96bb8e1362fd29", "70065933807dd4ccc6012d50e8ca8071768f724d21ce0b01069dfd048cc124f3"],
+        ["floats.oak", "f6cfa887c9e05221a6a86fc997d3aedcf2da8a9d22bc653f0a3533981c3e734a", "92e691c2c50b98c6d8e2c00d0fba456fe9d0e110733938eec387d393edc63b2e"],
+        ["generalization.oak", "0a33f80e21e1e2771df7fe45ac116e6e0d7124a37042cefa7c289bec34101aee", "2f902c41c3422a364701a3ee77611228f3f47395743748dc9197efaf3040a961"],
+        ["intrinsics.oak", "1d56373b911c14040c614a64e595a31a10f24c2523eeeb28592ecdd850f630fb", "f1b241ad8a654cfe9688494f5b32d740343eb57c2875f99e67a20ee675db547f"],
+        ["lattice.oak", "73f6b27fe80d0aa583e09070f2dc7229359d5fa8e902b24cca05b4b2d69f7f68", "1fb7ffc4f89d27036923a6967b5a6b86345c23edc59f03986778e4e7a9f2e6a2"],
+        ["layout.oak", "39f4f04c9422af1612f88a425e331118e840181ac0947da64609292ea08ed112", "db81863a525af1748294c705f23ed735eb5991ff5ebb1bc93b0121d320599fb8"],
+        ["loops.oak", "9dc9846b0486f98d71993704df0fd3982399aed393062f5e239bd0f43b77bcdd", "360e41f219c259f13992c70e1fbf5828c24148ad57e300b761ce5fd0bf29bbc2"],
+        ["machines.oak", "8a34a41a7a8515cee4a40e3b18abb8525697261f4cd8c440321dfe62f9d3800e", "ab1f58340953c98c7b199f4a741223ce3ac846aebb9bc1d7591285a2d1fbed67"],
+        ["mono.oak", "496c5da9df44779ce5c85bd2f34b31ff1f7692742f4aa8386addc5eb1632497c", "9c12543b54c2dbff6b48c876f2fe988c60559e78a7472a75ded0dadc4cc28d00"],
+        ["patterns.oak", "b26cb24db2bf3747fbc569963cd3fd9a36b0b7e47cbfb19cc8a382090984903c", "2856f4c0780c5c36003aa0f0b7fa5826ac335690fdf904c5881a332cb16c3dc2"],
+        ["protocols.oak", "fc5921265d96587ad29f5e38341a0be7ba8eb5611cb61afeddc7d32eb40ae260", "11f12ba54b51868cb0073749fa3b5fc966d46402d6687348f251de3b8a995f0c"],
+        ["quantifiers.oak", "759149d8f307f2e9705f9ed04d75d16416d29e90dae8e8d8009ad66a9fa390f4", "b171a981f52b91ba91f4954a2f69075a20e52959b1edd3cd4c3dceb0cd6c172b"],
+        ["shapes.oak", "d6b5f3eae3c5511cd85f9b32c09c399994d6e88a7e5a2d19d5c0167768c87222", "4a522bf9a91a256ca97288a89bea9ac848dd50b18eea8d17cc5c6e5ff7ce72cf"],
+        ["sums.oak", "faf9b6ef557015311a575bf4c256b0001cba4ee8464e4e312828d2af3a58b61a", "6705dbe852bbae570a9e1ac5bdc43c0f69b3e1af304888adb6da86dfff484175"],
+        ["witnesses.oak", "55c5ce35db98c76ad7fe42936c671a270a9984aad77dc87d0d9486be985196d8", "9678588f8e84bec15dd9a7d4a7cb7f6e2218de314d68a717607acf4639e09e7c"]
+      ]
+    }
+  },
   "raw": {
     "is_subtype_complete": [
       [[1,0,3,2],[1156037,2149676,6971120731,3625518467],[1102895,2048463,6770963745,3469298956],[1416214,2687837,8801934269,4456399457],[1294321,2470025,8104160256,4021708886]],

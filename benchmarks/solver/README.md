@@ -1092,3 +1092,16 @@ With both changes present, the twelve-worker build still used 18.86% more
 CPU for completeness and 22.54% more for soundness than the ten-worker
 build. The corresponding gaps before these changes were 23.25% and 28.19%.
 [Compiler and solver identities, worker placement, confidence intervals and all samples](bdd-native-integration-arm64-2026-11-30.json).
+
+A second comparison uses the exact solver trees from the `38cfc732` merge and
+its first parent `9b1187e9`, with the merged compiler on both sides. This
+isolates the solver source change after the constant-lowering and Lean-projection
+changes landed. Across 16 balanced pairs per law, CPU fell 3.31% and 4.66%
+for completeness and soundness with the C-backed build. With twelve native
+workers CPU fell 5.41% and 5.68%, and retired instructions fell 6.44% and
+7.87%. All four binaries matched both public verdicts, produced the expected
+proof records on the serialized requests, and passed the ten Boolean
+truth-table settings. Constants, lattice laws and the Lean projection file
+also matched on the merged twelve-worker binary. The same
+[measurement file](bdd-native-integration-arm64-2026-11-30.json) includes
+the source manifests, compiler digest, actual placements and sample pairs.
