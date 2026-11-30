@@ -23,9 +23,14 @@
 // they were added and removed in, so removing everything restores the
 // initial all-zero storage.
 //
-// At most 2^q - 1 entries are stored (one slot stays empty so every scan
-// terminates); `quotient_add` returns `.Full` beyond that. Cluster lengths
-// grow sharply past 75% load (section 3.3), which is what `quotient_sized`
+// At most 2^q - 1 entries are stored; `quotient_add` returns `.Full` beyond
+// that. The fullness guard (stored count at least 2^q - 1) means at least
+// two slots are empty before an insert: the insert consumes one, and the
+// other stays empty so every scan terminates. The two count cells are
+// trusted to equal the number of entries in the slots; nothing re-counts
+// them, and on a storage where they disagree the scans need not terminate.
+//
+// Cluster lengths grow sharply past 75% load (section 3.3), which is what `quotient_sized`
 // targets. Expected false-positive rate with n entries: 1 - e^(-n / 2^(q+r)),
 // at most n / 2^(q+r), which is load / 2^r (section 3); stated and
 // measured, not proved.

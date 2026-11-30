@@ -23,15 +23,12 @@ private theorem validLast {l m stop ns} (chain : Chain l m stop ns) (prev : UInt
     rw [List.getLastD_cons]
     exact ih chain.2.2.2 n (fun _ => chain.1)
 
-private theorem admitted {l s circ ns node w slot}
+/-- A reached watch supplies the physical relocation bounds for any suffix slot. -/
+theorem admitted {l s circ ns node w slot}
     (atNode : Reached l s circ ns node w) (lo : 2 ≤ slot) (hi : slot < w.width) :
     Relocation.Admitted l s.mem (Queue.literal l s ^^^ 1) (ns.getLastD SAT_NONE) node w.start w.width slot := by
   have bounded := atNode.physical.nodeTable
-  have same : (node ^^^ 1).toNat / 2 = node.toNat / 2 := by
-    simp only [UInt32.toNat_xor, UInt32.toNat_one]
-    change (node.toNat ^^^ 1) / 2^1 = node.toNat / 2^1
-    rw [← Nat.shiftRight_eq_div_pow, Nat.shiftRight_xor_distrib]
-    simp [Nat.shiftRight_eq_div_pow]
+  have same : (node ^^^ 1).toNat / 2 = node.toNat / 2 := varIndex_negated node
   have valid := (atNode.clause.active slot hi).1
   unfold SATEnqueue.varIndex at valid
   obtain ⟨rest, _, links⟩ := atNode.member
@@ -68,7 +65,8 @@ private theorem index_bound {l s circ ns node w} (atNode : Reached l s circ ns n
   have bound := atNode.physical.nodeTable
   change node.toNat / 2 < l.clause_cap.toNat; omega
 
-private theorem cursor_addr {l s circ ns node w} (atNode : Reached l s circ ns node w) (layout : Layout l s.mem) :
+/-- The cursor written after this move is the unwrapped descriptor address. -/
+theorem cursor_addr {l s circ ns node w} (atNode : Reached l s circ ns node w) (layout : Layout l s.mem) :
     (l.remap_at + w.clause).toNat = l.remap_at.toNat + w.clause.toNat := by
   have cap := index_bound atNode
   have room := layout.cursors.2

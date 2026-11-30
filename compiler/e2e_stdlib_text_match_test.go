@@ -19,14 +19,16 @@ func TestE2EStdlibTextMatchTyped(t *testing.T) {
 					matches |= 1 << off
 				}
 			}
-			fmt.Fprintf(&calls, "  check(\"%s\", \"%s\", %t, %t, u64(%d))\n",
+			fmt.Fprintf(&calls, "  check(\"%s\", \"%s\", %t, %t, u64(%d), %d)\n",
 				literalHolding(src).spelling, literalHolding(pat).spelling,
-				strings.HasPrefix(src, pat), strings.HasSuffix(src, pat), matches)
+				strings.HasPrefix(src, pat), strings.HasSuffix(src, pat), matches, strings.Compare(src, pat))
 		}
 	}
 	const driver = `
-check: (src: Str[Utf8], pat: string, prefix: Bool, suffix: Bool, hits: u64): () {
+check: (src: Str[Utf8], pat: string, prefix: Bool, suffix: Bool, hits: u64, sign: i32): () {
   assert(strings.has_prefix(src, pat) == prefix && strings.has_suffix(src, pat) == suffix)
+  got: i32 = strings.order(src, pat) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  assert(got == sign)
   i: u32 = 0
   while i <= len(str_bytes(src)) + u32(1) {
     assert(strings.match_at(src, pat, i) == (((hits >> u64(i)) & u64(1)) != u64(0)))
@@ -56,7 +58,7 @@ main: (): i32 {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, op := range []string{"has_uprefix", "has_usuffix", "match_uat"} {
+				for _, op := range []string{"has_uprefix", "has_usuffix", "match_uat", "order"} {
 					body := cFunctionBody(t, out, "oak_strings__"+op)
 					if !strings.Contains(body, "oak_bytes__"+op+"(") || strings.Count(body, "oak_str_bytes(") != 2 ||
 						strings.Contains(body, "utf8") || strings.Contains(body, "text_urequire") {
@@ -70,6 +72,7 @@ main: (): i32 {
 		{"prefix_at_end", "bytes.has_prefix(str_bytes(src),", "bytes.has_suffix(str_bytes(src),"},
 		{"suffix_at_start", "bytes.has_suffix(str_bytes(src),", "bytes.has_prefix(str_bytes(src),"},
 		{"offset_ignored", "str_bytes(needle), offset)", "str_bytes(needle), u32(0))"},
+		{"order_swapped", "bytes.order(str_bytes(left), str_bytes(right))", "bytes.order(str_bytes(right), str_bytes(left))"},
 	} {
 		t.Run(mutation.name, func(t *testing.T) {
 			subject := stdlib.Packages["strings"]
@@ -90,20 +93,23 @@ main: (): i32 {
 }
 
 func TestE2EStdlibTextMatchArgumentTypes(t *testing.T) {
-	for _, arg := range []string{"view(&data)", "span(&data)", "wrong"} {
-		t.Run(arg, func(t *testing.T) {
-			source := `package main
+	for _, call := range []string{`strings.has_prefix(%s, "a")`, `strings.order(%s, "a") == Ordering.Equal`, `strings.order("a", %s) == Ordering.Equal`} {
+		for _, arg := range []string{"view(&data)", "span(&data)", "wrong"} {
+			expr := fmt.Sprintf(call, arg)
+			t.Run(expr, func(t *testing.T) {
+				source := `package main
 import("strings")
 f: (wrong: Str[Utf16]): Bool {
   data: [1]u8 = [97]
-  strings.has_prefix(` + arg + `, "a")
+  ` + expr + `
 }
 main: (): i32 = 0
 `
-			root := writeModule(t, map[string]string{"oak.mod": "module example.com/string-match\n", "main.oak": source})
-			if _, err := New().WithPackageDir(root).Check().Get(); err == nil || !strings.Contains(err.Error(), "expected string") {
-				t.Fatalf("expected string argument type error, got %v", err)
-			}
-		})
+				root := writeModule(t, map[string]string{"oak.mod": "module example.com/string-match\n", "main.oak": source})
+				if _, err := New().WithPackageDir(root).Check().Get(); err == nil || !strings.Contains(err.Error(), "expected string") {
+					t.Fatalf("expected string argument type error, got %v", err)
+				}
+			})
+		}
 	}
 }

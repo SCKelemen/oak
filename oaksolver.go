@@ -748,9 +748,10 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 				oakPending[index] = oakOrders
 			}
 		}
-		// 4: a witness input trapped; 5 and 7: the exhaustive rung decided or
-		// refuted; 6: the exhaustive rung's evaluation failed (the Go
-		// interpreter's to explain, a decided verdict for the race).
+		// 4: a witness input, or an input of the exhaustive rung, fired a
+		// trap obligation (refuted there); 5 and 7: the exhaustive rung
+		// decided or refuted; 6: the exhaustive rung's evaluation failed
+		// (the Go interpreter's to explain, a decided verdict for the race).
 		decided := v.Status == 0 || v.Status == 1 || v.Status == 4 || v.Status == 5 || v.Status == 6 || v.Status == 7
 		switch {
 		case decided && (!hasSyntax || isOak || oakLoweringDone[index]):

@@ -1,0 +1,13 @@
+roll: (seed: u32, count: u32): u32 {
+  h: u32 = seed
+  i: u32 = 0
+  while i < count {
+    h = (h * u32(33)) ^ (i & u32(255))
+    i = i + u32(1)
+  }
+  h
+}
+main: (): i32 {
+  assert(roll(u32(5381), u32(8388608)) == u32(469767429))
+  0
+}

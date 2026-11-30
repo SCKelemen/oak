@@ -145,6 +145,25 @@ link slots on the same 128-byte cache line. These figures describe slot
 addresses. Every timed process reproduced the reference output and LRAT
 certificate. [Twelve source variants, paired CPU samples and traversal counts](watch-loop-alternatives-arm64-2026-11-29.json).
 
+Grouping each watch node by its watched literal raised same-cache-line link
+traversals from about 27% to 44% on both subtype proofs. On all five proofs
+it increased mixed ARM64 process CPU by 2.86–6.78% in a 23-round confirmation.
+Keeping both watches of each clause together also increased CPU by 2.84–5.01%.
+A separate hosted ARM64 diagnostic replayed 14,129,822 recorded visits.
+On the same five proofs, supplying both the successor and blocker saved
+4.72–8.44% against a control that streamed the same words and performed the
+original arena reads. Recording ran outside the timer and each replay required
+its own precomputed trace. [Source patches, paired samples, physical counters and hashes](watch-layout-replay-arm64-2026-11-29.json).
+
+An experiment cached the last watch blocker observed true during each
+propagation call. The cached literal matched on 1,121,716 of 14,129,822
+visits (7.94%). An instrumented solver checked the live assignment on every
+match. Across 32 held-out pairs per proof, caching increased the median
+five-request CPU sum by 2.56% on hosted ARM64 and 2.93% with nine native
+workers. All 960 timed runs reproduced the reference responses and LRAT
+certificates. The experiment was excluded from the solver.
+[Candidate patch, counters and paired CPU samples](true-blocker-cache-arm64-2026-11-30.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.
@@ -442,6 +461,47 @@ SAT and certificate workers, and 85 with the entire solver compiled through C.
 All 2,775 timed processes reproduced the reference output and LRAT certificate
 byte for byte. Both the Oak and Go certificate checkers accepted the reference
 records. [CPU samples, build configuration and hashes](upward-sift-arm64-2026-11-29.json).
+
+### Activity updates during conflict analysis
+
+The Oak solver passes the arena offsets used for an activity update directly.
+On ARM64 this avoids copying the full layout for each marked variable or clause.
+The native conflict-analysis function shrank from 3,412 to 3,164 bytes.
+Across 84 paired executions per proof, CPU fell by 0.51% for subtype
+completeness, 1.30% for subtype soundness, 2.16% for alignment, 1.26% for
+subtraction and 2.03% for offset. Hosted changes ranged from a 0.89% reduction
+to a 0.20% increase across 72 pairs per proof. Every result and certificate
+matched byte for byte. [Paired samples](activity-arguments-arm64-2026-11-29.json).
+
+Lean checks that the old and new activity updates return identical arenas for
+every input and fuel in the extracted model, including when an update rescales
+all activities and rebuilds the heap. [Executable proof](activity-argument-equivalence.lean).
+
+### Four-child decision heap on ARM64
+
+The solver's downward sift scans up to four consecutive child slots before it
+moves the child with the greatest activity rank. The table gives median paired
+CPU changes for complete proof requests on an Apple M5 Max. The combined change
+includes the narrower activity arguments. The heap-only columns use the binary
+heap with those same arguments as their baseline.
+
+| Proof request | Mixed ARM64, combined | Mixed ARM64, heap only | Hosted C, combined | Hosted C, heap only |
+| --- | ---: | ---: | ---: | ---: |
+| Subtype completeness | −1.51% | −0.96% | −2.25% | −1.07% |
+| Subtype soundness | −2.52% | −1.68% | −2.20% | −2.01% |
+| Alignment minimality | −0.38% | −0.45% | −1.06% | −0.86% |
+| Subtraction under bounds | −4.65% | −3.36% | −5.08% | −4.53% |
+| Offset under bound | −4.55% | −2.82% | −4.12% | −3.76% |
+
+Summing one run of each proof per round gave a paired CPU change of −3.93%
+for mixed ARM64 and −3.88% for hosted C. Each proof ran in 120
+counterbalanced triples per build configuration. On alignment, the combined
+change’s 95% intervals include zero in both builds. The mixed executable used
+Oak ARM64 code for nine workers, including both heap sifts. The native checker proved the four-child upward and downward sifts
+equivalent to their Oak bodies. All 3,600 timed processes reproduced the
+reference result and LRAT certificate byte for byte. Both Go and Oak checked
+all five certificates. [Paired CPU samples, uncertainty intervals, executable
+hashes and fixture hashes](four-child-heap-activity-arm64-2026-11-29.json).
 
 ### Downward decision-heap sift on ARM64
 

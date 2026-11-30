@@ -48,13 +48,13 @@ utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 =
 
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.
-utf8_decode_bytes: (first: u32, second: u32, third: u32, fourth: u32, remaining: u32, offset: u32): Result[TextScalar, TextError] {
+utf8_decode_bytes: (first: u32, second: u8, third: u32, fourth: u32, remaining: u32, offset: u32): Result[TextScalar, TextError] {
   width: u32 = utf8_sequence_width(first, second, third, fourth)
   width == u32(0) || width > remaining ? { .Err(.InvalidEncoding) } |
   width == u32(1) ? { .Ok(TextScalar { value: first, next: offset + u32(1) }) } |
-  width == u32(2) ? { .Ok(TextScalar { value: utf8_value2(first, second), next: offset + u32(2) }) } |
-  width == u32(3) ? { .Ok(TextScalar { value: utf8_value3(first, second, third), next: offset + u32(3) }) } | {
-    .Ok(TextScalar { value: utf8_value4(first, second, third, fourth), next: offset + u32(4) })
+  width == u32(2) ? { .Ok(TextScalar { value: utf8_value2(first, u32(second)), next: offset + u32(2) }) } |
+  width == u32(3) ? { .Ok(TextScalar { value: utf8_value3(first, u32(second), third), next: offset + u32(3) }) } | {
+    .Ok(TextScalar { value: utf8_value4(first, u32(second), third, fourth), next: offset + u32(4) })
   }
 }
 
@@ -63,10 +63,10 @@ pub utf8_decode: (src: []u8, offset: u32): Result[TextScalar, TextError] {
     first: u32 = u32(src[offset])
     first < u32(128) ? { .Ok(TextScalar { value: first, next: offset + u32(1) }) } |
     len(src) >= u32(4) && offset < len(src) - u32(4) ? {
-      utf8_decode_bytes(first, u32(src[offset + u32(1)]), u32(src[offset + u32(2)]), u32(src[offset + u32(3)]), u32(4), offset)
+      utf8_decode_bytes(first, src[offset + u32(1)], u32(src[offset + u32(2)]), u32(src[offset + u32(3)]), u32(4), offset)
     } | {
       remaining: u32 = len(src) - offset
-      second: u32 = remaining > u32(1) ? u32(src[offset + u32(1)]) | u32(0)
+      second: u8 = remaining > u32(1) ? src[offset + u32(1)] | u8(0)
       third: u32 = remaining > u32(2) ? u32(src[offset + u32(2)]) | u32(0)
       fourth: u32 = remaining > u32(3) ? u32(src[offset + u32(3)]) | u32(0)
       utf8_decode_bytes(first, second, third, fourth, remaining, offset)
@@ -480,6 +480,10 @@ pub has_suffix: (src: string, suffix: string): Bool =
   bytes.has_suffix(str_bytes(src), str_bytes(suffix))
 pub match_at: (src: string, needle: string, offset: u32): Bool =
   bytes.match_at(str_bytes(src), str_bytes(needle), offset)
+
+// Lexicographic order of the UTF-8 bytes, using the validity carried by string.
+pub order: (left: string, right: string): Ordering =
+  bytes.order(str_bytes(left), str_bytes(right))
 
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }

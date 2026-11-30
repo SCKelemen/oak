@@ -624,6 +624,20 @@ func (e *Environment) GetRefinementBase(name string) (ast.Expression, bool) {
 	return base, ok
 }
 
+// RefinementConstructor looks in the scope that declared the refinement.
+// A parameter may shadow its name as a value; a checked construction still
+// refers to the declared predicate.
+func (e *Environment) RefinementConstructor(name string) (*Function, bool) {
+	for env := e; env != nil; env = env.outer {
+		if _, declared := env.refinementBases[name]; declared {
+			value, _ := env.Get(name)
+			fn, ok := value.(*Function)
+			return fn, ok
+		}
+	}
+	return nil, false
+}
+
 // SetRecordDecl retains a record declaration's field structure.
 func (e *Environment) SetRecordDecl(name string, decl *ast.RecordLiteral) {
 	if e.recordDecls == nil {

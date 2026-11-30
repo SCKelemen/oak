@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/diagnostic"
 )
 
@@ -83,5 +84,72 @@ func TestE2ENativeStrengthReduction(t *testing.T) {
 	}
 	if _, code, abnormal := buildAndRunFrom(t, "native_strength_c", New().WithSource("strength.oak", nativeStrengthProgram)); abnormal || code != 42 {
 		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// Check both operand orders, narrow overflow, the highest encodable W/X shifts
+// and a multiplier outside the single-add family.
+func TestE2EARM64ShiftedAddProduct(t *testing.T) {
+	requireArm64Host(t)
+	const program = `
+triple: (x: u32): u32 = x * u32(3)
+quint: (x: i16): i16 = i16(5) * x
+high32: (x: u32): u32 = x * u32(2147483649)
+high64: (x: u64): u64 = x * u64(0x8000000000000001)
+seven: (x: u32): u32 = x * u32(7)
+next: (words: [*]u32): u32 { words[0] = words[0] + u32(1); words[0] }
+next_five: (words: [*]u32): u32 = u32(5) * next(words)
+main: (): i32 {
+  words: [1]u32
+  assert(next_five(span(&words)) == u32(5))
+  assert(words[0] == u32(1))
+  assert(triple(u32(4294967295)) == u32(4294967293))
+  assert(quint(i16(32767)) == i16(32763))
+  assert(quint(i16(-3)) == i16(-15))
+  assert(high32(u32(3)) == u32(2147483651))
+  assert(high64(u64(3)) == u64(0x8000000000000003))
+  assert(seven(u32(11)) == u32(77))
+  42
+}
+`
+	var messages []string
+	comp := New().WithSource("shifted_product.oak", program).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+		if d.Source == "native" {
+			messages = append(messages, d.Message)
+		}
+	})
+	model, err := comp.SemanticModel().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]int64{"triple": 1, "quint": 2, "high32": 31, "high64": 63, "seven": -1, "next_five": 2}
+	for _, fn := range model.AsmFunctions {
+		shift, want := expected[fn.Name]
+		if !want {
+			continue
+		}
+		delete(expected, fn.Name)
+		seen := false
+		for _, it := range fn.Items {
+			ins, ok := it.(asm.Instruction)
+			if !ok || len(ins.Operands) != 3 {
+				continue
+			}
+			source, shifted := ins.Operands[2].(asm.Shifted)
+			if shift == -1 {
+				seen = seen || ins.Mnemonic == "mul"
+			} else if ins.Mnemonic == "add" && shifted && source.Kind == "lsl" && source.Amount == shift && ins.Operands[1] == source.Reg {
+				seen = true
+			}
+		}
+		if !seen || !strings.Contains(strings.Join(messages, "\n"), "asm unit "+fn.Name+": proven") {
+			t.Errorf("missing verified product in %s: %v\n%s", fn.Name, fn.Items, strings.Join(messages, "\n"))
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing native functions %v\n%s", expected, strings.Join(messages, "\n"))
+	}
+	if _, code, abnormal := buildAndRunFrom(t, "shifted_product", comp); abnormal || code != 42 {
+		t.Fatalf("shifted product returned %d, abnormal=%v", code, abnormal)
 	}
 }

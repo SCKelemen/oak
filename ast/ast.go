@@ -792,6 +792,7 @@ const (
 	CallIntrinsic
 	CallPackageBinding
 	CallValue
+	CallRefinement
 	// CallSelf is the call of the package function whose body holds it: the
 	// callee resolved to the signature the checker binds there for
 	// recursion. Any other binding in scope that carries the function's

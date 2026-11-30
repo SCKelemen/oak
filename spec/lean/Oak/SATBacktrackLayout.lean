@@ -13,7 +13,8 @@ theorem same_total (vars clauses store record : UInt32) (fuel : Nat) :
     (sat_layout vars clauses store record fuel).map SatLayout.total =
       (Oak.CNFEmission.sat_layout vars clauses store record fuel).map Oak.CNFEmission.SatLayout.total := rfl
 
-private theorem regions {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayout}
+/-- Region separation and the exact end of the state block in a budgeted allocation. -/
+theorem regions {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayout}
     (budget : Oak.SolverAllocation.satWords vars clauses store record ≤ 1073741823)
     (made : sat_layout vars clauses store record fuel = some l) :
     Layout l ∧ l.state_at.toNat + 40 = l.total.toNat := by

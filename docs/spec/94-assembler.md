@@ -332,7 +332,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   non-AArch64 hosts and the Oak body is the portable semantics the asm
   must agree with — the differential-witness convention of `93-simd.md`
   extended to hand-written assembly. Without a fallback, a non-AArch64
-  target still fails closed with `#error`.
+  target still fails closed with `#error`. If the body or one of its callees constructs
+  a declared refinement with a native primitive name, the compiler keeps
+  the Oak body on both native lanes to preserve the predicate and carrier
+  width. Primitive type annotations retain their ordinary ABI.
 - **`address_of(f)`** yields the `u64` code address of an asm-backed
   function and nothing else — the `VBAR_EL2` install path
   (`arm64.write_vbar_el2(address_of(vectors))`). Ordinary Oak functions
@@ -5259,12 +5262,13 @@ declared layout without emitting code, so the same read repeated, inside
 a comparison, or in nested `?` arms costs one element address per read
 and no scratch register between reads (the OS pilot's N4). Through a
 view the field is readable and a store into it is refused.
-When the index or the stored value calls a program function, the call is
-evaluated before the place: a `bl` clobbers the scratch registers and,
-to the checker, every fact about them, so an element address computed
-first would return from its spill slot without provenance (the OS
-pilot's N8, `s[dom].pages[cell(i, j)]`); the guard and the region
-bounds are unchanged.
+For a scalar store into an array field, the generator evaluates and
+checks the enclosing record selection before a later index or value can
+call a function. When it needs that address after the call, it rebuilds
+it from the stable receiver and index. An effectful row index is evaluated
+once and retained as a scalar across the call. This keeps the checked
+span base available to the machine verifier. The final array bounds check
+and store follow evaluation of the value (`10-syntax.md` §3d).
 
 **Spans of records, verified.** A parameter `[*]T` or `[]T` with `T` a
 record binds in the verifier as a span of `T`'s size whose element
@@ -8255,6 +8259,14 @@ analysis, and term budgets preserve those predicates. Source lowering
 collects separate root, header, and body scopes. A hypothetical trap in a
 nested loop cannot justify an unrelated trap in its parent or outside it.
 
+A loop reached through the right operand of `&&` or `||` may call a read-only
+helper in its header. Each helper in that call chain must be loop-free.
+For example, `utf8.count` can probe a borrowed view for a complete ASCII
+block while evaluating a guarded call. The helper's bounds checks belong to
+the header under the caller's short-circuit condition, including the final
+test that exits the loop. The existing checks for writes, mutable globals
+and external calls apply throughout the helper chain.
+
 After selecting the loop coupling, `decideLoopTrapDomains` checks header
 traps even on exiting iterations and body traps only under the source
 continue condition. A machine body trap must imply a collected source
@@ -9851,6 +9863,11 @@ round-toward-zero bias is a later idiom. A variable divisor keeps its
 `cbz` to the trap and its division; a constant zero divisor keeps the
 test, which traps as the language says.
 
+A scalar integer product with a constant of the form `1 + 2^k` on either
+side can use `add dst, x, x, lsl #k`. Both reads use the same evaluated
+operand. Narrow results retain their usual normalization. The modular
+identity holds for every word width (`Oak.StrengthReduction.mul_one_add_twoPow`).
+
 The verifier is the gate. The Oak-side model already lowers an unsigned
 division or remainder by a constant power of two to `shr` and `and`
 (§8, `Oak.IntegerDivision`), a multiplication by a constant to a linear
@@ -10336,8 +10353,8 @@ before it. Three rewrites today:
   rewrite serves both lanes: the RV64 lowering of the same body carries
   shifts and a mask where it lowered divides
   (`compiler/e2e_native_rv64_rewrites_test.go`), and the AArch64 emitter's
-  own reduction (§9.ac) keeps only what a body rewrite cannot express, the
-  zero test dropped for a nonzero constant divisor.
+  own reduction (§9.ac) selects a shifted add for products by `1 + 2^k`
+  and drops the zero test for a nonzero constant divisor.
 
 The strength reduction is proposed by the candidate search's
 `strength-reduce` transform on both lanes (`nativegen/opt.go`): the

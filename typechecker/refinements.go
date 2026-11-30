@@ -104,6 +104,7 @@ func (tc *TypeChecker) checkRefinementConstruction(name string, call *ast.Invoca
 	if tc.refinementChecks == nil {
 		tc.refinementChecks = map[tokenKey]string{}
 	}
+	call.CheckedBinding = ast.CallRefinement
 	tc.refinementChecks[positionKey(call.Token)] = name
 	// Static discharge: the facts in scope prove the predicate of the
 	// argument — by the index laws for a bound, by evaluation for a

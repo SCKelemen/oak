@@ -94,6 +94,23 @@ func TestReplayedHeaderCallEffects(t *testing.T) {
 	if !lo.readOnlyLoopHeader(probe.Body) {
 		t.Fatal("a read-only view and a private scalar counter must be admitted")
 	}
+	lo.conditionalOperand = true
+	if lo.readOnlyLoopHeader(probe.Body) {
+		t.Fatal("a guarded header helper with its own loop must stay open")
+	}
+	lo.functions["check"] = parse("check: (v: []u32, n: u32) -> Bool = nested(v, n)")
+	lo.functions["nested"] = parse(`nested: (v: []u32, n: u32) -> Bool {
+	  i: u32 = 0
+	  while i < n { i = i + u32(1) }
+	  i < len(v)
+	}`)
+	if lo.readOnlyLoopHeader(probe.Body) {
+		t.Fatal("a transitive loop in a guarded header helper must stay open")
+	}
+	lo.functions["nested"] = parse("nested: (v: []u32, n: u32) -> Bool = n < len(v)")
+	if !lo.readOnlyLoopHeader(probe.Body) {
+		t.Fatal("a guarded chain of read-only helpers without loops must be admitted")
+	}
 	for _, impure := range []string{
 		"check: (v: [*]u32, n: u32) -> Bool { v[0] = n; true }",
 		"check: (v: []u32, n: u32) -> Bool { global = n; true }",
@@ -102,8 +119,11 @@ func TestReplayedHeaderCallEffects(t *testing.T) {
 		lo.functions["nested"] = parse("nested: (v: []u32, n: u32) -> Bool { global = n; true }")
 		lo.functions["check"] = parse(impure)
 		lo.globals = map[string]Global{"global": {Type: "u32"}}
-		if lo.readOnlyLoopHeader(probe.Body) {
-			t.Fatalf("mutating header call accepted: %s", impure)
+		for _, guarded := range []bool{false, true} {
+			lo.conditionalOperand = guarded
+			if lo.readOnlyLoopHeader(probe.Body) {
+				t.Fatalf("mutating header call accepted (guarded=%t): %s", guarded, impure)
+			}
 		}
 	}
 }

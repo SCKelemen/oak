@@ -371,10 +371,10 @@ sat_heap_check_arena: (l: SatLayout, mem: [*]u32): Bool {
   while step < u32(512) && ok {
     step % u32(31) == u32(0) ? { sat_backtrack(l, mem, u32(0)) } | { }
     seed = seed * u32(1664525) + u32(1013904223)
-    sat_bump(l, mem, seed % l.vars)
+    sat_bump(mem, l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, seed % l.vars)
     step % u32(47) == u32(0) ? {
       sat_set(l, mem, ST_ACTIVITY_INC, u32(1073741825))
-      sat_bump(l, mem, (seed >> u32(8)) % l.vars)
+      sat_bump(mem, l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, (seed >> u32(8)) % l.vars)
     } | { }
     best: u32 = SAT_NONE
     v: u32 = 0

@@ -1,25 +1,72 @@
 package slices
 
-// Compare complete views in order. A length mismatch needs no element reads.
-pub equal[T]: (left: []T, right: []T): Bool {
+matching_prefix_len[T]: (left: []T, right: []T): u32 {
   n: u32 = len(right)
-  len(left) != n ? { return false }
   i: u32 = 0
   while i < len(left) && i < n && left[i] == right[i] {
     i = i + u32(1)
   }
-  i == n
+  i
+}
+
+matching_prefix_len_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): u32 {
+  n: u32 = len(right)
+  i: u32 = 0
+  while i < len(left) && i < n && same(left[i], right[i]) {
+    i = i + u32(1)
+  }
+  i
+}
+
+// Compare complete views in order. A length mismatch needs no element reads.
+pub equal[T]: (left: []T, right: []T): Bool {
+  n: u32 = len(right)
+  len(left) != n ? { return false }
+  matching_prefix_len(left, right) == n
 }
 
 // Each operand keeps its own element type, including any phantom tags.
 pub equal_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Bool {
   n: u32 = len(right)
   len(left) != n ? { return false }
+  matching_prefix_len_by(left, right, same) == n
+}
+
+mismatch_position: (matched: u32, left_len: u32, right_len: u32): Option[u32] =
+  matched == left_len && matched == right_len ? .None | .Some(matched)
+
+// The first unequal element, or the shorter length when one view ends first.
+// Return .None when both views agree through their common end.
+pub first_mismatch[T]: (left: []T, right: []T): Option[u32] =
+  mismatch_position(matching_prefix_len(left, right), len(left), len(right))
+
+// Compare in index order, calling same(left element, right element) until
+// the first disagreement or the end of either view.
+pub first_mismatch_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Option[u32] =
+  mismatch_position(matching_prefix_len_by(left, right, same), len(left), len(right))
+
+length_order: (left: u32, right: u32): Ordering =
+  left < right ? .Less | (left == right ? .Equal | .Greater)
+
+// Lexicographic order for machine integers. A proper prefix sorts first.
+pub order[T]: (left: []T, right: []T): Ordering {
+  zero: T = 0  // The same integer-only constraint as cmp.compare.
+  i: u32 = matching_prefix_len(left, right)
+  i < len(left) && i < len(right) ? {
+    left[i] < right[i] ? .Less | .Greater
+  } | { length_order(len(left), len(right)) }
+}
+
+// Call compare(left element, right element) once per pair, in index order.
+// Return the first non-Equal result, or order the two lengths.
+pub order_by[A, B]: (left: []A, right: []B, compare: (A, B) -> Ordering effects { }): Ordering {
   i: u32 = 0
-  while i < len(left) && i < n && same(left[i], right[i]) {
+  result: Ordering = .Equal
+  while result == Ordering.Equal && i < len(left) && i < len(right) {
+    result = compare(left[i], right[i])
     i = i + u32(1)
   }
-  i == n
+  result == Ordering.Equal ? length_order(len(left), len(right)) | result
 }
 
 // Match a complete pattern at an element offset, relative to the supplied view.
@@ -125,5 +172,47 @@ pub move_within[T]: (storage: [*]T, dst: u32, src: u32, count: u32): Result[u32,
   }
   dst == src || count == u32(0) ? { return .Ok(count) }
   move_elements(storage, dst, src, count)
+  .Ok(count)
+}
+
+// Copy forward until either view ends. Each cursor can advance to its
+// view's length, including when that length is the largest u32.
+copy_available[T]: (dst: [*]T, offset: u32, src: []T): u32 {
+  read: u32 = 0
+  write: u32 = offset
+  while read < len(src) && write < len(dst) {
+    dst[write] = src[read]
+    read = read + u32(1)
+    write = write + u32(1)
+  }
+  read
+}
+
+// Copy as many elements as fit and return the number written.
+pub copy_prefix[T]: (dst: [*]T, src: []T): u32 = copy_available(dst, u32(0), src)
+
+// Copy the complete source at an element offset, or fail before any store.
+pub copy_at[T]: (dst: [*]T, offset: u32, src: []T): Result[u32, RangeError] {
+  !index_range_fits(len(dst), offset, len(src)) ? { return .Err(.OutOfBounds) }
+  .Ok(copy_available(dst, offset, src))
+}
+
+pub copy_into[T]: (dst: [*]T, src: []T): Result[u32, RangeError] = copy_at(dst, u32(0), src)
+
+// Assign the typed value to each element of the writable span.
+pub fill[T]: (dst: [*]T, value: T): () {
+  i: u32 = 0
+  while i < len(dst) {
+    dst[i] = value
+    i = i + u32(1)
+  }
+}
+
+// Set count elements starting at offset. Return .Ok(count) on success
+// or .Err(.OutOfBounds) before writing if the interval exceeds dst.
+pub fill_at[T]: (dst: [*]T, offset: u32, count: u32, value: T): Result[u32, RangeError] {
+  !index_range_fits(len(dst), offset, count) ? { return .Err(.OutOfBounds) }
+  window: [*]T = subslice(dst, offset, count)
+  fill(window, value)
   .Ok(count)
 }

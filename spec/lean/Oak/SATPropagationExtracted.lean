@@ -48,9 +48,19 @@ structure SatLayout where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), probe_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
 
+def LRAT_MAGIC : UInt32 := (1280459348 : UInt32)
+
+def LRAT_HEADER_WORDS : UInt32 := (8 : UInt32)
+
 def SAT_NONE : UInt32 := (4294967295 : UInt32)
 
 def SAT_RUNNING : UInt32 := (0 : UInt32)
+
+def SAT_UNSATISFIABLE : UInt32 := (2 : UInt32)
+
+def SAT_MALFORMED : UInt32 := (4 : UInt32)
+
+def SAT_EXCEEDED_STORE : UInt32 := (5 : UInt32)
 
 def ST_CLAUSES : UInt32 := (0 : UInt32)
 
@@ -68,9 +78,17 @@ def ST_NEXT_ID : UInt32 := (7 : UInt32)
 
 def ST_STATUS : UInt32 := (8 : UInt32)
 
+def ST_ACTIVITY_INC : UInt32 := (9 : UInt32)
+
+def ST_RESTART_LIMIT : UInt32 := (10 : UInt32)
+
+def ST_BUDGET : UInt32 := (14 : UInt32)
+
 def ST_INITIAL : UInt32 := (17 : UInt32)
 
 def ST_DELETED : UInt32 := (20 : UInt32)
+
+def ST_CLAUSE_INC : UInt32 := (22 : UInt32)
 
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
@@ -89,6 +107,10 @@ def ST_BLOCK_HITS : UInt32 := (37 : UInt32)
 def ST_WIDE_INPUT : UInt32 := (38 : UInt32)
 
 def ST_WORDS : UInt32 := (40 : UInt32)
+
+def SAT_DEFAULT_CONFLICTS : UInt32 := (200000 : UInt32)
+
+def SAT_CONFLICTS_PER_CLAUSE : UInt32 := (100 : UInt32)
 
 def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (record_cap : UInt32) (fuel : Nat) : Option (SatLayout) := do
   let v : UInt32 := (vars + (1 : UInt32))
@@ -125,8 +147,118 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let state_at : UInt32 := (record_at + record_cap)
   pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, probe_at := probe_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
+def sat_watch (l : SatLayout) (mem : Array UInt32) (c : UInt32) (k : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let lit : UInt32 := (mem.getD ((l.store_at + (mem.getD (l.starts_at + c).toNat (0 : UInt32))) + k).toNat (0 : UInt32))
+  let node : UInt32 := (((2 : UInt32) * c) + k)
+  let mem ← (if (k == (0 : UInt32)) then (do
+      let mem := mem.setIfInBounds (l.remap_at + c).toNat (2 : UInt32)
+      pure mem)
+    else (do
+      pure mem))
+  let mem := mem.setIfInBounds (l.watch_next_at + node).toNat (mem.getD (l.watch_head_at + lit).toNat (0 : UInt32))
+  let mem := mem.setIfInBounds (l.watch_head_at + lit).toNat node
+  let mem := mem.setIfInBounds (l.watch_block_at + node).toNat (mem.getD ((l.store_at + (mem.getD (l.starts_at + c).toNat (0 : UInt32))) + ((1 : UInt32) - k)).toNat (0 : UInt32))
+  pure ((), mem)
+
+def sat_set (l : SatLayout) (mem : Array UInt32) (k : UInt32) (v : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let mem := mem.setIfInBounds (l.state_at + k).toNat v
+  pure ((), mem)
+
 def sat_state (l : SatLayout) (mem : Array UInt32) (k : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   pure ((mem.getD (l.state_at + k).toNat (0 : UInt32)), mem)
+
+def sat_add_learnt.loop1 (l : SatLayout) (mem : Array UInt32) (n : UInt32) (used : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < n)) then do
+      let mem := mem.setIfInBounds ((l.store_at + used) + j).toNat (mem.getD (l.learnt_at + j).toNat (0 : UInt32))
+      let j := (j + (1 : UInt32))
+      sat_add_learnt.loop1 l mem n used j fuel
+    else pure (mem, j)
+
+def sat_add_learnt (l : SatLayout) (mem : Array UInt32) (n : UInt32) (id_ : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_CLAUSES fuel
+  let c : UInt32 := r1
+  let (r2, mem) ← sat_state l mem ST_STORE_USED fuel
+  let used : UInt32 := r2
+  let fits : Bool := ((decide (c < l.clause_cap)) && (decide ((used + n) <= l.store_cap)))
+  let result : UInt32 := SAT_NONE
+  let (mem, result) ← (if fits then (do
+      let mem := mem.setIfInBounds (l.starts_at + c).toNat used
+      let mem := mem.setIfInBounds (l.lengths_at + c).toNat n
+      let mem := mem.setIfInBounds (l.ids_at + c).toNat id_
+      let mem := mem.setIfInBounds (l.lock_at + c).toNat (0 : UInt32)
+      let mem := mem.setIfInBounds (l.cact_at + c).toNat (0 : UInt32)
+      let j : UInt32 := (0 : UInt32)
+      let (mem, j) ← sat_add_learnt.loop1 l mem n used j fuel
+      let (r3, mem) ← sat_set l mem ST_STORE_USED (used + n) fuel
+      let (r4, mem) ← sat_set l mem ST_CLAUSES (c + (1 : UInt32)) fuel
+      let mem ← (if (decide (n >= (2 : UInt32))) then (do
+          let (r5, mem) ← sat_watch l mem c (0 : UInt32) fuel
+          let (r6, mem) ← sat_watch l mem c (1 : UInt32) fuel
+          pure mem)
+        else (do
+          pure mem))
+      let result := c
+      pure (mem, result))
+    else (do
+      let (r7, mem) ← sat_set l mem ST_STATUS SAT_EXCEEDED_STORE fuel
+      pure (mem, result)))
+  pure (result, mem)
+
+def sat_read_clause.loop1 (l : SatLayout) (mem : Array UInt32) (words : Array UInt32) (at_ : UInt32) (n : UInt32) (kept : UInt32) (taut : Bool) (valid : Bool) (j : UInt32) : Nat → Option (Array UInt32 × UInt32 × Bool × Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (valid && (decide (j < n))) then do
+      let lit : UInt32 := (words.getD (at_ + j).toNat (0 : UInt32))
+      let w : UInt32 := (lit / (2 : UInt32))
+      let valid := (decide (w < l.vars))
+      let (mem, kept, taut) ← (if (valid && (!taut)) then (do
+          let mark : UInt32 := ((1 : UInt32) + (lit % (2 : UInt32)))
+          let prior : UInt32 := (mem.getD (l.seen_at + w).toNat (0 : UInt32))
+          let (mem, kept, taut) ← (if (prior == (0 : UInt32)) then (do
+              let mem := mem.setIfInBounds (l.seen_at + w).toNat mark
+              let mem := mem.setIfInBounds (l.learnt_at + kept).toNat lit
+              let kept := (kept + (1 : UInt32))
+              pure (mem, kept, taut))
+            else (do
+              let taut ← (if (prior != mark) then (do
+                  let taut := true
+                  pure taut)
+                else (do
+                  pure taut))
+              pure (mem, kept, taut)))
+          pure (mem, kept, taut))
+        else (do
+          pure (mem, kept, taut)))
+      let j := (j + (1 : UInt32))
+      sat_read_clause.loop1 l mem words at_ n kept taut valid j fuel
+    else pure (mem, kept, taut, valid, j)
+
+def sat_read_clause.loop2 (l : SatLayout) (mem : Array UInt32) (kept : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < kept)) then do
+      let mem := mem.setIfInBounds (l.seen_at + ((mem.getD (l.learnt_at + j).toNat (0 : UInt32)) / (2 : UInt32))).toNat (0 : UInt32)
+      let j := (j + (1 : UInt32))
+      sat_read_clause.loop2 l mem kept j fuel
+    else pure (mem, j)
+
+def sat_read_clause (l : SatLayout) (mem : Array UInt32) (words : Array UInt32) (at_ : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let kept : UInt32 := (0 : UInt32)
+  let taut : Bool := false
+  let valid : Bool := true
+  let j : UInt32 := (0 : UInt32)
+  let (mem, kept, taut, valid, j) ← sat_read_clause.loop1 l mem words at_ n kept taut valid j fuel
+  let j := (0 : UInt32)
+  let (mem, j) ← sat_read_clause.loop2 l mem kept j fuel
+  let (r1, mem) ← (
+    if (!valid) then (do
+      let (r2, mem) ← sat_set l mem ST_STATUS SAT_MALFORMED fuel
+      pure (SAT_NONE, mem))
+    else (do
+      pure ((if taut then SAT_NONE else kept), mem)))
+  pure (r1, mem)
 
 def sat_preprocessing_open (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (Bool × Array UInt32) := do
   let (r1, mem) ← sat_state l mem ST_STATUS fuel
@@ -135,10 +267,6 @@ def sat_preprocessing_open (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : O
 
 def sat_lit_true (lit : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure ((1 : UInt32) + (lit &&& (1 : UInt32)))
-
-def sat_set (l : SatLayout) (mem : Array UInt32) (k : UInt32) (v : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
-  let mem := mem.setIfInBounds (l.state_at + k).toNat v
-  pure ((), mem)
 
 def sat_enqueue (l : SatLayout) (mem : Array UInt32) (lit : UInt32) (reason : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let v : UInt32 := (lit / (2 : UInt32))
@@ -301,7 +429,7 @@ def sat_heap_up.loop1 (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32) 
   | 0 => none
   | fuel + 1 => do
     if ((decide (i > (0 : UInt32))) && (!done)) then do
-      let p : UInt32 := ((i - (1 : UInt32)) / (2 : UInt32))
+      let p : UInt32 := ((i - (1 : UInt32)) / (4 : UInt32))
       let parent : UInt32 := (mem.getD (heap_at + p).toNat (0 : UInt32))
       let moving_activity : UInt32 := (mem.getD (activity_at + moving).toNat (0 : UInt32))
       let parent_activity : UInt32 := (mem.getD (activity_at + parent).toNat (0 : UInt32))
@@ -581,5 +709,200 @@ def sat_delete_binary_trace (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : 
       pure (mem, c)))
   let (r9, mem) ← sat_state l mem ST_PRINT fuel
   pure ((r9 == (1 : UInt32)), mem)
+
+def sat_rebuild_watches_pass.loop1 (l : SatLayout) (mem : Array UInt32) (total_lits : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < total_lits)) then do
+      let mem := mem.setIfInBounds (l.watch_head_at + i).toNat SAT_NONE
+      let i := (i + (1 : UInt32))
+      sat_rebuild_watches_pass.loop1 l mem total_lits i fuel
+    else pure (mem, i)
+
+def sat_rebuild_watches_pass.loop2 (l : SatLayout) (mem : Array UInt32) (kept : UInt32) (c : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < kept)) then do
+      let mem ← (if (decide ((mem.getD (l.lengths_at + c).toNat (0 : UInt32)) >= (2 : UInt32))) then (do
+          let (r1, mem) ← sat_watch l mem c (0 : UInt32) fuel
+          let (r2, mem) ← sat_watch l mem c (1 : UInt32) fuel
+          pure mem)
+        else (do
+          pure mem))
+      let c := (c + (1 : UInt32))
+      sat_rebuild_watches_pass.loop2 l mem kept c fuel
+    else pure (mem, c)
+
+def sat_rebuild_watches_pass (l : SatLayout) (mem : Array UInt32) (kept : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let total_lits : UInt32 := ((2 : UInt32) * (l.vars + (1 : UInt32)))
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← sat_rebuild_watches_pass.loop1 l mem total_lits i fuel
+  let c : UInt32 := (0 : UInt32)
+  let (mem, c) ← sat_rebuild_watches_pass.loop2 l mem kept c fuel
+  pure ((), mem)
+
+def sat_conflicts (requested : UInt32) (clauses : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let scaled : UInt32 := (SAT_CONFLICTS_PER_CLAUSE * clauses)
+  pure (if (requested != (0 : UInt32)) then requested else (if (decide (scaled > SAT_DEFAULT_CONFLICTS)) then scaled else SAT_DEFAULT_CONFLICTS))
+
+def sat_load_formula_pass.loop1 (l : SatLayout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < l.starts_at)) then do
+      let mem := mem.setIfInBounds i.toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop1 l mem i fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop2 (l : SatLayout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < l.remap_at)) then do
+      let mem := mem.setIfInBounds i.toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop2 l mem i fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop3 (l : SatLayout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < l.total)) then do
+      let mem := mem.setIfInBounds i.toNat (0 : UInt32)
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop3 l mem i fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop4 (l : SatLayout) (mem : Array UInt32) (i : UInt32) (v : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < ((2 : UInt32) * v))) then do
+      let mem := mem.setIfInBounds (l.watch_head_at + i).toNat SAT_NONE
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop4 l mem i v fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop5 (l : SatLayout) (mem : Array UInt32) (i : UInt32) (v : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < v)) then do
+      let mem := mem.setIfInBounds (l.reason_at + i).toNat SAT_NONE
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop5 l mem i v fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop6 (l : SatLayout) (mem : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < l.vars)) then do
+      let mem := mem.setIfInBounds (l.heap_at + i).toNat i
+      let mem := mem.setIfInBounds (l.heap_pos_at + i).toNat (i + (1 : UInt32))
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop6 l mem i fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop7 (l : SatLayout) (mem : Array UInt32) (words : Array UInt32) (i : UInt32) (copy : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < copy)) then do
+      let mem := mem.setIfInBounds (l.record_at + i).toNat (words.getD i.toNat (0 : UInt32))
+      let i := (i + (1 : UInt32))
+      sat_load_formula_pass.loop7 l mem words i copy fuel
+    else pure (mem, i)
+
+def sat_load_formula_pass.loop8 (l : SatLayout) (mem : Array UInt32) (words : Array UInt32) (ok : Bool) (clause_count : UInt32) (at_ : UInt32) (end_ : UInt32) (c : UInt32) : Nat → Option (Array UInt32 × Bool × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (c < clause_count)) && ok) then do
+      let n : UInt32 := (if (decide (at_ < end_)) then (words.getD at_.toNat (0 : UInt32)) else (0 : UInt32))
+      let ok := ((decide (at_ < end_)) && (decide (n <= ((end_ - at_) - (1 : UInt32)))))
+      let (mem, ok, at_) ← (if ok then (do
+          let (r12, mem) ← sat_read_clause l mem words (at_ + (1 : UInt32)) n fuel
+          let distinct : UInt32 := r12
+          let (r13, mem) ← sat_state l mem ST_STATUS fuel
+          let ok := (r13 != SAT_MALFORMED)
+          let (mem, ok) ← (if (distinct != SAT_NONE) then (do
+              let mem ← (if (decide (distinct > (3 : UInt32))) then (do
+                  let (r14, mem) ← sat_set l mem ST_WIDE_INPUT (1 : UInt32) fuel
+                  pure mem)
+                else (do
+                  pure mem))
+              let (r15, mem) ← sat_add_learnt l mem distinct (c + (1 : UInt32)) fuel
+              let added : UInt32 := r15
+              let ok := (added != SAT_NONE)
+              let mem ← (if ((distinct == (0 : UInt32)) && ok) then (do
+                  let (r16, mem) ← sat_set l mem ST_STATUS SAT_UNSATISFIABLE fuel
+                  pure mem)
+                else (do
+                  pure mem))
+              let mem ← (if ((distinct == (1 : UInt32)) && ok) then (do
+                  let lit : UInt32 := (mem.getD l.learnt_at.toNat (0 : UInt32))
+                  let a : UInt32 := (mem.getD (l.assign_at + (lit / (2 : UInt32))).toNat (0 : UInt32))
+                  let mem ← (if (a == (0 : UInt32)) then (do
+                      let (r17, mem) ← sat_enqueue l mem lit added fuel
+                      pure mem)
+                    else (do
+                      let r18 ← sat_lit_true lit fuel
+                      let mem ← (if (a == r18) then (do
+                          pure mem)
+                        else (do
+                          let (r19, mem) ← sat_set l mem ST_PENDING added fuel
+                          pure mem))
+                      pure mem))
+                  pure mem)
+                else (do
+                  pure mem))
+              pure (mem, ok))
+            else (do
+              pure (mem, ok)))
+          let at_ := ((at_ + (1 : UInt32)) + n)
+          pure (mem, ok, at_))
+        else (do
+          pure (mem, ok, at_)))
+      let c := (c + (1 : UInt32))
+      sat_load_formula_pass.loop8 l mem words ok clause_count at_ end_ c fuel
+    else pure (mem, ok, at_, c)
+
+def sat_load_formula_pass (l : SatLayout) (mem : Array UInt32) (words : Array UInt32) (budget : UInt32) (quiet : Bool) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← sat_load_formula_pass.loop1 l mem i fuel
+  let i := l.learnt_at
+  let (mem, i) ← sat_load_formula_pass.loop2 l mem i fuel
+  let i := l.state_at
+  let (mem, i) ← sat_load_formula_pass.loop3 l mem i fuel
+  let v : UInt32 := (l.vars + (1 : UInt32))
+  let i := (0 : UInt32)
+  let (mem, i) ← sat_load_formula_pass.loop4 l mem i v fuel
+  let (r1, mem) ← sat_set l mem ST_PENDING SAT_NONE fuel
+  let i := (0 : UInt32)
+  let (mem, i) ← sat_load_formula_pass.loop5 l mem i v fuel
+  let i := (0 : UInt32)
+  let (mem, i) ← sat_load_formula_pass.loop6 l mem i fuel
+  let (r2, mem) ← sat_set l mem ST_HEAP_LEN l.vars fuel
+  let (r3, mem) ← sat_set l mem ST_ACTIVITY_INC (1024 : UInt32) fuel
+  let (r4, mem) ← sat_set l mem ST_CLAUSE_INC (1024 : UInt32) fuel
+  let (r5, mem) ← sat_set l mem ST_RESTART_LIMIT (100 : UInt32) fuel
+  let (r6, mem) ← sat_set l mem ST_PRINT (if quiet then (0 : UInt32) else (1 : UInt32)) fuel
+  let (r7, mem) ← sat_set l mem ST_RECORD_ON (0 : UInt32) fuel
+  let ok : Bool := (((decide ((words.size.toUInt32) >= LRAT_HEADER_WORDS)) && ((words.getD (0 : UInt32).toNat (0 : UInt32)) == LRAT_MAGIC)) && ((words.getD (1 : UInt32).toNat (0 : UInt32)) == l.vars))
+  let clause_count : UInt32 := (if ok then (words.getD (2 : UInt32).toNat (0 : UInt32)) else (0 : UInt32))
+  let r8 ← sat_conflicts budget clause_count fuel
+  let (r9, mem) ← sat_set l mem ST_BUDGET r8 fuel
+  let literal_words : UInt32 := (if ok then (words.getD (3 : UInt32).toNat (0 : UInt32)) else (0 : UInt32))
+  let ok := ((ok && ((words.getD (4 : UInt32).toNat (0 : UInt32)) == (0 : UInt32))) && (literal_words == ((words.size.toUInt32) - LRAT_HEADER_WORDS)))
+  let copy : UInt32 := (words.size.toUInt32)
+  let (mem, i) ← (if (ok && (decide (l.record_cap >= copy))) then (do
+      let i := (0 : UInt32)
+      let (mem, i) ← sat_load_formula_pass.loop7 l mem words i copy fuel
+      let (r10, mem) ← sat_set l mem ST_RECORD_USED copy fuel
+      let (r11, mem) ← sat_set l mem ST_RECORD_ON (1 : UInt32) fuel
+      pure (mem, i))
+    else (do
+      pure (mem, i)))
+  let at_ : UInt32 := LRAT_HEADER_WORDS
+  let end_ : UInt32 := (words.size.toUInt32)
+  let c : UInt32 := (0 : UInt32)
+  let (mem, ok, at_, c) ← sat_load_formula_pass.loop8 l mem words ok clause_count at_ end_ c fuel
+  let ok := (ok && (at_ == end_))
+  pure (ok, mem)
 
 end Oak.SATPropagation

@@ -361,8 +361,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 	// the theorem is in its subset, and the Go interpreter's enumeration
 	// stands when it declines.
 	if p.deferred && !p.heavy {
-		name, fn, domains, total := p.name, p.fn, p.domains, p.total
-		return Result{Name: name, Status: Pending, fallback: func() Result { return enumerate(name, fn, domains, total) }}
+		return Result{Name: p.name, Status: Pending, fallback: func() Result { return p.exhaust(tc, decls, functions) }}
 	}
 	// A body with a counted loop goes to the bit-level decider first: the
 	// unrolled loop is one term there and the interpreter's costly case
@@ -373,14 +372,33 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		if r.Status == Pending {
 			// Enumeration stands when the solver cannot decide.
 			name, fn, domains, total := p.name, p.fn, p.domains, p.total
-			r.fallback = func() Result { return enumerate(name, fn, domains, total) }
+			r.fallback = func() Result {
+				r, _ := enumerate(name, fn, domains, total)
+				return r
+			}
 			return r
 		}
 		if r.Status != Open {
 			return r
 		}
+		r, _ = enumerate(p.name, p.fn, p.domains, p.total)
+		return r
 	}
-	return enumerate(p.name, p.fn, p.domains, p.total)
+	return p.exhaust(tc, decls, functions)
+}
+
+// exhaust runs the exhaustive rung, and the bit-level rung after it when
+// the body's evaluation fails at some input. The interpreter reports a trap
+// as a failure like any other; the bit level records each trap condition
+// as an obligation, so a theorem whose body traps is refuted at the
+// trapping input (125-verification.md section 3), and a failure the bit
+// level cannot explain keeps the open row with its reason.
+func (p prepared) exhaust(tc *typechecker.TypeChecker, decls asm.Declarations, functions map[string]*ast.FunctionStatement) Result {
+	r, failed := enumerate(p.name, p.fn, p.domains, p.total)
+	if !failed {
+		return r
+	}
+	return blastOr(tc, decls, p.theorem, functions, r)
 }
 
 // walkAST visits every node under root in depth-first order, by reflection
@@ -436,8 +454,9 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 	}
 }
 
-// enumerate runs the theorem on every element of its parameter domains.
-func enumerate(name string, fn object.Object, domains []domain, total int) Result {
+// enumerate runs the theorem on every element of its parameter domains;
+// failed reports that the body's evaluation failed at the result's input.
+func enumerate(name string, fn object.Object, domains []domain, total int) (r Result, failed bool) {
 	args := make([]object.Object, len(domains))
 	indices := make([]int, len(domains))
 	for {
@@ -448,12 +467,12 @@ func enumerate(name string, fn object.Object, domains []domain, total int) Resul
 		switch v := outcome.(type) {
 		case *object.Boolean:
 			if !v.Value {
-				return Result{Name: name, Status: Refuted, Detail: "counterexample " + assignment(domains, args)}
+				return Result{Name: name, Status: Refuted, Detail: "counterexample " + assignment(domains, args)}, false
 			}
 		case *object.Error:
-			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("evaluation failed at %s: %s", assignment(domains, args), v.Message)}
+			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("evaluation failed at %s: %s", assignment(domains, args), v.Message)}, true
 		default:
-			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("the statement evaluated to %s, not a Bool", outcome.Inspect())}
+			return Result{Name: name, Status: Open, Detail: fmt.Sprintf("the statement evaluated to %s, not a Bool", outcome.Inspect())}, false
 		}
 		// Advance the odometer.
 		i := len(indices) - 1
@@ -468,7 +487,7 @@ func enumerate(name string, fn object.Object, domains []domain, total int) Resul
 			break
 		}
 	}
-	return Result{Name: name, Status: Decided, Detail: fmt.Sprintf("all %d cases", total)}
+	return Result{Name: name, Status: Decided, Detail: fmt.Sprintf("all %d cases", total)}, false
 }
 
 // loopHeavy reports whether a theorem's body, or the body of a program
@@ -738,7 +757,8 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if p.open != nil {
 		return Result{}, false
 	}
-	return enumerate(p.name, p.fn, p.domains, p.total), true
+	r, _ := enumerate(p.name, p.fn, p.domains, p.total)
+	return r, true
 }
 
 // GoSyntax serializes the named theorem with the Go serializer
