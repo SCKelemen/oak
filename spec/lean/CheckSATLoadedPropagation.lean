@@ -86,9 +86,20 @@ example : ¬ ∃ a, ActiveDB.Completes arena (memory 3) a := by
   have final := (same a).mpr model
   exact falseClause.2 a final.1 (final.2 0 falseClause.1)
 
+-- The capacity-derived bound for this arena is 25. This replay obtains
+-- termination from the loader proof before inspecting the actual return value.
+example : ∃ out, sat_propagate arena (memory 2) 25 = some (SAT_NONE,out) ∧
+    Queue.word arena out ST_QHEAD = Queue.word arena out ST_TRAIL_LEN := by
+  obtain ⟨c,out,ran,_,_,_,success | rejected⟩ := loaded_outcome admitted made room loadHit
+    (fuel:=25) (by decide +kernel)
+  · exact ⟨out,success.1 ▸ ran,success.2⟩
+  · have code : (sat_propagate arena (memory 2) 25).map Prod.fst = some SAT_NONE := by decide +kernel
+    rw [ran] at code
+    exact (rejected.1 (Option.some.inj code)).elim
+
 run_cmd do
   for name in [``WatchReachability.loaded, ``WatchReachability.propagate_after_loading,
-      ``WatchReachability.drains_after_loading, ``WatchReachability.World.reachable] do
+      ``WatchReachability.drains_after_loading, ``WatchReachability.loaded_outcome, ``WatchReachability.World.reachable] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
