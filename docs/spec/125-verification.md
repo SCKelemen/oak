@@ -120,31 +120,24 @@ paid__step: theorem (s: TurnstileState, d: TurnstileData, step: TurnstileStep) {
 }
 ```
 
-The candidate's own row reports the obligations: `decided` when both are,
-`refuted` when the base fails (`invariant fails initially: ...`: the
-initial state violates it), and `open` otherwise. A failing step alone
-refutes nothing. Its counterexample is a state that satisfies the
-invariant and steps out of it, and no run need reach that state, so the
-row reads `invariant is not inductive, and the step's failing state may
-be unreachable: counterexample ...` (this turnstile's 8-bit counter wraps
-at `coins: 255`). The obligation rows follow with their detail; the step
-row's `refuted` is the generated theorem's, which quantifies over every
-state.
-A step obligation over a `u32` record decides at the bit level (§3):
-the record and sum-type parameters are aggregates of leaves, the
-projection's `next` is inlined through its span, and its `assert` is a
-trap obligation on the legal path only. A candidate the inductive check
-still leaves short of `decided` — a body outside the decider's subset, a
-step that fails only at a state no run reaches — is then evaluated on
-the reachable states themselves, the
-exploration §2b uses (bounded by `--cases`): `invariant: holds on all 3
-reachable states` decides a `u32` budget whose reachable values are few,
-and `invariant fails at the reachable state Unlocked with {coins: 0}`
-names a state a run actually reaches, the inductive detail kept in
-parentheses. That is the only way a candidate whose base holds is
-`refuted`. A graph beyond the bound leaves the candidate `open`, with the
-inductive summary and the reason (`more than 4000 reachable states
-(raise --cases)`).
+The candidate's own row is `decided` when both obligations hold. A failure
+of preservation supplies an input to the generated step theorem. The parent
+stays `open` until exploration establishes closure or replays a reachable
+violation. An exhausted `--cases` budget can therefore leave a `refuted`
+step row and an `open` parent. For the 0–2 cycle in
+`prove/testdata/unreachable-cycle.oak`, the 1–3 step fails preservation at
+1. One case leaves the invariant open. Sixteen cases establish it on both
+reachable states.
+
+A step over a `u32` record can decide at the bit level (§3). Exploration
+tries legal actions on the executable projection. A violation includes the
+action ranks from initialization, in order. A rank identifies a variant and
+its concrete payload in the finite step domain. Replay recomputes the
+initializers, checks legality at each step, executes the successor, and
+checks the original property at the endpoint. An empty path checks the
+initial state. A complete graph on which the property holds decides safety
+for that fixed instance.
+
 Steps that carry a payload enumerate it with the step (`program(compare:
 u8)` is 256 steps). A candidate in the invariant subset is also stated in
 the protocol's model-checker module as `Invariant_<name>` and listed in
@@ -253,13 +246,115 @@ Example:
 oak prove --solver go --synthesize ordered examples/verification_synthesis.oak
 ```
 
-The example increments two wrapping counters together. Its ordering property
-alone is not inductive over every possible counter pair; the inferred equality
-strengthens it. The source theorem remains unchanged. This Go orchestration
-is not a self-hosted search engine or a kernel proof of synthesis soundness;
-its acceptance relies on the existing decider and source-to-obligation trust
-boundary. Extending it to the Oak certificate rung must preserve fresh checks
-and bind each certificate to its exact generated obligation.
+The example increments two wrapping counters together. The inferred equality
+strengthens the ordering property. The search report describes decisions
+made by the Go ladder.
+
+### Replayable safety evidence
+
+`--certify NAME` produces JSON on stdout for one theorem in a self-contained
+source file. Generation checks the evidence before writing it. Replay takes
+the same theorem name and source bytes. It reconstructs the obligations and
+uses the Go and Oak LRAT checkers for each nonconstant UNSAT result. It runs
+without a SAT solver or candidate search. A proved property exits 0, a
+replayed violation or an incomplete reachability search exits 1, and rejected
+evidence exits 2.
+
+```sh
+oak prove --certify ordered --cases 1 examples/verification_synthesis.oak > ordered.json
+oak prove --certify ordered --replay ordered.json examples/verification_synthesis.oak
+oak prove --certify consistency golden/quint/two_phase_commit.oak > consistency.json
+oak prove --certify consistency --replay consistency.json golden/quint/two_phase_commit.oak
+```
+
+- **Scalar theorems.** The checker reads the checked expression and its
+  fixed-width types independently of the ordinary theorem lowerer and
+  word-level simplifier. It supports Bool and signed and unsigned integers
+  at 8, 16, 32, and 64 bits. It checks exact literals, widening, named
+  integer `trunc` and `bits` conversions, wrapping addition, subtraction
+  and negation, comparisons, Boolean operations, unsigned bitwise
+  operations and shifts, checked assertions,
+  two-arm Boolean conditionals, and initialized scalar locals. Each operation
+  runs at its checked width. A shift count at or above the operand width and
+  a failed assertion trap only on paths that reach them. The checker requires
+  the source and the lowered claim to trap on exactly the same inputs and to
+  return the same Boolean on every other input. The translation obligation
+  must fold to true or have a checked LRAT refutation of any difference.
+  A second obligation checks the production CNF verdict. For a counterexample,
+  replay runs the original theorem with the decoded inputs and checks the
+  expected false return or trap.
+  The ordinary `--solver sat` rung uses this translation check on the
+  admitted fragment. It replays each SAT model through the interpreter
+  and displays signed inputs at their declared types. Other expressions
+  use its existing proof boundary.
+  The widening fixture refutes `no_wrap` at `x = 4294967295` and proves
+  the matching rewrite when a 16-bit input widens before the addition.
+  For the guarded eight-bit shift, excluding `k >= 8` proves the theorem.
+  Excluding only `k > 8` replays a shift trap at `k = 8`.
+  [Widening fixture](../../prove/testdata/scalar-widening.oak) · [Shift and assertion fixtures](../../prove/testdata/scalar-shifts.oak)
+  For a signed byte, truncating a sign-extended word recovers the original.
+  Reinterpreting the byte as unsigned before widening changes the result for
+  negative inputs. The boundary fixture replays that difference at `x = -128`.
+  [Signed and unsigned conversion fixtures](../../prove/testdata/scalar-conversions.oak)
+- **Induction.** The synthesizer proposes predicates, optionally supplied
+  with `--candidates`. Replay reconstructs the conjunction from the
+  requested property and those predicates. It checks all required guard
+  pairs, initialization, preservation over the full typed action domain,
+  and implication. For supported integer and Boolean data predicates and
+  field updates it also reconstructs a scalar base, one preservation
+  obligation per declared transition, and a scalar implication directly
+  from the protocol lines. It evaluates the guard in the pre-state and
+  runs the field writes in order on the enabled branch. Replay checks the
+  exact number, order, and identity of the obligations against the supplied
+  evidence. Version 2 added preservation checks for supported shift effects.
+  Version 3 also checks signed fields, integer truncation, and bit
+  reinterpretation in predicates and transition effects. Older evidence replays against
+  its original obligations.
+  [Guarded shift protocol](../../prove/testdata/guarded-shift-protocol.oak) · [Signed field protocol](../../prove/testdata/signed-protocol.oak)
+- **Finite reachability.** A trace carries action ranks as nonnegative 64-bit
+  integers. Replay decodes only the supplied actions, using declaration order
+  for variants and varying the final record field fastest. A one-step trace can
+  replay with `--cases 1` even if its action has two 16-bit payload fields.
+  A closure certificate carries one predecessor and action per discovered
+  state after initialization. The checker reconstructs these states, checks
+  the property on every member, and independently tests every step from
+  every member for closure. This uses the ordinary interpreter projections.
+  The three-participant two-phase-commit example checks 288 states this way.
+
+The trusted code includes the Oak frontend, the source reconstruction, the
+term and CNF semantics, and the evidence checkers. The protocol claims concern
+safety of the declared projection and instance. Existing Lean results cover
+parts of the CNF and LRAT pipeline. Lean also proves that the Boolean
+translation obligation distinguishes a trap, a false result, and a true
+result. Given the encoding of that obligation and a checked allocation
+trace, a proven fold or an accepted clause proof gives equal outcomes.
+Lean also proves the reader's two-width complement rule for signed widening
+and the sign-extension/truncation round trip for any ordered pair of widths.
+The source reader and its correspondence to the formal inputs remain
+executable checks. [Lean statement and proof](../../spec/lean/Oak/ScalarTranslation.lean)
+
+### Offline mixed-width rewrite pilot
+
+The pilot encodes a source and destination width as contiguous low-bit masks
+in a single 64-bit theorem. It checks that truncating a sign-extended word
+recovers its low bits, that zero extension preserves those bits, and that
+sign extension fills the upper bits according to the source sign. The guard
+covers all 2,080 ordered width pairs with `1 <= from <= to <= 64`.
+At the example rewrite site, Oak checks the bounds and both substituted
+masks before returning the low word. The 64-bit case has an explicit mask
+to avoid an out-of-range shift. The optimizer does not invoke the pilot.
+[Oak fixture](../../experiments/mixed-width/roundtrip.oak) · [Bhat et al.](https://grosser.science/pub/10.1145/3839511/)
+
+```sh
+OAK_SAT_SOLVER=cadical oak prove --certify masked_roundtrip experiments/mixed-width/roundtrip.oak > roundtrip.json
+oak prove --certify masked_roundtrip --replay roundtrip.json experiments/mixed-width/roundtrip.oak
+oak run experiments/mixed-width/roundtrip.oak
+```
+
+The translation obligation folded to true. The theorem produced a
+3,969,215-byte text LRAT proof accepted by both the Go and Oak checkers.
+The last command exercises valid substitutions, reversed widths, an
+incorrect mask, and the width boundaries.
 
 ## 3. The discharge ladder
 

@@ -11,6 +11,7 @@ import (
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/token"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 const synthesisPrefix = "oak_synth_"
@@ -75,106 +76,18 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	if options.Cases == 0 {
 		options.Cases = DefaultCases
 	}
-	comp := compiler.New().WithSource(source.Path, source.Text)
-	tree, err := comp.Parse().Get()
+	subject, err := loadSynthesisSubject(source, property)
 	if err != nil {
 		return report, err
 	}
-	// Imported source is not covered by this snapshot's digest. Refuse it before
-	// checking/loading; future package support must bind the complete closure.
-	var sourceErr error
-	walkAST(tree.Root, func(node ast.Node) {
-		switch n := node.(type) {
-		case *ast.ImportStatement, *ast.ImportExpression:
-			sourceErr = fmt.Errorf("synthesis: imports are not supported; use a self-contained source file")
-		case *ast.Identifier:
-			if strings.HasPrefix(n.Value, synthesisPrefix) {
-				sourceErr = fmt.Errorf("synthesis: source uses reserved synthesis name %q", n.Value)
-			}
-		}
-	})
-	if sourceErr != nil {
-		return report, sourceErr
+	report.Protocol = subject.decl.Name.Value
+	if subject.reason != "" {
+		report.Detail = subject.reason
+		return report, nil
 	}
-	decl := invariantCandidates(tree)[property]
-	if decl == nil {
-		return report, fmt.Errorf("synthesis: %q is not a protocol invariant theorem", property)
-	}
-	report.Protocol = decl.Name.Value
-	var target *ast.FunctionStatement
-	for _, stmt := range tree.Root.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == property {
-			target = fn
-		}
-	}
-	if target == nil || len(decl.Resources) != 0 {
-		return report, fmt.Errorf("synthesis: only ordinary protocol invariant theorems are supported")
-	}
-	state := target.Parameters[0].Name.Value
-	data := ""
-	fields := map[string]string{}
-	if decl.Data != nil {
-		data = target.Parameters[1].Name.Value
-		for _, field := range decl.Data.FieldOrder {
-			typ, ok := field.Value.(*ast.Identifier)
-			if !ok || !decidableFieldTypes[typ.Value] {
-				return report, fmt.Errorf("synthesis: field %s must have a fixed-width integer or Bool type", field.Name)
-			}
-			fields[field.Name] = typ.Value
-		}
-	}
-	if !synthesisPredicate(target.Body, state, data, fields) {
-		return report, fmt.Errorf("synthesis: the original property must be a pure scalar predicate")
-	}
-	// A repeated (step, source state) needs a proof that all guards are disjoint.
-	// An unguarded alternative is not covered by ProtocolGuardExclusivity.
-	groups := map[string][]*ast.ProtocolTransition{}
-	var declared []string // the groups in declaration order
-	for _, line := range decl.Transitions {
-		if line.Callable != nil {
-			return report, fmt.Errorf("synthesis: via callables are outside the protocol projection scope")
-		}
-		key := line.Name.Value + "/" + line.From.Value
-		if _, seen := groups[key]; !seen {
-			declared = append(declared, key)
-		}
-		groups[key] = append(groups[key], line)
-	}
-	expectedPairs := 0
-	// Visited in declaration order, never the map's: when several groups
-	// have an unguarded alternative the report names the first declared,
-	// on every run.
-	for _, key := range declared {
-		lines := groups[key]
-		if len(lines) < 2 {
-			continue
-		}
-		for _, line := range lines {
-			if line.Guard == nil {
-				report.Detail = "determinism not established: unguarded alternatives for " + key
-				return report, nil
-			}
-		}
-		expectedPairs += len(lines) * (len(lines) - 1) / 2
-	}
-	var exclusivity []string
-	comp = comp.WithSyntaxRewrite(func(t *compiler.SyntaxTree) error {
-		for _, stmt := range compiler.ProtocolGuardExclusivity(t) {
-			fn, ok := stmt.(*ast.FunctionStatement)
-			if ok && fn.ProtocolProof != nil && fn.ProtocolProof.Protocol == decl.Name.Value {
-				t.Root.Statements = append(t.Root.Statements, stmt)
-				exclusivity = append(exclusivity, fn.Name.Value)
-			}
-		}
-		return nil
-	})
-	model, err := comp.Check().Get()
-	if err != nil {
-		return report, err
-	}
-	if len(exclusivity) != expectedPairs {
-		return report, fmt.Errorf("synthesis: missing guard-exclusivity obligations")
-	}
+	decl, target := subject.decl, subject.target
+	state, data, fields := subject.state, subject.data, subject.fields
+	model, exclusivity := subject.model, subject.exclusivity
 	checks, err := synthesisDecide(model, exclusivity, options.Cases)
 	if err != nil {
 		return report, err
@@ -188,7 +101,7 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	}
 	// Subsequent checks rebuild from these same bytes. Exclusivity has already
 	// been established for this snapshot and does not need to run every round.
-	comp = compiler.New().WithSource(source.Path, source.Text)
+	comp := compiler.New().WithSource(source.Path, source.Text)
 	candidates := options.Candidates
 	if candidates == nil {
 		candidates = synthesisTemplates(decl, data, fields)
@@ -274,6 +187,121 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	return report, nil
 }
 
+type synthesisSubject struct {
+	decl        *ast.ProtocolDeclaration
+	target      *ast.FunctionStatement
+	state, data string
+	fields      map[string]string
+	model       *compiler.SemanticModel
+	exclusivity []string
+	reason      string
+}
+
+// Both search and evidence replay recover the protocol and every exclusivity
+// obligation from the same self-contained source bytes.
+func loadSynthesisSubject(source compiler.SourceText, property string) (*synthesisSubject, error) {
+	comp := compiler.New().WithSource(source.Path, source.Text)
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		return nil, err
+	}
+	// Imported source is not covered by this snapshot's digest. Refuse it before
+	// checking/loading; future package support must bind the complete closure.
+	var sourceErr error
+	walkAST(tree.Root, func(node ast.Node) {
+		switch n := node.(type) {
+		case *ast.ImportStatement, *ast.ImportExpression:
+			sourceErr = fmt.Errorf("synthesis: imports are not supported; use a self-contained source file")
+		case *ast.Identifier:
+			if strings.HasPrefix(n.Value, synthesisPrefix) {
+				sourceErr = fmt.Errorf("synthesis: source uses reserved synthesis name %q", n.Value)
+			}
+		}
+	})
+	if sourceErr != nil {
+		return nil, sourceErr
+	}
+	decl := invariantCandidates(tree)[property]
+	if decl == nil {
+		return nil, fmt.Errorf("synthesis: %q is not a protocol invariant theorem", property)
+	}
+
+	var target *ast.FunctionStatement
+	for _, stmt := range tree.Root.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == property {
+			target = fn
+		}
+	}
+	if target == nil || len(decl.Resources) != 0 {
+		return nil, fmt.Errorf("synthesis: only ordinary protocol invariant theorems are supported")
+	}
+	state := target.Parameters[0].Name.Value
+	data := ""
+	fields := map[string]string{}
+	if decl.Data != nil {
+		data = target.Parameters[1].Name.Value
+		for _, field := range decl.Data.FieldOrder {
+			typ, ok := field.Value.(*ast.Identifier)
+			if !ok || !decidableFieldTypes[typ.Value] {
+				return nil, fmt.Errorf("synthesis: field %s must have a fixed-width integer or Bool type", field.Name)
+			}
+			fields[field.Name] = typ.Value
+		}
+	}
+	if !synthesisPredicate(target.Body, state, data, fields) {
+		return nil, fmt.Errorf("synthesis: the original property must be a pure scalar predicate")
+	}
+	// A repeated (step, source state) needs a proof that all guards are disjoint.
+	// An unguarded alternative is not covered by ProtocolGuardExclusivity.
+	groups := map[string][]*ast.ProtocolTransition{}
+	var declared []string // the groups in declaration order
+	for _, line := range decl.Transitions {
+		if line.Callable != nil {
+			return nil, fmt.Errorf("synthesis: via callables are outside the protocol projection scope")
+		}
+		key := line.Name.Value + "/" + line.From.Value
+		if _, seen := groups[key]; !seen {
+			declared = append(declared, key)
+		}
+		groups[key] = append(groups[key], line)
+	}
+	expectedPairs := 0
+	// Visited in declaration order, never the map's: when several groups
+	// have an unguarded alternative the report names the first declared,
+	// on every run.
+	for _, key := range declared {
+		lines := groups[key]
+		if len(lines) < 2 {
+			continue
+		}
+		for _, line := range lines {
+			if line.Guard == nil {
+				return &synthesisSubject{decl: decl, reason: "determinism not established: unguarded alternatives for " + key}, nil
+			}
+		}
+		expectedPairs += len(lines) * (len(lines) - 1) / 2
+	}
+	var exclusivity []string
+	comp = comp.WithSyntaxRewrite(func(t *compiler.SyntaxTree) error {
+		for _, stmt := range compiler.ProtocolGuardExclusivity(t) {
+			fn, ok := stmt.(*ast.FunctionStatement)
+			if ok && fn.ProtocolProof != nil && fn.ProtocolProof.Protocol == decl.Name.Value {
+				t.Root.Statements = append(t.Root.Statements, stmt)
+				exclusivity = append(exclusivity, fn.Name.Value)
+			}
+		}
+		return nil
+	})
+	model, err := comp.Check().Get()
+	if err != nil {
+		return nil, err
+	}
+	if len(exclusivity) != expectedPairs {
+		return nil, fmt.Errorf("synthesis: missing guard-exclusivity obligations")
+	}
+	return &synthesisSubject{decl: decl, target: target, state: state, data: data, fields: fields, model: model, exclusivity: exclusivity}, nil
+}
+
 func parseSynthesisPredicate(text string) (ast.Expression, error) {
 	if len(text) == 0 || len(text) > 4096 {
 		return nil, fmt.Errorf("candidate must contain 1..4096 bytes")
@@ -290,9 +318,18 @@ func parseSynthesisPredicate(text string) (ast.Expression, error) {
 	return stmt.Expression, nil
 }
 
+func scalarConversionName(name string) bool {
+	target, op, source, ok := typechecker.ConversionParts(name)
+	if !ok || !decidableFieldTypes[target] || !decidableFieldTypes[source] {
+		return false
+	}
+	src, dst := typechecker.PrimitiveBits(source), typechecker.PrimitiveBits(target)
+	sameSign := source[0] == target[0]
+	return (op == "trunc" && sameSign && dst < src) || (op == "bits" && !sameSign && dst == src)
+}
+
 // This whitelist is deliberately syntactic. Type checking still decides the
-// predicate's types. In particular calls only admit built-in integer casts;
-// candidates cannot call a theorem, synth helper, assumption, or user function.
+// predicate's types. Calls only admit built-in integer casts.
 func synthesisPredicate(expr ast.Expression, state, data string, fields map[string]string) bool {
 	valid := func(e ast.Expression) bool { return synthesisPredicate(e, state, data, fields) }
 	switch e := expr.(type) {
@@ -315,7 +352,7 @@ func synthesisPredicate(expr ast.Expression, state, data string, fields map[stri
 		}
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
-		return ok && name.Value != "Bool" && decidableFieldTypes[name.Value] && len(e.Arguments) == 1 && valid(e.Arguments[0])
+		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value)) && valid(e.Arguments[0])
 	case *ast.BlockExpression:
 		if e.Block != nil && e.Block.Order == "" && e.Block.DeferredFrom == 0 && len(e.Block.Statements) == 1 {
 			stmt, ok := e.Block.Statements[0].(*ast.ExpressionStatement)

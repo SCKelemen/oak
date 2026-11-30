@@ -1,0 +1,18 @@
+signed_roundtrip: theorem (x: i8) {
+  wide: i64 = x
+  i8_trunc_i64(wide) == x && (wide < i64(0)) == (u8_bits_i8(x) >= u8(128))
+}
+
+signed_boundary: theorem (x: i8) {
+  x != i8(-128) || i64(x) == i64(u8_bits_i8(x))
+}
+
+signed_add: theorem (x: i8) {
+  i64(x + i8(1)) == i64(x) + i64(1)
+}
+
+unsigned_roundtrip: theorem (x: u64) {
+  u64(u8_trunc_u64(x)) == (x & u64(255))
+}
+
+main: (): i32 = 0

@@ -369,8 +369,15 @@ func exportTermCNF(label string, names []string, widths map[string]int, claim *t
 // function of its operands; only an assignment the evaluation confirms
 // refutes the theorem.
 func (c CNF) Confirms(params map[string]uint64) bool {
+	refuted, _ := c.CounterexampleAt(params)
+	return c.claim == nil || refuted // preserve the clause-only callers' convention
+}
+
+// CounterexampleAt distinguishes a reached trap from an ordinary false return.
+// Without term roots neither kind of counterexample can be confirmed.
+func (c CNF) CounterexampleAt(params map[string]uint64) (refuted, trapped bool) {
 	if c.claim == nil {
-		return true // a settled obligation has no terms to evaluate
+		return false, false
 	}
 	evaluator := newTermEvaluator(append([]*term{c.claim}, c.traps...)...)
 	// A model assigns the NaN of every operation too, and that is one
@@ -385,11 +392,11 @@ func (c CNF) Confirms(params map[string]uint64) bool {
 	}
 	for _, trap := range c.traps {
 		if fires, known := settled(trap); known && fires != 0 {
-			return true
+			return true, true
 		}
 	}
 	holds, known := settled(c.claim)
-	return known && holds != 1
+	return known && holds != 1, false
 }
 
 // Counterexample reads a model (positive literals of the input variables)
