@@ -1,0 +1,15 @@
+// A type application gives one argument for each parameter of the type's
+// declaration. The review found `Option[u32, u32]` rejected only where an
+// initializer disagreed with it: without one the checker accepted it and
+// the C compiler reported an undeclared `oak_Option_u32_u32`.
+// finding: type-system F5
+// roadmap: A9
+// probe: type-system/probes/s/g07_wrong_type_arg_count.oak
+// frontend: reject OAK-T1004
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = {
+  x: Option[u32, u32]
+  0
+}

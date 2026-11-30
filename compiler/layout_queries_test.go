@@ -32,7 +32,7 @@ Small: type = u16 where value < u16(8)
 Holder: type = struct { a: u8, s: Small, w: Wide }
 Slot[T]: type = struct(align: 16) { value: T, tag: u8 }
 Pair[A, B]: type = struct { first: A, second: B }
-Table[T, N]: type = struct { head: u32, slots: [N]T }
+Table[T, N: u32]: type = struct { head: u32, slots: [N]T }
 Generic: type = struct { s: Slot[u32], p: Pair[u8, u64], t: Table[u16, 4] }
 Mode: type = Idle | Busy
 Effect: type = None | Send: u32 | Yield: u8
@@ -409,7 +409,6 @@ Named: type = struct { name: string, n: u8 }
 		"size_of[Named]()":       "size_of[Named]() has no value in Oak's layout model: record Named has no layout: field name: the type string has no established placement",
 		"offset_of[Named](n)":    "offset_of[Named](n) has no value in Oak's layout model: record Named has no layout: field name: the type string has no established placement",
 		"size_of[[4]int]()":      "size_of[[4]int]() has no value in Oak's layout model: the type int has no established placement",
-		"size_of[Missing[u8]]()": "size_of[Missing_u8]() has no value in Oak's layout model: Missing_u8 is not a declared record or tagged union of this program",
 		// No backend has an expression for these: an array of function
 		// values, an owned foreign buffer, an array of no elements, one of
 		// more bytes than a u32 counts.
@@ -456,5 +455,16 @@ Named: type = struct { name: string, n: u8 }
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want an error containing %q, got %v", query, want, err)
 		}
+	}
+	// An application of a name nothing declares names no type, and the
+	// checker says so where the type is written (docs/spec/20-types.md
+	// section 11.0a), before the layout model is asked. The model used to
+	// answer for it: "Missing_u8 is not a declared record or tagged union
+	// of this program".
+	undeclared := declarations + "main: (): i32 {\n  n: u32 = size_of[Missing[u8]]()\n  i32_bits_u32(n)\n}\n"
+	_, err := New().WithSource("undeclared.oak", undeclared).Check().Get()
+	var rejected *DiagnosticError
+	if !errors.As(err, &rejected) || rejected.Phase != "typecheck" || len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Code != "OAK-T1002" {
+		t.Errorf("size_of[Missing[u8]](): want the one OAK-T1002 of the type checker, got %v", err)
 	}
 }

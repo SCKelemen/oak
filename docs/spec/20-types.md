@@ -366,6 +366,50 @@ checked against the argument like any other type. A fold that is not a
 valid length (negative, division by zero, above the `u32` range) rejects
 the instantiation.
 
+### 11.0a Type applications
+
+A generic type is used through an **application** that gives one argument
+for each parameter its declaration lists, in order: a type for a type
+parameter and an integer literal for a value parameter (`Option[u32]`,
+`Ring[u8, 8]`). Nothing else names a type:
+
+- the name of a generic type alone (`x: Option`);
+- an application with more or fewer arguments than the declaration has
+  parameters (`Option[u32, u32]`, `Ring[u8]`, `Ring[u8, 8, 8]`);
+- arguments to a type that declares no parameters: a primitive, a record
+  or sum type without parameters, a type parameter (`u32[u8]`,
+  `Point[u8]`, `T[u8]`). A length written after its element is one of
+  these: `u8[4]` applies `u8` to a constant, and the array is `[4]u8`;
+- a type where a value parameter is declared, or a constant where a type
+  parameter is declared (`Ring[u8, u8]`, `Ring[8, 8]`).
+
+Each is an error where the type is written (`OAK-T1004`,
+`15-diagnostics.md` §2), in every position a type can be written in: a
+binding with or without an initializer, a parameter, a result, a receiver,
+a field, an element type, a payload, an argument of another application,
+the type of a `size_of`, `align_of` or `offset_of` query, an explicit type
+argument of a call, the target of `view_as` and `span_as`, and the target
+of an alias. The checker holds the rule in one place, where a type
+expression is resolved (`typechecker/type_arguments.go`), against the
+parameters the program's declarations list, so it does not depend on the
+order of the declarations. An application of a name that nothing declares
+is `OAK-T1002`, like the name alone.
+
+A parameter is a value parameter only when its declaration gives it an
+integer kind, for a type as for a function (§11.0): `Table[T, N]` declares
+two type parameters, so `Table[u16, 4]` is an error. Write `Table[T, N:
+u32]`.
+
+Regions are erased before the rule applies (`50-borrowing.md` §8c): a
+region-carrying record takes the parameters that remain, and its region
+only where the enclosing function declares that region. `View[T, R]` and
+`Span[T, R]` take an element type and a region. `Str` takes one encoding
+tag (`70-strings.md`); `Atomic` and `Buffer` state their own argument
+rules (`65-machine-memory.md` §1, `92-ffi.md` §2.8). A generic refinement
+refuses the same mistakes as `OAK-T0602` (§12.1). A constraint is not a
+type application: it names a record shape or an interface (`10-syntax.md`
+§9), so a generic type's name there is `OAK-T0101`.
+
 ### 11.1 Explicit integer conversions
 
 Implicit conversion is limited to value-preserving widening within one
@@ -1178,7 +1222,10 @@ projection, the interpreter, the prover — sees only those. Arguments are
 integer literals within the parameter's kind (`IrqId[300]` with `N: u8` is
 an error, `OAK-T0602`); an application with the wrong count of arguments
 or a parameter that is a type rather than a constant is refused the same
-way. An application whose argument is the const parameter of an enclosing
+way, and so are the template's name alone (`i: IrqId`), an argument that
+is a type (`IrqId[u8]`), and a list that is too long: `IrqId[4, 4]` is two
+arguments, not the array `[4]IrqId[4]` (§11.0a). An application whose
+argument is the const parameter of an enclosing
 template — a record template's field `slot: IrqId[N]`, a generic
 function's `make[N: u32]: (v: u16): IrqId[N] = IrqId[N](v)` — is
 specialized when the enclosing template is instantiated, so `Table[8]`
