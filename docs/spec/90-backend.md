@@ -1313,7 +1313,8 @@ a declaration by name and sibling blocks may reuse one (`10-syntax.md` §4c).
 The original call
 checks phantom parameters such as `Buffer[Device]` and `Buffer[Staging]`.
 Direct substitution also applies to an integer
-literal — `u32(8)` as written, or a bare literal wrapped in the parameter's
+literal for a parameter of a fixed-width integer type — `u32(8)` as
+written, or a bare literal wrapped in the parameter's
 type — so the merged body reads `v[u32(8) + u32(3)]` under
 `len(v) >= u32(8) + u32(4)`, constant sums the extents checker folds and
 proves (a temporary would leave `len(v) >= t + 4`, which proves nothing
@@ -1388,7 +1389,14 @@ boundaries, so the expanded program computes what the calls computed.
 - **The arguments.** A parameter is bound in one of the three ways above
   and in no other: a typed temporary `__inl<N>_arg<i>: P = argument`, a
   name the caller declares with the parameter's own type, an integer
-  literal inside the parameter's conversion.
+  literal inside the parameter's conversion. The third is for the
+  fixed-width integers alone (`u8` to `u128`, `i8` to `i64`). For any other
+  scalar the literal goes into a temporary: `byte(21)` keeps the alias's
+  name in its checked type, which arithmetic does not take, so the
+  expansion of `twice: (x: byte): byte = x + x` at `twice(21)` was refused
+  (`OAK-T1103`) after `oak vet` had accepted the call; and `int(21)` and
+  `uint(21)` have no C (`docs/notes/v1-roadmap-2026-11.md` §6, Q4), so a
+  program that builds with the call did not build with its expansion.
 - **The result.** The tail expression takes the call's place as it is
   only where the place holds its value to the helper's declared result
   `R`:

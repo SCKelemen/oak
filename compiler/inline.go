@@ -1314,7 +1314,8 @@ type expansion struct {
 // argument at the parameter's declared type, as the call converted it
 // (docs/spec/20-types.md section 3.1): a typed temporary, whose
 // initializer the argument is; a name the caller declares with the
-// parameter's type; an integer literal inside the parameter's conversion.
+// parameter's type; an integer literal inside the conversion of a
+// fixed-width parameter (literalArgument).
 func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate, scope *callerScope, whole bool) (expansion, bool) {
 	if cand.writesThroughParam && !whole {
 		return expansion{}, false
@@ -1723,11 +1724,14 @@ func indexRoot(e ast.Expression) *ast.Identifier {
 // parameter of scalar type typ instead of copying it into a temporary: an
 // integer literal, wrapped in the parameter's type so the merged body types
 // it as the callee did (`0` for `at: u32` becomes `u32(0)`), or a scalar
-// conversion of one (`u32(0)` as written). The parameter's type is a plain
-// scalar name (scalarTypeSyntax), so the wrapping conversion exists.
+// conversion of one (`u32(0)` as written). The parameter's type is a
+// fixed-width integer (literalConversion): for no other scalar name is the
+// conversion of a literal a value of the parameter's type in every stage,
+// and a literal for one of those is copied into a typed temporary like any
+// other argument.
 func literalArgument(arg ast.Expression, typ ast.Expression) (ast.Expression, bool) {
 	typeName, isName := typ.(*ast.Identifier)
-	if !isName {
+	if !isName || !literalConversion[typeName.Value] {
 		return nil, false
 	}
 	switch a := arg.(type) {
@@ -1746,6 +1750,20 @@ func literalArgument(arg ast.Expression, typ ast.Expression) (ast.Expression, bo
 		}
 	}
 	return nil, false
+}
+
+// literalConversion names the types whose conversion of a literal stands
+// for a parameter of the type: the fixed-width integers. The other scalar
+// names with a conversion do not qualify. `byte(21)` keeps the alias's name
+// in its checked type, which arithmetic does not take: `byte(21) +
+// byte(21)` is refused (OAK-T1103) where `x + x` with `x: byte` is a u8
+// sum, so the expanded program was refused after `oak vet` had accepted
+// the call. `int(21)` and `uint(21)` have no C (what `int` lowers to is
+// undecided, docs/notes/v1-roadmap-2026-11.md section 6, Q4), so a program
+// that builds with the call did not build with the expansion.
+var literalConversion = map[string]bool{
+	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
+	"i8": true, "i16": true, "i32": true, "i64": true,
 }
 
 // substituteBindings replaces every identifier occurrence in expression

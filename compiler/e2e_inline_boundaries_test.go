@@ -444,6 +444,44 @@ law: theorem () { cell() == 1705032848 }
 
 main: (): i32 = cell() == 1705032848 ? 7 | 1
 `},
+	// A parameter of type byte is a u8 in the body, where the sum wraps,
+	// whether the argument is a bare literal, the literal's conversion as
+	// written or a u8 name. `byte(21) + byte(21)` is no such sum: the
+	// checker refuses it, so the literal must not stand for the parameter
+	// inside its conversion.
+	{name: "parameter/byte_parameter", inlined: []string{"h_twice"}, source: `
+h_twice: (x: byte): byte = x + x
+
+pub cell: (b: u8): u32 {
+  bare := h_twice(21)
+  written := h_twice(byte(21))
+  named := h_twice(b)
+  u32(bare) + u32(written) + u32(named)
+}
+
+law: theorem (b: u8) { cell(b) == 84 + u32(b + b) }
+
+main: (): i32 = cell(200) == 228 ? 7 | 1
+`},
+	// A literal for a parameter of a machine-sized type. The conversions
+	// `int(21)` and `uint(21)` have no C (road map Q4), so the literal
+	// reaches the parameter through a typed temporary, as the call's
+	// argument did.
+	{name: "parameter/machine_sized_parameter", inlined: []string{"h_twice", "h_double"}, source: `
+h_twice: (x: int): int = x + x
+
+h_double: (x: uint): uint = x + x
+
+pub cell: (): Bool {
+  a := h_twice(21)
+  c := h_double(21)
+  a == 42 && c == 42
+}
+
+law: theorem () { cell() }
+
+main: (): i32 = cell() ? 7 | 1
+`},
 	// 33554434 is 33554432 as an f32, and half of that is 16777216.
 	{name: "parameter/float_literal_argument", inlined: []string{"h_half"}, source: `
 h_half: (v: f32): f32 = v * 0.5

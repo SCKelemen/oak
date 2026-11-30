@@ -16,11 +16,14 @@ import (
 // `n := b` for `wide: (v: u8): u32 = v`, and the binding was inferred from
 // the argument: the first program below exited 1 at `--opt 0`, `1` and
 // `2`, with `--native` and under `oak run`, while `oak prove` decided the
-// theorem that says the function returns the wide sum. The other two are
-// the same omission where it did not need a narrower argument: a literal
-// body typed by its new place, and a record literal and a payload that
-// take their type arguments from the declared result, which `oak build`
-// refused after `oak vet` had accepted them.
+// theorem that says the function returns the wide sum. `oak build
+// --verified` built it too, with every body "proven equal to its Oak
+// body", and it exited 1: the verifier compares the lowering with the body
+// the inliner made. The other two programs are the same omission where it
+// did not need a narrower argument: a literal body typed by its new place,
+// and a record literal and a payload that take their type arguments from
+// the declared result, which `oak build` refused after `oak vet` had
+// accepted them.
 //
 // compiler/e2e_inline_boundaries_test.go sweeps the class through the
 // compiler's own stages; this test holds the commands to it, each program
@@ -32,8 +35,16 @@ func TestInlinedCallAgreesOnEveryLane(t *testing.T) {
 	}
 	t.Setenv("OAKCACHE", t.TempDir())
 	helper := regexp.MustCompile(`(?m)^h_[a-z0-9_]*`)
-	for _, program := range []struct{ name, source string }{
-		{"declared_result", `h_wide: (v: u8): u32 = v
+	for _, program := range []struct {
+		name, source string
+		// verified: the verified native profile builds the program with
+		// its helpers inlined (docs/spec/94-assembler.md section 9). The
+		// profile may refuse a program: it refuses a binding inferred from
+		// a call, so each of these with its helpers `pub`, and a generic
+		// sum. What it builds must compute the right value.
+		verified bool
+	}{
+		{name: "declared_result", verified: true, source: `h_wide: (v: u8): u32 = v
 
 pub cell: (b: u8): u32 {
   n := h_wide(b)
@@ -51,7 +62,7 @@ main: (): i32 {
     | false => 1
 }
 `},
-		{"literal_body", `h_one: (): u64 = 1
+		{name: "literal_body", verified: true, source: `h_one: (): u64 = 1
 
 h_sum: (): u8 = 200 + 100
 
@@ -67,7 +78,7 @@ law: theorem (first: Bool) { cell(first) == (first ? u64(4294967340) | u64(44)) 
 
 main: (): i32 = (cell(true) == 4294967340 && cell(false) == 44) ? 7 | 1
 `},
-		{"declared_instance", `Box[T]: type = struct { a: T }
+		{name: "declared_instance", source: `Box[T]: type = struct { a: T }
 
 Opt[T]: type = Some: T | None
 
@@ -115,6 +126,18 @@ main: (): i32 = cell(200) == 800 ? 7 | 1
 					}
 					if code := exitCode(t, exec.Command(bin).Run()); code != 7 {
 						t.Errorf("oak build %s: the program exits %d, want 7", strings.Join(lane, " "), code)
+					}
+				}
+				if runtime.GOARCH == "arm64" {
+					bin := filepath.Join(dir, "program--verified")
+					code, out := oak(t, "build", "--verified", "-o", bin, file)
+					switch {
+					case code == 0:
+						if code := exitCode(t, exec.Command(bin).Run()); code != 7 {
+							t.Errorf("oak build --verified: the program it proved exits %d, want 7\n%s", code, out)
+						}
+					case program.verified && variant.name == "inlined":
+						t.Errorf("oak build --verified: exit %d\n%s", code, out)
 					}
 				}
 				cOptLevel = defaultOptLevel()
