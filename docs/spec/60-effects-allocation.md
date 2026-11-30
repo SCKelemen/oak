@@ -40,9 +40,10 @@ c_abs: (n: c.Int32): c.Int32 effects { } = c.extern("abs")
 
 An effect is a `Namespace.Name` class (`semir.Effect`); parameterized
 instances (`Memory.Allocate[arena]`) are direction and, per the semantic IR,
-an unparameterized name overlaps all of its instances. The names a build may
-use are closed: a `forbids` clause and an effect row name declared effects
-only (§2c).
+an unparameterized name overlaps all of its instances. A clause therefore
+writes a class and never an instance, and the names a build may use are
+closed: a `forbids` clause and an effect row name declared effects only
+(§2c).
 
 Rules, checked after specialization over the concrete call graph
 (compiler/effects.go):
@@ -205,13 +206,16 @@ step replays under the forbid.
 
 An effect name is **declared** when
 
-- it is one of the well-known classes below, which are declared in every
-  build; or
+- the language defines it: it is one of the classes of the first table
+  below, which the semantic IR gives to an operation;
+- it is one of the standard library's classes of the second table; or
 - the `effects` clause of a declaration in the build names it. The
   declaration is a function, a method, an extern or an asm-backed
   declaration, generic or not, in the root package, in a package the build
   imports, or in the spliced prelude. This is how a program introduces a
   class of its own (`Device.Launch` in §2b).
+
+The classes of the two tables are declared in every build.
 
 A `forbids` clause and an effect row on a function type name declared
 effects only. A name that is not declared is rejected at the name
@@ -232,18 +236,73 @@ checked against. The names are read from the program as written, before
 specialization, so a generic function declares and uses names whether or not
 anything instantiates it.
 
-| Well-known class | Where it enters |
+**A clause writes a class, never an instance.** The chapters that define
+the language's effects write an instance with its parameters,
+`Memory.MMIOWrite[carrier]`. That notation belongs to the semantic model
+(§1) and is not source syntax. A clause writes the name without parameters,
+`Memory.MMIOWrite`, which denotes the whole class and overlaps each of its
+instances (§1): `forbids { Memory.MMIOWrite }` forbids a write of every
+carrier, and a row `effects { Memory.AtomicLoad }` admits a load at every
+order. A parameter list after a name is rejected where it is written, for a
+class that has instances and for one that has none:
+
+```text
+error[OAK-P1001]: main.oak:1:48: an effect clause names a class and never an instance: write Memory.MMIOWrite, which covers every instance of the class (docs/spec/60-effects-allocation.md section 2c)
+```
+
+Naming one instance in a clause stays direction (§2). Several parameters
+have no source spelling (`read-write`, `acq-rel`, an instruction), and a row
+that names an instance needs the overlap rule of §1 in the row check.
+
+The effects of the language are declared once, in the semantic IR
+(`semir/effect_classes.go`, `semir.EffectClasses`). Every effect constructor
+of the semantic IR builds its effect from that table and the compiler reads
+the same table for this rule, so an effect the compiler can give to an
+operation is a name a clause can write.
+`TestEveryEffectConstructorUsesAClass` holds the constructors to the table
+and `TestDeclaredEffectsTableMatchesTheSpecification` holds this one to it.
+
+| Class | Instances | Defined in |
+| --- | --- | --- |
+| `Memory.Allocate` | `[allocator]` | §1; the steady-state phase (`85-discipline.md` §4) |
+| `Thread.Block` | none | §1 and §12 |
+| `Os.Syscall` | none | §1 and §12 |
+| `Memory.AtomicLoad` | `[order]` | `65-machine-memory.md` §5 |
+| `Memory.AtomicStore` | `[order]` | `65-machine-memory.md` §5 |
+| `Memory.AtomicRMW` | `[order]` | `65-machine-memory.md` §5 |
+| `Memory.AtomicCompareExchange` | `[success_order, failure_order]` | `65-machine-memory.md` §5 |
+| `Memory.AtomicFence` | `[order]` | `65-machine-memory.md` §5 |
+| `Memory.VolatileRead` | none | `65-machine-memory.md` §9 |
+| `Memory.VolatileWrite` | none | `65-machine-memory.md` §9 |
+| `Machine.Barrier` | `[operation, scope?]` | `95-aarch64-barriers.md` §2 |
+| `Machine.TranslationMaintenance` | `[family, operation, shareability]` | `95-aarch64-barriers.md` §3.4 |
+| `Machine.AssumeMmioRegister` | `[carrier, access]` | `96-aarch64-mmio.md` §4 |
+| `Memory.MMIORead` | `[carrier]` | `96-aarch64-mmio.md` §4 |
+| `Memory.MMIOWrite` | `[carrier]` | `96-aarch64-mmio.md` §4 |
+| `Machine.SysRegRead` | `[register]` | `97-aarch64-system-registers.md` §2 |
+| `Machine.SysRegWrite` | `[register]` | `97-aarch64-system-registers.md` §2 |
+| `Machine.EventControl` | `[operation, instruction]` | `98-aarch64-event-control.md` §2 |
+| `Machine.ControlTransfer` | `[member]` | `100-aarch64-control-transfer.md`, Effects |
+
+Being declared makes a name writable. It does not make the check of §2
+give the class to an operation: there the effects of a function come from
+`effects` clauses, and a builtin or a machine member carries none. So
+`forbids { Memory.MMIOWrite }` is accepted, and holds today, for a function
+that calls `arm64.mmio_write_rw_u64`, unless a declaration on the path
+states the effect. Giving the operations of the semantic IR their effects in
+that check is open (the review's `effects-discipline-memory` F7).
+
+| Library class | Where it enters |
 | --- | --- |
-| `Memory.Allocate` | §1; the steady-state phase (`85-discipline.md` §4); `pagesnative`, `regex`, `net` |
-| `Memory.Free` | `regex` |
-| `Thread.Block` | §1 and §12; `ionative`, `net` |
-| `Os.Syscall` | §1 and §12; `timenative`, `timehost`, `ionative`, `net` |
 | `Host.Read` | `processnative`, `streamnative` |
 | `Host.Write` | `host`, `streamnative` |
 | `Host.Entropy` | `entropynative` |
+| `Memory.Free` | `regex` |
 
-These are the three classes this chapter names and the classes the standard
-library's foreign bindings declare. They are declared in every build because
+These are the classes the standard library's foreign bindings declare
+beside three of the language's: `Memory.Allocate` (`pagesnative`, `regex`,
+`net`), `Thread.Block` (`ionative`, `net`) and `Os.Syscall` (`timenative`,
+`timehost`, `ionative`, `net`). They are declared in every build because
 code between the library's edges forbids them without importing an edge: a
 core, a simulation root and a unit test state `forbids { Host.Read }` in
 builds where no package declares it (`75-standard-library.md` §12). The

@@ -178,7 +178,7 @@ private theorem advance_nat (n j : UInt32) (hj : j < n) :
   · have hn : j.toNat + 1 ≠ n.toNat := fun h => e (UInt32.toNat_inj.mp (inc.trans h))
     simp [advance, e, hn, inc]
 
-private theorem next_inside (n j : UInt32) (lo : 2 ≤ j) (hi : j < n) :
+theorem next_inside (n j : UInt32) (lo : 2 ≤ j) (hi : j < n) :
     2 ≤ advance n j ∧ advance n j < n := by
   rw [UInt32.le_iff_toNat_le, UInt32.lt_iff_toNat_lt, advance_nat n j hi]
   rw [UInt32.le_iff_toNat_le] at lo

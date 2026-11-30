@@ -164,7 +164,8 @@ acquire (CS-12).
    It runs every execution within two bounds, on preemptions and on stale
    reads, on the checked interpreter, and checks each one:
    - Atomic operations are the scheduling points (`evaluator.MemoryObserver`),
-     and plain element and field accesses are recorded.
+     and plain accesses to array and span elements, record fields and
+     scalar package globals are recorded.
    - An atomic load may read any store its thread's view allows
      (`MemoryObserver.LoadValue`). Each cell keeps its stores in
      modification order, and each thread keeps a view: per cell, the oldest
@@ -231,8 +232,8 @@ acquire (CS-12).
      forbids load buffering, but C++ allows it for relaxed atomics and
      AArch64 permits it. So a program may not rely on its absence, even
      though the checker never shows it.
-   - Plain accesses are tracked for array and span elements and record
-     fields, not for scalar globals.
+   - A global that holds an aggregate is tracked per element and field,
+     not as a whole value.
    - A bounded spin loses the schedules where the spinner runs while
      another thread could.
 
