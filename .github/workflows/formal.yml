@@ -76,6 +76,7 @@ jobs:
           lake env lean CheckSATWatchRebuild.lean
           lake env lean CheckSATWatchLoad.lean
           lake env lean CheckSATLoadInitialization.lean
+          lake env lean CheckSATSignedLoader.lean
           lake env lean CheckSATWatchTraversal.lean
           lake env lean CheckSATLoadedPropagation.lean
           lake env lean CheckSATReductionHandoff.lean

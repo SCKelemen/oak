@@ -439,6 +439,7 @@ import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
 import Oak.SATLoadedReduction
+import Oak.SATSignedElimination
 import Oak.SATRawModels
 import Oak.SATInsertAssignments
 import Oak.SolverLaws

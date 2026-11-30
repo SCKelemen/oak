@@ -23,13 +23,13 @@ func TestOakSATPropagationExtraction(t *testing.T) {
 	// Project its adjacent record, compaction, reason remap and watch rebuild phases.
 	tree := withReduceMarks(t, withReasonRemapPass(t, model.Tree.Root))
 	tree = withWatchRebuild(t, withDeletionTrace(t, withClauseCompaction(t, tree)))
-	tree = withPositiveParentLoop(t, withLoadPrefix(t, tree))
+	tree = withEliminationMark(t, withPositiveParentLoop(t, withLoadPrefix(t, tree)))
 	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
 		"sat_layout": true, "sat_load_formula_pass": true, "sat_read_clause": true,
 		"sat_add_learnt": true, "sat_watch": true, "sat_propagate": true, "sat_backtrack": true,
 		"sat_record_word": true, "sat_record_words": true, "sat_preprocessing_open": true,
 		"sat_subsumption_shortfall": true, "sat_extend": true,
-		"sat_push_eliminated": true, "sat_positive_parents": true, "sat_elim_sparse": true,
+		"sat_elimination_mark": true, "sat_push_eliminated": true, "sat_positive_parents": true, "sat_elim_sparse": true,
 		"sat_save_positive_parents": true,
 		"sat_reduce_marks":          true, "sat_delete_binary_trace": true, "sat_compact_clauses_pass": true,
 		"sat_remap_reasons_pass": true, "sat_rebuild_watches_pass": true,

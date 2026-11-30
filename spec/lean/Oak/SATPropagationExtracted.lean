@@ -100,6 +100,8 @@ def ST_CLAUSE_INC : UInt32 := (22 : UInt32)
 
 def ST_ELIM_USED : UInt32 := (23 : UInt32)
 
+def ST_ELIMINATED : UInt32 := (24 : UInt32)
+
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
 def ST_RECORD_ON : UInt32 := (27 : UInt32)
@@ -1060,5 +1062,13 @@ def sat_save_positive_parents (l : SatLayout) (mem : Array UInt32) (pos : UInt32
   let k : UInt32 := pos_from
   let (mem, fits, k) ← sat_save_positive_parents.loop1 l mem pos pos_to fits k fuel
   pure (fits, mem)
+
+def sat_elimination_mark (l : SatLayout) (mem : Array UInt32) (v : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let mem := mem.setIfInBounds (l.assign_at + v).toNat SAT_ELIMINATED
+  let mem := mem.setIfInBounds (l.literal_state_at + ((2 : UInt32) * v)).toNat (2 : UInt32)
+  let mem := mem.setIfInBounds ((l.literal_state_at + ((2 : UInt32) * v)) + (1 : UInt32)).toNat (2 : UInt32)
+  let (r1, mem) ← sat_state l mem ST_ELIMINATED fuel
+  let (r2, mem) ← sat_set l mem ST_ELIMINATED (r1 + (1 : UInt32)) fuel
+  pure ((), mem)
 
 end Oak.SATPropagation
