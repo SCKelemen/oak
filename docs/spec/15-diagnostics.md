@@ -74,7 +74,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). |
-| `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is (`20-types.md` §11.0a). |
+| `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires. |
 | `OAK-T1102` | A condition (`if`, `while`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
 | `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, signed bitwise operands or non-`Bool` logic. |
@@ -322,7 +322,9 @@ cases is a small tree with one of these defects.
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
-| `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a |
+| `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
+| `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
+| `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |

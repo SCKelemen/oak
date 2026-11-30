@@ -42,6 +42,16 @@ const (
 	CodeUnknownType   = "OAK-T1002" // a type position names no type
 	CodeRedeclared    = "OAK-T1003" // a binding repeats a name in scope (no shadowing)
 	CodeTypeArguments = "OAK-T1004" // a type applied to arguments its declaration does not take
+	// CodeUndeterminedTypeParameter reports an inferred type that names a
+	// generic sum type without its arguments (`x := Option.None`). It is a
+	// restriction of the compiled lanes (docs/spec/90-backend.md section
+	// 5b): the interpreter evaluates the value.
+	CodeUndeterminedTypeParameter = "OAK-T1005" // a type parameter of an inferred type is not determined
+	// CodeConstParameterNotTaken reports a const parameter on a sum type:
+	// where it is declared for the compiled lanes, and where an application
+	// gives it an argument for every command (docs/spec/20-types.md section
+	// 11.0).
+	CodeConstParameterNotTaken = "OAK-T1006" // a const parameter on a declaration that does not take one
 
 	// Values against types.
 	CodeTypeMismatch     = "OAK-T1101" // a value's type is not the one its position requires

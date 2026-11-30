@@ -51,10 +51,27 @@ type typeArgumentState struct {
 	reported map[typeArgumentSite]bool
 	// applied marks the nodes of an application that passed and has a
 	// constant argument. The resolver reads an application it cannot
-	// instantiate that ends in a constant (`Slot[8]` of a sum type) as an
-	// array of its head, and resolves the head alone; that reading is not a
-	// second use of the name.
+	// instantiate that ends in a constant as an array of its head, and
+	// resolves the head alone; that reading is not a second use of the
+	// name.
 	applied map[ast.Expression]bool
+	// templateRegions marks the applications of View and Span, in the
+	// types a generic declaration writes, whose second argument is one of
+	// that declaration's own parameters (`f[T]: (v: View[T, T])`, the
+	// payload `Data: View[u8, R]` of `Msg[R]`). Such an application is not
+	// an instance: the one it becomes is judged when the declaration is
+	// instantiated (checkRegionArgument).
+	templateRegions map[*ast.IndexExpression]bool
+	// templateRegionSites are where those applications are written. The
+	// instance of a template is written by the template, at the same
+	// place, and holds an argument of the instantiation where the
+	// template holds its parameter.
+	templateRegionSites map[typeArgumentSite]bool
+	// constParameterSums maps each sum type declared with a const parameter
+	// to the first one (`Slot[N: u32]: type = | Full: [N]u8 | Empty`). No
+	// lane makes an instance of such a sum, so no application of it is a
+	// type (checkTypeApplication).
+	constParameterSums map[string]*ast.TypeParameter
 }
 
 // typeArgumentSite identifies where an application is written.
@@ -84,6 +101,8 @@ var builtinTypeNames = map[string]bool{
 func (tc *TypeChecker) collectDeclaredTypeParameters(program *ast.Program) {
 	declared := map[string][]*ast.TypeParameter{}
 	parameterNames := map[string]bool{}
+	constParameterSums := map[string]*ast.TypeParameter{}
+	templates := templateRegionMarks{nodes: map[*ast.IndexExpression]bool{}, sites: map[typeArgumentSite]bool{}}
 	bind := func(params []*ast.TypeParameter) {
 		for _, param := range params {
 			if param != nil && param.Name != nil {
@@ -106,14 +125,22 @@ func (tc *TypeChecker) collectDeclaredTypeParameters(program *ast.Program) {
 			case *ast.ADTType:
 				if d != nil {
 					declare(d.Name, d.TypeParams)
+					if param := constParameterOfSum(d); param != nil && d.Name != nil {
+						if _, exists := constParameterSums[d.Name.Value]; !exists {
+							constParameterSums[d.Name.Value] = param
+						}
+					}
+					templates.mark(d.TypeParams, declaredTypesOf(d)...)
 				}
 			case *ast.InterfaceType:
 				if d != nil {
 					declare(d.Name, d.TypeParams)
+					templates.mark(d.TypeParams, methodTypesOf(d)...)
 				}
 			case *ast.FunctionStatement:
 				if d != nil {
 					bind(d.TypeParams)
+					templates.mark(d.TypeParams, signatureTypesOf(d)...)
 				}
 			case *ast.PackageStatement:
 				if d != nil {
@@ -131,6 +158,151 @@ func (tc *TypeChecker) collectDeclaredTypeParameters(program *ast.Program) {
 	}
 	tc.typeArguments.declared = declared
 	tc.typeArguments.parameterNames = parameterNames
+	tc.typeArguments.constParameterSums = constParameterSums
+	tc.typeArguments.templateRegions = templates.nodes
+	tc.typeArguments.templateRegionSites = templates.sites
+}
+
+// noteTemplateRegions marks the template applications of a type
+// declaration that collectDeclaredTypeParameters did not see: one that a
+// block declares.
+func (tc *TypeChecker) noteTemplateRegions(decl *ast.ADTType) {
+	if decl == nil || len(decl.TypeParams) == 0 {
+		return
+	}
+	if tc.typeArguments.templateRegions == nil {
+		tc.typeArguments.templateRegions = map[*ast.IndexExpression]bool{}
+	}
+	if tc.typeArguments.templateRegionSites == nil {
+		tc.typeArguments.templateRegionSites = map[typeArgumentSite]bool{}
+	}
+	templateRegionMarks{nodes: tc.typeArguments.templateRegions, sites: tc.typeArguments.templateRegionSites}.mark(decl.TypeParams, declaredTypesOf(decl)...)
+}
+
+// signatureTypesOf lists the types a function's signature writes.
+func signatureTypesOf(fn *ast.FunctionStatement) []ast.Expression {
+	types := make([]ast.Expression, 0, len(fn.Parameters)+2)
+	if fn.Receiver != nil {
+		types = append(types, fn.Receiver.Type)
+	}
+	for _, parameter := range fn.Parameters {
+		if parameter != nil {
+			types = append(types, parameter.Type)
+		}
+	}
+	return append(types, fn.ReturnType)
+}
+
+// methodTypesOf lists the types an interface's method signatures write.
+func methodTypesOf(decl *ast.InterfaceType) []ast.Expression {
+	var types []ast.Expression
+	for _, method := range decl.Methods {
+		if method == nil {
+			continue
+		}
+		types = append(types, method.ReceiverType)
+		for _, parameter := range method.Parameters {
+			if parameter != nil {
+				types = append(types, parameter.Type)
+			}
+		}
+		types = append(types, method.ReturnType)
+	}
+	return types
+}
+
+// declaredTypesOf lists the types a type declaration writes: the payloads
+// of a sum type and the fields of a record.
+func declaredTypesOf(decl *ast.ADTType) []ast.Expression {
+	var types []ast.Expression
+	for _, variant := range decl.Variants {
+		if variant == nil {
+			continue
+		}
+		types = append(types, variant.Payload)
+		if record, isRecord := variant.Literal.(*ast.RecordLiteral); isRecord {
+			types = append(types, record)
+		}
+	}
+	return types
+}
+
+// templateSite is the key a template application's place is remembered
+// under: the file and the position. The clone that a specialization checks
+// keeps the template's positions, and in the root package its tokens name
+// the specialization where the template's name no package
+// (genericfn.go, stampSemanticContext), so the package is left out.
+func templateSite(site typeArgumentSite) typeArgumentSite {
+	site.pkg = ""
+	return site
+}
+
+// templateRegionMarks are the two tables of template applications: the
+// nodes, and where they are written.
+type templateRegionMarks struct {
+	nodes map[*ast.IndexExpression]bool
+	sites map[typeArgumentSite]bool
+}
+
+// mark records, among the applications of View and Span that the given
+// types write at any depth, those whose second argument names one of
+// params: an application to the parameters of the generic declaration that
+// writes it.
+func (marks templateRegionMarks) mark(params []*ast.TypeParameter, types ...ast.Expression) {
+	own := map[string]bool{}
+	for _, param := range params {
+		if param != nil && param.Name != nil {
+			own[param.Name.Value] = true
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	var walk func(expr ast.Expression)
+	walk = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.IndexExpression:
+			if e == nil {
+				return
+			}
+			if head, args, application := lenientFlattenApplication(e); application && (head == "View" || head == "Span") && len(args) == 2 {
+				if region, isName := args[1].(*ast.Identifier); isName && own[region.Value] {
+					marks.nodes[e] = true
+					if site, written := typeArgumentSiteOf(typeApplicationHead(e)); written {
+						marks.sites[templateSite(site)] = true
+					}
+				}
+			}
+			walk(e.Left)
+			if !e.Dot {
+				walk(e.Index)
+			}
+		case *ast.FunctionTypeExpression:
+			if e == nil {
+				return
+			}
+			for _, parameter := range e.Parameters {
+				walk(parameter)
+			}
+			walk(e.Return)
+		case *ast.RecordLiteral:
+			if e == nil {
+				return
+			}
+			for _, field := range e.FieldOrder {
+				walk(field.Value)
+			}
+		case *ast.InfixExpression:
+			if e == nil {
+				return
+			}
+			walk(e.Left)
+			walk(e.Right)
+		}
+	}
+	for _, typ := range types {
+		walk(typ)
+	}
 }
 
 // declaredTypeParameters reports how many arguments the type called name
@@ -265,6 +437,7 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 	name := head.Value
 	count, params, declared := tc.declaredTypeParameters(name)
 	what, detail, note := name, "", ""
+	takesRegion := false
 	if declared {
 		detail = declaredSpelling(name, count, params)
 		if record, carriesRegion := tc.env.RegionRecord(name); carriesRegion && len(record.Regions) > 0 {
@@ -283,6 +456,7 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 			count, detail = 1, ", an encoding tag (Str[Utf8])"
 		case name == "View" || name == "Span":
 			count, detail = 2, fmt.Sprintf(", an element type and a region (%s[T, R])", name)
+			takesRegion = true
 		case isBound:
 			if _, isParameter := bound.(*TypeVar); isParameter {
 				what = "type parameter " + name
@@ -310,14 +484,21 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 		}
 		return tc.reportTypeArguments(head, node, CodeTypeArguments, "%s takes %s%s, got %d%s", what, typeArgumentCount(count), detail, len(args), note)
 	}
-	constant := false
+	if takesRegion && !tc.checkRegionArgument(node, head, args) {
+		return false
+	}
+	constant, instance := false, false
 	for i, arg := range args {
 		kind := tc.typeArgumentKind(arg)
 		constant = constant || kind == constantArgument
 		if i >= len(params) || params[i] == nil || params[i].Name == nil {
+			// Parameters known by count alone: a constant is taken to be
+			// for a const parameter.
+			instance = instance || kind == constantArgument
 			continue
 		}
 		param := params[i]
+		instance = instance || (isConstParameter(param) && kind == constantArgument)
 		switch {
 		case isConstParameter(param) && kind == typeArgument && refinement:
 			return tc.reportTypeArguments(head, node, CodeRefinementShape, "refinement %s: argument %s for %s must be an integer literal", name, arg.String(), param.Name.Value)
@@ -326,6 +507,22 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 		case !isConstParameter(param) && kind == constantArgument:
 			return tc.reportTypeArguments(head, node, CodeTypeArguments, "%s: type parameter %s takes a type, got constant %s", name, param.Name.Value, arg.String())
 		}
+	}
+	if param := tc.typeArguments.constParameterSums[name]; declared && instance && param != nil && param.Name != nil {
+		// The arguments match the declaration, the declaration is a sum
+		// type with a const parameter, and the application gives that
+		// parameter a constant: it names an instance. The specification
+		// gives a record's const parameter an instance (docs/spec/20-types.md
+		// section 11.0) and says nothing of a sum's, and no lane makes one:
+		// the resolver read `Slot[8]` as the array `[8]Slot`. Until that is
+		// settled the application is not a type, for any command. An
+		// application to the parameters of an enclosing template, `Slot[N]`,
+		// is not an instance (docs/spec/30-adts-patterns.md section 1a) and
+		// is read as before; the instance it becomes is judged here when
+		// the template is instantiated.
+		return tc.reportTypeArguments(head, node, CodeConstParameterNotTaken,
+			"%s: const parameter %s of the sum type %s takes no argument: whether a sum type has const parameters is not settled, and no instance of one is made (docs/spec/20-types.md section 11.0); a record takes one, %s: type = struct { ... }",
+			writtenType(node), param.Name.Value, name, declarationHead(name, params))
 	}
 	if constant {
 		if tc.typeArguments.applied == nil {
@@ -342,6 +539,111 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 		}
 	}
 	return true
+}
+
+// checkRegionArgument holds the second argument of View[T, R] and Span[T, R]
+// to a region (docs/spec/50-borrowing.md section 8c). Regions are erased
+// before any type is resolved (regions.go): where the enclosing function or
+// record declares R and uses it only as a region, View[T, R] is []T by the
+// time a type is read. An application that reaches the resolver therefore
+// has something else in the region's place. A type or a constant there, or
+// a parameter of some other declaration, names no type: it used to resolve
+// to a generic type called View that nothing declares, and reached the C
+// compiler as oak_View_u8_u32.
+//
+// A parameter of the generic declaration that writes the application is
+// not judged here. `f[T]: (v: View[T, T])` and the payload `Data: View[u8,
+// R]` of `Msg[R]` are templates, read as they were before this check: no
+// lane emits one. The instance a template makes has a type or a constant
+// in the region's place. The interpreter never builds that payload, and
+// `m: Msg[u8] = .End` is a value it evaluates, so the instance is a
+// restriction of the compiled lanes (docs/spec/90-backend.md section 5b):
+// a compilation held to the code generator refuses it where the template
+// writes it, and the type is read as before. Whether a sum type may carry a
+// region is not settled, and this decides nothing about it.
+//
+// View and Span are the only types the language gives a region parameter. A
+// record that carries a region takes one where its declaration lists it,
+// and what stands in that place is held to the record's remaining
+// parameters (checkTypeApplication).
+func (tc *TypeChecker) checkRegionArgument(node *ast.IndexExpression, head *ast.Identifier, args []ast.Expression) bool {
+	if tc.typeArguments.templateRegions[node] {
+		return true
+	}
+	name, element, region := head.Value, args[0], args[1]
+	plain := "[]"
+	if name == "Span" {
+		plain = "[*]"
+	}
+	var what string
+	switch tc.typeArgumentKind(region) {
+	case constantArgument:
+		what = "is a constant"
+	case typeArgument:
+		what = "is a type"
+	default:
+		given, isName := region.(*ast.Identifier)
+		if !isName {
+			what = "is not a region"
+			break
+		}
+		bound, isBound := tc.env.GetType(given.Value)
+		_, isParameter := bound.(*TypeVar)
+		switch {
+		case isBound && isParameter:
+			// A parameter in scope: a template is being read.
+			return true
+		case isBound:
+			what = "is a type"
+		case tc.typeArguments.parameterNames[given.Value]:
+			// A parameter of some other declaration, which the report
+			// of unknown names passes over (unknown_types.go).
+			what = "is a type parameter of another declaration and no region where this type is written"
+		default:
+			// A name that nothing declares is reported with the other
+			// unknown names once the program is checked.
+			return true
+		}
+	}
+	const format = "%s[%s, %s]: %s %s; the second argument of %s[T, R] is a region, a type parameter that the enclosing function or record declares and uses only as a region (docs/spec/50-borrowing.md section 8c); without a region the type is written %s%s"
+	spelled := []interface{}{name, writtenType(element), writtenType(region), writtenType(region), what, name, plain, writtenType(element)}
+	site, written := typeArgumentSiteOf(head)
+	if !written || !tc.typeArguments.templateRegionSites[templateSite(site)] {
+		return tc.reportTypeArguments(head, node, CodeTypeArguments, format, spelled...)
+	}
+	// The instance of a template.
+	if !tc.CompiledLaneChecks() || tc.typeArguments.reported[site] {
+		return true
+	}
+	if tc.typeArguments.reported == nil {
+		tc.typeArguments.reported = map[typeArgumentSite]bool{}
+	}
+	tc.typeArguments.reported[site] = true
+	d := diagnostic.NewDiagnosticFromNodeWithCode(head, "typechecker", CodeTypeArguments,
+		fmt.Sprintf("[type error] "+format+"; this is the instance that a generic declaration's own parameter makes here, which no compiled lane represents (docs/spec/90-backend.md section 5b)", spelled...))
+	tc.noteCompiledLaneRefusal(d)
+	tc.diagnostics.AddDiagnostic(d)
+	return true
+}
+
+// writtenType spells a type expression as source writes it. An application
+// that the expression parser built, the argument of `size_of[Slot[8]]()`,
+// prints with parentheses around it, which no type has.
+func writtenType(expr ast.Expression) string {
+	if expr == nil {
+		return ""
+	}
+	if application, isIndex := expr.(*ast.IndexExpression); isIndex && !application.Dot && application.TypeForm != ast.IndexArrayType {
+		// lenientFlattenApplication refuses the view and span markers.
+		if head, args, ok := lenientFlattenApplication(application); ok && len(args) > 0 {
+			spelled := make([]string, len(args))
+			for i, arg := range args {
+				spelled[i] = writtenType(arg)
+			}
+			return head + "[" + strings.Join(spelled, ", ") + "]"
+		}
+	}
+	return expr.String()
 }
 
 const (
@@ -484,4 +786,90 @@ func declaredSpelling(name string, count int, params []*ast.TypeParameter) strin
 		spelled = append(spelled, param.String())
 	}
 	return fmt.Sprintf(" (%s[%s])", name, strings.Join(spelled, ", "))
+}
+
+// checkConstParameterOfSum judges the declaration of a sum type with a const
+// parameter (`Slot[N: u32]: type = | Full: [N]u8 | Empty`).
+//
+// The specification gives const parameters to "a generic type" and then
+// describes a record's instance alone (docs/spec/20-types.md section
+// 11.0); the chapter on sum types speaks of type parameters only
+// (docs/spec/30-adts-patterns.md sections 1a and 9). So whether a sum type
+// has const parameters is not settled, and this does not settle it. What
+// the lanes do today decides what is refused where:
+//
+//   - No lane makes an instance. `Slot[8]` was read as the array
+//     `[8]Slot`, which checkTypeApplication now refuses for every command.
+//   - The interpreter holds declarations and builds `Slot.Empty` as a value
+//     of the declaration, so `oak prove` decides theorems that use it and
+//     the REPL evaluates it. A check that generates nothing keeps the
+//     declaration.
+//   - The C backend emits a tagged union for each instantiation and has
+//     none to emit here, so a compilation held to the code generator
+//     refuses the declaration, where the parameter is written
+//     (docs/spec/90-backend.md section 5b).
+func (tc *TypeChecker) checkConstParameterOfSum(decl *ast.ADTType) {
+	param := constParameterOfSum(decl)
+	if param == nil || param.Name == nil || decl.Name == nil {
+		return
+	}
+	// A sum type that a block declares is not in the table that
+	// collectDeclaredTypeParameters built from the program's statements.
+	if tc.typeArguments.constParameterSums == nil {
+		tc.typeArguments.constParameterSums = map[string]*ast.TypeParameter{}
+	}
+	if _, known := tc.typeArguments.constParameterSums[decl.Name.Value]; !known {
+		tc.typeArguments.constParameterSums[decl.Name.Value] = param
+	}
+	if !tc.CompiledLaneChecks() {
+		return
+	}
+	title := fmt.Sprintf("sum type %s: const parameter %s: no compiled lane makes an instance of a sum type with a const parameter, and whether a sum type has one is not settled (docs/spec/20-types.md section 11.0, docs/spec/90-backend.md section 5b)",
+		decl.Name.Value, param.Name.Value)
+	d := diagnostic.NewDiagnosticFromNodeWithCode(param.Name, "typechecker", CodeConstParameterNotTaken, title)
+	for _, earlier := range tc.Diagnostics() {
+		if earlier.Code == CodeConstParameterNotTaken && earlier.Range == d.Range && earlier.Title == d.Title {
+			return
+		}
+	}
+	d.AddHelp(fmt.Sprintf("a record takes const parameters, `%s: type = struct { ... }`; a sum type takes type parameters, and a payload of a fixed length states it, `[8]u8`",
+		declarationHead(decl.Name.Value, decl.TypeParams)))
+	tc.noteCompiledLaneRefusal(d)
+	tc.diagnostics.AddDiagnostic(d)
+}
+
+// declarationHead spells the head of a generic declaration, `Slot[N: u32]`.
+func declarationHead(name string, params []*ast.TypeParameter) string {
+	spelled := strings.TrimSuffix(strings.TrimPrefix(declaredSpelling(name, len(params), params), " ("), ")")
+	if spelled == "" {
+		return name
+	}
+	return spelled
+}
+
+// constParameterOfSum returns the first const parameter of a sum type's
+// declaration, and nil for every other declaration: a record takes const
+// parameters (docs/spec/20-types.md section 11.0), a refinement takes them
+// (section 12.1), and a composition is a record. What remains is what
+// checkADTType registers as a sum type, an alias among them.
+func constParameterOfSum(decl *ast.ADTType) *ast.TypeParameter {
+	if decl == nil || decl.Refinement != nil {
+		return nil
+	}
+	if len(decl.Variants) == 1 && decl.Variants[0] != nil {
+		switch literal := decl.Variants[0].Literal.(type) {
+		case *ast.RecordLiteral:
+			return nil
+		case *ast.InfixExpression:
+			if literal.Operator == "&" {
+				return nil
+			}
+		}
+	}
+	for _, param := range decl.TypeParams {
+		if isConstParameter(param) {
+			return param
+		}
+	}
+	return nil
 }

@@ -1,0 +1,27 @@
+// Whether a sum type takes const parameters is not settled: the
+// specification gives a record's const parameter an instance and says
+// nothing of a sum type's (docs/spec/20-types.md section 11.0). The
+// interpreter holds declarations and builds `Slot.Empty` as a value of the
+// declaration, so `oak prove` decides the theorem. No compiled lane has an
+// instance to emit, so `oak vet` and a build refuse the declaration, at
+// the parameter (docs/spec/90-backend.md section 5b). `oak vet` accepted
+// the program and the C compiler reported the undeclared `oak_Slot`.
+// finding: type-system F5
+// roadmap: A9, A13
+// probe: fixes/probes/batch5/a2-sum-const-param.oak
+// frontend: reject OAK-T1006
+// prove: decided empty_is_empty
+Slot[N: u32]: type =
+  | Full: [N]u8
+  | Empty
+
+is_empty: (n: u8): Bool {
+  s := Slot.Empty
+  s ?
+    | .Full(b) => false
+    | .Empty => true
+}
+
+empty_is_empty: theorem (n: u8) { is_empty(n) }
+
+main: (): i32 = 0
