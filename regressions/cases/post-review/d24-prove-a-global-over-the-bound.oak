@@ -1,0 +1,23 @@
+// A theorem that reads a global of more than 2^24 scalar elements is open,
+// with that reason, and the theorem beside it is decided: the interpreter
+// counts the zero value of a type before it builds it, and a global it
+// does not build is a name without a value, which fails what reads it and
+// nothing else (docs/spec/125-verification.md section 4.3). Found after
+// the review, with #1104: the interpreter built the value leaf by leaf,
+// whatever its type said its size was. `oak prove` held 855 MB for the
+// 32 MB of this global, and for a larger one it allocated until it was
+// stopped. The compiled lanes are not held to the bound: the program
+// builds and runs.
+// finding: library-language-requests-2026-11 D24
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// prove: open reads
+// prove: decided same
+big: [33554432]u8
+
+reads: theorem (x: u8) { big[0] + x == x }
+
+same: theorem (x: u8) { x + u8(0) == x }
+
+main: (): i32 = i32(big[33554431]) + 42

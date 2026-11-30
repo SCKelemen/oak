@@ -13,9 +13,25 @@ import (
 // The interpreter builds the zero value of a type whole, and a type decided
 // how much it allocated: `oak prove` on a program with a global of 2^60
 // bytes held 15.9 GB after 49 seconds and did not finish, and the REPL did
-// the same for a declaration typed at it. A zero value of more than
-// ZeroValueLeaves leaves is an error that says so, and nothing is built
-// (docs/spec/125-verification.md section 4.3).
+// the same at the first expression typed after such a declaration. A zero
+// value of more than ZeroValueLeaves leaves is an error that says so, and
+// nothing is built (docs/spec/125-verification.md section 4.3).
+
+// overTheBound is the error of a zero value that is not built.
+func overTheBound(spelled string) string {
+	return "the zero value of " + spelled + " has more than 16777216 scalar elements, and the interpreter builds no value that large (docs/spec/125-verification.md section 4.3)"
+}
+
+// evalZeroBoundSource parses a program and evaluates it in env.
+func evalZeroBoundSource(t *testing.T, source string, env *object.Environment) object.Object {
+	t.Helper()
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatalf("parser errors: %v\n%s", errs, source)
+	}
+	return Eval(program, env)
+}
 
 // zeroBoundProgram evaluates declarations and then `x: typ`, and returns
 // the result of that last declaration with the environment and the type as
@@ -90,6 +106,9 @@ func TestZeroLeavesCountsWhatZeroValueBuilds(t *testing.T) {
 	}
 }
 
+// A local over the bound stops the evaluation where it is declared. A
+// global over it is a name without a value: the declaration does not stop
+// the program, and the name holds the error.
 func TestZeroValueOverTheBoundIsAnError(t *testing.T) {
 	for name, tt := range map[string]struct{ declarations, typ, spelled string }{
 		// 2^64 leaves: the count does not wrap to 0.
@@ -106,16 +125,49 @@ func TestZeroValueOverTheBoundIsAnError(t *testing.T) {
 		"an array of no leaves":  {"Empty: type = struct {\n}\n", "[16777217]Empty", "[16777217]Empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, env, _ := zeroBoundProgram(t, tt.declarations, tt.typ)
-			failed, isErr := result.(*object.Error)
-			want := "the zero value of " + tt.spelled + " has more than 16777216 scalar elements, and the interpreter builds no value that large (docs/spec/125-verification.md section 4.3)"
-			if !isErr || failed.Message != want {
-				t.Fatalf("x: %s = %v, want the error\n%s", tt.typ, result, want)
+			want := overTheBound(tt.spelled)
+			local := evalZeroBoundSource(t, "package main\n"+tt.declarations+"probe: (): u8 {\n  x: "+tt.typ+"\n  u8(0)\n}\nprobe()\n", object.NewEnvironment())
+			if failed, isErr := local.(*object.Error); !isErr || failed.Message != want {
+				t.Fatalf("a local x: %s = %v, want the error\n%s", tt.typ, local, want)
 			}
-			if _, bound := env.Get("x"); bound {
-				t.Fatal("the declaration must leave x unbound")
+			result, env, _ := zeroBoundProgram(t, tt.declarations, tt.typ)
+			if failed, isErr := result.(*object.Error); isErr {
+				t.Fatalf("a global x: %s stopped the program: %s", tt.typ, failed.Message)
+			}
+			held, bound := env.Get("x")
+			if failed, isErr := held.(*object.Error); !bound || !isErr || failed.Message != want {
+				t.Fatalf("a global x: %s holds %v (bound %v), want the error\n%s", tt.typ, held, bound, want)
 			}
 		})
+	}
+}
+
+// What reads a global over the bound fails with the reason, and the rest
+// of the program is evaluated. That is how `oak prove` carries package
+// state it cannot quantify (prove.proofEnvironment): a theorem that reads
+// the global is open, and the others are decided. It is also what the REPL
+// needs, which evaluates the session's declarations again for each
+// expression: an expression that does not use the global has its value.
+func TestGlobalOverTheBoundFailsWhatReadsIt(t *testing.T) {
+	env := object.NewEnvironment()
+	loaded := evalZeroBoundSource(t, "package main\n"+
+		"big: [65536][65536][65536][65536]u8\n"+
+		"small: [4]u8\n"+
+		"reads: (): u8 = big[0][0][0][0]\n"+
+		"writes: (): u8 {\n  big[0][0][0][0] = u8(1)\n  u8(0)\n}\n"+
+		"other: (): u8 {\n  small[1] = u8(7)\n  small[1]\n}\n", env)
+	if failed, isErr := loaded.(*object.Error); isErr {
+		t.Fatalf("the program did not load: %s", failed.Message)
+	}
+	want := overTheBound("[65536][65536][65536][65536]u8")
+	for _, use := range []string{"big", "big[0][0][0][0]", "len(big)", "big == big", "reads()", "writes()"} {
+		result := evalZeroBoundSource(t, "package main\n"+use+"\n", env)
+		if failed, isErr := result.(*object.Error); !isErr || failed.Message != want {
+			t.Errorf("%s = %v, want the error\n%s", use, result, want)
+		}
+	}
+	if result := evalZeroBoundSource(t, "package main\nother()\n", env); result == nil || result.Inspect() != "7" {
+		t.Errorf("other() = %v, want 7: it does not read the global", result)
 	}
 }
 

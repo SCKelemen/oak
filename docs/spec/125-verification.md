@@ -1242,9 +1242,9 @@ wrote, and a copy has the elements of a value that exists.
 
 A type is not bounded by the memory of the machine. `oak prove` on a
 program with a global of 2^60 bytes held 15.9 GB after 49 seconds and did
-not finish, and the REPL did the same for a declaration typed at it. The
-interpreter therefore counts before it builds, and builds no zero value of
-more than
+not finish, and the REPL did the same at the first expression typed after
+such a declaration. The interpreter therefore counts before it builds, and
+builds no zero value of more than
 
 ```text
 16777216 leaves (2^24)
@@ -1256,17 +1256,26 @@ an element, where an element with no leaf counts for one, and a record the
 leaves of its fields. A sum has its tag and the payload of its first
 variant: that is its zero value (`10-syntax.md` §2).
 
-Past the bound the interpreter stops the declaration with an error and
-builds nothing: `the zero value of [65536][65536][65536][65536]u8 has more
-than 16777216 scalar elements, and the interpreter builds no value that
-large`. A theorem whose evaluation reaches the declaration is `open`, with
-`evaluation failed at x = 0:` and that sentence; where the solver written
-in Oak enumerates the theorem and decides it, the row is still `open`, as
-`the Go interpreter disagrees with the Oak enumeration: Go open (…), Oak
-decided`. The REPL prints the error. A global of the program stops `oak
-prove` for the package, with the sentence after `loading the program in
-the interpreter:` and exit status 2: a theorem of a program that does not
-load has no row.
+Past the bound the interpreter builds nothing, and its error says why:
+`the zero value of [65536][65536][65536][65536]u8 has more than 16777216
+scalar elements, and the interpreter builds no value that large`.
+
+- **A local** stops the evaluation with the error. A theorem whose
+  evaluation reaches the declaration is `open`, with `evaluation failed at
+  x = 0:` and that sentence; where the solver written in Oak enumerates
+  the theorem and decides it, the row is still `open`, as `the Go
+  interpreter disagrees with the Oak enumeration: Go open (…), Oak
+  decided`.
+- **A global** does not stop the program. The global is a name without a
+  value: the error is what the name holds, and whatever reads the global
+  fails with that sentence. A theorem that reads it is `open` and the
+  other theorems of the package are decided, which is how the prover
+  carries any package state it cannot quantify (`prove/environment.go`).
+  The REPL evaluates the session's declarations again for each expression:
+  it prints the error for an expression that uses the value and evaluates
+  one that does not. A global whose initializer reads such a global is not
+  carried: it stops `oak prove` for the package, with the sentence after
+  `loading the program in the interpreter:` and exit status 2.
 
 The number is sixteen times the largest value any program in this
 repository makes (two buffers of 2^20 bytes, `benchmarks/http`). At the
@@ -1275,9 +1284,10 @@ bound one zero value costs the interpreter 0.4 GB and 0.13 seconds
 and is not a rule of the language: a compiled program has values of any
 size its target lays out (`90-backend.md` §6b).
 
-Pinned: `evaluator/zero_bound_test.go` and `prove_value_bound_cli_test.go`
+Pinned: `evaluator/zero_bound_test.go`, `prove_value_bound_cli_test.go`
 (a program with such a global under the Go ladder and the default solver,
-and the REPL).
+and the REPL), and the corpus case
+`post-review/d24-prove-a-global-over-the-bound`.
 
 ## 5. The Lean projection
 

@@ -11,8 +11,9 @@ import (
 // (docs/spec/125-verification.md section 4.3). Found after #1104: it built
 // the zero value of any type, leaf by leaf, so `oak prove` on a program
 // with a global of 2^60 bytes held 15.9 GB after 49 seconds, and the REPL
-// did the same for a declaration typed at it. The commands are run in this
-// process, so a value that were built would be built here.
+// did the same at the first expression typed after such a declaration. The
+// commands are run in this process, so a value that were built would be
+// built here.
 
 const hugeValue = "[65536][65536][65536][65536]u8"
 
@@ -24,12 +25,17 @@ func TestProveBuildsNoValueOverTheBound(t *testing.T) {
 		rows      []string
 	}{
 		{
-			// The program does not load in the interpreter, and the
-			// command says why.
-			name:   "a global",
-			src:    "big: " + hugeValue + "\n\nsame: theorem (x: u8) { x + u8(0) == x }\n\nmain: (): i32 = 0\n",
-			status: 2,
-			rows:   []string{"loading the program in the interpreter: " + interpreterSays},
+			// The global is a name without a value: the theorem that
+			// reads it is open with the reason, and the theorem beside it
+			// is decided.
+			name: "a global a theorem reads",
+			src: "big: " + hugeValue + "\n\nreads: theorem (x: u8) { big[0][0][0][0] == u8(0) || x == x }\n\n" +
+				"same: theorem (x: u8) { x + u8(0) == x }\n\nmain: (): i32 = 0\n",
+			status: 1,
+			rows: []string{
+				"open      reads: evaluation failed at x = 0: " + interpreterSays,
+				"decided   same: all 256 cases",
+			},
 		},
 	} {
 		for _, solver := range []string{"go", "oak"} {
@@ -52,14 +58,22 @@ func TestProveBuildsNoValueOverTheBound(t *testing.T) {
 	}
 }
 
-// The REPL prints the error where a declaration would build such a value,
-// and goes on to the next line.
+// The REPL evaluates the session's declarations again for each expression.
+// It keeps the declaration, evaluates an expression that does not use the
+// value, and prints the error for one that does.
 func TestREPLBuildsNoValueOverTheBound(t *testing.T) {
-	stdout, stderr, status := replSession(t, "a: [4294967297]u8\nlen(a)\n")
-	if want := "the zero value of [4294967297]u8 has more than 16777216 scalar elements, and the interpreter builds no value that large"; !strings.Contains(strings.Join(stdout, "\n")+stderr, want) {
-		t.Fatalf("the session must print %q\nstdout: %q\nstderr: %s", want, stdout, stderr)
+	stdout, stderr, status := replSession(t, "a: [4294967297]u8\nu8(1) + u8(2)\nlen(a)\nu8(2) + u8(3)\n")
+	const prompt = "🌳> "
+	// After the two lines of the greeting. The input that failed has no
+	// answer on standard output, so its prompt is in front of the next.
+	want := []string{prompt + ": [4294967297]u8", prompt + "3", prompt + prompt + "5", prompt, "Goodbye!"}
+	if len(stdout) < 2 || strings.Join(stdout[2:], "\n") != strings.Join(want, "\n") {
+		t.Errorf("standard output:\n%s\nwant, after the greeting:\n%s", strings.Join(stdout, "\n"), strings.Join(want, "\n"))
+	}
+	if said := "the zero value of [4294967297]u8 has more than 16777216 scalar elements, and the interpreter builds no value that large"; strings.Count(stderr, said) != 1 {
+		t.Errorf("want %q once on standard error, for `len(a)`:\n%s", said, stderr)
 	}
 	if status != 1 {
-		t.Fatalf("the session exits %d, want 1: an input failed", status)
+		t.Errorf("the session exits %d, want 1: an input failed", status)
 	}
 }
