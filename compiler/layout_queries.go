@@ -27,6 +27,7 @@ package compiler
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/semir"
@@ -53,7 +54,13 @@ type layoutModel struct {
 	// recordOrder lists the records in the order the model read them: the
 	// declared ones in source order, then the instantiations as the checker
 	// recorded them (compiler/record_layouts.go reports in this order).
+	// unionOrder is the same for the tagged unions.
 	recordOrder []string
+	unionOrder  []string
+	// extents caches the unbounded size of each named type, and measuring
+	// marks the ones being counted (compiler/type_sizes.go).
+	extents   map[string]typeExtent
+	measuring map[string]bool
 }
 
 // layoutPlacement is one type's placement, or why it has none.
@@ -71,6 +78,8 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 		refinements: map[string]ast.Expression{},
 		placed:      map[string]layoutPlacement{},
 		placing:     map[string]bool{},
+		extents:     map[string]typeExtent{},
+		measuring:   map[string]bool{},
 	}
 	if root == nil || tc == nil {
 		return model
@@ -92,6 +101,7 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 			return
 		}
 		model.unions[name] = declaration
+		model.unionOrder = append(model.unionOrder, name)
 	}
 	for _, statement := range root.Statements {
 		declaration, isADT := statement.(*ast.ADTType)
@@ -384,16 +394,26 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 		}
 		// An owned array [N]T is N contiguous elements at the element's
 		// alignment.
-		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed && length.Value <= 0 {
-			return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s has no elements, and so no placement", m.typeSpelling(typeExpr))
-		}
-		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed && length.Value > 0 {
+		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed {
+			count := arrayLength(length)
+			if count == 0 {
+				return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s has no elements, and so no placement", m.typeSpelling(typeExpr))
+			}
+			// The limit of the compiled lanes comes first, and is counted
+			// without a bound (compiler/type_sizes.go): the product below
+			// wrapped for a length such as 2^62 over a four-byte element,
+			// and the array was placed with a size of 0.
+			if tooLarge := m.oversize(typeExpr); tooLarge != nil {
+				return semir.RecordFieldRepresentation{}, tooLarge
+			}
 			element, err := m.member(index.Left)
 			if err != nil {
 				return semir.RecordFieldRepresentation{}, err
 			}
-			total := uint64(element.Size) * uint64(length.Value)
-			if total > uint64(^uint32(0)) {
+			// Under the limit the product fits a u64; it is checked all the
+			// same, so that a wrap can only fail.
+			high, total := bits.Mul64(uint64(element.Size), count)
+			if high != 0 || total > uint64(^uint32(0)) {
 				return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s is larger than a u32 can count", m.typeSpelling(typeExpr))
 			}
 			return semir.RecordFieldRepresentation{Size: uint32(total), Alignment: element.Alignment}, nil

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/target"
 )
 
 // Nothing a valid program does reaches the user as C compiler output (road
@@ -289,9 +291,11 @@ main: (): i32 = 0
 			theorem: "decided   keeps:",
 		},
 		{
-			// compiler-pipeline F5: the record is never used.
+			// compiler-pipeline F5: the record is never used. 2^32 bytes
+			// is under the limit of the host's lanes (OAK-R0306, below) and
+			// over what the layout model counts for a field.
 			name: "more bytes than a u32 counts",
-			src: `Big: type = struct { cells: [65536][65536][65536][65536]u8 }
+			src: `Big: type = struct { cells: [65536][65536]u8 }
 
 same: theorem (x: u8) { x + u8(0) == x }
 
@@ -327,6 +331,68 @@ main: (): i32 = 7
 			code, out := oak(t, "prove", path)
 			if code != 0 || !strings.Contains(out, tt.theorem) {
 				t.Errorf("oak prove: exit %d, want 0 with %q\n%s", code, tt.theorem, out)
+			}
+		})
+	}
+}
+
+// A type larger than the C compiler lays out (docs/spec/90-backend.md
+// section 6b) is refused by `oak vet` and by `oak build` alike, with one
+// Oak diagnostic that gives the type, its size, the target and the limit,
+// where vet accepted it and the build stopped in the C compiler on `array
+// is too large (65536 elements)` (compiler-pipeline F5, the part that was
+// left: a local, the payload of a sum, a global). `oak prove` lays nothing
+// out and still decides a theorem of the program.
+func TestTypeOverTheSizeLimitIsOneOakDiagnostic(t *testing.T) {
+	if _, pointerBits := target.Host().DataModel(); pointerBits != 64 {
+		t.Skip("the sizes are those of a host with 64-bit pointers")
+	}
+	const huge = "[65536][65536][65536][65536]u8"
+	const theorem = "same: theorem (x: u8) { x + u8(0) == x }\n\n"
+	tooLarge := ": the type " + huge + " is 18446744073709551616 bytes, and a type built for " + target.Host().String() + " is at most 1152921504606846975 bytes"
+	for _, tt := range []struct {
+		name, src, at string
+		// proves is false for the global: the interpreter makes the value
+		// of a global when it loads the program, and this one has 2^64
+		// elements.
+		proves bool
+	}{
+		{name: "a local", src: theorem + "main: (): i32 {\n  a: " + huge + "\n  7\n}\n", at: "4:3", proves: true},
+		{name: "the payload of a sum", src: "Big: type =\n  | Has: " + huge + "\n  | Not\n\n" + theorem + "main: (): i32 = 7\n", at: "2:5", proves: true},
+		{name: "a parameter", src: "first: (a: " + huge + "): u8 = 3\n\n" + theorem + "main: (): i32 = 7\n", at: "1:9", proves: true},
+		{name: "a field of a record", src: "Big: type = struct { cells: " + huge + " }\n\n" + theorem + "main: (): i32 = 7\n", at: "1:22", proves: true},
+		{name: "a global", src: "big: " + huge + "\n\nmain: (): i32 = 7\n", at: "1:1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "main.oak")
+			if err := os.WriteFile(path, []byte(tt.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(dir, "program")
+			want := "error[OAK-R0306]: " + tt.at + tooLarge
+			commands := [][]string{{"vet", path}, {"build", "-o", binary, path}}
+			if runtime.GOARCH == "arm64" {
+				commands = append(commands, []string{"build", "--native", "-o", binary, path})
+			}
+			for _, args := range commands {
+				code, out := oak(t, args...)
+				if code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, want) {
+					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, want, out)
+				}
+				if said := cCompilerLine.FindAllString(out, -1); len(said) != 0 || strings.Contains(out, "too large") {
+					t.Errorf("oak %s passed C compiler output through:\n%s", strings.Join(args, " "), out)
+				}
+				if _, err := os.Stat(binary); err == nil {
+					t.Errorf("oak %s left an executable", strings.Join(args, " "))
+				}
+			}
+			if !tt.proves {
+				return
+			}
+			code, out := oak(t, "prove", path)
+			if code != 0 || !strings.Contains(out, "decided   same:") {
+				t.Errorf("oak prove: exit %d, want 0 with the theorem decided\n%s", code, out)
 			}
 		})
 	}

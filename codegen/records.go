@@ -11,6 +11,7 @@ package codegen
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -106,8 +107,11 @@ func (cg *CodeGenerator) naturalFieldRepresentation(name string, typeExpr ast.Ex
 			if !ok {
 				return semir.RecordFieldRepresentation{}, false
 			}
-			total := uint64(element.Size) * uint64(length.Value)
-			if total > uint64(^uint32(0)) {
+			// The product is checked. A length such as 2^62 over a
+			// four-byte element wrapped to 0, and the record was emitted
+			// with the array as it stood instead of failing closed.
+			high, total := bits.Mul64(uint64(element.Size), uint64(length.Value))
+			if high != 0 || total > uint64(^uint32(0)) {
 				return semir.RecordFieldRepresentation{}, false
 			}
 			return semir.RecordFieldRepresentation{Name: name, Size: uint32(total), Alignment: element.Alignment}, true
