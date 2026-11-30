@@ -325,6 +325,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
+| `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -1097,6 +1098,20 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-11-30: a generic function that is not specialized says why
+
+Every reason a generic function had no specialization printed one message
+under the type fallback, `cannot instantiate f: type arguments must be
+mangleable concrete types`, at the call: a type argument without a name,
+which the message is about, and equally a construct of the body, a name or
+a type the copy of a specialization does not carry. Each reason now has
+its own message under one code, at the construct in the function or at
+the call for what the call gives (`20-types.md` §11.2).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000` | `OAK-T1007` | A generic function that is not specialized for a call (section 2.1). What no function written at those arguments would be accepted with keeps the fallback and has its own sentence: a length that is no length at the arguments (`[N-4]T` at `N = 2`), a type argument that is not passed to a function (a `Buffer`), and the instantiation limits (depth, count). |
 
 ### 2026-11-30: the size limit has its own code
 

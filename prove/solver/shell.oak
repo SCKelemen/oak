@@ -68,6 +68,13 @@ ap_bit_level: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x2820), u64(0x0), u32(2))
 }
 
+// "at the bit level over the control skeleton (" (driver.oak skeleton_in_oak).
+ap_bit_level_skeleton: (le: Lem, ew: [*]u32): () {
+  ap_lits(le, ew, u64(0x6220656874207461), u64(0x6C6576656C207469), u32(16))
+  ap_lits(le, ew, u64(0x6874207265766F20), u64(0x6F72746E6F632065), u32(16))
+  ap_lits(le, ew, u64(0x74656C656B73206C), u64(0x28206E6F), u32(12))
+}
+
 ap_bdd_nodes: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x646F6E2044444220), u64(0x7365), u32(10))
 }
@@ -646,6 +653,11 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     // is undecided.
     race_count: u32 = out[u32(3)]
     status = (status == STATUS_REFUTED && !refutation_confirmed(lw, work_raw, b0, view(out), u32(4), race_count)) ? { STATUS_EXCEEDED } | { status }
+    // Past the budget, the control skeleton (driver.oak skeleton_in_oak):
+    // a proof there is a proof of the theorem.
+    skeleton: [2]u32
+    skeleton[u32(0)] = STATUS_EXCEEDED
+    status == STATUS_EXCEEDED ? { skeleton_in_oak(lw, b0, n0, budget, span(&skeleton)) } | { }
     winner: u32 = out[u32(1)]
     order: u32 = winner == u32(0) ? { u32(0) } | { (winner == u32(1) && has1) ? { u32(1) } | { u32(2) } }
     // The certificate rung (certify.oak): the interleaved problem lowered
@@ -661,6 +673,14 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       sb_dec(le, ew, u64(out[u32(2)]))
       ap_bdd_nodes(le, ew)
       order == u32(1) ? { ap_blocks(le, ew) } | { order == u32(2) ? { ap_control(le, ew) } | { } }
+      ap_close(le, ew)
+      ap_certificate_after_proven(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
+    } | {
+    skeleton[u32(0)] == STATUS_PROVEN ? {
+      kind = ROW_DECIDED
+      ap_bit_level_skeleton(le, ew)
+      sb_dec(le, ew, u64(skeleton[u32(1)]))
+      ap_bdd_nodes(le, ew)
       ap_close(le, ew)
       ap_certificate_after_proven(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
     } | {
@@ -706,7 +726,7 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         }
         ap_cert_none(le, ew)
       } } } }
-    } }
+    } } }
   } } }
   kind
 }
