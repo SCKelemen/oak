@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,16 @@ func sortSetup(scale float64) {
 func sortRun(input []uint32) uint64 {
 	copy(sortWork, input)
 	slices.Sort(sortWork)
+	return fnvU32(sortWork)
+}
+
+func sortLowerBound() uint64 {
+	for i, id := range sortRandom {
+		key := uint64(id) + uint64(i&1)
+		sortWork[i] = uint32(sort.Search(len(sortSorted), func(j int) bool {
+			return uint64(sortSorted[j]) >= key
+		}))
+	}
 	return fnvU32(sortWork)
 }
 
@@ -869,6 +880,7 @@ func init() {
 	register("sort/random", "go", sortSetup, func() uint64 { return sortRun(sortRandom) })
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
+	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
 	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
 	register("bits/zeros", "go", bitsSetup, bitsZeros)
 	register("bits/reverse", "go", bitsSetup, bitsReverse)
