@@ -661,6 +661,63 @@ theorem compact {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat+l.store
     have slide := sliding r hi; have end_ := r.spans i hi
     exact (untouched (t := .literals) (show packed l m i+j<l.store_cap.toNat by omega)).trans (s.words i hi h j hj)
 
+private theorem copy_more {l a u s n i fuel result} (extra : Nat)
+    (run : sat_compact_clauses_pass.loop2 l a u s n i fuel = some result) :
+    sat_compact_clauses_pass.loop2 l a u s n i (fuel+extra) = some result := by
+  induction fuel generalizing a i with
+  | zero => simp [sat_compact_clauses_pass.loop2] at run
+  | succ f ih =>
+    rw [Nat.succ_add,sat_compact_clauses_pass.loop2]
+    rw [sat_compact_clauses_pass.loop2] at run
+    split at run
+    · rename_i inside; rw [if_pos inside]; exact ih run
+    · rename_i stopped; rw [if_neg stopped]; exact run
+
+private theorem rows_more {l a n k u i fuel result} (extra : Nat)
+    (run : sat_compact_clauses_pass.loop1 l a n k u i fuel = some result) :
+    sat_compact_clauses_pass.loop1 l a n k u i (fuel+extra) = some result := by
+  induction fuel generalizing a i k u with
+  | zero => simp [sat_compact_clauses_pass.loop1] at run
+  | succ f ih =>
+    rw [Nat.succ_add,sat_compact_clauses_pass.loop1]
+    rw [sat_compact_clauses_pass.loop1] at run
+    split at run
+    · rename_i inside
+      rw [if_pos inside]
+      split at run
+      · rename_i kept
+        rw [if_pos kept]
+        cases cp : sat_compact_clauses_pass.loop2 l a u (a.getD (l.starts_at+i).toNat 0)
+            (a.getD (l.lengths_at+i).toNat 0) 0 f with
+        | none => simp only [cp,Option.bind_eq_bind,Option.bind_none,reduceCtorEq] at run
+        | some pair =>
+          obtain ⟨b,j⟩ := pair
+          simp only [cp,Option.bind_eq_bind,Option.bind_some,Option.pure_def] at run
+          simp only [copy_more extra cp,Option.bind_eq_bind,Option.bind_some,Option.pure_def]
+          exact ih run
+      · rename_i dropped
+        rw [if_neg dropped]
+        exact ih run
+    · rename_i finished
+      rw [if_neg finished]; exact run
+
+/-- Every returning run has the compacted representation and frames the gap,
+even when the caller supplied less fuel than the worst-case totality bound. -/
+theorem compacted_of_run {l m n out fuel} (r : Ready l m n)
+    (run : sat_compact_clauses_pass l m n fuel = some ((),out)) : Compacted l m out n := by
+  let extra := n.toNat+l.store_cap.toNat+1
+  obtain ⟨other,complete,h⟩ := compact r (fuel+extra) (by dsimp [extra]; omega)
+  have longer : sat_compact_clauses_pass l m n (fuel+extra) = some ((),out) := by
+    cases rows : sat_compact_clauses_pass.loop1 l m n 0 0 0 fuel with
+    | none => simp [sat_compact_clauses_pass,rows] at run
+    | some result =>
+      rcases result with ⟨a,k,u,c⟩
+      simpa only [sat_compact_clauses_pass,rows_more extra rows,rows,sat_set,sat_state,
+        Option.pure_def,Option.bind_eq_bind,Option.bind_some] using run
+  rw [complete] at longer
+  obtain rfl : other=out := (Prod.mk.inj (Option.some.inj longer)).2
+  exact h
+
 open WatchVisit.Semantics
 
 /-- A surviving row keeps its decoded clause and its certificate ID. Its
