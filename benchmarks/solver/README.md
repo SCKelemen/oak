@@ -689,6 +689,26 @@ OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
   -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
 ```
 
+## Signed literal state during propagation
+
+The Oak solver keeps one word per literal for its current assignment status.
+A watch can test its blocker or a replacement candidate with a single indexed
+read. Enqueue updates both signs and backtracking clears both. The table
+occupies existing arena space. Failed-literal probing uses the occurrence
+offset workspace after preprocessing has finished with it.
+
+On an Apple M5 Max, median paired process CPU fell 2.53% for subtype
+completeness and 2.56% for soundness across 80 pairs per proof. A second
+encoding of the same two laws gave reductions of 1.81% and 2.73% across
+another 80 pairs each. Each process lowered the input, ran the Oak SAT solver,
+checked the certificate and wrote the complete LRAT record. All timed public
+outputs and certificate bytes matched their references.
+
+Across 36 pairs per standalone SAT case, the three larger pigeonhole
+workloads took 4.59% to 6.08% less CPU. Planted 32-SAT took 3.01% more CPU
+and the unit chain took 1.05% more. The measurement file includes all nine
+cases, input hashes and native worker selections. [ARM64 measurements](signed-literal-state-arm64-2026-11-30.json)
+
 ## Model reconstruction after variable elimination
 
 The solver reserves space for all positive parents before eliminating a
@@ -716,3 +736,73 @@ In a separate instrumented baseline build, median SAT search took 22.12 ms
 for subtype completeness and 27.57 ms for soundness. Loading and
 preprocessing took 1.29 ms and 1.31 ms respectively. [Build settings,
 phase measurements and paired samples](elimination-parents-arm64-2026-11-30.json).
+
+## Subtype decisions in the bounded Oak lattice
+
+The executable three-atom lattice stores a DNF as eight clause bits. Three
+mask-and-shift steps find all clauses that a right-hand DNF covers. A compiled
+Oak program evaluated the decision and first countermodel on every ordered
+pair of DNFs. Its 65,536 output bytes matched an independent oracle that
+enumerated the eight valuations.
+
+| Workload on Apple M5 Max | Baseline CPU (ms) | Candidate CPU (ms) | Median paired change |
+| --- | ---: | ---: | ---: |
+| All DNF pairs, Oak native build | 8.71 | 2.63 | −70.39% |
+| All DNF pairs, Oak hosted C build | 4.63 | 2.38 | −49.06% |
+| Clause engine, subtype completeness | 27.78 | 24.55 | −11.42% |
+| Clause engine, subtype soundness | 30.10 | 30.14 | −0.44% |
+
+The table reports 64 balanced pairs per workload, using the solver with the
+clause equality optimization. Three earlier batches (32, 64 and 64 pairs)
+showed the same pattern.
+The native build inlines the new decision into the hosted driver and emits
+verified ARM64 for the countermodel. Both proof requests use the same Oak
+solver binary on the obligations produced by each lattice implementation.
+Oak and Go checked each version's LRAT against its own formula. Starting the self-hosted
+prover from Oak source also includes parsing, lowering and the BDD decision.
+In two batches of 16 and 24 pairs, its complete source-to-verdict CPU fell
+0.98% and 3.39% for completeness and rose 0.63% and 0.68% for soundness.
+The production Go type checker uses a separate, unbounded representation.
+[Raw timings, source and certificate identities](bounded-lattice-arm64-2026-11-30.json).
+
+Run the exhaustive compiled comparison from the repository root with an
+earlier lattice source and the version under test.
+
+```sh
+python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
+  spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
+```
+
+## BDD scheduling inside subtype proofs
+
+Each transition of the BDD apply, ITE and restriction loops polls the
+scheduler. Passing the scheduler's arena offset eliminates a 68-byte
+layout copy at the call site on ARM64. The helper still polls for
+cancellation once per transition.
+
+| Single-law source-to-verdict workload | Baseline CPU (ms) | Candidate CPU (ms) | Median paired change |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | 1193.58 | 1168.34 | −3.11% |
+| Subtype soundness | 596.55 | 582.11 | −2.26% |
+
+The table covers 48 balanced pairs on an Apple M5 Max. A fresh build
+with the specification branch compiler reduced CPU time by 3.16% and
+2.14% in 24 additional pairs. The mixed ARM64 solver builds the
+scheduling helper with the hosted C backend. The all-hosted solver used
+1.99% and 2.89% less CPU in 16 pairs. Selecting
+the helper for Oak native code generation as well gave −3.48% and −3.54%
+over 24 pairs. Both native helper bodies use the verifier's trusted path
+for the cancellation hook. The median CPU changes for three layout and
+extent controls ranged from −0.55% to +1.16%.
+[Build settings, inputs and paired CPU and wall samples](bdd-state-offset-arm64-2026-11-30.json).
+
+To reproduce the scheduling proof, supply the two versions of
+`prove/solver/bdd.oak` and put Lean on the path. The script checks all
+three caller substitutions, extracts both Oak step bodies with the same
+arbitrary poll result, and checks equality of the returned Boolean and
+entire updated arena in Lean.
+
+```sh
+python3 benchmarks/solver/bdd_tick_projection.py /path/to/baseline-bdd.oak \
+  prove/solver/bdd.oak --oak /path/to/oak
+```

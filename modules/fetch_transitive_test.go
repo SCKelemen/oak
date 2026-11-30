@@ -137,3 +137,31 @@ func TestFetchDownloadsTransitiveDependenciesBeforeVerify(t *testing.T) {
 		t.Fatalf("verify order = %v, want [example.org/lib example.org/mid]", verifyOrder)
 	}
 }
+
+// modules-packages F5: an unpinned requirement with no replace directive and
+// no cached copy must fail closed rather than silently succeeding with exit 0.
+func TestFetchRejectsUnpinnedMissingRequirement(t *testing.T) {
+	cache := t.TempDir()
+	fetcher := &Fetcher{Cache: cache}
+	missing := Manifest{
+		Path: "example.org/app",
+		Requires: []Requirement{{
+			Path:    "example.org/unpinned",
+			Version: packageapi.Version{Major: 1},
+		}},
+		Replaces: map[string]string{},
+	}
+	err := fetcher.Download(context.Background(), missing)
+	if err == nil || !strings.Contains(err.Error(), "unpinned requirement") {
+		t.Fatalf("unpinned requirement missing from cache and replace must fail closed, got: %v", err)
+	}
+	// With a replace directive, an unpinned requirement is satisfied locally.
+	replaced := Manifest{
+		Path:     "example.org/app",
+		Requires: missing.Requires,
+		Replaces: map[string]string{"example.org/unpinned": "../local"},
+	}
+	if err := fetcher.Download(context.Background(), replaced); err != nil {
+		t.Fatalf("replaced unpinned requirement should succeed, got: %v", err)
+	}
+}

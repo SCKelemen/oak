@@ -21,6 +21,21 @@ package compiler
 // binds the tail to a typed result temporary first. A unit helper whose
 // body ends in a statement has no tail: its statements replace a call that
 // stands as a statement, and a call whose value is stored stays a call.
+//
+// A call has two typed boundaries, and the expansion keeps both (seat,
+// expand): an argument is checked against its parameter's declared type
+// and converted to it, and the body's value against the declared result.
+// So the tail takes the call's place only where the place holds its value
+// to the helper's declared result: the initializer of a declaration
+// annotated with it (an unannotated declaration is given the annotation),
+// the value assigned to a name declared with it, the result of a function
+// declared to return it, a typed result temporary. The tail of
+// `wide: (v: u8): u32 = v` put into `n := wide(b)` as it stands would
+// declare a u8, and the literal of `one: (): u64 = 1` an int. The pass
+// names every such place (inlineSeam), and the compilation holds each to
+// the declared type once the expanded program is checked
+// (inline_validation.go).
+//
 // Nothing moves across a short-circuit operator, a match arm, a loop
 // condition, or a function literal, and a helper that writes through a
 // span parameter is inlined only where nothing else in the statement is
@@ -103,6 +118,142 @@ type inliner struct {
 	rewrites    int
 	caller      string
 	applied     map[inlineEdge]int
+	// seams are the typed boundaries of the calls inlined so far.
+	seams []inlineSeam
+}
+
+// inlineSeam is one typed boundary of an inlined call (docs/spec/90-backend.md
+// section 9): the place that now holds the helper's value, or what now
+// stands for one of its parameters. The compilation checks each against
+// the helper's declared type once the expanded program is typed
+// (inlineSeamFailures).
+type inlineSeam struct {
+	// callee is the inlined helper; caller is the function it was inlined
+	// into and at the call's position, for the report.
+	callee *ast.FunctionStatement
+	caller string
+	at     token.Token
+	// param is the index of the parameter the node stands for, or -1 when
+	// it is the helper's value.
+	param int
+	// node is the expression at the boundary. held reports one that the
+	// place it stands in holds to the declared type: the tail in its slot,
+	// an argument in the initializer of its temporary. Otherwise the node
+	// itself has the declared type: a name or a literal substituted for a
+	// parameter.
+	node ast.Expression
+	held bool
+}
+
+// slotUse is what a statement does with the value of a slot it holds. It
+// decides how a helper's tail expression may take a call's place there
+// (seat).
+type slotUse struct {
+	// typ is the declared type the slot's value is checked against and
+	// converted to: a declaration's annotation, the declared type of the
+	// name assigned to, the declared result of the function whose body
+	// ends in the slot. Nil when no declaration gives one.
+	typ ast.Expression
+	// decl is the declaration the slot initializes, when it has no
+	// annotation: it can take the helper's declared result as one.
+	decl *ast.VariableDeclaration
+	// unread reports a value nothing reads: a statement that is not its
+	// block's value, and the value of a unit function's body.
+	unread bool
+}
+
+// seatKind is how a helper's tail expression stands in for its call.
+type seatKind int
+
+const (
+	// seatNone: the call stays a call.
+	seatNone seatKind = iota
+	// seatDirect: the tail takes the call's place as it is.
+	seatDirect
+	// seatAnnotated: the tail initializes a declaration that takes the
+	// helper's declared result as its annotation.
+	seatAnnotated
+	// seatTemporary: the tail initializes a typed result temporary, and
+	// the temporary takes the call's place.
+	seatTemporary
+)
+
+// seat decides how the tail of cand may take the place of a call whose
+// value is used as use says. The call's value was checked against the
+// helper's declared result and converted to it (docs/spec/20-types.md
+// section 3.1); the tail keeps both only in a place that holds it to that
+// type. Checked against another type, or against none, a literal in the
+// tail takes another type and the value another width: `n := wide(b)`
+// with `wide: (v: u8): u32 = v` would declare a u8, `x := one()` with
+// `one: (): u64 = 1` an int, and `k: u64 = sum()` with
+// `sum: (): u8 = 200 + 100` would hold 300. The declared types are compared
+// as they are spelled: caller and helper are functions of one package, so
+// one spelling names one type in both.
+func (in *inliner) seat(cand *inlineCandidate, use slotUse) seatKind {
+	result := cand.fn.ReturnType
+	switch {
+	case use.unread:
+		return seatDirect
+	case result == nil:
+		// A helper that declares no result yields the unit value, which
+		// only a place declared `()` reads.
+		if use.typ != nil && unitTypeSyntax(use.typ) {
+			return seatDirect
+		}
+		return seatNone
+	case sameTypeSyntax(use.typ, result):
+		return seatDirect
+	case use.decl != nil:
+		return seatAnnotated
+	case in.resultTemporary(result):
+		return seatTemporary
+	}
+	return seatNone
+}
+
+// resultTemporary reports a declared result a typed temporary can hold: a
+// builtin scalar or a refinement of one. Any other value is an aggregate,
+// and a temporary of it would be a binding with borrow consequences of
+// its own (scalarTypeSyntax).
+func (in *inliner) resultTemporary(typ ast.Expression) bool {
+	if scalarTypeSyntax(typ) {
+		return true
+	}
+	name, isName := typ.(*ast.Identifier)
+	return isName && in.refinements[name.Value]
+}
+
+// unitTypeSyntax reports the type of a function that yields no value: no
+// declared result, or `()`.
+func unitTypeSyntax(typ ast.Expression) bool {
+	return typ == nil || typ.String() == "()"
+}
+
+// sameTypeSyntax reports two declared types with one spelling.
+func sameTypeSyntax(left, right ast.Expression) bool {
+	return left != nil && right != nil && left.String() == right.String()
+}
+
+// resultUse is the use of the value of a function's body: checked against
+// the declared result, or not read at all in a unit function.
+func resultUse(fn *ast.FunctionStatement) slotUse {
+	if unitTypeSyntax(fn.ReturnType) {
+		return slotUse{unread: true}
+	}
+	return slotUse{typ: fn.ReturnType}
+}
+
+// assignedUse is the use of a value assigned to a name: checked against
+// the type the caller declares the name with, when every declaration of
+// the name spells one type (collectDeclaredScope).
+func (in *inliner) assignedUse(name *ast.Identifier, scope *callerScope) slotUse {
+	if name == nil {
+		return slotUse{}
+	}
+	if typ, declared := scope.types[name.Value]; declared {
+		return slotUse{typ: typ}
+	}
+	return slotUse{typ: in.globalTypes[name.Value]}
 }
 
 // refinedParameter reports a parameter type naming a refinement or a
@@ -134,9 +285,9 @@ type inlineEdge struct {
 // protocols are the program's protocol declarations (compiler/protocols.go
 // lowers them out of the tree before this pass and keeps them beside it,
 // Protocols(tree)); their via callables stay calls.
-func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (decisions []OptimizationDecision) {
+func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (decisions []OptimizationDecision, seams []inlineSeam) {
 	if program == nil {
-		return nil
+		return nil, nil
 	}
 	in := &inliner{allows: allows, functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
 	for _, stmt := range program.Statements {
@@ -151,7 +302,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 			}
 		}
 	}
-	defer func() { decisions = in.decisions() }()
+	defer func() { decisions, seams = in.decisions(), in.seams }()
 	duplicates := map[string]bool{}
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
@@ -207,7 +358,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 		}
 	}
 	if len(calledBy) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// Evaluate Round 0 candidates only for functions that are actually called.
@@ -224,7 +375,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 		}
 	}
 	if len(initialCandidates) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	active := make([]bool, len(callers))
@@ -259,7 +410,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 			}
 			fnBefore := in.rewrites
 			scope := collectCallerScope(fn)
-			in.inlineBlock(body.Block, scope)
+			in.inlineBlock(body.Block, scope, resultUse(fn))
 			if wrapped {
 				unchanged := len(body.Block.Statements) == 1
 				if unchanged {
@@ -279,7 +430,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 		}
 		activeCallers = activeCallers[:0]
 		if in.rewrites == before {
-			return nil
+			return nil, nil
 		}
 		if round+1 >= maxRounds {
 			break
@@ -319,7 +470,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 		}
 		sort.Ints(activeCallers)
 	}
-	return nil
+	return nil, nil
 }
 
 // collectInlinableCallTargets returns the deduplicated names of top-level
@@ -438,13 +589,25 @@ func collectInlinableCallTargets(expr ast.Expression, functions map[string]*ast.
 
 // accept checks the source binding before either splice site commits the
 // proposed expansion. Only committed rewrites can make another helper a leaf.
-func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate) bool {
+// A committed expansion's parameter boundaries are noted with it.
+func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate, x expansion) bool {
 	if !in.allows(call, cand.fn.Name.Value) {
 		return false
 	}
 	in.applied[inlineEdge{caller: in.caller, callee: cand.fn.Name.Value}]++
 	in.rewrites++
+	for _, seam := range x.seams {
+		seam.callee, seam.caller, seam.at = cand.fn, in.caller, call.Token
+		in.seams = append(in.seams, seam)
+	}
 	return true
+}
+
+// holdResult notes the place that holds the value of an inlined call: tail
+// is the helper's tail expression where it now stands, in a slot that
+// holds it to the declared result.
+func (in *inliner) holdResult(call *ast.InvocationExpression, cand *inlineCandidate, tail ast.Expression) {
+	in.seams = append(in.seams, inlineSeam{callee: cand.fn, caller: in.caller, at: call.Token, param: -1, node: tail, held: true})
 }
 
 func (in *inliner) decisions() []OptimizationDecision {
@@ -752,34 +915,48 @@ func (in *inliner) totalIntegerExpression(expr ast.Expression) bool {
 	return false
 }
 
-// inlineBlock rewrites the statements of one block in place.
-func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
+// inlineBlock rewrites the statements of one block in place. result is the
+// use of the block's value, which is the value of its last statement when
+// that is an expression (ast.BlockExpression.Result); no other statement's
+// value is read.
+func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope, result slotUse) {
 	if block == nil || block.DeferredFrom > 0 {
 		return
 	}
 	out := make([]ast.Statement, 0, len(block.Statements))
-	for _, stmt := range block.Statements {
-		out = append(out, in.inlineStatement(stmt, scope)...)
+	for i, stmt := range block.Statements {
+		use := slotUse{unread: true}
+		if i == len(block.Statements)-1 {
+			use = result
+		}
+		out = append(out, in.inlineStatement(stmt, scope, use)...)
 	}
 	block.Statements = out
 }
 
 // inlineStatement returns the statements that replace stmt: the hoisted
 // callee statements followed by the rewritten statement, or nothing when
-// the statement was a unit call whose body has no tail expression.
-func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast.Statement {
+// the statement was a unit call whose body has no tail expression. use is
+// the use of the statement's value when it is an expression: its block's
+// (inlineBlock), or none.
+func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope, use slotUse) []ast.Statement {
+	unread := slotUse{unread: true}
 	switch s := stmt.(type) {
 	case *ast.VariableDeclaration:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
+		declared := slotUse{typ: s.Type}
+		if s.Type == nil {
+			declared.decl = s
+		}
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, false, declared)
 		return append(hoisted, s)
 	case *ast.AssignmentStatement:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, false, in.assignedUse(s.Name, scope))
 		return append(hoisted, s)
 	case *ast.IndexAssignmentStatement:
 		if s.Value == nil {
@@ -812,21 +989,25 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		if s.Expression == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, true)
+		if s.Discard {
+			// `_ = expr` drops the value (docs/spec/85-discipline.md section 6).
+			use = unread
+		}
+		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, true, use)
 		if dropped {
 			return hoisted
 		}
 		return append(hoisted, s)
 	case *ast.WhileStatement:
-		in.inlineBlock(s.Body, scope)
+		in.inlineBlock(s.Body, scope, unread)
 	case *ast.UnsafeBlock:
-		in.inlineBlock(s.Body, scope)
+		in.inlineBlock(s.Body, scope, unread)
 	case *ast.BlockStatement:
-		in.inlineBlock(s, scope)
+		in.inlineBlock(s, scope, unread)
 	case *ast.IfStatement:
-		in.inlineBlock(s.Consequence, scope)
+		in.inlineBlock(s.Consequence, scope, unread)
 		if s.Alternative != nil {
-			in.inlineStatement(s.Alternative, scope)
+			in.inlineStatement(s.Alternative, scope, unread)
 		}
 	}
 	return []ast.Statement{stmt}
@@ -852,7 +1033,17 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 // complete arm opaque preserves its conditional evaluation and the C99
 // expression/statement boundary.
 // Anything else is walked for calls in operand position.
-func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, statement bool) (hoisted []ast.Statement, dropped bool) {
+//
+// use is what the statement does with the slot's value, and decides how a
+// tail stands in the slot (seat): as it is where the slot holds it to the
+// helper's declared result or nothing reads it, as the initializer of a
+// declaration that takes the result as its annotation, behind a typed
+// result temporary, or not at all, and then the call stays. The arms of a
+// conditional and the last statement of a block yield the value of the
+// slot they stand in, so they are slots of the same use: the checker holds
+// each arm of a conditional to the type it holds the conditional to
+// (docs/spec/20-types.md section 3.1).
+func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, statement bool, use slotUse) (hoisted []ast.Statement, dropped bool) {
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
 		if cand := in.candidateOf(e); cand != nil {
@@ -864,18 +1055,45 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			if !cand.valued && !statement {
 				return hoisted, false
 			}
-			stmts, tail, ok := in.expand(e, cand, scope, true)
-			if !ok || (!statement && containsBlock(tail)) || !in.accept(e, cand) {
+			kind := seatDirect
+			if cand.valued {
+				kind = in.seat(cand, use)
+			}
+			if kind == seatNone {
 				return hoisted, false
 			}
-			hoisted = append(hoisted, stmts...)
-			if tail == nil {
+			x, ok := in.expand(e, cand, scope, true)
+			// A tail that holds a block is lowered as a statement only: it
+			// initializes no declaration, the caller's or a temporary.
+			if !ok || containsBlock(x.tail) && (!statement || kind == seatTemporary) || !in.accept(e, cand, x) {
+				return hoisted, false
+			}
+			hoisted = append(hoisted, x.stmts...)
+			if x.tail == nil {
 				return hoisted, true
 			}
-			*slot = tail
+			if !use.unread {
+				in.holdResult(e, cand, x.tail)
+			}
+			switch kind {
+			case seatAnnotated:
+				use.decl.Type = cloneExpression(cand.fn.ReturnType)
+			case seatTemporary:
+				result := in.resultName()
+				hoisted = append(hoisted, &ast.VariableDeclaration{
+					Token: e.Token, Name: identifierAt(e.Token, result),
+					Type: cloneExpression(cand.fn.ReturnType), Value: x.tail,
+				})
+				*slot = identifierAt(e.Token, result)
+				return hoisted, false
+			}
+			*slot = x.tail
 			return hoisted, false
 		}
 	case *ast.MatchExpression:
+		// Only a call that is the whole initializer gives a declaration its
+		// annotation: an arm yields one of the values the declaration takes.
+		use.decl = nil
 		hoisted = in.hoistOperands(&e.Scrutinee, scope)
 		for _, arm := range e.Arms {
 			if arm == nil || arm.Body == nil {
@@ -883,14 +1101,14 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			}
 			if block, isBlock := arm.Body.(*ast.BlockExpression); isBlock {
 				if statement {
-					in.inlineBlock(block.Block, scope)
+					in.inlineBlock(block.Block, scope, use)
 				}
 				continue
 			}
 			if !statement {
 				continue
 			}
-			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, true)
+			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, true, use)
 			if len(armHoisted) == 0 {
 				continue
 			}
@@ -903,8 +1121,9 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 		}
 		return hoisted, false
 	case *ast.BlockExpression:
+		use.decl = nil
 		if statement || (e.Block != nil && len(e.Block.Statements) > 1) {
-			in.inlineBlock(e.Block, scope)
+			in.inlineBlock(e.Block, scope, use)
 		}
 		return nil, false
 	}
@@ -1013,17 +1232,18 @@ func (h *hoister) walkCall(slot *ast.Expression, call *ast.InvocationExpression)
 		h.blocked = true
 		return
 	}
-	stmts, tail, ok := h.in.expand(call, cand, h.scope, false)
-	if !ok || tail == nil || containsBlock(tail) || !h.in.accept(call, cand) {
+	x, ok := h.in.expand(call, cand, h.scope, false)
+	if !ok || x.tail == nil || containsBlock(x.tail) || !h.in.accept(call, cand, x) {
 		h.blocked = true
 		return
 	}
 	result := h.in.resultName()
-	h.hoisted = append(h.hoisted, stmts...)
+	h.hoisted = append(h.hoisted, x.stmts...)
 	h.hoisted = append(h.hoisted, &ast.VariableDeclaration{
 		Token: call.Token, Name: identifierAt(call.Token, result),
-		Type: cloneExpression(cand.fn.ReturnType), Value: tail,
+		Type: cloneExpression(cand.fn.ReturnType), Value: x.tail,
 	})
+	h.in.holdResult(call, cand, x.tail)
 	*slot = identifierAt(call.Token, result)
 	// Its actuals now execute in the hoisted statements. The expression
 	// retains only a read of a fresh temporary unknown to source helpers.
@@ -1072,17 +1292,37 @@ func (in *inliner) resultName() string {
 	return "__inl" + strconv.Itoa(in.counter) + "_r"
 }
 
+// expansion is what expand makes of one call.
+type expansion struct {
+	// stmts stand in for the call: the argument temporaries and the
+	// helper's statements.
+	stmts []ast.Statement
+	// tail is the helper's tail expression, nil when the body ends in a
+	// statement.
+	tail ast.Expression
+	// seams are the parameter boundaries: what stands for each parameter
+	// in the statements and the tail.
+	seams []inlineSeam
+}
+
 // expand produces the statements standing in for call and the callee's
 // tail expression (nil when the body ends in a statement). whole reports
 // that the call is a statement's entire value, the only position where a
 // helper writing through a parameter may be inlined.
-func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate, scope *callerScope, whole bool) ([]ast.Statement, ast.Expression, bool) {
+//
+// Every parameter is bound in one of three ways, and each keeps the
+// argument at the parameter's declared type, as the call converted it
+// (docs/spec/20-types.md section 3.1): a typed temporary, whose
+// initializer the argument is; a name the caller declares with the
+// parameter's type; an integer literal inside the conversion of a
+// fixed-width parameter (literalArgument).
+func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate, scope *callerScope, whole bool) (expansion, bool) {
 	if cand.writesThroughParam && !whole {
-		return nil, nil, false
+		return expansion{}, false
 	}
 	for name := range cand.free {
 		if scope.declared[name] {
-			return nil, nil, false
+			return expansion{}, false
 		}
 	}
 	lastWrite := ast.LastPotentialArgumentWrite(call.Arguments, in.readOnlyArgumentCall, in.operators)
@@ -1095,7 +1335,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	for i, p := range cand.fn.Parameters {
 		if !scalarTypeSyntax(p.Type) && !maySubstitute(i, p) {
-			return nil, nil, false
+			return expansion{}, false
 		}
 	}
 	in.counter++
@@ -1103,11 +1343,18 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	context := helperContext(cand.fn.Name.Token.SemanticContext, fmt.Sprintf("inline:%s:%d", cand.fn.Name.Value, in.counter))
 	rename := map[string]string{}
 	substitute := map[string]ast.Expression{}
+	// byName and byLiteral are the parameters a name or a literal stands
+	// for, by the parameter's name and by the name the literal is keyed
+	// under.
+	byName := map[string]int{}
+	byLiteral := map[string]int{}
+	var x expansion
 	var stmts []ast.Statement
 	for i, p := range cand.fn.Parameters {
 		arg := call.Arguments[i]
 		if maySubstitute(i, p) {
 			rename[p.Name.Value] = arg.(*ast.Identifier).Value
+			byName[p.Name.Value] = i
 			continue
 		}
 		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] {
@@ -1121,6 +1368,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			temp := prefix + "arg" + strconv.Itoa(i)
 			rename[p.Name.Value] = temp
 			substitute[temp] = literal
+			byLiteral[temp] = i
 			continue
 		}
 		// Arguments take the segment "arg", renamed locals the segment "l_"
@@ -1132,6 +1380,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		stmts = append(stmts, &ast.VariableDeclaration{Token: call.Token, Name: identifierAt(call.Token, temp), Type: typ, Value: arg})
 		rename[p.Name.Value] = temp
 		scope.types[temp] = typ
+		x.seams = append(x.seams, inlineSeam{param: i, node: arg, held: true})
 	}
 	for name := range cand.declared {
 		rename[name] = prefix + "l_" + name
@@ -1141,9 +1390,18 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
 	stampSemanticContext(reflect.ValueOf(body), context)
-	renameBindings(reflect.ValueOf(body), rename, prefix)
+	renameBindings(reflect.ValueOf(body), rename, prefix, func(use *ast.Identifier, from, to string) {
+		// Every use of a parameter a name stands for is a use of that
+		// name. A binder of a quantifier that shares the parameter's
+		// spelling is renamed apart and is not one.
+		if i, substituted := byName[from]; substituted && to == rename[from] {
+			x.seams = append(x.seams, inlineSeam{param: i, node: use})
+		}
+	})
 	if len(substitute) > 0 {
-		substituteBindings(reflect.ValueOf(body), substitute)
+		substituteBindings(reflect.ValueOf(body), substitute, func(name string, made ast.Expression) {
+			x.seams = append(x.seams, inlineSeam{param: byLiteral[name], node: made})
+		})
 	}
 	bodyStmts := body.Block.Statements
 	var tail ast.Expression
@@ -1157,7 +1415,8 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	for name := range cand.declared {
 		scope.declared[prefix+"l_"+name] = true
 	}
-	return stmts, tail, true
+	x.stmts, x.tail = stmts, tail
+	return x, true
 }
 
 // containsBlock reports whether an expression holds a block anywhere — a
@@ -1465,11 +1724,14 @@ func indexRoot(e ast.Expression) *ast.Identifier {
 // parameter of scalar type typ instead of copying it into a temporary: an
 // integer literal, wrapped in the parameter's type so the merged body types
 // it as the callee did (`0` for `at: u32` becomes `u32(0)`), or a scalar
-// conversion of one (`u32(0)` as written). The parameter's type is a plain
-// scalar name (scalarTypeSyntax), so the wrapping conversion exists.
+// conversion of one (`u32(0)` as written). The parameter's type is a
+// fixed-width integer (literalConversion): for no other scalar name is the
+// conversion of a literal a value of the parameter's type in every stage,
+// and a literal for one of those is copied into a typed temporary like any
+// other argument.
 func literalArgument(arg ast.Expression, typ ast.Expression) (ast.Expression, bool) {
 	typeName, isName := typ.(*ast.Identifier)
-	if !isName {
+	if !isName || !literalConversion[typeName.Value] {
 		return nil, false
 	}
 	switch a := arg.(type) {
@@ -1490,13 +1752,28 @@ func literalArgument(arg ast.Expression, typ ast.Expression) (ast.Expression, bo
 	return nil, false
 }
 
+// literalConversion names the types whose conversion of a literal stands
+// for a parameter of the type: the fixed-width integers. The other scalar
+// names with a conversion do not qualify. `byte(21)` keeps the alias's name
+// in its checked type, which arithmetic does not take: `byte(21) +
+// byte(21)` is refused (OAK-T1103) where `x + x` with `x: byte` is a u8
+// sum, so the expanded program was refused after `oak vet` had accepted
+// the call. `int(21)` and `uint(21)` have no C (what `int` lowers to is
+// undecided, docs/notes/v1-roadmap-2026-11.md section 6, Q4), so a program
+// that builds with the call did not build with the expansion.
+var literalConversion = map[string]bool{
+	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
+	"i8": true, "i16": true, "i32": true, "i64": true,
+}
+
 // substituteBindings replaces every identifier occurrence in expression
 // position that names a key of subst with a fresh copy of its expression.
 // Names appear in expression position as the dynamic value of an
 // Expression-typed field or slice element; declarations, patterns, member
 // labels, and field accessors hold identifiers in typed fields and are
 // left alone, as renameBindings leaves them.
-func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
+// placed, when not nil, is told each copy and the name it replaces.
+func substituteBindings(v reflect.Value, subst map[string]ast.Expression, placed func(name string, copy ast.Expression)) {
 	expressionType := reflect.TypeOf((*ast.Expression)(nil)).Elem()
 	// One clone per replaced identifier: a record literal's field map and
 	// its FieldOrder name the same identifier node, and must keep naming
@@ -1513,6 +1790,9 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
 		}
 		made := cloneExpression(expr)
 		replacement[ident] = made
+		if placed != nil {
+			placed(ident.Value, made)
+		}
 		return made, true
 	}
 	var walk func(v reflect.Value)
@@ -1592,8 +1872,10 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
 
 // renameBindings applies rename to every identifier occurrence that names a
 // binding: member labels, variant names, field accessors, and the type
-// annotations of declarations are left alone.
-func renameBindings(v reflect.Value, rename map[string]string, prefix string) {
+// annotations of declarations are left alone. renamed, when not nil, is
+// told each identifier it renames, with the name it had and the one it
+// takes.
+func renameBindings(v reflect.Value, rename map[string]string, prefix string, renamed func(use *ast.Identifier, from, to string)) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
@@ -1610,23 +1892,26 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string) {
 				inner[from] = to
 				binder.Name.Value, binder.Name.Token.Literal = to, to
 			}
-			renameBindings(reflect.ValueOf(n.Body), inner, nested)
+			renameBindings(reflect.ValueOf(n.Body), inner, nested, renamed)
 			return false
 		case *ast.Identifier:
 			if to, ok := rename[n.Value]; ok {
+				if renamed != nil {
+					renamed(n, n.Value, to)
+				}
 				n.Value = to
 				n.Token.Literal = to
 			}
 		case *ast.IndexExpression:
 			if n.Dot {
-				renameBindings(reflect.ValueOf(n.Left), rename, prefix)
+				renameBindings(reflect.ValueOf(n.Left), rename, prefix, renamed)
 				return false
 			}
 		case *ast.FieldAccessorExpression:
 			return false
 		case *ast.VariantPattern:
 			if n.Payload != nil {
-				renameBindings(reflect.ValueOf(n.Payload), rename, prefix)
+				renameBindings(reflect.ValueOf(n.Payload), rename, prefix, renamed)
 			}
 			return false
 		case *ast.VariableDeclaration:
@@ -1636,7 +1921,7 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string) {
 					n.Name.Token.Literal = to
 				}
 			}
-			renameBindings(reflect.ValueOf(n.Value), rename, prefix)
+			renameBindings(reflect.ValueOf(n.Value), rename, prefix, renamed)
 			return false
 		case *ast.BindingPattern:
 			if n.Name != nil {

@@ -1,7 +1,9 @@
 package compiler
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/borrowchecker"
@@ -16,6 +18,8 @@ import (
 type inlineSourceCheck struct {
 	diagnostics []*diagnostic.Diagnostic
 	unchanged   *SemanticModel
+	// seams are the typed boundaries of the calls that were inlined.
+	seams []inlineSeam
 }
 
 // inlineCheckedCalls lazily checks the unchanged source on the first proposed
@@ -76,8 +80,104 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.unchanged = nil
 		return true
 	}
-	report := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows)
+	report, seams := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows)
+	sourceCheck.seams = seams
 	return report, sourceCheck, sourceErr
+}
+
+// watchInlineSeams names, to the checker of the expanded program, the
+// expressions whose place must hold them to a declared type, so that it
+// records what it checks each of them against
+// (typechecker/expected_types.go).
+func watchInlineSeams(tc *typechecker.TypeChecker, seams []inlineSeam) {
+	var held []ast.Expression
+	for _, seam := range seams {
+		if seam.held {
+			held = append(held, seam.node)
+		}
+	}
+	tc.WatchExpectedTypes(held)
+}
+
+// inlineSeamFailures holds the typed boundaries of the inlined calls to the
+// declared types, in the program the backends will read
+// (docs/spec/90-backend.md section 9). tc has checked that program. A call
+// converts each argument to its parameter's declared type and its value
+// to the declared result (docs/spec/20-types.md section 3.1), so:
+//
+//   - the helper's tail expression, where it stands for the call, and an
+//     argument, where it initializes its temporary, were checked against
+//     the declared type and nothing else: checked against another type or
+//     against none, a literal in them takes another type and the value
+//     another width;
+//   - a name or a literal that stands for a parameter has the parameter's
+//     type itself, since nothing converts it.
+//
+// The checker's own types decide, not their spellings. A boundary the
+// checker did not reach is not judged: an argument that a later round
+// replaced with a helper's tail, which is a boundary of that helper.
+// (Nothing is inlined into an unconstrained generic function, which is
+// checked only as its instances: the check of the original calls resolves
+// no call in a template.) Each failure is one line naming the helper, its
+// caller and both types.
+func inlineSeamFailures(tc *typechecker.TypeChecker, seams []inlineSeam) []string {
+	var failures []string
+	for _, seam := range seams {
+		declared, known := tc.Env().GetType(seam.callee.Name.Value)
+		signature, isFunction := declared.(*typechecker.FunctionType)
+		if !known || !isFunction {
+			continue
+		}
+		want, what := signature.ReturnType, "the declared result"
+		if seam.param >= 0 {
+			if seam.param >= len(signature.Parameters) {
+				continue
+			}
+			want, what = signature.Parameters[seam.param], "the declared type of parameter "+seam.callee.Parameters[seam.param].Name.Value
+		}
+		fail := func(found string) {
+			failures = append(failures, fmt.Sprintf("%s inlined into %s at %d:%d: %s, not %s %s",
+				seam.callee.Name.Value, seam.caller, seam.at.Line, seam.at.Column, found, what, want))
+		}
+		if !seam.held {
+			if got := tc.Env().CheckedExpressionType(seam.node); got != nil && !typechecker.SameValueType(got, want) {
+				fail(fmt.Sprintf("%s stands for the parameter and has type %s", seam.node, got))
+			}
+			continue
+		}
+		for _, expected := range tc.ExpectedTypes(seam.node) {
+			subject := "the value"
+			if seam.param >= 0 {
+				subject = "the argument"
+			}
+			if expected == nil {
+				fail(subject + " is checked against no type")
+				break
+			}
+			if !typechecker.SameValueType(expected, want) {
+				fail(fmt.Sprintf("%s is checked against %s", subject, expected))
+				break
+			}
+		}
+	}
+	return failures
+}
+
+// checkInlineSeams stops the compilation when a boundary of an inlined call
+// does not hold: the expanded program would compute something other than
+// the program as written, without a diagnostic. It is the compiler that is
+// wrong, so the failure is an internal error in the inlining phase
+// (docs/spec/15-diagnostics.md section 13.1), never a diagnostic against
+// the program.
+func checkInlineSeams(tc *typechecker.TypeChecker, seams []inlineSeam) {
+	if len(seams) == 0 {
+		return
+	}
+	outer := ice.Enter(ice.Inline)
+	if failures := inlineSeamFailures(tc, seams); len(failures) != 0 {
+		panic("the source inliner changed a type at the boundary of a call: " + strings.Join(failures, "; "))
+	}
+	ice.Resume(outer)
 }
 
 func checkProgramLoans(program *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {

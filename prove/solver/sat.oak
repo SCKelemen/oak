@@ -59,7 +59,9 @@ SatLayout: type = struct {
   watch_next_at: u32,
   watch_block_at: u32,
   learnt_at: u32,
-  probe_at: u32,
+  // Indexed by signed literal throughout preprocessing and CDCL. Zero is
+  // unassigned, one is true, and two is false. Eliminated literals use two.
+  literal_state_at: u32,
   hints_at: u32,
   hints_cap: u32,
   // Clause remap during compaction, next circular scan position during search.
@@ -163,8 +165,8 @@ sat_layout: (vars: u32, clause_cap: u32, store_cap: u32, record_cap: u32): SatLa
   watch_next_at: u32 = watch_head_at + u32(2) * v
   watch_block_at: u32 = watch_next_at + u32(2) * clause_cap
   learnt_at: u32 = watch_block_at + u32(2) * clause_cap
-  probe_at: u32 = learnt_at + v + u32(1)
-  hints_at: u32 = probe_at + u32(3) * v
+  literal_state_at: u32 = learnt_at + v + u32(1)
+  hints_at: u32 = literal_state_at + u32(3) * v
   hints_cap: u32 = u32(2) * v + u32(4)
   remap_at: u32 = hints_at + hints_cap
   lock_at: u32 = remap_at + clause_cap
@@ -182,7 +184,7 @@ sat_layout: (vars: u32, clause_cap: u32, store_cap: u32, record_cap: u32): SatLa
     phase_at: phase_at, activity_at: activity_at, heap_at: heap_at, heap_pos_at: heap_pos_at, trail_at: trail_at, lim_at: lim_at,
     starts_at: starts_at, lengths_at: lengths_at, ids_at: ids_at, store_at: store_at,
     watch_head_at: watch_head_at, watch_next_at: watch_next_at, watch_block_at: watch_block_at,
-    learnt_at: learnt_at, probe_at: probe_at, hints_at: hints_at, hints_cap: hints_cap,
+    learnt_at: learnt_at, literal_state_at: literal_state_at, hints_at: hints_at, hints_cap: hints_cap,
     remap_at: remap_at, lock_at: lock_at, cact_at: cact_at, touched_at: touched_at,
     occ_count_at: occ_count_at, occ_start_at: occ_start_at, occ_list_at: occ_list_at, elim_at: elim_at,
     record_at: record_at, record_cap: record_cap,
@@ -200,6 +202,9 @@ sat_set: (l: SatLayout, mem: [*]u32, k: u32, v: u32): () { mem[l.state_at + k] =
 sat_enqueue: (l: SatLayout, mem: [*]u32, lit: u32, reason: u32): () {
   v: u32 = lit / u32(2)
   mem[l.assign_at + v] = sat_lit_true(lit)
+  // Both signed lookups now agree with this assignment.
+  mem[l.literal_state_at + lit] = u32(1)
+  mem[l.literal_state_at + (lit ^ u32(1))] = u32(2)
   mem[l.level_at + v] = sat_state(l, mem, ST_LEVEL)
   mem[l.reason_at + v] = reason
   n: u32 = sat_state(l, mem, ST_TRAIL_LEN)
@@ -578,9 +583,9 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
       next: u32 = mem[l.watch_next_at + node]
       visits = visits + u32(1)
       other: u32 = mem[l.watch_block_at + node]
-      other_value: u32 = mem[l.assign_at + (other >> u32(1))]
+      other_value: u32 = mem[l.literal_state_at + other]
       moved: Bool = false
-      other_value == sat_lit_true(other) ? {
+      other_value == u32(1) ? {
         hits = hits + u32(1)
       } | {
         c: u32 = (node >> u32(1))
@@ -597,9 +602,8 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }
         while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
-          value: u32 = mem[l.assign_at + (candidate >> u32(1))]
-          wanted: u32 = sat_lit_true(candidate)
-          value == u32(0) || value == wanted ? {
+          value: u32 = mem[l.literal_state_at + candidate]
+          value < u32(2) ? {
             mem[l.store_at + start + j] = falsified
             mem[l.store_at + start + k] = candidate
             // The opposite watch now uses the replacement as its blocker.
@@ -1488,6 +1492,8 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
         }
         fits ? {
           mem[l.assign_at + v] = SAT_ELIMINATED
+          mem[l.literal_state_at + u32(2) * v] = u32(2)
+          mem[l.literal_state_at + u32(2) * v + u32(1)] = u32(2)
           sat_set(l, mem, ST_ELIMINATED, sat_state(l, mem, ST_ELIMINATED) + u32(1))
           any_marked = true
         } | { sat_set(l, mem, ST_STATUS, SAT_EXCEEDED_STORE) }
@@ -1653,6 +1659,8 @@ sat_backtrack: (l: SatLayout, mem: [*]u32, to: u32): () {
       v: u32 = lit / u32(2)
       mem[l.phase_at + v] = lit % u32(2)
       mem[l.assign_at + v] = u32(0)
+      mem[l.literal_state_at + lit] = u32(0)
+      mem[l.literal_state_at + (lit ^ u32(1))] = u32(0)
       mem[l.reason_at + v] = SAT_NONE
       sat_heap_insert(l, mem, v)
     }
@@ -1702,11 +1710,14 @@ sat_assume: (l: SatLayout, mem: [*]u32, lit: u32): () {
   sat_enqueue(l, mem, lit, SAT_NONE)
 }
 
+// Search begins after occurrence construction and elimination finish. Probing
+// uses three variable-sized slices of the adjacent occurrence count and start
+// arrays; together those arrays have four words per variable plus four words.
 // sat_probe_clear clears the marks of the first `n` probe-buffer literals.
 sat_probe_clear: (l: SatLayout, mem: [*]u32, n: u32): () {
   i: u32 = 0
   while i < n {
-    mem[l.seen_at + mem[l.probe_at + i] / u32(2)] = u32(0)
+    mem[l.seen_at + mem[l.occ_count_at + i] / u32(2)] = u32(0)
     i = i + u32(1)
   }
 }
@@ -1773,13 +1784,13 @@ sat_probe_units: (l: SatLayout, mem: [*]u32, v: u32, common: u32): u32 {
     } | {
       i: u32 = 0
       while i < common && sat_state(l, mem, ST_STATUS) == SAT_RUNNING {
-        u: u32 = mem[l.probe_at + v1 + i]
+        u: u32 = mem[l.occ_count_at + v1 + i]
         w: u32 = u / u32(2)
         implied: Bool = mem[l.assign_at + w] == sat_lit_true(u) && mem[l.level_at + w] == u32(1)
         pol == u32(0) ? {
-          mem[l.probe_at + u32(2) * v1 + i] = implied ? { sat_probe_derive(l, mem, u) } | { SAT_NONE }
+          mem[l.occ_count_at + u32(2) * v1 + i] = implied ? { sat_probe_derive(l, mem, u) } | { SAT_NONE }
         } | {
-          a: u32 = mem[l.probe_at + u32(2) * v1 + i]
+          a: u32 = mem[l.occ_count_at + u32(2) * v1 + i]
           a != SAT_NONE && implied ? {
             b: u32 = sat_probe_derive(l, mem, u)
             mem[l.learnt_at] = u
@@ -1791,8 +1802,8 @@ sat_probe_units: (l: SatLayout, mem: [*]u32, v: u32, common: u32): u32 {
             sat_set(l, mem, ST_NEXT_ID, id + u32(1))
             sat_emit(l, mem, id)
             sat_delete_pair(l, mem, a, b)
-            mem[l.probe_at + u32(2) * v1 + i] = id
-          } | { mem[l.probe_at + u32(2) * v1 + i] = SAT_NONE }
+            mem[l.occ_count_at + u32(2) * v1 + i] = id
+          } | { mem[l.occ_count_at + u32(2) * v1 + i] = SAT_NONE }
         }
         i = i + u32(1)
       }
@@ -1802,9 +1813,9 @@ sat_probe_units: (l: SatLayout, mem: [*]u32, v: u32, common: u32): u32 {
   }
   i: u32 = 0
   while i < common && sat_state(l, mem, ST_STATUS) == SAT_RUNNING {
-    id: u32 = mem[l.probe_at + u32(2) * v1 + i]
+    id: u32 = mem[l.occ_count_at + u32(2) * v1 + i]
     id != SAT_NONE ? {
-      u: u32 = mem[l.probe_at + v1 + i]
+      u: u32 = mem[l.occ_count_at + v1 + i]
       mem[l.learnt_at] = u
       c: u32 = sat_add_learnt(l, mem, u32(1), id)
       c != SAT_NONE && mem[l.assign_at + u / u32(2)] == u32(0) ? { sat_enqueue(l, mem, u, c) } | { }
@@ -1854,7 +1865,7 @@ sat_probe_variable: (l: SatLayout, mem: [*]u32, v: u32): u32 {
         while i < end && first < v1 {
           q: u32 = mem[l.trail_at + i]
           mem[l.seen_at + q / u32(2)] = u32(1) + q % u32(2)
-          mem[l.probe_at + first] = q
+          mem[l.occ_count_at + first] = q
           first = first + u32(1)
           i = i + u32(1)
         }
@@ -1865,7 +1876,7 @@ sat_probe_variable: (l: SatLayout, mem: [*]u32, v: u32): u32 {
         while i < end && common < v1 {
           q: u32 = mem[l.trail_at + i]
           mem[l.seen_at + q / u32(2)] == u32(1) + q % u32(2) ? {
-            mem[l.probe_at + v1 + common] = q
+            mem[l.occ_count_at + v1 + common] = q
             common = common + u32(1)
           } | { }
           i = i + u32(1)

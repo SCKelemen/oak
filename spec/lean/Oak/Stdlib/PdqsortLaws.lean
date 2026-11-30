@@ -1012,8 +1012,8 @@ theorem partition_spec (xs : Array UInt32) (a b pivot : UInt32) (fuel : Nat) (sp
 /-! ## The range stack
 
 Entry `k` of the stack occupies slots `3k`, `3k + 1`, `3k + 2`: a range
-`[a_k, b_k)` and the packed budget and flags. The invariant carried through
-the main loop says every pushed range is inside the array and, because the
+`[a_k, b_k)` and its full remaining budget. A separate word stacks two hint bits per range.
+The invariant carried through the main loop says every pushed range is inside the array and, because the
 loop always continues with the smaller side of a split and pushes the larger,
 a range at depth `k` has length at most `n / 2^k`; pushes happen only for
 ranges of thirteen or more elements. At depth 29 such a range would require
@@ -1080,22 +1080,88 @@ theorem window_writeback (items short : Array UInt32) (lo hi : Nat) (h : short.P
     ((items.extract 0 lo ++ short) ++ items.extract (lo + short.size) items.size).Perm items :=
   writeback_perm items short lo hi h
 
+/-- Pushing the two hints preserves every older frame and uses two bits per level. -/
+theorem push_hints_spec (saved packed : UInt64) (balanced partitioned : Bool) (depth fuel : Nat)
+    (room : depth < 29) (fits : saved.toNat < 2 ^ (2 * depth))
+    (push : sort_push_hints saved balanced partitioned fuel = some packed) :
+    packed.toNat < 2 ^ (2 * (depth + 1)) ∧
+    ((packed &&& 1) != 0) = balanced ∧ ((packed &&& 2) != 0) = partitioned ∧ packed >>> 2 = saved := by
+  let tag : UInt64 := (if balanced then 1 else 0) ||| (if partitioned then 2 else 0)
+  have tagBound : tag.toNat < 4 := by cases balanced <;> cases partitioned <;> decide
+  have roomBits := Nat.lt_of_lt_of_le fits (Nat.pow_le_pow_right (by decide : 0 < 2)
+    (show 2 * depth ≤ 62 by omega))
+  have shiftFits : saved.toNat <<< 2 < 2 ^ 64 := by rw [Nat.shiftLeft_eq]; omega
+  have word : packed.toNat = saved.toNat * 4 + tag.toNat := by
+    simp [sort_push_hints] at push
+    subst packed
+    rw [UInt64.or_assoc, UInt64.toNat_or, UInt64.toNat_shiftLeft]
+    change (saved.toNat <<< 2 % 2 ^ 64) ||| tag.toNat = _
+    rw [Nat.mod_eq_of_lt shiftFits, ← Nat.shiftLeft_add_eq_or_of_lt (i := 2) tagBound, Nat.shiftLeft_eq]
+  have low : packed &&& 3 = tag := by
+    apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_and]
+    change packed.toNat &&& (2^2 - 1) = tag.toNat
+    rw [Nat.and_two_pow_sub_one_eq_mod, word]
+    omega
+  have mask (m : UInt64) (h : 3 &&& m = m) : packed &&& m = tag &&& m := by
+    rw [← low, UInt64.and_assoc, h]
+  have first := mask 1 rfl
+  have second := mask 2 rfl
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [word, show 2 * (depth + 1) = 2 * depth + 2 by omega, Nat.pow_add]
+    omega
+  · rw [first]
+    cases balanced <;> cases partitioned <;> decide
+  · rw [second]
+    cases balanced <;> cases partitioned <;> decide
+  · apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_shiftRight]
+    change packed.toNat >>> 2 = saved.toNat
+    rw [Nat.shiftRight_eq_div_pow, word]
+    omega
+
+/-- The extracted loop, on finishing an empty range, resumes the pending
+range with its exact endpoints, full budget, two hints and older hint stack. -/
+theorem resume_saved_frame (xs stack : Array UInt32) (d atIndex budget : UInt32)
+    (wasBalanced wasPartitioned : Bool) (saved packed : UInt64)
+    (balanced partitioned : Bool) (fuel : Nat) (room : d.toNat < 29)
+    (fits : saved.toNat < 2 ^ (2 * d.toNat))
+    (push : sort_push_hints saved balanced partitioned fuel = some packed) :
+    sort_span_budget_u32.loop1 xs stack (d + 1) atIndex atIndex budget wasBalanced wasPartitioned true packed (fuel + 2) =
+      sort_span_budget_u32.loop1 xs stack d (stack.getD (d * 3).toNat 0)
+        (stack.getD (d * 3 + 1).toNat 0) (stack.getD (d * 3 + 2).toNat 0)
+        balanced partitioned true saved (fuel + 1) := by
+  obtain ⟨_, bal, part, older⟩ := push_hints_spec saved packed balanced partitioned d.toNat fuel room fits push
+  have pos : d + 1 ≠ 0 := by
+    intro h
+    have q := congrArg UInt32.toNat h
+    rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by change d.toNat + 1 < 2 ^ 32; omega)] at q
+    change d.toNat + 1 = 0 at q
+    omega
+  have empty : sort_insertion_u32 #[] (fuel + 1) = some ((), #[]) := by
+    simp [sort_insertion_u32, sort_insertion_u32.loop1]
+  have window : xs.extract atIndex.toNat atIndex.toNat = #[] :=
+    Array.extract_eq_empty_iff.mpr (by omega)
+  rw [sort_span_budget_u32.loop1]
+  simp [pos, window, empty, bal, part, older, Array.extract_append_extract,
+    Array.extract_eq_self_of_le (Nat.le_max_right atIndex.toNat xs.size)]
+
 /-! ## The main loop -/
 
 set_option maxHeartbeats 4000000 in
 theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a b limit : UInt32)
-    (balanced partitioned working : Bool) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool),
-    sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working fuel =
-      some (ys, stack', d', a', b', l', bl', pt', w') →
+    (balanced partitioned working : Bool) (hints : UInt64) (ys stack' : Array UInt32) (d' a' b' l' : UInt32) (bl' pt' w' : Bool) (hints' : UInt64),
+    sort_span_budget_u32.loop1 items stack depth a b limit balanced partitioned working hints fuel =
+      some (ys, stack', d', a', b', l', bl', pt', w', hints') →
     items.size < 2 ^ 32 → stack.size = 87 → depth.toNat ≤ 29 →
     a.toNat ≤ b.toNat → b.toNat ≤ items.size → (b.toNat - a.toNat) * 2 ^ depth.toNat ≤ items.size →
     StackInv stack depth.toNat items.size → ys.Perm items := by
   induction fuel with
   | zero =>
-    intro items stack depth a b limit balanced partitioned working ys stack' d' a' b' l' bl' pt' w' h
+    intro items stack depth a b limit balanced partitioned working hints ys stack' d' a' b' l' bl' pt' w' hints' h
     simp [sort_span_budget_u32.loop1] at h
   | succ fuel ih =>
-    intro items stack depth a b limit balanced partitioned working ys stack' d' a' b' l' bl' pt' w' h hsmall hs hd hab hb hlen hinv
+    intro items stack depth a b limit balanced partitioned working hints ys stack' d' a' b' l' bl' pt' w' hints' h hsmall hs hd hab hb hlen hinv
     unfold sort_span_budget_u32.loop1 at h
     cases working with
     | false =>
@@ -1104,8 +1170,8 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
       exact Array.Perm.refl _
     | true =>
       simp only [↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨⟨items2, stack2, depth2, a2, b2, limit2, bal2, part2, done2⟩, hbody,
-        ⟨depth3, a3, b3, limit3, bal3, part3, w3⟩, hpop, hrec⟩ := h
+      obtain ⟨⟨items2, stack2, depth2, a2, b2, limit2, bal2, part2, hints2, done2⟩, hbody,
+        ⟨depth3, a3, b3, limit3, bal3, part3, w3, hints3⟩, hpop, hrec⟩ := h
       simp only at hpop hrec
       have hlenNat : (b - a).toNat = b.toNat - a.toNat := toNat_sub_of_le' b a hab
       -- Step 1: the body keeps the invariant on (items2, stack2, depth2, a2, b2).
@@ -1117,7 +1183,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
           simp only [Option.bind_eq_some_iff] at hbody
           obtain ⟨items', ⟨⟨u, short'⟩, hins, hwb⟩, hbody⟩ := hbody
           simp only [Option.some.injEq, Prod.mk.injEq] at hwb hbody
-          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbody
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbody
           have hshort := insertion_perm _ fuel short' hins (by rw [Array.size_extract]; omega)
           refine ⟨?_, hs, hd, hab, hb, hlen, hinv⟩
           rw [← hwb]
@@ -1125,11 +1191,11 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
         · split at hbody
           · -- heap sort of the window
             simp only [Option.bind_eq_some_iff] at hbody
-            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, done4⟩,
+            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, hints4, done4⟩,
               ⟨items', ⟨⟨u, short'⟩, hheap, hwb⟩, hmid⟩, hfin⟩ := hbody
             simp only [Option.some.injEq, Prod.mk.injEq] at hwb hmid hfin
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmid
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmid
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
             have hshort := heap_perm _ fuel short' hheap (by rw [Array.size_extract]; omega)
             refine ⟨?_, hs, hd, hab, hb, hlen, hinv⟩
             rw [← hwb]
@@ -1143,18 +1209,18 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
               simp at h1
               omega
             simp only [Option.bind_eq_some_iff] at hbody
-            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, done4⟩,
+            obtain ⟨⟨items4, stack4, depth4, a4, b4, limit4, bal4, part4, hints4, done4⟩,
               ⟨⟨items5, limit5⟩, hbreak, ⟨chosen, items6⟩, hchoose, ⟨items7, pivot7, hint7⟩, hrev,
                 ⟨items8, done8, handled8⟩, hpi, ⟨items9, a9, handled9⟩, hpe,
-                ⟨items10, stack10, depth10, a10, b10, bal10, part10⟩, hpt, hlast⟩, hfin⟩ := hbody
+                ⟨items10, stack10, depth10, a10, b10, bal10, part10, hints10⟩, hpt, hlast⟩, hfin⟩ := hbody
             simp only at hchoose
             simp only at hrev
             simp only at hpi
             simp only at hpe
-            simp only at hpt
+            simp only [sort_push_hints, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at hpt
             simp only [Option.some.injEq, Prod.mk.injEq] at hlast hfin
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hlast
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hlast
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hfin
             -- (a) pattern breaking
             have hp5 : items5.Perm items := by
               split at hbreak
@@ -1231,7 +1297,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                 simp only [Option.bind_eq_some_iff] at hpt
                 obtain ⟨⟨sp, items10'⟩, hpart, ⟨na, nb, nbal, pa, pb⟩, hsides, hpt⟩ := hpt
                 simp only [Option.some.injEq, Prod.mk.injEq] at hpt
-                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
+                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
                 obtain ⟨hperm, hmid_a, hmid_b⟩ :=
                   partition_spec items9 a b pivot7 fuel sp items10' hpart (by omega) (by omega) hpiv7_a hpiv7_b
                 obtain ⟨hi0, hi1, hi2, fits⟩ := stack_index_toNat depth room
@@ -1288,7 +1354,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
                   · rw [hd1]
                     exact hpush _ _ _ hmid_a (by omega) (Nat.le_trans (Nat.mul_le_mul_right _ (by omega)) hlen)
               · simp only [Option.some.injEq, Prod.mk.injEq] at hpt
-                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
+                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpt
                 refine ⟨Array.Perm.refl _, hs, hd, ha9b, hb, ?_, hinv⟩
                 exact Nat.le_trans (Nat.mul_le_mul_right _ (by omega)) hlen
             obtain ⟨hp10, hs10, hd10, hab10, hb10, hlen10, hinv10⟩ := hp10
@@ -1301,7 +1367,7 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
         split at hpop
         · split at hpop
           · simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hpop
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
             exact ⟨hd2, hab2, hb2, hlen2, hinv2⟩
           · rename_i hne
             have h0 : depth2 ≠ 0 := fun heq => hne (beq_iff_eq.mpr heq)
@@ -1310,17 +1376,17 @@ theorem span_loop_perm (fuel : Nat) : ∀ (items stack : Array UInt32) (depth a 
               intro hz
               exact h0 (UInt32.toNat_inj.mp hz)
             simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hpop
-            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
             have hd1 : (depth2 - 1).toNat = depth2.toNat - 1 := uint32_toNat_sub_one depth2 hpos
             obtain ⟨hi0, hi1, -⟩ := stack_index_toNat (depth2 - 1) (by rw [hd1]; omega)
             obtain ⟨hk1, hk2, hk3⟩ := hinv2 (depth2.toNat - 1) (by omega)
             rw [hi0, hi1, hd1]
             exact ⟨by omega, hk1, hk2, hk3, hinv2.mono _ (by omega)⟩
         · simp only [Option.some.injEq, Prod.mk.injEq] at hpop
-          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpop
           exact ⟨hd2, hab2, hb2, hlen2, hinv2⟩
       obtain ⟨hd3, hab3, hb3, hlen3, hinv3⟩ := hpop'
-      have hrest := ih items2 stack2 depth3 a3 b3 limit3 bal3 part3 w3 ys stack' d' a' b' l' bl' pt' w' hrec
+      have hrest := ih items2 stack2 depth3 a3 b3 limit3 bal3 part3 w3 hints3 ys stack' d' a' b' l' bl' pt' w' hints' hrec
         (by rw [hsize2]; exact hsmall) hs2 hd3 hab3 (by rw [hsize2]; exact hb3) (by rw [hsize2]; exact hlen3)
         (by rw [hsize2]; exact hinv3)
       exact hrest.trans hp2
@@ -1345,11 +1411,11 @@ theorem sort_span_budget_perm (xs : Array UInt32) (limit : UInt32) (fuel : Nat) 
     subst hz
     exact insertion_perm xs fuel zs hins (by omega)
   · simp only [Option.bind_eq_some_iff] at hbranch
-    obtain ⟨⟨zs, stack', d', a', b', l', bl', pt', w'⟩, hloop, hz⟩ := hbranch
+    obtain ⟨⟨zs, stack', d', a', b', l', bl', pt', w', hints'⟩, hloop, hz⟩ := hbranch
     simp only [Option.some.injEq] at hz
     subst hz
-    exact span_loop_perm fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true
-      zs stack' d' a' b' l' bl' pt' w' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
+    exact span_loop_perm fuel xs (Array.replicate 87 0) 0 0 (xs.size.toUInt32) limit true true true 0
+      zs stack' d' a' b' l' bl' pt' w' hints' hloop hsmall (by simp) (by decide) (by rw [hn]; exact Nat.zero_le _)
       (Nat.le_of_eq hn) (by rw [hn]; simp) (fun k hk => absurd hk (Nat.not_lt_zero k))
 
 /-- `sort_span_u32` (pdqsort with the default depth budget) returns a permutation of its input. -/

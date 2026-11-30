@@ -26,9 +26,11 @@ const (
 
 // optimizeBeforeSpecialization runs cheap source transforms before generic
 // elaboration. The resulting tree is subsequently typechecked like any other
-// program.
-func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) OptimizationReport {
-	return optimizationReport(inlineHelpers(program, protocols, allows))
+// program, and the typed boundaries of the calls it inlined (the seams) are
+// then held to the declared types (inlineSeamFailures).
+func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (OptimizationReport, []inlineSeam) {
+	decisions, seams := inlineHelpers(program, protocols, allows)
+	return optimizationReport(decisions), seams
 }
 
 // optimizeAfterSpecialization runs transforms that benefit from concrete
