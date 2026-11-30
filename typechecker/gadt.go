@@ -144,29 +144,6 @@ func (tc *TypeChecker) instantiateStoredType(spelling string, bindings map[strin
 	return tc.storedIndexType(spelling)
 }
 
-// substituteRecordInstance is the record instance named symbol under
-// bindings: its template at the substituted arguments (Pair[T, u8] at
-// T := u16 is Pair[u16, u8]). It is nil when symbol names no instance, or
-// when the template has none at those arguments.
-func (tc *TypeChecker) substituteRecordInstance(symbol string, bindings map[string]Type) Type {
-	instance, isInstance := tc.recordInstantiationArgs[symbol]
-	if !isInstance || symbol == "" {
-		return nil
-	}
-	template := tc.recordTemplates[instance.Template]
-	arguments := make([]Type, len(instance.Args))
-	for i, argument := range instance.Args {
-		arguments[i] = tc.substituteNamedADTParameters(argument, bindings)
-	}
-	if reference := tc.recordInstanceReference(template, arguments); reference != nil {
-		return reference
-	}
-	if closed := tc.instantiateRecordTemplate(template, arguments); closed != nil {
-		return closed
-	}
-	return nil
-}
-
 // substituteNamedADTParameters replaces the parameters a declaration's
 // payload type names. It serves the arguments that are not all concrete
 // (a type variable of a constrained generic, no argument at all): the
@@ -181,11 +158,6 @@ func (tc *TypeChecker) substituteNamedADTParameters(typ Type, bindings map[strin
 	case *ADTType:
 		if bound, ok := bindings[t.Name]; ok {
 			return bound
-		}
-		// A reference by name to a record instance, which the instance's
-		// own field holds (recordInstanceReference).
-		if closed := tc.substituteRecordInstance(t.Name, bindings); closed != nil {
-			return closed
 		}
 		return t
 	case *ArrayType:
@@ -207,8 +179,14 @@ func (tc *TypeChecker) substituteNamedADTParameters(typ Type, bindings map[strin
 		// the substituted arguments (Pair[T, u8] at T := u16 is Pair[u16,
 		// u8]), never the declaration-time record with its fields
 		// replaced: that one keeps the name it had under the parameters.
-		if closed := tc.substituteRecordInstance(t.Name, bindings); closed != nil {
-			return closed
+		if instance, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance && t.Name != "" {
+			arguments := make([]Type, len(instance.Args))
+			for i, argument := range instance.Args {
+				arguments[i] = tc.substituteNamedADTParameters(argument, bindings)
+			}
+			if closed := tc.instantiateRecordTemplate(tc.recordTemplates[instance.Template], arguments); closed != nil {
+				return closed
+			}
 		}
 		fields := make(map[string]Type, len(t.Fields))
 		for name, field := range t.Fields {

@@ -272,6 +272,101 @@ main: (): i32 {
 	}
 }
 
+// A generic type may name its own instance where it does not store it:
+// through a typed index, Node[T]: type = struct { next: Idx[Node[T]], val:
+// T } (docs/spec/20-types.md §11.2). An instance of a generic record was
+// kept only after its fields were resolved, so the field began the same
+// instantiation again and the compiler overflowed its stack. The sum was
+// rejected instead ("expected Idx_Chain_T, got Idx_Chain_u8").
+func TestGenericTypeNamesItselfThroughATypedIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{name: "record", source: `
+Idx[T]: type = struct { raw: u32 }
+Node[T]: type = struct { next: Idx[Node[T]], val: T }
+
+after: (n: Node[u8]): u32 = n.next.raw
+follow: (n: Node[u8]): Idx[Node[u8]] = n.next
+
+main: (): i32 {
+  n: Node[u8]
+  n.val = 35
+  n.next.raw = 7
+  i: Idx[Node[u8]] = follow(n)
+  after(n) == u32(7) && i.raw == u32(7) ? i32(n.val) + 7 | 1
+}`},
+		{name: "sum", source: `
+Idx[T]: type = struct { raw: u32 }
+Chain[T]: type = Link: Idx[Chain[T]] | End: T
+
+next: (c: Chain[u8]): u32 = c ? | .Link(i) => i.raw | .End(v) => u32(v)
+
+main: (): i32 {
+  i: Idx[Chain[u8]]
+  i.raw = 40
+  a: Chain[u8] = .Link(i)
+  b: Chain[u8] = .End(u8(2))
+  next(a) + next(b) == u32(42) ? 42 | 1
+}`},
+		{name: "record and sum", source: `
+Idx[T]: type = struct { raw: u32 }
+Opt[T]: type = Some: T | None
+Cell[T]: type = struct { val: T, link: Opt[Idx[Cell[T]]] }
+
+link: (c: Cell[u8]): u32 = c.link ? | .Some(i) => i.raw | .None => u32(0)
+
+main: (): i32 {
+  i: Idx[Cell[u8]]
+  i.raw = 7
+  c: Cell[u8]
+  c.val = 35
+  c.link = .Some(i)
+  link(c) == u32(7) ? i32(c.val) + 7 | 1
+}`},
+		{name: "two records", source: `
+Idx[T]: type = struct { raw: u32 }
+Ping[T]: type = struct { val: T, pong: Idx[Pong[T]] }
+Pong[T]: type = struct { val: T, ping: Idx[Ping[T]] }
+
+reach: (p: Ping[u8], q: Pong[u8]): u32 = p.pong.raw + q.ping.raw
+
+main: (): i32 {
+  p: Ping[u8]
+  p.val = 30
+  p.pong.raw = 3
+  q: Pong[u8]
+  q.val = 5
+  q.ping.raw = 4
+  reach(p, q) == u32(7) ? i32(p.val) + i32(q.val) + 7 | 1
+}`},
+		// A generic function at the record's instance and at its typed
+		// index: the instance the field names is the one the call names.
+		{name: "generic functions at the instances", source: `
+Idx[T]: type = struct { raw: u32 }
+Node[T]: type = struct { next: Idx[Node[T]], val: T }
+
+keep[T]: (x: T): T = x
+value[T]: (n: Node[T]): T = n.val
+raw_of[T]: (i: Idx[T]): u32 = i.raw
+
+main: (): i32 {
+  n: Node[u8]
+  n.val = 35
+  n.next.raw = 7
+  m: Node[u8] = keep(n)
+  i: Idx[Node[u8]] = keep(m.next)
+  raw_of(i) == u32(7) && raw_of(m.next) == u32(7) ? i32(value(m)) + 7 | 1
+}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.TrimSpace(tc.source) + "\n"
+			name := "generic_typed_index_" + strings.ReplaceAll(tc.name, " ", "_")
+			checkOnEveryLane(t, name, func() Compilation { return New().WithSource(name+".oak", src) }, 42, false)
+		})
+	}
+}
+
 // The template and the type its payload applies may come from another
 // package, and the instance from a third place.
 func TestGenericPayloadAcrossPackages(t *testing.T) {

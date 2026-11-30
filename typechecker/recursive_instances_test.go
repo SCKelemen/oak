@@ -13,6 +13,8 @@ import (
 
 const recursiveRecordDeclarations = `
 Box[T]: type = Put: T | Nil
+Idx[T]: type = struct { raw: u32 }
+Node[T]: type = struct { next: Idx[Node[T]], val: T }
 Tree[T]: type = struct { value: T, kids: []Tree[T] }
 Chain[T]: type = struct { value: T, rest: [*]Chain[T] }
 Step[T]: type = struct { value: T, next: (Step[T]) -> T }
@@ -44,9 +46,19 @@ ping: (x: Ping[u8]): u8 = x.value
 shelf: (x: Shelf[u8]): u8 = x.value
 forest: (x: Forest[u8]): u8 = u8(0)
 wrap: (x: Wrap[u16]): u8 = u8(0)
+node: (x: Node[u8]): u8 = x.val
+index: (x: Idx[Node[u8]]): u32 = x.raw
 `)
 	if errors := tc.Errors(); len(errors) != 0 {
 		t.Fatalf("unexpected errors:\n%s", strings.Join(errors, "\n"))
+	}
+	// A typed index of the record is one instance, whether the record's
+	// own field names it or the program does.
+	index, _ := tc.env.Get("index")
+	handle := tc.recordInstantiationCache["Idx_Node_u8"]
+	if node := tc.recordInstantiationCache["Node_u8"]; handle == nil || node == nil ||
+		node.Fields["next"] != Type(handle) || index.Type.(*FunctionType).Parameters[0] != Type(handle) {
+		t.Errorf("Node[u8].next and Idx[Node[u8]] are not the one instance Idx_Node_u8")
 	}
 	// The field that names the instance holds it by name, as a plain
 	// record's reference to itself does.
@@ -98,8 +110,8 @@ wrap: (x: Wrap[u16]): u8 = u8(0)
 		}
 	}
 	want := []string{
-		"Box_Shelf_u16", "Box_Shelf_u8", "Bush_u8", "Chain_u8", "Forest_u8", "Ping_u8",
-		"Pong_u8", "Shelf_u16", "Shelf_u8", "Step_u8", "Tree_u8", "Wrap_u16",
+		"Box_Shelf_u16", "Box_Shelf_u8", "Bush_u8", "Chain_u8", "Forest_u8", "Idx_Node_u8",
+		"Node_u8", "Ping_u8", "Pong_u8", "Shelf_u16", "Shelf_u8", "Step_u8", "Tree_u8", "Wrap_u16",
 	}
 	if recorded := recordedInstances(tc); !slices.Equal(recorded, want) {
 		t.Errorf("recorded %q, want %q", recorded, want)
