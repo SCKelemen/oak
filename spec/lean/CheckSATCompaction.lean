@@ -79,9 +79,7 @@ private theorem ready : Compaction.Ready l marked 5 := by
 
 private theorem compactRun : sat_compact_clauses_pass l marked 5 21=some ((),expected) := by decide +kernel
 
-private theorem rows : Compacted l marked expected 5 := by
-  obtain ⟨a,h,p⟩ := compact ready 21 (by decide +kernel)
-  rw [compactRun] at h; cases h; exact p
+private theorem rows : Compacted l marked expected 5 := compacted_of_run ready compactRun
 
 -- Insufficient fuel is observable inside the overlapping copy, even
 -- though there are just five clause rows in total.
@@ -139,7 +137,7 @@ example : let stopped := (original.setIfInBounds 77 SAT_NONE).setIfInBounds 83 1
           sat_preprocessing_open l stopped 0 = some (false, stopped) := by decide +kernel
 
 run_cmd do
-  for name in [``preprocessing_guard, ``pending_preserves_arena, ``Compaction.allocated, ``copy_loop, ``compact, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
+  for name in [``preprocessing_guard, ``pending_preserves_arena, ``Compaction.allocated, ``copy_loop, ``compact, ``compacted_of_run, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
