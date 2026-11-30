@@ -27,6 +27,13 @@ import (
 // stampSemanticContext walks a freshly substituted declaration and sets
 // SemanticContext on every token it contains — the clone is private to
 // this instantiation, so the walk never touches the template.
+//
+// A token keeps what it says of its package and file and takes the
+// specialization after it: `package#file|specialization`. The walk reaches
+// a node once for every place of the copy that holds it, and the copy holds
+// some nodes in two places (the value of a record literal's field, by name
+// and in written order; the name of a typed function literal's parameter),
+// so a token may be stamped already when it is reached.
 func stampSemanticContext(value reflect.Value, context string) {
 	switch value.Kind() {
 	case reflect.Ptr, reflect.Interface:
@@ -41,10 +48,17 @@ func stampSemanticContext(value reflect.Value, context string) {
 				// A package-stamped token keeps its package prefix so the
 				// module system can still tell which package the syntax
 				// belongs to (opaque-type projection, typechecker/modules.go).
-				if existing := field.String(); existing != "" && existing != context && !strings.Contains(existing, "|") {
-					field.SetString(existing + "|" + context)
-				} else {
+				// What follows the first `|` is what an earlier pass keyed
+				// the token by (another specialization, a return the
+				// checker told apart), and is this specialization's now.
+				owner := field.String()
+				if at := strings.IndexByte(owner, '|'); at >= 0 {
+					owner = owner[:at]
+				}
+				if owner == "" || owner == context {
 					field.SetString(context)
+				} else {
+					field.SetString(owner + "|" + context)
 				}
 			}
 			return

@@ -1052,3 +1052,82 @@ func TestSpecializedQualifiedVariant(t *testing.T) {
 		t.Errorf("the reason is placed at %v, want the type parameter", c.refused.at)
 	}
 }
+
+// The tokens of a specialization say the package and the file of the
+// template and, after them, the specialization (stampSemanticContext). A
+// node that two views of the copy hold is reached twice by the stamp: the
+// value of a record literal's field, which the literal has by name and in
+// written order, and the name of a typed function literal's parameter. The
+// second time, the stamp took the token for one that already named another
+// specialization and wrote the specialization alone, so the token lost its
+// package: a field of the package's own `pub(opaque)` type, read as the
+// value of a record literal's field in a generic function, was refused as
+// a read from outside the package (OAK-M0110), and the diagnostic had no
+// file.
+func TestSpecializationIsStampedOnceWhateverHoldsItsNodes(t *testing.T) {
+	const template, instance = "pkg#file.oak", "pkg#file.oak|copy_u8"
+	var contexts func(v reflect.Value, path string, visit func(path, context string))
+	contexts = func(v reflect.Value, path string, visit func(path, context string)) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				contexts(v.Elem(), path, visit)
+			}
+		case reflect.Struct:
+			if v.Type() == tokenType {
+				visit(path, v.Interface().(token.Token).SemanticContext)
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				if field := v.Type().Field(i); field.IsExported() && !field.Anonymous {
+					contexts(v.Field(i), path+"."+field.Name, visit)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				contexts(v.Index(i), fmt.Sprintf("%s[%d]", path, i), visit)
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				contexts(v.MapIndex(key), fmt.Sprintf("%s[%v]", path, key), visit)
+			}
+		}
+	}
+	specializedCopies(t, false, map[string]ast.Expression{}, func(kind string, original, reference, copied any, ok bool) {
+		if !ok {
+			t.Errorf("%s: the copy failed", kind)
+			return
+		}
+		stampSemanticContext(reflect.ValueOf(copied), "copy_u8")
+		contexts(reflect.ValueOf(copied), nodeKind(copied), func(path, context string) {
+			if context != instance {
+				t.Errorf("%s: the token at %s says %q, want %q", kind, path, context, instance)
+			}
+		})
+		contexts(reflect.ValueOf(original), nodeKind(original), func(path, context string) {
+			if context != template {
+				t.Errorf("%s: the stamp reached the template: the token at %s says %q", kind, path, context)
+			}
+		})
+	})
+
+	// What a token says of its package and file is kept whatever follows
+	// it, and a token without either takes the specialization alone, as
+	// in a single source.
+	for existing, want := range map[string]string{
+		"":                       "copy_u8",
+		"copy_u8":                "copy_u8",
+		"pkg#file.oak":           "pkg#file.oak|copy_u8",
+		"pkg#file.oak|copy_u8":   "pkg#file.oak|copy_u8",
+		"pkg#file.oak|return:3":  "pkg#file.oak|copy_u8",
+		"pkg#file.oak|other_u16": "pkg#file.oak|copy_u8",
+		"std":                    "std|copy_u8",
+		"#Helper":                "#Helper|copy_u8",
+	} {
+		name := &ast.Identifier{Token: token.Token{SemanticContext: existing}}
+		stampSemanticContext(reflect.ValueOf(name), "copy_u8")
+		if name.Token.SemanticContext != want {
+			t.Errorf("a token that says %q is stamped %q, want %q", existing, name.Token.SemanticContext, want)
+		}
+	}
+}

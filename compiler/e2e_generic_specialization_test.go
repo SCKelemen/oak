@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -307,6 +308,64 @@ main: (): i32 = {
 	})
 }
 
+// What a specialization does with its own package's `pub(opaque)` type is
+// done inside the package, wherever in the body it stands. The stamp that
+// names the specialization on its tokens reached the value of a record
+// literal's field twice, because the literal holds it by name and in
+// written order, and the second time it wrote the specialization alone: the
+// token no longer said which package it belongs to, the code was judged as
+// the root package's, and a read of the opaque type's field there was
+// `OAK-M0110 cannot read a field of opaque type ... outside its package`,
+// without a file, for a function of that package. One instantiation was
+// enough, in a function generic in a type or in a constant.
+func TestSpecializationIsJudgedInItsPackageInEveryPlace(t *testing.T) {
+	const box = `package box
+
+pub(opaque) State: type = struct { start: u32 }
+pub Box[N: u32]: type = struct { data: [N]u8, state: State }
+pub Range: type = struct { start: u32, end: u32 }
+pub(opaque) Mark: type = | Set: u32 | Clear
+pub Held: type = struct { state: State, mark: Mark, n: u32 }
+
+`
+	const main = `package main
+
+box := import("example.com/hello/box")
+
+main: (): i32 {
+  b: [1]box.Box[4]
+%s
+}
+`
+	for _, tt := range []struct {
+		name, function, body string
+	}{
+		{"field read as the value of a record literal's field",
+			"pub whole[N: u32]: (b: [*]Box[N]): Range {\n  Range { start: b[0].state.start, end: N }\n}\n",
+			"  r: box.Range = box.whole(span(&b))\n  r.end == u32(4) && r.start == u32(0) ? 42 | 1"},
+		{"field read of a local as the value of a record literal's field",
+			"pub whole[N: u32]: (b: [*]Box[N]): Range {\n  s: State = b[0].state\n  Range { start: s.start, end: N }\n}\n",
+			"  r: box.Range = box.whole(span(&b))\n  r.end == u32(4) ? 42 | 1"},
+		{"in a function generic in a type",
+			"pub whole[T]: (b: [*]Box[4], x: T): Range {\n  Range { start: b[0].state.start, end: 4 }\n}\n",
+			"  r: box.Range = box.whole(span(&b), u8(1))\n  r.end == u32(4) ? 42 | 1"},
+		{"construction and match as the values of a record literal's fields",
+			"pub held[N: u32]: (b: [*]Box[N], m: Mark): Held {\n  Held { state: State { start: 7 }, mark: Mark.Set(35), n: m ? | .Set(v) => v | .Clear => N }\n}\npub clear: (): Mark = .Clear\npub total: (h: Held): u32 = h.state.start + h.n + (h.mark ? | .Set(v) => v | .Clear => u32(0))\n",
+			"  box.total(box.held(span(&b), box.clear())) == u32(46) ? 42 | 1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := writeModule(t, map[string]string{
+				"oak.mod":     helloManifest,
+				"box/box.oak": box + tt.function,
+				"main.oak":    fmt.Sprintf(main, tt.body),
+			})
+			if code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); abnormal || code != 42 {
+				t.Fatalf("exit=(%d,%v), want 42", code, abnormal)
+			}
+		})
+	}
+}
+
 // A diagnostic in a specialization names the file and the place it is
 // about, whichever specialization it is. A pattern was shared between the
 // specializations, so after the second one a diagnostic at it had no file;
@@ -342,6 +401,16 @@ func TestSpecializationDiagnosticsNameTheirPlace(t *testing.T) {
 			"main.oak":    "package main\n\nlib := import(\"example.com/hello/lib\")\n\nmain: (): i32 = {\n  a: u32 = lib.big(u32(300))\n  b: u32 = lib.big(u16(300))\n  c: u32 = lib.big(u8(1))\n  i32_bits_u32(a + b + c)\n}\n",
 		}, "OAK-T1501")
 		at(t, d, "lib/lib.oak", 3, 33)
+	})
+	t.Run("value of a record literal's field", func(t *testing.T) {
+		// The literal holds the value by name and in written order, and
+		// the stamp of the specialization reached its tokens twice: the
+		// second time it took their package and file away.
+		d := find(t, map[string]string{
+			"lib/lib.oak": "package lib\n\npub Pair: type = struct { a: u32, b: u32 }\n\npub pair[T]: (x: T, v: u32): Pair {\n  Pair { a: missing + v, b: v }\n}\n",
+			"main.oak":    "package main\n\nlib := import(\"example.com/hello/lib\")\n\nmain: (): i32 = {\n  p: lib.Pair = lib.pair(u8(1), u32(2))\n  i32_bits_u32(p.a)\n}\n",
+		}, "OAK-T1001")
+		at(t, d, "lib/lib.oak", 6, 13)
 	})
 	t.Run("type that is the type parameter", func(t *testing.T) {
 		d := find(t, map[string]string{

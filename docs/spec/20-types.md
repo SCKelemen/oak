@@ -711,7 +711,10 @@ instantiation fails closed.
 Each specialization is a copy of its own, so a diagnostic in one names the
 template's file and place, however many there are, and a message names
 the specialization as the source applies the template, `drop[u8]`
-(`15-diagnostics.md` §4).
+(`15-diagnostics.md` §4). A specialization belongs to the package of its
+template whoever instantiates it: what it does with a `pub(opaque)` type of
+that package (`83-modules.md` §6.2) is done inside the package, in every
+place of its body.
 
 The body of a generic function holds what the body of any function holds:
 a function literal (`10-syntax.md` §3c) and a quantifier (`10-syntax.md`
