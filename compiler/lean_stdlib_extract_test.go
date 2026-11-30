@@ -108,7 +108,8 @@ var leanStdlibPackages = []struct {
 	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes", "stream"},
 		// The buffer state transitions extract directly. Compiled tests exercise
 		// the generic storage and I/O callbacks.
-		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail",
+		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail", "refill",
+			"poll_until", "next_until", "buffered", "poll_peek", "peek", "take", "discard", "read_full",
 			"write", "flush", "pending_bytes", "stage", "acknowledge"}},
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
@@ -308,7 +309,7 @@ check_orders: (items: []Ordering, bounds: SortRange): RangeCheck = check_equal_r
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
 var leanDepRenames = map[string]map[string][]string{
 	"crdt":           {"bytes": {"order"}},
-	"bufio":          {"stream": {"advance", "write"}},
+	"bufio":          {"stream": {"advance", "read_full", "write"}},
 	"testing/iotest": {"stream": {"read", "write"}},
 }
 
