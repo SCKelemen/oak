@@ -1931,7 +1931,8 @@ length) is spent, so the worst case is O(n log n) and sorted, reversed, and
 all-equal inputs are O(n). The recursion is an explicit 48-frame stack (the
 smaller side is sorted first, so one frame per halving is outstanding).
 `sort_span_budget[T](items, depth)` exposes the budget; `sort_insertion`
-(stable) and `sort_heap` are also exported. `sort_is_sorted[T](view)` checks
+(stable) and `sort_heap` are also exported. Heap sort uses constant auxiliary
+space across the full `u32` span-length range. `sort_is_sorted[T](view)` checks
 non-decreasing order, `sort_search[T](view, key)` is a binary search returning
 `Option[u32]`, `sort_lower_bound[T](view, key)` the first index not less than
 the key (the insertion point), `sort_dedup[T](span)` compacts a sorted span
@@ -1968,7 +1969,15 @@ revisions: []Entry = rows[bounds.start:bounds.end]
 
 A missing ID yields an empty slice at its insertion position. All four
 searches use constant auxiliary space and take O(log n) comparisons.
-For a runnable example using a phantom-tagged account ID, see
+In a test, import `"testing/laws"` and check a search result against every
+row using the same key and comparator.
+
+```oak
+laws.law_equal_range_by(rows, key, bounds, by_id, u32(7001))
+```
+
+A failure identifies invalid endpoints or the first misplaced row in the
+supplied view. For a runnable example using a phantom-tagged account ID, see
 [the record-search tests](../examples/sort/search_test.oak). Run them with
 `oak test examples/sort`.
 
@@ -2691,11 +2700,15 @@ the flat `import(std)` prelude.
   plus_as_space)` accepts either hex case and decodes `+` as a space only
   when asked, and a `%` not followed by two hex digits is
   `InvalidCharacter`. `percent_encoded_size(src, keep)` and
-  `percent_decoded_size(src, plus_as_space)`.
+  `percent_decoded_size(src, plus_as_space)`. Percent encoding reports
+  `SizeOverflow` when the actual byte count exceeds `u32`. It writes in one
+  pass when the destination has room for three bytes per input byte.
+  Tighter destinations get an exact size check before the first write.
 
-Every symbol lookup is a 256-entry table read (`stdlib/generate_codec_tables.py`
-emits the tables into `encoding.oak`; CI re-runs it and diffs). A decoder
-makes two passes by design: the first ORs every byte's table value, which is
+The hex, Base64 and Base32 decoders look up bytes in 256-entry tables.
+CI checks these tables against `stdlib/generate_codec_tables.py`. The hex
+and Base64 decoders make two passes. The first ORs every body byte's table
+value, which is
 below the alphabet size exactly when every byte is valid, so the whole
 input is validated before the first store and a rejected input leaves the
 destination untouched; the second decodes four base64 symbols per 24-bit
@@ -2933,6 +2946,8 @@ laws apply to records as well as scalars. Functions and operations:
 `law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
 `law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
+Use `law_total_order_views` for comparators on whole views and
+`law_equal_range_by` for a sorted lookup's half-open result.
 Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
 `law_join_order`, `law_meet_order` (the induced order, the bound, the least or
 greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,

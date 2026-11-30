@@ -817,7 +817,7 @@ type nativeLowering struct {
 }
 
 // nativeGlobalArrays collects the program's constant tables: top-level
-// arrays of fixed-width integers with literal initializers that no
+// arrays of fixed-width integers or floats with literal initializers that no
 // statement writes — no assignment, no element assignment, no mutable
 // borrow (`span(&t)`, `&t` outside `view`). A native body reads one through
 // its data symbol (nativegen.GlobalArray), and the object carries the bytes

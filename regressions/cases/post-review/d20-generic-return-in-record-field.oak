@@ -1,0 +1,37 @@
+// A return inside a record field builds in a generic function as it does in
+// the same function written at the type: each call returns what the fields
+// say and the program exits 42. Found after the review: the return lowering
+// marks the blocks it generates, the specialization lost the mark, the
+// checker recorded one type for two expressions at one position, and
+// `oak vet` accepted a program that the C compiler then refused
+// (`initializing 'oak_Pair' with an expression of incompatible type 'i32'`).
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+trace: i32 = 0
+mark: (digit: i32): i32 { trace = trace * 10 + digit; digit }
+
+Pair: type = struct { left: i32, right: i32 }
+
+choose[T]: (unused: T, b: Bool, c: Bool, set: Bool): i32 {
+  row := Pair {
+    left: b ? {
+      x := set ? { c = true; mark(1) } | i32(0)
+      c ? { return mark(x + 1) }
+      mark(3)
+    } | mark(4),
+    right: mark(5)
+  }
+  row.left + row.right
+}
+
+main: (): i32 {
+  assert(choose[u8](u8(0), true, false, false) == 8 && trace == 35)
+  trace = 0
+  assert(choose[u8](u8(0), true, false, true) == 2 && trace == 12)
+  trace = 0
+  assert(choose[u8](u8(0), false, false, false) == 9 && trace == 45)
+  42
+}

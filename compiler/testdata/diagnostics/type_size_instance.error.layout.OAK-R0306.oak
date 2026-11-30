@@ -1,0 +1,6 @@
+Row: type = struct { cells: [1073741824]u8 }
+Ring[T, N: u32]: type = struct { head: u32, buffer: [N]T }
+
+Queues: type = struct { ready: Ring[Row, 2], all: Ring[Row, 1073741824] }
+
+main: (): i32 = 0

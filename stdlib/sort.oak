@@ -40,8 +40,9 @@ sort_sift_down[T]: (items: [*]T, start: u32, end: u32): () {
   root: u32 = start
   more: Bool = true
   while more {
-    child: u32 = root * u32(2) + u32(1)
-    child >= end ? { more = false } | {
+    // Leaves have no children. Check before doubling a full-width index.
+    root >= end / u32(2) ? { more = false } | {
+      child: u32 = root * u32(2) + u32(1)
       right: u32 = child + u32(1)
       largest: u32 = right < end && items[child] < items[right] ? right | child
       items[root] < items[largest] ? {

@@ -26,6 +26,7 @@
             "17": "meet_semilattice",
             "18": "join_order",
             "19": "meet_order",
+            "28": "equal_range",
             "30": "bounded",
             "31": "lattice",
             "32": "distributive_lattice",
@@ -81,7 +82,8 @@
             "25": "none",
             "26": "overlap",
             "27": "range",
-            "28": "unreached"
+            "28": "unreached",
+            "29": "within"
           }
         },
         {

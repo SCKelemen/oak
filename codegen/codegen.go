@@ -81,6 +81,9 @@ type CodeGenerator struct {
 	// mutatedGlobals names the top-level bindings some statement writes,
 	// borrows, or addresses; the others may be C constants (globals.go).
 	mutatedGlobals map[string]bool
+	// forward holds the records and sums the type emission has yet to
+	// define, and what waits for them (codegen/forward.go).
+	forward forwardTypes
 	// nativeGlobals names the globals natively lowered bodies address
 	// (ast.VariableDeclaration.NativeAddressed): emitted with external
 	// linkage under globalSymbol, the name AsmSymbol resolves.
@@ -1057,6 +1060,12 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	for _, variant := range adt.Variants {
 		if variant.Payload != nil {
 			cg.parsePayloadType(variant.Payload)
+			// A function-typed payload names its operands in the member's
+			// declarator: one defined further down is named ahead of it
+			// (codegen/forward.go).
+			if fn, isFn := variant.Payload.(*ast.FunctionTypeExpression); isFn {
+				cg.declareFunctionOperands(fn)
+			}
 		}
 	}
 
@@ -1097,7 +1106,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// declaration index (the enum above names the values), so the union
 	// has one shape on both sides of the C boundary (docs/spec/92-ffi.md
 	// section 2.6); a C enum's width is implementation-defined.
-	cg.write(fmt.Sprintf("typedef struct %s {\n", cName))
+	cg.write(cg.structOpening(cName))
 	cg.indentLevel++
 	cg.write("  u32 tag;\n")
 
@@ -1106,9 +1115,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
 			if variant.Payload != nil && !unitVariantPayload(variant) {
-				// Parse payload type
-				payloadType := cg.parsePayloadType(variant.Payload)
-				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, cIdent(variant.Name.Value)))
+				cg.write(fmt.Sprintf("    %s;\n", cg.payloadDeclaration(variant.Payload, cIdent(variant.Name.Value))))
 			}
 		}
 		cg.indentLevel--
@@ -1116,9 +1123,10 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	}
 
 	cg.indentLevel--
-	cg.write(fmt.Sprintf("} %s;\n", cName))
+	cg.write(cg.structClosing(cName, ""))
 	cg.write("\n")
 	cg.emitUnionLayout(typeName, cName, adt)
+	cg.defined(cName)
 
 	// Emit constructors
 	for _, variant := range adt.Variants {
@@ -1340,8 +1348,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	// C style: space inside parentheses
 	cg.write(fmt.Sprintf("static inline %s %s( ", typeName, funcName))
 	if variant.Payload != nil {
-		payloadType := cg.parsePayloadType(variant.Payload)
-		cg.write(fmt.Sprintf("%s value", payloadType))
+		cg.write(cg.payloadDeclaration(variant.Payload, "value"))
 	}
 	cg.write(" ) {\n")
 	cg.indentLevel++
@@ -1648,17 +1655,18 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
-				payloadType := "OAK_UNKNOWN_PAYLOAD"
+				binder := "OAK_UNKNOWN_PAYLOAD " + cg.cVariable(binding.Name.Value)
+				unit := false
 				for _, variant := range adt.Variants {
 					if variant.Name.Value == variantName && variant.Payload != nil {
-						payloadType = cg.parsePayloadType(variant.Payload)
+						binder, unit = cg.payloadBinder(variant.Payload, cg.cVariable(binding.Name.Value))
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				if payloadType == "void" {
+				if unit {
 					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cg.cVariable(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    %s = ", binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
 					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
@@ -2025,17 +2033,18 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
-				payloadType := "OAK_UNKNOWN_PAYLOAD"
+				binder := "OAK_UNKNOWN_PAYLOAD " + cg.cVariable(binding.Name.Value)
+				unit := false
 				for _, variant := range adt.Variants {
 					if variant.Name.Value == variantName && variant.Payload != nil {
-						payloadType = cg.parsePayloadType(variant.Payload)
+						binder, unit = cg.payloadBinder(variant.Payload, cg.cVariable(binding.Name.Value))
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				if payloadType == "void" {
+				if unit {
 					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cg.cVariable(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    %s = ", binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
 					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
@@ -2307,6 +2316,15 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 // localContainerOf resolves the container represented by an expression.
 // Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
+	// A typed list literal is the container its shape states: `[]T{ ... }`
+	// a view of its own storage, `[N]T{ ... }` an owned array. A bare
+	// literal that no context typed arrives here as the first: the
+	// lowering gives it the view the checker made of it
+	// (docs/spec/90-backend.md section 6a). Measured or indexed where it
+	// stands (`len([a, b])`, `[a, b][i]`), it was an unknown container.
+	if literal, ok := expr.(*ast.ArrayLiteral); ok && literal.Type != nil {
+		return cg.classifyContainer(literal.Type)
+	}
 	if call, ok := expr.(*ast.InvocationExpression); ok {
 		if id, ok := call.Function.(*ast.Identifier); ok {
 			switch id.Value {
@@ -2531,7 +2549,15 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 			return
 		}
 		cg.output.WriteString("oak_0index( ")
-		cg.emitExpressionFragment(seq, tc)
+		if _, isLiteral := seq.(*ast.ArrayLiteral); isLiteral {
+			// oak_0index is a macro, and the braces of a compound literal
+			// do not group its commas for the preprocessor.
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(" )")
+		} else {
+			cg.emitExpressionFragment(seq, tc)
+		}
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
 		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ) )")
@@ -5226,11 +5252,11 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 				if bindingPattern, ok := variantPattern.Payload.(*ast.BindingPattern); ok {
 					payloadName := cg.cVariable(bindingPattern.Name.Value)
 					// Try to determine payload type from ADT definition
-					payloadType := cg.inferPayloadType(adtDef, variantName, tc)
-					if payloadType == "void" {
+					binder, unit := cg.inferPayloadBinder(adtDef, variantName, payloadName)
+					if unit {
 						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
 					} else {
-						cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, variantName))
 					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
@@ -5625,9 +5651,28 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 		return viewTypeName
 	}
 	cg.types[viewTypeName] = true
+	// An element that is a record or a sum defined further down is named
+	// ahead of its definition for the view's pointer, and the accessors
+	// follow that definition (codegen/forward.go).
+	if cg.forwardDeclare(elementType) {
+		func() {
+			defer cg.headerItem()()
+			cg.writeViewStruct(viewTypeName, elementType)
+		}()
+		cg.afterDefinition(elementType, func() {
+			defer cg.headerItem()()
+			cg.writeViewAccessors(viewTypeName, elementType)
+		})
+		return viewTypeName
+	}
 	defer cg.headerItem()()
+	cg.writeViewStruct(viewTypeName, elementType)
+	cg.writeViewAccessors(viewTypeName, elementType)
+	return viewTypeName
+}
 
-	// Emit view struct (read-only slice)
+// writeViewStruct writes the struct of a view: a read-only slice.
+func (cg *CodeGenerator) writeViewStruct(viewTypeName, elementType string) {
 	cg.write(fmt.Sprintf("typedef struct %s {\n", viewTypeName))
 	cg.indentLevel++
 	cg.write(fmt.Sprintf("  %s* base;\n", readOnlyElementType(elementType)))
@@ -5635,7 +5680,11 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	cg.indentLevel--
 	cg.write(fmt.Sprintf("} %s;\n", viewTypeName))
 	cg.write("\n")
+}
 
+// writeViewAccessors writes the accessors of a view, which read an element
+// and step the base pointer: the element type is complete here.
+func (cg *CodeGenerator) writeViewAccessors(viewTypeName, elementType string) {
 	// Bounds-checked element access: out-of-range is a trap, never UB
 	// (docs/spec/50-borrowing.md).
 	cg.write(fmt.Sprintf("static inline %s oak_view_index_%s(%s v, u64 i) {\n", elementType, cg.elementIdent(elementType), viewTypeName))
@@ -5670,8 +5719,6 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
 	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", viewTypeName))
 	cg.write("}\n\n")
-
-	return viewTypeName
 }
 
 // emitSpanType emits a span type struct and returns the type name
@@ -5683,9 +5730,27 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 		return spanTypeName
 	}
 	cg.types[spanTypeName] = true
+	// As for a view: an element defined further down is named ahead of its
+	// definition, and the accessors follow it (codegen/forward.go).
+	if cg.forwardDeclare(elementType) {
+		func() {
+			defer cg.headerItem()()
+			cg.writeSpanStruct(spanTypeName, elementType)
+		}()
+		cg.afterDefinition(elementType, func() {
+			defer cg.headerItem()()
+			cg.writeSpanAccessors(spanTypeName, elementType)
+		})
+		return spanTypeName
+	}
 	defer cg.headerItem()()
+	cg.writeSpanStruct(spanTypeName, elementType)
+	cg.writeSpanAccessors(spanTypeName, elementType)
+	return spanTypeName
+}
 
-	// Emit span struct (mutable slice)
+// writeSpanStruct writes the struct of a span: a mutable slice.
+func (cg *CodeGenerator) writeSpanStruct(spanTypeName, elementType string) {
 	cg.write(fmt.Sprintf("typedef struct %s {\n", spanTypeName))
 	cg.indentLevel++
 	cg.write(fmt.Sprintf("  %s* base;\n", elementType))
@@ -5693,7 +5758,11 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 	cg.indentLevel--
 	cg.write(fmt.Sprintf("} %s;\n", spanTypeName))
 	cg.write("\n")
+}
 
+// writeSpanAccessors writes the accessors of a span, which read and store
+// an element and step the base pointer: the element type is complete here.
+func (cg *CodeGenerator) writeSpanAccessors(spanTypeName, elementType string) {
 	// Bounds-checked element access: out-of-range is a trap, never UB
 	// (docs/spec/50-borrowing.md).
 	cg.write(fmt.Sprintf("static inline %s oak_span_index_%s(%s v, u64 i) {\n", elementType, cg.elementIdent(elementType), spanTypeName))
@@ -5711,8 +5780,6 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
 	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", spanTypeName))
 	cg.write("}\n\n")
-
-	return spanTypeName
 }
 
 // SourceLocation represents a location in the source code
@@ -6208,6 +6275,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		return
 	}
 	stmt = cg.inferredCallableDeclaration(stmt, tc)
+	stmt = cg.borrowedLiteralDeclaration(stmt)
 	if stmt.Value != nil {
 		if value := cg.sequence(stmt.Value, tc); value != stmt.Value {
 			sequenced := *stmt
@@ -6323,6 +6391,35 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 	}
 
 	cg.write(";\n")
+}
+
+// borrowedLiteralDeclaration is the backend's own reading of a view or a
+// span declared over a list literal that reaches it without a shape: the
+// literal is the declaration's storage, so it takes the declaration's type
+// and is emitted as a view over an unnamed array, as the typed literal
+// `[]T{ ... }` is (emitArrayLiteral, emitFileScopeInitializer).
+//
+// A literal normally arrives typed: the checker stamps the shape a context
+// gives it, and the lowering the shape of its checked type where the
+// checker left none (docs/spec/90-backend.md section 6a). One whose element
+// type neither can spell does not, and the declaration's own annotation
+// spells it. Emitted as the brace initializer of an owned array, the
+// literal gave the view's pointer its first element: the C compiler refuses
+// that, except where the element is a constant zero, and the view was then
+// empty.
+func (cg *CodeGenerator) borrowedLiteralDeclaration(stmt *ast.VariableDeclaration) *ast.VariableDeclaration {
+	literal, isLiteral := stmt.Value.(*ast.ArrayLiteral)
+	if !isLiteral || literal.Type != nil || stmt.Type == nil {
+		return stmt
+	}
+	if info := cg.classifyContainer(stmt.Type); info.kind != containerView && info.kind != containerSpan {
+		return stmt
+	}
+	typed := *literal
+	typed.Type = stmt.Type
+	shaped := *stmt
+	shaped.Value = &typed
+	return &shaped
 }
 
 // refuseBindingWithoutStorage is the backend's own guard against a local
@@ -6592,10 +6689,34 @@ func (cg *CodeGenerator) parsePayloadType(expr ast.Expression) string {
 	return cg.parseTypeExpression(expr)
 }
 
-// inferPayloadType infers the C type for an ADT variant's payload
-func (cg *CodeGenerator) inferPayloadType(adtType *ast.ADTType, variantName string, tc *typechecker.TypeChecker) string {
+// payloadDeclaration declares name with the type of a variant's payload: a
+// union member, a constructor's parameter, a match arm's binder. A
+// function-typed payload is a plain function pointer, as a function-typed
+// record field is (docs/spec/90-backend.md section 9), and a function
+// pointer's declarator holds the name; it used to be spelled `void name`,
+// which the C compiler refused.
+func (cg *CodeGenerator) payloadDeclaration(payload ast.Expression, name string) string {
+	if fn, isFn := payload.(*ast.FunctionTypeExpression); isFn {
+		return cg.cFunctionPointer(fn, name)
+	}
+	return fmt.Sprintf("%s %s", cg.parsePayloadType(payload), name)
+}
+
+// payloadBinder is payloadDeclaration for the binder of a match arm; unit
+// reports a payload with no bytes, whose binder is a placeholder.
+func (cg *CodeGenerator) payloadBinder(payload ast.Expression, name string) (declaration string, unit bool) {
+	if _, isFn := payload.(*ast.FunctionTypeExpression); !isFn && cg.parsePayloadType(payload) == "void" {
+		return "", true
+	}
+	return cg.payloadDeclaration(payload, name), false
+}
+
+// inferPayloadBinder declares a match arm's binder for a variant's payload
+// (payloadBinder), with the fallbacks of a declaration the backend cannot
+// find.
+func (cg *CodeGenerator) inferPayloadBinder(adtType *ast.ADTType, variantName, name string) (declaration string, unit bool) {
 	if adtType == nil {
-		return "void*" // Fallback
+		return "void* " + name, false // Fallback
 	}
 
 	// Find the variant in the ADT definition
@@ -6603,15 +6724,15 @@ func (cg *CodeGenerator) inferPayloadType(adtType *ast.ADTType, variantName stri
 		if variant.Name.Value == variantName {
 			// Check if variant has a payload type
 			if variant.Payload != nil {
-				return cg.parseTypeExpression(variant.Payload)
+				return cg.payloadBinder(variant.Payload, name)
 			}
 			// No payload
-			return "void"
+			return "", true
 		}
 	}
 
 	// Variant not found - fallback
-	return "void*"
+	return "void* " + name, false
 }
 
 // findADTTypeByName finds an ADT type definition by name in the program

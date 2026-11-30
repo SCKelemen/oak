@@ -117,13 +117,13 @@ theorem insertion_perm (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
 /-! ## Heap sort, partially
 
 The sift loop keeps `root < end_ ≤ size` while it runs, so the swap of the
-root with its larger child is in bounds; sizes stay below `2^31` so that the
-child index `2 * root + 1` does not wrap. -/
+root with its larger child is in bounds. The leaf test guards the child
+arithmetic for all representable heap lengths. -/
 
 theorem sift_loop_perm (fuel : Nat) : ∀ (xs : Array UInt32) (end_ root : UInt32) (more : Bool)
     (ys : Array UInt32) (root' : UInt32) (more' : Bool),
     sort_sift_down_u32.loop1 xs end_ root more fuel = some (ys, root', more') →
-    xs.size < 2 ^ 31 → end_.toNat ≤ xs.size → (more = true → root.toNat < end_.toNat) → ys.Perm xs := by
+    xs.size < 2 ^ 32 → end_.toNat ≤ xs.size → (more = true → root.toNat < end_.toNat) → ys.Perm xs := by
   induction fuel with
   | zero => intro xs end_ root more ys root' more' h; simp [sort_sift_down_u32.loop1] at h
   | succ fuel ih =>
@@ -137,26 +137,15 @@ theorem sift_loop_perm (fuel : Nat) : ∀ (xs : Array UInt32) (end_ root : UInt3
       have hr := hroot rfl
       simp only [↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨xs2, root2, more2⟩, h2, h1⟩ := h
-      have hchild : ((root * 2) + 1).toNat = 2 * root.toNat + 1 := by
-        rw [UInt32.toNat_add, UInt32.toNat_mul]
-        have : root.toNat * 2 % 2 ^ 32 = root.toNat * 2 := Nat.mod_eq_of_lt (by omega)
-        rw [show (2 : UInt32).toNat = 2 from rfl, show (1 : UInt32).toNat = 1 from rfl, this]
-        have h2 := Nat.mod_eq_of_lt (show root.toNat * 2 + 1 < 2 ^ 32 by omega)
-        omega
-      by_cases hc : decide ((root * 2) + 1 ≥ end_) = true
+      by_cases hc : decide (end_ / 2 ≤ root) = true
       · rw [if_pos hc] at h2
         simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h2
         obtain ⟨rfl, rfl, rfl⟩ := h2
         exact ih xs end_ root false ys root' more' h1 hsmall hend (fun h => by cases h)
       · rw [if_neg hc] at h2
         have hlt : 2 * root.toNat + 1 < end_.toNat := by
-          have hnot : ¬ (end_ ≤ (root * 2) + 1) := of_decide_eq_false (Bool.eq_false_iff.mpr hc)
-          have hnot' : ¬ (end_.toNat ≤ ((root * 2) + 1).toNat) := fun hle => hnot (UInt32.le_iff_toNat_le.mpr hle)
-          rw [hchild] at hnot'
-          omega
-        have hright : ((root * 2) + 1 + 1).toNat = 2 * root.toNat + 2 := by
-          rw [UInt32.toNat_add, hchild, show (1 : UInt32).toNat = 1 from rfl]
-          exact Nat.mod_eq_of_lt (by omega)
+          exact Nat.lt_of_not_ge (fun leaf => hc (decide_eq_true ((heap_leaf_iff root end_).mpr leaf)))
+        have hchild := toNat_child root (by have := end_.toNat_lt; omega)
         simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h2
         obtain ⟨⟨xs3, root3, more3⟩, h3, h2'⟩ := h2
         simp only [Option.some.injEq, Prod.mk.injEq] at h2'
@@ -187,7 +176,7 @@ theorem sift_loop_perm (fuel : Nat) : ∀ (xs : Array UInt32) (end_ root : UInt3
           exact ih xs end_ root false ys root' more' h1 hsmall hend (fun h => by cases h)
 
 theorem sift_down_perm (xs : Array UInt32) (start end_ : UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_sift_down_u32 xs start end_ fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31)
+    (h : sort_sift_down_u32 xs start end_ fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32)
     (hend : end_.toNat ≤ xs.size) (hstart : start.toNat < end_.toNat) : ys.Perm xs := by
   unfold sort_sift_down_u32 at h
   simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -197,7 +186,7 @@ theorem sift_down_perm (xs : Array UInt32) (start end_ : UInt32) (fuel : Nat) (y
   exact sift_loop_perm fuel xs end_ start true xs2 r2 m2 h2 hsmall hend (fun _ => hstart)
 
 theorem heap_loop1_perm (fuel : Nat) : ∀ (xs : Array UInt32) (n start : UInt32) (ys : Array UInt32) (s' : UInt32),
-    sort_heap_u32.loop1 xs n start fuel = some (ys, s') → xs.size < 2 ^ 31 → n.toNat ≤ xs.size →
+    sort_heap_u32.loop1 xs n start fuel = some (ys, s') → xs.size < 2 ^ 32 → n.toNat ≤ xs.size →
     start.toNat ≤ n.toNat → ys.Perm xs := by
   induction fuel with
   | zero => intro xs n start ys s' h; simp [sort_heap_u32.loop1] at h
@@ -219,7 +208,7 @@ theorem heap_loop1_perm (fuel : Nat) : ∀ (xs : Array UInt32) (n start : UInt32
       rw [h.1]
 
 theorem heap_loop2_perm (fuel : Nat) : ∀ (xs : Array UInt32) (end_ : UInt32) (ys : Array UInt32) (e' : UInt32),
-    sort_heap_u32.loop2 xs end_ fuel = some (ys, e') → xs.size < 2 ^ 31 → end_.toNat ≤ xs.size → ys.Perm xs := by
+    sort_heap_u32.loop2 xs end_ fuel = some (ys, e') → xs.size < 2 ^ 32 → end_.toNat ≤ xs.size → ys.Perm xs := by
   induction fuel with
   | zero => intro xs end_ ys e' h; simp [sort_heap_u32.loop2] at h
   | succ fuel ih =>
@@ -243,7 +232,7 @@ theorem heap_loop2_perm (fuel : Nat) : ∀ (xs : Array UInt32) (end_ : UInt32) (
 
 /-- Whenever the extracted heap sort returns, it returns a permutation. -/
 theorem heap_perm (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_heap_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : ys.Perm xs := by
+    (h : sort_heap_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : ys.Perm xs := by
   unfold sort_heap_u32 at h
   have hn : (xs.size.toUInt32).toNat = xs.size := by
     show (UInt32.ofNat _).toNat = _

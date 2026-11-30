@@ -170,7 +170,7 @@ func TestTypeChecker_PositiveCases(t *testing.T) {
 
 		t.Run(name, func(t *testing.T) {
 			testCase := tc // Avoid shadowing
-			program := parseSyntaxSpec(t, testCase.code)
+			program := parseFixtureCase(t, testCase.code)
 			if program == nil {
 				t.Fatalf("Failed to parse program for case %d", testCase.number)
 			}
@@ -209,7 +209,7 @@ func checkNegativeCases(t *testing.T, path string) {
 			if c.expectedError == "" {
 				t.Fatal("missing expected type diagnostic")
 			}
-			program := parseSyntaxSpec(t, c.code)
+			program := parseFixtureCase(t, c.code)
 			checker := setupTypeChecker(c.code)
 			checker.CheckProgram(program)
 			got := strings.Join(checker.Errors(), "\n")

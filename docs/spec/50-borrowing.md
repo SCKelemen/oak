@@ -415,7 +415,16 @@ region positions leaves the declaration, `View[T, R]` becomes `[]T`,
 `Span[T, R]` becomes `[*]T`, and a region argument to a region-carrying
 record is dropped; the structure is kept for the borrow checker. Nothing
 at run time depends on a region, and a region-parameterized function is not
-a template — it has one body and one C definition.
+a template — it has one body and one C definition. `View` and `Span` are
+the only types with a region parameter of the language's own. This section
+gives a region to a function, and to a record below; whether a sum type
+may carry one is not settled, and `Msg[R]: type = | Data: View[u8, R] |
+End` is not erased. An application of `View` or `Span` whose second
+argument is a type or a constant names no type: `View[u8, u32]` is an
+error where it is written (`OAK-T1004`, `20-types.md` §11.0a). The
+instance `View[u8, u8]` that `Msg[u8]` makes of that payload is the
+compiled lanes' to refuse (`90-backend.md` §5b): the interpreter runs the
+other variant.
 
 ```oak
 frame[R]: (buf: View[u8, R], at: u32): View[u8, R]

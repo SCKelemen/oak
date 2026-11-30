@@ -5,8 +5,8 @@ import Oak.Stdlib.Base64Laws
 /-!
 # Oak.Stdlib.PercentLaws — the percent-encoding round trip on the extracted `encoding` package
 
-`percent_decode dst (percent_encode src keep) plus = src` for every source
-below the size limit and every keep set that holds neither `%` nor, when
+`percent_decode dst (percent_encode src keep) plus = src` for every representable source
+whose encoding fits the destination and every keep set that holds neither `%` nor, when
 `+` decodes as a space, `+`. The proof follows the extraction: the encoder
 keeps a byte that is unreserved or in the keep set and spells every other
 byte as `%` and two upper-case hexadecimal digits; the decoder's size scan
@@ -68,7 +68,10 @@ def unres (b : UInt8) : Bool :=
   (((((((decide (b ≥ 65)) && (decide (b ≤ 90))) || ((decide (b ≥ 97)) && (decide (b ≤ 122)))) ||
     ((decide (b ≥ 48)) && (decide (b ≤ 57)))) || (b == 45)) || (b == 46)) || (b == 95)) || (b == 126)
 
-theorem unreserved_spec (b : UInt8) (fuel : Nat) : percent_unreserved b fuel = some (unres b) := rfl
+theorem unreserved_spec (b : UInt8) (fuel : Nat) : percent_unreserved b fuel = some (unres b) := by
+  have allBytes : ∀ v : Fin 256, percent_unreserved v.val.toUInt8 0 = some (unres v.val.toUInt8) := by
+    decide +kernel
+  simpa only [toUInt8_toNat, percent_unreserved] using allBytes ⟨b.toNat, b.toNat_lt⟩
 
 theorem unres_percent : unres 37 = false := by decide
 theorem unres_plus : unres 43 = false := by decide
@@ -108,7 +111,7 @@ theorem anyFrom_true (keep : Array UInt8) (b : UInt8) (j : Nat) (h : anyFrom kee
 /-- The byte is written as itself. -/
 def keptB (keep : Array UInt8) (b : UInt8) : Bool := unres b || anyFrom keep b 0
 
-theorem kept_loop (unit : UInt8) (keep : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32) (fuel : Nat) :
+theorem kept_loop (unit : UInt8) (keep : Array UInt8) (hkeep : keep.size < 2 ^ 32) (fuel : Nat) :
     ∀ (found : Bool) (i : UInt32), i.toNat ≤ keep.size → keep.size - i.toNat < fuel →
       ∃ i', percent_kept.loop1 unit keep found i fuel = some ((found || anyFrom keep unit i.toNat), i') := by
   induction fuel with
@@ -136,7 +139,7 @@ theorem kept_loop (unit : UInt8) (keep : Array UInt8) (hkeep : keep.size + 1 < 2
         rw [hc, if_neg Bool.false_ne_true, anyFrom_of_ge keep unit i.toNat (by omega)]
         exact ⟨i, rfl⟩
 
-theorem kept_spec (unit : UInt8) (keep : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32) (fuel : Nat)
+theorem kept_spec (unit : UInt8) (keep : Array UInt8) (hkeep : keep.size < 2 ^ 32) (fuel : Nat)
     (hf : keep.size < fuel) : percent_kept unit keep fuel = some (keptB keep unit) := by
   unfold percent_kept
   obtain ⟨i', h⟩ := kept_loop unit keep hkeep fuel (unres unit) 0 (by simp) (by simp; omega)
@@ -206,11 +209,13 @@ theorem encFrom_length_le (keep src : Array UInt8) (j : Nat) : (encFrom keep src
 
 /-! ## The size scan -/
 
-theorem encoded_size_loop (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32) (hsrc : 3 * src.size < 2 ^ 32)
+theorem encoded_size_loop (keep src : Array UInt8) (hkeep : keep.size < 2 ^ 32) (hsrc : src.size < 2 ^ 32)
     (fuel : Nat) :
-    ∀ (total i : UInt32), i.toNat ≤ src.size → total.toNat + (encFrom keep src i.toNat).length < 2 ^ 32 →
+    ∀ (total : UInt64) (i : UInt32), i.toNat ≤ src.size →
+      total.toNat + (encFrom keep src i.toNat).length < 2 ^ 64 →
       src.size - i.toNat + keep.size + 1 < fuel →
-      ∃ i', percent_encoded_size.loop1 src keep total i fuel = some (total + ((encFrom keep src i.toNat).length).toUInt32, i') := by
+      ∃ total' i', percent_encoded_size.loop1 src keep total i fuel = some (total', i') ∧
+        total'.toNat = total.toNat + (encFrom keep src i.toNat).length := by
   induction fuel with
   | zero => intro _ _ _ _ hf; omega
   | succ fuel ih =>
@@ -225,63 +230,50 @@ theorem encoded_size_loop (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 
       have hi1 : (i + 1).toNat = i.toNat + 1 := uadd i 1 1 (by decide) (by omega)
       have hsplit := encFrom_of_lt keep src i.toNat hlt
       have hblen := block_length keep (src.getD i.toNat 0)
-      have hrest := encFrom_length_le keep src (i.toNat + 1)
-      -- the width this byte takes, as a concrete number
-      obtain ⟨w, hw1, hw2⟩ : ∃ w : Nat, (if keptB keep (src.getD i.toNat 0) then (1 : UInt32) else 3).toNat = w ∧
-          (block keep (src.getD i.toNat 0)).length = w := by
-        by_cases hk : keptB keep (src.getD i.toNat 0) = true
-        · exact ⟨1, by rw [if_pos hk]; rfl, by rw [hblen, if_pos hk]⟩
-        · exact ⟨3, by rw [if_neg hk]; rfl, by rw [hblen, if_neg hk]⟩
-      have hw3 : w ≤ 3 := by rw [← hw2]; exact block_length_le keep _
-      have hlen : (encFrom keep src i.toNat).length = w + (encFrom keep src (i.toNat + 1)).length := by
-        rw [hsplit, List.length_append, hw2]
-      have hstep : (total + (if keptB keep (src.getD i.toNat 0) then (1 : UInt32) else 3)).toNat = total.toNat + w := by
-        rw [UInt32.toNat_add, hw1]; apply Nat.mod_eq_of_lt; omega
-      obtain ⟨i', h⟩ := ih (total + (if keptB keep (src.getD i.toNat 0) then (1 : UInt32) else 3)) (i + 1)
-        (by omega) (by rw [hstep, hi1]; omega) (by omega)
-      have hval : total + (if keptB keep (src.getD i.toNat 0) then (1 : UInt32) else 3) +
-          ((encFrom keep src (i.toNat + 1)).length).toUInt32 = total + ((encFrom keep src i.toNat).length).toUInt32 := by
-        apply UInt32.toNat.inj
-        rw [UInt32.toNat_add, hstep, UInt32.toNat_add, hlen, toUInt32_toNat_of_lt _ (by omega),
-          toUInt32_toNat_of_lt _ (by omega), Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
-        omega
-      refine ⟨i', ?_⟩
-      rw [h, hi1, hval]
+      let width : UInt64 := if keptB keep (src.getD i.toNat 0) then 1 else 3
+      have hlen : (encFrom keep src i.toNat).length =
+          width.toNat + (encFrom keep src (i.toNat + 1)).length := by
+        rw [hsplit, List.length_append, hblen]
+        unfold width
+        cases keptB keep (src.getD i.toNat 0) <;> rfl
+      have hstep : (total + width).toNat = total.toNat + width.toNat := by
+        rw [UInt64.toNat_add]; apply Nat.mod_eq_of_lt; omega
+      obtain ⟨total', i', hr, ht⟩ := ih (total + width) (i + 1) (by omega)
+        (by rw [hstep, hi1]; omega) (by omega)
+      rw [hstep, hi1] at ht
+      exact ⟨total', i', hr, by omega⟩
     · have hc : decide (i < src.size.toUInt32) = false := by
         apply decide_eq_false; rw [UInt32.lt_iff_toNat_lt, hsz]; exact hlt
       rw [hc, if_neg Bool.false_ne_true]
-      refine ⟨i, ?_⟩
-      rw [encFrom_of_ge keep src i.toNat (by omega)]
-      simp
+      exact ⟨total, i, rfl, by simp [encFrom_of_ge keep src i.toNat (by omega)]⟩
 
-theorem percent_encoded_size_spec (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32) (hsrc : src.size ≤ 1431655765)
+/-- Sizing rejects precisely the outputs too long for a u32. -/
+theorem percent_encoded_size_spec (keep src : Array UInt8) (hkeep : keep.size < 2 ^ 32) (hsrc : src.size < 2 ^ 32)
     (fuel : Nat) (hf : src.size + keep.size + 1 < fuel) :
-    percent_encoded_size src keep fuel = some (.Ok ((encFrom keep src 0).length).toUInt32) := by
-  unfold percent_encoded_size
-  have hsz : (src.size.toUInt32).toNat = src.size := toUInt32_toNat_of_lt _ (by omega)
-  have hc : decide (src.size.toUInt32 > (1431655765 : UInt32)) = false := by
-    apply decide_eq_false
-    show ¬ ((1431655765 : UInt32) < src.size.toUInt32)
-    rw [UInt32.lt_iff_toNat_lt, hsz]
-    show ¬ (1431655765 < src.size)
-    omega
-  rw [hc]
-  simp only [Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind]
+    percent_encoded_size src keep fuel = some (if (encFrom keep src 0).length < 2 ^ 32
+      then .Ok ((encFrom keep src 0).length).toUInt32 else .Err .SizeOverflow) := by
   have hlen := encFrom_length_le keep src 0
-  rw [Nat.sub_zero] at hlen
-  obtain ⟨i', h⟩ := encoded_size_loop keep src hkeep (by omega) fuel 0 0 (by simp)
-    (by simp only [UInt32.toNat_zero, Nat.zero_add]; omega) (by simp only [UInt32.toNat_zero, Nat.sub_zero]; omega)
-  rw [h]
-  simp
+  obtain ⟨total, i, hr, ht⟩ := encoded_size_loop keep src hkeep hsrc fuel 0 0
+    (by simp) (by simp_all; omega) (by simpa using hf)
+  simp only [UInt32.toNat_zero, UInt64.toNat_zero, Nat.zero_add] at ht
+  unfold percent_encoded_size
+  simp only [hr, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  by_cases fits : (encFrom keep src 0).length < 2 ^ 32
+  · have small : ¬ (4294967295 : UInt64) < total := by rw [UInt64.lt_iff_toNat_lt, ht, show (4294967295 : UInt64).toNat = 4294967295 by decide]; omega
+    have exactSize : total.toUInt32 = ((encFrom keep src 0).length).toUInt32 := by
+      apply UInt32.toNat.inj; rw [UInt64.toNat_toUInt32, ht]; rfl
+    simp [fits, small, exactSize]
+  · have large : (4294967295 : UInt64) < total := by rw [UInt64.lt_iff_toNat_lt, ht, show (4294967295 : UInt64).toNat = 4294967295 by decide]; omega
+    simp [fits, large]
 
 /-! ## The encoder loop -/
 
-theorem percent_encode_loop (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32) (hsrc : 3 * src.size < 2 ^ 32)
+theorem percent_write_loop (keep src : Array UInt8) (hkeep : keep.size < 2 ^ 32) (hsrc : src.size < 2 ^ 32)
     (fuel : Nat) :
     ∀ (dst : Array UInt8) (i out : UInt32), i.toNat ≤ src.size → dst.size < 2 ^ 32 →
       out.toNat + (encFrom keep src i.toNat).length ≤ dst.size →
       src.size - i.toNat + keep.size + 1 < fuel →
-      ∃ dst' i' out', percent_encode.loop1 dst src keep i out fuel = some (dst', i', out') ∧
+      ∃ dst' i' out', percent_write.loop1 dst src keep i out fuel = some (dst', i', out') ∧
         dst'.size = dst.size ∧ i'.toNat = src.size ∧
         out'.toNat = out.toNat + (encFrom keep src i.toNat).length ∧
         ∀ k, dst'.getD k 0 = if out.toNat ≤ k ∧ k < out.toNat + (encFrom keep src i.toNat).length
@@ -290,12 +282,14 @@ theorem percent_encode_loop (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 
   | zero => intro _ _ _ _ _ _ hf; omega
   | succ fuel ih =>
     intro dst i out hi hdst hbound hf
-    unfold percent_encode.loop1
+    unfold percent_write.loop1
     have hsz : (src.size.toUInt32).toNat = src.size := toUInt32_toNat_of_lt _ (by omega)
     by_cases hlt : i.toNat < src.size
     · have hc : decide (i < src.size.toUInt32) = true := by
         apply decide_eq_true; rw [UInt32.lt_iff_toNat_lt, hsz]; exact hlt
-      rw [hc, if_pos rfl, kept_spec _ keep hkeep fuel (by omega)]
+      rw [hc, if_pos rfl]
+      dsimp only
+      rw [kept_spec _ keep hkeep fuel (by omega)]
       simp only [Option.bind_eq_bind, Option.bind_some]
       have hi1 : (i + 1).toNat = i.toNat + 1 := uadd i 1 1 (by decide) (by omega)
       have hsplit := encFrom_of_lt keep src i.toNat hlt
@@ -389,32 +383,54 @@ theorem percent_encode_loop (keep src : Array UInt8) (hkeep : keep.size + 1 < 2 
         rw [if_neg (by omega)]
 
 /-- `percent_encode` writes the blocks and reports their total length. -/
-theorem percent_encode_spec (keep src dst : Array UInt8) (hkeep : keep.size + 1 < 2 ^ 32)
-    (hsrc : src.size ≤ 1431655765) (hdst : dst.size < 2 ^ 32) (hroom : (encFrom keep src 0).length ≤ dst.size)
+theorem percent_encode_spec (keep src dst : Array UInt8) (hkeep : keep.size < 2 ^ 32)
+    (hsrc : src.size < 2 ^ 32) (hdst : dst.size < 2 ^ 32) (hroom : (encFrom keep src 0).length ≤ dst.size)
     (fuel : Nat) (hf : src.size + keep.size + 1 < fuel) :
     ∃ dst', percent_encode dst src keep fuel = some (.Ok ((encFrom keep src 0).length).toUInt32, dst') ∧
       dst'.size = dst.size ∧
       ∀ k, k < (encFrom keep src 0).length → dst'.getD k 0 = (encFrom keep src 0).getD k 0 := by
-  have hlen := encFrom_length_le keep src 0
-  rw [Nat.sub_zero] at hlen
-  have hL : (((encFrom keep src 0).length).toUInt32).toNat = (encFrom keep src 0).length :=
-    toUInt32_toNat_of_lt _ (by omega)
-  have hsz : (dst.size.toUInt32).toNat = dst.size := toUInt32_toNat_of_lt _ hdst
-  have hc : decide (((encFrom keep src 0).length).toUInt32 > dst.size.toUInt32) = false := by
-    apply decide_eq_false
-    show ¬ (dst.size.toUInt32 < ((encFrom keep src 0).length).toUInt32)
-    rw [UInt32.lt_iff_toNat_lt, hL, hsz]; omega
-  obtain ⟨dst', i', out', heq, hsize, _, _, hget⟩ :=
-    percent_encode_loop keep src hkeep (by omega) fuel dst 0 0 (by simp) hdst
-      (by simp only [UInt32.toNat_zero, Nat.zero_add]; exact hroom) (by simp only [UInt32.toNat_zero, Nat.sub_zero]; omega)
-  unfold percent_encode
-  simp only [percent_encoded_size_spec keep src hkeep hsrc fuel hf, Option.pure_def, bind, Option.bind, hc,
-    Bool.false_eq_true, ↓reduceIte, heq]
-  refine ⟨dst', rfl, hsize, ?_⟩
+  have fits : (encFrom keep src 0).length < 2 ^ 32 := by omega
+  have hL := toUInt32_toNat_of_lt _ fits
+  have hsz := toUInt32_toNat_of_lt _ hdst
+  have room : ¬ ((encFrom keep src 0).length).toUInt32 > dst.size.toUInt32 := by
+    rw [gt_iff_lt, UInt32.lt_iff_toNat_lt, hL, hsz]; omega
+  obtain ⟨dst', i', out', heq, hsize, _, hout, hget⟩ :=
+    percent_write_loop keep src hkeep hsrc fuel dst 0 0 (by simp) hdst
+      (by simpa using hroom) (by simpa using hf)
+  have count : out' = ((encFrom keep src 0).length).toUInt32 := by
+    apply UInt32.toNat.inj; simpa [hL] using hout
+  have write : percent_write dst src keep fuel = some (out', dst') := by
+    simp [percent_write, heq]
+  refine ⟨dst', ?_, hsize, ?_⟩
+  · unfold percent_encode
+    have sized := percent_encoded_size_spec keep src hkeep hsrc fuel hf
+    rw [if_pos fits] at sized
+    split <;> simp [sized, write, room, count, bind, Option.bind]
   intro k hk
   rw [hget k]
   simp only [UInt32.toNat_zero, Nat.zero_le, Nat.zero_add, true_and, Nat.sub_zero]
   rw [if_pos hk]
+
+/-- A short destination is preserved. An unrepresentable encoding takes precedence. -/
+theorem percent_encode_short (keep src dst : Array UInt8)
+    (hkeep : keep.size < 2 ^ 32) (hsrc : src.size < 2 ^ 32) (hdst : dst.size < 2 ^ 32)
+    (short : dst.size < (encFrom keep src 0).length) (fuel : Nat) (hf : src.size + keep.size + 1 < fuel) :
+    percent_encode dst src keep fuel = some (.Err (if (encFrom keep src 0).length < 2 ^ 32
+      then .DestinationTooSmall else .SizeOverflow), dst) := by
+  have bound := encFrom_length_le keep src 0
+  have preflight : ¬ src.size.toUInt32 ≤ dst.size.toUInt32 / 3 := by
+    rw [UInt32.le_iff_toNat_le, UInt32.toNat_div, toUInt32_toNat_of_lt _ hsrc, toUInt32_toNat_of_lt _ hdst]
+    change ¬ src.size ≤ dst.size / 3
+    omega
+  have sized := percent_encoded_size_spec keep src hkeep hsrc fuel hf
+  unfold percent_encode
+  by_cases fits : (encFrom keep src 0).length < 2 ^ 32
+  · have tooSmall : dst.size.toUInt32 < ((encFrom keep src 0).length).toUInt32 := by
+      rwa [UInt32.lt_iff_toNat_lt, toUInt32_toNat_of_lt _ hdst, toUInt32_toNat_of_lt _ fits]
+    rw [if_pos fits] at sized
+    simp [preflight, sized, tooSmall, fits, bind, Option.bind]
+  · rw [if_neg fits] at sized
+    simp [preflight, sized, fits, bind, Option.bind]
 
 /-! ## The decoder
 
@@ -680,7 +696,7 @@ theorem percent_decode_spec (keep src enc dst : Array UInt8) (plus : Bool)
 theorem percent_round_trip (keep src dst dec : Array UInt8) (plus : Bool) (fuel : Nat)
     (hkeep : ∀ t, t < keep.size → keep.getD t 0 ≠ 37)
     (hplus : plus = true → ∀ t, t < keep.size → keep.getD t 0 ≠ 43)
-    (hkeep_small : keep.size + 1 < 2 ^ 32) (hsrc : src.size ≤ 1431655765)
+    (hkeep_small : keep.size < 2 ^ 32) (hsrc : src.size < 2 ^ 32)
     (hdst : dst.size < 2 ^ 32) (hroom : (encFrom keep src 0).length ≤ dst.size)
     (hdec : dec.size < 2 ^ 32) (hdec_room : src.size ≤ dec.size)
     (hf : src.size + keep.size + 1 < fuel) :

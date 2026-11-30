@@ -2,6 +2,7 @@ package borrowchecker
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -150,7 +151,21 @@ func (bc *BorrowChecker) outlivesFrame(owner string) bool {
 // argumentLoan names the temporary that holds the loan of a borrow written
 // directly as an argument, for the extent of the call.
 func argumentLoan(call *ast.InvocationExpression, index int) string {
-	return fmt.Sprintf("$argument:%d:%p", index, call)
+	return fmt.Sprintf(argumentLoanPrefix+"%d:%p", index, call)
+}
+
+const argumentLoanPrefix = "$argument:"
+
+// argumentLoanPosition reads the position of the argument out of the name
+// argumentLoan made, counted from 1 as a message counts arguments.
+func argumentLoanPosition(name string) (int, bool) {
+	rest, isArgument := strings.CutPrefix(name, argumentLoanPrefix)
+	if !isArgument {
+		return 0, false
+	}
+	index, _, _ := strings.Cut(rest, ":")
+	position, err := strconv.Atoi(index)
+	return position + 1, err == nil
 }
 
 // scalarType is the common case decided without a walk of the type.

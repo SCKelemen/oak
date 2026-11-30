@@ -1,0 +1,23 @@
+// `a := [x, y]` builds as what the checker makes of it, a view of the
+// literal's own storage: the binding is indexed and measured, in a function
+// and at the top level, and every lane gives the interpreter's result.
+// Found after the review, while the fix for the declared type of an
+// inferred binding was checked: the C lane declared the binding as that
+// view and initialized it with the braces of an owned array. The C compiler
+// rejected the program, and a literal that begins with a constant zero
+// built into an empty view, whose length was 0 and whose every index
+// trapped.
+// finding: c-backend F7
+// roadmap: A4, A13
+// probe: fixes/probes/batch5/c1-array-literal.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+ZEROS := [u8(0), u8(0), u8(7)]
+
+main: (): i32 {
+  a := [u8(1), u8(2), u8(3)]
+  z := [u8(0), u8(30)]
+  i32(a[2]) + i32(z[1]) + i32(ZEROS[2]) + i32_bits_u32(len(z))
+}

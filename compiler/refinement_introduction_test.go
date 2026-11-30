@@ -65,7 +65,7 @@ func TestScalarRefinementIntroductionRejected(t *testing.T) {
 		{"negated literal", "Rise: type = i16 where value >= i16(0)\nmain: (): i32 = { t: Rise = -5; i32(t) }",
 			typechecker.CodeRefinementLiteral, "literal -5 is outside the refinement Rise", 2, 29},
 		{"application bound", "IrqId[N: u32]: type = u16 where value < N\nmain: (): i32 = { i: IrqId[4] = 4; i32(i) }",
-			typechecker.CodeRefinementLiteral, "literal 4 is outside the refinement IrqId_4", 2, 33},
+			typechecker.CodeRefinementLiteral, "literal 4 is outside the refinement IrqId[4]", 2, 33},
 		// The discharge does not evaluate 128-bit arithmetic, so the
 		// predicate is undecided and the literal is refused, not assumed.
 		{"undecided predicate", "Big: type = u128 where value * u128(2) < u128(100)\nmain: (): i32 = { b: Big = 5; i32_bits_u32(u32_trunc_u128(b)) }",
@@ -93,7 +93,7 @@ func TestScalarRefinementIntroductionRejected(t *testing.T) {
 		{"array literal of mixed elements", slot + "main: (): i32 = { s: Slot = Slot(3); n: u16 = 14; xs := [s, n]; t: Slot = xs[1]; i32(t) }",
 			typechecker.CodeTypeMismatch, "variable t: expected type Slot, got u16", 2, 65},
 		{"generic body", slot + "add[T]: (a: T, b: T): T = a + b\nmain: (): i32 = { s: Slot = Slot(7); t: Slot = add(s, s); i32(t) }",
-			typechecker.CodeTypeMismatch, "function add_Slot: expected return type Slot, got u16", 2, 1},
+			typechecker.CodeTypeMismatch, "function add[Slot]: expected return type Slot, got u16", 2, 1},
 		// The assignment form has no stable code yet.
 		{"loop counter", slot + "main: (): i32 {\n  i: Slot = 0\n  while i < 7 {\n    i = i + 1\n  }\n  i32(i)\n}",
 			"", "variable i has type Slot, cannot assign u16", 5, 5},

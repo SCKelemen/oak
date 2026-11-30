@@ -1,0 +1,34 @@
+// A constructor of a generic sum type takes its arguments from the type of
+// its position: an annotated binding, a parameter, a result, an element, a
+// field and an assignment each give `Option.None` the instantiation
+// `Option[u8]`, on every lane. This is the control of the two cases beside
+// it: only a constructor that no position types is left without one.
+// finding: type-system F5
+// roadmap: A9, A13
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+Option[T]: type =
+  | Some: T
+  | None
+
+Holder: type = struct {
+  o: Option[u8]
+  n: u8
+}
+
+take: (o: Option[u8]): i32 =
+  o ?
+    | .Some(v) => i32(v)
+    | .None => 1
+
+none: (): Option[u8] = Option.None
+
+main: (): i32 {
+  a: Option[u8] = Option.None
+  xs: [2]Option[u8] = [Option.None, Option.None]
+  h := Holder { o: Option.None, n: 2 }
+  b: Option[u8] = .Some(9)
+  b = Option.None
+  take(a) + take(xs[1]) + take(h.o) + take(b) + take(Option.None) + take(none()) + 1
+}

@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/internal/wasmtest"
+	"github.com/SCKelemen/oak/wasm"
 )
 
 // The encoding package (stdlib/encoding.oak): RFC 4648 §10 vectors for
@@ -114,6 +117,63 @@ func TestE2EStdlibEncodingSizeLimits(t *testing.T) {
 	}
 	src.WriteString("42\n}\n")
 	code, abnormal := buildAndRun(t, "encoding_size_limits", src.String())
+	if abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
+	}
+}
+
+func TestWasmStdlibPercentUnreserved(t *testing.T) {
+	engine := wasmtest.Require(t)
+	const source = `package main
+import("encoding")
+unreserved: (b: u8): Bool = encoding.percent_unreserved(b)
+`
+	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": source})
+	module, err := New().WithPackageDir(root).WithWasmExports("unreserved").EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.Profile {
+		t.Fatalf("standalone byte classifier requires %s, want %s", module.Profile, wasm.Profile)
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+	var cases []wasmCase
+	for b := 0; b < 256; b++ {
+		cases = append(cases, wasmCase{"unreserved", []string{fmt.Sprint(b)}, fmt.Sprint(strings.ContainsRune(alphabet, rune(b)))})
+	}
+	runWasmCases(t, engine, module, cases)
+}
+
+func TestE2EStdlibEncodingPercentCapacity(t *testing.T) {
+	const source = `import(std)
+check: (room: u32): () {
+  src: []u8 = text_literal("a /+%")
+  keep: []u8 = text_literal("/+")
+  want: []u8 = text_literal("a%20/+%25")
+  buf: [18]u8
+  i: u32 = u32(0)
+  while i < u32(18) { buf[i] = u8(165); i = i + u32(1) }
+  assert(encoding_value(percent_encoded_size(src, keep)) == len(want))
+  result: Result[u32, EncodingError] = percent_encode(span(&buf)[u32(1):room + u32(1)], src, keep)
+  room < len(want) ? { assert(encoding_failure(result) == u32(5)) } | {
+    assert(encoding_ok(result) && encoding_value(result) == len(want))
+  }
+  i = u32(0)
+  while i < u32(18) {
+    expected: u8 = room >= len(want) && i > u32(0) && i <= len(want) ? want[i - u32(1)] | u8(165)
+    assert(buf[i] == expected)
+    i = i + u32(1)
+  }
+}
+main: (): i32 {
+  check(u32(8))
+  check(u32(9))
+  check(u32(14))
+  check(u32(15))
+  check(u32(16))
+  42
+}`
+	code, abnormal := buildAndRun(t, "encoding_percent_capacity", source)
 	if abnormal || code != 42 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}

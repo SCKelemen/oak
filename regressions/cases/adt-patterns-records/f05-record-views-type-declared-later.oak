@@ -1,0 +1,31 @@
+// A record may hold a view of a record declared after it and a view of a
+// sum type, which the C backend defines after every record: `Table` reads
+// 40 through its view of rows and 2 through its view of marks. Found after
+// the review, by the sweeps of two fixes for `adt-patterns-records` F5: the
+// C backend emitted a view's struct and accessors with the record that
+// needed them, ahead of their element, and the C compiler stopped on
+// `unknown type name 'oak_Row'`.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Table: type = struct { rows: []Row, marks: []Mark, n: u32 }
+
+Row: type = struct { a: u8 }
+
+Mark: type =
+  | Full: u8
+  | Empty
+
+mark: (m: Mark): u8 = m ?
+  | .Full(v) => v
+  | .Empty => u8(0)
+
+main: (): i32 {
+  rows: [2]Row
+  rows[0].a = 40
+  marks: [2]Mark = [.Empty, .Full(u8(2))]
+  t: Table = Table { rows: view(&rows), marks: view(&marks), n: 2 }
+  i32(t.rows[0].a) + i32(mark(t.marks[1]))
+}

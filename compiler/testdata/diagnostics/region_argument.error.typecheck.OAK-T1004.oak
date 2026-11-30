@@ -1,0 +1,6 @@
+// The second argument of a view is a region: a type parameter that the
+// enclosing function or record declares and uses only as a region
+// (docs/spec/50-borrowing.md section 8c). A type there names no type.
+f: (v: View[u8, u32]): i32 = 0
+
+main: (): i32 = 0

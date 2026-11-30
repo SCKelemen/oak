@@ -16,6 +16,7 @@ package typechecker
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -523,11 +524,45 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 	return decls
 }
 
+// The copy a specialization is made from (docs/spec/20-types.md §11.2).
+//
+// An instance is the template's syntax with every type parameter replaced,
+// and nothing else may differ between a generic function and the same
+// function written at the concrete type. Three things keep it so, and
+// TestSpecializationCopy* holds each node kind to them by reflection:
+//
+//   - The copy is complete. Every node is copied whole (`clone := *node`),
+//     so the instance carries each field the node has, whether or not this
+//     file names it: a mark the parser left on a statement (the discard of
+//     `_ = e`, the order of a block, where its deferred statements begin,
+//     what the return lowering generated and why) is the statement's
+//     meaning, and a copy that names its fields one by one loses the next
+//     one that is added.
+//   - The copy is private. Every field that holds syntax is rebuilt, so the
+//     instance shares no node with the template or with another instance.
+//     The tokens of an instance are stamped with its name, and a node two
+//     instances share is stamped for the last one: a diagnostic there loses
+//     its file, and a declaration is judged in the wrong package.
+//   - The copy is substituted. A field that can name a type is rebuilt
+//     through the substitution, in a type position (substituteType) and
+//     where the syntax holds the type by name (substituteTypeName).
+//
+// A field a later pass writes (the checker's resolution of a call, the
+// borrow checker's frame fact) is carried like any other: it is empty on a
+// template that pass has not seen, and the pass writes it again on the
+// instance. Unknown node kinds fail closed: a construct the walk does not
+// cover is a diagnosed non-instantiation, never a silently unsubstituted
+// body.
+
 // substituteFunctionAST clones the template with every type spelling
 // substituted: parameter types, return type, variable-declaration
-// annotations, and generic applications inside the body. Unknown node
-// kinds fail closed — a construct the walk does not cover is a diagnosed
-// non-instantiation, never a silently unsubstituted body.
+// annotations, and generic applications inside the body.
+//
+// The declaration is the one node that is not copied whole, because an
+// instance is not the declaration the template is: it has no type
+// parameters and another name, and what the template declares about itself
+// beyond its signature, body and effects is not the instance's
+// (specializedDeclarationFields in the test lists each field and why).
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
 	// The effect clauses are the declaration's, so every instantiation
 	// declares and forbids what the generic function does
@@ -549,15 +584,16 @@ func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]
 				return nil, false
 			}
 		}
-		paramType, ok := SubstituteTypeAST(param.Type, bindings)
+		paramType, ok := substituteType(param.Type, bindings)
 		if !ok {
 			return nil, false
 		}
-		specialized.Parameters = append(specialized.Parameters, &ast.FunctionParameter{
-			Token: param.Token, Name: param.Name, Type: paramType, Variadic: param.Variadic,
-		})
+		clone := *param
+		clone.Name = cloneIdentifier(param.Name)
+		clone.Type = paramType
+		specialized.Parameters = append(specialized.Parameters, &clone)
 	}
-	returnType, ok := SubstituteTypeAST(template.ReturnType, bindings)
+	returnType, ok := substituteType(template.ReturnType, bindings)
 	if !ok {
 		return nil, false
 	}
@@ -584,6 +620,141 @@ func cloneEffectNames(names []*ast.EffectName) []*ast.EffectName {
 	return clones
 }
 
+// cloneIdentifier copies a name the substitution leaves as it is: what a
+// declaration binds, a field, a variant.
+func cloneIdentifier(name *ast.Identifier) *ast.Identifier {
+	if name == nil {
+		return nil
+	}
+	clone := *name
+	return &clone
+}
+
+// substituteTypeName rebuilds an identifier that names a type where the
+// syntax holds the type by name and not as a type expression: the
+// constructor of a record literal (`T { ... }`), the type of a variant.
+// A type parameter there takes the name of its argument and keeps its own
+// position. An argument the source writes as an application (Box[u8]) has
+// no spelling in that place, and the instantiation fails closed.
+func substituteTypeName(name *ast.Identifier, bindings map[string]ast.Expression) (*ast.Identifier, bool) {
+	if name == nil {
+		return nil, true
+	}
+	clone := *name
+	if replacement, bound := bindings[name.Value]; bound {
+		argument, isName := replacement.(*ast.Identifier)
+		if !isName {
+			return nil, false
+		}
+		clone.Value = argument.Value
+	}
+	return &clone, true
+}
+
+// substituteType substitutes a type expression of the template: the type
+// of a parameter, a result, a declaration, a typed array literal, a
+// binding a `try` declared. SubstituteTypeAST is the substitution. What it
+// returns shares the template's leaves and puts the argument's spelling,
+// which has no position, where a type parameter stood, so the instance
+// takes a copy of its own in which every token stands where the type was
+// written (ownedType).
+func substituteType(expr ast.Expression, bindings map[string]ast.Expression) (ast.Expression, bool) {
+	substituted, ok := SubstituteTypeAST(expr, bindings)
+	if !ok {
+		return nil, false
+	}
+	return ownedType(substituted, typeExpressionToken(expr))
+}
+
+// ownedType copies a substituted type expression for one instantiation. A
+// token a compiler pass built has no line; it takes the position and the
+// context of the nearest source token around it, which is the type
+// parameter's own when the whole type was one, so a diagnostic about the
+// type names a place and the file it is in, as it does for the same
+// function written at that type.
+func ownedType(expr ast.Expression, at token.Token) (ast.Expression, bool) {
+	if value := reflect.ValueOf(expr); !value.IsValid() || value.Kind() == reflect.Pointer && value.IsNil() {
+		return expr, true
+	}
+	switch t := expr.(type) {
+	case *ast.Identifier:
+		clone := *t
+		clone.Token = positionedToken(t.Token, at)
+		return &clone, true
+	case *ast.IntegerLiteral:
+		clone := *t
+		clone.Token = positionedToken(t.Token, at)
+		return &clone, true
+	case *ast.IndexExpression:
+		clone := *t
+		clone.Token = positionedToken(t.Token, at)
+		left, okLeft := ownedType(t.Left, clone.Token)
+		index, okIndex := ownedType(t.Index, clone.Token)
+		if !okLeft || !okIndex {
+			return nil, false
+		}
+		clone.Left, clone.Index = left, index
+		return &clone, true
+	case *ast.InfixExpression:
+		clone := *t
+		clone.Token = positionedToken(t.Token, at)
+		left, okLeft := ownedType(t.Left, clone.Token)
+		right, okRight := ownedType(t.Right, clone.Token)
+		if !okLeft || !okRight {
+			return nil, false
+		}
+		clone.Left, clone.Right = left, right
+		return &clone, true
+	case *ast.FunctionTypeExpression:
+		clone := *t
+		clone.Token = positionedToken(t.Token, at)
+		clone.Effects = cloneEffectNames(t.Effects)
+		if t.Parameters != nil {
+			clone.Parameters = make([]ast.Expression, 0, len(t.Parameters))
+		}
+		for _, parameter := range t.Parameters {
+			owned, ok := ownedType(parameter, clone.Token)
+			if !ok {
+				return nil, false
+			}
+			clone.Parameters = append(clone.Parameters, owned)
+		}
+		result, ok := ownedType(t.Return, clone.Token)
+		if !ok {
+			return nil, false
+		}
+		clone.Return = result
+		return &clone, true
+	}
+	// SubstituteTypeAST returns no other kind.
+	return nil, false
+}
+
+// typeExpressionToken is the token a type expression is positioned by.
+func typeExpressionToken(expr ast.Expression) token.Token {
+	if function, isFunction := expr.(*ast.FunctionTypeExpression); isFunction && function != nil {
+		return function.Token
+	}
+	tok, _ := ast.ExpressionToken(expr)
+	return tok
+}
+
+// positionedToken gives a token without a line the place of at, and a
+// token without a context, which a compiler pass built as well, the
+// package and file of at.
+func positionedToken(tok, at token.Token) token.Token {
+	if tok.SemanticContext == "" {
+		tok.SemanticContext = at.SemanticContext
+	}
+	if tok.Line > 0 || at.Line <= 0 {
+		return tok
+	}
+	tok.Line, tok.Column = at.Line, at.Column
+	tok.EndLine, tok.EndColumn = at.EndLine, at.EndColumn
+	tok.ByteStart, tok.ByteEnd = at.ByteStart, at.ByteEnd
+	return tok
+}
+
 func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast.Statement, bool) {
 	switch s := stmt.(type) {
 	case nil:
@@ -596,7 +767,7 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 				return nil, false
 			}
 		}
-		declType, ok := SubstituteTypeAST(s.Type, bindings)
+		declType, ok := substituteType(s.Type, bindings)
 		if !ok {
 			return nil, false
 		}
@@ -604,13 +775,25 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		if !ok {
 			return nil, false
 		}
-		return &ast.VariableDeclaration{Token: s.Token, Name: s.Name, Type: declType, Value: value, Measured: s.Measured, Threadgroup: s.Threadgroup, Section: s.Section}, true
+		returnField, ok := substituteReturnField(s.ReturnField, bindings)
+		if !ok {
+			return nil, false
+		}
+		clone := *s
+		clone.Name, clone.Type, clone.Value, clone.ReturnField = cloneIdentifier(s.Name), declType, value, returnField
+		if s.Measured != nil {
+			measured := *s.Measured
+			clone.Measured = &measured
+		}
+		return &clone, true
 	case *ast.AssignmentStatement:
 		value, ok := substituteExpr(s.Value, bindings)
 		if !ok {
 			return nil, false
 		}
-		return &ast.AssignmentStatement{Token: s.Token, Name: s.Name, Value: value}, true
+		clone := *s
+		clone.Name, clone.Value = cloneIdentifier(s.Name), value
+		return &clone, true
 	case *ast.IndexAssignmentStatement:
 		target, ok := substituteExpr(s.Target, bindings)
 		if !ok {
@@ -624,13 +807,17 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		if !ok {
 			return nil, false
 		}
-		return &ast.IndexAssignmentStatement{Token: s.Token, Target: targetIndex, Value: value}, true
+		clone := *s
+		clone.Target, clone.Value = targetIndex, value
+		return &clone, true
 	case *ast.ExpressionStatement:
 		value, ok := substituteExpr(s.Expression, bindings)
 		if !ok {
 			return nil, false
 		}
-		return &ast.ExpressionStatement{Token: s.Token, Expression: value}, true
+		clone := *s
+		clone.Expression = value
+		return &clone, true
 	case *ast.WhileStatement:
 		condition, ok := substituteExpr(s.Condition, bindings)
 		if !ok {
@@ -640,7 +827,9 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		if !ok {
 			return nil, false
 		}
-		return &ast.WhileStatement{Token: s.Token, Condition: condition, Body: body}, true
+		clone := *s
+		clone.Condition, clone.Body = condition, body
+		return &clone, true
 	case *ast.UnsafeBlock:
 		body, ok := substituteBlock(s.Body, bindings)
 		if !ok {
@@ -660,9 +849,32 @@ func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast
 		if !ok {
 			return nil, false
 		}
-		return &ast.DeferStatement{Token: s.Token, Body: body}, true
+		clone := *s
+		clone.Body = body
+		return &clone, true
 	}
 	return nil, false
+}
+
+// substituteReturnField copies what the return lowering recorded about a
+// field it moved into a binding of its own (parser/return_record.go): the
+// record's constructor and the annotation that typed the literal are types,
+// and name a type parameter when the literal did.
+func substituteReturnField(field *ast.ReturnFieldContext, bindings map[string]ast.Expression) (*ast.ReturnFieldContext, bool) {
+	if field == nil {
+		return nil, true
+	}
+	constructor, ok := substituteTypeName(field.Constructor, bindings)
+	if !ok {
+		return nil, false
+	}
+	annotation, ok := substituteType(field.Annotation, bindings)
+	if !ok {
+		return nil, false
+	}
+	clone := *field
+	clone.Constructor, clone.Annotation, clone.Binding = constructor, annotation, cloneIdentifier(field.Binding)
+	return &clone, true
 }
 
 func substituteBlockAsStmt(block *ast.BlockStatement, bindings map[string]ast.Expression) (ast.Statement, bool) {
@@ -677,7 +889,15 @@ func substituteBlock(block *ast.BlockStatement, bindings map[string]ast.Expressi
 	if block == nil {
 		return nil, true
 	}
-	out := &ast.BlockStatement{Token: block.Token}
+	// The block's order and the place its deferred statements begin are
+	// the parser's record of `order left { }` and of `defer`
+	// (docs/spec/55-parallelism.md section 4, 10-syntax.md section 4b).
+	out := *block
+	out.DeferredAt = slices.Clone(block.DeferredAt)
+	out.Statements = nil
+	if block.Statements != nil {
+		out.Statements = make([]ast.Statement, 0, len(block.Statements))
+	}
 	for _, stmt := range block.Statements {
 		substituted, ok := substituteStmt(stmt, bindings)
 		if !ok {
@@ -685,7 +905,49 @@ func substituteBlock(block *ast.BlockStatement, bindings map[string]ast.Expressi
 		}
 		out.Statements = append(out.Statements, substituted)
 	}
-	return out, true
+	return &out, true
+}
+
+// substitutePattern copies the pattern of a match arm. A pattern names a
+// type where it is written `Type.Variant`, and in the binding a `try`
+// declared with an annotation (compiler/try.go).
+func substitutePattern(pattern ast.Pattern, bindings map[string]ast.Expression) (ast.Pattern, bool) {
+	switch p := pattern.(type) {
+	case nil:
+		return nil, true
+	case *ast.WildcardPattern:
+		clone := *p
+		return &clone, true
+	case *ast.BindingPattern:
+		ascribed, ok := substituteType(p.Ascribed, bindings)
+		if !ok {
+			return nil, false
+		}
+		clone := *p
+		clone.Name, clone.Ascribed = cloneIdentifier(p.Name), ascribed
+		return &clone, true
+	case *ast.LiteralPattern:
+		value, ok := substituteExpr(p.Value, bindings)
+		if !ok {
+			return nil, false
+		}
+		clone := *p
+		clone.Value = value
+		return &clone, true
+	case *ast.VariantPattern:
+		typeName, ok := substituteTypeName(p.TypeName, bindings)
+		if !ok {
+			return nil, false
+		}
+		payload, ok := substitutePattern(p.Payload, bindings)
+		if !ok {
+			return nil, false
+		}
+		clone := *p
+		clone.TypeName, clone.Variant, clone.Payload = typeName, cloneIdentifier(p.Variant), payload
+		return &clone, true
+	}
+	return nil, false
 }
 
 func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (ast.Expression, bool) {
@@ -695,8 +957,9 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 	// A type parameter never names a value, so an identifier matching a
 	// binding in ANY expression position is a type reference (explicit
 	// type arguments inner[T](x), constructors T(x)) and takes the concrete
-	// spelling. Leaves are copied too, so the instantiation shares no node
-	// with the template (token stamping must never touch the template).
+	// spelling, at the position the parameter was written. Leaves are
+	// copied too, so the instantiation shares no node with the template
+	// (token stamping must never touch the template).
 	case *ast.Identifier:
 		if replacement, bound := bindings[e.Value]; bound {
 			if ident, isIdent := replacement.(*ast.Identifier); isIdent {
@@ -704,7 +967,9 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 				clone.Token = e.Token
 				return &clone, true
 			}
-			return replacement, true
+			// An argument spelled as an application (Box[u8]) or a
+			// constant: a copy of its own for each place it stands in.
+			return ownedType(replacement, e.Token)
 		}
 		clone := *e
 		return &clone, true
@@ -725,31 +990,34 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		return &clone, true
 	case *ast.FieldAccessorExpression:
 		clone := *e
-		if e.Field != nil {
-			field := *e.Field
-			clone.Field = &field
-		}
+		clone.Field = cloneIdentifier(e.Field)
 		return &clone, true
 	case *ast.PrefixExpression:
 		right, ok := substituteExpr(e.Right, bindings)
 		if !ok {
 			return nil, false
 		}
-		return &ast.PrefixExpression{Token: e.Token, Operator: e.Operator, Right: right}, true
+		clone := *e
+		clone.Right = right
+		return &clone, true
 	case *ast.InfixExpression:
 		left, okL := substituteExpr(e.Left, bindings)
 		right, okR := substituteExpr(e.Right, bindings)
 		if !okL || !okR {
 			return nil, false
 		}
-		return &ast.InfixExpression{Token: e.Token, Operator: e.Operator, Left: left, Right: right}, true
+		clone := *e
+		clone.Left, clone.Right = left, right
+		return &clone, true
 	case *ast.IndexExpression:
 		left, okL := substituteExpr(e.Left, bindings)
 		index, okI := substituteExpr(e.Index, bindings)
 		if !okL || !okI {
 			return nil, false
 		}
-		return &ast.IndexExpression{Token: e.Token, Left: left, Index: index, Dot: e.Dot, Align: e.Align, TypeForm: e.TypeForm}, true
+		clone := *e
+		clone.Left, clone.Index = left, index
+		return &clone, true
 	case *ast.InvocationExpression:
 		// A bound type parameter in callee position becomes its concrete
 		// spelling: T(x) instantiates to u32(x), and inner[T](y) to
@@ -758,46 +1026,66 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		if !ok {
 			return nil, false
 		}
-		if ident, isIdent := e.Function.(*ast.Identifier); isIdent {
-			if replacement, bound := bindings[ident.Value]; bound {
-				function = replacement
-			}
+		clone := *e
+		clone.Function, clone.Arguments = function, nil
+		if e.Arguments != nil {
+			clone.Arguments = make([]ast.Expression, 0, len(e.Arguments))
 		}
-		out := &ast.InvocationExpression{Token: e.Token, Function: function, ResolvedMethod: e.ResolvedMethod}
 		for _, arg := range e.Arguments {
 			substituted, ok := substituteExpr(arg, bindings)
 			if !ok {
 				return nil, false
 			}
-			out.Arguments = append(out.Arguments, substituted)
+			clone.Arguments = append(clone.Arguments, substituted)
 		}
-		return out, true
+		return &clone, true
 	case *ast.MatchExpression:
 		scrutinee, ok := substituteExpr(e.Scrutinee, bindings)
 		if !ok {
 			return nil, false
 		}
-		out := &ast.MatchExpression{Token: e.Token, Scrutinee: scrutinee}
+		clone := *e
+		clone.Scrutinee, clone.Arms = scrutinee, nil
+		if e.Arms != nil {
+			clone.Arms = make([]*ast.MatchArm, 0, len(e.Arms))
+		}
 		for _, arm := range e.Arms {
+			pattern, ok := substitutePattern(arm.Pattern, bindings)
+			if !ok {
+				return nil, false
+			}
 			body, ok := substituteExpr(arm.Body, bindings)
 			if !ok {
 				return nil, false
 			}
-			out.Arms = append(out.Arms, &ast.MatchArm{Token: arm.Token, Pattern: arm.Pattern, Body: body})
+			copied := *arm
+			copied.Pattern, copied.Body = pattern, body
+			clone.Arms = append(clone.Arms, &copied)
 		}
-		return out, true
+		return &clone, true
 	case *ast.VariantExpression:
+		typeName, ok := substituteTypeName(e.TypeName, bindings)
+		if !ok {
+			return nil, false
+		}
 		payload, ok := substituteExpr(e.Payload, bindings)
 		if !ok {
 			return nil, false
 		}
-		return &ast.VariantExpression{Token: e.Token, TypeName: e.TypeName, Variant: e.Variant, Payload: payload}, true
+		clone := *e
+		clone.TypeName, clone.Variant, clone.Payload = typeName, cloneIdentifier(e.Variant), payload
+		return &clone, true
 	case *ast.BlockExpression:
+		// A block the return lowering generated says so
+		// (ReturnContinuation), and the checker keys its type apart from
+		// the operand whose position it borrows.
 		block, ok := substituteBlock(e.Block, bindings)
 		if !ok {
 			return nil, false
 		}
-		return &ast.BlockExpression{Token: e.Token, Block: block}, true
+		clone := *e
+		clone.Block = block
+		return &clone, true
 	case *ast.SliceExpression:
 		seq, okS := substituteExpr(e.Seq, bindings)
 		low, okLo := substituteExpr(e.Low, bindings)
@@ -805,28 +1093,89 @@ func substituteExpr(expr ast.Expression, bindings map[string]ast.Expression) (as
 		if !okS || !okLo || !okH {
 			return nil, false
 		}
-		return &ast.SliceExpression{Token: e.Token, Seq: seq, Low: low, High: high}, true
-	// A record literal in a template body (`Pair { index: a, hint: b }`)
-	// substitutes each field value; the type name is a declared record,
-	// never a type parameter, so it is shared as is.
-	case *ast.RecordLiteral:
 		clone := *e
-		clone.Fields = make(map[string]ast.Expression, len(e.Fields))
-		clone.FieldOrder = make([]ast.RecordField, 0, len(e.FieldOrder))
-		for _, field := range e.OrderedFields() {
-			value, ok := substituteExpr(field.Value, bindings)
+		clone.Seq, clone.Low, clone.High = seq, low, high
+		return &clone, true
+	// A record literal in a template body (`Pair { index: a, hint: b }`)
+	// substitutes each field value, and its constructor when that is the
+	// type parameter (`T { index: a, hint: b }`).
+	case *ast.RecordLiteral:
+		typeName, ok := substituteTypeName(e.TypeName, bindings)
+		if !ok {
+			return nil, false
+		}
+		clone := *e
+		clone.TypeName, clone.Extension = typeName, cloneIdentifier(e.Extension)
+		if e.Layout != nil {
+			layout := *e.Layout
+			clone.Layout = &layout
+		}
+		// The literal has two views of its fields: the order they were
+		// written in, and the map a rewrite keeps current
+		// (ast.RecordLiteral.FieldValues). Both are copied, each value
+		// once, read from the map where the map has the field.
+		clone.Fields, clone.FieldOrder = nil, nil
+		if e.Fields != nil {
+			clone.Fields = make(map[string]ast.Expression, len(e.Fields))
+		}
+		if e.FieldOrder != nil {
+			clone.FieldOrder = make([]ast.RecordField, 0, len(e.FieldOrder))
+		}
+		ordered := make(map[string]bool, len(e.FieldOrder))
+		for _, field := range e.FieldOrder {
+			current, mapped := e.Fields[field.Name]
+			if !mapped {
+				current = field.Value
+			}
+			value, ok := substituteExpr(current, bindings)
+			if !ok {
+				return nil, false
+			}
+			manifest, ok := substituteType(field.Manifest, bindings)
 			if !ok {
 				return nil, false
 			}
 			copied := field
-			copied.Value = value
+			copied.Value, copied.Manifest, copied.Tags = value, manifest, nil
+			if field.Tags != nil {
+				copied.Tags = make([]ast.FieldTag, 0, len(field.Tags))
+			}
+			for _, tag := range field.Tags {
+				tagValue, ok := substituteExpr(tag.Value, bindings)
+				if !ok {
+					return nil, false
+				}
+				tag.Value = tagValue
+				copied.Tags = append(copied.Tags, tag)
+			}
 			clone.FieldOrder = append(clone.FieldOrder, copied)
-			clone.Fields[field.Name] = value
+			ordered[field.Name] = true
+			if mapped {
+				clone.Fields[field.Name] = value
+			}
+		}
+		for name, current := range e.Fields {
+			if ordered[name] {
+				continue
+			}
+			value, ok := substituteExpr(current, bindings)
+			if !ok {
+				return nil, false
+			}
+			clone.Fields[name] = value
 		}
 		return &clone, true
 	case *ast.ArrayLiteral:
+		// The type of a typed literal (`[2]T{ x, x }`) is a type position.
+		literalType, ok := substituteType(e.Type, bindings)
+		if !ok {
+			return nil, false
+		}
 		clone := *e
-		clone.Elements = make([]ast.Expression, 0, len(e.Elements))
+		clone.Type, clone.Elements = literalType, nil
+		if e.Elements != nil {
+			clone.Elements = make([]ast.Expression, 0, len(e.Elements))
+		}
 		for _, element := range e.Elements {
 			value, ok := substituteExpr(element, bindings)
 			if !ok {

@@ -11,6 +11,7 @@ package codegen
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -106,8 +107,11 @@ func (cg *CodeGenerator) naturalFieldRepresentation(name string, typeExpr ast.Ex
 			if !ok {
 				return semir.RecordFieldRepresentation{}, false
 			}
-			total := uint64(element.Size) * uint64(length.Value)
-			if total > uint64(^uint32(0)) {
+			// The product is checked. A length such as 2^62 over a
+			// four-byte element wrapped to 0, and the record was emitted
+			// with the array as it stood instead of failing closed.
+			high, total := bits.Mul64(uint64(element.Size), uint64(length.Value))
+			if high != 0 || total > uint64(^uint32(0)) {
 				return semir.RecordFieldRepresentation{}, false
 			}
 			return semir.RecordFieldRepresentation{Name: name, Size: uint32(total), Alignment: element.Alignment}, true
@@ -270,9 +274,15 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	fieldTypes := make([]string, len(recordLit.FieldOrder))
 	for i, field := range recordLit.FieldOrder {
 		fieldTypes[i] = cg.parseTypeExpression(field.Value)
+		// A function type names its operands in the member's declarator:
+		// one that is defined further down is named ahead of it
+		// (codegen/forward.go).
+		if fn, isFn := field.Value.(*ast.FunctionTypeExpression); isFn {
+			cg.declareFunctionOperands(fn)
+		}
 	}
 
-	cg.write(fmt.Sprintf("typedef struct %s {\n", cName))
+	cg.write(cg.structOpening(cName))
 	for i, field := range recordLit.FieldOrder {
 		// Declared per-field alignment lands on the member declarator
 		// (GNU attribute form, valid in every mode of the recorded C
@@ -296,7 +306,7 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	if spec.Align != 0 {
 		attributes += fmt.Sprintf(" __attribute__((aligned(%d)))", spec.Align)
 	}
-	cg.write(fmt.Sprintf("}%s %s;\n", attributes, cName))
+	cg.write(cg.structClosing(cName, attributes))
 
 	// The proven layout (Oak.RecordLayoutRefinement / Oak.LayoutSpec),
 	// enforced at C compile time: a mismatch makes the array type negative
@@ -322,4 +332,5 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 			typeName, cIdent(placed.Name), cName, cIdent(placed.Name), placed.Offset))
 	}
 	cg.write("\n")
+	cg.defined(cName)
 }

@@ -233,6 +233,11 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 		}
 	}
 
+	// A record or a sum that another type reaches behind a pointer before
+	// its definition is named ahead of it (codegen/forward.go).
+	cg.awaitDefinitions(records)
+	cg.awaitDefinitions(unions)
+
 	// Records: fixpoint on field placeability.
 	pending := records
 	emittedUnions := map[string]bool{}

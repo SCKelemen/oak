@@ -1,0 +1,25 @@
+// A deferred statement in a generic function runs after the body's value is
+// computed, as it does in the same function written at the type: each call
+// reads the counter and then bumps it, 10 and 11, and the counter ends at
+// 2, so the program exits 23. Found after the review: the specialization
+// lost the place where the block's deferred statements begin, the deferred
+// call became the body's last statement, and a valid program was refused
+// with `function read_u8: expected return type u32, got ()`.
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// frontend: accept
+// build: exit 23
+// sanitize: clean
+counter: u32 = 0
+bump: (): () { counter = counter + 1 }
+
+read[T]: (x: T): u32 {
+  defer bump()
+  counter + 10
+}
+
+main: (): i32 {
+  a: u32 = read[u8](u8(1))
+  b: u32 = read[u8](u8(1))
+  i32_bits_u32(a) + i32_bits_u32(b) + i32_bits_u32(counter)
+}

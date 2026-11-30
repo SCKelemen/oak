@@ -51,6 +51,11 @@ simulation campaigns. No matching tests is an error, including empty discovery.
 Bootstrap package source is concatenated in filename order with source-boundary
 comments. Test registrations retain original filename and line. Compiler errors
 currently refer to positions in the assembled `<oak-test-package>` source.
+In that source an import of a later file follows the declarations of an
+earlier one, so the rule that imports precede declarations
+(`83-modules.md` §3.2), which is a file's, is not applied to it. Whether
+`oak test` should hold each file of such a package to the rule is not
+settled; it does not today.
 
 A directory whose `.oak` files all open with the same package clause is a
 module package (`83-modules.md`). It compiles through the module loader with

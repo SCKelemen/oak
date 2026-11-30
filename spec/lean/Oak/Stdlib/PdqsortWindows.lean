@@ -345,7 +345,7 @@ theorem insertion_sorted_partial (xs : Array UInt32) (fuel : Nat) (ys : Array UI
 
 /-- Whenever the extracted heap sort returns, its output is sorted. -/
 theorem heap_sorted_partial (xs : Array UInt32) (fuel : Nat) (ys : Array UInt32)
-    (h : sort_heap_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 31) : SortedPrefix ys ys.size := by
+    (h : sort_heap_u32 xs fuel = some ((), ys)) (hsmall : xs.size < 2 ^ 32) : SortedPrefix ys ys.size := by
   have h' := heap_mono_le xs fuel (fuel + 3 * xs.size + 4) (by omega) _ h
   obtain ⟨out, heq, _, _, hsorted⟩ := sort_heap_spec xs hsmall (fuel + 3 * xs.size + 4) (by omega)
   rw [heq] at h'

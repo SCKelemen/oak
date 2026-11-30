@@ -289,6 +289,12 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 	// flattened, so the extraction closes over the choice-tape draws.
 	{name: "testing/iotest", file: "IOTestExtracted.lean", namespace: "Oak.Stdlib.IOTest", deps: []string{"bytes", "stream"}},
 	{name: "testing/property", file: "TestingPropertyExtracted.lean", namespace: "Oak.Stdlib.TestingProperty", deps: []string{"sort"}, rootsFile: "testing/property.oak", excludeRoots: []string{"classify"}},
+	// Any comparator on a fixed view and key induces a sequence of Ordering
+	// values. Feed those directly to the law's pure checker through its callback.
+	{name: "testing/laws/equal_range", file: "EqualRangeCheckExtracted.lean", namespace: "Oak.Stdlib.EqualRangeCheck", deps: []string{"sort", "testing/laws"}, source: `
+observed_order: (item: Ordering, key: u8): Ordering = item
+check_orders: (items: []Ordering, bounds: SortRange): RangeCheck = check_equal_range(items, u8(0), bounds, observed_order)
+`},
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.
@@ -432,7 +438,8 @@ func TestLeanStdlibExtract(t *testing.T) {
 				}
 				roots = kept
 			}
-			comp := New().WithSource("stdlib_"+pkg.name+".oak", source)
+			// Prelude, dependencies and driver are separate source files.
+			comp := New().WithSource("stdlib_"+pkg.name+".oak", source).WithJoinedFiles()
 			// A package's asm units ride along as the loader attaches them
 			// (stdlib.AsmUnits): their body-less declarations are dispatch
 			// realizations whose bodies the units provide.

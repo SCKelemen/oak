@@ -139,6 +139,16 @@ is undecided:
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
 | A binding of `()`, or of an array of it: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Whether a binding may hold the unit value. §2 gives unit one value; it is a value type, and the type of a result on every lane. | The expression alone, `log(n)`. |
 
+Three more restrictions of the compiled lanes are about type arguments and
+not about the kind of a type (`90-backend.md` §5b lists them with the
+rest): the value of a generic sum type that no position gives its
+arguments, `x := Option.None` (`OAK-T1005`, `30-adts-patterns.md` §2); a
+sum type declared with a const parameter (`OAK-T1006`, §11.0); and the
+instance of a generic declaration that applies a view to its own
+parameter, `Msg[u8]` for `Msg[R]: type = | Data: View[u8, R] | End`
+(`OAK-T1004`, §11.0a). What the language says of each is undecided as
+well.
+
 Both tables are decided where the type is written: at each of the positions
 of the first paragraph, for the annotated and for the inferred type of a
 binding, and where a record literal makes a value before any position types
@@ -429,6 +439,28 @@ emitted `sizeof`/`offsetof` assertions). Template knowledge disambiguates
 applications from array syntax, so a const parameter cannot be the sole
 argument of an unknown name; `%` is the modulo operator these shapes want.
 
+**A const parameter on a sum type is not settled.** The paragraph above
+says what a record's const parameter is. Nothing in this specification says
+what `Slot[N: u32]: type = | Full: [N]u8 | Empty` declares or what `Slot[8]`
+names, and no lane makes an instance of one: the resolver read `Slot[8]` as
+the array `[8]Slot`, and a build stopped in the C compiler. Until the point
+is decided, the checker gives the construct no meaning that it did not
+already have, and refuses what had none (`OAK-T1006`):
+
+- `Slot[8]` is not a type. It is an error where it is written, for every
+  command. An application to the parameters of an enclosing template,
+  `Slot[N]`, is not an instance (`30-adts-patterns.md` §1a); the instance
+  it becomes is refused when the template is instantiated.
+- The declaration stays for a check that generates no code. The
+  interpreter holds declarations, and a constructor that no position types
+  is a value of its declaration (`30-adts-patterns.md` §1a), so `oak prove`
+  decides a theorem that binds `s := Slot.Empty` and the REPL evaluates it.
+- A compilation that lowers for the code generator refuses the declaration,
+  at the parameter, and so does `oak vet` (`90-backend.md` §5b): the C
+  backend emits one tagged union for each instantiation and has none here.
+
+A record takes the parameter: `Slot[N: u32]: type = struct { ... }`.
+
 Const parameters also range over **functions**. A type parameter declared
 with an integer kind is a value parameter: `sum[N: u32]: (v: [N]u32): u32`
 takes one instantiation per length. The argument is inferred from an owned
@@ -496,7 +528,25 @@ u32]`.
 Regions are erased before the rule applies (`50-borrowing.md` §8c): a
 region-carrying record takes the parameters that remain, and its region
 only where the enclosing function declares that region. `View[T, R]` and
-`Span[T, R]` take an element type and a region. `Str` takes one encoding
+`Span[T, R]` take an element type and a region, and they are the only
+types the language gives a region parameter. A region is a type parameter
+that the enclosing function or record declares and uses only as a region,
+and an application that names one is `[]T` or `[*]T` once regions are
+erased. An application of `View` or `Span` that is still one when the type
+is resolved has something else in the region's place. A type
+(`View[u8, u32]`), a constant (`View[u8, 8]`) and a type parameter of some
+other declaration are the same error where the application is written. A
+name that nothing declares is `OAK-T1002` there, as it is in a type
+position. A parameter of the generic declaration that writes the
+application is neither: `f[T]: (v: View[T, T])` and the payload
+`Data: View[u8, R]` of `Msg[R]` are templates, which no lane emits. The
+instance each becomes has a type or a constant in the region's place. The
+interpreter never builds that payload, and `m: Msg[u8] = .End` is a value
+it evaluates, so the instance is refused by a compilation that lowers for
+the code generator, where the template writes it, and kept by one that
+only checks (`90-backend.md` §5b). `50-borrowing.md` §8c gives regions to
+functions and to records; whether a sum type may carry one is not settled.
+`Str` takes one encoding
 tag (`70-strings.md`); `Atomic` and `Buffer` state their own argument
 rules (`65-machine-memory.md` §1, `92-ffi.md` §2.8). A generic refinement
 refuses the same mistakes as `OAK-T0602` (§12.1). A constraint is not a
@@ -639,6 +689,34 @@ before body checking, so recursive generic
 functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
 demand explicit instantiation; unmangleable arguments fail closed.
+
+A specialization is the template's syntax with each type parameter
+replaced by its argument, and nothing else differs between a generic
+function and the same function written at those types. Whatever the body
+says where no parameter stands means in every specialization what it
+means there: a discard (`_ = e`), a deferred statement, an early return
+and everything its lowering writes (`10-syntax.md` §2e), the order a block
+declares for its reductions (`55-parallelism.md` §4). A type parameter may
+stand wherever the body names a type: in an annotation, in the type of a
+typed array literal (`[2]T{ x, x }`), as the constructor of a record
+literal (`T { a: 1 }`), in a `Type.Variant` pattern and in the annotation
+of a `try` binding (`v: T = try o`). Where the syntax holds the type by one
+name, the constructor and the pattern, the argument must be a type the
+source writes as one name; an argument written as an application
+(`Box[u8]`) has no spelling there, and that instantiation fails closed.
+Each specialization is a copy of its own, so a diagnostic in one names the
+template's file and place, however many there are, and a message names
+the specialization as the source applies the template, `drop[u8]`
+(`15-diagnostics.md` §4).
+
+What a template declares about itself beyond its signature, its body and
+its effect clauses is not settled for its specializations. A `(kernel)`
+marker (`56-kernels.md`), a `dispatch` clause (`93-simd.md` §6) and a
+`laws` clause (`10-syntax.md` §14a) are accepted on a generic function,
+and a specialization is an ordinary function without them: it is not a
+kernel for the Metal emitter, and it selects no realization. A
+specialization is never part of its package's exported surface
+(`92-ffi.md` §2.9).
 
 A type argument may itself be an instance of a generic type, a record's as
 well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one

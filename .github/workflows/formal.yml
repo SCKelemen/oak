@@ -54,7 +54,11 @@ jobs:
           lake env lean CheckSATHeapDown.lean
           lake env lean CheckSATHeapRebuild.lean
           lake env lean CheckSATReduceLocks.lean
-          lake build Oak.SATSubsumptionScan
+          lake build Oak.SATSubsumptionScan Oak.SATEliminationParent
+          lake env lean CheckSATEliminationSpace.lean
+          lake env lean CheckSATEliminationReplay.lean
+          lake env lean CheckSATEliminationExtend.lean
+          lake env lean CheckSATEliminationPush.lean
           lake env lean CheckSATSubsumption.lean
           lake env lean CheckSATSubsumptionScan.lean
           lake env lean CheckSATCompaction.lean
@@ -85,7 +89,7 @@ jobs:
       - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption)' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
@@ -143,7 +147,7 @@ jobs:
       # Track the complete LRAT proof independently of unrelated formal modules.
       - name: Build production LRAT bound-record proof
         working-directory: spec/lean
-        run: lake build Oak.LRATAdmission Oak.LRATPreflight Oak.LRATBindingModel Oak.LRATLifecycleSoundness Oak.LRATNativeGuards Oak.CNFLiteral Oak.LRATRV64Bytes Oak.LRATRV64Compressed Oak.LRATARM64Bytes Oak.LRATNativeRefinement Oak.LRATRV64GuardCalls Oak.LRATARM64GuardCalls Oak.LRATARM64RecordLoads Oak.LRATARM64HeaderLoads Oak.LRATRV64HeaderLoads Oak.CNFEmission Oak.CNFGates Oak.CNFFolds Oak.CNFTermBits Oak.CNFNodes Oak.CNFTable Oak.CNFObligation Oak.CNFObligationStore Oak.CNFRoots Oak.CNFLayout Oak.CNFAllocation Oak.SolverAllocation Oak.ProblemVariableWindows
+        run: lake build Oak.LRATAdmission Oak.LRATPreflight Oak.LRATBindingModel Oak.LRATLifecycleSoundness Oak.LRATNativeGuards Oak.CNFLiteral Oak.LRATRV64Bytes Oak.LRATRV64Compressed Oak.LRATARM64Bytes Oak.LRATNativeRefinement Oak.LRATRV64GuardCalls Oak.LRATARM64GuardCalls Oak.LRATARM64RecordLoads Oak.LRATARM64HeaderLoads Oak.LRATRV64HeaderLoads Oak.CNFEmission Oak.CNFGates Oak.CNFFolds Oak.CNFTermBits Oak.CNFShift Oak.CNFNodes Oak.CNFTable Oak.CNFObligation Oak.CNFObligationStore Oak.CNFRoots Oak.CNFLayout Oak.CNFAllocation Oak.SolverAllocation Oak.ProblemVariableWindows
 
       - name: Set up Go
         uses: actions/setup-go@v5

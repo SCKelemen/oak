@@ -648,7 +648,11 @@ func (tc *TypeChecker) recordInstanceReference(template *ast.ADTType, args []Typ
 		return nil
 	}
 	if tc.recordsInstantiating[symbol] || tc.hasNoLastInstance(template, "fields") {
-		return &ADTType{Name: symbol}
+		// The instance takes the name's place where the field is read
+		// (forward_records.go).
+		reference := &ADTType{Name: symbol}
+		tc.noteInstanceReference(reference)
+		return reference
 	}
 	return nil
 }

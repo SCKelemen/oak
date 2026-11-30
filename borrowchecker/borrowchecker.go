@@ -753,7 +753,7 @@ func (bc *BorrowChecker) bindInitializer(name string, declared typechecker.Type,
 	}
 
 	// Check if the value expression creates a borrow (check before we register the variable)
-	before := len(bc.Diagnostics())
+	before := len(bc.recorded())
 	if value != nil && !boundRecord {
 		bc.checkExpression(value, env, name)
 		// Projection and derived expressions must retain a multi-region
@@ -1412,7 +1412,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 				}
 			}
 			name := argumentLoan(call, i)
-			before := len(bc.Diagnostics())
+			before := len(bc.recorded())
 			bc.checkExpression(arg, env, name)
 			temporaries = append(temporaries, name)
 			if !bc.hasErrorSince(before) {

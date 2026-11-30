@@ -1090,7 +1090,7 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 	var choices []string
 	var prefix string
 	if len(sources) > 1 {
-		prefix = bc.freshBackingPrefix()
+		prefix = bc.freshBackingPrefix(target)
 		choices = make([]string, 0, len(sources))
 	}
 	for i, source := range sources {
@@ -1127,11 +1127,20 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 }
 
 // Private backing loans cannot be mistaken for fields of a returned
-// record, and stay distinct when a match arm shadows a visible name.
-func (bc *BorrowChecker) freshBackingPrefix() string {
+// record, and stay distinct when a match arm shadows a visible name. They
+// are the loans behind binding, and a diagnostic about one of them names
+// the binding (displayLoanNames).
+func (bc *BorrowChecker) freshBackingPrefix(binding string) string {
 	bc.nextBorrowScope++
-	return "$backing:" + strconv.FormatUint(bc.nextBorrowScope, 10) + ":"
+	prefix := backingLoanPrefix + strconv.FormatUint(bc.nextBorrowScope, 10) + ":"
+	if bc.diagnostics == nil {
+		bc.diagnostics = newDiagnosticsState()
+	}
+	bc.diagnostics.nameBacking(prefix, binding)
+	return prefix
 }
+
+const backingLoanPrefix = "$backing:"
 
 func (bc *BorrowChecker) retainBacking(name string, backing []string) {
 	if len(backing) == 0 {
@@ -1184,7 +1193,7 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			borrowName := name
 			if count > 0 {
 				if prefix == "" {
-					prefix = bc.freshBackingPrefix()
+					prefix = bc.freshBackingPrefix(name)
 					backing = make([]string, 0, len(sources)-1)
 				}
 				borrowName = prefix + strconv.Itoa(count)

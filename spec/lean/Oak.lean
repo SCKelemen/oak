@@ -191,6 +191,16 @@ import Oak.Stdlib.CrdtDotsAssignRefinement
 import Oak.Stdlib.CrdtWrapperRefinement
 import Oak.Stdlib.CrdtMapCounterRefinement
 import Oak.Stdlib.CrdtSeqRefinement
+import Oak.Stdlib.CrdtSeqTreeRefinement
+import Oak.Stdlib.CrdtSeqPlaceRefinement
+import Oak.Stdlib.CrdtSeqInsertRefinement
+import Oak.Stdlib.CrdtSeqApplyRefinement
+import Oak.Stdlib.CrdtSeqLocalRefinement
+import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqLinkRefinement
+import Oak.Stdlib.CrdtSeqWalkRefinement
+import Oak.Stdlib.CrdtSeqIndexRefinement
+import Oak.Stdlib.CrdtSeqMergeRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -324,6 +334,7 @@ import Oak.Stdlib.ProbabilisticFiltersLaws
 import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
 
 import Oak.Stdlib.TestingPropertyLaws
+import Oak.Stdlib.EqualRangeCheckLaws
 import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
 import Oak.Stdlib.Blake3AbsorbLaws
@@ -405,6 +416,7 @@ import Oak.SATEnqueue
 import Oak.SATRecordCopy
 import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
+import Oak.SATEliminationParent
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATHeapRebuild
@@ -491,6 +503,7 @@ import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
 import Oak.CNFTermBits
+import Oak.CNFShift
 import Oak.CNFNodes
 import Oak.CNFTable
 import Oak.CNFObligation

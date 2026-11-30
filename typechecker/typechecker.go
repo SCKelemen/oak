@@ -591,6 +591,10 @@ type TypeChecker struct {
 	// declared type's parameters and the sites already reported
 	// (type_arguments.go).
 	typeArguments typeArgumentState
+	// inferredArguments is what the judgment of inferred types keeps: the
+	// values already reported for a type parameter that nothing determines
+	// (inferred_arguments.go).
+	inferredArguments inferredArgumentState
 	// typeMarkers are protocol states and facts a type position may name
 	// without a type declaration (DeclareTypeMarkers).
 	typeMarkers  map[string]bool
@@ -628,6 +632,9 @@ type TypeChecker struct {
 	// resolved, by symbol. A field that names one of them holds a reference
 	// to it by name (typechecker/mono.go recordInstanceReference).
 	recordsInstantiating map[string]bool
+	// forward holds the records that a declaration named before they were
+	// declared (typechecker/forward_records.go).
+	forward forwardRecords
 	// sums holds the generic sum declarations and the payload types of
 	// their instances (typechecker/sum_instances.go).
 	sums sumInstances
@@ -690,6 +697,10 @@ type TypeChecker struct {
 	// body is checked, so functions may mention globals declared later in
 	// the file; the defining declaration consumes its entry.
 	predeclaredGlobals map[string]bool
+	// failed are the expressions that did not check, and failures their
+	// number (failed.go).
+	failed   map[ast.Node]bool
+	failures int
 	// expressionTypes records the checked type of every expression by
 	// position (the shift-width pattern), so a backend working on lowered
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
@@ -859,10 +870,11 @@ func NewWithPlatformSizes(env *object.Environment, intSize, ptrSize int) *TypeCh
 	}
 	// Add builtin type aliases
 	tc.env.borrowInfo = &borrowTypeInfo{
-		payloads:     tc.adtPayloadTypes,
-		adts:         tc.adtTypes,
-		expressions:  make(map[ast.Expression]Type),
-		declarations: make(map[*ast.VariableDeclaration]Type),
+		payloads:       tc.adtPayloadTypes,
+		adts:           tc.adtTypes,
+		expressions:    make(map[ast.Expression]Type),
+		declarations:   make(map[*ast.VariableDeclaration]Type),
+		declaredRecord: tc.forwardRecord,
 	}
 	tc.addBuiltinTypeAliases()
 	return tc
@@ -1049,6 +1061,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		tc.checkStatement(adt)
 	}
 	tc.instantiatePendingSums()
+	tc.resolveForwardRecords()
 	// Fresh abstract types of sealed imports take their identity from the
 	// declarations just resolved (typechecker/modules.go).
 	tc.registerAbstractTypes()
@@ -1905,7 +1918,33 @@ func (tc *TypeChecker) checkExpression(expr ast.Expression, expectedType ...Type
 // expression. Recursive operands call checkExpression and are value-position
 // expressions even when the enclosing invocation is itself a statement.
 func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosition bool, expectedType ...Type) (result Type) {
+	// A type read from a declaration may name a record that was declared
+	// after it (forward_records.go): the expected type and the result are
+	// the record.
+	if len(expectedType) > 0 {
+		if declared := tc.declaredRecords(expectedType[0]); declared != expectedType[0] {
+			expectedType = []Type{declared}
+		}
+	}
+	reported, failures := len(tc.Diagnostics()), tc.failures
 	defer func() {
+		result = tc.declaredRecords(result)
+		// An expression without a type that reported an error, or that
+		// holds an expression that failed, has failed (failed.go).
+		if expr != nil && result == nil && (tc.failures != failures || tc.hasErrorsSince(reported)) {
+			tc.markFailed(expr)
+		}
+		if statementPosition && expr != nil && result != nil {
+			// An expression evaluated for nothing has no position that
+			// types it either. A conditional or a block there hands the
+			// position to its arms and its tail, which are judged as they
+			// are checked (inferred_arguments.go).
+			switch expr.(type) {
+			case *ast.MatchExpression, *ast.BlockExpression:
+			default:
+				tc.requireDeterminedArguments(expr, "expression statement", result, nil)
+			}
+		}
 		if info := tc.env.borrowMetadata(); info != nil && expr != nil && result != nil {
 			info.expressions[expr] = result
 		}
@@ -2836,6 +2875,13 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	// Restore environment
 	tc.env = oldEnv
 
+	if typed && tc.valueFailed(fn.Body) {
+		// The body's value did not check and has said why: the literal
+		// has no type, and the mismatch against a body that reads as unit
+		// is not reported after it (failed.go).
+		tc.markFailed(fn)
+		return nil
+	}
 	if typed && !tc.isAssignable(returnType, declaredReturn) {
 		// A result that only the compiled lanes refuse leaves the literal
 		// with its declared type, so the refusal is the only error
@@ -2935,22 +2981,42 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 
 	// Check if this is a primitive type constructor: u32(x), u64(y), etc.
 	if ident, ok := expr.Function.(*ast.Identifier); ok {
+		// Each form below answers nil for a callee that is not its own, and
+		// also for a call of its own that it refused. A form that refused
+		// the call has given the call its meaning: the callee is not then
+		// looked up as an ordinary function, which reported the same call
+		// again, "undefined variable: i32" after the refused conversion
+		// `i32(x)` (failed.go, docs/spec/15-diagnostics.md section 9).
+		forms := len(tc.Diagnostics())
+		refused := func() bool { return tc.hasErrorsSince(forms) }
 		// A refinement's checked construction: Small(v)
 		// (typechecker/refinements.go).
 		if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
 			return refinedType
 		}
+		if refused() {
+			return nil
+		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
 			return constructorType
+		}
+		if refused() {
+			return nil
 		}
 		// Check if this is a narrowing function: u8_trunc_u32(x), u8_checked_u32(x), etc.
 		if narrowingType := tc.checkNarrowingFunction(ident.Value, expr.Arguments, expr); narrowingType != nil {
 			return narrowingType
 		}
+		if refused() {
+			return nil
+		}
 		// Checked and saturating arithmetic: u32_checked_add(a, b),
 		// i64_saturating_mul(a, b) (docs/spec/20-types.md section 11.1a).
 		if arithmeticType := tc.checkArithmeticFunction(ident.Value, expr.Arguments, expr); arithmeticType != nil {
 			return arithmeticType
+		}
+		if refused() {
+			return nil
 		}
 		// Floating-point intrinsics (docs/spec/20-types.md section 11.3.5):
 		// fma, sqrt, min, max, is_nan, ... unless a program binding shadows
@@ -2958,9 +3024,15 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		if floatType := tc.checkFloatIntrinsic(ident.Value, expr); floatType != nil {
 			return floatType
 		}
+		if refused() {
+			return nil
+		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
 		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
 			return castableType
+		}
+		if refused() {
+			return nil
 		}
 	}
 
@@ -4336,6 +4408,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.addError(expr.Scrutinee, "Atomic[T] cells cannot be matched as values; load the cell explicitly")
 		return nil
 	}
+	// No position types the value a match inspects: a constructor written
+	// there takes no instantiation (inferred_arguments.go).
+	tc.requireDeterminedArguments(expr.Scrutinee, "match scrutinee", scrutineeType, nil)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5079,6 +5154,20 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// Defense in depth against parser error-recovery artifacts.
 		return
 	}
+	// A declaration that is refused still introduces its name, with the
+	// type it declares. The uses of the name are then checked against that
+	// type, and none of them is "undefined variable" for the one cause
+	// that has been reported (docs/spec/15-diagnostics.md section 9).
+	var declared Type
+	scope := tc.env
+	defer func() {
+		if declared == nil || scope == nil || !tc.hasErrorsSince(beforeDeclaration) {
+			return
+		}
+		if _, bound := scope.store[stmt.Name.Value]; !bound {
+			scope.SetType(stmt.Name.Value, declared)
+		}
+	}()
 	// The defining declaration of a predeclared global is not a redeclaration.
 	if tc.env == tc.globalEnv && tc.predeclaredGlobals[stmt.Name.Value] {
 		delete(tc.predeclaredGlobals, stmt.Name.Value)
@@ -5120,6 +5209,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.addError(stmt.Type, "variable %s: invalid type annotation", stmt.Name.Value)
 			return
 		}
+		declared = varType
 		if stmt.Value == nil {
 			if tc.zeroContainsNever(varType) {
 				tc.addError(stmt.Name, "variable %s: uninhabited type never requires an initializer; never has no zero value", stmt.Name.Value)
@@ -5274,6 +5364,11 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 					return
 				}
 				tc.refuseUnitBinding(stmt, inferredType)
+				// This is where a binding's inferred type is accepted. A
+				// generic sum type it names without arguments has no
+				// instantiation on a compiled lane
+				// (inferred_arguments.go).
+				tc.requireDeterminedArguments(stmt.Name, "variable "+stmt.Name.Value, inferredType, stmt)
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5294,6 +5389,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
+	// Either side may be read from a declaration that names a record
+	// declared after it (forward_records.go).
+	valueType, varType = tc.declaredRecords(valueType), tc.declaredRecords(varType)
 	// Each decision stands alone: what the compiled lanes refused in an
 	// earlier one is not this one's (value_types.go).
 	tc.valueTypes.refusedFlow = nil
@@ -5720,14 +5818,22 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// Check the body through the same expected-position relation as arguments,
 	// initializers, assignments, and match arms. In particular, never is
 	// bottom and a refined value may flow to its base representation.
-	if !tc.isAssignable(bodyType, returnType) {
+	if tc.valueFailed(stmt.Body) {
+		// The body's value did not check and has said why. It is not the
+		// unit value, and there is no type to hold the result to: "expected
+		// return type i32, got ()" would be the same cause again
+		// (failed.go, docs/spec/15-diagnostics.md section 9).
+	} else if !tc.isAssignable(bodyType, returnType) {
 		if bodyType.Equals(returnType) && !tc.alignmentAssignable(bodyType, returnType) {
 			// The declared fact on a returned view or span is a claim about
 			// the body, checked like any other position (docs/spec/50-borrowing.md
 			// section 2a): a declaration may not claim more than the borrow gives.
 			tc.addError(stmt, "function %s: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", stmt.Name.Value, returnType, bodyType)
 		} else {
-			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", stmt.Name.Value, returnType, bodyType)
+			// A specialization is named as the source applies its template,
+			// drop[u8], not by its symbol (docs/spec/15-diagnostics.md
+			// section 4).
+			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about
@@ -5854,6 +5960,12 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 			// This might be a type alias, but we'll handle it as an ADT for now
 		}
 	}
+
+	// What remains is a sum type. A const parameter on one has no instance
+	// on any lane, and a payload that applies View or Span to the sum
+	// type's own parameter is a template (type_arguments.go).
+	tc.checkConstParameterOfSum(stmt)
+	tc.noteTemplateRegions(stmt)
 
 	// Register the ADT type in the typechecker's adtTypes map FIRST
 	// This allows variant checking to reference the ADT type
@@ -6282,13 +6394,21 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	lastStmt := block.Statements[len(block.Statements)-1]
 	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
-		if statementPosition {
-			return tc.checkExpressionContext(exprStmt.Expression, true)
+		var tailType Type
+		switch {
+		case statementPosition:
+			tailType = tc.checkExpressionContext(exprStmt.Expression, true)
+		case expected != nil:
+			tailType = tc.checkExpression(exprStmt.Expression, expected)
+		default:
+			tailType = tc.checkExpression(exprStmt.Expression)
 		}
-		if expected != nil {
-			return tc.checkExpression(exprStmt.Expression, expected)
+		if tailType == nil && tc.valueFailed(exprStmt.Expression) {
+			// The block's value is the expression that did not check
+			// (failed.go).
+			tc.markFailed(block)
 		}
-		return tc.checkExpression(exprStmt.Expression)
+		return tailType
 	}
 
 	// If the last statement is not an expression, return unit
@@ -6347,6 +6467,12 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 			checkAsStatement(i)
 		}
 		if tailType == nil {
+			// The block's value is the expression that did not check: the
+			// block has no value either, though it reads as unit here
+			// (failed.go).
+			if tc.valueFailed(tail.Expression) {
+				tc.markFailed(block)
+			}
 			return &UnitType{}
 		}
 		return tailType
@@ -6841,6 +6967,9 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if !tc.namesAType(ident.Value) {
 				tc.noteUnresolvedTypeName(ident)
 			}
+			// A record declared later takes the name's place where the
+			// type is read (forward_records.go).
+			tc.noteNamedBeforeDeclared(ident.Value)
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -7042,6 +7171,9 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if !tc.namesAType(ident.Value) {
 				tc.noteUnresolvedTypeName(ident)
 			}
+			// A record declared later takes the name's place where the
+			// type is read (forward_records.go).
+			tc.noteNamedBeforeDeclared(ident.Value)
 			return &ADTType{Name: ident.Value}
 		}
 	}

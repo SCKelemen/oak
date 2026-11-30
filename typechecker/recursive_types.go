@@ -18,7 +18,22 @@ const (
 // orderTypeDeclarations returns top-level ADTType statements sorted so that
 // referenced declarations precede the declarations that reference them
 // (order-independent package scope, fixing forward references to records,
-// refinements, and generic templates). Cycles fall back to source order.
+// refinements, and generic templates).
+//
+// Declarations that name each other cannot all come first. What a
+// declaration stores is declared before it, whatever the source order: a
+// record field or a payload held by value has its type when the
+// declaration is checked. What it only points at, behind a view, a span, a
+// Buffer or in a function type, yields: the name is kept and resolved
+// where the type is read (forward_records.go). With
+//
+//	Forest: type = struct { trees: []Tree, n: u32 }
+//	Tree: type = Leaf: u8 | Fork: Forest
+//
+// Forest is checked first, and Tree's payload is the record Forest, with
+// its view. Visiting in source order alone checked Tree first there, left
+// its payload a name, and the analyses that ask what a value stores (the
+// borrows it carries, for one) saw none in a Tree.
 func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 	if program == nil {
 		return nil
@@ -37,70 +52,127 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 			}
 		}
 	}
-	depsOf := func(adt *ast.ADTType) []string {
+	// references are the declarations one declaration names, in the order
+	// it names them, and which of them it may store: every one it names
+	// outside a view, a span, a Buffer and a function type. A generic
+	// application counts as storing its arguments; a parameter the
+	// template does not store is told apart where sizes are checked
+	// (checkRecursiveValueTypes), and counting it here only keeps the
+	// source order for it.
+	type references struct {
+		names  []string
+		stored map[string]bool
+	}
+	known := make(map[*ast.ADTType]references, len(all))
+	depsOf := func(adt *ast.ADTType) references {
+		if found, ok := known[adt]; ok {
+			return found
+		}
 		params := make(map[string]bool, len(adt.TypeParams))
 		for _, tp := range adt.TypeParams {
 			if tp != nil && tp.Name != nil {
 				params[tp.Name.Value] = true
 			}
 		}
-		var deps []string
+		refs := references{stored: make(map[string]bool)}
 		seen := make(map[string]bool)
-		var walk func(expr ast.Expression)
-		walk = func(expr ast.Expression) {
+		var walk func(expr ast.Expression, stored bool)
+		walk = func(expr ast.Expression, stored bool) {
 			if expr == nil {
 				return
 			}
 			switch e := expr.(type) {
 			case *ast.Identifier:
-				if !params[e.Value] && !seen[e.Value] && byName[e.Value] != nil && (adt.Name == nil || e.Value != adt.Name.Value) {
+				if params[e.Value] || byName[e.Value] == nil || (adt.Name != nil && e.Value == adt.Name.Value) {
+					return
+				}
+				if !seen[e.Value] {
 					seen[e.Value] = true
-					deps = append(deps, e.Value)
+					refs.names = append(refs.names, e.Value)
+				}
+				if stored {
+					refs.stored[e.Value] = true
 				}
 			case *ast.RecordLiteral:
 				for _, f := range e.FieldOrder {
-					walk(f.Value)
+					walk(f.Value, stored)
 				}
 			case *ast.InfixExpression:
-				walk(e.Left)
-				walk(e.Right)
+				walk(e.Left, stored)
+				walk(e.Right, stored)
 			case *ast.PrefixExpression:
-				walk(e.Right)
+				walk(e.Right, stored)
 			case *ast.IndexExpression:
-				if !e.Dot {
-					walk(e.Left)
-					walk(e.Index)
+				if e.Dot {
+					return
 				}
+				// []T and [*]T point at their elements, and so do the
+				// applications View, Span, Buffer and Ptr.
+				pointsAt := isIndirectTypeSyntax(e)
+				if head, _, isApplication := lenientFlattenApplication(e); isApplication && isIndirectGenericName(head) {
+					pointsAt = true
+				}
+				walk(e.Left, stored && !pointsAt)
+				walk(e.Index, stored && !pointsAt)
 			case *ast.FunctionTypeExpression:
 				for _, p := range e.Parameters {
-					walk(p)
+					walk(p, false)
 				}
-				walk(e.Return)
+				walk(e.Return, false)
 			}
 		}
 		for _, v := range adt.Variants {
 			if v == nil || isUnitSingletonVariant(adt, v) {
 				continue
 			}
-			walk(v.Literal)
-			walk(v.Payload)
+			walk(v.Literal, true)
+			walk(v.Payload, true)
 		}
-		return deps
+		known[adt] = refs
+		return refs
 	}
 
 	visited := make(map[*ast.ADTType]bool, len(all))
 	visiting := make(map[*ast.ADTType]bool, len(all))
 	ordered := make([]*ast.ADTType, 0, len(all))
+	// storesVisited reports a declaration that stores, itself or through
+	// what it stores, a declaration that is being visited: it has to come
+	// after that one.
+	var storesVisited func(adt *ast.ADTType, seen map[*ast.ADTType]bool) bool
+	storesVisited = func(adt *ast.ADTType, seen map[*ast.ADTType]bool) bool {
+		if visiting[adt] {
+			return true
+		}
+		if seen[adt] || visited[adt] {
+			return false
+		}
+		seen[adt] = true
+		refs := depsOf(adt)
+		for _, dep := range refs.names {
+			if target := byName[dep]; target != nil && refs.stored[dep] && storesVisited(target, seen) {
+				return true
+			}
+		}
+		return false
+	}
 	var visit func(adt *ast.ADTType)
 	visit = func(adt *ast.ADTType) {
 		if visited[adt] || visiting[adt] {
 			return
 		}
 		visiting[adt] = true
-		for _, dep := range depsOf(adt) {
-			if target := byName[dep]; target != nil {
-				visit(target)
+		refs := depsOf(adt)
+		for _, dep := range refs.names {
+			target := byName[dep]
+			if target == nil {
+				continue
 			}
+			// A declaration that is only pointed at need not come first,
+			// and must not when it stores one on the way here.
+			if !refs.stored[dep] && storesVisited(target, map[*ast.ADTType]bool{}) {
+				continue
+			}
+			visit(target)
 		}
 		delete(visiting, adt)
 		visited[adt] = true

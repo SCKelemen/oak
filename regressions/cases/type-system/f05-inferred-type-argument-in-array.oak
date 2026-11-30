@@ -1,0 +1,29 @@
+// The elements of an array literal that no position types are constructors
+// that take no instantiation either: the binding is an array of an Option
+// of nothing, which a compiled lane refuses where it is written, with the
+// annotation that gives the argument, `a: [2]Option[u8] = [...]`
+// (docs/spec/90-backend.md section 5b). The interpreter builds the array,
+// so `oak prove` decides the theorem. `oak vet` accepted the binding and
+// the C compiler reported the unknown type `oak_Option`.
+// finding: type-system F5
+// roadmap: A9, A13
+// probe: fixes/probes/batch5/a1b-none-array.oak
+// frontend: reject OAK-T1005
+// prove: decided second_is_none
+Option[T]: type =
+  | Some: T
+  | None
+
+second: (n: u8): Bool {
+  a := [Option.None, Option.None]
+  a[1] ?
+    | .Some(v) => false
+    | .None => true
+}
+
+second_is_none: theorem (n: u8) { second(n) }
+
+main: (): i32 {
+  a := [Option.None, Option.None]
+  0
+}

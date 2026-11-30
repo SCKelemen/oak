@@ -237,7 +237,7 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 		cg.foldTypeHint = typeName.Value
 	}
 	failures := len(cg.globalErrors)
-	cg.emitFileScopeInitializer(decl.Value, tc)
+	cg.emitFileScopeInitializer(cg.borrowedLiteralDeclaration(decl).Value, tc)
 	cg.foldTypeHint = ""
 	cg.output.WriteString(";\n")
 	if len(cg.globalErrors) != failures {
@@ -334,6 +334,28 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 		}
 		cg.output.WriteString(" }")
 	case *ast.ArrayLiteral:
+		// A view or a span of a list literal: `TABLE: []u8 = [1, 2, 3]`,
+		// and `TABLE := [1, 2, 3]`, whose literal the lowering types as the
+		// view the checker made of it (docs/spec/90-backend.md section 6a).
+		// The unnamed array is a compound literal, which has static storage
+		// duration at file scope (C99 6.5.2.5), and the global holds its
+		// address and its length. The brace form below is the wrapper struct
+		// of an owned array: for a view it initialized the base pointer with
+		// the first element, which the C compiler refuses. A literal without
+		// elements keeps that form, whose empty braces zero the pointer.
+		if e.Type != nil && len(e.Elements) > 0 {
+			if info := cg.classifyContainer(e.Type); info.kind == containerView || info.kind == containerSpan {
+				cg.output.WriteString(fmt.Sprintf("{ (%s[]){ ", info.element))
+				for i, element := range e.Elements {
+					if i > 0 {
+						cg.output.WriteString(", ")
+					}
+					cg.emitFileScopeInitializer(element, tc)
+				}
+				cg.output.WriteString(fmt.Sprintf(" }, %d }", len(e.Elements)))
+				return
+			}
+		}
 		// The wrapper struct, then its array member (codegen/arrays.go).
 		cg.output.WriteString("{ { ")
 		for i, element := range e.Elements {
