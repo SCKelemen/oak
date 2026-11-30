@@ -74,7 +74,7 @@ func TestE2EStdlibCmpIsBranchFreeOnArm64(t *testing.T) {
 	if err := os.WriteFile(cPath, []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(cc, "-std=c99", "-O2", "-S", "-o", asmPath, cPath).CombinedOutput(); err != nil {
+	if out, err := exec.Command(cc, "-std=c99", "-O2", keepPrivateSymbols, "-S", "-o", asmPath, cPath).CombinedOutput(); err != nil {
 		t.Fatalf("cc -S failed: %v\n%s", err, out)
 	}
 	assembly, err := os.ReadFile(asmPath)

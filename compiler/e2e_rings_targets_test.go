@@ -35,14 +35,14 @@ func ringsTargetAssembly(t *testing.T, targetTriple, march string) string {
 	if err := os.WriteFile(cPath, []byte(code), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--target=" + targetTriple, "-march=" + march, "-std=c11", "-O2", "-ffreestanding", "-Wno-parentheses-equality", "-S", cPath, "-o", sPath}
+	args := []string{"--target=" + targetTriple, "-march=" + march, "-std=c11", "-O2", "-ffreestanding", "-Wno-parentheses-equality", keepPrivateSymbols, "-S", cPath, "-o", sPath}
 	if out, err := exec.Command(clang, args...).CombinedOutput(); err != nil {
 		// Apple's clang has no RISC-V backend: zig's bundled clang does.
 		zig, zigErr := exec.LookPath("zig")
 		if zigErr != nil {
 			t.Skipf("clang cannot compile for %s and zig is absent: %v\n%s", targetTriple, err, out)
 		}
-		zigArgs := []string{"cc", "--target=" + zigTriple(targetTriple), "-mcpu=" + zigCPU(march), "-std=c11", "-O2", "-ffreestanding", "-Wno-parentheses-equality", "-S", cPath, "-o", sPath}
+		zigArgs := []string{"cc", "--target=" + zigTriple(targetTriple), "-mcpu=" + zigCPU(march), "-std=c11", "-O2", "-ffreestanding", "-Wno-parentheses-equality", keepPrivateSymbols, "-S", cPath, "-o", sPath}
 		if out, err := exec.Command(zig, zigArgs...).CombinedOutput(); err != nil {
 			t.Skipf("neither clang nor zig cc compiles for %s: %v\n%s", targetTriple, err, out)
 		}
