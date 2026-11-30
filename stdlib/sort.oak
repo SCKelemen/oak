@@ -434,20 +434,53 @@ pub sort_search_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effec
   at < len(items) && compare(items[at], key) == Ordering.Equal ? .Some(at) | .None
 }
 
-// sort_dedup: compact a sorted span so each run of equal elements keeps one;
-// returns the new length. Elements past it are unspecified.
+// Keep the first element in each run under a pure equivalence relation.
+// Indices are relative to the span. The returned length selects the compacted
+// prefix; elements in the remaining suffix are unspecified.
+pub sort_dedup_by[T]: (items: [*]T, same: (T, T) -> Bool effects { }): u32 {
+  n: u32 = len(items)
+  n < u32(2) ? { return n }
+  kept: u32 = u32(1)
+  while kept < n && !same(items[kept - u32(1)], items[kept]) {
+    kept = kept + u32(1)
+  }
+  kept == n ? { return n }
+  // The duplicate at kept opens the first free slot. Every subsequent
+  // write moves a retained element strictly toward the front.
+  i: u32 = kept + u32(1)
+  while i < n {
+    !same(items[i - u32(1)], items[i]) ? {
+      items[kept] = items[i]
+      kept = kept + u32(1)
+    }
+    i = i + u32(1)
+  }
+  kept
+}
+
+// Two strict comparisons also preserve the existing ordering semantics for
+// element types whose equivalence differs from language equality.
+sort_equivalent[T]: (a: T, b: T): Bool = !(a < b) && !(b < a)
+
+// Compact a sorted span under its element ordering. Return the length of
+// the retained prefix. Keep the first representative of each run.
 pub sort_dedup[T]: (items: [*]T): u32 {
   n: u32 = len(items)
-  n == u32(0) ? { u32(0) } | {
-    kept: u32 = u32(1)
-    i: u32 = u32(1)
-    while i < n {
-      equal: Bool = !(items[kept - u32(1)] < items[i]) && !(items[i] < items[kept - u32(1)])
-      !equal ? { items[kept] = items[i]; kept = kept + u32(1) }
-      i = i + u32(1)
-    }
-    kept
+  n < u32(2) ? { return n }
+  kept: u32 = u32(1)
+  while kept < n && !sort_equivalent[T](items[kept - u32(1)], items[kept]) {
+    kept = kept + u32(1)
   }
+  kept == n ? { return n }
+  i: u32 = kept + u32(1)
+  while i < n {
+    !sort_equivalent[T](items[kept - u32(1)], items[i]) ? {
+      items[kept] = items[i]
+      kept = kept + u32(1)
+    }
+    i = i + u32(1)
+  }
+  kept
 }
 
 // sort_reverse: reverse a span in place.

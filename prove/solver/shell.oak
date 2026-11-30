@@ -822,16 +822,19 @@ shell_main: (): i32 {
   code: i32 = 2
   path_len > u32(0) ? {
     bytes_raw: c.Ptr = malloc(c.Size(FILE_MAX))
-    bytes_raw != c.null() ? {
-      unsafe {
-        file_bytes: Buffer[u8] = c.own[u8](bytes_raw, FILE_MAX)
-        // Keep room for the generated obligations and probes.
-        nbytes = read_file(path, span(&file_bytes)[0:FILE_MAX - u32(2) * GEN_MAX])
-        nbytes != NONE ? {
-          code = prove_file_contents(span(&file_bytes), nbytes, cases, budget, lean_path, witness_on, compiler, wsrc, wbin)
-        }
-        free(c.disown(file_bytes))
+    bytes_raw == c.null() ? {
+      message: []u8 = str_bytes("oak prove: could not allocate source buffer\n")
+      write_span(message, u32(0), len(message))
+      return i32(2)
+    }
+    unsafe {
+      file_bytes: Buffer[u8] = c.own[u8](bytes_raw, FILE_MAX)
+      // Keep room for the generated obligations and probes.
+      nbytes = read_file(path, span(&file_bytes)[0:FILE_MAX - u32(2) * GEN_MAX])
+      nbytes != NONE ? {
+        code = prove_file_contents(span(&file_bytes), nbytes, cases, budget, lean_path, witness_on, compiler, wsrc, wbin)
       }
+      free(c.disown(file_bytes))
     }
   }
   nbytes == NONE ? {
@@ -998,13 +1001,20 @@ prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u
   le_raw: c.Ptr = malloc(c.Size(le.total * u32(4)))
   ex: Exp = exp_layout()
   ex_raw: c.Ptr = malloc(c.Size(ex.total * u32(4)))
-  code: i32 = 0
-  unsafe {
-    rows_buf: Buffer[u32] = c.own[u32](le_raw, le.total)
-    code = prove_rows(le, span(&rows_buf), lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, ex_raw, rx, raw, cases, budget, source, source_len, witness_on, compiler, wsrc, wbin)
-    released_rows: c.Ptr = c.disown(rows_buf)
+  ready: Bool = ser_raw != c.null() && out_raw != c.null() && work_raw != c.null() &&
+    b0 != c.null() && b1 != c.null() && b2 != c.null() && le_raw != c.null() && ex_raw != c.null()
+  code: i32 = 2
+  ready ? {
+    unsafe {
+      rows_buf: Buffer[u32] = c.own[u32](le_raw, le.total)
+      code = prove_rows(le, span(&rows_buf), lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, ex_raw, rx, raw, cases, budget, source, source_len, witness_on, compiler, wsrc, wbin)
+      released_rows: c.Ptr = c.disown(rows_buf)
+    }
+  } | {
+    message: []u8 = str_bytes("oak prove: could not allocate proof workspace\n")
+    write_span(message, u32(0), len(message))
   }
-  len(lean_path) > u32(1) ? {
+  (ready && len(lean_path) > u32(1)) ? {
     reason: u32 = project_file(le, le_raw, ser, ser_raw, out_raw, rx, raw, lean_path)
     reason != u32(0) ? {
       txt_lean_failed()

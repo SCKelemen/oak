@@ -60,6 +60,7 @@ pub MEET_SEMILATTICE: u64 = 17
 pub JOIN_ORDER: u64 = 18
 pub MEET_ORDER: u64 = 19
 pub EQUAL_RANGE: u64 = 28
+pub DEDUP: u64 = 29
 pub BOUNDED: u64 = 30
 pub LATTICE: u64 = 31
 pub DISTRIBUTIVE_LATTICE: u64 = 32
@@ -249,6 +250,26 @@ pub law_equal_range_by[T, K]: (items: []T, key: K, bounds: sort.SortRange, compa
         | .Less => CLAUSE_BEFORE | .Equal => CLAUSE_WITHIN | .Greater => CLAUSE_AFTER
       hold(false, EQUAL_RANGE, clause, id)
     }
+}
+
+// Compare the compacted prefix with the first original value of every run.
+// Pass a snapshot taken before compaction. same_run identifies equivalent
+// keys; same_value also checks the payload of the representative.
+pub law_dedup_by[T]: (before: []T, prefix: []T, same_run: (T, T) -> Bool effects { }, same_value: (T, T) -> Bool effects { }, id: u32): () {
+  kept: u32 = 0
+  i: u32 = 0
+  while i < len(before) {
+    i == u32(0) || !same_run(before[i - u32(1)], before[i]) ? {
+      kept >= len(prefix) || !same_value(before[i], prefix[kept]) ? {
+        note_input(i)
+        hold(false, DEDUP, CLAUSE_RESULT, id)
+        return
+      }
+      kept = kept + u32(1)
+    }
+    i = i + u32(1)
+  }
+  hold(kept == len(prefix), DEDUP, CLAUSE_BOUND, id)
 }
 
 // connex (a "complete" or total relation): any two elements are related

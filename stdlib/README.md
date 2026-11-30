@@ -2075,6 +2075,27 @@ supplied view. For a runnable example using a phantom-tagged account ID, see
 [the record-search tests](../examples/sort/search_test.oak). Run them with
 `oak test examples/sort`.
 
+To keep the first revision in each consecutive run of an account ID, pass a
+pure equivalence function to `sort_dedup_by`. For example, IDs
+`[7, 7, 2, 7]` produce `[7, 2, 7]` with the original revisions from
+positions 0, 2 and 3. Sort or group the input first if you need one entry
+per ID across the entire span.
+
+```oak
+same_account: (a: Entry, b: Entry): Bool = a.id == b.id
+
+// Inside a function with a local array of entries:
+kept: u32 = sort.sort_dedup_by(span(&rows), same_account)
+entries: []Entry = view(&rows)[0:kept]
+```
+
+Both compaction functions take O(n) time and O(1) auxiliary space. They
+allocate nothing and make no writes until they encounter a duplicate.
+Only the returned prefix has specified contents. To check a compactor
+in your own program, give `laws.law_dedup_by` a snapshot of the input,
+the returned prefix, the key relation and a full-record equality function.
+[Runnable Oak tests](../examples/sort/dedup_test.oak)
+
 ## Variable-length integers
 
 `varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned
@@ -3042,6 +3063,7 @@ laws apply to records as well as scalars. Functions and operations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
 Use `law_total_order_views` for comparators on whole views and
 `law_equal_range_by` for a sorted lookup's half-open result.
+`law_dedup_by` checks the compacted prefix against the original records.
 Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
 `law_join_order`, `law_meet_order` (the induced order, the bound, the least or
 greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,
