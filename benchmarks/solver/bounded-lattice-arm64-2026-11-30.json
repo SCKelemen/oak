@@ -1035,5 +1035,114 @@
     }
   ],
   "decision_builds": "The first two rounds compiled the candidate with identical decision and countermodel bodies before the final law declarations. The final 64-pair round rebuilt both driver modes from the exact final candidate law file. The hosted binary hash was identical; the native binary hash changed. All rounds used the same solver and checked proof inputs.",
-  "integrated_batch": "Fourth batch: compiler and solver rebuilt on ea94e8f12e3cc7c3563545b42614fc321fa22589 including the equality-prefix optimization. The benchmark driver also rejects countermodels outside 0..7 before packing the output. The old and new frames reused the independently checked reference clauses and certificates; both versions matched on every call."
+  "integrated_batch": "Fourth batch: compiler and solver rebuilt on ea94e8f12e3cc7c3563545b42614fc321fa22589 including the equality-prefix optimization. The benchmark driver also rejects countermodels outside 0..7 before packing the output. The old and new frames reused the independently checked reference clauses and certificates; both versions matched on every call.",
+  "source_to_verdict": {
+    "method": "One original public theorem plus all source definitions per file. Use the same mixed ARM64 integrated-arm binary in OAK_SOLVER_MODE=prove with OAK_PROVE_FILE and OAK_PROVE_CASES=65536. Includes the Oak parser, lowering, BDD decisions and clause certificates. No encoded frames or persisted proof verdicts as input. Check each public verdict line and certificate step count against a separate oak prove --solver self --cross go reference. Same balanced pairs and sample columns as above.",
+    "source_files": {
+      "new-is_subtype_complete.oak": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "new-is_subtype_sound.oak": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "old-is_subtype_complete.oak": "a7bb3119439c6377139f4a553702177522045e18ef542b00d09d09e52d800660",
+      "old-is_subtype_sound.oak": "7652cf93b4cabad541febf6c483f1e484a2fb5a7d39918c347582cb6d0e424d3"
+    },
+    "batches": [
+      {
+        "seed": 141122,
+        "samples": {
+          "is_subtype_complete": [
+            [0, 883641, 894193, 833472, 843685],
+            [1, 860294, 868689, 921579, 931724],
+            [0, 825766, 837082, 843988, 855551],
+            [0, 827478, 838005, 822425, 832253],
+            [0, 836082, 851280, 825701, 837049],
+            [1, 835956, 846707, 808971, 819493],
+            [0, 827830, 834188, 866389, 879676],
+            [1, 833903, 843208, 819310, 832126],
+            [1, 845012, 857425, 830312, 846846],
+            [1, 834277, 845917, 828319, 837300],
+            [0, 830562, 840678, 831797, 844446],
+            [1, 845430, 852675, 833959, 842896],
+            [0, 818209, 827892, 840387, 853043],
+            [1, 837525, 845248, 824379, 833647],
+            [0, 835039, 844620, 812583, 824656],
+            [1, 1023474, 1068626, 1037824, 1158738]
+          ],
+          "is_subtype_sound": [
+            [0, 426616, 431309, 436754, 445061],
+            [0, 443796, 448608, 432750, 438630],
+            [1, 418552, 425582, 411021, 416640],
+            [1, 401540, 415118, 406732, 419877],
+            [0, 396364, 408773, 399187, 409114],
+            [1, 399621, 409105, 394134, 402375],
+            [0, 404510, 412272, 409930, 420961],
+            [1, 416734, 424476, 475253, 503143],
+            [0, 407159, 411823, 405480, 416147],
+            [0, 422664, 431723, 407549, 420307],
+            [0, 416084, 424233, 411555, 416392],
+            [1, 400294, 411337, 399015, 404978],
+            [1, 399114, 407695, 403763, 411557],
+            [1, 404088, 414802, 406320, 413927],
+            [0, 406654, 412943, 488038, 520065],
+            [1, 479744, 494293, 517715, 633003]
+          ]
+        }
+      },
+      {
+        "seed": 872011,
+        "samples": {
+          "is_subtype_complete": [
+            [0, 929631, 962062, 1041550, 1098846],
+            [1, 1233053, 1319944, 1138088, 1230138],
+            [1, 1183655, 1327891, 1207104, 1363670],
+            [0, 1287039, 1794375, 1281033, 1849643],
+            [0, 1161632, 1345441, 1152983, 1234440],
+            [1, 1072602, 1124455, 1000355, 1056197],
+            [1, 1149422, 1219446, 1111757, 1154500],
+            [0, 1035639, 1135605, 1044794, 1076305],
+            [1, 1269137, 1953866, 1085895, 1139369],
+            [1, 1179208, 1289339, 1117936, 1178504],
+            [1, 1105461, 1167764, 1156777, 1451791],
+            [1, 1188411, 1217772, 1047871, 1089564],
+            [0, 1200165, 1235701, 1208180, 1231846],
+            [0, 1271299, 1341242, 1194979, 1233631],
+            [0, 1267335, 1343057, 1214743, 1286883],
+            [0, 1247260, 1382106, 1123085, 1188634],
+            [0, 895378, 906850, 926653, 942580],
+            [0, 1075259, 1146423, 1037609, 1076520],
+            [1, 927005, 943250, 1031857, 1074682],
+            [1, 1006497, 1054128, 910747, 917811],
+            [0, 987607, 1038794, 1049454, 1088624],
+            [1, 1118210, 1205913, 1088527, 1150549],
+            [0, 1025239, 1072796, 948120, 973834],
+            [1, 964649, 1001505, 815146, 824951]
+          ],
+          "is_subtype_sound": [
+            [0, 439525, 456291, 435328, 451138],
+            [0, 540549, 557324, 535296, 554572],
+            [0, 586113, 819257, 608375, 805987],
+            [0, 627956, 804346, 656046, 1260503],
+            [0, 650586, 920335, 630205, 816953],
+            [1, 533635, 560715, 539193, 603817],
+            [0, 596899, 775356, 624858, 767182],
+            [1, 507814, 521579, 539403, 562363],
+            [1, 555994, 570643, 644442, 881806],
+            [1, 540838, 553573, 589037, 674737],
+            [0, 504862, 513126, 495918, 515724],
+            [0, 469462, 475263, 457570, 464123],
+            [1, 616218, 633248, 601901, 615581],
+            [0, 624087, 655995, 651598, 722706],
+            [0, 625029, 650269, 597588, 661227],
+            [1, 444836, 454248, 498221, 507441],
+            [1, 457038, 465478, 496840, 561200],
+            [1, 437437, 449307, 438804, 446530],
+            [0, 462565, 476681, 449118, 458853],
+            [1, 430370, 441219, 448776, 455091],
+            [1, 480540, 494336, 459475, 469396],
+            [1, 509631, 536093, 519339, 532134],
+            [1, 421841, 431683, 409763, 418404],
+            [0, 405966, 419539, 406487, 413582]
+          ]
+        }
+      }
+    ]
+  }
 }

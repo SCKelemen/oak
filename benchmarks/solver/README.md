@@ -729,8 +729,8 @@ enumerated the eight valuations.
 | --- | ---: | ---: | ---: |
 | All DNF pairs, Oak native build | 8.71 | 2.63 | −70.39% |
 | All DNF pairs, Oak hosted C build | 4.63 | 2.38 | −49.06% |
-| Complete subtype-completeness proof request | 27.78 | 24.55 | −11.42% |
-| Complete subtype-soundness proof request | 30.10 | 30.14 | −0.44% |
+| Clause engine, subtype completeness | 27.78 | 24.55 | −11.42% |
+| Clause engine, subtype soundness | 30.10 | 30.14 | −0.44% |
 
 The table reports 64 balanced pairs per workload, using the solver with the
 clause equality optimization. Three earlier batches (32, 64 and 64 pairs)
@@ -738,8 +738,11 @@ showed the same pattern.
 The native build inlines the new decision into the hosted driver and emits
 verified ARM64 for the countermodel. Both proof requests use the same Oak
 solver binary on the obligations produced by each lattice implementation.
-Oak and Go checked each version's LRAT against its own formula. The
-production Go type checker uses a separate, unbounded representation.
+Oak and Go checked each version's LRAT against its own formula. Starting the self-hosted
+prover from Oak source also includes parsing, lowering and the BDD decision.
+In two batches of 16 and 24 pairs, its complete source-to-verdict CPU fell
+0.98% and 3.39% for completeness and rose 0.63% and 0.68% for soundness.
+The production Go type checker uses a separate, unbounded representation.
 [Raw timings, source and certificate identities](bounded-lattice-arm64-2026-11-30.json).
 
 Run the exhaustive compiled comparison from the repository root with an
