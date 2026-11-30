@@ -1400,9 +1400,20 @@ most; the kernel-decided facts use no axioms.
   sentinel `s` denoting `xs` and fuel above its length, `list_size`
   returns the length of `xs` and leaves the hook array unchanged
   (`size_loop` walks the chain; `length_le_of_bounded` shows the step
-  bound, the size of the hook array, is never reached). Not proved:
-  `list_validate`, `list_reverse`, `list_splice_range`, `list_merge`,
-  `list_sort`, `list_is_sorted`.
+  bound, the size of the hook array, is never reached).
+  `list_validate_spec`: for every hook array of fewer than 2^32 hooks,
+  every sentinel index and fuel at least the array size plus two,
+  `list_validate` returns, leaves the hook array unchanged, and answers
+  `true` exactly when some sequence `xs` satisfies `ValidAt links s xs`
+  (the sentinel is in range, the `next` walk from it visits the in-range
+  hooks `xs` without repetition and returns, and `prev` undoes every
+  `next` step of the walk); `validate_sound`, `validate_complete` and
+  `validate_total` are the loop, `nodup_of_prev` derives that the walk
+  repeats no hook. `ValidAt` is the invariant of one list, weaker than
+  `Ring`; `list_validate_ring`: on a ring structure every list is
+  accepted. Not proved:
+  `list_reverse`, `list_splice_range`, `list_merge`, `list_sort`,
+  `list_is_sorted`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
