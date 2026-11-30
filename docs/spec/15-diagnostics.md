@@ -207,8 +207,8 @@ cases is a small tree with one of these defects.
 | `OAK-B0120` | `typechecker.CodeResourceUnclosed` | An owned resource with terminal states leaves scope without having reached one or passed its custody on. | §6 |
 | `OAK-B0121` | `typechecker.CodeResourceTypestateConstruction` | A literal of a typestate-indexed resource is built in a state that is neither initial nor entered by the enclosing transition. | §6, `112-protocols.md` §5a |
 | `OAK-B0122` | `borrowchecker.CodeForeignFunctionAssumption` | The recorded assumption of `c.fn_at` and `c.msg_send`: the pointer is a function of the annotated signature. | `92-ffi.md` §2.10.3, §2.12.3 |
-| `OAK-B0123` | `reserved` | Taken by pull request #1067 (`sam/machine-effects`): the recorded assumption of a machine register constructor (`arm64.mmio_unsafe_*`) inside an `unsafe` block. | `96-aarch64-mmio.md` §2 |
-| `OAK-B0124` | `reserved` | Taken by pull request #1067 (`sam/machine-effects`): a machine register constructor (`arm64.mmio_unsafe_*`) written outside an `unsafe` block. | `96-aarch64-mmio.md` §2 |
+| `OAK-B0123` | `borrowchecker.CodeMachineRegisterAssumption` | The recorded assumption of an `unsafe` block that makes a machine register from an address (`arm64.mmio_unsafe_*`). | `96-aarch64-mmio.md` §2 |
+| `OAK-B0124` | `typechecker.CodeMmioConstructionPlacement` | A machine register constructor (`arm64.mmio_unsafe_*`) stands outside an `unsafe` block. | `96-aarch64-mmio.md` §2 |
 | `OAK-C0000` | `diagnostic.CodeCompilerGeneric` | Fallback of the family: a report of the build pipeline that has no code of its own yet, such as those of the assembler stitcher and the native backend. | §2 |
 | `OAK-C0101` | `compiler.CodeCodecLayout` | The layout report of a derived Binary codec; information, never a rejection. | `71-codecs.md` §22 |
 | `OAK-C0201` | `compiler.CodeEntryPointMissing` | The root package of an executable declares no function `main`. | `90-backend.md` §3a |
@@ -943,4 +943,4 @@ code of the registry, and now print one.
 | `OAK-LSP` | `OAK-C0000` | The diagnostic the language server publishes for an analysis that failed without a diagnostic of its own. |
 
 No code that an `admit` directive may name (`OAK-B0110`, `OAK-B0122`,
-`OAK-D0102`, `OAK-D0103`) changed.
+`OAK-B0123`, `OAK-D0102`, `OAK-D0103`) changed.
