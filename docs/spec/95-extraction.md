@@ -1863,6 +1863,19 @@ most; the kernel-decided facts use no axioms.
   present element in `heap_push` give arrays `heap_validate` rejects;
   `heap_erase` and `heap_update` of an element that is not in the heap do
   not return.
+- `Oak/Stdlib/IntrusiveHashSet.lean`: the chained hash set over one
+  bucket array. The reads are `Hs`, `Nx`, `Pv` (hash and links of a hook)
+  and `Bk` (the head of a bucket); `Chain Nx Pv m p x xs` says the chain
+  from `x` with predecessor link `p` spells `xs` and ends in `NIL`.
+  `Table buckets nodes ch` gives every bucket its chain `ch b` and puts
+  every hook in the bucket of its stored hash (`ix`). `hash_insert_eq`
+  and `hash_erase_eq` state the stores as updates of the read functions;
+  `insert_chain` and `erase_seg` are the chain arguments on those
+  functions. `hash_find_spec`, `hash_insert_spec`,
+  `hash_insert_unique_spec`, `hash_erase_spec`, `hash_buckets_init_spec`
+  and `hash_node_init_spec` are the statements on the extraction;
+  `member_insert` and `member_erase` read them as set operations.
+  `hash_validate` and the incremental rehash are not covered.
 
 ## 7. Next
 

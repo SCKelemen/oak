@@ -382,6 +382,7 @@ import Oak.Stdlib.IntrusiveHeap
 import Oak.Stdlib.IntrusiveHeapValidate
 import Oak.Stdlib.IntrusiveHeapBuild
 import Oak.Stdlib.IntrusiveHeapSafe
+import Oak.Stdlib.IntrusiveHashSet
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate

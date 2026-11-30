@@ -1628,7 +1628,12 @@ hooks inverse to each other, heap order) and change the key of the one
 element as stated, pop returns an element with a least key,
 `heap_validate` returns true exactly when the invariant holds,
 `heap_build` gives a heap of exactly the items, and the safe-mode forms
-are total on a heap; the hash set is not proved for every input;
+are total on a heap; the chained hash set outside a rehash is proved for
+every bucket array and hook array (`IntrusiveHashSet.lean`): find returns
+a member with the hash exactly when one exists, insert, unique insert and
+erase keep the invariant (every chain well formed, every member in the
+bucket of its hash) and add or remove exactly the hook; `hash_validate`
+and the incremental rehash are tested only;
 everything is tested against independent models with `validate` after
 every operation.
 
