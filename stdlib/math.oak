@@ -178,28 +178,25 @@ exp2_finite: (x: f64): f64 {
 // log: natural logarithm, error < 1 ulp (fdlibm e_log.c). log(0) is -inf,
 // log of a negative number is NaN.
 pub log: (x: f64): f64 {
-  bits: u64 = u64_bits_f64(x)
-  hx: u64 = bits >> 32
-  magnitude: u64 = bits & u64(9223372036854775807)
-  negative: Bool = (hx & u64(2147483648)) != u64(0) && magnitude != u64(0)
-  negative ? nan() |
-  (magnitude == u64(0) ? -infinity() |
-  (hx >= u64(2146435072) ? x + x |
-  log_normalized(x, 0)))
+  // Keeping the sign bit makes 1..2046 exactly the positive normal exponents.
+  e: u64 = u64_bits_f64(x) >> 52
+  e > 0 && e < 2047 ? log_normalized(x, 0) |
+    (x == 0.0 ? -infinity() |
+    (e == 0 ? log_normalized(x * TWO54, -54) |
+    (e == 2047 ? x + x | nan())))
 }
 
-// log_normalized handles subnormals by scaling up, then splits x into
-// 2^k (1 + f) with f in [sqrt(2)/2 - 1, sqrt(2) - 1).
-log_normalized: (x0: f64, k0: i64): f64 {
-  // One scaling by 2^54 makes any positive subnormal normal.
-  subnormal: Bool = high_word(x0) < u64(1048576)
-  x: f64 = subnormal ? x0 * TWO54 | x0
+// Split a positive normal into 2^k (1 + f) with f in [sqrt(2)/2 - 1, sqrt(2) - 1).
+// The caller accounts for scaling a subnormal in k0.
+log_normalized: (x: f64, k0: i64): f64 {
   hx: u64 = high_word(x)
-  k: i64 = (subnormal ? k0 - 54 | k0) + i64_bits_u64(hx >> 20) - 1023
-  mant: u64 = hx & u64(1048575)
-  i: u64 = (mant + u64(614244)) & u64(1048576)
-  xn: f64 = with_high_word(x, mant | (i ^ u64(1072693248)))
-  log_reduced(xn, k + i64_bits_u64(i >> 20), mant)
+  k: i64 = i64_bits_u64((hx + u64(614244)) >> 20) - 1023
+  log_reduced(log_significand(x, k), k0 + k, hx & u64(1048575))
+}
+
+// Both x and x * 2^-k are positive normals, so scaling changes only the exponent.
+log_significand: (x: f64, k: i64): f64 {
+  f64_bits_u64(u64_bits_f64(x) - (u64_bits_i64(k) << 52))
 }
 
 log_reduced: (x: f64, k: i64, mant: u64): f64 {
@@ -364,6 +361,9 @@ tanh_small: (ax: f64): f64 {
   negated / (t + 2.0)
 }
 
+// First high word above the positive log1p kernel interval.
+LOG1P_REDUCE_HI: u64 = 0x3fda827a
+
 // log1p: log(1 + x) accurately near zero, error < 1 ulp (fdlibm
 // s_log1p.c): the argument 1 + x is split into 2^k u with u in
 // [sqrt(2)/2, sqrt(2)] and the rounding error of forming 1 + x is carried
@@ -375,7 +375,7 @@ pub log1p: (x: f64): f64 {
   hx >= u64(3220176896) ? (x == -1.0 ? -infinity() | nan()) |
   (ax < u64(1017118720) ? x |
   (!negative && hx >= u64(2146435072) ? x |
-  ((!negative && hx < u64(1071284858)) || (negative && hx <= u64(3218259652)) ?
+  ((!negative && hx < LOG1P_REDUCE_HI) || (negative && hx <= u64(3218259652)) ?
     log1p_tail(x, 0, 0.0) |
     log1p_scaled(x))))
 }
@@ -384,11 +384,17 @@ pub log1p: (x: f64): f64 {
 // take its exponent k, and reduce u into the interval.
 log1p_scaled: (x: f64): f64 {
   u: f64 = 1.0 + x
-  hu0: u64 = high_word(u) + u64(614242)
-  k: i64 = i64_bits_u64(hu0 >> 20) - 1023
+  k: i64 = log1p_exponent(u)
   c: f64 = k < 54 ? (k >= 2 ? 1.0 - (u - x) | x - (u - 1.0)) / u | 0.0
-  hu: u64 = (hu0 & u64(1048575)) + u64(1072079006)
-  f: f64 = with_high_word(u, hu) - 1.0
+  log1p_reduce(u, k, c)
+}
+
+log1p_exponent: (u: f64): i64 {
+  i64_bits_u64((high_word(u) + u64(614242)) >> 20) - 1023
+}
+
+log1p_reduce: (u: f64, k: i64, c: f64): f64 {
+  f: f64 = log_significand(u, k) - 1.0
   log1p_tail(f, k, c)
 }
 
@@ -1217,10 +1223,23 @@ pub asinh: (x: f64): f64 {
 
 // acosh: error < 2 ulp (musl notes up to 2 ulp in [1, 1.125]); x < 1 is NaN.
 pub acosh: (x: f64): f64 {
-  x < 2.0 ? (x < 1.0 ? nan() | {
+  // Between 2 and 2^26 the logarithm receives a positive normal in [x, 2*x].
+  x < 2.0 ? acosh_below_two(x) |
+    (x < 0x1p26 ? log_normalized(2.0 * x - 1.0 / (x + sqrt(x * x - 1.0)), 0) | log(x) + POW_LG2)
+}
+
+acosh_below_two: (x: f64): f64 {
+  x < 1.0 ? nan() | {
     delta: f64 = x - 1.0
-    log1p(delta + sqrt(delta * delta + 2.0 * delta))
-  }) | (x < 0x1p26 ? log(2.0 * x - 1.0 / (x + sqrt(x * x - 1.0))) | log(x) + POW_LG2)
+    // On [1, 2), t is zero or at least sqrt(2^-51), and 1 + t is below 4.
+    t: f64 = delta + sqrt(delta * delta + 2.0 * delta)
+    high_word(t) < LOG1P_REDUCE_HI ? log1p_tail(t, 0, 0.0) | {
+      u: f64 = 1.0 + t
+      // u - 1 is exact, so this recovers the error in the rounded sum.
+      c: f64 = (t - (u - 1.0)) / u
+      log1p_reduce(u, log1p_exponent(u), c)
+    }
+  }
 }
 
 // atanh: error < 2 ulp (musl notes up to 1.7 ulp below 0.5); |x| > 1 is

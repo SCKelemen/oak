@@ -64,6 +64,18 @@ example : middleMoved (result 3) = true ∧ Queue.word arena (result 3) ST_WATCH
     Queue.word arena (result 3) ST_BLOCK_HITS = 0 ∧ Queue.word arena (result 3) ST_QHEAD = 1 ∧
     Queue.word arena (result 3) ST_TRAIL_LEN = 2 := by decide +kernel
 
+-- The extracted loader constructs both signed words for every variable on
+-- every accepted frame, including skipped tautologies and repeated literals.
+example {v c s r f l initial words budget quiet fuel out}
+    (admit : CNFEmission.sat_allocation_fits v c s r f = some true)
+    (made : sat_layout v c s r f = some l) (fits : l.total.toNat ≤ initial.size)
+    (loadedFrame : sat_load_formula_pass l initial words budget quiet fuel = some (true,out)) :
+    SignedLookup.Coherent l out := (loaded admit made fits loadedFrame).world.signed
+
+example : ([0,1,2,3].map (SignedLookup.read arena (memory 2))) = [1,2,0,0] ∧
+    ([0,1,2,3].map (SignedLookup.read arena (result 2))) = [1,2,1,2] ∧
+    ([0,1,2,3].map (SignedLookup.read arena (result 3))) = [1,2,1,2] := by decide +kernel
+
 example : LoaderState arena (memory 2) := loaded admitted made room loadHit
 
 example : World arena (result 2) ∧ Queue.Extends arena (memory 2) (result 2) ∧

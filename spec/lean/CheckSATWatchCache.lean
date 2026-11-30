@@ -1,5 +1,8 @@
+import Oak.SATSignedFixture
 import Oak.SATWatchCache
 import Lean
+
+set_option maxRecDepth 2048
 
 open Oak Oak.SATPropagation Oak.SATPropagation.WatchVisit Oak.SATPropagation.WatchVisit.Semantics
 open Oak.SATPropagation.WatchSearch.Relocation Oak.SATPropagation.WatchCache
@@ -10,17 +13,17 @@ private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 3, clause_cap := 3, store_cap := 6, level_at := 4, reason_at := 8, trail_at := 12,
     starts_at := 16, lengths_at := 19, store_at := 22, watch_head_at := 28, watch_next_at := 36,
-    watch_block_at := 42, learnt_at := 48, remap_at := 48, state_at := 51 }
+    watch_block_at := 42, learnt_at := 48, literal_state_at := 48, remap_at := 54, state_at := 57 }
 
 /-- The first clause [0,2,4] has an intentionally incorrect sibling cache
 (3). A disjoint binary clause has both caches correct, and the unit clause
 has no installed watches. The only pending literal is 1. -/
 private def input : Array UInt32 :=
-  #[2,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0,
+  SignedLookup.reserve l (#[2,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0,
     0,3,5, 3,2,1, 0,2,4,2,5,0,
     0,SAT_NONE,1,SAT_NONE,SAT_NONE,3,SAT_NONE,SAT_NONE,
     SAT_NONE,2,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
-    2,3,5,2,77,88, 2,2,2, 3,0,0,1,0,0]
+    2,3,5,2,77,88, 2,2,2, 3,0,0,1,0,0])
 
 private def s := Queue.initial l input
 private def w : Watch := ⟨0,0,SAT_NONE,2,0,0,3,2⟩
@@ -31,7 +34,7 @@ private theorem reached : FirstWatchMiss.Reached l s false [] 0 w := by
   · refine ⟨[],?_⟩
     simp only [List.nil_append, Represents, Chain, Pointer.valid, Pointer.read, Pointer.addr]; decide +kernel
   · constructor <;> first | decide +kernel | (intro; unfold Fits; decide +kernel) | (unfold Fits; decide +kernel)
-  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  · refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_, SignedLookup.of_checks (by decide +kernel)⟩
     intro i hi
     have bound : i.toNat < 3 := UInt32.lt_iff_toNat_lt.mp hi
     have split : i.toNat = 0 ∨ i.toNat = 1 ∨ i.toNat = 2 := by omega
@@ -56,7 +59,7 @@ private theorem db : ActiveDB.RepresentedDB l input := by
 
 private def moved := (((((input.setIfInBounds 24 0).setIfInBounds 22 4).setIfInBounds 43 4).setIfInBounds
   28 SAT_NONE).setIfInBounds 36 SAT_NONE).setIfInBounds 32 0
-private def after := moved.setIfInBounds 48 2
+private def after := moved.setIfInBounds 54 2
 private theorem scan : sat_propagate.loop3 l input 0 SAT_NONE 0 SAT_NONE false 0 0 3 1 2 2 =
     some (moved,true,0,2) := by decide +kernel
 
@@ -91,12 +94,12 @@ example : Exact l after := by
 private def bad := input.setIfInBounds 44 0
 private def badMoved := moved.setIfInBounds 44 0
 example : sat_propagate.loop3 l bad 0 SAT_NONE 0 SAT_NONE false 0 0 3 1 2 2 =
-    some (badMoved,true,0,2) ∧ cached l (badMoved.setIfInBounds 48 2) 2 ≠
-      opposite l (badMoved.setIfInBounds 48 2) 2 := by decide +kernel
+    some (badMoved,true,0,2) ∧ cached l (badMoved.setIfInBounds 54 2) 2 ≠
+      opposite l (badMoved.setIfInBounds 54 2) 2 := by decide +kernel
 
 -- Enqueue touches an assignment, a trail entry, and its state; the wrong
 -- sibling cache in the input stays wrong and the other pair stays exact.
-private def enqueued := (((input.setIfInBounds 2 1).setIfInBounds 10 1).setIfInBounds 13 4).setIfInBounds 54 2
+private def enqueued := SignedLookup.fixture l ((((input.setIfInBounds 2 1).setIfInBounds 10 1).setIfInBounds 13 4).setIfInBounds 60 2)
 private theorem enq : sat_enqueue l input 4 1 2 = some ((),enqueued) := by decide +kernel
 private theorem room : SATEnqueue.Ready l input 4 := by constructor <;> decide +kernel
 example : cached l enqueued 2 = opposite l enqueued 2 ∧ cached l enqueued 1 ≠ opposite l enqueued 1 := by
@@ -109,7 +112,7 @@ example : cached l enqueued 2 = opposite l enqueued 2 ∧ cached l enqueued 1 �
 -- Row 0 initially has no installed nodes and both cache words are bad.
 -- Inserting watch 1 links it ahead of the existing node 2 on literal 2.
 private def fresh := (((input.setIfInBounds 28 SAT_NONE).setIfInBounds 30 2).setIfInBounds 42 99).setIfInBounds 43 99
-private def first := (((fresh.setIfInBounds 48 2).setIfInBounds 36 SAT_NONE).setIfInBounds 28 0).setIfInBounds 42 2
+private def first := (((fresh.setIfInBounds 54 2).setIfInBounds 36 SAT_NONE).setIfInBounds 28 0).setIfInBounds 42 2
 private def both := ((first.setIfInBounds 37 2).setIfInBounds 30 1).setIfInBounds 43 0
 private theorem firstRun : sat_watch l fresh 0 0 1 = some ((),first) := by decide +kernel
 private theorem secondRun : sat_watch l first 0 1 1 = some ((),both) := by decide +kernel
@@ -121,9 +124,8 @@ example : cached l fresh 0 ≠ opposite l fresh 0 ∧ cached l fresh 1 ≠ oppos
 
 -- Apply the abstract two-installation result directly to the two runs.
 example : Exact l both := by
-  have roomLayout (m : Array UInt32) (same : m.size = input.size) : ActiveDB.Layout l m := by
-    obtain ⟨⟨⟨s,h,n,b,space⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
-    exact ⟨⟨⟨s,h,n,b,same ▸ space⟩,st,len,sc,⟨same ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,same ▸ room⟩
+  have roomLayout (m : Array UInt32) (same : m.size = input.size) : ActiveDB.Layout l m :=
+    layout.of_size same
   have fl := roomLayout fresh (by decide +kernel)
   have il := roomLayout first (by decide +kernel)
   have fd : ActiveDB.RepresentedDB l fresh := by

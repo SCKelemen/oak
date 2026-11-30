@@ -732,6 +732,10 @@ the compiler compiles, up to the extractor and the compiler being correct:
   exceeds 29. `partition_push_depth` establishes that a push can start at
   depth 28 at most. `stack_index_toNat` places all three words inside the
   87-word array and `StackInv.push` preserves the range invariant.
+  `push_hints_spec` proves that each push uses two bits and preserves
+  all older hints. `resume_saved_frame` proves that a pop after finishing
+  an empty range resumes with both saved endpoints, the entire budget word,
+  the two saved hints and the older hint stack.
 - `Oak/Stdlib/PdqsortWindows.lean`, `PdqsortHelpers.lean`,
   `PdqsortSorted.lean`: `sort_span_sorted`, `sort_span_budget_sorted`,
   `sort_u32_span_sorted` and the conjunction `sort_u32_span_correct` — the

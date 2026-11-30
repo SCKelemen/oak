@@ -1,3 +1,4 @@
+import Oak.SATSignedFixture
 import Oak.SATWatchInstallLists
 import Lean
 
@@ -10,22 +11,22 @@ private def l : SatLayout :=
   { (default : SatLayout) with
     vars := 3, clause_cap := 2, store_cap := 4, level_at := 4, reason_at := 8, trail_at := 12,
     starts_at := 16, lengths_at := 18, store_at := 20, watch_head_at := 24, watch_next_at := 32,
-    watch_block_at := 36, learnt_at := 40, remap_at := 40, state_at := 42 }
+    watch_block_at := 36, learnt_at := 40, literal_state_at := 40, remap_at := 46, state_at := 48 }
 
 -- Row 0 watches words 4 and 2. Row 1 watches word 2 at both slots.
 private def initial : Array UInt32 :=
-  #[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,2, 2,2, 4,2,2,2,
+  SignedLookup.reserve l (#[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,2, 2,2, 4,2,2,2,
     SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
-    99,99,99,99, 99,99,99,99, 0,0, 2]
+    99,99,99,99, 99,99,99,99, 0,0, 2])
 
 private theorem layout : ActiveDB.Layout l initial := by
   constructor
   · refine ⟨?_,by decide,by decide,by decide,?_⟩ <;> constructor <;> decide +kernel
   all_goals decide +kernel
 
-private def m₁ := (((initial.setIfInBounds 40 2).setIfInBounds 32 SAT_NONE).setIfInBounds 28 0).setIfInBounds 36 2
+private def m₁ := (((initial.setIfInBounds 46 2).setIfInBounds 32 SAT_NONE).setIfInBounds 28 0).setIfInBounds 36 2
 private def m₂ := ((m₁.setIfInBounds 33 SAT_NONE).setIfInBounds 26 1).setIfInBounds 37 4
-private def m₃ := (((m₂.setIfInBounds 41 2).setIfInBounds 34 1).setIfInBounds 26 2).setIfInBounds 38 2
+private def m₃ := (((m₂.setIfInBounds 47 2).setIfInBounds 34 1).setIfInBounds 26 2).setIfInBounds 38 2
 private def m₄ := ((m₃.setIfInBounds 35 2).setIfInBounds 26 3).setIfInBounds 39 2
 private theorem call₁ : sat_watch l initial 0 0 1 = some ((),m₁) := by decide +kernel
 private theorem call₂ : sat_watch l m₁ 0 1 1 = some ((),m₂) := by decide +kernel

@@ -256,6 +256,7 @@ import Oak.Utf8Exec
 import Oak.Stdlib.FloatExtracted
 import Oak.Stdlib.TensorExtracted
 import Oak.Stdlib.MathExtracted
+import Oak.Stdlib.MathLogReduction
 import Oak.Stdlib.FloatKernelsExtracted
 import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
@@ -439,6 +440,7 @@ import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
 import Oak.SATLoadedReduction
+import Oak.SATSignedElimination
 import Oak.SATRawModels
 import Oak.SATInsertAssignments
 import Oak.SolverLaws

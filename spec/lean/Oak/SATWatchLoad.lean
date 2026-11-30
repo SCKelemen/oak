@@ -1,4 +1,4 @@
-import Oak.SATActivePropagation
+import Oak.SATSignedStorage
 import Oak.SATRecordCopy
 
 /-! Clause admission from the solver's checked Oak source, in word offsets. -/
@@ -6,7 +6,7 @@ namespace Oak.SATPropagation.WatchLoad
 open Oak
 
 inductive Region where
-  | assign | level | reason | seen | trail | starts | lengths | ids | store | heads | links | blockers | scratch | cursors | lock | activity | state
+  | assign | level | reason | seen | trail | starts | lengths | ids | store | heads | links | blockers | scratch | signed | cursors | lock | activity | state
   deriving DecidableEq
 
 def base (l : SatLayout) : Region → UInt32
@@ -14,10 +14,10 @@ def base (l : SatLayout) : Region → UInt32
   | .seen => l.seen_at | .starts => l.starts_at | .lengths => l.lengths_at | .ids => l.ids_at
   | .heads => l.watch_head_at | .links => l.watch_next_at | .blockers => l.watch_block_at
   | .cursors => l.remap_at | .store => l.store_at | .scratch => l.learnt_at | .lock => l.lock_at
-  | .activity => l.cact_at | .state => l.state_at
+  | .signed => l.literal_state_at | .activity => l.cact_at | .state => l.state_at
 def cap (l : SatLayout) : Region → Nat
   | .assign | .reason | .level | .trail | .seen => l.vars.toNat | .scratch => l.vars.toNat+1 | .store => l.store_cap.toNat
-  | .heads => 2*(l.vars.toNat+1) | .links | .blockers => 2*l.clause_cap.toNat
+  | .signed => 2*l.vars.toNat | .heads => 2*(l.vars.toNat+1) | .links | .blockers => 2*l.clause_cap.toNat
   | .state => 40 | _ => l.clause_cap.toNat
 abbrev addr (l : SatLayout) (r : Region) (i : Nat) := (base l r).toNat+i
 abbrev get (l : SatLayout) (a : Array UInt32) (r : Region) (i : Nat) := a.getD (addr l r i) 0
@@ -50,7 +50,8 @@ theorem allocated {vars clauses store record : UInt32} {f : Nat} {l : SatLayout}
       l.watch_head_at.toNat+2*(l.vars.toNat+1) ≤ l.watch_next_at.toNat ∧
       l.watch_next_at.toNat+2*l.clause_cap.toNat ≤ l.watch_block_at.toNat ∧
       l.watch_block_at.toNat+2*l.clause_cap.toNat ≤ l.learnt_at.toNat ∧
-      l.learnt_at.toNat+(l.vars.toNat+1) ≤ l.remap_at.toNat ∧
+      l.learnt_at.toNat+(l.vars.toNat+1) ≤ l.literal_state_at.toNat ∧
+      l.literal_state_at.toNat+2*l.vars.toNat ≤ l.remap_at.toNat ∧
       l.remap_at.toNat+l.clause_cap.toNat ≤ l.lock_at.toNat ∧
       l.lock_at.toNat+l.clause_cap.toNat ≤ l.cact_at.toNat ∧
       l.cact_at.toNat+l.clause_cap.toNat ≤ l.state_at.toNat ∧
@@ -62,7 +63,7 @@ theorem allocated {vars clauses store record : UInt32} {f : Nat} {l : SatLayout}
     simp (disch := omega) only [ST_WORDS, UInt32.toNat_add, UInt32.toNat_mul, UInt32.toNat_ofNat,
       Nat.reducePow, Nat.mod_eq_of_lt]
     omega
-  obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16,h17⟩ := chain
+  obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,signed,h14,h15,h16,h17⟩ := chain
   have limit := l.total.toNat_lt
   constructor
   · intro r; cases r <;> simp only [base,cap] at * <;> constructor <;> omega
@@ -72,6 +73,29 @@ private theorem add (a b : UInt32) (h : a.toNat+b.toNat<2^32) :
     (a+b).toNat = a.toNat+b.toNat := by rw [UInt32.toNat_add, Nat.mod_eq_of_lt h]
 theorem address {l m} (p : Layout l m) (r : Region) {i : UInt32} (hi : i.toNat<cap l r) :
     (base l r+i).toNat = addr l r i.toNat := add _ _ (p.fits r _ hi).2
+
+theorem signed_poles {l : SatLayout} {w : UInt32} (valid : SATEnqueue.varIndex w < l.vars.toNat) :
+    w.toNat < cap l .signed ∧ (w ^^^ 1).toNat < cap l .signed := by
+  have opposite := SignedLookup.oppositeIndex w
+  change (w ^^^ 1).toNat/2 = w.toNat/2 at opposite
+  change w.toNat/2 < l.vars.toNat at valid
+  change w.toNat < 2*l.vars.toNat ∧ (w ^^^ 1).toNat < 2*l.vars.toNat
+  omega
+
+/-- Preserving the variable words and both polarity slots is enough to carry
+coherence through reader scratch, clause publication, and watch installation. -/
+theorem signed_frame {l m out} (p : Layout l m) (h : SignedLookup.Coherent l m)
+    (assign : ∀ i, i < l.vars.toNat → get l out .assign i = get l m .assign i)
+    (signed : ∀ i, i < 2*l.vars.toNat → get l out .signed i = get l m .signed i) :
+    SignedLookup.Coherent l out := by
+  intro w hw
+  have hi : w.toNat < cap l .signed := by
+    change w.toNat/2 < l.vars.toNat at hw; change _ < 2*l.vars.toNat; omega
+  have ad := address p .signed hi
+  change (l.literal_state_at+w).toNat = _ at ad
+  have old := h w hw
+  rw [SignedLookup.read,ad] at old ⊢
+  exact (signed w.toNat hi).trans (old.trans (congrArg (fun a => SignedLookup.encode a w) (assign _ hw).symm))
 
 private theorem set_read (a : Array UInt32) (i q : Nat) (v : UInt32) (room : i<a.size) :
     (a.setIfInBounds i v).getD q 0 = if q=i then v else a.getD q 0 := by
