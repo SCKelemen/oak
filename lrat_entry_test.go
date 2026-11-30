@@ -89,6 +89,11 @@ func lratSourceRegion(t *testing.T, source, begin, end string) string {
 
 func lratEntryBinary(t *testing.T, source string) string {
 	t.Helper()
+	return solverTestBinary(t, source, lratAllocationShim)
+}
+
+func solverTestBinary(t *testing.T, source, shimSource string) string {
+	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler for LRAT entry-point tests")
@@ -99,7 +104,7 @@ func lratEntryBinary(t *testing.T, source string) string {
 	}
 	dir := t.TempDir()
 	cpath, shim, bin := filepath.Join(dir, "entry.c"), filepath.Join(dir, "alloc.c"), filepath.Join(dir, "entry")
-	for path, content := range map[string]string{cpath: generated, shim: lratAllocationShim} {
+	for path, content := range map[string]string{cpath: generated, shim: shimSource} {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
