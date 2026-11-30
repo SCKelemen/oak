@@ -69,7 +69,7 @@ Pattern matching should lower to direct tag/literal tests and branches. Exhausti
 Generic constraints are compile-time predicates. Executable lowering should normally specialize/monomorphize generic code so that:
 
 ```oak
-fn max[T: Ord[T]](a: T, b: T): T
+max[T: Ord[T]]: (a: T, b: T): T
 ```
 
 can become direct operations on the chosen concrete `T` without an implicit interface object.

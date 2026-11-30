@@ -9982,7 +9982,7 @@ rewrites the verifier still checks against the original body:
   type parameters, variadic parameters, extern or asm bodies, and matches
   that bind payloads are left as calls, and an expansion the lowering
   refuses falls back to the body as written. The source-level inliner
-  (`compiler/inline.go`, `90-backend.md` §9) covers scalar leaf helpers for
+  (`compiler/inline.go`, `90-backend.md` §12) covers scalar leaf helpers for
   both backends; this expansion covers the vector helpers its rule
   excludes, on the native lane only.
 - **Liveness (`nativegen/liveness.go`).** A variable is dead after the
@@ -10017,7 +10017,7 @@ kernel that declares some forty vector locals over its expansions. What
 would take the rest: an allocator with liveness across the whole body
 instead of declaration order within it.
 
-### 9.x The region rules refined (2026-09-14)
+### 9.ya The region rules refined (2026-09-14)
 
 The seam checker's derived-base rules — `elementRegion` (what
 `xE = xB + wI·size` addresses under the index guard: one element of a frame

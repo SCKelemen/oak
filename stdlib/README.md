@@ -1776,6 +1776,8 @@ list and one doubly linked list simultaneously; multiple independently named hoo
 of the same family and generic hook adapters are future work.
 
 ```oak
+import(std)
+
 Task: type = struct {
   value: u32
   slist: SListHook
