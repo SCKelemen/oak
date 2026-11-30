@@ -18,7 +18,9 @@
 // proves agreement inductive for any number of participants; Oak decides it
 // on the 288 reachable states of three.
 // expect "consistency" decided quint=holds "holds on all 288 reachable states"
-// expect "agreement" decided quint=holds "holds on all 288 reachable states"
+// expect "agreement" decided quint=holds "step at the bit level"
+// expect "agreement__base" decided quint=holds
+// expect "agreement__step" decided quint=holds "at the bit level"
 // expect "never_all_committed" refuted quint=witness "stages: [2, 2, 2]"
 
 Participant: type = u8 where value < u8(3)
