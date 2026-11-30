@@ -10,7 +10,7 @@ extraction of its scalar file and the Table 3-7 kernel
 `utf8_pkg_<name>`).
 
 What is proved here: the scalar-value predicate and the encoded width are
-exactly their Unicode definitions for every `u32`; the three lookup tables
+exactly their Unicode definitions for every `u32`; the two lookup tables
 hold exactly the lead classes, widths, and second-byte ranges of Unicode
 Table 3-7, for all 256 lead bytes; the kernel's verdict on one representative
 of each kind of row and of each ill-formed class. The ASCII run scan
@@ -100,7 +100,7 @@ theorem scalar_width_bounds (value : UInt32) (fuel : Nat) :
 
 /-! ## The Table 3-7 tables
 
-The three lookup tables are read in the kernel (`decide +kernel`) for all 256
+The two lookup tables are read in the kernel (`decide +kernel`) for all 256
 lead bytes: which bytes can lead a sequence, the width each lead announces,
 and the range its second byte must fall in are exactly the rows of Unicode
 Table 3-7. -/
@@ -132,12 +132,16 @@ theorem lead_ascii : ∀ b : Fin 256,
 theorem lead_width : ∀ b : Fin 256,
     (UTF8_LEAD.getD b.val 0).toNat % 8 = leadWidth b.val := by decide +kernel
 
-/-- For every multi-byte lead, the range selected by the entry's high bits is
-the second-byte range of its Table 3-7 row. -/
-theorem lead_second_range : ∀ b : Fin 256, 2 ≤ leadWidth b.val →
-    ((UTF8_SECOND_LO.getD ((UTF8_LEAD.getD b.val 0).toNat / 16 % 8) 0).toNat,
-     (UTF8_SECOND_HI.getD ((UTF8_LEAD.getD b.val 0).toNat / 16 % 8) 0).toNat) =
-      secondRange b.val := by decide +kernel
+/-- All sixteen bytes with the same high nibble carry the same permissions. -/
+theorem second_class_block : ∀ b : Fin 256,
+    UTF8_SECOND.getD b.val 0 = UTF8_SECOND.getD (16 * (b.val / 16)) 0 := by decide +kernel
+
+/-- For each multibyte lead and each possible high nibble of the second byte,
+the two table entries intersect exactly on the allowed Table 3-7 range. -/
+theorem lead_second_range : ∀ a : Fin 256, 2 ≤ leadWidth a.val → ∀ n : Fin 16,
+    (((UTF8_SECOND.getD (16 * n.val) 0).toUInt32 &&& (UTF8_LEAD.getD a.val 0).toUInt32) == 0) =
+      decide (n.val < (secondRange a.val).1 / 16 ∨ (secondRange a.val).2 / 16 < n.val) := by
+  decide +kernel
 
 /-! ## The kernel on representatives
 
@@ -145,7 +149,7 @@ One accepted sequence from each kind of Table 3-7 row and one rejected input
 from each ill-formed class, through the whole of `utf8_sequence_width`. -/
 
 /-- The kernel does not read its fuel: it has no loop. -/
-theorem sequence_width_fuel (first second third fourth : UInt32) (fuel : Nat) :
+theorem sequence_width_fuel (first : UInt32) (second : UInt8) (third fourth : UInt32) (fuel : Nat) :
     utf8_sequence_width first second third fourth fuel =
       utf8_sequence_width first second third fourth 0 := rfl
 

@@ -9863,6 +9863,11 @@ round-toward-zero bias is a later idiom. A variable divisor keeps its
 `cbz` to the trap and its division; a constant zero divisor keeps the
 test, which traps as the language says.
 
+A scalar integer product with a constant of the form `1 + 2^k` on either
+side can use `add dst, x, x, lsl #k`. Both reads use the same evaluated
+operand. Narrow results retain their usual normalization. The modular
+identity holds for every word width (`Oak.StrengthReduction.mul_one_add_twoPow`).
+
 The verifier is the gate. The Oak-side model already lowers an unsigned
 division or remainder by a constant power of two to `shr` and `and`
 (§8, `Oak.IntegerDivision`), a multiplication by a constant to a linear
@@ -10348,8 +10353,8 @@ before it. Three rewrites today:
   rewrite serves both lanes: the RV64 lowering of the same body carries
   shifts and a mask where it lowered divides
   (`compiler/e2e_native_rv64_rewrites_test.go`), and the AArch64 emitter's
-  own reduction (§9.ac) keeps only what a body rewrite cannot express, the
-  zero test dropped for a nonzero constant divisor.
+  own reduction (§9.ac) selects a shifted add for products by `1 + 2^k`
+  and drops the zero test for a nonzero constant divisor.
 
 The strength reduction is proposed by the candidate search's
 `strength-reduce` transform on both lanes (`nativegen/opt.go`): the

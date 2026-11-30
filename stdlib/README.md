@@ -1595,14 +1595,28 @@ tree height:
   well-formedness, the search order (for the key-ordered insert) and the
   count invariant, and leave the header and the root black.
 
-Not proved for every tree: that the insert fix-up restores the red-black
-coloring (no red hook with a red child, equal black counts on every path),
-so the balance of the tree after an insert, unlike its order and counts,
-is decided for every order of up to five elements and tested beyond;
-`rb_insert_unique` and the hinted `rb_insert_after`; and erase
-(`tree_unlink`, the erase fix-up), which is decided for every order of up
-to five elements and tested beyond. The checkers `tree_validate` and
-`rb_validate` are not related to the Lean predicates.
+`IntrusiveTreeColoring.lean` proves the balance of those inserts for every
+hook array: on a tree with the red-black coloring (a black header and a
+black root, no red hook with a red child, equal black counts on every
+path), `rb_insert_equal`, `rb_link_after` and `rb_link_before` return a
+tree with the red-black coloring; `tree_init` gives such a tree; and a
+tree with the coloring has height at most `2 * log2 (n + 1)` for `n`
+elements. The theorems above are therefore restated with fuel above
+`2 * log2 (n + 1)` (plus one for an insert) in place of the height.
+
+`IntrusiveTreeUnique.lean` proves, on a search tree with the red-black
+coloring: `rb_insert_unique` either inserts the hook between the smaller
+and the greater keys and returns it, keeping the search order and the
+coloring, or returns an element with the same key and leaves the hook
+array unchanged; and `rb_insert_after`, for a finger that is an element or
+`NIL`, inserts the hook after every element whose key is not greater and
+before every element whose key is greater, whether or not the hint fits,
+keeping the search order and the coloring.
+
+Not proved for every tree: erase (`tree_unlink`, the erase fix-up), which
+is decided for every order of up to five elements and tested beyond. The
+checkers `tree_validate` and `rb_validate` are not related to the Lean
+predicates.
 
 ## Intrusive lists and queues
 
@@ -3332,6 +3346,14 @@ all-zero storage whatever the order. At most `2^qbits - 1` entries fit
 (`.Full` beyond that). `quotient_remove` requires that the key was added.
 Lookups walk a cluster with data-dependent branches and are the slowest of
 the family; merge, resize, and the rank-and-select layout are not provided.
+The structural invariant (runs sorted, contiguous and in quotient order,
+metadata bits consistent, count cells exact) is stated over the Lean
+extraction; a lookup is proved exact on every table that satisfies it, and
+a successful `quotient_add` is proved to preserve it and add exactly the
+key's fingerprint, so an added key is found whatever was added before or
+after it. That `quotient_remove` preserves the invariant and removes one
+copy is tested against the canonical layout after every operation, not
+proved.
 
 **Xor.** Static: built once from a view of pairwise-distinct key hashes over
 caller scratch (`xor_scratch_words` words), queried with three reads and no

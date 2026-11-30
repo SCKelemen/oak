@@ -39,14 +39,17 @@ tree and uses `CTree.selectList` and `CTree.rankList` of this file as the
 model of select and rank: the queries (first, last, next, prev, find,
 lower_bound, upper_bound, select and rank for arbitrary weights), the
 rotations, the link steps, `tree_set_weight`, and the insert with its
-fix-up (order, counts and exactly one new element; not the coloring).
+fix-up (order, counts and exactly one new element).
+`IntrusiveTreeColoring.lean` proves that the extracted insert fix-up
+restores the red-black coloring invariant for every tree and applies
+`rb_height_bound` of this file to the trees the extracted inserts build;
+`IntrusiveTreeUnique.lean` proves `rb_insert_unique` and the hinted
+`rb_insert_after`.
 
-Not proved, here or there: that the extracted insert fix-up restores the
-red-black coloring invariant for every tree, so `rb_height_bound` reaches
-the extraction only through the decided instances below; the extracted
-erase (the count invariant, the order and the balance after `tree_unlink`
-and the erase fix-up) and `rb_insert_unique`, beyond those instances; and
-that `tree_validate` and `rb_validate` decide the invariants.
+Not proved, here or there: the extracted erase (the count invariant, the
+order and the balance after `tree_unlink` and the erase fix-up), beyond
+the decided instances below; and that `tree_validate` and `rb_validate`
+decide the invariants.
 -/
 
 namespace Oak.Stdlib.IntrusiveTree

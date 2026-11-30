@@ -6,6 +6,7 @@ import("cmp")
 import("slices")
 import("strings")
 import("testing/property")
+import("testing/laws")
 
 // Compare Unicode scalar values directly. The standard library orders the
 // UTF-8 bytes, so this oracle follows a different path through the data.
@@ -48,16 +49,39 @@ TestStringOrder: (): () {
   check_strings(view(&a), view(&b)[1:66])
 }
 
+string_le: (a: string, b: string): Bool = cmp.is_less_or_equal(strings.order(a, b))
+string_eq: (a: string, b: string): Bool = a == b
+
+check_string_order_law: (a: []u8, b: []u8, c: []u8): () {
+  left: string = str_from_utf8(a)
+  middle: string = str_from_utf8(b)
+  right: string = str_from_utf8(c)
+  laws.law_total_order(left, middle, right, string_le, string_eq, u32(7570))
+}
+
 PropertyStringOrder: (tape: []u8): () {
   choices: [1]TestChoices
+  draw: [*]TestChoices = span(&choices)
   a: [96]u8
   b: [96]u8
-  shared: u32 = property.utf8(span(&choices), tape, span(&a)[0:48])
+  c: [96]u8
+  // Choose lengths first so a short tape can still describe a proper prefix.
+  prefix_cap: u32 = test_range(draw, tape, u32(0), u32(48))
+  a_cap: u32 = test_range(draw, tape, u32(0), u32(48))
+  b_cap: u32 = test_range(draw, tape, u32(0), u32(48))
+  c_cap: u32 = test_range(draw, tape, u32(0), u32(48))
+  shared: u32 = property.utf8(draw, tape, span(&a)[0:prefix_cap])
   _ = slices.copy_into(span(&b)[0:shared], view(&a)[0:shared])
-  x: u32 = property.utf8(span(&choices), tape, span(&a)[shared:96])
-  y: u32 = property.utf8(span(&choices), tape, span(&b)[shared:96])
-  check_strings(view(&a)[0:shared+x], view(&b)[0:shared+y])
+  _ = slices.copy_into(span(&c)[0:shared], view(&a)[0:shared])
+  x: u32 = shared + property.utf8(draw, tape, span(&a)[shared:shared+a_cap])
+  y: u32 = shared + property.utf8(draw, tape, span(&b)[shared:shared+b_cap])
+  z: u32 = shared + property.utf8(draw, tape, span(&c)[shared:shared+c_cap])
+  check_strings(view(&a)[0:x], view(&b)[0:y])
+  check_string_order_law(view(&a)[0:x], view(&b)[0:y], view(&c)[0:z])
 }
+
+byte_le: (a: []u8, b: []u8): Bool = cmp.is_less_or_equal(bytes.order(a, b))
+byte_eq: (a: []u8, b: []u8): Bool = slices.equal(a, b)
 
 FuzzStringOrder: (tape: []u8): () {
   choices: [1]TestChoices
@@ -66,6 +90,8 @@ FuzzStringOrder: (tape: []u8): () {
   b: []u8 = tape[cut:len(tape)]
   test_check(bytes.order(a, b) == slices.order(a, b), u32(7567))
   is_valid_utf8(a) && is_valid_utf8(b) ? { check_strings(a, b) }
+  split: u32 = test_range(span(&choices), tape, u32(0), len(b))
+  laws.law_total_order_views(a, b[0:split], b[split:len(b)], byte_le, byte_eq, u32(7571))
 
   // Force a shared prefix and vary its length so fuzzing reaches both words.
   left: [16]u8

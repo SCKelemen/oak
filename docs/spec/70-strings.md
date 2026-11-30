@@ -294,8 +294,20 @@ proper prefix sorts first, embedded NUL is an ordinary byte, and strings
 compare equal exactly when their bytes agree. Case and normalization form
 are significant. The operation borrows the existing storage and uses its
 UTF-8 guarantee without another validation pass. `typed_order_agrees`
-connects it to `bytes.order`, and `typed_order_checked` proves agreement
-with the sign returned by `text_compare` on valid input.
+connects it to `bytes.order`. For every representable pair and fuel greater
+than the shorter byte length, `typed_order_spec` proves that the result is
+the lexicographic order of the byte arrays. `typed_order_checked` proves
+agreement with the sign returned by `text_compare` on valid input.
+
+`PropertyStringOrder` in `examples/text/string_order_test.oak` shows how
+an application can check its own ordering. It passes three generated
+keys, a less-than-or-equal predicate, and an equality predicate to
+`laws.law_total_order` from `testing/laws`. The runner checks totality,
+antisymmetry, and transitivity and shrinks failing inputs.
+
+```sh
+oak test --run '^PropertyStringOrder$' --seed 42 --runs 1000 examples/text
+```
 
 For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
 UTF-16 unit count and the byte-size overflow boundary. When the valid scalar

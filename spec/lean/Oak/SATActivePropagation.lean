@@ -59,7 +59,7 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
   exact ⟨⟨⟨store,heads,links,blocks,by omega⟩,starts,lengths,scratch,⟨by omega,by omega⟩⟩,
     assign,ts,tl,state,by omega⟩
 
-private theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
+theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
   obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
   exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room⟩
 
@@ -126,14 +126,15 @@ private theorem models_iff {l m out} (h : Headers l m out) (a : RupCheck.Assignm
 
 /-- A returned production move and the ensuing cursor write leave every other
 active clause byte-for-byte unchanged and preserve all satisfying completions. -/
-theorem replacement {l s circ ns node w fuel out left cursor}
+theorem replacement_with_frame {l s circ ns node w fuel out left cursor}
     (atNode : Reached l s circ ns node w) (layout : Layout l s.mem) (db : RepresentedDB l s.mem)
     (live : w.clause.toNat < count l s.mem)
     (ran : sat_propagate.loop3 l s.mem (Queue.literal l s ^^^ 1) (ns.getLastD SAT_NONE) node w.next false
       w.slot w.start w.width (w.width-2) w.cursor fuel = some (out,true,left,cursor)) :
     let after := out.setIfInBounds (l.remap_at + w.clause).toNat cursor
-    Headers l s.mem after ∧ (∀ c, c.toNat < count l s.mem → c ≠ w.clause → clauseAt l after c = clauseAt l s.mem c) ∧
-      (∀ a, Models l after a ↔ Models l s.mem a) ∧ (∀ a, Completes l after a ↔ Completes l s.mem a) := by
+    (Headers l s.mem after ∧ (∀ c, c.toNat < count l s.mem → c ≠ w.clause → clauseAt l after c = clauseAt l s.mem c) ∧
+      (∀ a, Models l after a ↔ Models l s.mem a) ∧ (∀ a, Completes l after a ↔ Completes l s.mem a)) ∧
+      ∀ q, q < l.store_at.toNat ∨ l.state_at.toNat ≤ q → after.getD q 0 = s.mem.getD q 0 := by
   intro after
   obtain ⟨⟨slot,t,first,arena,_,_,_,_⟩,sameClause,_⟩ := WatchReplacement.replacement atNode layout.toLayout ran
   have member := List.mem_of_find?_eq_some first
@@ -189,11 +190,26 @@ theorem replacement {l s circ ns node w fuel out left cursor}
     by_cases same : c = w.clause
     · subst c; exact sameClause a
     · rw [other c hc same]
-  refine ⟨h,other,models,fun a => and_congr ?_ (models a)⟩
-  unfold Extends
-  apply forall_congr'; intro v
-  apply forall_congr'; intro hv
-  rw [show value l after v = value l s.mem v from low _ (by have := layout.assignments; omega)]
+  refine ⟨⟨h,other,models,fun a => and_congr ?_ (models a)⟩,?_⟩
+  · unfold Extends
+    apply forall_congr'; intro v
+    apply forall_congr'; intro hv
+    rw [show value l after v = value l s.mem v from low _ (by have := layout.assignments; omega)]
+  · intro q away
+    rcases away with below | above
+    · exact low q below
+    · rw [framed _ (by omega),arena,after_blockers layout.regions ok (by omega)]
+
+/-- Clause decoding and the satisfying completions after the cursor write. -/
+theorem replacement {l s circ ns node w fuel out left cursor}
+    (atNode : Reached l s circ ns node w) (layout : Layout l s.mem) (db : RepresentedDB l s.mem)
+    (live : w.clause.toNat < count l s.mem)
+    (ran : sat_propagate.loop3 l s.mem (Queue.literal l s ^^^ 1) (ns.getLastD SAT_NONE) node w.next false
+      w.slot w.start w.width (w.width-2) w.cursor fuel = some (out,true,left,cursor)) :
+    let after := out.setIfInBounds (l.remap_at + w.clause).toNat cursor
+    Headers l s.mem after ∧ (∀ c, c.toNat < count l s.mem → c ≠ w.clause → clauseAt l after c = clauseAt l s.mem c) ∧
+      (∀ a, Models l after a ↔ Models l s.mem a) ∧ (∀ a, Completes l after a ↔ Completes l s.mem a) :=
+  (replacement_with_frame atNode layout db live ran).1
 
 /-- A real enqueue's five writes do not overlap any active clause header or
 literal. Descriptors and literals, including the reason, decode identically. -/
