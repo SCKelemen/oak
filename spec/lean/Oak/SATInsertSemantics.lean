@@ -47,7 +47,8 @@ theorem Inserted.completes {l m out n c} (h : Inserted l m out n c) (a : RupChec
   simp only [ActiveDB.Completes,ext,h.models,and_assoc]
 
 /-- The physical scratch used by the following unit action is exactly the
-singleton in the indexed output clause; the reason is the returned row ID. -/
+singleton in the indexed output clause. The returned physical row index
+identifies its enqueue reason. -/
 theorem Inserted.unitClause {l m out n c} (h : Inserted l m out n c) (unit : n=1) :
     clauseAt l out c = [SATModel.literal (get l out .scratch 0)] := by
   subst n; rw [h.newClause,h.scratch 0 (by decide)]; rfl
