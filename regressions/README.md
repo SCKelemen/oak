@@ -203,6 +203,7 @@ in the same shape, so the corpus does not repeat them.
 | --- | --- |
 | borrowing-ownership F1 | `compiler/returned_match_borrow_test.go`, `TestReturnedMatchBorrowOrigins` |
 | borrowing-ownership F2 | `compiler/region_result_origins_test.go`, `TestSingleRegionResultOrigins` |
+| cli-dx F6, a signal to `oak build`, `oak run`, `oak prove` or `oak test` while a program it started runs, which no lane here can send | `child_signals_cli_test.go`, `TestRunForwardsSignalsAndCleansUp`, `TestBuildEndsTheCompilerOnASignal`, `TestProveEndsTheSolverOnASignal`; `test_signals_cli_test.go`, `TestTestEndsItsProgramsOnASignal` |
 | compiler-pipeline F1, two generic functions whose instance names collide | `compiler/generic_identity_test.go`, `TestGenericFunctionSpecializationIdentity` |
 | compiler-pipeline F4 and c-backend F11, the names the three cases here do not hold: every C keyword, every identifier of the generated C and every helper name, as a local, a top-level binding, a binder, a parameter, a function, a field, a type, a variant and a generic function | `codegen/reserved_names_e2e_test.go`, `TestReservedNamesBuildAndRun`; `compiler/e2e_c_identifiers_test.go`, `TestE2ENamesOfTheGeneratedC` |
 | redteam-memory-safety MS-13, a generic function at a refinement type | `compiler/generic_identity_test.go`, `TestGenericScalarRefinementIdentity` |

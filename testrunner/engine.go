@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // SplitMix64's transition is fixed by engineVersion, independent of Go's
@@ -297,7 +299,12 @@ func saveArtifact(pkg Package, test Test, a Artifact) (string, error) {
 		return "", err
 	}
 	temp := f.Name()
-	defer os.Remove(temp)
+	// The temporary file is scratch, and goes with the command however
+	// the command ends (internal/childproc). The artifact it is renamed to
+	// is not: it is written beside the sources on purpose, to be replayed
+	// and kept, and a command that a signal ends leaves every artifact it
+	// had recorded.
+	defer childproc.Scratch(temp)()
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return "", err

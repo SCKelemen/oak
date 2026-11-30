@@ -7,13 +7,13 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/modelcheck"
 	"io"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -422,13 +422,21 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	}
 	// The test program of the package whose tests are running. Its build
 	// directory and its resident workers are released when the tests are
-	// done, and by this deferred call when a panic ends them early (an
-	// internal error, docs/spec/15-diagnostics.md §13.1).
+	// done, and by these deferred calls when a panic ends them early (an
+	// internal error, docs/spec/15-diagnostics.md §13.1) or a signal does
+	// (docs/spec/115-tooling.md section 1, "Signals"). They are two calls
+	// because the first does not return once the command is ending: the
+	// workers are then ended by internal/childproc, which ends this
+	// goroutine where it asks for one to be killed.
 	var running *nativeProgram
 	defer func() {
 		if running != nil {
+			running.remove()
+		}
+	}()
+	defer func() {
+		if running != nil {
 			running.close()
-			_ = os.RemoveAll(running.dir)
 		}
 	}()
 	for _, pkg := range packages {
@@ -493,7 +501,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 					emit(Result{Test: test, Package: pkg.Dir, Status: "built", Output: "  built for " + cfg.target.String() + ", not run (" + err.Error() + ")", Seed: cfg.Seed})
 				}
 				native.close()
-				_ = os.RemoveAll(native.dir)
+				native.remove()
 				running = nil
 				continue
 			}
@@ -521,7 +529,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		}
 		ice.Resume(outer)
 		native.close()
-		_ = os.RemoveAll(native.dir)
+		native.remove()
 		running = nil
 	}
 	return code
@@ -839,6 +847,11 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 				}(i)
 			}
 			wg.Wait()
+			// A signal that ends the command ends the goroutines above
+			// where they start or collect a process, and they leave no
+			// result behind: the batch is not one to judge, and the command
+			// ends here too (internal/childproc).
+			childproc.Checkpoint()
 			crash.Rethrow()
 			stop := false
 			for i := range batch {

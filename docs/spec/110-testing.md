@@ -231,7 +231,13 @@ learns how much processor time the killed case had used. A worker that has
 not replied `min(--timeout, 1 s)` after the deadline is killed with its whole
 process group (a worker that was itself not scheduled, or whose case left a
 descendant holding the output pipe). Either way the execution is timed out
-and the pool replaces the worker. `--resident=false` runs one process per case, as Windows
+and the pool replaces the worker. A case does not outlive its worker: the
+group is killed until nothing of it is alive, which one signal does not
+ensure on a system that misses a process being forked at that moment
+(`115-tooling.md` section 1, "Signals"). The workers, and the process of a
+case under `--resident=false`, are programs `oak test` started in the sense
+of that section: they end with the command, whether it returns, is
+signaled or is killed. `--resident=false` runs one process per case, as Windows
 and cross-built harnesses do. Measured on a trivial property: 62 cases a
 second per process, 1,080 a second resident
 (`testrunner.BenchmarkCampaign`, `BenchmarkCampaignPerProcess`). Native stdout/stderr and the control
