@@ -629,6 +629,32 @@ main: (): i32 = 0
 	}
 }
 
+// A body that traps at some input of the exhaustive rung's domain is
+// refuted there (125-verification.md section 3): the interpreter reports
+// the trap as a failed evaluation, and the bit level, which records each
+// trap condition as an obligation, names the trapping input.
+func TestExhaustiveTrapIsRefuted(t *testing.T) {
+	src := `
+shl8: theorem (x: u8, s: u8) { s != u8(8) || (x << s) == u8(0) }
+safe: theorem (x: u8, s: u8) { s >= u8(8) || (x << s) >= u8(0) }
+main: (): i32 = 0
+`
+	results, err := Theorems(check(t, src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Result{}
+	for _, r := range results {
+		got[r.Name] = r
+	}
+	if r := got["shl8"]; r.Status != Refuted || !strings.Contains(r.Detail, "the body traps") || !strings.Contains(r.Detail, "s=8") {
+		t.Errorf("shl8: %s: %s", r.Status, r.Detail)
+	}
+	if r := got["safe"]; r.Status != Decided {
+		t.Errorf("safe: %s: %s", r.Status, r.Detail)
+	}
+}
+
 // Floats at the bit level: a law about a NaN min is not provable (the
 // backend's NaN payload is the platform's), and arithmetic is an
 // uninterpreted operation (asm/floats_ops.go), so a law that needs an
