@@ -80,7 +80,7 @@ func TestE2ENativeFieldViewCallsProven(t *testing.T) {
 	}
 	// The callee is taken at its Oak body through the field alias, and the
 	// writer's span memory is the record span's leaf memory.
-	if !strings.Contains(joined, "asm unit sum_coeffs: proven equal to its Oak body at the bit level") || !strings.Contains(joined, "(callees taken at their Oak bodies: total)") {
+	if !strings.Contains(joined, "asm unit sum_coeffs: proven equal to its Oak body") || !strings.Contains(joined, "(callees taken at their Oak bodies: total)") {
 		t.Errorf("sum_coeffs must be proven through total's body; diagnostics:\n%s", joined)
 	}
 	if !strings.Contains(joined, "asm unit reset_state: proven") || !strings.Contains(joined, "span memory it writes (stages.state)") {

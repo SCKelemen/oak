@@ -115,7 +115,12 @@ func (d *nativeDriver) describe(fn *asm.Function) string {
 
 func (d *nativeDriver) baseReachedCallees() []string {
 	if !d.baseReachedSet {
-		d.baseReached = baseReachedCallees(d.written(), d.functions)
+		written := d.written()
+		if d.shared != nil && written != nil && written.Name != nil && d.functions[written.Name.Value] == written {
+			d.baseReached = d.shared.directCallees[written.Name.Value]
+		} else {
+			d.baseReached = baseReachedCallees(written, d.functions)
+		}
 		d.baseReachedSet = true
 	}
 	return d.baseReached
@@ -228,10 +233,12 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 // (sourceString).
 func (d *nativeDriver) verdictKey(compilerDigest string, fn *asm.Function) string {
 	var fnStrings map[string]string
+	var calleeDigests map[string]string
 	if d.shared != nil {
 		fnStrings = d.shared.fnStrings
+		calleeDigests = d.shared.calleeDigests
 	}
-	return verdictCacheKeyWith(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, fn, d.written(), d.functions, d.declarations)
+	return verdictCacheKeyWithDigests(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, calleeDigests, fn, d.written(), d.functions, d.declarations)
 }
 
 // verify holds a lowered body to the function as written. A realized
