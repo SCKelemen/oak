@@ -65,6 +65,12 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-signed-division", "wider_signed_divisor", 0, "checked scalar proof"},
 		{"scalar-signed-division", "divide_before_widen", 1, "x=-128"},
 		{"scalar-signed-division", "minimum_divisor", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "small_quotient", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "bounded_remainder", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "thirds", 0, "checked scalar proof"},
+		{"unsigned-byte-division", "strict_thirds", 1, "x=255"},
+		{"unsigned-byte-division", "quotient_trap", 1, "d=0 (division by zero)"},
+		{"unsigned-byte-division", "remainder_trap", 1, "d=255 (modulo by zero)"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,6 +110,15 @@ func TestSelfSolverSignedDivision(t *testing.T) {
 	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", "prove/testdata/scalar-signed-division.oak")
 	if code != 1 || !strings.Contains(out, "4 decided, 3 refuted") || !strings.Contains(out, "Go ladder agrees on 7 of 7") ||
 		!strings.Contains(out, "negative_remainder: counterexample x=-7") || !strings.Contains(out, "divide_before_widen: counterexample x=-128") {
+		t.Fatal(code, out)
+	}
+}
+
+func TestSelfSolverUnsignedByteDivision(t *testing.T) {
+	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", "prove/testdata/unsigned-byte-division.oak")
+	if code != 1 || !strings.Contains(out, "3 decided, 3 refuted") || !strings.Contains(out, "Go ladder agrees on 6 of 6") ||
+		!strings.Contains(out, "strict_thirds: counterexample x=255") || !strings.Contains(out, "quotient_trap: the body traps at d=0") ||
+		!strings.Contains(out, "remainder_trap: the body traps at d=255") {
 		t.Fatal(code, out)
 	}
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-const currentEvidenceVersion = 9
+const currentEvidenceVersion = 10
 
 // Evidence is bound to one theorem in a self-contained checked source file.
 // Verdicts are computed by ReplayEvidence. The producer supplies no status.
@@ -83,7 +83,7 @@ func scalarProofFormulas(model *compiler.SemanticModel, property string, version
 	if reason != "" {
 		return nil, fmt.Errorf("%s", reason)
 	}
-	equivalence, err := ScalarTranslationFor(model, property, produced)
+	equivalence, err := scalarTranslationForVersion(model, property, produced, version)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,15 @@ func scalarProofFormulas(model *compiler.SemanticModel, property string, version
 // ScalarTranslationFor rebuilds the source semantics without the ordinary
 // theorem lowerer and ties them to this exact exporter's claim and traps.
 func ScalarTranslationFor(model *compiler.SemanticModel, property string, produced asm.CNF) (asm.CNF, error) {
+	return scalarTranslationForVersion(model, property, produced, currentEvidenceVersion)
+}
+
+func scalarTranslationForVersion(model *compiler.SemanticModel, property string, produced asm.CNF, version int) (asm.CNF, error) {
 	fns, err := proofFunctions(model.Tree.Root)
 	if err != nil {
 		return asm.CNF{}, err
 	}
-	return asm.CheckedScalarTranslation(fns[property], model.TypeChecker, produced)
+	return asm.CheckedScalarTranslationForVersion(fns[property], model.TypeChecker, produced, version)
 }
 
 // Rebuild the complete final conjunction without invoking candidate search or

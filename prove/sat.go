@@ -35,7 +35,7 @@ func cnfForVersion(model *compiler.SemanticModel, name string, version int) (asm
 	if err != nil || reason != "" {
 		return asm.CNF{}, reason, err
 	}
-	decls.LegacySignedDivision = version < 9
+	decls.EvidenceVersion = version
 	cnf, reason, ok := asm.ExportCNF(stated, callees, guards, decls)
 	if !ok {
 		return asm.CNF{}, reason, nil

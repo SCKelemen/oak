@@ -59,7 +59,7 @@ func ScalarInductionCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, 
 	if version < 3 {
 		return UnsignedScalarSourceCNF(fn, tc)
 	}
-	return (scalarReader{tc: tc, literalDivisorsOnly: version < 8, unsignedDivisionOnly: version < 9}).sourceCNF(fn)
+	return (scalarReader{tc: tc, evidenceVersion: version}).sourceCNF(fn)
 }
 
 func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
@@ -77,7 +77,13 @@ func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
 // CheckedScalarTranslation exports the equivalence obligation directly from
 // checked source and production roots. Only that obligation needs clauses.
 func CheckedScalarTranslation(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, produced CNF) (CNF, error) {
-	source, err := (scalarReader{tc: tc}).read(fn)
+	return CheckedScalarTranslationForVersion(fn, tc, produced, 0)
+}
+
+// CheckedScalarTranslationForVersion reconstructs the division rules used
+// when the scalar certificate was issued.
+func CheckedScalarTranslationForVersion(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, produced CNF, version int) (CNF, error) {
+	source, err := (scalarReader{tc: tc, evidenceVersion: version}).read(fn)
 	if err != nil {
 		return CNF{}, err
 	}
@@ -127,14 +133,13 @@ func scalarWiden(x *term, width int) *term {
 }
 
 type scalarReader struct {
-	legacyUnsigned       bool
-	literalDivisorsOnly  bool
-	unsignedDivisionOnly bool
-	tc                   *typechecker.TypeChecker
-	locals               map[string]*term
-	widths               map[string]int
-	path                 *term    // nil at unconditional entry
-	traps                *[]*term // shared across lexical scopes and both arms
+	legacyUnsigned  bool
+	evidenceVersion int // zero selects the current source fragment
+	tc              *typechecker.TypeChecker
+	locals          map[string]*term
+	widths          map[string]int
+	path            *term    // nil at unconditional entry
+	traps           *[]*term // shared across lexical scopes and both arms
 }
 
 // Blast with no declared inputs and room only for the terminal node.
@@ -144,7 +149,7 @@ func (s scalarReader) divisor(t *term) (uint64, bool) {
 	if t.kind == termConst {
 		return t.value, true
 	}
-	if s.literalDivisorsOnly || t.kind == termParam {
+	if !evidenceAtLeast(s.evidenceVersion, 8) || t.kind == termParam {
 		return 0, false
 	}
 	bl := &blaster{bdd: newBDD(1)}
@@ -473,19 +478,25 @@ func (s scalarReader) division(e *ast.InfixExpression, w int, a, b *term) (*term
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
 	}
 	signed := signedScalar(s.typeName(e))
-	if signed && !s.unsignedDivisionOnly {
+	if signed && evidenceAtLeast(s.evidenceVersion, 9) {
 		b = s.extend(b, e.Right, w)
 	}
 	divisor, fixed := s.divisor(b)
-	if !fixed {
-		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	if !fixed || (!signed && divisor != 0 && bits.OnesCount64(divisor) != 1) {
+		if signed || w != 8 || !evidenceAtLeast(s.evidenceVersion, 10) {
+			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+		}
+		if !fixed {
+			s.trapIf(&term{kind: termCmp, op: "eq", width: 1, left: b, right: constTerm(0, 8)})
+		}
+		return scalarByteDivision(a, b, e.Operator == "%"), nil
 	}
 	if divisor == 0 {
 		// The value is unobservable on the path that reaches this trap.
 		s.trapIf(constTerm(1, 1))
 		return constTerm(0, w), nil
 	}
-	if signed && s.unsignedDivisionOnly {
+	if signed && !evidenceAtLeast(s.evidenceVersion, 9) {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
 	}
 	var negateResult *term
@@ -517,6 +528,28 @@ func (s scalarReader) division(e *ast.InfixExpression, w int, a, b *term) (*term
 		result = scalarNegateIf(result, negateResult)
 	}
 	return result, nil
+}
+
+// Test each shifted divisor against the remaining dividend. Comparing
+// d <= r >> k before subtracting ensures that d << k fits in the byte.
+func scalarByteDivision(x, d *term, remainder bool) *term {
+	r, q := x, constTerm(0, 8)
+	for k := 7; k >= 0; k-- {
+		count := constTerm(uint64(k), 8)
+		high := &term{kind: termBinary, op: "shr", width: 8, left: r, right: count}
+		fits := &term{kind: termCmp, op: "ls", width: 1, left: d, right: high}
+		multiple := &term{kind: termBinary, op: "shl", width: 8, left: d, right: count}
+		left := &term{kind: termBinary, op: "sub", width: 8, left: r, right: multiple}
+		r = &term{kind: termIte, width: 8, cond: fits, left: left, right: r}
+		if !remainder {
+			bit := &term{kind: termIte, width: 8, cond: fits, left: constTerm(1<<k, 8), right: constTerm(0, 8)}
+			q = &term{kind: termBinary, op: "or", width: 8, left: q, right: bit}
+		}
+	}
+	if remainder {
+		return r
+	}
+	return q
 }
 
 func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {

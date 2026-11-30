@@ -1807,6 +1807,27 @@ t_signed_pow2_division: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, cw: u32, magni
   }
 }
 
+// Read the dividend from the high bit down, subtracting d whenever it
+// fits the current prefix. That decision supplies one quotient bit.
+t_unsigned_byte_division: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, d: u32, remainder: Bool): u32 {
+  zero: u32 = t_const(lw, w, b, u32(0), u32(8))
+  one: u32 = t_const(lw, w, b, u32(1), u32(8))
+  q: u32 = zero
+  r: u32 = zero
+  k: u32 = 8
+  while k > u32(0) {
+    k = k - u32(1)
+    bit: u32 = t_binary(lw, w, b, BOP_AND, t_binary(lw, w, b, BOP_SHR, x, t_const(lw, w, b, k, u32(8))), one)
+    prefix: u32 = t_binary(lw, w, b, BOP_OR, t_binary(lw, w, b, BOP_SHL, r, one), bit)
+    take: u32 = t_cmp(lw, w, b, CC_HS, prefix, d)
+    r = t_ite(lw, w, b, take, t_binary(lw, w, b, BOP_SUB, prefix, d), prefix)
+    !remainder ? {
+      q = t_binary(lw, w, b, BOP_OR, q, t_ite(lw, w, b, take, t_const(lw, w, b, u32(1) << k, u32(8)), zero))
+    } | { }
+  }
+  remainder ? { r } | { q }
+}
+
 step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
   op: u32 = node_a(sx, node)
   shape_l: u32 = (is_comparison(op) || is_boolean_op(op)) ? { u32(0) } | { float_shape(sx, node_b(sx, node)) }
@@ -1843,11 +1864,10 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
     }
   } | {
   (op == IOP_DIV || op == IOP_MOD) ? {
-    // Power-of-two magnitudes use exact shifts. Otherwise the quotient
-    // is the uninterpreted udiv/sdiv of the operands at their contract
-    // width, the remainder a - (a / b) * b, and a zero divisor a trap
-    // obligation. Word 4 holds the divisor, word 5 the operands' width,
-    // word 6 the signedness.
+    // Power-of-two magnitudes use shifts. Other nonzero u8 divisors
+    // use restoring division. The general fallback uses an opaque
+    // quotient and the remainder a - (a / b) * b. A zero divisor traps.
+    // Words 4, 5 and 6 hold the divisor, operand width and signedness.
     phase == u32(0) ? {
       contract: Contract = contract_of(lw, w, sx, node)
       contract.ok ? {
@@ -1877,8 +1897,13 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
         }
       } | {
         add_trap(lw, w, b, t_cmp(lw, w, b, CC_EQ, divisor, t_const(lw, w, b, u32(0), cw)))
-        quotient: u32 = t_float(lw, w, b, signed ? { FOP_SDIV } | { FOP_UDIV }, cw, ret, divisor, NONE)
-        set_state(lw, w, LS_RET, t_extend(lw, w, b, op == IOP_MOD ? { t_binary(lw, w, b, BOP_SUB, ret, t_binary(lw, w, b, BOP_MUL, quotient, divisor)) } | { quotient }, cw, width, signed))
+        (!signed && cw == u32(8) && (!is_const(lw, w, b, divisor) || v2 != u64(0))) ? {
+          value: u32 = t_unsigned_byte_division(lw, w, b, ret, divisor, op == IOP_MOD)
+          set_state(lw, w, LS_RET, t_adapt(lw, w, b, value, width))
+        } | {
+          quotient: u32 = t_float(lw, w, b, signed ? { FOP_SDIV } | { FOP_UDIV }, cw, ret, divisor, NONE)
+          set_state(lw, w, LS_RET, t_extend(lw, w, b, op == IOP_MOD ? { t_binary(lw, w, b, BOP_SUB, ret, t_binary(lw, w, b, BOP_MUL, quotient, divisor)) } | { quotient }, cw, width, signed))
+        }
       }
       pop_frame_l(lw, w)
     } }

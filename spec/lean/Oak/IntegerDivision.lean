@@ -65,12 +65,34 @@ theorem signedPowerOfTwo {w k : Nat} (a b : BitVec w) (hk : k < w)
     simp [ha, hb, BitVec.sdiv_eq, BitVec.srem_eq] at hd ⊢ <;>
     simpa only [hd] using unsignedPowerOfTwo (a := _) hk
 
+/-- The source checker tests each shifted divisor against the remaining dividend. -/
+def checkedByteDiv (x d : BitVec 8) : BitVec 8 × BitVec 8 :=
+  [7, 6, 5, 4, 3, 2, 1, 0].foldl (fun (q, r) (k : Nat) =>
+    let fits := d ≤ r >>> k
+    (q ||| (if fits then (1 : BitVec 8) <<< k else 0),
+     if fits then r - (d <<< k) else r)) (0, x)
+
+/-- The theorem lowerers bring down the next dividend bit and subtract d
+when the resulting partial remainder is large enough. -/
+def loweredByteDiv (x d : BitVec 8) : BitVec 8 × BitVec 8 :=
+  [7, 6, 5, 4, 3, 2, 1, 0].foldl (fun (q, r) (k : Nat) =>
+    let prefixBits := (r <<< 1) ||| ((x >>> k) &&& 1)
+    let fits := d ≤ prefixBits
+    (q ||| (if fits then (1 : BitVec 8) <<< k else 0),
+     if fits then prefixBits - d else prefixBits)) (0, 0)
+
+/-- Oak traps before observing either output when the divisor is zero. -/
+theorem unsignedByteDiv (x d : BitVec 8) (hd : d ≠ 0) :
+    checkedByteDiv x d = (x / d, x % d) ∧ loweredByteDiv x d = (x / d, x % d) := by
+  simp only [checkedByteDiv, loweredByteDiv, List.foldl_cons, List.foldl_nil, Prod.mk.injEq]
+  bv_decide (config := { timeout := 120 })
+
 /-- The signed remainder (RISC-V `rem`, the sign of the dividend) is the
     dividend less the truncated quotient times the divisor: decided at
     the byte width, where the bit-level decision is immediate; the
     identity is width-independent, as the definitions of `srem` and
     `sdiv` through the magnitudes show. -/
 theorem srem_eq_sub_sdiv_mul_8 (a b : BitVec 8) : a.srem b = a - a.sdiv b * b := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 end Oak.IntegerDivision

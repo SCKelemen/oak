@@ -215,6 +215,9 @@ type Declarations struct {
 	// LegacySignedDivision reproduces the opaque signed quotient used by
 	// protocol and scalar evidence through version 8.
 	LegacySignedDivision bool
+	// EvidenceVersion selects historical theorem lowering for certificate
+	// replay. The zero value uses the current rules.
+	EvidenceVersion int
 	// CheckedTypes supplies the result of checking each exact source expression.
 	// Rewritten expressions and raw assembler fixtures may have no entry.
 	CheckedTypes *typechecker.TypeEnvironment
@@ -317,6 +320,28 @@ func decideTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 // short array cheaply, and the last bounds the unrolling's terms.
 var theoremUnwindings = []int{4, 16, 64}
 
+func evidenceAtLeast(version, first int) bool { return version == 0 || version >= first }
+
+// Bring down one dividend bit at a time. Before each subtraction, the
+// partial remainder is bounded by the dividend prefix read so far.
+func unsignedByteDivision(x, d *term, remainder bool) *term {
+	zero, one := constTerm(0, 8), constTerm(1, 8)
+	r, q := zero, zero
+	for k := 7; k >= 0; k-- {
+		bit := binaryTerm("and", binaryTerm("shr", x, constTerm(uint64(k), 8)), one)
+		next := binaryTerm("or", binaryTerm("shl", r, one), bit)
+		take := cmpTerm("hs", next, d)
+		r = iteTerm(take, binaryTerm("sub", next, d), next)
+		if !remainder {
+			q = binaryTerm("or", q, iteTerm(take, constTerm(1<<k, 8), zero))
+		}
+	}
+	if remainder {
+		return r
+	}
+	return q
+}
+
 // For x < 0, adding |d|-1 before the arithmetic shift rounds toward zero.
 // The remainder uses the quotient for positive |d|, regardless of d's sign.
 func signedPowerOfTwoDivision(x *term, divisor uint64, remainder bool) *term {
@@ -380,7 +405,8 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 	lowering.constantTables = decls.Tables
 	lowering.checkedTypes = decls.CheckedTypes
 	lowering.trapsTracked = true
-	lowering.exactSignedPowerOfTwo = !decls.LegacySignedDivision
+	lowering.exactSignedPowerOfTwo = !decls.LegacySignedDivision && evidenceAtLeast(decls.EvidenceVersion, 9)
+	lowering.exactUnsignedByteDivision = !decls.LegacySignedDivision && evidenceAtLeast(decls.EvidenceVersion, 10)
 	lowering.nans = &someNaNs{sig: map[*term]*term{}}
 	for _, param := range sig.Parameters {
 		if _, _, ok := contractBits(param.Type); ok {
@@ -424,15 +450,10 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 			return nil, refusal, refuted && len(lowering.unwound) > 0
 		}
 	}
-	// Unsigned division is an uninterpreted function of its operands, so
-	// a theorem over `/` or `%` had nothing to reason from and the
-	// decider reported that its counterexample falsifies only the
-	// abstraction. Its defining bound is a fact, so assuming it is sound:
-	// where the divisor is not zero the remainder is below it, and the
-	// quotient is no greater than the dividend. That decides the range
-	// claims — a cursor stepped modulo a catalog's length stays inside it
-	// — without blasting a division. A power-of-two divisor folds to a
-	// mask before reaching here and needs none of this.
+	// Where unsigned division uses an opaque quotient, these bounds hold
+	// for every nonzero divisor: the remainder is below the divisor and
+	// the quotient is at most the dividend. Exact byte circuits and
+	// power-of-two shifts and masks contain no opaque quotient.
 	assume = binaryTerm("and", assume, unsignedDivisionFacts(append([]*term{t}, lowering.traps...)))
 	// Under the tag hypothesis: the claim holds, and no trap fires.
 	t, traps := assembleTheoremRoots(assume, t, lowering.traps)
@@ -904,7 +925,7 @@ func selectorParams(terms []*term) map[string]bool {
 func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term, names []string, evaluator *termEvaluator) (Decision, bool) {
 	// A refutation is the assignment the diagrams found, evaluated on the
 	// terms themselves: the diagrams abstract an uninterpreted operation
-	// (integer division by a constant that is not a power of two, a
+	// (wider integer division by a constant that is not a power of two, a
 	// floating-point operation) as a fresh block, so an assignment that
 	// falsifies the abstraction may satisfy the claim — division by three
 	// is not any function of its operands. Only an assignment the

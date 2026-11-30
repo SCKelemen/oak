@@ -2,11 +2,13 @@ package prove
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
 )
 
@@ -60,15 +62,72 @@ main: (): i32 = 0`, w, bits)
 	}
 }
 
+func TestUnsignedByteDivisionTrapPaths(t *testing.T) {
+	for _, op := range []string{"/", "%"} {
+		for _, guard := range []string{"", "d == u8(0) || "} {
+			model := check(t, fmt.Sprintf(`bounded: theorem (x: u8, d: u8) { %su16(x %s d) <= u16(255) }
+main: (): i32 = 0`, guard, op))
+			source, err := scalarFormula(model, "bounded")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lowered, reason, err := CNFFor(model, "bounded")
+			if err != nil || reason != "" {
+				t.Fatal(reason, err)
+			}
+			for x := range uint64(256) {
+				for _, d := range []uint64{0, 1, 3, 255} {
+					values := map[string]uint64{"x": x, "d": d}
+					want := guard == "" && d == 0
+					sf, st := source.cnf.CounterexampleAt(values)
+					lf, lt := lowered.CounterexampleAt(values)
+					if sf != want || st != want || lf != want || lt != want {
+						t.Fatalf("guard=%q x=%d %s d=%d: source=(%t,%t), lowered=(%t,%t), want failure and trap=%t", guard, x, op, d, sf, st, lf, lt, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestSignedDivisionProtocolEvidence(t *testing.T) {
-	const path = "testdata/signed-division-protocol.oak"
+	checkDivisionProtocolEvidence(t, "signed-division-protocol", "nonpositive", "v8")
+}
+
+func TestUnsignedByteDivisionProtocolEvidence(t *testing.T) {
+	checkDivisionProtocolEvidence(t, "unsigned-byte-division-protocol", "bounded", "v9")
+}
+
+func TestUnsignedByteDivisionEvidenceBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		word    string
+		version int
+		admits  bool
+	}{
+		{"u8", 10, true},
+		{"u8", 9, false},
+		{"u16", 10, false},
+		{"i8", 10, false},
+	} {
+		model := check(t, fmt.Sprintf(`bounded: theorem (x: %[1]s, d: %[1]s) { d == %[1]s(0) || x %% d < d }
+main: (): i32 = 0`, tc.word))
+		_, err := scalarProofFormulas(model, "bounded", tc.version)
+		if tc.admits && err != nil || !tc.admits && !errors.Is(err, asm.ErrScalarFragment) {
+			t.Fatalf("%s evidence v%d: %v", tc.word, tc.version, err)
+		}
+	}
+}
+
+func checkDivisionProtocolEvidence(t *testing.T, fixture, property, version string) {
+	t.Helper()
+	path := "testdata/" + fixture + ".oak"
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := compiler.SourceText{Path: path, Text: string(body)}
 	solve, checker := evidenceTestSolver(t)
-	original, err := os.ReadFile("testdata/signed-division-protocol-v8.json")
+	original, err := os.ReadFile("testdata/" + fixture + "-" + version + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,28 +135,28 @@ func TestSignedDivisionProtocolEvidence(t *testing.T) {
 	if err := json.Unmarshal(original, &old); err != nil {
 		t.Fatal(err)
 	}
-	if row, err := ReplayEvidence(source, "nonpositive", old, 1, checker); err != nil || row.Status != Decided {
+	if row, err := ReplayEvidence(source, property, old, 1, checker); err != nil || row.Status != Decided {
 		t.Fatal(row, err)
 	}
-	ev, err := ProduceEvidence(source, "nonpositive", SynthesisOptions{Cases: 1}, solve)
+	ev, err := ProduceEvidence(source, property, SynthesisOptions{Cases: 1}, solve)
 	if err != nil || ev.Kind != "induction" || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
 		t.Fatal(ev.Kind, len(ev.Obligations), err)
 	}
-	if row, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err != nil || row.Status != Decided {
+	if row, err := ReplayEvidence(source, property, ev, 1, checker); err != nil || row.Status != Decided {
 		t.Fatal(row, err)
 	}
 	step := ev.Obligations[1]
 	ev.Obligations[1] = old.Obligations[1]
-	if _, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err == nil {
+	if _, err := ReplayEvidence(source, property, ev, 1, checker); err == nil {
 		t.Fatal("accepted the opaque preservation proof for the exact quotient")
 	}
 	ev.Obligations[1] = step
 	ev.Obligations = ev.Obligations[:3]
-	if _, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err == nil {
-		t.Fatal("accepted missing signed division obligations")
+	if _, err := ReplayEvidence(source, property, ev, 1, checker); err == nil {
+		t.Fatal("accepted missing division obligations")
 	}
 	old.Version = ev.Version
-	if _, err := ReplayEvidence(source, "nonpositive", old, 1, checker); err == nil {
+	if _, err := ReplayEvidence(source, property, old, 1, checker); err == nil {
 		t.Fatal("accepted the earlier evidence as a current proof")
 	}
 }

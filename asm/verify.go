@@ -5654,12 +5654,13 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
-	exactSignedPowerOfTwo bool // enabled for current theorem obligations
-	checkedTypes          *typechecker.TypeEnvironment
-	spanReader            spanReader
-	primitiveScope        map[string]ast.Expression // exact lexical source types, inference only
-	inferredLocalSeen     bool
-	inferenceBlocked      bool // monotonic: legacy explicit shadow/rebinding occurred
+	exactSignedPowerOfTwo     bool // enabled for current theorem obligations
+	exactUnsignedByteDivision bool
+	checkedTypes              *typechecker.TypeEnvironment
+	spanReader                spanReader
+	primitiveScope            map[string]ast.Expression // exact lexical source types, inference only
+	inferredLocalSeen         bool
+	inferenceBlocked          bool // monotonic: legacy explicit shadow/rebinding occurred
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
@@ -10703,7 +10704,8 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		if e.Operator == "/" || e.Operator == "%" {
 			// Unsigned division and remainder by a constant power of two
 			// are a shift and a mask. The theorem decider also handles
-			// signed power-of-two magnitudes exactly. Otherwise the quotient is
+			// signed power-of-two magnitudes and all unsigned byte divisors
+			// exactly. Otherwise the quotient is
 			// the uninterpreted operation udiv/sdiv of the operands at
 			// their width (asm/floats_ops.go) and the remainder is
 			// a - (a / b) * b, the machines' definition (Oak.IntegerDivision;
@@ -10746,6 +10748,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				if lo.witnessTrapped {
 					return nil, "a zero divisor on this input", false
 				}
+			}
+			if !signed && w == 8 && lo.exactUnsignedByteDivision && (right.kind != termConst || right.value != 0) {
+				return adaptWidth(unsignedByteDivision(left, right, e.Operator == "%"), width), "", true
 			}
 			op := "udiv"
 			if signed {
