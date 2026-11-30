@@ -293,6 +293,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
 | `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
+| `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6b |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -501,8 +502,9 @@ that knows a type by its name or by a type expression of a declaration
 (`typechecker/type_spelling.go`). The equality refusal (`OAK-T0601`), the
 errors of the layout builtins, the claims and refusals of the layout
 model with its reasons (`OAK-R0302`, `OAK-R0303`), the borrow inside a
-packed record (`OAK-R0304`), with its notes and its help line, and the
-record without a layout (`OAK-R0305`) take it:
+packed record (`OAK-R0304`), with its notes and its help line, the
+record without a layout (`OAK-R0305`) and the type over the size limit
+(`OAK-R0306`) take it:
 
 ```text
 static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9
@@ -943,6 +945,17 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-11-30: the size limit has its own code
+
+A record with a field larger than the compiled lanes lay out was reported
+as a record without a layout. The limit now holds for every type the
+program lays out (`90-backend.md` §6b), under one code, and such a record
+takes it.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-R0305` | `OAK-R0306` | A record with a field, or a record as a whole, over the size limit of the target: more than 4294967295 bytes for a target with 32-bit pointers, 2^60 bytes or more for one with 64-bit pointers. `OAK-R0305` is a field with no established placement alone (`40-records.md` §6), which for a target with 64-bit pointers still includes an owned array of more bytes than a `u32` counts and fewer than 2^60. |
 
 ### 2026-11-30: one meaning for each code
 
