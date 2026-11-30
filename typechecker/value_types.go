@@ -41,6 +41,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/modules"
 )
 
 // CodeNotValueType rejects a type that has no runtime representation where
@@ -81,6 +82,14 @@ type valueTypeState struct {
 type refusedRecordFlow struct {
 	value, target *RecordType
 }
+
+// CodeUnitBinding refuses a binding whose type is `()`, or an array of it,
+// for the compiled lanes (docs/spec/90-backend.md section 5b). Unit is a
+// value type: a function returns it, and the interpreter binds its one
+// value. No compiled lane declares storage for a binding of it, so the
+// binding is theirs to refuse, as a zero-sized record value is; it is not
+// OAK-T0901, because the type is not what is refused.
+const CodeUnitBinding = "OAK-C0302"
 
 // SetCompiledLaneChecks sets whether the checker refuses what has a
 // meaning and no compiled representation yet: the restriction of
@@ -394,6 +403,60 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 	if defect.kind.compiledLanes() {
 		tc.noteCompiledLaneRefusal(d)
 	}
+	tc.diagnostics.AddDiagnostic(d)
+}
+
+// refuseUnitBinding reports a binding whose type is `()`, or an array, view
+// or span of it, while CompiledLaneChecks is on: the last restriction of
+// docs/spec/90-backend.md section 5b. The value has a meaning, and the
+// interpreter binds it; a compiled lane has nothing to declare for the
+// name, and the C backend handed `void x`, or an `i32` initialized from a
+// call that returns nothing, to the C compiler. It is reported at the
+// binding's name, once, for a local and a global, for a written and an
+// inferred type. The binding is declared all the same, as it is with the
+// restriction off, so the restriction is the only error it causes.
+func (tc *TypeChecker) refuseUnitBinding(stmt *ast.VariableDeclaration, typ Type) {
+	if !tc.CompiledLaneChecks() || stmt == nil || stmt.Name == nil {
+		return
+	}
+	element := typ
+	for {
+		array, isArray := element.(*ArrayType)
+		if !isArray || array == nil {
+			break
+		}
+		element = array.ElementType
+	}
+	if _, unit := element.(*UnitType); !unit {
+		return
+	}
+	d := diagnostic.NewDiagnosticFromNodeWithCode(stmt.Name, "typechecker", CodeUnitBinding,
+		fmt.Sprintf("variable %s: no compiled lane stores a binding of type %s: unit has one value and no storage (docs/spec/90-backend.md section 5b)", stmt.Name.Value, typ))
+	// A generic function is checked once for each instance, at the
+	// template's positions.
+	for _, earlier := range tc.Diagnostics() {
+		if earlier.Code == CodeUnitBinding && earlier.Range == d.Range {
+			return
+		}
+	}
+	switch _, unit := typ.(*UnitType); {
+	case stmt.Value != nil:
+		d.AddHelp("write the expression alone, without a binding")
+	case unit && tc.env == tc.globalEnv:
+		// `name: () { ... }` begins with this declaration, and a file
+		// holds no block: the author may have meant a function, as the
+		// entry-point check says of main (compiler/entry_point.go). The
+		// declaration of an imported package carries its internal name;
+		// the help spells what its file writes.
+		name := stmt.Name.Value
+		if _, written, mangled := modules.Demangle(name); mangled {
+			name = written
+		}
+		d.AddHelp(fmt.Sprintf("remove the binding: it holds nothing; a function names its result after the parameter list: `%s: (): () { ... }`", name))
+	default:
+		d.AddHelp("remove the binding: it holds nothing")
+	}
+	tc.noteCompiledLaneRefusal(d)
 	tc.diagnostics.AddDiagnostic(d)
 }
 

@@ -5156,6 +5156,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.env.SetType(stmt.Name.Value, varType)
 			return
 		}
+		tc.refuseUnitBinding(stmt, varType)
 		savedDeclared := tc.initializerDeclaredType
 		tc.initializerDeclaredType = varType
 		defer func() { tc.initializerDeclaredType = savedDeclared }()
@@ -5283,6 +5284,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 					tc.env.SetType(stmt.Name.Value, inferredType)
 					return
 				}
+				tc.refuseUnitBinding(stmt, inferredType)
 				// This is where a binding's inferred type is accepted. A
 				// generic sum type it names without arguments has no
 				// instantiation on a compiled lane

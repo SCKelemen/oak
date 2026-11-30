@@ -1,0 +1,14 @@
+// `s := "hello"` declares a string. The review found `s` declared as C i32
+// and the file rejected by the C compiler, and the re-run of 2026-11-29 found
+// the same on the C and the native lane.
+// finding: c-backend F12; c-backend F7
+// roadmap: A4, A13
+// probe: verify-backends/cb/f12c2.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+main: (): i32 {
+  s := "hello"
+  s == "hello" ? 42 | 1
+}

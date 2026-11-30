@@ -656,7 +656,8 @@ pub rb_try_insert_unique: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Erro
   }
 }
 // rb_try_erase: Err(NotLinked) when hook i is in no tree. A hook linked
-// under a different header of the same hook array is not detected.
+// under a different header of the same hook array is not detected, and
+// the call does not return: the walk toward h never reaches it.
 pub rb_try_erase: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Error] {
   check: u32 = tree_erase_check(nodes, h, i)
   check == u32(1) ? { .Err(.OutOfBounds) } | {

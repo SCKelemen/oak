@@ -269,6 +269,12 @@ side's cloud by binary search.
     the old entry and inserts the new one at its own place, atomically
     (every check first), and returns one `Delta` (new entry live, old
     entry dead). The 32-bit count is checked: `Overflow`, nothing written.
+    The increment has a precondition it does not check: the acting actor
+    holds at most one entry under the key. The replica that owns the
+    actor meets it as long as it keeps its state (section 9 gives the
+    argument, and what the increment does on a state that does not meet
+    it); a replica that lost state and kept its actor index need not
+    (section 8).
     A G-Counter or PN-Counter under a key is not offered: those have no
     dots, so a key removal cannot cover them; the removal would drop the
     vector and the next merge with a replica that still holds it would
@@ -470,10 +476,21 @@ counter-valued key reads the sum of both contributions (an increment of
 arrives). Convergence is unaffected. The bound of one entry per actor
 holds wherever every earlier event of that actor has been observed: at a
 replica for its own actor, under causal delivery of an actor's deltas,
-after a full-state merge, and in the join of all replicas
+after a full-state merge with a replica that has observed them, and in
+the join of all replicas
 (`TestOrMapRemovalInFlight` in `examples/testing/laws` pins the reduced
 history; [111-test-properties.md](111-test-properties.md) section 4.3).
-Section 11 gives the consequence for sizing.
+Section 11 gives the consequence for sizing. The replica that holds the
+two entries is not the one that owns the actor (short of the state loss
+of section 8), so the counter's
+increment, which replaces one entry of the acting actor, still meets its
+precondition there (sections 6 and 9): an increment the replica makes
+under its own actor adds its amount, and once the removal arrives the
+replica holds what the actor holds. Nothing is lost or counted twice
+(`TestE2EStdlibCrdtCounterOwnOnce`: with a further 1 by the actor and 4
+by the replica, the replica reads 7, 11, 12 and then 7 with the removal,
+as the actor does; a replica that never receives the removal's delta
+reads 8 until a full-state merge with the actor).
 
 The anti-entropy layer of section 15 delivers deltas that way: a replica
 joins another replica's deltas only as contiguous intervals, from where it
@@ -524,7 +541,26 @@ What the caller must do:
   MACs over deltas, or a transport that binds a peer to its index);
 - bound timestamps against the local clock before merging LWW state
   (`hlc_recv` does not), and treat a clock near its maximum as an incident;
-- treat `Full` as back-pressure, not as a reason to truncate a state.
+- treat `Full` as back-pressure, not as a reason to truncate a state;
+- give an actor index to one replica, and never use it again after that
+  replica has lost state (a store restored from an older backup, a
+  vector that went backward): rejoin under a new index. The library
+  cannot detect the reuse, and the states it leads to pass `dots_valid`.
+  Two outcomes are pinned for the counter-valued map by
+  `TestE2EStdlibCrdtCounterOwnOnce`, both outside what this chapter
+  promises. A restored replica that mutates before it has merged a full
+  state gives its next event a dot that already names another event:
+  after increments of 5 and 1, a restore to the state after the 5 and an
+  increment of 3, the restored replica reads 8 and its neighbor 6 with
+  equal vectors, the neighbor ignores the delta, and a full-state merge
+  drops both entries and reads 0, where the increments sum to 9. A
+  restored replica that instead joins the delta of one of its own later
+  increments (`dots_apply_delta`; a full-state merge does not do this)
+  keeps its old entry beside the later one, because that delta lists
+  only the entry it replaced: after increments of 5, 1 and 1 and a
+  restore to the state after the 5, joining the third increment's delta
+  leaves the entries 5 and 7, and the counter reads 12, not 7. Both
+  entries are in the value from then on (section 9).
 
 None of the operations is constant-time; element values, counts, and
 timestamps influence timing.
@@ -803,7 +839,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    key's range for the actor's entry and then calls `dots_assign` once,
    or `dots_clear` and then `dots_assign` on the intermediate state, and
    assembles the delta itself. Corollaries are proved for the register,
-   the add-wins set, the flags and the set-valued map. `key_range`: on a
+   the add-wins set, the flags, the set-valued map, the remove-wins
+   set and the map of registers. `key_range`: on a
    sorted store `dots_lower` and `dots_upper` return the range `[lo, hi)`
    of the entries of a key, with smaller keys below it and greater keys
    from `hi` on, and write nothing. `awset_add_delta_refines` and
@@ -821,10 +858,116 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
    `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
    `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`), so their
-   corollaries are those theorems at key 0 and at `ormapKey k e`. No
-   corollary is stated for the remove-wins set, `ormap_put` and
-   `ormap_remove`: their ranges come from the key packing
-   (`2e + polarity`, `k << 32`), which is not proved. The
+   corollaries are those theorems at key 0 and at `ormapKey k e`.
+   **The remove-wins set's wrappers refine the model**
+   (`CrdtWrapperRefinement.lean`). The model's keys are pairs
+   `(element, polarity)` and the code's are words `2e + polarity`
+   (`rwKey`); `rwStore` reads a store of words as a store of pairs, and
+   loses no entry (`rwStore_entries`: every word is the key of one pair
+   with an element below `2^63`; `rwKey_inj`). `rwset_event_eq`: on a
+   sorted store and an element below `2^63` the three searches return,
+   without writing, the range `[lo, hi)` of the element's entries of
+   either polarity (`RwRange`), and `rwset_event` returns what
+   `dots_assign` returns at that range under the packed key, whatever
+   the outcome; `rwset_event_invalid`: an element of `2^63` or more is
+   `Err(.Invalid)` with nothing written. `rwset_event_refines`, and
+   `rwset_add_delta_refines`, `rwset_add_refines`,
+   `rwset_remove_delta_refines`, `rwset_remove_refines` for the public
+   functions: under the hypotheses of `awset_add_delta_refines` and an
+   element below `2^63`, the call returns `Ok`, the state after
+   satisfies `DotsChecked`, and `rwStore` of it is `rwAdd` or `rwRemove`
+   of `rwStore` of the state before, under the actor's next dot.
+   `rwset_event` does not check its `polarity` argument; the theorems
+   are about 0 and 1, the only values its callers pass.
+   **The map of registers' wrappers refine the model**, in the same
+   file. The model's keys are pairs `(map key, value)` and the code's
+   are words `k << 32 | value` (`ormapKey`); `mapStore` reads a store of
+   words as a store of pairs and loses no entry (`mapStore_entries`,
+   `ormapKey_inj`). `ormap_span_spec`: on a sorted store `ormap_span`
+   returns, without writing, the range `[lo, hi)` of the entries whose
+   high 32 bits are `k` (`MapRange`), by two `dots_lower` calls, or by
+   one and `count` for `k = 2^32 - 1`, where `(k + 1) << 32` would
+   wrap. `ormap_put_event_eq` and `ormap_remove_delta_eq`:
+   `ormap_put_event` returns what `dots_assign` returns at that range
+   under the packed key, and `ormap_remove_delta` what `dots_clear`
+   returns, whatever the outcome. `ormap_put_event_refines`,
+   `ormap_put_delta_refines`, `ormap_put_refines`: under the hypotheses
+   of `awset_add_delta_refines` the call returns `Ok`, the state after
+   satisfies `DotsChecked`, and `mapStore` of it is `OrMap.put` of
+   `mapStore` of the state before, under the actor's next dot.
+   `ormap_remove_delta_refines` (when `dead` holds the range) and
+   `ormap_remove_refines` (always): `Ok` and `OrMap.remove`.
+   **The delta-mutator law, function by function**, in the same file
+   (`DeltaLaw`): `awset_add_delta_law`, `awset_remove_delta_law`,
+   `mvreg_write_delta_law`, `rwset_add_delta_law`,
+   `rwset_remove_delta_law`, `ormap_put_delta_law`,
+   `ormap_remove_delta_law`. Under the hypotheses of the function's
+   refinement theorem, a state in which a dot is attached to one key
+   (`DotsFunctional`), the cloud as a span and a count below `2^32 - 1`
+   (so that the range has fewer than `2^32 - 1` entries, the bound of
+   `dots_apply_delta_spec`): the function returns `Ok` with its delta,
+   and `dots_apply_delta` called on the state the function started
+   from, with the delta's live entry and the entries the function
+   recorded in `dead`, returns `Ok` and leaves the same live entries,
+   vector and cloud. The delta forms of the flags and of the set-valued
+   map are these functions at key 0 and at the packed key.
+   **The counter-valued map's increment refines the model**
+   (`CrdtMapCounterRefinement.lean`). The model keys an entry by
+   `(map key, (actor, count))`; `counterStore` reads the actor from the
+   entry's dot and the count from the low 32 bits of its key. Two actors
+   with equal counts share a key word, so the entry the increment
+   removes is identified by its index. `ormap_counter_event_refines`: on
+   a state that satisfies `DotsChecked`, with an actor of the vector
+   that has a sequence number left, a cloud without a dot of the actor,
+   and at most one entry of the actor under the key (`OwnOnce`),
+   `ormap_span` returns the key's range and the scan stops at the first
+   index of it whose dot is of the actor, or at its end
+   (`counter_search_loop`). At the end, with a free slot
+   (`counter_event_new`): `Ok`, the count grows by one, and the state
+   after is `OrMap.counterInc` with `amount` as the actor's count. At an
+   entry, when the sum of `amount` and its count fits 32 bits and `dead`
+   is not empty when recording (`counter_event_replace`): `Ok` — the
+   inner `dots_clear` and `dots_assign` do not fail, as the source says
+   — the count is unchanged, and the state after is `OrMap.counterInc`
+   with the sum. In both the state after satisfies `DotsChecked`. The
+   code does not check `OwnOnce`: on the kernel-checked state of
+   `ormap_counter_event_two_own`, where actor 0 holds the counts 5 and 7
+   under one key, an increment by 1 leaves the entries 6 and 7, and the
+   model's increment leaves the actor one entry. `OwnOnce` is the
+   caller's: the argument, not proved, is that a replica which keeps its
+   state holds one entry of its own actor per key. Its own increments
+   each replace that entry and a key removal clears it; its context
+   covers every dot of its actor, so neither `dots_merge` nor
+   `dots_apply_delta` inserts an entry under one; and they remove
+   entries, never add a second. A replica that takes another actor's
+   entries from deltas delivered out of causal order can hold two of
+   that actor (section 7), but does not increment as that actor. Tested,
+   in `TestE2EStdlibCrdtCounterOwnOnce`
+   (`compiler/e2e_stdlib_crdt_counter_own_test.go`, compiled and
+   interpreted): one entry after each of an actor's own increments and
+   key removals, after full-state merges, and after its increments are
+   delivered in the wrong order. The same test reaches the two-entry
+   state of the instance through the public API, by the one route
+   found: a replica that lost state and kept its actor index (section 8,
+   outside the contract) joins the delta of its own later increment.
+   What the code does there, stated because it is not the model's
+   increment: the scan stops at the actor's first entry in key order,
+   its smallest count; that entry is replaced and is the one entry the
+   delta lists; the other stays. The value grows by exactly the amount
+   (12, then 13, 14, 15 under increments of 1, where the actor's
+   increments sum to 8, 9, 10: the restored 5 stays counted twice, and
+   no increment is lost), the actor holds two entries after every later
+   increment until the key is removed, and replicas that exchange the
+   deltas or their states hold the same two entries. The anti-entropy
+   layer of section 15 does not prevent it once its own durability rule
+   is broken: a restored replica whose `seen` is ahead of its store
+   accepts an interval whose dots each extend its vector by one (after
+   an increment of 5, a key removal and an increment of 2, restored to
+   the state after the 5, it takes the relayed increment of 2, reads 7,
+   and after an increment of 1 reads 8, where it read 2 before the
+   loss). The public forms are
+   `ormap_counter_event` with and without recording
+   (`ormap_counter_inc_delta_eq`, `ormap_counter_inc_eq`). The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -880,19 +1023,15 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: that `rwset_event`, `ormap_put_event`, `ormap_remove_delta`
-and `ormap_remove` pass `dots_assign` and `dots_clear` a range and a key
-that meet the hypotheses of `dots_assign_refines` and
-`dots_clear_refines` (their key packing and `ormap_span`), and anything
-about `ormap_counter_event` over the extraction; the delta-mutator law
-stated for the wrappers (it is proved for `dots_assign` and `dots_clear`,
-which the direct wrappers call with the range their searches return);
+Not proved: the error outcomes
+of `ormap_counter_event`, the entry it records in `dead` and the
+delta-mutator law for `ormap_counter_inc_delta`; that an actor's own
+replica holds at most one entry of the actor per key (`OwnOnce`; tested,
+with the state loss that breaks it);
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
-remove-wins set's key packing, range search
-and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
-replace of `ormap_counter_inc` against its model, an increment's effect on
+remove-wins set's `rwset_contains` against its model (tested, not proved); the map's `ormap_range`, `ormap_contains` and `ormap_counter_value` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,

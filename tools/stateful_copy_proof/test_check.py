@@ -23,7 +23,8 @@ class StatefulCopyGateTests(unittest.TestCase):
 
     def test_exact_fresh_source_closure(self):
         self.assertEqual([name for name, _ in CHECK.dependency_order(CHECK.MODULE, CHECK.SOURCE)], [
-            'Oak.Simd', 'Oak.Stdlib.BytesExtracted', 'Oak.Stdlib.BytesLaws', 'Oak.ViewRefinement',
+            'Oak.Simd', 'Oak.Stdlib.BytesExtracted', 'Oak.Stdlib.BytesOrderWords',
+            'Oak.Stdlib.BytesLaws', 'Oak.ViewRefinement',
             'Oak.StatefulCopy', 'Oak.StatefulCopyControls'])
 
     def test_frozen_bindings_and_mutations(self):

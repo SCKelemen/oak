@@ -347,6 +347,11 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	if len(lowering.loops) > 0 {
 		return undecided("the body has a data-dependent loop")
 	}
+	if len(lowering.reach) > 0 {
+		if refusal := lowering.dischargeQuantifierTraps(assume); refusal != nil {
+			return nil, refusal
+		}
+	}
 	// Unsigned division is an uninterpreted function of its operands, so
 	// a theorem over `/` or `%` had nothing to reason from and the
 	// decider reported that its counterexample falsifies only the
@@ -359,9 +364,14 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	assume = binaryTerm("and", assume, unsignedDivisionFacts(append([]*term{t}, lowering.traps...)))
 	// Under the tag hypothesis: the claim holds, and no trap fires.
 	t, traps := assembleTheoremRoots(assume, t, lowering.traps)
+	return lowering.theoremOver(t, traps), nil
+}
 
+// theoremOver is the lowered theorem of the roots: the parameters they
+// mention, with their widths and spellings, and the lowering's NaNs.
+func (lo *oakLowering) theoremOver(claim *term, traps []*term) *loweredTheorem {
 	mentioned := map[string]bool{}
-	collectParams(t, mentioned)
+	collectParams(claim, mentioned)
 	for _, trap := range traps {
 		collectParams(trap, mentioned)
 	}
@@ -370,16 +380,47 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	formats := map[string]LeafFormat{}
 	for name := range mentioned {
 		names = append(names, name)
-		widths[name] = lowering.declaredWidth(name)
-		_, float := lowering.floats[name]
-		formats[name] = LeafFormat{Width: widths[name], Signed: lowering.signed[name], Float: float}
+		widths[name] = lo.declaredWidth(name)
+		_, float := lo.floats[name]
+		formats[name] = LeafFormat{Width: widths[name], Signed: lo.signed[name], Float: float}
 	}
 	sort.Strings(names)
-	lowered := &loweredTheorem{claim: t, traps: traps, names: names, widths: widths, formats: formats, nans: lowering.nans}
-	if lowering.nans.count > 0 {
-		lowered.dependent = nanDependence(append([]*term{t}, traps...))
+	lowered := &loweredTheorem{claim: claim, traps: traps, names: names, widths: widths, formats: formats, nans: lo.nans}
+	if lo.nans.count > 0 {
+		lowered.dependent = nanDependence(append([]*term{claim}, traps...))
 	}
-	return lowered, nil
+	return lowered
+}
+
+// dischargeQuantifierTraps proves, under the hypotheses on the parameters,
+// that no quantifier body of the theorem traps at any assignment of its
+// binders (lo.reach, lowerQuantifier). The theorem decider summarizes a
+// quantifier by its term — the body over every assignment — only where it
+// establishes that the body evaluates without trapping
+// (docs/spec/10-syntax.md section 3e, 125-verification.md section 2), so
+// nil means every quantifier term stands for its quantifier. Otherwise the
+// theorem is open at the bit level: a trap at an assignment the
+// enumeration reaches would refute it, one past the deciding assignment
+// never runs, and which of the two happens is the ordered enumeration's to
+// say (the exhaustive rung, where the domain is small enough).
+func (lo *oakLowering) dischargeQuantifierTraps(assume *term) *Decision {
+	reach := disjoinTraps(lo.reach)
+	assume = binaryTerm("and", assume, unsignedDivisionFacts([]*term{reach}))
+	claim, _ := assembleTheoremRoots(assume, notTerm(reach), nil)
+	decision := decideLowered(lo.theoremOver(claim, nil))
+	if decision.Kind == DecisionProven {
+		return nil
+	}
+	message := "a quantifier body may trap before or after its deciding assignment"
+	switch {
+	case decision.Kind == DecisionRefuted && strings.HasPrefix(decision.Message, "counterexample ") && decision.Message != "counterexample ":
+		message += " (a binder assignment traps at " + strings.TrimPrefix(decision.Message, "counterexample ") + ")"
+	case decision.Kind == DecisionRefuted:
+		message += " (a binder assignment traps)"
+	default:
+		message += " (" + decision.Message + ")"
+	}
+	return &Decision{Kind: DecisionUndecided, Message: message}
 }
 
 // unsignedDivisionFacts conjoins, for every unsigned division in the

@@ -119,7 +119,7 @@ in those positions for every command, with `OAK-T0901`:
 | `A & B` in an annotation | §3.1: a meet is not a runtime value. `&` composes records in a type declaration (§7) and joins constraints (§8). | A declared `struct` with the fields of both, or the constraint `[T: A & B]`. |
 | An interface | §8: it is a predicate over types. | The constraint `[T: Reader]`. |
 
-**A restriction of the compiled lanes.** Five kinds of value are not ruled
+**A restriction of the compiled lanes.** Six kinds of value are not ruled
 out above. They have a meaning, and the interpreter carries every one of
 them: `oak prove` decides theorems that use them and the REPL evaluates
 them. The C backend has no representation for them, and a build that
@@ -137,6 +137,7 @@ is undecided:
 | An extensible record as the type of a binding, `e: { r \| a: u8 } = s` | `OAK-T0901` | Whether an extensible record is ever storage. `40-records.md` §15 specifies it as a constraint on the parameter of a function. | A declared record, or a function declared with that parameter. |
 | A composed record as a value, `p: Point3 = Point3 { x: 1, y: 2, z: 3 }` with `Point3: type = Point2 & { z: i32 }` | `OAK-T0901` | Which representation a composition has: §7 and `40-records.md` §10 leave it to a selection that no form makes yet. | A `struct` declared with those fields. The composed name is a constraint on every lane. |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
+| A binding of `()`, or of an array of it: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Whether a binding may hold the unit value. §2 gives unit one value; it is a value type, and the type of a result on every lane. | The expression alone, `log(n)`. |
 
 Three more restrictions of the compiled lanes are about type arguments and
 not about the kind of a type (`90-backend.md` §5b lists them with the

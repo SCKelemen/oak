@@ -1645,14 +1645,32 @@ returns a red-black tree, with the search order and the count invariant
 kept, given fuel above `2 * log2 (n + 1)` for `n` elements.
 
 `IntrusiveTreeHistory.lean` closes the loop: the hook array after any
-sequence of `rb_insert_equal`, `rb_insert_unique` and `rb_erase` from
-`tree_init` (each with fuel at least 66; inserts of hooks that are in
-range, not the header and not already elements, with the total weight
-staying below 2^32; erases of elements) spells a tree that `rb_validate`
-accepts, of height at most `2 * log2 (n + 1)`.
+sequence of `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`,
+`rb_link_after`, `rb_link_before`, `rb_erase` and `tree_set_weight` from
+`tree_init` (each with fuel at least 66; inserts of hooks that are in range, not the header
+and not already elements, with the total weight staying below 2^32; a
+finger or position that is `NIL` or an element; for `rb_link_after` and
+`rb_link_before`, which compare no keys, a hook whose key is not less
+than the key of the element directly before the position and not greater
+than the key of the element directly after; erases of elements;
+`tree_set_weight` on an element with the total weight staying below 2^32,
+or on an unlinked hook that is not the header; and the safe-mode
+`rb_try_insert_equal`, `rb_try_insert_unique` and `rb_try_erase` on any
+hook index, which return an error and leave the array unchanged or are
+the normal-mode operation) spells a
+tree that `rb_validate` accepts, of height at most `2 * log2 (n + 1)`.
+The key condition of the positional links is the caller's: linking a hook
+with key 3 directly after an element with key 5 gives an array that
+`rb_validate` rejects (`link_after_unfit_rejected`). The header is not a
+hook whose weight may be set: `tree_set_weight` on it after `tree_init`
+sets the header's count and `rb_validate` rejects the array
+(`set_weight_header_rejected`).
 
-Not proved for every tree: `rb_try_erase`, the bulk operations, histories
-that also use the positional inserts or `tree_set_weight`, and that the
+`rb_try_erase` does not detect a hook linked under another header of the
+same hook array: on an element of another tree it does not return within
+the fuel that suffices for every element (`try_erase_foreign_stuck`).
+
+Not proved for every tree: the bulk operations, and that the
 count equations modulo 2^32 survive insert and erase when the total
 weight does not fit in 32 bits.
 
@@ -1922,6 +1940,37 @@ reverses in place. No allocation; `sort_span` is not stable, insertion sort
 is. On an Apple M4 Max (`benchmarks/stdlib`, 100k u32), `sort_span` runs at
 0.92× Go's `slices.Sort` on random input, 1.1× on reversed, and 1.4× on
 sorted (heapsort was 1.2×, 21×, and 22×).
+
+Use `sort_lower_bound_by` to find where a key belongs and `sort_search_by`
+to retrieve the first matching record. A pure comparator takes the stored
+element first and the lookup key second. For example, a table sorted by ID
+can be searched with just the ID.
+
+```oak
+import("sort")
+import("cmp")
+
+Entry: type = struct { id: u32, revision: u32 }
+by_id: (row: Entry, key: u32): Ordering = cmp.compare(row.id, key)
+lookup: (rows: []Entry, key: u32): Option[u32] = sort.sort_search_by(rows, key, by_id)
+insertion_point: (rows: []Entry, key: u32): u32 = sort.sort_lower_bound_by(rows, key, by_id)
+```
+
+Both return indices relative to the supplied view and work on a writable span
+through `view(s)`. The insertion point is `len(rows)` when every row precedes
+the key. Use `sort_upper_bound_by` to insert after the last match. To borrow
+every revision of an ID, take the half-open range from `sort_equal_range_by`.
+
+```oak
+bounds: sort.SortRange = sort.sort_equal_range_by(rows, key, by_id)
+revisions: []Entry = rows[bounds.start:bounds.end]
+```
+
+A missing ID yields an empty slice at its insertion position. All four
+searches use constant auxiliary space and take O(log n) comparisons.
+For a runnable example using a phantom-tagged account ID, see
+[the record-search tests](../examples/sort/search_test.oak). Run them with
+`oak test examples/sort`.
 
 ## Variable-length integers
 
@@ -2656,8 +2705,10 @@ produces, then a character outside the alphabet. On an M4 Max the compiled
 C encodes and decodes base64 and hex within 25% of Go's `encoding/base64`
 and `encoding/hex`.
 
-Sizes are `u32`; an input whose encoding would not fit is `SizeOverflow`
-rather than a wrapped count. `compiler/e2e_stdlib_encoding_test.go` checks
+Encoded sizes use `u32`. The largest Base64 input is 3,221,225,469 bytes
+with padding or 3,221,225,471 without it. For Base32 the corresponding
+limits are 2,684,354,555 and 2,684,354,559 bytes. Larger inputs to these
+codecs return `SizeOverflow`. `compiler/e2e_stdlib_encoding_test.go` checks
 the RFC 4648 §10 test vectors for base64, base32 and base32hex, padded and
 unpadded, the URL alphabet against the standard one, hex in both cases, the
 percent cases including a kept set and `+`, every rejection class with the
@@ -3658,6 +3709,10 @@ call that returns one has written nothing.
       A removal resets the contributions it observed; an increment
       concurrent with it survives as the incrementing actor's accumulated
       count, not only the concurrent amount.
+      The increment assumes, and does not check, that the acting actor
+      holds at most one entry of the key: true at the replica that owns
+      the actor while it keeps its state, not after a state loss with the
+      actor index kept (`docs/spec/106-crdt.md` sections 8 and 9).
 - **Sequence** (list, text) — Fugue: nodes `SeqNode { id, parent, right,
   value, flags }` sorted by id, with a version vector; the id is a dot, the
   value a `u64`, and a deleted node stays as a tombstone (40 bytes per

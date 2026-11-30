@@ -387,6 +387,9 @@ def sat_propagate (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (UI
   let (r10, mem) ← sat_set l mem ST_BLOCK_HITS hits fuel
   pure (conflict, mem)
 
+def sat_subsumption_shortfall (hits : UInt32) (width : UInt32) (index : UInt32) (needed : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (decide ((hits + (width - index)) < needed))
+
 def sat_record_word (l : SatLayout) (mem : Array UInt32) (w : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let (r1, mem) ← sat_state l mem ST_RECORD_USED fuel
   let used : UInt32 := r1

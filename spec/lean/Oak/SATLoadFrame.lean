@@ -10,18 +10,24 @@ temporarily marks variables and writes scratch. Loading also updates flags. -/
 def preserved (r : Region) (i : Nat) : Prop :=
   r ≠ .scratch ∧ r ≠ .seen ∧ (r = .state → i = 0 ∨ i = 1 ∨ i = 3 ∨ i = 4)
 
-theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.size)
-    (same : ∀ r i, preserved r i → i < cap l r → get l out r i=get l m r i) : LoaderState l out := by
-  let old := s.world.installed
+theorem LoaderState.framed_headers {l m out} (s : LoaderState l m)
+    (same : ∀ r i, preserved r i → i < cap l r → get l out r i=get l m r i) :
+    ActiveDB.Headers l m out := by
   have countCell := same .state 0 (by simp [preserved]) (by simp [cap])
-  have usedCell := same .state 1 (by simp [preserved]) (by simp [cap])
-  have tc : trailCount l out=trailCount l m := same .state 3 (by simp [preserved]) (by simp [cap])
   have cc : ActiveDB.count l out=ActiveDB.count l m := by
     simpa only [ActiveDB.count,Queue.word,ST_CLAUSES,UInt32.add_zero,get,addr,base,Nat.add_zero]
       using congrArg UInt32.toNat countCell
-  have hdr : ActiveDB.Headers l m out := ⟨cc,fun c hc => congrArg UInt32.toNat
-    (same .starts _ (by simp [preserved]) (Nat.lt_of_lt_of_le hc old.db.bounded)),
-    fun c hc => congrArg UInt32.toNat (same .lengths _ (by simp [preserved]) (Nat.lt_of_lt_of_le hc old.db.bounded))⟩
+  exact ⟨cc,fun c hc => congrArg UInt32.toNat
+    (same .starts _ (by simp [preserved]) (Nat.lt_of_lt_of_le hc s.world.installed.db.bounded)),
+    fun c hc => congrArg UInt32.toNat (same .lengths _ (by simp [preserved]) (Nat.lt_of_lt_of_le hc s.world.installed.db.bounded))⟩
+
+theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.size)
+    (same : ∀ r i, preserved r i → i < cap l r → get l out r i=get l m r i) : LoaderState l out := by
+  let old := s.world.installed
+  have usedCell := same .state 1 (by simp [preserved]) (by simp [cap])
+  have tc : trailCount l out=trailCount l m := same .state 3 (by simp [preserved]) (by simp [cap])
+  have hdr := s.framed_headers same
+  have cc := hdr.count_eq
   have words (c : UInt32) (hc : c.toNat<ActiveDB.count l m) (i : Nat) (hi : i<ActiveDB.width l m c) :
       word l out c i=word l m c i := by
     unfold word

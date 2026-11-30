@@ -108,7 +108,7 @@ theorem Headers.transport {l m out} (h : Headers l m out) (db : RepresentedDB l 
     rw [h.count_eq] at hc hd
     rw [h.starts _ hc, h.widths _ hc, h.starts _ hd, h.widths _ hd]; exact db.disjoint _ _ hc hd ne
 
-private theorem decode_eq {l m out c} (h : Headers l m out) (live : c.toNat < count l m)
+theorem decode_eq {l m out c} (h : Headers l m out) (live : c.toNat < count l m)
     (words : ∀ i, i < width l m c → out.getD (l.store_at.toNat + start l m c + i) 0 =
       m.getD (l.store_at.toNat + start l m c + i) 0) : clauseAt l out c = clauseAt l m c := by
   change (SATModel.rawClause out (l.store_at.toNat + start l out c) (width l out c)).map _ = _
@@ -117,7 +117,7 @@ private theorem decode_eq {l m out c} (h : Headers l m out) (live : c.toNat < co
   unfold SATModel.rawClause
   exact List.map_congr_left (fun i hi => words i (List.mem_range.mp hi))
 
-private theorem models_iff {l m out} (h : Headers l m out) (a : RupCheck.Assignment)
+theorem models_iff {l m out} (h : Headers l m out) (a : RupCheck.Assignment)
     (each : ∀ c, c.toNat < count l m → (RupCheck.SatisfiesClause a (clauseAt l out c) ↔
       RupCheck.SatisfiesClause a (clauseAt l m c))) : Models l out a ↔ Models l m a := by
   unfold Models

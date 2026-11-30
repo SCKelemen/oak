@@ -542,10 +542,16 @@ main: (): i32 {
 	if err == nil || !strings.Contains(err.Error(), "error["+CodeMatchShapeNotLowered+"]: 9:18: ") || !strings.Contains(err.Error(), "nests a pattern inside a payload") {
 		t.Fatalf("EmitC = %v, want the located nested-payload refusal", err)
 	}
-	// An index inside an assigned field path has no statement position
-	// ahead of it that the backend sequences: refused at the match, with
-	// the fix named.
-	src = `
+}
+
+// An index inside an assigned field path was the last value position this
+// file knew to be refused ("no statement position"). The C backend has
+// since learned it: the receiver of a nested store is sequenced before the
+// index and the value (the nested-store order of codegen/codegen.go, held
+// by e2e_nested_store_order_test.go), so the program is lowered, and the
+// store lands in the element the match selects.
+func TestMatchInAssignedFieldPathIsLowered(t *testing.T) {
+	src := `
 R: type = | Ok: u32 | Err: u32
 P: type = struct { a: u32, b: u32 }
 
@@ -553,11 +559,19 @@ main: (): i32 {
   n: R = .Ok(u32(1))
   ps: [2]P = [P { a: u32(0), b: u32(0) }, P { a: u32(0), b: u32(0) }]
   ps[n ? | .Ok(v) => v | .Err(e) => u32(0)].a = u32(42)
-  i32_bits_u32(ps[1].a)
+  i32_bits_u32(ps[1].a) + i32_bits_u32(ps[0].a)
 }
 `
-	_, err = New().WithSource("path.oak", src).EmitC().Get()
-	if err == nil || !strings.HasPrefix(err.Error(), "codegen: 8:8: ") || !strings.Contains(err.Error(), "bind the match to a local on its own line first") {
-		t.Fatalf("EmitC = %v, want the located refusal at 8:8", err)
+	if _, err := New().WithSource("path.oak", src).EmitC().Get(); err != nil {
+		t.Fatalf("EmitC = %v, want the store through a matched index lowered", err)
+	}
+	if got := interpretChecked(t, src); got != 42 {
+		t.Errorf("interpreted: main returned %d, want 42", got)
+	}
+	for _, opt := range []string{"-O0", "-O2"} {
+		_, code, abnormal := buildAndRunOutput(t, "match_field_path", src, opt)
+		if abnormal || code != 42 {
+			t.Errorf("C backend %s: exit = %d, abnormal = %v, want 42", opt, code, abnormal)
+		}
 	}
 }

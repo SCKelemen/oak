@@ -11,4 +11,19 @@ pub bench_sort: (items: [*]u32): () {
 
 pub bench_is_sorted: (items: []u32): Bool = sort.sort_is_sorted[u32](items)
 
+compare_key: (item: u32, key: u64): Ordering =
+  u64(item) < key ? .Less | (u64(item) == key ? .Equal | .Greater)
+
+pub bench_lower_bound_by: (items: []u32, key: u64): u32 = sort.sort_lower_bound_by(items, key, compare_key)
+
+compare_group: (item: u32, key: u64): Ordering {
+  group: u64 = u64(item >> u32(17)) * u64(2)
+  group < key ? .Less | (group == key ? .Equal | .Greater)
+}
+
+pub bench_equal_range_by: (items: []u32, key: u64): u64 {
+  bounds: sort.SortRange = sort.sort_equal_range_by(items, key, compare_group)
+  (u64(bounds.start) << u64(32)) | u64(bounds.end)
+}
+
 main: (): i32 = 0
