@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/target"
+)
 
 func TestOakCounterexampleLeafMarks(t *testing.T) {
 	source := `package main
@@ -47,9 +54,14 @@ main: (): i32 {
 }
 
 func TestOakWitnessLeafBitLookup(t *testing.T) {
-	source := "package main\nNONE: u32 = 0xffffffff\nHEADER_WORDS: u32 = 8\nLEAF_WORDS: u32 = 65\nproblem_leaves: (p: []u32): u32 = p[1]\n" +
+	source := `package main
+NONE: u32 = 0xffffffff
+HEADER_WORDS: u32 = 8
+LEAF_WORDS: u32 = 65
+problem_leaves: (p: []u32): u32 = p[1]
+` +
 		lratSourceRegion(t, oakSolverSource, "leaf_width:", "// Variable maps are") +
-		lratSourceRegion(t, oakDriverHelpersSource, "leaf_bit_of:", "// Translate raw BDD") + `
+		lratSourceRegion(t, oakDriverHelpersSource, "leaf_slot_matches:", "// Translate raw BDD") + `
 main: (): i32 {
   p: [268]u32
   assert(leaf_bit_of(view(&p), u32(0)) == NONE)
@@ -93,4 +105,23 @@ main: (): i32 {
 }
 `
 	lratEntryRun(t, solverTestBinary(t, source, ""), nil)
+	// Both the slot check and the complete lookup must retain their native proofs.
+	names := []string{"leaf_slot_matches", "leaf_bit_of"}
+	t.Setenv("OAK_NATIVE_ONLY", strings.Join(names, ","))
+	for _, os := range []string{target.OSDarwin, target.OSLinux} {
+		t.Run(os, func(t *testing.T) {
+			model, err := compiler.New().WithSource("lookup.oak", source).
+				WithTarget(target.Target{OS: os, Arch: target.ArchArm64}).
+				WithNativeBodies().WithNativeAsm().WithVerifyFresh().Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				verdict, ok := model.NativeVerdicts[name]
+				if !ok || verdict.Kind != asm.VerdictProven {
+					t.Fatalf("%s: expected a native proof, got %v: %s", name, verdict.Kind, verdict.Message)
+				}
+			}
+		})
+	}
 }
