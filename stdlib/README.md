@@ -1644,8 +1644,16 @@ first element, zero header count) removes exactly that element and
 returns a red-black tree, with the search order and the count invariant
 kept, given fuel above `2 * log2 (n + 1)` for `n` elements.
 
-Not proved for every tree: `rb_try_erase`, the bulk operations, and that
-the count equations modulo 2^32 survive insert and erase when the total
+`IntrusiveTreeHistory.lean` closes the loop: the hook array after any
+sequence of `rb_insert_equal`, `rb_insert_unique` and `rb_erase` from
+`tree_init` (each with fuel at least 66; inserts of hooks that are in
+range, not the header and not already elements, with the total weight
+staying below 2^32; erases of elements) spells a tree that `rb_validate`
+accepts, of height at most `2 * log2 (n + 1)`.
+
+Not proved for every tree: `rb_try_erase`, the bulk operations, histories
+that also use the positional inserts or `tree_set_weight`, and that the
+count equations modulo 2^32 survive insert and erase when the total
 weight does not fit in 32 bits.
 
 ## Intrusive lists and queues

@@ -1350,6 +1350,24 @@ most; the kernel-decided facts use no axioms.
   takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
   that the count equations modulo `2 ^ 32` are kept when the total weight
   does not fit in 32 bits.
+- `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
+  is `Valid` (everything `tree_validate` checks), `RedBlack` and the
+  count invariant without overflow. `good_init`, `good_insert_equal`,
+  `good_insert_unique` and `good_erase`: `tree_init` gives a `Good` empty
+  tree, and each of `rb_insert_equal`, `rb_insert_unique` and `rb_erase`,
+  on a `Good` tree and an admissible argument, returns with fuel at least
+  66 and gives a `Good` tree (an insert takes a hook in range that is not
+  the header and not an element, whose weight keeps the total below
+  `2 ^ 32`; an erase takes an element; `fuel_ok`: 66 exceeds
+  `2 * log2 (n + 1) + 1` for every tree of a hook array). The cached size
+  in the header's key follows from `Fixed.hkey` and `Removed.hkey`.
+  `Reach h ns` is the set of hook arrays reached from `tree_init` by such
+  steps; `reach_valid`: a reached array spells a tree that is `Valid` and
+  `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
+  `rb_validate` returns true on it and leaves it unchanged. Not steps of
+  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
+  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
+  step that takes the total weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
