@@ -146,7 +146,7 @@ func TestE2EAtomicExtensionAgreesWithTheCCompiler(t *testing.T) {
 		}
 		sPath := filepath.Join(dir, strings.NewReplacer("+", "_").Replace(cpu)+".s")
 		args := append(append([]string{}, drv.Args...), toolchain.SemanticFlags()...)
-		args = append(args, "-Wno-parentheses-equality", "-O1", "-S", cPath, "-o", sPath)
+		args = append(args, "-Wno-parentheses-equality", "-O1", keepPrivateSymbols, "-S", cPath, "-o", sPath)
 		out, err := exec.Command(drv.Path, args...).CombinedOutput()
 		assembly, _ := os.ReadFile(sPath)
 		return string(out), string(assembly), err == nil

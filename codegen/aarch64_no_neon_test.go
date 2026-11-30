@@ -40,7 +40,7 @@ fn probe(address: u64, input: simd.U8x16) -> u64 {
 				// disabling it for code generation. The kernel override wins.
 				args = append(args, "-D__ARM_NEON=1", "-DOAK_SCALAR_SIMD=1")
 			}
-			args = append(args, "-S", cPath, "-o", sPath)
+			args = append(args, keepPrivateSymbols, "-S", cPath, "-o", sPath)
 			if output, err := exec.Command(clang, args...).CombinedOutput(); err != nil {
 				t.Fatalf("cross-compile: %v\n%s", err, output)
 			}

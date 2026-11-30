@@ -1,0 +1,13 @@
+// A function may not be named `u8`: the primitive types are in scope in
+// every package, and `u8(x)` constructs one. The declaration is the error
+// (docs/spec/83-modules.md section 3.4). Before, the function was declared
+// without complaint and every call to it was the constructor.
+// finding: c-backend F11
+// roadmap: A13
+// frontend: reject OAK-T1003
+u8: (a: u32, b: u32): u32 = a + b + u32(1)
+
+main: (): i32 {
+  x: u32 = u8(u32(20), u32(21))
+  i32_bits_u32(x)
+}

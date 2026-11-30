@@ -583,6 +583,21 @@ What the proven shape buys:
   generated C, reading `e.tag` (the enum constants `oak_Effect_tag_Send`
   name the values) and `e.payload.Send`. A hand-written mirror struct with
   the same member types remains ABI-identical on the recorded targets.
+
+  **Two headers in one C file.** The include guard is
+  `OAK_<PACKAGE>_<digest>_H`, the digest taken over everything the header
+  declares; the package name alone is `MAIN` for most libraries and would
+  let the first header hide the second. Each definition in the header (the
+  scalar typedefs, `string`, `Bool`, a record, a sum type with its
+  constructors, a view, span or array wrapper with its helpers) sits in a
+  guard of its own, named after its text. What two libraries define in the
+  same words, the prelude's types and the containers they share, is
+  compiled once; two libraries that give one C name two definitions are
+  both compiled, and the C compiler reports the name. The header defines no
+  external symbol: of the host boundary (`90-backend.md` §2a) it keeps only
+  the report a freestanding build makes before a trap, which its helpers
+  call. What the object exports, and what it keeps to itself, is
+  `90-backend.md` §9a.
 - **Layout builtins.** `size_of[Effect]()`, `align_of[Effect]()`, and
   `offset_of[Effect](tag)` / `offset_of[Effect](payload)` are admitted
   (`40-records.md` §6b) so a C mirror can be pinned with `static_assert`.
@@ -1062,9 +1077,14 @@ The header has two parts, each deterministic:
    or the escaped `oak_0_<name>`), in declaration order, as before — a root
    `pub` function **with** a marker appears under its symbol only (the
    marker replaces the implicit name in the header; the generated C still
-   defines the function's own C name for the root's own callers);
+   defines the function's own C name for the root's own callers, with
+   internal linkage, `90-backend.md` §9a);
 2. every explicit export of the program, from any package, sorted by symbol,
    each preceded by a comment naming its package and Oak name.
+
+The functions of the core prelude are spliced into the root's program
+(`83-modules.md` §9) and are not the root's: none is listed, and none is a
+symbol of the object.
 
 A dependency's `pub` functions without a marker are **not** part of the C
 surface. Before this section they leaked into the header under the

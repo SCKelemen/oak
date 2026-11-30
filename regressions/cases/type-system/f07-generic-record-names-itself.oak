@@ -1,0 +1,27 @@
+// A generic record may name its own instance where it does not store it:
+// `Node[T]` holds an `Idx[Node[T]]`, a typed index, and `Node[u8]` builds
+// and runs. The review found a recursive type overflowing the compiler's
+// stack instead of getting a diagnostic. After that was fixed a generic
+// record that names itself still did, valid or not, as soon as it was
+// instantiated: an instance was kept only after its fields were resolved,
+// and the field began the same instantiation again.
+// finding: type-system F7
+// roadmap: A12
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Idx[T]: type = struct { raw: u32 }
+
+Node[T]: type = struct { next: Idx[Node[T]], val: T }
+
+after: (n: Node[u8]): u32 = n.next.raw
+
+follow: (n: Node[u8]): Idx[Node[u8]] = n.next
+
+main: (): i32 {
+  n: Node[u8]
+  n.val = 35
+  n.next.raw = 7
+  i: Idx[Node[u8]] = follow(n)
+  after(n) == u32(7) && i.raw == u32(7) ? i32(n.val) + 7 | 1
+}

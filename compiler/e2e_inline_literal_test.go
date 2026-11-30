@@ -37,7 +37,7 @@ func TestE2EInlineLiteralArguments(t *testing.T) {
 		t.Fatalf("compilation failed: %v", err)
 	}
 	for _, fn := range []string{"second", "third"} {
-		body := regexp.MustCompile(`(?s)\n(?:OAK_INLINE )?u32 oak_` + fn + `\([^)]*\) \{.*?\n}\n`).FindString(code)
+		body := regexp.MustCompile(`(?s)\n(?:OAK_INLINE |OAK_PRIVATE )?u32 oak_` + fn + `\([^)]*\) \{.*?\n}\n`).FindString(code)
 		if body == "" {
 			t.Fatalf("%s not emitted:\n%s", fn, code)
 		}

@@ -26,7 +26,7 @@ func copyValue(obj object.Object) object.Object {
 		return &object.Record{Fields: fields, Order: v.Order}
 	case *object.ADTValue:
 		// Tags are immutable. Copy any owned storage carried by the tag.
-		if payload := copyValue(v.Value); payload != v.Value {
+		if payload := copyValue(v.Value); isCopy(payload, v.Value) {
 			clone := *v
 			clone.Value = payload
 			return &clone
@@ -39,6 +39,16 @@ func copyValue(obj object.Object) object.Object {
 		return &object.Array{Elements: elements}
 	}
 	return obj
+}
+
+// isCopy reports whether copyValue made copied rather than returned the
+// original: a scalar is its own copy. An operation's NaN is a scalar, and
+// is not comparable by identity (object.SomeNaN).
+func isCopy(copied, original object.Object) bool {
+	if _, some := copied.(object.SomeNaN); some {
+		return false
+	}
+	return copied != original
 }
 
 // flattenApplication decodes Name[A][B] into (Name, [A, B]).
@@ -117,9 +127,9 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 		if adt, ok := env.GetADTType(t.Value); ok && len(adt.Variants) > 0 && len(adt.TypeParams) == 0 {
 			first := adt.Variants[0]
 			value := &object.ADTValue{TypeName: t.Value, Variant: first.Name}
-			if first.Payload != "" {
-				payload, known := zeroValue(&ast.Identifier{Value: first.Payload}, env)
-				if !known {
+			if payloadType := variantPayloadType(first); payloadType != nil {
+				payload, known := zeroValue(payloadType, env)
+				if !known && first.Payload != "" {
 					return nil, false
 				}
 				value.Value = payload
@@ -165,15 +175,21 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 				if _, isRecord := env.GetRecordDecl(name); !isRecord {
 					first := adt.Variants[0]
 					value := &object.ADTValue{TypeName: name, Variant: first.Name}
-					if first.Payload != "" {
-						var payloadType ast.Expression = &ast.Identifier{Value: first.Payload}
+					if payloadType := variantPayloadType(first); payloadType != nil {
+						// The payload is a type expression over the
+						// parameters: Wrap: Box[T] at T := u8 has the zero
+						// of Box[u8], at any depth (the substitution the
+						// checker and the backends instantiate with).
+						bindings := make(map[string]ast.Expression, len(adt.TypeParams))
 						for i, param := range adt.TypeParams {
-							if param == first.Payload {
-								payloadType = args[i]
-							}
+							bindings[param] = args[i]
 						}
-						payload, known := zeroValue(payloadType, env)
-						if !known {
+						substituted, ok := typechecker.SubstituteTypeAST(payloadType, bindings)
+						if !ok {
+							return nil, false
+						}
+						payload, known := zeroValue(substituted, env)
+						if !known && first.Payload != "" {
 							return nil, false
 						}
 						value.Value = payload
@@ -208,6 +224,20 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 	return nil, false
 }
 
+// variantPayloadType is the type expression of a variant's payload: the
+// one its declaration wrote, or the name a definition built without one
+// carries. A payload that is not one identifier (Wrap: Box[T], W:
+// Opt[Bool]) has no spelling to read back, so its zero used to be left out.
+func variantPayloadType(variant *object.ADTVariantDef) ast.Expression {
+	if variant.PayloadType != nil {
+		return variant.PayloadType
+	}
+	if variant.Payload != "" {
+		return &ast.Identifier{Value: variant.Payload}
+	}
+	return nil
+}
+
 // zeroObjectValue returns the zero value matching the runtime shape of obj,
 // used by volatile_zero over writable spans in the interpreter.
 func zeroObjectValue(obj object.Object) object.Object {
@@ -218,6 +248,10 @@ func zeroObjectValue(obj object.Object) object.Object {
 		return &object.U128{}
 	case *object.Float:
 		return &object.Float{Value: 0, Bits: v.Bits, Format: v.Format}
+	case object.SomeNaN:
+		// Zero whichever NaN it was (nan_observation.go, useZero).
+		f := v.Carried()
+		return &object.Float{Value: 0, Bits: f.Bits, Format: f.Format}
 	case *object.Boolean:
 		return FALSE
 	case *object.Array:

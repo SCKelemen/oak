@@ -1,6 +1,13 @@
 /* Generated C code from Oak */
 #include <stdint.h>
 #include <stddef.h>
+/* linkage (docs/spec/90-backend.md section 9a): what the program does not
+   export is internal to this file; -DOAK_ALL_SYMBOLS keeps every function a symbol */
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_PRIVATE
+#else
+#define OAK_PRIVATE static
+#endif
 #if !__STDC_HOSTED__ || defined(OAK_FREESTANDING)
 /* freestanding host boundary (docs/spec/90-backend.md section 2a): a weak
    hook the kernel or firmware may define; diagnostics reach it, then trap */
@@ -477,11 +484,15 @@ static inline oak_view_u8 oak_str_bytes(string value) {
   return result;
 }
 
-/* forward declarations; OAK_INLINE marks private leaf helpers the C
-   compiler must inline at every optimization level (the external
-   definition is still emitted: C99 extern inline) */
+/* forward declarations; OAK_PRIVATE marks a function nothing outside this
+   file names, and OAK_INLINE a private leaf helper the C compiler must
+   inline at every optimization level */
 #ifndef OAK_INLINE
+#ifdef OAK_ALL_SYMBOLS
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#else
+#define OAK_INLINE static inline __attribute__((always_inline))
+#endif
 #endif
 /* extern bindings (docs/spec/92-ffi.md section 2.3): each is declared under
    Oak's own identifier and bound to its foreign symbol by an assembler
@@ -494,7 +505,7 @@ static inline oak_view_u8 oak_str_bytes(string value) {
 #define OAK_EXTERN_LABEL(name) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) name
 extern long oak_extern_write( int fd, void * data, size_t count ) __asm__(OAK_EXTERN_LABEL("write"));
 extern int oak_extern_puts( const char * s ) __asm__(OAK_EXTERN_LABEL("puts"));
-void oak_emit( oak_view_u8 bytes );
+OAK_PRIVATE void oak_emit( oak_view_u8 bytes );
 i32 oak_main( void );
 
 // @source: unknown.oak:4:0-6:1
@@ -502,7 +513,7 @@ i32 oak_main( void );
 // @kind: function
 // @identifier: emit
 // @signature: fn emit(bytes: /* type */) -> ()
-void oak_emit( oak_view_u8 bytes ) {
+OAK_PRIVATE void oak_emit( oak_view_u8 bytes ) {
 oak_extern_write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
 }
 

@@ -99,7 +99,7 @@ func evalSimdOp(member string, args []ast.Expression, env *object.Environment) o
 	}
 
 	if layout.FloatBits != 0 {
-		return evalSimdFloatOp(member, opName, layout, evaluated)
+		return evalSimdFloatOp(member, opName, layout, evaluated, env)
 	}
 
 	switch opName {
@@ -371,7 +371,12 @@ func argVectorPair(args []object.Object, kind string) (*object.Vector, *object.V
 // each lane obeys the scalar rules: f32 arithmetic in float32, fma in one
 // rounding, min/max with the IEEE 754-2019 semantics, reduce_add as the
 // pairwise tree.
-func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []object.Object) object.Object {
+func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []object.Object, env *object.Environment) object.Object {
+	// A lane holds a bit pattern, so an operation's NaN cannot be held in
+	// one as some NaN: packing one is an observation (floatArg and load,
+	// through observedFloat), and a NaN a lane operation yields is counted
+	// where it is made (laneNaN).
+	laneNaN := func() { env.NaNs().Observe() }
 	bits := layout.FloatBits
 	lane := func(v *object.Vector, i int) float64 {
 		if bits == 32 {
@@ -396,7 +401,7 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 		if i >= len(evaluated) {
 			return 0, false
 		}
-		f, ok := evaluated[i].(*object.Float)
+		f, ok := observedFloat(evaluated[i], env)
 		if !ok {
 			return 0, false
 		}
@@ -430,7 +435,7 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 			return newError("simd.%s out of bounds: offset %d, %d lanes, length %d", member, offset, layout.Lanes, buffer.length)
 		}
 		for i := 0; i < layout.Lanes; i++ {
-			element, isFloat := buffer.get(offset + i).(*object.Float)
+			element, isFloat := observedFloat(buffer.get(offset+i), env)
 			if !isFloat {
 				return newError("simd.%s requires floating-point elements", member)
 			}
@@ -492,7 +497,7 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 				r = ieeeMaximum(x, y)
 			}
 			if r != r {
-				nanResults.Add(1) // an operation's NaN (floats.go nanResults)
+				laneNaN()
 			}
 			setLane(result, i, r)
 		}
@@ -509,7 +514,7 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 			case "sqrt":
 				r = round(math.Sqrt(x))
 				if r != r {
-					nanResults.Add(1)
+					laneNaN()
 				}
 			case "neg":
 				r = -x
@@ -534,7 +539,7 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 				r = math.FMA(lane(a, i), lane(b, i), lane(c, i))
 			}
 			if r != r {
-				nanResults.Add(1)
+				laneNaN()
 			}
 			setLane(result, i, r)
 		}
@@ -571,14 +576,14 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 		if layout.Lanes == 4 {
 			if bits == 32 {
 				l := [4]float32{float32(lane(v, 0)), float32(lane(v, 1)), float32(lane(v, 2)), float32(lane(v, 3))}
-				return operation(floatOf(float64((l[0]+l[1])+(l[2]+l[3])), 32))
+				return operation(floatOf(float64((l[0]+l[1])+(l[2]+l[3])), 32), env)
 			}
-			return operation(floatOf((lane(v, 0)+lane(v, 1))+(lane(v, 2)+lane(v, 3)), 64))
+			return operation(floatOf((lane(v, 0)+lane(v, 1))+(lane(v, 2)+lane(v, 3)), 64), env)
 		}
 		if bits == 32 {
-			return operation(floatOf(float64(float32(lane(v, 0))+float32(lane(v, 1))), 32))
+			return operation(floatOf(float64(float32(lane(v, 0))+float32(lane(v, 1))), 32), env)
 		}
-		return operation(floatOf(lane(v, 0)+lane(v, 1), 64))
+		return operation(floatOf(lane(v, 0)+lane(v, 1), 64), env)
 	}
 	return newError("the simd library has no operation simd.%s", member)
 }

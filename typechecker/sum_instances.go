@@ -1,0 +1,392 @@
+package typechecker
+
+// Instances of generic sums (docs/spec/20-types.md §11.2,
+// docs/spec/30-adts-patterns.md §1a).
+//
+// A generic sum is a template, as a generic record is: its payloads are
+// type expressions over its parameters. The payload types of an instance
+// are those expressions under the instance's arguments, substituted by the
+// one substitution authority (SubstituteTypeAST, each argument spelled by
+// argumentSpelling) and resolved again, exactly as the fields of a record
+// instance are (instantiateRecordTemplate). A payload that applies another
+// template to the parameters, at any depth (Wrap: Box[Pair[T, u8]]), is
+// therefore that template's instance at the arguments, and it is recorded
+// for the backends when the instance that holds it is.
+//
+// The declaration is not an instance. Its payloads are resolved once with
+// the parameters standing for themselves, for the analyses that reason
+// about every instance at once, and an application that mentions a
+// parameter there is never recorded: the review found `oak_T Put;` in the
+// emitted C, the instance Box[T] of a declaration Wrap: Box[T]
+// (adt-patterns-records F5).
+
+import (
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/object"
+)
+
+// maxInstanceNesting bounds the instances of one template that are being
+// instantiated one inside another. A template that applies itself to a
+// larger argument behind a view (Grow[T] = More: []Grow[Box[T]] | Done, or
+// the same in a record's field) has no last instance; the checker stops and
+// says so.
+const maxInstanceNesting = maxRecursiveTypeCheckDepth
+
+type sumInstances struct {
+	// templates are the generic sum declarations, by name.
+	templates map[string]*ast.ADTType
+	// payloads holds, by instance symbol and variant name, the payload
+	// types of the recorded instances.
+	payloads map[string]map[string]Type
+	// parameters are the type parameters in scope while a declaration's
+	// payloads are resolved, and while a payload is substituted under
+	// arguments that are not all concrete. An application that mentions
+	// one of them is not an instance.
+	parameters map[string]bool
+	// declaring is set while the program's type declarations are checked.
+	// An instance recorded then may precede its own declaration (a cycle
+	// between declarations falls back to source order) and waits in
+	// pending until they all are.
+	declaring bool
+	pending   []pendingSumInstance
+	// nesting counts, by template, the instances being instantiated one
+	// inside another, of generic sums and of generic records alike.
+	nesting map[string]int
+	// unbounded are the templates already reported as having no last
+	// instance.
+	unbounded map[string]bool
+}
+
+type pendingSumInstance struct {
+	inst   Instantiation
+	symbol string
+	args   []Type
+}
+
+// declareSumTemplate records a generic sum declaration as a template.
+func (tc *TypeChecker) declareSumTemplate(stmt *ast.ADTType) {
+	if len(stmt.TypeParams) == 0 || stmt.Name == nil {
+		return
+	}
+	if tc.sums.templates == nil {
+		tc.sums.templates = make(map[string]*ast.ADTType)
+	}
+	tc.sums.templates[stmt.Name.Value] = stmt
+}
+
+// sumParameters is the set of a generic sum's type parameters.
+func sumParameters(template *ast.ADTType) map[string]bool {
+	if template == nil || len(template.TypeParams) == 0 {
+		return nil
+	}
+	parameters := make(map[string]bool, len(template.TypeParams))
+	for _, parameter := range template.TypeParams {
+		if parameter != nil && parameter.Name != nil {
+			parameters[parameter.Name.Value] = true
+		}
+	}
+	return parameters
+}
+
+// withTemplateParameters resolves a type with parameters in scope.
+func (tc *TypeChecker) withTemplateParameters(parameters map[string]bool, resolve func() Type) Type {
+	outer := tc.sums.parameters
+	tc.sums.parameters = parameters
+	defer func() { tc.sums.parameters = outer }()
+	return resolve()
+}
+
+// declaredPayloadType resolves a payload as the declaration stmt writes
+// it. In a generic sum the parameters stand for themselves.
+func (tc *TypeChecker) declaredPayloadType(stmt *ast.ADTType, payload ast.Expression) Type {
+	if len(stmt.TypeParams) == 0 {
+		return tc.parseTypeExpression(payload)
+	}
+	return tc.withTemplateParameters(sumParameters(stmt), func() Type {
+		return tc.parseTypeExpression(payload)
+	})
+}
+
+// mentionsTemplateParameter reports a type that names a type parameter in
+// scope: the argument of an application that is not an instance.
+func (tc *TypeChecker) mentionsTemplateParameter(types ...Type) bool {
+	if len(tc.sums.parameters) == 0 {
+		return false
+	}
+	var mentions func(typ Type) bool
+	anyOf := func(types []Type) bool {
+		for _, typ := range types {
+			if mentions(typ) {
+				return true
+			}
+		}
+		return false
+	}
+	mentions = func(typ Type) bool {
+		switch t := typ.(type) {
+		case *ADTType:
+			if t == nil {
+				return false
+			}
+			if tc.sums.parameters[t.Name] {
+				return true
+			}
+			// A reference by name to a record instance, held by that
+			// instance's own field (recordInstanceReference), mentions
+			// what the instance's arguments do.
+			instance, isInstance := tc.recordInstantiationArgs[t.Name]
+			return isInstance && anyOf(instance.Args)
+		case *GenericType:
+			return t != nil && (tc.sums.parameters[t.Name] || anyOf(t.TypeArgs))
+		case *NarrowedADTVariantType:
+			return t != nil && anyOf(t.TypeArgs)
+		case *ArrayType:
+			return t != nil && mentions(t.ElementType)
+		case *FunctionType:
+			return t != nil && (anyOf(t.Parameters) || mentions(t.ReturnType))
+		case *RecordType:
+			if t == nil {
+				return false
+			}
+			// An instance is its template at its arguments; any other
+			// named record was declared without the parameters.
+			if instance, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance && t.Name != "" {
+				return anyOf(instance.Args)
+			}
+			if t.Name != "" {
+				return false
+			}
+			for _, field := range t.Fields {
+				if mentions(field) {
+					return true
+				}
+			}
+		case *UnionType:
+			return t != nil && anyOf(t.Types)
+		case *IntersectionType:
+			return t != nil && anyOf(t.Types)
+		case *BufferType:
+			return t != nil && mentions(t.Element)
+		case *AtomicType:
+			return t != nil && mentions(t.Element)
+		}
+		return false
+	}
+	return anyOf(types)
+}
+
+// mentionsParameterOf reports a type that names a parameter of template.
+func (tc *TypeChecker) mentionsParameterOf(template *ast.ADTType, types ...Type) bool {
+	outer := tc.sums.parameters
+	tc.sums.parameters = sumParameters(template)
+	defer func() { tc.sums.parameters = outer }()
+	return tc.mentionsTemplateParameter(types...)
+}
+
+// variantPayloadSyntax is the payload type expression a generic sum's
+// declaration gives a variant.
+func variantPayloadSyntax(template *ast.ADTType, variant string) ast.Expression {
+	for _, declared := range template.Variants {
+		if declared != nil && declared.Name != nil && declared.Name.Value == variant {
+			return declared.Payload
+		}
+	}
+	return nil
+}
+
+// sumArgumentSpellings spells the arguments of one instance of template
+// for substitution. It reports false for arguments that are not all
+// concrete: a type variable, a type with no spelling, and a type whose
+// spelling does not read back as the type (Str[Utf16] is spelled
+// `string`), which the substitution would replace by another.
+func (tc *TypeChecker) sumArgumentSpellings(template *ast.ADTType, args []Type) (map[string]ast.Expression, bool) {
+	if len(args) != len(template.TypeParams) {
+		return nil, false
+	}
+	spellings := make(map[string]ast.Expression, len(args))
+	for i, parameter := range template.TypeParams {
+		if parameter == nil || parameter.Name == nil || args[i] == nil {
+			return nil, false
+		}
+		spelling, ok := tc.argumentSpelling(args[i])
+		if !ok || !latticeAtomIdentical(tc.resolveInPackageScope(spelling), args[i]) {
+			return nil, false
+		}
+		spellings[parameter.Name.Value] = spelling
+	}
+	return spellings, true
+}
+
+// resolveInPackageScope resolves a type expression that an instance
+// substituted, with no template parameter and no local of the code that
+// names the instance in scope: a template is declared at top level.
+func (tc *TypeChecker) resolveInPackageScope(expr ast.Expression) Type {
+	env := tc.env
+	if tc.globalEnv != nil {
+		tc.env = tc.globalEnv
+	}
+	defer func() { tc.env = env }()
+	return tc.withTemplateParameters(nil, func() Type {
+		return tc.parseTypeExpression(expr)
+	})
+}
+
+// instancePayload is the payload type of variant in the instance of the
+// generic sum adtName at bindings. concrete is false when bindings do not
+// name an instance, and the caller substitutes the declaration's payload
+// type instead; when it is true the payload is the answer, nil included
+// (the instance's payload does not resolve, and that was reported).
+func (tc *TypeChecker) instancePayload(adtName string, variant *object.ADTVariantDef, bindings map[string]Type) (payload Type, concrete bool) {
+	template := tc.sums.templates[adtName]
+	if template == nil {
+		return nil, false
+	}
+	args := make([]Type, 0, len(template.TypeParams))
+	for _, parameter := range template.TypeParams {
+		if parameter == nil || parameter.Name == nil {
+			return nil, false
+		}
+		bound, isBound := bindings[parameter.Name.Value]
+		if !isBound || bound == nil {
+			return nil, false
+		}
+		args = append(args, bound)
+	}
+	// A binding that names one of the sum's own parameters is the
+	// declaration's payload under no arguments, not an instance.
+	if tc.mentionsParameterOf(template, args...) {
+		return nil, false
+	}
+	symbol, recorded := tc.ADTInstantiationName(adtName, args)
+	if recorded {
+		if cached, hit := tc.sums.payloads[symbol][variant.Name]; hit {
+			return cached, true
+		}
+	}
+	spellings, ok := tc.sumArgumentSpellings(template, args)
+	if !ok {
+		return nil, false
+	}
+	syntax := variantPayloadSyntax(template, variant.Name)
+	if syntax == nil {
+		return nil, false
+	}
+	payload = tc.resolveInstancePayload(syntax, spellings)
+	if recorded {
+		tc.cacheInstancePayload(symbol, variant.Name, payload)
+	}
+	return payload, true
+}
+
+func (tc *TypeChecker) cacheInstancePayload(symbol, variant string, payload Type) {
+	// A payload resolved while a record instance is being built may hold a
+	// reference to that instance by name (recordInstanceReference). It is
+	// resolved again when it is next asked for, and kept then.
+	if len(tc.recordsInstantiating) != 0 {
+		return
+	}
+	if tc.sums.payloads == nil {
+		tc.sums.payloads = make(map[string]map[string]Type)
+	}
+	if tc.sums.payloads[symbol] == nil {
+		tc.sums.payloads[symbol] = make(map[string]Type)
+	}
+	tc.sums.payloads[symbol][variant] = payload
+}
+
+// resolveInstancePayload substitutes an instance's arguments into a payload
+// type expression and resolves the result.
+func (tc *TypeChecker) resolveInstancePayload(syntax ast.Expression, spellings map[string]ast.Expression) Type {
+	substituted, ok := SubstituteTypeAST(syntax, spellings)
+	if !ok {
+		tc.addError(syntax, "cannot instantiate this payload type with these arguments")
+		return nil
+	}
+	return tc.resolveInPackageScope(substituted)
+}
+
+// instantiateSumPayloads instantiates every payload of a newly recorded
+// instance of a generic sum, so each template instance a payload names is
+// recorded with it, whether or not the program constructs or matches that
+// variant: the backends lay the instance out with all its payloads.
+func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string, args []Type) {
+	if _, isRecord := tc.recordTemplates[inst.ADT]; isRecord {
+		return // instantiateRecordTemplate resolves a record's fields
+	}
+	template := tc.sums.templates[inst.ADT]
+	if template == nil {
+		// Not a declared generic sum, or not yet.
+		if tc.sums.declaring {
+			tc.sums.pending = append(tc.sums.pending, pendingSumInstance{inst: inst, symbol: symbol, args: args})
+		}
+		return
+	}
+	spellings, ok := tc.sumArgumentSpellings(template, args)
+	if !ok {
+		return
+	}
+	if !tc.enterInstance(template, "payloads") {
+		return
+	}
+	defer tc.leaveInstance(template)
+	for _, variant := range template.Variants {
+		if variant == nil || variant.Name == nil || variant.Payload == nil {
+			continue
+		}
+		if _, done := tc.sums.payloads[symbol][variant.Name.Value]; done {
+			continue
+		}
+		tc.cacheInstancePayload(symbol, variant.Name.Value, tc.resolveInstancePayload(variant.Payload, spellings))
+	}
+}
+
+// hasNoLastInstance reports a template that already has
+// maxInstanceNesting instances being instantiated one inside another, and
+// says so the first time. parts names what an instance holds (payloads,
+// fields).
+func (tc *TypeChecker) hasNoLastInstance(template *ast.ADTType, parts string) bool {
+	name := template.Name.Value
+	if tc.sums.nesting[name] < maxInstanceNesting {
+		return false
+	}
+	if !tc.sums.unbounded[name] {
+		if tc.sums.unbounded == nil {
+			tc.sums.unbounded = make(map[string]bool)
+		}
+		tc.sums.unbounded[name] = true
+		tc.addError(template.Name, "cannot instantiate %s: an instance's %s name a larger instance of it, %d deep, so there is no last one to lay out (docs/spec/20-types.md §11.2)", name, parts, maxInstanceNesting)
+	}
+	return true
+}
+
+// enterInstance counts one more instance of template being instantiated
+// inside another instance of it. It reports false for a template with no
+// last instance (hasNoLastInstance).
+func (tc *TypeChecker) enterInstance(template *ast.ADTType, parts string) bool {
+	if tc.hasNoLastInstance(template, parts) {
+		return false
+	}
+	if tc.sums.nesting == nil {
+		tc.sums.nesting = make(map[string]int)
+	}
+	tc.sums.nesting[template.Name.Value]++
+	return true
+}
+
+// leaveInstance ends what enterInstance began.
+func (tc *TypeChecker) leaveInstance(template *ast.ADTType) {
+	tc.sums.nesting[template.Name.Value]--
+}
+
+// instantiatePendingSums ends the checking of type declarations: it
+// completes the instances that were recorded before their declaration was
+// checked.
+func (tc *TypeChecker) instantiatePendingSums() {
+	pending := tc.sums.pending
+	tc.sums.pending, tc.sums.declaring = nil, false
+	for _, instance := range pending {
+		if tc.sums.templates[instance.inst.ADT] != nil {
+			tc.instantiateSumPayloads(instance.inst, instance.symbol, instance.args)
+		}
+	}
+}

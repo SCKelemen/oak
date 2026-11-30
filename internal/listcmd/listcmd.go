@@ -29,6 +29,7 @@ func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("list")
 	cmd.Short = "list the packages of the module (or std) with their imports"
 	cmd.Usage = "oak list [--json] [--deps] [dir|pattern|std]"
+	cmd.Long = "oak list std lists the packages of the standard library with their imports, from any directory; the name of one of them lists that one."
 	var asJSON, deps bool
 	var target string
 	cmd.Flags.BoolVar(clix.BoolVarOptions{

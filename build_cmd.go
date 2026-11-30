@@ -39,6 +39,7 @@ func newBuildCommand() *clix.Command {
 	cmd := clix.NewCommand("build")
 	cmd.Short = "compile a package to an executable (or C with -o x.c / --emit-c)"
 	cmd.Usage = "oak build [flags] [dir|file.oak|pattern]..."
+	cmd.Long = "A pattern (./..., dir/...) builds each package under the directory that declares main and checks the others without linking them; a package named directly is a program and must declare main."
 	var o buildOptions
 	var packages []string
 	var wasmExports string
@@ -209,19 +210,25 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		fmt.Fprintln(stderr, "oak build: core/wasm32 requires exactly one package")
 		return 2
 	}
-	hasPattern := false
-	for _, arg := range packages {
-		if pkgargs.IsPattern(arg) {
-			hasPattern = true
-			break
-		}
+	// A pattern names every package under a directory, and not all of them
+	// are programs: one that declares no entry is checked and not linked
+	// (docs/spec/115-tooling.md section 1, "Package patterns"). A package
+	// an argument names itself is a program, pattern beside it or not.
+	patterned, err := pkgargs.Patterned(packages)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
 	}
+	// Every package is built or checked, whatever became of the one before
+	// it, as `oak vet` checks every package it is given: the status is
+	// that of the first one that failed.
+	status := 0
 	for _, dir := range targets {
-		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven, hasPattern); code != 0 {
-			return code
+		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven, patterned[dir]); code != 0 && status == 0 {
+			status = code
 		}
 	}
-	return 0
+	return status
 }
 
 // packageDeclaresEntry reports whether a package's source tree declares the
@@ -252,7 +259,8 @@ func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error)
 }
 
 // buildOne builds a single package or file. o.asm is already resolved for
-// the target; asmGiven reports whether --asm named it.
+// the target; asmGiven reports whether --asm named it, fromPattern that no
+// argument named the package itself: a pattern reached it.
 func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) int {
 	comp, err := pkgargs.Compilation(dir)
 	if err != nil {
@@ -417,6 +425,31 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		asmMode = "c"
 	}
+	// What needs an entry is an executable: every hosted link, the Oak
+	// assembler's included, and the freestanding image. A freestanding
+	// module is an object, which has none, as C and object output have none
+	// (docs/spec/90-backend.md §3a). A package without an entry that the
+	// command reached through a pattern alone is not a program to link: it
+	// is checked, by lowering it completely, so that it fails here for
+	// everything `oak vet` or a build that imports it would refuse it for
+	// (docs/spec/115-tooling.md section 1, "Package patterns"; review
+	// report cli-dx, finding 4).
+	linksExecutable := !objectOutput && (!tgt.Freestanding() || o.link == "oak-image")
+	if fromPattern && o.output == "" && linksExecutable {
+		hasEntry, entryErr := packageDeclaresEntry(comp, o.entry)
+		if entryErr != nil {
+			fmt.Fprintf(stderr, "%v\n", entryErr)
+			return 1
+		}
+		if !hasEntry {
+			if _, err := comp.EmitC().Get(); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
+			return 0
+		}
+	}
 	if o.link == "oak" && tgt.Freestanding() {
 		// A freestanding module realized by the Oak assembler alone: one
 		// relocatable object of natively lowered bodies, no C compiled
@@ -451,23 +484,6 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		fmt.Fprintf(stdout, "Built %s -> %s (linked by the Oak assembler)\n", dir, output)
 		return 0
-	}
-	if fromPattern && o.output == "" && !emitC && !tgt.Freestanding() && !objectOutput {
-		hasEntry, entryErr := packageDeclaresEntry(comp, o.entry)
-		if entryErr != nil {
-			fmt.Fprintf(stderr, "%v\n", entryErr)
-			return 1
-		}
-		if !hasEntry {
-			// A library package matched by `./...`: check and lower it
-			// completely, but do not link an executable (cli-dx 4).
-			if _, err := comp.EmitC().Get(); err != nil {
-				fmt.Fprintf(stderr, "%v\n", err)
-				return 1
-			}
-			fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
-			return 0
-		}
 	}
 	// An executable, like `go build`: the emitted C compiled by the target's
 	// C compiler into the named output, through the build cache. Every

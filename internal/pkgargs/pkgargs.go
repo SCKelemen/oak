@@ -65,6 +65,35 @@ func Expand(args []string) ([]string, error) {
 	return out, nil
 }
 
+// Patterned reports which of the directories Expand returns for args only
+// a pattern names: those in the expansion of a pattern argument that no
+// plain argument names as well. `oak build` links the packages its
+// arguments name and checks, without linking, a package without `main`
+// that it reached through a pattern alone (docs/spec/115-tooling.md
+// section 1, "Package patterns"). The keys are spelled as Expand spells
+// them.
+func Patterned(args []string) (map[string]bool, error) {
+	only := map[string]bool{}
+	for _, arg := range args {
+		if !IsPattern(arg) {
+			continue
+		}
+		dirs, err := Expand([]string{arg})
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			only[dir] = true
+		}
+	}
+	for _, arg := range args {
+		if !IsPattern(arg) {
+			delete(only, filepath.Clean(arg))
+		}
+	}
+	return only, nil
+}
+
 // packagesUnder lists package directories below root, in sorted order.
 func packagesUnder(root string) ([]string, error) {
 	abs, err := filepath.Abs(root)

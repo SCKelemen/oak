@@ -683,7 +683,10 @@ the probe first. The probe by target:
 A library without an Oak `main` gets `oak_cpu_init` as a constructor on
 hosted targets and as an exported function the C host calls on
 freestanding ones; an uninitialized word reads as "no features" and
-selects the body.
+selects the body. On a hosted target the function is internal to its
+object, so two Oak libraries that dispatch link into one program, each
+probing into its own word (`90-backend.md` §9a); two freestanding objects
+that dispatch both export the one name.
 
 **The static rule.** When the build baseline guarantees a feature
 (`--cpu generic+sve` defines `__ARM_FEATURE_SVE`, `+crc` `__ARM_FEATURE_CRC32`,
