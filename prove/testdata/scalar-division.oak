@@ -1,0 +1,31 @@
+split_high: theorem (x: u64) {
+  d: u64 = 9223372036854775808
+  x / d == x >> u64(63) && x % d == (x & u64(9223372036854775807))
+}
+
+wider_divisor: theorem (x: u8) {
+  x / u16(256) == u16(0) && x % u16(256) == u16(x)
+}
+
+wrap_before_div: theorem (x: u8) {
+  u16((x + u8(1)) / u8(2)) == (u16(x) + u16(1)) / u16(2)
+}
+
+skip_zero: theorem (x: u8) {
+  x < u8(128) ? (x % u8(128) == x || x % u8(0) == x)
+              | (x / u8(128) == u8(1) || x / u8(0) == x)
+}
+
+zero_quotient: theorem (x: i8) {
+  x != i8(-128) || x / i8(0) == x
+}
+
+zero_remainder: theorem (x: u8) {
+  x != u8(255) || x % u8(0) == x
+}
+
+always_traps: theorem (x: i16) {
+  x % i16(0) == x
+}
+
+main: (): i32 = 0

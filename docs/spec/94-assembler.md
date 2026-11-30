@@ -1110,7 +1110,7 @@ Each such instruction is one uninterpreted *event*:
 | identity | the mnemonic with its register name, option, and immediate: `msr hcr_el2`, `msr daifset, #2`, `dsb ish`, `tlbi vmalls12e1is`, `isb`, `wfi`, `eret`. A system register is identified by its encoding in Arm's table (`op0, op1, CRn, CRm, op2`), so two names of one register are one identity |
 | operand values | the 64-bit value of each general-register operand: what `msr` writes, the operand of a `tlbi` that takes one; for `eret`, the registers the Oak body hands over (`arm64.eret_x0(v)`: `x0`) |
 | condition | the inputs on which the event runs: those on which no trap precedes it |
-| place | the stores made before it, span by span, in order |
+| place | the stores made before it, span by span, in order, and the loads made before it, in order |
 
 The machine side's events are the system instructions the executor meets,
 in program order. The Oak side's are the instruction functions in
@@ -1130,7 +1130,20 @@ two lists have one length and, pair by pair in order:
   the same number, and pairwise equal indices and values. A store never
   crosses an event, in either direction, even when the final memory would
   be the same (the break of a break-before-make moved below its
-  invalidation leaves the same final descriptor and is refused).
+  invalidation leaves the same final descriptor and is refused);
+- the loads before the event are the same ordered loads: the same number,
+  and pairwise the same cell (the same span at a provably equal index). A
+  load never crosses an event in either direction: a system instruction
+  may change what a load observes (a translation change, an invalidation,
+  another processor's store behind a barrier), so a read the Oak body
+  makes before an `isb`, an `msr` or a `tlbi` and the machine body makes
+  after it is not the same read, whatever the sequential memory model
+  says of its value. A load is every read a side makes through a span —
+  a parameter's, a constant table's, a frame array's. The rule is
+  conservative: a forwarded load (no instruction), a repeated one, and a
+  dead one dropped all change the count and leave the body trusted. A
+  body with events that reads a package cell is trusted (the cell read's
+  place is not recorded).
 
 Nothing in the comparison reorders, merges, drops, or duplicates an event.
 The result, the package state, the final span memory, and the trap domain
@@ -1154,14 +1167,13 @@ What is proven, and what is not:
 
 | | |
 | --- | --- |
-| Proven | the machine body issues exactly the Oak body's system instructions, each with the Oak body's operand value, in the Oak body's order, each on the inputs the Oak body issues it on, each after exactly the stores the Oak body made before it |
+| Proven | the machine body issues exactly the Oak body's system instructions, each with the Oak body's operand value, in the Oak body's order, each on the inputs the Oak body issues it on, each after exactly the stores and the span loads the Oak body made before it |
 | Trusted: meaning | what any of these instructions does — that `msr hcr_el2` changes the hypervisor configuration, that `dsb` waits, that `tlbi` invalidates, that an `isb` is where a register write takes effect, that the sequence is a correct protocol. Two bodies with the same events in the same order are equal under any meaning; no meaning is claimed |
 | Trusted: encoding | that the assembler encodes each instruction as Arm specifies (§9; the cold-entry and barrier words are pinned through Arm's decoder below) |
 | Trusted: the names | that the register an Oak function names, and the instruction the catalog gives a function, are the ones the programmer meant; and the registers an `eret` leaves to its target beyond those the Oak body hands over |
 | Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation |
 | Not claimed | the stores that precede a trap, on an input that traps (as for every body, §8); the relative order of stores to two different spans between two events |
-| Not claimed: loads | the place of a load among the events. A load's value is the stores before it, so a body that reads a span after an event the Oak body reads it before is proven: the comparison places stores, not loads. Where a system instruction changes what a load observes (a translation change, another processor's store behind a barrier) this is a gap, not a proof |
-| Not claimed: a fence off the top level | an atomic fence the Oak body reaches under a conditional, in a loop, or through an inlined call is passed over, so a machine body that performs no barrier at all is still proven against it (as before this increment) |
+| Not claimed: frame loads | the place of a load from the body's own frame (a spill reloaded, a saved register restored). The frame is the body's private memory under the seam checker's stack discipline, and the Oak body has no load to compare it with: a local is a value, not memory. A body that changes the translation of its own stack is outside what either side describes |
 
 What stays outside the model leaves the body **trusted**, with the
 reason, never proven:
@@ -1177,21 +1189,34 @@ reason, never proven:
   the verified function's own body: reached through a call, under a
   conditional, in a loop, or in a function with a result. A caller of a
   function that holds an `arm64.*` instruction function is trusted: its
-  summary does not carry the callee's events. (A caller of a function
-  whose only system effect is an atomic fence is decided as before this
-  increment, relative to that callee — `Verdict.Callees` — whose own
-  verdict carries the fence.) An atomic fence the Oak body reaches in any
-  of those places while the machine body performs a barrier itself leaves
-  the body trusted.
+  summary does not carry the callee's events.
+- **An atomic fence off the top level.** A fence the Oak lowering passes
+  over — under a conditional, in a loop, in a value, through an inlined
+  call — is compared against no barrier, so a proof may not stand on it
+  (`asm/ordering.go`, `verifyOrdering`, for every body, with or without
+  other system instructions). One case is accounted for: the machine
+  reaches the fence by a real `bl` to the same callee. Each summary of a
+  call records the fences the callee's Oak body holds; the Oak lowering
+  records, for each outermost inlined call, the fences met inside it; the
+  two must agree as multisets of (callee, barriers). The caller is then
+  proven relative to the callee (`Verdict.Callees`) and claims no system
+  effect of its own; the fence is the callee's, whose own verdict carries
+  it as a system effect when it is a top-level statement there, and is
+  trusted otherwise. Any other passed-over fence — no barrier on the
+  machine at all, the callee inlined by the machine, a call made another
+  number of times, a fence inside a loop or a conditional of the body
+  itself — leaves the body trusted. (`atomic_fence_relaxed` is not in the
+  catalog: a call to it is an unknown statement, and the body trusted.)
 - A body that also writes package state.
 - A spelling the model does not read: a barrier by its number or with an
   alias operand (`dsb #11`, `isb sy`), a register by its encoding
   (`s3_4_c1_c1_0`). Only canonical spellings are read, so that two
   identities are two instructions.
-- A difference between the stores before an event: the body is trusted,
-  not refuted. The comparison does not tell a store moved across a barrier
-  from a dead store the memory model would allow, so it calls neither a
-  bug and proves neither.
+- A difference between the stores before an event, or between the loads
+  before it: the body is trusted, not refuted. The comparison does not
+  tell a store moved across a barrier from a dead store the memory model
+  would allow, nor a moved load from a forwarded or repeated one, so it
+  calls none of them a bug and proves none.
 
 A definite difference is a **mismatch**, as for a value: another
 instruction, another count, another order, another operand value, an event
@@ -1209,7 +1234,9 @@ body without one; they are events now, and that unit is a mismatch.
 
 A last gate keeps the claim closed: a verdict of proof for a body that
 holds any of these instructions, on either side, stands only if this
-comparison named its events. A proof reached another way (a vector
+comparison named its events; and one for a body that reaches an atomic
+fence or an ordered atomic access (65 §7a), itself or through its
+callees, only if `verifyOrdering` decided them. A proof reached another way (a vector
 result, a tail step, a record result in two chunks) decided nothing about
 them and is reported trusted (`asm.Verify`).
 
@@ -1221,11 +1248,16 @@ function** (`same_state_under_any_meaning`) — the sense in which no
 meaning is claimed and none is needed. It also proves the comparison
 refuses another count (`length_eq_of_agree`), two different instructions
 changing places (`swap_refused`), a store crossing an event
-(`store_across_refused`), and an event moving across a trap
+(`store_across_refused`), a load crossing an event
+(`load_across_refused`), and an event moving across a trap
 (`condition_refused`). What Lean does not cover is the Go around it: that
 the executor and the lowering extract each side's events faithfully (every
 system instruction, once, in order, with its stores before it), and the
 decision procedure that discharges each pair. Pinned:
+`asm/ordering_test.go` (a load moved across a barrier, a translation
+change or an invalidation in either direction, repeated, or of another
+cell; a fence under a conditional, in a loop, in a value, through an
+inlined call, through a call made once of twice; the controls),
 `asm/system_effects_test.go` (each way two bodies can differ — order,
 register, value, immediate, option, a dropped, duplicated, or merged
 event, a store moved across a barrier or an invalidation in either
@@ -6804,6 +6836,17 @@ target may alias an argument passed in place — the temp stays; a callee
 with a writable span parameter; a parameter the callee passes to its own
 recursive call.
 
+When a native helper is inlined, its scalar initializers can read a by-value
+aggregate directly from the caller's storage before a write through a span.
+A scalar store can also use its evaluated index and value. The inliner checks
+each aggregate separately. A later use of that argument after a possible
+write, or a later call argument that could change it, requires the original
+snapshot. This permits overlap between the span and the aggregate.
+`Oak.BoundaryCopies.scalar_prefix_before_writes` proves that these prefix
+reads produce the same scalar locals and the same result through subsequent
+writes. `TestE2ENativeSpanHelperReads` exercises both orders with an
+overlapping span.
+
 The named-local result-area rule also admits integer arrays on AArch64
 (`nativegen/array_result.go`, 2026-09-17). The local must have the exact
 indirect-result layout, `u32/i32/u64/i64` elements, and an extent above
@@ -11031,6 +11074,111 @@ validator's exit comparison past the node budget for nothing. The
 vectorized map's hoisted form — the form the search prices lowest — is
 proven with it where it was witnessed before ("loop 2's continue
 conditions were not proven equal").
+
+**Reads as unknowns (2026-11-30).** A page probe — an outer loop over the
+probes, a binary search over the page heads `keys[mid * 512]`, then a
+binary search inside the page, `subslice(keys, (lo - 1) * 512, 512)` —
+was never proven, in its plain lowering or any other: both were
+witness-checked ("the coupling search exceeded its budget", "the loop
+proof's implication budget ran out in the coupling search"), and the
+guard-elided body was selected on evidence until only a proven verdict
+selected a body (`opt.Search.RequireProven`), after which the plain
+lowering stood with its three element guards
+(`TestNativeShapesSearchElidesGuards`). The coupling itself is the plain
+one (`a↔r14, b↔r23, found↔r26`); what did not decide was one iteration of
+the innermost loop preserving it, the body's `k == target ? a : (k <
+target ? m + 1 : a)` against the machine's `k >= target ? a : m + 1`,
+with `k` the one read `keys[(lo - 1) * 512 + m]` on both sides. The two
+are equal whatever `k` and the target are, but the decider tells reads
+apart by their index bits and so builds the index first (`selectBits`),
+and this index adds a word shifted by nine to a midpoint: under an
+interleaved order the adder carries nine bits of `lo` past every bit of
+the other operand, under a blocked one all of them, and every order
+exceeded its allowance — a shortcut's 250,000 nodes, then what the proof
+had left — on the index alone, before any comparison
+(`asm/read_abstraction_test.go` pins the index's cost). Each undecided implication cost the proof a
+sixteenth of its nodes and sent the search to the other pairings, which
+is where the two budgets went.
+
+The rule (`abstractReads`, `impliesEqualReadsAbstracted`;
+`asm/read_abstraction.go`): after the structural rules (arm, one-sided
+arm, congruence) and before any diagram, a loop proof's implication is
+tried with every element read replaced by an unknown of the read's width
+— one unknown for each span, width and index term, the index compared
+structurally (`equalTerms`). The implication over the unknowns
+generalizes the one over the reads: each valuation of the original's
+parameters and memory is the valuation of the abstraction in which each
+unknown takes its read's value, so an abstraction that holds for every
+valuation holds for those. Two reads at structurally different indices
+are two unknowns, which only forgets that they may be one element; two
+reads share an unknown only when they are one term. The rule therefore
+proves and never refutes: an abstraction that does not hold, or does not
+decide, leaves the implication to the diagrams exactly as before (`i = j
+→ keys[i] = keys[j]` is not proven by it and is still proven). It is
+taken only under a loop proof's budget, and it refuses terms with a
+quantifier (a read beneath one may mention the bound parameter and has no
+single value), reads wider than a word, and terms that already hold a
+parameter spelled like an unknown (`read#k`). `OAK_VERIFY_OFF=reads`
+turns the rule off.
+
+The rule spends an allowance of its own and none of the proof's. Each
+attempt is bounded like a shortcut (250,000 nodes, undecided results not
+cached) and charged to a meter the proof's budget and every shortcut
+under it share: two implications' worth, 2,000,000 nodes a loop proof
+(`readAbstractionNodeBudget`, `nodeBudget.readAllowance`); a spent meter
+ends the attempts. The proof's own nodes and its implication count are
+left as they were whatever an attempt comes to, so an implication the
+rule does not prove is decided afterwards under exactly the budget it
+would have had without the rule, and one it does prove costs the proof
+its terms and no diagram: no proof that fit its allowance before is
+pushed out of it by the rule's failures, and the diagrams a proof builds
+grow by at most the meter, an eighth of its allowance. No other budget
+changed, and the search's policy did not: the candidates, their order,
+and the rule that only a proven body is selected are as they were.
+
+The rule is tried on small sides only — the two sides together within
+400 term nodes, the bound of the premise-free shortcut (`smallSides`).
+The bound is measured on the standard library's string functions
+(`examples/stdlib_strings.oak`, 43 native bodies). Tried on every
+implication with a read, about two hundred attempts were made and half
+ran to their bound undecided: charged to the proof as ordinary shortcuts
+the build ran one to two percent longer, and charged to the meter, where
+a failing proof no longer ends sooner for them, five to seven. In a
+sample of those attempts nearly all that proved had sides within the
+bound (31 of 33), and nearly all that ran out undecided had sides past a
+thousand nodes (38 of 40). Under the bound the same build makes 107 attempts, 58 of which
+prove and 8 of which do not decide, and paired builds of two string
+programs — the compiler before and after, started together — differ by
+−0.6 to +1.9 percent, inside what the machine's load moves them; their
+verdicts are the same body for body.
+
+`page_probe` is proven with it in its lowest-priced form — strength
+reduction, guard elision, hoisting, rotation, fusion, scheduling — on the
+first candidate verified, "3 nested data-dependent loops coupled
+inductively", under the reach abstraction's sixteenth of the allowance
+and with three uses of the rule; the loop proof takes 0.1 to 0.3 seconds
+where each failed attempt took 0.8 to 3, and the search verifies one
+candidate where it verified three. The verdict is pinned
+(`TestNativeShapesSearchVerdictsProven`, which also proves the selected
+body five times over), and the bodies obtained from it by taking any one
+conditional branch the other way are each refused a proof
+(`TestNativeShapesSearchWrongBranchIsNotProven`), as a step whose machine
+arm is taken under any other condition is
+(`TestReadAbstractionDoesNotProveAWrongStep`).
+
+A limit that stands: the variable orders of one decision race, and the
+decision is charged the largest diagram among them when the first
+answers, so what a decision costs is not one number from run to run (one
+of this proof's three attempts was charged 120,000 nodes in one run and
+its whole bound in another). No budget is a clock, and whether an
+attempt proves does not depend on the race — an order's diagram is the
+same every time, and the attempt proves when one of them fits its bound.
+This proof is inside its budgets whatever the races do: its three
+attempts cost the meter at most three bounds, 750,000 of 2,000,000, and
+the proof's own allowance, a million nodes under the reach abstraction,
+was spent to under a thousand when traced, with the full attempt's
+sixteen million behind it. A proof at the edge of its allowance may
+still be found in one run and not in another, as `utf16_to_utf8` is.
 ### 9.aj The divided bound (2026-09-16)
 
 The class §9.ai measured as the largest remaining refusal, closed. Three

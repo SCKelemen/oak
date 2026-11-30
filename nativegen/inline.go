@@ -485,24 +485,47 @@ func operandsMayWrite(exprs ...ast.Expression) bool {
 	return false
 }
 
-// aggregateReadPrecedesWrite recognizes helpers that consume their aggregate values
-// before any write through a span. A single scalar result has no store, and
-// an indexed scalar store evaluates its place and its entire value first.
-// Calls can hide writes and aggregate stores can interleave loads and stores.
-func aggregateReadPrecedesWrite(fn *ast.FunctionStatement) bool {
+// aggregateReadPrecedesWrite checks one by-value aggregate. Pure scalar
+// initializers snapshot their values before a helper can write through a
+// span. A scalar store also evaluates its place and value before writing.
+// Once a statement could write, the rest of the body must not read the
+// aggregate through its original storage.
+func aggregateReadPrecedesWrite(fn *ast.FunctionStatement, name string) bool {
 	noCalls := func(*ast.InvocationExpression) bool { return false }
 	onlyReads := func(expr ast.Expression) bool { return !ast.ExpressionMayWrite(expr, noCalls, nil) }
 	block, ok := fn.Body.(*ast.BlockExpression)
 	if !ok {
 		return isScalarSyntax(fn.ReturnType) && onlyReads(fn.Body)
 	}
-	if block.Block == nil || len(block.Block.Statements) != 1 {
+	if block.Block == nil {
 		return false
 	}
-	if tail, ok := block.Block.Statements[0].(*ast.ExpressionStatement); ok {
+	stmts := block.Block.Statements
+	for len(stmts) > 0 {
+		decl, scalarInit := stmts[0].(*ast.VariableDeclaration)
+		if !scalarInit || !isScalarSyntax(decl.Type) || !onlyReads(decl.Value) {
+			break
+		}
+		stmts = stmts[1:]
+	}
+	for len(stmts) > 0 {
+		mentioned := false
+		mentionIdents(stmts[len(stmts)-1], func(id string) { mentioned = mentioned || id == name })
+		if mentioned {
+			break
+		}
+		stmts = stmts[:len(stmts)-1]
+	}
+	if len(stmts) == 0 {
+		return true
+	}
+	if len(stmts) != 1 {
+		return false
+	}
+	if tail, ok := stmts[0].(*ast.ExpressionStatement); ok {
 		return isScalarSyntax(fn.ReturnType) && onlyReads(tail.Expression)
 	}
-	store, ok := block.Block.Statements[0].(*ast.IndexAssignmentStatement)
+	store, ok := stmts[0].(*ast.IndexAssignmentStatement)
 	if !ok || store.Target == nil || store.Target.Dot || !onlyReads(store.Target) || !onlyReads(store.Value) {
 		return false
 	}
@@ -531,7 +554,6 @@ func (in *inliner) bindArguments(callee *ast.FunctionStatement, call *ast.Invoca
 	})
 	lastWrite := lastArgumentWrite(call.Arguments)
 	writableSpan := writableSpanParam(callee)
-	stableAggregate := !writableSpan || inPlace < 0 && aggregateReadPrecedesWrite(callee)
 	substitute := map[string]ast.Expression{}
 	var declared []*ast.VariableDeclaration
 	for i, p := range callee.Parameters {
@@ -543,7 +565,8 @@ func (in *inliner) bindArguments(callee *ast.FunctionStatement, call *ast.Invoca
 		rename[name] = fresh
 		if i >= lastWrite && !assigned[name] {
 			aggregate := isAggregateSyntax(p.Type)
-			readOnly := !aggregate || (stableAggregate && !recordParamTouched(callee, name))
+			readOnly := !aggregate || !recordParamTouched(callee, name) &&
+				(!writableSpan || inPlace < 0 && aggregateReadPrecedesWrite(callee, name))
 			if id, ok := arg.(*ast.Identifier); ok && in.locals[id.Value] && readOnly {
 				rename[name] = id.Value
 				continue

@@ -16,7 +16,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-const currentEvidenceVersion = 3
+const currentEvidenceVersion = 10
 
 // Evidence is bound to one theorem in a self-contained checked source file.
 // Verdicts are computed by ReplayEvidence. The producer supplies no status.
@@ -75,15 +75,15 @@ func evidenceModel(source compiler.SourceText) (*compiler.SemanticModel, error) 
 	return comp.WithSyntaxRewrite(Obligations).Check().Get()
 }
 
-func scalarProofFormulas(model *compiler.SemanticModel, property string) ([]evidenceFormula, error) {
-	produced, reason, err := CNFFor(model, property)
+func scalarProofFormulas(model *compiler.SemanticModel, property string, version int) ([]evidenceFormula, error) {
+	produced, reason, err := cnfForVersion(model, property, version)
 	if err != nil {
 		return nil, err
 	}
 	if reason != "" {
 		return nil, fmt.Errorf("%s", reason)
 	}
-	equivalence, err := ScalarTranslationFor(model, property, produced)
+	equivalence, err := scalarTranslationForVersion(model, property, produced, version)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,15 @@ func scalarProofFormulas(model *compiler.SemanticModel, property string) ([]evid
 // ScalarTranslationFor rebuilds the source semantics without the ordinary
 // theorem lowerer and ties them to this exact exporter's claim and traps.
 func ScalarTranslationFor(model *compiler.SemanticModel, property string, produced asm.CNF) (asm.CNF, error) {
+	return scalarTranslationForVersion(model, property, produced, currentEvidenceVersion)
+}
+
+func scalarTranslationForVersion(model *compiler.SemanticModel, property string, produced asm.CNF, version int) (asm.CNF, error) {
 	fns, err := proofFunctions(model.Tree.Root)
 	if err != nil {
 		return asm.CNF{}, err
 	}
-	return asm.CheckedScalarTranslation(fns[property], model.TypeChecker, produced)
+	return asm.CheckedScalarTranslationForVersion(fns[property], model.TypeChecker, produced, version)
 }
 
 // Rebuild the complete final conjunction without invoking candidate search or
@@ -129,7 +133,7 @@ func inductionFormulas(source compiler.SourceText, property string, retained []s
 	}
 	var formulas []evidenceFormula
 	add := func(m *compiler.SemanticModel, name string) error {
-		cnf, reason, err := CNFFor(m, name)
+		cnf, reason, err := cnfForVersion(m, name, version)
 		if err != nil {
 			return err
 		}
@@ -239,7 +243,7 @@ func ProduceEvidence(source compiler.SourceText, property string, options Synthe
 			return e, fmt.Errorf("candidate search requires a protocol property")
 		}
 		e.Kind = "scalar"
-		formulas, err = scalarProofFormulas(model, property)
+		formulas, err = scalarProofFormulas(model, property, e.Version)
 		if err != nil {
 			return e, err
 		}
@@ -315,7 +319,7 @@ func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cas
 		if decl != nil || len(e.Predicates) != 0 {
 			return r, fmt.Errorf("expected a scalar theorem")
 		}
-		formulas, err = scalarProofFormulas(model, property)
+		formulas, err = scalarProofFormulas(model, property, e.Version)
 		if err != nil {
 			return r, err
 		}
@@ -429,7 +433,10 @@ func confirmScalarViolation(model *compiler.SemanticModel, property string, valu
 			return witness, nil
 		}
 	case *object.Error:
-		if trapped && (actual.Message == "assertion failed" || strings.HasPrefix(actual.Message, "shift count out of range:")) {
+		name, overflow := strings.CutPrefix(actual.Message, "arithmetic overflow in ")
+		arithmeticTrap := overflow && scalarArithmeticMode(name, currentEvidenceVersion) == "trapping"
+		zeroDivisor := actual.Message == "division by zero" || actual.Message == "modulo by zero"
+		if trapped && (arithmeticTrap || zeroDivisor || actual.Message == "assertion failed" || strings.HasPrefix(actual.Message, "shift count out of range:")) {
 			return strings.TrimSpace(witness + " (" + actual.Message + ")"), nil
 		}
 	}

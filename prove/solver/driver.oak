@@ -109,10 +109,8 @@ write_u32: (v: u32): () {
   write_span(view(&buf), start, u32(12) - start)
 }
 
-// report_head writes a verdict line up to its variables; report ends it,
-// report_lowered appends the serialized theorem's leaf names first (the
-// counterexample of a theorem lowered in Oak reads through them).
-report_head: (index: u32, status: u32, nodes: u32, lowered: u32, vars: []u32, listed: u32): () {
+// Verdict lines carry the count before the variables and optional leaf names.
+report_counts: (index: u32, status: u32, nodes: u32, lowered: u32, listed: u32): () {
   write_u32(index)
   write_byte(u8(32))
   write_u32(status)
@@ -122,6 +120,9 @@ report_head: (index: u32, status: u32, nodes: u32, lowered: u32, vars: []u32, li
   write_u32(lowered)
   write_byte(u8(32))
   write_u32(listed)
+}
+
+write_vars: (vars: []u32, listed: u32): () {
   i: u32 = 0
   while i < listed {
     write_byte(u8(32))
@@ -131,12 +132,14 @@ report_head: (index: u32, status: u32, nodes: u32, lowered: u32, vars: []u32, li
 }
 
 report: (index: u32, status: u32, nodes: u32, lowered: u32, vars: []u32, listed: u32): () {
-  report_head(index, status, nodes, lowered, vars, listed)
+  report_counts(index, status, nodes, lowered, listed)
+  write_vars(vars, listed)
   write_byte(u8(10))
 }
 
 report_lowered: (index: u32, status: u32, nodes: u32, lowered: u32, vars: []u32, listed: u32, ser: Ser, ser_raw: c.Ptr): () {
-  report_head(index, status, nodes, lowered, vars, listed)
+  report_counts(index, status, nodes, lowered, listed)
+  write_vars(vars, listed)
   write_leaf_names(ser, ser_raw)
   write_byte(u8(10))
 }
@@ -245,9 +248,34 @@ read_final_words: (words: [*]u32, start: u32): Bool {
 
 solve_one: (l: Layout, mem: [*]u32, p: []u32, index: u32, lowered: u32): () {
   status: u32 = solve(l, mem, p)
+  nodes: u32 = node_count(l, mem)
+  status != STATUS_REFUTED ? {
+    report_counts(index, status, nodes, lowered, u32(0))
+    write_byte(u8(10))
+    return
+  }
   vars: [256]u32
-  listed: u32 = status == STATUS_REFUTED ? { witness_vars(l, mem, p, span(&vars)) } | { u32(0) }
-  report(index, status, node_count(l, mem), lowered, view(&vars), listed)
+  root: u32 = witness_root(l, mem, p)
+  part: WitnessChunk = witness_chunk(l, mem, root, span(&vars))
+  part.rest <= BDD_TRUE ? {
+    report(index, status, nodes, lowered, view(&vars), part.count)
+    return
+  }
+  // The wire count precedes the variables. Only an oversized path needs
+  // a second walk; ordinary verdicts use the first chunk directly.
+  listed: u32 = part.count
+  while part.rest > BDD_TRUE {
+    part = witness_chunk(l, mem, part.rest, span(&vars))
+    listed = listed + part.count
+  }
+  report_counts(index, status, nodes, lowered, listed)
+  part = witness_chunk(l, mem, root, span(&vars))
+  write_vars(view(&vars), part.count)
+  while part.rest > BDD_TRUE {
+    part = witness_chunk(l, mem, part.rest, span(&vars))
+    write_vars(view(&vars), part.count)
+  }
+  write_byte(u8(10))
 }
 
 // dump_problem prints a built problem's words as a D line (index, count, words) when
@@ -302,26 +330,59 @@ dump_syntax: (sx: []u32, index: u32): () {
   } | { }
 }
 
+leaf_slot_matches: (p: []u32, leaves: u32, leaf: u32, bit: u32, v: u32): Bool =
+  leaf < leaves && bit < leaf_width(p, leaf) && leaf_variable(p, leaf, bit) == v
+
 // leaf_bit_of finds the leaf and bit a variable of the problem stands for
 // (leaf * 64 + bit), NONE for a select variable.
 leaf_bit_of: (p: []u32, v: u32): u32 {
   leaves: u32 = problem_leaves(p)
-  out: u32 = NONE
+  // Scalar parameter blocks and interleaving have direct inverses. The
+  // admitted table names each variable once. Confirm the candidate slot
+  // before returning it; other block shapes and sparse maps use the scan.
+  block: u32 = v / u32(64)
+  offset: u32 = v % u32(64)
+  leaf_slot_matches(p, leaves, block, offset, v) ? { return v }
+  stride: u32 = leaves + u32(8)
+  row: u32 = v / stride
+  column: u32 = v % stride
+  leaf_slot_matches(p, leaves, column, row, v) ? { return column * u32(64) + row }
   li: u32 = 0
-  while li < leaves && out == NONE {
+  while li < leaves {
+    width: u32 = leaf_width(p, li)
     bit: u32 = 0
-    while bit < u32(64) && out == NONE {
-      out = p[HEADER_WORDS + li * LEAF_WORDS + u32(1) + bit] == v ? { li * u32(64) + bit } | { out }
+    while bit < width {
+      leaf_variable(p, li, bit) == v ? { return li * u32(64) + bit }
       bit = bit + u32(1)
     }
     li = li + u32(1)
   }
-  out
+  NONE
 }
 
-// solve_prefix solves the problem the Oak lowering built in the first n
-// words of a view (the slice taken here, so the view ends with the call),
-// reporting a refutation's witness as leaf and bit.
+// Translate raw BDD variables in chunks so select variables need no space
+// in the reported leaf assignment. NONE means the leaf assignment did not fit.
+witness_leaf_bits: (l: Layout, mem: [*]u32, p: []u32, out: [*]u32): u32 {
+  vars: [64]u32
+  node: u32 = witness_root(l, mem, p)
+  kept: u32 = 0
+  while node > BDD_TRUE {
+    part: WitnessChunk = witness_chunk(l, mem, node, span(&vars))
+    i: u32 = 0
+    while i < part.count {
+      lb: u32 = leaf_bit_of(p, vars[i])
+      lb != NONE ? {
+        kept == len(out) ? { return NONE }
+        out[kept] = lb
+        kept = kept + u32(1)
+      }
+      i = i + u32(1)
+    }
+    node = part.rest
+  }
+  kept
+}
+
 // MENTIONED marks, in a refutation's variable list, a leaf some parameter
 // term reads (MENTIONED + leaf): the counterexample names those leaves
 // only, as the Go decider names the parameters the claim mentions. A
@@ -331,64 +392,42 @@ leaf_bit_of: (p: []u32, v: u32): u32 {
 // section 2; the Go decider's describeTyped).
 MENTIONED: u32 = 2147483648
 
-// named_leaf reports whether a parameter term of the problem reads the
-// leaf and no quantifier term binds it (word 6 of a KIND_QUANT term).
-named_leaf: (p: []u32, nterms: u32, leaves: u32, li: u32): Bool {
-  read: Bool = false
-  bound: Bool = false
-  t: u32 = 0
-  while t < nterms && !bound {
-    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
-    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
-    t = t + u32(1)
-  }
-  read && !bound
-}
-
-// named_leaf_s is named_leaf over the built problem's span.
-named_leaf_s: (p: [*]u32, nterms: u32, leaves: u32, li: u32): Bool {
-  read: Bool = false
-  bound: Bool = false
-  t: u32 = 0
-  while t < nterms && !bound {
-    at: u32 = HEADER_WORDS + leaves * LEAF_WORDS + t * TERM_WORDS
-    read = read || (p[at] == KIND_PARAM && p[at + u32(3)] == li)
-    bound = p[at] == KIND_QUANT && p[at + u32(6)] == li
-    t = t + u32(1)
-  }
-  read && !bound
-}
-
-// mentioned_marks appends the MENTIONED marks of the problem's leaves to
-// out from the given position; the new count.
+// Append read, unbound leaves in ascending order. The Oak lowering uses at
+// most 64 leaves; a larger serialized problem takes one pass per 64 leaves.
 mentioned_marks: (p: []u32, out: [*]u32, start: u32): u32 {
-  nterms: u32 = p[u32(0)]
-  leaves: u32 = p[u32(1)]
+  nterms: u32 = problem_terms(p)
+  leaves: u32 = problem_leaves(p)
+  terms: u32 = HEADER_WORDS + leaves * LEAF_WORDS
   count: u32 = start
-  li: u32 = 0
-  while li < leaves && count < len(out) {
-    named_leaf(p, nterms, leaves, li) ? {
-      out[count] = MENTIONED + li
-      count = count + u32(1)
-    } | { }
-    li = li + u32(1)
-  }
-  count
-}
-
-// mentioned_marks_s is mentioned_marks over the built problem's span.
-mentioned_marks_s: (p: [*]u32, out: [*]u32, start: u32): u32 {
-  nterms: u32 = p[u32(0)]
-  leaves: u32 = p[u32(1)]
-  count: u32 = start
-  li: u32 = 0
-  while li < leaves && count < len(out) {
-    named_leaf_s(p, nterms, leaves, li) ? {
-      out[count] = MENTIONED + li
-      count = count + u32(1)
-    } | { }
-    li = li + u32(1)
+  base: u32 = 0
+  while base < leaves && count < len(out) {
+    width: u32 = leaves - base < u32(64) ? { leaves - base } | { u32(64) }
+    reads: u64 = 0
+    bound: u64 = 0
+    t: u32 = 0
+    while t < nterms {
+      at: u32 = terms + t * TERM_WORDS
+      kind: u32 = p[at]
+      kind == KIND_PARAM ? {
+        leaf: u32 = p[at + u32(3)]
+        (leaf >= base && leaf - base < width) ? { reads = reads | (u64(1) << u64(leaf - base)) }
+      } | { kind == KIND_QUANT ? {
+        leaf: u32 = p[at + u32(6)]
+        (leaf >= base && leaf - base < width) ? { bound = bound | (u64(1) << u64(leaf - base)) }
+      } }
+      t = t + u32(1)
+    }
+    named: u64 = reads & ^bound
+    leaf: u32 = base
+    while named != u64(0) && count < len(out) {
+      (named & u64(1)) != u64(0) ? {
+        out[count] = MENTIONED + leaf
+        count = count + u32(1)
+      }
+      named = named >> u64(1)
+      leaf = leaf + u32(1)
+    }
+    base = base + width
   }
   count
 }
@@ -413,18 +452,8 @@ solve_prefix: (l: Layout, mem: [*]u32, whole: []u32, n: u32, index: u32, vars: [
   p: []u32 = subslice(whole, u32(0), n)
   dump_problem(p, index)
   status: u32 = solve(l, mem, p)
-  listed: u32 = status == STATUS_REFUTED ? { witness_vars(l, mem, p, vars) } | { u32(0) }
-  kept: u32 = 0
-  i: u32 = 0
-  while i < listed {
-    lb: u32 = leaf_bit_of(p, vars[i])
-    lb == NONE ? { } | {
-      vars[kept] = lb
-      kept = kept + u32(1)
-    }
-    i = i + u32(1)
-  }
-  Solved { status: status, kept: kept }
+  kept: u32 = status == STATUS_REFUTED ? { witness_leaf_bits(l, mem, p, vars) } | { u32(0) }
+  kept == NONE ? { Solved { status: STATUS_EXCEEDED, kept: u32(0) } } | { Solved { status: status, kept: kept } }
 }
 
 // solve_variant solves one Go-lowered problem in a fresh view of the
@@ -477,7 +506,7 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
     // A theorem with NaN leaves has no witness pass here: an input that
     // fails under one NaN refutes nothing (nan_leaves).
     (n < u32(0x80000000) && run_witness && nan_leaves(span(&bbuf)) == u32(0)) ? {
-      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), witness)
+      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), n, witness)
       verdict == u32(0) ? { } | {
         whole: []u32 = view(&bbuf)
         built: []u32 = subslice(whole, u32(0), n)
@@ -614,7 +643,7 @@ reorder_views: (lw: Lower, work: [*]u32, source: []u32, dest: [*]u32, n: u32, sx
 
 // witness_check runs the witness pass on the built problem and, on a
 // refutation, writes the verdict and the set leaf bits into witness.
-witness_check: (lw: Lower, w: [*]u32, b: [*]u32, witness: [*]u32): u32 {
+witness_check: (lw: Lower, w: [*]u32, b: [*]u32, used: u32, witness: [*]u32): u32 {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]
@@ -626,9 +655,9 @@ witness_check: (lw: Lower, w: [*]u32, b: [*]u32, witness: [*]u32): u32 {
     w[lw.traps_at + r] = b[root_base + r]
     r = r + u32(1)
   }
-  verdict: u32 = witness_pass(lw, w, b, nterms, ntraps, claim, leaves)
+  verdict: u32 = witness_pass(lw, w, b, nterms, ntraps, claim, leaves, used)
   verdict == u32(0) ? { } | {
-    witness_bits(lw, w, leaves, witness)
+    !witness_bits(lw, w, leaves, witness) ? { return u32(0) }
     witness[u32(0)] = verdict * u32(65536) + witness[u32(0)]
   }
   verdict
@@ -718,24 +747,26 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
 // solve_lowered solves the problem the Oak lowering built (n words at the
 // built buffer's memory) from the theorem's syntax sx and reports it as
 // lowered in Oak, a refutation with its leaves' type marks.
-solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr, sx: []u32): () {
+solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_raw: c.Ptr, n: u32, index: u32, ser: Ser, ser_raw: c.Ptr, sx: []u32, vars: [*]u32): () {
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     tbuf: Buffer[u32] = c.own[u32](table_raw, l.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    vars: [512]u32
-    solved: Solved = solve_prefix(l, span(&tbuf), view(&bbuf), n, index, span(&vars))
+    solved: Solved = solve_prefix(l, span(&tbuf), view(&bbuf), n, index, vars)
     // A refutation stands only where the evaluation confirms it (confirm_at):
     // otherwise the diagrams differed under the abstraction of an
     // uninterpreted operation alone, and the bit level is undecided.
-    confirmed: Bool = solved.status == STATUS_REFUTED ? { confirm_at(lw, span(&wbuf), span(&bbuf), view(&vars), u32(0), solved.kept) } | { true }
+    confirmed: Bool = solved.status == STATUS_REFUTED ? { confirm_at(lw, span(&wbuf), span(&bbuf), view(vars), u32(0), solved.kept) } | { true }
     // An unconfirmed path over NaN leaves is the Go decider's to settle
     // (status 3, as a term outside this solver); any other is the
     // abstraction's alone.
     status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
     kept: u32 = confirmed ? { solved.kept } | { u32(0) }
-    kept = status == STATUS_REFUTED ? { signed_marks(sx, span(&vars), mentioned_marks_of(view(&bbuf), n, span(&vars), kept)) } | { kept }
-    report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(&vars), kept, ser, ser_raw)
+    status == STATUS_REFUTED ? {
+      kept = mentioned_marks_of(view(&bbuf), n, vars, kept)
+      kept = signed_marks(sx, vars, kept)
+    }
+    report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(vars), kept, ser, ser_raw)
     released_w: c.Ptr = c.disown(wbuf)
     released_t: c.Ptr = c.disown(tbuf)
     released_b: c.Ptr = c.disown(bbuf)
@@ -794,9 +825,9 @@ enumerate_cases: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total
   }
   verdict: u32 = enumerate_theorem(lw, w, b, sx, dom, nterms, ntraps, claim, leaves, total)
   (verdict == u32(7) || verdict == u32(4)) ? {
-    witness_bits(lw, w, leaves, witness)
+    !witness_bits(lw, w, leaves, witness) ? { return u32(6) }
     listed: u32 = witness[u32(0)]
-    marked: u32 = mentioned_marks_s(b, witness, listed + u32(1))
+    marked: u32 = mentioned_marks(view(b), witness, listed + u32(1))
     marked = signed_marks(sx, witness, marked)
     witness[u32(0)] = marked - u32(1)
   } | { }

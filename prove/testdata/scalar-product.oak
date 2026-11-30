@@ -1,0 +1,29 @@
+wide_double: theorem (x: u64) {
+  x * u64(2) == x + x
+}
+
+mixed_width: theorem (x: i8, y: i16) {
+  x * y == i16(x) * y
+}
+
+wrapped_before_widen: theorem (x: i8) {
+  x != i8(64) || i64(x * i8(2)) == i64(x) * i64(2)
+}
+
+guarded_double: theorem (x: i8) {
+  x < i8(-64) || x > i8(63) || i8_trapping_mul(x, 2) == x + x
+}
+
+negate_min: theorem (x: i8) {
+  i8_trapping_mul(x, -1) == x * i8(-1)
+}
+
+saturate_min: theorem (x: i8) {
+  i8_saturating_mul(x, -1) == x * i8(-1)
+}
+
+unsigned_boundary: theorem (x: u8) {
+  x != u8(128) || u8_trapping_mul(x, 2) == u8(0)
+}
+
+main: (): i32 = 0

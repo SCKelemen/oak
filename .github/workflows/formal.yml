@@ -94,10 +94,13 @@ jobs:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
         run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack|ProbingReusedWorkspace)' -count=1 -timeout=10m -v
 
-      - name: Prove the BDD scheduler fast path from its Oak source
+      - name: Prove the BDD scheduler and apply fast paths from their Oak source
         run: |
           go build -o "$RUNNER_TEMP/oak-scheduler" .
           python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_apply_batch_check.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
@@ -157,6 +160,10 @@ jobs:
         working-directory: spec/lean
         run: lake build Oak.LRATAdmission Oak.LRATPreflight Oak.LRATBindingModel Oak.LRATLifecycleSoundness Oak.LRATNativeGuards Oak.CNFLiteral Oak.LRATRV64Bytes Oak.LRATRV64Compressed Oak.LRATARM64Bytes Oak.LRATNativeRefinement Oak.LRATRV64GuardCalls Oak.LRATARM64GuardCalls Oak.LRATARM64RecordLoads Oak.LRATARM64HeaderLoads Oak.LRATRV64HeaderLoads Oak.CNFEmission Oak.CNFGates Oak.CNFFolds Oak.CNFEquality Oak.CNFTermBits Oak.CNFShift Oak.CNFNodes Oak.CNFTable Oak.CNFObligation Oak.CNFObligationStore Oak.CNFRoots Oak.CNFLayout Oak.CNFAllocation Oak.SolverAllocation Oak.ProblemVariableWindows Oak.BddCache
 
+      - name: Check scalar witness graph semantics and proof axioms
+        working-directory: spec/lean
+        run: lake build Oak.WitnessGraph && lake env lean CheckWitnessGraph.lean
+
       - name: Check diagram cache collisions, bounds, and proof axioms
         working-directory: spec/lean
         run: lake env lean CheckBddCache.lean
@@ -164,9 +171,11 @@ jobs:
       - name: Check BDD node interning and its unique table
         working-directory: spec/lean
         run: |
-          lake build Oak.BDDUniqueInit
+          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Probe
           lake env lean CheckBDDUniqueState.lean
           lake env lean CheckBDDUniqueInit.lean
+          lake env lean CheckBDDUniqueARM64Key.lean
+          lake env lean CheckBDDUniqueARM64Probe.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -184,7 +193,8 @@ jobs:
           OAK_REQUIRE_LRAT_BINDING_LEAN: '1'
         run: |
           command -v cc
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence

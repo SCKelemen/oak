@@ -1,8 +1,7 @@
-// Sorting and searching over caller-owned spans, generic in the element type
-// through `<` (fixed-width integers, and any type the checker orders). No
-// allocation: the sorts work in place, binary search reads a view. Every
-// index is bounds-checked. The _by searches take a pure comparator from
-// element to key and can search a record by one of its fields. `sort_span`
+// Sorting and searching over caller-owned storage. The scalar entry points
+// use the element's ordering. The _by searches take a pure comparator from
+// element to key. sort_stable_by takes a record comparator and reusable
+// scratch to preserve the input order of equal keys. `sort_span`
 // is a pattern-defeating quicksort (Peters 2021; the algorithm behind Go's
 // `slices.Sort` and Rust's `sort_unstable`): O(n log n) worst case through
 // its heapsort fallback, O(n) on sorted, reversed, and all-equal input, and
@@ -19,6 +18,103 @@ pub sort_is_sorted[T]: (items: []T): Bool {
     i = i + u32(1)
   }
   ok
+}
+
+// Check adjacent records in the caller's ordering, stopping at the first descent.
+pub sort_is_sorted_by[T]: (items: []T, compare: (T, T) -> Ordering effects { }): Bool {
+  i: u32 = u32(1)
+  while i < len(items) && compare(items[i - u32(1)], items[i]) != Ordering.Greater {
+    i = i + u32(1)
+  }
+  i >= len(items)
+}
+
+pub SortError: type = | ScratchTooSmall
+
+// Insertion runs use no scratch. At each merge width the first pair has
+// the largest right run. Only the last two widths can set the maximum.
+sort_stable_block: u32 = 16
+pub sort_stable_scratch_len: (n: u32): u32 {
+  n <= sort_stable_block ? { return u32(0) }
+  width: u32 = sort_stable_block
+  while width < n - width { width = width + width }
+  previous: u32 = width == sort_stable_block ? u32(0) | width / u32(2)
+  tail: u32 = n - width
+  previous < tail ? tail | previous
+}
+
+// Clamp before adding so endpoints and the doubled width fit in u32.
+sort_stable_end: (start: u32, width: u32, n: u32): u32 =
+  width < n - start ? start + width | n
+
+sort_stable_insert_by[T]: (items: [*]T, lo: u32, hi: u32, compare: (T, T) -> Ordering effects { }): () {
+  i: u32 = lo + u32(1)
+  while i < hi {
+    held: T = items[i]
+    j: u32 = i
+    while j > lo && compare(items[j - u32(1)], held) == Ordering.Greater {
+      items[j] = items[j - u32(1)]
+      j = j - u32(1)
+    }
+    j < i ? { items[j] = held }
+    i = i + u32(1)
+  }
+}
+
+// Merge from the back so unread left elements stay in place. On equality
+// the right item goes into the later slot, preserving original tie order.
+sort_stable_merge_by[T]: (items: [*]T, scratch: [*]T, lo: u32, mid: u32, hi: u32, compare: (T, T) -> Ordering effects { }): () {
+  right: u32 = hi - mid
+  j: u32 = 0
+  while j < right {
+    scratch[j] = items[mid + j]
+    j = j + u32(1)
+  }
+  left: u32 = mid
+  dst: u32 = hi
+  while left > lo && right > u32(0) {
+    dst = dst - u32(1)
+    compare(items[left - u32(1)], scratch[right - u32(1)]) == Ordering.Greater ? {
+      left = left - u32(1)
+      items[dst] = items[left]
+    } | {
+      right = right - u32(1)
+      items[dst] = scratch[right]
+    }
+  }
+  while right > u32(0) {
+    right = right - u32(1)
+    dst = dst - u32(1)
+    items[dst] = scratch[right]
+  }
+}
+
+// Stable bottom-up merge sort. Check workspace capacity before writing.
+// The caller can reuse the same scratch across sorts. Its contents are unspecified.
+pub sort_stable_by[T]: (items: [*]T, scratch: [*]T, compare: (T, T) -> Ordering effects { }): Result[u32, SortError] {
+  n: u32 = len(items)
+  len(scratch) < sort_stable_scratch_len(n) ? { return .Err(.ScratchTooSmall) }
+  sort_is_sorted_by[T](view(items), compare) ? { return .Ok(n) }
+  width: u32 = sort_stable_block
+  lo: u32 = 0
+  while lo < n {
+    hi: u32 = sort_stable_end(lo, width, n)
+    sort_stable_insert_by[T](items, lo, hi, compare)
+    lo = hi
+  }
+  while width < n {
+    lo = u32(0)
+    while width < n - lo {
+      mid: u32 = lo + width
+      hi: u32 = sort_stable_end(mid, width, n)
+      compare(items[mid - u32(1)], items[mid]) == Ordering.Greater ? {
+        sort_stable_merge_by[T](items, scratch, lo, mid, hi, compare)
+      }
+      lo = hi
+    }
+    width = sort_stable_end(width, width, n)
+  }
+  .Ok(n)
 }
 
 // sort_insertion: stable, O(n^2), the fast path for short spans.
@@ -434,20 +530,53 @@ pub sort_search_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effec
   at < len(items) && compare(items[at], key) == Ordering.Equal ? .Some(at) | .None
 }
 
-// sort_dedup: compact a sorted span so each run of equal elements keeps one;
-// returns the new length. Elements past it are unspecified.
+// Keep the first element in each run under a pure equivalence relation.
+// Indices are relative to the span. The returned length selects the compacted
+// prefix; elements in the remaining suffix are unspecified.
+pub sort_dedup_by[T]: (items: [*]T, same: (T, T) -> Bool effects { }): u32 {
+  n: u32 = len(items)
+  n < u32(2) ? { return n }
+  kept: u32 = u32(1)
+  while kept < n && !same(items[kept - u32(1)], items[kept]) {
+    kept = kept + u32(1)
+  }
+  kept == n ? { return n }
+  // The duplicate at kept opens the first free slot. Every subsequent
+  // write moves a retained element strictly toward the front.
+  i: u32 = kept + u32(1)
+  while i < n {
+    !same(items[i - u32(1)], items[i]) ? {
+      items[kept] = items[i]
+      kept = kept + u32(1)
+    }
+    i = i + u32(1)
+  }
+  kept
+}
+
+// Two strict comparisons also preserve the existing ordering semantics for
+// element types whose equivalence differs from language equality.
+sort_equivalent[T]: (a: T, b: T): Bool = !(a < b) && !(b < a)
+
+// Compact a sorted span under its element ordering. Return the length of
+// the retained prefix. Keep the first representative of each run.
 pub sort_dedup[T]: (items: [*]T): u32 {
   n: u32 = len(items)
-  n == u32(0) ? { u32(0) } | {
-    kept: u32 = u32(1)
-    i: u32 = u32(1)
-    while i < n {
-      equal: Bool = !(items[kept - u32(1)] < items[i]) && !(items[i] < items[kept - u32(1)])
-      !equal ? { items[kept] = items[i]; kept = kept + u32(1) }
-      i = i + u32(1)
-    }
-    kept
+  n < u32(2) ? { return n }
+  kept: u32 = u32(1)
+  while kept < n && !sort_equivalent[T](items[kept - u32(1)], items[kept]) {
+    kept = kept + u32(1)
   }
+  kept == n ? { return n }
+  i: u32 = kept + u32(1)
+  while i < n {
+    !sort_equivalent[T](items[kept - u32(1)], items[i]) ? {
+      items[kept] = items[i]
+      kept = kept + u32(1)
+    }
+    i = i + u32(1)
+  }
+  kept
 }
 
 // sort_reverse: reverse a span in place.

@@ -33,6 +33,25 @@ GOMAXPROCS=4 go test . -run '^$' -bench '^BenchmarkOakNativeSolverBuild$' -bench
 `TestOakShellAgreesNative` exercises the unrestricted native build and
 checks the resulting solver on the specification corpus.
 
+### Verifier memory on arithmetic proofs and shared expressions
+
+Packing the decision diagram's unique table reduced allocations for the
+12-bit multiplication proof from 228.2 to 196.5 MiB. Both builds produced
+the same 1,063,805 nodes and satisfying assignments. Compiling the solver
+with `leaf_slot_matches` and `leaf_bit_of` selected produced byte-identical
+C and ARM64 assembly. Median compiler CPU time over five pairs went from
+10.53 to 10.20 seconds on macOS and from 12.92 to 12.60 seconds on Linux.
+
+The verifier also caches bit-width bounds on shared expressions. On a
+cold walk of 32,768 conditionals, removing duplicate memo entries saved
+273 allocations totaling 2,364,792 bytes per walk on both ARM64 hosts.
+The timed loop includes clearing the term caches before each walk.
+[Paired samples, revisions, and cross-checks](results/verifier-tables-and-widths-arm64-2026-11-30.json).
+
+```sh
+go test ./asm -run '^$' -bench '^Benchmark(BDDMul12|SignificantBitsSharedDAG)$' -benchtime=300ms -benchmem -cpu=1
+```
+
 ### Verifier cost on the solver's UTF-8 function
 
 One cold build per revision on the same macOS ARM64 host selected
@@ -2850,3 +2869,35 @@ The direct Wasm counter used 8.50% less Wasmtime fuel on the mixed input,
 The counter module grew from 2,370 to 2,515 bytes. The record includes all
 five input patterns, paired CPU samples and the fuel used on malformed
 inputs. [UTF-8 second-byte measurements](results/utf8-second-byte-arm64-2026-11-30.json)
+
+## Aggregate reads in writable-span helpers
+
+When Oak's native backend inlines the BDD solver's frame helper, it reads
+the stack offset before any span store. On ARM64 this removes three copies
+of the 68-byte layout from `bdd_apply`. Its body falls from 524 to 492
+instructions and its stack frame from 560 to 336 bytes.
+
+Across 24 paired source-to-verdict runs per law on an Apple M5 Max, the
+13-worker native build used 2.75% less median paired CPU for subtype
+completeness and 2.47% less for soundness. Retired instructions fell
+1.53% and 1.82%, respectively, in all 48 pairs. The 97.7% median interval
+for completeness CPU extended to +0.06%. Three layout and extent controls
+ranged from 0.05% to 1.13% less median paired CPU. The output preserved
+the BDD node and checked LRAT step counts for every run.
+[Build configurations, paired samples and certificate hashes](results/aggregate-prefix-arm64-2026-11-30.json)
+
+## Scalar span stores on ARM64
+
+Oak can store a scalar directly from the register that holds it. A literal
+integer zero uses `wzr` or `xzr`. In the Oak-written solver this removed 14
+moves from `bdd_apply`, three from `mk` and seven from `sat_propagate`.
+Their store and bounds-check counts stayed the same.
+
+On an Apple M5 Max, 56 paired source-to-verdict runs per subtype law with
+12 Oak-native workers used 1.46% less CPU for completeness and 2.51% less
+for soundness. The respective 95.6% median intervals were 0.25–1.99% and
+0.61–3.25% less CPU. Retired instructions fell in every pair, by median
+values of 0.77% and 0.90%. Median elapsed time changed by +0.42% and
+−4.48% on the shared machine. The first 24-pair batch measured +0.02% CPU
+for soundness and the separate 32-pair confirmation measured −3.13%.
+[Source revisions, worker verdicts, paired samples and control results](results/span-store-operands-arm64-2026-11-30.json)
