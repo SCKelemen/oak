@@ -3698,6 +3698,10 @@ call that returns one has written nothing.
       A removal resets the contributions it observed; an increment
       concurrent with it survives as the incrementing actor's accumulated
       count, not only the concurrent amount.
+      The increment assumes, and does not check, that the acting actor
+      holds at most one entry of the key: true at the replica that owns
+      the actor while it keeps its state, not after a state loss with the
+      actor index kept (`docs/spec/106-crdt.md` sections 8 and 9).
 - **Sequence** (list, text) — Fugue: nodes `SeqNode { id, parent, right,
   value, flags }` sorted by id, with a version vector; the id is a dot, the
   value a `u64`, and a deleted node stays as a tombstone (40 bytes per
