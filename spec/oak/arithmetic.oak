@@ -1,0 +1,37 @@
+// The saturating and trapping forms of the checked arithmetic family and
+// the saturating conversions between integers (docs/spec/20-types.md
+// sections 11.1 and 11.1a), decided at the bit level. Both lowerings build
+// the test that the exact result left the type's range (asm/verify.go
+// lowerArithmetic and saturatingConversion; prove/solver/lower.oak
+// step_arithmetic and step_saturating_conv).
+
+// A saturating sum is the guard written by hand.
+sat_add_guard: theorem (a: u32, b: u32) { u32_saturating_add(a, b) == (a + b < a ? u32(4294967295) | a + b) }
+sat_add_never_below: theorem (a: u32, b: u32) { u32_saturating_add(a, b) >= a && u32_saturating_add(a, b) >= b }
+sat_add_commutes: theorem (a: i32, b: i32) { i32_saturating_add(a, b) == i32_saturating_add(b, a) }
+sat_add_identity: theorem (a: i64) { i64_saturating_add(a, i64(0)) == a }
+// Saturation keeps a sum on the side its operands are on.
+sat_add_positive: theorem (a: i32, b: i32) { a < i32(0) || b < i32(0) || i32_saturating_add(a, b) >= a }
+
+// A saturating difference stops at the bound it would cross.
+sat_sub_floor: theorem (a: u32, b: u32) { u32_saturating_sub(a, b) == (a > b ? a - b | u32(0)) }
+sat_sub_self: theorem (a: i32) { i32_saturating_sub(a, a) == i32(0) }
+sat_sub_negates: theorem (a: i32) { i32_saturating_sub(i32(0), a) == (a == i32(0) - i32(2147483647) - i32(1) ? i32(2147483647) | i32(0) - a) }
+
+// A saturating product: one is its identity and zero absorbs it; over
+// the 8-bit operands, every case is the guard written with a wider product.
+sat_mul_by_one: theorem (a: i32) { i32_saturating_mul(a, i32(1)) == a }
+sat_mul_by_zero: theorem (a: i32) { i32_saturating_mul(a, i32(0)) == i32(0) }
+sat_mul_unsigned: theorem (a: u8, b: u8) { u8_saturating_mul(a, b) == (u16(a) * u16(b) > u16(255) ? u8(255) | a * b) }
+sat_mul_signed: theorem (a: i8, b: i8) { i16(i8_saturating_mul(a, b)) == (i16(a) * i16(b) > i16(127) ? i16(127) | (i16(a) * i16(b) < i16(0) - i16(128) ? i16(0) - i16(128) | i16(a) * i16(b))) }
+
+// The trapping forms equal the operators where the exact result fits.
+trap_add_fits: theorem (a: u64, b: u64) { a > u64(1000) || b > u64(1000) || u64_trapping_add(a, b) == a + b }
+trap_sub_fits: theorem (a: i32, b: i32) { a < i32(0) || b < i32(0) || i32_trapping_sub(a, b) == a - b }
+trap_mul_fits: theorem (a: u16) { a > u16(30000) || u16_trapping_mul(a, u16(2)) == a + a }
+
+// A saturating conversion clamps where the trunc row wraps.
+sat_conv_clamps: theorem (a: u32) { u8_saturating_u32(a) == (a > u32(255) ? u8(255) | u8_trunc_u32(a)) }
+sat_conv_keeps: theorem (a: u64) { a > u64(4294967295) || u64(u32_saturating_u64(a)) == a }
+sat_conv_signed: theorem (a: i64) { i64(i32_saturating_i64(a)) <= a || a < i64(0) - i64(2147483648) }
+sat_conv_signed_floor: theorem (a: i32) { a >= i32(0) - i32(32768) || i16_saturating_i32(a) == i16(0) - i16(32767) - i16(1) }

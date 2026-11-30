@@ -10359,6 +10359,14 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				return lo.lowerFloatIntrinsic(ident.Value, e, width)
 			}
 		}
+		// The saturating and trapping forms of the checked arithmetic family
+		// (docs/spec/20-types.md section 11.1a), after a program function of
+		// the same spelling.
+		if ident, isIdent := e.Function.(*ast.Identifier); isIdent && len(e.Arguments) == 2 {
+			if prim, op, kind, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op != "checked" {
+				return lo.lowerArithmetic(ident.Value, prim, op, kind, e, width)
+			}
+		}
 		// Primitive constructors (u32(x), widening) and the explicit
 		// conversions {target}_trunc_{source} / {target}_bits_{source}.
 		ident, isIdent := e.Function.(*ast.Identifier)
@@ -10405,6 +10413,8 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 						return lo.truncConversion(t, e.Arguments[0], width)
 					}
 					return lo.floatConversion(t, e.Arguments[0], width)
+				case op == "saturating" && !floatSource && !floatTarget && len(e.Arguments) == 1:
+					return lo.saturatingConversion(t, src, e.Arguments[0], width)
 				case op == "trunc" || op == "bits":
 					target = t
 				}
@@ -13172,4 +13182,117 @@ func verifyOnlyNames(only, name string) bool {
 		}
 	}
 	return false
+}
+
+// lowerArithmetic lowers a saturating or trapping form of the checked
+// arithmetic family (docs/spec/20-types.md section 11.1a), name spelling
+// prim, op and kind, at the context width. Both operands have the named
+// type. The wrapped result is the operator's; the overflow test says the
+// exact result left the type's range: for an unsigned sum, a sum below an
+// operand; for an unsigned difference, a subtrahend above the minuend; for
+// a signed sum or difference, a sign the operands share (or, for a
+// difference, the minuend's) that the result lost (Warren, Hacker's
+// Delight, section 2-13); for a product, a wrapped value that does not
+// extend back to the product at twice the width, which holds the exact
+// product of two operands of up to 32 bits. A saturating form takes the
+// bound on the side the exact result left (an unsigned sum or product
+// leaves above, a difference below; a signed sum or difference leaves on
+// the minuend's side, a product on the side of its exact sign), and a
+// trapping form records the overflow as a trap obligation.
+func (lo *oakLowering) lowerArithmetic(name, prim, op, kind string, e *ast.InvocationExpression, width int) (*term, string, bool) {
+	n, signed, known := contractBits(&ast.Identifier{Value: prim})
+	if !known {
+		return nil, fmt.Sprintf("call to %s", name), false
+	}
+	if kind == "mul" && 2*n > 64 {
+		return nil, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", name, n), false
+	}
+	operands := [2]*term{}
+	for i, arg := range e.Arguments {
+		operand, reason, ok := lo.lower(arg, n)
+		if !ok {
+			return nil, reason, false
+		}
+		operands[i] = truncate(operand, n)
+	}
+	a, b := operands[0], operands[1]
+	zero := constTerm(0, n)
+	most, least := constTerm(mask(n), n), zero
+	if signed {
+		most, least = constTerm(mask(n-1), n), constTerm(uint64(1)<<uint(n-1), n)
+	}
+	minuendSide := iteTerm(cmpTerm("lt", a, zero), least, most)
+	var wrapped, overflow, bound *term
+	switch kind {
+	case "add":
+		wrapped = binaryTerm("add", a, b)
+		if signed {
+			overflow = cmpTerm("lt", binaryTerm("and", binaryTerm("xor", a, wrapped), binaryTerm("xor", b, wrapped)), zero)
+			bound = minuendSide
+		} else {
+			overflow = cmpTerm("lo", wrapped, a)
+			bound = most
+		}
+	case "sub":
+		wrapped = binaryTerm("sub", a, b)
+		if signed {
+			overflow = cmpTerm("lt", binaryTerm("and", binaryTerm("xor", a, b), binaryTerm("xor", a, wrapped)), zero)
+			bound = minuendSide
+		} else {
+			overflow = cmpTerm("lo", a, b)
+			bound = least
+		}
+	case "mul":
+		wide := 2 * n
+		product := binaryTerm("mul", extendTerm(a, n, wide, signed), extendTerm(b, n, wide, signed))
+		wrapped = truncate(product, n)
+		overflow = cmpTerm("ne", extendTerm(wrapped, n, wide, signed), product)
+		bound = most
+		if signed {
+			bound = iteTerm(cmpTerm("lt", product, constTerm(0, wide)), least, most)
+		}
+	default:
+		return nil, fmt.Sprintf("call to %s", name), false
+	}
+	result := wrapped
+	if op == "saturating" {
+		result = iteTerm(overflow, bound, wrapped)
+	} else {
+		lo.addTrap(overflow)
+	}
+	if n < width {
+		return extendTerm(result, n, width, signed), "", true
+	}
+	return truncate(result, width), "", true
+}
+
+// saturatingConversion lowers {target}_saturating_{source} between integer
+// types, the target strictly narrower and of the source's signedness
+// (docs/spec/20-types.md section 11.1): the operand clamped to the target's
+// range at the source's width, then its low bits.
+func (lo *oakLowering) saturatingConversion(target, source string, operand ast.Expression, width int) (*term, string, bool) {
+	n, signed, knownTarget := contractBits(&ast.Identifier{Value: target})
+	m, sourceSigned, knownSource := contractBits(&ast.Identifier{Value: source})
+	if !knownTarget || !knownSource || signed != sourceSigned || n >= m {
+		return nil, fmt.Sprintf("call to %s_saturating_%s", target, source), false
+	}
+	value, reason, ok := lo.lower(operand, m)
+	if !ok {
+		return nil, reason, false
+	}
+	value = truncate(value, m)
+	var clamped *term
+	if signed {
+		most := extendTerm(constTerm(mask(n-1), n), n, m, true)
+		least := extendTerm(constTerm(uint64(1)<<uint(n-1), n), n, m, true)
+		clamped = iteTerm(cmpTerm("gt", value, most), most, iteTerm(cmpTerm("lt", value, least), least, value))
+	} else {
+		most := constTerm(mask(n), m)
+		clamped = iteTerm(cmpTerm("hi", value, most), most, value)
+	}
+	result := truncate(clamped, n)
+	if n < width {
+		return extendTerm(result, n, width, signed), "", true
+	}
+	return truncate(result, width), "", true
 }

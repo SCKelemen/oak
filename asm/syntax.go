@@ -75,6 +75,15 @@ const (
 	// forall and 0 for exists, d = the binder's leaf, vlo = the leaf's
 	// width, vhi = the binder's scalar type; the node's type is Bool.
 	synQuant   = 29
+	// synArith is a saturating or trapping operation of the checked
+	// arithmetic family (docs/spec/20-types.md section 11.1a; asm/verify.go
+	// lowerArithmetic): a = width, b = signedness, c = left, d = right,
+	// vlo = the kind (0 add, 1 sub, 2 mul), vhi = 1 for the trapping form.
+	synArith = 30
+	// synSatConv is the saturating conversion between integers of one
+	// signedness, the target narrower (asm/verify.go saturatingConversion):
+	// a = target width, b = signedness, c = operand.
+	synSatConv = 31
 	synView    = 24 // a = the array symbol; the node's type is the view (element, length)
 	synLen     = 25 // a = operand (an array or a view of known length); u32
 	synBuiltin = 26 // a = builtin code (0 is_valid_utf8), b = operand (a view of u8); Bool
@@ -812,6 +821,31 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			return 0, fmt.Sprintf("the float intrinsic %s (not a bit operation)", ident.Value), false
 		}
+		if prim, op, kind, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op != "checked" && len(e.Arguments) == 2 {
+			// Both operands at the named type, then the result's type, as
+			// prove/solver/syntax.oak serializes them.
+			width, signed, _ := contractBits(&ast.Identifier{Value: prim})
+			if kind == "mul" && 2*width > 64 {
+				return 0, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", ident.Value, width), false
+			}
+			operands := [2]uint32{}
+			for i, arg := range e.Arguments {
+				id, reason, ok := w.expr(f, arg)
+				if !ok {
+					return 0, reason, false
+				}
+				operands[i] = id
+			}
+			signedWord, trapping := uint32(0), uint32(0)
+			if signed {
+				signedWord = 1
+			}
+			if op == "trapping" {
+				trapping = 1
+			}
+			code := map[string]uint32{"add": 0, "sub": 1, "mul": 2}[kind]
+			return w.node(synArith, uint32(width), signedWord, operands[0], operands[1], code, trapping, w.scalarType(width, signed)), "", true
+		}
 		if len(e.Arguments) != 1 {
 			return 0, fmt.Sprintf("call to %s", ident.Value), false
 		}
@@ -824,6 +858,7 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 		target := ""
 		floatConv := false
 		truncTrap := false // a float truncated to an integer: it traps out of range
+		saturating := false // an integer clamped to a narrower type of its signedness
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 			target = ident.Value
@@ -844,6 +879,9 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 					target = t
 					floatConv = true
 					truncTrap = op == "trunc" && floatSource && !floatTarget
+				case op == "saturating" && !floatSource && !floatTarget:
+					target = t
+					saturating = true
 				case op == "trunc":
 					target = t
 				}
@@ -877,6 +915,9 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 				floatTargetWord = 2 // d = 2: the trapping trunc row (lower.oak step_float_conv)
 			}
 			return w.node(synFloatConv, uint32(width), signedWord, operand, floatTargetWord, 0, 0, resultType), "", true
+		}
+		if saturating {
+			return w.node(synSatConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true
 		}
 		return w.node(synConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true
 	}
