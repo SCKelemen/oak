@@ -519,3 +519,113 @@ esac
 		t.Fatalf("staging left in the cache: %v", left)
 	}
 }
+
+// environment sets a variable for the rest of the test, or unsets it for
+// "-", and the test's end puts back what it was.
+func environment(t *testing.T, name, value string) {
+	t.Helper()
+	t.Setenv(name, value)
+	if value == "-" {
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The build cache's key holds the environment the C compiler reads
+// (docs/spec/115-tooling.md section 3.1). The stand-in compiler writes a
+// program that prints what it found in two variables: one a clang reads,
+// MACOSX_DEPLOYMENT_TARGET, and one of its own. A build under another
+// value of the first is compiled, not served the first build's program;
+// an empty value is not an unset one; and going back is a hit. The
+// stand-in's own variable is in no list, so the key does not hold it until
+// OAK_CC_ENV names it. Found by the re-run of 2026-11-29: a stand-in
+// compiler that wrote a dying program was served to four later runs under
+// other settings.
+func TestBuildCacheKeyHoldsCompilerEnvironment(t *testing.T) {
+	t.Setenv("OAKCACHE", t.TempDir())
+	app := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": "package main\n\nmain: (): i32 = 42\n"})
+	t.Setenv("OAK_CC", fakeCompiler(t, `if [ "${MACOSX_DEPLOYMENT_TARGET+set}" = set ]; then target="\"$MACOSX_DEPLOYMENT_TARGET\""; else target=unset; fi
+if [ "${STANDIN_MODE+set}" = set ]; then mode="\"$STANDIN_MODE\""; else mode=unset; fi
+printf '#!/bin/sh\necho %s\n' "'target $target, mode $mode'" > "$out"
+chmod +x "$out"
+`))
+	dir := t.TempDir()
+	for i, step := range []struct {
+		target, mode, named string // "-" leaves the variable unset
+		cached              bool
+		prints              string
+	}{
+		{"-", "-", "-", false, `target unset, mode unset`},
+		{"-", "-", "-", true, `target unset, mode unset`},
+		{"13.0", "-", "-", false, `target "13.0", mode unset`},
+		{"15.0", "-", "-", false, `target "15.0", mode unset`},
+		{"", "-", "-", false, `target "", mode unset`},
+		{"13.0", "-", "-", true, `target "13.0", mode unset`},
+		// No list names STANDIN_MODE: the first build's program is served.
+		{"-", "fast", "-", true, `target unset, mode unset`},
+		// OAK_CC_ENV names it, and its values are told apart as a listed
+		// variable's are.
+		{"-", "fast", "STANDIN_MODE", false, `target unset, mode "fast"`},
+		{"-", "slow", "STANDIN_MODE", false, `target unset, mode "slow"`},
+		{"-", "fast", "STANDIN_MODE", true, `target unset, mode "fast"`},
+	} {
+		environment(t, "MACOSX_DEPLOYMENT_TARGET", step.target)
+		environment(t, "STANDIN_MODE", step.mode)
+		environment(t, "OAK_CC_ENV", step.named)
+		output := filepath.Join(dir, "app")
+		code, out := oak(t, "build", "-o", output, app)
+		if code != 0 || strings.Contains(out, "(cached)") != step.cached {
+			t.Fatalf("build %d (target %s, mode %s, OAK_CC_ENV %s): exit %d, want cached %v\n%s", i, step.target, step.mode, step.named, code, step.cached, out)
+		}
+		printed, err := exec.Command(output).Output()
+		if err != nil || strings.TrimSpace(string(printed)) != step.prints {
+			t.Fatalf("build %d (target %s, mode %s, OAK_CC_ENV %s): the program prints %q (%v), want %q", i, step.target, step.mode, step.named, printed, err, step.prints)
+		}
+	}
+	if code, out := oak(t, "help", "environment"); code != 0 || !strings.Contains(out, "OAK_CC_ENV") {
+		t.Fatalf("oak help environment does not list OAK_CC_ENV: %d\n%s", code, out)
+	}
+}
+
+// A compiler replaced at its path is another compiler: the key holds the
+// content of the driver's file, so a replacement of the same size and
+// modification time is not served the old compiler's program.
+func TestBuildCacheKeyHoldsCompilerContent(t *testing.T) {
+	t.Setenv("OAKCACHE", t.TempDir())
+	app := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": "package main\n\nmain: (): i32 = 42\n"})
+	cc := fakeCompiler(t, "printf '#!/bin/sh\\necho first\\n' > \"$out\"\nchmod +x \"$out\"\n")
+	t.Setenv("OAK_CC", cc)
+	output := filepath.Join(t.TempDir(), "app")
+	build := func(cached bool, prints string) {
+		t.Helper()
+		code, out := oak(t, "build", "-o", output, app)
+		if code != 0 || strings.Contains(out, "(cached)") != cached {
+			t.Fatalf("build: exit %d, want cached %v\n%s", code, cached, out)
+		}
+		if printed, err := exec.Command(output).Output(); err != nil || strings.TrimSpace(string(printed)) != prints {
+			t.Fatalf("the program prints %q (%v), want %q", printed, err, prints)
+		}
+	}
+	build(false, "first")
+	build(true, "first")
+	before, err := os.Stat(cc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(cc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cc, bytes.Replace(script, []byte("first"), []byte("other"), 1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(cc, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(cc); err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("the replacement must have the size and time of the compiler it replaces: %v", err)
+	}
+	build(false, "other")
+	build(true, "other")
+}

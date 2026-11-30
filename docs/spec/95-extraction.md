@@ -1188,10 +1188,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   count from the low 32 bits of its key. `ormap_counter_event_two_own`
   is a kernel-checked state with two entries of the actor: the code
   replaces the first and keeps the second.
+  `Oak/Stdlib/CrdtSeqRefinement.lean` starts the sequence:
+  `seq_valid_spec` — `seq_valid` decides the state's invariant
+  `SeqValid`; `seq_len_spec`, `seq_read_spec`, `seq_read_full` — under
+  `IndexReads` (the index describes the nodes) the reads return the
+  document `doc`, the values of the nodes of the Fugue traversal `order`
+  that are not deleted. `seq_read_stale_index` is a kernel-checked
+  instance in which the header test of the reads passes on a stale index.
+  `seq_apply_delete_spec`, `seq_apply_delete_doc` — a remote delete
+  keeps `SeqValid` and the mutators' index invariant `Indexed` and
+  removes exactly its element from `doc`; `seq_locate_spec`,
+  `seq_delete_spec` — a local delete erases the element at its position
+  and returns its delta (`seq_delete_delta`); `applyDeletes_converges` —
+  deletes converge.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, and the bounded
+  and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model).
+  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`,
+  inserts and merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
