@@ -700,7 +700,7 @@ func (tc *TypeChecker) noteTemplateLiterals(template *ast.FunctionStatement) {
 		return
 	}
 	var literals []*ast.FunctionLiteral
-	walkSyntax(reflect.ValueOf(template.Body), func(node any) {
+	walkTemplateSyntax(reflect.ValueOf(template.Body), func(node any) {
 		if literal, isLiteral := node.(*ast.FunctionLiteral); isLiteral {
 			literals = append(literals, literal)
 		}
@@ -995,7 +995,7 @@ func (c *specialization) genericDeclarations(template *ast.FunctionStatement) ma
 			note(param.Name, param.Type)
 		}
 	}
-	walkSyntax(reflect.ValueOf(template.Body), func(node any) {
+	walkTemplateSyntax(reflect.ValueOf(template.Body), func(node any) {
 		if declaration, isDeclaration := node.(*ast.VariableDeclaration); isDeclaration {
 			note(declaration.Name, declaration.Type)
 		}
@@ -1003,19 +1003,19 @@ func (c *specialization) genericDeclarations(template *ast.FunctionStatement) ma
 	return declared
 }
 
-// walkSyntax visits every node of the syntax under value: what a pointer
-// points at, through the exported fields of each node, the elements of
-// each list and the values of each map.
-func walkSyntax(value reflect.Value, visit func(node any)) {
+// walkTemplateSyntax visits every node of the syntax under value: what a
+// pointer points at, through the exported fields of each node, the
+// elements of each list and the values of each map.
+func walkTemplateSyntax(value reflect.Value, visit func(node any)) {
 	switch value.Kind() {
 	case reflect.Pointer:
 		if !value.IsNil() {
 			visit(value.Interface())
-			walkSyntax(value.Elem(), visit)
+			walkTemplateSyntax(value.Elem(), visit)
 		}
 	case reflect.Interface:
 		if !value.IsNil() {
-			walkSyntax(value.Elem(), visit)
+			walkTemplateSyntax(value.Elem(), visit)
 		}
 	case reflect.Struct:
 		if value.Type() == reflect.TypeOf(token.Token{}) {
@@ -1023,16 +1023,16 @@ func walkSyntax(value reflect.Value, visit func(node any)) {
 		}
 		for i := 0; i < value.NumField(); i++ {
 			if value.Type().Field(i).IsExported() {
-				walkSyntax(value.Field(i), visit)
+				walkTemplateSyntax(value.Field(i), visit)
 			}
 		}
 	case reflect.Slice:
 		for i := 0; i < value.Len(); i++ {
-			walkSyntax(value.Index(i), visit)
+			walkTemplateSyntax(value.Index(i), visit)
 		}
 	case reflect.Map:
 		for _, key := range value.MapKeys() {
-			walkSyntax(value.MapIndex(key), visit)
+			walkTemplateSyntax(value.MapIndex(key), visit)
 		}
 	}
 }
