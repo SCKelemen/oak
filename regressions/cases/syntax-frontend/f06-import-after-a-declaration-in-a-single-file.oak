@@ -1,0 +1,16 @@
+// Imports precede declarations in a file, the standard library's import
+// included: `oak vet` of this file reports OAK-M0111 at the import, as it
+// does for a package directory that holds the file. Found after the review,
+// while its finding on top-level statements was being fixed: a file whose
+// only imports are import(std) and import(testing) is compiled without the
+// package loader, and nothing on that path looked at where an import
+// stands, so the file vetted and built.
+// finding: examples-corpus-health F6; syntax-frontend F6
+// roadmap: A9, A18
+// probe: fixes/probes/batch5/i2-std-after-decl.oak
+// frontend: reject OAK-M0111
+f: (): i32 = 1
+
+import(std)
+
+main: (): i32 = f()

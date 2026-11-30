@@ -31,8 +31,7 @@ func TestE2EProtocolRecordPayload(t *testing.T) {
 	// The typed-command derive generates and encodes the record payload
 	// field by field (compiled with the testing host's externs, which only
 	// `oak test` links).
-	derived := logProtocolSource + `
-import(testing)
+	derived := "import(testing)\n" + logProtocolSource + `
 step_generate: (choices: [*]TestChoices, data: []u8): LogStep = derive.test_generate
 step_encode: (v: LogStep): TestCommand = derive.test_encode
 step_decode: (command: TestCommand): Option[LogStep] = derive.test_decode
