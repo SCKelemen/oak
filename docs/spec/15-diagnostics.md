@@ -257,6 +257,11 @@ another package's generic declaration (`sort__sort_upartition_Key` for
 `sort.sort_partition` at `Key`), which decodes only with the checker's
 table of instances.
 
+A syntax error names a token by its text (`found '-'`) and a kind of token
+by its spelling or by what it is (`'{'`, `an identifier`, `an integer
+literal`, `end of input`), never by the name the compiler gives the kind
+(`INT`, `IDENTITY`, `EOF`).
+
 A message has words for whatever it names. A value the compiler does not
 have, such as the type of an expression that did not check, is not handed
 to the formatter: `expected Fail, got %!s(<nil>)` is the formatter's text,
@@ -517,6 +522,14 @@ whatever the token source answers with there: no diagnostic names a line 0
 (`parser/truncated_input_test.go`; `compiler/syntax_codes_test.go` cuts every
 accepted-syntax case at every character and checks each error of each
 prefix).
+
+A syntax error is about the token it is reported at. Where the parser
+stands on a token the grammar does not allow there, the error is at that
+token and names it: `expected an identifier, found '5'`. Where the grammar
+requires a token after the one the parser stands on, the error is at the
+token that follows and says so: `expected next token to be ')', received
+'2'`. An error never describes one token at the position of another
+(`parser/token_spelling_test.go`).
 
 ## 11. Determinism
 

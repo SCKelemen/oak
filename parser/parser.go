@@ -485,7 +485,7 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 			case token.RPAREN, token.RBRACK:
 				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, fmt.Sprintf("unexpected '%s': nothing is open here", p.currentToken.Literal))
 			default:
-				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, fmt.Sprintf("unexpected %s '%s': not a statement", p.currentToken.TokenKind, p.currentToken.Literal))
+				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, "unexpected "+describeToken(p.currentToken)+": not a statement")
 			}
 		}
 		return nil
@@ -1026,7 +1026,7 @@ func (p *Parser) parseFieldAccess(left ast.Expression) ast.Expression {
 	exp := &ast.IndexExpression{Token: p.currentToken, Left: left, Dot: true}
 	p.nextToken()
 	if !p.currentTokenIs(token.IDENT) {
-		p.peekError(token.IDENT)
+		p.currentError(token.IDENT)
 		return nil
 	}
 	exp.Index = &ast.Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
@@ -1428,9 +1428,22 @@ func (p *Parser) collectTrailingTrivia() []token.Token {
 	return trivia
 }
 
+// peekError reports that the token after the one the parser stands on is
+// not the one the grammar requires next. Both are named as the source
+// spells them (describeKind, describeToken), never by the name of a token
+// kind.
 func (p *Parser) peekError(t token.TokenKind) {
-	msg := fmt.Sprintf("expected next token to be '%s', received %s", t, p.peekToken.TokenKind)
+	msg := fmt.Sprintf("expected next token to be %s, received %s", describeKind(t), describeToken(p.peekToken))
 	p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, msg)
+}
+
+// currentError reports that the token the parser stands on is not the one
+// the grammar requires here. A site that has already advanced onto the
+// token reports it with this, at that token: peekError there described the
+// token after it, at that token's position.
+func (p *Parser) currentError(t token.TokenKind) {
+	msg := fmt.Sprintf("expected %s, found %s", describeKind(t), describeToken(p.currentToken))
+	p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, msg)
 }
 
 // pratt and whitney parsing engines
@@ -1703,7 +1716,7 @@ func (p *Parser) parseImportPath() (*ast.Identifier, []ast.Expression, bool) {
 	case token.STRING, token.IDENT:
 		path = &ast.Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
 	default:
-		p.addErrorAtCurrentToken(fmt.Sprintf("import path must be a string literal or identifier, got %s", p.currentToken.TokenKind))
+		p.addErrorAtCurrentToken("import path must be a string literal or identifier, got " + describeToken(p.currentToken))
 		return nil, nil, false
 	}
 	if !p.expectPeek(token.RPAREN) {
@@ -2384,7 +2397,7 @@ func (p *Parser) parseInterfaceMethod() *ast.InterfaceMethod {
 func (p *Parser) parseADTVariant() *ast.ADTVariant {
 	variant := &ast.ADTVariant{Token: p.currentToken}
 	if !p.currentTokenIs(token.IDENT) {
-		p.peekError(token.IDENT)
+		p.currentError(token.IDENT)
 		return nil
 	}
 	variant.Name = &ast.Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
@@ -2678,9 +2691,7 @@ func (p *Parser) parseTypePrimary() ast.Expression {
 		return ident
 
 	default:
-		msg := fmt.Sprintf("unexpected token in type expression: %s (%q)",
-			p.currentToken.TokenKind, p.currentToken.Literal)
-		p.addErrorAtCurrentToken(msg)
+		p.addErrorAtCurrentToken("unexpected token in type expression: " + describeToken(p.currentToken))
 		return nil
 	}
 }
@@ -2723,7 +2734,7 @@ func (p *Parser) parseRecordType() ast.Expression {
 		}
 
 		if !p.currentTokenIs(token.IDENT) {
-			p.peekError(token.IDENT)
+			p.currentError(token.IDENT)
 			return nil
 		}
 		// Grouped field names share one type: { a, b: u8 } declares both a
@@ -2756,7 +2767,7 @@ func (p *Parser) parseRecordType() ast.Expression {
 			fieldTags = tags
 			// parseFieldSpec leaves the cursor after ')'.
 			if !p.currentTokenIs(token.COLON) {
-				p.peekError(token.COLON)
+				p.currentError(token.COLON)
 				return nil
 			}
 		} else if !p.expectPeek(token.COLON) {
@@ -2819,7 +2830,7 @@ func (p *Parser) parseRecordType() ast.Expression {
 		}
 
 		// Anything else is a syntax error
-		p.peekError(token.RBRACE)
+		p.currentError(token.RBRACE)
 		return nil
 	}
 
@@ -2854,7 +2865,7 @@ func (p *Parser) parseStructType() ast.Expression {
 
 	// Expect opening brace
 	if !p.currentTokenIs(token.LBRACE) {
-		p.peekError(token.LBRACE)
+		p.currentError(token.LBRACE)
 		return nil
 	}
 
@@ -2948,7 +2959,7 @@ func (p *Parser) parseFieldSpec() (uint32, []ast.FieldTag, bool) {
 		break
 	}
 	if !p.currentTokenIs(token.RPAREN) {
-		p.peekError(token.RPAREN)
+		p.currentError(token.RPAREN)
 		return 0, nil, false
 	}
 	p.nextToken() // consume )
@@ -2962,12 +2973,12 @@ func (p *Parser) parseTagDeclarationFromName(name *ast.Identifier) *ast.TagDecla
 	decl := &ast.TagDeclaration{Token: name.Token, Name: name}
 	p.nextToken() // consume `tag`; currentToken is '='
 	if !p.currentTokenIs(token.ASSIGN) {
-		p.peekError(token.ASSIGN)
+		p.currentError(token.ASSIGN)
 		return nil
 	}
 	p.nextToken() // to '{'
 	if !p.currentTokenIs(token.LBRACE) {
-		p.peekError(token.LBRACE)
+		p.currentError(token.LBRACE)
 		return nil
 	}
 	schema := p.parseRecordType()
@@ -2992,12 +3003,12 @@ func (p *Parser) parseLiteralsDeclarationFromName(name *ast.Identifier) *ast.Lit
 	decl := &ast.LiteralsDeclaration{Token: name.Token, Name: name}
 	p.nextToken() // consume `literals`; currentToken is '='
 	if !p.currentTokenIs(token.ASSIGN) {
-		p.peekError(token.ASSIGN)
+		p.currentError(token.ASSIGN)
 		return nil
 	}
 	p.nextToken() // to '{'
 	if !p.currentTokenIs(token.LBRACE) {
-		p.peekError(token.LBRACE)
+		p.currentError(token.LBRACE)
 		return nil
 	}
 	p.nextToken() // first literal, or '}'
@@ -3087,12 +3098,12 @@ func (p *Parser) parseProtocolDeclarationFromName(name *ast.Identifier) *ast.Pro
 	decl := &ast.ProtocolDeclaration{Token: name.Token, Name: name}
 	p.nextToken() // consume `protocol`; currentToken is '='
 	if !p.currentTokenIs(token.ASSIGN) {
-		p.peekError(token.ASSIGN)
+		p.currentError(token.ASSIGN)
 		return nil
 	}
 	p.nextToken() // to '{'
 	if !p.currentTokenIs(token.LBRACE) {
-		p.peekError(token.LBRACE)
+		p.currentError(token.LBRACE)
 		return nil
 	}
 	p.nextToken() // first entry, or '}'
@@ -3602,7 +3613,7 @@ func (p *Parser) parseRecordLayoutSpec() *ast.RecordLayoutSpec {
 		break
 	}
 	if !p.currentTokenIs(token.RPAREN) {
-		p.peekError(token.RPAREN)
+		p.currentError(token.RPAREN)
 		return nil
 	}
 	p.nextToken() // consume )
@@ -3617,7 +3628,7 @@ func (p *Parser) parseStructLiteral() ast.Expression {
 
 	// Expect opening brace
 	if !p.currentTokenIs(token.LBRACE) {
-		p.peekError(token.LBRACE)
+		p.currentError(token.LBRACE)
 		return nil
 	}
 
@@ -3660,7 +3671,7 @@ func (p *Parser) parseArrayType() ast.Expression {
 		}
 		// Check for closing bracket
 		if !p.currentTokenIs(token.RBRACK) {
-			p.peekError(token.RBRACK)
+			p.currentError(token.RBRACK)
 			return nil
 		}
 		p.nextToken() // consume ] - this advances to the element type
@@ -3690,7 +3701,7 @@ func (p *Parser) parseArrayType() ast.Expression {
 			return nil
 		}
 		if !p.currentTokenIs(token.RBRACK) {
-			p.peekError(token.RBRACK)
+			p.currentError(token.RBRACK)
 			return nil
 		}
 		p.nextToken()
@@ -3842,7 +3853,10 @@ func (p *Parser) parseLiteralExpression() ast.Expression {
 	case token.LBRACE:
 		return p.parseRecordLiteral()
 	default:
-		p.peekError(token.INT)
+		// The token here is the one that is not a literal. Reporting the
+		// token after it gave "expected next token to be 'INT', received
+		// INT" for `Less: i8 = -1`, at the 1.
+		p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "expected an integer, a string or a record literal, found "+describeToken(p.currentToken))
 		return nil
 	}
 }
@@ -3890,7 +3904,7 @@ func (p *Parser) parseRecordLiteral() ast.Expression {
 
 		// Parse field name (identifier)
 		if !p.currentTokenIs(token.IDENT) {
-			p.peekError(token.IDENT)
+			p.currentError(token.IDENT)
 			return nil
 		}
 		fieldToken := p.currentToken
@@ -4770,7 +4784,8 @@ func (p *Parser) parsePattern() ast.Pattern {
 		if p.currentTokenIs(token.IDENT) && p.currentToken.Literal == "_" {
 			return &ast.WildcardPattern{Token: p.currentToken}
 		}
-		p.peekError(token.IDENT)
+		// The token here is the one that begins no pattern (`-1 => ...`).
+		p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "expected a pattern, found "+describeToken(p.currentToken))
 		return nil
 	}
 }
@@ -4794,7 +4809,7 @@ func (p *Parser) parseVariantPattern() ast.Pattern {
 			pattern.TypeName = &ast.Identifier{Token: typeNameToken, Value: typeNameToken.Literal}
 			p.nextToken() // consume DOT
 			if !p.currentTokenIs(token.IDENT) {
-				p.peekError(token.IDENT)
+				p.currentError(token.IDENT)
 				return nil
 			}
 			variantName = p.currentToken.Literal
@@ -5563,7 +5578,7 @@ func (p *Parser) parseADTTypeFromName(name *ast.Identifier) *ast.ADTType {
 		}
 	} else {
 		// Unknown syntax
-		p.addErrorAtCurrentToken(fmt.Sprintf("expected record type, type alias, or variant list after '=', got %s", p.currentToken.TokenKind))
+		p.addErrorAtCurrentToken("expected record type, type alias, or variant list after '=', got " + describeToken(p.currentToken))
 		return nil
 	}
 

@@ -39,13 +39,42 @@ func (p *Parser) anchor(tok *token.Token) *token.Token {
 }
 
 // describeToken names a token for a message: its text in quotes, or the end
-// of the input.
+// of the input. A token without text is named by its kind, as describeKind
+// spells it.
 func describeToken(tok token.Token) string {
 	if tok.TokenKind == token.EOF {
 		return "end of input"
 	}
 	if tok.Literal == "" {
-		return tok.TokenKind.String()
+		return describeKind(tok.TokenKind)
 	}
 	return fmt.Sprintf("'%s'", tok.Literal)
+}
+
+// describeKind names a kind of token for a message as the source spells
+// it: a punctuation mark or a keyword in quotes, and a kind without one
+// spelling by what it is. A message never prints the name the compiler
+// gives a kind (`INT`, `IDENTITY`, `EOF`): "expected next token to be
+// 'INT', received INT" names nothing a program contains
+// (docs/spec/15-diagnostics.md section 4).
+func describeKind(kind token.TokenKind) string {
+	switch kind {
+	case token.IDENT:
+		return "an identifier"
+	case token.INT:
+		return "an integer literal"
+	case token.FLOAT:
+		return "a floating-point literal"
+	case token.STRING:
+		return "a string literal"
+	case token.EOF:
+		return "end of input"
+	case token.ILLEGAL:
+		return "a malformed token"
+	case token.TRIVIA:
+		return "white space"
+	case token.COMMENT:
+		return "a comment"
+	}
+	return "'" + kind.String() + "'"
 }

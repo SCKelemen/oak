@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -283,6 +284,10 @@ func TestPackageSyntaxErrorsNameTheirFiles(t *testing.T) {
 // end of the input is reported at the end, never on a line 0
 // (docs/spec/15-diagnostics.md section 10). And no message of a source file
 // names the REPL (docs/spec/10-syntax.md section 1).
+// syntaxTokenKindName matches the name the compiler gives a kind of token.
+// No file of the accepted syntax corpus uses one as an identifier.
+var syntaxTokenKindName = regexp.MustCompile(`\b(IDENTITY|INT|FLOAT|STRING|EOF|ILLEGAL|TRIVIA|COMMENT)\b`)
+
 func TestSyntaxErrorsNameAPlaceInTheSource(t *testing.T) {
 	root := filepath.Join("testdata", "syntax")
 	prefixes, rejections := 0, 0
@@ -322,6 +327,16 @@ func TestSyntaxErrorsNameAPlaceInTheSource(t *testing.T) {
 				}
 				if strings.Contains(d.Message, "REPL") {
 					t.Errorf("%s cut at byte %d: the message names the REPL: %s", name, end, d.Message)
+				}
+				// A token is named as the source spells it, never by the
+				// name of its kind ("expected next token to be 'INT',
+				// received INT"), and no formatting verb is left without
+				// its value (docs/spec/15-diagnostics.md section 4).
+				if kind := syntaxTokenKindName.FindString(d.Message); kind != "" {
+					t.Errorf("%s cut at byte %d: the message names the token kind %s: %s", name, end, kind, d.Message)
+				}
+				if strings.Contains(d.Message, "%!") {
+					t.Errorf("%s cut at byte %d: the message has a formatting verb without a value: %s", name, end, d.Message)
 				}
 			}
 		}
