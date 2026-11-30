@@ -350,9 +350,10 @@ them: it is checked (`115-tooling.md` §1, "Package patterns").
 One declaration is refused by two checks. A variable of type `()` that
 takes the name, `main: ()`, which is how `main: () { ... }` begins, is also
 a binding no compiled lane stores (§5b, `OAK-C0302`), and the type check
-runs first. A build held to these rules reports the declaration here all
-the same, as `OAK-C0201` with the spelling of the function, and not as
-`OAK-C0302`.
+runs first. A build that links an executable reports the declaration here
+all the same, as `OAK-C0201` with the spelling of the function, and not as
+`OAK-C0302`. A build without an executable has no rule about a missing
+`main` and reports the binding.
 
 **Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
 the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the

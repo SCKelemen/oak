@@ -140,10 +140,12 @@ func (comp Compilation) checkEntryPoint(tree *SyntaxTree, source *ast.Program, t
 // the entry point's. One that holds other restrictions as well keeps them
 // and loses that refusal: the entry-point check reports the declaration
 // when they are gone. Every other rejection is returned as it is, and so is
-// this one where no entry-point check reports the variable: a package
-// without an entry point, an object, emitted C, `oak vet`, a named entry
-// function. The binding is therefore refused by one check or the other in
-// every compilation held to the code generator.
+// this one where no entry-point check reports the variable: a compilation
+// that links no executable of its own (`oak vet`, emitted C, an object), a
+// named entry function, the declaration of another package. The binding is
+// therefore refused by one check or the other in every compilation held to
+// the code generator. A diagnostic sink has seen the refusal by then, as it
+// sees what every gate sees.
 func (comp Compilation) entryPointFirst(rejection error, tree *SyntaxTree, source *ast.Program) error {
 	var values *DiagnosticError
 	if !errors.As(rejection, &values) || values.Phase != valueTypesPhase {
