@@ -118,6 +118,52 @@ func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaratio
 	return declarationAnnotation(checked, stmt.Token)
 }
 
+// LoweredListLiteralShape spells the shape of a bare list literal that
+// carries none, for the copy the lowering makes. A literal in an array or
+// view context is the typed literal `[N]T{ ... }` or `[]T{ ... }`
+// (docs/spec/10-syntax.md section 2c), and the checker stamps that shape
+// on it (checkArrayLiteral). Two literals leave the checker without one:
+//
+//   - A literal that no context typed: `a := [x, y]`, and the literal as
+//     the operand of `len` or of an index. The checker types it as a view
+//     of its own storage, `[]T` with T the common type of the elements,
+//     and the borrow checker has the binding borrow an unnamed array that
+//     lives as long as the name does (borrowchecker.completeDirectBorrow).
+//     That is the typed view literal `[]T{ x, y }`.
+//   - A literal in a context whose element type the checker's stamp cannot
+//     spell (typeExpressionFor stops at names): an instance of a generic
+//     sum type, a member of the `c` library. The checked type is the
+//     context's.
+//
+// A backend lowers a typed literal as its shape says, a view over an
+// unnamed array of the frame or a value of the owned array
+// (docs/spec/90-backend.md section 6a). Without the shape the C backend
+// emitted the brace initializer of an owned array, wherever the literal
+// stood: for a binding it had declared as a view, and in the middle of an
+// expression.
+//
+// Whether a binding of a literal without a context should be a view, an
+// owned `[N]T` or refused is not settled (section 2c). This spells what
+// the checker has decided and decides nothing: the checked tree is
+// untouched, so the literal's type there, and what a second check of the
+// same tree makes of it, are as they were.
+//
+// nil means the literal keeps what it has: the checker recorded no array
+// type for it, or the element type has no spelling (declarationAnnotation).
+func (tc *TypeChecker) LoweredListLiteralShape(literal *ast.ArrayLiteral) ast.Expression {
+	if literal == nil {
+		return nil
+	}
+	if literal.Type != nil || tc == nil {
+		return literal.Type
+	}
+	checked, isArray := tc.env.CheckedExpressionType(literal).(*ArrayType)
+	if !isArray {
+		return nil
+	}
+	return declarationAnnotation(checked, literal.Token)
+}
+
 // declarationAnnotation spells the checked type of a binding as the type
 // syntax the parser builds for an annotation. typeExpressionFor, which the
 // array-literal and defer rewrites share, stops at names and arrays of
