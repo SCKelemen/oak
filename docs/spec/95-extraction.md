@@ -1251,8 +1251,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   orders give the same live nodes, vector and document;
   `seq_merge_stale_index` — a kernel-checked merge that changes no count
   and leaves the old index wrong.
+  `Oak/Stdlib/CrdtSyncRefinement.lean` is the log of the anti-entropy
+  layer against a model of the log of `CausalSync.tla` (`Model`, with
+  `start`, `record`, `trim`): `Refines` — the invariant of a log and its
+  abstraction; `sync_open_refines`; `sync_delta_ok_spec`;
+  `sync_room_spec` — making room is the least number of `trim` steps;
+  `sync_record_shape`, `sync_record_noop`, `sync_record_overflow`,
+  `sync_record_invalid`, `sync_record_ok` — `sync_record` is total on a
+  log with the invariant, its refusals write nothing, and a logged delta
+  is `record` followed by the least `trim` that fits the storage.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the bounded
+  and its delta law, the anti-entropy layer's joins and messages
+  (`sync_apply`, `sync_join`, `sync_relog`, `sync_send`, `sync_scan`),
+  the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 

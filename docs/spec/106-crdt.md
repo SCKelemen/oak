@@ -2310,9 +2310,36 @@ the extraction of the Oak source, for every input and every fuel:
 entries, the vector, the log's slots and the destination buffer it was
 given).
 
+The log (`spec/lean/Oak/Stdlib/CrdtSyncRefinement.lean`), over the
+extraction, for every input that meets the stated hypotheses and every
+sufficient fuel. The model (`Model`) is the log of `CausalSync.tla` — the
+number of the next change (`c`), the number of the oldest logged change
+(`base`) and the logged deltas in order (`D`) — with its steps `start`,
+`record` and `trim`. `Refines slots log m` is the invariant of a log and
+its abstraction: the storage has fewer than 2^32 slots and holds
+`log.slots` of them; `log.next` and `log.base` are the model's numbers;
+the records are numbered `base .. next - 1` without a gap (`LogCovers`);
+`next <= 2^63 - 1`; every record has an entry and is one `sync_delta_ok`
+accepts; and the slots in use are the records in order, each as its new
+entry (bit 63 of `seq` set) followed by its removed entries, all under the
+record's number. `sync_open_refines`: `sync_open` establishes it, for a
+`next` within `2^63 - 1` (a precondition the code does not check).
+`sync_delta_ok_spec`: the check decides the model's `Rec.ok`.
+`sync_room_spec`: making room is `k` `trim` steps, `k` the least number
+that makes the record fit. `sync_record_shape`, `sync_record_noop`,
+`sync_record_overflow`, `sync_record_invalid`, `sync_record_ok`: on a log
+with the invariant `sync_record` is total; a short buffer, an exhausted
+number and a delta no mutator produces are refused with the documented
+error and the slots as given; a delta that changed nothing returns the
+log; **every other delta is logged as the change `next`: the result
+refines `record` followed by `k` `trim` steps and so has the invariant,
+and `k` is the least number of oldest records whose removal makes the log
+fit the storage** (all of them and the new record, when the delta alone
+is larger than the storage: the log is cut).
+
 Not proved: that the Oak loops compute the model's join (`sync_apply`,
-`sync_join`, the log and the encoding are related to this section by the
-differential test, not by a theorem); that a successful `sync_receive`
+`sync_join`, `sync_relog` and the encoding are related to this section by
+the differential test, not by a theorem); that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable

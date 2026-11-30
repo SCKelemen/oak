@@ -184,6 +184,7 @@ import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
 import Oak.Stdlib.CrdtSyncLaws
+import Oak.Stdlib.CrdtSyncRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
