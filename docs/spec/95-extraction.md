@@ -1267,8 +1267,28 @@ most; the kernel-decided facts use no axioms.
   the hint is used exactly when the key fits directly after the finger,
   and in either case the hook ends after every element whose key is not
   greater and before every element whose key is greater, in a search tree
-  with the red-black coloring. Not proved: all of erase; for it the
-  decided theorems above are the evidence.
+  with the red-black coloring.
+- `Oak/Stdlib/IntrusiveTreeValidate.lean`: the validators decide the
+  invariants, for every hook array of fewer than `2 ^ 32` hooks. The
+  three-state walk of `tree_validate` is restated as a step function
+  (`vstep`, `run`, `loop_eq`). `tree_validate_sound`: a true result gives
+  a tree `t` that is `Valid` (`Tree`, `Sorted`, `FirstCached`, the
+  header's key equal to the number of elements, a zero header balance
+  word and count, and `CountedWrap`, the count equation at every hook in
+  `u32` arithmetic); the proof is by strong induction on the fuel and
+  does not use the step limit, because a run that meets a hook whose
+  right link repeats its left link never accepts. `tree_validate_complete`:
+  on a valid tree the walk takes three steps per hook and returns true.
+  `tree_validate_decides` and `rb_validate_decides`: with fuel
+  `3 * size + 5` the validators return, leave the array unchanged, and
+  return true exactly when some tree is `Valid` (and `RedBlack`, for
+  `rb_validate`). `counted_iff_wrap` and `Valid.counted_iff` state the
+  gap to `Counted` exactly: on a valid tree it holds if and only if the
+  total weight is below `2 ^ 32`; `gap_accepted` (kernel `decide`, no
+  `native_decide`) and `gap_not_counted` exhibit two hooks of weight
+  `2 ^ 31` that pass `rb_validate` while no tree of the array is
+  `Counted`. Not proved: all of erase; for it the decided theorems above
+  are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

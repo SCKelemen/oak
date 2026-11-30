@@ -1613,10 +1613,20 @@ array unchanged; and `rb_insert_after`, for a finger that is an element or
 before every element whose key is greater, whether or not the hint fits,
 keeping the search order and the coloring.
 
+`IntrusiveTreeValidate.lean` proves that the checkers decide these
+invariants, for every hook array of fewer than 2^32 hooks: `tree_validate`
+returns true exactly when the links spell a well-formed tree with
+non-decreasing in-order keys, an exact cached first element and size, a
+zero header balance word and count, and the count equation
+`count = weight + left.count + right.count` at every hook modulo 2^32;
+`rb_validate` returns true exactly when, in addition, the tree has the
+red-black coloring. The count invariant the order-statistic theorems use
+(no overflow) holds on a validated tree exactly when the total weight is
+below 2^32; two hooks of weight 2^31 pass `rb_validate` with a total that
+reads 0.
+
 Not proved for every tree: erase (`tree_unlink`, the erase fix-up), which
-is decided for every order of up to five elements and tested beyond. The
-checkers `tree_validate` and `rb_validate` are not related to the Lean
-predicates.
+is decided for every order of up to five elements and tested beyond.
 
 ## Intrusive lists and queues
 
