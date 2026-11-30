@@ -80,18 +80,31 @@ and `qfAdequate storage cfg`, the negation of the extracted guard
 
 ## Not proved
 
-* No well-formedness invariant of the table (section 3.1 of the paper) is
-  defined, and its preservation by `quotient_add` and `quotient_remove` is
-  not proved.
-* Lookup soundness for arbitrary tables (no false negatives: every added,
-  not yet removed key is found) is not proved; neither is the canonical
-  layout claim, nor "removing everything restores the all-zero table",
-  beyond the fixed vectors of section 5 and the single-entry case of item 6.
-* The slow path of `quotient_add` (a non-empty canonical slot),
-  `quotient_shift_in`, and the general case of `quotient_shift_out` and
-  `quotient_remove` have no universal theorem here; in particular
-  termination of their loops (the extracted functions returning `some` for
-  enough fuel) is not proved outside the cases above.
+* The well-formedness invariant of the table (section 3.1 of the paper) is
+  not in this file: `ProbabilisticFiltersQuotientInvariant.lean` states it
+  (`Layout`, `QfRep`) and proves that a lookup is exact on every table
+  satisfying it (`quotient_contains_correct`) and that a successful
+  `quotient_add` preserves it and adds exactly the key's fingerprint
+  (`quotient_add_correct`, with `quotient_add_then_contains` and
+  `quotient_add_preserves_contains`: no false negatives and persistence
+  under insertion, for every input). Its preservation by `quotient_remove`
+  is in `ProbabilisticFiltersQuotientRemove.lean`
+  (`quotient_remove_correct`: a removal of a present fingerprint returns
+  `.Ok true` and a state satisfying the invariant with one copy fewer; of
+  an absent one, `.NotPresent` and the storage unchanged).
+* "Every added, not yet removed key is found" is proved here for histories
+  of additions only; histories that mix additions and removals are in
+  `ProbabilisticFiltersQuotientRemove.lean` (`qfRun_contains`,
+  `qfRun_reset_contains`, and `qfRun_reset_balanced`: removing as many
+  fingerprints as were added restores the all-zero slots). The canonical
+  layout claim as an equation between storages for a non-empty multiset is
+  not proved beyond the fixed vectors of section 5.
+* The general case of `quotient_shift_out` and `quotient_remove`
+  (including that their loops return for fuel `2 * slots + 2` on a state
+  satisfying the invariant) is in
+  `ProbabilisticFiltersQuotientRemove.lean`; the slow path of
+  `quotient_add` and `quotient_shift_in` are in
+  `ProbabilisticFiltersQuotientInvariant.lean`.
 * `quotient_sized` and the false-positive rate are not treated.
 -/
 

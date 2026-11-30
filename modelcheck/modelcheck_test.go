@@ -3,6 +3,7 @@ package modelcheck
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SCKelemen/oak/compiler"
 )
@@ -171,5 +172,68 @@ func TestRecordFieldPublication(t *testing.T) {
 	racy := explore(t, field("relaxed", "relaxed"), Options{Threads: []string{"producer", "consumer"}})
 	if racy.Failure == nil || racy.Failure.Kind != "data race" {
 		t.Fatalf("relaxed: got %+v, want a data race on the field", racy)
+	}
+}
+
+// A thread that loops on plain memory never reaches a scheduling point:
+// the watchdog reports it after StepTimeout, and the thread's next plain
+// access unwinds it.
+const stuck = `cell: [1]u32
+
+stuck: (): () {
+  while cell[0] == u32(0) { }
+}
+
+idle: (): () { }
+
+main: (): i32 = 0
+`
+
+func TestStuckThreadIsReported(t *testing.T) {
+	report := explore(t, stuck, Options{Threads: []string{"stuck", "idle"}, StepTimeout: 300 * time.Millisecond})
+	if report.Failure == nil || report.Failure.Kind != "bound" || !strings.Contains(report.Failure.Message, "thread 0 (stuck) ran 300ms without reaching an atomic operation") {
+		t.Fatalf("got %+v", report)
+	}
+}
+
+// A scalar package global is a plain location like an array element: two
+// unsynchronized increments race, and a release/acquire handoff orders a
+// write before the read that sees it.
+const globals = `counter: u32 = u32(0)
+flag: [1]Atomic[u32]
+
+bump: (): () { counter = counter + u32(1) }
+
+publish: (): () {
+  counter = u32(7)
+  atomic_store_release(flag[0], u32(1))
+}
+
+observe: (): () {
+  seen: u32 = atomic_load_acquire(flag[0])
+  seen == u32(1) ? { assert(counter == u32(7)) }
+}
+
+relaxed_observe: (): () {
+  seen: u32 = atomic_load_relaxed(flag[0])
+  seen == u32(1) ? { assert(counter == u32(7)) }
+}
+
+main: (): i32 = 0
+`
+
+func TestScalarGlobalRaces(t *testing.T) {
+	report := explore(t, globals, Options{Threads: []string{"bump", "bump"}})
+	if report.Failure == nil || report.Failure.Kind != "data race" || !strings.Contains(report.Failure.Message, "write at 4:") {
+		t.Fatalf("got %d executions: %v", report.Executions, report.Failure)
+	}
+}
+
+func TestScalarGlobalPublication(t *testing.T) {
+	if report := explore(t, globals, Options{Threads: []string{"publish", "observe"}}); report.Failure != nil || !report.Complete {
+		t.Fatalf("release/acquire: %d executions: %v", report.Executions, report.Failure)
+	}
+	if report := explore(t, globals, Options{Threads: []string{"publish", "relaxed_observe"}}); report.Failure == nil || report.Failure.Kind != "data race" {
+		t.Fatalf("relaxed: %d executions: %v", report.Executions, report.Failure)
 	}
 }

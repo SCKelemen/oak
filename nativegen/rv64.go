@@ -2181,6 +2181,9 @@ func (g *rvGenerator) callWith(e *ast.InvocationExpression, recordResult *record
 			if argPlace.OnStack {
 				return 0, unsupported("a call to %s: the span argument %s lies beyond the register contract (the C backend's call)", ident.Value, p.Name.Value)
 			}
+			if source := ast.ViewedSpan(arg); source != nil && !target.writable {
+				arg = source
+			}
 			if name, isIdent := arg.(*ast.Identifier); isIdent {
 				// A span parameter passed on: its parked pair.
 				sp, isNamed := g.spans[name.Value]
@@ -3032,7 +3035,11 @@ func (g *rvGenerator) lowerSpanDeclaration(s *ast.VariableDeclaration, target sp
 	}
 	baseReg, lenReg := rvCallee[g.usedCallee], rvCallee[g.usedCallee+1]
 	local := span{elem: target.elem, elemLayout: target.elemLayout, writable: target.writable, baseReg: baseReg, lenReg: lenReg, norm: lenReg, argBase: -1, argLen: -1}
-	switch v := s.Value.(type) {
+	value := s.Value
+	if source := ast.ViewedSpan(value); source != nil && !target.writable {
+		value = source
+	}
+	switch v := value.(type) {
 	case *ast.Identifier:
 		src, isSpan := g.spans[v.Value]
 		if !isSpan {

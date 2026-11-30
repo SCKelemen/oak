@@ -141,7 +141,7 @@ func (g *generator) atomicAddress(path ast.Expression) (addr int, elem scalar, t
 // unused; the operands are evaluated once, into scratch registers no call
 // follows; then the path is lowered again, from the root binding and the
 // local indices the calls cannot have changed (refreshableArray) or the
-// index captured before them (atomicCapturedIndex), right before the
+// index captured before them (rewriteCapturedIndex), right before the
 // access. The exclusive sequence holds no call and reads only
 // registers written after the last one.
 func (g *generator) atomicOperandsCall(operands []ast.Expression) bool {
@@ -153,11 +153,11 @@ func (g *generator) atomicOperandsCall(operands []ast.Expression) bool {
 	return false
 }
 
-// atomicIndexName is the name the captured index of a cell path goes by
+// capturedIndexName is the name the captured index of a storage path goes by
 // while the path is lowered; `$` cannot occur in a source identifier.
-const atomicIndexName = "$atomic_index"
+const capturedIndexName = "$path_index"
 
-// atomicCapturedIndex serves a cell path the calls of the value operands
+// rewriteCapturedIndex serves a storage path the calls of the value operands
 // could change: `cells[next()]`, `cursors[slots[0]].tail`. The index is
 // evaluated exactly once, before the operands, into a scratch register
 // that holds a plain value — the call spill keeps it, and nothing of the
@@ -172,7 +172,7 @@ const atomicIndexName = "$atomic_index"
 // bounds checks in the source's order. A path with an earlier index would
 // run that index's bounds check after this one's evaluation, so it is
 // refused here and the function is left to the C backend.
-func (g *generator) atomicCapturedIndex(path ast.Expression, operands []ast.Expression) (rewritten, index ast.Expression, ok bool) {
+func (g *generator) rewriteCapturedIndex(path ast.Expression, operands []ast.Expression) (rewritten, index ast.Expression, ok bool) {
 	var spine []*ast.IndexExpression
 	for at := path; ; {
 		node, isIndex := at.(*ast.IndexExpression)
@@ -202,27 +202,39 @@ func (g *generator) atomicCapturedIndex(path ast.Expression, operands []ast.Expr
 	// No source token: nothing the type checker proved about the index
 	// expression is claimed for the register that stands for it.
 	element.Token = token.Token{}
-	element.Index = &ast.Identifier{Value: atomicIndexName}
+	element.Index = &ast.Identifier{Value: capturedIndexName}
 	rewritten = &element
 	for i := first - 1; i >= 0; i-- {
 		outer := *spine[i]
 		outer.Left = rewritten
 		rewritten = &outer
 	}
-	g.types[atomicIndexName] = scalars["u32"]
-	defer delete(g.types, atomicIndexName)
+	g.types[capturedIndexName] = scalars["u32"]
+	defer delete(g.types, capturedIndexName)
 	return rewritten, index, g.refreshableArray(rewritten, operands...)
 }
 
-// atomicAddressWith is atomicAddress with the captured index, if any, bound
-// to its name as a u32 register variable for the lowering of the path.
+// Bind a captured scalar only while reconstructing its path. The index
+// stays live across calls as data, without carrying address provenance.
+func (g *generator) bindCapturedIndex(r int) func() {
+	g.types[capturedIndexName], g.regs[capturedIndexName] = scalars["u32"], r
+	return func() {
+		delete(g.types, capturedIndexName)
+		delete(g.regs, capturedIndexName)
+	}
+}
+
+func (g *generator) capturePathIndex(index ast.Expression) (int, error) {
+	r, typ, err := g.rawIndexValue(index)
+	if err != nil {
+		return -1, err
+	}
+	return r, g.checkIndexRange(r, typ, 0)
+}
+
 func (g *generator) atomicAddressWith(path ast.Expression, captured int) (addr int, elem scalar, temps []int, err error) {
 	if captured >= 0 {
-		g.types[atomicIndexName], g.regs[atomicIndexName] = scalars["u32"], captured
-		defer func() {
-			delete(g.types, atomicIndexName)
-			delete(g.regs, atomicIndexName)
-		}()
+		defer g.bindCapturedIndex(captured)()
 	}
 	return g.atomicAddress(path)
 }
@@ -278,18 +290,15 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 	path, operands := e.Arguments[0], e.Arguments[1:]
 	calls := g.atomicOperandsCall(operands)
 	// captured holds the value of an index the calls could change, read
-	// once before anything else of the builtin runs (atomicCapturedIndex).
+	// once before anything else of the builtin runs (rewriteCapturedIndex).
 	captured := -1
 	if calls && !g.refreshableArray(path, operands...) {
-		rewritten, index, ok := g.atomicCapturedIndex(path, operands)
+		rewritten, index, ok := g.rewriteCapturedIndex(path, operands)
 		if !ok {
 			return -1, unsupported("the atomic %s with an operand that calls, on the cell %s (an index the call may change that is not the path's first)", spec.Name, path.String())
 		}
-		r, typ, err := g.rawIndexValue(index)
+		r, err := g.capturePathIndex(index)
 		if err != nil {
-			return -1, err
-		}
-		if err := g.checkIndexRange(r, typ, 0); err != nil {
 			return -1, err
 		}
 		path, captured = rewritten, r

@@ -45,7 +45,10 @@ type Session struct {
 	declarations []string
 }
 
-// NewSession starts an empty session rooted at moduleDir.
+// NewSession starts an empty session rooted at moduleDir. Its machine-sized
+// types take the host target's data model (docs/spec/90-backend.md §2a), so
+// an expression evaluates to what `oak build` and `oak prove` give the same
+// text; `:intsize` and `:ptrsize` override it for the session.
 func NewSession(moduleDir string) *Session {
 	intBits, ptrBits := target.Host().DataModel()
 	return &Session{ModuleDir: moduleDir, IntSize: intBits, PtrSize: ptrBits}

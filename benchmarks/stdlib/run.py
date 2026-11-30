@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-PACKAGES = ("bytes", "path", "stream", "bufio", "bits", "bitset", "sort", "varint", "protobuf", "encoding", "hash", "random", "uuid", "strings", "strconv", "time", "normalize", "cmp", "url", "crdt", "probabilistic_filters", "strided", "intrusive", "intrusive_layout")
+PACKAGES = ("bytes", "slices", "path", "stream", "bufio", "bits", "bitset", "sort", "varint", "protobuf", "encoding", "hash", "random", "uuid", "strings", "strconv", "time", "normalize", "cmp", "url", "crdt", "probabilistic_filters", "strided", "intrusive", "intrusive_layout")
 
 
 def capture(args, cwd=None):
@@ -132,12 +132,14 @@ def main():
             median = statistics.median(entry["ns"])
             table[workload][backend] = {
                 "median_ns": median,
-                "median_ns_per_item": median / entry["items"],
-                "median_mb_per_second": entry["bytes"] / median * 1e9 / 1e6,
+                "median_ns_per_item": median / entry["items"] if median and entry["items"] else None,
+                "median_mb_per_second": entry["bytes"] / median * 1e9 / 1e6 if median else None,
                 "items": entry["items"], "bytes": entry["bytes"], "runs": len(entry["ns"]),
             }
-        if "oak" in table[workload] and "go" in table[workload]:
-            table[workload]["oak_over_go_time"] = table[workload]["oak"]["median_ns"] / table[workload]["go"]["median_ns"]
+        oak_ns = table[workload].get("oak", {}).get("median_ns")
+        go_ns = table[workload].get("go", {}).get("median_ns")
+        if oak_ns and go_ns:
+            table[workload]["oak_over_go_time"] = oak_ns / go_ns
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"metadata": metadata, "summary": table, "preflight": {"oak": preflight, "go": go_preflight}, "samples": samples}, indent=2) + "\n")
     print("| Workload | Oak ns/item | Oak MB/s | Go ns/item | Go MB/s | Oak / Go time | C reference |")
@@ -146,9 +148,9 @@ def main():
         oak = backends.get("oak")
         go = backends.get("go")
         others = {k: v for k, v in backends.items() if k not in ("oak", "go", "oak_over_go_time")}
-        cell = lambda entry, key, fmt: (fmt % entry[key]) if entry else "—"
+        cell = lambda entry, key, fmt: (fmt % entry[key]) if entry and entry[key] is not None else "—"
         ratio = ("%.2f×" % backends["oak_over_go_time"]) if "oak_over_go_time" in backends else "—"
-        reference = ", ".join("%s %.1f ns/item" % (k, v["median_ns_per_item"]) for k, v in others.items()) or "—"
+        reference = ", ".join(f"{k} {cell(v, 'median_ns_per_item', '%.1f')} ns/item" for k, v in others.items()) or "—"
         print("| %s | %s | %s | %s | %s | %s | %s |" % (workload, cell(oak, "median_ns_per_item", "%.2f"), cell(oak, "median_mb_per_second", "%.1f"),
               cell(go, "median_ns_per_item", "%.2f"), cell(go, "median_mb_per_second", "%.1f"), ratio, reference))
     print("Saved", args.output)

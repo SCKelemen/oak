@@ -56,8 +56,8 @@ and read the leaf's Table 3-7 kernel.
 one 256-entry lead table (width plus the accepted range of the second byte,
 Unicode Table 3-7) and two 8-entry range tables, so over-long forms,
 surrogates, and values above U+10FFFF are rejected by the table rather than
-by arithmetic after the fact; the validator also consumes eight ASCII bytes
-per step when the next eight bytes have no high bit set. Away from the end
+by arithmetic after the fact; the count and validation wrappers scan full 16-byte ASCII blocks
+when their high bits are clear. Away from the end
 of the input the loads sit under a wrap-free guard the checker turns into
 an extent fact, so they compile without bounds checks. The acceptance is
 unchanged and is checked byte for byte against Go's `unicode/utf8` in
@@ -86,6 +86,9 @@ and single-scalar decoding are bounded constant work.
 
 | API | Semantics |
 | --- | --- |
+| `strings.has_prefix(text, prefix)`, `strings.has_suffix(text, suffix)` | Accept two `string` values. Compare the UTF-8 bytes at the requested end. |
+| `strings.match_at(text, pattern, offset)` | Accept two `string` values and a `u32` byte offset. Match the entire pattern at that offset. |
+| `strings.order(a, b)` | Compare two validated strings by their unsigned UTF-8 bytes. Returns `.Less`, `.Equal`, or `.Greater`. |
 | `text_equal(a, b)`, `text_compare(a, b)` | UTF-8 byte equality / lexicographic -1, 0, 1 |
 | `text_equal_ascii_fold(a, b)` | ASCII A–Z folding only; other UTF-8 bytes unchanged |
 | `text_equal_fold(a, b)` | Streaming Unicode default full case-fold equality |
@@ -245,7 +248,32 @@ The compiler provides two zero-copy, zero-allocation conversions:
 | `str_from_utf8(bytes)` | `string` / `Str[Utf8]` | Strict O(n) UTF-8 validation; traps on invalid input |
 | `str_bytes(text)` | Read-only `[]u8` | O(1), same backing storage |
 
-Bind the source and result explicitly. `str_from_utf8` accepts a named read-only
+Use typed predicates directly on literals or on text validated at an input
+boundary. Each call takes O(pattern byte length) work in the worst case and
+O(1) additional space. Matching compares exact UTF-8 bytes. An empty pattern
+matches both ends and every byte offset through the length, including an
+offset inside a multibyte scalar. An offset beyond the end returns false.
+
+```oak
+import("strings")
+
+is_greeting: (message: string): Bool =
+  strings.has_prefix(message, "hé") && strings.has_suffix(message, "!")
+
+// After writing a buffer through a span, read its initialized bytes through
+// a view of the owner. Validate the view once and reuse the resulting string.
+check_frame: (frame: []u8): Bool {
+  text: string = str_from_utf8(frame)
+  is_greeting(text) && strings.match_at(text, "é", u32(1))
+}
+```
+
+The checked byte-view functions `strings.text_has_prefix` and
+`strings.text_has_suffix` validate both inputs on every call. For a direct
+binary literal, `str_bytes("\xff")` produces a one-byte view. Using the
+same escape as a semantic `string` is a compile-time error.
+
+Bind the source and result of `str_from_utf8` explicitly. `str_from_utf8` accepts a named read-only
 byte view, including a view parameter; it does not accept owned arrays, writable
 spans, or temporary view expressions. `str_bytes` accepts a named string borrow
 or a literal. Neither adds a terminator, copies bytes, or allocates backing

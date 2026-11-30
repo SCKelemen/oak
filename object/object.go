@@ -320,6 +320,11 @@ type Environment struct {
 	arithmeticWidths  func(token.Token) (string, bool)
 	variantResolution func(*ast.VariantExpression) (string, string, bool)
 	scalarViewLayout  func(*ast.InvocationExpression) ([]string, int64)
+	// observer, when set, receives the memory operations evaluated in this
+	// scope (evaluator.MemoryObserver). Inherited through enclosures, and
+	// passed from a caller to its callee rather than taken from the
+	// callee's closure: what a call observes depends on who calls it.
+	observer any
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -348,9 +353,42 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 		env.arithmeticWidths = outer.arithmeticWidths
 		env.variantResolution = outer.variantResolution
 		env.scalarViewLayout = outer.scalarViewLayout
+		env.observer = outer.observer
 	}
 	return env
 }
+
+// ScopeOf returns the scope that binds name, searching outward from e, or
+// nil when none does.
+func (e *Environment) ScopeOf(name string) *Environment {
+	for scope := e; scope != nil; scope = scope.outer {
+		if _, bound := scope.lookup(name); bound {
+			return scope
+		}
+		if scope.store != nil {
+			if _, spilled := scope.store[name]; spilled {
+				return scope
+			}
+		}
+	}
+	return nil
+}
+
+// IsRoot reports whether the scope encloses no other: a program's or a
+// package's top level.
+func (e *Environment) IsRoot() bool { return e != nil && e.outer == nil }
+
+// Observer returns the scope's memory observer, or nil.
+func (e *Environment) Observer() any {
+	if e == nil {
+		return nil
+	}
+	return e.observer
+}
+
+// SetObserver makes observer receive the memory operations evaluated in the
+// scope, in the scopes opened inside it and in the calls made from them.
+func (e *Environment) SetObserver(observer any) { e.observer = observer }
 
 // envPool holds scopes whose bodies have ended uncaptured, so a block, a
 // call or a match arm reuses a frame instead of allocating one.
@@ -604,6 +642,20 @@ func (e *Environment) GetRefinementBase(name string) (ast.Expression, bool) {
 		return e.outer.GetRefinementBase(name)
 	}
 	return base, ok
+}
+
+// RefinementConstructor looks in the scope that declared the refinement.
+// A parameter may shadow its name as a value; a checked construction still
+// refers to the declared predicate.
+func (e *Environment) RefinementConstructor(name string) (*Function, bool) {
+	for env := e; env != nil; env = env.outer {
+		if _, declared := env.refinementBases[name]; declared {
+			value, _ := env.Get(name)
+			fn, ok := value.(*Function)
+			return fn, ok
+		}
+	}
+	return nil, false
 }
 
 // SetRecordDecl retains a record declaration's field structure.

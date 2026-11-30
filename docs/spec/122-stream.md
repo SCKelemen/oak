@@ -2,8 +2,8 @@
 
 Status: normative for the `stream` package; a first increment, marked
 direction in `STABILITY.md`. The package, its in-memory realization, the
-progress and copy machines, `read_limited`, `read_full`, `write_all`, `copy`, and the
-transfer-returning operations of `streamnative` and `streamsim` are
+progress and copy machines, `read_limited`, `write_limited`, `read_full`,
+`write_all`, `copy`, and the transfer-returning operations of `streamnative` and `streamsim` are
 implemented. A port in the sense of `120-io.md` is proposed in §8.
 
 ## 1. Position
@@ -17,7 +17,7 @@ it and never the reverse:
 
 | Realization | Package | Environment | Effects |
 | --- | --- | --- | --- |
-| In-memory | `stream` (`read`, `write`) | freestanding | none |
+| In-memory | `stream` (`read`, `write`, `read_at`, `write_at`) | freestanding | none |
 | Simulated | `streamsim` (`streamsim_read`, `streamsim_write`) | capability (the choice tape) | none |
 | Native | `streamnative` (`streamnative_read`, `streamnative_write`) | target | `Host.Read`, `Host.Write` |
 
@@ -27,9 +27,9 @@ package: no `stdlib/io.oak` exists and `io` is not a key of
 manifest's `replace io => iosim | ionative` (`83-modules.md` §4,
 `compiler/modules.go` `stdlibReplacement`), which loads the named
 realization's source under the path `io`; without the directive
-`import("io")` does not resolve. That port is completion rings over
-positioned file operations. `stream` is sequential bytes with no position,
-no file, and no ring, and it is imported by its own name.
+`import("io")` does not resolve. That port provides completion rings for
+positioned file operations. `stream` provides sequential transfers and direct access to caller-owned
+memory at a byte offset.
 
 The older cursor operations of the two edges (`streamnative_fill`,
 `streamnative_drain`, `streamsim_fill`, `streamsim_drain`) are unchanged.
@@ -81,7 +81,7 @@ Rules every realization satisfies:
    realization that has nothing to say reports `Stalled`; the machines of
    §4 rename an illegal `Ready` zero to `Stalled`, so zero progress always
    has a name and no retry loop spins.
-5. `End` is permanent for a read. The last bytes and the end may arrive in
+5. `End` is permanent for sequential reads from that source. The last bytes and the end may arrive in
    one transfer or in two; a consumer accepts both.
 6. `cause` is zero unless the status is `Failed`.
 
@@ -154,6 +154,48 @@ message waiting. An application may retry a stopped source by passing the
 same counter back. A callback can capture a local in-memory cursor or call
 a native reader. The adapter uses constant space and performs no payload copy.
 [Framed CRC-32C example](../../examples/io/framecrc/main.oak) · [Replayable tests](../../examples/io/framecrc/tests/limited_test.oak)
+
+### 3.2 Reading and patching memory by offset
+
+```oak
+pub read_at: (src: []u8, dst: [*]u8, offset: u64): Transfer
+pub write_at: (dst: [*]u8, src: []u8, offset: u64): Transfer
+```
+
+Offsets are relative to the start of the supplied view or span. Both
+operations use constant working storage and leave sequential cursors alone.
+A read copies into the start of `dst`. A write updates the existing bytes
+of `dst` starting at `offset`. The transferred length is the smaller of the
+request length and the number of bytes available from that offset. Each
+operation takes O(bytes transferred) time and touches only the reported
+destination range.
+
+A full transfer, including an empty request at any offset, returns
+`Ready(count)`. A short transfer returns `End(count)`. At or beyond the end
+of the backing storage a nonempty request returns `End(0)`. These rules
+apply to every `u64` offset. An end reported at one position permits a
+subsequent access at any other position. Both operations return cause zero.
+
+### 3.3 Writing a length-delimited region
+
+```oak
+pub write_limited: (remaining: [*]u64, into: ([]u8) -> Transfer, src: []u8): Transfer
+```
+
+Initialize the one-element counter to the frame length and keep it across
+calls. An empty input returns `Ready(0)`. A nonempty input with zero budget
+returns `End(0)`. Both cases bypass the sink. Any other call lends the sink
+exactly the first `min(remaining[0], len(src))` bytes in one callback.
+
+The adapter subtracts the accepted count and preserves the sink's status
+and cause, including a stop on the last byte. A sink that accepts the whole
+offered prefix can return `Ready` even when the original input was longer.
+Advance by the returned count before retrying or starting the next frame.
+
+On a nonempty offer, `Ready(0)` becomes `Stalled(0)`. A count larger than
+the offer returns `Failed(0)` with cause zero. Both leave the budget intact.
+The adapter takes constant time and space in addition to the sink's work,
+borrows the input directly, and retains no buffer.
 
 ## 4. Bounded helpers
 
@@ -399,12 +441,15 @@ no dynamic dispatch from a static constraint):
   the `write_all` clone inlined the literal, `write` and the machine into
   one function with no call in the loop; the `read_full` clone kept one
   direct call to `stream.read` per request.
-- `read` and `write` use the same bounded copy loop. The C emitter proves
-  both byte indices in range. With Apple Clang 21 at `-O2`, the standalone
-  writer checks its cursor and window before copying in 64-byte vector
-  blocks, 8-byte steps, and a scalar tail. The earlier offset-indexed
-  writer emitted a checked store per byte in C. This Clang version already
-  hoisted its check outside the loop.
+- The memory operations share the bounds-proven `copy_prefix` kernel.
+  For a variable length of 1 to 64 bytes, C compilers with
+  `__builtin_memcpy_inline` can copy disjoint regions of four or more
+  bytes using two constant-width blocks, one at each end. For one to three
+  bytes the kernel copies the first, middle and last byte. Repeated stores
+  write the same value. The original forward loop handles overlap, large
+  transfers and constant lengths. The elision audit and
+  `-DOAK_PORTABLE_INTRINSICS` use the Oak body. A source and syntax-tree
+  fingerprint limits this realization to the verified kernel.
 - The contract is not free and is not the same code as `bytes.copy_into`:
   each request pays the two assertions, the `min`, the store of the state
   word, and the machine's status selection, and `bytes.copy_into` has a
@@ -504,11 +549,26 @@ no dynamic dispatch from a static constraint):
   the in-memory one (the machine laws are what bound them), the copy loop
   as a whole over arbitrary callbacks, anything about `streamsim` or
   `streamnative`, and substitution, which is tested.
+- **Short memory copies.** `shortCopyStores_iff` proves that the two
+  blocks or individual stores cover exactly the requested range.
+  `shortCopy_refines_prefix` relates those stores on disjoint storage to
+  the extracted loop's count and every output byte. The compiled kernel
+  is checked against a forward-copy reference across short lengths,
+  unaligned offsets, overlapping spans and exact allocation boundaries.
+- **Positioned memory transfers.** `read_at_spec` and `write_at_spec` prove
+  the count, status, cause and all destination bytes for every unsigned
+  64-bit offset. Native conformance tests compare nonempty reads at
+  representable offsets with Go's memory reader. [Go `bytes.Reader.ReadAt`](https://go.dev/src/bytes/reader.go#L50)
 - **Limited reader.** Lean proves the exact window size, preservation of
   the source outcome on valid positive reads, and conservation of the byte
   budget for all callback results. The extracted filling source also leaves
   the destination unchanged on empty and exhausted reads. Native tests use
   Go's limited reader and CRC-32C as the oracle for consecutive frames.
+- **Limited writer.** `write_limited_accepted` proves the exact count,
+  status, cause and remaining budget for an accepting sink. The reader
+  and writer share `finish_limited_exact` for arbitrary callback results.
+  Native frame output is compared byte for byte with Go's `io.CopyN`.
+  [Replayable writer tests](../../examples/io/framecrc/tests/limited_writer_test.oak)
 - **Copy driver.** `copy_resume_endpoints` proves retry preserves the held
   interval and the other endpoint's outcome. `copy_checked_eq`,
   `copy_rejects_read_overcount`, and `copy_rejects_write_overcount` prove

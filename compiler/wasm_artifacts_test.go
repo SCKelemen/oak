@@ -114,6 +114,22 @@ func TestWasmStructuredArtifactPipeline(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(first, reordered) {
 		t.Fatal("structured declaration order changed recipes/bytes", err)
 	}
+	hidden := append([]wasm.FunctionInput(nil), input...)
+	hidden[0].Internal = true
+	selected, err := emitStructuredWasmGraph(context.Background(), d, hidden)
+	if err != nil || len(selected.Module.Exports) != 1 || selected.Module.Exports[0].Name != "g" ||
+		selected.Pipeline.Steps[3].Artifact == first.Pipeline.Steps[3].Artifact {
+		t.Fatal("function visibility missing from exports or recipe", err)
+	}
+	if err := checkWasmExportSelection(hidden, first.Module.Exports); err == nil {
+		t.Fatal("a valid whole-module manifest admitted an unselected export")
+	}
+	wrongType := selected.Module
+	wrongType.Exports = append([]wasm.Export(nil), wrongType.Exports...)
+	wrongType.Exports[0].Result = "u32" // same Wasm carrier as the checked i32
+	if _, err := wrongType.ValidateBytes(); err != nil || checkWasmExportSelection(hidden, wrongType.Exports) == nil {
+		t.Fatal("checked export type must distinguish equal Wasm carriers", err)
+	}
 	input[0].Structured.Body.Nodes[0].Operation.Attributes[0].Value = "43"
 	if output, err := emitStructuredWasmGraph(context.Background(), d, input); err == nil || len(output.Module.Bytes) != 0 || len(output.Pipeline.Steps) != 0 {
 		t.Fatal("mismatched structured identity reached admission", err)

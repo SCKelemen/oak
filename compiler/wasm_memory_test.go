@@ -14,7 +14,7 @@ import (
 )
 
 func TestWasmDirectByteViews(t *testing.T) {
-	const source = `
+	const source = guardedScanSource + `
 at: (s: []u8, i: u64): u8 = s[i]
 at_i8: (s: []u8, i: i8): u8 = s[i]
 at_i16: (s: []u8, i: i16): u8 = s[i]
@@ -41,11 +41,19 @@ sum: (s: []u8): u32 {
 const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
 const module = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
 if (WebAssembly.Module.imports(module).length) throw Error("unexpected import");
-const {memory, sum, at, at_i8, at_i16, len_of} = new WebAssembly.Instance(module).exports;
+const {memory, sum, at, at_i8, at_i16, len_of, and_scan, or_scan} = new WebAssembly.Instance(module).exports;
 new Uint8Array(memory.buffer).set([2,251,3],65533);
 if (sum(65533,3)!==256 || sum(65536,0)!==0) throw Error("incorrect byte sum");
 if(at_i8(65533,3,1)!==251 || at_i16(65533,3,2)!==3) throw Error("signed positive index");
-for (const f of [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)]) {
+const mustTrap = [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)];
+new Uint8Array(memory.buffer).set([1, 2, 0], 32);
+// With a shorter view the terminator is in memory but outside the view.
+for (const n of [0, 2]) {
+  if (and_scan(0, 32, n) !== 0 || or_scan(1, 32, n) !== 1) throw Error("skipped scan");
+  mustTrap.push(() => and_scan(1, 32, n), () => or_scan(0, 32, n));
+}
+if (and_scan(1, 32, 3) !== 1 || or_scan(0, 32, 3) !== 1) throw Error("terminated scan");
+for (const f of mustTrap) {
   let trapped = false;
   try {f()} catch(e) {if (!(e instanceof WebAssembly.RuntimeError)) throw e; trapped=true}
   if (!trapped) throw Error("expected bounds trap");
@@ -293,6 +301,29 @@ for(const total of [0,1,8,16,17,33,256]) {
 `)
 }
 
+func TestWasmByteMaskAndBitCounts(t *testing.T) {
+	const source = `mask: (src: []u8): u32 = simd.movemask_u8x16(simd.load_u8x16(src, u32(0)))
+ones: (word: u32): u32 = simd.popcount_u32(word)
+zeros: (word: u32): u32 = simd.ctz_u32(word)`
+	runStorageModule(t, source, `
+const mem = new Uint8Array(e.memory.buffer);
+const at = mem.length - 16;
+for (let i = 0; i < 32; ++i) if (e.zeros(1 << i) !== i) throw Error("ctz bit " + i);
+function ones(x) {
+  let n = 0;
+  while (x) { x &= x - 1; ++n; }
+  return n;
+}
+for (let m = 0; m < 65536; ++m) {
+  for (let i = 0; i < 16; ++i) mem[at+i] = (m >> i & 1) * 128 + ((m + i) & 127);
+  if (e.mask(at,16) !== m) throw Error("lane mask " + m);
+  const word = m | ((m * 40503) << 16);
+  if (e.zeros(word) !== (word ? 31-Math.clz32(word & -word) : 32)) throw Error("ctz " + word);
+  if (e.ones(word) !== ones(word)) throw Error("popcount " + word);
+}
+`)
+}
+
 func TestWasmStorageValuesAndBounds(t *testing.T) {
 	const source = `Pair: type = struct { value: u32 }
 make: (x: u32): Pair = Pair { value: x }
@@ -499,5 +530,48 @@ for (let i = 0; i < 16; i++) src[i] = i % 3 ? 0x80 : 0xff;
 e.mask(base, 16, src.byteOffset, 16, 255);
 for (let i = 0; i < 16; i++)
   if (mem[base+i] !== (i % 3 ? 0 : 255)) throw Error("equality mask lane " + i);
+`)
+}
+
+func TestWasmBytesMatch(t *testing.T) {
+	const source = `package main
+import("bytes")
+pub matches: (src: []u8, pattern: []u8, offset: u32): Bool = bytes.match_at(src, pattern, offset)
+pub prefix: (src: []u8, pattern: []u8): Bool = bytes.has_prefix(src, pattern)
+pub suffix: (src: []u8, pattern: []u8): Bool = bytes.has_suffix(src, pattern)
+pub order_bytes: (a: []u8, b: []u8): i32 = bytes.compare(a, b)
+main: (): i32 = 0
+`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/bytematch\n", "main.oak": source})
+	runStorageCompilation(t, New().WithPackageDir(dir), `
+const mem = new Uint8Array(e.memory.buffer);
+for (let size = 0; size <= 65; size++) {
+  // Both live views end at the edge of linear memory. A vector load past
+  // the final partial block traps even when neighboring bytes look equal.
+  const start = mem.length - size;
+  for (let i = 0; i < size; i++) mem[start+i] = (31*i+size) & 255;
+  for (let len = 0; len <= size; len++) {
+    const pattern = mem.length - len;
+    const equalAt = off => off+len <= size &&
+      mem.subarray(pattern).every((b,i) => b === mem[start+off+i]);
+    for (const off of [0, size-len, size, 0xffffffff]) {
+      if (!!e.matches(start, size, pattern, len, off) !== equalAt(off)) throw Error("offset match");
+    }
+    if (!!e.prefix(start, size, pattern, len) !== equalAt(0)) throw Error("prefix");
+    if (!e.suffix(start, size, pattern, len)) throw Error("suffix");
+    if (e.order_bytes(start, size, start, len) !== (size > len ? 1 : 0)) throw Error("prefix order");
+    if (len) {
+      // Mismatch in an independent copy, including in the final short tail.
+      mem.set(mem.subarray(pattern), base);
+      const lane = size % len;
+      mem[base + lane] ^= 255;
+      const sign = mem[base + lane] < mem[pattern + lane] ? -1 : 1;
+      if (e.order_bytes(base, len, pattern, len) !== sign ||
+          e.order_bytes(pattern, len, base, len) !== -sign) throw Error("order at " + [size, len, lane]);
+      if (e.suffix(start, size, base, len) || e.matches(start, size, base, len, size-len))
+        throw Error("differing byte at " + [size, len, lane]);
+    }
+  }
+}
 `)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -21,6 +22,7 @@ import (
 
 // buildOptions are the flags of `oak build`.
 type buildOptions struct {
+	wasmExports                                            []string
 	output, header, lean, leanNamespace, leanFloats, metal string
 	profile, target, cpu, opt, asm, link, entry            string
 	emitC, metalCheck, lines, native, verifyFresh, debug   bool
@@ -39,6 +41,7 @@ func newBuildCommand() *clix.Command {
 	cmd.Usage = "oak build [flags] [dir|file.oak|pattern]..."
 	var o buildOptions
 	var packages []string
+	var wasmExports string
 	fs := cmd.Flags
 	str := func(value *string, name, short, usage string) {
 		fs.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: name, Short: short, Usage: usage}, Value: value})
@@ -46,6 +49,7 @@ func newBuildCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
+	str(&wasmExports, "wasm-exports", "", "comma-separated function names to export from core/wasm32")
 	str(&o.entry, "entry", "", "process entry: a top-level function of type (): i32 (default main)")
 	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
 	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
@@ -94,6 +98,12 @@ func newBuildCommand() *clix.Command {
 	boolean(&o.verified, "verified", "hold the build to the verified native profile: every body lowered natively with a proven verdict, none witnessed, trusted, or left to C; the refusal lists what holds the program back (implies --link oak; docs/spec/94-assembler.md section 9)")
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories, source files, or patterns (default .)", Value: &packages})
 	cmd.Run = func(ctx *clix.Context) error {
+		if fs.Changed("wasm-exports") {
+			o.wasmExports = strings.Split(wasmExports, ",")
+			for i, name := range o.wasmExports {
+				o.wasmExports[i] = strings.TrimSpace(name)
+			}
+		}
 		o.cpuGiven, o.optGiven = fs.Changed("cpu"), fs.Changed("opt")
 		return cliapp.Status(buildPackage(ctx.App.Out, ctx.App.Err, o, packages))
 	}
@@ -159,6 +169,10 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		return 2
 	}
 	if !tgt.CoreWasm() {
+		if len(o.wasmExports) != 0 {
+			fmt.Fprintln(stderr, "oak build: --wasm-exports requires --target core/wasm32")
+			return 2
+		}
 		if err := applyOptLevel(o.opt); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 2
@@ -195,17 +209,51 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		fmt.Fprintln(stderr, "oak build: core/wasm32 requires exactly one package")
 		return 2
 	}
+	hasPattern := false
+	for _, arg := range packages {
+		if pkgargs.IsPattern(arg) {
+			hasPattern = true
+			break
+		}
+	}
 	for _, dir := range targets {
-		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven); code != 0 {
+		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven, hasPattern); code != 0 {
 			return code
 		}
 	}
 	return 0
 }
 
+// packageDeclaresEntry reports whether a package's source tree declares the
+// named top-level entry function (`main` by default). Used by pattern builds
+// (`oak build ./...`) so library packages are checked rather than rejected for
+// lacking an executable entry point (cli-dx 4; docs/spec/115-tooling.md).
+func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error) {
+	if entry == "" {
+		entry = "main"
+	}
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		return false, err
+	}
+	root := tree.Root
+	if tree.Modules != nil && tree.Modules.Public != nil {
+		root = tree.Modules.Public
+	}
+	if root == nil {
+		return false, nil
+	}
+	for _, stmt := range root.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Receiver == nil && fn.Name != nil && fn.Name.Value == entry {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // buildOne builds a single package or file. o.asm is already resolved for
 // the target; asmGiven reports whether --asm named it.
-func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven bool) int {
+func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) int {
 	comp, err := pkgargs.Compilation(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
@@ -214,7 +262,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt).WithEntryFunction(o.entry)
 	output := o.output
 	if tgt.CoreWasm() {
-		module, err := comp.EmitWasm().Get()
+		module, err := comp.WithWasmExports(o.wasmExports...).EmitWasm().Get()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -403,6 +451,23 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		fmt.Fprintf(stdout, "Built %s -> %s (linked by the Oak assembler)\n", dir, output)
 		return 0
+	}
+	if fromPattern && o.output == "" && !emitC && !tgt.Freestanding() && !objectOutput {
+		hasEntry, entryErr := packageDeclaresEntry(comp, o.entry)
+		if entryErr != nil {
+			fmt.Fprintf(stderr, "%v\n", entryErr)
+			return 1
+		}
+		if !hasEntry {
+			// A library package matched by `./...`: check and lower it
+			// completely, but do not link an executable (cli-dx 4).
+			if _, err := comp.EmitC().Get(); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
+			return 0
+		}
 	}
 	// An executable, like `go build`: the emitted C compiled by the target's
 	// C compiler into the named output, through the build cache. Every

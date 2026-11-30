@@ -6,6 +6,7 @@ package main
 // programs are invoked with fixed argument lists and no shell.
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -265,11 +266,23 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 	if !drv.Object {
 		ccArgs = append(ccArgs, linkArgs...)
 		ccArgs = append(ccArgs, "-lm")
+		if tgt.WASI() && drv.Kind == "clang" {
+			ccArgs = append(ccArgs, "-Wl,--fatal-warnings")
+		}
 	}
 	build := exec.Command(drv.Path, ccArgs...)
-	build.Stdout, build.Stderr = stdout, stderr
+	var wasiStderr bytes.Buffer
+	build.Stdout = stdout
+	if tgt.WASI() && !drv.Object {
+		build.Stderr = io.MultiWriter(stderr, &wasiStderr)
+	} else {
+		build.Stderr = stderr
+	}
 	if err := childproc.Run(build); err != nil {
 		return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
+	}
+	if tgt.WASI() && !drv.Object && strings.Contains(wasiStderr.String(), "function signature mismatch") {
+		return false, fmt.Errorf("WASI link for %s reported a function signature mismatch; update the c.extern signature to match wasi-libc", tgt)
 	}
 	if key != "" {
 		// A failed store is a miss next time, never a failed build.

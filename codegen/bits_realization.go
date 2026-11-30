@@ -205,16 +205,16 @@ func bitsDeclaredName(fn *ast.FunctionStatement) (string, bool) {
 }
 
 var (
-	bitsLineComment = regexp.MustCompile(`//[^\n]*`)
-	bitsWhitespace  = regexp.MustCompile(`\s+`)
-	bitsInternal    = regexp.MustCompile(regexp.QuoteMeta(bitsRealizationPrefix) + `[A-Za-z0-9_]+`)
+	stdlibLineComment = regexp.MustCompile(`//[^\n]*`)
+	stdlibWhitespace  = regexp.MustCompile(`\s+`)
+	bitsInternal      = regexp.MustCompile(regexp.QuoteMeta(bitsRealizationPrefix) + `[A-Za-z0-9_]+`)
 )
 
-// bitsDeclarationText is the embedded source of fn's declaration: the bytes
+// stdlibDeclarationText is the embedded source of fn's declaration: the bytes
 // of source at fn's token range, with comments dropped and whitespace
 // collapsed. It fails when the range does not hold the declaration of that
 // name, which is the case for any tree not parsed from this source.
-func bitsDeclarationText(source string, fn *ast.FunctionStatement, declared string) (string, bool) {
+func stdlibDeclarationText(source string, fn *ast.FunctionStatement, declared string) (string, bool) {
 	start, end := fn.Name.Token.ByteStart, fn.EndToken.ByteEnd
 	if start < 0 || end > len(source) || start >= end {
 		return "", false
@@ -223,8 +223,8 @@ func bitsDeclarationText(source string, fn *ast.FunctionStatement, declared stri
 	if !strings.HasPrefix(text, declared+":") {
 		return "", false
 	}
-	text = bitsLineComment.ReplaceAllString(text, "")
-	return strings.TrimSpace(bitsWhitespace.ReplaceAllString(text, " ")), true
+	text = stdlibLineComment.ReplaceAllString(text, "")
+	return strings.TrimSpace(stdlibWhitespace.ReplaceAllString(text, " ")), true
 }
 
 // bitsFingerprint is the SHA-256 of fn's declaration text and printed
@@ -243,7 +243,7 @@ func bitsFingerprint(source string, fn *ast.FunctionStatement, lookup func(strin
 			return true
 		}
 		seen[declared] = true
-		text, ok := bitsDeclarationText(source, fn, declared)
+		text, ok := stdlibDeclarationText(source, fn, declared)
 		if !ok {
 			return false
 		}

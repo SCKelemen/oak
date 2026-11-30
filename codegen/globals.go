@@ -27,8 +27,7 @@ import (
 func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeChecker) {
 	cg.globalTypes = make(map[string]localContainer)
 	cg.mutatedGlobals = mutatedGlobals(program)
-	cg.foldEnv = object.NewEnvironment()
-	cg.foldEnv.SetCheckedTypes(tc)
+	cg.foldEnv = evaluator.NewConstantEnvironment(program, tc)
 	cg.constantGlobals = make(map[string]bool)
 	if cg.nativeGlobals == nil {
 		cg.nativeGlobals = make(map[string]bool)
@@ -123,7 +122,7 @@ func (cg *CodeGenerator) emitMeasuredInit(tc *typechecker.TypeChecker) {
 	cg.write("{\n")
 	cg.write("  if (&oak_measured_value == 0) { return; }\n")
 	for _, m := range measured {
-		name := cIdent(m.Name)
+		name := cg.cVariable(m.Name)
 		cg.write(fmt.Sprintf("  { int64_t v = oak_measured_value(%q, %dll); if (v < %dll || v > %dll) { oak_measured_out_of_range(%q, v, %dll, %dll); } %s = (%s)v; }\n",
 			measuredHookName(m.Name), m.Pinned, m.Lo, m.Hi, measuredHookName(m.Name), m.Lo, m.Hi, name, cg.parseTypeExpression(&ast.Identifier{Value: m.Type})))
 	}
@@ -142,7 +141,7 @@ func measuredHookName(name string) string {
 }
 
 func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker, inlineTable bool) {
-	name := cIdent(decl.Name.Value)
+	name := cg.cVariable(decl.Name.Value)
 
 	// Declarator. Owned arrays are wrapper-struct values (codegen/arrays.go),
 	// so they take the ordinary type-then-name form.
@@ -231,9 +230,13 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	if typeName, isIdent := decl.Type.(*ast.Identifier); isIdent {
 		cg.foldTypeHint = typeName.Value
 	}
+	failures := len(cg.globalErrors)
 	cg.emitFileScopeInitializer(decl.Value, tc)
 	cg.foldTypeHint = ""
 	cg.output.WriteString(";\n")
+	if len(cg.globalErrors) != failures {
+		return
+	}
 	// A constant global is readable by the constant initializers after it:
 	// bind its value in the fold environment. A measured constant is not
 	// one: its value is the load's.

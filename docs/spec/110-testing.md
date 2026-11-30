@@ -94,9 +94,10 @@ theorem named `TestX` or `PropertyX` rejects for its signature.
 
 ## Concurrent tests
 
-A concurrent test runs thread bodies under every schedule within a
-preemption bound and checks each execution against the memory model
-(`66-memory-model.md`). It is declared in a `*_test.oak` file:
+A concurrent test runs thread bodies under every execution within two
+bounds, on preemptions and on stale reads, and checks each execution against
+the memory model (`66-memory-model.md`). It is declared in a `*_test.oak`
+file:
 
 ```oak
 SpscHandoff: concurrent {
@@ -124,15 +125,39 @@ compiler's, and reports spell them `setup`, `thread 0`, `thread 1` and
 tests alone builds none. Each execution:
 - runs `setup` once;
 - starts the threads, one at a time, switching only at atomic operations;
-- records every plain element and record-field access;
+- lets each atomic load read any store its thread may still see, not only
+  the latest;
+- records every plain access to an array element, a record field or a
+  scalar package global;
 - runs `check` once every thread has finished.
 
-The schedules are every sequence of switches within the preemption bound,
-explored depth first. `--preemptions n` sets the bound: how many times a
-schedule may switch away from a thread that could continue (default 2; 0
-allows none, up to 16). A thread re-reading cells nothing has written since
-it last read them is spinning, and runs only when no other thread can, so a
-spin-wait ends.
+The executions are every sequence of decisions within the bounds, explored
+depth first: which thread runs at each atomic operation, and which store
+each load reads. `--preemptions n` bounds how many times an execution may
+switch away from a thread that could continue (default 2; 0 allows none, up
+to 16). `--stale-reads n` bounds how many loads of an execution may read a
+store older than the latest one (default 1; 0 reads only the latest store,
+which explores the sequentially consistent interleavings alone; up to 16).
+The executions run in rounds by their stale reads: every sequentially
+consistent one first, then every one with one stale read, and so on. An
+exploration stopped by its bound of 100000 executions says which rounds it
+finished. A thread re-reading cells nothing has written since it last read
+them is spinning, and runs only when no other thread can, so a spin-wait
+ends.
+
+**Weak memory.** Each atomic cell keeps its stores in modification order,
+and each thread keeps a view: per cell, the oldest store it may still read.
+A load may read any store from its view on. Coherence keeps a thread from
+reading back past a store it has read or written, and synchronization
+raises views as chapter 67 orders events: a release-like store carries its
+writer's view and an acquire-like read joins it, and fences and release
+sequences do the same through their witnesses. A seq_cst load reads
+nothing older than what the seq_cst stores, loads and fences before it
+wrote, read or saw, with the order the explorer runs them in as the global
+order: C++20's rules (`[atomics.order]`). So store buffering, relaxed
+message passing and independent reads of independent writes are reached,
+and a program that relies on an ordering its atomics do not give fails an
+assertion or its `check`.
 
 **Verdicts.** The first execution with any of these fails the test:
 - a data race: two accesses to one location, at least one of them plain,
@@ -148,7 +173,7 @@ The report names the failure and the schedule that led to it, with file
 positions:
 
 ```text
-FAIL <dir>/Relaxed (1 schedule, 2 threads, preemption bound 2)
+FAIL <dir>/Relaxed (1 execution, 2 threads, preemption bound 2, stale-read bound 1)
   data race: thread 0 write at handoff_test.oak:17:9 and thread 1 read at handoff_test.oak:22:35 ...
   schedule:
     thread 0: start thread 0
@@ -157,17 +182,26 @@ FAIL <dir>/Relaxed (1 schedule, 2 threads, preemption bound 2)
     thread 1: atomic_load_relaxed at handoff_test.oak:21:36
 ```
 
-A passing test reads `PASS <dir>/SpscHandoff (226 schedules, 2 threads,
-preemption bound 2)`. A JSON record has `kind` `concurrent`, with `threads`
-and, when present, `setup` and `check`.
+A load that read an older store says so in the schedule: `thread 1:
+atomic_load_relaxed at handoff_test.oak:32:33 reads the initial value 0, not
+the latest store`.
 
-**Limits.** The interleavings are sequentially consistent: outcomes only
-weak memory allows, such as relaxed store buffering, are not generated yet.
-A race between plain accesses is still found, because happens-before
-decides it. Plain accesses are tracked for array elements and record
-fields, not for scalar globals. A schedule in which a spinning thread runs
-while another could is not explored, so a spin loop with its own bound is
-explored only as far as it gives up after the others run.
+A passing test reads `PASS <dir>/SpscHandoff (1360 executions, 2 threads,
+preemption bound 2, stale-read bound 1)`; 226 of those executions are
+sequentially consistent. A JSON record has `kind` `concurrent`, with
+`threads` and, when present, `setup` and `check`.
+
+**Limits.** A store takes the end of its cell's modification order, and a
+read-modify-write or a compare-exchange, failed or not, reads the latest
+store. So three kinds of outcome are not generated: those that need
+modification order to disagree with execution order (2+2W), a failed
+compare-exchange that read an older store, and load buffering, where a load
+reads a store its writer makes later. Plain accesses through a view are
+tracked per element of the array it views; a global that holds an
+aggregate is tracked per element and field, not as a whole. A schedule in
+which a spinning thread runs while another could is not explored, so a spin loop
+with its own bound is explored only as far as it gives up after the others
+run.
 
 ## Isolation, outcomes, and reporting
 

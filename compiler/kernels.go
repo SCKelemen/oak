@@ -94,7 +94,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 			}
 		}
 	}
-	for _, loop := range discipline.UnboundedLoops(program) {
+	for _, loop := range discipline.UnboundedLoopsWithTypes(program, tc) {
 		if kernel, reached := reach[loop.Function]; reached {
 			report(CodeKernelLoop, loop.Loop, "kernel %s reaches a loop in %s with no statically evident bound; kernels use the canonical bounded shape (while i < bound with one i = i + k step) in every profile", kernel, loop.Function)
 		}

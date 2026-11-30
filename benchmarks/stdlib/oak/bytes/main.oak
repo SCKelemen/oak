@@ -5,4 +5,25 @@ import("bytes")
 pub last_position: (src: []u8, needle: u8): u32 =
   bytes.find_last(src, needle) ? | .Some(i) => i + u32(1) | .None => u32(0)
 
+pub pattern_match: (row: []u8, pattern: []u8, kind: u32): Bool =
+  kind == u32(0) ? bytes.has_prefix(row, pattern) |
+  kind == u32(1) ? bytes.match_at(row, pattern, u32(3)) | bytes.has_suffix(row, pattern)
+
+// The same public range and view operations with the previous scalar equality loop.
+scalar_equal: (left: []u8, right: []u8): Bool {
+  n: u32 = len(left)
+  n != len(right) ? { return false }
+  i: u32 = 0
+  while i < n && left[i] == right[i] { i = i + u32(1) }
+  i == n
+}
+
+scalar_match_at: (src: []u8, pattern: []u8, offset: u32): Bool =
+  bytes.range_fits(len(src), offset, len(pattern)) ? scalar_equal(subslice(src, offset, len(pattern)), pattern) | false
+
+pub scalar_pattern_match: (row: []u8, pattern: []u8, kind: u32): Bool =
+  kind == u32(0) ? scalar_match_at(row, pattern, u32(0)) |
+  kind == u32(1) ? scalar_match_at(row, pattern, u32(3)) |
+  len(pattern) <= len(row) ? scalar_equal(subslice(row, len(row) - len(pattern), len(pattern)), pattern) | false
+
 main: (): i32 = 0

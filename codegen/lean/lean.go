@@ -1865,8 +1865,8 @@ func (em *emitter) expr(expr ast.Expression, want string) (string, error) {
 func (em *emitter) exprValue(expr ast.Expression, want string) (string, error) {
 	switch e := expr.(type) {
 	case *ast.StringLiteral:
-		// The literal's UTF-8 bytes, which the source decoder validated
-		// (docs/spec/70-strings.md section 8).
+		// Preserve the decoded bytes, including arbitrary bytes of a literal
+		// projected directly by str_bytes (docs/spec/10-syntax.md §2a).
 		bytes := make([]string, len(e.Value))
 		for i := 0; i < len(e.Value); i++ {
 			bytes[i] = fmt.Sprintf("%d", e.Value[i])
@@ -2373,6 +2373,9 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 	case "view", "span":
 		if len(call.Arguments) != 1 {
 			return "", fmt.Errorf("%s takes one argument", callee.Value)
+		}
+		if source := ast.ViewedSpan(call); source != nil {
+			return em.expr(source, "")
 		}
 		owner := addressOf(call.Arguments[0])
 		if owner == "" {

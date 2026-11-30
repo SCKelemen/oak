@@ -1,0 +1,101 @@
+package main
+
+import(testing)
+import("slices")
+
+// The span starts inside its owner. Check both guards and every element
+// against a reference interval computed in wider arithmetic.
+check_fill: (width: u32, offset: u32, count: u32, value: u32): () {
+  owner: [18]u32
+  i: u32 = 0
+  while i < u32(18) {
+    owner[i] = u32(65536) + i
+    i = i + u32(1)
+  }
+  end: u64 = u64(offset) + u64(count)
+  fits: Bool = end <= u64(width)
+  {
+    dst: [*]u32 = span(&owner)[1:u32(1)+width]
+    ok: Bool = slices.fill_at(dst, offset, count, value) ?
+      | .Ok(n) => fits && n == count
+      | .Err(e) => !fits && e == slices.RangeError.OutOfBounds
+    test_check(ok, u32(50))
+  }
+  i = u32(0)
+  while i < u32(18) {
+    inside: Bool = fits && u64(i) > u64(offset) && u64(i) <= end
+    test_check(owner[i] == (inside ? value | u32(65536)+i), u32(51))
+    i = i + u32(1)
+  }
+  slices.fill(span(&owner)[1:u32(1)+width], value)
+  i = u32(0)
+  while i < u32(18) {
+    inside: Bool = i > u32(0) && i <= width
+    test_check(owner[i] == (inside ? value | u32(65536)+i), u32(52))
+    i = i + u32(1)
+  }
+}
+
+TestSliceFill: (): () {
+  width: u32 = 0
+  while width <= u32(8) {
+    at: u32 = 0
+    while at <= width+u32(1) {
+      n: u32 = 0
+      while n <= width+u32(1) {
+        check_fill(width, at, n, u32(305419896))
+        n = n + u32(1)
+      }
+      at = at + u32(1)
+    }
+    width = width + u32(1)
+  }
+  check_fill(u32(16), u32(4294967295), u32(0), u32(0))
+  check_fill(u32(16), u32(1), u32(4294967295), u32(0))
+}
+
+PropertySliceFill: (tape: []u8): () {
+  choices: [1]TestChoices
+  width: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  offset: u32 = test_range(span(&choices), tape, u32(0), width+u32(1))
+  count: u32 = test_range(span(&choices), tape, u32(0), width+u32(1))
+  value: u32 = test_range(span(&choices), tape, u32(0), u32(65535)) << u32(13)
+  check_fill(width, offset, count, value)
+}
+
+FuzzSliceFill: (data: []u8): () {
+  len(data) < u32(4) ? { return }
+  offset: u32 = data[1] == u8(255) ? u32(4294967295) | u32(data[1]) % u32(18)
+  count: u32 = data[2] == u8(255) ? u32(4294967295) | u32(data[2]) % u32(18)
+  check_fill(u32(data[0]) % u32(17), offset, count, u32(data[3]) * u32(16711935))
+}
+
+// Expand runs into a fixed output. A short final destination rejects the
+// oversized run, then the caller retries with the remaining capacity.
+SimSliceFill: (tape: []u8): () {
+  choices: [1]TestChoices
+  out: [32]u32
+  expected: [32]u32
+  slices.fill(span(&out), u32(0))
+  pos: u32 = 0
+  while pos < u32(32) {
+    n: u32 = test_range(span(&choices), tape, u32(1), u32(8))
+    value: u32 = u32(65536) + pos
+    room: u32 = u32(32) - pos
+    result: Result[u32, slices.RangeError] = slices.fill_at(span(&out), pos, n, value)
+    n > room ? {
+      rejected: Bool = result ? | .Ok(k) => false | .Err(e) => e == slices.RangeError.OutOfBounds
+      test_check(rejected && slices.equal(view(&out), view(&expected)), u32(53))
+      n = room
+      result = slices.fill_at(span(&out), pos, n, value)
+    }
+    stored: Bool = result ? | .Ok(k) => k == n | .Err(e) => false
+    test_check(stored, u32(54))
+    end: u32 = pos+n
+    while pos < end {
+      expected[pos] = value
+      pos = pos + u32(1)
+    }
+    test_check(slices.equal(view(&out), view(&expected)), u32(55))
+  }
+}

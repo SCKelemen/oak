@@ -353,7 +353,7 @@ main: (): i32 = 0
 	// The inductive step's counterexample sits at coins = 255; the reachable
 	// exploration then names a state a run actually reaches (the wrapped
 	// counter, Unlocked with no coins), keeping the inductive detail.
-	if !strings.HasPrefix(got["paid"].Detail, "invariant fails at the reachable state Unlocked with {coins: 0} (invariant is not preserved: ") {
+	if !strings.HasPrefix(got["paid"].Detail, "invariant fails at the reachable state Unlocked with {coins: 0} ("+NotInductive) {
 		t.Errorf("paid: %s", got["paid"].Detail)
 	}
 	if _, kept := got["paid__step"]; kept {
@@ -579,11 +579,88 @@ main: (): i32 = 0
 	}
 }
 
-// Floats at the bit level: a law about a NaN min is not provable (the
-// backend's NaN payload is the platform's), and arithmetic is an
+// A true invariant that is not inductive is open, never refuted, when the
+// reachable states outgrow the bound: the step's counterexample (both
+// threads in their critical sections, which no run reaches) refutes
+// nothing (125-verification.md section 2a; review finding
+// replace-tla-modelcheck F2). Within the bound the exploration decides it.
+func TestNonInductiveInvariantBeyondTheBoundIsOpen(t *testing.T) {
+	src := `
+Peterson: protocol = {
+  data { flag0: Bool, flag1: Bool, turn: u8, pc0: u8, pc1: u8, ticks: u8 }
+  init { flag0: false, flag1: false, turn: u8(0), pc0: u8(0), pc1: u8(0), ticks: u8(0) }
+  initial Run
+  want0: Run -> Run when data.pc0 == u8(0) then { data.flag0 = true; data.pc0 = u8(1) }
+  yield0: Run -> Run when data.pc0 == u8(1) then { data.turn = u8(1); data.pc0 = u8(2) }
+  enter0: Run -> Run when data.pc0 == u8(2) && (!data.flag1 || data.turn == u8(0)) then { data.pc0 = u8(3) }
+  exit0: Run -> Run when data.pc0 == u8(3) then { data.flag0 = false; data.pc0 = u8(0) }
+  want1: Run -> Run when data.pc1 == u8(0) then { data.flag1 = true; data.pc1 = u8(1) }
+  yield1: Run -> Run when data.pc1 == u8(1) then { data.turn = u8(0); data.pc1 = u8(2) }
+  enter1: Run -> Run when data.pc1 == u8(2) && (!data.flag0 || data.turn == u8(1)) then { data.pc1 = u8(3) }
+  exit1: Run -> Run when data.pc1 == u8(3) then { data.flag1 = false; data.pc1 = u8(0) }
+  tick: Run -> Run then { data.ticks = data.ticks + u8(1) }
+}
+
+mutex: theorem (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
+
+main: (): i32 = 0
+`
+	for _, c := range []struct {
+		cases  int
+		status Status
+		detail string
+	}{
+		{4000, Open, "(reachable states: more than 4000 reachable states (raise --cases))"},
+		{0, Decided, "invariant: holds on all 5120 reachable states ("},
+	} {
+		results, err := Theorems(check(t, src), c.cases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mutex Result
+		for _, r := range results {
+			if r.Name == "mutex" {
+				mutex = r
+			}
+		}
+		if mutex.Status != c.status || !strings.Contains(mutex.Detail, c.detail) || !strings.Contains(mutex.Detail, NotInductive) {
+			t.Errorf("cases %d: mutex %s: %s", c.cases, mutex.Status, mutex.Detail)
+		}
+	}
+}
+
+// A body that traps at some input of the exhaustive rung's domain is
+// refuted there (125-verification.md section 3): the interpreter reports
+// the trap as a failed evaluation, and the bit level, which records each
+// trap condition as an obligation, names the trapping input.
+func TestExhaustiveTrapIsRefuted(t *testing.T) {
+	src := `
+shl8: theorem (x: u8, s: u8) { s != u8(8) || (x << s) == u8(0) }
+safe: theorem (x: u8, s: u8) { s >= u8(8) || (x << s) >= u8(0) }
+main: (): i32 = 0
+`
+	results, err := Theorems(check(t, src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Result{}
+	for _, r := range results {
+		got[r.Name] = r
+	}
+	if r := got["shl8"]; r.Status != Refuted || !strings.Contains(r.Detail, "the body traps") || !strings.Contains(r.Detail, "s=8") {
+		t.Errorf("shl8: %s: %s", r.Status, r.Detail)
+	}
+	if r := got["safe"]; r.Status != Decided {
+		t.Errorf("safe: %s: %s", r.Status, r.Detail)
+	}
+}
+
+// Floats at the bit level: a law about the bits of a NaN min is neither
+// provable nor refutable (which NaN is the implementation's;
+// docs/spec/20-types.md section 11.3.3), and arithmetic is an
 // uninterpreted operation (asm/floats_ops.go), so a law that needs an
-// algebraic property of it — commutation, here — is refuted: `x + y` and
-// `y + x` are two applications, equal only when the operands are.
+// algebraic property of it — commutation, here — is refuted where it
+// fails for every NaN: a sum over a NaN operand is IEEE-equal to nothing.
 func TestFloatBitLevel(t *testing.T) {
 	src := `
 min_nan_commutes: theorem (x: f32, y: f32) { u32_bits_f32(min(x, y)) == u32_bits_f32(min(y, x)) }
@@ -602,7 +679,11 @@ main: (): i32 = 0
 	for _, r := range results {
 		got[r.Name] = r
 	}
-	if r := got["min_nan_commutes"]; r.Status != Refuted {
+	// Two applications of min to a NaN operand are two NaNs: the lanes may
+	// yield the same pattern or not, so the claim is neither decided nor
+	// refuted (it was refuted while the decider took Arm's NaN for the
+	// language's).
+	if r := got["min_nan_commutes"]; r.Status != Open {
 		t.Errorf("min_nan_commutes: %+v", r)
 	}
 	if r := got["add_commutes"]; r.Status != Refuted {

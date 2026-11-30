@@ -40,7 +40,7 @@ func TestLawsExample(t *testing.T) {
 		seen[result.Name] = true
 	}
 	for _, name := range []string{
-		"PropertyAlgebra", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
+		"PropertyAlgebra", "TestViewOrder", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
 		"TestDoorIsTotalAndDeterministic", "PropertyRecognizerDecides", "PropertyLedgerCommands",
 		"PropertyCreditsCommute", "PropertyCreditsConverge", "SimStoreCommitIsAtomicAndDurable",
 		"PropertyCausalFrontierLaws", "PropertyGCounterLaws", "PropertyPNCounterLaws", "PropertyLwwLaws",
@@ -102,6 +102,15 @@ func TestLawsCatchMutations(t *testing.T) {
 			original: "le_u64: (a: u64, b: u64): Bool = a <= b",
 			mutant:   "le_u64: (a: u64, b: u64): Bool = a < b",
 			run:      "^PropertyAlgebra$", failure: "invariant:7013", law: 12, clauses: []uint64{7}, first: any, second: any, input: any},
+		{name: "view order omits a pair", file: "algebra_test.oak",
+			original: "slices.order(a, b) != Ordering.Greater", mutant: "false",
+			run: "^TestViewOrder$", failure: "invariant:7015", law: 12, clauses: []uint64{7}, first: any, second: any, input: any},
+		{name: "view order equates distinct prefixes", file: "algebra_test.oak",
+			original: "slices.order(a, b) != Ordering.Greater", mutant: "true",
+			run: "^TestViewOrder$", failure: "invariant:7015", law: 12, clauses: []uint64{5}, first: any, second: any, input: any},
+		{name: "view order cycles on three lengths", file: "algebra_test.oak",
+			original: "slices.order(a, b) != Ordering.Greater", mutant: "len(a) == len(b) || (len(a) + u32(1)) % u32(3) == len(b)",
+			run: "^TestViewOrder$", failure: "invariant:7015", law: 12, clauses: []uint64{6}, first: any, second: any, input: any},
 		// Lattices: xor is associative and commutative but not idempotent;
 		// a stamp merge without a total tiebreak is associative and
 		// idempotent but not commutative.

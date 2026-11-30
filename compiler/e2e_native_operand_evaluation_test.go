@@ -1,6 +1,11 @@
 package compiler
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
 
 func requireOperandOrder(t *testing.T, source string, want int) {
 	t.Helper()
@@ -19,16 +24,33 @@ func requireOperandOrder(t *testing.T, source string, want int) {
 			t.Fatalf("mixed ARM64 exit %d, abnormal %t, want %d", code, abnormal, want)
 		}
 	})
-	t.Run("verified_MachO", func(t *testing.T) {
-		requireDarwinArm64Host(t)
-		image, err := comp.WithVerifiedProfile().EmitExecutable().Get()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if code, abnormal := runOakMachO(t, "operands", image); abnormal || code != want {
+	t.Run("verified_ARM64", func(t *testing.T) {
+		code, abnormal := runVerifiedOperandProgram(t, comp)
+		if abnormal || code != want {
 			t.Fatalf("verified ARM64 exit %d, abnormal %t, want %d", code, abnormal, want)
 		}
 	})
+}
+
+func runVerifiedOperandProgram(t *testing.T, comp Compilation) (int, bool) {
+	t.Helper()
+	requireArm64Host(t)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an ARM64 host executable supported by the Oak linker")
+	}
+	image, err := comp.WithVerifiedProfile().EmitExecutable().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" {
+		return runOakMachO(t, "operands", image)
+	}
+	path := filepath.Join(t.TempDir(), "operands")
+	if err := os.WriteFile(path, image, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, code, abnormal := runE2EBinary(t, path)
+	return code, abnormal
 }
 
 func TestNativeScalarOperandEvaluation(t *testing.T) {
@@ -130,4 +152,43 @@ main: (): i32 {
   i32_bits_u32(aggregate(true))
 }
 `, 42)
+}
+
+const guardedScanSource = `
+nonzero: (src: []u8, offset: u32): Bool = src[offset] != u8(0)
+scan: (src: []u8): Bool {
+  offset: u32 = u32(0)
+  while nonzero(src, offset) { offset = offset + u32(1) }
+  true
+}
+and_scan: (take: Bool, src: []u8): Bool = take && scan(src)
+or_scan: (done: Bool, src: []u8): Bool = done || scan(src)
+`
+
+func TestNativeShortCircuitHeaderRead(t *testing.T) {
+	requireOperandOrder(t, guardedScanSource+`
+DATA: [3]u8 = [3]u8{1, 2, 0}
+main: (): i32 {
+  data: []u8 = view(&DATA)
+  empty: []u8 = subslice(data, u32(0), u32(0))
+  !and_scan(false, empty) && or_scan(true, empty) && and_scan(true, data) && or_scan(false, data) ? i32(0) | i32(1)
+}
+`, 0)
+
+	for _, call := range []string{"and_scan(true, short)", "or_scan(false, short)"} {
+		t.Run(call, func(t *testing.T) {
+			// The terminator exists in the backing array just past the end of the view.
+			comp := New().WithSource("selected.oak", guardedScanSource+`
+DATA: [3]u8 = [3]u8{1, 2, 0}
+main: (): i32 {
+  data: []u8 = view(&DATA)
+  short: []u8 = subslice(data, u32(0), u32(2))
+  `+call+` ? i32(0) | i32(1)
+}
+`)
+			if code, abnormal := runVerifiedOperandProgram(t, comp); !abnormal {
+				t.Fatalf("scan past the end of the view exited normally with %d", code)
+			}
+		})
+	}
 }

@@ -81,7 +81,7 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 	if len(args) != int(spec.Arity) {
 		return newError("%s expects %d arguments, got %d", name, spec.Arity, len(args)), true
 	}
-	observer := memoryObserver()
+	observer := memoryObserver(env)
 	if spec.Kind == semir.AtomicBuiltinFence {
 		if observer != nil {
 			observer.BeforeAtomic(nil, spec, pos)
@@ -134,6 +134,11 @@ func applyAtomic(name string, spec semir.AtomicBuiltinSpec, cell *object.AtomicC
 	case semir.AtomicBuiltinLoad:
 		before()
 		loaded := cell.Load()
+		if observer != nil {
+			if value, override := observer.LoadValue(cell, spec, pos); override {
+				loaded = value
+			}
+		}
 		after(false, loaded)
 		return &object.Integer{Value: loaded}, true
 
@@ -185,9 +190,9 @@ func applyAtomic(name string, spec semir.AtomicBuiltinSpec, cell *object.AtomicC
 
 		// Strong CAS: success is observed == expected, compared as carrier
 		// values. On failure the Oak result is the observed cell value,
-		// mirroring C11's updated expected.
-		// The evaluator is exercised sequentially; concurrent weak-memory
-		// behavior belongs to generated C/ISA tests rather than Go's model.
+		// mirroring C11's updated expected. A compare-exchange reads the
+		// cell's latest store, failed or not: an observer's weak-memory
+		// choices are made for loads (MemoryObserver.LoadValue).
 		before()
 		observed := cell.CompareExchange(expected.Value, desired.Value)
 		after(observed == cell.Carrier(expected.Value), observed)

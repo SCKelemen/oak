@@ -66,21 +66,66 @@ def copy_into (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Res
       pure ((Result_u32_CopyError.Ok n), dst)))
   pure (r1, dst)
 
-def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
+
+def prefix_len.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if ((decide (n >= (16 : UInt32))) && (decide (i <= (n - (16 : UInt32))))) then (do
+        let r2 ← block_equal left right i fuel
+        pure r2)
+      else (do
+        pure false))
+    if r1 then do
+      let i := (i + (16 : UInt32))
+      prefix_len.loop1 left right n i fuel
+    else pure i
+
+def prefix_len.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop1 left right n i fuel
+      prefix_len.loop2 left right n i fuel
     else pure i
+
+def prefix_len (left : Array UInt8) (right : Array UInt8) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let i ← prefix_len.loop1 left right n i fuel
+  let i ← prefix_len.loop2 left right n i fuel
+  pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (left.size.toUInt32)
   let r1 ← (
     if (n == (right.size.toUInt32)) then (do
-      let i : UInt32 := (0 : UInt32)
-      let i ← equal.loop1 left right n i fuel
-      pure (i == n))
+      let r2 ← prefix_len left right n fuel
+      pure (r2 == n))
+    else (do
+      pure false))
+  pure r1
+
+def match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← equal (src.extract offset.toNat (offset.toNat + (needle.size.toUInt32).toNat)) needle fuel
+      pure r3)
+    else (do
+      pure false))
+  pure r2
+
+def has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← match_at src prefix_ (0 : UInt32) fuel
+  pure r1
+
+def has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide ((suffix.size.toUInt32) <= (src.size.toUInt32))) then (do
+      let r2 ← equal (src.extract ((src.size.toUInt32) - (suffix.size.toUInt32)).toNat (((src.size.toUInt32) - (suffix.size.toUInt32)).toNat + (suffix.size.toUInt32).toNat)) suffix fuel
+      pure r2)
     else (do
       pure false))
   pure r1
@@ -199,19 +244,32 @@ def move_within (storage : Array UInt8) (dst : UInt32) (src : UInt32) (count : U
       pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), storage)))
   pure (r4, storage)
 
-def order.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < limit)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
-      let i := (i + (1 : UInt32))
-      order.loop1 left right limit i fuel
-    else pure i
+def order_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let w : Array UInt8 := (src.extract at_.toNat (at_.toNat + (8 : UInt32).toNat))
+  pure ((((((((((w.getD 0 (0 : UInt8)).toUInt64) <<< (56 : UInt64)) ||| (((w.getD 1 (0 : UInt8)).toUInt64) <<< (48 : UInt64))) ||| (((w.getD 2 (0 : UInt8)).toUInt64) <<< (40 : UInt64))) ||| (((w.getD 3 (0 : UInt8)).toUInt64) <<< (32 : UInt64))) ||| (((w.getD 4 (0 : UInt8)).toUInt64) <<< (24 : UInt64))) ||| (((w.getD 5 (0 : UInt8)).toUInt64) <<< (16 : UInt64))) ||| (((w.getD 6 (0 : UInt8)).toUInt64) <<< (8 : UInt64))) ||| ((w.getD 7 (0 : UInt8)).toUInt64))
 
 def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
   let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
-  let i : UInt32 := (0 : UInt32)
-  let i ← order.loop1 left right limit i fuel
-  pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))
+  let r1 ← (
+    if ((decide (limit >= (8 : UInt32))) && (decide (limit <= (16 : UInt32)))) then (do
+      let r2 ← order_word left (0 : UInt32) fuel
+      let a : UInt64 := r2
+      let r3 ← order_word right (0 : UInt32) fuel
+      let b : UInt64 := r3
+      let (a, b) ← (if (a == b) then (do
+          let r4 ← order_word left (limit - (8 : UInt32)) fuel
+          let a := r4
+          let r5 ← order_word right (limit - (8 : UInt32)) fuel
+          let b := r5
+          pure (a, b))
+        else (do
+          pure (a, b)))
+      pure (if (a != b) then (if (decide (a < b)) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater))))
+    else (do
+      let r6 ← prefix_len left right limit fuel
+      let i : UInt32 := r6
+      pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))))
+  pure r1
 
 def compare (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Int32) := do
   let r1 ← order left right fuel

@@ -173,6 +173,28 @@ func runesAsU32(values []rune) []uint32 {
 	return out
 }
 
+func TestE2EStdlibTextPatternRequiresUTF8(t *testing.T) {
+	for _, name := range []string{"text_has_prefix", "text_has_suffix"} {
+		for _, args := range []string{"view(&bad), empty", "empty, view(&bad)"} {
+			t.Run(name+"/"+args, func(t *testing.T) {
+				root := writeModule(t, map[string]string{
+					"oak.mod": "module example.com/textmatch\n",
+					"main.oak": `package main
+import("strings")
+main: (): i32 {
+  bad: [1]u8 = [255]
+  empty: []u8
+  strings.` + name + "(" + args + `) ? i32(1) | i32(0)
+}`,
+				})
+				if _, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
+					t.Fatal("malformed UTF-8 must trap even with an empty peer")
+				}
+			})
+		}
+	}
+}
+
 func TestE2EStdlibTextInvalidEncoding(t *testing.T) {
 	var src strings.Builder
 	src.WriteString(textTestPrelude + "main: (): i32 {\n")
@@ -185,6 +207,17 @@ func TestE2EStdlibTextInvalidEncoding(t *testing.T) {
 		writeTextView(&src, "input", value)
 		src.WriteString("out: [8]u16\ndst: [*]u16 = span(&out)\ni: u32 = 0\nwhile i < u32(8) { dst[i] = u16(90)\ni = i + u32(1) }\nassert(!utf8_validate(input) && !is_valid_utf8(input))\nassert(text_code(utf8_to_utf16(dst, input)) == u32(1))\ni = u32(0)\nwhile i < u32(8) { assert(dst[i] == u16(90))\ni = i + u32(1) }\n}\n")
 	}
+	// A malformed tail takes precedence over insufficient UTF-32 output space.
+	src.WriteString("true ? {\n")
+	writeTextView(&src, "tail", strings.Repeat("a", 32)+"\xe2\x82")
+	src.WriteString(`
+ out: [1]u32 = [1]u32{ 90 }
+ dst: [*]u32 = span(&out)
+ assert(text_code(utf8_to_utf32_size(tail)) == u32(1))
+ assert(text_code(utf8_to_utf32(dst, tail)) == u32(1))
+ assert(dst[0] == u32(90))
+ }
+`)
 	src.WriteString(`
  data: [4]u8
  dst: [*]u8 = span(&data)

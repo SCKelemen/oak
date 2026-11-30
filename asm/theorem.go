@@ -50,7 +50,55 @@ type loweredTheorem struct {
 	traps  []*term
 	names  []string
 	widths map[string]int
+	// nans records the NaNs the lowering minted for the operations'
+	// results, and dependent the terms their parameters reach: an
+	// assignment refutes the theorem only when the claim is false there
+	// for every such NaN (asm/floats_nan.go).
+	nans      *someNaNs
+	dependent map[*term]bool
 }
+
+// settled reports the value of a 1-bit root at an assignment when it does
+// not depend on which NaN an operation yields there; the evaluation's own
+// value when the theorem has no such operation.
+func (lowered *loweredTheorem) settled(root *term, env map[string]uint64, concrete uint64) (value uint64, known bool) {
+	if !lowered.dependent[root] {
+		return concrete, true
+	}
+	return lowered.nans.settled(root, lowered.dependent, env)
+}
+
+// withRoots is the theorem over rewritten roots (asm/wordlevel.go
+// simplifyLowered): the same parameters and the same NaNs, with the terms
+// the fresh NaN parameters reach marked again, since a rewrite builds new
+// terms and a counterexample on them is settled for every NaN as on the
+// originals.
+func (lowered *loweredTheorem) withRoots(claim *term, traps []*term) *loweredTheorem {
+	rewritten := &loweredTheorem{claim: claim, traps: traps, names: lowered.names, widths: lowered.widths, nans: lowered.nans}
+	if lowered.nans != nil && lowered.nans.count > 0 {
+		rewritten.dependent = nanDependence(append([]*term{claim}, traps...))
+	}
+	return rewritten
+}
+
+// programNames are the parameters a witness assigns and a counterexample
+// names: the theorem's own, without the NaNs of its operations.
+func (lowered *loweredTheorem) programNames() []string {
+	if len(lowered.dependent) == 0 {
+		return lowered.names
+	}
+	names := make([]string, 0, len(lowered.names))
+	for _, name := range lowered.names {
+		if !freshNaNParam(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// nanDependent is the reason a counterexample that depends on an
+// operation's NaN does not refute.
+const nanDependent = "the claim is false at the assignment the diagrams chose only for some of the NaNs an operation may yield there (docs/spec/20-types.md section 11.3.3: which NaN is the implementation's)"
 
 // assembleTheoremRoots projects a lowered body and its raw trap conditions
 // into the roots consumed by the deciders and exporters. The aggregate-tag
@@ -185,6 +233,7 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	lowering.constants = decls.Constants
 	lowering.checkedTypes = decls.CheckedTypes
 	lowering.trapsTracked = true
+	lowering.nans = &someNaNs{sig: map[*term]*term{}}
 	for _, param := range sig.Parameters {
 		if _, _, ok := contractBits(param.Type); ok {
 			continue
@@ -240,7 +289,11 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 		widths[name] = lowering.declaredWidth(name)
 	}
 	sort.Strings(names)
-	return &loweredTheorem{claim: t, traps: traps, names: names, widths: widths}, nil
+	lowered := &loweredTheorem{claim: t, traps: traps, names: names, widths: widths, nans: lowering.nans}
+	if lowering.nans.count > 0 {
+		lowered.dependent = nanDependence(append([]*term{t}, traps...))
+	}
+	return lowered, nil
 }
 
 // unsignedDivisionFacts conjoins, for every unsigned division in the
@@ -288,7 +341,7 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		return refuted
 	}
 	simplified := simplifyLowered(lowered)
-	t, traps, names := simplified.claim, simplified.traps, simplified.names
+	t, traps := simplified.claim, simplified.traps
 	if holdsWordLevel(t) {
 		// The claim's sides reduce to one normal form (asm/wordlevel.go):
 		// it holds for every input, and the diagrams are left only the
@@ -297,13 +350,32 @@ func decideLowered(lowered *loweredTheorem) Decision {
 			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
 		}
 		t = constTerm(1, 1)
-		simplified = &loweredTheorem{claim: t, traps: traps, names: names, widths: simplified.widths}
+		simplified = simplified.withRoots(t, traps)
 	}
-	// The variable orders run together over the same terms, and the first
-	// to decide within the node budget stops the others: a proof does not
-	// depend on the order, and a theorem that is small under some order is
-	// decided in that order's time rather than after the others' failures.
-	blasters := simplified.blasters()
+	if decision, decided := raceOrders(simplified); decided {
+		return decision
+	}
+	// Simplification rebuilds the claim and its traps, and a rebuilt form
+	// can pass the node budget where the lowered one fits: lattice.oak's
+	// is_subtype_complete took 1097495 nodes lowered and exceeded the
+	// budget simplified. The lowered theorem is the theorem itself, so a
+	// decision of it is as sound; its orders run when the simplified ones
+	// did not decide.
+	if rebuilt(simplified, lowered) {
+		if decision, decided := raceOrders(lowered); decided {
+			return decision
+		}
+	}
+	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
+}
+
+// raceOrders decides lt under every variable order at once, over the same
+// terms: the first order to decide within the node budget stops the
+// others. A proof does not depend on the order, and a theorem that is small
+// under some order is decided in that order's time rather than after the
+// others' failures. It reports false when every order exceeded the budget.
+func raceOrders(lt *loweredTheorem) (Decision, bool) {
+	blasters := lt.blasters()
 	var stop atomic.Bool
 	type attempt struct {
 		decision Decision
@@ -317,22 +389,36 @@ func decideLowered(lowered *loweredTheorem) Decision {
 	defer crash.Rethrow()
 	// Number the shared term DAG once before the variable-order attempts run.
 	// Each attempt gets private value/stamp storage without writing term ids.
-	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
+	evaluator := newTermEvaluator(append([]*term{lt.claim}, lt.traps...)...)
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
 			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			decision, exceeded := decideBlasted(bl, traps, t, names, evaluator)
+			decision, exceeded := decideBlasted(bl, lt, lt.traps, lt.claim, lt.names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
 	}
 	for range blasters {
 		if a := <-results; !a.exceeded {
 			stop.Store(true)
-			return a.decision
+			return a.decision, true
 		}
 	}
-	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
+	return Decision{}, false
+}
+
+// rebuilt reports whether simplification changed the theorem: its claim,
+// or any trap obligation.
+func rebuilt(simplified, lowered *loweredTheorem) bool {
+	if simplified.claim != lowered.claim || len(simplified.traps) != len(lowered.traps) {
+		return true
+	}
+	for i, trap := range simplified.traps {
+		if trap != lowered.traps[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // witnessEvaluationBudget bounds the quantifier body evaluations of the
@@ -389,7 +475,7 @@ func quantifierEvaluations(terms []*term, memo map[*term]uint64) uint64 {
 // of what the canonical form would say.
 func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 	t, traps, names, widths := lowered.claim, lowered.traps, lowered.names, lowered.widths
-	inputs := witnessInputs(names, widths)
+	inputs := witnessInputs(lowered.programNames(), widths)
 	// A bounded quantifier is enumerated on every input: two nested u8
 	// binders are 65,536 body evaluations per input and 18 million over the
 	// fixed inputs, 13 s before the first diagram, and three binders did not
@@ -416,11 +502,16 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 			if trapHasApplication[i] {
 				continue
 			}
-			if evaluator.evaluate(trap, env) != 0 {
+			if fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env)); known && fires != 0 {
 				return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, true
 			}
 		}
-		if !claimHasApplication && evaluator.evaluate(t, env) != 1 {
+		if claimHasApplication {
+			continue
+		}
+		// An input refutes when the claim is false there whichever NaN
+		// an operation yields; one that depends on the NaN is passed over.
+		if holds, known := lowered.settled(t, env, evaluator.evaluate(t, env)); known && holds != 1 {
 			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, true
 		}
 	}
@@ -452,18 +543,27 @@ func DecideWithOrder(sig *ast.FunctionStatement, functions map[string]*ast.Funct
 		return *undecided
 	}
 	simplified := simplifyLowered(lowered)
-	for _, bl := range simplified.blasters() {
-		if orderNames[bl.label] != order {
-			continue
-		}
-		evaluator := newTermEvaluator(append([]*term{simplified.claim}, simplified.traps...)...)
-		decision, exceeded := decideBlasted(bl, simplified.traps, simplified.claim, simplified.names, evaluator)
-		if exceeded {
-			return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
-		}
-		return decision
+	forms := []*loweredTheorem{simplified}
+	if rebuilt(simplified, lowered) {
+		forms = append(forms, lowered) // as decideLowered falls back
 	}
-	return Decision{Kind: DecisionUndecided, Message: "no " + order + " order applies to the theorem"}
+	applies := false
+	for _, form := range forms {
+		for _, bl := range form.blasters() {
+			if orderNames[bl.label] != order {
+				continue
+			}
+			applies = true
+			evaluator := newTermEvaluator(append([]*term{form.claim}, form.traps...)...)
+			if decision, exceeded := decideBlasted(bl, form, form.traps, form.claim, form.names, evaluator); !exceeded {
+				return decision
+			}
+		}
+	}
+	if !applies {
+		return Decision{Kind: DecisionUndecided, Message: "no " + order + " order applies to the theorem"}
+	}
+	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
 }
 
 // WitnessRefutation runs only the witness pass of the decider: a
@@ -573,7 +673,7 @@ func selectorParams(terms []*term) map[string]bool {
 // condition must be impossible and the claim must be the true node. The
 // second result reports a blown node budget, which the caller may answer
 // with another variable order.
-func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluator *termEvaluator) (Decision, bool) {
+func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term, names []string, evaluator *termEvaluator) (Decision, bool) {
 	// A refutation is the assignment the diagrams found, evaluated on the
 	// terms themselves: the diagrams abstract an uninterpreted operation
 	// (integer division by a constant that is not a power of two, a
@@ -592,7 +692,11 @@ func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluato
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under an uninterpreted application; its evidence interpretation cannot establish a source-level trap"}, false
 			}
 			env := bl.counterexample(bits[0], bddFalse)
-			if evaluator.evaluate(trap, env) == 0 {
+			fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env))
+			if !known {
+				return Decision{Kind: DecisionUndecided, Message: "the body traps at the assignment the diagrams chose only for some of the NaNs an operation may yield there (docs/spec/20-types.md section 11.3.3)"}, false
+			}
+			if fires == 0 {
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under the abstraction of an uninterpreted operation; the body does not trap at the assignment they chose"}, false
 			}
 			return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, false
@@ -613,7 +717,11 @@ func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluato
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ under an uninterpreted application; its evidence interpretation cannot establish a source-level counterexample"}, false
 	}
 	env := bl.counterexample(bits[0], bddTrue)
-	if evaluator.evaluate(t, env) == 1 {
+	holds, known := lowered.settled(t, env, evaluator.evaluate(t, env))
+	if !known {
+		return Decision{Kind: DecisionUndecided, Message: nanDependent}, false
+	}
+	if holds == 1 {
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ only under the abstraction of an uninterpreted operation; the claim holds at the assignment they chose"}, false
 	}
 	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, false

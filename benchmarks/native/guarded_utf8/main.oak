@@ -1,0 +1,33 @@
+package main
+import("utf8")
+
+// Nineteen ASCII bytes, a three-byte euro sign, then fifteen ASCII bytes.
+DATA: [37]u8 = [37]u8{
+  65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+  65, 65, 65, 0xE2, 0x82, 0xAC, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65
+}
+// Four copies of aaλ, two ASCII bytes, then a truncated three-byte sequence.
+BAD: [20]u8 = [20]u8{
+  97, 97, 0xCE, 0xBB, 97, 97, 0xCE, 0xBB, 97, 97, 0xCE, 0xBB, 97, 97, 0xCE, 0xBB,
+  97, 97, 0xE2, 0x82
+}
+count_bytes: (src: []u8): u32 = utf8.count(src) ?
+  | .Ok(n) => n
+  | .Err(reason) => u32(4294967295)
+main: (): i32 {
+  good: []u8 = view(&DATA)
+  bad: []u8 = view(&BAD)
+  counts: Bool = count_bytes(good) == u32(35) && count_bytes(bad) == u32(4294967295)
+  offsets: Bool = utf8.first_error_at(good, u32(0)) == len(good) && utf8.first_error_at(good, u32(20)) == u32(20) && utf8.first_error_at(bad, u32(0)) == u32(18)
+  counts && offsets ? i32(0) | i32(1)
+}
+
+bench: (): i32 {
+  calls: u32 = u32(0)
+  result: u32 = u32(0)
+  while calls < u32(1000000) {
+    result = result | u32_bits_i32(main())
+    calls = calls + u32(1)
+  }
+  i32_bits_u32(result)
+}

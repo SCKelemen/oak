@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -15,7 +16,7 @@ import (
 // surrogate (ED A0..BF), a value above U+10FFFF (F4 90.., F5..FF), a stray
 // continuation byte, a lead byte followed by ASCII. For every input the Oak
 // program must agree with Go on validity, on the number of scalars when
-// valid, on the offset of the first ill-formed byte when not, and on every
+// valid, on the UTF-16 unit count, on the offset of the first ill-formed byte when not, and on every
 // decoded scalar value and width along the way.
 func TestE2EStdlibUtf8Differential(t *testing.T) {
 	skipInShort(t)
@@ -110,7 +111,8 @@ walk: (src: []u8): Walk {
 }
 `)
 	for i, input := range inputs {
-		count, stop, sum := uint32(0), uint32(0), uint64(0)
+		var count, units, stop uint32
+		var sum uint64
 		for at := 0; at < len(input); {
 			r, width := utf8.DecodeRune(input[at:])
 			if r == utf8.RuneError && width == 1 {
@@ -118,6 +120,7 @@ walk: (src: []u8): Walk {
 			}
 			sum = sum*31 + uint64(r) + uint64(width)
 			at += width
+			units += uint32(utf16.RuneLen(r))
 			count++
 			stop = uint32(at)
 		}
@@ -125,16 +128,11 @@ walk: (src: []u8): Walk {
 		writeBytes(&src, "input", input)
 		fmt.Fprintf(&src, "  w: Walk = walk(input)\n")
 		fmt.Fprintf(&src, "  ok: Bool = w.count == u32(%d) && w.stop == u32(%d) && w.sum == u64(%d)\n", count, stop, sum)
-		firstError := uint32(len(input))
+		fmt.Fprintf(&src, "  units_ok: Bool = utf8_to_utf16_size(input) ? | .Ok(n) => n == u32(%d) && %t | .Err(reason) => reason == .InvalidEncoding && %t\n", units, utf8.Valid(input), !utf8.Valid(input))
 		if !utf8.Valid(input) {
-			firstError = stop
+			count = 4294967295
 		}
-		fmt.Fprintf(&src, "  ok && utf8_validate(input) == %t && text_result_value(utf8_count(input)) == u32(%d) && utf8_first_error(input) == u32(%d)\n}\n", utf8.Valid(input), func() uint32 {
-			if utf8.Valid(input) {
-				return count
-			}
-			return 4294967295
-		}(), firstError)
+		fmt.Fprintf(&src, "  ok && units_ok && utf8_validate(input) == %t && text_result_value(utf8_count(input)) == u32(%d) && utf8_first_error(input) == u32(%d)\n}\n", utf8.Valid(input), count, stop)
 	}
 	src.WriteString("main: (): i32 {\n")
 	for i := range inputs {

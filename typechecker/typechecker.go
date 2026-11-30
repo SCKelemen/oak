@@ -13,6 +13,8 @@ import (
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/source"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -586,8 +588,8 @@ type TypeChecker struct {
 	// without a type declaration (DeclareTypeMarkers).
 	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
-	intSize      int // Platform size for int/uint (default: 64)
-	ptrSize      int // Platform size for ptr/uptr (default: 64)
+	intSize      int // Width of int/uint: the target's data model (New: the host's)
+	ptrSize      int // Width of ptr/uptr: the target's data model (New: the host's)
 	// checkedExterns marks extern bindings already validated, so the
 	// predeclare pass and the statement pass never double-report.
 	checkedExterns map[*ast.FunctionStatement]bool
@@ -808,8 +810,12 @@ func (e *TypeEnvironment) SetType(name string, typ Type) {
 	}
 }
 
+// New returns a checker for the host target's data model, the one a build
+// that names no target uses (docs/spec/90-backend.md §2a): a checker made
+// without sizes gives the machine-sized types the widths a build gives them.
 func New(env *object.Environment) *TypeChecker {
-	return NewWithPlatformSizes(env, 64, 64) // Default to 64-bit
+	intBits, ptrBits := target.Host().DataModel()
+	return NewWithPlatformSizes(env, intBits, ptrBits)
 }
 
 func NewWithPlatformSizes(env *object.Environment, intSize, ptrSize int) *TypeChecker {
@@ -1910,6 +1916,9 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 		// are f64 without one (docs/spec/20-types.md section 11.3.2).
 		return tc.checkFloatLiteral(e, expected)
 	case *ast.StringLiteral:
+		if offset, valid := source.ValidateUTF8(e.Value); !valid {
+			tc.addCodedError(e, CodeLiteralRange, "string literal contains invalid UTF-8 at decoded byte offset %d", offset)
+		}
 		return &StringType{}
 	case *ast.Boolean:
 		return &BoolType{}
@@ -2407,6 +2416,15 @@ func (tc *TypeChecker) areCompatibleTypes(left, right Type) bool {
 func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpression) Type {
 	if len(expr.Arguments) != 1 {
 		tc.addCodedError(expr, CodeArgumentCount, "%s expects exactly one argument: &owner of an owned array", name)
+		return nil
+	}
+	if id, named := expr.Arguments[0].(*ast.Identifier); named && name == "view" {
+		if span, ok := tc.checkExpression(id).(*ArrayType); ok && span.IsSpan {
+			view := *span
+			view.IsSpan, view.IsSlice = false, true
+			return &view
+		}
+		tc.addError(id, "view argument must be &owner of an owned array or Buffer, or a named writable span")
 		return nil
 	}
 	prefix, ok := expr.Arguments[0].(*ast.PrefixExpression)
@@ -4939,6 +4957,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 		}
 	}()
+	defer tc.recordInferredIntBinding(stmt)
 	beforeDeclaration := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {

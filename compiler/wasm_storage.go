@@ -367,6 +367,13 @@ func (l *optIRLowerer) linearAggregate(e ast.Expression, s *optIRShape, r *optir
 			return optIRValue{}, false, nil
 		}
 		if (id.Value == "view" || id.Value == "span") && n.CheckedBinding == ast.CallIntrinsic && len(n.Arguments) == 1 && s.element != nil {
+			if source := ast.ViewedSpan(n); source != nil {
+				span, err := l.lowerValue(source, r)
+				if err != nil {
+					return bad(err)
+				}
+				return optIRValue{s, span.leaves}, true, nil
+			}
 			ptr, ok := n.Arguments[0].(*ast.PrefixExpression)
 			if !ok || ptr.Operator != "&" {
 				return bad(refuseOptIR(tok, "expected an owned array borrow"))
@@ -507,6 +514,8 @@ func (l *optIRLowerer) linearSIMD(c *ast.InvocationExpression, r *optir.Region) 
 		"xor_u8x16", "subs_u8x16", "prev_u8x16":
 	case "store_u8x16":
 		result = "()"
+	case "movemask_u8x16", "ctz_u32", "popcount_u32":
+		result = "u32"
 	case "any_u8x16":
 		result = "Bool"
 	default:

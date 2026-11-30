@@ -2,10 +2,12 @@ package compiler
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/target"
 )
 
 // An integer constructor does not take a floating-point operand: the moves
@@ -98,15 +100,19 @@ func TestIntegerConstructorOfFloatIsRejected(t *testing.T) {
 }
 
 // The reproduction written with each conversion the diagnostic names is an
-// accepted program, as is every constructor the chapter does provide.
+// accepted program, as is every constructor the chapter does provide. A
+// target-width type is constructed from the conversion at its width, which
+// is the data model's (docs/spec/90-backend.md section 2a): the host's,
+// since these compilations name no target.
 func TestIntegerConstructorOfFloatNamedConversionsCheck(t *testing.T) {
+	intBits, _ := target.Host().DataModel()
 	sources := map[string]string{
 		"saturating": "pub cast: (x: f64): u8 = u8_saturating_f64(x)\nmain: (): i32 = i32(cast(300.7))\n",
 		"trunc":      "pub cast: (x: f64): u8 = u8_trunc_f64(x)\nmain: (): i32 = i32(cast(44.9))\n",
 		"checked": "Result[T, E]: type = Ok: T | Err: E\nOverflow: type = | Overflow\n" +
 			"pub cast: (x: f64): Result[u8, Overflow] = u8_checked_f64(x)\n" +
 			"main: (): i32 = cast(300.7) ?\n  | .Ok(v) => i32(v)\n  | .Err(e) => 0\n",
-		"target width":   "pub cast: (x: f64): int = int(i64_trunc_f64(x))\nmain: (): i32 = 0\n",
+		"target width":   fmt.Sprintf("pub cast: (x: f64): int = int(i%d_trunc_f64(x))\nmain: (): i32 = 0\n", intBits),
 		"u128":           "pub cast: (x: f64): u128 = u128(u64_saturating_f64(x))\nmain: (): i32 = 0\n",
 		"storage format": "pub cast: (x: f16): i16 = i16_trunc_f32(f32(x))\nmain: (): i32 = 0\n",
 		"constructors":   "pub wide: (x: f32): f64 = f64(x)\npub same: (x: u8): u32 = u32(x)\nmain: (): i32 = i32(u8(7))\n",

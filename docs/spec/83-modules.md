@@ -717,7 +717,10 @@ local (no user identifier contains `__`), so the rule bites only in the two
 directions just named. This is law 6 of section 12. The spliced bootstrap
 library is its own package for this purpose (identity `std`), and the
 tokens of every package are stamped with their package, so the checker
-reads the declaring package of any binding from the binding itself.
+reads the declaring package of any binding from the binding itself. The
+borrow checker follows the same scope when it works out which globals a
+function reaches: a parameter or a local spelled like a global of another
+package is not that global (`50-borrowing.md` §2).
 
 **Methods** are looked up by label through their receiver type and are not
 renamed themselves (the receiver type is). Everything else a package declares
@@ -885,7 +888,11 @@ into a package stops being reserved.
   tree-walking evaluator over the elaborated program. `pub`, sealed imports,
   fresh abstract types, generic packages, and derived declarations behave as
   in a build; the only session-specific rule is that an import may be
-  submitted before it is used. `:obligations` lists the recorded assumptions
+  submitted before it is used. The session's machine-sized types have the
+  host target's data model (`90-backend.md` §2a), so an expression
+  evaluates to what the built program computes; `:intsize` and `:ptrsize`
+  report the widths and override them for the session.
+  `:obligations` lists the recorded assumptions
   the pipeline left standing for the session program — unsafe admissions,
   unbounded loops, unlowered tail cycles, runtime-initialized globals — the
   exact inputs a proof step would take; `:strict` judges declarations under

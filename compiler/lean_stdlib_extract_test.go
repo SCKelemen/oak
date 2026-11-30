@@ -165,7 +165,7 @@ drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
 	// The byte-stream contract (docs/spec/122-stream.md): the transfer and
 	// status values, the in-memory reader and writer, the progress and copy
-	// machines, and read_limited, read_full and write_all bound to named
+	// machines, and the limited and full-transfer helpers bound to named
 	// operations. Sources stall or fill the request. Sinks refuse or accept
 	// the whole input. Helpers take function values and extract through these
 	// calls and are not roots themselves.
@@ -181,12 +181,13 @@ drive_fills: (dst: [*]u8): Transfer {
 }
 drive_refuses: (src: []u8): Transfer = ready(u32(0))
 drive_accepts: (src: []u8): Transfer = ready(len(src))
+drive_write_limited_accepted: (left: [*]u64, src: []u8): Transfer = write_limited(left, drive_accepts, src)
 drive_read_limited_filled: (left: [*]u64, dst: [*]u8): Transfer = read_limited(left, drive_fills, dst)
 drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
 drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
 drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
 drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
-`, excludeRoots: []string{"read_limited", "read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
+`, excludeRoots: []string{"write_limited", "read_limited", "read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)
@@ -236,6 +237,8 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// scalar operations and the Table 3-7 kernel, under the flat spellings
 	// stdlib.FlatText gives them.
 	{name: "utf8", file: "Utf8Extracted.lean", namespace: "Oak.Stdlib.Utf8"},
+	{name: "utf8_vector", file: "Utf8VectorExtracted.lean", namespace: "Oak.Stdlib.Utf8Vector",
+		source: stdlib.Flatten(stdlib.Packages["utf8"])},
 	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "strconv", "unicode", "utf8"}},
 	{name: "url", file: "UrlExtracted.lean", namespace: "Oak.Stdlib.Url"},
 	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
@@ -247,6 +250,25 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	{name: "crdt", file: "CrdtExtracted.lean", namespace: "Oak.Stdlib.Crdt", deps: []string{"causal_frontier", "bytes", "varint"}},
 
 	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
+	{name: "slices", file: "SlicesU32Extracted.lean", namespace: "Oak.Stdlib.SlicesU32", driver: `
+slices_order: (a: []u32, b: []u32): Ordering = order(a, b)
+slices_order_by_word: (a: []u32, b: []u32): Ordering = order_by(a, b, length_order)
+slices_first_mismatch: (a: []u32, b: []u32): Option[u32] = first_mismatch(a, b)
+slices_fill: (dst: [*]u32, value: u32): () { fill(dst, value) }
+slices_fill_at: (dst: [*]u32, off: u32, count: u32, value: u32): Result[u32, RangeError] = fill_at(dst, off, count, value)
+slices_copy_prefix: (dst: [*]u32, src: []u32): u32 = copy_prefix(dst, src)
+slices_copy_at: (dst: [*]u32, off: u32, src: []u32): Result[u32, RangeError] = copy_at(dst, off, src)
+slices_copy_into: (dst: [*]u32, src: []u32): Result[u32, RangeError] = copy_into(dst, src)
+slices_move: (s: [*]u32, dst: u32, src: u32, count: u32): Result[u32, RangeError] = move_within(s, dst, src, count)
+slices_equal: (a: []u32, b: []u32): Bool = equal(a, b)
+slices_find: (s: []u32, value: u32): Option[u32] = find(s, value)
+slices_find_last: (s: []u32, value: u32): Option[u32] = find_last(s, value)
+slices_contains: (s: []u32, value: u32): Bool = contains(s, value)
+slices_prefix: (s: []u32, p: []u32): Bool = has_prefix(s, p)
+slices_suffix: (s: []u32, p: []u32): Bool = has_suffix(s, p)
+slices_at: (s: []u32, p: []u32, off: u32): Bool = match_at(s, p, off)
+slices_span_at: (s: [*]u32, p: []u32, off: u32): Bool = match_at(view(s), p, off)
+`},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }

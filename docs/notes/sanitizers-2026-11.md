@@ -155,16 +155,29 @@ acquire (CS-12).
    claims 8 bytes of a 4-byte allocation". It needs a foreign-function model
    in the interpreter, which today refuses externs.
 3. **Systematic concurrency checker** (size L; the loom analog,
-   generalizing CS-10). Version 1 is the `modelcheck` package. Its
-   `Explore` takes:
+   generalizing CS-10). It is the `modelcheck` package. Its `Explore`
+   takes:
    - the thread bodies, each a function or an Oak call such as
      `consume(span(&cursor), span(&storage), u32(3))`;
    - an optional setup call and a final check function.
 
-   It runs every schedule within a preemption bound on the checked
-   interpreter and checks each execution:
+   It runs every execution within two bounds, on preemptions and on stale
+   reads, on the checked interpreter, and checks each one:
    - Atomic operations are the scheduling points (`evaluator.MemoryObserver`),
-     and plain element and field accesses are recorded.
+     and plain accesses to array and span elements, record fields and
+     scalar package globals are recorded.
+   - An atomic load may read any store its thread's view allows
+     (`MemoryObserver.LoadValue`). Each cell keeps its stores in
+     modification order, and each thread keeps a view: per cell, the oldest
+     store it may still read. Views enforce coherence and move with chapter
+     67's synchronizes-with edges. A release-like store carries the
+     writer's view, and an acquire-like read joins it. A relaxed read keeps
+     the view for a later acquire fence. A release fence marks the view
+     its thread's later stores carry. A read-modify-write carries on the
+     view of the store it replaced, which is the release sequence. Seq_cst
+     stores, loads and fences raise a global view: seq_cst loads read no
+     older than it, and seq_cst fences join it. That makes the order the
+     explorer runs them in a valid global order under C++20's rules.
    - Each execution becomes a `semir.MemoryExecution`, with reads-from,
      modification order and release, release-sequence and fence edges, and
      `FirstDataRace` decides its races.
@@ -172,36 +185,91 @@ acquire (CS-12).
    - A thread re-reading unchanged cells spins and runs only when no other
      thread can, and every thread spinning at once is reported as a
      livelock.
+   - The executions run in rounds by their stale reads, the sequentially
+     consistent ones first. A stale read that would pass the round's count
+     is deferred as the prefix of a subtree of the next round, so each
+     execution runs once. An exploration stopped by `MaxExecutions` reports
+     the rounds it finished (`Report.StaleReadsExplored`).
+   - Threads are coroutines (`iter.Pull`): a switch is a direct handoff with
+     no operating-system wakeup. The observer travels with the evaluation
+     scope (`evaluator.ObserveMemory`), so an observed access is one field
+     read; it used to cost a goroutine-stack traceback to find the
+     goroutine's observer. Together they cut the MPSC ring's 4726
+     executions from 42 seconds to 3.3. A watchdog still reports a thread
+     that runs `StepTimeout` without reaching an atomic operation.
 
    Its tests check that:
+   - the litmus outcomes match the model:
+     - store buffering is reached under relaxed, release/acquire and
+       acq_rel fences, and forbidden under seq_cst and seq_cst fences;
+     - message passing over atomic data is reached without
+       synchronization, and forbidden by release/acquire, by either fence
+       form and by a fence pair;
+     - coherence holds with every read free to be stale;
+     - independent reads of independent writes are reached short of
+       seq_cst;
+     - load buffering is never generated;
    - release/acquire publication is race-free, and the relaxed version
      races on its payload;
    - a split load and store loses an update, and `fetch_add` keeps both;
    - a spin-wait completes, and a spin with no writer is a livelock;
-   - the standard SPSC ring (226 schedules) and the MPSC ring with two
-     producers (426 schedules at bound 1) are race-free and deliver in
-     order;
+   - the standard SPSC ring and the MPSC ring with two producers (4726
+     executions at preemption bound 1) are race-free and deliver in order
+     under weak memory;
    - a hand-written ring is race-free with release/acquire and races on a
-     slot with relaxed orders.
+     slot with relaxed orders;
+   - a release head in another thread synchronizes with an acquire read of
+     a member the reading thread wrote. The witness's edges used to skip
+     every member written by the reading thread, which reported a race the
+     model does not have.
 
-   Limits of version 1:
-   - Only sequentially consistent interleavings are explored. Outcomes only
-     weak memory allows (relaxed store buffering) need reads-from
-     exploration.
-   - Plain accesses are tracked for array and span elements and record
-     fields, not for scalar globals.
+   Limits:
+   - A store takes the end of modification order, and a read-modify-write
+     or a compare-exchange, failed or not, reads the latest store. So three
+     kinds of outcome are not generated: those that need modification
+     order to disagree with execution order (2+2W), a failed
+     compare-exchange that read an older store, and load buffering. RC11
+     forbids load buffering, but C++ allows it for relaxed atomics and
+     AArch64 permits it. So a program may not rely on its absence, even
+     though the checker never shows it.
+   - A global that holds an aggregate is tracked per element and field,
+     not as a whole value.
    - A bounded spin loses the schedules where the spinner runs while
      another thread could.
+
+   Two places where the checker had to read the spec, for the owners of
+   chapters 67 and 68 to settle:
+   - Chapter 68 section 7 gives seq_cst fences no read-visibility rule of
+     their own: the global order "does not invent fence synchronization".
+     Under that text, store buffering with a seq_cst fence between each
+     store and load may read both zeros. C++20 forbids it ([atomics.order]
+     paragraph 4, conditions 4.2 to 4.4,
+     https://eel.is/c++draft/atomics.order#4), every backend's fence
+     forbids it, and Dekker-style code relies on that. The checker follows
+     C++20.
+   - Chapter 67 section 4.3 has a release fence synchronize only through a
+     store the acquire side reads directly. C++ also counts the
+     hypothetical release sequence that store would head ([atomics.fences]
+     paragraphs 2 and 3, https://eel.is/c++draft/atomics.fences), which the
+     witness validator rejects today. The checker follows chapter 67. So a
+     fence published through another thread's read-modify-write is not
+     synchronization there.
 
    `oak test` runs them as concurrent tests, `Name: concurrent { setup {
    ... } thread { ... } thread { ... } check { ... } }`
    (`docs/spec/110-testing.md`, "Concurrent tests"). The compiler turns
-   each block into a function before checking.
+   each block into a function before checking. `--stale-reads n` sets the
+   stale-read bound (default 1) beside `--preemptions n`.
 
    Next steps:
-   - reads-from exploration;
-   - partial-order reduction;
-   - checked certificates for `Never` verdicts (CS-10).
+   - partial-order reduction, which stale reads make more pressing. The
+     MPSC ring's executions grew elevenfold. `examples/sync`'s
+     three-thread MPSC test runs 10792 sequentially consistent executions
+     and stops at the 100000-execution bound in the stale-read round, in
+     about 70 seconds;
+   - checked certificates for `Never` verdicts (CS-10);
+   - stores placed inside modification order, for 2+2W, and stale reads by
+     failed compare-exchanges.
 
    The parts of the design:
    - Thread bodies are compiled from Oak source.

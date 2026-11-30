@@ -3,4 +3,20 @@ import("path")
 
 pub local_name: (name: []u8): Bool = path.path_is_local(name)
 pub fs_name: (name: []u8): Bool = path.path_valid_fs_name(name)
+pub split_position: (name: []u8): u32 {
+  parts: path.PathSplit = path.path_split(name)
+  parts.file.start
+}
+
+// Retain the original reverse loop as a same-binary timing control.
+pub scalar_split_position: (name: []u8): u32 {
+  i: u32 = len(name)
+  last: u32 = u32(4294967295)
+  while i > u32(0) && last == u32(4294967295) {
+    i = i - u32(1)
+    name[i] == u8(47) ? { last = i }
+  }
+  last == u32(4294967295) ? u32(0) | last + u32(1)
+}
+
 main: (): i32 = 0

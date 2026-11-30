@@ -15,10 +15,12 @@ package discipline
 import (
 	"fmt"
 	"sort"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/callgraph"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 const (
@@ -41,9 +43,10 @@ var builtinCallees = map[string]bool{
 }
 
 type callEdge struct {
-	callee string
-	tail   bool
-	site   ast.Node
+	callee   string
+	tail     bool
+	indirect bool
+	site     ast.Node
 }
 
 // Result carries the analysis outcome.
@@ -87,9 +90,15 @@ func (r *Result) Diagnostics() []*diagnostic.Diagnostic {
 	return r.diagnostics
 }
 
-// AnalyzeProgram checks the bounded-execution discipline of every top-level
-// function in the program.
+// AnalyzeProgram checks the bounded-execution discipline of every callable
+// and loop in the program.
 func AnalyzeProgram(program *ast.Program) *Result {
+	return AnalyzeProgramWithTypes(program, nil)
+}
+
+// AnalyzeProgramWithTypes checks bounded-execution discipline using checked
+// expression types and resolved call bindings when available.
+func AnalyzeProgramWithTypes(program *ast.Program, tc *typechecker.TypeChecker) *Result {
 	result := &Result{
 		Ranks:       make(map[string]int),
 		LoopLowered: make(map[string]bool),
@@ -98,25 +107,9 @@ func AnalyzeProgram(program *ast.Program) *Result {
 		return result
 	}
 
-	names := make([]string, 0)
-	functions := make(map[string]*ast.FunctionStatement)
-	for _, stmt := range program.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil {
-			continue
-		}
-		if _, seen := functions[fn.Name.Value]; !seen {
-			names = append(names, fn.Name.Value)
-		}
-		functions[fn.Name.Value] = fn
-	}
+	graph := buildCallGraph(program, tc)
 
-	edges := make(map[string][]callEdge)
-	for _, name := range names {
-		edges[name] = collectCallEdges(functions[name], functions)
-	}
-
-	components := callgraph.Components(names, func(name string) []callEdge { return edges[name] },
+	components := callgraph.Components(graph.order, func(name string) []callEdge { return graph.edges[name] },
 		func(edge callEdge) string { return edge.callee })
 
 	// Tarjan emits components callees-first, which is exactly the certificate
@@ -128,10 +121,10 @@ func AnalyzeProgram(program *ast.Program) *Result {
 	}
 
 	for _, component := range components {
-		result.classifyComponent(component, functions, edges)
+		result.classifyComponent(component, graph.functions, graph.edges)
 	}
 
-	result.analyzeLoops(program)
+	result.analyzeLoops(program, tc)
 	return result
 }
 
@@ -176,8 +169,11 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 		d := diagnostic.NewDiagnosticFromNodeWithCode(first.edge.site, "discipline", string(CodeStackRecursion),
 			fmt.Sprintf("recursion through %v consumes stack frames without a static bound", sorted))
 		for _, call := range internalStack {
-			d.AddSecondary(diagnostic.NodeToRange(call.edge.site),
-				fmt.Sprintf("%s calls %s outside tail position, so each iteration consumes a frame", call.caller, call.edge.callee))
+			msg := fmt.Sprintf("%s calls %s outside tail position, so each iteration consumes a frame", call.caller, call.edge.callee)
+			if call.edge.indirect {
+				msg = fmt.Sprintf("%s may call %s indirectly through a function value, so each iteration consumes a frame", call.caller, call.edge.callee)
+			}
+			d.AddSecondary(diagnostic.NodeToRange(call.edge.site), msg)
 		}
 		d.AddNote("the strict profile requires statically bounded stack depth (docs/spec/85-discipline.md)")
 		d.AddHelp("make the recursive calls tail calls so they compile to loops, or restructure into an explicit loop")
@@ -187,7 +183,7 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 
 	// Tail-only cycle. A single function whose self tail calls all sit in
 	// loop-lowerable position compiles to a loop: safe, silent.
-	if len(component) == 1 && selfTailLoop(functions[component[0]]) {
+	if len(component) == 1 && functions[component[0]] != nil && selfTailLoop(functions[component[0]]) {
 		r.LoopLowered[component[0]] = true
 		return
 	}
@@ -216,6 +212,11 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 			help = fmt.Sprintf("write the iteration as an explicit loop, or give %s a fixed parameter list", name)
 			break
 		}
+		if fn := functions[name]; fn != nil && tailCallBorrowsFrame(fn, lowerableTailInvocations(fn.Body)) {
+			d.AddNote(fmt.Sprintf("%s passes a borrow of its own stack frame into a tail call, which a loop that reuses the frame would overwrite before the next iteration reads it, so the call stays a call", name))
+			help = fmt.Sprintf("pass caller-owned storage or values by copy instead of borrowing a local of %s into the tail call", name)
+			break
+		}
 	}
 	d.AddHelp(help)
 	r.diagnostics = append(r.diagnostics, d)
@@ -242,28 +243,121 @@ func variadicParameter(fn *ast.FunctionStatement) bool {
 	return false
 }
 
+// inlineShapeWork counts AST visits and function-table scans performed by
+// InlineHelperShape and collectCallEdges so scaling tests can verify O(N)
+// behavior deterministically without timing jitter.
+var inlineShapeWork atomic.Uint64
+
 // InlineHelperShape reports whether fn is a leaf without loops: it calls no
-// user-defined function (so it sits in no call cycle) and contains no while
-// statement. Together with a size bound this is the shape the backend emits
-// as a forced-inline helper, so composing small named operations costs
-// nothing at any optimization level.
+// user-defined function, method, function literal, or function value (so it
+// sits in no call cycle) and contains no while statement. Together with a
+// size bound this is the shape the backend emits as a forced-inline helper,
+// so composing small named operations costs nothing at any optimization level.
 func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
 	if fn == nil || fn.Body == nil {
 		return false
 	}
-	if len(collectCallEdges(fn, functions)) > 0 {
+	for _, slot := range fn.Dispatch {
+		if functions[slot.Realization] != nil {
+			return false
+		}
+	}
+	if bodyHasLoopOrIndirectCall(fn) {
 		return false
 	}
-	loops := 0
-	forEachWhile(&ast.Program{Statements: []ast.Statement{fn}}, func(*ast.WhileStatement) { loops++ })
-	return loops == 0
+	return len(collectCallEdges(fn, functions)) == 0
+}
+
+// bodyHasLoopOrIndirectCall reports whether fn's body contains a while loop
+// or invokes a method, function literal, or function value (anything other
+// than a direct identifier call or field accessor).
+func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
+	found := false
+	var localBuf [8]string
+	locals := localBuf[:0]
+	addLocal := func(name string) {
+		for _, existing := range locals {
+			if existing == name {
+				return
+			}
+		}
+		locals = append(locals, name)
+	}
+	isLocal := func(name string) bool {
+		for _, existing := range locals {
+			if existing == name {
+				return true
+			}
+		}
+		return false
+	}
+	if fn.Receiver != nil && fn.Receiver.Name != nil {
+		addLocal(fn.Receiver.Name.Value)
+	}
+	for _, p := range fn.Parameters {
+		if p != nil && p.Name != nil {
+			addLocal(p.Name.Value)
+		}
+	}
+	var visited uint64
+	walkSyntax(fn.Body, func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		visited++
+		switch n := node.(type) {
+		case *ast.WhileStatement:
+			found = true
+			return false
+		case *ast.VariableDeclaration:
+			if n.Name != nil {
+				addLocal(n.Name.Value)
+			}
+		case *ast.BindingPattern:
+			if n.Name != nil && n.Name.Value != "_" {
+				addLocal(n.Name.Value)
+			}
+		case *ast.FunctionLiteral:
+			found = true
+			return false
+		case *ast.InvocationExpression:
+			if _, isAccessor := n.Function.(*ast.FieldAccessorExpression); isAccessor {
+				return true
+			}
+			if n.ResolvedMethod != "" {
+				found = true
+				return false
+			}
+			switch callee := n.Function.(type) {
+			case *ast.Identifier:
+				if isLocal(callee.Value) || n.CheckedBinding == ast.CallValue {
+					found = true
+					return false
+				}
+			case *ast.IndexExpression:
+				if callee.Dot {
+					if base, ok := callee.Left.(*ast.Identifier); ok && !isLocal(base.Value) && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+						return true
+					}
+				}
+				found = true
+				return false
+			default:
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	inlineShapeWork.Add(visited)
+	return found
 }
 
 // SelfTailLoop reports whether fn recurses exactly through self tail calls in
 // loop-lowerable (body result) position. The C backend compiles such a
 // function's body to a loop, reusing the frame (Oak.Discipline: tail steps
-// consume no stack depth). A function with a variadic parameter is not
-// lowered (variadicParameter).
+// consume no stack depth). Methods and functions with a variadic parameter
+// are not lowered.
 func SelfTailLoop(fn *ast.FunctionStatement) bool {
 	return selfTailLoop(fn)
 }
@@ -297,20 +391,25 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 			return false
 		}
 		// Every call to a group member must sit at a lowerable tail site.
-		lowerable := 0
+		var memberTailCalls []*ast.InvocationExpression
 		for _, inv := range lowerableTailInvocations(fn.Body) {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && memberSet[ident.Value] {
-				lowerable++
+			if inv.ResolvedMethod == "" {
+				if ident, ok := inv.Function.(*ast.Identifier); ok && memberSet[ident.Value] {
+					memberTailCalls = append(memberTailCalls, inv)
+				}
 			}
 		}
-		if lowerable == 0 {
+		if len(memberTailCalls) == 0 {
+			return false
+		}
+		if tailCallBorrowsFrame(fn, memberTailCalls) {
 			return false
 		}
 		total := 0
 		for member := range memberSet {
 			total += countCalls(fn.Body, member)
 		}
-		if total != lowerable {
+		if total != len(memberTailCalls) {
 			return false
 		}
 	}
@@ -354,7 +453,7 @@ func resultInvocationOfAny(body ast.Expression, members map[string]bool) *ast.In
 		expr = block.Result()
 	}
 	inv, ok := expr.(*ast.InvocationExpression)
-	if !ok {
+	if !ok || inv.ResolvedMethod != "" {
 		return nil
 	}
 	if ident, ok := inv.Function.(*ast.Identifier); ok && members[ident.Value] {
@@ -364,36 +463,481 @@ func resultInvocationOfAny(body ast.Expression, members map[string]bool) *ast.In
 }
 
 func selfTailLoop(fn *ast.FunctionStatement) bool {
-	if fn == nil || fn.Name == nil || fn.Body == nil || variadicParameter(fn) {
+	if fn == nil || fn.Name == nil || fn.Body == nil || fn.Receiver != nil || variadicParameter(fn) {
 		return false
 	}
 	name := fn.Name.Value
 	// Every self call must sit at a lowerable tail site, so the backend can
 	// replace each with parameter rebinding plus continue.
-	lowerable := 0
+	var selfTailCalls []*ast.InvocationExpression
 	for _, inv := range lowerableTailInvocations(fn.Body) {
-		if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-			lowerable++
+		if inv.ResolvedMethod == "" {
+			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
+				selfTailCalls = append(selfTailCalls, inv)
+			}
 		}
 	}
-	return lowerable >= 1 && countCalls(fn.Body, name) == lowerable
+	if len(selfTailCalls) == 0 || countCalls(fn.Body, name) != len(selfTailCalls) {
+		return false
+	}
+	return !tailCallBorrowsFrame(fn, selfTailCalls)
+}
+
+// tailCallBorrowsFrame reports whether any tail call in fn passes a borrow
+// (view, span, slice, stack compound literal, or pointer) backed by storage in
+// fn's own stack frame. Reusing fn's frame in a loop would destroy or overwrite
+// that local storage before the next iteration reads it, turning a valid call
+// into stack-use-after-scope.
+func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.InvocationExpression) bool {
+	if fn == nil || fn.Body == nil || len(tailCalls) == 0 {
+		return false
+	}
+	frameVars := make(map[string]bool)
+	viewLocals := make(map[string]bool)
+	for _, p := range fn.Parameters {
+		if p != nil && p.Name != nil {
+			frameVars[p.Name.Value] = true
+			if isCallerBorrowedType(p.Type) {
+				viewLocals[p.Name.Value] = true
+			}
+		}
+	}
+	var collectDecls func(ast.Expression)
+	var collectStmtDecls func(ast.Statement)
+	var collectPatternDecls func(ast.Pattern)
+	collectPatternDecls = func(pat ast.Pattern) {
+		switch p := pat.(type) {
+		case *ast.BindingPattern:
+			if p.Name != nil && p.Name.Value != "_" {
+				frameVars[p.Name.Value] = true
+			}
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				collectPatternDecls(p.Payload)
+			}
+		}
+	}
+	collectDecls = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					collectStmtDecls(s)
+				}
+			}
+		case *ast.MatchExpression:
+			collectDecls(e.Scrutinee)
+			for _, arm := range e.Arms {
+				if arm != nil {
+					collectPatternDecls(arm.Pattern)
+					collectDecls(arm.Body)
+				}
+			}
+		case *ast.InvocationExpression:
+			collectDecls(e.Function)
+			for _, a := range e.Arguments {
+				collectDecls(a)
+			}
+		case *ast.InfixExpression:
+			collectDecls(e.Left)
+			collectDecls(e.Right)
+		case *ast.PrefixExpression:
+			collectDecls(e.Right)
+		case *ast.IndexExpression:
+			collectDecls(e.Left)
+			collectDecls(e.Index)
+		case *ast.SliceExpression:
+			collectDecls(e.Seq)
+			collectDecls(e.Low)
+			collectDecls(e.High)
+		case *ast.ArrayLiteral:
+			for _, el := range e.Elements {
+				collectDecls(el)
+			}
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				collectDecls(f.Value)
+			}
+		case *ast.VariantExpression:
+			collectDecls(e.Payload)
+		}
+	}
+	collectStmtDecls = func(stmt ast.Statement) {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				frameVars[s.Name.Value] = true
+				if isCallerBorrowedType(s.Type) {
+					viewLocals[s.Name.Value] = true
+				}
+			}
+			collectDecls(s.Value)
+		case *ast.AssignmentStatement:
+			collectDecls(s.Value)
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				collectDecls(s.Target.Left)
+				collectDecls(s.Target.Index)
+			}
+			collectDecls(s.Value)
+		case *ast.ExpressionStatement:
+			collectDecls(s.Expression)
+		case *ast.WhileStatement:
+			collectDecls(s.Condition)
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+		case *ast.IfStatement:
+			collectDecls(s.Condition)
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+			if s.Alternative != nil {
+				collectStmtDecls(s.Alternative)
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				collectStmtDecls(inner)
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					collectStmtDecls(inner)
+				}
+			}
+		}
+	}
+	collectDecls(fn.Body)
+
+	// Propagate inferred view/span bindings and frame-borrow taint to a fixed point.
+	tainted := make(map[string]bool)
+	var exprBorrows func(ast.Expression) bool
+	exprBorrows = func(expr ast.Expression) bool {
+		switch e := expr.(type) {
+		case nil:
+			return false
+		case *ast.Identifier:
+			return tainted[e.Value]
+		case *ast.PrefixExpression:
+			if e.Operator == "&" {
+				if root, ok := rootIdentOf(e.Right); ok && frameVars[root] {
+					return true
+				}
+			}
+			return exprBorrows(e.Right)
+		case *ast.SliceExpression:
+			if exprBorrows(e.Seq) {
+				return true
+			}
+			if id, ok := e.Seq.(*ast.Identifier); ok && viewLocals[id.Value] {
+				return false
+			}
+			if root, ok := rootIdentOf(e.Seq); ok && frameVars[root] {
+				return true
+			}
+			return false
+		case *ast.ArrayLiteral:
+			return isCallerBorrowedType(e.Type)
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok {
+				switch id.Value {
+				case "address_of":
+					if len(e.Arguments) > 0 {
+						if root, ok := rootIdentOf(e.Arguments[0]); ok && frameVars[root] {
+							return true
+						}
+					}
+					return false
+				case "core_slice":
+					if len(e.Arguments) > 0 {
+						seq := e.Arguments[0]
+						if exprBorrows(seq) {
+							return true
+						}
+						if sid, ok := seq.(*ast.Identifier); ok && viewLocals[sid.Value] {
+							return false
+						}
+						if root, ok := rootIdentOf(seq); ok && frameVars[root] {
+							return true
+						}
+					}
+					return false
+				}
+			}
+			for _, a := range e.Arguments {
+				if exprBorrows(a) {
+					return true
+				}
+			}
+			return false
+		case *ast.MatchExpression:
+			for _, arm := range e.Arms {
+				if arm != nil && exprBorrows(arm.Body) {
+					return true
+				}
+			}
+			return false
+		case *ast.BlockExpression:
+			if result := e.Result(); result != nil {
+				return exprBorrows(result)
+			}
+			return false
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				if exprBorrows(f.Value) {
+					return true
+				}
+			}
+			return false
+		case *ast.VariantExpression:
+			return exprBorrows(e.Payload)
+		}
+		return false
+	}
+
+	var exprIsView func(ast.Expression) bool
+	exprIsView = func(expr ast.Expression) bool {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return viewLocals[e.Value]
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok {
+				switch id.Value {
+				case "subslice", "view_as", "span_as", "core_slice":
+					return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
+				}
+			}
+		case *ast.SliceExpression:
+			return exprIsView(e.Seq)
+		case *ast.BlockExpression:
+			if result := e.Result(); result != nil {
+				return exprIsView(result)
+			}
+		}
+		return false
+	}
+
+	var scanStmt func(ast.Statement) bool
+	var scanExpr func(ast.Expression) bool
+	scanExpr = func(expr ast.Expression) bool {
+		changed := false
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					if scanStmt(s) {
+						changed = true
+					}
+				}
+			}
+		case *ast.MatchExpression:
+			if scanExpr(e.Scrutinee) {
+				changed = true
+			}
+			for _, arm := range e.Arms {
+				if arm != nil && scanExpr(arm.Body) {
+					changed = true
+				}
+			}
+		}
+		return changed
+	}
+	scanStmt = func(stmt ast.Statement) bool {
+		changed := false
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil && s.Value != nil {
+				if s.Type == nil && !viewLocals[s.Name.Value] && exprIsView(s.Value) {
+					viewLocals[s.Name.Value] = true
+					changed = true
+				}
+				if !isScalarTypeSyntax(s.Type) && !tainted[s.Name.Value] {
+					if exprBorrows(s.Value) || (isCallerBorrowedType(s.Type) && containsArrayLiteral(s.Value)) {
+						tainted[s.Name.Value] = true
+						changed = true
+					}
+				}
+			}
+			if scanExpr(s.Value) {
+				changed = true
+			}
+		case *ast.AssignmentStatement:
+			if s.Name != nil && s.Value != nil && !tainted[s.Name.Value] && (exprBorrows(s.Value) || (viewLocals[s.Name.Value] && containsArrayLiteral(s.Value))) {
+				tainted[s.Name.Value] = true
+				changed = true
+			}
+			if scanExpr(s.Value) {
+				changed = true
+			}
+		case *ast.ExpressionStatement:
+			if scanExpr(s.Expression) {
+				changed = true
+			}
+		case *ast.WhileStatement:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+		case *ast.IfStatement:
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+			if s.Alternative != nil && scanStmt(s.Alternative) {
+				changed = true
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				if scanStmt(inner) {
+					changed = true
+				}
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					if scanStmt(inner) {
+						changed = true
+					}
+				}
+			}
+		}
+		return changed
+	}
+	for scanExpr(fn.Body) {
+	}
+
+	for _, call := range tailCalls {
+		for i, arg := range call.Arguments {
+			if i >= len(fn.Parameters) || fn.Parameters[i] == nil {
+				break
+			}
+			paramType := fn.Parameters[i].Type
+			if isScalarTypeSyntax(paramType) {
+				continue
+			}
+			if exprBorrows(arg) {
+				return true
+			}
+			if isCallerBorrowedType(paramType) && containsArrayLiteral(arg) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isScalarTypeSyntax(expr ast.Expression) bool {
+	id, ok := expr.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	switch id.Value {
+	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
+		"f16", "f32", "f64", "bf16", "f8e4m3", "f8e5m2", "Bool", "byte", "rune", "()":
+		return true
+	}
+	return false
+}
+
+func isCallerBorrowedType(expr ast.Expression) bool {
+	idx, ok := expr.(*ast.IndexExpression)
+	if !ok {
+		return false
+	}
+	if marker, ok := idx.Index.(*ast.Identifier); ok && (marker.Value == "" || marker.Value == "*") {
+		return true
+	}
+	root := idx.Left
+	for {
+		nested, isIdx := root.(*ast.IndexExpression)
+		if !isIdx {
+			break
+		}
+		root = nested.Left
+	}
+	if id, ok := root.(*ast.Identifier); ok {
+		switch id.Value {
+		case "View", "Span", "Buffer":
+			return true
+		}
+	}
+	return false
+}
+
+func rootIdentOf(expr ast.Expression) (string, bool) {
+	for {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return e.Value, true
+		case *ast.IndexExpression:
+			expr = e.Left
+		case *ast.SliceExpression:
+			expr = e.Seq
+		case *ast.InvocationExpression:
+			if id, ok := e.Function.(*ast.Identifier); ok && (id.Value == "core_index" || id.Value == "core_slice") && len(e.Arguments) > 0 {
+				expr = e.Arguments[0]
+				continue
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+}
+
+func containsArrayLiteral(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		return true
+	case *ast.BlockExpression:
+		if result := e.Result(); result != nil {
+			return containsArrayLiteral(result)
+		}
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if arm != nil && containsArrayLiteral(arm.Body) {
+				return true
+			}
+		}
+	case *ast.InvocationExpression:
+		if id, ok := e.Function.(*ast.Identifier); ok {
+			switch id.Value {
+			case "view", "span", "subslice", "view_as", "span_as", "core_slice":
+				if len(e.Arguments) > 0 {
+					return containsArrayLiteral(e.Arguments[0])
+				}
+			}
+		}
+	}
+	return false
 }
 
 // LowerableMatchShape reports whether the backend can lower this match to
 // guarded statements in return position: a Boolean conditional evaluates its
-// scrutinee once. For other patterns the scrutinee must be an identifier
-// (safe to re-evaluate per arm) and every arm pattern is a literal or the
-// wildcard. This is the single decision procedure shared by the analyzer
-// and the backend.
+// scrutinee once, and any other scrutinee is hoisted into a temporary when it
+// is not an identifier, so every arm pattern the C emitter guards lowers cleanly.
+// This is the single decision procedure shared by the analyzer and the backend.
 func LowerableMatchShape(m *ast.MatchExpression) bool {
-	if m == nil {
+	if m == nil || m.Scrutinee == nil || len(m.Arms) == 0 {
 		return false
 	}
-	if _, ok := m.Scrutinee.(*ast.Identifier); !ok {
-		_, _, conditional := m.BoolBranches()
-		return conditional
+	if _, _, conditional := m.BoolBranches(); conditional {
+		return true
 	}
 	for _, arm := range m.Arms {
+		if arm == nil {
+			return false
+		}
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern, *ast.WildcardPattern:
 		case *ast.BindingPattern:
@@ -405,8 +949,9 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 				return false
 			}
 		case *ast.VariantPattern:
-			// ADT arms lower when the payload pattern is absent or a plain
-			// binding; nested patterns fail closed.
+			// ADT arms lower when the payload pattern is absent, a plain
+			// binding, a wildcard/literal, or a guardable nested variant;
+			// nested bindings fail closed.
 			switch payload := pattern.Payload.(type) {
 			case nil:
 			case *ast.BindingPattern:
@@ -459,6 +1004,9 @@ func lowerableTailInvocations(body ast.Expression) []*ast.InvocationExpression {
 		case *ast.InvocationExpression:
 			out = append(out, e)
 		case *ast.BlockExpression:
+			if e.Block != nil && e.Block.DeferredFrom > 0 {
+				return
+			}
 			if result := e.Result(); result != nil {
 				visit(result)
 			}
@@ -475,228 +1023,819 @@ func lowerableTailInvocations(body ast.Expression) []*ast.InvocationExpression {
 	return out
 }
 
-// collectCallEdges walks one function body and records every call to another
-// analyzed function, labeled tail or stack by position.
-func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []callEdge {
-	var edges []callEdge
-	if fn == nil || fn.Body == nil {
-		return edges
-	}
+// callGraph holds the whole-program callable graph covering free functions,
+// receiver methods, nested functions, function literals, and indirect calls
+// through function values.
+type callGraph struct {
+	tc             *typechecker.TypeChecker
+	order          []string
+	functions      map[string]*ast.FunctionStatement
+	methodsByName  map[string][]string
+	methodsIndexed bool
+	nestedKey      map[*ast.FunctionStatement]string
+	nestedScope    map[*ast.FunctionStatement]*nameScope
+	literalKey     map[*ast.FunctionLiteral]string
+	literals       map[string]*ast.FunctionLiteral
+	literalScope   map[*ast.FunctionLiteral]*nameScope
+	globalFuncVars map[string]bool
+	valueTargets   map[string]*callableTarget
+	sortedTargets  []*callableTarget
+	exportedFns    []*callableTarget
+	edges          map[string][]callEdge
+}
 
-	record := func(inv *ast.InvocationExpression, tail bool) {
-		ident, ok := inv.Function.(*ast.Identifier)
-		if !ok {
-			return
-		}
-		if builtinCallees[ident.Value] {
-			return
-		}
-		if _, known := functions[ident.Value]; !known {
-			return
-		}
-		edges = append(edges, callEdge{callee: ident.Value, tail: tail, site: inv})
-	}
+type callableTarget struct {
+	key      string
+	fnType   *typechecker.FunctionType
+	arity    int
+	variadic bool
+}
 
-	var walkExpr func(expr ast.Expression, tail bool)
-	var walkStmt func(stmt ast.Statement)
+// nameScope tracks lexically bound identifiers (locals, parameters, pattern
+// binders, and nested functions) inside a callable body.
+type nameScope struct {
+	name      string
+	nestedKey string // non-empty when bound to a nested FunctionStatement
+	outer     *nameScope
+}
 
-	walkExpr = func(expr ast.Expression, tail bool) {
-		switch e := expr.(type) {
-		case *ast.InvocationExpression:
-			record(e, tail)
-			walkExpr(e.Function, false)
-			for _, arg := range e.Arguments {
-				walkExpr(arg, false)
-			}
-		case *ast.BlockExpression:
-			if e.Block == nil {
-				return
-			}
-			result := e.Result()
-			for _, stmt := range e.Block.Statements {
-				if exprStmt, ok := stmt.(*ast.ExpressionStatement); ok && exprStmt.Expression == result && result != nil {
-					walkExpr(result, tail)
-					continue
-				}
-				walkStmt(stmt)
-			}
-		case *ast.MatchExpression:
-			walkExpr(e.Scrutinee, false)
-			for _, arm := range e.Arms {
-				walkExpr(arm.Body, tail)
-			}
-		case *ast.QuantifierExpression:
-			walkExpr(e.Body, false)
-		case *ast.InfixExpression:
-			walkExpr(e.Left, false)
-			walkExpr(e.Right, false)
-		case *ast.PrefixExpression:
-			walkExpr(e.Right, false)
-		case *ast.IndexExpression:
-			walkExpr(e.Left, false)
-			walkExpr(e.Index, false)
-		case *ast.SliceExpression:
-			walkExpr(e.Seq, false)
-			if e.Low != nil {
-				walkExpr(e.Low, false)
-			}
-			if e.High != nil {
-				walkExpr(e.High, false)
-			}
-		case *ast.ArrayLiteral:
-			for _, elem := range e.Elements {
-				walkExpr(elem, false)
-			}
-		case *ast.RecordLiteral:
-			for _, field := range e.OrderedFields() {
-				walkExpr(field.Value, false)
-			}
+func (s *nameScope) lookup(name string) (*nameScope, bool) {
+	for cur := s; cur != nil; cur = cur.outer {
+		if cur.name == name {
+			return cur, true
 		}
 	}
+	return nil, false
+}
 
-	walkStmt = func(stmt ast.Statement) {
+func pushParams(scope *nameScope, receiver *ast.FunctionParameter, params []*ast.FunctionParameter) *nameScope {
+	if receiver != nil && receiver.Name != nil {
+		scope = &nameScope{name: receiver.Name.Value, outer: scope}
+	}
+	for _, p := range params {
+		if p != nil && p.Name != nil {
+			scope = &nameScope{name: p.Name.Value, outer: scope}
+		}
+	}
+	return scope
+}
+
+func pushLiteralParams(scope *nameScope, lit *ast.FunctionLiteral) *nameScope {
+	if len(lit.Parameters) > 0 {
+		return pushParams(scope, nil, lit.Parameters)
+	}
+	for _, arg := range lit.Arguments {
+		if arg != nil {
+			scope = &nameScope{name: arg.Value, outer: scope}
+		}
+	}
+	return scope
+}
+
+func pushPatternBinders(scope *nameScope, pattern ast.Pattern) *nameScope {
+	if pattern == nil {
+		return scope
+	}
+	walkSyntaxAll(pattern, func(node ast.Node) {
+		if b, ok := node.(*ast.BindingPattern); ok && b.Name != nil && b.Name.Value != "_" {
+			scope = &nameScope{name: b.Name.Value, outer: scope}
+		}
+	})
+	return scope
+}
+
+func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGraph {
+	g := &callGraph{
+		tc:             tc,
+		functions:      make(map[string]*ast.FunctionStatement),
+		methodsByName:  make(map[string][]string),
+		methodsIndexed: true,
+		nestedKey:      make(map[*ast.FunctionStatement]string),
+		nestedScope:    make(map[*ast.FunctionStatement]*nameScope),
+		literalKey:     make(map[*ast.FunctionLiteral]string),
+		literals:       make(map[string]*ast.FunctionLiteral),
+		literalScope:   make(map[*ast.FunctionLiteral]*nameScope),
+		globalFuncVars: make(map[string]bool),
+		valueTargets:   make(map[string]*callableTarget),
+		edges:          make(map[string][]callEdge),
+	}
+
+	// Pass 1: register top-level functions, methods, and global function variables.
+	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
-		case *ast.ExpressionStatement:
-			walkExpr(s.Expression, false)
+		case *ast.FunctionStatement:
+			key := s.BindingName()
+			if key == "" {
+				continue
+			}
+			if _, seen := g.functions[key]; !seen {
+				g.order = append(g.order, key)
+			}
+			g.functions[key] = s
+			if s.Receiver != nil && s.Name != nil {
+				g.methodsByName[s.Name.Value] = append(g.methodsByName[s.Name.Value], key)
+			}
+			if s.ExportSymbol != "" && s.Receiver == nil {
+				g.exportedFns = append(g.exportedFns, &callableTarget{
+					key:      key,
+					arity:    callableArity(s.Parameters),
+					variadic: variadicParameter(s),
+				})
+			}
 		case *ast.VariableDeclaration:
-			if s.Value != nil {
-				walkExpr(s.Value, false)
-			}
-		case *ast.AssignmentStatement:
-			walkExpr(s.Value, false)
-		case *ast.IndexAssignmentStatement:
-			walkExpr(s.Target.Left, false)
-			walkExpr(s.Target.Index, false)
-			walkExpr(s.Value, false)
-		case *ast.WhileStatement:
-			walkExpr(s.Condition, false)
-			if s.Body != nil {
-				for _, inner := range s.Body.Statements {
-					walkStmt(inner)
-				}
-			}
-		case *ast.IfStatement:
-			walkExpr(s.Condition, false)
-			if s.Consequence != nil {
-				for _, inner := range s.Consequence.Statements {
-					walkStmt(inner)
-				}
-			}
-			if s.Alternative != nil {
-				walkStmt(s.Alternative)
-			}
-		case *ast.BlockStatement:
-			for _, inner := range s.Statements {
-				walkStmt(inner)
-			}
-		case *ast.UnsafeBlock:
-			if s.Body != nil {
-				for _, inner := range s.Body.Statements {
-					walkStmt(inner)
-				}
+			if s.Name != nil && isFunctionValueDecl(s, tc) {
+				g.globalFuncVars[s.Name.Value] = true
 			}
 		}
 	}
 
-	walkExpr(fn.Body, true)
+	// Pass 2: discover every nested FunctionStatement and FunctionLiteral in
+	// deterministic source order so each is a first-class node in the graph,
+	// preserving enclosing nested-function scopes for self and mutual calls.
+	litSeq := 0
+	var discover func(root ast.Node, enclosing string, scope *nameScope)
+	discover = func(root ast.Node, enclosing string, scope *nameScope) {
+		walkSyntax(root, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.BlockStatement:
+				cur := scope
+				for _, stmt := range n.Statements {
+					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						key := fmt.Sprintf("%s::%s@%d:%d", enclosing, fnStmt.Name.Value, fnStmt.Token.Line, fnStmt.Token.Column)
+						if _, seen := g.functions[key]; !seen {
+							g.order = append(g.order, key)
+						}
+						g.functions[key] = fnStmt
+						g.nestedKey[fnStmt] = key
+						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: key, outer: cur}
+					}
+				}
+				for _, stmt := range n.Statements {
+					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						g.nestedScope[fnStmt] = cur
+						if fnStmt.Body != nil {
+							discover(fnStmt.Body, g.nestedKey[fnStmt], pushParams(cur, fnStmt.Receiver, fnStmt.Parameters))
+						}
+						continue
+					}
+					discover(stmt, enclosing, cur)
+				}
+				return false
+			case *ast.FunctionStatement:
+				if n.Name == nil {
+					return false
+				}
+				key := fmt.Sprintf("%s::%s@%d:%d", enclosing, n.Name.Value, n.Token.Line, n.Token.Column)
+				if _, seen := g.functions[key]; !seen {
+					g.order = append(g.order, key)
+				}
+				g.functions[key] = n
+				g.nestedKey[n] = key
+				fnScope := &nameScope{name: n.Name.Value, nestedKey: key, outer: scope}
+				g.nestedScope[n] = fnScope
+				if n.Body != nil {
+					discover(n.Body, key, pushParams(fnScope, n.Receiver, n.Parameters))
+				}
+				return false
+			case *ast.FunctionLiteral:
+				key := fmt.Sprintf("fn@%d:%d#%d", n.Token.Line, n.Token.Column, litSeq)
+				litSeq++
+				g.literalKey[n] = key
+				g.literals[key] = n
+				g.literalScope[n] = scope
+				g.order = append(g.order, key)
+				if n.Body != nil {
+					discover(n.Body, key, pushLiteralParams(scope, n))
+				}
+				return false
+			}
+			return true
+		})
+	}
+	for _, stmt := range program.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok {
+			if fn.Body != nil {
+				discover(fn.Body, fn.BindingName(), pushParams(nil, fn.Receiver, fn.Parameters))
+			}
+			continue
+		}
+		discover(stmt, "top", nil)
+	}
+
+	// Pass 3: discover every callable referenced as a value (anywhere outside
+	// direct call-head position) so indirect calls get conservative sound edges.
+	g.collectValueTargets(program)
+	g.sortedTargets = make([]*callableTarget, 0, len(g.valueTargets))
+	for _, target := range g.valueTargets {
+		g.sortedTargets = append(g.sortedTargets, target)
+	}
+	sort.Slice(g.sortedTargets, func(i, j int) bool {
+		return g.sortedTargets[i].key < g.sortedTargets[j].key
+	})
+
+	// Pass 4: collect call edges for every node in the graph.
+	for _, key := range g.order {
+		if fn := g.functions[key]; fn != nil {
+			g.edges[key] = g.collectFunctionEdges(fn)
+		} else if lit := g.literals[key]; lit != nil {
+			g.edges[key] = g.collectLiteralEdges(lit)
+		}
+	}
+	return g
+}
+
+func callableArity(params []*ast.FunctionParameter) int {
+	n := len(params)
+	if n > 0 && params[n-1] != nil && params[n-1].Variadic {
+		return n - 1
+	}
+	return n
+}
+
+func isFunctionTypeSyntax(expr ast.Expression) bool {
+	if _, ok := expr.(*ast.FunctionTypeExpression); ok {
+		return true
+	}
+	_, isCFn := typechecker.CFnTypeExpression(expr)
+	return isCFn
+}
+
+func isCheckedFunctionType(typ typechecker.Type) bool {
+	switch typ.(type) {
+	case *typechecker.FunctionType, *typechecker.CFnType:
+		return true
+	}
+	return false
+}
+
+func checkedFuncType(tc *typechecker.TypeChecker, expr ast.Expression) *typechecker.FunctionType {
+	if tc == nil || expr == nil {
+		return nil
+	}
+	ft, _ := tc.Env().CheckedExpressionType(expr).(*typechecker.FunctionType)
+	return ft
+}
+
+func isFunctionValueDecl(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker) bool {
+	if decl == nil {
+		return false
+	}
+	if isFunctionTypeSyntax(decl.Type) {
+		return true
+	}
+	if _, isLit := decl.Value.(*ast.FunctionLiteral); isLit {
+		return true
+	}
+	return decl.Type == nil && decl.Value != nil && tc != nil && isCheckedFunctionType(tc.Env().CheckedExpressionType(decl.Value))
+}
+
+func (g *callGraph) addValueTarget(key string, fnType *typechecker.FunctionType, arity int, variadic bool) {
+	if existing, ok := g.valueTargets[key]; ok {
+		if existing.fnType == nil && fnType != nil {
+			existing.fnType = fnType
+		}
+		return
+	}
+	g.valueTargets[key] = &callableTarget{
+		key:      key,
+		fnType:   fnType,
+		arity:    arity,
+		variadic: variadic,
+	}
+}
+
+func (g *callGraph) collectValueTargets(program *ast.Program) {
+	var walk func(root ast.Node, scope *nameScope)
+	walk = func(root ast.Node, scope *nameScope) {
+		walkSyntax(root, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.BlockStatement:
+				cur := scope
+				for _, stmt := range n.Statements {
+					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
+						if fnStmt.Body != nil {
+							walk(fnStmt.Body, pushParams(cur, fnStmt.Receiver, fnStmt.Parameters))
+						}
+						continue
+					}
+					if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil {
+						if decl.Value != nil {
+							walk(decl.Value, cur)
+						}
+						cur = &nameScope{name: decl.Name.Value, outer: cur}
+						continue
+					}
+					walk(stmt, cur)
+				}
+				return false
+			case *ast.FunctionStatement:
+				if n.Body != nil {
+					walk(n.Body, pushParams(scope, n.Receiver, n.Parameters))
+				}
+				return false
+			case *ast.FunctionLiteral:
+				// Any FunctionLiteral reached here (outside direct IIFE callee
+				// position) escapes as a function value.
+				if key, ok := g.literalKey[n]; ok {
+					arity := len(n.Arguments)
+					variadic := false
+					if len(n.Parameters) > 0 {
+						arity = callableArity(n.Parameters)
+						variadic = len(n.Parameters) > 0 && n.Parameters[len(n.Parameters)-1] != nil && n.Parameters[len(n.Parameters)-1].Variadic
+					}
+					g.addValueTarget(key, checkedFuncType(g.tc, n), arity, variadic)
+				}
+				if n.Body != nil {
+					walk(n.Body, pushLiteralParams(scope, n))
+				}
+				return false
+			case *ast.MatchExpression:
+				if n.Scrutinee != nil {
+					walk(n.Scrutinee, scope)
+				}
+				for _, arm := range n.Arms {
+					armScope := pushPatternBinders(scope, arm.Pattern)
+					if arm.Body != nil {
+						walk(arm.Body, armScope)
+					}
+				}
+				return false
+			case *ast.QuantifierExpression:
+				qScope := scope
+				for _, b := range n.Binders {
+					if b.Name != nil {
+						qScope = &nameScope{name: b.Name.Value, outer: qScope}
+					}
+				}
+				if n.Body != nil {
+					walk(n.Body, qScope)
+				}
+				return false
+			case *ast.VariableDeclaration:
+				if n.Value != nil {
+					walk(n.Value, scope)
+				}
+				return false
+			case *ast.AssignmentStatement:
+				if n.Value != nil {
+					walk(n.Value, scope)
+				}
+				return false
+			case *ast.VariantExpression:
+				if n.Payload != nil {
+					walk(n.Payload, scope)
+				}
+				return false
+			case *ast.RecordLiteral:
+				for _, val := range n.FieldValues {
+					if val != nil {
+						walk(val, scope)
+					}
+				}
+				return false
+			case *ast.IndexExpression:
+				if n.Left != nil {
+					walk(n.Left, scope)
+				}
+				if !n.Dot && n.Index != nil {
+					walk(n.Index, scope)
+				}
+				return false
+			case *ast.InvocationExpression:
+				switch callee := n.Function.(type) {
+				case *ast.FunctionLiteral:
+					// Immediately invoked literal: walk its body without
+					// marking the literal itself as an escaped value.
+					if callee.Body != nil {
+						walk(callee.Body, pushLiteralParams(scope, callee))
+					}
+				case *ast.Identifier:
+					// Direct call to a named function does not take the
+					// function as a value.
+					if _, bound := scope.lookup(callee.Value); bound || g.functions[callee.Value] == nil {
+						// Local/global variable or builtin: not a top-level function value.
+					}
+				case *ast.IndexExpression:
+					if callee.Left != nil {
+						walk(callee.Left, scope)
+					}
+					if !callee.Dot && callee.Index != nil {
+						walk(callee.Index, scope)
+					}
+				case *ast.FieldAccessorExpression:
+					// Field accessor: not a function value.
+				default:
+					if n.Function != nil {
+						walk(n.Function, scope)
+					}
+				}
+				for _, arg := range n.Arguments {
+					if arg != nil {
+						walk(arg, scope)
+					}
+				}
+				return false
+			case *ast.Identifier:
+				if binding, shadowed := scope.lookup(n.Value); shadowed {
+					if binding.nestedKey != "" {
+						fn := g.functions[binding.nestedKey]
+						if fn != nil {
+							ft := checkedFuncType(g.tc, n)
+							if g.tc == nil || g.tc.Env().CheckedExpressionType(n) == nil || ft != nil {
+								g.addValueTarget(binding.nestedKey, ft, callableArity(fn.Parameters), variadicParameter(fn))
+							}
+						}
+					}
+					return false
+				}
+				if fn := g.functions[n.Value]; fn != nil && fn.Receiver == nil {
+					ft := checkedFuncType(g.tc, n)
+					if g.tc == nil || g.tc.Env().CheckedExpressionType(n) == nil || ft != nil {
+						g.addValueTarget(n.Value, ft, callableArity(fn.Parameters), variadicParameter(fn))
+					}
+				}
+				return false
+			}
+			return true
+		})
+	}
+	for _, stmt := range program.Statements {
+		walk(stmt, nil)
+	}
+}
+
+func (g *callGraph) collectFunctionEdges(fn *ast.FunctionStatement) []callEdge {
+	if fn == nil || fn.Body == nil {
+		return nil
+	}
+	skipIndirect := g.tc != nil && len(fn.TypeParams) > 0
+	var edges []callEdge
+	scope := pushParams(g.nestedScope[fn], fn.Receiver, fn.Parameters)
+	g.walkCallExpr(fn.Body, true, scope, skipIndirect, &edges)
+	for _, slot := range fn.Dispatch {
+		if g.functions[slot.Realization] != nil {
+			edges = append(edges, callEdge{callee: slot.Realization, tail: false, site: fn.Name})
+		}
+	}
 	return edges
 }
 
-// countCalls counts invocations of name anywhere inside expr.
-func countCalls(expr ast.Expression, name string) int {
-	count := 0
-	var walkExpr func(ast.Expression)
-	var walkStmt func(ast.Statement)
-	walkExpr = func(e ast.Expression) {
-		switch n := e.(type) {
+func (g *callGraph) collectLiteralEdges(lit *ast.FunctionLiteral) []callEdge {
+	if lit == nil || lit.Body == nil {
+		return nil
+	}
+	var edges []callEdge
+	scope := pushLiteralParams(g.literalScope[lit], lit)
+	g.walkNonTailCalls(lit.Body, scope, false, &edges)
+	return edges
+}
+
+func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, scope *nameScope, skipIndirect bool, edges *[]callEdge) {
+	if _, isAccessor := inv.Function.(*ast.FieldAccessorExpression); isAccessor {
+		return
+	}
+	// Resolved receiver method call (set by the type checker).
+	if inv.ResolvedMethod != "" {
+		if g.functions[inv.ResolvedMethod] != nil {
+			*edges = append(*edges, callEdge{callee: inv.ResolvedMethod, tail: tail, site: inv})
+		}
+		return
+	}
+
+	// Immediately invoked function literal: direct stack edge to its graph node.
+	if lit, isLit := inv.Function.(*ast.FunctionLiteral); isLit {
+		if key, ok := g.literalKey[lit]; ok {
+			*edges = append(*edges, callEdge{callee: key, tail: false, site: inv})
+		}
+		return
+	}
+
+	// Dotted call without ResolvedMethod: foreign/intrinsic namespace, untyped
+	// method call (when tc == nil), or indirect call through a record field.
+	if idx, isDot := inv.Function.(*ast.IndexExpression); isDot && idx.Dot {
+		if base, isIdent := idx.Left.(*ast.Identifier); isIdent {
+			if _, shadowed := scope.lookup(base.Value); !shadowed && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+				return
+			}
+		}
+		if g.tc == nil {
+			if member, ok := idx.Index.(*ast.Identifier); ok {
+				if methods := g.methodsNamed(member.Value); len(methods) > 0 {
+					for _, methodKey := range methods {
+						*edges = append(*edges, callEdge{callee: methodKey, tail: tail, site: inv})
+					}
+					return
+				}
+			}
+		}
+		g.recordIndirectCall(inv, skipIndirect, edges)
+		return
+	}
+
+	// Plain identifier callee: intrinsic, local/parameter/nested binding,
+	// top-level function, or package-level function variable.
+	if ident, isIdent := inv.Function.(*ast.Identifier); isIdent {
+		if g.tc != nil && inv.CheckedBinding == ast.CallIntrinsic {
+			return
+		}
+		if binding, shadowed := scope.lookup(ident.Value); shadowed {
+			if binding.nestedKey != "" {
+				*edges = append(*edges, callEdge{callee: binding.nestedKey, tail: false, site: inv})
+				return
+			}
+			g.recordIndirectCall(inv, skipIndirect, edges)
+			return
+		}
+		if g.functions[ident.Value] != nil && !builtinCallees[ident.Value] {
+			*edges = append(*edges, callEdge{callee: ident.Value, tail: tail, site: inv})
+			return
+		}
+		if g.globalFuncVars[ident.Value] || (g.tc != nil && (inv.CheckedBinding == ast.CallValue || isCheckedFunctionType(g.tc.Env().CheckedExpressionType(ident)))) {
+			g.recordIndirectCall(inv, skipIndirect, edges)
+			return
+		}
+		return
+	}
+
+	// Any other callee expression (array element `fs[0](x)`, conditional
+	// `(cond ? f | g)(x)`, returned callable `get()(x)`, etc.) is an indirect call.
+	g.recordIndirectCall(inv, skipIndirect, edges)
+}
+
+func (g *callGraph) recordIndirectCall(inv *ast.InvocationExpression, skipIndirect bool, edges *[]callEdge) {
+	if skipIndirect {
+		return
+	}
+	if g.tc != nil {
+		if _, isForeign := g.tc.Env().CheckedExpressionType(inv.Function).(*typechecker.CFnType); isForeign {
+			for _, target := range g.exportedFns {
+				if arityMatches(len(inv.Arguments), target.arity, target.variadic) {
+					*edges = append(*edges, callEdge{callee: target.key, tail: false, indirect: true, site: inv})
+				}
+			}
+			return
+		}
+	}
+	callType := checkedFuncType(g.tc, inv.Function)
+	for _, target := range g.sortedTargets {
+		if targetMatchesCall(callType, len(inv.Arguments), target) {
+			*edges = append(*edges, callEdge{callee: target.key, tail: false, indirect: true, site: inv})
+		}
+	}
+}
+
+func targetMatchesCall(callType *typechecker.FunctionType, argCount int, target *callableTarget) bool {
+	if callType != nil && target.fnType != nil {
+		return funcTypesCompatible(callType, target.fnType)
+	}
+	return arityMatches(argCount, target.arity, target.variadic)
+}
+
+func arityMatches(argCount, paramArity int, variadic bool) bool {
+	if variadic {
+		return argCount >= paramArity
+	}
+	return argCount == paramArity
+}
+
+func funcTypesCompatible(a, b *typechecker.FunctionType) bool {
+	if a.Variadic != b.Variadic || len(a.Parameters) != len(b.Parameters) {
+		return false
+	}
+	if !typesCompatible(a.ReturnType, b.ReturnType) {
+		return false
+	}
+	for i := range a.Parameters {
+		if !typesCompatible(a.Parameters[i], b.Parameters[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func typesCompatible(a, b typechecker.Type) bool {
+	if a == nil || b == nil {
+		return true
+	}
+	if _, ok := a.(*typechecker.TypeVar); ok {
+		return true
+	}
+	if _, ok := b.(*typechecker.TypeVar); ok {
+		return true
+	}
+	if pa, ok := a.(*typechecker.PrimitiveType); ok {
+		if pb, ok := b.(*typechecker.PrimitiveType); ok {
+			// Ignore refinement tags so a refined function flows compatibly with its base.
+			return normalizePrim(pa.Name) == normalizePrim(pb.Name)
+		}
+		return false
+	}
+	if fa, ok := a.(*typechecker.FunctionType); ok {
+		if fb, ok := b.(*typechecker.FunctionType); ok {
+			return funcTypesCompatible(fa, fb)
+		}
+		return false
+	}
+	return a.Equals(b)
+}
+
+func normalizePrim(name string) string {
+	switch name {
+	case "byte":
+		return "u8"
+	case "rune":
+		return "u32"
+	default:
+		return name
+	}
+}
+
+// walkCallExpr propagates tail position along body result expressions and
+// delegates every non-tail position to the unified reflective walker
+// walkNonTailCalls so no AST node kind can be overlooked.
+func (g *callGraph) walkCallExpr(expr ast.Expression, tail bool, scope *nameScope, skipIndirect bool, edges *[]callEdge) {
+	if expr == nil {
+		return
+	}
+	switch e := expr.(type) {
+	case *ast.InvocationExpression:
+		g.recordInvocation(e, tail, scope, skipIndirect, edges)
+		g.walkInvocationChildren(e, scope, skipIndirect, edges)
+	case *ast.BlockExpression:
+		if e.Block == nil {
+			return
+		}
+		if e.Block.DeferredFrom > 0 {
+			cur := scope
+			for _, stmt := range e.Block.Statements {
+				cur = g.walkBlockChild(stmt, cur, skipIndirect, edges)
+			}
+			return
+		}
+		result := e.Result()
+		cur := scope
+		for _, stmt := range e.Block.Statements {
+			if exprStmt, ok := stmt.(*ast.ExpressionStatement); ok && exprStmt.Expression == result && result != nil {
+				g.walkCallExpr(result, tail, cur, skipIndirect, edges)
+				continue
+			}
+			cur = g.walkBlockChild(stmt, cur, skipIndirect, edges)
+		}
+	case *ast.MatchExpression:
+		g.walkNonTailCalls(e.Scrutinee, scope, skipIndirect, edges)
+		for _, arm := range e.Arms {
+			armScope := pushPatternBinders(scope, arm.Pattern)
+			g.walkCallExpr(arm.Body, tail, armScope, skipIndirect, edges)
+		}
+	default:
+		g.walkNonTailCalls(expr, scope, skipIndirect, edges)
+	}
+}
+
+func (g *callGraph) walkBlockChild(stmt ast.Statement, scope *nameScope, skipIndirect bool, edges *[]callEdge) *nameScope {
+	switch s := stmt.(type) {
+	case *ast.FunctionStatement:
+		if s.Name != nil {
+			return &nameScope{name: s.Name.Value, nestedKey: g.nestedKey[s], outer: scope}
+		}
+		return scope
+	case *ast.VariableDeclaration:
+		if s.Value != nil {
+			g.walkNonTailCalls(s.Value, scope, skipIndirect, edges)
+		}
+		if s.Name != nil {
+			return &nameScope{name: s.Name.Value, outer: scope}
+		}
+		return scope
+	default:
+		g.walkNonTailCalls(stmt, scope, skipIndirect, edges)
+		return scope
+	}
+}
+
+func (g *callGraph) walkInvocationChildren(inv *ast.InvocationExpression, scope *nameScope, skipIndirect bool, edges *[]callEdge) {
+	switch callee := inv.Function.(type) {
+	case *ast.FunctionLiteral:
+		// Body is analyzed as its own call-graph node.
+	case *ast.IndexExpression:
+		g.walkNonTailCalls(callee.Left, scope, skipIndirect, edges)
+		if !callee.Dot {
+			g.walkNonTailCalls(callee.Index, scope, skipIndirect, edges)
+		}
+	case *ast.FieldAccessorExpression:
+		// No subexpressions.
+	default:
+		g.walkNonTailCalls(inv.Function, scope, skipIndirect, edges)
+	}
+	for _, arg := range inv.Arguments {
+		g.walkNonTailCalls(arg, scope, skipIndirect, edges)
+	}
+}
+
+func (g *callGraph) walkNonTailCalls(root ast.Node, scope *nameScope, skipIndirect bool, edges *[]callEdge) {
+	if root == nil {
+		return
+	}
+	walkSyntax(root, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.BlockStatement:
+			cur := scope
+			for _, stmt := range n.Statements {
+				cur = g.walkBlockChild(stmt, cur, skipIndirect, edges)
+			}
+			return false
+		case *ast.FunctionStatement, *ast.FunctionLiteral:
+			// Nested functions and literals are analyzed as their own nodes.
+			return false
+		case *ast.MatchExpression:
+			g.walkNonTailCalls(n.Scrutinee, scope, skipIndirect, edges)
+			for _, arm := range n.Arms {
+				armScope := pushPatternBinders(scope, arm.Pattern)
+				g.walkNonTailCalls(arm.Body, armScope, skipIndirect, edges)
+			}
+			return false
+		case *ast.QuantifierExpression:
+			qScope := scope
+			for _, b := range n.Binders {
+				if b.Name != nil {
+					qScope = &nameScope{name: b.Name.Value, outer: qScope}
+				}
+			}
+			g.walkNonTailCalls(n.Body, qScope, skipIndirect, edges)
+			return false
+		case *ast.VariableDeclaration:
+			g.walkNonTailCalls(n.Value, scope, skipIndirect, edges)
+			return false
+		case *ast.AssignmentStatement:
+			g.walkNonTailCalls(n.Value, scope, skipIndirect, edges)
+			return false
+		case *ast.VariantExpression:
+			g.walkNonTailCalls(n.Payload, scope, skipIndirect, edges)
+			return false
+		case *ast.RecordLiteral:
+			for _, val := range n.FieldValues {
+				g.walkNonTailCalls(val, scope, skipIndirect, edges)
+			}
+			return false
+		case *ast.IndexExpression:
+			g.walkNonTailCalls(n.Left, scope, skipIndirect, edges)
+			if !n.Dot {
+				g.walkNonTailCalls(n.Index, scope, skipIndirect, edges)
+			}
+			return false
 		case *ast.InvocationExpression:
-			if ident, ok := n.Function.(*ast.Identifier); ok && ident.Value == name {
+			g.recordInvocation(n, false, scope, skipIndirect, edges)
+			g.walkInvocationChildren(n, scope, skipIndirect, edges)
+			return false
+		}
+		return true
+	})
+}
+
+func (g *callGraph) methodsNamed(name string) []string {
+	if !g.methodsIndexed {
+		g.methodsIndexed = true
+		if len(g.functions) > 0 {
+			inlineShapeWork.Add(uint64(len(g.functions)))
+			for key, f := range g.functions {
+				if f != nil && f.Receiver != nil && f.Name != nil {
+					if g.methodsByName == nil {
+						g.methodsByName = make(map[string][]string)
+					}
+					g.methodsByName[f.Name.Value] = append(g.methodsByName[f.Name.Value], key)
+				}
+			}
+		}
+	}
+	return g.methodsByName[name]
+}
+
+// collectCallEdges walks one function body and records every direct call to
+// another analyzed function, labeled tail or stack by position.
+func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []callEdge {
+	if fn == nil || fn.Body == nil {
+		return nil
+	}
+	g := &callGraph{
+		functions: functions,
+	}
+	return g.collectFunctionEdges(fn)
+}
+
+// countCalls counts direct invocations of name anywhere inside expr across
+// every expression and statement position.
+func countCalls(expr ast.Expression, name string) int {
+	if expr == nil {
+		return 0
+	}
+	count := 0
+	walkSyntaxAll(expr, func(node ast.Node) {
+		if inv, ok := node.(*ast.InvocationExpression); ok && inv.ResolvedMethod == "" {
+			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
 				count++
 			}
-			walkExpr(n.Function)
-			for _, arg := range n.Arguments {
-				walkExpr(arg)
-			}
-		case *ast.BlockExpression:
-			if n.Block != nil {
-				for _, stmt := range n.Block.Statements {
-					walkStmt(stmt)
-				}
-			}
-		case *ast.MatchExpression:
-			walkExpr(n.Scrutinee)
-			for _, arm := range n.Arms {
-				walkExpr(arm.Body)
-			}
-		case *ast.QuantifierExpression:
-			walkExpr(n.Body)
-		case *ast.InfixExpression:
-			walkExpr(n.Left)
-			walkExpr(n.Right)
-		case *ast.PrefixExpression:
-			walkExpr(n.Right)
-		case *ast.IndexExpression:
-			walkExpr(n.Left)
-			walkExpr(n.Index)
-		case *ast.SliceExpression:
-			walkExpr(n.Seq)
-			if n.Low != nil {
-				walkExpr(n.Low)
-			}
-			if n.High != nil {
-				walkExpr(n.High)
-			}
-		case *ast.ArrayLiteral:
-			for _, elem := range n.Elements {
-				walkExpr(elem)
-			}
-		case *ast.RecordLiteral:
-			for _, field := range n.OrderedFields() {
-				walkExpr(field.Value)
-			}
 		}
-	}
-	walkStmt = func(s ast.Statement) {
-		switch n := s.(type) {
-		case *ast.ExpressionStatement:
-			walkExpr(n.Expression)
-		case *ast.VariableDeclaration:
-			if n.Value != nil {
-				walkExpr(n.Value)
-			}
-		case *ast.AssignmentStatement:
-			walkExpr(n.Value)
-		case *ast.WhileStatement:
-			walkExpr(n.Condition)
-			if n.Body != nil {
-				for _, inner := range n.Body.Statements {
-					walkStmt(inner)
-				}
-			}
-		case *ast.IfStatement:
-			walkExpr(n.Condition)
-			if n.Consequence != nil {
-				for _, inner := range n.Consequence.Statements {
-					walkStmt(inner)
-				}
-			}
-			if n.Alternative != nil {
-				walkStmt(n.Alternative)
-			}
-		case *ast.BlockStatement:
-			for _, inner := range n.Statements {
-				walkStmt(inner)
-			}
-		case *ast.UnsafeBlock:
-			if n.Body != nil {
-				for _, inner := range n.Body.Statements {
-					walkStmt(inner)
-				}
-			}
-		}
-	}
-	if expr != nil {
-		walkExpr(expr)
-	}
+	})
 	return count
 }

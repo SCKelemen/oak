@@ -11,6 +11,25 @@ private def result := heldUp (satBefore (fun _ => 7)) 3 start
 example : (List.range 4).map result.heap = [1, 5, 2, 4] ∧
     (List.range 6).map result.pos = [0, 1, 3, 0, 4, 2] := by decide +kernel
 
+-- The same insertion follows a different parent in a four-child heap:
+-- slot 3 attaches directly to the root, leaving slot 1 and its inverse untouched.
+private def fourUp := heldUp (satBefore (fun _ => 7)) 3 start 4
+example : (List.range 4).map fourUp.heap = [1, 4, 2, 5] ∧
+    (List.range 6).map fourUp.pos = [0, 1, 3, 0, 2, 4] := by decide +kernel
+
+-- Append 1 below 3 in the ordered prefix [2, 3, 4, 5, 6]. It wins both
+-- comparisons on the path from slot 5 to the root.
+private def appended : State :=
+  ⟨fun i => [2, 3, 4, 5, 6, 1][i]?.getD 0, fun v => [0, 6, 1, 2, 3, 4, 5][v]?.getD 0⟩
+private def inserted := heldUp (satBefore (fun _ => 7)) 5 appended 4
+example : (List.range 6).map inserted.heap = [1, 2, 4, 5, 6, 3] ∧
+    (List.range 7).map inserted.pos = [0, 1, 2, 6, 3, 4, 5] := by decide +kernel
+example : HeapOrdered (fun _ => 7) 4 6 inserted := by
+  apply heldUp_insert_ordered (fun _ => 7) 4 5 appended
+  intro k positive live
+  have cases : k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 := by omega
+  rcases cases with rfl | rfl | rfl | rfl <;> unfold Dominates <;> decide +kernel
+
 -- Equal activities choose the smaller right child. The next iteration has
 -- only a left child, so the held 9 moves down a second level. Slots off
 -- that path and the absent variables' zero inverse positions stay exact.
@@ -50,10 +69,10 @@ example : packedRank 7 0xfffffffe > packedRank 7 0xffffffff ∧
     ¬ packedRank 7 0 > packedRank 7 0 := by decide +kernel
 
 run_cmd do
-  for name in [``sift_agrees, ``sat_sift_agrees, ``heldUp_positions, ``parent_word, ``position_word,
+  for name in [``sift_agrees, ``sat_sift_agrees, ``heldUp_insert_ordered, ``heldUp_positions, ``parent_word, ``position_word,
       ``siftDown_agrees, ``sat_siftDown_agrees, ``swapDown_positions, ``heldDown_positions, ``children_word,
       ``packedRank_gt_iff, ``packedRank_satBefore, ``swapDown_repairs, ``heldDown_repairs,
-      ``swapDown_frame, ``heldDown_frame] do
+      ``swapDown_frame, ``heldDown_frame, ``HeapOrdered.root_dominates, ``root_eq_of_same_members] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
