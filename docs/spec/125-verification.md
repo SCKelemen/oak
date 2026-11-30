@@ -1101,10 +1101,13 @@ rung following the diagram as the shell's does, and every row's status must agre
 agrees on N of N rows`; `TestOakShellAgrees` requires it over the corpus,
 `TestOakShellCertificates` the certificate rows). With `--lean out.lean`
 the shell writes the Lean projection too (`prove/solver/lean.oak`: the
-theorems, the functions they reach, and the record and sum types those
-mention, rendered to the text of §5 from the raw parse tree, the
-expression types the Go extractor reads from the checker taken from the
-serializer's run over each function), and with `--cross go` the Go
+theorems, the functions they reach, the record and sum types those
+mention, and the named constants they read (`def NAME : T := term`
+after the types, as `codegen/lean` writes a constant with a literal
+initializer; `emit_constants`), rendered to the text of §5 from the raw
+parse tree, the expression types the Go extractor reads from the checker
+taken from the serializer's run over each function), and with `--cross
+go` the Go
 extractor's projection must match it byte for byte (`the Lean projection
 agrees with the Go extractor`; `TestOakShellAgrees` and
 `TestOakLeanAgrees` require it over the corpus, the Lean files
