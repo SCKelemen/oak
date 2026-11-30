@@ -544,7 +544,7 @@ var nativeFailed = regexp.MustCompile(`(?m)^native failed:?\s*$`)
 // or "" when the output is not that of a native refusal. The compiler
 // prints the failing phase and then its diagnostics
 // (compiler.DiagnosticError): "native failed:" and
-// "error[OAK-0000]: native backend: asm unit f disagrees with ...".
+// "error[OAK-C0000]: native backend: asm unit f disagrees with ...".
 func nativeRefusal(output string) string {
 	at := nativeFailed.FindStringIndex(output)
 	if at == nil {
@@ -691,7 +691,7 @@ func indent(text string) string {
 func TestNativeRefusal(t *testing.T) {
 	refused := "native: native backend: main left to the C backend (a local without an initializer)\n" +
 		"native failed:\n" +
-		"error[OAK-0000]: native backend: asm unit below disagrees with its Oak body at cells[0]=4294967294: asm yields 1, Oak yields 0\n"
+		"error[OAK-C0000]: native backend: asm unit below disagrees with its Oak body at cells[0]=4294967294: asm yields 1, Oak yields 0\n"
 	if got, want := nativeRefusal(refused), "asm unit below disagrees with its Oak body at cells[0]=4294967294: asm yields 1, Oak yields 0"; got != want {
 		t.Errorf("refusal %q, want %q", got, want)
 	}

@@ -7,11 +7,14 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/resourceflow"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // CodeResourceUsedAfterConsume is the stable diagnostic for a resource name
 // (including any alias in the same authority class) used after consumption.
-const CodeResourceUsedAfterConsume diagnostic.Code = "OAK-B0111"
+// The type checker reports the same condition and defines the code; a code
+// is defined once (docs/spec/15-diagnostics.md section 2.2).
+const CodeResourceUsedAfterConsume = diagnostic.Code(typechecker.CodeResourceUsedAfterConsume)
 
 // ResourceFlow is the borrow-checker projection of Oak's shared path-sensitive
 // resource authority state. Temporary borrow conflicts remain borrow-checker

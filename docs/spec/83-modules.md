@@ -716,7 +716,7 @@ package's. Arguments are primitive types, integer constants, the importer's
 own declared types, or imported types, resolved as the importer would resolve
 them (`OAK-M0302` otherwise); the import must supply exactly the declared
 arity, a non-generic package takes none, and a generic package cannot be the
-root of a build (`OAK-M0301`). A declared parameter contract
+root of a build (`OAK-M0305`). A declared parameter contract
 (`package pair[T: Keyed]`, naming a record shape or interface of the package)
 is checked **at the import site**: the argument must satisfy it
 (`OAK-M0303`), the same predicate generic functions use, before the instance
@@ -840,9 +840,9 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |
 | `OAK-M0204` | derivation outside the type's declaring package |
-| `OAK-M0301` | generic package arity: arguments missing, unexpected, or wrong in number; generic package as build root |
 | `OAK-M0302` | generic package argument not resolvable to a type or constant |
 | `OAK-M0303` | generic package argument does not satisfy the parameter's declared contract |
+| `OAK-M0305` | generic package arity: arguments missing, unexpected, or wrong in number; generic package as build root |
 
 Module diagnostics carry the file path in their title; multi-file source
 mapping of every downstream diagnostic remains the recorded debt of

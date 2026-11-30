@@ -1,0 +1,2 @@
+sync: (b: Buffer[f32, Device]): c.Int = c.extern("mlrt_sync")
+main: (): i32 = 0

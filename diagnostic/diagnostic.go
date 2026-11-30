@@ -56,8 +56,11 @@ const (
 // breaking editor configuration, tests, documentation links, or tooling.
 type Code string
 
+// The fallback of each family: the code of a diagnostic built without one
+// (docs/spec/15-diagnostics.md section 2). Every code is listed in the
+// registry of section 2.1, which diagnostic/registry_test.go holds the
+// packages to; section 2.2 says how a new one is taken.
 const (
-	CodeUnknown         Code = "OAK-0000"
 	CodeParserGeneric   Code = "OAK-P0000"
 	CodeTypeGeneric     Code = "OAK-T0000"
 	CodeBorrowGeneric   Code = "OAK-B0000"
@@ -157,7 +160,11 @@ func categoryForSource(source string) Category {
 		return CategoryRepresentation
 	case "source", "scanner":
 		return CategorySource
-	case "compiler":
+	case "compiler", "asm", "native", "codec":
+		// The assembler stitcher, the native backend and the derived
+		// codecs are stages of the build pipeline. They had no family, so
+		// what they reported without a code printed `OAK-0000`, which is
+		// not a code (docs/spec/15-diagnostics.md section 2.1).
 		return CategoryCompiler
 	case "internal":
 		return CategoryInternal
@@ -185,7 +192,11 @@ func defaultCode(category Category) Code {
 	case CategoryInternal:
 		return CodeInternalGeneric
 	default:
-		return CodeUnknown
+		// A source that no family claims. A diagnostic built without a
+		// code under one is the compiler's mistake, not the program's, so
+		// it prints the internal fallback; the registry test refuses such
+		// a source in the packages.
+		return CodeInternalGeneric
 	}
 }
 

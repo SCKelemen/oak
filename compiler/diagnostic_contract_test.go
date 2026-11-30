@@ -80,9 +80,10 @@ func TestStableLanguageDiagnosticsHaveCompilerWitnesses(t *testing.T) {
 		t.Fatal("no stable diagnostic declarations discovered")
 	}
 	corpus := compilerTestCorpus(t)
-	excluded := map[string]string{
-		"OAK-B0000": "generic migration fallback; source-facing borrow failures must use a specific B01xx code",
-	}
+	// No exclusion is left: the one there was, the borrow fallback
+	// OAK-B0000, is defined once, in package diagnostic, which is not among
+	// the packages read here (docs/spec/15-diagnostics.md section 2.2).
+	excluded := map[string]string{}
 	seen := make(map[string]bool)
 	for _, declaration := range declarations {
 		key := declaration.Code

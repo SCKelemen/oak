@@ -1,0 +1,10 @@
+// The operands of assert_eq have one type; two widths are refused with a
+// code of their own, OAK-T0605. The review found that condition and `==` on
+// a type without an equality under one code, OAK-T0601.
+// finding: diagnostics F6
+// roadmap: T3
+// frontend: reject OAK-T0605
+main: (): i32 {
+  assert_eq(u32(1), u64(1))
+  0
+}

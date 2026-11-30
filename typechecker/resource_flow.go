@@ -13,7 +13,8 @@ import (
 )
 
 // CodeResourceUsedAfterConsume is shared semantically with the borrow checker.
-// It lives here too because typechecker must not import borrowchecker (the
+// It is defined here, once (docs/spec/15-diagnostics.md section 2.2), and the
+// borrow checker refers to it: typechecker must not import borrowchecker (the
 // borrow checker already depends on typechecker).
 const CodeResourceUsedAfterConsume = "OAK-B0111"
 

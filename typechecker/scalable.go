@@ -8,6 +8,14 @@ import (
 	"github.com/SCKelemen/oak/token"
 )
 
+// CodeScalableLocality reports a scalable vector or an active extent that
+// is not block-local (docs/spec/93-simd.md section 4 item 7). The code was
+// text at the head of the message of a diagnostic whose code was the type
+// fallback; it is the diagnostic's code now, and the message no longer
+// spells it (docs/spec/15-diagnostics.md section 2.2: no message spells a
+// code).
+const CodeScalableLocality = "OAK-S0401"
+
 // checkScalableLocality enforces docs/spec/93-simd.md section 4 item 7:
 // scalable vectors and active extents are block-local values. They may
 // not be a record field, a global, a parameter or result of any function,
@@ -23,7 +31,7 @@ func (tc *TypeChecker) checkScalableLocality(program *ast.Program) {
 		return strings.Contains(text, "simd.Active") || strings.Contains(text, "simd.Scalable")
 	}
 	report := func(node ast.Node, what string) {
-		tc.addError(node, "OAK-S0401: %s: scalable vectors and active extents are block-local (docs/spec/93-simd.md section 4); bind them in locals and pass their elements through views and spans", what)
+		tc.addCodedError(node, CodeScalableLocality, "%s: scalable vectors and active extents are block-local (docs/spec/93-simd.md section 4); bind them in locals and pass their elements through views and spans", what)
 	}
 	for _, stmt := range program.Statements {
 		if decl, isVar := stmt.(*ast.VariableDeclaration); isVar && decl.Type != nil && scalable(decl.Type) {

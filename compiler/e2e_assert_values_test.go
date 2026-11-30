@@ -92,7 +92,7 @@ main: (): i32 {
 }
 
 // Operands must share one comparable type; the checker names the mismatch
-// with OAK-T0601 instead of letting the C compiler promote silently.
+// with OAK-T0605 instead of letting the C compiler promote silently.
 func TestE2EAssertEqRejectsMismatchedOperands(t *testing.T) {
 	for _, src := range []string{
 		"main: (): i32 {\n  assert_eq(u32(1), u64(1))\n  0\n}\n",
@@ -101,8 +101,8 @@ func TestE2EAssertEqRejectsMismatchedOperands(t *testing.T) {
 		"main: (): i32 {\n  assert_ne(u32(1))\n  0\n}\n",
 	} {
 		_, err := New().WithSource("assert_values_reject.oak", src).EmitC().Get()
-		if err == nil || !strings.Contains(err.Error(), "OAK-T0601") {
-			t.Fatalf("expected OAK-T0601 for\n%s\ngot: %v", src, err)
+		if err == nil || !strings.Contains(err.Error(), "OAK-T0605") {
+			t.Fatalf("expected OAK-T0605 for\n%s\ngot: %v", src, err)
 		}
 	}
 }

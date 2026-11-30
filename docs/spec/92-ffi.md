@@ -917,7 +917,7 @@ unsafe {
 - **A custody transition is an extern binding** with exactly one
   `Buffer[T, From]` parameter and the return type `Buffer[T, To]`
   (`To ≠ From`, same `T`); any other extern shape over a `Buffer` is
-  `OAK-F0110`. The binding is the trust boundary as for every extern
+  `OAK-F0116`. The binding is the trust boundary as for every extern
   (§2.3): the runtime's function receives the buffer as `T *base, size_t
   len` and returns nothing; the Oak result is the argument re-typed —
   the same resource in its next state, nothing copied. Ordinary Oak
@@ -1042,7 +1042,7 @@ an `unsafe` disjointness assumption).
 | Code | Meaning |
 | --- | --- |
 | `OAK-F0107` | `c.own` outside an `unsafe` block, or not the initializer of a named binding |
-| `OAK-F0110` | an extern binding over a `Buffer` that is not a custody transition |
+| `OAK-F0116` | an extern binding over a `Buffer` that is not a custody transition |
 | `OAK-B0110` | (warning) the foreign buffer contract assumed for an owner |
 | `OAK-B0111` | a buffer used after `c.disown` or after a custody transition moved it |
 | `OAK-B0000` | `c.disown` or a custody transition while a view or span of the buffer is live |
