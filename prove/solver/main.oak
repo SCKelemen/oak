@@ -90,8 +90,9 @@ main_body: (): i32 {
     absorbing: [192]u32 = xor_problem(false)
     failures = solve(l, span(&mem), view(&absorbing)) == STATUS_REFUTED ? { failures } | { failures + u32(32) }
     vars: [64]u32
-    listed: u32 = witness_vars(l, span(&mem), view(&absorbing), span(&vars))
-    failures = listed > u32(0) ? { failures } | { failures + u32(64) }
+    root: u32 = witness_root(l, span(&mem), view(&absorbing))
+    path: WitnessChunk = witness_chunk(l, span(&mem), root, span(&vars))
+    failures = (path.count > u32(0) && path.rest == BDD_TRUE) ? { failures } | { failures + u32(64) }
     raced: Race = solve_race(l, span(&mem), view(&commuting), span(&mem), view(&commuting), span(&mem), view(&commuting), u32(1))
     failures = (raced.status == STATUS_PROVEN && raced.winner == u32(0)) ? { failures } | { failures + u32(128) }
     free(c.disown(mem))

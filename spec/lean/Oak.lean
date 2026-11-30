@@ -194,6 +194,10 @@ import Oak.Stdlib.CrdtSyncSendRefinement
 import Oak.Stdlib.CrdtSyncApplyRefinement
 import Oak.Stdlib.CrdtSyncDeltasRefinement
 import Oak.Stdlib.CrdtSyncCanonRefinement
+import Oak.Stdlib.CrdtCodecEncodeRefinement
+import Oak.Stdlib.CrdtCodecDecodeRefinement
+import Oak.Stdlib.CrdtCodecWordsRefinement
+import Oak.Stdlib.CrdtCodecSetRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
@@ -315,6 +319,7 @@ import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.SortDedupLaws
+import Oak.Stdlib.SortStableLaws
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted

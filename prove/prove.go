@@ -778,6 +778,9 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 	if decision, ok := asm.WordLevelDecision(stated, callees, guards, decls); ok {
 		return Result{Name: open.Name, Status: Decided, Detail: decision.Message}
 	}
+	if decision, ok := wordLevelU128Decision(stated, callees, guards, decls); ok {
+		return Result{Name: open.Name, Status: Decided, Detail: decision.Message}
+	}
 	// The source goes to the parser, serializer, and lowering written in
 	// Oak, which run the witness pass themselves; the Go decider's witness
 	// pass runs (ResolvePending) only for a theorem the Oak side declines.
@@ -787,6 +790,14 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 	problems, reason, ok := asm.ExportProblems(stated, callees, guards, decls, asm.NodeBudget)
 	fallback := Result{Name: open.Name, Status: Open, Detail: open.Detail}
 	if !ok {
+		if decision, handled := decideU128Theorem(stated, callees, guards, decls); handled {
+			switch decision.Kind {
+			case asm.DecisionProven:
+				return Result{Name: open.Name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}
+			case asm.DecisionRefuted:
+				return Result{Name: open.Name, Status: Refuted, Detail: decision.Message}
+			}
+		}
 		problems = nil
 		fallback.Detail = open.Detail + " (bit-level: " + reason + ")"
 	}
@@ -956,13 +967,21 @@ func GoDecision(model *compiler.SemanticModel, name, order string) (Result, bool
 	if order != "" {
 		decision = asm.DecideWithOrder(stated, callees, guards, decls, order)
 	} else {
-		decision = asm.DecideTheoremWith(stated, callees, guards, decls)
+		decision = decideAsmDeterministic(stated, callees, guards, decls)
 	}
 	switch decision.Kind {
 	case asm.DecisionProven:
 		return Result{Name: name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}, true
 	case asm.DecisionRefuted:
 		return Result{Name: name, Status: Refuted, Detail: decision.Message}, true
+	}
+	if u128Decision, handled := decideU128Theorem(stated, callees, guards, decls); handled {
+		switch u128Decision.Kind {
+		case asm.DecisionProven:
+			return Result{Name: name, Status: Decided, Detail: u128Decision.Message, Order: u128Decision.Order, Nodes: u128Decision.Nodes}, true
+		case asm.DecisionRefuted:
+			return Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, true
+		}
 	}
 	return Result{Name: name, Status: Open, Detail: decision.Message}, true
 }
@@ -977,6 +996,9 @@ func GoWitness(model *compiler.SemanticModel, name string) (Result, bool) {
 	}
 	decision, settled := asm.WitnessRefutation(stated, callees, guards, decls)
 	if !settled || decision.Kind != asm.DecisionRefuted {
+		if u128Decision, u128Refuted := witnessU128Theorem(stated, callees, guards, decls); u128Refuted && u128Decision.Kind == asm.DecisionRefuted {
+			return Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, true
+		}
 		return Result{}, false
 	}
 	return Result{Name: name, Status: Refuted, Detail: decision.Message}, true
@@ -1026,6 +1048,26 @@ func GoSyntax(model *compiler.SemanticModel, name string) ([]uint32, bool) {
 	return words, ok
 }
 
+// decideAsmDeterministic decides a theorem via the asm bit-level decider
+// with deterministic variable-order selection (interleaved, then blocks, then
+// control) so repeated runs always produce identical verdicts, orders,
+// counterexamples, and BDD node counts.
+func decideAsmDeterministic(stated *ast.FunctionStatement, callees map[string]*ast.FunctionStatement, guards map[string]asm.Guard, decls asm.Declarations) asm.Decision {
+	if d, settled := asm.WitnessRefutation(stated, callees, guards, decls); settled {
+		return d
+	}
+	if d, ok := asm.WordLevelDecision(stated, callees, guards, decls); ok {
+		return d
+	}
+	for _, order := range []string{"interleaved", "blocks", "control"} {
+		d := asm.DecideWithOrder(stated, callees, guards, decls, order)
+		if d.Kind == asm.DecisionProven || d.Kind == asm.DecisionRefuted {
+			return d
+		}
+	}
+	return asm.DecideTheoremWith(stated, callees, guards, decls)
+}
+
 // blastOr runs the bit-level decider (asm.DecideTheorem) on a theorem the
 // exhaustive decider does not reach, and keeps the given open result when
 // the decider does not apply either.
@@ -1034,12 +1076,20 @@ func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.F
 	if reason != "" {
 		return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + reason + ")"}
 	}
-	decision := asm.DecideTheoremWith(stated, callees, guards, decls)
+	decision := decideAsmDeterministic(stated, callees, guards, decls)
 	switch decision.Kind {
 	case asm.DecisionProven:
 		return Result{Name: open.Name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}
 	case asm.DecisionRefuted:
 		return Result{Name: open.Name, Status: Refuted, Detail: decision.Message}
+	}
+	if u128Decision, handled := decideU128Theorem(stated, callees, guards, decls); handled {
+		switch u128Decision.Kind {
+		case asm.DecisionProven:
+			return Result{Name: open.Name, Status: Decided, Detail: u128Decision.Message, Order: u128Decision.Order, Nodes: u128Decision.Nodes}
+		case asm.DecisionRefuted:
+			return Result{Name: open.Name, Status: Refuted, Detail: u128Decision.Message}
+		}
 	}
 	return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + decision.Message + ")"}
 }
@@ -1128,7 +1178,7 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		membership := *stated
 		membership.Parameters = []*ast.FunctionParameter{stated.Parameters[i]}
 		membership.Body = hypothesis
-		if !asm.TotalPredicate(&membership, callees, guards, decls) {
+		if !asm.TotalPredicate(&membership, callees, guards, decls) && !u128TotalPredicate(&membership, callees, guards, decls) {
 			return nil, nil, nil, fmt.Sprintf("the bit-level decider cannot establish total membership for %s", refined[i])
 		}
 		body = underHypothesis(theorem.Token, hypothesis, body)

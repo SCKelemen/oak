@@ -713,6 +713,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   budget of one on the reversed sixteen; its universal laws are the two
   entries below (the extraction drops an out-of-range store, so permutation
   itself depends on the in-bounds proof of every swap).
+- The extracted stable record sort uses the upper 24 bits of a word as its key.
+  `sort_stable_end_spec` proves that endpoint addition clamps without overflow,
+  and `sort_stable_next_pass` identifies the next merge width.
+  `sort_stable_scratch_exact` proves that for every `u32` input length,
+  at most 28 loop checks suffice to compute the maximum scheduled right
+  run. `sort_stable_peak_pair` identifies a first pair
+  attaining this maximum for every length above 16.
+  `sort_stable_merge_fits` covers partial pairs anywhere in a pass, and
+  `sort_stable_scratch_mono` proves that sizing once for the largest
+  batch covers every shorter batch. [Workspace proofs](../../spec/lean/Oak/Stdlib/SortStableWorkspace.lean)
+  `sort_stable_short_scratch` proves that rejection preserves both arrays.
+  `sort_records_sorted_spec` characterizes the view check on every representable
+  input. `sort_stable_ordered` proves that an ordered input preserves both arrays
+  with sufficient workspace. `sort_stable_merge_tie` shows that each tied
+  backward merge step takes the full right record for the later slot.
+  [SortStableLaws.lean](../../spec/lean/Oak/Stdlib/SortStableLaws.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.
@@ -1345,6 +1361,31 @@ the compiler compiles, up to the extractor and the compiler being correct:
   records it reads as; `scan_records_at` — each of its records is in
   place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
   is `Received` for every deltas message it accepts.
+  `Oak/Stdlib/CrdtCodecEncodeRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecDecodeRefinement.lean` are the dot-store codec
+  against one byte model, `encDots`: `enc_word_eq`, `wordN_canon`,
+  `enc_put_word_spec`; `dots_put_spec` — `dots_put` writes exactly the
+  canonical bytes; `dots_size_spec`; `dots_encode_spec` — every outcome
+  of `dots_encode`; `dots_seen_spec`; `dots_scan_spec` — the scan is
+  total and what it accepts is the canonical encoding of a state
+  `dots_valid` accepts; `dots_scan_encoded`, `dots_scan_reject` — it
+  accepts every such encoding; `dots_fill_spec`; `dots_decode_spec` —
+  every outcome of `dots_decode`; `dots_encode_decode` and
+  `dots_decode_encode` — the two round trips through the extracted
+  functions. These depend on the three standard axioms only.
+  `Oak/Stdlib/CrdtCodecWordsRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecSetRefinement.lean` are the registers, the three
+  counters and the G-Set the same way (`encReg`, `encLww`, `encWords`,
+  `encGSet`): `vals_at`, `vals_canon`; `reg_encode_spec`,
+  `lww_encode_spec`, `words_encode_spec`, `gset_encode_spec`;
+  `reg_decode_spec`, `lww_decode_spec`, `words_scan_spec`,
+  `gset_scan_spec` — total, and what is accepted is canonical;
+  `reg_decode_encoded`, `lww_decode_encoded`, `words_scan_encoded`,
+  `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
+  `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
+  `gset_encode_decode`; and the counter wrappers
+  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
+  and the sequence codecs are not refined.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
   message (`sync_join`, `sync_send_state`, `sync_receive_state`),

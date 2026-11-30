@@ -106,7 +106,24 @@ main: (): i32 {
 		}
 		fmt.Fprintf(&source, "assert(u32(calls()) == u32(%d) && u32(outstanding()) == u32(0) && u32(bad()) == u32(0))\n", calls)
 	}
-	source.WriteString(`fixture_free(b2)
+	source.WriteString(`// Trap on a set bit, with a constant true claim. The SAT model needs x=1.
+trap: [91]u32
+trap[0] = u32(2)
+trap[1] = u32(1)
+trap[2] = u32(2)
+trap[3] = u32(16)
+trap[8] = u32(1)
+trap[75] = u32(1)
+trap[81] = KIND_CONST
+trap[83] = u32(1)
+trap[87] = u32(1)
+trap[90] = u32(1)
+reset_mask(c.UInt32(0))
+certify_over(view(&trap), len(trap), u32(16), span(&out))
+assert(out[0] == CERT_MODEL && out[3] == u32(2) && out[4] == u32(0) && out[5] == MENTIONED)
+certify_over(view(&trap), len(trap), u32(16), span(&out)[0:4])
+assert(out[0] == CERT_MODEL_UNCONFIRMED && out[3] == u32(0) && outstanding() == c.UInt32(0))
+fixture_free(b2)
 fixture_free(b1)
 fixture_free(b0)
 // Fail each source, parser and proof allocation while the caller requests Lean output.
