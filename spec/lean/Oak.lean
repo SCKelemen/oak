@@ -183,9 +183,12 @@ import Oak.Stdlib.CrdtMapLaws
 import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
+import Oak.Stdlib.CrdtVarintRefinement
 import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtSyncRefinement
 import Oak.Stdlib.CrdtSyncReceiveRefinement
+import Oak.Stdlib.CrdtSyncRelogRefinement
+import Oak.Stdlib.CrdtSyncAckRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
@@ -348,6 +351,7 @@ import Oak.Stdlib.KeyTree
 import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
+import Oak.Stdlib.IntrusiveListLoops
 import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveTreeColoring
@@ -355,6 +359,8 @@ import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeErase
 import Oak.Stdlib.IntrusiveTreeEraseFixup
+import Oak.Stdlib.IntrusiveTreeBuild
+import Oak.Stdlib.IntrusiveTreeBulk
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables

@@ -23,8 +23,10 @@ Continues `CrdtSyncRefinement.lean` over the same extraction
 * `sync_receive_state_refines`: a full-state message keeps the invariant
   of the log; the log is unchanged or cut at `next + 1`.
 
-Not here: that the bytes `sync_send` writes are a message `sync_scan`
-accepts, and what `sync_apply`, `sync_join` and `sync_relog` store.
+`CrdtSyncRelogRefinement.lean` continues with `sync_relog` and the
+invariant across every outcome of `sync_receive`. Not proved: that the
+bytes `sync_send` writes are a message `sync_scan` accepts, and what
+`sync_apply` and `sync_join` store.
 -/
 
 set_option maxRecDepth 8000
