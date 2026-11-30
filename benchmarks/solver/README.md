@@ -823,8 +823,10 @@ On ARM64, both serialized subtype workers made 2,219 bitmap reads and removed
 their two-million-node budget. The separate complete source-to-verdict requests
 with cancellation disabled changed CPU by +0.17% and −0.86%. A stream of 32,768
 settled rows followed by one live row used 4.06% less CPU and retired 5.45%
-fewer instructions. The subtype timings support a claim about allocation and
-cancellation under memory pressure. [Inputs, fault controls and paired samples](cancellation-byte-arm64-2026-11-30.json).
+fewer instructions. After the upstream BDD apply and sum-lowering changes, ten
+additional pairs measured −0.43% and −3.92% CPU for the two active subtype
+workers and −4.01% for the settled-row stream. The baseline again skipped the read under allocation
+failure, and the candidate observed the set flag. [Inputs, fault controls and paired samples](cancellation-byte-arm64-2026-11-30.json).
 
 ## Combined subtype proof performance
 
