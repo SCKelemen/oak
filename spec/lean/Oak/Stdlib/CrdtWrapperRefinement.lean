@@ -3,7 +3,7 @@ import Oak.Stdlib.CrdtRemoveWinsLaws
 import Oak.Stdlib.CrdtMapLaws
 
 /-!
-# Oak.Stdlib.CrdtWrapperRefinement — the remove-wins set's wrappers
+# Oak.Stdlib.CrdtWrapperRefinement — the remove-wins set and the map of registers
 
 Continues `CrdtDotsAssignRefinement.lean` over the same extraction: the
 public wrappers of `stdlib/crdt_dots.oak` whose keys are packed words.
@@ -30,8 +30,19 @@ Every theorem is about the extracted functions, for every input.
   model's `rwAdd` and `rwRemove` (`rwset_add_delta_refines`,
   `rwset_add_refines`, `rwset_remove_delta_refines`,
   `rwset_remove_refines`).
+* **The map of registers.** The key of `(k, value)` is `k << 32 | value`
+  (`ormapKey`, injective: `ormapKey_inj`; `mapStore_entries`: `mapStore`
+  loses nothing). `ormap_span` on a sorted prefix returns the range of the
+  entries whose high 32 bits are `k` (`ormap_span_spec`, `MapRange`: two
+  `dots_lower` calls, or one and `count` for `k = 2^32 - 1`).
+  `ormap_put_event` is one `dots_assign` at that range
+  (`ormap_put_event_eq`), `ormap_remove_delta` one `dots_clear`
+  (`ormap_remove_delta_eq`), for every outcome. On a state `dots_valid`
+  accepts they denote the model's `OrMap.put` and `OrMap.remove`
+  (`ormap_put_delta_refines`, `ormap_put_refines`,
+  `ormap_remove_delta_refines`, `ormap_remove_refines`).
 
-The hypotheses are those of `dots_assign_refines`
+The hypotheses are those of `dots_assign_refines` and `dots_clear_refines`
 with the range and the sort guarantee discharged: sizes below `2 ^ 32`,
 `count` inside the storage, `DotsChecked` on the state before, an actor of
 the vector with a sequence number left, and a cloud without a dot of the
@@ -525,6 +536,420 @@ theorem rwset_remove_refines (entries : Array Dotted) (count : UInt32) (vv : Arr
   refine ⟨out, ?_, hlive, hchk, hmodel⟩
   rw [rwset_remove_eq, heq]
   rfl
+
+/-! ## The map of registers: key packing -/
+
+theorem ormap_key_eq (k low : UInt32) (fuel : Nat) :
+    ormap_key k low fuel = some (ormapKey k low) := rfl
+
+theorem ormapKey_zero (k : UInt32) : ormapKey k 0 = k.toUInt64 <<< 32 := by
+  unfold ormapKey
+  bv_decide (config := { timeout := 120 })
+
+theorem map_below (k : UInt32) (x : UInt64) (h : x < k.toUInt64 <<< 32) :
+    x >>> 32 < k.toUInt64 := by
+  bv_decide (config := { timeout := 120 })
+
+theorem map_mid (k : UInt32) (x : UInt64) (hk : k.toUInt64 ≠ ORMAP_LOW)
+    (h1 : k.toUInt64 <<< 32 ≤ x) (h2 : x < (k.toUInt64 + 1) <<< 32) : x >>> 32 = k.toUInt64 := by
+  unfold ORMAP_LOW at hk
+  bv_decide (config := { timeout := 120 })
+
+theorem map_mid_last (k : UInt32) (x : UInt64) (hk : k.toUInt64 = ORMAP_LOW)
+    (h1 : k.toUInt64 <<< 32 ≤ x) : x >>> 32 = k.toUInt64 := by
+  unfold ORMAP_LOW at hk
+  bv_decide (config := { timeout := 120 })
+
+theorem map_above (k : UInt32) (x : UInt64) (hk : k.toUInt64 ≠ ORMAP_LOW)
+    (h : (k.toUInt64 + 1) <<< 32 ≤ x) : k.toUInt64 < x >>> 32 := by
+  unfold ORMAP_LOW at hk
+  bv_decide (config := { timeout := 120 })
+
+theorem map_order (k : UInt32) (x : UInt64) (hk : k.toUInt64 ≠ ORMAP_LOW)
+    (h1 : x < k.toUInt64 <<< 32) (h2 : (k.toUInt64 + 1) <<< 32 ≤ x) : False := by
+  unfold ORMAP_LOW at hk
+  bv_decide (config := { timeout := 120 })
+
+theorem map_lt_key (k v : UInt32) (x : UInt64) (h : x >>> 32 < k.toUInt64) : x < ormapKey k v := by
+  unfold ormapKey
+  bv_decide (config := { timeout := 120 })
+
+theorem map_key_lt (k v : UInt32) (x : UInt64) (h : k.toUInt64 < x >>> 32) : ormapKey k v < x := by
+  unfold ormapKey
+  bv_decide (config := { timeout := 120 })
+
+/-- The packing of the map is injective. -/
+theorem ormapKey_inj (a k av v : UInt32) (h : ormapKey a av = ormapKey k v) : a = k ∧ av = v := by
+  unfold ormapKey at h
+  constructor <;> bv_decide (config := { timeout := 120 })
+
+/-- The map key of a packed key. -/
+theorem ormapKey_shift (a k av : UInt32) : ormapKey a av >>> 32 = k.toUInt64 ↔ a = k := by
+  unfold ormapKey
+  constructor <;> intro h <;> bv_decide (config := { timeout := 120 })
+
+/-- Every word is a packed key. -/
+theorem ormapKey_surj (x : UInt64) : ormapKey (x >>> 32).toUInt32 x.toUInt32 = x := by
+  unfold ormapKey
+  bv_decide (config := { timeout := 120 })
+
+/-- The map a store of packed keys denotes: the model's store over
+`(map key, embedded value)`. -/
+def mapStore (s : DotStore UInt64) : DotStore (UInt32 × UInt32) :=
+  DotStore.unpack (fun p => ormapKey p.1 p.2) (fun _ => True) s
+
+/-- `mapStore` loses no entry. -/
+theorem mapStore_entries (s : DotStore UInt64) (x : UInt64) (d : Dot) :
+    (mapStore s).entries (((x >>> 32).toUInt32, x.toUInt32), d) ↔ s.entries (x, d) := by
+  show (True ∧ s.entries (ormapKey (x >>> 32).toUInt32 x.toUInt32, d)) ↔ _
+  rw [ormapKey_surj x]
+  exact ⟨fun h => h.2, fun h => ⟨trivial, h⟩⟩
+
+theorem mapStore_ctx (s : DotStore UInt64) (d : Dot) : (mapStore s).ctx d ↔ s.ctx d := Iff.rfl
+
+/-- An `assign` that drops the range of `k` is the model's `put`. -/
+theorem mapStore_assign (s : DotStore UInt64) (k v : UInt32) (dot : Dot) :
+    mapStore (DotStore.assign s (fun key => key >>> 32 = k.toUInt64) (ormapKey k v) dot) =
+      OrMap.put (mapStore s) k v dot := by
+  have h := DotStore.unpack_assign (fun p : UInt32 × UInt32 => ormapKey p.1 p.2) (fun _ => True) s
+    (fun key => key >>> 32 = k.toUInt64) (OrMap.keyOf k) (k, v) dot trivial
+    (fun a _ h => by
+      obtain ⟨h1, h2⟩ := ormapKey_inj a.1 k a.2 v h
+      exact Prod.ext h1 h2)
+    (fun a _ => by
+      show ormapKey a.1 a.2 >>> 32 = k.toUInt64 ↔ a.1 = k
+      exact ormapKey_shift a.1 k a.2)
+  exact h
+
+/-- A `clear` of the range of `k` is the model's `remove`. -/
+theorem mapStore_clear (s : DotStore UInt64) (k : UInt32) :
+    mapStore (DotStore.clear s (fun key => key >>> 32 = k.toUInt64)) =
+      OrMap.remove (mapStore s) k := by
+  have h := DotStore.unpack_clear (fun p : UInt32 × UInt32 => ormapKey p.1 p.2) (fun _ => True) s
+    (fun key => key >>> 32 = k.toUInt64) (OrMap.keyOf k)
+    (fun a _ => by
+      show ormapKey a.1 a.2 >>> 32 = k.toUInt64 ↔ a.1 = k
+      exact ormapKey_shift a.1 k a.2)
+  exact h
+
+/-! ## `ormap_span` -/
+
+/-- `[lo, hi)` is the range of the live entries of map key `k`: the keys
+below it have a smaller high half, the keys from `hi` on a greater one. -/
+def MapRange (entries : Array Dotted) (count : UInt32) (k : UInt32) (lo hi : UInt32) : Prop :=
+  lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+    (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key >>> 32 < k.toUInt64) ∧
+    (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+      e.key >>> 32 = k.toUInt64) ∧
+    (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → k.toUInt64 < e.key >>> 32)
+
+/-- **`ormap_span` returns the range of a map key.** On a sorted live
+prefix, the two lower-bound searches (one, and `count`, for the greatest
+map key) return the range of the entries whose high 32 bits are `k`, and
+write nothing. -/
+theorem ormap_span_spec (entries : Array Dotted) (count : UInt32) (k : UInt32)
+    (hcount : count.toNat ≤ entries.size) (hs : EntriesSorted (entries.toList.take count.toNat))
+    (fuel : Nat) (hf : count.toNat < fuel) :
+    ∃ lo hi, ormap_span entries count k fuel = some (⟨lo, hi⟩, entries) ∧
+      MapRange entries count k lo hi := by
+  have hmono := sorted_keys entries count.toNat hcount hs
+  obtain ⟨lo, hlow, hlo, l1, l2⟩ := lower_spec entries count (k.toUInt64 <<< 32) hmono fuel hf
+  have hbelow : ∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat →
+      e.key >>> 32 < k.toUInt64 := by
+    intro e he'
+    rw [List.take_take, Nat.min_eq_left hlo] at he'
+    obtain ⟨p, hp, rfl⟩ := (mem_take_iff entries default lo.toNat (by omega) e).mp he'
+    exact map_below k _ (l1 p hp)
+  by_cases hk : k.toUInt64 = ORMAP_LOW
+  · have hb : (k.toUInt64 != ORMAP_LOW) = false := by
+      rw [Bool.eq_false_iff]; exact fun h => (bne_iff_ne.mp h) hk
+    refine ⟨lo, count, ?_, hlo, Nat.le_refl _, hbelow, ?_, ?_⟩
+    · unfold ormap_span
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, Option.pure_def, Option.bind_eq_bind,
+        Option.bind_some, ormap_key_eq, ormapKey_zero, hlow]
+    · intro e he'
+      rw [← removed_eq _ _ _ count.toNat (Nat.le_refl _)] at he'
+      obtain ⟨p, hp1, hp2, rfl⟩ :=
+        (mem_slice_iff entries default lo.toNat count.toNat hcount e).mp he'
+      exact map_mid_last k _ hk (l2 p hp1 hp2)
+    · intro e he'
+      rw [take_drop_self] at he'
+      cases he'
+  · have hb : (k.toUInt64 != ORMAP_LOW) = true := bne_iff_ne.mpr hk
+    obtain ⟨hi, hlow2, hhi, u1, u2⟩ :=
+      lower_spec entries count ((k.toUInt64 + 1) <<< 32) hmono fuel hf
+    have hle : lo.toNat ≤ hi.toNat := by
+      by_cases h : lo.toNat ≤ hi.toNat
+      · exact h
+      · exact (map_order k _ hk (l1 hi.toNat (by omega)) (u2 hi.toNat (Nat.le_refl _) (by omega))).elim
+    refine ⟨lo, hi, ?_, hle, hhi, hbelow, ?_, ?_⟩
+    · unfold ormap_span
+      simp only [hb, ↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+        ormap_key_eq, ormapKey_zero, hlow, hlow2]
+    · intro e he'
+      rw [← removed_eq _ _ _ count.toNat hhi] at he'
+      obtain ⟨p, hp1, hp2, rfl⟩ :=
+        (mem_slice_iff entries default lo.toNat hi.toNat (by omega) e).mp he'
+      exact map_mid k _ hk (l2 p hp1 (by omega)) (u1 p hp2)
+    · intro e he'
+      rw [List.drop_take] at he'
+      obtain ⟨p, hp1, hp2, rfl⟩ :=
+        (mem_slice_iff entries default hi.toNat count.toNat hcount e).mp he'
+      exact map_above k _ hk (u2 p hp1 hp2)
+
+/-! ## `ormap_put_event` and its wrappers -/
+
+theorem ormap_put_event_of_span (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k value : UInt32) (dead : Array Dotted) (record : Bool) (lo hi : UInt32) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (hspan : ormap_span entries count k fuel = some (⟨lo, hi⟩, entries)) :
+    ormap_put_event entries count vv actor k value dead record fuel =
+      dots_assign entries count vv actor (ormapKey k value) lo hi dead record fuel := by
+  unfold ormap_put_event
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hspan, ormap_key_eq, Option.bind_some, Option.pure_def]
+  cases dots_assign entries count vv actor (ormapKey k value) lo hi dead record fuel <;> rfl
+
+/-- **`ormap_put_event` is one `dots_assign`.** On a sorted live prefix,
+`ormap_span` returns the range of `k` without writing, and the result is
+that of `dots_assign` at that range under the packed key — whatever
+`dots_assign` returns. -/
+theorem ormap_put_event_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k value : UInt32) (dead : Array Dotted) (record : Bool)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (hs : EntriesSorted (entries.toList.take count.toNat)) (fuel : Nat) (hf : count.toNat < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      ormap_put_event entries count vv actor k value dead record fuel =
+        dots_assign entries count vv actor (ormapKey k value) lo hi dead record fuel := by
+  obtain ⟨lo, hi, hspan, hr⟩ := ormap_span_spec entries count k hcount hs fuel hf
+  exact ⟨lo, hi, hr,
+    ormap_put_event_of_span entries count vv actor k value dead record lo hi fuel he hcount hspan⟩
+
+/-- **`ormap_put_event` refines the model.** On a state `dots_valid`
+accepts, an actor of the vector with a sequence number left and a cloud
+without a dot of `actor`: with room the call is `Ok`, the state after is
+`assignState` at the range of `k`, satisfies `DotsChecked`, and denotes
+the model's `put` under the actor's next dot, which was not in the
+context. -/
+theorem ormap_put_event_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor k value : UInt32) (dead : Array Dotted) (record : Bool)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ AssignFull entries dead count lo hi record →
+        ∃ out out_dead,
+          ormap_put_event entries count vv actor k value dead record fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨ormapKey k value, nextDot vv actor⟩, true,
+                if record then hi - lo else 0⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          out.size = entries.size ∧ out_dead.size = dead.size ∧
+          liveOf out (count + 1 - (hi - lo))
+              (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+            assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value) ∧
+          DotsChecked
+            (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value)) ∧
+          mapStore (dotsOf
+              (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value))) =
+            OrMap.put (mapStore (dotsOf (liveOf entries count vv cl))) k value
+              (dotOf (nextDot vv actor)) ∧
+          ¬ (dotsOf (liveOf entries count vv cl)).ctx (dotOf (nextDot vv actor))) := by
+  obtain ⟨lo, hi, hr, heq⟩ := ormap_put_event_eq entries count vv actor k value dead record he
+    hcount c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq', hosz, hdsz, hlive, hchk, hmodel, hfresh⟩ :=
+    dots_assign_refines entries count vv cl actor (ormapKey k value) lo hi dead record
+      (fun key => key >>> 32 = k.toUInt64) he hd h1 h2 hcount c ha hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (map_lt_key k value e.key (r1 e h)))))
+      (fun e h => (dottedLess_iff _ _).mpr
+        (Or.inl (UInt64.lt_iff_toNat_lt.mp (map_key_lt k value e.key (r3 e h)))))
+      (fun e h hk => by have := r1 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) r2
+      (fun e h hk => by have := r3 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this)
+      hcloud fuel hf
+  refine ⟨out, out_dead, heq.trans heq', hosz, hdsz, hlive, hchk, ?_, hfresh⟩
+  rw [hmodel]
+  exact mapStore_assign _ k value _
+
+theorem ormap_put_delta_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k value : UInt32) (dead : Array Dotted) (fuel : Nat) :
+    ormap_put_delta entries count vv actor k value dead fuel =
+      ormap_put_event entries count vv actor k value dead true fuel := by
+  unfold ormap_put_delta
+  simp only [Option.bind_eq_bind, Option.pure_def]
+  cases ormap_put_event entries count vv actor k value dead true fuel <;> rfl
+
+theorem ormap_put_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k value : UInt32) (fuel : Nat) :
+    ormap_put entries count vv actor k value fuel =
+      (ormap_put_event entries count vv actor k value (Array.replicate 1 default) false
+        fuel).map (fun r => (deltaCount r.1, r.2.1, r.2.2.1)) := by
+  unfold ormap_put
+  simp only [Option.bind_eq_bind, Option.pure_def, delta_count]
+  cases ormap_put_event entries count vv actor k value (Array.replicate 1 default) false fuel with
+  | none => rfl
+  | some r => obtain ⟨r1, e, v, s⟩ := r; cases r1 <;> rfl
+
+/-- **`ormap_put_delta` is the model's `put`.** -/
+theorem ormap_put_delta_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor k value : UInt32) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          ormap_put_delta entries count vv actor k value dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨ormapKey k value, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          liveOf out (count + 1 - (hi - lo))
+              (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+            assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value) ∧
+          DotsChecked
+            (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value)) ∧
+          mapStore (dotsOf
+              (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value))) =
+            OrMap.put (mapStore (dotsOf (liveOf entries count vv cl))) k value
+              (dotOf (nextDot vv actor))) := by
+  obtain ⟨lo, hi, hr, hok⟩ := ormap_put_event_refines entries count vv cl actor k value dead true
+    he hd hcount c ha hv hcloud fuel hf
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ := hok hroom
+  refine ⟨out, out_dead, ?_, hlive, hchk, hmodel⟩
+  rw [ormap_put_delta_eq]
+  exact heq
+
+/-- **`ormap_put`**, the form without a delta: the same state, and the new
+count as the result. -/
+theorem ormap_put_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor k value : UInt32)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ AssignFull entries (Array.replicate 1 default) count lo hi false →
+        ∃ out,
+          ormap_put entries count vv actor k value fuel =
+            some (.Ok (count + 1 - (hi - lo)), out,
+              vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) ∧
+          liveOf out (count + 1 - (hi - lo))
+              (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+            assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value) ∧
+          DotsChecked
+            (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value)) ∧
+          mapStore (dotsOf
+              (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor (ormapKey k value))) =
+            OrMap.put (mapStore (dotsOf (liveOf entries count vv cl))) k value
+              (dotOf (nextDot vv actor))) := by
+  obtain ⟨lo, hi, hr, hok⟩ := ormap_put_event_refines entries count vv cl actor k value
+    (Array.replicate 1 default) false he (by simp) hcount c ha hv hcloud fuel hf
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ := hok hroom
+  refine ⟨out, ?_, hlive, hchk, hmodel⟩
+  rw [ormap_put_eq, heq]
+  rfl
+
+/-! ## `ormap_remove_delta` and `ormap_remove` -/
+
+theorem ormap_remove_delta_of_span (entries : Array Dotted) (count : UInt32) (k : UInt32)
+    (dead : Array Dotted) (lo hi : UInt32) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (hspan : ormap_span entries count k fuel = some (⟨lo, hi⟩, entries)) :
+    ormap_remove_delta entries count k dead fuel =
+      dots_clear entries count lo hi dead true fuel := by
+  unfold ormap_remove_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hspan, Option.bind_some, Option.pure_def]
+  cases dots_clear entries count lo hi dead true fuel <;> rfl
+
+theorem ormap_remove_of_span (entries : Array Dotted) (count : UInt32) (k : UInt32)
+    (lo hi : UInt32) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (hspan : ormap_span entries count k fuel = some (⟨lo, hi⟩, entries)) :
+    ormap_remove entries count k fuel =
+      (dots_clear entries count lo hi (Array.replicate 1 default) false fuel).map
+        (fun r => (deltaCount r.1, r.2.1)) := by
+  unfold ormap_remove
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hspan, Option.bind_some, Option.pure_def, delta_count]
+  cases dots_clear entries count lo hi (Array.replicate 1 default) false fuel with
+  | none => rfl
+  | some r => obtain ⟨r1, e, s⟩ := r; cases r1 <;> rfl
+
+/-- **`ormap_remove_delta` is one `dots_clear`**, at the range of `k`, for
+every outcome. -/
+theorem ormap_remove_delta_eq (entries : Array Dotted) (count : UInt32) (k : UInt32)
+    (dead : Array Dotted) (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (hs : EntriesSorted (entries.toList.take count.toNat)) (fuel : Nat) (hf : count.toNat < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      ormap_remove_delta entries count k dead fuel =
+        dots_clear entries count lo hi dead true fuel := by
+  obtain ⟨lo, hi, hspan, hr⟩ := ormap_span_spec entries count k hcount hs fuel hf
+  exact ⟨lo, hi, hr, ormap_remove_delta_of_span entries count k dead lo hi fuel he hcount hspan⟩
+
+/-- **`ormap_remove_delta` is the model's `remove`.** With room in `dead`
+for the entries of `k`: `Ok`, and the state after denotes `OrMap.remove`. -/
+theorem ormap_remove_delta_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (k : UInt32) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl)) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, MapRange entries count k lo hi ∧
+      (¬ dead.size < hi.toNat - lo.toNat →
+        ∃ out out_dead,
+          ormap_remove_delta entries count k dead fuel =
+            some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, hi - lo⟩, out, out_dead) ∧
+          liveOf out (count - (hi - lo)) vv cl =
+            clearState (liveOf entries count vv cl) lo.toNat hi.toNat ∧
+          DotsChecked (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) ∧
+          mapStore (dotsOf (clearState (liveOf entries count vv cl) lo.toNat hi.toNat)) =
+            OrMap.remove (mapStore (dotsOf (liveOf entries count vv cl))) k) := by
+  obtain ⟨lo, hi, hspan, hr⟩ :=
+    ormap_span_spec entries count k hcount c.1.entries_sorted fuel (by omega)
+  refine ⟨lo, hi, hr, fun hroom => ?_⟩
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel⟩ :=
+    dots_clear_refines entries count vv cl lo hi dead true (fun key => key >>> 32 = k.toUInt64) he
+      hd h1 h2 hcount c (fun h => hroom h.2)
+      (fun e h hk => by have := r1 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) r2
+      (fun e h hk => by have := r3 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) fuel hf
+  refine ⟨out, out_dead, ?_, hlive, hchk, ?_⟩
+  · rw [ormap_remove_delta_of_span entries count k dead lo hi fuel he hcount hspan]
+    exact heq
+  · rw [hmodel]
+    exact mapStore_clear _ k
+
+/-- **`ormap_remove`**, the form without a delta: it always succeeds on a
+state `dots_valid` accepts. -/
+theorem ormap_remove_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (k : UInt32)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl)) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi out, MapRange entries count k lo hi ∧
+      ormap_remove entries count k fuel = some (.Ok (count - (hi - lo)), out) ∧
+      liveOf out (count - (hi - lo)) vv cl =
+        clearState (liveOf entries count vv cl) lo.toNat hi.toNat ∧
+      DotsChecked (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) ∧
+      mapStore (dotsOf (clearState (liveOf entries count vv cl) lo.toNat hi.toNat)) =
+        OrMap.remove (mapStore (dotsOf (liveOf entries count vv cl))) k := by
+  obtain ⟨lo, hi, hspan, hr⟩ :=
+    ormap_span_spec entries count k hcount c.1.entries_sorted fuel (by omega)
+  have hr' := hr
+  obtain ⟨h1, h2, r1, r2, r3⟩ := hr
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel⟩ :=
+    dots_clear_refines entries count vv cl lo hi (Array.replicate 1 default) false
+      (fun key => key >>> 32 = k.toUInt64) he (by simp) h1 h2 hcount c
+      (fun h => Bool.noConfusion h.1)
+      (fun e h hk => by have := r1 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) r2
+      (fun e h hk => by have := r3 e h; rw [hk] at this; exact UInt64.lt_irrefl _ this) fuel hf
+  refine ⟨lo, hi, out, hr', ?_, hlive, hchk, ?_⟩
+  · rw [ormap_remove_of_span entries count k lo hi fuel he hcount hspan, heq]
+    rfl
+  · rw [hmodel]
+    exact mapStore_clear _ k
 
 end WrapperRefinement
 

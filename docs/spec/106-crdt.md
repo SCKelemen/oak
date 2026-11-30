@@ -803,8 +803,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    key's range for the actor's entry and then calls `dots_assign` once,
    or `dots_clear` and then `dots_assign` on the intermediate state, and
    assembles the delta itself. Corollaries are proved for the register,
-   the add-wins set, the flags, the set-valued map and the remove-wins
-   set. `key_range`: on a
+   the add-wins set, the flags, the set-valued map, the remove-wins
+   set and the map of registers. `key_range`: on a
    sorted store `dots_lower` and `dots_upper` return the range `[lo, hi)`
    of the entries of a key, with smaller keys below it and greater keys
    from `hi` on, and write nothing. `awset_add_delta_refines` and
@@ -842,9 +842,25 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    satisfies `DotsChecked`, and `rwStore` of it is `rwAdd` or `rwRemove`
    of `rwStore` of the state before, under the actor's next dot.
    `rwset_event` does not check its `polarity` argument; the theorems
-   are about 0 and 1, the only values its callers pass. No corollary is
-   stated for `ormap_put` and `ormap_remove`: their ranges come from the
-   key packing (`k << 32`), which is not proved. The
+   are about 0 and 1, the only values its callers pass.
+   **The map of registers' wrappers refine the model**, in the same
+   file. The model's keys are pairs `(map key, value)` and the code's
+   are words `k << 32 | value` (`ormapKey`); `mapStore` reads a store of
+   words as a store of pairs and loses no entry (`mapStore_entries`,
+   `ormapKey_inj`). `ormap_span_spec`: on a sorted store `ormap_span`
+   returns, without writing, the range `[lo, hi)` of the entries whose
+   high 32 bits are `k` (`MapRange`), by two `dots_lower` calls, or by
+   one and `count` for `k = 2^32 - 1`, where `(k + 1) << 32` would
+   wrap. `ormap_put_event_eq` and `ormap_remove_delta_eq`:
+   `ormap_put_event` returns what `dots_assign` returns at that range
+   under the packed key, and `ormap_remove_delta` what `dots_clear`
+   returns, whatever the outcome. `ormap_put_event_refines`,
+   `ormap_put_delta_refines`, `ormap_put_refines`: under the hypotheses
+   of `awset_add_delta_refines` the call returns `Ok`, the state after
+   satisfies `DotsChecked`, and `mapStore` of it is `OrMap.put` of
+   `mapStore` of the state before, under the actor's next dot.
+   `ormap_remove_delta_refines` (when `dead` holds the range) and
+   `ormap_remove_refines` (always): `Ok` and `OrMap.remove`. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -900,17 +916,14 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: that `ormap_put_event`, `ormap_remove_delta`
-and `ormap_remove` pass `dots_assign` and `dots_clear` a range and a key
-that meet the hypotheses of `dots_assign_refines` and
-`dots_clear_refines` (their key packing and `ormap_span`), and anything
+Not proved: anything
 about `ormap_counter_event` over the extraction; the delta-mutator law
 stated for the wrappers (it is proved for `dots_assign` and `dots_clear`,
 which the direct wrappers call with the range their searches return);
 that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
-remove-wins set's `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
+remove-wins set's `rwset_contains` against its model (tested, not proved); the map's `ormap_range` and `ormap_contains`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two

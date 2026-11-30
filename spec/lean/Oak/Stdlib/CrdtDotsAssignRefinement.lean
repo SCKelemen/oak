@@ -93,13 +93,13 @@ every input, by induction over the fuel of each extracted loop.
   `ewflag_disable_eq`, `dwflag_enable_eq`: `mvreg_write` and
   `awset_remove` at key 0) and the set-valued map
   (`ormap_set_add_delta_eq` and the three others: the `awset` functions
-  at the packed key `ormapKey`). Also direct, with no corollary stated
-  here because they need the key packing: `rwset_event` and its four
-  wrappers, `ormap_put_event` and its two, `ormap_remove_delta`,
-  `ormap_remove`. Not direct: `ormap_counter_event` and its two wrappers.
+  at the packed key `ormapKey`). Also direct, and needing the key
+  packing: `rwset_event` and its four wrappers, `ormap_put_event` and its
+  two, `ormap_remove_delta`, `ormap_remove`; their corollaries are in
+  `CrdtWrapperRefinement.lean`. Not direct: `ormap_counter_event` and its
+  two wrappers.
 
-Not here: the remove-wins set's and the map's wrappers against the model,
-and `ormap_counter_inc`.
+Not here: `ormap_counter_inc`.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsAssignRefinement
@@ -2859,7 +2859,7 @@ key 0; `ormap_set_add_delta`, `ormap_set_add`, `ormap_set_remove_delta`,
 `ormap_remove` (`ormap_span`). Corollaries are stated here for the
 register, the add-wins set, the flags and the set-valued map; those of the
 remove-wins set and of `ormap_put` and `ormap_remove` need the key packing
-and are not stated.
+and are in `CrdtWrapperRefinement.lean`.
 
 Not a direct composition: `ormap_counter_event` (and its two wrappers),
 which searches the key's range for the actor's entry and then calls either

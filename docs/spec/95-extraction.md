@@ -1151,9 +1151,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   that loses no entry: `rwStore_entries`), is `rwAdd` or `rwRemove` of
   `CrdtRemoveWinsLaws.lean`. The packing facts (`rwKey_inj`,
   `rwKey_shift`, `rwKey_surj` and the order facts) are `bv_decide`
-  facts.
-  Not over the extraction: `ormap_put`, `ormap_remove` and
-  `ormap_counter_inc`, and the bounded
+  facts. The map of registers, in the same file: `ormap_span_spec` —
+  on a sorted store `ormap_span` returns the range of the entries whose
+  high 32 bits are `k` (`MapRange`; two `dots_lower` calls, or one and
+  `count` for `k = 2^32 - 1`) and writes nothing; `ormap_put_event_eq`
+  and `ormap_remove_delta_eq` — `ormap_put_event` is one `dots_assign`
+  and `ormap_remove_delta` one `dots_clear` at that range, for every
+  outcome; `ormap_put_event_refines`, `ormap_put_delta_refines`,
+  `ormap_put_refines`, `ormap_remove_delta_refines`,
+  `ormap_remove_refines` — on a state `dots_valid` accepts, the state
+  after satisfies `DotsChecked` and, read through the packing
+  `k << 32 | value` (`mapStore`, which loses no entry:
+  `mapStore_entries`), is `OrMap.put` or `OrMap.remove` of
+  `CrdtMapLaws.lean`.
+  Not over the extraction: `ormap_counter_inc`, and the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
