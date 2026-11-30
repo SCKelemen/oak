@@ -1152,11 +1152,16 @@ their elements. `oak prove` (`125-verification.md` §3) states each law as a
 theorem named `law_<function>_<law>` — `law_merge_associative`,
 `law_merge_identity_left`, `law_merge_identity_right`,
 `law_merge_idempotent` — over the operand type, for operators and plain
-functions alike, and runs the discharge
-ladder: when the operand is a record of `u8`, `u16`, `Bool`, or a
-refinement of those small enough for `--cases`, the law is decided
-exhaustively or refuted with the counterexample operands; a larger operand
-leaves the theorem open for Lean. The REPL's `:lean` states the same
+functions alike, wherever `==` on the operand type is the equality the law
+means: a fixed-width integer or `Bool`, or a declared record of those. It
+runs the discharge ladder on each: an operand small enough for `--cases`
+is decided exhaustively, a larger one at the bit level, a false law is
+refuted with the counterexample operands (`minus` over `u32` declared
+associative: `counterexample a=0, b=1, c=1`), and one the ladder does not
+settle stays open for Lean. A float operand's laws, and a record's with a
+float or view field, are not stated: IEEE `==` is no equality of values (a
+NaN equals nothing), and a float law is the permission to regroup that the
+paragraphs above describe; the REPL's `:lean` states them. The REPL's `:lean` states the same
 theorems over the extracted definition (`95-extraction.md`), each with the
 shape its law fixes (`identity` binds the element through the fuel monad
 before the application), so the claim can be proved rather than repeated.

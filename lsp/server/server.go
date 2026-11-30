@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
@@ -71,7 +72,9 @@ type Server struct {
 	models map[string]*analysis
 	// checked is each package directory's last model that compiled:
 	// completion reads it while the document is mid-edit and does not.
-	checked map[string]*compiler.SemanticModel
+	checked        map[string]*compiler.SemanticModel
+	prover         *proverState
+	proofCacheHits atomic.Int64
 }
 
 // analysis is the last compilation of a package directory.
@@ -204,6 +207,8 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 				"definitionProvider":     true,
 				"documentSymbolProvider": true,
 				"completionProvider":     map[string]interface{}{"triggerCharacters": []string{"."}},
+				"codeLensProvider":       map[string]interface{}{"resolveProvider": false},
+				"executeCommandProvider": map[string]interface{}{"commands": []string{cmdProveFile, cmdProveTheorem}},
 				"semanticTokensProvider": map[string]interface{}{
 					"legend": map[string]interface{}{"tokenTypes": semanticTokenTypes, "tokenModifiers": []string{}},
 					"full":   true,
@@ -243,7 +248,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.analyze(filepath.Dir(path))
+			s.onDidSave(path)
 		}
 	case "textDocument/didClose":
 		var p struct {
@@ -289,6 +294,27 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, map[string]interface{}{"data": s.semanticTokens(path)})
+		}
+	case "textDocument/codeLens":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+		}
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.codeLenses(path))
+		}
+	case "workspace/executeCommand":
+		var p struct {
+			Command   string            `json:"command"`
+			Arguments []json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			s.replyError(id, -32602, "invalid params: "+err.Error())
+		} else if result, rpcErr := s.executeCommand(p.Command, p.Arguments); rpcErr != nil {
+			s.replyError(id, rpcErr.code, rpcErr.message)
+		} else {
+			s.reply(id, result)
 		}
 	default:
 		if id != nil {
