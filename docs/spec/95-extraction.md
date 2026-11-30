@@ -1349,6 +1349,14 @@ most; the kernel-decided facts use no axioms.
   on every permutation of up to five elements under every assignment of
   three keys (`Decided.list_sort_is_stable_sort` and its neighbors), not
   proved universally.
+- `Oak/Stdlib/IntrusiveListLoops.lean`: the list loops, over the same
+  abstraction. `list_size_spec`: on a ring structure, for the list with
+  sentinel `s` denoting `xs` and fuel above its length, `list_size`
+  returns the length of `xs` and leaves the hook array unchanged
+  (`size_loop` walks the chain; `length_le_of_bounded` shows the step
+  bound, the size of the hook array, is never reached). Not proved:
+  `list_validate`, `list_reverse`, `list_splice_range`, `list_merge`,
+  `list_sort`, `list_is_sorted`.
 - `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
   the red-black invariant) proving `rb_height_bound` (height at most
   `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;

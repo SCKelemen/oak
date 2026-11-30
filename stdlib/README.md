@@ -1566,8 +1566,10 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode); the list loops and the heap are decided on the extraction for
-every order of up to five elements (not proved for every input);
+safe mode), and so is `list_size` (it returns the length of the sequence,
+`IntrusiveListLoops.lean`); the other list loops and the heap are decided
+on the extraction for every order of up to five elements (not proved for
+every input);
 everything is tested against independent models with `validate` after
 every operation.
 
