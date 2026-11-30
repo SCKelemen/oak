@@ -385,8 +385,8 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 		return undecided("the body has a data-dependent loop")
 	}
 	if len(lowering.reach) > 0 || len(lowering.unwound) > 0 {
-		if refusal := lowering.dischargeObligations(assume); refusal != nil {
-			return nil, refusal, len(lowering.unwound) > 0
+		if refusal, refuted := lowering.dischargeObligations(assume); refusal != nil {
+			return nil, refusal, refuted && len(lowering.unwound) > 0
 		}
 	}
 	// Unsigned division is an uninterpreted function of its operands, so
@@ -445,19 +445,26 @@ func (lo *oakLowering) theoremOver(claim *term, traps []*term) *loweredTheorem {
 //     unrolled to (lo.unwound, unwindLoop), so the unrolled loop is the
 //     loop.
 //
-// nil means both hold; otherwise the theorem is open at the bit level, and
-// lowerTheorem unrolls the loops further while it can.
-func (lo *oakLowering) dischargeObligations(assume *term) *Decision {
+// nil means both hold; otherwise the theorem is open at the bit level.
+// refuted reports an input at which an obligation holds, a loop still
+// running among them: lowerTheorem then unrolls the loops further while it
+// can. A check that exceeded the node budget is not unrolled further, since
+// more iterations only make it larger.
+func (lo *oakLowering) dischargeObligations(assume *term) (refusal *Decision, refuted bool) {
 	obligations := disjoinTraps(append(append([]*term{}, lo.reach...), lo.unwound...))
 	assume = binaryTerm("and", assume, unsignedDivisionFacts([]*term{obligations}))
 	claim, _ := assembleTheoremRoots(assume, notTerm(obligations), nil)
 	decision := decideLowered(lo.theoremOver(claim, nil))
 	if decision.Kind == DecisionProven {
-		return nil
+		return nil, false
 	}
+	refuted = decision.Kind == DecisionRefuted
 	var kinds []string
-	if len(lo.unwound) > 0 {
+	switch {
+	case len(lo.unwound) > 0 && refuted:
 		kinds = append(kinds, fmt.Sprintf("a loop may run more than %d iterations", lo.unwinding))
+	case len(lo.unwound) > 0:
+		kinds = append(kinds, fmt.Sprintf("the decider could not show that every loop exits within %d iterations", lo.unwinding))
 	}
 	if len(lo.reach) > 0 {
 		kinds = append(kinds, "a quantifier body may trap before or after its deciding assignment")
@@ -470,7 +477,7 @@ func (lo *oakLowering) dischargeObligations(assume *term) *Decision {
 	default:
 		message += " (" + decision.Message + ")"
 	}
-	return &Decision{Kind: DecisionUndecided, Message: message}
+	return &Decision{Kind: DecisionUndecided, Message: message}, refuted
 }
 
 // unsignedDivisionFacts conjoins, for every unsigned division in the
