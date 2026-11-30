@@ -299,6 +299,13 @@ type SemanticModel struct {
 	// Optimizations records passed, missed, and analyzed candidates with their
 	// checked basis. It is output-only: no remark can authorize a transform.
 	Optimizations OptimizationReport
+	// TailGroups are the tail cycles of two or more functions that the
+	// discipline analysis accepted without a record, because the C backend
+	// merges each into one engine (discipline.Result.TrampolineGroups). The
+	// backend is given these and merges exactly these, so the analysis that
+	// decides what is recorded also decides what is lowered
+	// (docs/spec/85-discipline.md section 2).
+	TailGroups [][]string
 }
 
 // LoweredProgram is the executable-oriented AST plus its semantic model.
@@ -838,7 +845,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 
 		ice.Enter(ice.Analyze)
-		disciplineDiagnostics := discipline.AnalyzeProgramWithTypes(tree.Root, tc).Diagnostics()
+		analysis := discipline.AnalyzeProgramWithTypes(tree.Root, tc)
+		model.TailGroups = analysis.TrampolineGroups
+		disciplineDiagnostics := analysis.Diagnostics()
 		model.Diagnostics = append(model.Diagnostics, disciplineDiagnostics...)
 		if err := comp.gate("discipline", disciplineDiagnostics, tree.Modules); err != nil {
 			return nil, err
@@ -1002,6 +1011,7 @@ func (comp Compilation) EmitC() Stage[string] {
 		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(comp.options.NativeAsm)
+		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)
@@ -1066,6 +1076,7 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(true)
+		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)

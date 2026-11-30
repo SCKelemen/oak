@@ -81,11 +81,13 @@ func installPackage(stdout, stderr io.Writer, o installOptions, dir string) int 
 		return 1
 	}
 	output := filepath.Join(bin, name)
-	comp := compiler.New().WithPackageDir(dir).WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
+	notes := newBuildReports(stderr)
+	comp := compiler.New().WithPackageDir(dir).WithProfile(o.profile).WithDiagnosticSink(notes.sink)
 	if err := compileBinaryTo(stdout, stderr, comp, output, defaultAsmMode(tgt), tgt, o.cpu); err != nil {
 		fmt.Fprintf(stderr, "oak install: %v\n", err)
 		return 1
 	}
+	notes.flush()
 	fmt.Fprintf(stdout, "installed %s\n", output)
 	return 0
 }
