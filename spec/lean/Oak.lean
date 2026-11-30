@@ -196,6 +196,10 @@ import Oak.Stdlib.CrdtSeqPlaceRefinement
 import Oak.Stdlib.CrdtSeqInsertRefinement
 import Oak.Stdlib.CrdtSeqApplyRefinement
 import Oak.Stdlib.CrdtSeqLocalRefinement
+import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqLinkRefinement
+import Oak.Stdlib.CrdtSeqWalkRefinement
+import Oak.Stdlib.CrdtSeqIndexRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement

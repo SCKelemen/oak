@@ -98,14 +98,15 @@ version vector and the derived index.
   That `seq_merge` keeps `SeqValid` needs the hypothesis that records of
   one id agree in everything but the deleted bit.
 
-**Not proved here:** that `seq_index` establishes `IndexReads` or
-`Indexed`; that the `once` clause of `Indexed` follows from the others on
-a valid state; `seq_merge` beyond `seq_merge_failure_frame`
+**Not proved here:** `seq_merge` beyond `seq_merge_failure_frame`
 (`CrdtLaws.lean`); any property of the order itself (the strong list
 specification, non-interleaving). The inserts are in
 `CrdtSeqTreeRefinement.lean`, `CrdtSeqPlaceRefinement.lean`,
 `CrdtSeqInsertRefinement.lean`, `CrdtSeqApplyRefinement.lean` and
-`CrdtSeqLocalRefinement.lean`.
+`CrdtSeqLocalRefinement.lean`. That `seq_index` establishes `IndexReads`
+and `Indexed` is `CrdtSeqIndexRefinement.lean`; that the `once` clause of
+`Indexed` follows from the others on a valid state is
+`CrdtSeqShapeRefinement.lean`.
 -/
 
 set_option autoImplicit false
@@ -555,8 +556,8 @@ def slotAt (w : UInt32) : Nat := (w &&& SEQ_SLOT).toNat
 nodes and records their count; order slot `q` names the `q`-th node of the
 document order, with the deleted bit of that node; the nodes are a tree
 under the root (the order holds each of them); and word 1 is the visible
-length. `seq_index` is meant to establish this and the mutators to keep it;
-neither is proved here. -/
+length. `seq_index` establishes it (`seq_index_spec`,
+`CrdtSeqIndexRefinement.lean`) and the mutators keep it. -/
 structure IndexReads (nodes : Array SeqNode) (index : Array UInt32) : Prop where
   head : 2 ≤ index.size
   fits : nodes.size ≤ cap index

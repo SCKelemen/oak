@@ -1220,11 +1220,22 @@ the compiler compiles, up to the extractor and the compiler being correct:
   invariants; `seq_insert_delta` — the returned node replayed by
   `seq_apply_insert` at a replica with the same live nodes gives the
   same live nodes.
+  `Oak/Stdlib/CrdtSeqShapeRefinement.lean`, `…LinkRefinement.lean`,
+  `…WalkRefinement.lean` and `…IndexRefinement.lean` are `seq_index`:
+  `seq_index_spec` — on a valid state it terminates, answers `Ok` with
+  the length of `doc` and writes an index that satisfies `Indexed` and
+  `Depths` when the nodes are a tree under the root, and answers
+  `Invalid` with the index untouched when they are not
+  (`seq_index_tree`, `seq_index_not_tree`, `rooted_iff`);
+  `seq_index_full` — too little room answers `Full`; `order_deep`,
+  `order_nodup`, `once_of_reads` — the completeness clause of `Depths`
+  and the one-slot clause of `Indexed` follow from `SeqValid` and the
+  other clauses; `seq_index_links`, `walk_node`, `seq_index_loop4` — the
+  linking loops, the threaded walk and the copying loop.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`
-  and merge.
+  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
