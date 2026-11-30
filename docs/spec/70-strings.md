@@ -77,13 +77,13 @@ Converting arbitrary bytes/code units to validated text is a fallible operation 
 Conceptually:
 
 ```oak
-fn validate[E](units: []CodeUnit[E]): Result[Str[E], EncodingError]
+validate[E]: (units: []CodeUnit[E]): Result[Str[E], EncodingError]
 ```
 
 A safe API must not expose:
 
 ```oak
-fn from_bytes[E](b: []u8): Str[E]
+from_bytes[E]: (b: []u8): Str[E]
 ```
 
 without either validation or a proof/unsafe precondition.
@@ -153,7 +153,7 @@ Therefore allocation is never hidden.
 Preferred forms are caller-provided or explicit allocator APIs:
 
 ```oak
-fn recode[E, F](dst: [*]CodeUnit[F], src: Str[E]): Result[Str[F], Error]
+recode[E, F]: (dst: [*]CodeUnit[F], src: Str[E]): Result[Str[F], Error]
 ```
 
 or an explicitly allocator/effect-bearing variant.

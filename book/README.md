@@ -1,8 +1,11 @@
 # The Oak Book
 
 Oak is a systems language for firmware, kernels, and hypervisors: borrow
-checking without lifetime syntax, compilation to readable C, and a Lean 4
-proof gate that keeps the semantics honest. This book is the **conceptual
+checking without lifetime syntax, compilation to readable C as well as native
+ARM64/RV64 and WebAssembly backends, and a verification toolchain backed by an
+Oak solver and Lean 4 proofs that keeps the semantics honest. For a hands-on
+language introduction, start with the [Tour of Oak](../docs/tour/README.md) and
+[Proving with Oak](../docs/proving/README.md). This book is the **conceptual
 companion** to the normative specification in [`docs/spec/`](../docs/spec/)
 — the spec defines the language; the book explains the *hierarchies* the
 language is organized around, because systems programming is mostly the

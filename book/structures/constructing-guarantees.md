@@ -179,6 +179,10 @@ viable precisely because Oak code is allocation-free and bounded;
 **model-check the protocol** — the recipes above are a few dozen lines of
 TLA⁺/PlusCal each, and the linearization/serialization points named here
 are exactly the atomic actions the model's next-state relation should
-contain. The language's future protocol/typestate axis is reserved for
-pulling some of these obligations into the checker; until then, the recipe
-card states them, and your test rig enforces them.
+contain. Oak's `protocol` declarations, typestate handles (`via`), TLA+
+projection (`oak protocol --tla` / `--conform`), and `oak prove`
+invariant/liveness obligations (`docs/spec/112-protocols.md`) now pull many of
+these state-machine obligations directly into the compiler and verifier; for
+lock-free concurrent protocols beyond finite-state projection, pair them with
+`oak test` deterministic concurrency testing (`--preemptions` /
+`--stale-reads`).
