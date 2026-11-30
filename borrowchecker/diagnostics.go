@@ -31,6 +31,10 @@ const (
 	// OAK-B0114..B0121 are the resource-flow codes of 50-borrowing.md
 	// section 9, reserved there.
 	CodeForeignFunctionAssumption diagnostic.Code = "OAK-B0122"
+	// CodeMachineRegisterAssumption records what an unsafe block assumes
+	// when it makes a register from an address with arm64.mmio_unsafe_*
+	// (docs/spec/96-aarch64-mmio.md section 2).
+	CodeMachineRegisterAssumption diagnostic.Code = "OAK-B0123"
 )
 
 type diagnosticsState struct {
@@ -148,6 +152,20 @@ func (bc *BorrowChecker) reportForeignFunctionAssumption(node ast.Node, title st
 	d := bc.reportBorrow(node, CodeForeignFunctionAssumption, title)
 	d.Severity = diagnostic.SeverityWarning
 	d.Data = UnsafeAssumptionData{RequestedName: bindingName}
+	return d
+}
+
+// reportMachineRegisterAssumption records the trust contract of a register
+// constructor (docs/spec/96-aarch64-mmio.md section 2) as a warning, so
+// `oak vet`, the REPL's :obligations, and the strict profile see it like
+// every other recorded assumption; a module accepts it with
+// `admit OAK-B0123`.
+func (bc *BorrowChecker) reportMachineRegisterAssumption(node ast.Node, member, carrier, access string) *diagnostic.Diagnostic {
+	d := bc.reportBorrow(node, CodeMachineRegisterAssumption,
+		fmt.Sprintf("machine register contract assumed by arm64.%s: the address is a %s %s device register that the caller may access", member, access, carrier))
+	d.Severity = diagnostic.SeverityWarning
+	d.Data = UnsafeAssumptionData{RequestedName: "arm64." + member}
+	d.AddNote("the assumption is the unsafe block's: that the address is the intended register, mapped as device memory, within the caller's authority, with the declared access direction (docs/spec/96-aarch64-mmio.md section 2); Oak checks only that the address is aligned to the access width")
 	return d
 }
 

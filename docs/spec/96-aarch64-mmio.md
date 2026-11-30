@@ -54,10 +54,39 @@ Oak does check the machine fact it can enforce locally: the address is naturally
 aligned to the declared access width. Misaligned construction traps before an
 MMIO access is issued.
 
-The current `unsafe_` spelling records the assumption at the operation itself.
-A later language revision should require these constructors to occur inside the
-same structured `unsafe` assumption blocks used elsewhere, once the typechecker
-tracks unsafe context for compiler-known machine calls.
+The `unsafe_` spelling names the assumption at the operation, and the
+operation is admitted only where assumptions are: inside an `unsafe` block, the
+same structured assumption block used elsewhere (`92-ffi.md` §2.7,
+`85-discipline.md` §7). A constructor outside one is rejected where it is
+written (`OAK-F0107`). The block is lexical: a function the block calls is not
+inside it.
+
+```oak
+uart_put: (ch: u8): () {
+  unsafe {
+    data := arm64.mmio_unsafe_wo_u8(u64(0x09000000))
+    arm64.mmio_write_wo_u8(data, ch)
+  }
+}
+```
+
+Inside the block each constructor records the assumption it makes, as a
+warning that names the constructor:
+
+```text
+warning[OAK-B0123]: uart.oak:3:36: machine register contract assumed by arm64.mmio_unsafe_wo_u8: the address is a write-only u8 device register that the caller may access
+```
+
+So `oak vet` lists one recorded assumption for each construction, the strict
+profile rejects the program, and a module that owns a device accepts the
+contract once in its manifest with `admit OAK-B0123` (`83-modules.md` §4.1);
+the assumption stays recorded.
+
+A register handle is expression-local (§1): it has no type a signature or an
+outer binding could write, so it cannot leave the block it was made in. Every
+read and write through it is therefore inside that block too. The reads and
+writes need no block of their own and record nothing: the authority they use
+is the handle's.
 
 ## 3. Read/write surface
 

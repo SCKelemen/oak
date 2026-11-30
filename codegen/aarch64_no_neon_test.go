@@ -17,7 +17,7 @@ fn probe(address: u64, input: simd.U8x16) -> u64 {
   limited: simd.U8x16 = simd.min_u8x16(input, simd.splat_u8x16(u8(7)))
   present: Bool = simd.any_u8x16(limited)
   value: u32 = present ? u32(1) | u32(0)
-  arm64.mmio_write_wo_u32(arm64.mmio_unsafe_wo_u32(address), value)
+  unsafe { arm64.mmio_write_wo_u32(arm64.mmio_unsafe_wo_u32(address), value) }
   arm64.isb()
   arm64.read_currentel()
 }
