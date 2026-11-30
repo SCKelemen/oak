@@ -288,7 +288,7 @@ func TestProveSomeNaNSoundness(t *testing.T) {
 }
 
 // TestProveNaNObservationSoundness is the same differential over the
-// rung the family above never reaches: every claim guarded by a record
+// rung the family above never reaches: every claim guarded by a u128
 // comparison, which neither lowering takes, so the exhaustive rung rests
 // each u8 theorem on the interpreter with the NaNs of its operations
 // tracked (evaluator/nan_observation.go) — and then again with every
@@ -366,8 +366,9 @@ mark: (ok: Bool): () {
   _ = putchar(c.Int(ok ? 49 | 48))
 }
 
-// A record comparison, which keeps a theorem out of both lowerings, and a
-// record that carries a result.
+// A u128 comparison, which keeps a theorem out of both lowerings (a
+// record comparison did until the lowerings took aggregate equality), and
+// a record that carries a result.
 H: type = struct { x: f32, n: u8 }
 held: (x: f32): H {
   h: H
@@ -375,7 +376,7 @@ held: (x: f32): H {
   h.n = u8(1)
   h
 }
-keep: (): Bool = held(one()) == held(one())
+keep: (): Bool = u128(1) == u128(1)
 
 `)
 	type family struct {
