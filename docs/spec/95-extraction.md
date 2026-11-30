@@ -1142,7 +1142,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
-  `…QuotientLaws.lean`, `…QuotientInvariant.lean`, `…XorLaws.lean`,
+  `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
+  `…QuotientReframe.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1168,8 +1169,11 @@ the compiler compiles, up to the extractor and the compiler being correct:
   preserves it and adds exactly the key's fingerprint
   (`quotient_add_correct`), which gives no false negatives and persistence
   for the quotient filter too (`quotient_add_then_contains`,
-  `quotient_add_preserves_contains`). That delete preserves the invariant
-  and removes one copy is not proved.
+  `quotient_add_preserves_contains`). `…QuotientReframe.lean` shows the
+  invariant does not depend on the empty slot it is read from
+  (`layout_reframe_mult`, `qfRep_of_frame`) and that a storage represents
+  at most one multiset (`qfRep_unique`). That delete preserves the
+  invariant and removes one copy is not proved.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped

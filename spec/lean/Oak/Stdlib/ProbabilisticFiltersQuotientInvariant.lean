@@ -103,9 +103,10 @@ layout in every frame whose slot is still empty.
   `quotient_shift_out` (with its run-owner scan) and the layout with one
   index deleted, the mirror image of `shift_in_loop` and `layout_insert`.
 * That `M` is determined by the storage (two `QfRep` facts about one
-  storage have the same multiset). `quotient_contains_correct` gives this
-  at membership level for fingerprints of keys, and `total` is the count
-  cells.
+  storage have the same multiset), and that a layout from one empty slot
+  gives the layout from every other: both are in
+  `ProbabilisticFiltersQuotientReframe.lean` (`qfRep_unique`,
+  `layout_reframe_mult`, `qfRep_of_frame`).
 * The canonical-layout claim as an equation between storages (two
   histories with the same multiset leave identical slots), and
   `quotient_sized` and the false-positive rate.

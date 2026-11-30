@@ -3369,7 +3369,8 @@ metadata bits consistent, count cells exact) is stated over the Lean
 extraction; a lookup is proved exact on every table that satisfies it, and
 a successful `quotient_add` is proved to preserve it and add exactly the
 key's fingerprint, so an added key is found whatever was added before or
-after it. That `quotient_remove` preserves the invariant and removes one
+after it; the multiset a storage represents is proved unique. That
+`quotient_remove` preserves the invariant and removes one
 copy is tested against the canonical layout after every operation, not
 proved.
 
