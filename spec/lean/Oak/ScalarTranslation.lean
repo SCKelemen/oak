@@ -34,6 +34,37 @@ theorem truncate_signedExtension {src dst : Nat} (h : src ≤ dst) (x : BitVec s
   rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_signExtend]
   simp [hi]
 
+/-- The unsigned round trip used by saturating narrowing detects exactly the
+values representable in the destination. -/
+theorem unsignedNarrowFits {src dst : Nat} (h : dst ≤ src) (x : BitVec src) :
+    (x.truncate dst).zeroExtend src = x ↔ x.toNat < 2 ^ dst := by
+  change (x.setWidth dst).setWidth src = x ↔ _
+  rw [← BitVec.toNat_inj, BitVec.toNat_setWidth_of_le h, BitVec.toNat_setWidth]
+  constructor
+  · intro same
+    exact same ▸ Nat.mod_lt x.toNat (Nat.two_pow_pos dst)
+  · exact Nat.mod_eq_of_lt
+
+/-- Sign-extending the retained bits detects both bounds of the signed
+destination, including its most negative value. -/
+theorem signedNarrowFits {src dst : Nat} (hd : 0 < dst) (h : dst ≤ src) (x : BitVec src) :
+    (x.truncate dst).signExtend src = x ↔
+      -(2 ^ (dst - 1)) ≤ x.toInt ∧ x.toInt < 2 ^ (dst - 1) := by
+  constructor
+  · intro fits
+    have same := congrArg BitVec.toInt fits
+    rw [BitVec.toInt_signExtend_of_le h] at same
+    rw [← same]
+    exact ⟨BitVec.le_toInt _, BitVec.toInt_lt⟩
+  · rintro ⟨lo, hi⟩
+    let y := BitVec.ofInt dst x.toInt
+    have wide : y.signExtend src = x := by
+      apply BitVec.eq_of_toInt_eq
+      rw [BitVec.toInt_signExtend_of_le h]
+      exact BitVec.toInt_ofInt_eq_self hd lo hi
+    have low : x.truncate dst = y := by rw [← wide, truncate_signedExtension h]
+    rw [low, wide]
+
 /-- A scalar theorem can trap, return false, or return true. -/
 def outcome (a : Assignment) (traps : List BoolTerm) (claim : BoolTerm) : Option Bool :=
   if traps.any (fun t => t.eval a) then none else some (claim.eval a)

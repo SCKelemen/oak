@@ -318,14 +318,17 @@ func parseSynthesisPredicate(text string) (ast.Expression, error) {
 	return stmt.Expression, nil
 }
 
-func scalarConversionName(name string) bool {
+func scalarConversionName(name string, version int) bool {
 	target, op, source, ok := typechecker.ConversionParts(name)
-	if !ok || !decidableFieldTypes[target] || !decidableFieldTypes[source] {
+	if version < 3 || !ok || !decidableFieldTypes[target] || !decidableFieldTypes[source] {
 		return false
 	}
 	src, dst := typechecker.PrimitiveBits(source), typechecker.PrimitiveBits(target)
 	sameSign := source[0] == target[0]
-	return (op == "trunc" && sameSign && dst < src) || (op == "bits" && !sameSign && dst == src)
+	if op == "bits" {
+		return !sameSign && dst == src
+	}
+	return sameSign && dst < src && (op == "trunc" || version >= 4 && op == "saturating")
 }
 
 // This whitelist is deliberately syntactic. Type checking still decides the
@@ -352,7 +355,7 @@ func synthesisPredicate(expr ast.Expression, state, data string, fields map[stri
 		}
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
-		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value)) && valid(e.Arguments[0])
+		return ok && len(e.Arguments) == 1 && name.Value != "Bool" && (decidableFieldTypes[name.Value] || scalarConversionName(name.Value, currentEvidenceVersion)) && valid(e.Arguments[0])
 	case *ast.BlockExpression:
 		if e.Block != nil && e.Block.Order == "" && e.Block.DeferredFrom == 0 && len(e.Block.Statements) == 1 {
 			stmt, ok := e.Block.Statements[0].(*ast.ExpressionStatement)

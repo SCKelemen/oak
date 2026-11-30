@@ -130,13 +130,19 @@ func TestClosureEvidenceTwoPhaseCommit(t *testing.T) {
 	}
 }
 
-func TestScalarEvidenceAndInductionReplay(t *testing.T) {
+func evidenceTestSolver(t *testing.T) (EvidenceSolver, EvidenceLRATChecker) {
+	t.Helper()
 	path, err := exec.LookPath("cadical")
 	if err != nil {
 		t.Skip("requires an LRAT producer")
 	}
 	solve := func(cnf asm.CNF) (SATOutcome, error) { return RunSolver(path, cnf, SolverTimeout) }
 	checkLRAT := func(formula, proof string) error { _, err := CheckLRAT(formula, proof); return err }
+	return solve, checkLRAT
+}
+
+func TestScalarEvidenceAndInductionReplay(t *testing.T) {
+	solve, checkLRAT := evidenceTestSolver(t)
 	source := compiler.SourceText{Path: "source.oak", Text: scalarWideningSource}
 	for _, name := range []string{"no_wrap", "widen_add", "wide", "ordered", "consistent"} {
 		switch name {
@@ -443,16 +449,12 @@ var signedProtocol string
 
 func TestSignedProtocolEvidenceVersions(t *testing.T) {
 	source := compiler.SourceText{Path: "signed-protocol.oak", Text: signedProtocol}
-	path, err := exec.LookPath("cadical")
-	if err != nil {
-		t.Skip("requires an LRAT producer")
-	}
-	solve := func(cnf asm.CNF) (SATOutcome, error) { return RunSolver(path, cnf, SolverTimeout) }
-	checker := func(formula, proof string) error { _, err := CheckLRAT(formula, proof); return err }
+	solve, checker := evidenceTestSolver(t)
 	ev, err := ProduceEvidence(source, "consistent", SynthesisOptions{Cases: 1}, solve)
-	if err != nil || ev.Kind != "induction" || ev.Version != 3 || len(ev.Obligations) != 6 {
+	if err != nil || ev.Kind != "induction" || ev.Version != currentEvidenceVersion || len(ev.Obligations) != 6 {
 		t.Fatal(ev.Kind, ev.Version, len(ev.Obligations), err)
 	}
+	ev.Version = 3
 	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
 		t.Fatal(row, err)
 	}
@@ -487,6 +489,79 @@ func TestSignedProtocolEvidenceVersions(t *testing.T) {
 	}
 	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
 		t.Fatal(row, err)
+	}
+}
+
+func TestScalarSaturatingWidths(t *testing.T) {
+	solve, checker := evidenceTestSolver(t)
+	for _, src := range []int{16, 32, 64} {
+		for _, dst := range []int{8, 16, 32} {
+			if src <= dst {
+				continue
+			}
+			for _, sign := range []string{"i", "u"} {
+				wide, narrow := fmt.Sprint(sign, src), fmt.Sprint(sign, dst)
+				t.Run(wide+"_to_"+narrow, func(t *testing.T) {
+					bound := int64(1)<<dst - 1
+					low := "x"
+					if sign == "i" {
+						bound >>= 1
+						low = fmt.Sprintf("x < %[1]s(%[2]d) ? %[1]s(%[2]d) | x", wide, -bound-1)
+					}
+					body := fmt.Sprintf(`clamp: theorem (x: %[1]s) {
+  low: %[1]s = %[3]s
+  expected: %[1]s = low > %[1]s(%[4]d) ? %[1]s(%[4]d) | low
+  %[1]s(%[2]s_saturating_%[1]s(x)) == expected
+}
+main: (): i32 = 0
+`, wide, narrow, low, bound)
+					source := compiler.SourceText{Path: "clamp.oak", Text: body}
+					ev, err := ProduceEvidence(source, "clamp", SynthesisOptions{}, solve)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if row, err := ReplayEvidence(source, "clamp", ev, 1, checker); err != nil || row.Status != Decided {
+						t.Fatal(row, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSaturatingProtocolEvidenceVersions(t *testing.T) {
+	source := compiler.SourceText{Path: "saturating.oak", Text: strings.Replace(signedProtocol, "i8_trunc_i32", "i8_saturating_i32", 1)}
+	solve, checker := evidenceTestSolver(t)
+	ev, err := ProduceEvidence(source, "consistent", SynthesisOptions{Cases: 1}, solve)
+	if err != nil || ev.Kind != "induction" || ev.Version != 4 || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
+		t.Fatal(ev.Kind, ev.Version, len(ev.Obligations), err)
+	}
+	if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
+		t.Fatal(row, err)
+	}
+	ev.Obligations = ev.Obligations[:3]
+	if _, err := ReplayEvidence(source, "consistent", ev, 1, checker); err == nil {
+		t.Fatal("version 4 accepted an omitted saturating conversion check")
+	}
+	for _, v := range []int{1, 2, 3} {
+		ev.Version = v
+		if row, err := ReplayEvidence(source, "consistent", ev, 1, checker); err != nil || row.Status != Decided {
+			t.Fatal(v, row, err)
+		}
+	}
+	// The transition wraps, while the requested invariant clamps. An input
+	// of 128 stores -128 in small and 128 in copy.
+	source.Text = strings.Replace(signedProtocol, "i64(data.small)", "i64(i32_bits_u32(value))", 1)
+	source.Text = strings.Replace(source.Text, "i64(d.small) == d.copy", "d.small == i8_saturating_i64(d.copy)", 1)
+	forms, err := inductionFormulas(source, "consistent", nil, currentEvidenceVersion)
+	if err != nil || len(forms) != 6 || forms[4].name != "scalar_step_0" {
+		t.Fatal(len(forms), err)
+	}
+	for _, value := range []uint64{127, 128} {
+		params := map[string]uint64{"f0": 0, "f1": 0, "payload_value": value}
+		if refuted, trapped := forms[4].cnf.CounterexampleAt(params); refuted != (value == 128) || trapped {
+			t.Fatalf("payload %d: refuted=%t trapped=%t", value, refuted, trapped)
+		}
 	}
 }
 

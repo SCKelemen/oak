@@ -31,6 +31,9 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-conversions", "signed_boundary", 1, "x=-128"},
 		{"scalar-conversions", "signed_add", 1, "x=127"},
 		{"scalar-conversions", "unsigned_roundtrip", 0, "checked scalar proof"},
+		{"scalar-saturation", "clamp_signed", 0, "checked scalar proof"},
+		{"scalar-saturation", "clamp_unsigned", 0, "checked scalar proof"},
+		{"scalar-saturation", "sat_is_trunc", 1, "x=-129"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {

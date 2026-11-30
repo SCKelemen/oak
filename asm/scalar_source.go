@@ -133,12 +133,15 @@ func (s scalarReader) extend(x *term, expr ast.Expression, width int) *term {
 	if x.width == width || !signedScalar(s.typeName(expr)) {
 		return low
 	}
-	sign := &term{kind: termCmp, op: "hs", width: 1, left: x, right: constTerm(uint64(1)<<(x.width-1), x.width)}
 	complement := func(v *term) *term {
 		return &term{kind: termBinary, op: "xor", width: v.width, left: v, right: constTerm(mask(v.width), v.width)}
 	}
 	negative := complement(scalarWiden(complement(x), width))
-	return &term{kind: termIte, width: width, cond: sign, left: negative, right: low}
+	return &term{kind: termIte, width: width, cond: scalarNegative(x), left: negative, right: low}
+}
+
+func scalarNegative(x *term) *term {
+	return &term{kind: termCmp, op: "hs", width: 1, left: x, right: constTerm(uint64(1)<<(x.width-1), x.width)}
 }
 
 func scalarBit(op string, a, b *term) *term {
@@ -236,7 +239,7 @@ func (s scalarReader) conversion(call *ast.InvocationExpression, target string, 
 		}
 	} else {
 		dst, operation, src, ok := typechecker.ConversionParts(id.Value)
-		if s.legacyUnsigned || !ok || dst != target || src != source || s.width(source) <= 1 || (operation != "trunc" && operation != "bits") {
+		if s.legacyUnsigned || !ok || dst != target || src != source || s.width(source) <= 1 {
 			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
 		}
 		op = operation
@@ -256,13 +259,30 @@ func (s scalarReader) conversion(call *ast.InvocationExpression, target string, 
 			if x.width == width && !sameSign {
 				return x, nil
 			}
-		case "trunc":
+		case "trunc", "saturating":
 			if x.width > width && sameSign {
-				return &term{kind: termBinary, op: "and", width: width, left: x, right: constTerm(mask(width), width)}, nil
+				low := &term{kind: termBinary, op: "and", width: width, left: x, right: constTerm(mask(width), width)}
+				if op == "trunc" {
+					return low, nil
+				}
+				return s.saturate(x, low, arg), nil
 			}
 		}
 	}
 	return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+}
+
+// A value fits exactly when extending its low bits recovers the input.
+// On overflow the input's original sign selects the destination bound.
+func (s scalarReader) saturate(x, low *term, arg ast.Expression) *term {
+	w := low.width
+	fits := &term{kind: termCmp, op: "eq", width: 1, left: s.extend(low, arg, x.width), right: x}
+	bound := constTerm(mask(w), w)
+	if signedScalar(s.typeName(arg)) {
+		minimum, maximum := constTerm(uint64(1)<<(w-1), w), constTerm(mask(w-1), w)
+		bound = &term{kind: termIte, width: w, cond: scalarNegative(x), left: minimum, right: maximum}
+	}
+	return &term{kind: termIte, width: w, cond: fits, left: low, right: bound}
 }
 
 func (s scalarReader) block(e *ast.BlockExpression) (*term, error) {

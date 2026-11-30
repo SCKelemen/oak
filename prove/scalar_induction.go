@@ -194,7 +194,7 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		id, ok := e.Function.(*ast.Identifier)
 		if ok && len(e.Arguments) == 1 {
 			constructor := syntax.scalarType(id.Value) && id.Value != "Bool"
-			if constructor || syntax.version >= 3 && scalarConversionName(id.Value) {
+			if constructor || scalarConversionName(id.Value, syntax.version) {
 				arg, ok := child(e.Arguments[0])
 				return id.Value + "(" + arg + ")", ok
 			}
