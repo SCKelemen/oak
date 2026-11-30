@@ -96,11 +96,11 @@ func (s MmioSpec) Effect() (Effect, error) {
 	}
 	switch s.Operation {
 	case MmioConstruct:
-		return Effect{Namespace: "Machine", Name: "AssumeMmioRegister", Parameters: []string{s.Width.Carrier(), string(s.Access)}}, nil
+		return effectMachineAssumeMmioRegister.Effect(s.Width.Carrier(), string(s.Access)), nil
 	case MmioRead:
-		return Effect{Namespace: "Memory", Name: "MMIORead", Parameters: []string{s.Width.Carrier()}}, nil
+		return effectMemoryMMIORead.Effect(s.Width.Carrier()), nil
 	case MmioWrite:
-		return Effect{Namespace: "Memory", Name: "MMIOWrite", Parameters: []string{s.Width.Carrier()}}, nil
+		return effectMemoryMMIOWrite.Effect(s.Width.Carrier()), nil
 	default:
 		return Effect{}, fmt.Errorf("unknown MMIO operation %q", s.Operation)
 	}

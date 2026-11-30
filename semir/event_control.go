@@ -22,7 +22,7 @@ type Arm64EventControlSpec struct {
 }
 
 func (s Arm64EventControlSpec) Effect() Effect {
-	return Effect{Namespace: "Machine", Name: "EventControl", Parameters: []string{string(s.Operation), s.Instruction}}
+	return effectMachineEventControl.Effect(string(s.Operation), s.Instruction)
 }
 
 func LookupArm64EventControl(member string) (Arm64EventControlSpec, bool) {

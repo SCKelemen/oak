@@ -123,3 +123,33 @@ func TestCompatibilityClauseWordsRemainBareBodies(t *testing.T) {
 		}
 	}
 }
+
+// An effect clause names a class and never an instance
+// (docs/spec/60-effects-allocation.md section 2c): a parameter list after
+// a name is one error, in a function's clauses and in the row of a
+// function type, and the rest of the clause is still read.
+func TestEffectClauseRejectsAnInstanceOnce(t *testing.T) {
+	for _, source := range []string{
+		"f: (x: u32): u32 forbids { Memory.MMIOWrite[u32], Os.Syscall } = x",
+		"fn f(x: u32): u32 forbids { Memory.MMIOWrite[u32], Os.Syscall } = x",
+		"f: (x: u32): u32 effects { Memory.AtomicCompareExchange[seq_cst, relaxed] } forbids { Memory.MMIOWrite, Os.Syscall } = x",
+		"f: (g: (u32) -> u32 effects { Memory.Allocate[arena] }, x: u32): u32 forbids { Memory.MMIOWrite, Os.Syscall } = g(x)",
+	} {
+		p := New(scanner.New(source))
+		tree := p.ParseProgram()
+		errors := p.Errors()
+		if len(errors) != 1 || !strings.Contains(errors[0], "an effect clause names a class and never an instance: write Memory.") {
+			t.Fatalf("%s: want one error about the instance, got %v", source, errors)
+		}
+		fn, ok := tree.Statements[0].(*ast.FunctionStatement)
+		if !ok || len(fn.Forbids) != 2 || fn.Forbids[0].String() != "Memory.MMIOWrite" || fn.Forbids[1].String() != "Os.Syscall" {
+			t.Fatalf("%s: the clause was not read past the instance: %v", source, tree.Statements[0])
+		}
+	}
+	// A list that is not closed ends with the clause.
+	p := New(scanner.New("f: (x: u32): u32 forbids { Memory.MMIOWrite[u32 } = x"))
+	p.ParseProgram()
+	if errors := p.Errors(); len(errors) != 1 || !strings.Contains(errors[0], "write Memory.MMIOWrite") {
+		t.Fatalf("an unclosed list: want one error about the instance, got %v", errors)
+	}
+}

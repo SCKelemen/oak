@@ -4,10 +4,10 @@ package compiler
 // An effect is a name, and a clause that names an effect nothing in the
 // build can perform checks nothing: `forbids { Host.Wirte }` passes over a
 // function that writes to the host. So the names a build may use are
-// closed. A name is declared when it is one of the well-known classes, or
-// when the effects clause of a declaration in the build names it; a forbids
-// clause and an effect row on a function type may name declared effects
-// only.
+// closed. A name is declared when the language defines it, when it is one
+// of the standard library's classes, or when the effects clause of a
+// declaration in the build names it; a forbids clause and an effect row on
+// a function type may name declared effects only.
 
 import (
 	"fmt"
@@ -16,25 +16,50 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// wellKnownEffects are the classes declared in every build: the three the
-// specification names for bounded code (docs/spec/60-effects-allocation.md
-// sections 1 and 12) and the ones the standard library's foreign bindings
-// declare. A core that imports no native edge of the library still forbids
-// them (docs/notes/host-capabilities-2026-11.md), so they cannot depend on
-// which packages a build imports. TestWellKnownEffectsCoverTheStandardLibrary
+// libraryEffects are the classes the standard library's foreign bindings
+// declare and the language does not define. A core that imports no native
+// edge of the library still forbids them
+// (docs/notes/host-capabilities-2026-11.md), so they cannot depend on which
+// packages a build imports. TestWellKnownEffectsCoverTheStandardLibrary
 // holds the list to the library's clauses.
-var wellKnownEffects = []string{
+var libraryEffects = []string{
 	"Host.Entropy",
 	"Host.Read",
 	"Host.Write",
-	"Memory.Allocate",
 	"Memory.Free",
-	"Os.Syscall",
-	"Thread.Block",
 }
+
+// wellKnownEffects are the classes declared in every build, sorted: the
+// effects of the language and libraryEffects. The language's are read from
+// the table that defines them (semir.EffectClasses), which the constructors
+// of the semantic IR build their effects from, so a class the compiler can
+// attribute to an operation is a name a clause can write. A second list
+// here once fell behind that table and `forbids { Memory.MMIOWrite }` was
+// refused. A clause writes the class and never an instance
+// (docs/spec/60-effects-allocation.md section 2c): `Memory.MMIOWrite`
+// covers `Memory.MMIOWrite[u32]` and every other carrier.
+var wellKnownEffects = func() []string {
+	listed := map[string]bool{}
+	var names []string
+	add := func(name string) {
+		if !listed[name] {
+			listed[name] = true
+			names = append(names, name)
+		}
+	}
+	for _, class := range semir.EffectClasses() {
+		add(class.String())
+	}
+	for _, name := range libraryEffects {
+		add(name)
+	}
+	sort.Strings(names)
+	return names
+}()
 
 // effectUse is one effect name written where a declared effect is required.
 type effectUse struct {
@@ -100,7 +125,7 @@ func readEffectNames(program *ast.Program) (undeclared []*diagnostic.Diagnostic,
 			message += "; did you mean " + near + "?"
 		}
 		d := diagnostic.NewDiagnosticFromNodeWithCode(use.name, "compiler", CodeEffectUndeclared, message)
-		d.AddNote("an effect is declared by the effects clause of the function, extern or asm-backed declaration that performs it, in a package of this build (docs/spec/60-effects-allocation.md section 2c)")
+		d.AddNote("an effect is declared when the language or the standard library defines it, or when the effects clause of a function, extern or asm-backed declaration in a package of this build names it (docs/spec/60-effects-allocation.md section 2c)")
 		undeclared = append(undeclared, d)
 	}
 	return undeclared, rows
