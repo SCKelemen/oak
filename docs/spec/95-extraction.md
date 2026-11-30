@@ -1320,8 +1320,9 @@ most; the kernel-decided facts use no axioms.
   `parent` and `meta` are the root index of the subtree now at the removed
   position, the hook above it, and the old color of the one hook whose
   color may have changed.
-- `Oak/Stdlib/IntrusiveTreeEraseFixup.lean`: `rb_erase_fixup` restores
-  the coloring, for every hook array. The start state is a position one
+- `Oak/Stdlib/IntrusiveTreeEraseFixup.lean`: `rb_erase_fixup` and
+  `rb_erase` restore the coloring, for every hook array. The start state
+  of the fix-up is a position one
   black hook short: the hole of a context `C` colored for a black-rooted
   hole of black height `n + 1`, holding a colored subtree `S` of black
   height `n`, under a black header and (unless `S` is the whole tree) a
@@ -1336,10 +1337,19 @@ most; the kernel-decided facts use no axioms.
   tree with the same in-order sequence that is `RedBlack`, and `Trans`
   holds: the array size, every key and weight, the header's cached
   leftmost element and count, the count invariant and every hook outside
-  the tree other than the header are kept. Not proved: `rb_erase` as a
-  whole (that the state `tree_unlink` leaves after removing a black hook
-  is that start state); for it the decided theorems above are the
-  evidence.
+  the tree other than the header are kept. `tree_unlink_ready`:
+  `tree_unlink` of an element of a `RedBlack` tree leaves that start
+  state when it reports a black position and a `RedBlack` tree when it
+  reports a red one (`ready_one` for a missing child, `ready_two` with
+  `ctx_rename` for two children, from the shapes the two case theorems of
+  `IntrusiveTreeErase.lean` state). `rb_erase_spec`: on a well-formed
+  `RedBlack` tree with an exact cached leftmost element and a zero header
+  count, `rb_erase` of an element returns, with fuel above the height, a
+  result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
+  search order and the count invariant to hypothesis and conclusion and
+  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
+  that the count equations modulo `2 ^ 32` are kept when the total weight
+  does not fit in 32 bits.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

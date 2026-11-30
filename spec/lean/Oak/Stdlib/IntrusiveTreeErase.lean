@@ -56,12 +56,13 @@ position is `y`'s old one, in the context `cy ++ .R ZL y :: c`).
 
 ## What is not proved here
 
-`rb_erase_fixup` is proved in `IntrusiveTreeEraseFixup.lean`: started at a
-position that is one black hook short, it restores the red-black
-coloring. Not proved: `rb_erase` as a whole, that is, that the position
-and the color `tree_unlink_spec` reports are such a state. For that the
-decided instances of `IntrusiveTreeLaws.lean` and the tests are the
-evidence.
+`rb_erase_fixup` and `rb_erase` are proved in
+`IntrusiveTreeEraseFixup.lean`: the position and the color the two case
+theorems report are the state from which the fix-up restores the
+red-black coloring. For that the case theorems also state the shape: the
+old tree is `plug c (node ZL z ZR)` with `S = pick ZL ZR`, or
+`plug c (node ZL z (plug cy (node nil y S)))` with
+`C = cy ++ .R ZL y :: c`.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeErase
@@ -612,7 +613,8 @@ theorem tree_unlink_one_child_spec {ns : Array TreeNode} {h : UInt32} {t : T} (h
       Removed ns ns' h t (plug c S) z pre rest ∧ res.meta_ = (rd ns z).meta_ ∧
       (∀ j, (rd ns' j).meta_ = (rd ns j).meta_) ∧
       Shape ns' h S res.parent res.child ∧
-      Path ns' h c res.parent res.child h (rd ns' h).left := by
+      Path ns' h c res.parent res.child h (rd ns' h).left ∧
+      ∃ ZL ZR, t = plug c (.node ZL z ZR) ∧ (ZL = .nil ∨ ZR = .nil) ∧ S = pick ZL ZR := by
   obtain ⟨c, ZL, ZR, e, hpre, hrest, hs, hp⟩ := ht.at he
   obtain ⟨zp, hzpe⟩ : ∃ zp, (rd ns z).parent = zp := ⟨_, rfl⟩
   rw [hzpe] at hs hp
@@ -719,7 +721,8 @@ theorem tree_unlink_one_child_spec {ns : Array TreeNode} {h : UInt32} {t : T} (h
     · exact Or.inl e2
     · exact Or.inr (hSt y e2)
   rw [hz0] at htail
-  refine ⟨⟨y, zp, (rd ns z).meta_⟩, ns', c, pick ZL ZR, ?_, ?_, rfl, ?_, ?_, ?_⟩
+  refine ⟨⟨y, zp, (rd ns z).meta_⟩, ns', c, pick ZL ZR, ?_, ?_, rfl, ?_, ?_, ?_,
+    ZL, ZR, e, hcase, rfl⟩
   · rw [unlink_eq, hfirst]
     simp only [bind, Option.bind, hmid, getD_rd, hz0, hzpe]
     exact htail
@@ -1993,7 +1996,9 @@ theorem tree_unlink_two_children_spec {ns : Array TreeNode} {h : UInt32} {t : T}
       Removed ns ns' h t (plug C S) z pre rest ∧ rest.head? = some y ∧
       res.meta_ = (rd ns y).meta_ ∧ (∀ j, j ≠ y → (rd ns' j).meta_ = (rd ns j).meta_) ∧
       (rd ns' y).meta_ = (rd ns z).meta_ ∧ Shape ns' h S res.parent res.child ∧
-      Path ns' h C res.parent res.child h (rd ns' h).left := by
+      Path ns' h C res.parent res.child h (rd ns' h).left ∧
+      ∃ c cy ZL, t = plug c (.node ZL z (plug cy (.node .nil y S))) ∧
+        C = cy ++ .R ZL y :: c := by
   obtain ⟨c, ZL, ZR, e, _, hrest, hs, _⟩ := ht.at he
   obtain ⟨_, _, _, _, hl, hr⟩ := hs
   have hZL : ZL ≠ .nil := fun e3 => by
@@ -2014,7 +2019,8 @@ theorem tree_unlink_two_children_spec {ns : Array TreeNode} {h : UInt32} {t : T}
   have e3 : plug c (.node ZL y (plug cy YR)) = plug (cy ++ .R ZL y :: c) YR := by
     rw [plug_append]; rfl
   rw [e3] at h2
-  refine ⟨res, ns', cy ++ .R ZL y :: c, YR, y, h1, h2, ?_, h3, h4, h5, h6, h7⟩
+  refine ⟨res, ns', cy ++ .R ZL y :: c, YR, y, h1, h2, ?_, h3, h4, h5, h6, h7,
+    c, cy, ZL, e, rfl⟩
   rw [hrest, e2, inorder_plug, hbc]
   simp [T.inorder]
 
@@ -2038,10 +2044,10 @@ theorem tree_unlink_spec {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree n
       (rd ns' y).meta_ = (rd ns z).meta_ ∧ Shape ns' h S res.parent res.child ∧
       Path ns' h C res.parent res.child h (rd ns' h).left := by
   by_cases hone : (rd ns z).left = h ∨ (rd ns z).right = h
-  · obtain ⟨res, ns', c, S, h1, h2, h3, h4, h5, h6⟩ :=
+  · obtain ⟨res, ns', c, S, h1, h2, h3, h4, h5, h6, _⟩ :=
       tree_unlink_one_child_spec ht hfc he hone fuel hfuel
     exact ⟨res, ns', c, S, z, h1, h2, h3, fun j _ => h4 j, h4 z, h5, h6⟩
-  · obtain ⟨res, ns', C, S, y, h1, h2, _, h3, h4, h5, h6, h7⟩ :=
+  · obtain ⟨res, ns', C, S, y, h1, h2, _, h3, h4, h5, h6, h7, _⟩ :=
       tree_unlink_two_children_spec ht hfc he (fun e => hone (Or.inl e)) (fun e => hone (Or.inr e))
         fuel hfuel
     exact ⟨res, ns', C, S, y, h1, h2, h3, h4, h5, h6, h7⟩

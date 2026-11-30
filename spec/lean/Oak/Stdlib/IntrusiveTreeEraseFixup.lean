@@ -1,9 +1,9 @@
 import Oak.Stdlib.IntrusiveTreeErase
 
 /-!
-# Oak.Stdlib.IntrusiveTreeEraseFixup — the erase fix-up restores the coloring
+# Oak.Stdlib.IntrusiveTreeEraseFixup — erase restores the coloring
 
-Universal statements about the extracted `rb_erase_fixup`
+Universal statements about the extracted `rb_erase_fixup` and `rb_erase`
 (`stdlib/intrusive_tree.oak`), over the abstraction of
 `IntrusiveTreeRefinement.lean` and the coloring invariant of
 `IntrusiveTreeColoring.lean`.
@@ -19,13 +19,27 @@ empty) and `xp` the hook above the hole, carried in a local.
 
 ## What is proved
 
-`rb_erase_fixup_spec`: for every hook array in that state, under a black
-header and, unless `S` is the whole tree, a black root, `rb_erase_fixup`
-returns (fuel above the depth of the position plus one) a well-formed tree
-with the same in-order sequence that is `RedBlack`; `Trans` states what is
-kept: the size of the array, every key and weight, the header's cached
-leftmost element and count, the count invariant, and every hook outside
-the tree other than the header.
+1. `rb_erase_fixup_spec`: for every hook array in that state, under a
+   black header and, unless `S` is the whole tree, a black root,
+   `rb_erase_fixup` returns (fuel above the depth of the position plus
+   one) a well-formed tree with the same in-order sequence that is
+   `RedBlack`; `Trans` states what is kept: the size of the array, every
+   key and weight, the header's cached leftmost element and count, the
+   count invariant, and every hook outside the tree other than the header.
+2. `tree_unlink_ready`: `tree_unlink` of an element of a `RedBlack` tree
+   leaves that state when it reports a black position, and a `RedBlack`
+   tree when it reports a red one (`Ready`); the depth of the position is
+   below the old height.
+3. `rb_erase_spec`: for every hook array spelling a well-formed tree that
+   is `RedBlack`, with an exact cached leftmost element and a zero header
+   count, and every element `z` of it, `rb_erase` returns (fuel above the
+   height) a result that is `Removed` (`IntrusiveTreeErase.lean`: the
+   in-order sequence is the old one without `z`; keys of elements, weights
+   and hooks outside the tree kept; `z` unlinked; the cached leftmost
+   element exact; search order and count invariant kept) and `RedBlack`.
+   `rb_erase_balanced` restates it with the search order and the count
+   invariant in the hypothesis and in the conclusion and with fuel above
+   `2 * log2 (n + 1)` for `n` elements.
 
 ## How
 
@@ -52,14 +66,23 @@ the tree other than the header.
   red, so the next test stops; the fuel bound is needed only for a
   black-rooted `S`.
 
+- `ready_one` (a hook with a missing child: its other subtree, of black
+  height 0, takes its place; a red hook with a missing child has no
+  child) and `ready_two` (two children: the successor `y` takes the place
+  and the color of `z`, so the context of `y`'s old position is the old
+  one with the frame of `z` renamed to `y`, `ctx_rename`).
+
 Every rotation is taken with its explicit result shape from `rotL_tree` /
 `rotR_tree`, which also give the order, the counts and the frame.
 
 ## What is not proved
 
-`rb_erase` as a whole: that the state `tree_unlink` leaves after removing
-a black hook is the start state above. For that the decided instances of
-`IntrusiveTreeLaws.lean` and the tests are the evidence.
+The zero header count is a hypothesis of `rb_erase_spec` (the rotations
+read the header's count for a missing child); `tree_init` establishes it
+and every operation keeps it. The count equations modulo `2 ^ 32` that
+`tree_validate` checks are proved to be kept only through the count
+invariant, that is, for total weights below `2 ^ 32`. `rb_try_erase` and
+the bulk operations are not covered.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeEraseFixup
@@ -1403,5 +1426,282 @@ theorem rb_erase_fixup_spec {ns : Array TreeNode} {h : UInt32} {C : List Frame} 
   rw [hx]
   simp only [rb_erase_fixup, e, getD_rd, set_paint]
   rfl
+
+/-! ## The state `tree_unlink` leaves -/
+
+/-- The coloring of a context survives renaming the hook of one right
+frame, when the new hook has the color of the old one and no other color
+of the context changes. -/
+theorem ctx_rename {ns ns' : Array TreeNode} {c : List Frame} {ZL : T} {z y : UInt32}
+    (hy : (rd ns' y).meta_ = (rd ns z).meta_)
+    (hZL : ∀ j ∈ ZL.inorder, (rd ns' j).meta_ = (rd ns j).meta_)
+    (hc : ∀ j ∈ before c ++ after c, (rd ns' j).meta_ = (rd ns j).meta_) :
+    ∀ (cy : List Frame) (k : Nat) (red : Bool),
+      (∀ j ∈ before cy ++ after cy, (rd ns' j).meta_ = (rd ns j).meta_) →
+      CtxColored ns (cy ++ .R ZL z :: c) k red → CtxColored ns' (cy ++ .R ZL y :: c) k red := by
+  intro cy
+  induction cy with
+  | nil =>
+    intro k red _ hk
+    simp only [List.nil_append] at hk ⊢
+    obtain ⟨h1, h2, h3⟩ := ctx_cons.mp hk
+    refine ctx_cons.mpr ⟨colored_congr hZL h1, (bh_congr hZL).trans h2, ?_⟩
+    show ((rd ns' y).meta_ = 0 ∧ _) ∨ ((rd ns' y).meta_ = 1 ∧ _ ∧ Black ns' ZL ∧ _)
+    rw [hy]
+    rcases h3 with ⟨a, b⟩ | ⟨a, b, d, e⟩
+    · exact Or.inl ⟨a, ctx_congr hc b⟩
+    · exact Or.inr ⟨a, b, (black_congr hZL).mpr d, ctx_congr hc e⟩
+  | cons f cy ih =>
+    intro k red hm hk
+    simp only [List.cons_append] at hk ⊢
+    obtain ⟨h1, h2, h3⟩ := ctx_cons.mp hk
+    have hs : ∀ j ∈ (sib f).inorder, (rd ns' j).meta_ = (rd ns j).meta_ :=
+      fun j hj => hm j (sib_sub hj)
+    have hm' : ∀ j ∈ before cy ++ after cy, (rd ns' j).meta_ = (rd ns j).meta_ :=
+      fun j hj => hm j (ctx_mono hj)
+    refine ctx_cons.mpr ⟨colored_congr hs h1, (bh_congr hs).trans h2, ?_⟩
+    rw [hm _ (idx_sub f cy)]
+    rcases h3 with ⟨a, b⟩ | ⟨a, b, d, e⟩
+    · exact Or.inl ⟨a, ih _ _ hm' b⟩
+    · exact Or.inr ⟨a, b, (black_congr hs).mpr d, ih _ _ hm' e⟩
+
+theorem mem_ctx_append {cy c : List Frame} {l : T} {z j : UInt32}
+    (hj : j ∈ before cy ++ after cy ∨ j ∈ l.inorder ∨ j ∈ before c ++ after c) :
+    j ∈ before (cy ++ .R l z :: c) ++ after (cy ++ .R l z :: c) := by
+  rw [before_append, after_append]
+  simp only [before, after, List.mem_append] at hj ⊢
+  rcases hj with (a | a) | a | (a | a) <;> simp [a]
+
+/-- What the fix-up needs after `tree_unlink` reported the color `m` of
+the removed position: for black, the position is one black hook short in
+an otherwise colored tree; for red, the tree has the red-black coloring
+already. -/
+def Ready (ns : Array TreeNode) (h : UInt32) (C : List Frame) (S : T) (m : UInt32) : Prop :=
+  (m = 0 ∧ Colored ns S ∧ CtxColored ns C (bh ns S + 1) false ∧
+      (C ≠ [] → Black ns (plug C S))) ∨
+    (m = 1 ∧ RedBlack ns h (plug C S))
+
+theorem Ready.congr {ns ns' : Array TreeNode} {h : UInt32} {C : List Frame} {S : T} {m : UInt32}
+    (hm : ∀ j, (rd ns' j).meta_ = (rd ns j).meta_) (hr : Ready ns h C S m) :
+    Ready ns' h C S m := by
+  rcases hr with ⟨a, b, c, d⟩ | ⟨a, b⟩
+  · refine Or.inl ⟨a, colored_congr (fun j _ => hm j) b, ?_,
+      fun hne => (black_congr (fun j _ => hm j)).mpr (d hne)⟩
+    rw [bh_congr (fun j _ => hm j)]
+    exact ctx_congr (fun j _ => hm j) c
+  · exact Or.inr ⟨a, redBlack_congr hm b⟩
+
+/-- Removing a hook with a missing child from a red-black tree: its other
+subtree takes its place. -/
+theorem ready_one {ns : Array TreeNode} {h : UInt32} {c : List Frame} {ZL ZR : T} {z : UInt32}
+    (hrb : RedBlack ns h (plug c (.node ZL z ZR))) (hcase : ZL = .nil ∨ ZR = .nil) :
+    Ready ns h c (pick ZL ZR) (rd ns z).meta_ := by
+  obtain ⟨hX, hcb, hcr⟩ := colored_of_plug c (.node ZL z ZR) hrb.colored
+  obtain ⟨k1, k2, k3, k4⟩ := colored_node.mp hX
+  have hS : Colored ns (pick ZL ZR) ∧ bh ns (pick ZL ZR) = 0 ∧ bh ns ZL = 0 := by
+    rcases hcase with e | e
+    · subst e
+      exact ⟨k4, k2.symm, rfl⟩
+    · subst e
+      cases ZL with
+      | nil => exact ⟨trivial, rfl, rfl⟩
+      | node a b d => exact ⟨k3, k2, k2⟩
+  rcases k1 with k1 | ⟨k1, kl, kr⟩
+  · have hXn : bh ns (.node ZL z ZR) = bh ns (pick ZL ZR) + 1 := by
+      rw [bh_node, k1, if_pos rfl, hS.2.2, hS.2.1]
+    have hctx := hcb (black_node.mpr k1)
+    rw [hXn] at hctx
+    exact Or.inl ⟨k1, hS.1, hctx, fun hne =>
+      black_plug_root c _ _ (fun _ _ => rfl) hrb.root (fun e => absurd e hne)⟩
+  · have hXn : bh ns (.node ZL z ZR) = 0 := by
+      rw [bh_node, k1, if_neg one_ne_zero, hS.2.2]
+    have hnb : ¬ Black ns (.node ZL z ZR) := fun hb => by
+      rw [black_node.mp hb] at k1
+      exact one_ne_zero k1.symm
+    have hctx := hcr hnb
+    rw [hXn] at hctx
+    have hSnil : pick ZL ZR = .nil := by
+      rcases hcase with e | e
+      · subst e
+        cases ZR with
+        | nil => rfl
+        | node a b d =>
+          have h0 : bh ns (.node a b d) = 0 := k2.symm
+          rw [bh_node, if_pos (black_node.mp kr)] at h0
+          omega
+      · subst e
+        cases ZL with
+        | nil => rfl
+        | node a b d =>
+          have h0 : bh ns (.node a b d) = 0 := k2
+          rw [bh_node, if_pos (black_node.mp kl)] at h0
+          omega
+    rw [hSnil]
+    have hcne : c ≠ [] := fun e => by
+      subst e
+      exact hnb hrb.root
+    exact Or.inr ⟨k1, hrb.header,
+      black_plug_root c _ _ (fun _ _ => rfl) hrb.root (fun e => absurd e hcne),
+      colored_plug c .nil 0 true trivial rfl (fun e => by cases e) hctx⟩
+
+/-- Removing a hook with two children from a red-black tree: its in-order
+successor `y` takes its place and its color, and the removed position is
+the old one of `y`. -/
+theorem ready_two {ns ns' : Array TreeNode} {h : UInt32} {c cy : List Frame} {ZL YR : T}
+    {z y : UInt32} (hrb : RedBlack ns h (plug c (.node ZL z (plug cy (.node .nil y YR)))))
+    (hnd : (plug c (.node ZL z (plug cy (.node .nil y YR)))).inorder.Nodup)
+    (hoff : ∀ j, j ≠ y → (rd ns' j).meta_ = (rd ns j).meta_)
+    (hy : (rd ns' y).meta_ = (rd ns z).meta_) (hh : (rd ns' h).meta_ = 0) :
+    Ready ns' h (cy ++ .R ZL y :: c) YR (rd ns y).meta_ := by
+  have e1 : plug c (.node ZL z (plug cy (.node .nil y YR))) =
+      plug (cy ++ .R ZL z :: c) (.node .nil y YR) := by
+    rw [plug_append]; rfl
+  have hcol := hrb.colored
+  rw [e1] at hcol hnd
+  obtain ⟨hX, hcb, hcr⟩ := colored_of_plug _ _ hcol
+  obtain ⟨k1, k2, _, k4⟩ := colored_node.mp hX
+  rw [inorder_plug] at hnd
+  simp only [T.inorder] at hnd
+  have hd := red_distinct hnd
+  have hYR' : ∀ j ∈ YR.inorder, (rd ns' j).meta_ = (rd ns j).meta_ :=
+    fun j hj => hoff j (hd j (Or.inr (Or.inl hj)))
+  have hcy' : ∀ j ∈ before cy ++ after cy, (rd ns' j).meta_ = (rd ns j).meta_ :=
+    fun j hj => hoff j (hd j (Or.inr (Or.inr (mem_ctx_append (Or.inl hj)))))
+  have hZL' : ∀ j ∈ ZL.inorder, (rd ns' j).meta_ = (rd ns j).meta_ :=
+    fun j hj => hoff j (hd j (Or.inr (Or.inr (mem_ctx_append (Or.inr (Or.inl hj))))))
+  have hc' : ∀ j ∈ before c ++ after c, (rd ns' j).meta_ = (rd ns j).meta_ :=
+    fun j hj => hoff j (hd j (Or.inr (Or.inr (mem_ctx_append (Or.inr (Or.inr hj))))))
+  have hYn : bh ns YR = 0 := k2.symm
+  have hroot : Black ns' (plug (cy ++ .R ZL y :: c) YR) := by
+    rw [plug_append]
+    exact black_plug_root c (.node ZL z (plug cy (.node .nil y YR))) (.node ZL y (plug cy YR))
+      hc' hrb.root (fun _ hb => black_node.mpr (by rw [hy]; exact black_node.mp hb))
+  rcases k1 with k1 | ⟨k1, _, kr⟩
+  · have hXn : bh ns (.node .nil y YR) = bh ns' YR + 1 := by
+      rw [bh_node, k1, if_pos rfl, bh_congr hYR', hYn]
+      rfl
+    have hctx := hcb (black_node.mpr k1)
+    rw [hXn] at hctx
+    exact Or.inl ⟨k1, colored_congr hYR' k4, ctx_rename hy hZL' hc' cy _ _ hcy' hctx,
+      fun _ => hroot⟩
+  · have hXn : bh ns (.node .nil y YR) = 0 := by
+      rw [bh_node, k1, if_neg one_ne_zero]
+      rfl
+    have hnb : ¬ Black ns (.node .nil y YR) := fun hb => by
+      rw [black_node.mp hb] at k1
+      exact one_ne_zero k1.symm
+    have hctx := hcr hnb
+    rw [hXn] at hctx
+    have hYnil : YR = .nil := by
+      cases YR with
+      | nil => rfl
+      | node a b d =>
+        rw [bh_node, if_pos (black_node.mp kr)] at hYn
+        omega
+    subst hYnil
+    exact Or.inr ⟨k1, hh, hroot, colored_plug _ .nil 0 true trivial rfl (fun e => by cases e)
+      (ctx_rename hy hZL' hc' cy _ _ hcy' hctx)⟩
+
+/-- **`tree_unlink` on a red-black tree leaves the state the fix-up
+starts in.** With everything `tree_unlink_spec` states: when the reported
+color is black, the removed position is one black hook short in an
+otherwise colored tree; when it is red, the tree has the red-black
+coloring. The depth of the position is below the old height. -/
+theorem tree_unlink_ready {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (hfc : FirstCached ns h t) (hrb : RedBlack ns h t) {pre rest : List UInt32} {z : UInt32}
+    (he : t.inorder = pre ++ z :: rest) (fuel : Nat) (hfuel : t.height < fuel) :
+    ∃ res ns' C S, tree_unlink ns h z fuel = some (res, ns') ∧
+      Removed ns ns' h t (plug C S) z pre rest ∧ Shape ns' h S res.parent res.child ∧
+      Path ns' h C res.parent res.child h (rd ns' h).left ∧ Ready ns' h C S res.meta_ ∧
+      C.length + 1 ≤ t.height := by
+  by_cases hone : (rd ns z).left = h ∨ (rd ns z).right = h
+  · obtain ⟨res, ns', c, S, h1, h2, h3, h4, h5, h6, ZL, ZR, e, hcase, eS⟩ :=
+      tree_unlink_one_child_spec ht hfc he hone fuel hfuel
+    refine ⟨res, ns', c, S, h1, h2, h5, h6, ?_, ?_⟩
+    · rw [h3, eS]
+      exact (ready_one (by rw [← e]; exact hrb) hcase).congr h4
+    · have hh := height_plug c (.node ZL z ZR)
+      rw [← e] at hh
+      simp only [T.height] at hh
+      omega
+  · obtain ⟨res, ns', C, S, y, h1, h2, _, h3, h4, h5, h6, h7, c, cy, ZL, e, eC⟩ :=
+      tree_unlink_two_children_spec ht hfc he (fun e => hone (Or.inl e))
+        (fun e => hone (Or.inr e)) fuel hfuel
+    refine ⟨res, ns', C, S, h1, h2, h6, h7, ?_, ?_⟩
+    · rw [h3, eC]
+      exact ready_two (by rw [← e]; exact hrb) (by rw [← e]; exact ht.nodup) h4 h5
+        (by rw [h2.hmeta]; exact hrb.header)
+    · have hh := height_plug c (.node ZL z (plug cy (.node .nil y S)))
+      rw [← e] at hh
+      have hh2 := height_plug cy (.node .nil y S)
+      simp only [T.height] at hh hh2
+      rw [eC]
+      simp only [List.length_append, List.length_cons]
+      omega
+
+/-! ## `rb_erase` -/
+
+/-- **`rb_erase` removes exactly one element and restores the red-black
+coloring.** For every hook array spelling a well-formed tree `t` with the
+red-black coloring, an exact cached leftmost element and a zero header
+count, and every element `z` of it, `rb_erase` returns a result that is
+`Removed` — a well-formed tree whose in-order sequence is the old one
+without `z`, keys of elements, weights and hooks outside the tree kept,
+`z` unlinked, the cached leftmost element exact, the search order and the
+count invariant kept — and that is `RedBlack` again. Fuel: more than the
+height. -/
+theorem rb_erase_spec {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (hfc : FirstCached ns h t) (hrb : RedBlack ns h t) (h0 : (rd ns h).count = 0)
+    {pre rest : List UInt32} {z : UInt32} (he : t.inorder = pre ++ z :: rest) (fuel : Nat)
+    (hfuel : t.height < fuel) :
+    ∃ ns' t', rb_erase ns h z fuel = some ((), ns') ∧ Removed ns ns' h t t' z pre rest ∧
+      RedBlack ns' h t' := by
+  obtain ⟨res, n1, C, S, e1, hrm, hS, hP, hready, hlen⟩ :=
+    tree_unlink_ready ht hfc hrb he fuel hfuel
+  rcases hready with ⟨hm, hSC, hctx, hroot⟩ | ⟨hm, hrb1⟩
+  · obtain ⟨ns', t', e2, htr, hrb'⟩ := rb_erase_fixup_spec hrm.tree hS hP
+      (by rw [hrm.hmeta]; exact hrb.header) hSC rfl hctx hroot fuel (by omega)
+    have hnd := ht.nodup
+    rw [he] at hnd
+    have hzn : z ∉ (plug C S).inorder := by
+      rw [hrm.new]
+      exact (mid_not_mem hnd).1
+    have hzh : z ≠ h := (shape_mem ht.shape z (by rw [he]; simp)).1
+    refine ⟨ns', t', by simp [rb_erase, e1, hm, e2], ?_, hrb'⟩
+    exact {
+      tree := htr.tree
+      old := hrm.old
+      new := htr.inorder.trans hrm.new
+      size := htr.kept.size.trans hrm.size
+      key := fun j hj => (htr.kept.key j).trans (hrm.key j hj)
+      weight := fun j => (htr.kept.weight j).trans (hrm.weight j)
+      hkey := (htr.kept.key h).trans hrm.hkey
+      hcount := htr.kept.hcount.trans hrm.hcount
+      hmeta := hrb'.header.trans hrb.header.symm
+      other := fun j hjt hjh => (htr.other j hjh (fun hin => hjt (by
+        rw [hrm.new, List.mem_append] at hin
+        rw [hrm.old]
+        rcases hin with a | a <;> simp [a]))).trans (hrm.other j hjt hjh)
+      unlinked := by rw [htr.other z hzh hzn]; exact hrm.unlinked
+      first := htr.kept.firstCached htr.inorder hrm.first
+      sorted := fun hs => htr.kept.sorted htr.inorder (hrm.sorted hs)
+      counted := fun hc => htr.counted (hrm.counted hc) (by rw [hrm.hcount]; exact h0) }
+  · exact ⟨n1, plug C S, by simp [rb_erase, e1, hm], hrm, hrb1⟩
+
+/-- **`rb_erase`**, with fuel in the number of elements: on a tree with
+the red-black coloring, the search order and the count invariant, erasing
+the element `z` removes exactly `z` from the in-order sequence and returns
+a tree with the red-black coloring, the search order and the count
+invariant. Fuel: more than `2 * log2 (n + 1)` for `n` elements. -/
+theorem rb_erase_balanced {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    (hfc : FirstCached ns h t) (hrb : RedBlack ns h t) (hso : Sorted ns t)
+    (hc : TreeRefinement.Counted ns t) (h0 : (rd ns h).count = 0) {pre rest : List UInt32}
+    {z : UInt32} (he : t.inorder = pre ++ z :: rest) (fuel : Nat)
+    (hfuel : 2 * Nat.log2 (t.inorder.length + 1) < fuel) :
+    ∃ ns' t', rb_erase ns h z fuel = some ((), ns') ∧ Removed ns ns' h t t' z pre rest ∧
+      RedBlack ns' h t' ∧ Sorted ns' t' ∧ TreeRefinement.Counted ns' t' := by
+  obtain ⟨ns', t', e, hrm, hrb'⟩ :=
+    rb_erase_spec ht hfc hrb h0 he fuel (hrb.fuel (k := 0) hfuel)
+  exact ⟨ns', t', e, hrm, hrb', hrm.sorted hso, hrm.counted hc⟩
 
 end Oak.Stdlib.Intrusive.TreeEraseFixup
