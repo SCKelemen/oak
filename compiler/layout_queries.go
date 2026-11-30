@@ -2,7 +2,9 @@ package compiler
 
 // Oak's layout model for the layout builtins (docs/spec/40-records.md
 // sections 6, 6a and 6b): `size_of[T]()`, `align_of[T]()` and
-// `offset_of[T](field)` are numbers Oak computes. A static_assert is decided
+// `offset_of[T](field)` are numbers Oak computes, for every type the model
+// places; a builtin that asks about any other type is refused
+// (compiler/static_assert.go, OAK-R0303). A static_assert is decided
 // with them on every lane (compiler/static_assert.go) and the interpreter
 // evaluates the builtins to them. The checker records each query by
 // position (typechecker/layout_builtins.go); this file answers them from
@@ -114,6 +116,21 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 
 // answer is the number of one recorded query, or why the model has none.
 func (m *layoutModel) answer(query typechecker.LayoutQuery) (uint32, error) {
+	if query.Type != nil {
+		// A type with no name of its own (an array, a view, a span, an
+		// atomic cell) is placed as a field of that type is.
+		rep, err := m.member(query.Type)
+		if err != nil {
+			return 0, err
+		}
+		switch query.Kind {
+		case "size_of":
+			return rep.Size, nil
+		case "align_of":
+			return rep.Alignment, nil
+		}
+		return 0, fmt.Errorf("%s has no fields", query.TypeName)
+	}
 	if !query.Record {
 		rep, err := m.primitive(query.TypeName)
 		if err != nil {
@@ -164,7 +181,7 @@ func (m *layoutModel) primitive(name string) (semir.RecordFieldRepresentation, e
 			}
 		}
 	}
-	return semir.RecordFieldRepresentation{}, fmt.Errorf("%s has no placement in the layout model (semir.FieldRepresentations)", name)
+	return semir.RecordFieldRepresentation{}, fmt.Errorf("the type %s has no established placement", name)
 }
 
 // named places a declared record or tagged union once.

@@ -655,11 +655,12 @@ main: (): i32 = 0
 	}
 }
 
-// Floats at the bit level: a law about a NaN min is not provable (the
-// backend's NaN payload is the platform's), and arithmetic is an
+// Floats at the bit level: a law about the bits of a NaN min is neither
+// provable nor refutable (which NaN is the implementation's;
+// docs/spec/20-types.md section 11.3.3), and arithmetic is an
 // uninterpreted operation (asm/floats_ops.go), so a law that needs an
-// algebraic property of it — commutation, here — is refuted: `x + y` and
-// `y + x` are two applications, equal only when the operands are.
+// algebraic property of it — commutation, here — is refuted where it
+// fails for every NaN: a sum over a NaN operand is IEEE-equal to nothing.
 func TestFloatBitLevel(t *testing.T) {
 	src := `
 min_nan_commutes: theorem (x: f32, y: f32) { u32_bits_f32(min(x, y)) == u32_bits_f32(min(y, x)) }
@@ -678,7 +679,11 @@ main: (): i32 = 0
 	for _, r := range results {
 		got[r.Name] = r
 	}
-	if r := got["min_nan_commutes"]; r.Status != Refuted {
+	// Two applications of min to a NaN operand are two NaNs: the lanes may
+	// yield the same pattern or not, so the claim is neither decided nor
+	// refuted (it was refuted while the decider took Arm's NaN for the
+	// language's).
+	if r := got["min_nan_commutes"]; r.Status != Open {
 		t.Errorf("min_nan_commutes: %+v", r)
 	}
 	if r := got["add_commutes"]; r.Status != Refuted {

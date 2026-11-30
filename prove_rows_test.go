@@ -43,6 +43,43 @@ func TestSelfProveCrossCheckRequiresCompleteUniqueRows(t *testing.T) {
 	}
 }
 
+// The shell leaves a claim over the NaN of an operation open for one of
+// two reasons, and the cross-check reads them differently
+// (prove_cmd.go selfNaNStoodDown, selfNaNFalsifier). An enumeration that
+// stood down found nothing, so any Go verdict agrees. A falsifying
+// assignment of the Oak lowering's terms agrees with a Go refutation or a
+// Go open row and contradicts a Go `decided`: the lowerings differ.
+func TestSelfProveCrossCheckReadsTheNaNReasons(t *testing.T) {
+	const stoodDown = "open      law: a case depends on which NaN an operation yields\n"
+	const falsifier = "open      law: a failing assignment depends on which NaN an operation yields; the certificate rung gave no verdict\n"
+	for _, tc := range []struct {
+		name       string
+		row        string
+		status     prove.Status
+		want       bool
+		diagnostic string
+	}{
+		{"stood down, Go decided", stoodDown, prove.Decided, true, "agrees on 1 of 1 rows"},
+		{"stood down, Go refuted", stoodDown, prove.Refuted, true, "agrees on 1 of 1 rows"},
+		{"stood down, Go open", stoodDown, prove.Open, true, "agrees on 1 of 1 rows"},
+		{"falsifier, Go decided", falsifier, prove.Decided, false, "the Oak lowering's terms have a falsifying assignment"},
+		{"falsifier, Go proved", falsifier, prove.Proved, false, "the Oak lowering's terms have a falsifying assignment"},
+		{"falsifier, Go refuted", falsifier, prove.Refuted, true, "agrees on 1 of 1 rows"},
+		{"falsifier, Go open", falsifier, prove.Open, true, "agrees on 1 of 1 rows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			results := []prove.Result{{Name: "law", Status: tc.status}}
+			if got := compareSelfProveRows(tc.row, results, &out); got != tc.want {
+				t.Fatalf("accepted=%v, want %v: %s", got, tc.want, &out)
+			}
+			if !strings.Contains(out.String(), tc.diagnostic) {
+				t.Fatalf("missing diagnostic %q: %s", tc.diagnostic, &out)
+			}
+		})
+	}
+}
+
 func TestSelfProveCrossCheckRejectsDuplicateExpectedNames(t *testing.T) {
 	results := []prove.Result{{Name: "law", Status: prove.Decided}, {Name: "law", Status: prove.Decided}}
 	var out bytes.Buffer
