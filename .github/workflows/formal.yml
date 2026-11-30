@@ -63,6 +63,8 @@ jobs:
           lake env lean CheckSATSubsumptionScan.lean
           lake env lean CheckSATCompaction.lean
           lake env lean CheckSATDeleteTrace.lean
+          lake build Oak.SATEliminationPush
+          lake env lean CheckSATEliminationPush.lean
           lake env lean CheckSATWatchSearch.lean
           lake env lean CheckSATWatchSemantics.lean
           lake env lean CheckSATPropagationQueue.lean
