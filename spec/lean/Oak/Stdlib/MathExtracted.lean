@@ -1832,22 +1832,27 @@ def asinh (x : Float) (fuel : Nat) : Option (Float) := do
   pure (if (decide (r8 >= (2147483648 : UInt64))) then (-v) else v)
 
 def acosh (x : Float) (fuel : Nat) : Option (Float) := do
-  let r1 ← exponent_field x fuel
-  let e : Int64 := r1
-  let r2 ← (
-    if (decide (e < (1024 : Int64))) then (do
-      let r3 ← log1p ((x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)) + (Float.sqrt (((x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)) * (x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))) + ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * (x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))))) fuel
-      pure r3)
-    else (do
-      let r4 ← (
-        if (decide (e < (1049 : Int64))) then (do
-          let r5 ← log (((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * x) - ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) / (x + (Float.sqrt ((x * x) - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))))) fuel
-          pure r5)
+  let r1 ← (
+    if (decide (x < (Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/))) then (do
+      let r2 ← (
+        if (decide (x < (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))) then (do
+          let r3 ← nan  fuel
+          pure r3)
         else (do
-          let r6 ← log x fuel
-          pure (r6 + POW_LG2)))
-      pure r4))
-  pure r2
+          let delta : Float := (x - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/))
+          let r4 ← log1p (delta + (Float.sqrt ((delta * delta) + ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * delta)))) fuel
+          pure r4))
+      pure r2)
+    else (do
+      let r5 ← (
+        if (decide (x < (Float.ofBits (0x4190000000000000 : UInt64) /- 0x1p26 -/))) then (do
+          let r6 ← log (((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * x) - ((Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/) / (x + (Float.sqrt ((x * x) - (Float.ofBits (0x3FF0000000000000 : UInt64) /- 1.0 -/)))))) fuel
+          pure r6)
+        else (do
+          let r7 ← log x fuel
+          pure (r7 + POW_LG2)))
+      pure r5))
+  pure r1
 
 def atanh (x : Float) (fuel : Nat) : Option (Float) := do
   let r1 ← exponent_field x fuel
