@@ -788,6 +788,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if err := comp.gate("patterns", checkMatchLowering(tree.Root), tree.Modules); err != nil {
 				return nil, err
 			}
+			// Bindings the code generator has no storage for
+			// (compiler/binding_lowering.go), by the same rule.
+			if err := comp.gate("bindings", checkBindingLowering(tree.Root, tc), tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		// The native backend lowers the ordinary functions it reaches into

@@ -14,8 +14,8 @@ import (
 // of the `c` library, a function value, and arrays and views of them.
 var inferredTypedBindings = []inferredBindingCase{
 	// The reproduction of the review's c-backend finding 12, case (c): the
-	// binding was declared `i32`. The programs read the length because the
-	// interpreter has no `==` on strings.
+	// binding was declared `i32`. The arms of the conditional and of the
+	// match differ in length, which is what the programs read.
 	{name: "string literal", want: 42, src: `main: (): i32 {
   s := "hello"
   len(s) == u32(5) ? 42 | 1
@@ -237,15 +237,17 @@ func TestInferredBindingsTakeTheirCheckedType(t *testing.T) {
 	runInferredBindings(t, inferredTypedBindings)
 }
 
-// Two types give the C backend nothing to declare a local with: `()`, which
-// has no storage, and an anonymous record shape, for which no
+// Two types give the code generator nothing to declare a binding with:
+// `()`, which has no storage, and an anonymous record shape, for which no
 // representation is selected (docs/spec/40-records.md section 4). The
-// checker accepts a binding of either and the interpreter runs it; the C
-// backend refuses the binding at its name, written or inferred
-// (docs/spec/90-backend.md section 6a). Both reached the C compiler: `void
-// x`, an `i32` initialized from a call that returns nothing, an `i32`
-// initialized from a designated initializer list.
-func TestBindingsWithoutStorageAreRefusedByTheCBackend(t *testing.T) {
+// checker accepts a binding of either and the interpreter runs it. A
+// compilation that lowers for the code generator, and one that asks for
+// its checks as `oak vet` does, refuses the binding at its name, written
+// or inferred, before any backend runs (docs/spec/90-backend.md section
+// 6a). Both reached the C compiler: `void x`, an `i32` initialized from a
+// call that returns nothing, an `i32` initialized from a designated
+// initializer list.
+func TestBindingsWithoutStorageAreRefusedBeforeAnyBackend(t *testing.T) {
 	const bump = `calls: i32 = 0
 
 bump: (): () {
@@ -253,58 +255,66 @@ bump: (): () {
 }
 
 `
+	const unit, shape = "error[OAK-C0302]: ", "error[OAK-C0303]: "
 	for _, tc := range []struct{ name, src, refused string }{
 		{"unit result", bump + `main: (): i32 {
   x := bump()
   calls + 41
-}`, "8:3: x has type (), which has no storage"},
+}`, unit + "8:3: x has type (), which has no storage"},
 		{"unit annotated", bump + `main: (): i32 {
   x: () = bump()
   calls + 41
-}`, "8:3: x has type (), which has no storage"},
+}`, unit + "8:3: x has type (), which has no storage"},
 		{"unit value of a match with a block arm", bump + `main: (): i32 {
   flag: Bool = true
   x := flag ? { bump(); bump() } | bump()
   calls + 40
-}`, "9:3: x has type (), which has no storage"},
+}`, unit + "9:3: x has type (), which has no storage"},
 		{"array of unit", bump + `main: (): i32 {
   xs := [bump(), bump()]
   calls + 40
-}`, "8:3: xs has type []()"},
-		{"anonymous record", `main: (): i32 {
-  p := { a: u8(40), b: u8(2) }
-  i32(p.a) + i32(p.b)
-}`, "2:3: p is bound to an anonymous record"},
-		{"anonymous record annotated", `main: (): i32 {
-  p: { a: u8, b: u8 } = { a: u8(40), b: u8(2) }
-  i32(p.a) + i32(p.b)
-}`, "2:3: p is bound to an anonymous record"},
-		{"anonymous record copied", `main: (): i32 {
-  p := { a: u8(40), b: u8(2) }
-  q := p
-  i32(q.a) + i32(q.b)
-}`, "2:3: p is bound to an anonymous record"},
-		{"anonymous record value of a conditional", `main: (): i32 {
-  flag: Bool = true
-  p := flag ? ({ a: u8(40), b: u8(2) }) | ({ a: u8(1), b: u8(1) })
-  i32(p.a) + i32(p.b)
-}`, "3:3: p is bound to an anonymous record"},
-		{"anonymous record top level", `g := { a: u8(40), b: u8(2) }
-
-main: (): i32 {
-  i32(g.a) + i32(g.b)
-}`, "1:1: g is bound to an anonymous record"},
+}`, unit + "8:3: xs has type []()"},
 		{"unit top level", `g: ()
 
 main: (): i32 {
   42
-}`, "1:1: g has type (), which has no storage"},
+}`, unit + "1:1: g has type (), which has no storage"},
+		{"anonymous record", `main: (): i32 {
+  p := { a: u8(40), b: u8(2) }
+  i32(p.a) + i32(p.b)
+}`, shape + "2:3: p is bound to an anonymous record"},
+		{"anonymous record annotated", `main: (): i32 {
+  p: { a: u8, b: u8 } = { a: u8(40), b: u8(2) }
+  i32(p.a) + i32(p.b)
+}`, shape + "2:3: p is bound to an anonymous record"},
+		{"anonymous record copied", `main: (): i32 {
+  p := { a: u8(40), b: u8(2) }
+  q := p
+  i32(q.a) + i32(q.b)
+}`, shape + "2:3: p is bound to an anonymous record"},
+		{"anonymous record value of a conditional", `main: (): i32 {
+  flag: Bool = true
+  p := flag ? ({ a: u8(40), b: u8(2) }) | ({ a: u8(1), b: u8(1) })
+  i32(p.a) + i32(p.b)
+}`, shape + "3:3: p is bound to an anonymous record"},
+		{"array of anonymous records", `main: (): i32 {
+  ps := [{ a: u8(40), b: u8(2) }, { a: u8(1), b: u8(1) }]
+  i32(ps[0].a) + i32(ps[0].b)
+}`, shape + "2:3: ps is bound to an anonymous record"},
+		{"anonymous record top level", `g := { a: u8(40), b: u8(2) }
+
+main: (): i32 {
+  i32(g.a) + i32(g.b)
+}`, shape + "1:1: g is bound to an anonymous record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			comp := New().WithSource("no_storage.oak", tc.src).WithTarget(target.Host()).WithEntryReachable()
-			_, err := comp.EmitC().Get()
-			if err == nil || !strings.Contains(err.Error(), tc.refused) {
-				t.Fatalf("want the C backend to refuse the binding with %q, got %v", tc.refused, err)
+			_, built := comp.EmitC().Get()
+			_, vetted := comp.WithCodegenChecks().Check().Get()
+			for lane, err := range map[string]error{"EmitC": built, "a check held to the code generator": vetted} {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) || strings.Contains(err.Error(), "codegen:") {
+					t.Errorf("%s: want %q before any backend, got %v", lane, tc.refused, err)
+				}
 			}
 			if got := interpretCompilation(t, comp); got != 42 {
 				t.Fatalf("interpreter: main() = %d, want 42", got)

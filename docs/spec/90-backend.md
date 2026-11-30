@@ -501,16 +501,23 @@ Two bindings carry no annotation into a backend:
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 
-Two types give a backend nothing to declare. The checker accepts a binding
-of either and the interpreter runs it; the C backend refuses the binding
-with a diagnostic at its name, whether the type is written or inferred,
-and never passes it to the C compiler:
+Two types give the code generator nothing to declare. The checker accepts
+a binding of either and the interpreter runs it. A compilation that lowers
+for the code generator refuses it, after type checking and before any
+backend runs, with one error at the binding's name, whether the type is
+written or inferred and whether the binding is a local or a global:
 
-- `()`, or an array of it. Unit has one value and no storage, and C has no
-  object of type `void`. Write the expression alone, without a binding.
-- An anonymous record shape, `p := { x: 1, y: 2 }`. No representation is
-  selected for the shape (§6, `40-records.md` §4). Declare the shape as a
-  `struct` and name it in the literal.
+| Code | Rule |
+| --- | --- |
+| `OAK-C0302` | No binding has type `()`, or is an array of it. Unit has one value and no storage, and C has no object of type `void`. Write the expression alone, without a binding. |
+| `OAK-C0303` | No binding holds an anonymous record shape, `p := { x: 1, y: 2 }`, or an array of one. No representation is selected for the shape (§6, `40-records.md` §4). Declare the shape as a `struct` and name it in the literal. |
+
+`oak vet` applies both rules, as it applies §5a's (`115-tooling.md` §2),
+and a check that generates no code and does not ask for them keeps the
+binding, as there. The decision is made on the annotation the binding
+carries into the backend, by the procedure the backend's own guard uses
+(`discipline.StorageOfBinding`), so the two cannot disagree. Each rule
+goes when the backend gives the type storage.
 
 ## 7. Integer semantics
 
