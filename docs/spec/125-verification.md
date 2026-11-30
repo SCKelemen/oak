@@ -1424,10 +1424,15 @@ bitset of its clauses, a valuation the mask of the atoms holding at a point
 — and the laws of `Oak.TypeLattice` and `Oak.TypeLatticeRefinement` are
 decided at the bit level over every normal form and valuation of three
 atoms and every lattice type of four nodes (the fewest that exercise every
-law; the Lean modules prove them for any number of atoms). The word form is
-also the fast form: a clause implication is one mask test, and the
-procedure over up to 64 atoms is a handful of word operations per clause
-pair, where the list form compares types pairwise.
+law; the Lean modules prove them for any number of atoms). In the three-atom
+Oak model, three mask-and-shift steps compute every clause covered by the
+right DNF. Containment is then one mask test.
+`dnf_covered_exact` checks each bit against the clause-by-clause search.
+On rejection, `decide_complete` verifies the returned countermodel and
+`dnf_countermodel_first` verifies that every earlier left clause was covered.
+The Lean module `Oak.BoundedLattice` checks coverage, decision and witness
+properties of the extracted Oak functions for any fuel of at least nine.
+These bitvector proofs use Lean’s standard `bv_decide` native LRAT replay.
 
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |

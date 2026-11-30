@@ -716,3 +716,39 @@ In a separate instrumented baseline build, median SAT search took 22.12 ms
 for subtype completeness and 27.57 ms for soundness. Loading and
 preprocessing took 1.29 ms and 1.31 ms respectively. [Build settings,
 phase measurements and paired samples](elimination-parents-arm64-2026-11-30.json).
+
+## Subtype decisions in the bounded Oak lattice
+
+The executable three-atom lattice stores a DNF as eight clause bits. Three
+mask-and-shift steps find all clauses that a right-hand DNF covers. A compiled
+Oak program evaluated the decision and first countermodel on every ordered
+pair of DNFs. Its 65,536 output bytes matched an independent oracle that
+enumerated the eight valuations.
+
+| Workload on Apple M5 Max | Baseline CPU (ms) | Candidate CPU (ms) | Median paired change |
+| --- | ---: | ---: | ---: |
+| All DNF pairs, Oak native build | 8.71 | 2.63 | −70.39% |
+| All DNF pairs, Oak hosted C build | 4.63 | 2.38 | −49.06% |
+| Clause engine, subtype completeness | 27.78 | 24.55 | −11.42% |
+| Clause engine, subtype soundness | 30.10 | 30.14 | −0.44% |
+
+The table reports 64 balanced pairs per workload, using the solver with the
+clause equality optimization. Three earlier batches (32, 64 and 64 pairs)
+showed the same pattern.
+The native build inlines the new decision into the hosted driver and emits
+verified ARM64 for the countermodel. Both proof requests use the same Oak
+solver binary on the obligations produced by each lattice implementation.
+Oak and Go checked each version's LRAT against its own formula. Starting the self-hosted
+prover from Oak source also includes parsing, lowering and the BDD decision.
+In two batches of 16 and 24 pairs, its complete source-to-verdict CPU fell
+0.98% and 3.39% for completeness and rose 0.63% and 0.68% for soundness.
+The production Go type checker uses a separate, unbounded representation.
+[Raw timings, source and certificate identities](bounded-lattice-arm64-2026-11-30.json).
+
+Run the exhaustive compiled comparison from the repository root with an
+earlier lattice source and the version under test.
+
+```sh
+python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
+  spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
+```
