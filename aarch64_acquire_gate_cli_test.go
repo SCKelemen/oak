@@ -407,18 +407,10 @@ func TestBuildAArch64AcquireLoadsAreLDAR(t *testing.T) {
 	for _, b := range builds {
 		out := filepath.Join(t.TempDir(), "acquire_gate")
 		args := append(append([]string{"build"}, b.args...), "-o", out, b.module)
+		// `--cpu` is written as zig spells a processor (`apple_m1`); the
+		// driver that is found is given its own spelling of it
+		// (toolchain.processorFlags), clang the hyphenated one.
 		code, log := oak(t, args...)
-		if code != 0 && strings.Contains(log, "unsupported argument") {
-			// `--cpu` reaches the driver as written: zig spells processors
-			// with underscores (`apple_m1`), clang with hyphens
-			// (`apple-m1`).
-			for i, arg := range args {
-				if i > 0 && args[i-1] == "--cpu" {
-					args[i] = strings.ReplaceAll(arg, "_", "-")
-				}
-			}
-			code, log = oak(t, args...)
-		}
 		if code != 0 {
 			if !required && strings.Contains(log, "no C compiler") {
 				t.Logf("%s: skipped, no C compiler for the target:\n%s", b.name, log)
