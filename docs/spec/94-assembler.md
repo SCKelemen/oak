@@ -8733,7 +8733,11 @@ sound on its own and none is a premise:
 - *The implication deciders of direction 1, the sides exchanged*
   (`guardedTrapsImply`, `decideAbstractingShared`): each proves one
   Boolean term implies another under a premise, whichever side its
-  arguments come from.
+  arguments come from. A source trap is also set against the machine's
+  small ends alone, as direction 1 tries the small source traps: the Oak
+  side's `96 g + 16 > len(tables)` is answered by the one machine end
+  `len < 16 or 96 g > len - 16`, where the whole trap condition of a
+  thirteen-loop nest's scope is past the allowance (`step_first`).
 - *The machine's guard chain.* The machine's end for its k-th guard is
   "guards 1 to k-1 passed and guard k failed"; the Oak lowering does not
   conjoin "every earlier assert held" onto a later trap. A source trap is
