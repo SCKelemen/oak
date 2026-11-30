@@ -281,6 +281,15 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 				}
 				facts.Barriers |= methodSelectorFacts(selector, env, observe).Barriers
 			}
+			// The bracket of a layout builtin holds a type, and the
+			// argument of offset_of a field name (docs/spec/40-records.md
+			// §6b): neither is a value the body captures, whatever names
+			// the type is written with (size_of[[4]Opt[T]]()).
+			if indexed, ok := e.Function.(*ast.IndexExpression); ok && !indexed.Dot {
+				if callee, ok := indexed.Left.(*ast.Identifier); ok && layoutBuiltinNames[callee.Value] && !bound[callee.Value] {
+					return
+				}
+			}
 			walkExpr(e.Function)
 			for _, argument := range e.Arguments {
 				walkExpr(argument)

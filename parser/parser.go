@@ -1048,6 +1048,13 @@ func isMessageSendAccess(expr ast.Expression) bool {
 	return isIdent && memberIsIdent && base.Value == "c" && member.Value == "msg_send"
 }
 
+// isLayoutBuiltinName recognizes the callee of a layout builtin, whose
+// bracket names the type it asks about.
+func isLayoutBuiltinName(expr ast.Expression) bool {
+	name, isName := expr.(*ast.Identifier)
+	return isName && (name.Value == "size_of" || name.Value == "align_of" || name.Value == "offset_of")
+}
+
 func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression {
 	tok := p.currentToken // '['
 	defer p.operatorPipe()()
@@ -1074,6 +1081,18 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 			return nil
 		}
 		return &ast.IndexExpression{Token: tok, Left: left, Index: signature}
+	}
+
+	// `size_of[T]()`, `align_of[T]()` and `offset_of[T](field)` (docs/spec/
+	// 40-records.md section 6b): the bracket holds a type. An array, view
+	// or span type opens with '[', which the expression grammar would read
+	// as an array literal, so that one is read with the type grammar.
+	if p.currentTokenIs(token.LBRACK) && isLayoutBuiltinName(left) {
+		queried := p.parseTypeExpression()
+		if queried == nil || !p.expectPeek(token.RBRACK) {
+			return nil
+		}
+		return &ast.IndexExpression{Token: tok, Left: left, Index: queried}
 	}
 
 	// Case 1: a[:...] or a[:]

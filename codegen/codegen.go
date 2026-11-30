@@ -1985,6 +1985,17 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 		}
 	}
+	// A layout builtin names a type as well (docs/spec/40-records.md section
+	// 6b). The checker took its bracket out of the tree, so the walk below
+	// does not see it: an array, view or span it asks about is defined
+	// here, from the answered queries.
+	if cg.typeChecker != nil {
+		for _, entry := range cg.typeChecker.AnsweredLayoutQueries() {
+			if entry.Query.Type != nil {
+				emit(entry.Query.Type)
+			}
+		}
+	}
 	walkTypePositions(program, emit, func(call *ast.InvocationExpression) {
 		// A scalar cast can be an operand with no result type annotation.
 		// Place its result descriptor before a function first names it.
@@ -2500,7 +2511,12 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 			return true
 		}
 		typeName := query.TypeName
-		if query.Record {
+		switch {
+		case query.Type != nil:
+			// An array, a view, a span, an atomic cell: the C type this
+			// backend gives the type wherever a declaration names it.
+			typeName = cg.parseTypeExpression(query.Type)
+		case query.Record:
 			typeName = cg.cTypeName(query.TypeName)
 		}
 		switch query.Kind {
@@ -3848,24 +3864,23 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 		expr = cg.sequence(expr, tc)
 	}
 	// In a loop-lowered function, the tail self-call in return position is
-	// the loop's next iteration, not a call.
+	// the loop's next iteration, not a call. Which call that is, is the
+	// analyzer's answer by the declaration the call reaches, never the name
+	// alone: a call through a value, or one to a function that only shares
+	// the name, stays a call (discipline/callee.go).
 	if cg.tailLoopFunction != nil {
-		if inv, ok := expr.(*ast.InvocationExpression); ok {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == cg.tailLoopFunction.Name.Value {
-				cg.emitTailLoopContinue(inv, tc)
-				return
-			}
+		if inv, ok := expr.(*ast.InvocationExpression); ok && discipline.SelfCall(cg.tailLoopFunction, inv) {
+			cg.emitTailLoopContinue(inv, tc)
+			return
 		}
 	}
 	// In a trampoline engine, a tail call to any group member is a state
 	// switch inside the same frame, not a call.
 	if cg.tailGroup != nil {
 		if inv, ok := expr.(*ast.InvocationExpression); ok {
-			if ident, ok := inv.Function.(*ast.Identifier); ok {
-				if stateTag, isMember := cg.tailGroup[ident.Value]; isMember {
-					cg.emitTailGroupContinue(inv, stateTag, tc)
-					return
-				}
+			if stateTag, isMember := cg.tailGroup[discipline.Callee(inv)]; isMember {
+				cg.emitTailGroupContinue(inv, stateTag, tc)
+				return
 			}
 		}
 	}

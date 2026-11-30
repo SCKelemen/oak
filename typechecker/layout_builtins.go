@@ -3,11 +3,17 @@ package typechecker
 // Layout introspection, compile-time assertion, and code addresses
 // (docs/spec/40-records.md §6b, docs/spec/94-assembler.md §7):
 //
-//	size_of[T]()          u32 — the size of a record, tagged union or primitive
+//	size_of[T]()          u32 — the size of a type
 //	align_of[T]()         u32 — its alignment
-//	offset_of[T](field)   u32 — a declared field's offset
+//	offset_of[T](field)   u32 — a field's offset in a record or tagged union
 //	static_assert(cond)   compile-time: cond is a constant over the above
 //	address_of(f)         u64 — the code address of an asm-backed function
+//
+// T is any type. The layout model places it or the build stops: a
+// primitive, Bool, a declared record or tagged union, an instance of a
+// generic one at any nesting, a refinement (its base), an atomic cell, and
+// an array, view or span of these have a layout; a string, for one, has
+// none (compiler/static_assert.go reports it).
 //
 // The checker rewrites the indexed spellings to plain identifiers and
 // records the queried type position-keyed (the resolution pattern of
@@ -20,7 +26,9 @@ package typechecker
 // (AnsweredLayoutQueries).
 
 import (
+	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -28,10 +36,20 @@ import (
 
 // LayoutQuery is one recorded size_of/align_of/offset_of resolution.
 type LayoutQuery struct {
-	Kind     string // "size_of" | "align_of" | "offset_of"
-	TypeName string // declared record name (or instantiation) or primitive
-	Record   bool   // TypeName is a declared record (emitted struct)
+	Kind string // "size_of" | "align_of" | "offset_of"
+	// TypeName names the queried type: a primitive or Bool, a declared
+	// record or tagged union, an instance of a generic one by its symbol
+	// (Option_u8), and any other type by its spelling over those names
+	// ([4]Option_u8).
+	TypeName string
+	Record   bool   // TypeName is a record or tagged union (an emitted struct)
 	Field    string // offset_of only
+	// Type is the queried type as an expression, for a type TypeName only
+	// spells: an array, a view, a span, an atomic cell. The layout model
+	// places the expression and the C backend spells its C type from it.
+	// It is nil for a named type, and for a type the backends have no
+	// expression for, which has no layout.
+	Type ast.Expression
 	// Value is the number Oak's layout model gives the query, in bytes,
 	// once Answered is set (AnswerLayoutQueries). A query over a type the
 	// model cannot place stays unanswered.
@@ -186,30 +204,17 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 		return nil, true
 	}
 	query := LayoutQuery{Kind: callee.Value}
-	switch t := queried.(type) {
-	case *RecordType:
-		if t.Name == "" {
-			tc.addError(expr, "%s requires a declared record or primitive type, not an anonymous shape", callee.Value)
-			return nil, true
-		}
-		if len(t.Fields) == 0 {
-			// A record with no fields is never storage, so no lane has a
-			// layout to report for it (docs/spec/40-records.md section 11).
-			tc.addError(expr, "%s requires a type that has storage: %s has no fields and is not a value type", callee.Value, t.Name)
-			return nil, true
-		}
-		query.TypeName = t.Name
-		query.Record = true
-	case *PrimitiveType:
-		query.TypeName = normalizePrimitiveName(t.Name)
-	case *ADTType:
-		// A tagged union is an emitted struct too: a u32 tag, then the
-		// payload union (docs/spec/92-ffi.md section 2.6).
-		query.TypeName = t.Name
-		query.Record = true
+	query.TypeName, query.Record = tc.layoutTypeName(queried)
+	switch queried.(type) {
+	case *PrimitiveType, *BoolType:
 	default:
-		tc.addError(expr, "%s requires a declared record, tagged union, or primitive type, got %s", callee.Value, queried)
-		return nil, true
+		if !query.Record {
+			// A type with no name of its own travels as the expression
+			// the backends read. One that has no such expression (a
+			// string, a function, an anonymous shape) keeps its spelling
+			// alone, and the layout model has no placement for that.
+			query.Type, _ = tc.layoutTypeExpression(queried)
+		}
 	}
 	switch callee.Value {
 	case "size_of", "align_of":
@@ -219,9 +224,9 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 		}
 	case "offset_of":
 		record, isRecord := queried.(*RecordType)
-		adt, isADT := queried.(*ADTType)
-		if !isRecord && !isADT {
-			tc.addError(expr, "offset_of requires a declared record or tagged union type")
+		isUnion := query.Record && !isRecord
+		if !query.Record {
+			tc.addError(expr, "offset_of requires a record or tagged union, declared or an instance of a generic one, and %s is neither", query.TypeName)
 			return nil, true
 		}
 		if len(expr.Arguments) != 1 {
@@ -233,9 +238,9 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 			tc.addError(expr.Arguments[0], "offset_of[T] takes a bare field name")
 			return nil, true
 		}
-		if isADT {
+		if isUnion {
 			if fieldIdent.Value != "tag" && fieldIdent.Value != "payload" {
-				tc.addError(expr.Arguments[0], "offset_of: tagged union %s has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not %s", adt.Name, fieldIdent.Value)
+				tc.addError(expr.Arguments[0], "offset_of: tagged union %s has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not %s", query.TypeName, fieldIdent.Value)
 				return nil, true
 			}
 		} else if _, exists := record.Fields[fieldIdent.Value]; !exists {
@@ -253,6 +258,88 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 	}
 	tc.layoutQueries[positionKey(callee.Token)] = query
 	return u32, true
+}
+
+// layoutTypeName names a queried type for its query, and reports whether
+// the name is that of a record or tagged union, which the backends emit as
+// a struct of that name: a declared one, or an instance of a generic one,
+// named by the symbol of its specialization (Box[u8] is Box_u8, Option[u8]
+// is Option_u8). An array, a view and a span are spelled over the name of
+// their element, so two queries of one type are one query however each was
+// written; any other type is spelled as the checker prints it.
+func (tc *TypeChecker) layoutTypeName(queried Type) (name string, record bool) {
+	switch t := queried.(type) {
+	case *PrimitiveType:
+		return normalizePrimitiveName(t.Name), false
+	case *BoolType:
+		return "Bool", false
+	case *RecordType:
+		if t.Name != "" {
+			return t.Name, true
+		}
+	case *ADTType:
+		// A tagged union is an emitted struct too: a u32 tag, then the
+		// payload union (docs/spec/92-ffi.md section 2.6).
+		return t.Name, true
+	case *GenericType:
+		// An instance of a generic sum is the specialization the checker
+		// records for the backends to emit (typechecker/mono.go).
+		if symbol, named := tc.resolutionName(t.Name, t.TypeArgs); named {
+			return symbol, true
+		}
+	case *ArrayType:
+		element, _ := tc.layoutTypeName(t.ElementType)
+		switch {
+		case t.IsSpan:
+			return "[*]" + element, false
+		case t.IsSlice:
+			return "[]" + element, false
+		}
+		return fmt.Sprintf("[%d]%s", t.Length, element), false
+	}
+	return fmt.Sprint(queried), false
+}
+
+// layoutTypeExpression spells a queried type as the type syntax the layout
+// model and the C backend read (compiler/layout_queries.go member,
+// codegen parseTypeExpression): a named type by its name, an instance by
+// its symbol, and the parser's index forms for an array, a view, a span
+// and an atomic cell. The spelling comes from the checked type, so it does
+// not depend on how the source wrote it or what a template substituted.
+func (tc *TypeChecker) layoutTypeExpression(queried Type) (ast.Expression, bool) {
+	switch t := queried.(type) {
+	case *ArrayType:
+		element, ok := tc.layoutTypeExpression(t.ElementType)
+		if !ok {
+			return nil, false
+		}
+		switch {
+		case t.IsSpan:
+			return &ast.IndexExpression{TypeForm: ast.IndexArrayType, Left: element, Index: &ast.Identifier{Value: "*"}}, true
+		case t.IsSlice:
+			return &ast.IndexExpression{TypeForm: ast.IndexArrayType, Left: element, Index: &ast.Identifier{Value: ""}}, true
+		case t.Length >= 0:
+			digits := strconv.FormatInt(t.Length, 10)
+			length := &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: t.Length}
+			return &ast.IndexExpression{TypeForm: ast.IndexArrayType, Left: element, Index: length}, true
+		}
+		return nil, false
+	case *AtomicType:
+		carrier, ok := tc.layoutTypeExpression(t.Element)
+		if !ok {
+			return nil, false
+		}
+		return &ast.IndexExpression{Left: &ast.Identifier{Value: "Atomic"}, Index: carrier}, true
+	case *SimdType:
+		return &ast.Identifier{Value: t.String()}, true
+	case *PrimitiveType, *BoolType:
+		name, _ := tc.layoutTypeName(t)
+		return &ast.Identifier{Value: name}, true
+	}
+	if name, record := tc.layoutTypeName(queried); record {
+		return &ast.Identifier{Value: name}, true
+	}
+	return nil, false
 }
 
 // checkAddressOf admits only asm-backed functions: stable code symbols

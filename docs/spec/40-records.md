@@ -350,17 +350,32 @@ static_assert(align_of[Line]() == u32(64))
 ```
 
 - `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32`.
-  `T` is a declared record (or instantiation), a declared tagged union
-  (whose fields are `tag` and `payload`, `92-ffi.md` §2.6), or a primitive;
-  `field` is a declared field name.
+  The bracket holds a type, and `T` is any type the layout model places
+  (next item): a primitive or `Bool`; a declared record or tagged union;
+  an instance of a generic record or sum, at any nesting (`Option[u8]`,
+  `Box[Option[Pair[u8, u64]]]`); a refinement, which is its base; an
+  alias, which is the one-variant sum it declares; an atomic cell; and an
+  array, a view or a span of these (`[4]Option[u8]`, `[]Point`), written
+  as in a declaration. `offset_of` takes a record or a tagged union,
+  declared or an instance: `field` is a declared field name, and a tagged
+  union's fields are `tag` and `payload` (`92-ffi.md` §2.6).
 - **The numbers are Oak's.** The layout model of §6 and §6a answers every
   query once the program is checked (`compiler/layout_queries.go`): the
   primitive table `semir.FieldRepresentations`, the placement of
   `semir.RecordLayoutWithSpec` under the record's layout spec, and
   `semir.TaggedUnionLayout` for a tagged union. A machine-sized primitive
   (`int`, `uint`, `ptr`, `uptr`) has the width the target's data model
-  gives it (`20-types.md` §11). A type the model cannot place (§6: a
-  record holding a `string`) has no answer. The answer is what a
+  gives it (`20-types.md` §11). An array is its elements, a view and a
+  span are a pointer and a `u32`, and an atomic cell is its carrier. A
+  type the model cannot place (§6: a `string`, a record or a tagged union
+  that holds one, an array of either; a machine-sized primitive inside an
+  array; a function value, a `Buffer`, an anonymous record shape) has no
+  answer, and a builtin that asks about it is refused: `OAK-R0303` at the
+  call, with the model's reason (`size_of[Msg]() has no value in Oak's
+  layout model: tagged union Msg has no layout: variant Text: the type
+  string has no established placement`), and in a `static_assert` the
+  claim's own error (below). No builtin is left to the C compiler's
+  `sizeof`. The answer is what a
   `static_assert` is decided with on every lane, what the C backend holds
   the C compiler to (below), and what the interpreter evaluates the
   builtin to, so `oak prove` and the REPL load a package that asks a
