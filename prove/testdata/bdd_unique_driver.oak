@@ -1,4 +1,23 @@
+// The large clause table activates only its initial prefix. Switching the same
+// dirty arena to diagram mode clears the full masked range and operation cache.
+check_mode_reset: (): () {
+  l: Layout = layout_for(4097,0)
+  cells: [180000]u32
+  assert(l.total <= len(cells) && l.umask > CNF_INITIAL_SLOTS)
+  prefix_end: u32 = l.unique_at + CNF_INITIAL_SLOTS - u32(1)
+  tail_slot: u32 = l.unique_at + l.umask
+  cache_end: u32 = l.stack_at - u32(1)
+  cells[prefix_end] = 17
+  cells[tail_slot] = 23
+  cells[cache_end] = 31
+  solver_init_mode(l,span(&cells),true)
+  assert(cells[prefix_end] == 0 && cells[tail_slot] == 23 && cells[cache_end] == 31)
+  solver_init(l,span(&cells))
+  assert(cells[tail_slot] == 0 && cells[cache_end] == 0 && node_count(l,span(&cells)) == 1)
+}
+
 main: (): i32 {
+  check_mode_reset()
   // The first two different keys share their entire 32-bit hash. Two more
   // keys share the last home slot but have different fingerprints.
   a: u32 = 3758161920
