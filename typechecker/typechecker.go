@@ -5718,7 +5718,10 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			// section 2a): a declaration may not claim more than the borrow gives.
 			tc.addError(stmt, "function %s: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", stmt.Name.Value, returnType, bodyType)
 		} else {
-			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", stmt.Name.Value, returnType, bodyType)
+			// A specialization is named as the source applies its template,
+			// drop[u8], not by its symbol (docs/spec/15-diagnostics.md
+			// section 4).
+			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about

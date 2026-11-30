@@ -93,7 +93,7 @@ func TestScalarRefinementIntroductionRejected(t *testing.T) {
 		{"array literal of mixed elements", slot + "main: (): i32 = { s: Slot = Slot(3); n: u16 = 14; xs := [s, n]; t: Slot = xs[1]; i32(t) }",
 			typechecker.CodeTypeMismatch, "variable t: expected type Slot, got u16", 2, 65},
 		{"generic body", slot + "add[T]: (a: T, b: T): T = a + b\nmain: (): i32 = { s: Slot = Slot(7); t: Slot = add(s, s); i32(t) }",
-			typechecker.CodeTypeMismatch, "function add_Slot: expected return type Slot, got u16", 2, 1},
+			typechecker.CodeTypeMismatch, "function add[Slot]: expected return type Slot, got u16", 2, 1},
 		// The assignment form has no stable code yet.
 		{"loop counter", slot + "main: (): i32 {\n  i: Slot = 0\n  while i < 7 {\n    i = i + 1\n  }\n  i32(i)\n}",
 			"", "variable i has type Slot, cannot assign u16", 5, 5},

@@ -1,0 +1,20 @@
+// A discard in a generic function is a discard in each specialization:
+// `_ = keep(n)` drops the value, so `drop[u8]` returns `()` as it declares
+// and the program exits 42. Found after the review: the specialization
+// copied the statement without its discard mark, so the value became the
+// body's, and a valid program was refused with `function drop_u8: expected
+// return type (), got u32`.
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// probe: fixes/probes/batch5/a7-generic-discard.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+keep: (n: u32): u32 = n
+
+drop[T]: (x: T, n: u32): () { _ = keep(n) }
+
+main: (): i32 {
+  drop[u8](u8(1), u32(2))
+  42
+}

@@ -639,6 +639,34 @@ functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
 demand explicit instantiation; unmangleable arguments fail closed.
 
+A specialization is the template's syntax with each type parameter
+replaced by its argument, and nothing else differs between a generic
+function and the same function written at those types. Whatever the body
+says where no parameter stands means in every specialization what it
+means there: a discard (`_ = e`), a deferred statement, an early return
+and everything its lowering writes (`10-syntax.md` §2e), the order a block
+declares for its reductions (`55-parallelism.md` §4). A type parameter may
+stand wherever the body names a type: in an annotation, in the type of a
+typed array literal (`[2]T{ x, x }`), as the constructor of a record
+literal (`T { a: 1 }`), in a `Type.Variant` pattern and in the annotation
+of a `try` binding (`v: T = try o`). Where the syntax holds the type by one
+name, the constructor and the pattern, the argument must be a type the
+source writes as one name; an argument written as an application
+(`Box[u8]`) has no spelling there, and that instantiation fails closed.
+Each specialization is a copy of its own, so a diagnostic in one names the
+template's file and place, however many there are, and a message names
+the specialization as the source applies the template, `drop[u8]`
+(`15-diagnostics.md` §4).
+
+What a template declares about itself beyond its signature, its body and
+its effect clauses is not settled for its specializations. A `(kernel)`
+marker (`56-kernels.md`), a `dispatch` clause (`93-simd.md` §6) and a
+`laws` clause (`10-syntax.md` §14a) are accepted on a generic function,
+and a specialization is an ordinary function without them: it is not a
+kernel for the Metal emitter, and it selects no realization. A
+specialization is never part of its package's exported surface
+(`92-ffi.md` §2.9).
+
 A type argument may itself be an instance of a generic type, a record's as
 well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one
 specialization, `keep_Box_u8`, whose parameter has the type `Box[u8]`: the

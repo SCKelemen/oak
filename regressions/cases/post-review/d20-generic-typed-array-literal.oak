@@ -1,0 +1,17 @@
+// A typed array literal in a generic function names the element by the
+// type parameter, and each specialization builds an array of its own
+// element: `[2]T{ x, x }` at `u8` is two 21s, and the program exits 42.
+// Found after the review: the specialization left the literal's type
+// unsubstituted, and a valid program was refused with `array element 0:
+// expected type T, got u8`.
+// finding: library-language-requests-2026-11 D20
+// roadmap: A9
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+pair[T]: (x: T): [2]T = [2]T{ x, x }
+
+main: (): i32 {
+  xs: [2]u8 = pair[u8](u8(21))
+  i32(xs[0]) + i32(xs[1])
+}
