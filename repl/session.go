@@ -57,7 +57,9 @@ const maxCallDepth = 10_000
 
 // Interrupt asks the evaluation in progress to stop: Submit then returns
 // ErrInterrupted. A loop without an end stops at its next iteration and a
-// recursion at its next call (object.Control).
+// recursion at its next call (object.Control). It may be called from any
+// goroutine. The Submit it stops takes it, and the next one starts without
+// it; with no Submit in progress it stops the next.
 func (s *Session) Interrupt() {
 	s.control.Interrupt()
 }
@@ -165,6 +167,8 @@ func (s *Session) Submit(input string) (Outcome, error) {
 	env.SetControl(&s.control)
 	result := evaluator.Eval(model.Tree.Root, env)
 	if s.control.Interrupted() {
+		// The interrupt was for this input.
+		s.control.Begin()
 		return outcome, ErrInterrupted
 	}
 	if result != nil && result.Type() == object.ERROR_OBJ {

@@ -57,7 +57,7 @@ func TestInterruptStopsAnEvaluation(t *testing.T) {
 		if _, err := evaluation(t, func() (Outcome, error) { return session.Submit(expression) }); !errors.Is(err, ErrInterrupted) {
 			t.Fatalf("%s: %v, want %v", expression, err, ErrInterrupted)
 		}
-		session.control.Begin()
+		// The interrupt was for that input: the next is evaluated.
 		if outcome, err := session.Submit("40 + 2"); err != nil || outcome.Text != "42" {
 			t.Fatalf("after the interrupt: %+v %v, want 42", outcome, err)
 		}

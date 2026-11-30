@@ -42,17 +42,18 @@ func (c *console) signaled(sig os.Signal) {
 		c.end(sig)
 		return
 	}
+	// Decided under the lock that setBusy takes, so that an interrupt is
+	// never taken for an input other than the one that was running. At a
+	// prompt there is nothing to stop: the interrupt key is a key there,
+	// and a SIGINT from elsewhere is ignored.
 	c.mu.Lock()
-	busy := c.busy
-	c.mu.Unlock()
-	switch {
-	case !busy:
-		// At a prompt the interrupt key is a key. A SIGINT from elsewhere
-		// has nothing to stop.
-	case c.session.control.Interrupted():
-		c.end(sig)
-	default:
+	second := c.busy && c.session.control.Interrupted()
+	if c.busy && !second {
 		c.session.Interrupt()
+	}
+	c.mu.Unlock()
+	if second {
+		c.end(sig)
 	}
 }
 
@@ -85,7 +86,7 @@ func (c *console) terminalRaw(restore func()) {
 // starts without it.
 func (c *console) setBusy(busy bool) {
 	c.mu.Lock()
+	c.session.control.Begin()
 	c.busy = busy
 	c.mu.Unlock()
-	c.session.control.Begin()
 }

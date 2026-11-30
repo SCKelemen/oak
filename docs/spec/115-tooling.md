@@ -157,9 +157,13 @@ each input on standard output: the value of an expression, the type of what
 a declaration binds, the lines of a directive. An input is one line, or
 several when a line ends in a backslash or stops inside a construct: a
 block that is still open, a string that is not closed, an operator without
-its operand. An input that does not parse, check or evaluate is reported
-once, on standard error. It changes nothing in the session, and the next
-line starts a new input. A line is read whole up to 1 MiB; a longer one is
+its operand. An input that does not parse or check, and an expression that
+does not evaluate, is reported once, on standard error. It changes nothing
+in the session, and the next line starts a new input. A declaration or a
+statement that passes the checks joins the session without being run: the
+session's program runs from its start for each expression (`83-modules.md`
+§10), so an error in running one is reported by every expression entered
+after it, until `:reset`. A line is read whole up to 1 MiB; a longer one is
 one error. A value is printed as its type reads it, which is how the built
 program computes it: an unsigned integer is unsigned at its width wherever
 it stands in the value (a field, an element, a payload), and a float is
