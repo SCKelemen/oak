@@ -54,8 +54,9 @@ jobs:
           lake env lean CheckSATHeapDown.lean
           lake env lean CheckSATHeapRebuild.lean
           lake env lean CheckSATReduceLocks.lean
-          lake build Oak.SATSubsumption
+          lake build Oak.SATSubsumptionScan
           lake env lean CheckSATSubsumption.lean
+          lake env lean CheckSATSubsumptionScan.lean
           lake env lean CheckSATCompaction.lean
           lake env lean CheckSATDeleteTrace.lean
           lake env lean CheckSATWatchSearch.lean
