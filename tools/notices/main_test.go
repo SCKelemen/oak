@@ -456,33 +456,41 @@ func TestUnicodeData(t *testing.T) {
 	}
 }
 
-// A gap is reported, not failed, while its notice is missing from the tree.
-// When the notice lands the gap must become a component: this test and
-// the command both fail until it does.
-func TestPendingNotices(t *testing.T) {
+// The math source ships in oak, and the committed Lean module is a
+// translation of those same routines. Check the entire notices in both.
+func TestMathSourceNotices(t *testing.T) {
 	root := repository(t)
-	for _, g := range pending {
-		t.Run(g.item, func(t *testing.T) {
-			landed, err := g.landed(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if landed {
-				t.Fatalf("%s has landed: replace its entry in pending with a component that copies the file holding the notice (%s)", g.item, g.what)
-			}
-			t.Skipf("%s pending: %s", g.item, g.what)
-		})
+	var notices []string
+	for _, name := range []string{"fdlibm.txt", "musl-math.txt"} {
+		text, err := os.ReadFile(filepath.Join(root, "stdlib", "notices", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(text) == 0 {
+			t.Fatalf("%s is empty", name)
+		}
+		notices = append(notices, string(text))
 	}
-}
-
-func TestRunFailsOnceAPendingNoticeLands(t *testing.T) {
-	staged := tree(t, map[string]string{"oak": "compiler"})
-	root := tree(t, map[string]string{"stdlib/math.oak": "// Copyright (C) Sun Microsystems\npackage math\n"})
-	if _, err := run(root, staged); err == nil || !strings.Contains(err.Error(), "RH-02 has landed") {
-		t.Errorf("err = %v, want one saying RH-02 has landed", err)
-	}
-	if entries, _ := os.ReadDir(staged); len(entries) != 1 {
-		t.Errorf("a failed run wrote into the archive: %v", entries)
+	for path, prefix := range map[string]string{
+		"stdlib/math.oak":                         "//",
+		"spec/lean/Oak/Stdlib/MathExtracted.lean": "--",
+	} {
+		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var block strings.Builder
+		for line := range strings.Lines(strings.Join(notices, "\n")) {
+			block.WriteString(prefix)
+			if line != "\n" {
+				block.WriteByte(' ')
+			}
+			block.WriteString(line)
+		}
+		block.WriteByte('\n')
+		if !bytes.Contains(source, []byte(block.String())) {
+			t.Errorf("%s does not preserve the full math notices", path)
+		}
 	}
 }
 
@@ -546,7 +554,7 @@ func licenseTexts(t *testing.T, dir string) []string {
 // and a networking archive for this platform must carry notices for:
 // the modules `go version -m` reads from the compiler, the modules of
 // `go list -m all` in lib/net/native that provide a package to the archive,
-// and Go itself and the Unicode data.
+// and Go itself, the Unicode data and the math routines.
 func expected(t *testing.T, root, oak string) []shipped {
 	t.Helper()
 	var want []shipped
@@ -608,6 +616,11 @@ func expected(t *testing.T, root, oak string) []shipped {
 	}
 	unicode := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(tests[0]), "NormalizationTest-"), ".txt")
 	want = append(want, shipped{header: "Unicode data files " + unicode, dir: "unicode@" + unicode, from: filepath.Join(root, "stdlib"), licenses: []string{"UNICODE-LICENSE.txt"}})
+	mathDir := filepath.Join(root, "stdlib", "notices")
+	want = append(want,
+		shipped{header: "fdlibm notices from FreeBSD msun 14.3-RELEASE", dir: "msun@14.3-RELEASE", from: mathDir, licenses: []string{"fdlibm.txt"}},
+		shipped{header: "musl math notice 1.2.5", dir: "musl@1.2.5", from: mathDir, licenses: []string{"musl-math.txt"}},
+	)
 	return want
 }
 
@@ -728,12 +741,8 @@ func TestArchiveCarriesTheNoticesOfItsContents(t *testing.T) {
 		zigHeader = "Zig compiler runtime and WASI C library " + strings.TrimSpace(string(version))
 	}
 
-	gaps, err := run(root, dir)
-	if err != nil {
+	if err := run(root, dir); err != nil {
 		t.Fatal(err)
-	}
-	if len(gaps) != len(pending) {
-		t.Errorf("run reported %d gaps, want the %d in pending", len(gaps), len(pending))
 	}
 	notices, err := os.ReadFile(filepath.Join(dir, noticesName))
 	if err != nil {

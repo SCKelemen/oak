@@ -707,6 +707,10 @@ type TypeChecker struct {
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
 	nextReturnKey   int
+	// watchedExpected records what each watched expression node was checked
+	// against (typechecker/expected_types.go); nil unless a rewrite of the
+	// program asked.
+	watchedExpected map[ast.Expression][]Type
 	// shiftWidths records the operand width of each shift expression
 	// (position-keyed), consumed by the backend's checked-shift emission.
 	shiftWidths map[tokenKey]int
@@ -1962,6 +1966,9 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	var expected Type
 	if len(expectedType) > 0 {
 		expected = expectedType[0]
+	}
+	if tc.watchedExpected != nil {
+		tc.noteExpectedType(expr, expected)
 	}
 
 	switch e := expr.(type) {

@@ -56,7 +56,7 @@ structure SatLayout where
   watch_next_at : UInt32
   watch_block_at : UInt32
   learnt_at : UInt32
-  probe_at : UInt32
+  literal_state_at : UInt32
   hints_at : UInt32
   hints_cap : UInt32
   remap_at : UInt32
@@ -72,7 +72,7 @@ structure SatLayout where
   state_at : UInt32
   total : UInt32
   deriving Repr, BEq, DecidableEq
-instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), probe_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
+instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), literal_state_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
 
 def NONE : UInt32 := (4294967295 : UInt32)
 
@@ -719,8 +719,8 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let watch_next_at : UInt32 := (watch_head_at + ((2 : UInt32) * v))
   let watch_block_at : UInt32 := (watch_next_at + ((2 : UInt32) * clause_cap))
   let learnt_at : UInt32 := (watch_block_at + ((2 : UInt32) * clause_cap))
-  let probe_at : UInt32 := ((learnt_at + v) + (1 : UInt32))
-  let hints_at : UInt32 := (probe_at + ((3 : UInt32) * v))
+  let literal_state_at : UInt32 := ((learnt_at + v) + (1 : UInt32))
+  let hints_at : UInt32 := (literal_state_at + ((3 : UInt32) * v))
   let hints_cap : UInt32 := (((2 : UInt32) * v) + (4 : UInt32))
   let remap_at : UInt32 := (hints_at + hints_cap)
   let lock_at : UInt32 := (remap_at + clause_cap)
@@ -732,6 +732,6 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let elim_at : UInt32 := (occ_list_at + store_cap)
   let record_at : UInt32 := (elim_at + store_cap)
   let state_at : UInt32 := (record_at + record_cap)
-  pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, probe_at := probe_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
+  pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, literal_state_at := literal_state_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
 end Oak.CNFEmission

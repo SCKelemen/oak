@@ -30,6 +30,8 @@ test "$("$oak" --version)" = "oak version $version"
 notices="$work/$name/THIRD-PARTY-NOTICES.txt"
 test -s "$notices"
 test -s "$work/$name/UNICODE-LICENSE.txt"
+cmp "$root/stdlib/notices/fdlibm.txt" "$work/$name/licenses/msun@14.3-RELEASE/fdlibm.txt"
+cmp "$root/stdlib/notices/musl-math.txt" "$work/$name/licenses/musl@1.2.5/musl-math.txt"
 for file in oak "oak-libs/${host%-*}/${host#*-}/liboaknet.a" solver.wasm; do
     test -f "$work/$name/$file"
     grep -Fqx "$file" "$notices"

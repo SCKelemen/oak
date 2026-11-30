@@ -30,8 +30,7 @@ binary from a clean tagged checkout (Go 1.24 and later), and
 - The owner chose to omit a repository license and a project copyright notice
   from the first release. Include the existing Unicode data license in each
   compiler archive.
-- The archive build reports no pending third-party notice
-  ([Third-party notices](#third-party-notices)).
+- Each archive passes the [third-party notice checks](#third-party-notices).
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
@@ -93,8 +92,7 @@ ask that their notices accompany every copy. `build-release.sh` builds
   project's license and notice files in full;
 - `licenses/<project>@<version>/`: the same files, byte for byte.
 
-Every text is copied from a file that ships with the project, and none is
-written by hand:
+The generator copies the license and notice files from the sources below.
 
 | In | Projects | Texts copied from |
 | --- | --- | --- |
@@ -102,6 +100,7 @@ written by hand:
 | `oak-libs/<os>/<arch>/liboaknet.a` | the Go modules that provide a package to the archive's build in `lib/net/native` | the module cache |
 | both | the Go runtime and standard library | `$(go env GOROOT)` of the toolchain that builds each |
 | `oak` | the Unicode data behind the standard library's tables | `stdlib/UNICODE-LICENSE.txt`, which also stays at the top of the archive |
+| `oak` | fdlibm and musl routines in the embedded math package | `stdlib/notices/fdlibm.txt` and `stdlib/notices/musl-math.txt` |
 | `solver.wasm` | the compiler runtime and WASI C library that Zig links in | the installation of the Zig that built it |
 
 The command fails, and no archive is written, when:
@@ -113,11 +112,9 @@ The command fails, and no archive is written, when:
   and the notices the file needs, to `tools/notices` in the change that adds
   the file to the archive.
 
-It reports on standard error each notice it cannot reproduce because the
-text is not in this repository yet (`pending` in `tools/notices/main.go`).
-`qualify-release.sh` checks the extracted archive: the notices list each
-binary, and name the Go version and every module of the extracted compiler,
-each with its license files under `licenses/`.
+`qualify-release.sh` compares both math notices with the extracted copies.
+It also checks the list of binaries, the Go version, and the license files
+for every module in the compiler.
 
 ## Verifying a download
 

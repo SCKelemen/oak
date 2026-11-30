@@ -11,6 +11,7 @@ structure World (l : SatLayout) (m : Array UInt32) : Prop where
   storage : PropagationTrail.Storage l m.size
   trail : PropagationTrail.Coherent l m
   installed : Installed l m
+  signed : SignedLookup.Coherent l m
 
 /-- Select either watched slot of any live clause. Following its literal's
 physical head and links reaches its encoded node exactly once. The entire
@@ -48,11 +49,15 @@ theorem World.enqueue {l m out x c fuel} (world : World l m) (room : Ready l m x
   let old := world.installed
   have enq := of_run room ran
   have hdr := (ActiveDB.enqueue_frame lay old.db room ran).1
-  have high (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat) :
+  have signedBefore := lay.blocksSigned
+  have signedEnd := lay.signedRemap
+  have high (q : Nat) (below : l.trail_at.toNat+l.vars.toNat ≤ q) (above : q ≤ l.state_at.toNat)
+      (outside : q < l.literal_state_at.toNat ∨ l.literal_state_at.toNat+2*l.vars.toNat ≤ q) :
       out.getD q 0 = m.getD q 0 := by
     obtain ⟨vw,cap,al,lr,rt,ts,_,_⟩ := room
+    have cache := SignedLookup.protectedCells vw outside
     have eq := enq.frame q (by unfold assignSlot; omega) (by unfold levelSlot; omega)
-      (by unfold reasonSlot; omega) (by unfold trailSlot; omega) (by change q ≠ l.state_at.toNat+3; omega)
+      (by unfold reasonSlot; omega) (by unfold trailSlot; omega) (by change q ≠ l.state_at.toNat+3; omega) cache.1 cache.2
     simp only [Array.getD_eq_getD_getElem?,eq]
   have ts := lay.trailStarts; have starts := lay.starts
   have st := lay.regions.store; have h := lay.regions.heads; have n := lay.regions.links
@@ -65,7 +70,7 @@ theorem World.enqueue {l m out x c fuel} (world : World l m) (room : Ready l m x
     have same : word l out c j = word l m c j := by
       unfold word
       rw [hdr.starts _ hc]
-      exact high _ (by omega) (by omega)
+      exact high _ (by omega) (by omega) (Or.inl (by omega))
     rw [same]
     have valid := old.bounded c hc j hj
     refine ⟨valid,?_⟩
@@ -76,8 +81,8 @@ theorem World.enqueue {l m out x c fuel} (world : World l m) (room : Ready l m x
       unfold assignedValue; split <;> decide
     · rw [assignment_unchanged room enq _ valid sameVar]; exact old.codes c hc j hj
   refine ⟨lay.of_size enq.size,enq.size.symm ▸ world.storage,world.trail.enqueue room free enq hdr.count_eq live,
-    ⟨hdr.transport old.db,fun c hc j hj => (each c hc j hj).1,fun c hc j hj => (each c hc j hj).2⟩,?_,
-    (WatchCache.enqueue_exact_iff lay old.db room ran).mpr old.cache,?_⟩
+    ⟨⟨hdr.transport old.db,fun c hc j hj => (each c hc j hj).1,fun c hc j hj => (each c hc j hj).2⟩,?_,
+    (WatchCache.enqueue_exact_iff lay old.db room ran).mpr old.cache,?_⟩,SignedLookup.enqueue world.signed room ran⟩
   · obtain ⟨lists,forest⟩ := old.forest
     exact ⟨lists,(WatchForestPropagation.enqueue forest lay old.db room ran).congr (watched_iff hdr) (fun _ _ => rfl)⟩
   · intro c hc wide
@@ -85,7 +90,7 @@ theorem World.enqueue {l m out x c fuel} (world : World l m) (room : Ready l m x
     rw [hdr.widths _ hc] at wide ⊢
     have cap := old.db.bounded
     change 2 ≤ out.getD _ 0 ∧ (out.getD _ 0).toNat < _
-    rw [high (l.remap_at.toNat+c.toNat) (by omega) (by omega)]
+    rw [high (l.remap_at.toNat+c.toNat) (by omega) (by omega) (Or.inr (by omega))]
     exact old.cursors c hc wide
 
 /-- The selected replacement and the old falsified watch are both literals of
@@ -146,9 +151,9 @@ theorem World.move {l s circ ns n w fuel out left cursor} (world : World l s.mem
     have valid := wordOk.1
     have unchanged := frame (l.assign_at.toNat+varIndex (word l after c i)) (.inl (by omega))
     exact ⟨valid,by unfold value; rw [unchanged]; exact wordOk.2⟩
-  refine ⟨lay.of_size sz,sz.symm ▸ world.storage,coherent,⟨hdr.transport old.db,
+  refine ⟨lay.of_size sz,sz.symm ▸ world.storage,coherent,⟨⟨hdr.transport old.db,
     fun c hc i hi => (each c hc i hi).1,fun c hc i hi => (each c hc i hi).2⟩,?_,
-    WatchCache.replacement_preserves atNode lay old.db live old.cache ran,?_⟩
+    WatchCache.replacement_preserves atNode lay old.db live old.cache ran,?_⟩,?_⟩
   · obtain ⟨lists,forest⟩ := old.forest
     obtain ⟨_,_,_,_,_,_,_,moved,_⟩ := WatchForestPropagation.replacement forest atNode lay old.db ran
     exact ⟨_,moved.congr (watched_iff hdr) (fun _ _ => rfl)⟩
@@ -172,6 +177,19 @@ theorem World.move {l s circ ns n w fuel out left cursor} (world : World l s.mem
         rw [beforeCursor _ (by omega),arena,after_blockers lay.regions ok (by omega)]
       change 2 ≤ after.getD _ 0 ∧ (after.getD _ 0).toNat < _
       rw [stable]; exact old.cursors c hc wide
+
+  · intro lit valid
+    have low := lay.blocksSigned; have high := lay.signedRemap; have last := lay.state
+    have cap := old.db.bounded
+    have total := l.state_at.toNat_lt
+    have addr := SignedLookup.address valid (by omega)
+    have signedWord : after.getD (signedSlot l lit) 0 = s.mem.getD (signedSlot l lit) 0 := by
+      have inside : lit.toNat < 2*l.vars.toNat := by unfold varIndex at valid; omega
+      rw [beforeCursor _ (by unfold signedSlot; omega),arena,after_block_table lay.regions ok (by unfold signedSlot;omega)]
+    have varWord := frame (l.assign_at.toNat+varIndex lit) (.inl (by omega))
+    change after.getD (l.literal_state_at+lit).toNat 0 = SignedLookup.encode (after.getD (l.assign_at.toNat+varIndex lit) 0) lit
+    rw [addr,signedWord,varWord]
+    simpa only [SignedLookup.read,addr] using world.signed lit valid
 
 theorem World.step {l m out} (world : World l m) (step : ActiveDB.Step l m out) : World l out := by
   cases step with

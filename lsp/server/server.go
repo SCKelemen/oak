@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
@@ -71,7 +72,9 @@ type Server struct {
 	models map[string]*analysis
 	// checked is each package directory's last model that compiled:
 	// completion reads it while the document is mid-edit and does not.
-	checked map[string]*compiler.SemanticModel
+	checked        map[string]*compiler.SemanticModel
+	prover         *proverState
+	proofCacheHits atomic.Int64
 }
 
 // analysis is the last compilation of a package directory.
@@ -204,6 +207,8 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 				"definitionProvider":     true,
 				"documentSymbolProvider": true,
 				"completionProvider":     map[string]interface{}{"triggerCharacters": []string{"."}},
+				"codeLensProvider":       map[string]interface{}{"resolveProvider": false},
+				"executeCommandProvider": map[string]interface{}{"commands": []string{cmdProveFile, cmdProveTheorem}},
 				"semanticTokensProvider": map[string]interface{}{
 					"legend": map[string]interface{}{"tokenTypes": semanticTokenTypes, "tokenModifiers": []string{}},
 					"full":   true,
@@ -243,7 +248,7 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.analyze(filepath.Dir(path))
+			s.onDidSave(path)
 		}
 	case "textDocument/didClose":
 		var p struct {
@@ -289,6 +294,27 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, map[string]interface{}{"data": s.semanticTokens(path)})
+		}
+	case "textDocument/codeLens":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+		}
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.codeLenses(path))
+		}
+	case "workspace/executeCommand":
+		var p struct {
+			Command   string            `json:"command"`
+			Arguments []json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			s.replyError(id, -32602, "invalid params: "+err.Error())
+		} else if result, rpcErr := s.executeCommand(p.Command, p.Arguments); rpcErr != nil {
+			s.replyError(id, rpcErr.code, rpcErr.message)
+		} else {
+			s.reply(id, result)
 		}
 	default:
 		if id != nil {
@@ -397,36 +423,135 @@ func (s *Server) analyze(dir string) {
 		all = append(all, failureDiagnostic(open[0], err))
 	}
 	sort.Strings(open)
-	for _, path := range open {
-		s.notify("textDocument/publishDiagnostics", map[string]interface{}{"uri": fileURI(path), "diagnostics": lspDiagnostics(all, path, dir)})
+	for i, path := range open {
+		s.notify("textDocument/publishDiagnostics", map[string]interface{}{"uri": fileURI(path), "diagnostics": lspDiagnostics(all, path, dir, i == 0)})
 	}
 }
 
+// sameFilePath reports whether a and b refer to the same file on disk,
+// tolerating clean-path and symlink differences (such as /var vs /private/var
+// on macOS).
+func sameFilePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(ca)
+	rb, errB := filepath.EvalSymlinks(cb)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// resolveDiagnosticFile resolves a non-virtual diagnostic file path against dir.
+func resolveDiagnosticFile(file, dir string) string {
+	if file == "" || strings.HasPrefix(file, "<") {
+		return file
+	}
+	if !filepath.IsAbs(file) && dir != "" {
+		file = filepath.Join(dir, file)
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		return abs
+	}
+	return filepath.Clean(file)
+}
+
+// extractTitleFile detects a legacy `<file>: <message>` prefix naming an Oak
+// source file (or virtual `<stdlib>/...` file) on a diagnostic that carries no
+// File field, returning the file path and the prefix to strip. Non-source paths
+// such as `oak.mod` are left unextracted so manifest diagnostics still surface
+// on the package's first open document.
+func extractTitleFile(text string) (file, prefix string, ok bool) {
+	head, _, hasColon := strings.Cut(text, ": ")
+	if !hasColon || head == "" {
+		return "", "", false
+	}
+	if strings.HasSuffix(head, ".oak") || strings.HasPrefix(head, "<") {
+		return head, head + ": ", true
+	}
+	return "", "", false
+}
+
 // lspDiagnostics renders the diagnostics that belong to path.
-func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string) []map[string]interface{} {
+func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string, isFirstOpen bool) []map[string]interface{} {
 	out := []map[string]interface{}{}
 	seen := map[string]bool{}
 	for _, d := range all {
 		if d == nil {
 			continue
 		}
-		file := d.File
-		if abs, err := filepath.Abs(file); err == nil && file != "" {
-			file = abs
-		}
-		if file != path && !(file == "" && filepath.Dir(path) == dir && isOnlyDocument(path, dir)) {
-			continue
+		file := resolveDiagnosticFile(d.File, dir)
+		stripPrefix := ""
+		if file != "" {
+			if strings.HasPrefix(file, "<") || !sameFilePath(file, path) {
+				continue
+			}
+		} else {
+			rawTitle := d.Title
+			if rawTitle == "" {
+				rawTitle = d.Message
+			}
+			if embedded, prefix, hasFile := extractTitleFile(rawTitle); hasFile {
+				resolved := resolveDiagnosticFile(embedded, dir)
+				if strings.HasPrefix(resolved, "<") || !sameFilePath(resolved, path) {
+					continue
+				}
+				stripPrefix = prefix
+			} else if d.Package != "" || !(sameFilePath(filepath.Dir(path), dir) && (isOnlyDocument(path, dir) || isFirstOpen)) {
+				continue
+			}
 		}
 		message := d.Title
 		if message == "" {
 			message = d.Message
 		}
+		if stripPrefix != "" && strings.HasPrefix(message, stripPrefix) {
+			message = strings.TrimPrefix(message, stripPrefix)
+		}
 		message = modules.DemangleText(message)
+		var related []map[string]interface{}
 		for _, label := range d.Labels {
-			if label.Message != "" {
-				message += "\n" + modules.DemangleText(label.Message)
-				break
+			if label.Message == "" {
+				continue
 			}
+			labelText := modules.DemangleText(label.Message)
+			if label.Style == diagnostic.LabelPrimary {
+				if labelText != message {
+					message += "\n" + labelText
+				}
+				continue
+			}
+			related = append(related, map[string]interface{}{
+				"location": wireLocation{URI: fileURI(path), Range: wireRng(label.Range)},
+				"message":  labelText,
+			})
+		}
+		for _, advice := range d.Advice {
+			if advice.Message == "" {
+				continue
+			}
+			kind := "note"
+			if advice.Kind == diagnostic.AdviceHelp {
+				kind = "help"
+			}
+			message += "\n" + kind + ": " + modules.DemangleText(advice.Message)
+		}
+		for _, rel := range d.RelatedInformation {
+			if rel.Message == "" {
+				continue
+			}
+			relURI := rel.Location.URI
+			if relURI == "" {
+				relURI = fileURI(path)
+			} else if !strings.Contains(relURI, "://") {
+				relURI = fileURI(resolveDiagnosticFile(relURI, dir))
+			}
+			related = append(related, map[string]interface{}{
+				"location": wireLocation{URI: relURI, Range: wireRng(rel.Location.Range)},
+				"message":  modules.DemangleText(rel.Message),
+			})
 		}
 		severity := 1
 		switch d.Severity {
@@ -434,6 +559,8 @@ func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string) []map[string
 			severity = 2
 		case diagnostic.SeverityInformation:
 			severity = 3
+		case diagnostic.SeverityHint:
+			severity = 4
 		}
 		entry := map[string]interface{}{
 			"range":    wireRng(d.Range),
@@ -441,6 +568,19 @@ func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string) []map[string
 			"code":     d.Code,
 			"source":   "oak",
 			"message":  message,
+		}
+		if d.CodeDescription != nil && d.CodeDescription.Href != "" {
+			entry["codeDescription"] = map[string]string{"href": d.CodeDescription.Href}
+		}
+		if len(d.Tags) > 0 {
+			tags := make([]int, len(d.Tags))
+			for i, tag := range d.Tags {
+				tags[i] = int(tag)
+			}
+			entry["tags"] = tags
+		}
+		if len(related) > 0 {
+			entry["relatedInformation"] = related
 		}
 		key := fmt.Sprintf("%d:%d:%s:%s", d.Range.Start.Line, d.Range.Start.Character, d.Code, message)
 		if !seen[key] {

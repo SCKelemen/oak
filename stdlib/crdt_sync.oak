@@ -104,6 +104,8 @@ pub SyncAcked: type = struct { acked: u64, refused: Bool }
 
 // sync_open: the log of a replica that starts, or restarts after a crash,
 // with the durable sequence number `next` (0 for a new replica).
+// Precondition, not checked: next <= SYNC_SEQ_MAX (2^63 - 1), which every
+// `next` this layer returns satisfies.
 pub sync_open: (next: u64): SyncLog = SyncLog { next: next, base: next, slots: u32(0) }
 
 sync_seq: (slot: SyncSlot): u64 = slot.seq & SYNC_SEQ_MAX

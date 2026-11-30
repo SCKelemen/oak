@@ -14,55 +14,76 @@
   "repository": {
     "comments": {
       "patterns": [
-        { "name": "comment.line.double-slash.oak", "match": "//.*$" }
+        { "name": "comment.line.double-slash.oak", "match": "//.*$" },
+        { "include": "#block-comment" }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.oak",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        { "include": "#block-comment" }
       ]
     },
     "strings": {
       "name": "string.quoted.double.oak",
       "begin": "\"",
       "end": "\"",
-      "patterns": [{ "name": "constant.character.escape.oak", "match": "\\\\." }]
+      "patterns": [
+        { "name": "constant.character.escape.oak", "match": "\\\\(x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]+\\}|.)" }
+      ]
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.hex.oak", "match": "\\b0x[0-9a-fA-F_]+\\b" },
-        { "name": "constant.numeric.binary.oak", "match": "\\b0b[01_]+\\b" },
-        { "name": "constant.numeric.float.oak", "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9]+)?\\b" },
+        { "name": "constant.numeric.hex-float.oak", "match": "\\b0[xX][0-9a-fA-F_]+(\\.[0-9a-fA-F_]*)?[pP][+-]?[0-9_]+\\b" },
+        { "name": "constant.numeric.hex.oak", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.oak", "match": "\\b0[bB][01_]+\\b" },
+        { "name": "constant.numeric.octal.oak", "match": "\\b0[oO][0-7_]+\\b" },
+        { "name": "constant.numeric.radix.oak", "match": "\\b[0-9]{1,2}[rR][0-9a-zA-Z_]+\\b" },
+        { "name": "constant.numeric.float.oak", "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?|[eE][+-]?[0-9_]+)\\b" },
         { "name": "constant.numeric.integer.oak", "match": "\\b[0-9][0-9_]*\\b" }
       ]
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.oak", "match": "\\b(while|break|defer)\\b" },
-        { "name": "keyword.other.oak", "match": "\\b(package|import|open|module|pub|unsafe|fn|type|interface|struct|derive)\\b" },
-        { "name": "keyword.other.clause.oak", "match": "\\b(effects|forbids|laws)\\b(?=\\s*\\{)" },
-        { "name": "keyword.other.clause.oak", "match": "\\boperator\\b(?=\\s*\\()" },
+        { "name": "keyword.control.oak", "match": "\\b(while|break|defer|try|return|where|in)\\b" },
+        { "name": "keyword.other.oak", "match": "\\b(package|import|open|module|pub|opaque|unsafe|fn|type|interface|struct|derive|kernel|order)\\b" },
+        { "name": "keyword.other.proof.oak", "match": "\\b(theorem|protocol|forall|exists|tag|literals|invariant|eventually|resource|initial|data|init|via|when|then|borrowed|consumed|fresh|alias)\\b" },
+        { "name": "keyword.other.clause.oak", "match": "\\b(effects|forbids|laws|dispatch)\\b(?=\\s*\\{)" },
+        { "name": "keyword.other.clause.oak", "match": "\\b(operator|export|section|measured)\\b(?=\\s*\\()" },
         { "name": "constant.language.boolean.oak", "match": "\\b(true|false)\\b" }
       ]
     },
     "declarations": {
       "patterns": [
         {
+          "comment": "name: theorem (...) / name: protocol = ...",
+          "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)\\s*:\\s*(?=theorem\\b|protocol\\b)",
+          "captures": { "1": { "name": "entity.name.function.oak" } }
+        },
+        {
           "comment": "name: (params): Ret = ...  and  name(params): Ret = ...",
-          "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=(:\\s*)?\\()",
+          "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?=(:\\s*)?\\()",
           "captures": { "1": { "name": "entity.name.function.oak" } }
         },
         {
           "comment": "Name: type = ...",
-          "match": "\\b([A-Z][A-Za-z0-9_]*)\\s*(\\[[^\\]]*\\])?\\s*:\\s*(?=type\\b)",
+          "match": "\\b([\\p{Lu}][\\p{L}\\p{N}_]*)\\s*(\\[[^\\]]*\\])?\\s*:\\s*(?=type\\b|interface\\b)",
           "captures": { "1": { "name": "entity.name.type.oak" } }
         },
         {
           "comment": "alias := import(\"path\")",
-          "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=:=\\s*import\\b)",
+          "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?=:=\\s*import\\b)",
           "captures": { "1": { "name": "entity.name.namespace.oak" } }
         }
       ]
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.primitive.oak", "match": "\\b(u8|u16|u32|u64|i8|i16|i32|i64|int|uint|uptr|byte|rune|f16|bf16|f32|f64|Bool|String)\\b" },
-        { "name": "entity.name.type.oak", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+        { "name": "storage.type.primitive.oak", "match": "\\b(u8|u16|u32|u64|u128|i8|i16|i32|i64|int|uint|ptr|uptr|byte|rune|f8e4m3|f8e5m2|f16|bf16|f32|f64|Bool|string|String|any|never)\\b" },
+        { "name": "support.type.builtin.oak", "match": "\\b(View|Span|Buffer|Atomic|Result|Option|Ordering)\\b" },
+        { "name": "entity.name.type.oak", "match": "\\b[\\p{Lu}][\\p{L}\\p{N}_]*\\b" }
       ]
     },
     "operators": {

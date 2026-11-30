@@ -30,7 +30,7 @@ structure SatLayout where
   watch_next_at : UInt32
   watch_block_at : UInt32
   learnt_at : UInt32
-  probe_at : UInt32
+  literal_state_at : UInt32
   hints_at : UInt32
   hints_cap : UInt32
   remap_at : UInt32
@@ -46,7 +46,7 @@ structure SatLayout where
   state_at : UInt32
   total : UInt32
   deriving Repr, BEq, DecidableEq
-instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), probe_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
+instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), literal_state_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
 
 structure SatPositiveParents where
   live : UInt32
@@ -100,6 +100,8 @@ def ST_CLAUSE_INC : UInt32 := (22 : UInt32)
 
 def ST_ELIM_USED : UInt32 := (23 : UInt32)
 
+def ST_ELIMINATED : UInt32 := (24 : UInt32)
+
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
 def ST_RECORD_ON : UInt32 := (27 : UInt32)
@@ -144,8 +146,8 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let watch_next_at : UInt32 := (watch_head_at + ((2 : UInt32) * v))
   let watch_block_at : UInt32 := (watch_next_at + ((2 : UInt32) * clause_cap))
   let learnt_at : UInt32 := (watch_block_at + ((2 : UInt32) * clause_cap))
-  let probe_at : UInt32 := ((learnt_at + v) + (1 : UInt32))
-  let hints_at : UInt32 := (probe_at + ((3 : UInt32) * v))
+  let literal_state_at : UInt32 := ((learnt_at + v) + (1 : UInt32))
+  let hints_at : UInt32 := (literal_state_at + ((3 : UInt32) * v))
   let hints_cap : UInt32 := (((2 : UInt32) * v) + (4 : UInt32))
   let remap_at : UInt32 := (hints_at + hints_cap)
   let lock_at : UInt32 := (remap_at + clause_cap)
@@ -157,7 +159,7 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let elim_at : UInt32 := (occ_list_at + store_cap)
   let record_at : UInt32 := (elim_at + store_cap)
   let state_at : UInt32 := (record_at + record_cap)
-  pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, probe_at := probe_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
+  pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, literal_state_at := literal_state_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
 def sat_watch (l : SatLayout) (mem : Array UInt32) (c : UInt32) (k : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let lit : UInt32 := (mem.getD ((l.store_at + (mem.getD (l.starts_at + c).toNat (0 : UInt32))) + k).toNat (0 : UInt32))
@@ -284,6 +286,8 @@ def sat_enqueue (l : SatLayout) (mem : Array UInt32) (lit : UInt32) (reason : UI
   let v : UInt32 := (lit / (2 : UInt32))
   let r1 ← sat_lit_true lit fuel
   let mem := mem.setIfInBounds (l.assign_at + v).toNat r1
+  let mem := mem.setIfInBounds (l.literal_state_at + lit).toNat (1 : UInt32)
+  let mem := mem.setIfInBounds (l.literal_state_at + (lit ^^^ (1 : UInt32))).toNat (2 : UInt32)
   let (r2, mem) ← sat_state l mem ST_LEVEL fuel
   let mem := mem.setIfInBounds (l.level_at + v).toNat r2
   let mem := mem.setIfInBounds (l.reason_at + v).toNat reason
@@ -298,10 +302,8 @@ def sat_propagate.loop3 (l : SatLayout) (mem : Array UInt32) (falsified : UInt32
   | fuel + 1 => do
     if ((decide (remaining > (0 : UInt32))) && (!moved)) then do
       let candidate : UInt32 := (mem.getD ((l.store_at + start) + j).toNat (0 : UInt32))
-      let value : UInt32 := (mem.getD (l.assign_at + (candidate >>> (1 : UInt32))).toNat (0 : UInt32))
-      let r6 ← sat_lit_true candidate fuel
-      let wanted : UInt32 := r6
-      let (mem, moved) ← (if ((value == (0 : UInt32)) || (value == wanted)) then (do
+      let value : UInt32 := (mem.getD (l.literal_state_at + candidate).toNat (0 : UInt32))
+      let (mem, moved) ← (if (decide (value < (2 : UInt32))) then (do
           let mem := mem.setIfInBounds ((l.store_at + start) + j).toNat falsified
           let mem := mem.setIfInBounds ((l.store_at + start) + k).toNat candidate
           let mem := mem.setIfInBounds (l.watch_block_at + (node ^^^ (1 : UInt32))).toNat candidate
@@ -334,10 +336,9 @@ def sat_propagate.loop2 (l : SatLayout) (mem : Array UInt32) (conflict : UInt32)
       let next : UInt32 := (mem.getD (l.watch_next_at + node).toNat (0 : UInt32))
       let visits := (visits + (1 : UInt32))
       let other : UInt32 := (mem.getD (l.watch_block_at + node).toNat (0 : UInt32))
-      let other_value : UInt32 := (mem.getD (l.assign_at + (other >>> (1 : UInt32))).toNat (0 : UInt32))
+      let other_value : UInt32 := (mem.getD (l.literal_state_at + other).toNat (0 : UInt32))
       let moved : Bool := false
-      let r5 ← sat_lit_true other fuel
-      let (mem, conflict, hits, moved) ← (if (other_value == r5) then (do
+      let (mem, conflict, hits, moved) ← (if (other_value == (1 : UInt32)) then (do
           let hits := (hits + (1 : UInt32))
           pure (mem, conflict, hits, moved))
         else (do
@@ -353,7 +354,7 @@ def sat_propagate.loop2 (l : SatLayout) (mem : Array UInt32) (conflict : UInt32)
               pure (mem, conflict))
             else (do
               let (mem, conflict) ← (if (other_value == (0 : UInt32)) then (do
-                  let (r7, mem) ← sat_enqueue l mem other c fuel
+                  let (r5, mem) ← sat_enqueue l mem other c fuel
                   pure (mem, conflict))
                 else (do
                   let conflict := c
@@ -394,9 +395,9 @@ def sat_propagate (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (UI
   let (r4, mem) ← sat_state l mem ST_WIDE_INPUT fuel
   let circular : Bool := (r4 != (0 : UInt32))
   let (mem, conflict, qhead, visits, hits) ← sat_propagate.loop1 l mem conflict qhead trail_len_at visits hits circular fuel
-  let (r8, mem) ← sat_set l mem ST_QHEAD qhead fuel
-  let (r9, mem) ← sat_set l mem ST_WATCH_VISITS visits fuel
-  let (r10, mem) ← sat_set l mem ST_BLOCK_HITS hits fuel
+  let (r6, mem) ← sat_set l mem ST_QHEAD qhead fuel
+  let (r7, mem) ← sat_set l mem ST_WATCH_VISITS visits fuel
+  let (r8, mem) ← sat_set l mem ST_BLOCK_HITS hits fuel
   pure (conflict, mem)
 
 def sat_subsumption_shortfall (hits : UInt32) (width : UInt32) (index : UInt32) (needed : UInt32) (fuel : Nat) : Option (Bool) := do
@@ -613,6 +614,8 @@ def sat_backtrack.loop1 (l : SatLayout) (mem : Array UInt32) (target : UInt32) (
       let v : UInt32 := (lit / (2 : UInt32))
       let mem := mem.setIfInBounds (l.phase_at + v).toNat (lit % (2 : UInt32))
       let mem := mem.setIfInBounds (l.assign_at + v).toNat (0 : UInt32)
+      let mem := mem.setIfInBounds (l.literal_state_at + lit).toNat (0 : UInt32)
+      let mem := mem.setIfInBounds (l.literal_state_at + (lit ^^^ (1 : UInt32))).toNat (0 : UInt32)
       let mem := mem.setIfInBounds (l.reason_at + v).toNat SAT_NONE
       let (r3, mem) ← sat_heap_insert l mem v fuel
       sat_backtrack.loop1 l mem target n fuel
@@ -1034,5 +1037,38 @@ def sat_load_formula_pass (l : SatLayout) (mem : Array UInt32) (words : Array UI
   let (mem, ok, at_, c) ← sat_load_formula_pass.loop8 l mem words ok clause_count at_ end_ c fuel
   let ok := (ok && (at_ == end_))
   pure (ok, mem)
+
+def sat_save_positive_parents.loop1 (l : SatLayout) (mem : Array UInt32) (pos : UInt32) (pos_to : UInt32) (fits : Bool) (k : UInt32) : Nat → Option (Array UInt32 × Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (k < pos_to)) && fits) then do
+      let a : UInt32 := (mem.getD (l.occ_list_at + k).toNat (0 : UInt32))
+      let (mem, fits) ← (if ((mem.getD (l.lock_at + a).toNat (0 : UInt32)) != (2 : UInt32)) then (do
+          let (r1, mem) ← sat_push_eliminated l mem a pos fuel
+          let fits := r1
+          let mem ← (if fits then (do
+              let mem := mem.setIfInBounds (l.lock_at + a).toNat (2 : UInt32)
+              pure mem)
+            else (do
+              pure mem))
+          pure (mem, fits))
+        else (do
+          pure (mem, fits)))
+      let k := (k + (1 : UInt32))
+      sat_save_positive_parents.loop1 l mem pos pos_to fits k fuel
+    else pure (mem, fits, k)
+
+def sat_save_positive_parents (l : SatLayout) (mem : Array UInt32) (pos : UInt32) (pos_from : UInt32) (pos_to : UInt32) (fits : Bool) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let k : UInt32 := pos_from
+  let (mem, fits, k) ← sat_save_positive_parents.loop1 l mem pos pos_to fits k fuel
+  pure (fits, mem)
+
+def sat_elimination_mark (l : SatLayout) (mem : Array UInt32) (v : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let mem := mem.setIfInBounds (l.assign_at + v).toNat SAT_ELIMINATED
+  let mem := mem.setIfInBounds (l.literal_state_at + ((2 : UInt32) * v)).toNat (2 : UInt32)
+  let mem := mem.setIfInBounds ((l.literal_state_at + ((2 : UInt32) * v)) + (1 : UInt32)).toNat (2 : UInt32)
+  let (r1, mem) ← sat_state l mem ST_ELIMINATED fuel
+  let (r2, mem) ← sat_set l mem ST_ELIMINATED (r1 + (1 : UInt32)) fuel
+  pure ((), mem)
 
 end Oak.SATPropagation
