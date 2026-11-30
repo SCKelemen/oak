@@ -168,9 +168,11 @@ func TestGateSaysOneLineOnceAndJudgesEveryReport(t *testing.T) {
 // types. A defect of the template's text is one diagnostic. A defect whose
 // message names the specialization is one for each, and the two say which.
 //
-// `tip` is how many a compiler built from specification @ 24c4739e
-// reported: the nested binding was one because the two specializations
-// shared the pattern, and every other report of a line was made twice.
+// `tip` is how many a compiler built from specification @ e9431cdb
+// reported. The nested binding was one because the two specializations
+// shared the pattern, the anonymous record because the checker reports a
+// written type once by its range (typechecker/value_types.go), and every
+// other line was reported twice.
 func TestOneDiagnosticForOneLineOfAGenericFunction(t *testing.T) {
 	const shapes = "u8_ab: type = { a, b: u8 }\nAB: type = struct { a: u8, b: u8 }\n"
 	for _, tt := range []struct {
