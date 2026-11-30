@@ -294,6 +294,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
 | `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
 | `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6b |
+| `OAK-R0307` | `compiler.CodeArrayLength` | `len`, a view, a span or a slice takes the length of an owned array of more elements than the `u32` a compiled lane holds a length in. | `90-backend.md` §6d |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -505,8 +506,8 @@ that knows a type by its name or by a type expression of a declaration
 errors of the layout builtins, the claims and refusals of the layout
 model with its reasons (`OAK-R0302`, `OAK-R0303`), the borrow inside a
 packed record (`OAK-R0304`), with its notes and its help line, the
-record without a layout (`OAK-R0305`) and the type over the size limit
-(`OAK-R0306`) take it:
+record without a layout (`OAK-R0305`), the type over the size limit
+(`OAK-R0306`) and the length a lane does not hold (`OAK-R0307`) take it:
 
 ```text
 static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9

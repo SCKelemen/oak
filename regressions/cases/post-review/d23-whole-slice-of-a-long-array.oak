@@ -1,0 +1,14 @@
+// A slice that is known to have more elements than a u32 counts is refused
+// where code is generated: OAK-R0307, with the count and the reason
+// (docs/spec/90-backend.md section 6d). Found after the review, in what
+// #1104 left: the program below passed `oak vet`, built without a word
+// from the C compiler and exited 1: `a[:]` over a 4294967297-element array
+// was a view of one element. A slice between bounds that leave fewer than
+// 2^32 elements is right and stays (d23-slice-of-a-long-array-that-fits).
+// finding: library-language-requests-2026-11 D23
+// roadmap: A13
+// frontend: reject OAK-R0307
+main: (): i32 {
+  a: [4294967297]u8
+  i32_bits_u32(len(a[:]))
+}

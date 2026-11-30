@@ -1,0 +1,19 @@
+// What a compiled lane does right with an array of more elements than a
+// u32 counts stays: it zeroes it, stores and reads its last element through
+// a u64 index, and takes a slice whose length fits a u32, here 42 elements
+// from a literal bound and 7 at the end from bounds computed at run time.
+// The program exits 42 + 7 + 42. Found after the review, with the lengths
+// that are refused (d23-len-of-a-long-array): this case holds the refusal
+// to what does not fit.
+// finding: library-language-requests-2026-11 D23
+// roadmap: A13
+// frontend: accept
+// build: exit 91
+main: (): i32 {
+  a: [4294967297]u8
+  last: u64 = 4294967296
+  a[last] = 42
+  low: u64 = 4294967290
+  high: u64 = 4294967297
+  i32_bits_u32(len(a[0:42])) + i32_bits_u32(len(a[low:high])) + i32(a[last])
+}

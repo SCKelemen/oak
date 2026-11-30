@@ -849,7 +849,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// with its reason, instead of stopping the C compiler: on
 			// "array is too large", or on the emitter's marker. The
 			// interpreter and `oak prove` lay nothing out and do not ask.
+			//
+			// With them, a length a compiled lane cannot hold
+			// (compiler/array_lengths.go, docs/spec/90-backend.md section
+			// 6d): `len`, a view, a span or a slice of an array of more
+			// elements than a u32 counts was built with the count modulo
+			// 2^32.
 			layouts := append(checkTypeSizes(tree.Root, tc, comp.options.Target), checkRecordLayouts(tree.Root, tc)...)
+			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
 			}

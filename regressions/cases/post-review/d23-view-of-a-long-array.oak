@@ -1,0 +1,14 @@
+// A view of an owned array of more elements than a u32 counts is refused
+// where code is generated: OAK-R0307, with the count and the reason
+// (docs/spec/90-backend.md section 6d): a view is a pointer and a u32.
+// Found after the review, in what #1104 left: the program below passed
+// `oak vet` and built, with a C compiler warning about the constant, and
+// exited 1: the view of a 4294967297-element array had the count modulo
+// 2^32 as its length, so every index but 0 would have trapped.
+// finding: library-language-requests-2026-11 D23
+// roadmap: A13
+// frontend: reject OAK-R0307
+main: (): i32 {
+  a: [4294967297]u8
+  i32_bits_u32(len(view(&a)))
+}

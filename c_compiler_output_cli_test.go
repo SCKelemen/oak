@@ -397,3 +397,95 @@ func TestTypeOverTheSizeLimitIsOneOakDiagnostic(t *testing.T) {
 		})
 	}
 }
+
+// An owned array of 2^32 or more elements (docs/spec/90-backend.md section
+// 6d) has a zero value in a built program, and its length is one Oak
+// diagnostic where a compiled lane would have to hold it in a u32. Found
+// after #1104: `big: [4294967296]u8` as a global or a local stopped the
+// build in the C compiler on `initializer for aggregate with no elements
+// requires explicit braces`, and `len`, a view and the whole slice of a
+// 4294967297-element array built and were 1, the first two with a C
+// compiler warning and the third with none.
+func TestArrayOfMoreElementsThanAU32Counts(t *testing.T) {
+	if _, pointerBits := target.Host().DataModel(); pointerBits != 64 {
+		t.Skip("an array of 2^32 elements is over the size limit of a 32-bit host")
+	}
+	write := func(t *testing.T, src string) (path, binary string) {
+		t.Helper()
+		dir := t.TempDir()
+		path = filepath.Join(dir, "main.oak")
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path, filepath.Join(dir, "program")
+	}
+	// The probe, with a nested array beside its global, at every level; and
+	// with a local, in a function nothing calls (no stack holds 4 GiB), at
+	// the levels where the C compiler removes it: without optimization a
+	// frame of 4 GiB is clang's -Wframe-larger-than, whatever the local's
+	// element count.
+	globals := "big: [4294967296]u8\n\nrows: [2][4294967296]u8\n\n"
+	local := "unused: (): u8 {\n  a: [4294967296]u8\n  a[0]\n}\n\n"
+	for name, tt := range map[string]struct {
+		src    string
+		levels []string
+	}{
+		"the zero value of a global builds": {globals + "main: (): i32 = 42\n", []string{"0", "1", "3"}},
+		"the zero value of a local builds":  {globals + local + "main: (): i32 = 42\n", []string{"1", "3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, binary := write(t, tt.src)
+			if code, out := oak(t, "vet", path); code != 0 {
+				t.Fatalf("oak vet: exit %d, want 0\n%s", code, out)
+			}
+			for _, level := range tt.levels {
+				args := []string{"build", "--opt", level, "-o", binary, path}
+				code, out := oak(t, args...)
+				if said := cCompilerLine.FindAllString(out, -1); code != 0 || len(said) != 0 {
+					t.Fatalf("oak %s: exit %d, want 0 and no C compiler output\n%s", strings.Join(args, " "), code, out)
+				}
+				if got := exitCode(t, exec.CommandContext(t.Context(), binary).Run()); got != 42 {
+					t.Errorf("oak %s: the program exits %d, want 42", strings.Join(args, " "), got)
+				}
+			}
+		})
+	}
+	const inAU32 = ", which holds at most 4294967295"
+	for _, tt := range []struct{ name, src, want string }{
+		{
+			name: "len",
+			src:  "main: (): i32 {\n  a: [4294967297]u8\n  i32_bits_u32(len(a))\n}\n",
+			want: "error[OAK-R0307]: 3:19: len of [4294967297]u8 is 4294967297, and a compiled lane returns it as a u32" + inAU32,
+		},
+		{
+			name: "a view",
+			src:  "main: (): i32 {\n  a: [4294967297]u8\n  i32_bits_u32(len(view(&a)))\n}\n",
+			want: "error[OAK-R0307]: 3:24: a view of [4294967297]u8 has 4294967297 elements, and a compiled lane holds its length in a u32" + inAU32,
+		},
+		{
+			name: "the whole slice",
+			src:  "main: (): i32 {\n  a: [4294967297]u8\n  i32_bits_u32(len(a[:]))\n}\n",
+			want: "error[OAK-R0307]: 3:21: this slice of [4294967297]u8 has 4294967297 elements, and a compiled lane holds a view's length in a u32" + inAU32,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path, binary := write(t, tt.src)
+			commands := [][]string{{"vet", path}, {"build", "-o", binary, path}}
+			if runtime.GOARCH == "arm64" {
+				commands = append(commands, []string{"build", "--native", "-o", binary, path})
+			}
+			for _, args := range commands {
+				code, out := oak(t, args...)
+				if code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, tt.want) {
+					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, tt.want, out)
+				}
+				if said := cCompilerLine.FindAllString(out, -1); len(said) != 0 {
+					t.Errorf("oak %s passed C compiler output through:\n%s", strings.Join(args, " "), out)
+				}
+				if _, err := os.Stat(binary); err == nil {
+					t.Errorf("oak %s left an executable", strings.Join(args, " "))
+				}
+			}
+		})
+	}
+}

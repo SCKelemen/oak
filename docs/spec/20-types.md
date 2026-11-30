@@ -491,6 +491,17 @@ checked against the argument like any other type. A fold that is not a
 valid length (negative, division by zero, above the `u32` range) rejects
 the instantiation.
 
+**Whether the length of an array is a `u32` is not settled** (road map
+Q29). A length that a const parameter binds or a fold computes is held to
+the `u32` range, above, and so is a literal index. A literal length is
+not: `[4294967296]u8` is a type for every command, and nothing in this
+specification says that it is one or that it is not. Until the point is
+decided the checker gives it no rule of its own. The compiled lanes hold a
+length in a `u32` and refuse, where code is generated, the expressions
+that would need a longer one (`OAK-R0307`, `90-backend.md` §6d). The
+interpreter builds no value of more than 2^24 elements
+(`125-verification.md` §4.3).
+
 ### 11.0a Type applications
 
 A generic type is used through an **application** that gives one argument
