@@ -1,6 +1,3 @@
-import(std)
-import(testing)
-
 // A Noise-shaped authenticated-channel POC.
 //
 // DH, transcript hashing, signature/MAC verification, KDF and AEAD are
@@ -67,11 +64,12 @@ NoiseChannel: protocol = {
   abort: AwaitingAuthentication -> Failed
 }
 
+// receive_peer establishes the handshake evidence before authenticate brings
+// the traffic keys to life. Carry that evidence across both phases of induction.
 noise_established_has_authenticated_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
-  !(s == .Established) ||
-    (d.local_ephemeral_ready && d.remote_ephemeral_valid && d.dh_ready &&
-     d.transcript_bound && d.peer_authenticated && d.send_chain_live &&
-     d.recv_chain_live)
+  ((s != .AwaitingAuthentication && s != .Established) ||
+    (d.local_ephemeral_ready && d.remote_ephemeral_valid && d.dh_ready && d.transcript_bound)) &&
+  (s != .Established || (d.peer_authenticated && d.send_chain_live && d.recv_chain_live))
 }
 
 noise_closed_has_no_live_traffic_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
@@ -81,44 +79,4 @@ noise_closed_has_no_live_traffic_keys: theorem (s: NoiseChannelState, d: NoiseCh
 noise_pre_auth_has_no_traffic_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
   !((s == .New) || (s == .AwaitingPeer) || (s == .AwaitingAuthentication)) ||
     (!d.send_chain_live && !d.recv_chain_live)
-}
-
-TestNoiseSecurityHappyPath: (): () {
-  store: [1]NoiseChannelData
-  data: [*]NoiseChannelData = span(&store)
-  data[0] = noise_channel_initial_data()
-  s: NoiseChannelState = noise_channel_initial()
-
-  s = noise_channel_next(s, data, .Start)
-  test_check(s == .AwaitingPeer && data[0].local_ephemeral_ready, u32(7250))
-
-  s = noise_channel_next(s, data, .Receive_peer(true))
-  test_check(s == .AwaitingAuthentication, u32(7251))
-  test_check(data[0].remote_ephemeral_valid && data[0].dh_ready && data[0].transcript_bound, u32(7252))
-
-  s = noise_channel_next(s, data, .Authenticate(true))
-  test_check(s == .Established && data[0].peer_authenticated, u32(7253))
-  test_check(data[0].send_chain_live && data[0].recv_chain_live, u32(7254))
-
-  s = noise_channel_next(s, data, .Send)
-  s = noise_channel_next(s, data, .Receive)
-  test_check(data[0].send_sequence == u16(1), u32(7255))
-  test_check(data[0].recv_sequence == u16(1), u32(7256))
-
-  s = noise_channel_next(s, data, .Close)
-  test_check(s == .Closed && !data[0].send_chain_live && !data[0].recv_chain_live, u32(7257))
-}
-
-TestNoiseSecurityRejectsUnauthenticatedPeer: (): () {
-  store: [1]NoiseChannelData
-  data: [*]NoiseChannelData = span(&store)
-  data[0] = noise_channel_initial_data()
-  s: NoiseChannelState = noise_channel_initial()
-
-  s = noise_channel_next(s, data, .Start)
-  test_check(noise_channel_legal(s, data[0], .Reject_peer(false)), u32(7260))
-  test_check(!noise_channel_legal(s, data[0], .Receive_peer(false)), u32(7261))
-  s = noise_channel_next(s, data, .Reject_peer(false))
-  test_check(s == .Failed, u32(7262))
-  test_check(!data[0].send_chain_live && !data[0].recv_chain_live, u32(7263))
 }

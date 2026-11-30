@@ -31,6 +31,16 @@ jobs:
         run: go test -race ./testrunner -count=1 -v
       - name: Run Oak test suite
         run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim examples/crdt
+      - name: Check the testing examples' theorems
+        run: |
+          ./build/oak prove examples/testing
+          source_file=examples/testing/noise_security_test.oak
+          property=noise_established_has_authenticated_keys
+          evidence="$RUNNER_TEMP/noise-evidence.json"
+          ./build/oak prove --certify "$property" "$source_file" > "$evidence"
+          ./build/oak prove --certify "$property" --replay "$evidence" "$source_file"
+      - name: Simulate handshake delivery under sanitizers
+        run: ./build/oak test --sanitize --sim '^SimNoiseHandshakeDelivery$' --seed 42 --runs 500 examples/testing/noise_delivery_test.oak
       - name: Exercise coverage-guided native fuzz harness
         run: |
           ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
