@@ -191,8 +191,8 @@ lrat_self_check: (): Bool {
   ok && refused == LRAT_NO_CONFLICT
 }
 
-// Exhaust all 16 Boolean functions over two variables in every ITE
-// position, with independent truth-table evaluation and cache reuse.
+// Exhaust all 16 Boolean functions over two variables as operands of ITE
+// and binary apply, using their truth tables as the result oracle.
 ite_self_check: (): Bool {
   l: Layout = layout_for(u32(64), u32(0))
   raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
@@ -355,6 +355,35 @@ ite_check_arena: (l: Layout, mem: [*]u32): Bool {
     e: u32 = (i >> u32(8)) & u32(15)
     expected: u32 = (c & t) | ((c ^ u32(15)) & e)
     ok = diagram_ite(l, mem, functions[c], functions[t], functions[e]) == functions[expected] && !exceeded(l, mem)
+    i = i + u32(1)
+  }
+  ok && resumed_apply_tables(l, mem, functions)
+}
+
+// Pause after every transition, including when each child hands its result
+// back to the parent. Clear the operation cache so a prior pair cannot
+// shortcut the current test. The unique table retains all 16 functions.
+resumed_apply_tables: (l: Layout, mem: [*]u32, functions: [16]u32): Bool {
+  mem[l.state_at + STATE_SCHEDULED] = u32(1)
+  ok: Bool = true
+  i: u32 = 0
+  while i < u32(768) && ok {
+    x: u32 = i & u32(15)
+    y: u32 = (i >> u32(4)) & u32(15)
+    op: u32 = i >> u32(8)
+    expected: u32 = op == OP_AND ? { x & y } | { op == OP_OR ? { x | y } | { x ^ y } }
+    clear_table_words(subslice(mem, l.cache_at, l.stack_at - l.cache_at))
+    result: u32 = NONE
+    done: Bool = false
+    turns: u32 = 0
+    while !done && turns < u32(32) {
+      mem[l.state_at + STATE_PAUSED] = u32(0)
+      mem[l.state_at + STATE_FUEL] = u32(1)
+      result = bdd_apply(l, mem, op, functions[x], functions[y])
+      done = mem[l.state_at + STATE_SP] == u32(0)
+      turns = turns + u32(1)
+    }
+    ok = done && !exceeded(l, mem) && result == functions[expected]
     i = i + u32(1)
   }
   ok
