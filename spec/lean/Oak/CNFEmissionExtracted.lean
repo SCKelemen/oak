@@ -172,9 +172,6 @@ def layout_for_clauses (cap : UInt32) (terms : UInt32) (clause_words : UInt32) (
   let base : Layout := r1
   pure ({ cap := base.cap, var_at := base.var_at, low_at := base.low_at, high_at := base.high_at, unique_at := base.unique_at, umask := base.umask, cache_at := base.cache_at, cmask := base.cmask, stack_at := base.stack_at, stack_cap := base.stack_cap, bits_at := base.bits_at, selects_at := base.selects_at, select_cap := base.select_cap, state_at := base.state_at, clauses_at := base.total, clauses_cap := clause_words, total := (base.total + clause_words) } : Layout)
 
-def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
-
 def hash3 (a : UInt32) (b : UInt32) (c : UInt32) (fuel : Nat) : Option (UInt32) := do
   let h : UInt32 := (a * (2654435761 : UInt32))
   let h := (h ^^^ (b * (2246822519 : UInt32)))
@@ -182,6 +179,57 @@ def hash3 (a : UInt32) (b : UInt32) (c : UInt32) (fuel : Nat) : Option (UInt32) 
   let h := (h ^^^ (h >>> (15 : UInt32)))
   let h := (h * (668265263 : UInt32))
   pure (h ^^^ (h >>> (13 : UInt32)))
+
+def mk.loop1 (l : Layout) (mem : Array UInt32) (v : UInt32) (flip : UInt32) (low : UInt32) (high : UInt32) (hash : UInt32) (h : UInt32) (found : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (found == NONE) then do
+      let e : UInt32 := (mem.getD (l.unique_at + h).toNat (0 : UInt32))
+      let (mem, h, found) ← (if (e == (0 : UInt32)) then (do
+          let count : UInt32 := (mem.getD (l.state_at + STATE_COUNT).toNat (0 : UInt32))
+          let (mem, found) ← (if (decide (count >= l.cap)) then (do
+              let mem := mem.setIfInBounds (l.state_at + STATE_EXCEEDED).toNat (1 : UInt32)
+              let found := (BDD_FALSE ^^^ flip)
+              pure (mem, found))
+            else (do
+              let mem := mem.setIfInBounds (l.var_at + count).toNat v
+              let mem := mem.setIfInBounds (l.low_at + count).toNat low
+              let mem := mem.setIfInBounds (l.high_at + count).toNat high
+              let mem := mem.setIfInBounds (l.unique_at + h).toNat ((hash &&& (l.umask ^^^ NONE)) ||| count)
+              let mem := mem.setIfInBounds (l.state_at + STATE_COUNT).toNat (count + (1 : UInt32))
+              let found := ((count <<< (1 : UInt32)) ^^^ flip)
+              pure (mem, found)))
+          pure (mem, h, found))
+        else (do
+          let n : UInt32 := (e &&& l.umask)
+          let (h, found) ← (if ((((decide ((e ^^^ hash) <= l.umask)) && ((mem.getD (l.var_at + n).toNat (0 : UInt32)) == v)) && ((mem.getD (l.low_at + n).toNat (0 : UInt32)) == low)) && ((mem.getD (l.high_at + n).toNat (0 : UInt32)) == high)) then (do
+              let found := ((n <<< (1 : UInt32)) ^^^ flip)
+              pure (h, found))
+            else (do
+              let h := ((h + (1 : UInt32)) &&& l.umask)
+              pure (h, found)))
+          pure (mem, h, found)))
+      mk.loop1 l mem v flip low high hash h found fuel
+    else pure (mem, h, found)
+
+def mk (l : Layout) (mem : Array UInt32) (v : UInt32) (low0 : UInt32) (high0 : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, mem) ← (
+    if (low0 == high0) then (do
+      pure (low0, mem))
+    else (do
+      let flip : UInt32 := (high0 &&& (1 : UInt32))
+      let low : UInt32 := (low0 ^^^ flip)
+      let high : UInt32 := (high0 ^^^ flip)
+      let r2 ← hash3 v low high fuel
+      let hash : UInt32 := r2
+      let h : UInt32 := (hash &&& l.umask)
+      let found : UInt32 := NONE
+      let (mem, h, found) ← mk.loop1 l mem v flip low high hash h found fuel
+      pure (found, mem)))
+  pure (r1, mem)
+
+def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
 
 def cache_get (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   let r1 ← hash3 op x y fuel
