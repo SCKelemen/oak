@@ -1219,8 +1219,8 @@ sat_subsume: (l: SatLayout, mem: [*]u32): () {
 // Each resolvent is an LRAT addition whose two hints are its parents (the
 // clause with the variable is unit under the resolvent's negation, the
 // clause with its negation then conflicts); the parents are deleted in one
-// deletion line and pushed on the elimination stack with their pivot
-// literal, so a model of the reduced formula extends to the original
+// deletion line. The positive parents go on the reconstruction stack
+// with their pivot, so a model of the reduced formula extends to the original
 // (sat_extend). The gate variables of a Tseitin encoding are exactly what
 // this removes, and what leaves the arithmetic obligations solvable by
 // unit-heavy reasoning rather than clauses spanning every level.
@@ -1291,13 +1291,39 @@ sat_resolve: (l: SatLayout, mem: [*]u32, a: u32, b: u32, v: u32): u32 {
   taut ? { SAT_NONE } | { n }
 }
 
+// A saved parent occupies its literals followed by the pivot and length.
+sat_elim_parent_end: (cursor: u64, length: u32): u64 = cursor + u64(length) + u64(2)
+
+SatPositiveParents: type = struct {
+  live: u32,
+  end: u64
+}
+
+// Count the parents that must be saved and reserve their complete entries
+// before adding resolvents or marking any parent for deletion.
+sat_positive_parents: (l: SatLayout, mem: [*]u32, first: u32, limit: u32): SatPositiveParents {
+  live: u32 = 0
+  end: u64 = u64(sat_state(l, mem, ST_ELIM_USED))
+  k: u32 = first
+  while k < limit {
+    parent: u32 = mem[l.occ_list_at + k]
+    mem[l.lock_at + parent] != u32(2) ? {
+      live = live + u32(1)
+      end = sat_elim_parent_end(end, mem[l.lengths_at + parent])
+    } | { }
+    k = k + u32(1)
+  }
+  SatPositiveParents { live: live, end: end }
+}
+
 // sat_push_eliminated records a parent clause on the elimination stack as
 // { lits..., pivot, n }, walkable backward from its end.
 sat_push_eliminated: (l: SatLayout, mem: [*]u32, c: u32, pivot: u32): Bool {
   used: u32 = sat_state(l, mem, ST_ELIM_USED)
   start: u32 = mem[l.starts_at + c]
   n: u32 = mem[l.lengths_at + c]
-  fits: Bool = used + n + u32(2) <= l.store_cap
+  end: u64 = sat_elim_parent_end(u64(used), n)
+  fits: Bool = end <= u64(l.store_cap)
   fits ? {
     j: u32 = 0
     while j < n {
@@ -1306,7 +1332,7 @@ sat_push_eliminated: (l: SatLayout, mem: [*]u32, c: u32, pivot: u32): Bool {
     }
     mem[l.elim_at + used + n] = pivot
     mem[l.elim_at + used + n + u32(1)] = n
-    sat_set(l, mem, ST_ELIM_USED, used + n + u32(2))
+    sat_set(l, mem, ST_ELIM_USED, u32_trunc_u64(end))
   } | { }
   fits
 }
@@ -1339,15 +1365,9 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
     neg_to: u32 = mem[l.occ_start_at + neg + u32(1)]
     small: Bool = pos_to - pos_from <= BVE_OCCURRENCE_CAP && neg_to - neg_from <= BVE_OCCURRENCE_CAP
     mem[l.assign_at + v] == u32(0) && mem[l.touched_at + v] == u32(0) && small ? {
-      // Live parents on each side.
-      live_pos: u32 = 0
-      k: u32 = pos_from
-      while k < pos_to {
-        mem[l.lock_at + mem[l.occ_list_at + k]] != u32(2) ? { live_pos = live_pos + u32(1) } | { }
-        k = k + u32(1)
-      }
+      positives: SatPositiveParents = sat_positive_parents(l, mem, pos_from, pos_to)
       live_neg: u32 = 0
-      k = neg_from
+      k: u32 = neg_from
       while k < neg_to {
         mem[l.lock_at + mem[l.occ_list_at + k]] != u32(2) ? { live_neg = live_neg + u32(1) } | { }
         k = k + u32(1)
@@ -1355,7 +1375,7 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
       // Count the resolvents that would be added and the words they take.
       resolvents: u32 = 0
       words: u32 = 0
-      admissible: Bool = live_pos + live_neg > u32(0)
+      admissible: Bool = positives.live + live_neg > u32(0) && positives.end <= u64(l.store_cap)
       pa: u32 = pos_from
       while pa < pos_to && admissible {
         a: u32 = mem[l.occ_list_at + pa]
@@ -1368,7 +1388,7 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
               r != SAT_NONE ? {
                 resolvents = resolvents + u32(1)
                 words = words + r
-                admissible = r <= BVE_RESOLVENT_CAP && resolvents <= live_pos + live_neg
+                admissible = r <= BVE_RESOLVENT_CAP && resolvents <= positives.live + live_neg
               } | { }
             } | { }
             nb = nb + u32(1)
@@ -1445,7 +1465,8 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
           } | { }
           pa = pa + u32(1)
         }
-        // The parents go: onto the elimination stack, marked for deletion.
+        // sat_extend starts this pivot false. It would visit the negative
+        // parents first in reverse order, while each is already satisfied.
         k = pos_from
         while k < pos_to && fits {
           a: u32 = mem[l.occ_list_at + k]
@@ -1459,7 +1480,6 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
         while k < neg_to && fits {
           b: u32 = mem[l.occ_list_at + k]
           mem[l.lock_at + b] != u32(2) ? {
-            fits = sat_push_eliminated(l, mem, b, neg)
             mem[l.lock_at + b] = u32(2)
           } | { }
           k = k + u32(1)

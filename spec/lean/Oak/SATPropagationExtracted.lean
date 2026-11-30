@@ -48,6 +48,12 @@ structure SatLayout where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : UInt32), store_cap := (0 : UInt32), assign_at := (0 : UInt32), level_at := (0 : UInt32), reason_at := (0 : UInt32), seen_at := (0 : UInt32), phase_at := (0 : UInt32), activity_at := (0 : UInt32), heap_at := (0 : UInt32), heap_pos_at := (0 : UInt32), trail_at := (0 : UInt32), lim_at := (0 : UInt32), starts_at := (0 : UInt32), lengths_at := (0 : UInt32), ids_at := (0 : UInt32), store_at := (0 : UInt32), watch_head_at := (0 : UInt32), watch_next_at := (0 : UInt32), watch_block_at := (0 : UInt32), learnt_at := (0 : UInt32), probe_at := (0 : UInt32), hints_at := (0 : UInt32), hints_cap := (0 : UInt32), remap_at := (0 : UInt32), lock_at := (0 : UInt32), cact_at := (0 : UInt32), touched_at := (0 : UInt32), occ_count_at := (0 : UInt32), occ_start_at := (0 : UInt32), occ_list_at := (0 : UInt32), elim_at := (0 : UInt32), record_at := (0 : UInt32), record_cap := (0 : UInt32), state_at := (0 : UInt32), total := (0 : UInt32) }⟩
 
+structure SatPositiveParents where
+  live : UInt32
+  end_ : UInt64
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SatPositiveParents := ⟨{ live := (0 : UInt32), end_ := (0 : UInt64) }⟩
+
 def LRAT_MAGIC : UInt32 := (1280459348 : UInt32)
 
 def LRAT_HEADER_WORDS : UInt32 := (8 : UInt32)
@@ -89,6 +95,8 @@ def ST_INITIAL : UInt32 := (17 : UInt32)
 def ST_DELETED : UInt32 := (20 : UInt32)
 
 def ST_CLAUSE_INC : UInt32 := (22 : UInt32)
+
+def ST_ELIM_USED : UInt32 := (23 : UInt32)
 
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
@@ -389,6 +397,61 @@ def sat_propagate (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (UI
 
 def sat_subsumption_shortfall (hits : UInt32) (width : UInt32) (index : UInt32) (needed : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (decide ((hits + (width - index)) < needed))
+
+def sat_elim_parent_end (cursor : UInt64) (length : UInt32) (fuel : Nat) : Option (UInt64) := do
+  pure ((cursor + (length.toUInt64)) + (2 : UInt64))
+
+def sat_positive_parents.loop1 (l : SatLayout) (mem : Array UInt32) (limit : UInt32) (live : UInt32) (end_ : UInt64) (k : UInt32) : Nat → Option (UInt32 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (k < limit)) then do
+      let parent : UInt32 := (mem.getD (l.occ_list_at + k).toNat (0 : UInt32))
+      let (live, end_) ← (if ((mem.getD (l.lock_at + parent).toNat (0 : UInt32)) != (2 : UInt32)) then (do
+          let live := (live + (1 : UInt32))
+          let r2 ← sat_elim_parent_end end_ (mem.getD (l.lengths_at + parent).toNat (0 : UInt32)) fuel
+          let end_ := r2
+          pure (live, end_))
+        else (do
+          pure (live, end_)))
+      let k := (k + (1 : UInt32))
+      sat_positive_parents.loop1 l mem limit live end_ k fuel
+    else pure (live, end_, k)
+
+def sat_positive_parents (l : SatLayout) (mem : Array UInt32) (first : UInt32) (limit : UInt32) (fuel : Nat) : Option (SatPositiveParents × Array UInt32) := do
+  let live : UInt32 := (0 : UInt32)
+  let (r1, mem) ← sat_state l mem ST_ELIM_USED fuel
+  let end_ : UInt64 := (r1.toUInt64)
+  let k : UInt32 := first
+  let (live, end_, k) ← sat_positive_parents.loop1 l mem limit live end_ k fuel
+  pure (({ live := live, end_ := end_ } : SatPositiveParents), mem)
+
+def sat_push_eliminated.loop1 (l : SatLayout) (mem : Array UInt32) (used : UInt32) (start : UInt32) (n : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < n)) then do
+      let mem := mem.setIfInBounds ((l.elim_at + used) + j).toNat (mem.getD ((l.store_at + start) + j).toNat (0 : UInt32))
+      let j := (j + (1 : UInt32))
+      sat_push_eliminated.loop1 l mem used start n j fuel
+    else pure (mem, j)
+
+def sat_push_eliminated (l : SatLayout) (mem : Array UInt32) (c : UInt32) (pivot : UInt32) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_ELIM_USED fuel
+  let used : UInt32 := r1
+  let start : UInt32 := (mem.getD (l.starts_at + c).toNat (0 : UInt32))
+  let n : UInt32 := (mem.getD (l.lengths_at + c).toNat (0 : UInt32))
+  let r2 ← sat_elim_parent_end (used.toUInt64) n fuel
+  let end_ : UInt64 := r2
+  let fits : Bool := (decide (end_ <= (l.store_cap.toUInt64)))
+  let mem ← (if fits then (do
+      let j : UInt32 := (0 : UInt32)
+      let (mem, j) ← sat_push_eliminated.loop1 l mem used start n j fuel
+      let mem := mem.setIfInBounds ((l.elim_at + used) + n).toNat pivot
+      let mem := mem.setIfInBounds (((l.elim_at + used) + n) + (1 : UInt32)).toNat n
+      let (r3, mem) ← sat_set l mem ST_ELIM_USED (end_.toUInt32) fuel
+      pure mem)
+    else (do
+      pure mem))
+  pure (fits, mem)
 
 def sat_record_word (l : SatLayout) (mem : Array UInt32) (w : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let (r1, mem) ← sat_state l mem ST_RECORD_USED fuel
