@@ -1028,8 +1028,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    (`layout_canonical`, by `Sorted.ext`). Over the extraction: a failed
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
-4. **The sequence's validity check, reads and deletes, over the
-   extraction**
+4. **The sequence's validity check, reads, deletes and inserts, over
+   the extraction**
    (`CrdtSeqRefinement.lean`), for every input with span lengths below
    `2^32`. The invariant of the state is `SeqValid`: the clauses of
    `seq_valid` (section 6.1), and `seq_valid` decides it
@@ -1097,6 +1097,54 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    that the merge keeps `SeqValid` needs records of one id to agree in
    everything but the deleted bit, which correct replicas guarantee and
    `seq_valid` on each state alone cannot check.
+   Remote inserts (`CrdtSeqTreeRefinement.lean`,
+   `CrdtSeqPlaceRefinement.lean`, `CrdtSeqInsertRefinement.lean`,
+   `CrdtSeqApplyRefinement.lean`): the inserts read the two depth
+   columns, so the invariant gains `Depths` — slot `q` of each column
+   holds the column of the `q`-th entry of the annotated order (`orderC`:
+   the traversal with, for each node, the depth of its nearest
+   ancestor-or-self that is a right child and of the nearest that is a
+   left child), and the order is complete at depth `len(nodes)`. The
+   deletes keep it (`depths_bury`, `seq_apply_delete_depths`,
+   `seq_delete_depths`). In the model, the order of the nodes with a new
+   leaf is the old one with the leaf at the slot `leafPlace` computes
+   (`orderC_insert`): after the subtrees of the siblings on its side that
+   sort before it, which is where the column search stops
+   (`scan_siblings`; `seq_right_slot_spec` and `seq_left_slot_spec` for
+   the two loops). `seq_place_spec` states what `seq_place` writes, word
+   by word. On a valid live prefix whose index satisfies `Indexed` and
+   `Depths`, with room in the storage, `seq_apply_insert` of a
+   well-formed node that is not held and whose parent and right origin
+   are held answers `Ok(count + 1)`; the live nodes are the old ones with
+   the node at its sorted position; the vector word of its actor is
+   raised to its sequence number; the state is valid and the index
+   satisfies both invariants; the order is the old one with the node at
+   that slot; and the document gains exactly the node's value at the rank
+   of the slot among the visible elements, or nothing when the node
+   arrives deleted (`seq_apply_insert_new`). A node already held whose
+   record agrees with the delta answers `Ok(count)` and gets the delta's
+   deleted bit (`seq_apply_insert_held`). An actor outside the vector, a
+   node that is not well formed, a held node whose record disagrees, a
+   missing parent or right origin and full storage are refused with
+   nothing written (`seq_apply_insert_refused`); with the two theorems
+   before, these are all the cases.
+   Local inserts (`CrdtSeqLocalRefinement.lean`): under the same
+   invariants, with room in the storage, an actor of the vector whose
+   sequence is not exhausted and a position at most the length of the
+   document, `seq_insert` returns `Ok(node)` with the next dot of the
+   actor as id; the node is well formed, not held, and its parent and
+   right origin are held; the live nodes are the old ones with the node at
+   its sorted position; the actor's vector word grows by one; the state is
+   valid and the index satisfies both invariants; and the document is the
+   old one with the value at the position (`seq_insert_spec`). The two
+   cases of the Fugue rule are the two column tests of the code: a left
+   neighbor without a right child gets the node as its right child, and
+   otherwise the node that follows it, which then has no left child, gets
+   it as its left child; in both the node's slot is the one after the
+   left neighbor (`local_place_right`, `local_place_left`). The returned
+   node is the delta: `seq_apply_insert` of it at a replica with the same
+   live nodes answers `Ok(count + 1)` and leaves the same live nodes
+   (`seq_insert_delta`).
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1110,7 +1158,7 @@ remove-wins set's `rwset_contains` against its model (tested, not proved); the m
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two
 sums; the bounded counter's sums and guards (`bcounter_local`,
-`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — that `seq_index` establishes the index invariants `IndexReads` and `Indexed`, that the clause of `Indexed` that every node has exactly one order slot follows from the others on a valid state, the sequence's `seq_insert`, `seq_apply_insert` and `seq_place` (with the depth columns and the slot search), and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
+`bcounter_value`, the success paths of its mutators) against its model; **anything about the sequence's document order** — that the Fugue traversal satisfies the strong list specification (intention preservation), forward non-interleaving, or the backward statement with its exceptions is tested and model-checked on bounded instances, not proved, and no mechanized proof of it is known to us — that `seq_index` establishes the index invariants `IndexReads`, `Indexed` and `Depths`, that the clause of `Indexed` that every node has exactly one order slot and the clause of `Depths` that the order is complete at depth `len(nodes)` follow from the others on a valid state, the error outcomes of `seq_insert`, and `seq_merge` against the model (tested, not proved); anything about the generated C (the backend is tested, as for causal
 frontiers).
 
 ## 10. The replication protocols, model-checked
