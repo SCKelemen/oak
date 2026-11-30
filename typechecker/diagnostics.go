@@ -82,7 +82,7 @@ const (
 func (tc *TypeChecker) addCodedError(node ast.Node, code, format string, args ...interface{}) {
 	message := fmt.Sprintf("[type error] "+format, tc.distinctSpellings(args)...)
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", code, message)
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", code, message)
@@ -93,7 +93,7 @@ func (tc *TypeChecker) addCodedError(node ast.Node, code, format string, args ..
 
 func (tc *TypeChecker) addTypeDiagnostic(node ast.Node, code, title string) *diagnostic.Diagnostic {
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", code, title)
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", code, title)
@@ -113,7 +113,7 @@ func (tc *TypeChecker) addTypeInformation(node ast.Node, code, title string) *di
 
 func (tc *TypeChecker) addTypeWarning(node ast.Node, code, title string) *diagnostic.Diagnostic {
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", code, title)
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", code, title)

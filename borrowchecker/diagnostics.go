@@ -2,6 +2,7 @@ package borrowchecker
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -164,9 +165,16 @@ func (bc *BorrowChecker) hasErrorSince(start int) bool {
 	return false
 }
 
+// reportBorrow records a diagnostic at node. A check that has no node of
+// its own, an invariant of the checker's state, is reported at the
+// statement being checked: every diagnostic names a place
+// (docs/spec/15-diagnostics.md section 10).
 func (bc *BorrowChecker) reportBorrow(node ast.Node, code diagnostic.Code, title string) *diagnostic.Diagnostic {
 	if bc.diagnostics == nil {
 		bc.diagnostics = newDiagnosticsState()
+	}
+	if node == nil || reflect.ValueOf(node).Kind() == reflect.Pointer && reflect.ValueOf(node).IsNil() {
+		node = bc.checking
 	}
 	d := diagnostic.NewDiagnosticFromNodeWithCode(node, "borrowchecker", string(code), title)
 	bc.diagnostics.collector.AddDiagnostic(d)

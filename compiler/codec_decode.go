@@ -41,7 +41,7 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 		}
 	}
 	readName, decodeName, locateName := codecName("read", typ), codecName("decode", typ), codecName("locate", typ)
-	s := newSynth("codec:" + readName)
+	s := d.synth(readName, "the JSON reader", typ)
 	var body []ast.Statement
 	var keyFn, keyDecodedFn *ast.FunctionStatement
 	keyDecodedName := ""
@@ -80,8 +80,8 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 		if d.names[keyDecodedName] {
 			return fmt.Errorf("codec: generated name %s conflicts with a declaration", keyDecodedName)
 		}
-		keyDecodedFn = keyDecodedClassifier(newSynth("codec:"+keyDecodedName), keyDecodedName, fields)
-		keyFn = keyClassifier(newSynth("codec:"+keyName), keyName, keyDecodedName, fields)
+		keyDecodedFn = keyDecodedClassifier(d.synth(keyDecodedName, "the JSON reader", typ), keyDecodedName, fields)
+		keyFn = keyClassifier(d.synth(keyName, "the JSON reader", typ), keyName, keyDecodedName, fields)
 		decodedName := ""
 		if region != "" {
 			decodedName = codecName("decoded", typ)
@@ -120,7 +120,7 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 	// checks every run with a byte above ASCII), so a borrowed record needs
 	// no pass on success either. The positioned root does the work; the
 	// plain root drops the offset.
-	loc := newSynth("codec:" + locateName)
+	loc := d.synth(locateName, "the JSON reader", typ)
 	locateResult := loc.app("Result", loc.id(typ), loc.id("JsonFault"))
 	readResultType := decodedResult(loc, typ)
 	encodingFault := func(b *synth) ast.Expression {
@@ -150,7 +150,7 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 						loc.block(loc.expr(encodingFault(loc)))))),
 					success)))))))
 
-	dec := newSynth("codec:" + decodeName)
+	dec := d.synth(decodeName, "the JSON reader", typ)
 	decodeResult := dec.app("Result", dec.id(typ), dec.id("JsonDecodeError"))
 	locatedType := dec.app("Result", dec.id(typ), dec.id("JsonFault"))
 	if region != "" {

@@ -1,0 +1,5 @@
+S: type = struct { x: i32 }
+
+s_hash: (v: S): u64 = derive.hash
+
+main: (): i32 = s_hash(S { x: 1 }) == u64(0) ? 0 | 1
