@@ -1142,7 +1142,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
-  `…QuotientLaws.lean`, `…QuotientInvariant.lean`, `…XorLaws.lean`,
+  `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1168,8 +1169,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   preserves it and adds exactly the key's fingerprint
   (`quotient_add_correct`), which gives no false negatives and persistence
   for the quotient filter too (`quotient_add_then_contains`,
-  `quotient_add_preserves_contains`). That delete preserves the invariant
-  and removes one copy is not proved.
+  `quotient_add_preserves_contains`). `…QuotientReframe.lean` shows the
+  invariant does not depend on the empty slot it is read from
+  (`layout_reframe_mult`, `qfRep_of_frame`) and that a storage represents
+  at most one multiset (`qfRep_unique`). `…QuotientRemove.lean` proves
+  that a delete on a state satisfying the invariant removes exactly one
+  copy of a present fingerprint and preserves the invariant, and answers
+  `.NotPresent` with the storage unchanged exactly when the fingerprint is
+  absent (`quotient_remove_correct`, `quotient_remove_not_present_iff`),
+  and that after any list of successful inserts and deletes from a reset
+  filter a key is found exactly when its fingerprint was inserted more
+  often than deleted (`qfRun_reset_contains`, over the hand-written driver
+  `qfRun`).
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
@@ -1267,8 +1278,96 @@ most; the kernel-decided facts use no axioms.
   the hint is used exactly when the key fits directly after the finger,
   and in either case the hook ends after every element whose key is not
   greater and before every element whose key is greater, in a search tree
-  with the red-black coloring. Not proved: all of erase; for it the
-  decided theorems above are the evidence.
+  with the red-black coloring.
+- `Oak/Stdlib/IntrusiveTreeValidate.lean`: the validators decide the
+  invariants, for every hook array of fewer than `2 ^ 32` hooks. The
+  three-state walk of `tree_validate` is restated as a step function
+  (`vstep`, `run`, `loop_eq`). `tree_validate_sound`: a true result gives
+  a tree `t` that is `Valid` (`Tree`, `Sorted`, `FirstCached`, the
+  header's key equal to the number of elements, a zero header balance
+  word and count, and `CountedWrap`, the count equation at every hook in
+  `u32` arithmetic); the proof is by strong induction on the fuel and
+  does not use the step limit, because a run that meets a hook whose
+  right link repeats its left link never accepts. `tree_validate_complete`:
+  on a valid tree the walk takes three steps per hook and returns true.
+  `tree_validate_decides` and `rb_validate_decides`: with fuel
+  `3 * size + 5` the validators return, leave the array unchanged, and
+  return true exactly when some tree is `Valid` (and `RedBlack`, for
+  `rb_validate`). `counted_iff_wrap` and `Valid.counted_iff` state the
+  gap to `Counted` exactly: on a valid tree it holds if and only if the
+  total weight is below `2 ^ 32`; `gap_accepted` (kernel `decide`, no
+  `native_decide`) and `gap_not_counted` exhibit two hooks of weight
+  `2 ^ 31` that pass `rb_validate` while no tree of the array is
+  `Counted`.
+- `Oak/Stdlib/IntrusiveTreeErase.lean`: `tree_unlink` removes exactly
+  one element, for every hook array. `unlink_eq` splits the extracted
+  function into three verbatim parts (`firstCode`, `midCode`,
+  `tailCode`). `first_spec` (the cached leftmost element) and `tail_spec`
+  (the header's key, the counts on the path from the removed position to
+  the root by `count_path_loop`, the unlinked state of the removed hook;
+  well-formedness and the count invariant of the result) hold for every
+  element and do not depend on how the middle relinked the position.
+  The middle has two cases: a missing child (`midA_spec`: the other
+  subtree takes the place) and two children (`midB_spec`: the leftmost
+  hook `y` of the right subtree, found by `desc_loop` and described by
+  `min_split`, is detached — `detach_spec`, with `pathL_retop` for the
+  path whose hole and top are relinked and `drop_loop` for
+  `tree_unlink.loop2`, which stops at `y` — and put in the place by the
+  six stores of `six_spec`). `tree_unlink_spec` joins them: the result is
+  `Removed` (the in-order sequence without the element; keys, weights and
+  hooks outside the tree kept; the element unlinked; search order, count
+  invariant and cached leftmost element kept), and the returned `child`,
+  `parent` and `meta` are the root index of the subtree now at the removed
+  position, the hook above it, and the old color of the one hook whose
+  color may have changed.
+- `Oak/Stdlib/IntrusiveTreeEraseFixup.lean`: `rb_erase_fixup` and
+  `rb_erase` restore the coloring, for every hook array. The start state
+  of the fix-up is a position one
+  black hook short: the hole of a context `C` colored for a black-rooted
+  hole of black height `n + 1`, holding a colored subtree `S` of black
+  height `n`, under a black header and (unless `S` is the whole tree) a
+  black root. `loop_succ` splits an iteration into verbatim parts
+  (`normL`/`normR` for a red sibling, `caseL`/`caseR` for a black one).
+  `Short` is the loop invariant; `move_spec` (both nephews black),
+  `nearL`/`nearR` (far nephew black), `farL`/`farR` (far nephew red) and
+  `normL_red`/`normR_red` (red sibling, a normalizing step) are the cases,
+  each with the explicit result shape of `rotL_tree`/`rotR_tree`;
+  `loop_spec` is the induction. `rb_erase_fixup_spec`: with fuel above
+  the depth of the position plus one the fix-up returns a well-formed
+  tree with the same in-order sequence that is `RedBlack`, and `Trans`
+  holds: the array size, every key and weight, the header's cached
+  leftmost element and count, the count invariant and every hook outside
+  the tree other than the header are kept. `tree_unlink_ready`:
+  `tree_unlink` of an element of a `RedBlack` tree leaves that start
+  state when it reports a black position and a `RedBlack` tree when it
+  reports a red one (`ready_one` for a missing child, `ready_two` with
+  `ctx_rename` for two children, from the shapes the two case theorems of
+  `IntrusiveTreeErase.lean` state). `rb_erase_spec`: on a well-formed
+  `RedBlack` tree with an exact cached leftmost element and a zero header
+  count, `rb_erase` of an element returns, with fuel above the height, a
+  result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
+  search order and the count invariant to hypothesis and conclusion and
+  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
+  that the count equations modulo `2 ^ 32` are kept when the total weight
+  does not fit in 32 bits.
+- `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
+  is `Valid` (everything `tree_validate` checks), `RedBlack` and the
+  count invariant without overflow. `good_init`, `good_insert_equal`,
+  `good_insert_unique` and `good_erase`: `tree_init` gives a `Good` empty
+  tree, and each of `rb_insert_equal`, `rb_insert_unique` and `rb_erase`,
+  on a `Good` tree and an admissible argument, returns with fuel at least
+  66 and gives a `Good` tree (an insert takes a hook in range that is not
+  the header and not an element, whose weight keeps the total below
+  `2 ^ 32`; an erase takes an element; `fuel_ok`: 66 exceeds
+  `2 * log2 (n + 1) + 1` for every tree of a hook array). The cached size
+  in the header's key follows from `Fixed.hkey` and `Removed.hkey`.
+  `Reach h ns` is the set of hook arrays reached from `tree_init` by such
+  steps; `reach_valid`: a reached array spells a tree that is `Valid` and
+  `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
+  `rb_validate` returns true on it and leaves it unchanged. Not steps of
+  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
+  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
+  step that takes the total weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

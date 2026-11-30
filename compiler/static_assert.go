@@ -55,10 +55,18 @@ import (
 // model cannot place.
 const CodeStaticAssert = "OAK-R0302"
 
+// CodeLayoutQuery reports a layout builtin, outside a claim, that asks
+// about a type Oak's layout model cannot place (docs/spec/40-records.md
+// section 6b): `size_of[string]()`, or the size of a record that holds a
+// string. The builtin has no number there, on any lane, so it is refused
+// instead of being left to the C compiler's `sizeof`.
+const CodeLayoutQuery = "OAK-R0303"
+
 // decideStaticAsserts answers the checker's recorded layout queries from
 // the layout model, then decides every static_assert of a checked program.
-// It returns one diagnostic for each claim that does not hold, and removes
-// the claims that do (see the file comment).
+// It returns one diagnostic for each claim that does not hold and for each
+// layout builtin the model has no answer for, and removes the claims that
+// hold (see the file comment).
 func decideStaticAsserts(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if root == nil || tc == nil {
 		return nil
@@ -176,6 +184,9 @@ func (d *staticAsserts) walk(v reflect.Value) {
 			if call, isClaim := claimOf(expr); isClaim {
 				d.decide(call)
 				return
+			}
+			if call, isCall := expr.(*ast.InvocationExpression); isCall {
+				d.unplaced(call)
 			}
 		}
 		d.walk(v.Elem())
@@ -557,10 +568,24 @@ func (d *staticAsserts) undecided(claim ast.Expression, reason string, facts []s
 	d.report(claim, "cannot be decided at compile time", reason, facts)
 }
 
-// report records one diagnostic at the claim, once per place and text:
-// `static_assert failed: ...`, or `static_assert in f[u64] failed: ...`
-// for a claim in a specialization of the template f, which is written once
-// and decided once for each instantiation.
+// unplaced reports a layout builtin, outside a claim, whose type the
+// layout model cannot place: the query the checker recorded for the call
+// has no answer. A claim that reads such a builtin is reported by decide,
+// as a claim that cannot be decided, with the same reason.
+func (d *staticAsserts) unplaced(call *ast.InvocationExpression) {
+	query, isQuery := d.layoutQuery(call)
+	if !isQuery || query.Answered {
+		return
+	}
+	if _, err := d.layout().answer(query); err != nil {
+		d.diagnose(call, CodeLayoutQuery, fmt.Sprintf("%s has no value in Oak's layout model: %v", renderLayoutQuery(query), err), nil)
+	}
+}
+
+// report records one diagnostic at the claim: `static_assert failed: ...`,
+// or `static_assert in f[u64] failed: ...` for a claim in a specialization
+// of the template f, which is written once and decided once for each
+// instantiation.
 func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, facts []string) {
 	subject := "static_assert"
 	if d.function != nil && d.function.Name != nil {
@@ -568,8 +593,12 @@ func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, fac
 			subject += " in " + instantiation.ADT + "[" + strings.Join(instantiation.Args, ", ") + "]"
 		}
 	}
-	title := subject + " " + verdict + ": " + detail
-	diag := diagnostic.NewDiagnosticFromNodeWithCode(claim, "compiler", CodeStaticAssert, title)
+	d.diagnose(claim, CodeStaticAssert, subject+" "+verdict+": "+detail, facts)
+}
+
+// diagnose records one diagnostic at a node, once per place and text.
+func (d *staticAsserts) diagnose(node ast.Node, code, title string, facts []string) {
+	diag := diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, title)
 	if diag.Package == "" && strings.HasPrefix(diag.File, "inline:") {
 		// A copy of the claim in an inlined helper carries a context of its
 		// own, so the checker's position-keyed facts stay apart

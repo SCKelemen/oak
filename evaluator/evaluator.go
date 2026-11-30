@@ -481,6 +481,7 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 	// A value position first selects its lexical binding, including a
 	// quantifier binder whose spelling is also the name of a type.
 	if value, found := lookupCached(node, env); found {
+		observeGlobal(env, node.Value, value, false, node.Token)
 		return value
 	}
 	if !notTypeCached(node, env) {
@@ -1727,6 +1728,7 @@ func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environmen
 	if !assignCached(as.Name, env, val) {
 		env.Set(as.Name.Value, val)
 	}
+	observeGlobal(env, as.Name.Value, val, true, as.Name.Token)
 	return val
 }
 

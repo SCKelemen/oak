@@ -5590,6 +5590,11 @@ type oakLowering struct {
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
+	// nans, set for a theorem, gives every application of a floating-point
+	// operation a NaN of its own where its result is one (asm/floats_nan.go;
+	// docs/spec/20-types.md section 11.3.3). The verifier leaves it nil:
+	// a unit and its body apply the same operation terms.
+	nans *someNaNs
 	// Machine lowering records eligible callees. Source lowering keeps only
 	// those calls opaque and expands the bodies of helpers the machine inlined.
 	recordApplications  map[string]bool
@@ -10327,6 +10332,13 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			}
 		default:
 			if t, op, src, isConv := typechecker.ConversionParts(ident.Value); isConv {
+				if typechecker.IsStorageFloatName(t) || typechecker.IsStorageFloatName(src) {
+					// f16, bf16, f8e4m3, f8e5m2: the formats' patterns and
+					// their widening and narrowing are not modeled here. A
+					// `bits` row read as an integer move made f32(x) over
+					// the pattern an integer conversion.
+					return nil, fmt.Sprintf("the conversion %s of a storage float format (not modeled at the bit level)", ident.Value), false
+				}
 				floatSource := src == "f32" || src == "f64"
 				floatTarget := t == "f32" || t == "f64"
 				switch {
@@ -10409,7 +10421,7 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			if !okR {
 				return nil, reason, false
 			}
-			return adaptWidth(floatTerm(op, w, left, right), width), "", true
+			return adaptWidth(lo.floatOp(op, w, left, right), width), "", true
 		}
 		if e.Operator == "/" || e.Operator == "%" {
 			// Unsigned division and remainder by a constant power of two
@@ -12977,6 +12989,9 @@ func describeEnv(names []string, env map[string]uint64) string {
 	for _, name := range names {
 		if quantifierBound(name) {
 			continue // a quantifier's binder: the body ranged over it
+		}
+		if freshNaNParam(name) {
+			continue // an operation's NaN: the claim fails for every one
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", name, env[name]))
 	}

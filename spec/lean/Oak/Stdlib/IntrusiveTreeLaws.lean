@@ -44,12 +44,15 @@ fix-up (order, counts and exactly one new element).
 restores the red-black coloring invariant for every tree and applies
 `rb_height_bound` of this file to the trees the extracted inserts build;
 `IntrusiveTreeUnique.lean` proves `rb_insert_unique` and the hinted
-`rb_insert_after`.
+`rb_insert_after`; `IntrusiveTreeValidate.lean` proves that
+`tree_validate` and `rb_validate` decide the invariants.
 
-Not proved, here or there: the extracted erase (the count invariant, the
-order and the balance after `tree_unlink` and the erase fix-up), beyond
-the decided instances below; and that `tree_validate` and `rb_validate`
-decide the invariants.
+`IntrusiveTreeErase.lean` proves that `tree_unlink` removes exactly one
+element and keeps the order and the count invariant, and
+`IntrusiveTreeEraseFixup.lean` that `rb_erase_fixup`, started at a
+position one black hook short, restores the balance; its header says
+what is and is not proved about `rb_erase`. The decided instances below
+do not depend on either.
 -/
 
 namespace Oak.Stdlib.IntrusiveTree

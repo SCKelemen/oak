@@ -363,6 +363,26 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	return env
 }
 
+// ScopeOf returns the scope that binds name, searching outward from e, or
+// nil when none does.
+func (e *Environment) ScopeOf(name string) *Environment {
+	for scope := e; scope != nil; scope = scope.outer {
+		if _, bound := scope.lookup(name); bound {
+			return scope
+		}
+		if scope.store != nil {
+			if _, spilled := scope.store[name]; spilled {
+				return scope
+			}
+		}
+	}
+	return nil
+}
+
+// IsRoot reports whether the scope encloses no other: a program's or a
+// package's top level.
+func (e *Environment) IsRoot() bool { return e != nil && e.outer == nil }
+
 // Observer returns the scope's memory observer, or nil.
 func (e *Environment) Observer() any {
 	if e == nil {

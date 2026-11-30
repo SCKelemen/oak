@@ -101,9 +101,39 @@ Current enforcement:
   trailing parameters"), and a loop that reuses that frame has nowhere to
   keep one step's array while the next reads it. Those tail calls stay
   calls, and the cycle records `OAK-D0102` as below.
+- A lowered tail call runs in its caller's frame, so it is never handed a
+  borrow of that frame. A tail call **stays a call** when an argument
+  carries a view or span of storage the calling function owns: a local, a
+  parameter it received by value, or the unnamed array behind a literal.
+  The borrow may be the argument itself, a slice, a read-only reborrow of
+  a span (`view(s)`, `50-borrowing.md` §2), a field of a record, a
+  pattern's binder, a local bound to any of these, or the result of a call
+  that was given one. An ordinary call keeps the caller's frame under the
+  callee for as long as the borrow is used (`50-borrowing.md` §5); a loop
+  or an engine would let the next step's locals take the place of the
+  storage. What an argument borrows is the borrow checker's answer, by the
+  owner each loan traces to, not the argument's spelling. Storage that
+  belongs to the function's own caller, reached through a parameter that
+  is itself a view, a span, a string or a record with a region, outlives
+  the frame and is passed on freely; so are a top-level owner and literal
+  text. An argument that can carry a borrow and whose owner the checker
+  cannot trace keeps the call, and a tree the borrow checker has not seen
+  is decided from the syntax, on the side of keeping the call. The cycle
+  records `OAK-D0102` as below.
+- A call belongs to the declaration the checker resolved it to, never to a
+  name. A package function's own call is the call bound to that function.
+  A call through a parameter, a local or a pattern's binder that holds a
+  function reaches no declaration, whatever the binding is called: the
+  parameter of a function literal may carry the name of the function
+  around it, and a call through it is neither that function's own call nor
+  a call outside tail position that keeps it from a loop. A method is
+  reached only through a receiver, and an unqualified call inside it uses
+  the package function, also when the two share a name (`83-modules.md`
+  §2). A method is not lowered: its own call is the dotted form, which
+  would rebind the receiver too.
 - Tail-only cycles the backend does not lower yet (mismatched signatures,
-  nested patterns, non-identifier scrutinees, a variadic parameter) are
-  accepted
+  nested patterns, non-identifier scrutinees, a variadic parameter, a tail
+  call that borrows its caller's frame) are accepted
   with the recorded obligation
   `OAK-D0102` (warning): eliminable in principle, elimination not yet
   guaranteed. Strict profile treats this as a rejection until lowering

@@ -310,6 +310,8 @@ import Oak.Stdlib.UuidSharedLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant
+import Oak.Stdlib.ProbabilisticFiltersQuotientReframe
+import Oak.Stdlib.ProbabilisticFiltersQuotientRemove
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
@@ -330,6 +332,10 @@ import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveTreeColoring
 import Oak.Stdlib.IntrusiveTreeUnique
+import Oak.Stdlib.IntrusiveTreeValidate
+import Oak.Stdlib.IntrusiveTreeErase
+import Oak.Stdlib.IntrusiveTreeEraseFixup
+import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
