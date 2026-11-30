@@ -45,7 +45,7 @@ jobs:
         run: |
           lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATBlockedWatchList Oak.SATFirstWatchMiss Oak.SATWatchReplacement Oak.SATActivePropagation Oak.SATPropagationTrail Oak.SATWatchCache Oak.SATRecordCopy Oak.SATHeap
           lake build Oak.SATBacktrack Oak.SATBacktrackLayout Oak.SATReasonRemap Oak.SATHeapDown Oak.SATHeapRebuild Oak.SATReduceLocks Oak.SATCompaction Oak.SATDeleteTrace
-          lake build Oak.SATLoadedReduction Oak.SATRawModels Oak.SATInsertAssignments
+          lake build Oak.SATLoadedReduction Oak.SATRawModels Oak.SATInsertAssignments Oak.SATSignedElimination Oak.SATSignedFixture
           lake env lean CheckSATReasonRemap.lean
           lake env lean CheckSATBacktrackLayout.lean
           lake env lean CheckSATBacktrack.lean

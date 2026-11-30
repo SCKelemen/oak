@@ -9,6 +9,12 @@ def fixture (l : SatLayout) (m : Array UInt32) : Array UInt32 :=
     out.setIfInBounds (l.literal_state_at.toNat+i)
       (encode (m.getD (l.assign_at.toNat+i/2) 0) (UInt32.ofNat i))) m
 
+/-- Insert the signed workspace into a densely specified arena, just before
+its remap slots, and initialize it from the assignments. -/
+def reserve (l : SatLayout) (m : Array UInt32) : Array UInt32 :=
+  let cut := l.literal_state_at.toNat
+  fixture l (m.extract 0 cut ++ Array.replicate (2*l.vars.toNat) 0 ++ m.extract cut m.size)
+
 /-- Finite checker for concrete arenas, including arenas with noncanonical or
 eliminated assignments outside their active clause database. -/
 def checks (l : SatLayout) (m : Array UInt32) : Bool :=
