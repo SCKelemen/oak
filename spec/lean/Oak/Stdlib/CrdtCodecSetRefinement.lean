@@ -29,7 +29,8 @@ G-Sets and is encoded as the two of them.
   functions.
 
 Not here: the LWW-Element-Set (`lwwset_*`), whose loops have this shape
-with three integers per element, and the sequence (`seq_*`).
+with three integers per element (`CrdtCodecLwwSetRefinement.lean`), and
+the sequence (`seq_*`).
 -/
 
 set_option maxRecDepth 8000

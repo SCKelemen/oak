@@ -1482,11 +1482,47 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
   `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
   `gset_encode_decode`; and the counter wrappers
-  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
-  and the sequence codecs are not refined.
+  (`gcounter_encode_eq`, …, `words_shaped_total`).
+  `Oak/Stdlib/CrdtCodecLwwSetRefinement.lean` is the LWW-Element-Set the
+  same way (`encLwwSet`): `lwwset_size_spec`, `lwwset_put_spec`,
+  `lwwset_encode_spec`; `lwwset_scan_spec` — total, and what is accepted
+  is canonical and `lwwset_valid`; `lwwset_scan_encoded`;
+  `lwwset_fill_spec`, `lwwset_decode_spec`; `lwwset_encode_decode`.
+  `Oak/Stdlib/CrdtCodecShapeRefinement.lean`: `bcounter_shape_spec` —
+  `bcounter_shape` accepts exactly the lengths `n * n + n`;
+  `shaped_bcounter`. The sequence codec is not refined.
+  `Oak/Stdlib/CrdtSyncStateRefinement.lean` is the full-state message
+  against the byte model `stateMsg` (`01 0B hi` then `encDots` with an
+  empty cloud): `sync_send_state_spec`, `sync_send_state_outcomes` —
+  every outcome of `sync_send` for a counter below the log's base;
+  `sync_scan_state_spec`, `sync_scan_state_of` — the scan is total on an
+  input not typed as deltas, and a state it accepts is canonical
+  (`StateMsg`); `sync_scan_state_encoded`; `sync_send_state_scan` — the
+  receiver's scan accepts the bytes the sender wrote, with the state
+  header for `log.next`, holding the sender's state. Three standard
+  axioms only.
+  `Oak/Stdlib/CrdtSyncJoinRefinement.lean` is the in-place join:
+  `join_loop1`, `join_loop2`, `join_loop3_eq`, `join_loop4`,
+  `join_loop5` — the five loops of `sync_join` on lists (`keepL`, `addL`,
+  `bmerge`); `merge_eq_join` — the merge of the two runs is `dotsJoin`
+  for sorted entries; `sync_join_spec`, `sync_join_live` — the state
+  `sync_join` leaves is `dotsJoinState` of the two states, and `changed`
+  is false exactly when that is the receiver's state;
+  `sync_join_checked` — it is valid and denotes `DotStore.join` (this one
+  inherits the `bv_decide` axioms of `CrdtMergeRefinement.lean`);
+  `sync_join_count_spec` — the count of that join, nothing written.
+  `Oak/Stdlib/CrdtSyncReceiveStateRefinement.lean` is the receive path
+  of a state message: `StateOutcome` — every outcome, in the order the
+  code decides; `sync_receive_state_spec`; `StateOutcome.checked` — the
+  state after is valid and denotes `DotStore.join`;
+  `sync_receive_state_accepted` — `sync_receive` on any state message
+  `sync_scan` accepts returns for a stated fuel with that outcome;
+  `sync_send_receive_state` — the same for the bytes `sync_send` wrote;
+  and four kernel-checked instances (`sync_receive_state_joins`,
+  `sync_receive_state_full`, `sync_receive_state_unsorted`,
+  `sync_receive_state_sorted`).
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's full-state join and
-  message (`sync_join`, `sync_send_state`, `sync_receive_state`),
+  and its delta law,
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
