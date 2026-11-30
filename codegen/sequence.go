@@ -1054,6 +1054,11 @@ func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
 func (cg *CodeGenerator) capturePlace(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	name := fmt.Sprintf("oak__place_%d", len(cg.capturedPlaces))
 	ctype := cg.temporaryType(name, value, original, tc)
+	if cg.placeInPackedRecord(original) {
+		// The address need not be a multiple of the type's alignment: the
+		// pointer's target is the type at alignment 1 (packed_places.go).
+		ctype = cg.unalignedPlaceType(ctype)
+	}
 	cg.write(fmt.Sprintf("  %s *%s = &(", ctype, name))
 	cg.emitLvaluePath(value, tc)
 	cg.output.WriteString(");\n")

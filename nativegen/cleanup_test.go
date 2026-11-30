@@ -230,6 +230,8 @@ func TestCleanupSelfMovesRespectRegisterWidth(t *testing.T) {
 		{"unknown upper half", "  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", true},
 		{"known zero upper half", "  add w0, w0, #1\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", false},
 		{"full width identity", "  mov x0, x0\n  add x0, x0, #1", "mov x0, x0", false},
+		{"lane move clears the upper half", "  umov w0, v0.b[0]\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", false},
+		{"lane move to another register", "  umov w1, v0.b[0]\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", true},
 		{"incoming branch skips word write", "  cbz w1, join\n  add w0, w0, #1\njoin:\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

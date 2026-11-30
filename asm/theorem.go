@@ -2,7 +2,10 @@ package asm
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
@@ -50,12 +53,85 @@ type loweredTheorem struct {
 	traps  []*term
 	names  []string
 	widths map[string]int
+	// formats says how a counterexample spells each parameter leaf.
+	formats map[string]LeafFormat
 	// nans records the NaNs the lowering minted for the operations'
 	// results, and dependent the terms their parameters reach: an
 	// assignment refutes the theorem only when the claim is false there
 	// for every such NaN (asm/floats_nan.go).
 	nans      *someNaNs
 	dependent map[*term]bool
+}
+
+// LeafFormat says how a counterexample spells a parameter leaf's bits: as
+// a signed value from its width, as an IEEE value, or unsigned.
+type LeafFormat struct {
+	Width  int
+	Signed bool
+	Float  bool
+}
+
+// FormatLeaf spells the bit pattern v of a leaf as the interpreter would a
+// value of its type: a signed leaf from its least value (-2, not
+// 4294967294), and a float as Go's strconv.FormatFloat 'x' spelling, which
+// is exact (0x1.8p+00 for 1.5, the subnormals normalized), an infinity as
+// +Inf or -Inf, and a NaN as NaN(0x...) with its bits, which no spelling
+// of the value keeps. The solver written in Oak spells them the same way
+// (prove/solver/shell.oak, ap_float).
+func FormatLeaf(v uint64, f LeafFormat) string {
+	switch {
+	case f.Float && (f.Width == 32 || f.Width == 64):
+		value := math.Float64frombits(v)
+		if f.Width == 32 {
+			value = float64(math.Float32frombits(uint32(v)))
+		}
+		if math.IsNaN(value) {
+			return fmt.Sprintf("NaN(0x%0*x)", f.Width/4, v)
+		}
+		return strconv.FormatFloat(value, 'x', -1, f.Width)
+	case f.Signed && f.Width > 0 && f.Width <= 64 && (v>>uint(f.Width-1))&1 != 0:
+		return "-" + strconv.FormatUint((^v+1)&mask(f.Width), 10)
+	}
+	return strconv.FormatUint(v, 10)
+}
+
+// TrapRefutation is the detail of a theorem refuted by a trap: "the body
+// traps at" the assignment, or "the body traps" for a theorem without
+// parameters. A trap of any kind (a shift count at the width, a failed
+// assert, a construction outside its predicate, a conversion or a store
+// out of range, a zero divisor) refutes the theorem at its input
+// (125-verification.md section 3); the solver written in Oak spells the
+// same (prove/solver/shell.oak, ap_traps).
+func TrapRefutation(assignment string) string {
+	if assignment == "" {
+		return "the body traps"
+	}
+	return "the body traps at " + assignment
+}
+
+// describeTyped renders an assignment as describeEnv does, each leaf
+// spelled by its format (FormatLeaf).
+func describeTyped(names []string, env map[string]uint64, formats map[string]LeafFormat) string {
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		if quantifierBound(name) {
+			continue // a quantifier's binder: the body ranged over it
+		}
+		if freshNaNParam(name) {
+			continue // an operation's NaN: the claim fails for every one
+		}
+		parts = append(parts, name+"="+FormatLeaf(env[name], formats[name]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// leafFormats is the theorem's leaf spellings, or none for a nil theorem
+// (a native unit's clauses).
+func (lowered *loweredTheorem) leafFormats() map[string]LeafFormat {
+	if lowered == nil {
+		return nil
+	}
+	return lowered.formats
 }
 
 // settled reports the value of a 1-bit root at an assignment when it does
@@ -74,7 +150,7 @@ func (lowered *loweredTheorem) settled(root *term, env map[string]uint64, concre
 // terms and a counterexample on them is settled for every NaN as on the
 // originals.
 func (lowered *loweredTheorem) withRoots(claim *term, traps []*term) *loweredTheorem {
-	rewritten := &loweredTheorem{claim: claim, traps: traps, names: lowered.names, widths: lowered.widths, nans: lowered.nans}
+	rewritten := &loweredTheorem{claim: claim, traps: traps, names: lowered.names, widths: lowered.widths, formats: lowered.formats, nans: lowered.nans}
 	if lowered.nans != nil && lowered.nans.count > 0 {
 		rewritten.dependent = nanDependence(append([]*term{claim}, traps...))
 	}
@@ -284,12 +360,15 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	}
 	names := make([]string, 0, len(mentioned))
 	widths := map[string]int{}
+	formats := map[string]LeafFormat{}
 	for name := range mentioned {
 		names = append(names, name)
 		widths[name] = lowering.declaredWidth(name)
+		_, float := lowering.floats[name]
+		formats[name] = LeafFormat{Width: widths[name], Signed: lowering.signed[name], Float: float}
 	}
 	sort.Strings(names)
-	lowered := &loweredTheorem{claim: t, traps: traps, names: names, widths: widths, nans: lowering.nans}
+	lowered := &loweredTheorem{claim: t, traps: traps, names: names, widths: widths, formats: formats, nans: lowering.nans}
 	if lowering.nans.count > 0 {
 		lowered.dependent = nanDependence(append([]*term{t}, traps...))
 	}
@@ -503,7 +582,7 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 				continue
 			}
 			if fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env)); known && fires != 0 {
-				return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, true
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, true
 			}
 		}
 		if claimHasApplication {
@@ -512,7 +591,7 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 		// An input refutes when the claim is false there whichever NaN
 		// an operation yields; one that depends on the NaN is passed over.
 		if holds, known := lowered.settled(t, env, evaluator.evaluate(t, env)); known && holds != 1 {
-			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, true
+			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, true
 		}
 	}
 	return Decision{}, false
@@ -699,7 +778,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 			if fires == 0 {
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under the abstraction of an uninterpreted operation; the body does not trap at the assignment they chose"}, false
 			}
-			return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, false
+			return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, false
 		}
 	}
 	bits := bl.blast(t)
@@ -724,7 +803,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 	if holds == 1 {
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ only under the abstraction of an uninterpreted operation; the claim holds at the assignment they chose"}, false
 	}
-	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, false
+	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, false
 }
 
 // tagsNameVariants is the 1-bit term stating that every union tag inside

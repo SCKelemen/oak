@@ -1547,6 +1547,7 @@ type generator struct {
 	leafPoolBuilt bool
 	leafVecHomes  int
 	rotated       int
+	scalarCounts  int // population counts of a general register, through a vector register
 }
 
 type fillBlockState struct {
@@ -2037,6 +2038,12 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 		}
 		if err := checkSiblingCalls(out, lane.RecursiveGroup, functions); err != nil {
 			return nil, err
+		}
+		if lane.NoSIMD && factsOf(out).scalarCounts > 0 {
+			// A scalar population count is NEON (`cnt`, `addv`): on a
+			// general-registers-only target the body stays with the C
+			// backend, and no function is realized as one.
+			return nil, unsupported("the instruction function arm64.cnt32 or cnt64, which counts through a vector register, on a target without SIMD")
 		}
 		if lane.Cleanup {
 			// Late copy and branch cleanup (nativegen/cleanup.go).
@@ -3071,6 +3078,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	}
 	if g.rotated > 0 {
 		facts.rotatedOps = g.rotated
+	}
+	if g.scalarCounts > 0 {
+		facts.scalarCounts = g.scalarCounts
 	}
 	if g.reused > 0 {
 		facts.reusedCompares = g.reused
@@ -7735,6 +7745,25 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 			c, constant = v, true
 		}
 	}
+	if zero, leftConst := g.constantOperand(left, typ); leftConst && zero == 0 && mnemonic == "sub" && !g.rvLane {
+		if _, rightConst := g.constantOperand(right, typ); !rightConst {
+			// `0 - x` is one `neg`, not a zero materialized and subtracted
+			// from (a left rotation's count, `ror` by the negation).
+			r, rfixed, err := g.operand(right, typ)
+			if err != nil {
+				return 0, err
+			}
+			out := r
+			if rfixed {
+				if out, err = g.alloc(typ); err != nil {
+					return 0, err
+				}
+			}
+			g.emit("neg", reg(out, typ), reg(r, typ))
+			g.normalize(out, typ)
+			return out, nil
+		}
+	}
 	l, lfixed, err := g.operand(left, typ, right)
 	if err != nil {
 		return 0, err
@@ -8041,13 +8070,17 @@ func (g *generator) assignVar(name string, r int) {
 
 // lastWroteW reports whether the immediately preceding item is an unconditional
 // write to Wr. A label may admit another incoming value of Xr.
+// `umov Wr, Vn.T[i]` counts: it is not retargetable, but like every write of
+// a W register it clears the upper half of Xr (Arm ARM C7.2.371, UMOV:
+// X[d] = ZeroExtend(element)), which is the premise of
+// Oak.AssemblerSemantics.movW_self_eq_iff.
 func lastWroteW(items []asm.Item, r int) bool {
 	n := len(items)
 	if n == 0 {
 		return false
 	}
 	ins, isIns := items[n-1].(asm.Instruction)
-	if !isIns || ins.Cond != "" || !retargetable[ins.Mnemonic] || len(ins.Operands) == 0 {
+	if !isIns || ins.Cond != "" || !(retargetable[ins.Mnemonic] || ins.Mnemonic == "umov") || len(ins.Operands) == 0 {
 		return false
 	}
 	dst, isReg := ins.Operands[0].(asm.Register)
@@ -10741,6 +10774,20 @@ var scalarInstructions = map[string]struct {
 	"rev32": {"rev", "u32"}, "rev64": {"rev", "u64"},
 	"rbit32": {"rbit", "u32"}, "rbit64": {"rbit", "u64"},
 	"clz32": {"clz", "u32"}, "clz64": {"clz", "u64"},
+	// CNT is the vector instruction: the scalar function is the four-
+	// instruction sequence through a vector register (populationCount).
+	"cnt32": {"cnt", "u32"}, "cnt64": {"cnt", "u64"},
+}
+
+// binaryInstructions are the two-operand integer functions of the library:
+// `ror` with a register count is RORV, which takes the count modulo the
+// width, and `umulh` is the high word of the unsigned 64-bit product.
+var binaryInstructions = map[string]struct {
+	mnemonic string
+	typ      string
+}{
+	"rorv32": {"ror", "u32"}, "rorv64": {"ror", "u64"},
+	"umulh": {"umulh", "u64"},
 }
 
 // instructionFunctionType is the result type of an instruction function in
@@ -10753,6 +10800,9 @@ func instructionFunctionType(member string) (scalar, error) {
 		return scalars["u64"], nil
 	}
 	if op, isScalar := scalarInstructions[member]; isScalar {
+		return scalars[op.typ], nil
+	}
+	if op, isBinary := binaryInstructions[member]; isBinary {
 		return scalars[op.typ], nil
 	}
 	return scalar{}, unsupported("the instruction function arm64.%s in value position", member)
@@ -10783,8 +10833,42 @@ func (g *generator) instructionValue(member string, e *ast.InvocationExpression,
 		if err != nil {
 			return 0, err
 		}
+		if op.mnemonic == "cnt" {
+			g.scalarCounts++
+			if err := g.populationCount(r, operand); err != nil {
+				return 0, err
+			}
+			return r, nil
+		}
 		g.emit(op.mnemonic, reg(r, operand), reg(r, operand))
 		return r, nil
+	}
+	if op, isBinary := binaryInstructions[member]; isBinary {
+		if len(e.Arguments) != 2 {
+			return 0, unsupported("arm64.%s takes two arguments", member)
+		}
+		// Both operands are read where they lie; the result takes the left
+		// operand's scratch, or a fresh register when the left is a variable.
+		operand := scalars[op.typ]
+		l, lfixed, err := g.operand(e.Arguments[0], operand, e.Arguments[1])
+		if err != nil {
+			return 0, err
+		}
+		r, rfixed, err := g.operand(e.Arguments[1], operand)
+		if err != nil {
+			return 0, err
+		}
+		out := l
+		if lfixed {
+			if out, err = g.alloc(operand); err != nil {
+				return 0, err
+			}
+		}
+		g.emit(op.mnemonic, reg(out, operand), reg(l, operand), reg(r, operand))
+		if !rfixed {
+			g.release(r)
+		}
+		return out, nil
 	}
 	return 0, unsupported("the instruction function arm64.%s", member)
 }

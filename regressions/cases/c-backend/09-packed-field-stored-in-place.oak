@@ -1,0 +1,42 @@
+// A store into a field of a packed record needs no borrow: the destination
+// is addressed through the record, wherever the record put it, also when
+// the store holds its address while the later operands run. `words` is a
+// `[4]u64` at offset 1 of `P` and `inner` a record at offset 33. Each store
+// below has a call among its operands, in a callee that sees only a span of
+// `P` and in `main`, and lands where the source says, in source order. Found
+// after the review, when stores began to sequence their operands: the
+// destination was held through a pointer of its own type, and
+// UndefinedBehaviorSanitizer reported the store as a member access within a
+// misaligned address.
+// finding: c-backend F9
+// roadmap: A13, A18
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Inner: type = struct { a: u64, ws: [2]u64 }
+P: type = struct(packed) { tag: u8, words: [4]u64, inner: Inner }
+
+calls: u32 = 0
+
+next: (): u32 {
+  i: u32 = 0
+  while i < u32(1) {
+    calls = calls + u32(1)
+    i = i + u32(1)
+  }
+  calls
+}
+
+each: (ps: [*]P, k: u32, j: u32): () {
+  ps[k].words[j] = u64(next())
+  ps[k].inner.a = u64(next())
+  ps[k].inner.ws[j - u32(1)] = u64(next())
+}
+
+main: (): i32 {
+  arr: [3]P
+  each(span(&arr), u32(2), u32(1))
+  arr[next() - u32(3)].words[next() - u32(2)] = u64(next())
+  total: u64 = arr[2].words[1] + arr[2].inner.a + arr[2].inner.ws[0] + arr[1].words[3] * u64(6)
+  i32_bits_u32(u32_trunc_u64(total))
+}

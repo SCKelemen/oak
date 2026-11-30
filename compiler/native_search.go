@@ -32,13 +32,19 @@ type nativeDriver struct {
 	// It neither caches a verdict nor skips candidate admission.
 	compileSession nativegen.CompileSession
 	source         *ast.FunctionStatement
-	sourceText     string // cached source.String() for this driver
-	functions      map[string]*ast.FunctionStatement
-	externs        map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
-	records        map[string]*ast.RecordLiteral
-	adts           map[string]*ast.ADTType
-	constants      map[string]asm.Constant
-	tc             *typechecker.TypeChecker
+	sourceText     string // cached key spelling of the source for this driver (sourceString)
+	// reference is the function as written, whose body the verifier holds
+	// the lowering to; nil means source. realized marks a function lowered
+	// from its realization (compiler/native_realize.go): source is then
+	// the realization, and only reference is the definition.
+	reference *ast.FunctionStatement
+	realized  bool
+	functions map[string]*ast.FunctionStatement
+	externs   map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
+	records   map[string]*ast.RecordLiteral
+	adts      map[string]*ast.ADTType
+	constants map[string]asm.Constant
+	tc        *typechecker.TypeChecker
 	// indexProofs is tc.IndexProofs(), taken once for the lowering pass so
 	// Check avoids cloning the program's proof map on every candidate.
 	indexProofs  map[string]typechecker.IndexProof
@@ -67,8 +73,20 @@ type nativeDriver struct {
 	fromCacheCount int
 }
 
+// sourceString is the verdict key's spelling of what the verdict is about:
+// the function as written, and for a realized function the realization in
+// force beside it. The shared spellings are of the functions in force, so
+// they serve only a function whose source is its declaration.
 func (d *nativeDriver) sourceString() string {
 	if d.sourceText != "" || d.source == nil {
+		return d.sourceText
+	}
+	if d.realized {
+		d.sourceText = d.written().String() + "\x00realized as\x00" + d.source.String()
+		return d.sourceText
+	}
+	if d.reference != nil && d.reference != d.source {
+		d.sourceText = d.reference.String()
 		return d.sourceText
 	}
 	if d.shared != nil && d.source.Name != nil {
@@ -97,7 +115,7 @@ func (d *nativeDriver) describe(fn *asm.Function) string {
 
 func (d *nativeDriver) baseReachedCallees() []string {
 	if !d.baseReachedSet {
-		d.baseReached = baseReachedCallees(d.source, d.functions)
+		d.baseReached = baseReachedCallees(d.written(), d.functions)
 		d.baseReachedSet = true
 	}
 	return d.baseReached
@@ -170,11 +188,7 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 	key := ""
 	if d.cacheDir != "" {
 		if compilerDigest, err := buildcache.ExecutableDigest(); err == nil {
-			var fnStrings map[string]string
-			if d.shared != nil {
-				fnStrings = d.shared.fnStrings
-			}
-			key = verdictCacheKeyWith(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, fn, d.source, d.functions, d.declarations)
+			key = d.verdictKey(compilerDigest, fn)
 		}
 	}
 	verdict, cached := cachedVerdict(d.cacheDir, key, d.functions)
@@ -182,7 +196,7 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 		if timing {
 			fmt.Fprintf(os.Stderr, "verifying: %s (%s)\n", d.source.Name.Value, c.Name())
 		}
-		verdict = asm.Verify(fn, d.source, verifiedBody(fn, d.source))
+		verdict = d.verify(fn)
 		storeVerdict(d.cacheDir, key, verdict)
 	} else {
 		d.fromCacheCount++
@@ -204,6 +218,44 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 		fmt.Fprintf(os.Stderr, "timing: %s (%s): %.2fs (%s%s)\n", d.source.Name.Value, c.Name(), time.Since(start).Seconds(), verdict.Kind, note)
 	}
 	return opt.Verdict{Outcome: outcomeOf(verdict.Kind), Message: verdict.Message, Cached: cached}
+}
+
+// verdictKey is the verdict cache's key for a lowered body under the
+// compiler with the given digest: everything verdictCacheKeyWith covers,
+// taken over the function as written — its spelling, and what its body
+// reaches in the functions in force, where a realized callee is spelled as
+// its realization — and, for a realized function, its realization too
+// (sourceString).
+func (d *nativeDriver) verdictKey(compilerDigest string, fn *asm.Function) string {
+	var fnStrings map[string]string
+	if d.shared != nil {
+		fnStrings = d.shared.fnStrings
+	}
+	return verdictCacheKeyWith(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, fn, d.written(), d.functions, d.declarations)
+}
+
+// verify holds a lowered body to the function as written. A realized
+// function's lowering comes from its realization, so a rewritten reference
+// body (asm.Function.Body, a law-backed stage of the realization) would
+// compare it with the realization and not with the definition: such a
+// lowering is not judged at all.
+func (d *nativeDriver) verify(fn *asm.Function) asm.Verdict {
+	if !d.realized {
+		return asm.Verify(fn, d.written(), verifiedBody(fn, d.written()))
+	}
+	if fn.Body != nil {
+		return asm.Verdict{Kind: asm.VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified — trusted (its realization was lowered through a rewrite, which leaves no comparison with the Oak body as written)", fn.Name)}
+	}
+	return asm.Verify(fn, d.reference, d.reference.Body)
+}
+
+// written is the function as written: the reference, or the source when
+// none was given.
+func (d *nativeDriver) written() *ast.FunctionStatement {
+	if d.reference != nil {
+		return d.reference
+	}
+	return d.source
 }
 
 // ValidationFallback retains the downstream work of a blocked-fill candidate
