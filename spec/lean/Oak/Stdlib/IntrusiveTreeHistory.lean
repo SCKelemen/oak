@@ -9,32 +9,45 @@ The closing corollary of the red-black tree refinement
 (`IntrusiveTreeRefinement.lean`, `IntrusiveTreeColoring.lean`,
 `IntrusiveTreeUnique.lean`, `IntrusiveTreeValidate.lean`,
 `IntrusiveTreeErase.lean`, `IntrusiveTreeEraseFixup.lean`): the hook array
-after any sequence of the extracted `rb_insert_equal`, `rb_insert_unique`
-and `rb_erase`, started from `tree_init`, spells a tree that the package's
-own validator accepts.
+after any sequence of the extracted `rb_insert_equal`, `rb_insert_unique`,
+`rb_insert_after`, `rb_link_after`, `rb_link_before` and `rb_erase`,
+started from `tree_init`, spells a tree that the package's own validator
+accepts.
 
 ## What is proved
 
 - `Good ns h t`: the invariant. `Valid` (everything `tree_validate`
   checks), `RedBlack`, and the count invariant without overflow.
-- `good_init`, `good_insert_equal`, `good_insert_unique`, `good_erase`:
-  each operation, on a `Good` tree and an admissible argument, with fuel
-  at least 66, returns and gives a `Good` tree. Admissible: an insert
-  takes a hook in range that is not the header and not an element, whose
-  weight keeps the total below `2 ^ 32`; an erase takes an element. 66
-  exceeds `2 * log2 (n + 1) + 1` for every `n` below `2 ^ 32`.
+- `good_init`, `good_insert_equal`, `good_insert_unique`,
+  `good_insert_after`, `good_link_after`, `good_link_before`,
+  `good_erase`: each operation, on a `Good` tree and an admissible
+  argument, with fuel at least 66, returns and gives a `Good` tree.
+  Admissible: an insert takes a hook in range that is not the header and
+  not an element, whose weight keeps the total below `2 ^ 32`;
+  `rb_insert_after` takes a finger that is `NIL` or an element;
+  `rb_link_after` and `rb_link_before` take a position that is `NIL` or an
+  element (`AtAfter`, `AtBefore`) and a hook whose key agrees with that
+  position (`KeyFits`: not less than the key of the element directly
+  before, not greater than the key of the element directly after); an
+  erase takes an element. 66 exceeds `2 * log2 (n + 1) + 1` for every `n`
+  below `2 ^ 32`.
 - `Reach h ns`: `ns` is the hook array after such a sequence.
   `reach_good`, and from it `reach_valid` (a reached array spells a tree
   that is `Valid` and `RedBlack`, of height at most `2 * log2 (n + 1)`
   for its `n` elements) and `reach_validates` (`rb_validate` returns true
   on it and leaves it unchanged, by `rb_validate_decides`).
+- `KeyFits` is needed and the package does not check it:
+  `link_after_unfit_rejected` and `link_before_unfit_rejected` evaluate,
+  in the kernel, a two-element history in which the second hook is linked
+  at a position its key does not agree with, and `rb_validate` returns
+  false on the result. `insert_after_unfit_accepted`: `rb_insert_after`
+  with the same finger and hook is accepted (the hint is checked).
 
 ## What is not proved
 
 Histories whose total weight reaches `2 ^ 32`: the count equations modulo
 `2 ^ 32` that `tree_validate` checks are proved to be kept only through
-the count invariant without overflow. The other inserts (`rb_insert_after`,
-`rb_link_after`, `rb_link_before`), `tree_set_weight`, the `rb_try_*`
+the count invariant without overflow. `tree_set_weight`, the `rb_try_*`
 forms and the bulk operations are not steps of `Reach`.
 -/
 
@@ -162,11 +175,199 @@ theorem good_erase {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
     omega
   rw [hrm.hkey, key_pred hk, hrm.new]
 
+/-! ## The positional inserts -/
+
+/-- A `Fixed` insert whose hook's key fits between the elements before and
+after it keeps the search order. -/
+theorem fixed_sorted {ns ns' : Array TreeNode} {h : UInt32} {t t' : T} {i : UInt32}
+    {pre post : List UInt32} (ht : Tree ns h t) (hso : Sorted ns t)
+    (hfx : Fixed ns ns' h t t' i pre post) (hih : i ≠ h)
+    (hpre : ∀ a ∈ pre, (rd ns a).key ≤ (rd ns i).key)
+    (hpost : ∀ b ∈ post, (rd ns i).key ≤ (rd ns b).key) : Sorted ns' t' := by
+  unfold Sorted at hso ⊢
+  rw [hfx.new]
+  rw [hfx.old] at hso
+  have hmem : ∀ j ∈ pre ++ post, j ≠ h :=
+    fun j hj => (shape_mem ht.shape j (by rw [hfx.old]; exact hj)).1
+  refine pairwise_key_congr (ns := ns) (fun j hj => hfx.key j ?_) ?_
+  · simp only [List.mem_append, List.mem_cons] at hj
+    rcases hj with hj | rfl | hj
+    · exact hmem j (by simp [hj])
+    · exact hih
+    · exact hmem j (by simp [hj])
+  · rw [List.pairwise_append] at hso ⊢
+    refine ⟨hso.1, ?_, ?_⟩
+    · rw [List.pairwise_cons]
+      exact ⟨hpost, hso.2.1⟩
+    · intro a ha b hb
+      simp only [List.mem_cons] at hb
+      rcases hb with rfl | hb
+      · exact hpre a ha
+      · exact hso.2.2 a ha b hb
+
+/-- A `Fixed` insert that keeps the search order and the coloring keeps
+`Good`, when the new total weight is below `2 ^ 32`. -/
+theorem good_of_fixed {ns ns' : Array TreeNode} {h : UInt32} {t t' : T} {i : UInt32}
+    {pre post : List UInt32} (hg : Good ns h t) (hfx : Fixed ns ns' h t t' i pre post)
+    (hso' : Sorted ns' t') (hrb' : RedBlack ns' h t')
+    (hw : wsum ns t + (rd ns i).weight.toNat < 4294967296) : Good ns' h t' := by
+  have ht := hg.valid.tree
+  have hc' := hfx.counted hg.counted hg.valid.count hw
+  have hlen : t.inorder.length < 4294967296 := by
+    have := TreeValidate.Tree.length_lt ht
+    have := ht.size
+    omega
+  refine ⟨valid_of hfx.tree hso' (hfx.first hg.valid.first) hc' ?_
+    hfx.header_black (hfx.hcount.trans hg.valid.count), hrb', hc'⟩
+  rw [hfx.hkey, key_succ hg.valid.size hlen, hfx.new, hfx.old]
+  simp only [List.length_append, List.length_cons]
+  omega
+
+/-- **`rb_insert_after` keeps `Good`**, for a finger that is `NIL` or an
+element, whether or not the hint fits. -/
+theorem good_insert_after {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    {i : UInt32} (hi : i.toNat < ns.size) (hih : i ≠ h) (hit : i ∉ t.inorder)
+    (hw : wsum ns t + (rd ns i).weight.toNat < 4294967296) {finger : UInt32}
+    (hfin : finger = NIL ∨ finger ∈ t.inorder) (fuel : Nat) (hf : 66 ≤ fuel) :
+    ∃ ns' t' pre post, rb_insert_after ns h finger i fuel = some ((), ns') ∧ Good ns' h t' ∧
+      t.inorder = pre ++ post ∧ t'.inorder = pre ++ i :: post ∧
+      (∀ a ∈ pre, (rd ns a).key ≤ (rd ns i).key) ∧
+      (∀ b ∈ post, (rd ns i).key < (rd ns b).key) := by
+  have ht := hg.valid.tree
+  have hfl := fuel_ok ht hf
+  rcases hfin with rfl | hfin
+  · obtain ⟨ns', t', pre, post, e, hfx, hpre, hpost, hso', hrb'⟩ :=
+      rb_insert_after_nil_spec ht hg.valid.first hg.valid.sorted hg.rb hi hih hit fuel hfl
+    exact ⟨ns', t', pre, post, e, good_of_fixed hg hfx hso' hrb' hw, hfx.old, hfx.new, hpre,
+      hpost⟩
+  · obtain ⟨pre0, rest, he⟩ := List.append_of_mem hfin
+    obtain ⟨ns', t', pre, post, e, hfx, hpre, hpost, hso', hrb'⟩ :=
+      rb_insert_after_spec ht hg.valid.sorted hg.rb hi hih hit he fuel hfl
+    exact ⟨ns', t', pre, post, e, good_of_fixed hg hfx hso' hrb' hw, hfx.old, hfx.new, hpre,
+      hpost⟩
+
+/-- The position directly after `finger`: the in-order sequence splits as
+`pre ++ post` with `finger` the last hook of `pre`, or `pre` empty for
+`NIL`. -/
+def AtAfter (finger : UInt32) (pre : List UInt32) : Prop :=
+  (finger = NIL ∧ pre = []) ∨ pre.getLast? = some finger
+
+/-- The position directly before `pos`: `pos` is the first hook of `post`,
+or `post` is empty for `NIL`. -/
+def AtBefore (pos : UInt32) (post : List UInt32) : Prop :=
+  (pos = NIL ∧ post = []) ∨ post.head? = some pos
+
+/-- The key of hook `i` agrees with the position between `pre` and `post`:
+it is not less than the key of the element directly before and not greater
+than the key of the element directly after. `rb_link_after` and
+`rb_link_before` compare no keys, so this is the caller's obligation. -/
+def KeyFits (ns : Array TreeNode) (pre post : List UInt32) (i : UInt32) : Prop :=
+  (∀ a, pre.getLast? = some a → (rd ns a).key ≤ (rd ns i).key) ∧
+    (∀ b, post.head? = some b → (rd ns i).key ≤ (rd ns b).key)
+
+/-- In a sorted sequence, agreeing with the two neighbors is agreeing with
+every element. -/
+theorem keyFits_all {ns : Array TreeNode} {pre post : List UInt32} {i : UInt32}
+    (hp : (pre ++ post).Pairwise (fun a b => (rd ns a).key ≤ (rd ns b).key))
+    (hk : KeyFits ns pre post i) :
+    (∀ a ∈ pre, (rd ns a).key ≤ (rd ns i).key) ∧
+      (∀ b ∈ post, (rd ns i).key ≤ (rd ns b).key) := by
+  rw [List.pairwise_append] at hp
+  constructor
+  · intro a ha
+    rcases List.eq_nil_or_concat pre with e | ⟨L, l, e⟩
+    · rw [e] at ha
+      simp at ha
+    · have hl := hk.1 l (by rw [e]; simp)
+      have hp1 := hp.1
+      rw [e] at ha hp1
+      simp only [List.concat_eq_append, List.mem_append, List.mem_singleton] at ha
+      simp only [List.concat_eq_append, List.pairwise_append] at hp1
+      rcases ha with ha | ha
+      · exact UInt64.le_trans (hp1.2.2 a ha l (by simp)) hl
+      · rw [ha]
+        exact hl
+  · intro b hb
+    cases post with
+    | nil => simp at hb
+    | cons p post =>
+      have hp0 := hk.2 p (by simp)
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact hp0
+      · exact UInt64.le_trans hp0 ((List.pairwise_cons.mp hp.2.1).1 b hb)
+
+/-- **`rb_link_after` keeps `Good`** when the key of the hook agrees with
+the position. -/
+theorem good_link_after {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    {i : UInt32} (hi : i.toNat < ns.size) (hih : i ≠ h) (hit : i ∉ t.inorder)
+    (hw : wsum ns t + (rd ns i).weight.toNat < 4294967296) {finger : UInt32}
+    {pre post : List UInt32} (he : t.inorder = pre ++ post) (hat : AtAfter finger pre)
+    (hk : KeyFits ns pre post i) (fuel : Nat) (hf : 66 ≤ fuel) :
+    ∃ ns' t', rb_link_after ns h finger i fuel = some ((), ns') ∧ Good ns' h t' ∧
+      t'.inorder = pre ++ i :: post := by
+  have ht := hg.valid.tree
+  have hfl := fuel_ok ht hf
+  have hso := hg.valid.sorted
+  unfold Sorted at hso
+  rw [he] at hso
+  obtain ⟨hpre, hpost⟩ := keyFits_all hso hk
+  rcases hat with ⟨rfl, rfl⟩ | hl
+  · obtain ⟨ns', t', e, hfx, hrb'⟩ :=
+      rb_link_after_nil_balanced ht hg.valid.first hg.rb hi hih hit fuel hfl
+    have e2 : t.inorder = post := by simpa using he
+    rw [e2] at hfx
+    exact ⟨ns', t', e, good_of_fixed hg hfx (fixed_sorted ht hg.valid.sorted hfx hih hpre hpost)
+      hrb' hw, hfx.new⟩
+  · obtain ⟨pre0, e0⟩ := List.getLast?_eq_some_iff.mp hl
+    have he2 : t.inorder = pre0 ++ finger :: post := by rw [he, e0]; simp
+    obtain ⟨ns', t', e, hfx, hrb'⟩ := rb_link_after_balanced ht hg.rb hi hih hit he2 fuel hfl
+    rw [← e0] at hfx
+    exact ⟨ns', t', e, good_of_fixed hg hfx (fixed_sorted ht hg.valid.sorted hfx hih hpre hpost)
+      hrb' hw, hfx.new⟩
+
+/-- **`rb_link_before` keeps `Good`** when the key of the hook agrees with
+the position. -/
+theorem good_link_before {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    {i : UInt32} (hi : i.toNat < ns.size) (hih : i ≠ h) (hit : i ∉ t.inorder)
+    (hw : wsum ns t + (rd ns i).weight.toNat < 4294967296) {pos : UInt32}
+    {pre post : List UInt32} (he : t.inorder = pre ++ post) (hat : AtBefore pos post)
+    (hk : KeyFits ns pre post i) (fuel : Nat) (hf : 66 ≤ fuel) :
+    ∃ ns' t', rb_link_before ns h pos i fuel = some ((), ns') ∧ Good ns' h t' ∧
+      t'.inorder = pre ++ i :: post := by
+  have ht := hg.valid.tree
+  have hfl := fuel_ok ht hf
+  have hso := hg.valid.sorted
+  unfold Sorted at hso
+  rw [he] at hso
+  obtain ⟨hpre, hpost⟩ := keyFits_all hso hk
+  rcases hat with ⟨rfl, rfl⟩ | hl
+  · obtain ⟨ns', t', e, hfx, hrb'⟩ := rb_link_before_nil_balanced ht hg.rb hi hih hit fuel hfl
+    have e2 : t.inorder = pre := by simpa using he
+    rw [e2] at hfx
+    exact ⟨ns', t', e, good_of_fixed hg hfx (fixed_sorted ht hg.valid.sorted hfx hih hpre hpost)
+      hrb' hw, hfx.new⟩
+  · obtain ⟨rest, e0⟩ : ∃ rest, post = pos :: rest := by
+      cases post with
+      | nil => simp at hl
+      | cons p rest => exact ⟨rest, by simp at hl; rw [hl]⟩
+    have he2 : t.inorder = pre ++ pos :: rest := by rw [he, e0]
+    obtain ⟨ns', t', e, hfx, hrb'⟩ :=
+      rb_link_before_balanced ht hg.valid.first hg.rb hi hih hit he2 fuel hfl
+    rw [← e0] at hfx
+    exact ⟨ns', t', e, good_of_fixed hg hfx (fixed_sorted ht hg.valid.sorted hfx hih hpre hpost)
+      hrb' hw, hfx.new⟩
+
+/-! ## Histories -/
+
 /-- The hook arrays reached from `tree_init` by the extracted
-`rb_insert_equal`, `rb_insert_unique` and `rb_erase`, each run to
-completion with fuel at least 66 on an admissible argument: an insert
-takes a hook in range that is not the header and not an element, whose
-weight keeps the total weight below `2 ^ 32`; an erase takes an element. -/
+`rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`,
+`rb_link_before` and `rb_erase`, each run to completion with fuel at least
+66 on an admissible argument: an insert takes a hook in range that is not
+the header and not an element, whose weight keeps the total weight below
+`2 ^ 32`; `rb_insert_after` takes a finger that is `NIL` or an element;
+`rb_link_after` and `rb_link_before` take a position that is `NIL` or an
+element and a hook whose key agrees with that position (`KeyFits`: they
+compare no keys); an erase takes an element. -/
 inductive Reach (h : UInt32) : Array TreeNode → Prop
   | init {ns ns' : Array TreeNode} {fuel : Nat} : ns.size < 4294967296 → h.toNat < ns.size →
       tree_init ns h fuel = some ((), ns') → Reach h ns'
@@ -180,6 +381,24 @@ inductive Reach (h : UInt32) : Array TreeNode → Prop
       (∀ t, Tree ns h t →
         i ∉ t.inorder ∧ wsum ns t + (rd ns i).weight.toNat < 4294967296) →
       66 ≤ fuel → rb_insert_unique ns h i fuel = some (r, ns') → Reach h ns'
+  | insertAfter {ns ns' : Array TreeNode} {finger i : UInt32} {fuel : Nat} : Reach h ns →
+      i.toNat < ns.size → i ≠ h →
+      (∀ t, Tree ns h t →
+        i ∉ t.inorder ∧ wsum ns t + (rd ns i).weight.toNat < 4294967296 ∧
+          (finger = NIL ∨ finger ∈ t.inorder)) →
+      66 ≤ fuel → rb_insert_after ns h finger i fuel = some ((), ns') → Reach h ns'
+  | linkAfter {ns ns' : Array TreeNode} {finger i : UInt32} {fuel : Nat} : Reach h ns →
+      i.toNat < ns.size → i ≠ h →
+      (∀ t, Tree ns h t →
+        i ∉ t.inorder ∧ wsum ns t + (rd ns i).weight.toNat < 4294967296 ∧
+          ∃ pre post, t.inorder = pre ++ post ∧ AtAfter finger pre ∧ KeyFits ns pre post i) →
+      66 ≤ fuel → rb_link_after ns h finger i fuel = some ((), ns') → Reach h ns'
+  | linkBefore {ns ns' : Array TreeNode} {pos i : UInt32} {fuel : Nat} : Reach h ns →
+      i.toNat < ns.size → i ≠ h →
+      (∀ t, Tree ns h t →
+        i ∉ t.inorder ∧ wsum ns t + (rd ns i).weight.toNat < 4294967296 ∧
+          ∃ pre post, t.inorder = pre ++ post ∧ AtBefore pos post ∧ KeyFits ns pre post i) →
+      66 ≤ fuel → rb_link_before ns h pos i fuel = some ((), ns') → Reach h ns'
   | erase {ns ns' : Array TreeNode} {z : UInt32} {fuel : Nat} : Reach h ns →
       (∀ t, Tree ns h t → z ∈ t.inorder) →
       66 ≤ fuel → rb_erase ns h z fuel = some ((), ns') → Reach h ns'
@@ -203,6 +422,27 @@ theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t,
     obtain ⟨t, hg⟩ := ih
     obtain ⟨r2, ns2, t2, e2, hg2⟩ :=
       good_insert_unique hg hi hih (hadm t hg.valid.tree).1 (hadm t hg.valid.tree).2 _ hf
+    have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
+    rw [e3]
+    exact ⟨t2, hg2⟩
+  | insertAfter _ hi hih hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨hit, hw, hfin⟩ := hadm t hg.valid.tree
+    obtain ⟨ns2, t2, _, _, e2, hg2, _⟩ := good_insert_after hg hi hih hit hw hfin _ hf
+    have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
+    rw [e3]
+    exact ⟨t2, hg2⟩
+  | linkAfter _ hi hih hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨hit, hw, pre, post, he, hat, hk⟩ := hadm t hg.valid.tree
+    obtain ⟨ns2, t2, e2, hg2, _⟩ := good_link_after hg hi hih hit hw he hat hk _ hf
+    have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
+    rw [e3]
+    exact ⟨t2, hg2⟩
+  | linkBefore _ hi hih hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨hit, hw, pre, post, he, hat, hk⟩ := hadm t hg.valid.tree
+    obtain ⟨ns2, t2, e2, hg2, _⟩ := good_link_before hg hi hih hit hw he hat hk _ hf
     have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
     rw [e3]
     exact ⟨t2, hg2⟩
@@ -231,5 +471,38 @@ theorem reach_validates {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) (fu
   obtain ⟨b, e, hiff⟩ := rb_validate_decides (h := h) hg.valid.tree.size fuel hfuel
   rw [hiff.mpr ⟨t, hg.valid, hg.rb⟩] at e
   exact e
+
+/-! ## The key condition of the positional links is needed
+
+`rb_link_after` and `rb_link_before` compare no keys. On a hook whose key
+does not agree with the position the result is not a search tree, and the
+package's validator rejects it. -/
+
+/-- A header and two initialized hooks, with keys 5 and 3. -/
+def unfitNodes : Array TreeNode := #[
+  { key := 0, parent := 0, left := 0, right := 0, meta_ := 0, count := 0, weight := 0 },
+  { key := 5, parent := 1, left := 1, right := 1, meta_ := 0, count := 1, weight := 1 },
+  { key := 3, parent := 2, left := 2, right := 2, meta_ := 0, count := 1, weight := 1 }]
+
+/-- `tree_init`, hook 1 linked at the front, one more step, then
+`rb_validate`. -/
+def unfitRun (second : Array TreeNode → Option (Unit × Array TreeNode)) : Option Bool := do
+  let (_, a) ← tree_init unfitNodes 0 8
+  let (_, a) ← rb_link_after a 0 NIL 1 8
+  let (_, a) ← second a
+  let (b, _) ← rb_validate a 0 20
+  pure b
+
+/-- Hook 2 (key 3) linked directly after hook 1 (key 5): rejected. -/
+theorem link_after_unfit_rejected :
+    unfitRun (fun a => rb_link_after a 0 1 2 8) = some false := by decide
+
+/-- Hook 2 (key 3) linked at the back, after hook 1 (key 5): rejected. -/
+theorem link_before_unfit_rejected :
+    unfitRun (fun a => rb_link_before a 0 NIL 2 8) = some false := by decide
+
+/-- `rb_insert_after` with the same finger and hook: accepted. -/
+theorem insert_after_unfit_accepted :
+    unfitRun (fun a => rb_insert_after a 0 1 2 8) = some true := by decide
 
 end Oak.Stdlib.Intrusive.TreeHistory

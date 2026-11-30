@@ -1364,10 +1364,18 @@ most; the kernel-decided facts use no axioms.
   `Reach h ns` is the set of hook arrays reached from `tree_init` by such
   steps; `reach_valid`: a reached array spells a tree that is `Valid` and
   `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
-  `rb_validate` returns true on it and leaves it unchanged. Not steps of
-  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
-  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
-  step that takes the total weight to `2 ^ 32` or more.
+  `rb_validate` returns true on it and leaves it unchanged. The
+  positional inserts are steps too: `good_insert_after` (a finger that is
+  `NIL` or an element), `good_link_after` and `good_link_before` (a
+  position that is `NIL` or an element, and a hook whose key agrees with
+  the position, `KeyFits`: not less than the key of the element directly
+  before, not greater than the key of the element directly after). The
+  key condition is needed and the package does not check it:
+  `link_after_unfit_rejected` and `link_before_unfit_rejected` evaluate
+  in the kernel a positional link of a hook with key 3 after an element
+  with key 5, and `rb_validate` returns false on the result. Not steps of
+  `Reach`: `tree_set_weight`, the `rb_try_*` forms, the bulk operations,
+  and any step that takes the total weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

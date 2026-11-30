@@ -1645,14 +1645,21 @@ returns a red-black tree, with the search order and the count invariant
 kept, given fuel above `2 * log2 (n + 1)` for `n` elements.
 
 `IntrusiveTreeHistory.lean` closes the loop: the hook array after any
-sequence of `rb_insert_equal`, `rb_insert_unique` and `rb_erase` from
-`tree_init` (each with fuel at least 66; inserts of hooks that are in
-range, not the header and not already elements, with the total weight
-staying below 2^32; erases of elements) spells a tree that `rb_validate`
-accepts, of height at most `2 * log2 (n + 1)`.
+sequence of `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`,
+`rb_link_after`, `rb_link_before` and `rb_erase` from `tree_init` (each
+with fuel at least 66; inserts of hooks that are in range, not the header
+and not already elements, with the total weight staying below 2^32; a
+finger or position that is `NIL` or an element; for `rb_link_after` and
+`rb_link_before`, which compare no keys, a hook whose key is not less
+than the key of the element directly before the position and not greater
+than the key of the element directly after; erases of elements) spells a
+tree that `rb_validate` accepts, of height at most `2 * log2 (n + 1)`.
+The key condition of the positional links is the caller's: linking a hook
+with key 3 directly after an element with key 5 gives an array that
+`rb_validate` rejects (`link_after_unfit_rejected`).
 
 Not proved for every tree: `rb_try_erase`, the bulk operations, histories
-that also use the positional inserts or `tree_set_weight`, and that the
+that also use `tree_set_weight`, and that the
 count equations modulo 2^32 survive insert and erase when the total
 weight does not fit in 32 bits.
 
