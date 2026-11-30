@@ -261,11 +261,11 @@ sort_break_patterns[T]: (items: [*]T, a: u32, b: u32): () {
 // heapsort, which bounds the worst case at O(n log n). Ranges of at most
 // twelve elements are insertion sorted. Iterative: the smaller side of every
 // split is sorted next and the larger side waits on an explicit stack, so at
-// most one frame per halving is outstanding (33 for u32 lengths; 48 kept).
+// most 29 frames are outstanding: a push at depth d needs 13 * 2^d elements.
 pub sort_span_budget[T]: (items: [*]T, depth_limit: u32): () {
   n: u32 = len(items)
   n <= u32(12) ? { sort_insertion[T](items) } | {
-    stack: [144]u32
+    stack: [87]u32
     depth: u32 = u32(0)
     a: u32 = u32(0)
     b: u32 = n
