@@ -11619,25 +11619,34 @@ Other programs change only where they hold such a function. In
 first time, proven. No verdict moved down.
 
 In the standard-library prelude lowered whole
-(`examples/stdlib_builder.oak`, 565 bodies, against the parent revision
-with the verdict cache off) the verdicts are 429 proven, 37
-witness-checked, 97 trusted, and 2 mismatches the parent revision has
-itself (`unicode_is_cased`, `unicode_is_case_ignorable`), before and
-after; none moved. Twenty-seven bodies differ. Four functions are
-realized: `rotl64` and `uuid_rotl32` as `RORV` (17 and 16 instructions to
-7), `uuid_swap32` as `REV` (13 to 5), and `bitset_popcount_byte` as the
-population count (20 to 9); their callers hold the instruction
-(`random_next`, `uuid_sha1_block`, `uuid_v3`, `bitset_count`), and
-`uuid_md5_block`, whose rotation is now one instruction in the loop, is
-selected in a 131-instruction form where it was 419, proven in both.
-Seventeen bodies hold a subtraction from zero, now a `neg`, and are one to
-three instructions shorter. `url_empty` differs by one instruction at the
-same cost, and not by this change: its candidate search picks either of
-two equal-cost bodies from run to run in the parent compiler (the
-reallocation's clobber order, and with it the frontier, varies with the
-garbage collector's setting). That program does not import `bits`, so no
-verdict in it rests on `high_product`; 262 of its 429 proofs name a
-spelling rule, all of them rules the decider confirms.
+(`examples/stdlib_builder.oak`, 591 bodies, against the parent revision
+with the verdict cache off, the two compilers run side by side) the
+verdicts are 447 proven, 47 witness-checked, 95 trusted, and 2 mismatches
+the parent revision has itself (`unicode_is_cased`,
+`unicode_is_case_ignorable`), before and after; none moved, and the pass
+took the same time (3,432 s each on a loaded machine; 3,380 s with the
+search off). Thirty bodies differ. Six functions are realized: `rotl64`
+and `uuid_rotl32` as `RORV` (17 and 16 instructions to 7), `uuid_swap32`
+as `REV` (13 to 5), `bitset_popcount_byte` as the population count (20 to
+9), and the float formatter's `float_mul_hi` and `float_mul_wide` as
+`UMULH`, the second with `MUL` (17 to 6, 23 to 11); their callers hold the
+instruction (`random_next`, `random_below`, `uuid_sha1_block`, `uuid_v3`,
+`bitset_count`), and `uuid_md5_block`, whose rotation is now one
+instruction in the loop, is selected in a 131-instruction form where it
+was 419, proven in both. The other bodies hold a subtraction from zero,
+now a `neg`, and are one to three instructions shorter. No body fell back
+to its as-written form. Four proofs in that program rest on
+`high_product`, the rule the decider does not confirm: the two realized
+products and `float_format` and `float_format_f32`, which reach them; they
+name it with the search off as well, the by-parts sum being spelled
+`umulh` on both sides of their comparison. 273 of the 447 proofs name a
+spelling rule.
+
+Two differences between runs are the parent compiler's and not this
+change's, each seen between two runs of the parent alone:
+`utf16_to_utf8` is proven in some runs and witness-checked in others, and
+`text_parse_result` (as `url_empty` before it) is selected in either of
+two bodies one instruction apart.
 
 **Limits.** `ADCS`/`SBCS` have no instruction function (they read and
 write a flag), so a carry chain is not realized. A population count is
