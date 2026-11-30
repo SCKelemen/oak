@@ -3369,10 +3369,14 @@ metadata bits consistent, count cells exact) is stated over the Lean
 extraction; a lookup is proved exact on every table that satisfies it, and
 a successful `quotient_add` is proved to preserve it and add exactly the
 key's fingerprint, so an added key is found whatever was added before or
-after it; the multiset a storage represents is proved unique. That
-`quotient_remove` preserves the invariant and removes one
-copy is tested against the canonical layout after every operation, not
-proved.
+after it; the multiset a storage represents is proved unique. A
+`quotient_remove` on a table that satisfies the invariant is proved to
+remove exactly one copy of the key's fingerprint and keep the invariant
+when the fingerprint is stored, and to answer `.NotPresent` with the
+storage unchanged when it is not; it never changes the answer for a key
+with a different fingerprint. That the layout is canonical (one storage
+per multiset) is tested against a layout builder after every operation,
+not proved.
 
 **Xor.** Static: built once from a view of pairwise-distinct key hashes over
 caller scratch (`xor_scratch_words` words), queried with three reads and no

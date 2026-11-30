@@ -1143,7 +1143,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
-  `…QuotientReframe.lean`, `…XorLaws.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
   `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
@@ -1172,8 +1172,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `quotient_add_preserves_contains`). `…QuotientReframe.lean` shows the
   invariant does not depend on the empty slot it is read from
   (`layout_reframe_mult`, `qfRep_of_frame`) and that a storage represents
-  at most one multiset (`qfRep_unique`). That delete preserves the
-  invariant and removes one copy is not proved.
+  at most one multiset (`qfRep_unique`). `…QuotientRemove.lean` proves
+  that a delete on a state satisfying the invariant removes exactly one
+  copy of a present fingerprint and preserves the invariant, and answers
+  `.NotPresent` with the storage unchanged exactly when the fingerprint is
+  absent (`quotient_remove_correct`, `quotient_remove_not_present_iff`).
+  Histories that mix inserts and deletes are not stated.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
