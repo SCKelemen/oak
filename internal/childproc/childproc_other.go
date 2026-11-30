@@ -5,6 +5,7 @@ package childproc
 import (
 	"os"
 	"os/exec"
+	"time"
 )
 
 // Without POSIX signals and process groups a child can only be killed,
@@ -21,6 +22,8 @@ func signalStatus(os.Signal) int { return 130 }
 func ownGroup(*exec.Cmd) bool { return false }
 
 func (c *child) signal(os.Signal) { _ = c.cmd.Process.Kill() }
+
+func (*child) settle(<-chan struct{}, time.Duration) {}
 
 func endedBy(error) (os.Signal, bool) { return nil, false }
 

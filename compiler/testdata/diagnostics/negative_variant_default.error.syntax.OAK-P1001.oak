@@ -1,0 +1,9 @@
+Cmp: type =
+  | Less: i8 = -1
+  | Equal: i8 = 0
+  | Greater: i8 = 1
+
+main: (): i32 {
+  c: Cmp = .Less
+  c ? | .Less(v) => i32(v) + 5 | .Equal(v) => i32(v) | .Greater(v) => i32(v)
+}

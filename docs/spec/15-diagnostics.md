@@ -129,8 +129,9 @@ Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`
 §2d). A lowering that refuses a form reports it once, at the form, with a
-position; every node a lowering can report on has a range in the position
-projection (`diagnostic.NodeToRange`).
+position; every node that carries a token has that token's range in the
+position projection (`diagnostic.NodeToRange`), whatever kind of node it is
+(§10).
 
 Severity is not encoded into the code. A code identifies the semantic condition,
 not how one particular compiler mode chooses to display it.
@@ -258,6 +259,34 @@ argument 1: expected u8_ab, got AB
   = note: AB and u8_ab are separate declared records: no compiled lane converts one to the other, and the flow is refused where code is generated until the language decides it (docs/spec/20-types.md section 5.1)
   = help: build the u8_ab from the fields, `u8_ab { ... }`, or accept every record with those fields through a constraint on a type parameter, [T: u8_ab]
 ```
+
+A message never prints a name the program cannot write. A name with two
+adjacent underscores is the compiler's (`83-modules.md` §7), and every
+renderer spells it as the source does (`modules.DemangleText`): a
+declaration of another package as `path.name`, and an instance whose
+customary symbol is taken by another declaration (`20-types.md` §11.2) as
+the application the source writes:
+
+```text
+argument 1: expected Idx[Thread], got Idx_Thread
+```
+
+Here `Idx_Thread` is a record the program declares, and the instance's own
+symbol, `__oak_spec__Idx__Thread__`, is not printed. One such name is still
+printed as the compiler spells it: the customary symbol of an instance of
+another package's generic declaration (`sort__sort_upartition_Key` for
+`sort.sort_partition` at `Key`), which decodes only with the checker's
+table of instances.
+
+A syntax error names a token by its text (`found '-'`) and a kind of token
+by its spelling or by what it is (`'{'`, `an identifier`, `an integer
+literal`, `end of input`), never by the name the compiler gives the kind
+(`INT`, `IDENTITY`, `EOF`).
+
+A message has words for whatever it names. A value the compiler does not
+have, such as the type of an expression that did not check, is not handed
+to the formatter: `expected Fail, got %!s(<nil>)` is the formatter's text,
+not a diagnostic's (§9 has the rule for that case).
 
 ## 5. Inference diagnostics
 
@@ -453,6 +482,11 @@ The quality target is not "maximum number of detected inconsistencies". It is
 "minimum set of diagnostics that lets the programmer understand and repair the
 program".
 
+A mismatch is not reported against a type that did not check. The payload of
+`.Err(.Missing)`, where the payload type has no variant `Missing`, is one
+error at the payload; "variant Err payload: expected Fail, got ..." after it
+would report the same cause again, with no type to print.
+
 ## 10. Exact locations and links
 
 Diagnostics use Oak's canonical UTF-8 byte spans and source identity internally.
@@ -467,6 +501,18 @@ All human-facing source locations should be able to project to:
 
 A renderer must not estimate a range from byte length when exact source spans are
 available.
+
+An error about something the source says names its line and column. Line
+1, column 1 is a position like any other: an error at the first token of a
+file prints `1:1`, as the same error one line down prints `2:1`. Only a
+diagnostic built without a range names no place (`Diagnostic.HasPosition`):
+one about a file or a build as a whole, such as a root package without
+`main` (`OAK-C0201`), which names the file. A node a compiler pass built
+carries a token without a line, and a diagnostic at it names no place
+either, never line 0. `compiler/diagnostic_hygiene_test.go` holds every
+error of the diagnostic corpus to this, apart from the codes it lists with
+their reason. The module loader's errors (`83-modules.md` §8) name their
+file in the message and do not carry a range yet.
 
 The parser never drops source text. A statement or an expression it cannot
 finish is a syntax error at the token where it stopped, never an absent
@@ -501,6 +547,14 @@ whatever the token source answers with there: no diagnostic names a line 0
 accepted-syntax case at every character and checks each error of each
 prefix).
 
+A syntax error is about the token it is reported at. Where the parser
+stands on a token the grammar does not allow there, the error is at that
+token and names it: `expected an identifier, found '5'`. Where the grammar
+requires a token after the one the parser stands on, the error is at the
+token that follows and says so: `expected next token to be ')', received
+'2'`. An error never describes one token at the position of another
+(`parser/token_spelling_test.go`).
+
 ## 11. Determinism
 
 Given the same source, compiler version, target options, and diagnostic mode,
@@ -528,6 +582,13 @@ Tests should include Unicode source positions, layout syntax, nested inference,
 borrow/region failures, resource-consumption aliases, symbolic extent/range
 failures, parallel legality failures, record-shape failures, and multi-source
 context where applicable.
+
+Two tests check what every diagnostic owes its reader, whatever it reports,
+over the diagnostic corpus (`compiler/testdata/diagnostics`): an error names
+a line and a column (§10), and no diagnostic, rendered as the commands print
+it, contains a name with two adjacent underscores or a formatting verb
+without its value (§4). A case added to the corpus for one diagnostic is
+held to both.
 
 ## 13. Internal compiler errors
 
