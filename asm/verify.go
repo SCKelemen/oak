@@ -5793,19 +5793,19 @@ type oakLocal struct {
 // union (the u32 tag and one payload per carrying variant), or an owned
 // array of a fixed length.
 type oakType struct {
-	kind     oakKind
-	width    int
-	signed   bool
-	float    bool // a scalar that is an IEEE bit pattern (the syntax table only)
+	kind   oakKind
+	width  int
+	signed bool
+	float  bool // a scalar that is an IEEE bit pattern (the syntax table only)
 	// refinement names the refinement a scalar's type is (lo.guards): the
 	// scalar is its base, and a theorem's parameter leaf of it holds the
 	// predicate as a hypothesis (refinementHypothesis).
 	refinement string
-	name     string
-	fields   []oakField   // record
-	variants []oakVariant // adt
-	elem     *oakType     // array
-	length   int64
+	name       string
+	fields     []oakField   // record
+	variants   []oakVariant // adt
+	elem       *oakType     // array
+	length     int64
 }
 
 type oakKind int
