@@ -2,6 +2,65 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+-- Sun fdlibm routines in Oak math
+--
+-- The following notices appear in FreeBSD msun, including e_log2.c,
+-- s_expm1.c, e_exp.c and k_tan.c, respectively.
+-- https://github.com/freebsd/freebsd-src/tree/release/14.3.0/lib/msun/src
+--
+-- Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+--
+-- Developed at SunSoft, a Sun Microsystems, Inc. business.
+-- Permission to use, copy, modify, and distribute this
+-- software is freely granted, provided that this notice
+-- is preserved.
+--
+-- Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+--
+-- Developed at SunPro, a Sun Microsystems, Inc. business.
+-- Permission to use, copy, modify, and distribute this
+-- software is freely granted, provided that this notice
+-- is preserved.
+--
+-- Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+--
+-- Permission to use, copy, modify, and distribute this
+-- software is freely granted, provided that this notice
+-- is preserved.
+--
+-- Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+--
+-- Permission to use, copy, modify, and distribute this
+-- software is freely granted, provided that this notice
+-- is preserved.
+--
+-- musl hyperbolic functions in Oak math
+--
+-- The routines derived from sinh.c, cosh.c, asinh.c, acosh.c and atanh.c
+-- carry the MIT notice from musl COPYRIGHT.
+-- https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT?h=v1.2.5
+--
+-- Copyright © 2005-2020 Rich Felker, et al.
+--
+-- Permission is hereby granted, free of charge, to any person obtaining
+-- a copy of this software and associated documentation files (the
+-- "Software"), to deal in the Software without restriction, including
+-- without limitation the rights to use, copy, modify, merge, publish,
+-- distribute, sublicense, and/or sell copies of the Software, and to
+-- permit persons to whom the Software is furnished to do so, subject to
+-- the following conditions:
+--
+-- The above copyright notice and this permission notice shall be
+-- included in all copies or substantial portions of the Software.
+--
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+-- EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+-- MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+-- IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+-- CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+-- TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+-- SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 import Oak.FloatOps
 
 set_option autoImplicit false
