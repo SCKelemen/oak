@@ -273,24 +273,7 @@ func TestOakSATProbing(t *testing.T) {
 	// unit though neither polarity fails; beside it the pigeonhole formula
 	// on fresh variables keeps the whole unsatisfiable without any pair of
 	// clauses subsuming or strengthening another.
-	holes, pigeons := pigeonhole(3)
-	core := [][]int{{-1, 2}, {1, 3}, {-2, 4}, {-3, 4}}
-	protect := []int{1, 2, 3, 4}
-	for _, c := range pigeons {
-		shifted := make([]int, len(c))
-		for i, l := range c {
-			if l > 0 {
-				shifted[i] = l + 4
-			} else {
-				shifted[i] = l - 4
-			}
-		}
-		core = append(core, shifted)
-	}
-	for v := 5; v <= 4+holes; v++ {
-		protect = append(protect, v)
-	}
-	variables, both := padded(core, 4+holes, protect...)
+	variables, both := bothPolarityProbeFormula()
 	cnf = cnfOf(variables, both)
 	outcome, err = runOakSAT(cnf)
 	if err != nil {
@@ -316,6 +299,27 @@ func TestOakSATProbing(t *testing.T) {
 		t.Fatalf("both polarities: want the empty clause last, got %+v", steps[len(steps)-1])
 	}
 	checkBoth(t, "both polarities", cnf, outcome.Certificate)
+}
+
+func bothPolarityProbeFormula() (int, [][]int) {
+	holes, pigeons := pigeonhole(3)
+	core := [][]int{{-1, 2}, {1, 3}, {-2, 4}, {-3, 4}}
+	protect := []int{1, 2, 3, 4}
+	for _, c := range pigeons {
+		shifted := make([]int, len(c))
+		for i, l := range c {
+			if l > 0 {
+				shifted[i] = l + 4
+			} else {
+				shifted[i] = l - 4
+			}
+		}
+		core = append(core, shifted)
+	}
+	for v := 5; v <= 4+holes; v++ {
+		protect = append(protect, v)
+	}
+	return padded(core, 4+holes, protect...)
 }
 
 // Subsumption at load: a clause holding another is deleted, and a clause

@@ -1,0 +1,32 @@
+// A refined value flows to its base, and a literal is a refinement only
+// where one is expected (docs/spec/20-types.md section 12): `checked(v)`
+// is a u16, which takes any u16 afterwards, and `slot()` is a Slot, which a
+// Slot parameter takes. The program exits 7. Found after the review: the
+// source inliner put the construction and the literal where the calls
+// stood, so the first binding was a Slot and the second an int, and
+// `oak build` refused a program `oak vet` accepts: `variable n has type
+// Slot, cannot assign u16` and `argument 1: expected Slot, got int`.
+// finding: library-language-requests-2026-11 D22
+// roadmap: A3, A4
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided base_and_refinement
+Slot: type = u16 where value < u16(8)
+
+checked: (v: u16): u16 = Slot(v)
+
+slot: (): Slot = 5
+
+pub after: (s: Slot): u16 = s + 1
+
+moved: (b: u8): u16 {
+  n := checked(u16(b) % 8)
+  n = n + 300
+  s := slot()
+  n + after(s)
+}
+
+base_and_refinement: theorem (b: u8) { moved(b) == u16(b) % 8 + 306 }
+
+main: (): i32 = moved(205) == 311 ? 7 | 1

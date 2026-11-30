@@ -1369,16 +1369,17 @@ a declaration by name and sibling blocks may reuse one (`10-syntax.md` §4c).
 The original call
 checks phantom parameters such as `Buffer[Device]` and `Buffer[Staging]`.
 Direct substitution also applies to an integer
-literal — `u32(8)` as written, or a bare literal wrapped in the parameter's
+literal for a parameter of a fixed-width integer type — `u32(8)` as
+written, or a bare literal wrapped in the parameter's
 type — so the merged body reads `v[u32(8) + u32(3)]` under
 `len(v) >= u32(8) + u32(4)`, constant sums the extents checker folds and
 proves (a temporary would leave `len(v) >= t + 4`, which proves nothing
 about `v[t + 3]` since the sum may have wrapped; the hash package's
 `crc32c_word_at` at its seven constant offsets is the case), a scalar
 argument of any other shape is copied into a typed temporary, and the helper's tail
-expression takes the call's place — directly when the call is a
-statement's whole value, through a typed result temporary when it is an
-operand. While visiting the operands of one expression in order, the
+expression takes the call's place — as it is where the place holds it to
+the helper's declared result, through a typed result temporary where it
+does not ("A call's two typed boundaries", below). While visiting the operands of one expression in order, the
 pass tracks what will still execute at the original statement. A call
 that may write caller-visible state stays after an earlier read.
 An earlier operation that might write or trap keeps subsequent calls
@@ -1432,6 +1433,79 @@ and nothing is spliced. An operand is never a unit helper's call, and a
 discard of one (`_ = f()`) is an error of the original program
 (`85-discipline.md` §6), which the check of the original calls reports
 before any expansion.
+
+**A call's two typed boundaries.** A call checks each argument against
+its parameter's declared type and the body's value against the declared
+result, and converts both (`20-types.md` §3.1, §11.1). Those declared
+types also decide what the expressions at the boundary mean: a literal
+takes the type of its position, and literal arithmetic is folded in that
+type's width (`25-type-inference.md` §3a). An expansion keeps both
+boundaries, so the expanded program computes what the calls computed.
+
+- **The arguments.** A parameter is bound in one of the three ways above
+  and in no other: a typed temporary `__inl<N>_arg<i>: P = argument`, a
+  name the caller declares with the parameter's own type, an integer
+  literal inside the parameter's conversion. The third is for the
+  fixed-width integers alone (`u8` to `u128`, `i8` to `i64`). For any other
+  scalar the literal goes into a temporary: `byte(21)` keeps the alias's
+  name in its checked type, which arithmetic does not take, so the
+  expansion of `twice: (x: byte): byte = x + x` at `twice(21)` was refused
+  (`OAK-T1103`) after `oak vet` had accepted the call; and `int(21)` and
+  `uint(21)` have no C (`docs/notes/v1-roadmap-2026-11.md` §6, Q4), so a
+  program that builds with the call did not build with its expansion.
+- **The result.** The tail expression takes the call's place as it is
+  only where the place holds its value to the helper's declared result
+  `R`:
+  - the initializer of a declaration annotated `R`. A declaration with no
+    annotation whose whole initializer is the call (`n := wide(b)`) is
+    given the annotation `R`: that is the type the call gave it;
+  - the value assigned to a name the caller declares `R`;
+  - the result of a function declared to return `R`: the last expression
+    of its body, or an arm of a conditional that is that expression, at
+    any depth, since each arm of a conditional is checked against what the
+    conditional is checked against (`20-types.md` §3.1);
+  - a statement whose value nothing reads, and the body of a unit
+    function.
+
+  In every other place the tail first initializes a typed result
+  temporary `__inl<N>_r: R`, and the temporary takes the call's place: an
+  operand, a declaration or an assigned name of another type, the result
+  of a function of another type, a name whose declaration states no type.
+  A temporary holds a builtin scalar or a refinement of one. A result of
+  another type (a record, a sum, an array, a view) stays a call where the
+  place does not hold it to `R`, as an aggregate argument does; so does a
+  helper that declares no result, where its value is read.
+
+  Two declared types are the same when they are spelled alike: a helper
+  is private, so it and its caller are functions of one package, where one
+  spelling names one type.
+
+The pass once kept the first boundary and not the second. With
+`wide: (v: u8): u32 = v`, `n := wide(b)` became `n := b` and declared a
+`u8`, so `n + n` was an eight-bit sum on every compiled lane, while the
+interpreter and `oak prove` computed the `u32`. The same omission made
+`x := one()` an `int` for `one: (): u64 = 1`, folded the body of
+`sum: (): u8 = 200 + 100` to 300 in `k: u64 = sum()`, and refused programs
+the checker accepts: a record literal that takes its type arguments from
+the declared result (`Box { a: v }` for `Box[u32]`), the payload of a
+generic sum, a literal that is a refinement only where one is expected.
+
+**The seam check.** The pass records each place it leaves at a boundary,
+a *seam*: the tail where it stands for the call, an argument where it
+initializes its temporary, a name or a literal where it stands for a
+parameter. When the expanded program has been type-checked, the compiler
+holds every seam to the helper's declared type as the checker resolved
+it. A tail or an argument must have been checked against that type and
+no other: the checker records the expected type of each of them
+(`typechecker/expected_types.go`). A name or a literal that stands for a
+parameter must have the parameter's type itself. The comparison is of
+types, not of spellings; a sum type that an enclosing arm narrowed to one
+variant counts as the sum type. A seam that does not hold is an internal
+error in the inlining phase (`15-diagnostics.md` §13.1), never a
+diagnostic against the program, and no backend runs. Nothing is inlined
+into an unconstrained generic function, so it has no seams: it is a
+template, checked only as its instances (`20-types.md` §11.2), and the
+check of the original calls resolves no call in it.
 
 ### 9.1 Optimization remarks, candidates, and admission
 

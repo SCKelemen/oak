@@ -1,0 +1,21 @@
+// A literal passed to a parameter of type `byte` is a u8 in the function's
+// body, whether or not the compiler inlines the call: 21 + 21 is 42 and the
+// program exits 0. Found after the review: the source inliner put the
+// literal where the parameter stood, inside the conversion `byte(21)`,
+// whose value keeps the alias's name in its checked type, and the checker
+// then refused the sum it had accepted in the function. `oak vet` passed
+// and `oak build` gave `OAK-T1103 operator + requires numeric types or
+// strings, got byte and byte`.
+// finding: library-language-requests-2026-11 D22
+// roadmap: A3, A4
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: decided a_byte_sum
+twice: (x: byte): byte = x + x
+
+a_byte_sum: theorem (b: u8) { twice(b) == b + b }
+
+main: (): i32 {
+  twice(21) == 42 ? 0 | 1
+}

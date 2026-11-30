@@ -455,13 +455,14 @@ of an earlier compiler stay until `oak clean --cache`.
   comment-preserving printer for both surfaces, recorded as direction.
 - `oak generate`, `oak work`, `oak fix` — no counterpart yet.
 
-## 4. The language server
+## 5. The language server
 
-`oak lsp` speaks the Language Server Protocol — JSON-RPC 2.0 in
+`oak lsp [--stdio]` speaks the Language Server Protocol — JSON-RPC 2.0 in
 Content-Length frames, bounded at 16 MiB per message — over stdin and
-stdout only; it never opens a socket. A malformed frame ends the session
-with an error rather than being partially processed, and only `file:` URIs
-are accepted.
+stdout only; it never opens a socket. `--stdio` and `--clientProcessId`
+are accepted for language-client compatibility. A malformed frame ends the
+session with an error rather than being partially processed, and only
+`file:` URIs are accepted.
 
 The server answers from the same compiler every other tool uses. Open
 documents are compiled through an **overlay** (`Compilation.WithOverlay`):

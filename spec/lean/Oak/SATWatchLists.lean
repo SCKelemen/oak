@@ -1,4 +1,5 @@
 import Oak.SATWatchRelocation
+import Oak.SATSignedLookup
 
 /-! Reachability of watch nodes after the extracted solver moves a watch.
 Headers and next-node pointers occupy disjoint regions in the production arena. -/
@@ -166,12 +167,11 @@ theorem RemoveAt.contents {node prev xs rest} (cut : RemoveAt node prev xs rest)
 /-- A replacement accepted by the production scan differs from the watched
 literal when the current assignment has falsified that watch. -/
 theorem replacement_ne (l : SatLayout) (m : Array UInt32) (f start j : UInt32)
-    (assigned : m.getD (l.assign_at + (f >>> (1 : UInt32))).toNat 0 ≠ 0)
-    (falseWatch : m.getD (l.assign_at + (f >>> (1 : UInt32))).toNat 0 ≠ 1 + (f &&& 1))
+    (unavailable : ¬ SignedLookup.read l m f < 2)
     (eligible : available l m start j = true) : f ≠ literal l m start j := by
   intro same
-  simp only [available, ← same, Bool.or_eq_true, beq_iff_eq] at eligible
-  exact eligible.elim assigned falseWatch
+  change decide (SignedLookup.read l m (literal l m start j) < 2) = true at eligible
+  exact unavailable (same ▸ of_decide_eq_true eligible)
 
 /-- Moving a node preserves list reachability at every header. The source loses
 exactly the located node, the destination gains it at its head, and all other
