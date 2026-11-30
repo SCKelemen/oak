@@ -39,10 +39,7 @@ import (
 // argument are Prop-valued definitions, not admitted proofs. The explicit
 // OAK-OBLIGATION marker keeps them visible as open in :lean check.
 func (s *Session) LeanObligations() (string, error) {
-	model, err := compiler.New().
-		WithSessionSources(s.ModuleDir, map[string]string{"repl.oak": s.Source()}).
-		WithPlatformSizes(s.IntSize, s.PtrSize).
-		SemanticModel().Get()
+	model, err := s.compilation(s.Source()).SemanticModel().Get()
 	if err != nil {
 		return "", err
 	}

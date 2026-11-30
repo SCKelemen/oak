@@ -403,8 +403,9 @@ static_assert(align_of[Line]() == u32(64))
   WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). Legal at top level and
-  inside functions.
+  runtime condition is an error: use `assert`). Legal inside functions and
+  at the top level of a file, where it is the one call a file may hold
+  (`83-modules.md` §2).
 - **Oak decides the claim**, in the Check stage, after type checking and
   before any backend runs (`compiler/static_assert.go`). The claim is
   evaluated as the program would evaluate it: each operator wraps at its

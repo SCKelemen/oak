@@ -166,3 +166,46 @@ func TestLawsCoverRecordedAssumptionCodes(t *testing.T) {
 		t.Fatal("unknown codes must not claim a law")
 	}
 }
+
+// A session is the one program whose top-level statements run
+// (docs/spec/83-modules.md section 10): an assignment and a loop submitted
+// on their own join the session and take effect, where a source file cannot
+// hold them (section 2).
+func TestSessionRunsTopLevelStatements(t *testing.T) {
+	session := NewSession(t.TempDir())
+	value := func(input string) string {
+		t.Helper()
+		outcome, err := session.Submit(input)
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if outcome.Value == nil {
+			return ""
+		}
+		return outcome.Value.Inspect()
+	}
+	value("x: i32 = 10")
+	if got := value("x"); got != "10" {
+		t.Fatalf("x = %s, want 10", got)
+	}
+	value("x = 20")
+	if got := value("x"); got != "20" {
+		t.Fatalf("after the assignment x = %s, want 20", got)
+	}
+	value("while x < 25 { x = x + 1 }")
+	if got := value("x"); got != "25" {
+		t.Fatalf("after the loop x = %s, want 25", got)
+	}
+	if got := value("1 + 2"); got != "3" {
+		t.Fatalf("1 + 2 = %s, want 3", got)
+	}
+	if source := session.Source(); !strings.Contains(source, "x = 20") || !strings.Contains(source, "while x < 25") {
+		t.Fatalf("the session did not keep its statements:\n%s", source)
+	}
+	if _, err := session.Obligations(); err != nil {
+		t.Fatalf("obligations: %v", err)
+	}
+	if _, err := session.LeanObligations(); err != nil {
+		t.Fatalf("Lean obligations: %v", err)
+	}
+}

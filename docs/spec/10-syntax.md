@@ -35,6 +35,11 @@ never inside a block. In a source file a `:` where a statement would begin
 is a syntax error at the colon (`OAK-P1003`, `15-diagnostics.md` §2), worded
 like any other token that cannot begin a statement.
 
+A statement stands in a body. The top level of a source file holds imports
+and declarations, and a statement there is a syntax error (`OAK-P1007`,
+`83-modules.md` §2). A REPL input is not a source file and may be a
+statement (`83-modules.md` §10).
+
 ## 2. Declarations
 
 Explicitly typed declaration:
