@@ -38,9 +38,10 @@ import (
 const CodeRecordLayout = "OAK-R0305"
 
 // checkRecordLayouts returns one diagnostic for each record of the program
-// that has no layout. A record that only holds such a record by value, in a
-// field or in the payload of a tagged union field, is not reported beside
-// it: the cause is the inner record, and placing that one places both.
+// that has a field without a placement. A record that only holds such a
+// record by value, in a field or in the payload of a tagged union field, is
+// not reported beside it: the cause is the inner record, and placing that
+// one places both.
 func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if root == nil || tc == nil {
 		return nil
@@ -63,8 +64,17 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 			diagnostics = append(diagnostics, recordLayoutDiagnostic(record, nil, fmt.Sprintf("record %s has no layout: %v", model.spelling(name), err), false))
 			continue
 		}
+		if own.empty {
+			// A record with no fields is not a struct: a backend emits
+			// nothing for its declaration, and it is a phantom type
+			// argument on every lane (docs/spec/40-records.md section 11).
+			// A field of that type is the checker's to refuse
+			// (docs/spec/90-backend.md section 5b); one that reached here
+			// would leave its record without a layout, reported below.
+			continue
+		}
 		var inner *recordLayoutError
-		if own.cause != nil && errors.As(own.cause, &inner) {
+		if own.cause != nil && errors.As(own.cause, &inner) && !inner.empty {
 			continue
 		}
 		var field *ast.RecordField

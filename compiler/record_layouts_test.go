@@ -95,11 +95,6 @@ var unplacedRecords = []struct {
 		want:         []string{"1:20 record F has no layout: field code: the type c.Int has no established placement"},
 	},
 	{
-		name:         "no fields",
-		declarations: "Z: type = struct { }\n",
-		want:         []string{"1:11 record Z has no fields, and so no layout"},
-	},
-	{
 		name:         "a field aligned below its type",
 		declarations: "A: type = struct { tag: u8, word(align: 2): u32 }\n",
 		want:         []string{"1:29 record A has no layout: field word declares alignment 2, below its natural alignment 4"},
@@ -198,6 +193,11 @@ var placedRecords = map[string]string{
 	"a declared layout":                     "P: type = struct(packed) { a: u8, b: u32, c: u16 }\nL: type = struct(align: 16) { a: u8, b: u64 }\nF: type = struct { a: u8, b(align: 8): u32 }\n",
 	"a union with an unplaced payload":      "Msg: type =\n  | Text: string\n  | Empty\nZero: type =\n  | Full: [0]u8\n  | None\n",
 	"a template that is never instantiated": "Ring[T, N: u32]: type = struct { head: u32, buffer: [N]T }\n",
+	// A record with no fields is not a struct: nothing is emitted for it,
+	// and it is a phantom type argument (docs/spec/40-records.md section
+	// 11). As the type of a field it is the checker's to refuse.
+	"a record with no fields":           "Z: type = struct { }\n",
+	"a record with no fields, as a tag": "Meters: type = struct { }\nIdx[P]: type = struct { raw: u32 }\nR: type = struct { i: Idx[Meters], n: u8 }\n",
 }
 
 // The check and the emitter give one verdict: a record the check refuses is

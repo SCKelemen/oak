@@ -242,7 +242,9 @@ func (m *layoutModel) named(name string) (semir.Representation, error) {
 // asserts it (codegen/records.go, emitRecordTypeDef).
 func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir.Representation, error) {
 	if len(record.FieldOrder) == 0 {
-		return semir.Representation{}, m.unplacedRecord(name, "", "has no fields, and so no layout", nil)
+		empty := m.unplacedRecord(name, "", "has no fields, and so no layout", nil)
+		empty.empty = true
+		return semir.Representation{}, empty
 	}
 	spec := semir.RecordLayoutSpec{}
 	if record.Layout != nil {
@@ -296,6 +298,10 @@ type recordLayoutError struct {
 	field   string
 	what    string
 	cause   error
+	// empty marks a record with no fields. It has no layout to ask about
+	// and none to give a field of its type, and it is not a struct a
+	// backend emits (docs/spec/40-records.md section 11).
+	empty bool
 }
 
 func (e *recordLayoutError) Error() string { return "record " + e.spelled + " " + e.what }
@@ -303,7 +309,7 @@ func (e *recordLayoutError) Error() string { return "record " + e.spelled + " " 
 func (e *recordLayoutError) Unwrap() error { return e.cause }
 
 // unplacedRecord is the error of a record without a layout.
-func (m *layoutModel) unplacedRecord(name, field, what string, cause error) error {
+func (m *layoutModel) unplacedRecord(name, field, what string, cause error) *recordLayoutError {
 	return &recordLayoutError{record: name, spelled: m.spelling(name), field: field, what: what, cause: cause}
 }
 

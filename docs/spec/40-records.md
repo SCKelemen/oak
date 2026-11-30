@@ -194,8 +194,9 @@ A field without an established placement leaves the record without a
 layout: a `string`, a machine-sized integer (`int`, `uptr`), a foreign `c`
 type, an owned array of no elements, an owned array of more bytes than a
 `u32` counts, a tagged union one of whose payloads is any of these. So does
-a field aligned below its type (§6a), and so does having no field at all
-(§11).
+a field aligned below its type (§6a). A record with no fields has no layout
+either, and it is not a struct: declared alone it is not refused here, and
+as the type of a field it is refused before this rule (§11).
 
 Code is generated for every record of a program, used or not, and a record
 is a struct there. A record without a layout is therefore refused where
@@ -616,8 +617,6 @@ undecided.
 An empty semantic record has one value and zero members. It has the same semantic cardinality as Unit, but named types remain nominally distinct.
 
 An empty natural struct has zero data bytes and alignment 1 in the natural representation profile.
-
-No backend compiles an empty record yet: C has no struct without a member, and the layout model gives a record with no fields no layout. A program that declares one is checked, interpreted and proved, and is refused where code is generated (`OAK-R0305`, §6).
 
 The canonical procedure-like return spelling is `()`.
 
