@@ -13,12 +13,12 @@ import (
 )
 
 // NewCommand returns `oak test` (docs/spec/110-testing.md): its flags fill
-// a Config, starting from Defaults, and its arguments name the package
-// directories (or `./...` patterns) whose *_test.oak files to run.
+// a Config, starting from Defaults, and its arguments select test files,
+// package directories, or recursive patterns.
 func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("test")
 	cmd.Short = "run the tests of a package"
-	cmd.Usage = "oak test [flags] [directory | ./... ...]"
+	cmd.Usage = "oak test [flags] [path ...]"
 	cmd.Long = "Tests live in *_test.oak files. A theorem declared there is listed by --list and counted at the end of a run; oak prove discharges it."
 	defaults := Defaults()
 	var cfg Config
@@ -87,7 +87,7 @@ func NewCommand() *clix.Command {
 	boolean(&cfg.Resident, "resident", defaults.Resident, "run cases in resident harness workers, one fresh fork per case; --resident=false runs one process per case")
 	boolean(&cfg.Device, "device", defaults.Device, "replay recorded kernel launches on this machine's GPU and compare with the host (docs/spec/110-testing.md, \"Launch targets\")")
 	cliapp.SanitizeFlag(fs, &cfg.Sanitizers)
-	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories or ./... patterns", Value: &paths})
+	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "*_test.oak files, package directories, or ./... patterns", Value: &paths})
 	cmd.Run = func(ctx *clix.Context) error {
 		cfg.Sanitize = len(cfg.Sanitizers) > 0
 		if len(cfg.Sanitizers.Runtime()) > 0 && !fs.Changed("timeout") {

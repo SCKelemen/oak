@@ -6,11 +6,17 @@ implemented bootstrap contract and explicitly identifies its limits.
 
 ## Entry points and discovery
 
-`oak test [flags] [directory | ./... ...]` compiles each selected directory as
-one bootstrap package through the ordinary checked C backend. Flags may precede
-or follow paths. An omitted path means the current directory. Recursive discovery skips
-hidden directories, `vendor`, and `testdata`. Discovery and execution order are
-stable, and overlapping directory arguments are deduplicated. `--target os/arch`
+`oak test [flags] [path ...]` accepts `*_test.oak` files, package directories,
+and `./...` patterns. For example, `oak test examples/testing/protocol_test.oak`
+runs the tests declared in that file. Its siblings still compile with it, so
+helpers, generators, and failure artifacts work across file and package runs.
+Selecting several files in a package runs their tests once. Selecting the whole
+directory, including through a recursive pattern, runs all of its tests.
+The same selection applies to `--list` and its theorem entries.
+
+Flags may precede or follow paths. An omitted path means the current directory.
+Recursive discovery skips hidden directories, `vendor`, and `testdata`.
+Discovery and execution order are stable. `--target os/arch`
 (`90-backend.md` §2a) builds the tests for that target through its cross
 toolchain and reports each test `built`, not run — a foreign binary cannot
 run here — and refuses a freestanding target, whose harness would need a C
@@ -574,7 +580,8 @@ Failures are atomically saved in `testdata/oak/<TestName>/<digest>.json` with:
 - test name and kind;
 - native build fingerprint;
 - root seed and attempt;
-- maximum input size, execution timeout, and sanitizer mode (`sanitize`, and
+- maximum input size, native harness capacity (`harness_max_bytes` when a
+  selected table raises it), execution timeout, and sanitizer mode (`sanitize`, and
   `sanitizers` when the set is not the default `address,undefined`);
 - failure signature and concrete minimized input (JSON base64).
 - optional trace schema version, recorded semantic events and truncation flag.
@@ -584,7 +591,8 @@ C compiler version output, and any adapter manifest and object hashes. It is a u
 all host libraries, environment variables, CPU features, or external effects.
 Exact replay still requires preserving the relevant execution environment.
 
-`--replay artifact.json directory` executes exactly one concrete input and checks
+`--replay artifact.json path` accepts the test file or its package directory.
+It executes exactly one concrete input and checks
 both the build fingerprint and failure signature. A reproduced failure exits
 nonzero. Divergence is reported explicitly, including a now-passing input.
 Filtering does not change the compiled registration table, so selecting one test
@@ -613,14 +621,12 @@ A `Table` target is data-driven conformance: the inputs are not generated,
 they are the files of `testdata/oak/<TestName>/rows/`, and each file is one
 row. The runner executes the rows once each in file-name order, skipping
 directories and dotfiles, and counts each executed row as a case. `--runs`,
-seeds, and the failure corpus do not apply: the rows are the corpus. A target
-whose rows directory is missing or empty is an error, never a vacuous pass;
-a row larger than `--max-bytes` is an error rather than a truncated case.
-`--max-bytes` is the runner's input ceiling for every target kind (choice
-tapes, corpus inputs, and rows alike); its default is 256 bytes, so a
-table whose rows are longer — a 257-byte conformance vector, say — is run
-as `oak test --max-bytes 4096 ...`, and the refusal names the row and the
-limit rather than truncating it. The ceiling is per row, not per table.
+seeds, and the failure corpus do not apply to tables. A missing or empty
+rows directory produces an error. Each row has the run's `--max-bytes`
+limit, which defaults to 256 bytes. For a table with longer rows, set a
+larger decimal byte count (up to 1 MiB) in `testdata/oak/<TestName>/max_bytes`
+or pass `--max-bytes` for the whole run. The table setting applies only to
+that table. An oversized row produces an error naming the row and its limit.
 
 The row's bytes reach the test as the `[]u8` argument. The row format is the
 test's own; `import(testing)` provides little-endian readers `test_row_u32`,
