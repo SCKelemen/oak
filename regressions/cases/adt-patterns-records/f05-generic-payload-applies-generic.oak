@@ -1,0 +1,49 @@
+// An instance of a generic sum has the payloads its declaration gives under
+// the instance's arguments: `Envelope[Bool]` holds a `Box[Bool]`, and
+// `Holder[u8]` a `Pair[u8, u8]`. The review found the declaration's own
+// payload laid out as an instance, `oak_T Put;`, which the C compiler
+// refused; a payload that applies a generic record was rejected by the
+// checker.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// probe: adt-patterns-records/p/u2.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Box[T]: type =
+  | Put: T
+  | Nil
+
+Envelope[T]: type =
+  | Wrap: Box[T]
+  | Empty
+
+Pair[A, B]: type = struct { a: A, b: B }
+
+Holder[T]: type =
+  | Has: Pair[T, u8]
+  | None
+
+f: (e: Envelope[Bool]): i32 {
+  r: i32 = 0
+  e ?
+    | .Wrap(.Put(true)) -> { r = 1 }
+    | .Wrap(.Put(false)) -> { r = 2 }
+    | .Wrap(.Nil) -> { r = 4 }
+    | .Empty -> { r = 3 }
+  r
+}
+
+g: (h: Holder[u8]): i32 = h ?
+  | .Has(p) -> i32(p.a) + i32(p.b)
+  | .None -> 0
+
+main: (): i32 {
+  a: Envelope[Bool] = .Wrap(.Put(false))
+  b: Envelope[Bool] = .Wrap(.Nil)
+  p: Pair[u8, u8]
+  p.a = u8(10)
+  p.b = u8(8)
+  h: Holder[u8] = .Has(p)
+  f(a) * 10 + f(b) + g(h)
+}
