@@ -8070,13 +8070,17 @@ func (g *generator) assignVar(name string, r int) {
 
 // lastWroteW reports whether the immediately preceding item is an unconditional
 // write to Wr. A label may admit another incoming value of Xr.
+// `umov Wr, Vn.T[i]` counts: it is not retargetable, but like every write of
+// a W register it clears the upper half of Xr (Arm ARM C7.2.371, UMOV:
+// X[d] = ZeroExtend(element)), which is the premise of
+// Oak.AssemblerSemantics.movW_self_eq_iff.
 func lastWroteW(items []asm.Item, r int) bool {
 	n := len(items)
 	if n == 0 {
 		return false
 	}
 	ins, isIns := items[n-1].(asm.Instruction)
-	if !isIns || ins.Cond != "" || !retargetable[ins.Mnemonic] || len(ins.Operands) == 0 {
+	if !isIns || ins.Cond != "" || !(retargetable[ins.Mnemonic] || ins.Mnemonic == "umov") || len(ins.Operands) == 0 {
 		return false
 	}
 	dst, isReg := ins.Operands[0].(asm.Register)
