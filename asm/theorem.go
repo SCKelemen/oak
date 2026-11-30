@@ -327,6 +327,13 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	for _, param := range sig.Parameters {
 		if local, isLocal := lowering.locals[param.Name.Value]; isLocal && local.agg != nil {
 			assume = binaryTerm("and", assume, tagsNameVariants(local.agg))
+			// And every refined leaf holds its predicate: the claim is about
+			// the values the parameter's type admits.
+			refined, reason, ok := lowering.refinementHypothesis(local.agg)
+			if !ok {
+				return undecided(fmt.Sprintf("parameter %s: %s", param.Name.Value, reason))
+			}
+			assume = binaryTerm("and", assume, refined)
 		}
 	}
 	body := sig.Body
