@@ -92,7 +92,7 @@ bad13: Point = { x: 10 }
 
 // 18. Invalid intersection type
 bad14: i32 & string = 42
-// EXPECT_TYPE_ERROR: expected type i32 & string
+// EXPECT_TYPE_ERROR: i32 & string is not a value type
 
 // 19. Invalid view/span argument
 arr2: [4]u8 = [4]u8{ 1, 2, 3, 4 }

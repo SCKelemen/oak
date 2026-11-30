@@ -25,6 +25,9 @@ import (
 // replaced by its qualified spelling. Other arguments, and the arguments
 // of a diagnostic with no such pair, are returned as they are.
 func (tc *TypeChecker) distinctSpellings(args []interface{}) []interface{} {
+	// Two declared records that one message tells apart are named by
+	// their declarations (value_types.go).
+	args = declaredRecordSpellings(args)
 	var types []Type
 	var positions []int
 	for i, arg := range args {

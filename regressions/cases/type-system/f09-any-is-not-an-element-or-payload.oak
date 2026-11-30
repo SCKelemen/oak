@@ -1,0 +1,21 @@
+// `any` is not the type of a field, an element, or a payload that a type
+// argument fills (docs/spec/20-types.md section 3.2). The review found each
+// accepted: the record had no C layout, and `oak_any` and the instance of
+// `Option` were undeclared in the emitted C.
+// finding: type-system F9
+// roadmap: A13
+// probe: type-system/probes/s/y11_any_field.oak
+// probe: type-system/probes/s/y12_any_array.oak
+// probe: type-system/probes/s/y13_any_generic_arg.oak
+// frontend: reject OAK-T0901
+Option[T]: type =
+  | Some: T
+  | None
+
+Box: type = struct { v: any }
+
+main: (): i32 = {
+  xs: [4]any
+  o: Option[any] = .None
+  0
+}

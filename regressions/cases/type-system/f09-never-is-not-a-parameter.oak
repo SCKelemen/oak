@@ -1,0 +1,10 @@
+// `never` has no values (docs/spec/20-types.md section 2), so no parameter
+// has it (section 3.2); it stays the type of a result. The review found the
+// parameter accepted and the C compiler reporting an unknown `oak_never`.
+// finding: type-system F9
+// roadmap: A13
+// probe: type-system/probes/s/y16_never_param.oak
+// frontend: reject OAK-T0901
+f: (n: never): u32 = 1
+
+main: (): i32 = 0

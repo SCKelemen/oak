@@ -1,0 +1,7 @@
+// A record shape that no declaration names has no layout on a compiled
+// lane (docs/spec/90-backend.md section 5b). The interpreter runs it; a
+// compilation that generates code refuses it before C emission.
+main: (): i32 {
+  r: { code: i32 } = { code: 200 }
+  r.code
+}
