@@ -274,7 +274,7 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   integer `trunc`, `saturating`, and `bits` conversions, wrapping addition,
   subtraction, multiplication and negation, saturating and trapping addition
   and subtraction, saturating and trapping multiplication through 32 bits,
-  unsigned division and remainder by powers of two, zero-divisor traps, comparisons,
+  division and remainder by positive and negative powers of two, zero-divisor traps, comparisons,
   Boolean operations, unsigned bitwise operations and shifts, checked assertions,
   two-arm Boolean conditionals, and initialized scalar locals. Each operation
   runs at its checked width. A shift count at or above the operand width and
@@ -324,6 +324,12 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   interpreter's division-by-zero or modulo-by-zero message. Traps while
   computing the divisor also carry the path that evaluates them.
   [Division and remainder fixtures](../../prove/testdata/scalar-division.oak) · [Computed divisor fixtures](../../prove/testdata/scalar-computed-divisors.oak) · [Lean proof](../../spec/lean/Oak/IntegerDivision.lean)
+  For signed inputs, the theorem lowerers add `|d| - 1` to a negative dividend
+  before shifting, so the quotient rounds toward zero. The source checker divides
+  the unsigned magnitudes and restores the signs. For example, `-7 / 4` yields
+  `-1` and `-7 % 4` yields `-3`. Dividing the signed minimum by `-1` wraps at
+  the operation's width, including when its result subsequently widens.
+  [Signed division fixtures](../../prove/testdata/scalar-signed-division.oak)
 - **Induction.** The synthesizer proposes predicates, optionally supplied
   with `--candidates`. Replay reconstructs the conjunction from the
   requested property and those predicates. It checks all required guard
@@ -342,6 +348,8 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   Version 6 extends these checks to the supported multiplication forms.
   Version 7 adds the supported division and remainder forms.
   Version 8 also checks divisors computed from constant expressions.
+  Version 9 checks signed division and remainder by power-of-two magnitudes.
+  Replay of earlier versions rebuilds their original opaque signed quotient.
   Older evidence replays against its original obligations.
   [Guarded shift protocol](../../prove/testdata/guarded-shift-protocol.oak) · [Signed field protocol](../../prove/testdata/signed-protocol.oak)
 - **Finite reachability.** A trace carries action ranks as nonnegative 64-bit

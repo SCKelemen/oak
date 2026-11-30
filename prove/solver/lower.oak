@@ -1792,6 +1792,18 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   } }
 }
 
+// Round toward zero by adding |d|-1 to a negative dividend before the
+// arithmetic shift. Compute the remainder using the positive divisor.
+t_signed_pow2_division: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, cw: u32, magnitude: u64, negative: Bool, remainder: Bool): u32 {
+  count: u32 = t_const(lw, w, b, trailing_zeros(magnitude), cw)
+  sign: u32 = t_binary(lw, w, b, BOP_SAR, x, t_const(lw, w, b, cw - u32(1), cw))
+  bias: u32 = t_binary(lw, w, b, BOP_AND, sign, t_const64(lw, w, b, magnitude - u64(1), cw))
+  q: u32 = t_binary(lw, w, b, BOP_SAR, t_binary(lw, w, b, BOP_ADD, x, bias), count)
+  remainder ? { t_binary(lw, w, b, BOP_SUB, x, t_binary(lw, w, b, BOP_SHL, q, count)) } | {
+    negative ? { t_binary(lw, w, b, BOP_SUB, t_const(lw, w, b, u32(0), cw), q) } | { q }
+  }
+}
+
 step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
   op: u32 = node_a(sx, node)
   shape_l: u32 = (is_comparison(op) || is_boolean_op(op)) ? { u32(0) } | { float_shape(sx, node_b(sx, node)) }
@@ -1828,8 +1840,7 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
     }
   } | {
   (op == IOP_DIV || op == IOP_MOD) ? {
-    // Division and remainder (the Go lowering's rule): by an unsigned
-    // constant power of two a shift and a mask; otherwise the quotient
+    // Power-of-two magnitudes use exact shifts. Otherwise the quotient
     // is the uninterpreted udiv/sdiv of the operands at their contract
     // width, the remainder a - (a / b) * b, and a zero divisor a trap
     // obligation. Word 4 holds the divisor, word 5 the operands' width,
@@ -1852,8 +1863,15 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
       cw: u32 = w[f + u32(5)]
       signed: Bool = w[f + u32(6)] != u32(0)
       v2: u64 = tvalue(lw, w, b, divisor)
-      (!signed && is_const(lw, w, b, divisor) && v2 != u64(0) && (v2 & (v2 - u64(1))) == u64(0)) ? {
-        set_state(lw, w, LS_RET, t_adapt(lw, w, b, op == IOP_MOD ? { t_binary(lw, w, b, BOP_AND, ret, t_const64(lw, w, b, v2 - u64(1), cw)) } | { t_binary(lw, w, b, BOP_SHR, ret, t_const(lw, w, b, trailing_zeros(v2), cw)) }, width))
+      negative: Bool = signed && (v2 >> u64(cw - u32(1))) != u64(0)
+      magnitude: u64 = negative ? { (u64(0) - v2) & mask64(cw) } | { v2 }
+      (is_const(lw, w, b, divisor) && magnitude != u64(0) && (magnitude & (magnitude - u64(1))) == u64(0)) ? {
+        signed ? {
+          value: u32 = t_signed_pow2_division(lw, w, b, ret, cw, magnitude, negative, op == IOP_MOD)
+          set_state(lw, w, LS_RET, t_extend(lw, w, b, value, cw, width, true))
+        } | {
+          set_state(lw, w, LS_RET, t_adapt(lw, w, b, op == IOP_MOD ? { t_binary(lw, w, b, BOP_AND, ret, t_const64(lw, w, b, v2 - u64(1), cw)) } | { t_binary(lw, w, b, BOP_SHR, ret, t_const(lw, w, b, trailing_zeros(v2), cw)) }, width))
+        }
       } | {
         add_trap(lw, w, b, t_cmp(lw, w, b, CC_EQ, divisor, t_const(lw, w, b, u32(0), cw)))
         quotient: u32 = t_float(lw, w, b, signed ? { FOP_SDIV } | { FOP_UDIV }, cw, ret, divisor, NONE)

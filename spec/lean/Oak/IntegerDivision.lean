@@ -51,6 +51,20 @@ theorem unsignedPowerOfTwo {w k : Nat} (a : BitVec w) (hk : k < w) :
   have quotient := BitVec.udiv_twoPow_eq_of_lt (x := a) hk
   exact ⟨quotient, by rw [umod_eq_sub_udiv_mul, quotient, BitVec.mul_twoPow_eq_shiftLeft]⟩
 
+/-- The source checker divides the unsigned magnitudes, then restores
+the quotient's sign and the dividend's sign for the remainder. Negation
+at width w also covers the minimum signed word and a divisor of -1. -/
+theorem signedPowerOfTwo {w k : Nat} (a b : BitVec w) (hk : k < w)
+    (hd : (if b.msb then -b else b) = BitVec.twoPow w k) :
+    let m := if a.msb then -a else a
+    let q := m >>> k
+    let r := m - (q <<< k)
+    a.sdiv b = (if a.msb != b.msb then -q else q) ∧
+      a.srem b = (if a.msb then -r else r) := by
+  cases ha : a.msb <;> cases hb : b.msb <;>
+    simp [ha, hb, BitVec.sdiv_eq, BitVec.srem_eq] at hd ⊢ <;>
+    simpa only [hd] using unsignedPowerOfTwo (a := _) hk
+
 /-- The signed remainder (RISC-V `rem`, the sign of the dividend) is the
     dividend less the truncated quotient times the divisor: decided at
     the byte width, where the bit-level decision is immediate; the

@@ -252,7 +252,7 @@ func TestScalarCertificateRejectsUnsupportedEffects(t *testing.T) {
 		"(x / (u32(1) + u32(2))) == x",
 		"(x % x) == x",
 		"(x % (u32(1) << (x & u32(3)))) == x",
-		"i64(x) / i64(2) == i64(x)",
+		"i64(x) / i64(-3) == i64(x)",
 		"assert_eq(x, x)\ntrue",
 		"x = u32(0)\ntrue",
 	} {

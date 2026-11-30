@@ -3,6 +3,7 @@ package asm
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,6 +212,9 @@ type Guard struct {
 // parameter per field, a tag per union — under the hypothesis that every
 // tag names a variant.
 type Declarations struct {
+	// LegacySignedDivision reproduces the opaque signed quotient used by
+	// protocol and scalar evidence through version 8.
+	LegacySignedDivision bool
 	// CheckedTypes supplies the result of checking each exact source expression.
 	// Rewritten expressions and raw assembler fixtures may have no entry.
 	CheckedTypes *typechecker.TypeEnvironment
@@ -308,6 +312,31 @@ func decideTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 // short array cheaply, and the last bounds the unrolling's terms.
 var theoremUnwindings = []int{4, 16, 64}
 
+// For x < 0, adding |d|-1 before the arithmetic shift rounds toward zero.
+// The remainder uses the quotient for positive |d|, regardless of d's sign.
+func signedPowerOfTwoDivision(x *term, divisor uint64, remainder bool) *term {
+	w := x.width
+	negative := divisor>>(w-1) != 0
+	magnitude := divisor
+	if negative {
+		magnitude = -divisor & mask(w)
+	}
+	if magnitude == 0 || magnitude&(magnitude-1) != 0 {
+		return nil
+	}
+	count := constTerm(uint64(bits.TrailingZeros64(magnitude)), w)
+	sign := binaryTerm("sar", x, constTerm(uint64(w-1), w))
+	bias := binaryTerm("and", sign, constTerm(magnitude-1, w))
+	q := binaryTerm("sar", binaryTerm("add", x, bias), count)
+	if remainder {
+		return binaryTerm("sub", x, binaryTerm("shl", q, count))
+	}
+	if negative {
+		return binaryTerm("sub", constTerm(0, w), q)
+	}
+	return q
+}
+
 // lowerTheorem lowers a theorem to the decider's terms, or says why it
 // cannot be decided at the bit level.
 func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, guards map[string]Guard, decls Declarations) (*loweredTheorem, *Decision) {
@@ -346,6 +375,7 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 	lowering.constantTables = decls.Tables
 	lowering.checkedTypes = decls.CheckedTypes
 	lowering.trapsTracked = true
+	lowering.exactSignedPowerOfTwo = !decls.LegacySignedDivision
 	lowering.nans = &someNaNs{sig: map[*term]*term{}}
 	for _, param := range sig.Parameters {
 		if _, _, ok := contractBits(param.Type); ok {

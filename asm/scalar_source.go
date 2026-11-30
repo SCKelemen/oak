@@ -59,7 +59,7 @@ func ScalarInductionCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, 
 	if version < 3 {
 		return UnsignedScalarSourceCNF(fn, tc)
 	}
-	return (scalarReader{tc: tc, literalDivisorsOnly: version < 8}).sourceCNF(fn)
+	return (scalarReader{tc: tc, literalDivisorsOnly: version < 8, unsignedDivisionOnly: version < 9}).sourceCNF(fn)
 }
 
 func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
@@ -127,13 +127,14 @@ func scalarWiden(x *term, width int) *term {
 }
 
 type scalarReader struct {
-	legacyUnsigned      bool
-	literalDivisorsOnly bool
-	tc                  *typechecker.TypeChecker
-	locals              map[string]*term
-	widths              map[string]int
-	path                *term    // nil at unconditional entry
-	traps               *[]*term // shared across lexical scopes and both arms
+	legacyUnsigned       bool
+	literalDivisorsOnly  bool
+	unsignedDivisionOnly bool
+	tc                   *typechecker.TypeChecker
+	locals               map[string]*term
+	widths               map[string]int
+	path                 *term    // nil at unconditional entry
+	traps                *[]*term // shared across lexical scopes and both arms
 }
 
 // Blast with no declared inputs and room only for the terminal node.
@@ -178,6 +179,13 @@ func (s scalarReader) extend(x *term, expr ast.Expression, width int) *term {
 
 func scalarNegative(x *term) *term {
 	return &term{kind: termCmp, op: "hs", width: 1, left: x, right: constTerm(uint64(1)<<(x.width-1), x.width)}
+}
+
+// Conditional two's-complement negation also produces the unsigned
+// magnitude of the signed minimum at its original width.
+func scalarNegateIf(x, negate *term) *term {
+	minus := &term{kind: termBinary, op: "sub", width: x.width, left: constTerm(0, x.width), right: x}
+	return &term{kind: termIte, width: x.width, cond: negate, left: minus, right: x}
 }
 
 func scalarBit(op string, a, b *term) *term {
@@ -460,6 +468,57 @@ func (s scalarReader) block(e *ast.BlockExpression) (*term, error) {
 	return nil, fmt.Errorf("%w: expected a scalar block result", ErrScalarFragment)
 }
 
+func (s scalarReader) division(e *ast.InfixExpression, w int, a, b *term) (*term, error) {
+	if s.legacyUnsigned || w != max(a.width, b.width) || min(a.width, b.width) <= 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	signed := signedScalar(s.typeName(e))
+	if signed && !s.unsignedDivisionOnly {
+		b = s.extend(b, e.Right, w)
+	}
+	divisor, fixed := s.divisor(b)
+	if !fixed {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	if divisor == 0 {
+		// The value is unobservable on the path that reaches this trap.
+		s.trapIf(constTerm(1, 1))
+		return constTerm(0, w), nil
+	}
+	if signed && s.unsignedDivisionOnly {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	var negateResult *term
+	if signed {
+		a = s.extend(a, e.Left, w)
+		negative := scalarNegative(a)
+		a = scalarNegateIf(a, negative)
+		negateResult = negative
+		if divisor>>(w-1) != 0 {
+			divisor = -divisor & mask(w)
+			if e.Operator == "/" {
+				negateResult = scalarNot(negative)
+			}
+		}
+	}
+	if bits.OnesCount64(divisor) != 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	count := constTerm(uint64(bits.TrailingZeros64(divisor)), w)
+	quotient := &term{kind: termBinary, op: "shr", width: w, left: a, right: count}
+	result := quotient
+	if e.Operator == "%" {
+		// Recover the remainder of the magnitudes, before applying
+		// the dividend's sign. All operations stay at the source width.
+		multiple := &term{kind: termBinary, op: "shl", width: w, left: quotient, right: count}
+		result = &term{kind: termBinary, op: "sub", width: w, left: a, right: multiple}
+	}
+	if signed {
+		result = scalarNegateIf(result, negateResult)
+	}
+	return result, nil
+}
+
 func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 	if _, overloaded := s.tc.OperatorCallee(e.Token); overloaded {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
@@ -481,30 +540,7 @@ func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 	}
 	width := max(a.width, b.width)
 	if e.Operator == "/" || e.Operator == "%" {
-		if s.legacyUnsigned || w != width || min(a.width, b.width) <= 1 {
-			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
-		}
-		divisor, fixed := s.divisor(b)
-		if !fixed {
-			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
-		}
-		if divisor == 0 {
-			// The value is unobservable on the path that reaches this trap.
-			s.trapIf(constTerm(1, 1))
-			return constTerm(0, w), nil
-		}
-		if signedScalar(s.typeName(e)) || bits.OnesCount64(divisor) != 1 {
-			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
-		}
-		count := constTerm(uint64(bits.TrailingZeros64(divisor)), w)
-		quotient := &term{kind: termBinary, op: "shr", width: w, left: a, right: count}
-		if e.Operator == "/" {
-			return quotient, nil
-		}
-		// Recover the remainder as the dividend minus the whole
-		// multiple. The ordinary lowerer instead masks the low bits.
-		multiple := &term{kind: termBinary, op: "shl", width: w, left: quotient, right: count}
-		return &term{kind: termBinary, op: "sub", width: w, left: a, right: multiple}, nil
+		return s.division(e, w, a, b)
 	}
 	if e.Operator == "*" && s.legacyUnsigned {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)

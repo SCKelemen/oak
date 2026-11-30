@@ -5654,11 +5654,12 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
-	checkedTypes      *typechecker.TypeEnvironment
-	spanReader        spanReader
-	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
-	inferredLocalSeen bool
-	inferenceBlocked  bool // monotonic: legacy explicit shadow/rebinding occurred
+	exactSignedPowerOfTwo bool // enabled for current theorem obligations
+	checkedTypes          *typechecker.TypeEnvironment
+	spanReader            spanReader
+	primitiveScope        map[string]ast.Expression // exact lexical source types, inference only
+	inferredLocalSeen     bool
+	inferenceBlocked      bool // monotonic: legacy explicit shadow/rebinding occurred
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
@@ -10701,7 +10702,8 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		}
 		if e.Operator == "/" || e.Operator == "%" {
 			// Unsigned division and remainder by a constant power of two
-			// are a shift and a mask. Any other divisor: the quotient is
+			// are a shift and a mask. The theorem decider also handles
+			// signed power-of-two magnitudes exactly. Otherwise the quotient is
 			// the uninterpreted operation udiv/sdiv of the operands at
 			// their width (asm/floats_ops.go) and the remainder is
 			// a - (a / b) * b, the machines' definition (Oak.IntegerDivision;
@@ -10728,6 +10730,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 					return adaptWidth(binaryTerm("and", left, constTerm(right.value-1, w)), width), "", true
 				}
 				return adaptWidth(binaryTerm("shr", left, constTerm(uint64(bits.TrailingZeros64(right.value)), w)), width), "", true
+			}
+			if signed && lo.exactSignedPowerOfTwo && right.kind == termConst {
+				if value := signedPowerOfTwoDivision(left, right.value, e.Operator == "%"); value != nil {
+					return extendTerm(value, w, width, true), "", true
+				}
 			}
 			if lo.trapsTracked || lo.trapDomainTracked {
 				lo.addTrap(cmpTerm("eq", right, constTerm(0, w)))

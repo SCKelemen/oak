@@ -16,7 +16,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-const currentEvidenceVersion = 8
+const currentEvidenceVersion = 9
 
 // Evidence is bound to one theorem in a self-contained checked source file.
 // Verdicts are computed by ReplayEvidence. The producer supplies no status.
@@ -75,8 +75,8 @@ func evidenceModel(source compiler.SourceText) (*compiler.SemanticModel, error) 
 	return comp.WithSyntaxRewrite(Obligations).Check().Get()
 }
 
-func scalarProofFormulas(model *compiler.SemanticModel, property string) ([]evidenceFormula, error) {
-	produced, reason, err := CNFFor(model, property)
+func scalarProofFormulas(model *compiler.SemanticModel, property string, version int) ([]evidenceFormula, error) {
+	produced, reason, err := cnfForVersion(model, property, version)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func inductionFormulas(source compiler.SourceText, property string, retained []s
 	}
 	var formulas []evidenceFormula
 	add := func(m *compiler.SemanticModel, name string) error {
-		cnf, reason, err := CNFFor(m, name)
+		cnf, reason, err := cnfForVersion(m, name, version)
 		if err != nil {
 			return err
 		}
@@ -239,7 +239,7 @@ func ProduceEvidence(source compiler.SourceText, property string, options Synthe
 			return e, fmt.Errorf("candidate search requires a protocol property")
 		}
 		e.Kind = "scalar"
-		formulas, err = scalarProofFormulas(model, property)
+		formulas, err = scalarProofFormulas(model, property, e.Version)
 		if err != nil {
 			return e, err
 		}
@@ -315,7 +315,7 @@ func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cas
 		if decl != nil || len(e.Predicates) != 0 {
 			return r, fmt.Errorf("expected a scalar theorem")
 		}
-		formulas, err = scalarProofFormulas(model, property)
+		formulas, err = scalarProofFormulas(model, property, e.Version)
 		if err != nil {
 			return r, err
 		}

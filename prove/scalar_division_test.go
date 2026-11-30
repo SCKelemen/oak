@@ -1,12 +1,106 @@
 package prove
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/compiler"
 )
+
+func TestSignedDivisionAtEveryPowerOfTwo(t *testing.T) {
+	for _, w := range []int{8, 16, 32, 64} {
+		mask := ^uint64(0) >> (64 - w)
+		signed := func(v uint64) int64 { return int64(v<<(64-w)) >> (64 - w) }
+		for k := range w {
+			magnitude := uint64(1) << k
+			divisors := []uint64{-magnitude & mask}
+			if k < w-1 {
+				divisors = append(divisors, magnitude)
+			}
+			for _, bits := range divisors {
+				src := fmt.Sprintf(`split: theorem (x: i%[1]d, q: i%[1]d, r: i%[1]d) {
+  d: i%[1]d = i%[1]d_bits_u%[1]d(u%[1]d(%[2]d))
+  x / d == q && x %% d == r
+}
+main: (): i32 = 0`, w, bits)
+				model := check(t, src)
+				source, err := scalarFormula(model, "split")
+				if err != nil {
+					t.Fatal(w, bits, err)
+				}
+				lowered, reason, err := CNFFor(model, "split")
+				if err != nil || reason != "" {
+					t.Fatal(w, bits, reason, err)
+				}
+				top := uint64(1) << (w - 1)
+				inputs := []uint64{0, 1, mask, top, top - 1, top + 1, magnitude - 1, magnitude, magnitude + 1, -magnitude - 1, -magnitude, -magnitude + 1}
+				if w == 8 {
+					inputs = make([]uint64, 256)
+					for i := range inputs {
+						inputs[i] = uint64(i)
+					}
+				}
+				for _, input := range inputs {
+					x, d := signed(input), signed(bits)
+					q, r := uint64(x/d)&mask, uint64(x%d)&mask
+					for _, pair := range [][2]uint64{{q, r}, {q ^ 1, r}, {q, r ^ 1}} {
+						values := map[string]uint64{"x": input, "q": pair[0], "r": pair[1]}
+						wantFailure := pair != [2]uint64{q, r}
+						sourceFails, loweredFails := source.cnf.Evaluate(values), lowered.Evaluate(values)
+						if sourceFails != wantFailure || loweredFails != wantFailure {
+							t.Fatalf("i%d %d / %d: supplied %v, want (%d,%d), source failure=%t lowered failure=%t", w, x, d, pair, signed(q), signed(r), sourceFails, loweredFails)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSignedDivisionProtocolEvidence(t *testing.T) {
+	const path = "testdata/signed-division-protocol.oak"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := compiler.SourceText{Path: path, Text: string(body)}
+	solve, checker := evidenceTestSolver(t)
+	original, err := os.ReadFile("testdata/signed-division-protocol-v8.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old Evidence
+	if err := json.Unmarshal(original, &old); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := ReplayEvidence(source, "nonpositive", old, 1, checker); err != nil || row.Status != Decided {
+		t.Fatal(row, err)
+	}
+	ev, err := ProduceEvidence(source, "nonpositive", SynthesisOptions{Cases: 1}, solve)
+	if err != nil || ev.Kind != "induction" || len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
+		t.Fatal(ev.Kind, len(ev.Obligations), err)
+	}
+	if row, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err != nil || row.Status != Decided {
+		t.Fatal(row, err)
+	}
+	step := ev.Obligations[1]
+	ev.Obligations[1] = old.Obligations[1]
+	if _, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err == nil {
+		t.Fatal("accepted the opaque preservation proof for the exact quotient")
+	}
+	ev.Obligations[1] = step
+	ev.Obligations = ev.Obligations[:3]
+	if _, err := ReplayEvidence(source, "nonpositive", ev, 1, checker); err == nil {
+		t.Fatal("accepted missing signed division obligations")
+	}
+	old.Version = ev.Version
+	if _, err := ReplayEvidence(source, "nonpositive", old, 1, checker); err == nil {
+		t.Fatal("accepted the earlier evidence as a current proof")
+	}
+}
 
 func TestScalarDivisionAtEveryPowerOfTwo(t *testing.T) {
 	for _, w := range []int{8, 16, 32, 64} {

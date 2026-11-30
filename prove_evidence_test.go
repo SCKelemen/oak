@@ -58,6 +58,13 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-computed-divisors", "divisor_overflow", 1, "x=31 (arithmetic overflow in u8_trapping_add)"},
 		{"scalar-computed-divisors", "skipped_divisor_trap", 0, "checked scalar proof"},
 		{"scalar-computed-divisors", "asserted_divisor", 1, "x=17 (assertion failed)"},
+		{"scalar-signed-division", "rounds_to_zero", 0, "checked scalar proof"},
+		{"scalar-signed-division", "negative_remainder", 1, "x=-7"},
+		{"scalar-signed-division", "negative_quotient", 1, "x=-7"},
+		{"scalar-signed-division", "wrapping_quotient", 0, "checked scalar proof"},
+		{"scalar-signed-division", "wider_signed_divisor", 0, "checked scalar proof"},
+		{"scalar-signed-division", "divide_before_widen", 1, "x=-128"},
+		{"scalar-signed-division", "minimum_divisor", 0, "checked scalar proof"},
 	} {
 		file := filepath.Join("prove", "testdata", tc.file+".oak")
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,6 +97,14 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 				t.Fatal("accepted altered obligation")
 			}
 		})
+	}
+}
+
+func TestSelfSolverSignedDivision(t *testing.T) {
+	code, out := oak(t, "prove", "--solver", "self", "--cases", "1", "prove/testdata/scalar-signed-division.oak")
+	if code != 1 || !strings.Contains(out, "4 decided, 3 refuted") || !strings.Contains(out, "Go ladder agrees on 7 of 7") ||
+		!strings.Contains(out, "negative_remainder: counterexample x=-7") || !strings.Contains(out, "divide_before_widen: counterexample x=-128") {
+		t.Fatal(code, out)
 	}
 }
 
