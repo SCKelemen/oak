@@ -132,23 +132,102 @@ func TestMutualTailRecursionWithMatchingSignaturesLowers(t *testing.T) {
 	}
 }
 
-// Mismatched signatures cannot share one engine frame: the obligation stays.
-func TestMutualTailRecursionWithMismatchedSignaturesRecordsObligation(t *testing.T) {
-	result := analyze(t, "fn f(n: i32) -> i32 { g(n) }\nfn g(m: i32) -> i32 { f(m) }")
-	if got := countCode(result, CodeTailRecursionObligation); got != 1 {
-		t.Fatalf("mismatched-signature tail cycle produced %d %s records, want exactly 1: %#v",
-			got, CodeTailRecursionObligation, result.Diagnostics())
+// The functions of a cycle share one engine when they agree by position and
+// type (docs/spec/85-discipline.md section 2). What each calls its
+// parameters is its own: the cycle is lowered, silently, whether the names
+// differ, are exchanged between positions, or differ in every member of a
+// cycle of three. The review found the choice made by name (optimizer F5).
+func TestMutualTailRecursionLowersWhateverTheParametersAreNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		input string
+		group []string
+	}{
+		"one name differs":    {"fn f(n: i32) -> i32 { g(n) }\nfn g(m: i32) -> i32 { f(m) }", []string{"f", "g"}},
+		"names exchanged":     {"fn f(n: i32, m: i32) -> i32 { g(n, m) }\nfn g(m: i32, n: i32) -> i32 { f(m, n) }", []string{"f", "g"}},
+		"three functions":     {"fn f(a: i32) -> i32 { g(a) }\nfn g(b: i32) -> i32 { h(b) }\nfn h(c: i32) -> i32 { f(c) }", []string{"f", "g", "h"}},
+		"no parameters":       {"fn f() -> i32 { g() }\nfn g() -> i32 { f() }", []string{"f", "g"}},
+		"a view and a scalar": {"fn f(v: []u8, n: u32) -> u32 { g(v, n) }\nfn g(data: []u8, k: u32) -> u32 { f(data, k) }", []string{"f", "g"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := analyze(t, tc.input)
+			if len(result.Diagnostics()) != 0 {
+				t.Fatalf("a cycle that agrees by position and type must be silent, got %#v", result.Diagnostics())
+			}
+			if len(result.TrampolineGroups) != 1 || strings.Join(result.TrampolineGroups[0], " ") != strings.Join(tc.group, " ") {
+				t.Fatalf("trampoline groups = %#v, want [%v]", result.TrampolineGroups, tc.group)
+			}
+		})
 	}
+}
+
+// Functions that differ by position or type cannot share one engine: the
+// cycle stays calls and is recorded, with the first difference in a note
+// and, in place of the general advice, what to change.
+func TestMutualTailRecursionWithMismatchedSignaturesRecordsObligation(t *testing.T) {
+	for name, tc := range map[string]struct{ input, difference string }{
+		"parameter count":   {"fn f(n: i32) -> i32 { g(n, n) }\nfn g(n: i32, m: i32) -> i32 { f(m) }", "f and g take different numbers of parameters (1 and 2)"},
+		"parameter type":    {"fn f(n: i32) -> i32 { g(n) }\nfn g(n: i64) -> i32 { f(n) }", "parameter 1 is i32 in f and i64 in g"},
+		"second parameter":  {"fn f(n: i32, v: []u8) -> i32 { g(n, v) }\nfn g(n: i32, v: [*]u8) -> i32 { f(n, v) }", "parameter 2 is []u8 in f and [*]u8 in g"},
+		"types exchanged":   {"fn f(n: i32, m: i64) -> i32 { g(m, n) }\nfn g(m: i64, n: i32) -> i32 { f(n, m) }", "parameter 1 is i32 in f and i64 in g"},
+		"result type":       {"fn f(n: i32) -> i32 { g(n) }\nfn g(n: i32) -> i64 { f(n) }", "f returns i32 and g returns i64"},
+		"third of a cycle":  {"fn f(a: i32) -> i32 { g(a) }\nfn g(b: i32) -> i32 { h(b) }\nfn h(c: u32) -> i32 { f(c) }", "parameter 1 is i32 in f and u32 in h"},
+		"variadic position": {"fn f(n: u32, rest: []u32) -> u32 { g(n) }\nfn g(n: u32, rest: ...u32) -> u32 { f(n, rest) }", "g takes a variadic parameter"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := analyze(t, tc.input)
+			if got := countCode(result, CodeTailRecursionObligation); got != 1 {
+				t.Fatalf("mismatched-signature tail cycle produced %d %s records, want exactly 1: %#v",
+					got, CodeTailRecursionObligation, result.Diagnostics())
+			}
+			if got := countCode(result, CodeStackRecursion); got != 0 {
+				t.Fatalf("pure tail cycle must not be a stack-recursion error, got %d", got)
+			}
+			if len(result.TrampolineGroups) != 0 {
+				t.Fatalf("mismatched signatures must not form a trampoline group: %#v", result.TrampolineGroups)
+			}
+			noted, helped := false, false
+			for _, d := range result.Diagnostics() {
+				if d.Severity != diagnostic.SeverityWarning {
+					t.Fatalf("tail obligation must be a warning, got severity %v", d.Severity)
+				}
+				for _, advice := range d.Advice {
+					if advice.Kind == diagnostic.AdviceNote && strings.Contains(advice.Message, tc.difference) {
+						noted = true
+					}
+					if advice.Kind == diagnostic.AdviceHelp && strings.Contains(advice.Message, "explicit loop") && !strings.Contains(advice.Message, "mutual tail-call lowering") {
+						helped = true
+					}
+				}
+			}
+			if !noted || !helped {
+				t.Fatalf("the obligation must name the difference (%s) and what to write instead: %#v", tc.difference, result.Diagnostics())
+			}
+		})
+	}
+}
+
+// A cycle through a method stays calls (docs/spec/85-discipline.md section
+// 2), and the record says that the method is why, before any difference
+// between the method's parameters and the function's.
+func TestTailCycleThroughAMethodRecordsObligationNamingTheMethod(t *testing.T) {
+	result := analyze(t, "fn (d: Dev) step(n: u32) -> u32 { walk(d, n) }\nfn walk(dev: Dev, k: u32) -> u32 { dev.step(k) }")
+	if got := countCode(result, CodeTailRecursionObligation); got != 1 || len(result.TrampolineGroups) != 0 {
+		t.Fatalf("a cycle through a method must be recorded once and not merged: %d records, groups %#v, %#v",
+			got, result.TrampolineGroups, result.Diagnostics())
+	}
+	noted := false
 	for _, d := range result.Diagnostics() {
-		if d.Code == string(CodeTailRecursionObligation) && d.Severity != diagnostic.SeverityWarning {
-			t.Fatalf("tail obligation must be a warning, got severity %v", d.Severity)
+		for _, advice := range d.Advice {
+			if strings.Contains(advice.Message, "take different numbers of parameters") {
+				t.Fatalf("the method is the reason, not its parameter list: %#v", result.Diagnostics())
+			}
+			if advice.Kind == diagnostic.AdviceNote && strings.Contains(advice.Message, "Dev::step is a method") {
+				noted = true
+			}
 		}
 	}
-	if got := countCode(result, CodeStackRecursion); got != 0 {
-		t.Fatalf("pure tail cycle must not be a stack-recursion error, got %d", got)
-	}
-	if len(result.TrampolineGroups) != 0 {
-		t.Fatalf("mismatched signatures must not form a trampoline group: %#v", result.TrampolineGroups)
+	if !noted {
+		t.Fatalf("the obligation must name the method: %#v", result.Diagnostics())
 	}
 }
 

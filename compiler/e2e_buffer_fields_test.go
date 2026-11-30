@@ -80,8 +80,8 @@ func TestE2EBufferFields(t *testing.T) {
 	}
 	for _, want := range []string{
 		"oak_span_f32 data;",
-		"mlrt_submit( ( w.data ).base, (size_t)( w.data ).len )",
-		"mlrt_complete( ( s.data ).base, (size_t)( s.data ).len )",
+		"oak_extern_submit( ( w.data ).base, (size_t)( w.data ).len )",
+		"oak_extern_complete( ( s.data ).base, (size_t)( s.data ).len )",
 	} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("missing %q in the C:\n%s", want, emitted)

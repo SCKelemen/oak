@@ -119,7 +119,8 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 1
 	}
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
+	notes := newBuildReports(stderr)
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink)
 	if o.native {
 		comp = comp.WithNativeBodies()
 	}
@@ -156,6 +157,8 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 1
 	}
+	// What the build has to say comes before the program's own output.
+	notes.flush()
 	var program *exec.Cmd
 	if emulator == nil {
 		program = exec.Command(binary, programArgs...)
