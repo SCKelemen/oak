@@ -261,12 +261,35 @@ acquire (CS-12).
    each block into a function before checking. `--stale-reads n` sets the
    stale-read bound (default 1) beside `--preemptions n`.
 
+   - The explorer prunes by state (`modelcheck/states.go`). A
+     preemption-bounded search runs the same partial order many times.
+     Sleep sets prune an order because a reordering of it was explored, and
+     the reordering may need more preemptions than the bound allows (Coons,
+     Musuvathi and McKinley, "Bounded partial-order reduction", OOPSLA
+     2013), so combined with the bound they lose executions within it.
+     Instead, at each scheduling point it has not replayed, the explorer
+     fingerprints the state: each thread's history, naming the store each
+     load read and the store each write follows by writer and sequence
+     number; the order of the seq_cst operations; and the spinning state.
+     It stops where an earlier execution reached that state having used up
+     no more of either bound. The thread that ran last changes only the
+     next decision's cost, by one preemption at most, so a visit that frees
+     another thread covers this one when it used one fewer preemption.
+     `examples/sync`'s three-thread MPSC test used to stop at the
+     100000-execution bound in the stale-read round, after about 35 seconds
+     on the machine measured. It now explores every execution within the
+     bounds: 57480 executions, 22525 of them stopped early, in about 25
+     seconds. Its sequentially consistent round went from 10792 executions
+     to 6301, and the SPSC test from 1360 to 750.
+     `TestReductionReachesEveryOutcome` checks every outcome of 16 litmus,
+     spin-count and read-modify-write programs, under four pairs of bounds,
+     with and without the cache.
+
    Next steps:
-   - partial-order reduction, which stale reads make more pressing. The
-     MPSC ring's executions grew elevenfold. `examples/sync`'s
-     three-thread MPSC test runs 10792 sequentially consistent executions
-     and stops at the 100000-execution bound in the stale-read round, in
-     about 70 seconds;
+   - a persistent-set reduction on top of the cache: dynamic partial-order
+     reduction with the extra backtrack points that bounded partial-order
+     reduction (BPOR) adds, which skips independent alternatives without
+     running them;
    - checked certificates for `Never` verdicts (CS-10);
    - stores placed inside modification order, for 2+2W, and stale reads by
      failed compare-exchanges.
