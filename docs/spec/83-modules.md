@@ -207,6 +207,50 @@ a compiler builtin. Consequently:
 - adding an export to a package cannot change the meaning of, or break, a
   program that imports it qualified.
 
+**A builtin's name is not reserved.** A compiler builtin is named in call
+position: `len(v)`, `assert(ok)`, `u8_trunc_u32(x)`,
+`atomic_load_relaxed(p)`. The order above makes a declaration of that name
+the meaning of the call:
+
+- a function a package declares under a builtin's name is the function a
+  call of that name means everywhere in the package, and the builtin is not
+  reachable there. With `assert: (a: u32, b: u32): u32` declared,
+  `assert(1, 2)` calls it and `assert(ok)` is a wrong call of it
+  (`OAK-T1201`). An extern binding is such a function, and so is a function
+  an asm unit realizes. An importer spells the function `alias.assert`, as
+  it spells every member;
+- a top-level binding, a parameter or a local **of function type** is
+  called by its name like a function, and is what a call of the name means
+  in its scope: in `apply: (len: (u32) -> u32, x: u32): u32 = len(x)` the
+  call is of the parameter;
+- a binding that holds no function is never called, so it does not take
+  the call: after `len: u32 = len(v)`, `len(w)` is still the builtin and
+  `len` alone is the binding. The floating-point intrinsics differ, by
+  `20-types.md` §11.3.5: any binding of the name takes it, and `min(a, b)`
+  under `min: f64` is a call of a value that is not a function
+  (`OAK-T1202`);
+- a field, a method, a variant, and a record or sum type are not called by
+  their bare names and take a builtin's name freely;
+- a layout query is written with a type argument (`size_of[T]()`,
+  `offset_of[T](field)`), which a call of a function is not, so a function
+  `offset_of` with a body and the query each keep their form. An extern
+  binding or a binding of function type spelled like a query takes the
+  name, as for any other builtin;
+- the names of the primitive types (`u8` … `i64`, `u128`, `f32`, `f64`,
+  the storage formats, `int`, `uint`, `ptr`, `uptr`, `byte`, `rune`,
+  `string`) are types in scope in every package, and `u8(x)` constructs
+  one. A function may not take such a name: the declaration is `OAK-T1003`,
+  in any package.
+
+Every stage after the elaborator tells a builtin from a function by the
+spelling of the callee. So the elaborator gives a function of the root
+package that is spelled like a builtin, and a binding of function type in
+any package, the internal name `0fn_<name>` (section 7) in its declaration
+and at every use, the way it gives every other package's members theirs.
+A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an
+API snapshot and the Lean extraction name the function as the program
+does.
+
 An unqualified use of a name that only an imported package declares is
 rejected with `OAK-M0117`, which names the package and the spelling to
 write (`range_fits` → `bytes.range_fits`, or `b.range_fits` under the alias
@@ -695,8 +739,9 @@ The elaborator (`compiler/modules.go`) is the single resolution authority for
 package members. For each imported package, in dependency order, it renames
 every package-level declaration to its **internal name** and rewrites every
 qualified reference in importers to that name; the root package keeps its
-source names. The type checker, borrow checker, discipline analysis, lowering,
-and backend never see an import.
+source names, except a function spelled like a compiler builtin, which takes
+the internal name `0fn_<name>` (section 3.4). The type checker, borrow
+checker, discipline analysis, lowering, and backend never see an import.
 
 The internal name of declaration `name` in package `path` is
 
@@ -715,7 +760,9 @@ internal names back to `path.name`.
 **Reserved identifiers.** User identifiers may not contain `__` or end in
 the backend-owned `_neon_abi` or `_rvv_abi` suffix (`OAK-M0108`). Every
 internal package name contains `__` (`mangle_reserved`), so user code can
-never spell — or capture — an internal name. The suffix reservation likewise
+never spell — or capture — an internal name. `0fn_<name>` begins with a
+digit, which no identifier does, and has no `__`, so it is neither a user's
+name nor a package member's. The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.

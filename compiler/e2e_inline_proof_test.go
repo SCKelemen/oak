@@ -65,7 +65,7 @@ func TestE2EInlinedHelperCarriesCallerProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := regexp.MustCompile(`(?s)\nu32 oak_sum_guarded\([^)]*\) \{.*?\n}\n`).FindString(code)
+	body := regexp.MustCompile(`(?s)\n(?:OAK_PRIVATE )?u32 oak_sum_guarded\([^)]*\) \{.*?\n}\n`).FindString(code)
 	if body == "" {
 		t.Fatal("sum_guarded not emitted")
 	}
@@ -78,7 +78,7 @@ func TestE2EInlinedHelperCarriesCallerProof(t *testing.T) {
 	if !strings.Contains(body, "__inl") {
 		t.Errorf("sum_guarded shows no inlined temporaries:\n%s", body)
 	}
-	firstSmall := regexp.MustCompile(`(?s)\nu32 oak_first_small\([^)]*\) \{.*?\n}\n`).FindString(code)
+	firstSmall := regexp.MustCompile(`(?s)\n(?:OAK_PRIVATE )?u32 oak_first_small\([^)]*\) \{.*?\n}\n`).FindString(code)
 	if firstSmall == "" {
 		t.Fatal("first_small not emitted")
 	}

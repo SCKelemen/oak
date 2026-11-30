@@ -2842,6 +2842,12 @@ var leanReserved = map[string]bool{
 // render alike are refused (collectUserNames, checkLeanNames), never
 // merged.
 func ident(name string) string {
+	// A root function declared under a builtin's name is extracted under
+	// the name the program gave it (ast.BuiltinShadowName); no other
+	// identifier of its package has that spelling.
+	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		name = user
+	}
 	if leanReserved[name] {
 		return name + "_"
 	}
