@@ -44,7 +44,7 @@ bump: (): () {
 main: (): i32 {
   0
 }
-`, "error[OAK-C0302]: 1:1: variable g: no compiled lane stores a binding of type (): unit has one value and no storage (docs/spec/90-backend.md section 5b)\n  = help: remove the binding: it holds nothing\n"},
+`, "error[OAK-C0302]: 1:1: variable g: no compiled lane stores a binding of type (): unit has one value and no storage (docs/spec/90-backend.md section 5b)\n  = help: remove the binding: it holds nothing; a function names its result after the parameter list: `g: (): () { ... }`\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(writeTree(t, map[string]string{"unit.oak": tc.source}), "unit.oak")
@@ -87,5 +87,48 @@ main: (): i32 {
 				t.Errorf("oak prove: exit %d, want the program accepted:\n%s", status, log)
 			}
 		})
+	}
+}
+
+// `main: ()` is a variable of type `()`, and how `main: () { ... }` begins.
+// The commands that link an executable answer with the entry point's
+// diagnostic, which spells the function (docs/spec/90-backend.md §3a), and
+// not with the restriction on a unit binding. `oak vet` and emitted C need
+// no entry point (TestEntryPointNotRequiredByCommandsWithoutAnExecutable):
+// they accepted the file, and the emitted C declared a `void`. They report
+// the binding now, with the same advice.
+func TestUnitVariableNamedMainIsReportedByTheEntryPoint(t *testing.T) {
+	file := filepath.Join(writeTree(t, map[string]string{"unit.oak": "main: ()\n"}), "unit.oak")
+	out := t.TempDir()
+	written := []string{filepath.Join(out, "program"), filepath.Join(out, "native"), filepath.Join(out, "program.c")}
+	entry := "entry failed:\nerror[OAK-C0201]: " + file + ":1:1: an executable starts at a function named main, and main is a variable here\n  = help: `main: () { ... }` declares a variable of type `()`; a function names its result after the parameter list: `main: (): () { ... }`\n"
+	binding := "values failed:\nerror[OAK-C0302]: 1:1: variable main: no compiled lane stores a binding of type (): unit has one value and no storage (docs/spec/90-backend.md section 5b)\n  = help: remove the binding: it holds nothing; a function names its result after the parameter list: `main: (): () { ... }`\n"
+	for _, command := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"build", []string{"build", "-o", written[0], file}, entry},
+		{"build --native", []string{"build", "--native", "-o", written[1], file}, entry},
+		{"run", []string{"run", file}, entry},
+		{"vet", []string{"vet", file}, binding},
+		{"build --emit-c", []string{"build", "--emit-c", "-o", written[2], file}, binding},
+	} {
+		t.Run(command.name, func(t *testing.T) {
+			status, log := oak(t, command.args...)
+			if status != 1 || strings.Count(log, "error[") != 1 || !strings.HasPrefix(log, command.want) {
+				t.Fatalf("exit %d, want 1 and exactly\n%s\ngot\n%s", status, command.want, log)
+			}
+			for _, raw := range []string{"codegen:", "C compilation", "native backend", "Built "} {
+				if strings.Contains(log, raw) {
+					t.Errorf("a backend ran (%q):\n%s", raw, log)
+				}
+			}
+		})
+	}
+	for _, leftover := range written {
+		if _, err := os.Stat(leftover); err == nil {
+			t.Errorf("%s was written by a refused build", leftover)
+		}
 	}
 }

@@ -339,6 +339,72 @@ main: (): i32 {
 	}
 }
 
+// A variable of type `()` named main is how `main: () { ... }` begins. In a
+// build that links an executable the entry-point check reports it, with
+// the spelling of the function (OAK-C0201, docs/spec/90-backend.md section
+// 3a), and the restriction on a binding of `()` is not reported for that
+// declaration (compiler/entry_point.go, entryPointFirst). Everywhere else
+// the binding is OAK-C0302: where no entry-point check reports the
+// variable, and for every other unit binding of the same program.
+func TestUnitVariableNamedMainIsTheEntryPointsToReport(t *testing.T) {
+	const bump = `calls: i32 = 0
+
+bump: (): () {
+  calls = calls + 1
+}
+
+`
+	executable := func(source string) Compilation {
+		return New().WithSource("probe.oak", source).WithEntryReachable()
+	}
+	for _, tc := range []struct {
+		name  string
+		comp  Compilation
+		phase string
+		// refused is the code and the start of each diagnostic, in order.
+		refused [][2]string
+	}{
+		{"an executable", executable("main: ()\n"), "entry",
+			[][2]string{{CodeEntryPointMissing, "probe.oak:1:1: an executable starts at a function named main, and main is a variable here"}}},
+		// A call the optimizer may inline has the program checked ahead of
+		// the ordinary type check (compiler/inline_validation.go).
+		{"an executable with a helper to inline", executable("inc: (n: i32): i32 = n + 1\nuse: (): i32 = inc(41)\nmain: ()\n"), "entry",
+			[][2]string{{CodeEntryPointMissing, "probe.oak:3:1: an executable starts at a function named main, and main is a variable here"}}},
+		{"an executable with another unit binding", executable(bump + "use: (): i32 {\n  x := bump()\n  calls\n}\n\nmain: ()\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
+		{"an executable with another unit global", executable("g: ()\nmain: ()\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
+		{"an executable that starts at a named function", executable("start: (): i32 = 0\nmain: ()\n").WithEntryFunction("start"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "2:1: variable main: no compiled lane stores a binding of type ()"}}},
+		{"emitted C", New().WithSource("probe.oak", "main: ()\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable main: no compiled lane stores a binding of type ()"}}},
+		{"an object", New().WithSource("probe.oak", "main: ()\n").WithEntryWrapper(), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable main: no compiled lane stores a binding of type ()"}}},
+		{"a library", New().WithSource("shape.oak", "g: ()\ntwice: (x: u32): u32 = x + x\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
+		{"a library built as an executable", executable("g: ()\ntwice: (x: u32): u32 = x + x\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "1:1: variable g: no compiled lane stores a binding of type ()"}}},
+		{"an executable with a unit local", executable(bump + "main: (): i32 {\n  x := bump()\n  calls\n}\n"), "values",
+			[][2]string{{typechecker.CodeUnitBinding, "8:3: variable x: no compiled lane stores a binding of type ()"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			generated, err := tc.comp.EmitC().Get()
+			if generated != "" {
+				t.Fatalf("the C backend ran:\n%s", generated)
+			}
+			var rejected *DiagnosticError
+			if !errors.As(err, &rejected) || rejected.Phase != tc.phase || len(rejected.Diagnostics) != len(tc.refused) {
+				t.Fatalf("want %d diagnostic(s) of the %s phase, got %v", len(tc.refused), tc.phase, err)
+			}
+			for i, d := range rejected.Diagnostics {
+				if printed := d.PlainText(); d.Code != tc.refused[i][0] || !strings.Contains(printed, tc.refused[i][1]) {
+					t.Errorf("diagnostic %d is %s, want %s %q", i+1, printed, tc.refused[i][0], tc.refused[i][1])
+				}
+			}
+		})
+	}
+}
+
 // An MMIO register handle is its `u64` address (codegen/mmio.go) and has no
 // type syntax, so an unannotated binding is the only local that holds one.
 // Declared `i32`, a register above 2^31 was read at another address.

@@ -347,6 +347,13 @@ first file of a package directory). A package without `main` that `oak
 build` reaches through a pattern alone is not linked, so it is not held to
 them: it is checked (`115-tooling.md` §1, "Package patterns").
 
+One declaration is refused by two checks. A variable of type `()` that
+takes the name, `main: ()`, which is how `main: () { ... }` begins, is also
+a binding no compiled lane stores (§5b, `OAK-C0302`), and the type check
+runs first. A build held to these rules reports the declaration here all
+the same, as `OAK-C0201` with the spelling of the function, and not as
+`OAK-C0302`.
+
 **Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
 the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the
 integer members of the `c` library (`92-ffi.md` §2.1). A `main` whose
@@ -494,6 +501,19 @@ every command, and for a compilation held to the code generator the list
 carries these as well, in the order the checker found them. `oak vet`,
 `oak build`, its `--emit-c` and `--native` forms and `oak run` print the
 same lines for one program.
+
+One binding is the exception: a variable of type `()` named `main` in the
+root package. A build that links an executable starting at `main` reports
+it as the entry point's `OAK-C0201` (§3a), which says what the author
+meant, and not as `OAK-C0302`: a program with no other error fails the
+`entry` phase, and a program that holds other values of this section fails
+`values` for those, the entry point's error following when they are gone,
+as every error of the `entry` phase does. A compilation that checks no
+entry point reports the binding as `OAK-C0302`: `oak vet`, emitted C, an
+object, a build that starts at a function of another name. One check or the
+other therefore refuses it, and the help of `OAK-C0302` on a top-level
+binding declared without a value spells the function as the entry point's
+does.
 
 A restriction goes when the lanes represent the value, or when the language
 decides against it: `20-types.md` §5.1 holds the open decision for the

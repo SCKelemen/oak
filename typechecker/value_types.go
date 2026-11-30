@@ -438,9 +438,15 @@ func (tc *TypeChecker) refuseUnitBinding(stmt *ast.VariableDeclaration, typ Type
 			return
 		}
 	}
-	if stmt.Value != nil {
+	switch _, unit := typ.(*UnitType); {
+	case stmt.Value != nil:
 		d.AddHelp("write the expression alone, without a binding")
-	} else {
+	case unit && tc.env == tc.globalEnv:
+		// `name: () { ... }` begins with this declaration, and a file
+		// holds no block: the author may have meant a function, as the
+		// entry-point check says of main (compiler/entry_point.go).
+		d.AddHelp(fmt.Sprintf("remove the binding: it holds nothing; a function names its result after the parameter list: `%s: (): () { ... }`", stmt.Name.Value))
+	default:
 		d.AddHelp("remove the binding: it holds nothing")
 	}
 	tc.noteCompiledLaneRefusal(d)

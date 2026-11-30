@@ -23,7 +23,10 @@ func TestUnitBindingIsRefusedForTheCompiledLanes(t *testing.T) {
 		{"value of a match", bump + "main: (): i32 {\n  flag: Bool = true\n  x := flag ? { bump(); bump() } | bump()\n  total\n}\n", "7:3", "()", "write the expression alone, without a binding"},
 		{"array", bump + "main: (): i32 {\n  xs := [bump(), bump()]\n  total\n}\n", "6:3", "[]()", "write the expression alone, without a binding"},
 		{"annotated array without a value", "main: (): i32 {\n  xs: [2]()\n  0\n}\n", "2:3", "[2]()", "remove the binding: it holds nothing"},
-		{"global without a value", "g: ()\nmain: (): i32 = 0\n", "1:1", "()", "remove the binding: it holds nothing"},
+		{"global without a value", "g: ()\nmain: (): i32 = 0\n", "1:1", "()", "remove the binding: it holds nothing; a function names its result after the parameter list: `g: (): () { ... }`"},
+		// A function is declared at the top level: the spelling is not
+		// offered for a local.
+		{"local without a value", "main: (): i32 {\n  x: ()\n  0\n}\n", "2:3", "()", "remove the binding: it holds nothing"},
 		{"empty record literal", "main: (): i32 {\n  e := { }\n  0\n}\n", "2:3", "()", "write the expression alone, without a binding"},
 		// Each instance of a generic function is checked at the template's
 		// positions: the binding is reported once.
@@ -42,7 +45,7 @@ func TestUnitBindingIsRefusedForTheCompiledLanes(t *testing.T) {
 			if want := "no compiled lane stores a binding of type " + tt.typ + ":"; !strings.Contains(d.Title, want) {
 				t.Errorf("title lacks %q: %s", want, d.Title)
 			}
-			if printed := d.PlainText(); !strings.Contains(printed, "= help: "+tt.help) {
+			if printed := d.PlainText(); !strings.Contains(printed+"\n", "= help: "+tt.help+"\n") {
 				t.Errorf("help is not %q:\n%s", tt.help, printed)
 			}
 			if admitted := checkValueTypesWith(t, tt.source, false); len(admitted) != 0 {
