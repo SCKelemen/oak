@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/typechecker"
@@ -127,6 +128,20 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 	return 0, fmt.Sprintf("%s is not a finite scalar, enum, or record type", typ.String())
 }
 
+// admits evaluates a refinement predicate in scope, whose evaluation counts
+// in nans the uses that read which NaN an operation yielded. Code with no
+// rule for an operation's NaN stops by its representation (object.SomeNaN:
+// an identity comparison, an unchecked assertion to a Float); that is
+// counted as an observation, as the exhaustive rung counts it
+// (applyTracked), and any other panic is not swallowed: the one
+// definition of such a stop is evaluator.GuardSomeNaN.
+func admits(predicate ast.Expression, scope *object.Environment, nans *object.NaNs) object.Object {
+	result, _ := evaluator.GuardSomeNaN(nans, func() object.Object {
+		return evaluator.Eval(predicate, scope)
+	})
+	return result
+}
+
 // domain is the finite set of values a parameter type ranges over.
 type domain struct {
 	name   string
@@ -163,13 +178,26 @@ func (d *finiteDomains) values(typ typechecker.Type) ([]object.Object, string) {
 		if !found {
 			return nil, fmt.Sprintf("refinement %s is unknown", t.Refinement)
 		}
+		// Membership is decided by the interpreter, whose NaN for an
+		// operation is one choice of the many the language allows
+		// (docs/spec/20-types.md section 11.3.3). The predicate runs under
+		// a record of its own (evaluator/nan_observation.go), and one that
+		// reads which NaN an operation yielded has no single set of
+		// members: the domain is not enumerated, and the theorem is left
+		// to a rung that models every NaN.
 		scope := object.NewEnclosedEnvironment(d.env)
 		defer object.ReleaseEnvironment(scope)
+		nans := &object.NaNs{}
+		scope.SetEvaluation(object.Evaluation{NaNs: nans})
 		var values []object.Object
 		for n := low; n <= high; n++ {
 			v := &object.Integer{Value: n}
 			scope.Set("value", v)
-			switch result := evaluator.Eval(predicate, scope).(type) {
+			result := admits(predicate, scope, nans)
+			if nans.Observed() != 0 {
+				return nil, fmt.Sprintf("refinement %s at %d reads which NaN an operation yields: its sign, quiet bit, and payload are the implementation's (docs/spec/20-types.md section 11.3.3)", t.Refinement, n)
+			}
+			switch result := result.(type) {
 			case *object.Boolean:
 				if result.Value {
 					values = append(values, v)

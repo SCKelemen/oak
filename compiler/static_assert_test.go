@@ -952,7 +952,7 @@ func templateLanes(t *testing.T, name, src string) {
 func TestStaticAssertInATemplateIsDecidedPerInstantiation(t *testing.T) {
 	program := func(bound string) string {
 		return `
-Table[T, N]: type = struct { head: u32, slots: [N]T }
+Table[T, N: u32]: type = struct { head: u32, slots: [N]T }
 bytes[N: u32]: (x: u32): u32 {
   static_assert(size_of[Table[u8, N]]() <= u32(` + bound + `))
   size_of[Table[u8, N]]() + x
@@ -968,7 +968,7 @@ main: (): i32 {
 	// with the instantiation's own number.
 	_, err := New().WithSource("template.oak", program("8")).EmitC().Get()
 	diagnostics := staticAssertRejection(t, err)
-	if want := "static_assert in bytes[8] failed: size_of[Table_u8_8]() <= u32(8) is false: the left side is 12 and the right side is 8"; len(diagnostics) != 1 || diagnostics[0].Title != want {
+	if want := "static_assert in bytes[8] failed: size_of[Table[u8, 8]]() <= u32(8) is false: the left side is 12 and the right side is 8"; len(diagnostics) != 1 || diagnostics[0].Title != want {
 		t.Fatalf("want the one diagnostic %q, got %v", want, err)
 	}
 	// False at both: one diagnostic each, neither with the other's number.
@@ -979,8 +979,8 @@ main: (): i32 {
 		titles[d.Title] = true
 	}
 	for _, want := range []string{
-		"static_assert in bytes[4] failed: size_of[Table_u8_4]() <= u32(4) is false: the left side is 8 and the right side is 4",
-		"static_assert in bytes[8] failed: size_of[Table_u8_8]() <= u32(4) is false: the left side is 12 and the right side is 4",
+		"static_assert in bytes[4] failed: size_of[Table[u8, 4]]() <= u32(4) is false: the left side is 8 and the right side is 4",
+		"static_assert in bytes[8] failed: size_of[Table[u8, 8]]() <= u32(4) is false: the left side is 12 and the right side is 4",
 	} {
 		if len(diagnostics) != 2 || !titles[want] {
 			t.Fatalf("want two diagnostics, one of them %q, got %v", want, err)
@@ -1064,7 +1064,7 @@ main: (): i32 {
 		},
 		"records": {
 			"Box[A]: type = struct { a: A }\nf1[T]: (x: T): u32 {\n  static_assert(size_of[T]() == u32(1))\n  size_of[T]()\n}\nmain: (): i32 {\n  p: Box[u8]\n  p.a = u8(1)\n  q: Box[u64]\n  q.a = u64(1)\n  f1(p) + f1(q) == u32(9) ? i32(7) | i32(1)\n}\n",
-			"static_assert in f1[Box_u64] failed: size_of[Box_u64]() == u32(1) is false: the left side is 8 and the right side is 1",
+			"static_assert in f1[Box[u64]] failed: size_of[Box[u64]]() == u32(1) is false: the left side is 8 and the right side is 1",
 		},
 	} {
 		t.Run(name+" claim", func(t *testing.T) {

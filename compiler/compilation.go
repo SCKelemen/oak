@@ -176,6 +176,12 @@ type Compilation struct {
 	// (compiler/match_lowering.go, docs/spec/90-backend.md §5a): set by
 	// Lower, and by WithCodegenChecks for a check that generates nothing.
 	codegenChecks bool
+	// checkerObserver is handed each type checker the check stage makes,
+	// before it checks anything. A rejection returns diagnostics and no
+	// checker, so this is how a test reads what the checker recorded for a
+	// program that was rejected (compiler/diagnostic_hygiene_test.go). No
+	// command sets it.
+	checkerObserver func(*typechecker.TypeChecker)
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -560,6 +566,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := comp.gate("source", issues, tree.Modules); err != nil {
 			return nil, err
 		}
+		if tree.Modules == nil {
+			// A single file is the root package: its functions spelled like
+			// a builtin take their internal names before any stage reads
+			// the tree (compiler/builtin_shadow.go). The module loader does
+			// the same for the root of a package build.
+			if err := comp.gate("typecheck", shadowBuiltinFunctions(tree.Root), nil); err != nil {
+				return nil, err
+			}
+		}
 		publicSource := tree.Root
 		if tree.Modules != nil && tree.Modules.Public != nil {
 			publicSource = tree.Modules.Public
@@ -661,6 +676,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
 			tc.SetElisionAudit(comp.options.ElisionAudit)
+			if comp.checkerObserver != nil {
+				comp.checkerObserver(tc)
+			}
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -1157,7 +1175,17 @@ func (comp Compilation) EmitNativeObject(format asm.ObjectFormat) Stage[[]byte] 
 		if err != nil {
 			return nil, fmt.Errorf("asm: %w", err)
 		}
-		return asm.WriteObjectFor(comp.options.Target.AsmArch(), format, encoded, comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName)))
+		options := comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName))
+		if format == asm.ELF && comp.options.Target.Freestanding() {
+			// The object of a freestanding module is a library its user
+			// links (`oak build --link oak`): what it exports, and the
+			// entry function, are the symbols other objects see; every
+			// other function and table is local, so two modules with a
+			// private function of one name link
+			// (docs/spec/90-backend.md section 9a).
+			options.Exported = codegen.ExportedSymbols(lowered.Root, comp.options.PackageName, lowered.Model.Tree.entryName())
+		}
+		return asm.WriteObjectFor(comp.options.Target.AsmArch(), format, encoded, options)
 	})
 }
 

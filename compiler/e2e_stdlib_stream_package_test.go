@@ -375,6 +375,10 @@ func TestStreamHelpersSpecializeTheirFunctionValues(t *testing.T) {
 	}
 	clones := 0
 	for _, line := range strings.Split(output, "\n") {
+		// A clone is a function nothing outside the unit names: its
+		// definition opens with the storage class (docs/spec/90-backend.md
+		// section 9a).
+		line = strings.TrimPrefix(line, "OAK_PRIVATE ")
 		if !strings.HasPrefix(line, "oak_stream__Progress oak_0clos_") || !strings.HasSuffix(line, "{") {
 			continue
 		}

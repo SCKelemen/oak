@@ -70,7 +70,8 @@ argument, a return, an array element). They are asserted by
 | --- | --- |
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
-| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. |
+| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). |
+| `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires. |
 | `OAK-T1102` | A condition (`if`, `while`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
 | `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, signed bitwise operands or non-`Bool` logic. |
@@ -247,6 +248,38 @@ still says that they are different types
 (`T (type 1 of the 2 spelled this way)`). Types are told apart by the
 checker's identity judgment, never by comparing their spellings, and a
 message whose types are spelled apart is unchanged.
+
+A message that names one type spells it as the source writes it. An
+instance of a generic record, sum type, refinement or function is the
+application of its template to its arguments, at any nesting and under an
+array, a view or a span (`Opt[u8]`, `[4]Opt[Box[u8]]`, `IrqId[4]`,
+`size[string]`), where the type itself prints the symbol of its
+specialization (`Opt_u8`). The spelling comes from the checker's record of
+the instantiation, because no text tells `Opt_u8` the instance from
+`Opt_u8` a declared type: `TypeChecker.SourceSpelling` for a type, and
+`SourceSpellingOfName` and `SourceSpellingOfTypeExpression` for a stage
+that knows a type by its name or by a type expression of a declaration
+(`typechecker/type_spelling.go`). The equality refusal (`OAK-T0601`), the
+errors of the layout builtins, the claims and refusals of the layout
+model with its reasons (`OAK-R0302`, `OAK-R0303`), and the borrow inside
+a packed record (`OAK-R0304`), with its notes and its help line, take it:
+
+```text
+static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9
+size_of[Opt[string]]() has no value in Oak's layout model: tagged union Opt[string] has no layout: variant Some: the type string has no established placement
+cannot take a view of w.words: the packed record Wire[u32] aligns it to 1 byte, and its u32 elements need 4-byte alignment
+```
+
+A template is written once and reported once for each instantiation, at
+the same line and column, so a diagnostic of the layout stages that is
+about one instantiation names it: `static_assert in f[u64] failed: …`, and
+`size_of[string]() in size[string] has no value in Oak's layout model: …`.
+
+The type checker's other messages do not take it yet. A mismatch
+(`OAK-T1101`) prints the symbol, `expected type Box_u8, got u8`, with what
+tells it apart where two types are spelled alike (above), and a function
+type, a union or an anonymous record shape that mentions an instance
+prints the symbol inside it wherever it is named.
 
 A message never prints a name the program cannot write. A name with two
 adjacent underscores is the compiler's (`83-modules.md` §7), and every
@@ -574,9 +607,10 @@ context where applicable.
 Two tests check what every diagnostic owes its reader, whatever it reports,
 over the diagnostic corpus (`compiler/testdata/diagnostics`): an error names
 a line and a column (§10), and no diagnostic, rendered as the commands print
-it, contains a name with two adjacent underscores or a formatting verb
-without its value (§4). A case added to the corpus for one diagnostic is
-held to both.
+it, contains a name with two adjacent underscores, a formatting verb
+without its value, or the symbol the checker chose for an instance of a
+generic declaration in that case (§4). A case added to the corpus for one
+diagnostic is held to both.
 
 ## 13. Internal compiler errors
 

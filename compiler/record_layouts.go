@@ -25,7 +25,6 @@ package compiler
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -50,14 +49,6 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 	if len(model.recordOrder) == 0 {
 		return nil
 	}
-	// An instantiation is reported under the spelling it was written with,
-	// `Ring[u8, 0]`, not the flat name the backends give it.
-	spellings := map[string]string{}
-	for _, instantiation := range tc.ADTInstantiations() {
-		if len(instantiation.Args) != 0 {
-			spellings[instantiation.MangledName()] = instantiation.ADT + "[" + strings.Join(instantiation.Args, ", ") + "]"
-		}
-	}
 	var diagnostics []*diagnostic.Diagnostic
 	for _, name := range model.recordOrder {
 		_, err := model.named(name)
@@ -65,15 +56,11 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 			continue
 		}
 		record := model.records[name]
-		spelling := name
-		if written, isInstantiation := spellings[name]; isInstantiation {
-			spelling = written
-		}
 		var own *recordLayoutError
 		if !errors.As(err, &own) || own.record != name {
 			// Not a reason placeRecord gives; the checker refuses a record
 			// that holds itself by value before this runs.
-			diagnostics = append(diagnostics, recordLayoutDiagnostic(record, nil, fmt.Sprintf("record %s has no layout: %v", spelling, err), false))
+			diagnostics = append(diagnostics, recordLayoutDiagnostic(record, nil, fmt.Sprintf("record %s has no layout: %v", model.spelling(name), err), false))
 			continue
 		}
 		var inner *recordLayoutError
@@ -87,7 +74,9 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 				break
 			}
 		}
-		diagnostics = append(diagnostics, recordLayoutDiagnostic(record, field, "record "+spelling+" "+own.what, field != nil && own.cause != nil))
+		// An instantiation is reported as the source applies its template,
+		// `Ring[u8, 0]`, at the template's field.
+		diagnostics = append(diagnostics, recordLayoutDiagnostic(record, field, own.Error(), field != nil && own.cause != nil))
 	}
 	return diagnostics
 }

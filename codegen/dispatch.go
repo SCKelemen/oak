@@ -104,8 +104,14 @@ static u64 oak_cpu_probe(void) {
 #else
 static u64 oak_cpu_probe(void) { return 0; }
 #endif
-/* exported: a C host without an Oak main calls it once before any dispatched call */
+/* a hosted object runs the probe as a constructor and keeps it to itself, so two
+   Oak objects link; a freestanding C host without an Oak main calls the exported
+   function once before any dispatched call (docs/spec/93-simd.md section 6.1) */
+#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)
+static void oak_cpu_init(void) { oak_cpu_features = oak_cpu_probe(); }
+#else
 void oak_cpu_init(void) { oak_cpu_features = oak_cpu_probe(); }
+#endif
 #ifdef OAK_CHECK_DISPATCH
 /* under oak test a checkable realization's result is compared with the meaning's
    (docs/spec/93-simd.md section 6.2); the harness records dispatch:<function>:<feature> */
@@ -232,7 +238,7 @@ func (cg *CodeGenerator) emitDispatchWrapper(fn *ast.FunctionStatement, slots []
 	}
 	params, args, spans := cg.dispatchParameterList(fn)
 	checkable := dispatchCheckable(returnType, spans)
-	cg.write(fmt.Sprintf("%s%s %s( %s ) {\n", cg.linkage(fn.Name.Value), returnType, publicName, params))
+	cg.write(fmt.Sprintf("%s%s %s( %s ) {\n", cg.linkage(fn), returnType, publicName, params))
 	meaning := fmt.Sprintf("%s( %s )", meaningName, args)
 	for _, slot := range slots {
 		feature, known := semir.LookupCPUFeature(slot.Feature)

@@ -120,7 +120,7 @@ func TestE2EStdlibAtomicNamespaceInstructions(t *testing.T) {
 	} {
 		t.Run(build.name, func(t *testing.T) {
 			sPath := filepath.Join(dir, strings.TrimLeft(build.flag, "-")+".s")
-			if out, err := exec.Command(cc, "-std=c11", "-O2", "-S", build.flag, "-Wno-parentheses-equality", "-o", sPath, cPath).CombinedOutput(); err != nil {
+			if out, err := exec.Command(cc, "-std=c11", "-O2", keepPrivateSymbols, "-S", build.flag, "-Wno-parentheses-equality", "-o", sPath, cPath).CombinedOutput(); err != nil {
 				t.Skipf("cc does not accept %s: %s", build.flag, out)
 			}
 			assembly, err := os.ReadFile(sPath)

@@ -117,6 +117,7 @@ func (cg *CodeGenerator) arrayTypeName(element string, length int64) string {
 		return fmt.Sprintf("OAK_UNSUPPORTED_ARRAY_TYPE_POSITION(%s)", name)
 	}
 	cg.types[name] = true
+	defer cg.headerItem()()
 	cg.write(fmt.Sprintf("typedef struct %s { %s v[ %d ]; } %s;\n\n", name, element, length, name))
 	return name
 }

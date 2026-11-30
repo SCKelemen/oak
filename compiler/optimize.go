@@ -144,7 +144,21 @@ func specializedInstantiationDeclarations(tc *typechecker.TypeChecker, templates
 }
 
 func optimizationReport(decisions []OptimizationDecision) OptimizationReport {
-	return OptimizationReport{Remarks: append([]OptimizationDecision(nil), decisions...)}
+	remarks := append([]OptimizationDecision(nil), decisions...)
+	for i := range remarks {
+		// A function declared under a builtin's name is reported under the
+		// name the program gave it (compiler/builtin_shadow.go).
+		remarks[i].Function = ast.SourceSpelling(remarks[i].Function)
+		remarks[i].Message = ast.SourceSpelling(remarks[i].Message)
+		if len(remarks[i].Facts) != 0 {
+			facts := make([]string, len(remarks[i].Facts))
+			for j, fact := range remarks[i].Facts {
+				facts[j] = ast.SourceSpelling(fact)
+			}
+			remarks[i].Facts = facts
+		}
+	}
+	return OptimizationReport{Remarks: remarks}
 }
 
 func mergeOptimizationReports(reports ...OptimizationReport) OptimizationReport {

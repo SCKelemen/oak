@@ -9,7 +9,6 @@ package evaluator
 import (
 	"math"
 	"math/big"
-	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
@@ -47,29 +46,6 @@ func quietNaN(value float64) float64 {
 	return value
 }
 
-// nanResults counts the operations that have yielded a NaN, and the
-// min_num and max_num that have met one. Which NaN an operation yields is
-// the implementation's (docs/spec/20-types.md section 11.3.3), and this
-// interpreter's is one choice: a caller that takes an evaluation as the
-// language's — the prover's exhaustive rung — reads the count around the
-// evaluation and, where it moved, does not rest a verdict on the bits of
-// that NaN (prove/prove.go). Copies of a NaN are not counted: their
-// pattern is specified.
-var nanResults atomic.Uint64
-
-// NaNResults is the number of operations that have yielded a NaN so far,
-// across every evaluation in the process: it only grows, so an evaluation
-// during which it did not move met none.
-func NaNResults() uint64 { return nanResults.Load() }
-
-// operation is the result of an operation, counted when it is a NaN.
-func operation(result *object.Float) *object.Float {
-	if result.Value != result.Value {
-		nanResults.Add(1)
-	}
-	return result
-}
-
 // evalFloatLiteral rounds the literal to the width the checker recorded for
 // its position (f64 without a record), exactly as the backend does.
 func evalFloatLiteral(lit *ast.FloatLiteral, env *object.Environment) object.Object {
@@ -88,7 +64,7 @@ func evalFloatLiteral(lit *ast.FloatLiteral, env *object.Environment) object.Obj
 // floats. The result width is the wider operand (f32 widens to f64); f32
 // arithmetic rounds to float32 after each operation. Division by zero
 // yields the IEEE result; comparisons are false on NaN.
-func evalFloatInfixExpression(operator string, left, right *object.Float) object.Object {
+func evalFloatInfixExpression(operator string, left, right *object.Float, env *object.Environment) object.Object {
 	bits := left.Bits
 	if right.Bits > bits {
 		bits = right.Bits
@@ -98,24 +74,24 @@ func evalFloatInfixExpression(operator string, left, right *object.Float) object
 		fa, fb := float32(a), float32(b)
 		switch operator {
 		case "+":
-			return operation(floatOf(float64(fa+fb), 32))
+			return operation(floatOf(float64(fa+fb), 32), env)
 		case "-":
-			return operation(floatOf(float64(fa-fb), 32))
+			return operation(floatOf(float64(fa-fb), 32), env)
 		case "*":
-			return operation(floatOf(float64(fa*fb), 32))
+			return operation(floatOf(float64(fa*fb), 32), env)
 		case "/":
-			return operation(floatOf(float64(fa/fb), 32))
+			return operation(floatOf(float64(fa/fb), 32), env)
 		}
 	}
 	switch operator {
 	case "+":
-		return operation(floatOf(a+b, bits))
+		return operation(floatOf(a+b, bits), env)
 	case "-":
-		return operation(floatOf(a-b, bits))
+		return operation(floatOf(a-b, bits), env)
 	case "*":
-		return operation(floatOf(a*b, bits))
+		return operation(floatOf(a*b, bits), env)
 	case "/":
-		return operation(floatOf(a/b, bits))
+		return operation(floatOf(a/b, bits), env)
 	case "<":
 		return nativeBoolToBooleanObject(a < b)
 	case ">":
@@ -134,7 +110,21 @@ func evalFloatInfixExpression(operator string, left, right *object.Float) object
 
 // evalFloatConstructor evaluates f32(x) / f64(x) over a float value: the
 // one implicit move is widening; the checker has rejected everything else.
-func evalFloatConstructor(typeName string, arg object.Object) object.Object {
+func evalFloatConstructor(typeName string, arg object.Object, env *object.Environment) object.Object {
+	bits := typechecker.FloatBits(typeName)
+	if some, isSome := arg.(object.SomeNaN); isSome {
+		// An operation's NaN: the constructor at its own width is a copy
+		// of it, and the widening yields some NaN again. A storage format
+		// is read (nan_observation.go).
+		switch from := some.Carried(); {
+		case from.Format != "":
+			arg = some.Observe(env.NaNs())
+		case from.Bits == bits:
+			return arg
+		default:
+			return carry(operation(floatOf(quietNaN(from.Value), bits), env), some.Record())
+		}
+	}
 	value, isFloat := arg.(*object.Float)
 	if !isFloat {
 		return newError("primitive constructor %s requires a floating-point argument, got %s", typeName, arg.Type())
@@ -142,15 +132,44 @@ func evalFloatConstructor(typeName string, arg object.Object) object.Object {
 	// A storage format widens exactly: its Value already is the widened
 	// number (section 11.3.1). Widening is a conversion, so a signaling NaN
 	// arrives quiet; the constructor at the value's own width is a copy.
-	bits := typechecker.FloatBits(typeName)
 	if bits == value.Bits && value.Format == "" {
 		return &object.Float{Value: value.Value, Bits: bits}
 	}
-	return operation(floatOf(quietNaN(value.Value), bits))
+	return operation(floatOf(quietNaN(value.Value), bits), env)
 }
 
 // evalFloatConversion evaluates the float rows of {target}_{op}_{source}.
 func evalFloatConversion(name, target, op, source string, operand object.Object, env *object.Environment) object.Object {
+	some, isSome := operand.(object.SomeNaN)
+	if !isSome {
+		return floatConversion(name, target, op, source, operand, env)
+	}
+	// An operation's NaN: read as the conversion's row allows.
+	f, record, _ := floatOperand(operand, floatConversionUse(target, op, some.Carried()), env)
+	return carry(floatConversion(name, target, op, source, f, env), record)
+}
+
+// floatConversionUse names the row of nanUses for a conversion of from.
+func floatConversionUse(target, op string, from *object.Float) string {
+	storage := from.Format != "" || typechecker.IsStorageFloatName(target)
+	switch {
+	case op == "bits":
+		return useBits
+	case storage:
+		return useStorageConversion
+	case op == "saturating":
+		return useSaturatingInteger
+	case op == "round":
+		return useRoundFloat
+	case op == "trunc":
+		return useTruncInteger
+	case op == "checked":
+		return useCheckedInteger
+	}
+	return ""
+}
+
+func floatConversion(name, target, op, source string, operand object.Object, env *object.Environment) object.Object {
 	switch op {
 	case "round", "saturating":
 		if typechecker.IsStorageFloatName(target) {
@@ -159,7 +178,7 @@ func evalFloatConversion(name, target, op, source string, operand object.Object,
 			// as its exact widened value; the 8-bit saturating forms clamp
 			// finite overflow instead.
 			if v, isFloat := operand.(*object.Float); isFloat {
-				return operation(storageFloat(target, storageRound(target, float32(v.Value), op == "saturating")))
+				return operation(storageFloat(target, storageRound(target, float32(v.Value), op == "saturating")), env)
 			}
 			break
 		}
@@ -179,7 +198,7 @@ func evalFloatConversion(name, target, op, source string, operand object.Object,
 			return floatOf(float64(v.Value), bits)
 		case *object.Float:
 			// f32_round_f64 is a conversion: a NaN arrives quiet.
-			return operation(floatOf(quietNaN(v.Value), bits))
+			return operation(floatOf(quietNaN(v.Value), bits), env)
 		}
 	case "bits":
 		switch v := operand.(type) {
@@ -302,20 +321,33 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 		width = 32
 	}
 	values := make([]float64, 0, len(call.Arguments))
+	// record is set when an operand is an operation's NaN that the
+	// intrinsic reads without telling which (nan_observation.go): a NaN
+	// result is then some NaN of the same record.
+	var record *object.NaNs
 	for _, arg := range call.Arguments {
 		evaluated := Eval(arg, env)
 		if isAbrupt(evaluated) {
 			return evaluated, true
 		}
-		f, isFloat := evaluated.(*object.Float)
+		f, carried, isFloat := floatOperand(evaluated, name, env)
 		if !isFloat {
 			return newError("%s requires floating-point operands, got %s", name, evaluated.Type()), true
 		}
+		if carried != nil {
+			record = carried
+		}
 		values = append(values, f.Value)
 	}
+	result, known := floatIntrinsic(name, width, values, env)
+	return carry(result, record), known
+}
+
+// floatIntrinsic is the intrinsic over its operands' values.
+func floatIntrinsic(name string, width int, values []float64, env *object.Environment) (object.Object, bool) {
 	// copy is a sign-bit operation's result, and num an operation's.
 	copy := func(v float64) object.Object { return floatOf(v, width) }
-	num := func(v float64) object.Object { return operation(floatOf(v, width)) }
+	num := func(v float64) object.Object { return operation(floatOf(v, width), env) }
 	boolean := func(b bool) object.Object { return nativeBoolToBooleanObject(b) }
 	switch name {
 	case "fma":
@@ -357,7 +389,7 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 		// Beside a signaling NaN the result is the number or some NaN,
 		// the lane's choice: any NaN operand is counted.
 		if values[0] != values[0] || values[1] != values[1] {
-			nanResults.Add(1)
+			env.NaNs().Observe()
 		}
 		if name == "min_num" {
 			return copy(minNum(values[0], values[1])), true
