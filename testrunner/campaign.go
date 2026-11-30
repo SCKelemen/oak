@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // A campaign file lets one long exploration continue across invocations and
@@ -93,7 +95,11 @@ func saveCampaign(path string, state campaignState) error {
 		return err
 	}
 	temp := f.Name()
-	defer os.Remove(temp)
+	// The temporary file is scratch, and goes with the command however
+	// the command ends (internal/childproc). The state it is renamed to is
+	// not: it is what a later run continues from, and a command that a
+	// signal ends leaves the state it saved last.
+	defer childproc.Scratch(temp)()
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		f.Close()
 		return err

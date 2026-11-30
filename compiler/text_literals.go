@@ -74,7 +74,8 @@ func lowerTextLiterals(program *ast.Program) error {
 			array.LiteralStorage = true
 			globals = append(globals, array)
 		}
-		tree, err := New().WithSource("text_literal.oak", "view(&"+owner+")").Parse().Get()
+		// The view is an expression parsed on its own, not a file.
+		tree, err := New().WithSource("text_literal.oak", "view(&"+owner+")").WithTopLevelStatements().Parse().Get()
 		if err != nil {
 			return nil, err
 		}

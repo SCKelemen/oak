@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // A residentWorker is one harness process in serve mode (nativeServe): it
@@ -24,12 +26,16 @@ type residentWorker struct {
 
 // kill ends the worker and any fork it has running: the workers run in
 // their own process group so a timed-out case cannot outlive its worker.
+// One signal to the group is not enough for that where the kernel misses a
+// process that is being forked while it delivers the signal: a worker
+// forks once per case, and the case forked at that moment lived on with no
+// worker left to end it. childproc.Kill kills the group until nothing of
+// it is alive, and only then collects the worker.
 func (w *residentWorker) kill() {
 	w.once.Do(func() {
-		killProcessGroup(w.cmd)
+		_ = childproc.Kill(w.cmd)
 		_ = w.stdin.Close()
 		_ = w.stdout.Close()
-		_ = w.cmd.Wait()
 	})
 }
 
@@ -59,7 +65,10 @@ func (p *nativeProgram) acquireWorker() (*residentWorker, error) {
 		return nil, err
 	}
 	launch := p.processTrace.command("worker", p.packageDir, cmd)
-	if err := cmd.Start(); err != nil {
+	// A worker is a child of the command like the C compiler: it ends
+	// when the command does, however that comes about
+	// (docs/spec/115-tooling.md section 1, "Signals").
+	if err := childproc.Start(cmd); err != nil {
 		return nil, err
 	}
 	w := &residentWorker{cmd: cmd, stdin: stdin, stdout: stdout, launch: launch}

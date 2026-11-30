@@ -396,8 +396,9 @@ static_assert(align_of[Line]() == u32(64))
   WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). Legal at top level and
-  inside functions.
+  runtime condition is an error: use `assert`). Legal inside functions and
+  at the top level of a file, where it is the one call a file may hold
+  (`83-modules.md` §2).
 - **Oak decides the claim**, in the Check stage, after type checking and
   before any backend runs (`compiler/static_assert.go`). The claim is
   evaluated as the program would evaluate it: each operator wraps at its
@@ -670,7 +671,10 @@ Closed record types continue to use exact shape matching where exact identity is
 `==` and `!=` on values of a declared record type compare field by field
 in declaration order, each field by its type's own equality
 (`30-adts-patterns.md` §14 lists the admitted types). An anonymous record
-shape has no equality: declare the shape as a struct to compare it. The
+shape has no equality: declare the shape as a struct to compare it. An
+instantiation of a generic record has none either. The
 comparison is refused (`OAK-T0601`) when any field's type has none, rather
-than compared by identity or by bytes; padding never takes part.
+than compared by identity or by bytes; padding never takes part. A float
+field compares as a float does alone (IEEE), so a record that holds a NaN
+differs from every record, its own copy included.
 

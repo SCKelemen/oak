@@ -421,6 +421,76 @@ main: (): i32 = hot()
 	}
 }
 
+// Every entry of a value into a rowed type is reported at a place in the
+// source. The re-run of the review found the field assignment reported
+// without one ("error[OAK-E0105]: main: the value for field run of Step,
+// ..."): the statement is a node the position projection had no case for.
+// It is reported at the value, as a field of a record literal is.
+func TestEffectRowDiagnosticsNameAPlace(t *testing.T) {
+	const step = "Step: type = struct { run: (c.Int) -> c.Int effects { } }\n"
+	for _, tt := range []struct{ name, body, at string }{
+		{
+			name: "field assignment",
+			body: step + `hot: (): i32 forbids { Os.Syscall } = {
+  s: Step = Step { run: pure }
+  s.run = sys
+  r: (c.Int) -> c.Int effects { } = s.run
+  i32(r(c.Int(33)))
+}
+main: (): i32 = hot()
+`,
+			at: "6:11",
+		},
+		{
+			name: "field of a record literal",
+			body: step + `hot: (): i32 forbids { Os.Syscall } = {
+  s: Step = Step { run: sys }
+  r: (c.Int) -> c.Int effects { } = s.run
+  i32(r(c.Int(33)))
+}
+main: (): i32 = hot()
+`,
+			at: "5:25",
+		},
+		{
+			name: "assignment to a local",
+			body: `hot: (): i32 forbids { Os.Syscall } = {
+  r: (c.Int) -> c.Int effects { } = pure
+  r = sys
+  i32(r(c.Int(33)))
+}
+main: (): i32 = hot()
+`,
+			at: "5:3",
+		},
+		{
+			name: "declaration of a local",
+			body: `hot: (): i32 forbids { Os.Syscall } = {
+  r: (c.Int) -> c.Int effects { } = sys
+  i32(r(c.Int(33)))
+}
+main: (): i32 = hot()
+`,
+			at: "4:3",
+		},
+		{
+			name: "argument",
+			body: `apply: (f: (c.Int) -> c.Int effects { }, x: c.Int): c.Int = f(x)
+hot: (): i32 forbids { Os.Syscall } = i32(apply(sys, c.Int(33)))
+main: (): i32 = hot()
+`,
+			at: "4:49",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := checkError(t, "place", effectCalleePrelude+tt.body, CodeEffectRow)
+			if want := "error[" + CodeEffectRow + "]: " + tt.at + ": "; !strings.Contains(msg, want) {
+				t.Fatalf("want the diagnostic at %s (%q): %s", tt.at, want, msg)
+			}
+		})
+	}
+}
+
 // A function whose own parameter is rowed is known on the condition that
 // its argument fits the row, which is checked where it is called by name. A
 // call through a value of its type passes an argument nothing checks, so the

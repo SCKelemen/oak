@@ -138,9 +138,56 @@ func Reserved(identifier string) bool {
 	return strings.Contains(identifier, Separator)
 }
 
+// SpecializationPrefix begins the symbol of an instance of a generic
+// declaration whose customary symbol is taken. `Idx[Thread]` is `Idx_Thread`
+// unless a declaration or another instance holds that spelling; then it is
+// `__oak_spec__Idx__Thread__` (typechecker.Instantiation.ChooseName,
+// docs/spec/20-types.md section 11.2). Like a package-qualified name it is
+// one user code cannot spell (Reserved).
+const SpecializationPrefix = Separator + "oak_spec" + Separator
+
+// Specialization builds that symbol: the prefix, then the escaped name of
+// the generic declaration and each escaped argument, every one followed by
+// Separator. Escaped text never contains Separator, so every boundary is
+// kept, underscores inside a name included
+// (Oak.Monomorphization.encodeArgs_injective).
+func Specialization(declaration string, args []string) string {
+	var out strings.Builder
+	out.WriteString(SpecializationPrefix)
+	out.WriteString(Escape(declaration))
+	out.WriteString(Separator)
+	for _, arg := range args {
+		out.WriteString(Escape(arg))
+		out.WriteString(Separator)
+	}
+	return out.String()
+}
+
+// DemangleSpecialization recovers the generic declaration and the arguments
+// of a symbol Specialization built. It reports false for any other text.
+func DemangleSpecialization(symbol string) (declaration string, args []string, ok bool) {
+	rest, isSymbol := strings.CutPrefix(symbol, SpecializationPrefix)
+	if !isSymbol || !strings.HasSuffix(rest, Separator) {
+		return "", nil, false
+	}
+	components := strings.Split(strings.TrimSuffix(rest, Separator), Separator)
+	for i, component := range components {
+		text, valid := Unescape(component)
+		if !valid || text == "" {
+			return "", nil, false
+		}
+		components[i] = text
+	}
+	return components[0], components[1:], true
+}
+
 // DemangleText rewrites every canonical mangled name inside free text to its
-// `path.name` source spelling, so diagnostics rendered from the elaborated
-// program read as the programmer wrote them.
+// source spelling, so diagnostics rendered from the elaborated program read
+// as the programmer wrote them: a package-qualified name to `path.name`, and
+// the symbol of an instance (SpecializationPrefix) to the application the
+// source writes, `Idx[Thread]`. Neither is a name a message may print: a
+// program cannot spell it, and its reader did not write it
+// (docs/spec/15-diagnostics.md section 4).
 func DemangleText(text string) string {
 	var out strings.Builder
 	i := 0
@@ -155,7 +202,19 @@ func DemangleText(text string) string {
 			j++
 		}
 		word := text[i:j]
-		if path, name, ok := Demangle(word); ok {
+		if declaration, args, ok := DemangleSpecialization(word); ok {
+			// A component is itself a name of the elaborated program: a
+			// package-qualified declaration, or another instance.
+			out.WriteString(DemangleText(declaration))
+			out.WriteByte('[')
+			for k, arg := range args {
+				if k > 0 {
+					out.WriteString(", ")
+				}
+				out.WriteString(DemangleText(arg))
+			}
+			out.WriteByte(']')
+		} else if path, name, ok := Demangle(word); ok {
 			out.WriteString(path)
 			out.WriteByte('.')
 			out.WriteString(name)

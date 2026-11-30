@@ -1,0 +1,11 @@
+// A statement at the top level of a file is a syntax error: a file holds
+// imports and declarations, and nothing at its top level runs. The review
+// found `oak vet` accepting this call and `oak run` printing nothing,
+// because no backend emits a statement that stands outside every function.
+// finding: syntax-frontend F6
+// roadmap: L2
+// probe: syntax-frontend/t/j08_toplevel_call.oak
+// frontend: reject OAK-P1007
+import("host")
+host.host_write_all(host.host_stdout(), text_literal("top\n"))
+main: (): i32 = 0

@@ -42,10 +42,11 @@ func TestE2EMatchArmsSelectExactlyOne(t *testing.T) {
 	}
 }
 
-// TestMatchNestedPayloadPatternIsRefused checks that a pattern nested inside
+// TestMatchNestedPayloadPatternIsRefused checks that a binding nested inside
 // a payload, which the C backend does not lower, stops the build with an
 // error at the match instead of guarding on the outer tag alone (statement
-// position) or emitting a C placeholder (expression position).
+// position) or emitting a C placeholder (expression position). The refusal
+// is a coded diagnostic of the check (compiler/match_lowering_test.go).
 func TestMatchNestedPayloadPatternIsRefused(t *testing.T) {
 	types := "Res: type = Ok: i32 | Err: i32\nOpt[T]: type =\n  | Some: T\n  | None\n\n"
 	for name, body := range map[string]string{
@@ -55,7 +56,7 @@ func TestMatchNestedPayloadPatternIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			src := types + body + "\nmain: (): i32 = f(.Some(.Ok(42)))\n"
 			_, err := New().WithSource("nested.oak", src).EmitC().Get()
-			if err == nil || !strings.Contains(err.Error(), "nests a pattern inside a payload") {
+			if err == nil || !strings.Contains(err.Error(), CodeMatchShapeNotLowered) || !strings.Contains(err.Error(), "nests a pattern inside a payload") {
 				t.Fatalf("EmitC = %v, want the nested-payload refusal", err)
 			}
 		})
