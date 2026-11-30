@@ -1345,6 +1345,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   records it reads as; `scan_records_at` — each of its records is in
   place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
   is `Received` for every deltas message it accepts.
+  `Oak/Stdlib/CrdtCodecEncodeRefinement.lean` and
+  `Oak/Stdlib/CrdtCodecDecodeRefinement.lean` are the dot-store codec
+  against one byte model, `encDots`: `enc_word_eq`, `wordN_canon`,
+  `enc_put_word_spec`; `dots_put_spec` — `dots_put` writes exactly the
+  canonical bytes; `dots_size_spec`; `dots_encode_spec` — every outcome
+  of `dots_encode`; `dots_seen_spec`; `dots_scan_spec` — the scan is
+  total and what it accepts is the canonical encoding of a state
+  `dots_valid` accepts; `dots_scan_encoded`, `dots_scan_reject` — it
+  accepts every such encoding; `dots_fill_spec`; `dots_decode_spec` —
+  every outcome of `dots_decode`; `dots_encode_decode` and
+  `dots_decode_encode` — the two round trips through the extracted
+  functions. These depend on the three standard axioms only.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
   message (`sync_join`, `sync_send_state`, `sync_receive_state`),

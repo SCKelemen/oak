@@ -1933,16 +1933,63 @@ multi-byte path, the crdt extraction's copy of `varint_decode`, to the
 `varint` package's decoder at offset zero on the bytes from `o` on
 (`varint_decode_shift`) and reuses that module's theorems.
 
-Not proved: that the Oak loops compute the model's functions (the scan,
-fill, size and put loops are related to it by the tests above, not by a
-theorem; the integers they read and write are, above); anything about
-the 64-bit width in the model (the gap that would pass `2^64 - 1`); the round trip and canonicity
-of the LWW-Element-Set, the dot store and the sequence, which have no
-model here; that a decoded state satisfies `*_valid` (tested on every
-accepted decode, compiled and under the fuzz targets); that a decoder
-never traps (tested, and fuzzed; the success paths read `src` and write
-the destination through bounds-checked accesses, so a missed check would
-be a trap, not undefined behavior).
+The dot store is proved over the extraction, end to end
+(`spec/lean/Oak/Stdlib/CrdtCodecEncodeRefinement.lean`,
+`CrdtCodecDecodeRefinement.lean`), for every input whose lengths fit
+`u32`. The bytes are one definition, `encDots es vv cloud`: the header
+(`01 08` and the three counts), the vector and the cloud as little-endian
+words, then each entry as its key difference, its dot's actor and its
+dot's sequence number; `encDots_example` is the example above,
+kernel-checked. `enc_word_eq`, `wordN_canon` and `enc_put_word_spec` are
+the fixed-width words: `enc_word` reads the little-endian word at its
+position, the eight bytes there are the encoding of the word read, and
+`enc_put_word` writes those eight bytes and nothing else.
+`dots_put_spec`: **where the canonical bytes fit, `dots_put` writes
+exactly them from position 0, returns their length, and leaves every
+later byte as it was**; `dots_size_spec`: `dots_size` is that length.
+`dots_encode_spec` is every outcome of `dots_encode`: `Err(.Invalid)` for
+a state `dots_valid` refuses, `Err(.Full)` for a destination shorter than
+the canonical bytes, both with the destination returned as it was,
+otherwise the canonical bytes and their length. On the reading side the
+first two loops of `dots_scan` return what the first two loops of
+`dots_valid` return on the vector and the cloud the encoding holds
+(`scan_loop1_of`, `scan_loop2_of`), `dots_seen` decides the context on
+them (`dots_seen_spec`: the binary search over the encoded cloud), and
+the entry loop accepts exactly when every read succeeds, no key
+difference carries the key past `2^64 - 1`, every actor is one of the
+encoding's, every sequence number is within `1 … 2^48 - 1`, the entries
+increase strictly and every dot is in the encoded context (`scan_loop3`,
+`Scan3`). `dots_scan_spec`: **the scan returns for every input, and what
+it accepts is byte for byte the canonical encoding of the state it
+holds, which is a state `dots_valid` accepts** (`Accepted`).
+`dots_scan_encoded`: **it accepts every canonical encoding of a state
+`dots_valid` accepts**, so a refused input is not one
+(`dots_scan_reject`). `dots_fill_spec`: `dots_fill` stores that state at
+the front of each array and leaves the rest. `dots_decode_spec` is every
+outcome of `dots_decode`, the errors in the order of this section
+(`Invalid`, then `ShapeMismatch`, then `Full`), each returning the three
+arrays as they were. `dots_encode_decode`: **`decode(encode(s)) = s`
+through the two extracted functions**, for every state `dots_valid`
+accepts, a destination that holds its encoding and storage of the same
+replica count that holds the state. `dots_decode_encode`:
+**`encode(decode(b)) = b`** for every accepted `b`. No hypothesis beyond
+the `u32` lengths and the fuel was needed, and no accepted input that is
+not canonical or that decodes to an invalid state exists.
+
+Not proved: that the Oak loops of the other types compute the model's
+functions (their scan, fill, size and put loops are related to it by the
+tests above, not by a theorem; the integers they read and write are,
+above); anything about the 64-bit width in the hand model (the gap that
+would pass `2^64 - 1`); the round trip and canonicity of the
+LWW-Element-Set and the sequence, which have no model here; that a
+decoded state of a type other than the dot store satisfies `*_valid`
+(tested on every accepted decode, compiled and under the fuzz targets);
+that a decoder never traps (tested, and fuzzed; the success paths read
+`src` and write the destination through bounds-checked accesses, so a
+missed check would be a trap, not undefined behavior; the extraction
+models an out-of-range access as a default value, so the dot-store
+theorems place every position read inside `src` but are not a statement
+about traps).
 
 ## 15. Causal delta anti-entropy
 
