@@ -108,6 +108,10 @@ func (tc *TypeChecker) parseGenericTypeApplication(expr ast.Expression) (Type, b
 		if !admitted {
 			return nil, true
 		}
+		// The application may stand in a field of the instance it names.
+		if reference := tc.recordInstanceReference(template, args); reference != nil {
+			return reference, true
+		}
 		if instantiated := tc.instantiateApplication(template, args, restricted); instantiated != nil {
 			return instantiated, true
 		}
@@ -159,7 +163,13 @@ func (tc *TypeChecker) instantiateStoredType(spelling string, bindings map[strin
 	return tc.storedIndexType(spelling)
 }
 
-func substituteNamedADTParameters(typ Type, bindings map[string]Type) Type {
+// substituteNamedADTParameters replaces the parameters a declaration's
+// payload type names. It serves the arguments that are not all concrete
+// (a type variable of a constrained generic, no argument at all): the
+// payload of an instance is instantiated from the declaration's syntax
+// instead (instancePayload). An application whose arguments the
+// substitution closes is the instance it names.
+func (tc *TypeChecker) substituteNamedADTParameters(typ Type, bindings map[string]Type) Type {
 	if typ == nil {
 		return nil
 	}
@@ -172,18 +182,34 @@ func substituteNamedADTParameters(typ Type, bindings map[string]Type) Type {
 	case *ArrayType:
 		return &ArrayType{
 			Length: t.Length, IsSlice: t.IsSlice, IsSpan: t.IsSpan,
-			ElementType: substituteNamedADTParameters(t.ElementType, bindings),
+			ElementType: tc.substituteNamedADTParameters(t.ElementType, bindings),
 		}
 	case *GenericType:
 		arguments := make([]Type, len(t.TypeArgs))
 		for i, argument := range t.TypeArgs {
-			arguments[i] = substituteNamedADTParameters(argument, bindings)
+			arguments[i] = tc.substituteNamedADTParameters(argument, bindings)
 		}
+		// Recorded when the arguments are now concrete, so the instance is
+		// laid out; left alone while one still names a parameter.
+		tc.recordADTInstantiation(t.Name, arguments)
 		return &GenericType{Name: t.Name, TypeArgs: arguments}
 	case *RecordType:
+		// A record template applied to the parameters is that template at
+		// the substituted arguments (Pair[T, u8] at T := u16 is Pair[u16,
+		// u8]), never the declaration-time record with its fields
+		// replaced: that one keeps the name it had under the parameters.
+		if instance, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance && t.Name != "" {
+			arguments := make([]Type, len(instance.Args))
+			for i, argument := range instance.Args {
+				arguments[i] = tc.substituteNamedADTParameters(argument, bindings)
+			}
+			if closed := tc.instantiateRecordTemplate(tc.recordTemplates[instance.Template], arguments); closed != nil {
+				return closed
+			}
+		}
 		fields := make(map[string]Type, len(t.Fields))
 		for name, field := range t.Fields {
-			fields[name] = substituteNamedADTParameters(field, bindings)
+			fields[name] = tc.substituteNamedADTParameters(field, bindings)
 		}
 		result := *t
 		result.Fields = fields
@@ -191,11 +217,11 @@ func substituteNamedADTParameters(typ Type, bindings map[string]Type) Type {
 	case *FunctionType:
 		parameters := make([]Type, len(t.Parameters))
 		for i, parameter := range t.Parameters {
-			parameters[i] = substituteNamedADTParameters(parameter, bindings)
+			parameters[i] = tc.substituteNamedADTParameters(parameter, bindings)
 		}
 		return &FunctionType{
 			Parameters: parameters,
-			ReturnType: substituteNamedADTParameters(t.ReturnType, bindings),
+			ReturnType: tc.substituteNamedADTParameters(t.ReturnType, bindings),
 			Variadic:   t.Variadic,
 		}
 	default:
@@ -207,9 +233,18 @@ func (tc *TypeChecker) instantiatedVariantPayload(adtName string, variant *objec
 	if variant == nil || variant.Payload == "" {
 		return nil
 	}
+	// An instance of a generic sum has the payloads its declaration's
+	// syntax gives under its arguments (typechecker/sum_instances.go).
+	if payload, concrete := tc.instancePayload(adtName, variant, bindings); concrete {
+		return payload
+	}
 	if variants := tc.adtPayloadTypes[adtName]; variants != nil {
 		if checked := variants[variant.Name]; checked != nil {
-			return substituteNamedADTParameters(checked, bindings)
+			// The sum's own parameters stay in scope: an application the
+			// bindings leave open is still no instance.
+			return tc.withTemplateParameters(sumParameters(tc.sums.templates[adtName]), func() Type {
+				return tc.substituteNamedADTParameters(checked, bindings)
+			})
 		}
 	}
 	return tc.instantiateStoredType(variant.Payload, bindings)

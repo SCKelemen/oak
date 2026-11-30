@@ -341,10 +341,17 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 	if !cached {
 		tc.registerSpecialization(symbol, inst)
 	}
+	// An application that mentions a parameter of the declaration being
+	// resolved (Box[T] in Wrap: Box[T]) has a name and is no instance:
+	// nothing is emitted for it (typechecker/sum_instances.go).
+	if tc.mentionsTemplateParameter(args...) {
+		return symbol, true
+	}
 	if tc.adtInstantiations == nil {
 		tc.adtInstantiations = make(map[string]bool)
 	}
 	tc.adtInstantiations[symbol] = true
+	tc.instantiateSumPayloads(inst, symbol, args)
 	return symbol, true
 }
 
@@ -600,6 +607,10 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 	if !admitted {
 		return nil, true
 	}
+	// The application may stand in a field of the instance it names.
+	if reference := tc.recordInstanceReference(template, args); reference != nil {
+		return reference, true
+	}
 	if instantiated := tc.instantiateApplication(template, args, restricted); instantiated != nil {
 		return instantiated, true
 	}
@@ -611,6 +622,35 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 	}
 	tc.addError(expr, "cannot instantiate %s with these arguments", name)
 	return nil, true
+}
+
+// recordInstanceReference is what a record template applied to args means
+// inside the instance it names: a field of that instance applies the
+// template again, as in Node[T]: type = struct { next: Idx[Node[T]], val: T
+// } or in kids: []Tree[T]. The field holds a reference to the instance by
+// name, which is what a plain record's reference to itself is (Node: type =
+// struct { kids: []Node }), and the instantiation ends there instead of
+// starting again. A template whose fields name a larger instance of it
+// each time has no instance to end at; it is reported, and the reference
+// ends that as well (docs/spec/20-types.md section 11.2). A record that
+// stores the reference by value has infinite size, which is reported for
+// its declaration (checkRecursiveValueTypes). Any other application is
+// nil here: it is the instance.
+func (tc *TypeChecker) recordInstanceReference(template *ast.ADTType, args []Type) Type {
+	if len(tc.recordsInstantiating) == 0 || template == nil || len(template.TypeParams) != len(args) {
+		return nil
+	}
+	symbol, ok := tc.recordADTInstantiation(template.Name.Value, args)
+	if !ok {
+		return nil
+	}
+	if _, built := tc.recordInstantiationCache[symbol]; built {
+		return nil
+	}
+	if tc.recordsInstantiating[symbol] || tc.hasNoLastInstance(template, "fields") {
+		return &ADTType{Name: symbol}
+	}
+	return nil
 }
 
 // instantiateRecordTemplate builds the nominal record type for one
@@ -633,6 +673,11 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 	if cached, hit := tc.recordInstantiationCache[mangled]; hit {
 		return cached
 	}
+	// A field of this instance names it and it is not built yet: type
+	// syntax holds a reference by name instead (recordInstanceReference).
+	if tc.recordsInstantiating[mangled] {
+		return nil
+	}
 
 	bindings := make(map[string]ast.Expression, len(args))
 	for i, param := range template.TypeParams {
@@ -645,6 +690,30 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		}
 		bindings[param.Name.Value] = spelling
 	}
+
+	// The fields are resolved with the instance marked as being built, so
+	// a field that names it ends there (recordInstanceReference). The
+	// arguments are known from here on: a reference by name mentions what
+	// they mention.
+	if !tc.enterInstance(template, "fields") {
+		return nil
+	}
+	defer tc.leaveInstance(template)
+	if tc.recordsInstantiating == nil {
+		tc.recordsInstantiating = make(map[string]bool)
+	}
+	if tc.recordInstantiationArgs == nil {
+		tc.recordInstantiationArgs = make(map[string]RecordInstantiation)
+	}
+	tc.recordsInstantiating[mangled] = true
+	tc.recordInstantiationArgs[mangled] = RecordInstantiation{Template: template.Name.Value, Args: append([]Type(nil), args...)}
+	built := false
+	defer func() {
+		delete(tc.recordsInstantiating, mangled)
+		if !built {
+			delete(tc.recordInstantiationArgs, mangled)
+		}
+	}()
 
 	fields := make(map[string]Type, len(recordLit.FieldOrder))
 	order := make([]string, 0, len(recordLit.FieldOrder))
@@ -671,6 +740,7 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		tc.recordInstantiationCache = make(map[string]*RecordType)
 	}
 	tc.recordInstantiationCache[mangled] = instantiated
+	built = true
 	// The instantiation's layout facts are the template's: the declared
 	// struct(align: N) and per-field align carry to every instantiation
 	// (docs/spec/40-records.md section 6a), which borrowAlignment reads.
@@ -678,10 +748,6 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		tc.recordDecls = map[string]*ast.RecordLiteral{}
 	}
 	tc.recordDecls[mangled] = recordLit
-	if tc.recordInstantiationArgs == nil {
-		tc.recordInstantiationArgs = make(map[string]RecordInstantiation)
-	}
-	tc.recordInstantiationArgs[mangled] = RecordInstantiation{Template: template.Name.Value, Args: append([]Type(nil), args...)}
 	// An instantiation of a region record carries the template's regions:
 	// its region parameters were erased before the state (or any other)
 	// argument was applied, so Node_Realized borrows exactly as Node[R, S]

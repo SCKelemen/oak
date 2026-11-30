@@ -41,6 +41,19 @@ fixed-width `u32` tag holding the declaration index, then the payload union,
 with its layout asserted at C compile time — is specified in `92-ffi.md`
 §2.6, which is what lets a `pub` function hand a union to C directly.
 
+A payload may apply another generic type to the template's own parameters,
+at any depth: `Envelope[T]: type = Wrap: Box[Pair[T, u8]] | Empty`. Such an
+application is not an instantiation, and the declaration records none.
+Each instantiation of the template substitutes its arguments into the
+payload expression, by the substitution that instantiates a generic
+record's fields (`20-types.md` §11.2): `Envelope[u16]` holds a
+`Box[Pair[u16, u8]]`. Every instantiation those payloads name is recorded
+with it, whether or not the program constructs or matches the variant,
+because a union is laid out with all its payloads. A sum whose payload
+names a larger instantiation of itself behind a view
+(`Grow[T]: type = More: []Grow[Box[T]] | Done`) has no last instantiation
+and is rejected.
+
 The interpreter — the evaluator behind the exhaustive rung of `oak prove`
 (`125-verification.md` §3) and behind the REPL — does not monomorphize. It
 holds each sum type's declaration and builds a value of an instantiation as
@@ -92,9 +105,12 @@ Storage declared without an initializer holds a sum type's **first variant**
 with a zero payload — tag zero, what the backend's zero-initialized storage
 reads and what the interpreter constructs — so a `[1]NameMonitor` or a
 `[N]NameState` array starts in the declaration's first state before the
-program writes it (`compiler/e2e_protocol_monitor_test.go`). That zero
-payload must be a value of the payload's type: a first variant whose
-payload holds a refinement zero does not satisfy needs an explicit
+program writes it (`compiler/e2e_protocol_monitor_test.go`). The payload
+is the one the type has: for an instantiation, the declared payload under
+the instantiation's arguments, so an `Envelope[u16]` of §1a starts as
+`Wrap(Put(Pair { a: 0, b: 0 }))`, in the interpreter as in the backends.
+That zero payload must be a value of the payload's type: a first variant
+whose payload holds a refinement zero does not satisfy needs an explicit
 constructor (`OAK-T0602`, `20-types.md` §12), as does a sum with a function
 value in any payload (`OAK-T0801`).
 

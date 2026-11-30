@@ -1491,6 +1491,7 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 		}
 
 		if variant.Payload != nil {
+			variantDef.PayloadType = variant.Payload
 			if ident, ok := variant.Payload.(*ast.Identifier); ok {
 				variantDef.Payload = ident.Value
 			}

@@ -346,25 +346,45 @@ func (cg *CodeGenerator) emitRecordUnions(record *ast.RecordLiteral, unions []ty
 		if _, placed := cg.recordLayouts[name]; placed {
 			continue
 		}
-		for _, unit := range unions {
-			if unit.name != name || emitted[unit.name] {
-				continue
-			}
-			adt := unit.declared
-			if adt == nil {
-				specialized, ok := cg.specializeADT(cg.adtTypes[unit.instantiation.ADT], *unit.instantiation)
-				if !ok {
-					continue
-				}
-				adt = specialized
-			}
-			if _, ok := cg.unionPayloadRepresentations(adt); !ok {
-				continue
-			}
-			cg.emitTypeUnit(unit, tc)
-			emitted[unit.name] = true
+		if cg.emitUnionForRecord(name, unions, emitted, map[string]bool{}, tc) {
 			progressed = true
 		}
+	}
+	return progressed
+}
+
+// emitUnionForRecord emits the union named name once its payloads are
+// placeable, after the unions those payloads name: a record field of type
+// Envelope[u8] needs Envelope_u8, whose payload is a Box_u8 (review:
+// adt-patterns-records F5, the same order for a union reached through a
+// record). It reports whether it emitted anything.
+func (cg *CodeGenerator) emitUnionForRecord(name string, unions []typeEmissionUnit, emitted, visiting map[string]bool, tc *typechecker.TypeChecker) bool {
+	progressed := false
+	for _, unit := range unions {
+		if unit.name != name || emitted[unit.name] || visiting[unit.name] {
+			continue
+		}
+		visiting[unit.name] = true
+		for _, dependency := range cg.unionPayloadNames(unit) {
+			if cg.emitUnionForRecord(dependency, unions, emitted, visiting, tc) {
+				progressed = true
+			}
+		}
+		delete(visiting, unit.name)
+		adt := unit.declared
+		if adt == nil {
+			specialized, ok := cg.specializeADT(cg.adtTypes[unit.instantiation.ADT], *unit.instantiation)
+			if !ok {
+				continue
+			}
+			adt = specialized
+		}
+		if _, ok := cg.unionPayloadRepresentations(adt); !ok {
+			continue
+		}
+		cg.emitTypeUnit(unit, tc)
+		emitted[unit.name] = true
+		progressed = true
 	}
 	return progressed
 }
