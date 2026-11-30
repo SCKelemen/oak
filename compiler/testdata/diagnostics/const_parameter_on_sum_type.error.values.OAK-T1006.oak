@@ -1,0 +1,15 @@
+// Whether a sum type takes const parameters is not settled
+// (docs/spec/20-types.md section 11.0). The interpreter builds `Slot.Empty`
+// as a value of the declaration; no compiled lane has an instance to emit,
+// so a compilation that generates code refuses the declaration
+// (docs/spec/90-backend.md section 5b).
+Slot[N: u32]: type =
+  | Full: [N]u8
+  | Empty
+
+main: (): i32 {
+  s := Slot.Empty
+  s ?
+    | .Full(b) => 1
+    | .Empty => 0
+}

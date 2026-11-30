@@ -201,7 +201,7 @@ main: (): i32 {
 	// Instantiations are distinct types; arguments are checked against the
 	// parameter's kind; a type parameter is not a const parameter.
 	for _, bad := range []struct{ name, src, want string }{
-		{"mixed", "IrqId[N: u32]: type = u16 where value < N\nf: (i: IrqId[4]): u16 = i\nmain: (): i32 { x: IrqId[8] = IrqId[8](u16(1))\n i32(f(x)) }", "IrqId_4"},
+		{"mixed", "IrqId[N: u32]: type = u16 where value < N\nf: (i: IrqId[4]): u16 = i\nmain: (): i32 { x: IrqId[8] = IrqId[8](u16(1))\n i32(f(x)) }", "IrqId[4]"},
 		{"range", "IrqId[N: u8]: type = u16 where value < N\nmain: (): i32 { x: IrqId[300] = IrqId[300](u16(1))\n i32(x) }", "literal 300 does not fit in type u8"},
 		{"arity", "Rng[Lo: u32, Hi: u32]: type = u16 where value >= Lo && value < Hi\nmain: (): i32 { x: Rng[1] = Rng[1](u16(0))\n i32(x) }", "takes 2 constant argument(s), got 1"},
 		{"kind", "Boxed[T]: type = u16 where value < u16(4)\nmain: (): i32 = 0", "integer constants (N: u32), not types"},

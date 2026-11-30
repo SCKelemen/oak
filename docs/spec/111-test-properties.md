@@ -93,8 +93,8 @@ telling apart in the signature takes two ids (`law_partition`, `law_decides`,
 `laws.TRACE` (1279350611, the bytes `LAWS`): payload `a` is the law's code and
 payload `b` the clause that failed in its low byte, with the two case indices
 of a case-analysis failure in bits 8..31 and 32..55. The whole-domain forms
-add an event `laws.TRACE_INPUT` whose payload `a` is the index of the
-offending element. A consistency verdict records `consistency.TRACE`
+and equal-range row failures first record `laws.TRACE_INPUT` with the
+offending element's index in payload `a`. A consistency verdict records `consistency.TRACE`
 (1129270867, `CONS`): the result and reason in `a`, the two witness
 operations in `b`. `examples/testing/laws/oak-trace.json` and
 `examples/testing/consistency/oak-trace.json` are the trace schemas
@@ -148,6 +148,7 @@ reassociation; these functions are the executable check of such a claim.
 | `law_partial_order(a, b, c, le, eq, id)` | reflexive, antisymmetric up to `eq`, transitive |
 | `law_total_order(a, b, c, le, eq, id)` | total (connex), antisymmetric, transitive |
 | `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
+| `law_equal_range_by(items, key, bounds, compare, id)` | ordered, in-bounds endpoints and the expected ordering before, within and after the half-open range |
 | `law_connex(a, b, rel, id)` | `rel(a, b)` or `rel(b, a)` |
 
 For `law_total_order_views[T]`, both callbacks receive two complete
@@ -157,6 +158,15 @@ uses three prefixes of one word array. `FuzzStringOrder` in
 `examples/text/string_order_test.oak` tests views into an arbitrary byte
 tape. Failures report the same total-order law and clause IDs as the
 value form.
+
+`law_equal_range_by[T, K]` checks a proposed `sort.SortRange` for one lookup
+key. Reversed endpoints or an end past `len(items)` fail with `CLAUSE_RANGE`
+before any comparison. Otherwise it calls `compare(items[i], key)` once per
+visited row, expecting `.Less` before `start`, `.Equal` from `start` up to
+`end`, and `.Greater` thereafter. This also checks the insertion position
+when the range is empty. The first mismatch records its view-relative index
+and the corresponding `CLAUSE_BEFORE`, `CLAUSE_WITHIN` or `CLAUSE_AFTER`.
+The check takes O(n) time and O(1) auxiliary space.
 
 ### 3.3 Semilattices and lattices
 
@@ -700,7 +710,7 @@ of `simulation.linearizable`).
   backward, a counter join that keeps one side, sequence deltas delivered
   without retry — and each must fail one of its stated invariants.
 - *Laws, known-bad, and mutation of a system under test*
-  (`TestLawsCatchMutations`, 27 mutants): each changes one line — subtraction
+  (`TestLawsCatchMutations`, 33 mutants): each changes one line — subtraction
   for addition, xor for union, a view comparator that omits pairs, equates
   distinct prefixes or cycles on three lengths, a last-writer-wins merge
   without a total tiebreak, a gap and an overlap at a boundary, an unreachable class, a
@@ -710,7 +720,15 @@ of `simulation.linearizable`).
   be rejected with the stated invariant id and a trace naming the law and
   clause; the enumerated forms must name the offending element (byte 10);
   command histories must shrink to one command (`credit 1`, `transfer 1`);
-  every failure must replay.
+  every failure must replay. Six of the mutants exercise equal ranges with
+  reversed or out-of-view endpoints, omitted matches, an extra row or a
+  disjoint match. They check the exact clause and, for row failures, the
+  first offending index in an offset view.
+
+Lean proves the extracted equal-range checker's verdict for every sequence
+of comparator outcomes that fits an Oak view. `check_orders_spec` identifies
+the first mismatch, and `valid_iff` characterizes success by the endpoints
+and the ordering of every row for the supplied key.
 
 **Argued, not tested or proved.** That `law_state_convergent` is sufficient
 for convergence (Shapiro et al. 2011); that the chain condition is

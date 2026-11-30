@@ -1,0 +1,18 @@
+// No lane makes an instance of a sum type with a const parameter, so an
+// application that gives the parameter an argument is not a type: it is an
+// error where it is written, for every command (docs/spec/20-types.md
+// section 11.0). The resolver read `Slot[8]` as the array `[8]Slot`:
+// `oak vet` accepted the binding and the C compiler reported the unknown
+// type `oak_Slot`.
+// finding: type-system F5
+// roadmap: A9, A13
+// probe: fixes/probes/batch5/a2b-sum-const-param-decl.oak
+// frontend: reject OAK-T1006
+Slot[N: u32]: type =
+  | Full: [N]u8
+  | Empty
+
+main: (): i32 {
+  s: Slot[8]
+  0
+}

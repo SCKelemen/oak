@@ -1,0 +1,11 @@
+// No lane makes an instance of a sum type with a const parameter, so the
+// application is not a type for any command (docs/spec/20-types.md section
+// 11.0). It was read as the array `[8]Slot`.
+Slot[N: u32]: type =
+  | Full: [N]u8
+  | Empty
+
+main: (): i32 {
+  s: Slot[8]
+  0
+}

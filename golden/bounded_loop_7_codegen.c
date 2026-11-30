@@ -473,7 +473,33 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-/* static globals: constant-initialized, zero otherwise */
-static i32 total = 0;
-static i32 i = 0;
+/* forward declarations; OAK_PRIVATE marks a function nothing outside this
+   file names, and OAK_INLINE a private leaf helper the C compiler must
+   inline at every optimization level */
+#ifndef OAK_INLINE
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_INLINE extern inline __attribute__((always_inline))
+#else
+#define OAK_INLINE static inline __attribute__((always_inline))
+#endif
+#endif
+i32 oak_main( void );
 
+// @source: unknown.oak:1:0-9:1
+// @package: main
+// @kind: function
+// @identifier: main
+// @signature: fn main() -> i32
+i32 oak_main(  ) {
+    i32 total   = 0  ;
+    i32 i   = 0  ;
+    while ( i < 10   ) {
+      total     = oak_add_i32( total, i )    ;
+      i     = oak_add_i32( i, 1 )    ;
+    }
+    return total  ;
+}
+
+int main(void) {
+  return (int)oak_main();
+}

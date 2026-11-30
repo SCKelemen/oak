@@ -17,6 +17,7 @@ const testingLawsProgram = `package main
 import(std)
 import(testing)
 import("testing/laws")
+import("sort")
 byteops := import("bytes")
 import("testing/simulation")
 import("testing/consistency")
@@ -30,6 +31,8 @@ Pair: type = struct { hi: u32, lo: u32 }
 pair_eq: (a: Pair, b: Pair): Bool = a.hi == b.hi && a.lo == b.lo
 pair_join: (a: Pair, b: Pair): Pair = Pair { hi: a.hi < b.hi ? b.hi | a.hi, lo: a.lo < b.lo ? b.lo | a.lo }
 pair_le: (a: Pair, b: Pair): Bool = a.hi <= b.hi && a.lo <= b.lo
+pair_key_order: (row: Pair, key: u32): Ordering =
+  row.hi < key ? .Less | (row.hi == key ? .Equal | .Greater)
 
 band: (k: u32, x: u8): Bool {
   k == u32(0) ? { x < u8(10) } | { x >= u8(10) }
@@ -76,6 +79,10 @@ main: (): i32 {
   }
   keys: []u8 = view(&bytes)
   laws.law_total_order_views(keys[0:7], keys[0:8], keys, byte_view_le, byteops.equal, u32(13))
+  rows: [3]Pair = [a, b, b]
+  window: []Pair = view(&rows)[1:3]
+  bounds: sort.SortRange = sort.sort_equal_range_by(window, u32(4), pair_key_order)
+  laws.law_equal_range_by(window, u32(4), bounds, pair_key_order, u32(14))
   commands: [3]TestCommand = [command, TestCommand { kind: u32(0), target: u32(2), value: u32(8) }, TestCommand { kind: u32(0), target: u32(9), value: u32(0) }]
   replicas: [2]Pair
   replicas[0] = a

@@ -33,7 +33,8 @@ version vector and the derived index.
 * `Indexed nodes index`, what the mutators keep: `IndexReads`; every node
   is named by exactly one order slot; the count of each block of 256
   slots is the number of its visible slots. The two depth columns, which
-  only the inserts read, are not stated yet.
+  only the inserts read, are stated in `CrdtSeqInsertRefinement.lean`
+  (`Depths`).
 
 **Proved, for every input** with span lengths below `2 ^ 32`:
 
@@ -97,13 +98,15 @@ version vector and the derived index.
   That `seq_merge` keeps `SeqValid` needs the hypothesis that records of
   one id agree in everything but the deleted bit.
 
-**Not proved:** that `seq_index` establishes `IndexReads` or `Indexed`;
-that the `once` clause of `Indexed` follows from the others on a valid
-state; `seq_insert`, `seq_apply_insert` and `seq_place` (so the two
-depth columns are not in `Indexed`, and insert positions are not related
-to `doc`); `seq_merge` beyond
-`seq_merge_failure_frame` (`CrdtLaws.lean`); any property of the order
-itself (the strong list specification, non-interleaving).
+**Not proved here:** any property of the order itself (the strong list
+specification, non-interleaving). `seq_merge` is
+`CrdtSeqMergeRefinement.lean`. The inserts are in
+`CrdtSeqTreeRefinement.lean`, `CrdtSeqPlaceRefinement.lean`,
+`CrdtSeqInsertRefinement.lean`, `CrdtSeqApplyRefinement.lean` and
+`CrdtSeqLocalRefinement.lean`. That `seq_index` establishes `IndexReads`
+and `Indexed` is `CrdtSeqIndexRefinement.lean`; that the `once` clause of
+`Indexed` follows from the others on a valid state is
+`CrdtSeqShapeRefinement.lean`.
 -/
 
 set_option autoImplicit false
@@ -553,8 +556,8 @@ def slotAt (w : UInt32) : Nat := (w &&& SEQ_SLOT).toNat
 nodes and records their count; order slot `q` names the `q`-th node of the
 document order, with the deleted bit of that node; the nodes are a tree
 under the root (the order holds each of them); and word 1 is the visible
-length. `seq_index` is meant to establish this and the mutators to keep it;
-neither is proved here. -/
+length. `seq_index` establishes it (`seq_index_spec`,
+`CrdtSeqIndexRefinement.lean`) and the mutators keep it. -/
 structure IndexReads (nodes : Array SeqNode) (index : Array UInt32) : Prop where
   head : 2 ≤ index.size
   fits : nodes.size ≤ cap index
@@ -1172,7 +1175,8 @@ theorem liveUpTo_doc (nodes : Array SeqNode) (index : Array UInt32) (h : IndexRe
 /-- **The invariant of the index that the mutators keep**: `IndexReads`;
 every node is named by exactly one order slot; and the count of block `b`
 of 256 slots is the number of its visible slots. (The two depth columns,
-which only the inserts read, are not stated.) -/
+which only the inserts read, are `Depths` in
+`CrdtSeqInsertRefinement.lean`.) -/
 structure Indexed (nodes : Array SeqNode) (index : Array UInt32) : Prop extends
     IndexReads nodes index where
   once : ∀ a, a < nodes.size → ∃ q, q < nodes.size ∧ slotAt (slotWord index q) = a ∧
@@ -2317,8 +2321,9 @@ theorem Indexed.locatable {nodes : Array SeqNode} {index : Array UInt32} (h : In
 live prefix with an index that satisfies `Indexed`, for a position below
 the length of the document, it returns the id of a held node, the live
 nodes afterwards are the old ones with that node marked deleted, they are
-valid, the index satisfies `Indexed` for them, and the document is the old
-one with the element at `position` erased. -/
+valid, the index satisfies `Indexed` for them, the document is the old
+one with the element at `position` erased, and the index is the old one
+with one slot buried. -/
 theorem seq_delete_spec (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32)
     (vv : Array UInt64) (position : UInt32) (hn : nodes.size < 2 ^ 32) (hi : index.size < 2 ^ 32)
     (hc : count.toNat ≤ nodes.size) (hcap : nodes.size ≤ cap index)
@@ -2329,7 +2334,8 @@ theorem seq_delete_spec (nodes : Array SeqNode) (count : UInt32) (index : Array 
       nodes'.size = nodes.size ∧ index'.size = index.size ∧ Holds (live nodes count) id ∧
       live nodes' count = (live nodes count).map (markId id) ∧
       SeqValid (live nodes' count) vv ∧ Indexed (live nodes' count) index' ∧
-      doc (live nodes' count) = (doc (live nodes count)).eraseIdx position.toNat := by
+      doc (live nodes' count) = (doc (live nodes count)).eraseIdx position.toNat ∧
+      ∃ q, q < count.toNat ∧ index' = buried index q := by
   have hL := live_size nodes count hc
   have hs := hv.sorted
   have hidL : ∀ p, p < count.toNat → idAt (live nodes count) p = idAt nodes p := by
@@ -2369,7 +2375,8 @@ theorem seq_delete_spec (nodes : Array SeqNode) (count : UInt32) (index : Array 
     rw [getD_set, if_pos ⟨rfl, by omega⟩]; rfl
   refine ⟨idAt nodes a, nodes.setIfInBounds a (mark (nodes.getD a default)), buried index q.toNat,
     ?_, Array.size_setIfInBounds .., buried_size .., ⟨a, by rw [hL]; exact ha, hidL a ha⟩, hlive',
-    by rw [hlive']; exact valid_markId _ vv hv _, by rw [hlive']; exact hind, ?_⟩
+    by rw [hlive']; exact valid_markId _ vv hv _, by rw [hlive']; exact hind, ?_,
+    ⟨q.toNat, hq, rfl⟩⟩
   · show some (Result_u64_Error.Ok
         ((nodes.setIfInBounds a (mark (nodes.getD a default))).getD a default).id_, _, _) = _
     rw [hid]
@@ -2410,7 +2417,7 @@ theorem seq_delete_delta (nodes nodes₂ : Array SeqNode) (count : UInt32) (inde
     ∃ id n x n' x', seq_delete nodes count index position fuel = some (.Ok id, n, x) ∧
       seq_apply_delete nodes₂ count index₂ id fuel = some (.Ok true, n', x') ∧
       live n count = live n' count ∧ Indexed (live n count) x ∧ Indexed (live n' count) x' := by
-  obtain ⟨id, n, x, h1, _, _, hheld, hl1, _, hx1, hd1⟩ :=
+  obtain ⟨id, n, x, h1, _, _, hheld, hl1, _, hx1, hd1, _⟩ :=
     seq_delete_spec nodes count index vv position hn hi hc hcap hv hx hp fuel hf
   obtain ⟨r, n', x', h2, _, _, hl2, hx2', _, hres⟩ :=
     seq_apply_delete_spec nodes₂ count index₂ id hn₂ hi₂ hc₂ hcap₂ (by rw [← hsame]; exact hv.sorted)

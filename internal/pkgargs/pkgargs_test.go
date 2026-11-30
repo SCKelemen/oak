@@ -1,11 +1,14 @@
 package pkgargs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/compiler"
 )
 
 // module writes a module with a root package and two packages below it,
@@ -82,5 +85,54 @@ func TestPatterned(t *testing.T) {
 	}
 	if _, err := Patterned([]string{"./no_such_directory/..."}); err == nil {
 		t.Error("Patterned accepted a pattern under a directory that does not exist")
+	}
+}
+
+// A diagnostic of a single file names the file as the command was given
+// it (docs/spec/15-diagnostics.md section 2), whichever way the file is
+// compiled: alone, when its only imports are the bootstrap library's, or
+// as a one-file package, when it imports a package by path. The one-file
+// package named its file by the last element of the path, so `oak vet
+// dir/unused.oak` said `unused.oak:1:1` where the file alone said
+// `dir/late.oak:3:1`.
+func TestSingleFileIsNamedAsGiven(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"dir/unused.oak": "import(\"host\")\n\nmain: (): i32 = 0\n",
+		"dir/late.oak":   "f: (): i32 = 1\n\nimport(std)\n\nmain: (): i32 = f()\n",
+		"dir/typed.oak":  "import(\"host\")\n\nmain: (): i32 {\n  host.host_write_all(host.host_stdout(), text_literal(\"x\\n\"))\n  missing\n}\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(root)
+	for _, c := range []struct {
+		target, code string
+		line, column int
+	}{
+		{filepath.Join("dir", "unused.oak"), compiler.CodeImportAlias, 1, 1},
+		{filepath.Join("dir", "late.oak"), compiler.CodeImportPlacement, 3, 1},
+		{filepath.Join("dir", "typed.oak"), "OAK-T1001", 5, 3},
+		{filepath.Join(root, "dir", "unused.oak"), compiler.CodeImportAlias, 1, 1},
+		{filepath.Join(root, "dir", "late.oak"), compiler.CodeImportPlacement, 3, 1},
+	} {
+		comp, err := Compilation(c.target)
+		if err != nil {
+			t.Fatalf("%s: %v", c.target, err)
+		}
+		var rejected *compiler.DiagnosticError
+		if err := comp.Check().Err(); !errors.As(err, &rejected) || len(rejected.Diagnostics) == 0 {
+			t.Errorf("%s: want a rejection with diagnostics, got %v", c.target, err)
+			continue
+		}
+		d := rejected.Diagnostics[0]
+		if d.Code != c.code || d.File != c.target || int(d.Range.Start.Line)+1 != c.line || int(d.Range.Start.Character)+1 != c.column {
+			t.Errorf("%s: %s at %s:%d:%d, want %s at %s:%d:%d", c.target, d.Code, d.File, d.Range.Start.Line+1, d.Range.Start.Character+1, c.code, c.target, c.line, c.column)
+		}
 	}
 }

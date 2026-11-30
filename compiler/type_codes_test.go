@@ -22,6 +22,7 @@ func TestCoreTypeCodes(t *testing.T) {
 		{"OAK-T1003", "main: (): i32 {\n  x: i32 = 1\n  x: i32 = 2\n  x\n}\n", 3, 3, "variable x already declared"},
 		{"OAK-T1004", "Opt[T]: type = Some: T | None\nmain: (): i32 {\n  o: Opt[u32, u32]\n  0\n}\n", 3, 6, "Opt takes 1 type argument (Opt[T]), got 2"},
 		{"OAK-T1004", "Opt[T]: type = Some: T | None\nf: (o: Opt): i32 = 0\nmain: (): i32 = 0\n", 2, 8, "Opt takes 1 type argument (Opt[T]), got none"},
+		{"OAK-T1004", "f: (v: View[u8, u32]): i32 = 0\nmain: (): i32 = 0\n", 1, 8, "View[u8, u32]: u32 is a type; the second argument of View[T, R] is a region"},
 		{"OAK-T1101", "main: (): i32 {\n  x: i32 = \"s\"\n  0\n}\n", 2, 3, "variable x: expected type i32, got string"},
 		{"OAK-T1101", "f: (a: i32): i32 = a\nmain: (): i32 = f(true)\n", 2, 19, "argument 1: expected i32, got Bool"},
 		{"OAK-T1102", "main: (): i32 {\n  n: i32 = 1\n  while n {\n  }\n  0\n}\n", 3, 9, "while condition must be bool"},

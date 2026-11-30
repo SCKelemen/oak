@@ -1,7 +1,7 @@
 package codegen
 
 // Records and sums named before they are defined
-// (docs/spec/90-backend.md section 6b).
+// (docs/spec/90-backend.md section 6c).
 //
 // C needs the members of a struct only where a value of it is stored or
 // read. A view, a span and a Buffer hold a pointer to their element, and a
