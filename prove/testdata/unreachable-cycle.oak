@@ -1,0 +1,10 @@
+Cycle: protocol = {
+  data { n: u8 }
+  init { n: u8(0) }
+  initial Run
+  advance: Run -> Run when data.n == u8(0) then { data.n = u8(2) }
+  advance: Run -> Run when data.n == u8(2) then { data.n = u8(0) }
+  advance: Run -> Run when data.n == u8(1) then { data.n = u8(3) }
+}
+bounded: theorem (s: CycleState, d: CycleData) { d.n <= u8(2) }
+main: (): i32 = 0

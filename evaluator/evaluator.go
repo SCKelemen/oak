@@ -872,7 +872,7 @@ func evalUnsignedInfix(operator string, l, r *object.Integer, width string) obje
 		// left operand's width before testing would hide oversized counts.
 		count := uint64(r.Value)
 		if count >= uint64(bits) {
-			return newError("shift count out of range: %s", r.Inspect())
+			return newError("shift count out of range: %d", count)
 		}
 		if operator == "<<" {
 			return &object.Integer{Value: int64((a << count) & widthMask(bits))}

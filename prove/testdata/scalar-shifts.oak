@@ -1,0 +1,21 @@
+guarded_shift: theorem (k: u8) {
+  k >= u8(8) || ((u8(1) << k) >> k) == u8(1)
+}
+
+boundary_shift: theorem (k: u8) {
+  k > u8(8) || ((u8(1) << k) >> k) == u8(1)
+}
+
+guarded_assert: theorem (k: u8) {
+  k < u8(8) ? {
+    assert(k < u8(8))
+    ((u8(1) << k) >> k) == u8(1)
+  } | true
+}
+
+boundary_assert: theorem (k: u8) {
+  assert(k != u8(8))
+  true
+}
+
+main: (): i32 = 0
