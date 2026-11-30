@@ -83,19 +83,28 @@ func childRole(kind string) int {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		time.Sleep(childLife)
 		return 2
-	case "forker":
+	case "forker", "stubbornforker":
 		// A process that is always forking, which is what a test worker is
 		// while it runs a campaign: it reports "forking <pid>", then starts
 		// one process after another, each of which would stay for a minute
 		// and is killed and collected at once.
+		if kind == "stubbornforker" {
+			// Only a kill ends this one. A process the kernel kills dies
+			// at the end of the system call it is in, with its fork done.
+			// The Go runtime catches SIGTERM and ends the process itself,
+			// and in 56 rounds of the test below no child of a forker
+			// that SIGTERM ended was missed; one that is killed is.
+			signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		}
 		sleep, err := exec.LookPath("sleep")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		// An address space in many pieces makes each fork long, as a
-		// sanitizer's makes a worker's, so that a signal is likely to
-		// find one in flight.
+		// An address space in many pieces, each written to between two
+		// forks, makes every fork long, as a sanitizer's makes a worker's:
+		// a signal is then likely to find one in flight.
+		var written [][]byte
 		for i := 0; i < 1024; i++ {
 			protection := syscall.PROT_READ
 			if i%2 == 0 {
@@ -106,11 +115,14 @@ func childRole(kind string) int {
 				break
 			}
 			if i%2 == 0 {
-				region[0] = 1
+				written = append(written, region)
 			}
 		}
 		fmt.Printf("forking %d\n", os.Getpid())
 		for started := time.Now(); time.Since(started) < childLife; {
+			for _, region := range written {
+				region[0]++
+			}
 			child := exec.Command(sleep, "60")
 			if err := child.Start(); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -132,7 +144,9 @@ func childRole(kind string) int {
 // directory, makes a marker file that only a deferred function of its own
 // removes, starts children as the scenario says, and waits for them.
 // Nothing but a signal or Exit ends it early, so reaching the end is
-// reported as "returned".
+// reported as "returned". A scenario that waits for neither a child nor
+// the test goes on for childLife and no longer, like a child: the test may
+// be gone.
 func commandRole(scenario string) int {
 	switch scenario {
 	case "hurry":
@@ -196,25 +210,25 @@ func commandRole(scenario string) int {
 	case "busy":
 		// A command in its own code: it makes no call to be unwound from.
 		fmt.Println("busy")
-		for {
+		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
 		}
 	case "checkpoint":
 		// A command in its own code that passes a checkpoint between its
 		// steps: it is unwound there.
 		fmt.Println("busy")
-		for {
+		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
 			Checkpoint()
 		}
 	case "unwaited":
 		// As `oak test` keeps a worker: started, and not waited for while
 		// the command goes on with its own work.
-		if err := Start(self("child:forker")); err != nil {
+		if err := Start(self("child:stubbornforker")); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		for {
+		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
 			Checkpoint()
 		}
@@ -962,8 +976,10 @@ func (r *running) number(word string) int {
 
 // A signal to a command ends a child that it started and did not wait
 // for, as `oak test` keeps its workers, with everything in the child's
-// group, though the child was forking when the signal came. The command
-// is in its own code then, and is unwound at its next checkpoint.
+// group, though the child was forking when it was ended. The child here
+// ignores the signal, so it is the kill at the end of the grace period
+// that finds it forking. The command is in its own code meanwhile, and is
+// unwound at its next checkpoint.
 func TestSignalEndsAnUnwaitedGroupThatForks(t *testing.T) {
 	const rounds = 8
 	left := 0

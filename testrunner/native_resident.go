@@ -33,9 +33,9 @@ type residentWorker struct {
 // it is alive, and only then collects the worker.
 func (w *residentWorker) kill() {
 	w.once.Do(func() {
+		_ = childproc.Kill(w.cmd)
 		_ = w.stdin.Close()
 		_ = w.stdout.Close()
-		_ = childproc.Kill(w.cmd)
 	})
 }
 
