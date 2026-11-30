@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
 
@@ -124,7 +125,13 @@ TestSettleOdd: (): () {
 	semantic := func(args []string) []string {
 		var flags []string
 		for _, arg := range args {
-			if strings.HasPrefix(arg, "-std=") || strings.HasPrefix(arg, "-f") && arg != "-framework" {
+			switch arg {
+			case "-framework", "-ffunction-sections", "-fdata-sections":
+				// A linker input, and the sections a build's dead strip
+				// works on outside Darwin: no code-generation option.
+				continue
+			}
+			if strings.HasPrefix(arg, "-std=") || strings.HasPrefix(arg, "-f") {
 				flags = append(flags, arg)
 			}
 		}
@@ -138,6 +145,10 @@ TestSettleOdd: (): () {
 	if len(want) < 2 || !strings.HasPrefix(want[0], "-std=") {
 		t.Fatalf("the dialect must name a standard first: %v", want)
 	}
+	// On a host whose compilers probe the stack on request, both drivers
+	// ask, before the dialect (docs/spec/90-backend.md section 2c): a test
+	// runs the frames the built program has.
+	want = append(toolchain.StackProbeFlags(target.Host()), want...)
 	for i, build := range builds {
 		if got := semantic(build); !slices.Equal(got, want) || !slices.Contains(build, "-O"+levels[i]) {
 			t.Errorf("oak build --opt %s compiled with %v, want the dialect %v at -O%s", levels[i], build, want, levels[i])
