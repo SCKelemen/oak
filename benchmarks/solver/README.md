@@ -952,14 +952,19 @@ Retired instructions come from eight additional balanced pairs. The sources
 span specification revisions `69d33c94` to `7a42c5a5`. Rebuilding with the
 merged compiler reproduced every byte of all six timed executables. Each verdict
 and its BDD node and LRAT step counts matched the independent Go cross-check.
+A fresh 16-pair mixed-build replay measured 13.66% less CPU for completeness
+and 12.42% less for soundness.
 The direct ARM64 verifier classified both BDD workers as trusted. Its loop
 budget limits the interner proof and its cancellation foreign call limits the
 apply proof.
 
 In a separate 36-pair mixed-build run, offset and subtraction proofs used
 0.61% and 1.65% less CPU. The short alignment proof used 1.55% more CPU
-(a median paired increase of 0.095 ms). [Build identities, hardware counters
-and individual runs](bdd-integrated-arm64-2026-11-30.json).
+(a median paired increase of 0.095 ms). For 64 separately named copies of that
+law in one source file, CPU fell 0.91% across 24 pairs and retired instructions
+fell 0.96%, with fewer instructions in every pair. The paired CPU interval
+included zero. Go and Oak independently checked all 64 LRAT certificates.
+[Build identities, hardware counters and individual runs](bdd-integrated-arm64-2026-11-30.json).
 
 Repeat the paired subtype timings with the two solver executables and an Oak
 compiler for the independent cross-check.

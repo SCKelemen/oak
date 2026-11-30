@@ -1371,5 +1371,462 @@
         }
       }
     }
+  },
+  "alignment_batch": {
+    "os": "darwin/arm64, Apple M5 Max, shared host",
+    "binaries": {
+      "release-base-mixed": "ddf14de22c85f311cf49274a3c093bbc1999b9042d514fdfee6c060b9df7cec7",
+      "release-all-mixed": "1371c808175e15ad0c9b2703875cc86c95a9d91d3ef41dbf48d4ea71dd3a8d41"
+    },
+    "workload": "64 separately named copies of the alignment law in one complete source file. Each directly measured solver process emits every named row. The same build also runs the original one-law source in separate processes.",
+    "validation": {
+      "solver": "final-oak prove --solver self --cross go",
+      "independent_go": "final-oak prove --solver go",
+      "go_decided_rows": 64,
+      "go_bdd_nodes_each": 2098,
+      "cross_checked_public_lrat_steps_each": 2921,
+      "oracle_sha256": "b90bdfe0ec9b86e09f7f70da580fabae8bf17dd2b5b7475ee44d3b0f4226a8f7",
+      "go_prove_sha256": "7aec4a117585768b7e9b0db4b18ac6bb16cc1ca3d264eec90c896cfebafe768e",
+      "batch_source_sha256": "b2aee77a9f53c19992e0b261db9cdd09f0ce5fc34222abe29f402ddd7558b77b",
+      "batch_stdout_sha256": "f6f1a973e6278d9763b0423cd9f3131e308b9a5b8cb69bb7561676251c833a74",
+      "independent_certificate_run": "final-oak prove --solver sat --cross go",
+      "independent_certificate_run_sha256": "2fe1308bd11b677c0f77c85fe9b06399e22b967e111e74c422cd034c93c27f22",
+      "go_and_oak_checked_certificate_rows": 64,
+      "go_and_oak_lrat_steps_each": 2921,
+      "go_clause_engine_agrees_on_exact_ordered_formula_each": true
+    },
+    "measurement": "24 measured pairs per source after one warm-up per source and binary. Independently balanced 12 baseline-first and 12 candidate-first pairs per source; source order shuffled in each round with recorded seed. Child user+system CPU from wait4; monotonic wall before posix_spawn through termination; exact child instructions and cycles from Darwin proc_pid_rusage(RUSAGE_INFO_V4) before reaping, no wrapper CPU or counters. Every run verified byte-for-byte against the public cross-checked verdict and all LRAT step counts. Paired difference and paired ratio are medians over matched runs.",
+    "seed": 638329,
+    "one": {
+      "cpu_us": {
+        "base": 4496.5,
+        "all": 4488.0,
+        "paired_delta": 10.5,
+        "paired_delta_per_law": 10.5,
+        "paired_percent": 0.2327,
+        "improved_pairs": 11,
+        "paired_delta_interval": [-223, 65]
+      },
+      "elapsed_us": {
+        "base": 8520.5,
+        "all": 8265.0,
+        "paired_delta": -161.0,
+        "paired_delta_per_law": -161.0,
+        "paired_percent": -2.0829,
+        "improved_pairs": 14,
+        "paired_delta_interval": [-665, 545]
+      },
+      "instructions": {
+        "base": 59616241.0,
+        "all": 59212761.5,
+        "paired_delta": -413754.0,
+        "paired_delta_per_law": -413754.0,
+        "paired_percent": -0.6938,
+        "improved_pairs": 24,
+        "paired_delta_interval": [-437048, -393377]
+      },
+      "cycles": {
+        "base": 19485801.5,
+        "all": 19235146.5,
+        "paired_delta": -278161.5,
+        "paired_delta_per_law": -278161.5,
+        "paired_percent": -1.4912,
+        "improved_pairs": 14,
+        "paired_delta_interval": [-1051084, 280732]
+      }
+    },
+    "batch64": {
+      "cpu_us": {
+        "base": 131202.5,
+        "all": 130972.5,
+        "paired_delta": -1184.0,
+        "paired_delta_per_law": -18.5,
+        "paired_percent": -0.9066,
+        "improved_pairs": 16,
+        "paired_delta_interval": [-2582, 33]
+      },
+      "elapsed_us": {
+        "base": 136404.5,
+        "all": 135780.5,
+        "paired_delta": -1407.5,
+        "paired_delta_per_law": -21.992188,
+        "paired_percent": -0.9987,
+        "improved_pairs": 16,
+        "paired_delta_interval": [-2872, 1321]
+      },
+      "instructions": {
+        "base": 2654049562.0,
+        "all": 2628463642.5,
+        "paired_delta": -25534493.5,
+        "paired_delta_per_law": -398976.460938,
+        "paired_percent": -0.9621,
+        "improved_pairs": 24,
+        "paired_delta_interval": [-25773055, -25240773]
+      },
+      "cycles": {
+        "base": 559451676.0,
+        "all": 559989923.5,
+        "paired_delta": -5443193.5,
+        "paired_delta_per_law": -85049.898438,
+        "paired_percent": -0.956,
+        "improved_pairs": 15,
+        "paired_delta_interval": [-9877999, 1615939]
+      }
+    },
+    "previous_single_unwrapped_36": {
+      "cpu_us": {
+        "base": 7023.5,
+        "all": 6792.0,
+        "paired_delta": 95.0,
+        "paired_delta_per_law": 95.0,
+        "paired_percent": 1.5453,
+        "improved_pairs": 16
+      },
+      "elapsed_us": {
+        "base": 14634.5,
+        "all": 15028.5,
+        "paired_delta": 1224.0,
+        "paired_delta_per_law": 1224.0,
+        "paired_percent": 8.1716,
+        "improved_pairs": 11
+      }
+    },
+    "previous_single_darwin_time_16": {
+      "cpu_us": {
+        "base": 10239.0,
+        "all": 10692.0,
+        "paired_delta": 141.0,
+        "paired_delta_per_law": 141.0,
+        "paired_percent": 1.4691,
+        "improved_pairs": 8
+      },
+      "elapsed_us": {
+        "base": 21456.0,
+        "all": 22539.0,
+        "paired_delta": 876.5,
+        "paired_delta_per_law": 876.5,
+        "paired_percent": 3.6998,
+        "improved_pairs": 6
+      },
+      "instructions": {
+        "base": 61468418.5,
+        "all": 60800802.5,
+        "paired_delta": -613721.5,
+        "paired_delta_per_law": -613721.5,
+        "paired_percent": -0.9987,
+        "improved_pairs": 13
+      },
+      "cycles": {
+        "base": 22035338.0,
+        "all": 21926536.5,
+        "paired_delta": 425563.5,
+        "paired_delta_per_law": 425563.5,
+        "paired_percent": 2.0935,
+        "improved_pairs": 7
+      }
+    },
+    "sample_layout": "first side 0=base 1=all, then two arrays for base and all respectively of CPU us, elapsed us, instructions retired, cycles elapsed",
+    "uncertainty": "Distribution-free two-sided 97.734% intervals for each median paired change using order statistics 7 and 18 of 24.",
+    "samples": {
+      "one": [
+        [
+          1,
+          [4713, 8693, 59637754, 20324383],
+          [4916, 8574, 59260954, 21309444]
+        ],
+        [
+          0,
+          [4150, 6995, 59656805, 16463935],
+          [4690, 7723, 59182536, 20207263]
+        ],
+        [
+          0,
+          [4194, 8605, 59593567, 17839796],
+          [4740, 8259, 58992089, 20545276]
+        ],
+        [
+          0,
+          [4035, 7258, 59734734, 17100991],
+          [4475, 7055, 59161858, 19460556]
+        ],
+        [
+          1,
+          [4698, 7597, 59667912, 20380605],
+          [4218, 6781, 59375749, 18065981]
+        ],
+        [
+          1,
+          [4657, 9118, 59666553, 20235457],
+          [4674, 9272, 59251228, 20464922]
+        ],
+        [
+          0,
+          [4708, 8621, 59680971, 19936813],
+          [4316, 7764, 59267332, 17852664]
+        ],
+        [
+          1,
+          [4580, 10455, 59698982, 19894320],
+          [4594, 8493, 59285712, 19535824]
+        ],
+        [
+          1,
+          [4695, 8516, 59437860, 20545370],
+          [4727, 9053, 59035821, 19582574]
+        ],
+        [
+          0,
+          [4688, 8372, 59581255, 20522641],
+          [4978, 9527, 59334881, 21606377]
+        ],
+        [
+          0,
+          [4906, 9237, 59532202, 20656039],
+          [4623, 8030, 59241160, 20235366]
+        ],
+        [
+          0,
+          [4415, 8525, 59621494, 19340825],
+          [4358, 9070, 59191273, 18875623]
+        ],
+        [
+          1,
+          [4031, 7898, 59593085, 16759731],
+          [3859, 7610, 59179216, 16561904]
+        ],
+        [
+          0,
+          [4821, 9160, 59661514, 20185365],
+          [4563, 9098, 59305209, 19134281]
+        ],
+        [
+          1,
+          [4449, 11106, 59626953, 19409948],
+          [4037, 12130, 59223744, 17177715]
+        ],
+        [
+          0,
+          [4325, 7527, 59585185, 18924677],
+          [4390, 8981, 59015334, 19205409]
+        ],
+        [
+          0,
+          [4720, 7973, 59609424, 20335291],
+          [4497, 9131, 59177283, 19264884]
+        ],
+        [
+          0,
+          [4453, 7830, 59705339, 19152313],
+          [3893, 7195, 59237664, 16492249]
+        ],
+        [
+          1,
+          [4380, 8596, 59461455, 19056805],
+          [4387, 7931, 59052878, 19199845]
+        ],
+        [
+          1,
+          [4540, 7852, 59581541, 19561655],
+          [4558, 9575, 59357613, 19520239]
+        ],
+        [
+          1,
+          [4186, 11000, 59463374, 17117859],
+          [4213, 7188, 59048071, 17294294]
+        ],
+        [
+          1,
+          [4595, 10315, 59610988, 19799847],
+          [4479, 7784, 59068911, 16905733]
+        ],
+        [
+          0,
+          [4424, 7559, 59656843, 19249208],
+          [4286, 7061, 59219795, 18600439]
+        ],
+        [
+          1,
+          [3982, 8020, 59599105, 16799879],
+          [4611, 8271, 59205728, 19543936]
+        ]
+      ],
+      "batch": [
+        [
+          1,
+          [132835, 136649, 2653952072, 568618864],
+          [132868, 136785, 2628145406, 569824366]
+        ],
+        [
+          1,
+          [135433, 139451, 2654498989, 575653386],
+          [132465, 136878, 2628302945, 566797387]
+        ],
+        [
+          1,
+          [138794, 150158, 2654769762, 595129077],
+          [133656, 137766, 2628478704, 571346016]
+        ],
+        [
+          0,
+          [141194, 155647, 2654982164, 600629304],
+          [131307, 153362, 2630090251, 561039305]
+        ],
+        [
+          1,
+          [132307, 143381, 2654255748, 564705943],
+          [129725, 135281, 2628452195, 554827944]
+        ],
+        [
+          1,
+          [131892, 136160, 2654021880, 565779891],
+          [130408, 135593, 2628475090, 558940542]
+        ],
+        [
+          0,
+          [128262, 133160, 2653655313, 547941971],
+          [138067, 147046, 2628795503, 586984758]
+        ],
+        [
+          0,
+          [129778, 133507, 2654087535, 553121436],
+          [124961, 129639, 2628314480, 534501745]
+        ],
+        [
+          0,
+          [129568, 133559, 2653850909, 553746927],
+          [128175, 132085, 2628610136, 547261196]
+        ],
+        [
+          0,
+          [130952, 135775, 2653829713, 558354598],
+          [129811, 134127, 2628389238, 555031833]
+        ],
+        [
+          1,
+          [129577, 133256, 2653901623, 552996452],
+          [129343, 133189, 2628173002, 554612391]
+        ],
+        [
+          0,
+          [130014, 133415, 2653718355, 555068578],
+          [129562, 136340, 2628152923, 555786809]
+        ],
+        [
+          0,
+          [129486, 134308, 2653933768, 554812006],
+          [126916, 130983, 2628411571, 543359378]
+        ],
+        [
+          0,
+          [130353, 134264, 2654084831, 558503446],
+          [128909, 132923, 2628237737, 551678137]
+        ],
+        [
+          0,
+          [128320, 133227, 2654166497, 550437598],
+          [130095, 134548, 2628929455, 558293218]
+        ],
+        [
+          0,
+          [134051, 139000, 2653943224, 575147052],
+          [130872, 134863, 2628234991, 561101107]
+        ],
+        [
+          0,
+          [130274, 137979, 2654077244, 557906461],
+          [129047, 133103, 2628362110, 552467462]
+        ],
+        [
+          0,
+          [128441, 132046, 2653791786, 550201838],
+          [131073, 135402, 2628502543, 561324453]
+        ],
+        [
+          1,
+          [129465, 133140, 2653955888, 553547092],
+          [132256, 135968, 2628729615, 566358792]
+        ],
+        [
+          1,
+          [137852, 145793, 2656828448, 588147608],
+          [134242, 142921, 2630717474, 573234702]
+        ],
+        [
+          1,
+          [132920, 153432, 2656242436, 562283874],
+          [142717, 153090, 2633551380, 608942931]
+        ],
+        [
+          1,
+          [137668, 165027, 2654912013, 565982641],
+          [137669, 163379, 2630580605, 569003396]
+        ],
+        [
+          1,
+          [131453, 136876, 2653752346, 560399906],
+          [134373, 141436, 2628383748, 555488998]
+        ],
+        [
+          1,
+          [135345, 142790, 2654420561, 581359880],
+          [135178, 144127, 2628954610, 575912492]
+        ]
+      ]
+    }
+  },
+  "mixed_replay_final_compiler": {
+    "seed": 518233,
+    "binary_sha256": ["ddf14de22c85f311cf49274a3c093bbc1999b9042d514fdfee6c060b9df7cec7", "1371c808175e15ad0c9b2703875cc86c95a9d91d3ef41dbf48d4ea71dd3a8d41"],
+    "columns": ["candidate_first", "baseline_cpu_us", "baseline_wall_us", "candidate_cpu_us", "candidate_wall_us"],
+    "laws": {
+      "is_subtype_complete": {
+        "source_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+        "verdict": ["decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak", "oak prove: 1 decided"],
+        "samples": [
+          [1, 848372, 861221, 742790, 759502],
+          [1, 855820, 869058, 722290, 738629],
+          [1, 852446, 865818, 729398, 737339],
+          [0, 848830, 867600, 731185, 744847],
+          [0, 876569, 888721, 746848, 761732],
+          [0, 848161, 860599, 742879, 760849],
+          [0, 847071, 858121, 760407, 786441],
+          [1, 839666, 845890, 732300, 747583],
+          [1, 855409, 871641, 734736, 747432],
+          [0, 952409, 1000611, 814836, 839995],
+          [1, 899619, 912188, 778580, 791205],
+          [0, 924495, 938943, 805082, 815009],
+          [0, 919164, 937665, 835593, 851146],
+          [1, 919435, 944420, 784511, 805030],
+          [1, 917307, 935572, 787671, 798277],
+          [0, 930995, 950834, 856020, 897554]
+        ],
+        "median_paired_cpu_percent": -13.66,
+        "median_paired_wall_percent": -13.71
+      },
+      "is_subtype_sound": {
+        "source_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+        "verdict": ["decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak", "oak prove: 1 decided"],
+        "samples": [
+          [1, 411341, 419432, 355235, 370749],
+          [1, 418519, 431360, 355747, 363900],
+          [0, 408016, 419090, 363471, 375534],
+          [1, 413313, 423980, 366618, 377762],
+          [0, 418934, 432884, 363269, 370788],
+          [0, 414749, 422595, 356369, 363125],
+          [0, 409520, 418730, 359332, 372360],
+          [1, 409584, 419033, 359354, 372537],
+          [0, 421996, 429527, 365129, 378478],
+          [1, 434294, 444656, 365247, 375519],
+          [1, 439061, 455752, 390663, 404657],
+          [0, 469876, 478130, 389659, 401267],
+          [1, 443748, 454143, 396343, 406608],
+          [0, 444463, 451062, 392588, 398588],
+          [0, 445463, 452697, 407087, 419068],
+          [1, 443452, 453984, 387661, 403456]
+        ],
+        "median_paired_cpu_percent": -12.42,
+        "median_paired_wall_percent": -11.41
+      }
+    }
   }
 }
