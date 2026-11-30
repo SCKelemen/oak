@@ -1,0 +1,6 @@
+Box[T]: type = struct { v: T }
+Ring[T, N: u32]: type = struct { head: u32, buffer: [N]T }
+
+Queues: type = struct { ready: Ring[Box[u8], 4], empty: Ring[Box[u8], 0] }
+
+main: (): i32 = 0

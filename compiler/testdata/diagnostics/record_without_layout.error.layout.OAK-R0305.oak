@@ -1,5 +1,0 @@
-Sample: type = struct { count: u8, readings: [0]u32 }
-
-Log: type = struct { last: Sample, total: u32 }
-
-main: (): i32 = 0
