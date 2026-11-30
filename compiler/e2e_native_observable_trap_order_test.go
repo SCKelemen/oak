@@ -128,7 +128,12 @@ func checkDarwinIndexObjects(t *testing.T, source, harness string) {
 	for _, body := range []string{"generated.c", "native.o"} {
 		t.Run(body, func(t *testing.T) {
 			exe := filepath.Join(dir, body+".check")
-			cmd := exec.Command("clang", "-std=c99", "-O1", "-Wno-parentheses-equality", "caller.c", body, "-o", exe)
+			// The harness calls the program's private functions by symbol
+			// (oak_checked_div, oak_checked_index), which the emitted C
+			// keeps internal unless it is compiled with OAK_ALL_SYMBOLS
+			// (docs/spec/90-backend.md section 9a). The native object
+			// carries assembly and keeps every function external.
+			cmd := exec.Command("clang", "-std=c99", "-O1", "-Wno-parentheses-equality", keepPrivateSymbols, "caller.c", body, "-o", exe)
 			cmd.Dir = dir
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("linking: %v\n%s", err, out)
