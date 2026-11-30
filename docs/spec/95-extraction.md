@@ -713,6 +713,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   budget of one on the reversed sixteen; its universal laws are the two
   entries below (the extraction drops an out-of-range store, so permutation
   itself depends on the in-bounds proof of every swap).
+- [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
+  proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
+  The upper 24 bits identify a key and the low byte carries its payload.
+  For every input of length `n < 2^32`, fuel `n + 1` suffices to return
+  the exact first original record from each adjacent run in order. The
+  returned length fits the input and the backing array keeps its size.
+  `sort_u32_dedup_distinct` proves that scalar compaction returns the full
+  original array and length when neighboring values differ.
 - `Oak/Stdlib/PdqsortLaws.lean`: `sort_span_perm`, `sort_span_budget_perm`
   and `sort_u32_span_perm` — the pattern-defeating quicksort returns a
   permutation of its input for every array below `2^32` elements, every

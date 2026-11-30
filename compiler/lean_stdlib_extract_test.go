@@ -282,6 +282,8 @@ sort_u32_lower_bound_by: (items: []u32, key: u16): u32 = sort_lower_bound_by(ite
 sort_u32_upper_bound_by: (items: []u32, key: u16): u32 = sort_upper_bound_by(items, key, sort_compare_key)
 sort_u32_equal_range_by: (items: []u32, key: u16): SortRange = sort_equal_range_by(items, key, sort_compare_key)
 sort_u32_search_by: (items: []u32, key: u16): Option[u32] = sort_search_by(items, key, sort_compare_key)
+sort_same_group: (left: u32, right: u32): Bool = (left >> u32(8)) == (right >> u32(8))
+sort_u32_dedup_by_group: (items: [*]u32): u32 = sort_dedup_by(items, sort_same_group)
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 `},
