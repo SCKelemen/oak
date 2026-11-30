@@ -6607,6 +6607,17 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			return lo.elementUnderIndex(base, e.Index, lo.rootIsParam(e.Left))
 		}
 		if k < 0 || k >= base.typ.length {
+			// A constant index past the end traps wherever the read is
+			// reached (125-verification.md section 3). A theorem's lowering
+			// records the trap as an obligation, which refutes the theorem
+			// where the read is reached, and the read takes the first
+			// element, whose value no execution that reaches it uses;
+			// elsewhere the lowering declines (prove/solver/lower.oak,
+			// indexed_block, spells the same rule).
+			if read && lo.trapsTracked && base.typ.length > 0 {
+				lo.addTrap(constTerm(1, 1))
+				return base.elems[0], "", true
+			}
 			return nil, fmt.Sprintf("the index %d past [%d]", k, base.typ.length), false
 		}
 		return base.elems[k], "", true
