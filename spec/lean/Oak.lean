@@ -192,6 +192,8 @@ import Oak.Stdlib.CrdtSyncAckRefinement
 import Oak.Stdlib.CrdtSyncWireRefinement
 import Oak.Stdlib.CrdtSyncSendRefinement
 import Oak.Stdlib.CrdtSyncApplyRefinement
+import Oak.Stdlib.CrdtSyncDeltasRefinement
+import Oak.Stdlib.CrdtSyncCanonRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement

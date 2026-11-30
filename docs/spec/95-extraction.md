@@ -1313,11 +1313,33 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `dots_apply_delta`) and returns the position after the record;
   `sync_apply_join` — that state is the model's join with the record's
   delta. The last two inherit the `bv_decide` axioms of the dot-store
-  lemmas they reuse.
+  lemmas they reuse. `Oak/Stdlib/CrdtSyncDeltasRefinement.lean`:
+  `sync_fits_iff` — on sorted entries `sync_fits` answers `true`
+  exactly when the record fits; `sync_skip_eq`, `receive_fwd1`,
+  `receive_fwd2` — the skip and apply loops of `sync_receive_deltas`,
+  forward; `Run`, `Run.stopped`, `Run.join` — the records applied in
+  order until one does not fit, and the join they denote;
+  `sync_receive_deltas_msg`, `sync_send_receive_deltas` — for a deltas
+  message that is the encoding of records (what `sync_send` wrote), at
+  a valid state without a cloud and a log with the invariant,
+  `sync_receive` returns and the outcome is `Received`: `Full` with
+  nothing changed when the first record from `seen` on does not fit,
+  otherwise a receipt whose `seen` advanced by the records applied,
+  whose state is a `Run` of the records from `seen` on and whose log
+  has the invariant; `Received.join`; and five kernel-checked instances
+  (`sync_receive_later_full`, `sync_receive_first_full`,
+  `sync_receive_live_dead`, `sync_receive_two_keys`,
+  `sync_receive_unchecked_state`). These inherit the same `bv_decide`
+  axioms through `sync_apply_spec` and `Applied.refines`.
+  `Oak/Stdlib/CrdtSyncCanonRefinement.lean`: `getV_canon`, `item_canon`,
+  `scan_loop2_at`, `scan_loop1_at`; `sync_scan_canonical` — a deltas
+  message `sync_scan` accepts is byte for byte `msgOf lo hi rs` for the
+  records it reads as; `scan_records_at` — each of its records is in
+  place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
+  is `Received` for every deltas message it accepts.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
-  message and its receive loop (`sync_join`, `sync_send_state`,
-  `sync_receive_deltas`),
+  message (`sync_join`, `sync_send_state`, `sync_receive_state`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

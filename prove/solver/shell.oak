@@ -258,30 +258,24 @@ copy_env: (p: c.Ptr, out: [*]u8): u32 {
   n + u32(1) < len(out) ? { n } | { u32(0) }
 }
 
-// read_file reads the whole file at path (NUL-terminated in path_buf)
-// into bytes_raw (FILE_MAX bytes): the byte count, NONE when unreadable.
-read_file: (path: []u8, chunk_raw: c.Ptr, bytes_raw: c.Ptr): u32 {
-  // open's int result in the low word: all ones is failure.
+// Read the entire source. Only EOF makes the accumulated bytes a complete file.
+read_file: (path: []u8, dest: [*]u8): u32 {
   fd_word: u32 = u32_trunc_u64(u64(c_open(c.cstr(path), c.Int(0))))
+  fd_word == NONE ? { return NONE }
   fd: c.Int = c.Int(i32_bits_u32(fd_word))
   total: u32 = 0
-  ok: Bool = fd_word != NONE
-  unsafe {
-    file_dest: Buffer[u8] = c.own[u8](bytes_raw, FILE_MAX)
-    reading: Bool = ok
-    while reading {
-      got: u64 = u64(c_read(fd, chunk_raw, c.Size(CHUNK)))
-      (got > u64(0) && got <= u64(CHUNK) && total + u32_trunc_u64(got) <= FILE_MAX) ? {
-        chunk: Buffer[u8] = c.own[u8](chunk_raw, CHUNK)
-        copy_chunk(view(&chunk), u32_trunc_u64(got), span(&file_dest), total)
-        released: c.Ptr = c.disown(chunk)
-        total = total + u32_trunc_u64(got)
-      } | { reading = false }
-    }
-    released_d: c.Ptr = c.disown(file_dest)
+  reading: Bool = true
+  ok: Bool = true
+  while reading && total < len(dest) {
+    rest: [*]u8 = dest[total:len(dest)]
+    got: u64 = u64(c_read(fd, c.span_mut_of(rest)))
+    ok = got <= u64(len(rest))
+    reading = ok && got > u64(0)
+    reading ? { total = total + u32_trunc_u64(got) }
   }
-  closed: c.Int = ok ? { c_close(fd) } | { c.Int(0) }
-  ok ? { total } | { NONE }
+  reading ? { ok = read_at_eof(fd) }
+  closed: c.Int = c_close(fd)
+  (ok && closed == c.Int(0)) ? { total } | { NONE }
 }
 
 // A decided theorem's row pieces.
@@ -822,66 +816,87 @@ shell_main: (): i32 {
   }
   cases = cases == u32(0) ? { u32(65536) } | { cases }
   budget: u32 = 2000000
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  bytes_raw: c.Ptr = malloc(c.Size(FILE_MAX))
   path_view: []u8 = view(&path_buf)
   path: []u8 = subslice(path_view, u32(0), path_len + u32(1))
-  nbytes: u32 = path_len == u32(0) ? { NONE } | { read_file(path, chunk_raw, bytes_raw) }
-  code: i32 = 0
-  (nbytes == NONE || nbytes + u32(2) * GEN_MAX > FILE_MAX) ? {
+  nbytes: u32 = NONE
+  code: i32 = 2
+  path_len > u32(0) ? {
+    bytes_raw: c.Ptr = malloc(c.Size(FILE_MAX))
+    bytes_raw != c.null() ? {
+      unsafe {
+        file_bytes: Buffer[u8] = c.own[u8](bytes_raw, FILE_MAX)
+        // Keep room for the generated obligations and probes.
+        nbytes = read_file(path, span(&file_bytes)[0:FILE_MAX - u32(2) * GEN_MAX])
+        nbytes != NONE ? {
+          code = prove_file_contents(span(&file_bytes), nbytes, cases, budget, lean_path, witness_on, compiler, wsrc, wbin)
+        }
+        free(c.disown(file_bytes))
+      }
+    }
+  }
+  nbytes == NONE ? {
     txt_no_file()
     write_byte(u8(10))
-    code = i32(2)
-  } | {
-    // Room for the generated obligations and probes (explore.oak), which
-    // the file is parsed again with.
-    nwords: u32 = (nbytes + GEN_MAX + u32(3)) / u32(4)
-    words_raw: c.Ptr = malloc(c.Size((nwords + u32(1)) * u32(4)))
-    par: Par = par_layout()
-    par_raw: c.Ptr = malloc(c.Size(par.total * u32(4)))
-    arena_words: u32 = (nbytes + GEN_MAX) * u32(16) + u32(16384)
-    arena_raw: c.Ptr = malloc(c.Size(arena_words * u32(4)))
-    n_raw: u32 = 0
-    reason: u32 = 0
-    source_len: u32 = nbytes
-    unsafe {
-      file_bytes: Buffer[u8] = c.own[u8](bytes_raw, FILE_MAX)
-      file_words: Buffer[u32] = c.own[u32](words_raw, nwords + u32(1))
-      words_of_prefix(view(&file_bytes), span(&file_words), nbytes)
-      pbuf: Buffer[u32] = c.own[u32](par_raw, par.total)
-      tables: Buffer[u32] = c.own[u32](arena_raw, arena_words)
-      n_raw = parse_source(par, span(&pbuf), view(&file_words), nbytes, span(&tables), u32(0), arena_words)
-      reason = parse_reason(par, span(&pbuf))
-      n_raw == u32(0) ? { } | {
-        guard_start: [1]u32
-        total: u32 = generate_into(view(&tables), n_raw, span(&file_bytes), nbytes, span(&guard_start))
-        // OAK_PROVE_TRACE=1 prints the generated source.
-        (total != NONE && total > nbytes && trace_env()) ? { write_bytes(view(&file_bytes), nbytes, total) } | { }
-        total == NONE ? {
-          n_raw = u32(0)
-          reason = u32(900)
-        } | {
-          source_len = total
-          total > nbytes ? {
-            words_of_prefix(view(&file_bytes), span(&file_words), total)
-            n_raw = parse_source(par, span(&pbuf), view(&file_words), total, span(&tables), u32(0), arena_words)
-            reason = parse_reason(par, span(&pbuf))
-            (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), nbytes, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
-          } | { }
-        }
+  }
+  code
+}
+
+prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, lean_path: []u8, witness_on: Bool, compiler: []u8, wsrc: []u8, wbin: []u8): i32 {
+  code: i32 = 0
+  // Room for the generated obligations and probes (explore.oak), which
+  // the file is parsed again with.
+  nwords: u32 = (nbytes + GEN_MAX + u32(3)) / u32(4)
+  words_raw: c.Ptr = malloc(c.Size((nwords + u32(1)) * u32(4)))
+  par: Par = par_layout()
+  par_raw: c.Ptr = malloc(c.Size(par.total * u32(4)))
+  arena_words: u32 = (nbytes + GEN_MAX) * u32(16) + u32(16384)
+  arena_raw: c.Ptr = malloc(c.Size(arena_words * u32(4)))
+  (words_raw == c.null() || par_raw == c.null() || arena_raw == c.null()) ? {
+    free(arena_raw)
+    free(par_raw)
+    free(words_raw)
+    message: []u8 = str_bytes("oak prove: could not allocate source parser workspace\n")
+    write_span(message, u32(0), len(message))
+    return i32(2)
+  }
+  n_raw: u32 = 0
+  reason: u32 = 0
+  source_len: u32 = nbytes
+  unsafe {
+    file_words: Buffer[u32] = c.own[u32](words_raw, nwords + u32(1))
+    words_of_prefix(view(file_bytes), span(&file_words), nbytes)
+    pbuf: Buffer[u32] = c.own[u32](par_raw, par.total)
+    tables: Buffer[u32] = c.own[u32](arena_raw, arena_words)
+    n_raw = parse_source(par, span(&pbuf), view(&file_words), nbytes, span(&tables), u32(0), arena_words)
+    reason = parse_reason(par, span(&pbuf))
+    n_raw == u32(0) ? { } | {
+      guard_start: [1]u32
+      total: u32 = generate_into(view(&tables), n_raw, file_bytes, nbytes, span(&guard_start))
+      // OAK_PROVE_TRACE=1 prints the generated source.
+      (total != NONE && total > nbytes && trace_env()) ? { write_bytes(view(file_bytes), nbytes, total) } | { }
+      total == NONE ? {
+        n_raw = u32(0)
+        reason = u32(900)
+      } | {
+        source_len = total
+        total > nbytes ? {
+          words_of_prefix(view(file_bytes), span(&file_words), total)
+          n_raw = parse_source(par, span(&pbuf), view(&file_words), total, span(&tables), u32(0), arena_words)
+          reason = parse_reason(par, span(&pbuf))
+          (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), nbytes, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
+        } | { }
       }
-      released_p: c.Ptr = c.disown(pbuf)
-      released_w: c.Ptr = c.disown(file_words)
-      n_raw == u32(0) ? {
-        txt_parse_failed()
-        write_u32(reason)
-        txt_close()
-        write_byte(u8(10))
-        code = i32(2)
-      } | { code = prove_tables(view(&tables), n_raw, cases, budget, lean_path, view(&file_bytes), source_len, witness_on, compiler, wsrc, wbin) }
-      released_f: c.Ptr = c.disown(file_bytes)
-      released_t: c.Ptr = c.disown(tables)
     }
+    free(c.disown(pbuf))
+    free(c.disown(file_words))
+    n_raw == u32(0) ? {
+      txt_parse_failed()
+      write_u32(reason)
+      txt_close()
+      write_byte(u8(10))
+      code = i32(2)
+    } | { code = prove_tables(view(&tables), n_raw, cases, budget, lean_path, view(file_bytes), source_len, witness_on, compiler, wsrc, wbin) }
+    free(c.disown(tables))
   }
   code
 }
