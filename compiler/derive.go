@@ -24,6 +24,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -57,7 +58,10 @@ var derivePrimitives = map[string]bool{
 }
 
 type deriver struct {
-	program   *ast.Program
+	program *ast.Program
+	// request is the `derive.<kind>` clause being lowered: what a helper
+	// is generated for (generatedFor).
+	request   ast.Node
 	types     map[string]*ast.ADTType
 	generated map[string]bool
 	helpers   []*ast.FunctionStatement
@@ -146,8 +150,15 @@ func (d *deriver) report(code string, node ast.Node, format string, args ...inte
 	return diag
 }
 
+// generatedFor is the record of a helper's syntax: the derivation it
+// implements, for the request that is being lowered.
+func (d *deriver) generatedFor(kind, typeName string) *token.Generated {
+	return generatedFor(d.request, "derive.%s of %s", kind, modules.DemangleText(d.spell(typeName)))
+}
+
 func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 	kind, _ := deriveKind(fn.Body)
+	d.request = fn.Body
 	switch kind {
 	case "equal":
 		if len(fn.Parameters) != 2 || fn.Receiver != nil || len(fn.TypeParams) != 0 || !sameIdentifierType(fn.Parameters[0].Type, fn.Parameters[1].Type) || !isIdentifierType(fn.ReturnType, "Bool") {
@@ -224,7 +235,7 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 	}
 	// The body is one call, in the request's own package context (its
 	// name keeps positions distinct from other requests' bodies).
-	s := newSynth(helperContext(fn.Token.SemanticContext, "derive-body:"+fn.Name.Value))
+	s := newSynth(helperContext(fn.Token.SemanticContext, "derive-body:"+fn.Name.Value), d.generatedFor(kind, typeName.Value))
 	if kind == "format" {
 		// The formatter threads a text builder over the caller's span and
 		// finishes it: derived bodies use the library's flat spellings, which
@@ -334,7 +345,7 @@ func (d *deriver) fieldKind(expr ast.Expression) (primitive bool, declared strin
 }
 
 func (d *deriver) equalHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("equal", typeName))
 	var body ast.Expression
 	if shape, isRecord := recordShape(decl); isRecord {
 		terms := make([]ast.Expression, 0, len(shape.FieldOrder))
@@ -389,7 +400,7 @@ func (d *deriver) equalTerm(s *synth, left, right ast.Expression, typeExpr ast.E
 }
 
 func (d *deriver) hashHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("hash", typeName))
 	var body ast.Expression
 	if shape, isRecord := recordShape(decl); isRecord {
 		// FNV offset basis, then per field: mix in, then xorshift.
@@ -516,7 +527,7 @@ func (d *deriver) compareHelper(name, typeName string, decl *ast.ADTType, node a
 		d.report(CodeDeriveUnsupported, node, "derive.compare requires Ordering: type = Less | Equal | Greater in scope")
 		return nil, false
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("compare", typeName))
 	outcome := func(variant string) ast.Expression { return s.qualified(ordering, variant, nil) }
 	var body ast.Expression
 	if shape, isRecord := recordShape(decl); isRecord {
@@ -648,7 +659,7 @@ const signedFormatHelper = "__derive_format_signed"
 func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
 	if !d.generated[signedFormatHelper] {
 		d.generated[signedFormatHelper] = true
-		g := newSynth(helperContext("", signedFormatHelper))
+		g := newSynth(helperContext("", signedFormatHelper), d.generatedFor("format", typeName))
 		// v < 0 ? append_u64(append_rune(b, dst, '-'), dst, u64_bits_i64(0 - (v + 1)) + 1) | append_u64(b, dst, u64_bits_i64(v))
 		d.helpers = append(d.helpers, g.fnExpr(signedFormatHelper,
 			[]*ast.FunctionParameter{g.param("b", g.id("TextBuilder")), g.param("dst", g.span(g.id("u8"))), g.param("v", g.id("i64"))},
@@ -662,7 +673,7 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 	if index := strings.LastIndexByte(short, '.'); index >= 0 && !strings.Contains(short[:index], "[") {
 		short = short[index+1:]
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("format", typeName))
 	literal := func(builder func() ast.Expression, text string) ast.Expression {
 		return s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str(text)))
 	}
@@ -957,7 +968,7 @@ func (d *deriver) reservedZeroHelper(name, typeName string, decl *ast.ADTType, n
 		d.report(CodeDeriveUnsupported, node, "derive.reserved_zero for %s: reserved fields belong to a record; %s is a sum type", typeName, typeName)
 		return nil, false
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("reserved_zero", typeName))
 	statements := []ast.Statement{s.decl("ok", s.id("Bool"), s.boolean(true))}
 	found := false
 	for _, field := range shape.FieldOrder {

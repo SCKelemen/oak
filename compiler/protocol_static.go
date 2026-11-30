@@ -27,7 +27,7 @@ import (
 // from the same lines.
 func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.ResourceProtocolDeclaration) {
 	ctx := m.decl.Name.Token.SemanticContext
-	s := newSynth(helperContext(ctx, m.name+"Static"))
+	s := newSynth(helperContext(ctx, m.name+"Static"), generatedFor(m.decl.Name, "protocol %s", m.name))
 	prefix := snakeCase(m.name)
 	dataType := m.name + "Data"
 	withData := m.decl.Data != nil

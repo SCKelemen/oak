@@ -39,9 +39,10 @@ from `x` spells the hooks `xs`, each below `m`, and then reaches `t`.
 
 ## Not proved
 
-`forward_previous`, `forward_erase`, `forward_reverse`,
-`forward_splice_after`, `forward_size`, `forward_validate`,
-`queue_append`, `queue_size`, `queue_validate` and the safe-mode forms.
+`forward_reverse`, `forward_splice_after`, `forward_validate`,
+`queue_append`, `queue_validate` and the safe-mode forms.
+`forward_size`, `forward_previous`, `forward_erase` and `queue_size` are in
+`Oak.Stdlib.IntrusiveForwardWalk`.
 -/
 
 namespace Oak.Stdlib.Intrusive.Forward

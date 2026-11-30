@@ -379,7 +379,7 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 	}
 	title := fmt.Sprintf("%s: %s is not a value type: %s", subject, component, defect.reason)
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", CodeNotValueType, title)
 		if function, isFunctionType := node.(*ast.FunctionTypeExpression); isFunctionType && function != nil {
 			// A function type's position is its opening token.

@@ -5,7 +5,10 @@ import (
 	"sync"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/token"
 )
+
+var tokenType = reflect.TypeOf(token.Token{})
 
 // syntaxFieldCache caches the exported reference-bearing field indices of
 // each AST struct type so the unified walker visits every syntax node kind
@@ -28,7 +31,12 @@ func syntaxFields(typ reflect.Type) []int {
 	return cached.([]int)
 }
 
+// A token is scalars and a record of what generated it (token.Generated),
+// which is shared and never changed: no walk descends into a token.
 func syntaxHasReferences(typ reflect.Type) bool {
+	if typ == tokenType {
+		return false
+	}
 	switch typ.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		return true
