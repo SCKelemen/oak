@@ -32,6 +32,12 @@ structure SortMedian where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited SortMedian := ⟨{ index := (0 : UInt32), swaps := (0 : UInt32) }⟩
 
+structure SortRange where
+  start : UInt32
+  end_ : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SortRange := ⟨{ start := (0 : UInt32), end_ := (0 : UInt32) }⟩
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
@@ -686,29 +692,75 @@ def sort_u32_lower_bound (items : Array UInt32) (key : UInt32) (fuel : Nat) : Op
 def sort_compare_key (item : UInt32) (key : UInt16) (fuel : Nat) : Option (Ordering) := do
   pure (if (decide (item < (key.toUInt32))) then Ordering.Less else (if (item == (key.toUInt32)) then Ordering.Equal else Ordering.Greater))
 
-def oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 (items : Array UInt32) (key : UInt16) (low : UInt32) (high : UInt32) : Nat → Option (UInt32 × UInt32)
+def oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1 (items : Array UInt32) (key : UInt16) (upper : Bool) (low : UInt32) (high : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (low < high)) then do
       let mid : UInt32 := (low + ((high - low) / (2 : UInt32)))
       let r1 ← sort_compare_key (items.getD mid.toNat (0 : UInt32)) key fuel
-      let (low, high) ← (if (r1 == Ordering.Less) then (do
+      let order : Ordering := r1
+      let advance : Bool := (if upper then (order != Ordering.Greater) else (order == Ordering.Less))
+      let (low, high) ← (if advance then (do
           let low := (mid + (1 : UInt32))
           pure (low, high))
         else (do
           let high := mid
           pure (low, high)))
-      oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key low high fuel
+      oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key upper low high fuel
     else pure (low, high)
 
-def oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (UInt32) := do
-  let low : UInt32 := (0 : UInt32)
+def oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (start : UInt32) (upper : Bool) (fuel : Nat) : Option (UInt32) := do
+  let low : UInt32 := start
   let high : UInt32 := (items.size.toUInt32)
-  let (low, high) ← oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key low high fuel
+  let (low, high) ← oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key upper low high fuel
   pure low
+
+def oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey items key (0 : UInt32) false fuel
+  pure r1
 
 def sort_u32_lower_bound_by (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (UInt32) := do
   let r1 ← oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey items key fuel
+  pure r1
+
+def oak_apply__sort_uupper_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey items key (0 : UInt32) true fuel
+  pure r1
+
+def sort_u32_upper_bound_by (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← oak_apply__sort_uupper_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey items key fuel
+  pure r1
+
+def oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 (items : Array UInt32) (key : UInt16) (end_ : UInt32) (limit : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← (
+      if (decide (end_ < limit)) then (do
+        let r3 ← sort_compare_key (items.getD end_.toNat (0 : UInt32)) key fuel
+        pure (r3 == Ordering.Equal))
+      else (do
+        pure false))
+    if r2 then do
+      let end_ := (end_ + (1 : UInt32))
+      oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key end_ limit fuel
+    else pure end_
+
+def oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (SortRange) := do
+  let r1 ← oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey items key fuel
+  let first : UInt32 := r1
+  let end_ : UInt32 := first
+  let limit : UInt32 := (if (decide (((items.size.toUInt32) - first) <= (8 : UInt32))) then (items.size.toUInt32) else (first + (8 : UInt32)))
+  let end_ ← oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1 items key end_ limit fuel
+  let end_ ← (if ((end_ == limit) && (decide (end_ < (items.size.toUInt32)))) then (do
+      let r4 ← oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey items key end_ true fuel
+      let end_ := r4
+      pure end_)
+    else (do
+      pure end_))
+  pure ({ start := first, end_ := end_ } : SortRange)
+
+def sort_u32_equal_range_by (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (SortRange) := do
+  let r1 ← oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey items key fuel
   pure r1
 
 def oak_apply__sort_usearch_uby_uu32_uu16__compare__sort_ucompare_ukey (items : Array UInt32) (key : UInt16) (fuel : Nat) : Option (Option_u32) := do

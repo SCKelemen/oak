@@ -380,17 +380,45 @@ pub sort_lower_bound[T]: (items: []T, key: T): u32 {
   low
 }
 
-// The comparator results across the view must run Less, Equal, Greater
-// (each group may be empty). Return the first Equal or Greater position,
-// or len(items) when all compare Less. Indices are relative to the view.
-pub sort_lower_bound_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effects { }): u32 {
-  low: u32 = 0
+// Bisect [start, len). An upper bound steps past equal elements too.
+sort_bound_from[T, K]: (items: []T, key: K, start: u32, upper: Bool, compare: (T, K) -> Ordering effects { }): u32 {
+  low: u32 = start
   high: u32 = len(items)
   while low < high {
     mid: u32 = low + (high - low) / u32(2)
-    compare(items[mid], key) == Ordering.Less ? { low = mid + u32(1) } | { high = mid }
+    order: Ordering = compare(items[mid], key)
+    advance: Bool = upper ? order != Ordering.Greater | order == Ordering.Less
+    advance ? { low = mid + u32(1) } | { high = mid }
   }
   low
+}
+
+// The comparator results across the view must run Less, Equal, Greater
+// (each group may be empty). Return the first Equal or Greater position,
+// or len(items) when all compare Less. Indices are relative to the view.
+pub sort_lower_bound_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effects { }): u32 =
+  sort_bound_from[T, K](items, key, u32(0), false, compare)
+
+// The insertion point after all equal elements, or len(items).
+pub sort_upper_bound_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effects { }): u32 =
+  sort_bound_from[T, K](items, key, u32(0), true, compare)
+
+pub SortRange: type = struct { start: u32, end: u32 }
+
+// items[start:end] contains every match. A miss gives an empty range at
+// the insertion point. Probe up to eight adjacent elements before bisecting
+// the remaining suffix, so short runs stay local and long ones cost O(log n).
+pub sort_equal_range_by[T, K]: (items: []T, key: K, compare: (T, K) -> Ordering effects { }): SortRange {
+  first: u32 = sort_lower_bound_by[T, K](items, key, compare)
+  end: u32 = first
+  limit: u32 = len(items) - first <= u32(8) ? len(items) | first + u32(8)
+  while end < limit && compare(items[end], key) == Ordering.Equal {
+    end = end + u32(1)
+  }
+  end == limit && end < len(items) ? {
+    end = sort_bound_from[T, K](items, key, end, true, compare)
+  }
+  SortRange { start: first, end: end }
 }
 
 // Return the first Equal position, or None, under the same comparator.

@@ -608,3 +608,42 @@ allocated bytes across the three fixtures.
 ```sh
 go test ./prove -run '^$' -bench '^BenchmarkScalarTranslationPreparation$' -benchtime=300ms -count=5
 ```
+
+## Shortening unsuccessful subsumption scans
+
+The preprocessing pass now stops reading a candidate at the first mismatch
+where too few literals remain to subsume or strengthen the clause. It still
+charges the original candidate width against its work budget. For every
+candidate with enough fuel for the full scan, Lean proves that the two scans
+choose the same action and strengthening pivot, charge the same work and
+produce the same changes to the solver arena.
+
+Each wide workload has 10,000 planted clauses over 768 variables. The solver
+runs from a framed request to a complete model, which the benchmark checks
+against every input clause. On the Apple M5 Max, the following medians cover
+40 paired runs of each workload.
+
+| Clause width | Baseline CPU (ms) | Candidate CPU (ms) | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| 8 | 23.37 | 11.81 | −49.63% |
+| 16 | 21.85 | 9.40 | −57.90% |
+| 32 | 22.84 | 10.28 | −54.01% |
+
+The standard SAT workloads ranged from 0.30% less CPU on planted 3-SAT
+to 2.05% more on the unit chain. Across 44 pairs per proof, subtype
+completeness used 1.57% less CPU and subtype soundness used 1.84% more.
+Every timed process matched its checked model or LRAT output.
+[Build settings, corpus hashes, CPU and wall measurements](subsumption-suffix-arm64-2026-11-30.json).
+
+Repeating the comparison on the branch containing the raw-input proof gave
+47.4%, 56.1% and 53.9% lower CPU at widths 8, 16 and 32 across eight pairs
+per width. A further 40 pairs per subtype proof gave 0.13% more CPU on
+completeness and 0.32% less on soundness. Those two compiler obligations
+showed no consistent speedup across builds.
+
+The wide benchmark accepts a prebuilt solver.
+
+```sh
+OAK_SAT_BENCH_BINARY=/path/to/solver go test . -run '^$' \
+  -bench '^BenchmarkOakSAT$/^planted-(8|16|32)sat$' -benchtime=1x
+```

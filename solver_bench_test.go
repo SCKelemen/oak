@@ -238,6 +238,40 @@ func BenchmarkWASISAT(b *testing.B) {
 	benchmarkSAT(b, "node", false, "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, "sat")
 }
 
+// Wide planted formulas make the loading-time subsumption scan a measurable
+// part of a complete solve. Each row uses distinct variables.
+func plantedWideSAT(width int) [][]int {
+	const variables = 768
+	rng := rand.New(rand.NewSource(987130 + int64(width)))
+	var assignment [variables]bool
+	var indices [variables]int
+	for v := range indices {
+		indices[v] = v
+		assignment[v] = rng.Intn(2) != 0
+	}
+	rows := make([][]int, 10000)
+	for r := range rows {
+		row := make([]int, width)
+		satisfied := false
+		for j := range row {
+			pick := j + rng.Intn(variables-j)
+			indices[j], indices[pick] = indices[pick], indices[j]
+			v := indices[j]
+			positive := rng.Intn(2) != 0
+			row[j] = v + 1
+			if !positive {
+				row[j] = -row[j]
+			}
+			satisfied = satisfied || positive == assignment[v]
+		}
+		if !satisfied {
+			row[0] = -row[0]
+		}
+		rows[r] = row
+	}
+	return rows
+}
+
 func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...string) {
 	chain := unitChain(1025)
 	// A satisfiable 3-CNF at about 4.3 clauses per variable. Each clause
@@ -278,6 +312,9 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...stri
 	}{
 		{"unit-chain", len(chain), chain, true},
 		{"planted-3sat", 96, planted, true},
+		{"planted-8sat", 768, plantedWideSAT(8), true},
+		{"planted-16sat", 768, plantedWideSAT(16), true},
+		{"planted-32sat", 768, plantedWideSAT(32), true},
 		{"pigeonhole-7-into-6", holes, pigeons, false},
 		{"pigeonhole-8-into-7", largerHoles, largerPigeons, false},
 		{"pigeonhole-9-into-8", largestHoles, largestPigeons, false},

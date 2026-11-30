@@ -409,6 +409,8 @@ import Oak.SATHeapDown
 import Oak.SATHeapRebuild
 import Oak.SATReduceLocks
 import Oak.SATCompaction
+import Oak.SATSubsumption
+import Oak.SATSubsumptionScan
 import Oak.SATDeleteTrace
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation

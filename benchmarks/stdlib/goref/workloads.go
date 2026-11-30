@@ -75,6 +75,27 @@ func sortLowerBound() uint64 {
 	return fnvU32(sortWork)
 }
 
+func sortEqualRange() uint64 {
+	group := func(id uint32) uint64 { return uint64(id>>17) * 2 }
+	hash := uint64(fnvOffset)
+	for i, id := range sortRandom {
+		key := group(id) + uint64(i&1)
+		first := sort.Search(len(sortSorted), func(j int) bool { return group(sortSorted[j]) >= key })
+		end := first
+		limit := first + min(8, len(sortSorted)-first)
+		for end < limit && group(sortSorted[end]) == key {
+			end++
+		}
+		if end == limit && end < len(sortSorted) {
+			end = limit + sort.Search(len(sortSorted)-limit, func(j int) bool {
+				return group(sortSorted[limit+j]) > key
+			})
+		}
+		hash = fnvStep(hash, uint64(first)<<32|uint64(end))
+	}
+	return hash
+}
+
 // ---- bits ------------------------------------------------------------------
 
 var bitsValues []uint64
@@ -881,6 +902,7 @@ func init() {
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
 	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
+	register("sort/equal_range_by", "go", sortSetup, sortEqualRange)
 	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
 	register("bits/zeros", "go", bitsSetup, bitsZeros)
 	register("bits/reverse", "go", bitsSetup, bitsReverse)

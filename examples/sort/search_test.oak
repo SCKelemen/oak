@@ -3,6 +3,8 @@ package main
 import(testing)
 import("sort")
 import("cmp")
+import("strings")
+import("bytes")
 
 Account: type = struct { }
 Id[P]: type = struct { raw: u32 }
@@ -16,22 +18,41 @@ account_id: (raw: u32): Id[Account] {
 by_id: (entry: Entry, key: Id[Account]): Ordering = cmp.compare(entry.id.raw, key.raw)
 newest_first: (entry: Entry, key: u32): Ordering = cmp.compare(key, entry.revision)
 
-// An independent linear search over the payload checks both API results.
+// Two linear scans over the payload give the expected insertion points.
 check_id: (entries: []Entry, raw: u32): () {
   first: u32 = 0
   while first < len(entries) && entries[first].id.raw < raw { first = first + u32(1) }
   key: Id[Account] = account_id(raw)
   test_check_eq_u32(sort.sort_lower_bound_by(entries, key, by_id), first, u32(1))
+  end: u32 = first
+  while end < len(entries) && entries[end].id.raw == raw { end = end + u32(1) }
+  bounds: sort.SortRange = sort.sort_equal_range_by(entries, key, by_id)
+  test_check(bounds.start == first && bounds.end == end, u32(6))
+  test_check_eq_u32(sort.sort_upper_bound_by(entries, key, by_id), end, u32(7))
   hit: Option[u32] = sort.sort_search_by(entries, key, by_id)
   present: Bool = first < len(entries) && entries[first].id.raw == raw
   test_check(hit ? | .Some(i) => present && i == first | .None => !present, u32(2))
 }
 
+by_label: (label: strings.TextRange, key: string): Ordering {
+  text: []u8 = str_bytes("aé雪")
+  bytes.order(text[label.start:label.end], str_bytes(key))
+}
+
 TestRecordSearch: (): () {
+  labels: [5]strings.TextRange
+  labels[1] = strings.TextRange { start: 0, end: 1 }
+  labels[2] = strings.TextRange { start: 1, end: 3 }
+  labels[3] = labels[2]
+  labels[4] = strings.TextRange { start: 3, end: 6 }
+  writable: [*]strings.TextRange = span(&labels)
+  labels_view: []strings.TextRange = view(writable)[1:5]
+  accents: sort.SortRange = sort.sort_equal_range_by(labels_view, "é", by_label)
+  test_check(accents.start == u32(1) && accents.end == u32(3), u32(12))
   entries: [9]Entry
   i: u32 = 0
   while i < u32(9) {
-    entries[i] = Entry { id: account_id((i / u32(3)) * u32(2)), revision: u32(8) - i }
+    entries[i] = Entry { id: account_id((i / u32(3)) * u32(2)), revision: (u32(8) - i) / u32(2) }
     i = i + u32(1)
   }
   start: u32 = 0
@@ -48,6 +69,11 @@ TestRecordSearch: (): () {
         found: Option[u32] = sort.sort_search_by(window, key, newest_first)
         matches: Bool = pos < len(window) && window[pos].revision == key
         test_check(found ? | .Some(j) => matches && j == pos | .None => !matches, u32(4))
+        bounds: sort.SortRange = sort.sort_equal_range_by(window, key, newest_first)
+        after: u32 = pos
+        while after < len(window) && window[after].revision == key { after = after + u32(1) }
+        test_check(bounds.start == pos && bounds.end == after, u32(8))
+        test_check_eq_u32(sort.sort_upper_bound_by(window, key, newest_first), after, u32(9))
         key = key + u32(1)
       }
       end = end + u32(1)
@@ -93,6 +119,7 @@ SimRecordSearch: (tape: []u8): () {
   choices: [1]TestChoices
   entries: [32]Entry
   latest: [8]u32
+  history: [32]u32
   count: u32 = test_range(span(&choices), tape, u32(1), u32(32))
   n: u32 = 0
   while n < count {
@@ -101,6 +128,7 @@ SimRecordSearch: (tape: []u8): () {
     at: u32 = sort.sort_lower_bound_by(view(&entries)[0:n], key, by_id)
     j: u32 = n
     while j > at { entries[j] = entries[j-u32(1)]; j = j-u32(1) }
+    history[n] = raw
     n = n + u32(1)
     entries[at] = Entry { id: key, revision: n }
     latest[raw] = n
@@ -109,6 +137,19 @@ SimRecordSearch: (tape: []u8): () {
       hit: Option[u32] = sort.sort_search_by(view(&entries)[0:n], account_id(q), by_id)
       test_check(hit ? | .Some(i) => i < n && entries[i].id.raw == q && entries[i].revision == latest[q]
                        | .None => latest[q] == u32(0), u32(5))
+      rows: []Entry = view(&entries)[0:n]
+      bounds: sort.SortRange = sort.sort_equal_range_by(rows, account_id(q), by_id)
+      revisions: []Entry = rows[bounds.start:bounds.end]
+      seen: u32 = 0
+      step: u32 = n
+      while step > u32(0) {
+        step = step - u32(1)
+        history[step] == q ? {
+          test_check(seen < len(revisions) && revisions[seen].revision == step + u32(1), u32(10))
+          seen = seen + u32(1)
+        }
+      }
+      test_check_eq_u32(len(revisions), seen, u32(11))
       q = q + u32(1)
     }
   }
