@@ -587,6 +587,10 @@ type TypeChecker struct {
 	// unresolvedTypeNames are the type-position identifiers the type
 	// fallback read as undeclared sum types (unknown_types.go).
 	unresolvedTypeNames []*ast.Identifier
+	// typeArguments is what the check of type applications keeps: each
+	// declared type's parameters and the sites already reported
+	// (type_arguments.go).
+	typeArguments typeArgumentState
 	// typeMarkers are protocol states and facts a type position may name
 	// without a type declaration (DeclareTypeMarkers).
 	typeMarkers  map[string]bool
@@ -620,6 +624,13 @@ type TypeChecker struct {
 	// (typestate-indexed handles, docs/spec/112-protocols.md section 5a).
 	recordInstantiationArgs  map[string]RecordInstantiation
 	recordInstantiationCache map[string]*RecordType
+	// recordsInstantiating are the record instances whose fields are being
+	// resolved, by symbol. A field that names one of them holds a reference
+	// to it by name (typechecker/mono.go recordInstanceReference).
+	recordsInstantiating map[string]bool
+	// sums holds the generic sum declarations and the payload types of
+	// their instances (typechecker/sum_instances.go).
+	sums sumInstances
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
@@ -991,6 +1002,14 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// later phase sees plain refinement declarations
 	// (typechecker/refinement_templates.go).
 	tc.specializeRefinementTemplates(program)
+	// Every type application is held to its declaration's parameters,
+	// whatever the order of the declarations: collect them before the first
+	// type is resolved (type_arguments.go).
+	tc.collectDeclaredTypeParameters(program)
+	// An instance of a generic sum named before its declaration is checked
+	// is completed once every type declaration is
+	// (typechecker/sum_instances.go).
+	tc.sums.declaring = true
 	// Resolve declared types before caching function signatures. Otherwise a
 	// span of a named record can retain an unresolved type variable.
 	// Tag schemas first: a record's field tags resolve against the schemas
@@ -1022,6 +1041,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	for _, adt := range orderedTypes {
 		tc.checkStatement(adt)
 	}
+	tc.instantiatePendingSums()
 	// Fresh abstract types of sealed imports take their identity from the
 	// declarations just resolved (typechecker/modules.go).
 	tc.registerAbstractTypes()
@@ -5750,6 +5770,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 		variantDef := &object.ADTVariantDef{Name: variant.Name.Value}
 		if variant.Payload != nil {
 			variantDef.Payload = variant.Payload.String()
+			variantDef.PayloadType = variant.Payload
 		}
 
 		if variant.Result == nil {
@@ -5771,6 +5792,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 
 	tc.adtTypes[stmt.Name.Value] = adtType
 	tc.adtPayloadTypes[stmt.Name.Value] = make(map[string]Type)
+	tc.declareSumTemplate(stmt)
 
 	// Now verify the ADT is well-formed (after registration)
 	variantNames := make(map[string]bool)
@@ -5787,7 +5809,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 
 		// Check payload type if present
 		if variant.Payload != nil {
-			payloadType := tc.parseTypeExpression(variant.Payload)
+			payloadType := tc.declaredPayloadType(stmt, variant.Payload)
 			if ContainsAtomicStorage(payloadType) {
 				tc.addError(variant.Payload, "Atomic[T] cannot be embedded in ADT payloads in v1")
 			}
@@ -6605,6 +6627,13 @@ func (t *GenericType) Equals(other Type) bool {
 // parseTypeExpression parses a type from an AST expression
 // Handles identifiers, intersections (A & B), and other type expressions
 func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
+	// A type takes exactly the arguments its declaration lists
+	// (docs/spec/20-types.md section 11.0a). Every position a type is
+	// written in resolves through here, so this is the one place the rule
+	// is held (type_arguments.go).
+	if !tc.checkTypeArguments(expr) {
+		return nil
+	}
 	// A foreign function signature `c.Fn[(params) -> ret]` (docs/spec/
 	// 92-ffi.md section 2.10) resolves before generic application: type
 	// position always means the library unless a local binding shadows `c`.
@@ -6833,6 +6862,12 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	// Don't handle intersections here - that's done by the caller
 	if infix, ok := expr.(*ast.InfixExpression); ok && infix.Operator == "&" {
 		// This shouldn't happen if called correctly, but handle gracefully
+		return nil
+	}
+
+	// The member of an intersection is held to its declaration like any
+	// other written type (type_arguments.go).
+	if !tc.checkTypeArguments(expr) {
 		return nil
 	}
 

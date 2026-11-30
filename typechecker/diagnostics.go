@@ -41,6 +41,7 @@ const (
 	CodeUndefinedName = "OAK-T1001" // a name with no binding in scope
 	CodeUnknownType   = "OAK-T1002" // a type position names no type
 	CodeRedeclared    = "OAK-T1003" // a binding repeats a name in scope (no shadowing)
+	CodeTypeArguments = "OAK-T1004" // a type applied to arguments its declaration does not take
 
 	// Values against types.
 	CodeTypeMismatch     = "OAK-T1101" // a value's type is not the one its position requires

@@ -284,6 +284,29 @@ func TestProveSomeNaNSoundness(t *testing.T) {
 	if testing.Short() {
 		t.Skip("proves a few hundred theorems and compiles the program twice")
 	}
+	someNaNSoundness(t, "", false)
+}
+
+// TestProveNaNObservationSoundness is the same differential over the
+// rung the family above never reaches: every claim guarded by a record
+// comparison, which neither lowering takes, so the exhaustive rung rests
+// each u8 theorem on the interpreter with the NaNs of its operations
+// tracked (evaluator/nan_observation.go) — and then again with every
+// result carried through a record field before the claim reads it. What
+// the tracked evaluation decides must be true in every lane, and what it
+// refutes false in every lane, exactly as above.
+func TestProveNaNObservationSoundness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("proves a few hundred theorems and compiles the program twice, two times over")
+	}
+	t.Run("tracked", func(t *testing.T) { someNaNSoundness(t, "keep() && ", false) })
+	t.Run("tracked through a record", func(t *testing.T) { someNaNSoundness(t, "keep() && ", true) })
+}
+
+// someNaNSoundness runs the differential. Every claim is prefixed by
+// guard, and with carried set every result passes through a record field
+// before the claim reads it.
+func someNaNSoundness(t *testing.T, guard string, carried bool) {
 	operations := []someNaNOperation{
 		{"mul_one", "x * one()"},
 		{"div_one", "x / one()"},
@@ -343,6 +366,17 @@ mark: (ok: Bool): () {
   _ = putchar(c.Int(ok ? 49 | 48))
 }
 
+// A record comparison, which keeps a theorem out of both lowerings, and a
+// record that carries a result.
+H: type = struct { x: f32, n: u8 }
+held: (x: f32): H {
+  h: H
+  h.x = x
+  h.n = u8(1)
+  h
+}
+keep: (): Bool = held(one()) == held(one())
+
 `)
 	type family struct {
 		name   string
@@ -352,7 +386,11 @@ mark: (ok: Bool): () {
 	var families []family
 	for _, op := range operations {
 		for _, claim := range claims {
-			body := strings.ReplaceAll(claim.body, "$R", "("+op.expr+")")
+			result := "(" + op.expr + ")"
+			if carried {
+				result = "held(" + op.expr + ").x"
+			}
+			body := guard + "(" + strings.ReplaceAll(claim.body, "$R", result) + ")"
 			wide := fmt.Sprintf("%s__%s", op.name, claim.name)
 			fmt.Fprintf(&src, "%s: theorem (p: u32) {\n  x: f32 = f32_bits_u32(p)\n  %s\n}\n\n", wide, body)
 			families = append(families, family{name: wide})
