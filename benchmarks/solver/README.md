@@ -392,6 +392,19 @@ The other three specification proofs ranged from 0.05% to 0.94% slower.
 The hosted C build and three generated one-bit controls are included in the
 [paired timing results](packed-literal-publication-arm64-2026-11-29.json).
 
+### Publishing constant logical shifts to CNF term rows
+
+The subtype completeness and soundness frames contain 3,696 and 1,236
+constant left or logical right shifts. On the M5 Max, copying their surviving
+literal edges directly between term rows reduced CNF lowering CPU by 8.47%
+and 8.17% in a fresh 64-pair confirmation. On the three frames without these
+shifts, median paired phase CPU rose by 1.52–1.74% over baseline phases of
+65.5–97 microseconds. The complete proof
+requests, measured in 36 pairs each with hosted C and eleven Oak ARM64
+workers, gave intervals spanning zero for both subtype proofs. All five
+frames produced identical binary clauses, stdout and LRAT records.
+[Per-frame timings, sample pairs and digests](constant-shift-publication-arm64-2026-11-30.json).
+
 ### Combined ARM64 subtype proofs with native heap insertion
 
 An Apple M5 Max ran 80 alternating pairs per proof, comparing revisions

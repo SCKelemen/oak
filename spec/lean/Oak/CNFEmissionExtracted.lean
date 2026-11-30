@@ -29,6 +29,11 @@ structure Layout where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited Layout := ⟨{ cap := (0 : UInt32), var_at := (0 : UInt32), low_at := (0 : UInt32), high_at := (0 : UInt32), unique_at := (0 : UInt32), umask := (0 : UInt32), cache_at := (0 : UInt32), cmask := (0 : UInt32), stack_at := (0 : UInt32), stack_cap := (0 : UInt32), bits_at := (0 : UInt32), selects_at := (0 : UInt32), select_cap := (0 : UInt32), state_at := (0 : UInt32), clauses_at := (0 : UInt32), clauses_cap := (0 : UInt32), total := (0 : UInt32) }⟩
 
+structure Bits where
+  at_ : Array UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited Bits := ⟨{ at_ := Array.replicate 64 (0 : UInt32) }⟩
+
 structure SatLayout where
   vars : UInt32
   clause_cap : UInt32
@@ -166,6 +171,75 @@ def layout_for_clauses (cap : UInt32) (terms : UInt32) (clause_words : UInt32) (
   let r1 ← layout_for cap terms fuel
   let base : Layout := r1
   pure ({ cap := base.cap, var_at := base.var_at, low_at := base.low_at, high_at := base.high_at, unique_at := base.unique_at, umask := base.umask, cache_at := base.cache_at, cmask := base.cmask, stack_at := base.stack_at, stack_cap := base.stack_cap, bits_at := base.bits_at, selects_at := base.selects_at, select_cap := base.select_cap, state_at := base.state_at, clauses_at := base.total, clauses_cap := clause_words, total := (base.total + clause_words) } : Layout)
+
+def load_bits.loop1 (l : Layout) (mem : Array UInt32) (t : UInt32) (source_width : UInt32) (w : UInt32) (out : Bits) (i : UInt32) : Nat → Option (Bits × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < w)) then do
+      let out := { out with at_ := out.at_.setIfInBounds i.toNat (if (decide (i < source_width)) then (mem.getD ((l.bits_at + (t * (64 : UInt32))) + i).toNat (0 : UInt32)) else BDD_FALSE) }
+      let i := (i + (1 : UInt32))
+      load_bits.loop1 l mem t source_width w out i fuel
+    else pure (out, i)
+
+def load_bits (l : Layout) (mem : Array UInt32) (t : UInt32) (source_width : UInt32) (w : UInt32) (fuel : Nat) : Option (Bits × Array UInt32) := do
+  let out : Bits := (default : Bits)
+  let i : UInt32 := (0 : UInt32)
+  let (out, i) ← load_bits.loop1 l mem t source_width w out i fuel
+  pure (out, mem)
+
+def store_bits.loop1 (l : Layout) (mem : Array UInt32) (t : UInt32) (b : Bits) (w : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < w)) then do
+      let mem := mem.setIfInBounds ((l.bits_at + (t * (64 : UInt32))) + i).toNat (b.at_.getD i.toNat (0 : UInt32))
+      let i := (i + (1 : UInt32))
+      store_bits.loop1 l mem t b w i fuel
+    else pure (mem, i)
+
+def store_bits (l : Layout) (mem : Array UInt32) (t : UInt32) (b : Bits) (w : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← store_bits.loop1 l mem t b w i fuel
+  pure ((), mem)
+
+def shift_const.loop1 (a : Bits) (k : UInt32) (left : Bool) (w : UInt32) (out : Bits) (i : UInt32) : Nat → Option (Bits × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < w)) then do
+      let out := { out with at_ := out.at_.setIfInBounds i.toNat (if left then (if (decide (i >= k)) then (a.at_.getD (i - k).toNat (0 : UInt32)) else BDD_FALSE) else (if (decide ((i + k) < w)) then (a.at_.getD (i + k).toNat (0 : UInt32)) else BDD_FALSE)) }
+      let i := (i + (1 : UInt32))
+      shift_const.loop1 a k left w out i fuel
+    else pure (out, i)
+
+def shift_const (a : Bits) (k : UInt32) (left : Bool) (w : UInt32) (fuel : Nat) : Option (Bits) := do
+  let out : Bits := (default : Bits)
+  let i : UInt32 := (0 : UInt32)
+  let (out, i) ← shift_const.loop1 a k left w out i fuel
+  pure out
+
+def problem_leaves (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (p.getD (1 : UInt32).toNat (0 : UInt32))
+
+def terms_at (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← problem_leaves p fuel
+  pure (HEADER_WORDS + (r1 * LEAF_WORDS))
+
+def term_word (p : Array UInt32) (t : UInt32) (k : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← terms_at p fuel
+  pure (p.getD ((r1 + (t * TERM_WORDS)) + k).toNat (0 : UInt32))
+
+def term_vhi (p : Array UInt32) (t : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← term_word p t (7 : UInt32) fuel
+  pure r1
+
+def term_vlo (p : Array UInt32) (t : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← term_word p t (6 : UInt32) fuel
+  pure r1
+
+def const_count (p : Array UInt32) (t : UInt32) (w : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← term_vhi p t fuel
+  let r2 ← term_vlo p t fuel
+  let value : UInt64 := (((r1.toUInt64) <<< (32 : UInt64)) ||| (r2.toUInt64))
+  pure ((value % (w.toUInt64)).toUInt32)
 
 def cnf_allocation_words (cap : UInt32) (terms : UInt32) (ucap : UInt32) (fuel : Nat) : Option (UInt64) := do
   let stack : UInt32 := (if (decide (cap < (32768 : UInt32))) then (if (cap == (0 : UInt32)) then (1 : UInt32) else cap) else (32768 : UInt32))
@@ -498,13 +572,6 @@ def problem_roots (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
 def problem_terms (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (p.getD (0 : UInt32).toNat (0 : UInt32))
 
-def problem_leaves (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (p.getD (1 : UInt32).toNat (0 : UInt32))
-
-def terms_at (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
-  let r1 ← problem_leaves p fuel
-  pure (HEADER_WORDS + (r1 * LEAF_WORDS))
-
 def roots_at (p : Array UInt32) (fuel : Nat) : Option (UInt32) := do
   let r1 ← terms_at p fuel
   let r2 ← problem_terms p fuel
@@ -577,6 +644,49 @@ def cnf_store_literal (l : Layout) (mem : Array UInt32) (t : UInt32) (w : UInt32
   let mem := ((mem.extract 0 stored_lo) ++ stored ++ (mem.extract (stored_lo + stored.size) mem.size))
   let (mem, stored, i) ← cnf_store_literal.loop2 mem stored stored_lo i fuel
   let mem := ((mem.extract 0 stored_lo) ++ stored ++ (mem.extract (stored_lo + stored.size) mem.size))
+  pure ((), mem)
+
+def cnf_store_shift.loop1 (mem : Array UInt32) (start : UInt32) (dest : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < start)) then do
+      let mem := mem.setIfInBounds (dest + i).toNat BDD_FALSE
+      let i := (i + (1 : UInt32))
+      cnf_store_shift.loop1 mem start dest i fuel
+    else pure (mem, i)
+
+def cnf_store_shift.loop2 (mem : Array UInt32) (copied : UInt32) (source : UInt32) (dest : UInt32) (i : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < copied)) then do
+      let mem := mem.setIfInBounds (dest + i).toNat (mem.getD (source + j).toNat (0 : UInt32))
+      let i := (i + (1 : UInt32))
+      let j := (j + (1 : UInt32))
+      cnf_store_shift.loop2 mem copied source dest i j fuel
+    else pure (mem, i, j)
+
+def cnf_store_shift.loop3 (mem : Array UInt32) (width : UInt32) (dest : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < width)) then do
+      let mem := mem.setIfInBounds (dest + i).toNat BDD_FALSE
+      let i := (i + (1 : UInt32))
+      cnf_store_shift.loop3 mem width dest i fuel
+    else pure (mem, i)
+
+def cnf_store_shift (l : Layout) (mem : Array UInt32) (t : UInt32) (lhs : UInt32) (source_width : UInt32) (width : UInt32) (count : UInt32) (left : Bool) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let from_ : UInt32 := (if left then (0 : UInt32) else count)
+  let start : UInt32 := (if left then count else (0 : UInt32))
+  let active : UInt32 := (if (decide (source_width < width)) then source_width else width)
+  let available : UInt32 := (if (decide (active > from_)) then (active - from_) else (0 : UInt32))
+  let copied : UInt32 := (if (decide ((width - start) < available)) then (width - start) else available)
+  let source : UInt32 := ((l.bits_at + (lhs * (64 : UInt32))) + from_)
+  let dest : UInt32 := (l.bits_at + (t * (64 : UInt32)))
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← cnf_store_shift.loop1 mem start dest i fuel
+  let j : UInt32 := (0 : UInt32)
+  let (mem, i, j) ← cnf_store_shift.loop2 mem copied source dest i j fuel
+  let (mem, i) ← cnf_store_shift.loop3 mem width dest i fuel
   pure ((), mem)
 
 def sat_allocation_words (vars : UInt32) (clauses : UInt32) (store : UInt32) (record : UInt32) (fuel : Nat) : Option (UInt64) := do
