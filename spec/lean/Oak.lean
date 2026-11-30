@@ -277,6 +277,7 @@ import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
 import Oak.Stdlib.UuidSharedExtracted
+import Oak.Stdlib.UuidSimdExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
 
 import Oak.Stdlib.TestingPropertyExtracted
@@ -320,6 +321,8 @@ import Oak.Stdlib.SortLaws
 import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.SortDedupLaws
 import Oak.Stdlib.SortStableLaws
+import Oak.Stdlib.SortStableInsertion
+import Oak.Stdlib.SortStablePair
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
@@ -341,6 +344,12 @@ import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
 import Oak.Stdlib.UuidSharedLaws
+import Oak.Stdlib.UuidBytesLaws
+import Oak.Stdlib.UuidTextLaws
+import Oak.Stdlib.UuidFormsLaws
+import Oak.Stdlib.UuidSharedSequential
+import Oak.Stdlib.UuidSimdLaws
+import Oak.Stdlib.SyncWordLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant
@@ -421,6 +430,7 @@ import Oak.BddApplyReturn
 import Oak.BDDUnique
 import Oak.BDDUniqueInit
 import Oak.BDDUniqueARM64Key
+import Oak.BDDUniqueARM64Probe
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
@@ -561,6 +571,7 @@ import Oak.SolverAllocation
 import Oak.ProblemVariableWindows
 import Oak.SolverDomain
 import Oak.WitnessEvidence
+import Oak.WitnessGraph
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary

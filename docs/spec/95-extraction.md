@@ -552,6 +552,18 @@ at-most-once for the once cell and the wait group's count proved as
 invariants of every reachable state, and the publication each primitive
 relies on stated over `Oak.HappensBefore`. Nothing relates the compiled
 code to the model but the tests (`stdlib/VERIFICATION.md`, the `sync` row).
+The only functions of the package without an atomic operation are `waiter`
+(a record literal) and `step_of` (a five-way case), so no extraction is
+kept. `Oak/Stdlib/SyncWordLaws.lean` is likewise a hand transcription, of
+the word expressions the functions compute inline, with their field laws
+at the real widths and with wraparound, each under exactly the bound its
+function asserts or tests: the semaphore's `u64` (`sem_pack`, `sem_take`,
+`sem_take_registered`, `sem_give`, `sem_register`), the reader-writer
+mutex's `u32` (`rw_idle`, `rw_count`, `rw_uncount`, `rw_last_reader`,
+`rw_write_release`, `rw_write_take`, `rw_mark`) and the wait group's `u32`
+(`wg_raise`, `wg_lower`, `wg_mark`), with four words decided in the kernel
+on which a law fails without its bound. Mutual exclusion and progress are
+not in it.
 
 `Oak/Stdlib/BytesLaws.lean` proves `copy_into_spec` and `copy_at_spec`:
 for representable array lengths, a source that fits, and fuel above its length,
@@ -729,6 +741,21 @@ the compiler compiles, up to the extractor and the compiler being correct:
   with sufficient workspace. `sort_stable_merge_tie` shows that each tied
   backward merge step takes the full right record for the later slot.
   [SortStableLaws.lean](../../spec/lean/Oak/Stdlib/SortStableLaws.lean)
+  `sort_stable_insert_window` proves that every nonempty insertion window
+  becomes a sorted permutation and its prefix and suffix stay intact. For
+  each key, filtering the result yields the original sequence of full records.
+  `sort_stable_short_spec` proves these ordering and stability guarantees
+  through the public entry point for every batch of length `n ≤ 16`.
+  Fuel `2n + 4` suffices, and every scratch element keeps its initial value.
+  [Insertion proofs](../../spec/lean/Oak/Stdlib/SortStableInsertion.lean)
+  `sort_stable_merge_window` proves that merging any two adjacent sorted
+  runs with sufficient scratch preserves the full record sequence for each
+  key, both surrounding ranges and the unused scratch tail. The result is a
+  sorted permutation even when one run is empty. [Merge proof](../../spec/lean/Oak/Stdlib/SortStableMerge.lean)
+  `sort_stable_first_pass_spec` proves the public sort returns a stable, sorted
+  permutation for every batch of length `n ≤ 32` with sufficient scratch and
+  fuel `2n + 4`. It covers both the merge and the boundary check that skips
+  it when the two runs are already in order. [First-pass proof](../../spec/lean/Oak/Stdlib/SortStablePair.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.
@@ -962,10 +989,63 @@ the compiler compiles, up to the extractor and the compiler being correct:
   1321 and FIPS 180-4 functions on every input; that a batch equals its
   single calls for every length (the induction over the batch loop is not
   written; differential and property tests cover it); `uuidsecure`, which
-  imports `crypto/drbg`, and `uuidsimd`, which uses the vector library, are
-  not extracted. The `bv_decide` steps
+  imports `crypto/drbg`, is not extracted, and of `uuidsimd` only the
+  vector kernel is (below). The `bv_decide` steps
   depend on that tactic's certificate-checking axioms (`#print axioms` lists
   them), as they did before this round.
+- `Oak/Stdlib/UuidTextLaws.lean`, `UuidFormsLaws.lean`,
+  `UuidBytesLaws.lean`: the converse half of the text laws and the order,
+  for every input. `WellFormed s` is the grammar of RFC 9562 section 4
+  (thirty-six characters, `-` at 8, 13, 18 and 23, a hexadecimal digit of
+  either case elsewhere). `uuid_parse_ok_iff`: `uuid_parse` accepts exactly
+  the well-formed texts; `uuid_parse_ok`, `uuid_parse_malformed`,
+  `uuid_parse_length`, `uuid_parse_short` give the result on every input
+  (the bytes the digits spell; InvalidCharacter; InvalidLength;
+  DestinationTooSmall, which is tested before any character).
+  `uuid_parse_format`: parse then format is the text with its letters in the
+  requested case, so with `uuid_format_parse` the two are inverse up to
+  case; `uuid_parse_case`: two well-formed texts parse to one value exactly
+  when they are equal up to case. `uuid_parse_any_ok_iff`: the lenient
+  parser accepts exactly `WellFormed`, `SimpleForm` (thirty-two digits),
+  `UrnForm` (`urn:uuid:` in any case, then the hyphenated form) and
+  `BracedForm`, with `_ok` and `_malformed` laws per form and
+  `uuid_parse_any_length`. `uuid_compare_eq`: on operands of any lengths
+  `uuid_compare` is shorter-first, then `cmpFrom`, the first differing
+  byte; hence `uuid_compare_eq_zero_iff`, `uuid_compare_lt_iff`,
+  `uuid_compare_gt_iff`, `uuid_compare_cases`, `uuid_compare_swap`,
+  `uuid_compare_trans` (a strict total order, the bytewise one on values).
+  `uuid_equal_eq`, `uuid_equal_other`, `uuid_equal_iff_compare`;
+  `uuid_is_nil_iff`, `uuid_is_max_iff`. `uuid_v4_from_bytes_bytes`,
+  `uuid_v7_from_bytes_bytes`: the exact sixteen bytes of RFC 9562 sections
+  5.4 and 5.7 for every input (only the version nibble of byte 6 and the
+  top two bits of byte 8 differ from the caller's bytes; the timestamp is
+  big-endian in bytes 0..5); `uuid_v4_eq`, `uuid_v7_eq` for the package's
+  generator. `exhausted_wf_iff`: on reachable states the monotonic
+  generator's CounterOverflow is the single state at timestamp `2^48 - 1`
+  with counter `2^42 - 1`. The loops of `uuid_compare`, `uuid_equal` and
+  `uuid_is_max` are handled by induction over the extracted loop functions
+  (`compare_loop`, `equal_loop`, `is_max_loop`), with fuel above the
+  length. Preconditions the proofs carry that the code does not check:
+  lengths below `2^32` (an Oak length is a `u32`; the extraction reads
+  `Array.size` through `toUInt32`), and a destination of exactly sixteen
+  bytes where the code accepts sixteen or more.
+- `Oak/Stdlib/UuidSimdLaws.lean`, over `UuidSimdExtracted.lean`: the
+  extraction of `uuidsimd`'s vector kernel `chunk`, of its lookup tables,
+  and of three drivers (`drive_chunk_a`, `_b`, `_c`, in
+  `compiler/lean_stdlib_extract_test.go`) that make the three calls of the
+  loop body with those tables; the vector operations are the lane-wise
+  model `Oak.Simd.Bytes16`. `chunk_eq` gives every lane of `chunk` for any
+  operands. `drive_chunk_a_eq`, `drive_chunk_b_eq`, `drive_chunk_c_eq`: for
+  every sixteen-byte value and either case the three vectors are
+  characters 0..15, 16..31 and 20..35 of `textOf upper x`, the text
+  `uuid_format` writes; `chunks_cover` and `kernel_is_scalar`: stored at
+  offsets 0, 16 and 20 they are that text byte for byte. Each lane is one
+  of three kinds (high digit, low digit, hyphen), decided over every byte
+  in the kernel (`lane_hi`, `lane_lo`, `lane_hy`). Not proved:
+  `uuidsimd_format` itself, whose loop stores through `simd.store_u8x16`
+  (outside the extracted subset) and is excluded; its loads, store offsets,
+  length checks and behavior on more than one value are covered by the
+  differential and property tests only.
 
 - `Oak/Stdlib/TestingPropertyLaws.lean` (over `TestingPropertyExtracted.lean`,
   the generators of `testing/property`; `110-testing.md`, "Generators"): for
@@ -1043,6 +1123,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   is `uuid_compare` order and distinct words are distinct values, whatever
   the random bits). Not proved: every concurrent property, which is
   model-checked in `spec/tla/uuid` and stress-tested.
+- `Oak/Stdlib/UuidSharedSequential.lean`: NOT about an extraction. The
+  extraction fails closed on atomics, so `uuidshared_v7` has no extracted
+  form; `v7Seq` is a hand transcription of its body, line for line, over a
+  cell that only the call touches (`casSeq` is a compare-exchange with no
+  other writer), whose pure callees are the extracted
+  `uuidshared_exhausted`, `uuidshared_next` and `uuidshared_value`. For
+  every word, clock reading and random word: `v7Seq_outcome` and
+  `v7Seq_ok_iff` (DestinationTooSmall, TimestampOutOfRange, CounterOverflow
+  exactly when the cell is `2^64 - 1`, otherwise the cell becomes
+  `next word now` and the value is that word's UUID; a refusal changes
+  nothing); `v7Seq_increasing` (two successive successful calls: the second
+  value is greater under `uuid_compare`, whatever the two clock readings);
+  `seqRun_increasing` (any number of calls later, for every sequence of
+  clock readings); `seqRun_overflow` and `seqRun_stale` (a run stops only
+  at a reading above `2^48 - 1` or at the cell `2^64 - 1`; while no reading
+  passes the cell's timestamp exactly `2^64 - 1 - w` calls succeed from the
+  word `w`). This is the sequential step. Linearizability, and distinctness
+  and order across threads, are model-checked in `spec/tla/uuid` only.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
