@@ -5627,6 +5627,9 @@ type oakLowering struct {
 	// arrays, whose lengths also live in tableLens. Tables may additionally
 	// have Globals entries retained for source declaration provenance.
 	declaredTables map[string]bool
+	// constantTables are the program's constant tables handed to the
+	// theorem decider (Declarations.Tables), read by value (constantTable).
+	constantTables map[string]ConstantTable
 	locals         map[string]*oakLocal // statement-body locals, in declaration scope
 	concrete       map[string]uint64    // a witness run: parameters are these constants
 	// work counts the loop iterations this lowering has run, its inlined
@@ -6575,6 +6578,9 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 		if !isLocal || local.agg == nil {
 			if read && lo.declaredTables[e.Value] {
 				return lo.tableValue(e)
+			}
+			if table, isTable := lo.constantTable(e.Value); isTable && read {
+				return table, "", true
 			}
 			return nil, fmt.Sprintf("%s is not an aggregate local", e.Value), false
 		}
@@ -7829,6 +7835,9 @@ func (lo *oakLowering) aggregatePlaceType(expr ast.Expression) (*oakType, bool) 
 		if local := lo.locals[e.Value]; local != nil && local.agg != nil {
 			return local.agg.typ, true
 		}
+		if typ, isTable := lo.constantTableType(e.Value); isTable {
+			return typ, true
+		}
 	case *ast.IndexExpression:
 		base, ok := lo.aggregatePlaceType(e.Left)
 		if !ok {
@@ -7853,6 +7862,9 @@ func (lo *oakLowering) aggregateChain(expr ast.Expression) bool {
 		if _, isView := lo.views[e.Value]; isView {
 			return true
 		}
+		if _, isTable := lo.constantTableType(e.Value); isTable {
+			return true
+		}
 		return lo.aggregateLocal(e.Value)
 	case *ast.IndexExpression:
 		if lo.aggregateChain(e.Left) {
@@ -7862,6 +7874,45 @@ func (lo *oakLowering) aggregateChain(expr ast.Expression) bool {
 		return isRoot
 	}
 	return false
+}
+
+// constantTableType is the array type of the program's constant table a
+// name reads (Declarations.Tables), when no local, parameter, span, or view
+// of that name shadows it.
+func (lo *oakLowering) constantTableType(name string) (*oakType, bool) {
+	table, isTable := lo.constantTables[name]
+	if !isTable || len(table.Values) == 0 {
+		return nil, false
+	}
+	if _, isLocal := lo.locals[name]; isLocal {
+		return nil, false
+	}
+	if _, isParam := lo.params[name]; isParam {
+		return nil, false
+	}
+	if _, isSpan := lo.spans[name]; isSpan {
+		return nil, false
+	}
+	if _, isView := lo.views[name]; isView {
+		return nil, false
+	}
+	elem := &oakType{kind: oakScalar, width: table.Width, signed: table.Signed}
+	return &oakType{kind: oakArray, elem: elem, length: int64(len(table.Values))}, true
+}
+
+// constantTable reads a constant table (constantTableType) as the array
+// of its element values, built afresh so that no write into a copy reaches
+// the table.
+func (lo *oakLowering) constantTable(name string) (*oakValue, bool) {
+	typ, isTable := lo.constantTableType(name)
+	if !isTable {
+		return nil, false
+	}
+	out := &oakValue{typ: typ}
+	for _, v := range lo.constantTables[name].Values {
+		out.elems = append(out.elems, &oakValue{typ: typ.elem, scalar: constTerm(v, typ.elem.width)})
+	}
+	return out, true
 }
 
 // aggregateLocal reports a local holding an aggregate.

@@ -1134,6 +1134,7 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 		decls.Constants = compiler.ProofConstantGlobals(program, tc)
 		decls.CheckedTypes = tc.Env()
 	}
+	decls.Tables = compiler.ProofConstantTables(program)
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)
 		if !isADT || adt.Name == nil || len(adt.TypeParams) != 0 || adt.Refinement != nil {
