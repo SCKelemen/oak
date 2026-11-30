@@ -56,21 +56,21 @@ func (a Allocator) Validate() error {
 // AllocationEffect returns the effect of allocating from one named allocator.
 func AllocationEffect(allocator string) Effect {
 	if allocator == "" {
-		return Effect{Namespace: "Memory", Name: "Allocate"}
+		return effectMemoryAllocate.Effect()
 	}
-	return Effect{Namespace: "Memory", Name: "Allocate", Parameters: []string{allocator}}
+	return effectMemoryAllocate.Effect(allocator)
 }
 
 // AnyAllocationEffect denotes allocation from any allocator. A broad forbidden
 // effect overlaps parameterized AllocationEffect values during validation.
 func AnyAllocationEffect() Effect {
-	return Effect{Namespace: "Memory", Name: "Allocate"}
+	return effectMemoryAllocate.Effect()
 }
 
 func BlockingEffect() Effect {
-	return Effect{Namespace: "Thread", Name: "Block"}
+	return effectThreadBlock.Effect()
 }
 
 func SyscallEffect() Effect {
-	return Effect{Namespace: "Os", Name: "Syscall"}
+	return effectOsSyscall.Effect()
 }

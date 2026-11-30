@@ -85,7 +85,11 @@ functions. Its parameter types and return type do not distinguish
 declarations. Each receiver type has its own method names. Two receiver
 types may both declare `score`, and an independent package function
 `score` may coexist with both. An unqualified call uses the package
-function. Section 6.5 and `10-syntax.md` §13 give the receiver lookup rule.
+function, also inside a method of that name: a method is reached through
+a receiver and is no binding in its own body, so `score(x)` inside
+`fn (s: First) score` is checked and run as the package function, and is an
+unbound name when there is none. Section 6.5 and `10-syntax.md` §13 give
+the receiver lookup rule.
 
 ## 3. Imports
 

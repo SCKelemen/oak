@@ -831,7 +831,10 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 			target = ident.Value
 			floatConv = true
 		default:
-			if t, op, src, isConv := typechecker.ConversionParts(ident.Value); isConv {
+			if t, op, src, isConv := typechecker.ConversionParts(ident.Value); isConv && !typechecker.IsStorageFloatName(t) && !typechecker.IsStorageFloatName(src) {
+				// A conversion of a storage float format (f16, bf16,
+				// f8e4m3, f8e5m2) is not of the subset: its `bits` row is
+				// not an integer move (asm/verify.go).
 				floatSource := src == "f32" || src == "f64"
 				floatTarget := t == "f32" || t == "f64"
 				switch {

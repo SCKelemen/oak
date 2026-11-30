@@ -56,6 +56,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
+| `simd.movemask_u8x16`, `simd.ctz_u32`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Trailing-zero count returns the first set bit index or 32 for zero. Population count sums the set bits across all 32 positions. |
 | `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
 | `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |
@@ -1083,12 +1084,67 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the shape of the deltas the entry mutators return, for every input and
   fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
   `dots_assign` turns a state `dots_valid` accepts into one it refuses.
-  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
-  and `dots_apply_delta` to the model, and the bounded counter's invariant
+  `Oak/Stdlib/CrdtDotsAssignRefinement.lean` adds `dots_assign_spec` —
+  for a range `lo <= hi <= count` inside the storage, span lengths below
+  `2^32` and fuel above `count + 1`, every outcome of `dots_assign`: the
+  three errors with nothing written, or `Ok` with the delta, the live
+  entries `old[0, lo) ++ [entry] ++ old[hi, count)`, the storage past them
+  untouched, the vector word advanced and the removed entries recorded —
+  by induction over the recording loop, `dots_shift_up` and both paths of
+  `dots_shift_down`; and `dots_assign_refines` — on a state `dots_valid`
+  accepts, with the callers' sort guarantee, a range holding exactly the
+  entries a predicate drops and a cloud without a dot of the actor, the
+  state after satisfies `DotsChecked` and denotes `DotStore.assign`
+  (`assignState_checked`, `assignState_refines`, `nextDot_fresh`); the
+  fields of the new dot (`pack_next_fields`) are a `bv_decide` fact.
+  `dots_clear_spec` and `dots_clear_refines` are the same for
+  `dots_clear`: `Err(.Full)` with nothing written or `Ok` with the live
+  entries `old[0, lo) ++ old[hi, count)`, and on a state `dots_valid`
+  accepts with a range holding exactly the dropped entries the state
+  after satisfies `DotsChecked` and denotes `DotStore.clear`
+  (`clearState_checked`, `clearState_refines`).
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
+  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  lengths plus three, every outcome of `dots_apply_delta`:
+  `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
+  written, or `Ok` with a live state that is `Applied` (checked again,
+  the old entries not listed dead plus the fresh live entry, the context
+  enlarged by the delta's dots) — by induction over its checking loop and
+  its applying loop (`apply_loop1`, `apply_loop2`), with `dots_seek_spec`,
+  `dots_find_spec`, `ctx_contains_span_spec` and `ctx_add_room`
+  (`ctx_add_spec` with room required only for a dot that takes a cloud
+  word, which is what `dots_apply_delta` provides at its two calls);
+  `dots_apply_delta_refines` — for a delta whose dots name one event
+  each, that state denotes `DotStore.join` with the delta;
+  `dots_apply_delta_seq_zero` — a live dot the vector covers is not
+  inserted; and the kernel-checked instances
+  `dots_apply_delta_two_keys` and `dots_apply_delta_live_dead`, where
+  `dots_apply_delta` and `dots_merge` differ on deltas outside that
+  condition.
+  `dots_assign_eq_apply_delta` and `dots_clear_eq_apply_delta` are the
+  delta-mutator law over the extraction: on a state in which a dot is
+  attached to one key, `dots_apply_delta` given the state the mutator
+  started from and the delta it returned leaves the same entries, vector
+  and cloud as the mutator.
+  The wrappers that are one `dots_assign` or `dots_clear` after searches
+  that do not write (`key_range` for `dots_lower` and `dots_upper`):
+  `awset_add_delta_refines`, `awset_add_refines` (`DotStore.add`),
+  `awset_remove_delta_refines`, `awset_remove_refines`
+  (`DotStore.remove`), `mvreg_write_delta_refines`, `mvreg_write_refines`
+  (`DotStore.assign` dropping every sibling), and the equalities that
+  make the flags and the set-valued map instances of them
+  (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
+  `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
+  `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
+  Not over the extraction: the wrappers of the remove-wins set,
+  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
-  `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
+  `…QuotientReframe.lean`, `…QuotientRemove.lean`, `…XorLaws.lean`,
+  `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
   extracted `probabilistic/filters` package. No false negatives after a
   successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
   filters (`bloom_add_contains`, `blocked_add_contains`,
@@ -1105,7 +1161,26 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `fuse_index_bounds` placing a key's three cells in three consecutive
   segments) and that every failed call returns its storage unchanged. The
   quotient filter has bounds, failure frames, the empty-slot path and
-  kernel-decided traces only; its structural invariant is not proved.
+  kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
+  states its structural invariant and the abstraction to a multiset of
+  fingerprints (`Layout`, `QfRep`), shows the empty table satisfies it,
+  proves a lookup exact on every state that does
+  (`quotient_contains_correct`), and proves that a successful insert
+  preserves it and adds exactly the key's fingerprint
+  (`quotient_add_correct`), which gives no false negatives and persistence
+  for the quotient filter too (`quotient_add_then_contains`,
+  `quotient_add_preserves_contains`). `…QuotientReframe.lean` shows the
+  invariant does not depend on the empty slot it is read from
+  (`layout_reframe_mult`, `qfRep_of_frame`) and that a storage represents
+  at most one multiset (`qfRep_unique`). `…QuotientRemove.lean` proves
+  that a delete on a state satisfying the invariant removes exactly one
+  copy of a present fingerprint and preserves the invariant, and answers
+  `.NotPresent` with the storage unchanged exactly when the fingerprint is
+  absent (`quotient_remove_correct`, `quotient_remove_not_present_iff`),
+  and that after any list of successful inserts and deletes from a reset
+  filter a key is found exactly when its fingerprint was inserted more
+  often than deleted (`qfRun_reset_contains`, over the hand-written driver
+  `qfRun`).
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
@@ -1150,8 +1225,149 @@ most; the kernel-decided facts use no axioms.
   walk. The order-statistic augmentation has a hand model (`CTree`):
   rotations and leaf insertion preserve the count invariant, select by
   counts is select on the in-order weights, and select and rank are
-  inverse on a weight sequence. There is no refinement from the extracted
-  insert and erase to the hand model.
+  inverse on a weight sequence.
+- `Oak/Stdlib/IntrusiveTreeRefinement.lean`: universal statements about
+  the extracted tree, by induction. `Tree ns h t` abstracts a hook array
+  and header to a binary tree `t` of hook indices (the shape reachable
+  from the header's root link through the left and right links; every
+  index in range and distinct from the header, parent links consistent,
+  no hook twice, array size below `2 ^ 32`); `Sorted` is the search order
+  of the in-order keys and `Counted` the count invariant without overflow
+  (every stored count is the total weight of its subtree). Descents are
+  proved by induction on `t`, walks to the root by induction on a context
+  (a tree with a hole, `plug`), with fuel above the height of `t`.
+  Proved: `tree_first_spec`, `tree_last_spec`, `tree_next_spec`,
+  `tree_prev_spec` (the first, last, next and previous hook in order);
+  `tree_find_spec`, `tree_lower_bound_spec`, `tree_upper_bound_spec` (on
+  a `Sorted` tree); `tree_select_spec` and `tree_rank_spec` (positions in
+  the in-order weight sequence, through the hand model's `selectList` and
+  `rankList`, for arbitrary weights); `tree_rotate_left_spec` and
+  `tree_rotate_right_spec` (well-formedness, in-order sequence and count
+  invariant kept, every changed field named); the link steps
+  `tree_attach_after_spec`, `tree_attach_before_spec` and their `_nil`
+  forms, `tree_link_equal_spec`, and `tree_set_weight_spec` (one element
+  added at the stated position, or one weight changed, with the count
+  invariant kept); and, for the whole insert, `rb_insert_fixup_spec`,
+  `rb_link_after_spec`, `rb_link_before_spec`, `rb_insert_equal_spec`:
+  well-formedness, search order and the count invariant are kept, exactly
+  one element is added, the header and the root end black.
+- `Oak/Stdlib/IntrusiveTreeColoring.lean`: the red-black coloring of the
+  extracted insert, for every hook array. `RedBlack ns h t` reads colors
+  from `meta_`: a black header and a black root, every hook black or red
+  with two black children, and equal black heights of the two subtrees of
+  every hook. The loop of `rb_insert_fixup` is proved by induction with
+  the invariant that the hook `x` is red over a colored subtree and its
+  context is colored for a black-rooted hole (`fixup_loop_colored`); the
+  result tree of each case is the explicit shape of `rotL_tree` and
+  `rotR_tree`. Proved: `rb_insert_fixup_colored`,
+  `fixup_after_insert_colored`, and `rb_link_after_balanced`,
+  `rb_link_before_balanced` (and `_nil` forms), `rb_insert_equal_balanced`
+  (a `RedBlack` tree in, a `RedBlack` tree out, with everything the
+  `_spec` forms state); `tree_init_spec`; `RedBlack.height_le` (height at
+  most `2 * log2 (n + 1)`, by `rb_height_bound` of the hand model through
+  `toModel`); and the query, link and weight theorems restated with fuel
+  above `2 * log2 (n + 1)` (`tree_*_balanced`).
+- `Oak/Stdlib/IntrusiveTreeUnique.lean`: the unique and the hinted
+  insert, for every hook array spelling a search tree.
+  `tree_link_unique_spec` and `rb_insert_unique_spec`: either no element
+  has the key and the hook is linked between the smaller and the greater
+  keys and returned (a search tree; `Fixed` and `RedBlack` after the
+  fix-up), or an element with the key is returned and the hook array is
+  unchanged (`tree_count_path` undoes the counts the descent raised).
+  `tree_link_after_spec` and `rb_insert_after_spec` (and `_nil` forms):
+  the hint is used exactly when the key fits directly after the finger,
+  and in either case the hook ends after every element whose key is not
+  greater and before every element whose key is greater, in a search tree
+  with the red-black coloring.
+- `Oak/Stdlib/IntrusiveTreeValidate.lean`: the validators decide the
+  invariants, for every hook array of fewer than `2 ^ 32` hooks. The
+  three-state walk of `tree_validate` is restated as a step function
+  (`vstep`, `run`, `loop_eq`). `tree_validate_sound`: a true result gives
+  a tree `t` that is `Valid` (`Tree`, `Sorted`, `FirstCached`, the
+  header's key equal to the number of elements, a zero header balance
+  word and count, and `CountedWrap`, the count equation at every hook in
+  `u32` arithmetic); the proof is by strong induction on the fuel and
+  does not use the step limit, because a run that meets a hook whose
+  right link repeats its left link never accepts. `tree_validate_complete`:
+  on a valid tree the walk takes three steps per hook and returns true.
+  `tree_validate_decides` and `rb_validate_decides`: with fuel
+  `3 * size + 5` the validators return, leave the array unchanged, and
+  return true exactly when some tree is `Valid` (and `RedBlack`, for
+  `rb_validate`). `counted_iff_wrap` and `Valid.counted_iff` state the
+  gap to `Counted` exactly: on a valid tree it holds if and only if the
+  total weight is below `2 ^ 32`; `gap_accepted` (kernel `decide`, no
+  `native_decide`) and `gap_not_counted` exhibit two hooks of weight
+  `2 ^ 31` that pass `rb_validate` while no tree of the array is
+  `Counted`.
+- `Oak/Stdlib/IntrusiveTreeErase.lean`: `tree_unlink` removes exactly
+  one element, for every hook array. `unlink_eq` splits the extracted
+  function into three verbatim parts (`firstCode`, `midCode`,
+  `tailCode`). `first_spec` (the cached leftmost element) and `tail_spec`
+  (the header's key, the counts on the path from the removed position to
+  the root by `count_path_loop`, the unlinked state of the removed hook;
+  well-formedness and the count invariant of the result) hold for every
+  element and do not depend on how the middle relinked the position.
+  The middle has two cases: a missing child (`midA_spec`: the other
+  subtree takes the place) and two children (`midB_spec`: the leftmost
+  hook `y` of the right subtree, found by `desc_loop` and described by
+  `min_split`, is detached — `detach_spec`, with `pathL_retop` for the
+  path whose hole and top are relinked and `drop_loop` for
+  `tree_unlink.loop2`, which stops at `y` — and put in the place by the
+  six stores of `six_spec`). `tree_unlink_spec` joins them: the result is
+  `Removed` (the in-order sequence without the element; keys, weights and
+  hooks outside the tree kept; the element unlinked; search order, count
+  invariant and cached leftmost element kept), and the returned `child`,
+  `parent` and `meta` are the root index of the subtree now at the removed
+  position, the hook above it, and the old color of the one hook whose
+  color may have changed.
+- `Oak/Stdlib/IntrusiveTreeEraseFixup.lean`: `rb_erase_fixup` and
+  `rb_erase` restore the coloring, for every hook array. The start state
+  of the fix-up is a position one
+  black hook short: the hole of a context `C` colored for a black-rooted
+  hole of black height `n + 1`, holding a colored subtree `S` of black
+  height `n`, under a black header and (unless `S` is the whole tree) a
+  black root. `loop_succ` splits an iteration into verbatim parts
+  (`normL`/`normR` for a red sibling, `caseL`/`caseR` for a black one).
+  `Short` is the loop invariant; `move_spec` (both nephews black),
+  `nearL`/`nearR` (far nephew black), `farL`/`farR` (far nephew red) and
+  `normL_red`/`normR_red` (red sibling, a normalizing step) are the cases,
+  each with the explicit result shape of `rotL_tree`/`rotR_tree`;
+  `loop_spec` is the induction. `rb_erase_fixup_spec`: with fuel above
+  the depth of the position plus one the fix-up returns a well-formed
+  tree with the same in-order sequence that is `RedBlack`, and `Trans`
+  holds: the array size, every key and weight, the header's cached
+  leftmost element and count, the count invariant and every hook outside
+  the tree other than the header are kept. `tree_unlink_ready`:
+  `tree_unlink` of an element of a `RedBlack` tree leaves that start
+  state when it reports a black position and a `RedBlack` tree when it
+  reports a red one (`ready_one` for a missing child, `ready_two` with
+  `ctx_rename` for two children, from the shapes the two case theorems of
+  `IntrusiveTreeErase.lean` state). `rb_erase_spec`: on a well-formed
+  `RedBlack` tree with an exact cached leftmost element and a zero header
+  count, `rb_erase` of an element returns, with fuel above the height, a
+  result that is `Removed` and `RedBlack`; `rb_erase_balanced` adds the
+  search order and the count invariant to hypothesis and conclusion and
+  takes fuel above `2 * log2 (n + 1)`. Not proved: `rb_try_erase`, and
+  that the count equations modulo `2 ^ 32` are kept when the total weight
+  does not fit in 32 bits.
+- `Oak/Stdlib/IntrusiveTreeHistory.lean`: the closing corollary. `Good`
+  is `Valid` (everything `tree_validate` checks), `RedBlack` and the
+  count invariant without overflow. `good_init`, `good_insert_equal`,
+  `good_insert_unique` and `good_erase`: `tree_init` gives a `Good` empty
+  tree, and each of `rb_insert_equal`, `rb_insert_unique` and `rb_erase`,
+  on a `Good` tree and an admissible argument, returns with fuel at least
+  66 and gives a `Good` tree (an insert takes a hook in range that is not
+  the header and not an element, whose weight keeps the total below
+  `2 ^ 32`; an erase takes an element; `fuel_ok`: 66 exceeds
+  `2 * log2 (n + 1) + 1` for every tree of a hook array). The cached size
+  in the header's key follows from `Fixed.hkey` and `Removed.hkey`.
+  `Reach h ns` is the set of hook arrays reached from `tree_init` by such
+  steps; `reach_valid`: a reached array spells a tree that is `Valid` and
+  `RedBlack`, of height at most `2 * log2 (n + 1)`; `reach_validates`:
+  `rb_validate` returns true on it and leaves it unchanged. Not steps of
+  `Reach`: `rb_insert_after`, `rb_link_after`, `rb_link_before`,
+  `tree_set_weight`, the `rb_try_*` forms, the bulk operations, and any
+  step that takes the total weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

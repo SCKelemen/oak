@@ -16,7 +16,7 @@ type Arm64ControlTransferSpec struct {
 }
 
 func (s Arm64ControlTransferSpec) Effect() Effect {
-	return Effect{Namespace: "Machine", Name: "ControlTransfer", Parameters: []string{s.Member}}
+	return effectMachineControlTransfer.Effect(s.Member)
 }
 
 // Arity is the number of source arguments: one per carried register.

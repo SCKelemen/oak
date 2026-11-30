@@ -6,13 +6,13 @@ import("net/tls")
 pub(opaque) Server: type = struct { id: i64 }
 pub Request: type = struct { id: i64 }
 
-native_listen: (address: c.Ptr, an: c.Size, cert: c.Ptr, cn: c.Size, key: c.Ptr, kn: c.Size, h3: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_listen")
+native_listen: (address: c.Ptr, an: c.Size, cert: c.Ptr, cn: c.Size, key: c.Ptr, kn: c.Size, h3: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_listen")
 native_port: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_port")
-native_accept: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_accept")
+native_accept: (id: c.Int64): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_accept")
 native_stop: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_stop")
-native_match: (id: c.Int64, method: c.Ptr, mn: c.Size, path: c.Ptr, pn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_match")
-native_body: (id: c.Int64, dst: c.Ptr, cap: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_http_body")
-native_reply: (id: c.Int64, code: c.UInt32, media: c.Ptr, mn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_http_reply")
+native_match: (id: c.Int64, method: c.Ptr, mn: c.Size, path: c.Ptr, pn: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_rpc_match")
+native_body: (id: c.Int64, dst: c.Ptr, cap: c.Size): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_http_body")
+native_reply: (id: c.Int64, code: c.UInt32, media: c.Ptr, mn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_rpc_http_reply")
 
 listen_with: (address: string, cert: string, key: string, h3: u32): Result[Server, status.Code] {
   address_bytes: []u8 = str_bytes(address)
@@ -41,7 +41,7 @@ pub matches: (req: Request, method: string, path: string): Bool {
 }
 pub read_body: (req: Request, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_body(c.Int64(req.id), c.span_mut_of(dst))))
-native_body_chunk: (id: c.Int64, dst: c.Ptr, cap: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_read_body_chunk")
+native_body_chunk: (id: c.Int64, dst: c.Ptr, cap: c.Size): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_read_body_chunk")
 // Read incoming POST data into a reusable nonempty buffer. Zero signals EOF.
 pub read_body_chunk: (req: Request, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_body_chunk(c.Int64(req.id), c.span_mut_of(dst))))
@@ -55,7 +55,7 @@ pub text: (req: Request, code: u32, body: string): status.Code =
 native_returned: (id: c.Int64, code: c.UInt32): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_handler_returned")
 
 // Dispatch one request at a time. Every handler completes its request.
-pub serve: (server: Server, handler: (Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code {
+pub serve: (server: Server, handler: (Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }): status.Code {
   running: Bool = true
   stopped: status.Code = .Success
   while running {
@@ -69,9 +69,9 @@ pub serve: (server: Server, handler: (Request) -> status.Code effects { Os.Sysca
   stopped
 }
 
-native_request_value: (id: c.Int64, field: c.UInt32, key: c.Ptr, kn: c.Size, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_request_value")
-native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_response_header")
-native_add_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_add_response_header")
+native_request_value: (id: c.Int64, field: c.UInt32, key: c.Ptr, kn: c.Size, dst: c.Ptr, n: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_http_request_value")
+native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_response_header")
+native_add_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_add_response_header")
 
 request_value: (req: Request, field: u32, key: string, dst: [*]u8): Result[u32, status.Code] {
   name: []u8 = str_bytes(key)
@@ -96,8 +96,8 @@ pub Protocol: type = Negotiate | Http11 | Http2 | Http3
 pub(opaque) Client: type = struct { id: i64 }
 pub Response: type = struct { status: u32, size: u32, protocol: u32, tls_version: u32 }
 
-native_http_client: (protocol: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_client")
-native_http_fetch: (id: c.Int64, method: c.Ptr, method_len: c.Size, url: c.Ptr, url_len: c.Size, media: c.Ptr, media_len: c.Size, body: c.Ptr, body_len: c.Size, dst: c.Ptr, dst_len: c.Size, meta: c.Ptr, meta_len: c.Size, ms: c.UInt32, direct: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_fetch_mode")
+native_http_client: (protocol: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_client")
+native_http_fetch: (id: c.Int64, method: c.Ptr, method_len: c.Size, url: c.Ptr, url_len: c.Size, media: c.Ptr, media_len: c.Size, body: c.Ptr, body_len: c.Size, dst: c.Ptr, dst_len: c.Size, meta: c.Ptr, meta_len: c.Size, ms: c.UInt32, direct: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_fetch_mode")
 native_http_client_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_client_close")
 
 pub client: (protocol: Protocol, version: tls.Version, roots: string): Result[Client, status.Code] {
@@ -130,7 +130,7 @@ pub post: (agent: Client, url: string, media: string, body: []u8, dst: [*]u8, ti
   fetch(agent, "POST", url, media, body, dst, timeout_ms)
 pub close_client: (agent: Client): () { native_http_client_close(c.Int64(agent.id)) }
 
-native_client_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_client_header")
+native_client_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_http_client_header")
 pub client_header: (agent: Client, name: string, value: string): status.Code {
   key: []u8 = str_bytes(name)
   text_value: []u8 = str_bytes(value)
@@ -142,10 +142,10 @@ pub client_header: (agent: Client, name: string, value: string): status.Code {
 pub(opaque) Body: type = struct { id: i64 }
 pub Transfer: type = struct { status: u32, protocol: u32, tls_version: u32, body: Body }
 
-native_open_response: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, data: c.Ptr, n: c.Size, follow: c.UInt32, meta: c.Ptr, fields: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_open_response")
-native_read_response: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_read_response")
-native_read_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_read_response_header")
-native_response_head: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_response_head")
+native_open_response: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, data: c.Ptr, n: c.Size, follow: c.UInt32, meta: c.Ptr, fields: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_open_response")
+native_read_response: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_read_response")
+native_read_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, index: c.UInt32, dst: c.Ptr, n: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_http_read_response_header")
+native_response_head: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall } = c.extern("oak_http_response_head")
 native_close_response: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_close_response")
 
 pub open_response: (agent: Client, method: string, url: string, media: string, data: []u8, follow_redirects: Bool, timeout_ms: u32): Result[Transfer, status.Code] {
@@ -173,9 +173,9 @@ pub close_response: (body: Body): () { native_close_response(c.Int64(body.id)) }
 // the response; cancel releases an unfinished upload. Both directions share
 // the deadline supplied to start_upload.
 pub(opaque) Upload: type = struct { id: i64 }
-native_start_upload: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_start_upload")
-native_write_upload: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_write_upload")
-native_finish_upload: (id: c.Int64, meta: c.Ptr, fields: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_finish_upload")
+native_start_upload: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, ms: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_start_upload")
+native_write_upload: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_write_upload")
+native_finish_upload: (id: c.Int64, meta: c.Ptr, fields: c.Size): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_http_finish_upload")
 native_cancel_upload: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_cancel_upload")
 
 pub start_upload: (agent: Client, method: string, url: string, media: string, timeout_ms: u32): Result[Upload, status.Code] {

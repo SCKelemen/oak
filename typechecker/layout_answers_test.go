@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -115,5 +116,75 @@ ask: (): u32 = size_of[Ring]() + offset_of[Ring](tail) + size_of[Ring]() + align
 	tc.AnswerLayoutQueries(func(LayoutQuery) (uint32, bool) { return 0, false })
 	if answered := tc.AnsweredLayoutQueries(); len(answered) != 0 {
 		t.Fatalf("answers survived a model that declined them: %v", answered)
+	}
+}
+
+// A layout builtin asks about any type (docs/spec/40-records.md section
+// 6b). A type with a name is recorded under it, an instance of a generic
+// record or sum under the symbol of its specialization; any other type is
+// recorded under a spelling over those names and travels as the type
+// expression the backends read, so that one type is one query however the
+// source writes it.
+func TestLayoutQueriesNameEveryKindOfType(t *testing.T) {
+	input := `Box[A]: type = struct { a: A }
+Opt[T]: type = Some: T | None
+Slot: type = u16 where value < u16(4)
+ask: (): u32 = size_of[Opt[u8]]() + offset_of[Opt[u64]](payload) + size_of[[4]Opt[u8]]() + align_of[[]Box[u8]]() + size_of[[*]u8]() + size_of[Bool]() + size_of[Atomic[u32]]() + size_of[[2]Slot]() + size_of[string]() + size_of[[2][3]Box[Opt[u8]]]()
+`
+	tc := setupTypeChecker(input)
+	program := parseProgram(input)
+	tc.CheckProgram(program)
+	if len(tc.Errors()) > 0 {
+		t.Fatalf("unexpected errors: %v", tc.Errors())
+	}
+	var callees []*ast.Identifier
+	for _, statement := range program.Statements {
+		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name.Value == "ask" {
+			layoutCallees(function.Body, &callees)
+		}
+	}
+	want := []struct {
+		name, field, expression string
+		record                  bool
+	}{
+		{"Opt_u8", "", "", true},
+		{"Opt_u64", "payload", "", true},
+		{"[4]Opt_u8", "", "[4]Opt_u8", false},
+		{"[]Box_u8", "", "[]Box_u8", false},
+		{"[*]u8", "", "[*]u8", false},
+		{"Bool", "", "", false},
+		{"Atomic[u32]", "", "(Atomic[u32])", false},
+		{"[2]u16", "", "[2]u16", false},
+		// A string has no expression the backends read, and so no layout.
+		{"string", "", "", false},
+		{"[2][3]Box_Opt_u8", "", "[2][3]Box_Opt_u8", false},
+	}
+	if len(callees) != len(want) {
+		t.Fatalf("found %d rewritten layout calls, want %d", len(callees), len(want))
+	}
+	for i, callee := range callees {
+		query, recorded := tc.LayoutQueryAt(callee.Token)
+		if !recorded {
+			t.Fatalf("call %d: no query recorded", i)
+		}
+		expression := ""
+		if query.Type != nil {
+			expression = query.Type.String()
+		}
+		if query.TypeName != want[i].name || query.Field != want[i].field || query.Record != want[i].record || expression != want[i].expression {
+			t.Errorf("call %d: recorded %s[%s](%s) record=%v as %q, want %+v", i, query.Kind, query.TypeName, query.Field, query.Record, expression, want[i])
+		}
+	}
+	// offset_of asks about a field: an array has none, and a tagged
+	// union's are tag and payload.
+	for source, message := range map[string]string{
+		"ask: (): u32 = offset_of[[4]u8](x)\n":                                     "offset_of requires a record or tagged union, declared or an instance of a generic one, and [4]u8 is neither",
+		"Opt[T]: type = Some: T | None\nask: (): u32 = offset_of[Opt[u8]](Some)\n": "offset_of: tagged union Opt_u8 has the fields tag and payload (docs/spec/92-ffi.md section 2.6), not Some",
+	} {
+		refusing := setupTypeChecker(source)
+		refusing.CheckProgram(parseProgram(source))
+		if errors := fmt.Sprint(refusing.Errors()); !strings.Contains(errors, message) {
+			t.Errorf("%q: want an error containing %q, got %s", source, message, errors)
+		}
 	}
 }

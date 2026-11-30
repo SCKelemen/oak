@@ -7,6 +7,13 @@
 // u32 words for order statistics: `weight` (1 unless set) and `count`, the
 // total weight of the hook's subtree, which the tree maintains on every
 // link, unlink and rotation (tree_select, tree_rank in intrusive_bulk.oak).
+// Precondition, the caller's: the total weight of a tree stays below 2^32.
+// Counts are u32 and wrap; tree_validate checks the wrapped sums, so a tree
+// whose weights total 2^32 or more still validates while tree_select,
+// tree_rank and tree_total_weight no longer match the weights
+// (spec/lean/Oak/Stdlib/IntrusiveTreeRefinement.lean states the bound on
+// every link and weight update). With unit weights the hook count, a u32,
+// already bounds the total.
 // 32 bytes, no padding, so a link is scaled by a shift and four hooks fill
 // a 128-byte line; a comparison never leaves the hook, because the key is
 // in the node the descent is already reading. (An AVL tree and a treap

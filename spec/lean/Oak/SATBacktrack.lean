@@ -305,7 +305,7 @@ theorem active {l : SatLayout} {m out : Array UInt32} {to : UInt32} {fuel : Nat}
       simp only [reads, if_true]
 
 private theorem loop_total (l : SatLayout) (m : Array UInt32) (target n : UInt32) (fuel : Nat)
-    (enough : n.toNat-target.toNat + 35 ≤ fuel) :
+    (enough : n.toNat-target.toNat + 19 ≤ fuel) :
     ∃ out finish, sat_backtrack.loop1 l m target n fuel = some (out,finish) := by
   induction fuel generalizing m n with
   | zero => omega
@@ -323,11 +323,11 @@ private theorem loop_total (l : SatLayout) (m : Array UInt32) (target n : UInt32
       exact ih a (n-1) (by omega)
     next stopped => exact ⟨m,n,rfl⟩
 
-/-- A sufficient fuel budget adds 35 to the number of suffix entries. Each
+/-- A sufficient fuel budget adds 19 to the number of suffix entries. Each
 inner heap sift halves a UInt32 index and has its own remaining fuel. -/
 theorem completes {l : SatLayout} {m : Array UInt32} {to : UInt32} (r : Ready l m to)
     (lower : to < level l m) (fuel : Nat)
-    (enough : (SATEnqueue.trailCount l m).toNat - (boundary l m to).toNat + 35 ≤ fuel) :
+    (enough : (SATEnqueue.trailCount l m).toNat - (boundary l m to).toNat + 19 ≤ fuel) :
     ∃ out, sat_backtrack l m to fuel = some ((),out) ∧ Backtracked l m out to := by
   obtain ⟨a,n,scan⟩ := loop_total l m (boundary l m to) (SATEnqueue.trailCount l m) fuel enough
   have top := r.layout.stateNoWrap; unfold heapCountAt at top

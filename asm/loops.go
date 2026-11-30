@@ -1051,7 +1051,7 @@ func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
 			return false
 		}
 		if callee := lo.functions[name.Value]; callee != nil {
-			return !lo.conditionalOperand && lo.pureCall(callee, map[string]bool{}, true)
+			return lo.pureCall(callee, map[string]bool{}, true)
 		}
 		return finiteApplicationBuiltin(name.Value, call)
 	}, nil)

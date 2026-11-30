@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -208,17 +209,51 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		fmt.Fprintln(stderr, "oak build: core/wasm32 requires exactly one package")
 		return 2
 	}
+	hasPattern := false
+	for _, arg := range packages {
+		if pkgargs.IsPattern(arg) {
+			hasPattern = true
+			break
+		}
+	}
 	for _, dir := range targets {
-		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven); code != 0 {
+		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven, hasPattern); code != 0 {
 			return code
 		}
 	}
 	return 0
 }
 
+// packageDeclaresEntry reports whether a package's source tree declares the
+// named top-level entry function (`main` by default). Used by pattern builds
+// (`oak build ./...`) so library packages are checked rather than rejected for
+// lacking an executable entry point (cli-dx 4; docs/spec/115-tooling.md).
+func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error) {
+	if entry == "" {
+		entry = "main"
+	}
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		return false, err
+	}
+	root := tree.Root
+	if tree.Modules != nil && tree.Modules.Public != nil {
+		root = tree.Modules.Public
+	}
+	if root == nil {
+		return false, nil
+	}
+	for _, stmt := range root.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Receiver == nil && fn.Name != nil && fn.Name.Value == entry {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // buildOne builds a single package or file. o.asm is already resolved for
 // the target; asmGiven reports whether --asm named it.
-func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven bool) int {
+func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) int {
 	comp, err := pkgargs.Compilation(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
@@ -416,6 +451,23 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		fmt.Fprintf(stdout, "Built %s -> %s (linked by the Oak assembler)\n", dir, output)
 		return 0
+	}
+	if fromPattern && o.output == "" && !emitC && !tgt.Freestanding() && !objectOutput {
+		hasEntry, entryErr := packageDeclaresEntry(comp, o.entry)
+		if entryErr != nil {
+			fmt.Fprintf(stderr, "%v\n", entryErr)
+			return 1
+		}
+		if !hasEntry {
+			// A library package matched by `./...`: check and lower it
+			// completely, but do not link an executable (cli-dx 4).
+			if _, err := comp.EmitC().Get(); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
+			return 0
+		}
 	}
 	// An executable, like `go build`: the emitted C compiled by the target's
 	// C compiler into the named output, through the build cache. Every

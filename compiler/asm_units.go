@@ -176,6 +176,18 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 				report("%s: asm unit %s uses the floating-point file (LP64D), which the freestanding/riscv64 target does not carry: build for linux/riscv64, or keep the floating-point work in the Oak body (docs/spec/94-assembler.md section 9)", unitText.Path, fn.Name)
 				continue
 			}
+			if len(findings) == 0 && fn.Fallback {
+				if reason := asm.RecordStoreFallback(fn, decl); reason != "" {
+					decl.AsmBacked, decl.AsmArch = false, ""
+					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "asm", fmt.Sprintf("asm unit %s: using its Oak body for %s", fn.Name, reason)))
+					continue
+				}
+				if name := asm.NativePrimitiveRefinement(decl, fallbacks, adts); name != "" {
+					decl.AsmBacked, decl.AsmArch = false, ""
+					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "asm", fmt.Sprintf("asm unit %s: using its Oak body because the refinement %s shadows a native primitive", fn.Name, name)))
+					continue
+				}
+			}
 			// With an Oak fallback body as the specification, verify the
 			// asm against it (docs/spec/94-assembler.md §8): a definite
 			// mismatch rejects; proof, evidence, and trust are reported as

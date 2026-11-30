@@ -14,17 +14,14 @@
 package differential
 
 import(testing)
+import("slices")
 
 pub NO_MISMATCH: u32 = 4294967295
 
 // first_mismatch is the first index at which the views differ, a length
 // difference counting as a difference at the shorter length, or NO_MISMATCH.
-pub first_mismatch[T]: (a: []T, b: []T): u32 {
-  n: u32 = len(a) < len(b) ? len(a) | len(b)
-  i: u32 = u32(0)
-  while i < n && a[i] == b[i] { i = i + u32(1) }
-  i == n && len(a) == len(b) ? NO_MISMATCH | i
-}
+pub first_mismatch[T]: (a: []T, b: []T): u32 =
+  slices.first_mismatch(a, b) ? | .Some(i) => i | .None => NO_MISMATCH
 
 diverged: (id: u32, index: u32, got: u32, want: u32): () {
   testing_trace(id, u64(index), (u64(got) << u64(32)) | u64(want))

@@ -195,3 +195,45 @@ func TestStuckThreadIsReported(t *testing.T) {
 		t.Fatalf("got %+v", report)
 	}
 }
+
+// A scalar package global is a plain location like an array element: two
+// unsynchronized increments race, and a release/acquire handoff orders a
+// write before the read that sees it.
+const globals = `counter: u32 = u32(0)
+flag: [1]Atomic[u32]
+
+bump: (): () { counter = counter + u32(1) }
+
+publish: (): () {
+  counter = u32(7)
+  atomic_store_release(flag[0], u32(1))
+}
+
+observe: (): () {
+  seen: u32 = atomic_load_acquire(flag[0])
+  seen == u32(1) ? { assert(counter == u32(7)) }
+}
+
+relaxed_observe: (): () {
+  seen: u32 = atomic_load_relaxed(flag[0])
+  seen == u32(1) ? { assert(counter == u32(7)) }
+}
+
+main: (): i32 = 0
+`
+
+func TestScalarGlobalRaces(t *testing.T) {
+	report := explore(t, globals, Options{Threads: []string{"bump", "bump"}})
+	if report.Failure == nil || report.Failure.Kind != "data race" || !strings.Contains(report.Failure.Message, "write at 4:") {
+		t.Fatalf("got %d executions: %v", report.Executions, report.Failure)
+	}
+}
+
+func TestScalarGlobalPublication(t *testing.T) {
+	if report := explore(t, globals, Options{Threads: []string{"publish", "observe"}}); report.Failure != nil || !report.Complete {
+		t.Fatalf("release/acquire: %d executions: %v", report.Executions, report.Failure)
+	}
+	if report := explore(t, globals, Options{Threads: []string{"publish", "relaxed_observe"}}); report.Failure == nil || report.Failure.Kind != "data race" {
+		t.Fatalf("relaxed: %d executions: %v", report.Executions, report.Failure)
+	}
+}

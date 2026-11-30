@@ -1,5 +1,6 @@
 import Oak.SATHeapDownExtracted
 import Oak.SATBacktrackLayout
+import Oak.SATFourHeap
 
 /-! Refinement of the extracted downward sift on the SAT arena. The layout
 orders the activity, active heap and inverse position ranges as in sat_layout. -/
@@ -23,6 +24,7 @@ structure Fits (l : Spans) (size : Nat) : Prop where
   heapPos : l.heap.toNat + l.count.toNat ≤ l.pos.toNat
   inMemory : l.pos.toNat + l.vars.toNat ≤ size
   noWrap : l.pos.toNat + l.vars.toNat ≤ 2^32
+  childArithmetic : l.count.toNat+3 < 2^32
 
 /-- The actual layout constructor and allocation check establish the required
 span separation whenever the active count fits the heap's capacity. -/
@@ -48,6 +50,10 @@ theorem fitsAllocated {vars clauses store record : UInt32} {fuel : Nat} {l : Oak
   · exact Nat.le_trans (Nat.add_le_add_left count _) heapPos
   · change l.heap_pos_at.toNat+l.vars.toNat ≤ m.size; omega
   · change l.heap_pos_at.toNat+l.vars.toNat ≤ 2^32; omega
+  · have budget := (Oak.SolverAllocation.sat_admitted vars clauses store record fuel).mp ok
+    unfold Oak.SolverAllocation.satWords at budget
+    simp only [Oak.SATPropagation.sat_layout,Option.pure_def,Option.some.injEq] at made
+    subst l; change n.toNat ≤ vars.toNat at count; change n.toNat+3 < 2^32; omega
 
 /-- Zero extension makes the heap and inverse map total without exposing adjacent arena words. -/
 def view (l : Spans) (m : Array UInt32) : State :=
@@ -124,64 +130,119 @@ private theorem Represents.score {l : Spans} {a m : Array UInt32} {s : State}
   simp only [scores,getScore,off,r.frame _ (show Outside l (l.activity.toNat+v.toNat) from
     ⟨Or.inl (by omega),Or.inl (by omega)⟩)]
 
-private abbrev left (i : UInt32) := i*2+1
-private abbrev right (i : UInt32) := left i + 1
-private def choose (l : Spans) (m : Array UInt32) (i : UInt32) :=
-  if right i < l.count ∧ rank l m (getHeap l m (right i)) > rank l m (getHeap l m (left i))
-  then right i else left i
+private abbrev firstWord (i : UInt32) := i*4+1
+private abbrev rankAt (l : Spans) (m : Array UInt32) (i : UInt32) := rank l m (getHeap l m i)
+private def byRank (l : Spans) (m : Array UInt32) (j k : Nat) :=
+  decide (rankAt l m (UInt32.ofNat j) > rankAt l m (UInt32.ofNat k))
+private def indices : State := ⟨id,fun _ => 0⟩
+private def winner (l : Spans) (m : Array UInt32) (i : UInt32) :=
+  Four.bestChild (byRank l m) l.count.toNat i.toNat indices
+private def choose (l : Spans) (m : Array UInt32) (i : UInt32) := UInt32.ofNat (winner l m i)
+
+private theorem choose_word {l : Spans} {m : Array UInt32} {i : UInt32} (live : i.toNat < Four.limit l.count.toNat) :
+    (choose l m i).toNat = winner l m i := by
+  have bound := (Four.child_bounds (byRank l m) _ _ indices live).2
+  exact Nat.mod_eq_of_lt (by have := l.count.toNat_lt; change winner l m i < _ at bound; omega)
+
+private theorem selected {l : Spans} {a m : Array UInt32} {s : State}
+    (r : Represents l a m s) (fits : Fits l a.size) (i : UInt32) (live : i.toNat < Four.limit l.count.toNat) :
+    i.toNat < (choose l m i).toNat ∧ (choose l m i).toNat < l.count.toNat ∧
+    (choose l m i).toNat = Four.bestChild (satBefore (scores l a)) l.count.toNat i.toNat s := by
+  rw [choose_word live]
+  have bounds := Four.child_bounds (byRank l m) _ _ indices live
+  refine ⟨bounds.1,bounds.2,?_⟩
+  apply Four.bestChild_congr live
+  intro j k hj hk
+  have jword : (UInt32.ofNat j).toNat = j := Nat.mod_eq_of_lt (by have := l.count.toNat_lt; omega)
+  have kword : (UInt32.ofNat k).toNat = k := Nat.mod_eq_of_lt (by have := l.count.toNat_lt; omega)
+  have jr := r.readHeap fits (UInt32.ofNat j) (by rwa [jword])
+  have kr := r.readHeap fits (UInt32.ofNat k) (by rwa [kword])
+  rw [jword] at jr; rw [kword] at kr
+  have cmp := packedRank_satBefore (scores l a) _ _ _ _ (r.score fits _ (jr ▸ r.valid j hj)) (r.score fits _ (kr ▸ r.valid k hk))
+  exact cmp.trans (by rw [jr,kr])
 
 private theorem rank_extracted (s v : UInt32) (fuel : Nat) :
     sat_heap_rank s v fuel = some (packedRank s v) := rfl
 
-/-- A single unfolding of the generated loop, retaining its subsequent
-iteration with `done = true` on a losing comparison. -/
-private theorem loop_step (l : Spans) (m : Array UInt32) (saved : UInt64) (i : UInt32) (fuel : Nat)
-    (live : i < l.count/2) :
-    sat_heap_down.loop1 m l.heap l.pos l.activity l.count saved i false (fuel+1) =
-      let c := choose l m i
-      let best := getHeap l m c
-      if rank l m best > saved then
-        sat_heap_down.loop1 (place l m i best) l.heap l.pos l.activity l.count saved c false fuel
-      else sat_heap_down.loop1 m l.heap l.pos l.activity l.count saved i true fuel := by
-  by_cases available : right i < l.count <;>
-    by_cases preferred : rank l m (getHeap l m (right i)) > rank l m (getHeap l m (left i)) <;>
-    by_cases winLeft : rank l m (getHeap l m (left i)) > saved <;>
-    by_cases winRight : rank l m (getHeap l m (right i)) > saved <;>
-    simp only [sat_heap_down.loop1, rank_extracted, live, decide_true, decide_false, Bool.not_false,
-      Bool.and_self, if_true, if_false, choose, right, left, rank, getHeap, getScore, place,
-      Option.pure_def, bind, Option.bind_some, Bool.false_eq_true, false_and, true_and,
-      available, preferred, winLeft, winRight] <;> rfl
+private def cost (l : Spans) (i : UInt32) := 1 + min 3 (l.count.toNat-(Four.first i.toNat+1))
+private theorem cost_le (l : Spans) (i : UInt32) : cost l i ≤ 4 := by unfold cost; omega
 
-private theorem selected {l : Spans} {a m : Array UInt32} {s : State}
-    (r : Represents l a m s) (fits : Fits l a.size) (i : UInt32) (live : i.toNat < l.count.toNat/2) :
-    i.toNat < (choose l m i).toNat ∧ (choose l m i).toNat < l.count.toNat ∧
-    (choose l m i).toNat = bestChild (satBefore (scores l a)) l.count.toNat i.toNat s := by
-  obtain ⟨hl,hr⟩ := children_word i l.count live
-  change (left i).toNat = 2*i.toNat+1 at hl
-  change (right i).toNat = 2*i.toNat+2 at hr
-  have leftInside : (left i).toNat < l.count.toNat := by omega
-  by_cases has : right i < l.count
-  · have rightInside := UInt32.lt_iff_toNat_lt.mp has
-    have x := r.readHeap fits (right i) rightInside
-    have y := r.readHeap fits (left i) leftInside
-    let rx := getHeap l m (right i)
-    let ly := getHeap l m (left i)
-    have validX : rx.toNat < l.vars.toNat := x ▸ r.valid _ rightInside
-    have validY : ly.toNat < l.vars.toNat := y ▸ r.valid _ leftInside
-    have cmp := packedRank_satBefore (scores l a) (getScore l m rx) rx (getScore l m ly) ly
-      (r.score fits rx validX) (r.score fits ly validY)
-    change decide (rank l m (getHeap l m (right i)) > rank l m (getHeap l m (left i))) = _ at cmp
-    change _ = satBefore (scores l a) (getHeap l m (right i)).toNat (getHeap l m (left i)).toNat at cmp
-    rw [x,y,hl,hr] at cmp
-    have bound : 2*i.toNat+1+1 < l.count.toNat := by omega
-    by_cases win : rank l m (getHeap l m (right i)) > rank l m (getHeap l m (left i)) <;>
-      simp only [choose,has,true_and,win,if_true,if_false,hl,hr,bestChild,bound,← cmp,
-        decide_true, decide_false, Bool.false_eq_true, Nat.add_assoc, show i.toNat < 2*i.toNat+1 by omega,
-        show i.toNat < 2*i.toNat+2 by omega, show 2*i.toNat+1 < l.count.toNat by omega, true_and]
-  · have missing : ¬ (right i).toNat < l.count.toNat := fun h => has (UInt32.lt_iff_toNat_lt.mpr h)
-    have bound : ¬ 2*i.toNat+1+1 < l.count.toNat := by omega
-    simp only [choose, has, false_and, if_false, hl, bestChild, bound, true_and,
-      show i.toNat < 2*i.toNat+1 by omega, show 2*i.toNat+1 < l.count.toNat by omega]
+/-- The exact extracted sibling loop, including its partial last group and its
+fuel failure. A complete iteration returns the variable, packed rank and slot
+of the first maximal live child. -/
+private theorem scan_exact (l : Spans) (m : Array UInt32) (stop : UInt32) (fuel : Nat)
+    (best j : UInt32) (bound : j.toNat ≤ stop.toNat) :
+    sat_heap_down.loop2 m l.heap l.activity (getHeap l m best) (rankAt l m best) best j stop fuel =
+    if stop.toNat-j.toNat < fuel then
+      let c := UInt32.ofNat (Four.scan (byRank l m) indices best.toNat j.toNat (stop.toNat-j.toNat))
+      some (getHeap l m c,rankAt l m c,c,stop)
+    else none := by
+  induction fuel generalizing best j with
+  | zero => simp [sat_heap_down.loop2]
+  | succ fuel ih =>
+    rw [sat_heap_down.loop2]
+    by_cases more : j < stop
+    · have lt := UInt32.lt_iff_toNat_lt.mp more
+      have next : (j+1).toNat = j.toNat+1 := position_word _ (by have := stop.toNat_lt; omega)
+      have diff : stop.toNat-j.toNat = stop.toNat-(j+1).toNat + 1 := by omega
+      have within : (j+1).toNat ≤ stop.toNat := by omega
+      rw [diff,Four.scan]
+      simp only [more,decide_true,if_true,rank_extracted,Option.pure_def,bind,Option.bind_some,
+        indices,id_eq,byRank,UInt32.ofNat_toNat,decide_eq_true_eq]
+      by_cases win : rankAt l m j > rankAt l m best
+      · simp only [rankAt,rank,getScore,getHeap] at win
+        simp only [rankAt,rank,getScore,getHeap,win,if_true,Option.bind_some]
+        rw [ih j (j+1) within,next]
+        simp only [Nat.add_lt_add_iff_right]; rfl
+      · simp only [rankAt,rank,getScore,getHeap] at win
+        simp only [rankAt,rank,getScore,getHeap,win,if_false,Option.bind_some]
+        rw [ih best (j+1) within,next]
+        simp only [Nat.add_lt_add_iff_right]; rfl
+    · have eq : j = stop := UInt32.toNat_inj.mp (by have le := UInt32.not_lt.mp more; have := UInt32.le_iff_toNat_le.mp le; omega)
+      subst j; simp [UInt32.ofNat_toNat,Four.scan]
+
+private theorem loop_step (l : Spans) (m : Array UInt32) (saved : UInt64) (i : UInt32) (fuel : Nat)
+    (safe : l.count.toNat+3 < 2^32) (live : i < (l.count+2)/4) :
+    sat_heap_down.loop1 m l.heap l.pos l.activity l.count saved i false (fuel+1) =
+      if cost l i ≤ fuel then
+        let c := choose l m i
+        let best := getHeap l m c
+        if rank l m best > saved then
+          sat_heap_down.loop1 (place l m i best) l.heap l.pos l.activity l.count saved c false fuel
+        else sat_heap_down.loop1 m l.heap l.pos l.activity l.count saved i true fuel
+      else none := by
+  have internal : i.toNat < Four.limit l.count.toNat := by
+    simpa only [← Four.guard_word l.count (by omega)] using UInt32.lt_iff_toNat_lt.mp live
+  obtain ⟨firstVal,lastBound⟩ := Four.first_word i l.count safe internal
+  let first := firstWord i
+  let stop := if first+4 < l.count then first+4 else l.count
+  have start : first.toNat = Four.first i.toNat := firstVal
+  have begin : (first+1).toNat = Four.first i.toNat+1 := by rw [position_word _ (by omega),start]
+  have end_ : (first+4).toNat = Four.first i.toNat+4 := by rw [addAddr _ _ (by change first.toNat+4 < 2^32; omega),start]; rfl
+  have endVal : stop.toNat = min (Four.first i.toNat+4) l.count.toNat := by
+    unfold stop; split
+    next has => rw [end_,Nat.min_eq_left]; exact Nat.le_of_lt (end_ ▸ UInt32.lt_iff_toNat_lt.mp has)
+    next absent => rw [Nat.min_eq_right]; exact end_ ▸ UInt32.le_iff_toNat_le.mp (UInt32.not_lt.mp absent)
+  have fbound : Four.first i.toNat < l.count.toNat := by unfold Four.first Four.limit at *; omega
+  have between : (first+1).toNat ≤ stop.toNat := by omega
+  have len : stop.toNat-(first+1).toNat = min 3 (l.count.toNat-(Four.first i.toNat+1)) := by omega
+  have returned := scan_exact l m stop fuel first (first+1) between
+  rw [len,start,begin] at returned
+  rw [sat_heap_down.loop1]
+  simp only [live,decide_true,Bool.not_false,Bool.and_self,if_true,rank_extracted,bind,Option.bind_some,decide_eq_true_eq]
+  change ((sat_heap_down.loop2 m l.heap l.activity (getHeap l m first) (rankAt l m first) first (first+1) stop fuel).bind _) = _
+  rw [returned]
+  have admitted : (min 3 (l.count.toNat-(Four.first i.toNat+1)) < fuel) ↔ cost l i ≤ fuel := by unfold cost; omega
+  by_cases yes : cost l i ≤ fuel
+  · rw [if_pos yes,if_pos (admitted.mpr yes)]
+    change (some (getHeap l m (choose l m i),rankAt l m (choose l m i),choose l m i,stop)).bind _ = _
+    simp only [Option.bind_some]
+    let c := choose l m i
+    let best := getHeap l m c
+    change (if rankAt l m c > saved then some (place l m i best,c,false) else some (m,i,true)).bind _ =
+      (if rankAt l m c > saved then _ else _)
+    split <;> rfl
+  · rw [if_neg yes,if_neg (fun h => yes (admitted.mp h))]; rfl
 
 private def finish (l : Spans) (root i held : UInt32) (m : Array UInt32) :=
   if i = root then m else place l m i held
@@ -191,22 +252,46 @@ private def stopped (root i held : Nat) (s : State) :=
 
 -- The first iteration can exit without writing; subsequent holes must be filled.
 private def expected (before : Nat → Nat → Bool) (n root i held : Nat) (s : State) :=
-  if i = root then heldDown before n i s else holeDown before n held i s
+  Four.swapDown before n i (stopped root i held s)
 
-private theorem expected_step (before : Nat → Nat → Bool) (n root i held : Nat) (s : State)
-    (initial : i = root → s.heap i = held) :
+private theorem expected_step (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (n root i held : Nat) (s : State) (desc : root ≤ i) (initial : i = root → s.heap i = held) :
     expected before n root i held s =
-      if i < n/2 then
-        let c := bestChild before n i s
-        if before (s.heap c) held then holeDown before n held c (slide s i c)
+      if i < Four.limit n then
+        let c := Four.bestChild before n i s
+        if before (s.heap c) held then expected before n root c held (slide s i c)
         else stopped root i held s
       else stopped root i held s := by
-  by_cases first : i = root
-  · subst root
-    simp only [expected,stopped,if_true,heldDown,initial rfl]
-  · simp only [expected,stopped,if_neg first]
-    rw [holeDown]
-    split <;> rfl
+  unfold expected
+  rw [Four.swapDown]
+  by_cases live : i < Four.limit n
+  · have bounds := Four.child_bounds before n i s live
+    have sel : Four.bestChild before n i (stopped root i held s) = Four.bestChild before n i s := by
+      unfold stopped; split; next => rfl
+      next => exact Four.bestChild_fill _ _ _ _ _
+    have atC : (stopped root i held s).heap (Four.bestChild before n i s) = s.heap (Four.bestChild before n i s) := by
+      unfold stopped; split; next => rfl
+      next => exact fill_heap_ne _ _ _ _ (by omega)
+    have atI : (stopped root i held s).heap i = held := by
+      unfold stopped; split
+      next e => exact initial e
+      next => exact fill_heap_eq _ _ _
+    simp only [live,dif_pos,if_true,sel,atC,atI]
+    split
+    next win =>
+      congr 1
+      unfold stopped
+      split
+      next first =>
+        have later : Four.bestChild before n i s ≠ root := by omega
+        rw [if_neg later,← initial first]
+        exact swap_first _ _ _ (winning_distinct strict (by rwa [initial first])).symm
+      next later =>
+        have end_ : Four.bestChild before n i s ≠ root := by omega
+        rw [if_neg end_]
+        exact swap_hole _ _ _ _ (by omega) (winning_distinct strict win).symm
+    next => rfl
+  · rw [dif_neg live,if_neg live]
 
 private theorem finish_rep {l : Spans} {a m : Array UInt32} {s : State} (r : Represents l a m s)
     (fits : Fits l a.size) (root i held : UInt32) (hi : i.toNat < l.count.toNat)
@@ -241,9 +326,9 @@ private theorem loop_refines {l : Spans} {a : Array UInt32} (fits : Fits l a.siz
   induction fuel generalizing m s i with
   | zero => contradiction
   | succ fuel ih =>
-    rw [expected_step _ _ _ _ _ _ initial]
-    by_cases live : i < l.count/2
-    · have internal : i.toNat < l.count.toNat/2 := UInt32.lt_iff_toNat_lt.mp live
+    rw [expected_step _ (fun _ => by simp [satBefore]) _ _ _ _ _ desc initial]
+    by_cases live : i < (l.count+2)/4
+    · have internal : i.toNat < Four.limit l.count.toNat := by simpa only [← Four.guard_word l.count (by have := fits.childArithmetic; omega)] using UInt32.lt_iff_toNat_lt.mp live
       rw [if_pos internal]
       let c := choose l m i
       let v := getHeap l m c
@@ -256,7 +341,12 @@ private theorem loop_refines {l : Spans} {a : Array UInt32} (fits : Fits l a.siz
       rw [← chosen]
       change Represents _ _ _ (if satBefore (scores l a) (s.heap c.toNat) held.toNat then _ else _)
       simp only [← cmp, decide_eq_true_eq]
-      rw [loop_step l m _ i fuel live] at run
+      rw [loop_step l m _ i fuel fits.childArithmetic live] at run
+      have allowed : cost l i ≤ fuel := by
+        by_cases h : cost l i ≤ fuel
+        · exact h
+        · rw [if_neg h] at run; contradiction
+      rw [if_pos allowed] at run
       change (if rank l m v > packedRank saved held then _ else _) = _ at run
       split at run
       next win =>
@@ -267,12 +357,12 @@ private theorem loop_refines {l : Spans} {a : Array UInt32} (fits : Fits l a.siz
         rw [slideEq] at next
         have tail := ih (place l m i v) _ next c inside (by change root.toNat ≤ (choose l m i).toNat; omega)
           (fun h => False.elim (advance h)) run
-        simpa only [expected,advance,if_false] using tail
+        exact tail
       next lose =>
         rw [if_neg lose]
         obtain ⟨rfl,rfl⟩ := loop_done run
         exact finish_rep r fits root _ held hi valid
-    · have leaf : ¬ i.toNat < l.count.toNat/2 := fun h => live (UInt32.lt_iff_toNat_lt.mpr h)
+    · have leaf : ¬ i.toNat < Four.limit l.count.toNat := by simpa only [← Four.guard_word l.count (by have := fits.childArithmetic; omega), ← UInt32.lt_iff_toNat_lt] using live
       rw [if_neg leaf]
       obtain ⟨rfl,rfl,_⟩ : m = out ∧ i = j ∧ false = stop := by
         simpa only [sat_heap_down.loop1,live,decide_false,Bool.false_and,Bool.false_eq_true,if_false,
@@ -280,17 +370,18 @@ private theorem loop_refines {l : Spans} {a : Array UInt32} (fits : Fits l a.siz
       exact finish_rep r fits root _ held hi valid
 
 /-- On a separated, in-bounds arena, every successful extracted call
-implements the held-variable sift on the active heap and inverse positions.
-No initial position-map or heap-order invariant is needed for this equality. -/
+implements the four-child sift on the active heap and inverse positions.
+The reference swaps each winning child with its parent. The initial
+inverse map and heap order may be arbitrary. -/
 theorem refines (l : Spans) (a out : Array UInt32) (root : UInt32) (fuel : Nat)
     (fits : Fits l a.size)
     (valid : ∀ j, j < l.count.toNat → (view l a).heap j < l.vars.toNat)
     (run : sat_heap_down a l.heap l.pos l.activity l.count root fuel = some ((),out)) :
-    Represents l a out (heldDown (satBefore (scores l a)) l.count.toNat root.toNat (view l a)) := by
+    Represents l a out (Four.swapDown (satBefore (scores l a)) l.count.toNat root.toNat (view l a)) := by
   have start : Represents l a a (view l a) := ⟨rfl, fun _ _ => rfl, valid, fun _ _ => rfl, fun _ _ => rfl⟩
-  by_cases live : root < l.count/2
-  · have internal : root.toNat < l.count.toNat/2 := UInt32.lt_iff_toNat_lt.mp live
-    have inside : root.toNat < l.count.toNat := by omega
+  by_cases live : root < (l.count+2)/4
+  · have internal : root.toNat < Four.limit l.count.toNat := by simpa only [← Four.guard_word l.count (by have := fits.childArithmetic; omega)] using UInt32.lt_iff_toNat_lt.mp live
+    have inside : root.toNat < l.count.toNat := by unfold Four.limit at internal; omega
     let held := getHeap l a root
     let saved := getScore l a held
     have hv : held.toNat = (view l a).heap root.toNat := start.readHeap fits root inside
@@ -310,10 +401,10 @@ theorem refines (l : Spans) (a out : Array UInt32) (root : UInt32) (fuel : Nat)
         inside (Nat.le_refl _) (fun _ => hv.symm) e
       have eq : finish l root i held m = out := by
         by_cases same : i = root <;> simpa [same,finish] using run
-      simpa only [eq,expected,if_true] using h
-  · have leaf : ¬ root.toNat < l.count.toNat/2 := fun h => live (UInt32.lt_iff_toNat_lt.mpr h)
+      simpa only [eq,expected,stopped,if_true] using h
+  · have leaf : ¬ root.toNat < Four.limit l.count.toNat := by simpa only [← Four.guard_word l.count (by have := fits.childArithmetic; omega), ← UInt32.lt_iff_toNat_lt] using live
     obtain rfl : a = out := by simpa [sat_heap_down,live] using run
-    simpa only [heldDown,if_neg leaf] using start
+    rw [Four.swapDown,dif_neg leaf]; exact start
 
 /-- The two abstract heap invariants hold for reads of the resulting arena.
 Only the children must already be ordered; the starting root may violate order. -/
@@ -321,13 +412,13 @@ theorem repairs (l : Spans) (a out : Array UInt32) (root : UInt32) (fuel : Nat)
     (fits : Fits l a.size)
     (valid : ∀ j, j < l.count.toNat → (view l a).heap j < l.vars.toNat)
     (positions : Positions l.count.toNat (view l a))
-    (children : ∀ c, Child root.toNat c → c < l.count.toNat →
-      OrderedSubtree (scores l a) l.count.toNat (view l a) c)
+    (children : ∀ c, Four.Child root.toNat c → c < l.count.toNat →
+      Four.OrderedSubtree (scores l a) l.count.toNat (view l a) c)
     (run : sat_heap_down a l.heap l.pos l.activity l.count root fuel = some ((),out)) :
-    Positions l.count.toNat (view l out) ∧ OrderedSubtree (scores l a) l.count.toNat (view l out) root.toNat := by
+    Positions l.count.toNat (view l out) ∧ Four.OrderedSubtree (scores l a) l.count.toNat (view l out) root.toNat := by
   have r := refines l a out root fuel fits valid run
-  have inverse := heldDown_positions (scores l a) _ root.toNat _ positions
-  have ordered := heldDown_repairs (scores l a) _ _ _ children
+  have inverse := Four.swapDown_positions (satBefore (scores l a)) (fun _ => by simp [satBefore]) _ root.toNat _ positions
+  have ordered := Four.swapDown_repairs (scores l a) _ _ _ children
   constructor
   · intro v j
     by_cases inPos : v < l.vars.toNat
@@ -340,37 +431,42 @@ theorem repairs (l : Spans) (a out : Array UInt32) (root : UInt32) (fuel : Nat)
       simp only [view,if_pos hj] at hv eq ⊢
       omega
   · intro p below c edge live
-    have hp : p < l.count.toNat := by rcases edge with h | h <;> omega
+    have hp : p < l.count.toNat := Nat.lt_trans (Four.child_gt edge) live
     rw [r.heap p hp,r.heap c live]
     exact ordered p below c edge live
 
-/-- Every descent at least doubles the one-based heap index. This also accounts
-for the extra loop test after the source sets `done` on a losing comparison. -/
-private theorem loop_total (l : Spans) (saved : UInt64) (fuel : Nat) (m : Array UInt32) (i : UInt32)
-    (positive : 0 < fuel) (bound : l.count.toNat < (i.toNat+1) * 2^fuel) :
+/-- On a four-child move the potential 3*i+1 grows at least fourfold. Four
+reserved fuel units cover the selector, including the last partial child group. -/
+private theorem loop_total (l : Spans) (safe : l.count.toNat+3 < 2^32) (saved : UInt64) (fuel : Nat)
+    (m : Array UInt32) (i : UInt32) (room : 4 ≤ fuel)
+    (bound : 3*l.count.toNat+1 < (3*i.toNat+1) * 4^(fuel-4)) :
     ∃ out j stop, sat_heap_down.loop1 m l.heap l.pos l.activity l.count saved i false fuel =
       some (out,j,stop) := by
   induction fuel generalizing m i with
   | zero => omega
   | succ fuel ih =>
-    by_cases live : i < l.count/2
-    · have internal : i.toNat < l.count.toNat/2 := UInt32.lt_iff_toNat_lt.mp live
-      have remaining : 0 < fuel := by
-        by_cases zero : fuel = 0
-        · subst fuel; simp at bound; omega
-        · omega
-      rw [loop_step l m saved i fuel live]
+    by_cases live : i < (l.count+2)/4
+    · have internal : i.toNat < Four.limit l.count.toNat := by
+        simpa only [← Four.guard_word l.count (by omega)] using UInt32.lt_iff_toNat_lt.mp live
+      have inside : i.toNat < l.count.toNat := by unfold Four.limit at internal; omega
+      have remain : 4 ≤ fuel := by
+        by_cases already : 4 ≤ fuel
+        · exact already
+        · have zero : fuel+1-4 = 0 := by omega
+          rw [zero,Nat.pow_zero,Nat.mul_one] at bound; omega
+      rw [loop_step l m saved i fuel safe live,if_pos (Nat.le_trans (cost_le _ _) remain)]
       dsimp only
       split
       next win =>
-        have grows : (i.toNat+1)*2 ≤ (choose l m i).toNat+1 := by
-          obtain ⟨hl,hr⟩ := children_word i l.count internal
-          unfold choose
-          split <;> dsimp only [left,right] <;> omega
-        have factor : (i.toNat+1)*2^(fuel+1) = ((i.toNat+1)*2)*2^fuel := by
-          conv => lhs; rw [Nat.pow_succ, Nat.mul_comm (2^_) 2, ← Nat.mul_assoc]
-        rw [factor] at bound
-        apply ih _ _ remaining
+        have edge := Four.best_is_child (byRank l m) l.count.toNat i.toNat indices
+        have chosen := choose_word (m := m) internal
+        have grows : 4*(3*i.toNat+1) ≤ 3*(choose l m i).toNat+1 := by
+          rw [chosen]; unfold winner
+          unfold Four.Child Four.first at edge
+          omega
+        have expEq : fuel+1-4 = fuel-4+1 := by omega
+        rw [expEq,Nat.pow_succ,Nat.mul_comm (4^_) 4,← Nat.mul_assoc,Nat.mul_comm (3*i.toNat+1) 4] at bound
+        apply ih _ _ remain
         exact Nat.lt_of_lt_of_le bound (Nat.mul_le_mul_right _ grows)
       next lose =>
         cases fuel with
@@ -378,24 +474,22 @@ private theorem loop_total (l : Spans) (saved : UInt64) (fuel : Nat) (m : Array 
         | succ _ => exact ⟨m,i,true,by simp [sat_heap_down.loop1]⟩
     · exact ⟨m,i,false,by simp [sat_heap_down.loop1,live]⟩
 
-/-- Thirty-two loop tests suffice for every UInt32 count and starting index.
-Together with the checked packed comparison this connects the production
-stores to the pairwise-swap reference, including both physical tables. -/
-theorem correct (l : Spans) (a : Array UInt32) (root : UInt32) (fuel : Nat) (enough : 32 ≤ fuel)
-    (fits : Fits l a.size)
-    (valid : ∀ j, j < l.count.toNat → (view l a).heap j < l.vars.toNat) :
+/-- Twenty-one units of extraction fuel suffice for every admitted UInt32 heap.
+The result agrees with a sequence of physical swaps on the heap and inverses. -/
+theorem correct (l : Spans) (a : Array UInt32) (root : UInt32) (fuel : Nat) (enough : 21 ≤ fuel)
+    (fits : Fits l a.size) (valid : ∀ j, j < l.count.toNat → (view l a).heap j < l.vars.toNat) :
     ∃ out, sat_heap_down a l.heap l.pos l.activity l.count root fuel = some ((),out) ∧
-      Represents l a out (swapDown (satBefore (scores l a)) l.count.toNat root.toNat (view l a)) := by
+      Represents l a out (Four.swapDown (satBefore (scores l a)) l.count.toNat root.toNat (view l a)) := by
   suffices completes : ∃ out, sat_heap_down a l.heap l.pos l.activity l.count root fuel = some ((),out) by
     obtain ⟨out,run⟩ := completes
-    exact ⟨out,run,sat_siftDown_agrees _ _ _ _ ▸ refines l a out root fuel fits valid run⟩
-  by_cases live : root < l.count/2
-  · have cap : l.count.toNat < 2^32 := l.count.toNat_lt
-    have powers : 2^32 ≤ 2^fuel := Nat.pow_le_pow_right (by decide : 0 < 2) (by omega)
-    have factor : 2^fuel ≤ (root.toNat+1)*2^fuel := by
-      have := Nat.mul_le_mul_right (2^fuel) (show 1 ≤ root.toNat+1 by omega)
+    exact ⟨out,run,refines l a out root fuel fits valid run⟩
+  by_cases live : root < (l.count+2)/4
+  · have cap : 3*l.count.toNat+1 < 4^17 := by have := l.count.toNat_lt; omega
+    have powers : 4^17 ≤ 4^(fuel-4) := Nat.pow_le_pow_right (by decide : 0 < 4) (by omega)
+    have factor : 4^(fuel-4) ≤ (3*root.toNat+1)*4^(fuel-4) := by
+      have := Nat.mul_le_mul_right (4^(fuel-4)) (show 1 ≤ 3*root.toNat+1 by omega)
       simpa only [Nat.one_mul] using this
-    obtain ⟨m,j,stop,ok⟩ := loop_total l (rank l a (getHeap l a root)) fuel a root (by omega)
+    obtain ⟨m,j,stop,ok⟩ := loop_total l fits.childArithmetic (rank l a (getHeap l a root)) fuel a root (by omega)
       (Nat.lt_of_lt_of_le cap (Nat.le_trans powers factor))
     by_cases same : j = root <;> simp only [sat_heap_down,rank_extracted,live,decide_true,if_true,
       bind,Option.bind_some,getScore,rank,getHeap] at ok ⊢ <;> rw [ok] <;> simp [same]

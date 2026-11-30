@@ -279,19 +279,25 @@ func IsConstantInitializer(expr ast.Expression) bool {
 // globals declared earlier: the backend, which emits globals in declaration
 // order, passes the set it has emitted so far.
 func IsConstantInitializerIn(expr ast.Expression, constants map[string]bool) bool {
-	return isConstantExpression(expr, constants)
+	return isConstantExpression(expr, constants, "")
+}
+
+// IsConstantPredicate recognizes the same constant fragment with the
+// constructor's argument bound as value.
+func (tc *TypeChecker) IsConstantPredicate(expr ast.Expression) bool {
+	return isConstantExpression(expr, tc.constantGlobals, "value")
 }
 
 // isConstantExpression is the shared constant-initializer judgment: exactly
 // the forms the backend emits as C constant expressions at file scope or
 // folds.
-func isConstantExpression(expr ast.Expression, constants map[string]bool) bool {
-	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants) }
+func isConstantExpression(expr ast.Expression, constants map[string]bool, parameter string) bool {
+	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants, parameter) }
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
 		return true
 	case *ast.Identifier:
-		return constants[e.Value]
+		return e.Value == parameter || constants[e.Value]
 	case *ast.PrefixExpression:
 		return isConstantExpression(e.Right)
 	case *ast.InfixExpression:
@@ -368,6 +374,10 @@ func (tc *TypeChecker) FoldedConstantType(expr ast.Expression) (string, bool) {
 		if !isIdent {
 			return "", false
 		}
+		if e.CheckedBinding == ast.CallRefinement {
+			base, _, ok := tc.Refinement(ident.Value)
+			return normalizePrimitiveName(base), ok
+		}
 		if IsFloatName(ident.Value) {
 			return ident.Value, true
 		}
@@ -405,7 +415,7 @@ func ContainsFoldedConversion(expr ast.Expression) bool {
 	case *ast.InfixExpression:
 		return ContainsFoldedConversion(e.Left) || ContainsFoldedConversion(e.Right)
 	case *ast.InvocationExpression:
-		if IsFoldedConversion(e) {
+		if e.CheckedBinding == ast.CallRefinement || IsFoldedConversion(e) {
 			return true
 		}
 		for _, arg := range e.Arguments {

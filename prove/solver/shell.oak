@@ -102,14 +102,19 @@ ap_counterexample_word: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x657265746E756F63), u64(0x20656C706D6178), u32(15))
 }
 
-ap_traps: (le: Lem, ew: [*]u32): () {
-  ap_lits(le, ew, u64(0x79646F6220656874), u64(0x2820737061727420), u32(16))
-  ap_lits(le, ew, u64(0x2074666968732061), u64(0x746120746E756F63), u32(16))
-  ap_lits(le, ew, u64(0x6469772065687420), u64(0x61662061202C6874), u32(16))
-  ap_lits(le, ew, u64(0x7373612064656C69), u64(0x20726F202C747265), u32(16))
-  ap_lits(le, ew, u64(0x7274736E6F632061), u64(0x6F206E6F69746375), u32(16))
-  ap_lits(le, ew, u64(0x6920656469737475), u64(0x6964657270207374), u32(16))
-  ap_lits(le, ew, u64(0x7461202965746163), u64(0x20), u32(9))
+// ap_traps appends "the body traps", and " at " when the assignment that
+// follows names a leaf: a trap of any kind (a shift count at the width, a
+// failed assert, a conversion or a store out of range, a zero divisor)
+// refutes the theorem at its input (asm.TrapRefutation spells the same).
+ap_traps: (le: Lem, ew: [*]u32, bits: []u32, listed: u32): () {
+  ap_lits(le, ew, u64(0x79646F6220656874), u64(0x737061727420), u32(14))  // the body traps
+  named: Bool = false
+  k: u32 = 0
+  while k < listed {
+    named = named || (bits[k] & MENTIONED) != u32(0)
+    k = k + u32(1)
+  }
+  named ? { ap_lits(le, ew, u64(0x20746120), u64(0x0), u32(4)) } | { }  //  at 
 }
 
 ap_outside: (le: Lem, ew: [*]u32): () {
@@ -122,6 +127,25 @@ ap_exceeded: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x2D74696220656874), u64(0x6564206C6576656C), u32(16))
   ap_lits(le, ew, u64(0x65206E6F69736963), u64(0x2064656465656378), u32(16))
   ap_lits(le, ew, u64(0x65646F6E20737469), u64(0x74656764756220), u32(15))
+}
+
+// "a failing assignment depends on which NaN an operation yields": the
+// diagrams or the clauses found an assignment, and with NaN leaves in the
+// problem an assignment is one lane's NaN (driver.oak nan_leaves); the Go
+// decider settles such a claim for every NaN.
+ap_some_nan: (le: Lem, ew: [*]u32): () {
+  ap_lits(le, ew, u64(0x6E696C6961662061), u64(0x6E67697373612067), u32(16))
+  ap_lits(le, ew, u64(0x70656420746E656D), u64(0x206E6F2073646E65), u32(16))
+  ap_lits(le, ew, u64(0x614E206863696877), u64(0x65706F206E61204E), u32(16))
+  ap_lits(le, ew, u64(0x79206E6F69746172), u64(0x73646C6569), u32(13))
+}
+
+// "a case depends on which NaN an operation yields": the exhaustive rung
+// does not enumerate a theorem with NaN leaves (driver.oak nan_leaves).
+ap_case_some_nan: (le: Lem, ew: [*]u32): () {
+  ap_lits(le, ew, u64(0x6420657361632061), u64(0x6F2073646E657065), u32(16))
+  ap_lits(le, ew, u64(0x206863696877206E), u64(0x6F206E61204E614E), u32(16))
+  ap_lits(le, ew, u64(0x6E6F697461726570), u64(0x73646C65697920), u32(15))
 }
 
 ap_unsupported: (le: Lem, ew: [*]u32): () {
@@ -277,13 +301,17 @@ ap_counterexample: (le: Lem, ew: [*]u32, ser: Ser, sw: [*]u32, bits: []u32, list
   while li < nleaves {
     mentioned: Bool = false
     signed_width: u32 = 0
+    float_width: u32 = 0
     value: u64 = 0
     k: u32 = 0
     while k < listed {
       v: u32 = bits[k]
+      // A type mark holds the leaf's width less one (driver.oak, SIGNED).
       (v & MENTIONED) != u32(0) ? { mentioned = mentioned || (v - MENTIONED) == li } | {
-        (v & SIGNED) != u32(0) ? { ((v - SIGNED) / u32(64)) == li ? { signed_width = (v - SIGNED) % u32(64) } | { } } | {
-          (v / u32(64)) == li ? { value = value | (u64(1) << u64(v % u32(64))) } | { }
+        (v & SIGNED) != u32(0) ? { ((v - SIGNED) / u32(64)) == li ? { signed_width = (v - SIGNED) % u32(64) + u32(1) } | { } } | {
+          (v & FLOAT) != u32(0) ? { ((v - FLOAT) / u32(64)) == li ? { float_width = (v - FLOAT) % u32(64) + u32(1) } | { } } | {
+            (v / u32(64)) == li ? { value = value | (u64(1) << u64(v % u32(64))) } | { }
+          }
         }
       }
       k = k + u32(1)
@@ -298,12 +326,106 @@ ap_counterexample: (le: Lem, ew: [*]u32, ser: Ser, sw: [*]u32, bits: []u32, list
         i = i + u32(1)
       }
       spaced ? { ap_eq_sp(le, ew) } | { ap_eq(le, ew) }
-      (signed_width > u32(0) && signed_width < u32(64) && (value >> u64(signed_width - u32(1))) != u64(0)) ? {
+      (float_width == u32(32) || float_width == u32(64)) ? { ap_float(le, ew, value, float_width) } | {
+      (signed_width > u32(0) && (value >> u64(signed_width - u32(1))) != u64(0)) ? {
+        // The magnitude of a negative w-bit pattern: its two's complement
+        // (2^w - value; for w = 64, the wrapping negation).
         ap_minus(le, ew)
-        sb_dec(le, ew, (u64(1) << u64(signed_width)) - value)
-      } | { sb_dec(le, ew, value) }
+        sb_dec(le, ew, signed_width < u32(64) ? { (u64(1) << u64(signed_width)) - value } | { u64(0) - value })
+      } | { sb_dec(le, ew, value) } }
     } | { }
     li = li + u32(1)
+  }
+}
+
+// ap_float appends the IEEE pattern v of a width-bit float as Go's
+// strconv.FormatFloat(f, 'x', -1, width) spells it, which is exact: the
+// mantissa with a leading one (the subnormals normalized), its trailing
+// zero digits dropped, and a signed exponent of at least two digits
+// (0x1.8p+00 for 1.5, 0x1p-149, -0x0p+00). An infinity is +Inf or -Inf,
+// and a NaN is NaN(0x...) with its bits, which no spelling of a value
+// keeps (asm.FormatLeaf spells the same).
+ap_float: (le: Lem, ew: [*]u32, v: u64, width: u32): () {
+  mbits: u32 = width == u32(32) ? { u32(23) } | { u32(52) }
+  ebits: u32 = width == u32(32) ? { u32(8) } | { u32(11) }
+  bias: u64 = width == u32(32) ? { u64(127) } | { u64(1023) }
+  emax: u64 = (u64(1) << u64(ebits)) - u64(1)
+  fmask: u64 = (u64(1) << u64(mbits)) - u64(1)
+  negative: Bool = ((v >> u64(width - u32(1))) & u64(1)) != u64(0)
+  expo: u64 = (v >> u64(mbits)) & emax
+  frac: u64 = v & fmask
+  expo == emax ? {
+    frac == u64(0) ? {
+      sb_byte(le, ew, negative ? { u32(45) } | { u32(43) })
+      sb_byte(le, ew, u32(73))
+      sb_byte(le, ew, u32(110))
+      sb_byte(le, ew, u32(102))
+    } | {
+      sb_byte(le, ew, u32(78))
+      sb_byte(le, ew, u32(97))
+      sb_byte(le, ew, u32(78))
+      sb_byte(le, ew, u32(40))
+      sb_byte(le, ew, u32(48))
+      sb_byte(le, ew, u32(120))
+      ap_lower_hex(le, ew, v, width / u32(4))
+      sb_byte(le, ew, u32(41))
+    }
+  } | {
+    negative ? { sb_byte(le, ew, u32(45)) } | { }
+    sb_byte(le, ew, u32(48))
+    sb_byte(le, ew, u32(120))
+    (expo == u64(0) && frac == u64(0)) ? {
+      sb_byte(le, ew, u32(48))
+      sb_byte(le, ew, u32(112))
+      sb_byte(le, ew, u32(43))
+      sb_byte(le, ew, u32(48))
+      sb_byte(le, ew, u32(48))
+    } | {
+      // The mantissa with its leading one at bit mbits, and the
+      // exponent's magnitude and sign.
+      m: u64 = frac
+      up: Bool = false
+      magnitude: u64 = 0
+      expo == u64(0) ? {
+        magnitude = bias - u64(1)
+        while (m >> u64(mbits)) == u64(0) {
+          m = m << u64(1)
+          magnitude = magnitude + u64(1)
+        }
+        m = m & fmask
+      } | {
+        up = expo >= bias
+        magnitude = up ? { expo - bias } | { bias - expo }
+      }
+      sb_byte(le, ew, u32(49))
+      // The fraction in hex digits: 13 for binary64's 52 bits, 6 for
+      // binary32's 23 bits shifted to 24.
+      digits: u32 = width == u32(32) ? { u32(6) } | { u32(13) }
+      rest: u64 = width == u32(32) ? { m << u64(1) } | { m }
+      while digits > u32(0) && (rest & u64(15)) == u64(0) {
+        rest = rest >> u64(4)
+        digits = digits - u32(1)
+      }
+      digits > u32(0) ? {
+        sb_byte(le, ew, u32(46))
+        ap_lower_hex(le, ew, rest, digits)
+      } | { }
+      sb_byte(le, ew, u32(112))
+      sb_byte(le, ew, up ? { u32(43) } | { u32(45) })
+      magnitude < u64(10) ? { sb_byte(le, ew, u32(48)) } | { }
+      sb_dec(le, ew, magnitude)
+    }
+  }
+}
+
+// ap_lower_hex appends v as `digits` lowercase hexadecimal digits, as Go
+// prints them.
+ap_lower_hex: (le: Lem, ew: [*]u32, v: u64, digits: u32): () {
+  k: u32 = digits
+  while k > u32(0) {
+    k = k - u32(1)
+    d: u32 = u32_trunc_u64((v >> u64(k * u32(4))) & u64(15))
+    sb_byte(le, ew, d < u32(10) ? { u32(48) + d } | { u32(87) + d })
   }
 }
 
@@ -482,15 +604,19 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       sb_dec(le, ew, total)
       ap_cases(le, ew)
     } | {
-      verdict == u32(7) ? {
+      (verdict == u32(7) || verdict == u32(4)) ? {
+        // 4: the assignment fires a trap obligation, which refutes the
+        // theorem there (125-verification.md section 3).
         kind = ROW_REFUTED
-        ap_counterexample_word(le, ew)
         first: u32 = witness[u32(0)] + u32(1)
         marked: u32 = signed_marks(sx, span(&witness), first)
         bits: []u32 = view(&witness)
-        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), true)
+        verdict == u32(4) ? { ap_traps(le, ew, subslice(bits, u32(1), marked - u32(1)), marked - u32(1)) } | { ap_counterexample_word(le, ew) }
+        // Spaced as the interpreter's enumeration prints an assignment;
+        // a trap as the witness pass and the default mode print it.
+        ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), verdict == u32(7))
       } | {
-        ap_eval_failed(le, ew)
+        built_nan_leaves(lw, b0) != u32(0) ? { ap_case_some_nan(le, ew) } | { ap_eval_failed(le, ew) }
       }
     }
   } | {
@@ -498,9 +624,9 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     verdict: u32 = witness[u32(0)] / u32(65536)
     listed: u32 = witness[u32(0)] % u32(65536)
     kind = ROW_REFUTED
-    verdict == u32(4) ? { ap_traps(le, ew) } | { ap_counterexample_word(le, ew) }
     marked: u32 = signed_marks(sx, span(&witness), listed + u32(1))
     bits: []u32 = view(&witness)
+    verdict == u32(4) ? { ap_traps(le, ew, subslice(bits, u32(1), marked - u32(1)), marked - u32(1)) } | { ap_counterexample_word(le, ew) }
     ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(1), marked - u32(1)), marked - u32(1), false)
   } | {
   n0 >= u32(0x80000000) ? {
@@ -579,7 +705,11 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         kind = ROW_REFUTED
         ap_cert_constant(le, ew)
       } | {
-        status == STATUS_UNSUPPORTED ? { ap_unsupported(le, ew) } | { ap_exceeded(le, ew) }
+        // An assignment found over NaN leaves is not a refutation here.
+        found: Bool = out[u32(0)] == STATUS_REFUTED || cert[u32(0)] == CERT_MODEL
+        (found && built_nan_leaves(lw, b0) != u32(0)) ? { ap_some_nan(le, ew) } | {
+          status == STATUS_UNSUPPORTED ? { ap_unsupported(le, ew) } | { ap_exceeded(le, ew) }
+        }
         ap_cert_none(le, ew)
       } } } }
     } }

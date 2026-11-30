@@ -17,6 +17,7 @@ const testingLawsProgram = `package main
 import(std)
 import(testing)
 import("testing/laws")
+byteops := import("bytes")
 import("testing/simulation")
 import("testing/consistency")
 
@@ -34,6 +35,7 @@ band: (k: u32, x: u8): Bool {
   k == u32(0) ? { x < u8(10) } | { x >= u8(10) }
 }
 byte_at: (i: u32): u8 = u8_trunc_u32(i)
+byte_view_le: (a: []u8, b: []u8): Bool = byteops.compare(a, b) <= i32(0)
 
 // A grow-only register: a command raises the state to its value.
 raise: (s: [*]Pair, c: TestCommand): u64 {
@@ -72,6 +74,8 @@ main: (): i32 {
     bytes[i] = u8_trunc_u32(i * u32(37) + u32(11))
     i = i + u32(1)
   }
+  keys: []u8 = view(&bytes)
+  laws.law_total_order_views(keys[0:7], keys[0:8], keys, byte_view_le, byteops.equal, u32(13))
   commands: [3]TestCommand = [command, TestCommand { kind: u32(0), target: u32(2), value: u32(8) }, TestCommand { kind: u32(0), target: u32(9), value: u32(0) }]
   replicas: [2]Pair
   replicas[0] = a

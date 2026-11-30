@@ -175,11 +175,9 @@ def unicode_cased_table : Array UInt32 := ((#[(65 : UInt32), (90 : UInt32), (97 
 
 def unicode_case_ignorable_table : Array UInt32 := ((#[(39 : UInt32), (39 : UInt32), (46 : UInt32), (46 : UInt32), (58 : UInt32), (58 : UInt32), (94 : UInt32), (94 : UInt32), (96 : UInt32), (96 : UInt32), (168 : UInt32), (168 : UInt32), (173 : UInt32), (173 : UInt32), (175 : UInt32), (175 : UInt32), (180 : UInt32), (180 : UInt32), (183 : UInt32), (183 : UInt32), (184 : UInt32), (184 : UInt32), (688 : UInt32), (705 : UInt32), (706 : UInt32), (709 : UInt32), (710 : UInt32), (721 : UInt32), (722 : UInt32), (735 : UInt32), (736 : UInt32), (740 : UInt32), (741 : UInt32), (747 : UInt32), (748 : UInt32), (748 : UInt32), (749 : UInt32), (749 : UInt32), (750 : UInt32), (750 : UInt32), (751 : UInt32), (767 : UInt32), (768 : UInt32), (879 : UInt32), (884 : UInt32), (884 : UInt32), (885 : UInt32), (885 : UInt32), (890 : UInt32), (890 : UInt32), (900 : UInt32), (901 : UInt32), (903 : UInt32), (903 : UInt32), (1155 : UInt32), (1159 : UInt32), (1160 : UInt32), (1161 : UInt32), (1369 : UInt32), (1369 : UInt32), (1375 : UInt32), (1375 : UInt32), (1425 : UInt32), (1469 : UInt32), (1471 : UInt32), (1471 : UInt32), (1473 : UInt32), (1474 : UInt32), (1476 : UInt32), (1477 : UInt32), (1479 : UInt32), (1479 : UInt32), (1524 : UInt32), (1524 : UInt32), (1536 : UInt32), (1541 : UInt32), (1552 : UInt32), (1562 : UInt32), (1564 : UInt32), (1564 : UInt32), (1600 : UInt32), (1600 : UInt32), (1611 : UInt32), (1631 : UInt32), (1648 : UInt32), (1648 : UInt32), (1750 : UInt32), (1756 : UInt32), (1757 : UInt32), (1757 : UInt32), (1759 : UInt32), (1764 : UInt32), (1765 : UInt32), (1766 : UInt32), (1767 : UInt32), (1768 : UInt32), (1770 : UInt32), (1773 : UInt32), (1807 : UInt32), (1807 : UInt32), (1809 : UInt32), (1809 : UInt32), (1840 : UInt32), (1866 : UInt32), (1958 : UInt32), (1968 : UInt32), (2027 : UInt32), (2035 : UInt32), (2036 : UInt32), (2037 : UInt32), (2042 : UInt32), (2042 : UInt32), (2045 : UInt32), (2045 : UInt32), (2070 : UInt32), (2073 : UInt32), (2074 : UInt32), (2074 : UInt32), (2075 : UInt32), (2083 : UInt32), (2084 : UInt32), (2084 : UInt32), (2085 : UInt32), (2087 : UInt32), (2088 : UInt32), (2088 : UInt32), (2089 : UInt32), (2093 : UInt32)] ++ #[(2137 : UInt32), (2139 : UInt32), (2184 : UInt32), (2184 : UInt32), (2192 : UInt32), (2193 : UInt32), (2199 : UInt32), (2207 : UInt32), (2249 : UInt32), (2249 : UInt32), (2250 : UInt32), (2273 : UInt32), (2274 : UInt32), (2274 : UInt32), (2275 : UInt32), (2306 : UInt32), (2362 : UInt32), (2362 : UInt32), (2364 : UInt32), (2364 : UInt32), (2369 : UInt32), (2376 : UInt32), (2381 : UInt32), (2381 : UInt32), (2385 : UInt32), (2391 : UInt32), (2402 : UInt32), (2403 : UInt32), (2417 : UInt32), (2417 : UInt32), (2433 : UInt32), (2433 : UInt32), (2492 : UInt32), (2492 : UInt32), (2497 : UInt32), (2500 : UInt32), (2509 : UInt32), (2509 : UInt32), (2530 : UInt32), (2531 : UInt32), (2558 : UInt32), (2558 : UInt32), (2561 : UInt32), (2562 : UInt32), (2620 : UInt32), (2620 : UInt32), (2625 : UInt32), (2626 : UInt32), (2631 : UInt32), (2632 : UInt32), (2635 : UInt32), (2637 : UInt32), (2641 : UInt32), (2641 : UInt32), (2672 : UInt32), (2673 : UInt32), (2677 : UInt32), (2677 : UInt32), (2689 : UInt32), (2690 : UInt32), (2748 : UInt32), (2748 : UInt32), (2753 : UInt32), (2757 : UInt32), (2759 : UInt32), (2760 : UInt32), (2765 : UInt32), (2765 : UInt32), (2786 : UInt32), (2787 : UInt32), (2810 : UInt32), (2815 : UInt32), (2817 : UInt32), (2817 : UInt32), (2876 : UInt32), (2876 : UInt32), (2879 : UInt32), (2879 : UInt32), (2881 : UInt32), (2884 : UInt32), (2893 : UInt32), (2893 : UInt32), (2901 : UInt32), (2902 : UInt32), (2914 : UInt32), (2915 : UInt32), (2946 : UInt32), (2946 : UInt32), (3008 : UInt32), (3008 : UInt32), (3021 : UInt32), (3021 : UInt32), (3072 : UInt32), (3072 : UInt32), (3076 : UInt32), (3076 : UInt32), (3132 : UInt32), (3132 : UInt32), (3134 : UInt32), (3136 : UInt32), (3142 : UInt32), (3144 : UInt32), (3146 : UInt32), (3149 : UInt32), (3157 : UInt32), (3158 : UInt32), (3170 : UInt32), (3171 : UInt32), (3201 : UInt32), (3201 : UInt32), (3260 : UInt32), (3260 : UInt32), (3263 : UInt32), (3263 : UInt32), (3270 : UInt32), (3270 : UInt32), (3276 : UInt32), (3277 : UInt32), (3298 : UInt32), (3299 : UInt32), (3328 : UInt32), (3329 : UInt32), (3387 : UInt32), (3388 : UInt32), (3393 : UInt32), (3396 : UInt32), (3405 : UInt32), (3405 : UInt32)] ++ #[(3426 : UInt32), (3427 : UInt32), (3457 : UInt32), (3457 : UInt32), (3530 : UInt32), (3530 : UInt32), (3538 : UInt32), (3540 : UInt32), (3542 : UInt32), (3542 : UInt32), (3633 : UInt32), (3633 : UInt32), (3636 : UInt32), (3642 : UInt32), (3654 : UInt32), (3654 : UInt32), (3655 : UInt32), (3662 : UInt32), (3761 : UInt32), (3761 : UInt32), (3764 : UInt32), (3772 : UInt32), (3782 : UInt32), (3782 : UInt32), (3784 : UInt32), (3790 : UInt32), (3864 : UInt32), (3865 : UInt32), (3893 : UInt32), (3893 : UInt32), (3895 : UInt32), (3895 : UInt32), (3897 : UInt32), (3897 : UInt32), (3953 : UInt32), (3966 : UInt32), (3968 : UInt32), (3972 : UInt32), (3974 : UInt32), (3975 : UInt32), (3981 : UInt32), (3991 : UInt32), (3993 : UInt32), (4028 : UInt32), (4038 : UInt32), (4038 : UInt32), (4141 : UInt32), (4144 : UInt32), (4146 : UInt32), (4151 : UInt32), (4153 : UInt32), (4154 : UInt32), (4157 : UInt32), (4158 : UInt32), (4184 : UInt32), (4185 : UInt32), (4190 : UInt32), (4192 : UInt32), (4209 : UInt32), (4212 : UInt32), (4226 : UInt32), (4226 : UInt32), (4229 : UInt32), (4230 : UInt32), (4237 : UInt32), (4237 : UInt32), (4253 : UInt32), (4253 : UInt32), (4348 : UInt32), (4348 : UInt32), (4957 : UInt32), (4959 : UInt32), (5906 : UInt32), (5908 : UInt32), (5938 : UInt32), (5939 : UInt32), (5970 : UInt32), (5971 : UInt32), (6002 : UInt32), (6003 : UInt32), (6068 : UInt32), (6069 : UInt32), (6071 : UInt32), (6077 : UInt32), (6086 : UInt32), (6086 : UInt32), (6089 : UInt32), (6099 : UInt32), (6103 : UInt32), (6103 : UInt32), (6109 : UInt32), (6109 : UInt32), (6155 : UInt32), (6157 : UInt32), (6158 : UInt32), (6158 : UInt32), (6159 : UInt32), (6159 : UInt32), (6211 : UInt32), (6211 : UInt32), (6277 : UInt32), (6278 : UInt32), (6313 : UInt32), (6313 : UInt32), (6432 : UInt32), (6434 : UInt32), (6439 : UInt32), (6440 : UInt32), (6450 : UInt32), (6450 : UInt32), (6457 : UInt32), (6459 : UInt32), (6679 : UInt32), (6680 : UInt32), (6683 : UInt32), (6683 : UInt32), (6742 : UInt32), (6742 : UInt32), (6744 : UInt32), (6750 : UInt32), (6752 : UInt32), (6752 : UInt32), (6754 : UInt32), (6754 : UInt32), (6757 : UInt32), (6764 : UInt32), (6771 : UInt32), (6780 : UInt32)] ++ #[(6783 : UInt32), (6783 : UInt32), (6823 : UInt32), (6823 : UInt32), (6832 : UInt32), (6845 : UInt32), (6846 : UInt32), (6846 : UInt32), (6847 : UInt32), (6877 : UInt32), (6880 : UInt32), (6891 : UInt32), (6912 : UInt32), (6915 : UInt32), (6964 : UInt32), (6964 : UInt32), (6966 : UInt32), (6970 : UInt32), (6972 : UInt32), (6972 : UInt32), (6978 : UInt32), (6978 : UInt32), (7019 : UInt32), (7027 : UInt32), (7040 : UInt32), (7041 : UInt32), (7074 : UInt32), (7077 : UInt32), (7080 : UInt32), (7081 : UInt32), (7083 : UInt32), (7085 : UInt32), (7142 : UInt32), (7142 : UInt32), (7144 : UInt32), (7145 : UInt32), (7149 : UInt32), (7149 : UInt32), (7151 : UInt32), (7153 : UInt32), (7212 : UInt32), (7219 : UInt32), (7222 : UInt32), (7223 : UInt32), (7288 : UInt32), (7293 : UInt32), (7376 : UInt32), (7378 : UInt32), (7380 : UInt32), (7392 : UInt32), (7394 : UInt32), (7400 : UInt32), (7405 : UInt32), (7405 : UInt32), (7412 : UInt32), (7412 : UInt32), (7416 : UInt32), (7417 : UInt32), (7468 : UInt32), (7530 : UInt32), (7544 : UInt32), (7544 : UInt32), (7579 : UInt32), (7615 : UInt32), (7616 : UInt32), (7679 : UInt32), (8125 : UInt32), (8125 : UInt32), (8127 : UInt32), (8129 : UInt32), (8141 : UInt32), (8143 : UInt32), (8157 : UInt32), (8159 : UInt32), (8173 : UInt32), (8175 : UInt32), (8189 : UInt32), (8190 : UInt32), (8203 : UInt32), (8207 : UInt32), (8216 : UInt32), (8216 : UInt32), (8217 : UInt32), (8217 : UInt32), (8228 : UInt32), (8228 : UInt32), (8231 : UInt32), (8231 : UInt32), (8234 : UInt32), (8238 : UInt32), (8288 : UInt32), (8292 : UInt32), (8294 : UInt32), (8303 : UInt32), (8305 : UInt32), (8305 : UInt32), (8319 : UInt32), (8319 : UInt32), (8336 : UInt32), (8348 : UInt32), (8400 : UInt32), (8412 : UInt32), (8413 : UInt32), (8416 : UInt32), (8417 : UInt32), (8417 : UInt32), (8418 : UInt32), (8420 : UInt32), (8421 : UInt32), (8432 : UInt32), (11388 : UInt32), (11389 : UInt32), (11503 : UInt32), (11505 : UInt32), (11631 : UInt32), (11631 : UInt32), (11647 : UInt32), (11647 : UInt32), (11744 : UInt32), (11775 : UInt32), (11823 : UInt32), (11823 : UInt32), (12293 : UInt32), (12293 : UInt32), (12330 : UInt32), (12333 : UInt32), (12337 : UInt32), (12341 : UInt32)] ++ #[(12347 : UInt32), (12347 : UInt32), (12441 : UInt32), (12442 : UInt32), (12443 : UInt32), (12444 : UInt32), (12445 : UInt32), (12446 : UInt32), (12540 : UInt32), (12542 : UInt32), (40981 : UInt32), (40981 : UInt32), (42232 : UInt32), (42237 : UInt32), (42508 : UInt32), (42508 : UInt32), (42607 : UInt32), (42607 : UInt32), (42608 : UInt32), (42610 : UInt32), (42612 : UInt32), (42621 : UInt32), (42623 : UInt32), (42623 : UInt32), (42652 : UInt32), (42653 : UInt32), (42654 : UInt32), (42655 : UInt32), (42736 : UInt32), (42737 : UInt32), (42752 : UInt32), (42774 : UInt32), (42775 : UInt32), (42783 : UInt32), (42784 : UInt32), (42785 : UInt32), (42864 : UInt32), (42864 : UInt32), (42888 : UInt32), (42888 : UInt32), (42889 : UInt32), (42890 : UInt32), (42993 : UInt32), (42996 : UInt32), (43000 : UInt32), (43001 : UInt32), (43010 : UInt32), (43010 : UInt32), (43014 : UInt32), (43014 : UInt32), (43019 : UInt32), (43019 : UInt32), (43045 : UInt32), (43046 : UInt32), (43052 : UInt32), (43052 : UInt32), (43204 : UInt32), (43205 : UInt32), (43232 : UInt32), (43249 : UInt32), (43263 : UInt32), (43263 : UInt32), (43302 : UInt32), (43309 : UInt32), (43335 : UInt32), (43345 : UInt32), (43392 : UInt32), (43394 : UInt32), (43443 : UInt32), (43443 : UInt32), (43446 : UInt32), (43449 : UInt32), (43452 : UInt32), (43453 : UInt32), (43471 : UInt32), (43471 : UInt32), (43493 : UInt32), (43493 : UInt32), (43494 : UInt32), (43494 : UInt32), (43561 : UInt32), (43566 : UInt32), (43569 : UInt32), (43570 : UInt32), (43573 : UInt32), (43574 : UInt32), (43587 : UInt32), (43587 : UInt32), (43596 : UInt32), (43596 : UInt32), (43632 : UInt32), (43632 : UInt32), (43644 : UInt32), (43644 : UInt32), (43696 : UInt32), (43696 : UInt32), (43698 : UInt32), (43700 : UInt32), (43703 : UInt32), (43704 : UInt32), (43710 : UInt32), (43711 : UInt32), (43713 : UInt32), (43713 : UInt32), (43741 : UInt32), (43741 : UInt32), (43756 : UInt32), (43757 : UInt32), (43763 : UInt32), (43764 : UInt32), (43766 : UInt32), (43766 : UInt32), (43867 : UInt32), (43867 : UInt32), (43868 : UInt32), (43871 : UInt32), (43881 : UInt32), (43881 : UInt32), (43882 : UInt32), (43883 : UInt32), (44005 : UInt32), (44005 : UInt32), (44008 : UInt32), (44008 : UInt32), (44013 : UInt32), (44013 : UInt32), (64286 : UInt32), (64286 : UInt32)] ++ #[(64434 : UInt32), (64450 : UInt32), (65024 : UInt32), (65039 : UInt32), (65043 : UInt32), (65043 : UInt32), (65056 : UInt32), (65071 : UInt32), (65106 : UInt32), (65106 : UInt32), (65109 : UInt32), (65109 : UInt32), (65279 : UInt32), (65279 : UInt32), (65287 : UInt32), (65287 : UInt32), (65294 : UInt32), (65294 : UInt32), (65306 : UInt32), (65306 : UInt32), (65342 : UInt32), (65342 : UInt32), (65344 : UInt32), (65344 : UInt32), (65392 : UInt32), (65392 : UInt32), (65438 : UInt32), (65439 : UInt32), (65507 : UInt32), (65507 : UInt32), (65529 : UInt32), (65531 : UInt32), (66045 : UInt32), (66045 : UInt32), (66272 : UInt32), (66272 : UInt32), (66422 : UInt32), (66426 : UInt32), (67456 : UInt32), (67461 : UInt32), (67463 : UInt32), (67504 : UInt32), (67506 : UInt32), (67514 : UInt32), (68097 : UInt32), (68099 : UInt32), (68101 : UInt32), (68102 : UInt32), (68108 : UInt32), (68111 : UInt32), (68152 : UInt32), (68154 : UInt32), (68159 : UInt32), (68159 : UInt32), (68325 : UInt32), (68326 : UInt32), (68900 : UInt32), (68903 : UInt32), (68942 : UInt32), (68942 : UInt32), (68969 : UInt32), (68973 : UInt32), (68975 : UInt32), (68975 : UInt32), (69291 : UInt32), (69292 : UInt32), (69317 : UInt32), (69317 : UInt32), (69370 : UInt32), (69375 : UInt32), (69446 : UInt32), (69456 : UInt32), (69506 : UInt32), (69509 : UInt32), (69633 : UInt32), (69633 : UInt32), (69688 : UInt32), (69702 : UInt32), (69744 : UInt32), (69744 : UInt32), (69747 : UInt32), (69748 : UInt32), (69759 : UInt32), (69761 : UInt32), (69811 : UInt32), (69814 : UInt32), (69817 : UInt32), (69818 : UInt32), (69821 : UInt32), (69821 : UInt32), (69826 : UInt32), (69826 : UInt32), (69837 : UInt32), (69837 : UInt32), (69888 : UInt32), (69890 : UInt32), (69927 : UInt32), (69931 : UInt32), (69933 : UInt32), (69940 : UInt32), (70003 : UInt32), (70003 : UInt32), (70016 : UInt32), (70017 : UInt32), (70070 : UInt32), (70078 : UInt32), (70089 : UInt32), (70092 : UInt32), (70095 : UInt32), (70095 : UInt32), (70191 : UInt32), (70193 : UInt32), (70196 : UInt32), (70196 : UInt32), (70198 : UInt32), (70199 : UInt32), (70206 : UInt32), (70206 : UInt32), (70209 : UInt32), (70209 : UInt32), (70367 : UInt32), (70367 : UInt32), (70371 : UInt32), (70378 : UInt32), (70400 : UInt32), (70401 : UInt32), (70459 : UInt32), (70460 : UInt32)] ++ #[(70464 : UInt32), (70464 : UInt32), (70502 : UInt32), (70508 : UInt32), (70512 : UInt32), (70516 : UInt32), (70587 : UInt32), (70592 : UInt32), (70606 : UInt32), (70606 : UInt32), (70608 : UInt32), (70608 : UInt32), (70610 : UInt32), (70610 : UInt32), (70625 : UInt32), (70626 : UInt32), (70712 : UInt32), (70719 : UInt32), (70722 : UInt32), (70724 : UInt32), (70726 : UInt32), (70726 : UInt32), (70750 : UInt32), (70750 : UInt32), (70835 : UInt32), (70840 : UInt32), (70842 : UInt32), (70842 : UInt32), (70847 : UInt32), (70848 : UInt32), (70850 : UInt32), (70851 : UInt32), (71090 : UInt32), (71093 : UInt32), (71100 : UInt32), (71101 : UInt32), (71103 : UInt32), (71104 : UInt32), (71132 : UInt32), (71133 : UInt32), (71219 : UInt32), (71226 : UInt32), (71229 : UInt32), (71229 : UInt32), (71231 : UInt32), (71232 : UInt32), (71339 : UInt32), (71339 : UInt32), (71341 : UInt32), (71341 : UInt32), (71344 : UInt32), (71349 : UInt32), (71351 : UInt32), (71351 : UInt32), (71453 : UInt32), (71453 : UInt32), (71455 : UInt32), (71455 : UInt32), (71458 : UInt32), (71461 : UInt32), (71463 : UInt32), (71467 : UInt32), (71727 : UInt32), (71735 : UInt32), (71737 : UInt32), (71738 : UInt32), (71995 : UInt32), (71996 : UInt32), (71998 : UInt32), (71998 : UInt32), (72003 : UInt32), (72003 : UInt32), (72148 : UInt32), (72151 : UInt32), (72154 : UInt32), (72155 : UInt32), (72160 : UInt32), (72160 : UInt32), (72193 : UInt32), (72202 : UInt32), (72243 : UInt32), (72248 : UInt32), (72251 : UInt32), (72254 : UInt32), (72263 : UInt32), (72263 : UInt32), (72273 : UInt32), (72278 : UInt32), (72281 : UInt32), (72283 : UInt32), (72330 : UInt32), (72342 : UInt32), (72344 : UInt32), (72345 : UInt32), (72544 : UInt32), (72544 : UInt32), (72546 : UInt32), (72548 : UInt32), (72550 : UInt32), (72550 : UInt32), (72752 : UInt32), (72758 : UInt32), (72760 : UInt32), (72765 : UInt32), (72767 : UInt32), (72767 : UInt32), (72850 : UInt32), (72871 : UInt32), (72874 : UInt32), (72880 : UInt32), (72882 : UInt32), (72883 : UInt32), (72885 : UInt32), (72886 : UInt32), (73009 : UInt32), (73014 : UInt32), (73018 : UInt32), (73018 : UInt32), (73020 : UInt32), (73021 : UInt32), (73023 : UInt32), (73029 : UInt32), (73031 : UInt32), (73031 : UInt32), (73104 : UInt32), (73105 : UInt32), (73109 : UInt32), (73109 : UInt32)] ++ #[(73111 : UInt32), (73111 : UInt32), (73177 : UInt32), (73177 : UInt32), (73459 : UInt32), (73460 : UInt32), (73472 : UInt32), (73473 : UInt32), (73526 : UInt32), (73530 : UInt32), (73536 : UInt32), (73536 : UInt32), (73538 : UInt32), (73538 : UInt32), (73562 : UInt32), (73562 : UInt32), (78896 : UInt32), (78911 : UInt32), (78912 : UInt32), (78912 : UInt32), (78919 : UInt32), (78933 : UInt32), (90398 : UInt32), (90409 : UInt32), (90413 : UInt32), (90415 : UInt32), (92912 : UInt32), (92916 : UInt32), (92976 : UInt32), (92982 : UInt32), (92992 : UInt32), (92995 : UInt32), (93504 : UInt32), (93506 : UInt32), (93547 : UInt32), (93548 : UInt32), (94031 : UInt32), (94031 : UInt32), (94095 : UInt32), (94098 : UInt32), (94099 : UInt32), (94111 : UInt32), (94176 : UInt32), (94177 : UInt32), (94179 : UInt32), (94179 : UInt32), (94180 : UInt32), (94180 : UInt32), (94194 : UInt32), (94195 : UInt32), (110576 : UInt32), (110579 : UInt32), (110581 : UInt32), (110587 : UInt32), (110589 : UInt32), (110590 : UInt32), (113821 : UInt32), (113822 : UInt32), (113824 : UInt32), (113827 : UInt32), (118528 : UInt32), (118573 : UInt32), (118576 : UInt32), (118598 : UInt32), (119143 : UInt32), (119145 : UInt32), (119155 : UInt32), (119162 : UInt32), (119163 : UInt32), (119170 : UInt32), (119173 : UInt32), (119179 : UInt32), (119210 : UInt32), (119213 : UInt32), (119362 : UInt32), (119364 : UInt32), (121344 : UInt32), (121398 : UInt32), (121403 : UInt32), (121452 : UInt32), (121461 : UInt32), (121461 : UInt32), (121476 : UInt32), (121476 : UInt32), (121499 : UInt32), (121503 : UInt32), (121505 : UInt32), (121519 : UInt32), (122880 : UInt32), (122886 : UInt32), (122888 : UInt32), (122904 : UInt32), (122907 : UInt32), (122913 : UInt32), (122915 : UInt32), (122916 : UInt32), (122918 : UInt32), (122922 : UInt32), (122928 : UInt32), (122989 : UInt32), (123023 : UInt32), (123023 : UInt32), (123184 : UInt32), (123190 : UInt32), (123191 : UInt32), (123197 : UInt32), (123566 : UInt32), (123566 : UInt32), (123628 : UInt32), (123631 : UInt32), (124139 : UInt32), (124139 : UInt32), (124140 : UInt32), (124143 : UInt32), (124398 : UInt32), (124399 : UInt32), (124643 : UInt32), (124643 : UInt32), (124646 : UInt32), (124646 : UInt32), (124654 : UInt32), (124655 : UInt32), (124661 : UInt32), (124661 : UInt32), (124671 : UInt32), (124671 : UInt32), (125136 : UInt32), (125142 : UInt32)] ++ #[(125252 : UInt32), (125258 : UInt32), (125259 : UInt32), (125259 : UInt32), (127995 : UInt32), (127999 : UInt32), (917505 : UInt32), (917505 : UInt32), (917536 : UInt32), (917631 : UInt32), (917760 : UInt32), (917999 : UInt32)]) : Array UInt32)
 
-def UTF8_LEAD : Array UInt8 := ((#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8)] ++ #[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (19 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (35 : UInt8), (3 : UInt8), (3 : UInt8), (52 : UInt8), (4 : UInt8), (4 : UInt8), (4 : UInt8), (68 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
+def UTF8_LEAD : Array UInt8 := ((#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8)] ++ #[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (19 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (35 : UInt8), (11 : UInt8), (11 : UInt8), (68 : UInt8), (12 : UInt8), (12 : UInt8), (12 : UInt8), (132 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
 
-def UTF8_SECOND_LO : Array UInt8 := (#[(128 : UInt8), (160 : UInt8), (128 : UInt8), (144 : UInt8), (128 : UInt8), (128 : UInt8), (128 : UInt8), (128 : UInt8)] : Array UInt8)
-
-def UTF8_SECOND_HI : Array UInt8 := (#[(191 : UInt8), (191 : UInt8), (159 : UInt8), (191 : UInt8), (143 : UInt8), (191 : UInt8), (191 : UInt8), (191 : UInt8)] : Array UInt8)
+def UTF8_SECOND : Array UInt8 := ((#[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)] ++ #[(168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
 
 def utf8_pkg_is_scalar (value : UInt32) (fuel : Nat) : Option (Bool) := do
   pure ((decide (value <= (1114111 : UInt32))) && ((decide (value < (55296 : UInt32))) || (decide (value > (57343 : UInt32)))))
@@ -238,13 +236,22 @@ def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat)
 def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (((((first <<< (18 : UInt32)) + (second <<< (12 : UInt32))) + (third <<< (6 : UInt32))) + fourth) - (63447168 : UInt32))
 
-def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+def utf8_multibyte_width (info : UInt32) (second : UInt8) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let width : UInt32 := (info &&& (7 : UInt32))
-  let kind : UInt32 := ((info >>> (4 : UInt32)) &&& (7 : UInt32))
-  pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
+  let classes : UInt32 := ((UTF8_SECOND.getD (second.toUInt32).toNat (0 : UInt8)).toUInt32)
+  pure (if ((classes &&& info) == (0 : UInt32)) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))
 
-def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
+def utf8_sequence_width (first : UInt32) (second : UInt8) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+  let r1 ← (
+    if (decide (info <= (1 : UInt32))) then (do
+      pure info)
+    else (do
+      let r2 ← utf8_multibyte_width info second third fourth fuel
+      pure r2))
+  pure r1
+
+def utf8_decode_bytes (first : UInt32) (second : UInt8) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← utf8_sequence_width first second third fourth fuel
   let width : UInt32 := r1
   let r2 ← (
@@ -257,15 +264,15 @@ def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourt
         else (do
           let r4 ← (
             if (width == (2 : UInt32)) then (do
-              let r5 ← utf8_value2 first second fuel
+              let r5 ← utf8_value2 first (second.toUInt32) fuel
               pure (Result_TextScalar_TextError.Ok ({ value := r5, next := (offset + (2 : UInt32)) } : TextScalar)))
             else (do
               let r6 ← (
                 if (width == (3 : UInt32)) then (do
-                  let r7 ← utf8_value3 first second third fuel
+                  let r7 ← utf8_value3 first (second.toUInt32) third fuel
                   pure (Result_TextScalar_TextError.Ok ({ value := r7, next := (offset + (3 : UInt32)) } : TextScalar)))
                 else (do
-                  let r8 ← utf8_value4 first second third fourth fuel
+                  let r8 ← utf8_value4 first (second.toUInt32) third fourth fuel
                   pure (Result_TextScalar_TextError.Ok ({ value := r8, next := (offset + (4 : UInt32)) } : TextScalar))))
               pure r6))
           pure r4))
@@ -288,11 +295,11 @@ def utf8_decode (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
             else (do
               let r4 ← (
                 if ((decide ((src.size.toUInt32) >= (4 : UInt32))) && (decide (offset < ((src.size.toUInt32) - (4 : UInt32))))) then (do
-                  let r5 ← utf8_decode_bytes first ((src.getD (offset + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (offset + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (offset + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) (4 : UInt32) offset fuel
+                  let r5 ← utf8_decode_bytes first (src.getD (offset + (1 : UInt32)).toNat (0 : UInt8)) ((src.getD (offset + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (offset + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) (4 : UInt32) offset fuel
                   pure r5)
                 else (do
                   let remaining : UInt32 := ((src.size.toUInt32) - offset)
-                  let second : UInt32 := (if (decide (remaining > (1 : UInt32))) then ((src.getD (offset + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
+                  let second : UInt8 := (if (decide (remaining > (1 : UInt32))) then (src.getD (offset + (1 : UInt32)).toNat (0 : UInt8)) else (0 : UInt8))
                   let third : UInt32 := (if (decide (remaining > (2 : UInt32))) then ((src.getD (offset + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
                   let fourth : UInt32 := (if (decide (remaining > (3 : UInt32))) then ((src.getD (offset + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
                   let r6 ← utf8_decode_bytes first second third fourth remaining offset fuel
@@ -495,37 +502,41 @@ def utf8_pkg_ascii_end.loop2 (src : Array UInt8) (at_ : UInt32) : Nat → Option
 def utf8_pkg_ascii_end (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
   let at_ : UInt32 := start
   let at_ ← utf8_pkg_ascii_end.loop1 src at_ fuel
-  let at_ ← utf8_pkg_ascii_end.loop2 src at_ fuel
+  let at_ ← (if ((decide ((src.size.toUInt32) >= (16 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (16 : UInt32))))) then (do
+      let bits : UInt32 := (Oak.Simd.Bytes16.mask (Oak.Simd.Bytes16.load src at_))
+      let at_ := (at_ + (Oak.Simd.ctz32 bits))
+      pure at_)
+    else (do
+      let at_ ← utf8_pkg_ascii_end.loop2 src at_ fuel
+      pure at_))
   pure at_
 
-def utf8_pkg_step_tail (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+def utf8_pkg_step_tail (src : Array UInt8) (at_ : UInt32) (info : UInt32) (fuel : Nat) : Option (UInt32) := do
   let remaining : UInt32 := ((src.size.toUInt32) - at_)
-  let second : UInt32 := (if (decide (remaining > (1 : UInt32))) then ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
+  let second : UInt8 := (if (decide (remaining > (1 : UInt32))) then (src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) else (0 : UInt8))
   let third : UInt32 := (if (decide (remaining > (2 : UInt32))) then ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
   let fourth : UInt32 := (if (decide (remaining > (3 : UInt32))) then ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
-  let r1 ← utf8_sequence_width ((src.getD at_.toNat (0 : UInt8)).toUInt32) second third fourth fuel
+  let r1 ← utf8_multibyte_width info second third fourth fuel
   let width : UInt32 := r1
   pure (if (decide (width > remaining)) then at_ else (at_ + width))
 
 def utf8_pkg_step (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD ((src.getD at_.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)
   let r1 ← (
-    if (decide ((src.size.toUInt32) >= (4 : UInt32))) then (do
+    if (decide (info <= (1 : UInt32))) then (do
+      pure (at_ + info))
+    else (do
       let r2 ← (
-        if (decide (at_ < ((src.size.toUInt32) - (4 : UInt32)))) then (do
-          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
-          let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
+        if ((decide ((src.size.toUInt32) >= (4 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (4 : UInt32))))) then (do
+          let second : UInt8 := (src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8))
           let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
           let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
-          let r3 ← utf8_sequence_width lead second third fourth fuel
-          let width : UInt32 := r3
-          pure (at_ + width))
+          let r3 ← utf8_multibyte_width info second third fourth fuel
+          pure (at_ + r3))
         else (do
-          let r4 ← utf8_pkg_step_tail src at_ fuel
+          let r4 ← utf8_pkg_step_tail src at_ info fuel
           pure r4))
-      pure r2)
-    else (do
-      let r5 ← utf8_pkg_step_tail src at_ fuel
-      pure r5))
+      pure r2))
   pure r1
 
 def utf8_pkg_scalar_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UInt32) (stop : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
@@ -603,20 +614,24 @@ def utf8_pkg_count.loop1 (src : Array UInt8) (at_ : UInt32) (total : UInt32) (we
   | fuel + 1 => do
     if ((decide (at_ < (src.size.toUInt32))) && well_formed) then do
       let (at_, total, well_formed) ← (if (decide ((src.getD at_.toNat (0 : UInt8)) < (128 : UInt8))) then (do
-          let next : UInt32 := (at_ + (1 : UInt32))
-          let r1 ← (
-            if ((decide (next < (src.size.toUInt32))) && (decide ((src.getD next.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
-              let r2 ← utf8_pkg_ascii_end src at_ fuel
-              pure r2)
+          let end_ : UInt32 := (at_ + (1 : UInt32))
+          let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+              let end_ := (end_ + (1 : UInt32))
+              let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+                  let r1 ← utf8_pkg_ascii_end src at_ fuel
+                  let end_ := r1
+                  pure end_)
+                else (do
+                  pure end_))
+              pure end_)
             else (do
-              pure next))
-          let end_ : UInt32 := r1
+              pure end_))
           let total := (total + (end_ - at_))
           let at_ := end_
           pure (at_, total, well_formed))
         else (do
-          let r3 ← utf8_pkg_step src at_ fuel
-          let next : UInt32 := r3
+          let r2 ← utf8_pkg_step src at_ fuel
+          let next : UInt32 := r2
           let (at_, total, well_formed) ← (if (next == at_) then (do
               let well_formed := false
               pure (at_, total, well_formed))
@@ -647,10 +662,21 @@ def utf8_validate (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
 def utf8_to_utf16_size.loop1 (src : Array UInt8) (total : UInt32) (limit : UInt32) (at_ : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
+    if (decide ((limit - at_) >= (16 : UInt32))) then do
+      let block : (Vector UInt8 16) := (Oak.Simd.Bytes16.load src at_)
+      let wide : (Vector UInt8 16) := (Oak.Simd.Bytes16.subSat block (Oak.Simd.Bytes16.splat (112 : UInt8)))
+      let total := (total + (Oak.Simd.popcount32 (Oak.Simd.Bytes16.mask wide)))
+      let at_ := (at_ + (16 : UInt32))
+      utf8_to_utf16_size.loop1 src total limit at_ fuel
+    else pure (total, at_)
+
+def utf8_to_utf16_size.loop2 (src : Array UInt8) (total : UInt32) (limit : UInt32) (at_ : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
     if (decide (at_ < limit)) then do
       let total := (total + (if (decide ((src.getD at_.toNat (0 : UInt8)) >= (240 : UInt8))) then (1 : UInt32) else (0 : UInt32)))
       let at_ := (at_ + (1 : UInt32))
-      utf8_to_utf16_size.loop1 src total limit at_ fuel
+      utf8_to_utf16_size.loop2 src total limit at_ fuel
     else pure (total, at_)
 
 def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_TextError) := do
@@ -661,9 +687,15 @@ def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
     | (.Ok count) => (do
       let total : UInt32 := count
       let total ← (if (decide (((src.size.toUInt32) - count) >= (3 : UInt32))) then (do
-          let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
-          let at_ : UInt32 := (0 : UInt32)
-          let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+          let total ← (if (count == ((src.size.toUInt32) / (4 : UInt32))) then (do
+              let total := (count + count)
+              pure total)
+            else (do
+              let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
+              let at_ : UInt32 := (0 : UInt32)
+              let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+              let (total, at_) ← utf8_to_utf16_size.loop2 src total limit at_ fuel
+              pure total))
           pure total)
         else (do
           pure total))
@@ -748,16 +780,36 @@ def utf8_to_utf32_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
   let r1 ← utf8_count src fuel
   pure r1
 
-def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r6 ← utf8_validated_scalar src at_ fuel
-      let item : TextScalar := r6
+      let dst := dst.setIfInBounds at_.toNat ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+      let at_ := (at_ + (1 : UInt32))
+      utf8_to_utf32.loop1 dst src at_ fuel
+    else pure (dst, at_)
+
+def utf8_to_utf32.loop2 (dst : Array UInt32) (src : Array UInt8) (needed : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (out < needed)) then do
+      let at_ : UInt32 := (out * (4 : UInt32))
+      let r6 ← utf8_value4 ((src.getD at_.toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) fuel
+      let dst := dst.setIfInBounds out.toNat r6
+      let out := (out + (1 : UInt32))
+      utf8_to_utf32.loop2 dst src needed out fuel
+    else pure (dst, out)
+
+def utf8_to_utf32.loop3 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (at_ < (src.size.toUInt32))) then do
+      let r7 ← utf8_validated_scalar src at_ fuel
+      let item : TextScalar := r7
       let dst := dst.setIfInBounds out.toNat item.value
       let out := (out + (1 : UInt32))
       let at_ := item.next
-      utf8_to_utf32.loop1 dst src at_ out fuel
+      utf8_to_utf32.loop3 dst src at_ out fuel
     else pure (dst, at_, out)
 
 def utf8_to_utf32 (dst : Array UInt32) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_TextError × Array UInt32) := do
@@ -774,10 +826,22 @@ def utf8_to_utf32 (dst : Array UInt32) (src : Array UInt8) (fuel : Nat) : Option
         if (decide (needed > (dst.size.toUInt32))) then (do
           pure ((Result_u32_TextError.Err TextError.DestinationTooSmall), dst))
         else (do
-          let at_ : UInt32 := (0 : UInt32)
-          let out : UInt32 := (0 : UInt32)
-          let (dst, at_, out) ← utf8_to_utf32.loop1 dst src at_ out fuel
-          pure ((Result_u32_TextError.Ok out), dst)))
+          let dst ← (if (needed == (src.size.toUInt32)) then (do
+              let at_ : UInt32 := (0 : UInt32)
+              let (dst, at_) ← utf8_to_utf32.loop1 dst src at_ fuel
+              pure dst)
+            else (do
+              let dst ← (if (needed == ((src.size.toUInt32) / (4 : UInt32))) then (do
+                  let out : UInt32 := (0 : UInt32)
+                  let (dst, out) ← utf8_to_utf32.loop2 dst src needed out fuel
+                  pure dst)
+                else (do
+                  let at_ : UInt32 := (0 : UInt32)
+                  let out : UInt32 := (0 : UInt32)
+                  let (dst, at_, out) ← utf8_to_utf32.loop3 dst src at_ out fuel
+                  pure dst))
+              pure dst))
+          pure ((Result_u32_TextError.Ok needed), dst)))
       pure (r5, dst)))
   pure (r3, dst)
 
@@ -1106,36 +1170,40 @@ def utf32_to_utf16 (dst : Array UInt16) (src : Array UInt32) (fuel : Nat) : Opti
 def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
 
-def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def prefix_len.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r2 ← (
-      if (decide ((n - i) >= (16 : UInt32))) then (do
-        let r3 ← block_equal left right i fuel
-        pure r3)
+    let r1 ← (
+      if ((decide (n >= (16 : UInt32))) && (decide (i <= (n - (16 : UInt32))))) then (do
+        let r2 ← block_equal left right i fuel
+        pure r2)
       else (do
         pure false))
-    if r2 then do
+    if r1 then do
       let i := (i + (16 : UInt32))
-      equal.loop1 left right n i fuel
+      prefix_len.loop1 left right n i fuel
     else pure i
 
-def equal.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def prefix_len.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop2 left right n i fuel
+      prefix_len.loop2 left right n i fuel
     else pure i
+
+def prefix_len (left : Array UInt8) (right : Array UInt8) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let i ← prefix_len.loop1 left right n i fuel
+  let i ← prefix_len.loop2 left right n i fuel
+  pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (left.size.toUInt32)
   let r1 ← (
     if (n == (right.size.toUInt32)) then (do
-      let i : UInt32 := (0 : UInt32)
-      let i ← equal.loop1 left right n i fuel
-      let i ← equal.loop2 left right n i fuel
-      pure (i == n))
+      let r2 ← prefix_len left right n fuel
+      pure (r2 == n))
     else (do
       pure false))
   pure r1
@@ -1175,6 +1243,37 @@ def strings_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32
   let r1 ← match_at src needle offset fuel
   pure r1
 
+def order_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let w : Array UInt8 := (src.extract at_.toNat (at_.toNat + (8 : UInt32).toNat))
+  pure ((((((((((w.getD 0 (0 : UInt8)).toUInt64) <<< (56 : UInt64)) ||| (((w.getD 1 (0 : UInt8)).toUInt64) <<< (48 : UInt64))) ||| (((w.getD 2 (0 : UInt8)).toUInt64) <<< (40 : UInt64))) ||| (((w.getD 3 (0 : UInt8)).toUInt64) <<< (32 : UInt64))) ||| (((w.getD 4 (0 : UInt8)).toUInt64) <<< (24 : UInt64))) ||| (((w.getD 5 (0 : UInt8)).toUInt64) <<< (16 : UInt64))) ||| (((w.getD 6 (0 : UInt8)).toUInt64) <<< (8 : UInt64))) ||| ((w.getD 7 (0 : UInt8)).toUInt64))
+
+def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
+  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
+  let r1 ← (
+    if ((decide (limit >= (8 : UInt32))) && (decide (limit <= (16 : UInt32)))) then (do
+      let r2 ← order_word left (0 : UInt32) fuel
+      let a : UInt64 := r2
+      let r3 ← order_word right (0 : UInt32) fuel
+      let b : UInt64 := r3
+      let (a, b) ← (if (a == b) then (do
+          let r4 ← order_word left (limit - (8 : UInt32)) fuel
+          let a := r4
+          let r5 ← order_word right (limit - (8 : UInt32)) fuel
+          let b := r5
+          pure (a, b))
+        else (do
+          pure (a, b)))
+      pure (if (a != b) then (if (decide (a < b)) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater))))
+    else (do
+      let r6 ← prefix_len left right limit fuel
+      let i : UInt32 := r6
+      pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))))
+  pure r1
+
+def strings_order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← order left right fuel
+  pure r1
+
 def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
   let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
   pure ()
@@ -1184,20 +1283,6 @@ def text_equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option 
   let r2 ← text_require right fuel
   let r3 ← equal left right fuel
   pure r3
-
-def order.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < limit)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
-      let i := (i + (1 : UInt32))
-      order.loop1 left right limit i fuel
-    else pure i
-
-def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
-  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
-  let i : UInt32 := (0 : UInt32)
-  let i ← order.loop1 left right limit i fuel
-  pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))
 
 def compare (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Int32) := do
   let r1 ← order left right fuel

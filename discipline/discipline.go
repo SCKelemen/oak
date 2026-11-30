@@ -15,6 +15,7 @@ package discipline
 import (
 	"fmt"
 	"sort"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -242,6 +243,11 @@ func variadicParameter(fn *ast.FunctionStatement) bool {
 	return false
 }
 
+// inlineShapeWork counts AST visits and function-table scans performed by
+// InlineHelperShape and collectCallEdges so scaling tests can verify O(N)
+// behavior deterministically without timing jitter.
+var inlineShapeWork atomic.Uint64
+
 // InlineHelperShape reports whether fn is a leaf without loops: it calls no
 // user-defined function, method, function literal, or function value (so it
 // sits in no call cycle) and contains no while statement. Together with a
@@ -251,43 +257,65 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 	if fn == nil || fn.Body == nil {
 		return false
 	}
-	if len(collectCallEdges(fn, functions)) > 0 {
+	for _, slot := range fn.Dispatch {
+		if functions[slot.Realization] != nil {
+			return false
+		}
+	}
+	if bodyHasLoopOrIndirectCall(fn) {
 		return false
 	}
-	if bodyHasMethodOrIndirectCall(fn) {
-		return false
-	}
-	loops := 0
-	forEachWhile(&ast.Program{Statements: []ast.Statement{fn}}, func(*ast.WhileStatement) { loops++ })
-	return loops == 0
+	return len(collectCallEdges(fn, functions)) == 0
 }
 
-// bodyHasMethodOrIndirectCall reports whether fn's body invokes a method,
-// function literal, or function value (anything other than a direct
-// identifier call or field accessor).
-func bodyHasMethodOrIndirectCall(fn *ast.FunctionStatement) bool {
+// bodyHasLoopOrIndirectCall reports whether fn's body contains a while loop
+// or invokes a method, function literal, or function value (anything other
+// than a direct identifier call or field accessor).
+func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 	found := false
-	localBinds := make(map[string]bool)
+	var localBuf [8]string
+	locals := localBuf[:0]
+	addLocal := func(name string) {
+		for _, existing := range locals {
+			if existing == name {
+				return
+			}
+		}
+		locals = append(locals, name)
+	}
+	isLocal := func(name string) bool {
+		for _, existing := range locals {
+			if existing == name {
+				return true
+			}
+		}
+		return false
+	}
 	if fn.Receiver != nil && fn.Receiver.Name != nil {
-		localBinds[fn.Receiver.Name.Value] = true
+		addLocal(fn.Receiver.Name.Value)
 	}
 	for _, p := range fn.Parameters {
 		if p != nil && p.Name != nil {
-			localBinds[p.Name.Value] = true
+			addLocal(p.Name.Value)
 		}
 	}
+	var visited uint64
 	walkSyntax(fn.Body, func(node ast.Node) bool {
 		if found {
 			return false
 		}
+		visited++
 		switch n := node.(type) {
+		case *ast.WhileStatement:
+			found = true
+			return false
 		case *ast.VariableDeclaration:
 			if n.Name != nil {
-				localBinds[n.Name.Value] = true
+				addLocal(n.Name.Value)
 			}
 		case *ast.BindingPattern:
 			if n.Name != nil && n.Name.Value != "_" {
-				localBinds[n.Name.Value] = true
+				addLocal(n.Name.Value)
 			}
 		case *ast.FunctionLiteral:
 			found = true
@@ -302,13 +330,13 @@ func bodyHasMethodOrIndirectCall(fn *ast.FunctionStatement) bool {
 			}
 			switch callee := n.Function.(type) {
 			case *ast.Identifier:
-				if localBinds[callee.Value] || n.CheckedBinding == ast.CallValue {
+				if isLocal(callee.Value) || n.CheckedBinding == ast.CallValue {
 					found = true
 					return false
 				}
 			case *ast.IndexExpression:
 				if callee.Dot {
-					if base, ok := callee.Left.(*ast.Identifier); ok && !localBinds[base.Value] && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+					if base, ok := callee.Left.(*ast.Identifier); ok && !isLocal(base.Value) && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
 						return true
 					}
 				}
@@ -321,6 +349,7 @@ func bodyHasMethodOrIndirectCall(fn *ast.FunctionStatement) bool {
 		}
 		return true
 	})
+	inlineShapeWork.Add(visited)
 	return found
 }
 
@@ -364,10 +393,8 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 		// Every call to a group member must sit at a lowerable tail site.
 		var memberTailCalls []*ast.InvocationExpression
 		for _, inv := range lowerableTailInvocations(fn.Body) {
-			if inv.ResolvedMethod == "" {
-				if ident, ok := inv.Function.(*ast.Identifier); ok && memberSet[ident.Value] {
-					memberTailCalls = append(memberTailCalls, inv)
-				}
+			if memberSet[declaredCallee(inv)] {
+				memberTailCalls = append(memberTailCalls, inv)
 			}
 		}
 		if len(memberTailCalls) == 0 {
@@ -442,10 +469,8 @@ func selfTailLoop(fn *ast.FunctionStatement) bool {
 	// replace each with parameter rebinding plus continue.
 	var selfTailCalls []*ast.InvocationExpression
 	for _, inv := range lowerableTailInvocations(fn.Body) {
-		if inv.ResolvedMethod == "" {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-				selfTailCalls = append(selfTailCalls, inv)
-			}
+		if declaredCallee(inv) == name {
+			selfTailCalls = append(selfTailCalls, inv)
 		}
 	}
 	if len(selfTailCalls) == 0 || countCalls(fn.Body, name) != len(selfTailCalls) {
@@ -463,6 +488,25 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 	if fn == nil || fn.Body == nil || len(tailCalls) == 0 {
 		return false
 	}
+	// Where the borrow checker has seen a call, its answer stands
+	// (ast.FrameBorrow, borrowchecker/frame_borrow.go). It traces each
+	// argument's loan to the storage that owns it, so it follows a borrow
+	// through a field, a binder or a call that the spelling does not show,
+	// and it tells the caller's storage behind a parameter from this
+	// frame's own. The scan below decides only the calls it has not seen.
+	var unchecked []*ast.InvocationExpression
+	for _, call := range tailCalls {
+		switch call.FrameBorrow {
+		case ast.FrameBorrowLocal:
+			return true
+		case ast.FrameBorrowUnchecked:
+			unchecked = append(unchecked, call)
+		}
+	}
+	if len(unchecked) == 0 {
+		return false
+	}
+	tailCalls = unchecked
 	frameVars := make(map[string]bool)
 	viewLocals := make(map[string]bool)
 	for _, p := range fn.Parameters {
@@ -611,6 +655,10 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 				return true
 			}
 			return false
+		case *ast.IndexExpression:
+			// A field or an element of a value that carries a borrow
+			// carries it: `c.data` of a local record over a local.
+			return exprBorrows(e.Left)
 		case *ast.ArrayLiteral:
 			return isCallerBorrowedType(e.Type)
 		case *ast.InvocationExpression:
@@ -709,8 +757,22 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 			if scanExpr(e.Scrutinee) {
 				changed = true
 			}
+			// A pattern's binder names the scrutinee or a part of it, so
+			// it borrows what the scrutinee does.
+			borrowed := exprBorrows(e.Scrutinee)
 			for _, arm := range e.Arms {
-				if arm != nil && scanExpr(arm.Body) {
+				if arm == nil {
+					continue
+				}
+				if borrowed {
+					walkSyntaxAll(arm.Pattern, func(node ast.Node) {
+						if b, ok := node.(*ast.BindingPattern); ok && b.Name != nil && !tainted[b.Name.Value] {
+							tainted[b.Name.Value] = true
+							changed = true
+						}
+					})
+				}
+				if scanExpr(arm.Body) {
 					changed = true
 				}
 			}
@@ -1002,6 +1064,7 @@ type callGraph struct {
 	order          []string
 	functions      map[string]*ast.FunctionStatement
 	methodsByName  map[string][]string
+	methodsIndexed bool
 	nestedKey      map[*ast.FunctionStatement]string
 	nestedScope    map[*ast.FunctionStatement]*nameScope
 	literalKey     map[*ast.FunctionLiteral]string
@@ -1079,6 +1142,7 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 		tc:             tc,
 		functions:      make(map[string]*ast.FunctionStatement),
 		methodsByName:  make(map[string][]string),
+		methodsIndexed: true,
 		nestedKey:      make(map[*ast.FunctionStatement]string),
 		nestedScope:    make(map[*ast.FunctionStatement]*nameScope),
 		literalKey:     make(map[*ast.FunctionLiteral]string),
@@ -1490,7 +1554,7 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 		}
 		if g.tc == nil {
 			if member, ok := idx.Index.(*ast.Identifier); ok {
-				if methods := g.methodsByName[member.Value]; len(methods) > 0 {
+				if methods := g.methodsNamed(member.Value); len(methods) > 0 {
 					for _, methodKey := range methods {
 						*edges = append(*edges, callEdge{callee: methodKey, tail: tail, site: inv})
 					}
@@ -1762,6 +1826,24 @@ func (g *callGraph) walkNonTailCalls(root ast.Node, scope *nameScope, skipIndire
 	})
 }
 
+func (g *callGraph) methodsNamed(name string) []string {
+	if !g.methodsIndexed {
+		g.methodsIndexed = true
+		if len(g.functions) > 0 {
+			inlineShapeWork.Add(uint64(len(g.functions)))
+			for key, f := range g.functions {
+				if f != nil && f.Receiver != nil && f.Name != nil {
+					if g.methodsByName == nil {
+						g.methodsByName = make(map[string][]string)
+					}
+					g.methodsByName[f.Name.Value] = append(g.methodsByName[f.Name.Value], key)
+				}
+			}
+		}
+	}
+	return g.methodsByName[name]
+}
+
 // collectCallEdges walks one function body and records every direct call to
 // another analyzed function, labeled tail or stack by position.
 func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []callEdge {
@@ -1769,32 +1851,22 @@ func collectCallEdges(fn *ast.FunctionStatement, functions map[string]*ast.Funct
 		return nil
 	}
 	g := &callGraph{
-		functions:     functions,
-		methodsByName: make(map[string][]string),
-		nestedKey:     make(map[*ast.FunctionStatement]string),
-		literalKey:    make(map[*ast.FunctionLiteral]string),
-		literals:      make(map[string]*ast.FunctionLiteral),
-	}
-	for key, f := range functions {
-		if f != nil && f.Receiver != nil && f.Name != nil {
-			g.methodsByName[f.Name.Value] = append(g.methodsByName[f.Name.Value], key)
-		}
+		functions: functions,
 	}
 	return g.collectFunctionEdges(fn)
 }
 
-// countCalls counts direct invocations of name anywhere inside expr across
-// every expression and statement position.
+// countCalls counts the calls that reach the package function name
+// (declaredCallee) anywhere inside expr, across every expression and
+// statement position.
 func countCalls(expr ast.Expression, name string) int {
 	if expr == nil {
 		return 0
 	}
 	count := 0
 	walkSyntaxAll(expr, func(node ast.Node) {
-		if inv, ok := node.(*ast.InvocationExpression); ok && inv.ResolvedMethod == "" {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == name {
-				count++
-			}
+		if inv, ok := node.(*ast.InvocationExpression); ok && declaredCallee(inv) == name {
+			count++
 		}
 	})
 	return count
