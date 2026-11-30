@@ -514,6 +514,25 @@ record binds its type parameters from the types the argument's instance
 was built from: `unbox[T]: (b: Box[T]): T` at a `Box[Box[u8]]` binds
 `T := Box[u8]`.
 
+A generic type may apply another generic type to its own parameters, in a
+record's field or a sum's payload and at any depth:
+`Envelope[T]: type = Wrap: Box[Pair[T, u8]] | Empty`. The declaration is a
+template and no instance: `Box[Pair[T, u8]]` there names nothing to emit.
+An instance substitutes its arguments into the field and payload
+expressions by the one substitution, so `Envelope[u16]` holds a
+`Box[Pair[u16, u8]]`, with parameters in any order (`Pair[B, A]`) and const
+arguments (`Ring[T, 4]`) alike. Every instance reached this way is an
+instance of the program, whether or not an expression names it
+(`30-adts-patterns.md` §1a).
+
+A generic type may name its own instance behind a view, a span or a
+function type: `Tree[T]: type = struct { value: T, kids: []Tree[T] }`. The
+instance is built once, and the field refers to it by name, as the field
+of a record that is not generic does (`Node: type = struct { kids: []Node
+}`). A type whose fields or payloads name a larger instance of it each
+time (`Grow[T]: type = struct { more: []Grow[Box[T]] }`) has no last
+instance and is rejected.
+
 Constraint-carrying generics (`fn [T: Position] sum_xy(p: T)`,
 constraints being record shapes, interfaces, or intersections) take the
 same road with one addition: **the contract is checked at the
