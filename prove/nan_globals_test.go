@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
@@ -253,4 +254,14 @@ func TestLoadGuardsUnclassifiedUse(t *testing.T) {
 		}
 	}()
 	loadStatement(env, loaded, "WORSE", func() object.Object { panic("object.SomeNaN, said a string") })
+}
+
+// TestRefinementCannotNameAGlobal pins what keeps a derived global out of
+// a refinement's members: the checker rejects a predicate that names a
+// package global, so finiteDomains never evaluates one.
+func TestRefinementCannotNameAGlobal(t *testing.T) {
+	src := "GI: u64 = u64_bits_f64(f64(0.0) / f64(0.0))\nNeg: type = u8 where (GI >> u64(63)) == u64(1)\nneg_false: theorem (p: Neg) { false }\nmain: (): i32 = 0\n"
+	if _, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("theorems.oak", src).Check().Get(); err == nil {
+		t.Fatal("a refinement predicate naming a package global checked: a global derived from a NaN could then decide a domain's members")
+	}
 }
