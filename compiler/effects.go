@@ -21,6 +21,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -69,6 +70,13 @@ type effectFacts struct {
 	// carried maps each effect a call through a rowed function value may
 	// perform to the value's name: the row is the fact the call contributes.
 	carried map[string]string
+	// performed maps each effect the body performs through an operation of
+	// the language itself, a machine member or a builtin, to the operation
+	// as source writes it (`arm64.mmio_write_rw_u64`). The effect is the
+	// class of the one the semantic IR gives the operation
+	// (semir.LookupOperationEffect; docs/spec/60-effects-allocation.md
+	// section 2).
+	performed map[string]string
 	// unknownSites are the reasons the function's effects are not fully
 	// known: its own undeclared foreign body, or calls through values.
 	unknownSites []string
@@ -278,7 +286,7 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 				}
 				if origin, ok := reachable.effects[key]; ok {
 					last := origin.function
-					path := reachable.path(last)
+					path := origin.path(reachable)
 					performs := fmt.Sprintf("which %s performs", last)
 					if value := origin.through; value != "" {
 						performs = fmt.Sprintf("which %s may perform through the function value %s", last, value)
@@ -309,7 +317,7 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 			sort.Strings(keys)
 			for _, key := range keys {
 				origin := reachable.effects[key]
-				path := reachable.path(origin.function)
+				path := origin.path(reachable)
 				performs := fmt.Sprintf("which %s performs", origin.function)
 				if value := origin.through; value != "" {
 					performs = fmt.Sprintf("which %s may perform through the function value %s", origin.function, value)
@@ -603,6 +611,19 @@ func closureEffects(start string, facts map[string]*effectFacts) (map[string][]s
 type effectOrigin struct {
 	function string
 	through  string // nonempty when a call through a function value carries this effect
+	// operation is the machine member or builtin that performs the effect
+	// in function, when one does.
+	operation string
+}
+
+// path is the call path from the root to the function the effect comes
+// from, ending with the machine member or builtin that performs it there.
+func (o effectOrigin) path(r effectReachability) []string {
+	path := r.path(o.function)
+	if o.operation != "" {
+		path = append(path, o.operation)
+	}
+	return path
 }
 
 type effectReachability struct {
@@ -640,6 +661,11 @@ func reachableEffects(root string, rootFacts *effectFacts, facts map[string]*eff
 				r.effects[key] = effectOrigin{function: name, through: value}
 			}
 		}
+		for key, operation := range f.performed {
+			if _, seen := r.effects[key]; !seen {
+				r.effects[key] = effectOrigin{function: name, operation: operation}
+			}
+		}
 		for _, callee := range f.callees {
 			if _, seen := r.parent[callee]; !seen {
 				r.parent[callee] = name
@@ -667,7 +693,7 @@ func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFa
 	}
 	effects := make(map[string][]string, len(r.effects))
 	for key, origin := range r.effects {
-		path := r.path(origin.function)
+		path := origin.path(r)
 		if origin.through != "" {
 			path = append(path, "the function value "+origin.through)
 		}
@@ -844,6 +870,11 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 			return
 		}
 		if id, ok := inv.Function.(*ast.Identifier); ok {
+			// A builtin the semantic IR gives an effect, the atomic
+			// family, performs it.
+			if f.callsBuiltin(inv, id, functions) && f.perform("", id.Value) {
+				return
+			}
 			if row, local := f.localRows[id]; local {
 				if row == nil {
 					f.unknownSites = append(f.unknownSites, "a call through the function value "+id.Value)
@@ -871,6 +902,14 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
 			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+				// A machine member performs the effect the semantic IR
+				// gives it (docs/spec/96-aarch64-mmio.md section 4 and its
+				// neighbors). A pure instruction function, a simd
+				// operation and a member of the c library carry none; what
+				// a foreign function performs is its declaration's clause.
+				if member, isMember := callee.Index.(*ast.Identifier); isMember {
+					f.perform(base.Value, member.Value)
+				}
 				return
 			}
 			f.unknownSites = append(f.unknownSites, "a call through a value at "+inv.Token.Literal)
@@ -881,6 +920,52 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		}
 	})
 	sort.Strings(f.callees)
+}
+
+// callsBuiltin reports whether a call by name is a call of a builtin, not
+// of a function or a function value of the program. The type checker reads
+// a builtin's name as the builtin before it looks for a declaration or a
+// binding of that name and records what it chose (ast.CallIntrinsic), so a
+// function that shares the spelling of `atomic_load_relaxed` does not
+// stand in for the operation. A tree the checker has not seen is read by
+// the name: a builtin is what no function and no binding in scope is.
+func (f *effectFacts) callsBuiltin(inv *ast.InvocationExpression, id *ast.Identifier, functions map[string]*ast.FunctionStatement) bool {
+	if inv.ResolvedMethod != "" {
+		return false
+	}
+	switch inv.CheckedBinding {
+	case ast.CallIntrinsic:
+		return true
+	case ast.CallUnresolved:
+		_, local := f.localRows[id]
+		return !local && functions[id.Value] == nil
+	}
+	return false
+}
+
+// perform charges the function with the effect of one operation of the
+// language, a member of a compiler-known library or a builtin, and reports
+// whether the semantic IR gives it one. The effect is charged as its class:
+// a clause names a class, which covers each of its instances
+// (docs/spec/60-effects-allocation.md section 2c).
+func (f *effectFacts) perform(library, name string) bool {
+	effect, ok := semir.LookupOperationEffect(library, name)
+	if !ok {
+		return false
+	}
+	class := effect.Namespace + "." + effect.Name
+	if _, have := f.performed[class]; have {
+		return true
+	}
+	if f.performed == nil {
+		f.performed = map[string]string{}
+	}
+	operation := name
+	if library != "" {
+		operation = library + "." + name
+	}
+	f.performed[class] = operation
+	return true
 }
 
 // walkNodes visits every syntax node under root, depth first.

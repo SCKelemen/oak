@@ -100,6 +100,11 @@ Memory.MMIOWrite[carrier]
 None of these effects implies allocation, blocking, a syscall, scheduler
 interaction, an atomic synchronization edge, or a barrier.
 
+The effect check of `60-effects-allocation.md` §2 charges each call with the
+class of its effect, whatever the carrier: `forbids { Memory.MMIOWrite }`
+rejects a function that reaches an `arm64.mmio_write_*` call, and names the
+call.
+
 ## 5. Runtime representation and allocation
 
 A checked MMIO register handle erases to exactly the `u64` address bits. Width

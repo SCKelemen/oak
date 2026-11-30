@@ -351,6 +351,12 @@ reimplemented as unrelated source and backend tables.
 Atomic operations do not semantically imply allocation, blocking, scheduler
 interaction, I/O, or syscalls.
 
+The effect check of `60-effects-allocation.md` §2 charges a call of an atomic
+builtin with the class of its effect, whatever the order: a function that
+forbids `Memory.AtomicStore` may not reach an `atomic_store_*`, and an effect
+row or the `effects` clause of a function with a body names the class where a
+value or a body performs it.
+
 ## 6. Allocation and performance contract
 
 The machine-memory performance contract is structural:

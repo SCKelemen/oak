@@ -53,8 +53,16 @@ Rules, checked after specialization over the concrete call graph
   A method has its own clauses, and calls use the receiver type selected by
   type checking. Callback arguments to methods obey the same row checks as
   arguments to free functions. Each specialization inherits the generic
-  declaration’s `effects` and `forbids` clauses. Builtins and width conversions
-  carry none.
+  declaration’s `effects` and `forbids` clauses.
+- A call of an operation of the language that the semantic IR gives an
+  effect performs the class of that effect: a machine member of `arm64`
+  (`arm64.mmio_write_rw_u64`, `arm64.write_hcr_el2`, `arm64.isb`) and an
+  atomic builtin (`atomic_load_relaxed`). §2c lists the classes and what
+  performs each. The name of such a builtin is the builtin, whatever else is
+  declared with its spelling. Other builtins, width conversions, the pure
+  instruction functions of `arm64` (`arm64.rev32`), `simd` operations and
+  the members of `c` carry none; a foreign function performs what its
+  declaration's clause states.
 - A callee that names a function value is a call through the value,
   whatever binds it: a parameter, a local with or without a type annotation
   (`f := g`), a package-level binding, a pattern binder (`.Has(f) => f(x)`),
@@ -77,12 +85,14 @@ Rules, checked after specialization over the concrete call graph
   performs none, on the author's authority.
 - Clauses have no runtime representation and no effect on layout or ABI.
 
-Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate` and
-the other classes enter a program only through declared externs and
-declared Oak functions; the clauses make those entry points explicit and let
-a hot path prove, transitively, that it reaches none of them. Effect
-inference for undeclared Oak functions is exactly this closure; a function
-need not declare what its callees declare.
+Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate`,
+`Thread.Block` and `Os.Syscall` enter a program only through declared
+externs and declared Oak functions; the clauses make those entry points
+explicit and let a hot path prove, transitively, that it reaches none of
+them. The machine and atomic classes also enter where an operation performs
+them. Effect inference for undeclared Oak functions is exactly this closure;
+a function need not declare what its callees declare or what the operations
+it calls perform.
 
 ### 2a. Effect rows on function types
 
@@ -118,11 +128,11 @@ analysis:
   record literal in it, and an assignment to it are checked. The callback
   argument is that of a function or method called by name, or of a function
   literal called where it is written.
-  The value's reachable effects — declared clauses, rows of the values
-  it calls, transitively through its callees after specialization — must
-  all lie in the row, and must be known: a value that reaches an undeclared
-  extern, a call through an unrowed value, or an expression the analysis
-  cannot follow is rejected. A function named in the program, a rowed
+  The value's reachable effects — declared clauses, the operations it
+  calls (§2), rows of the values it calls, transitively through its callees
+  after specialization — must all lie in the row, and must be known: a
+  value that reaches an undeclared extern, a call through an unrowed value,
+  or an expression the analysis cannot follow is rejected. A function named in the program, a rowed
   parameter or local (its row must be inside the target row — a narrower row
   fits a wider one), a **read of a rowed record field** (`s.run`, whose row
   is checked at initialization and on field writes; uniform call syntax never
@@ -262,35 +272,45 @@ operation is a name a clause can write.
 `TestEveryEffectConstructorUsesAClass` holds the constructors to the table
 and `TestDeclaredEffectsTableMatchesTheSpecification` holds this one to it.
 
-| Class | Instances | Defined in |
-| --- | --- | --- |
-| `Memory.Allocate` | `[allocator]` | §1; the steady-state phase (`85-discipline.md` §4) |
-| `Thread.Block` | none | §1 and §12 |
-| `Os.Syscall` | none | §1 and §12 |
-| `Memory.AtomicLoad` | `[order]` | `65-machine-memory.md` §5 |
-| `Memory.AtomicStore` | `[order]` | `65-machine-memory.md` §5 |
-| `Memory.AtomicRMW` | `[order]` | `65-machine-memory.md` §5 |
-| `Memory.AtomicCompareExchange` | `[success_order, failure_order]` | `65-machine-memory.md` §5 |
-| `Memory.AtomicFence` | `[order]` | `65-machine-memory.md` §5 |
-| `Memory.VolatileRead` | none | `65-machine-memory.md` §9 |
-| `Memory.VolatileWrite` | none | `65-machine-memory.md` §9 |
-| `Machine.Barrier` | `[operation, scope?]` | `95-aarch64-barriers.md` §2 |
-| `Machine.TranslationMaintenance` | `[family, operation, shareability]` | `95-aarch64-barriers.md` §3.4 |
-| `Machine.AssumeMmioRegister` | `[carrier, access]` | `96-aarch64-mmio.md` §4 |
-| `Memory.MMIORead` | `[carrier]` | `96-aarch64-mmio.md` §4 |
-| `Memory.MMIOWrite` | `[carrier]` | `96-aarch64-mmio.md` §4 |
-| `Machine.SysRegRead` | `[register]` | `97-aarch64-system-registers.md` §2 |
-| `Machine.SysRegWrite` | `[register]` | `97-aarch64-system-registers.md` §2 |
-| `Machine.EventControl` | `[operation, instruction]` | `98-aarch64-event-control.md` §2 |
-| `Machine.ControlTransfer` | `[member]` | `100-aarch64-control-transfer.md`, Effects |
+| Class | Instances | Defined in | Performed by |
+| --- | --- | --- | --- |
+| `Memory.Allocate` | `[allocator]` | §1; the steady-state phase (`85-discipline.md` §4) | the `effects` clause of a declaration |
+| `Thread.Block` | none | §1 and §12 | the `effects` clause of a declaration |
+| `Os.Syscall` | none | §1 and §12 | the `effects` clause of a declaration |
+| `Memory.AtomicLoad` | `[order]` | `65-machine-memory.md` §5 | `atomic_load_<order>` |
+| `Memory.AtomicStore` | `[order]` | `65-machine-memory.md` §5 | `atomic_store_<order>` |
+| `Memory.AtomicRMW` | `[order]` | `65-machine-memory.md` §5 | `atomic_exchange_<order>`, `atomic_fetch_<operation>_<order>` |
+| `Memory.AtomicCompareExchange` | `[success_order, failure_order]` | `65-machine-memory.md` §5 | `atomic_compare_exchange_<success>_<failure>` |
+| `Memory.AtomicFence` | `[order]` | `65-machine-memory.md` §5 | `atomic_fence_<order>` |
+| `Memory.VolatileRead` | none | `65-machine-memory.md` §9 | no operation yet |
+| `Memory.VolatileWrite` | none | `65-machine-memory.md` §9 | no operation yet |
+| `Machine.Barrier` | `[operation, scope?]` | `95-aarch64-barriers.md` §2 | `arm64.dmb_<scope>`, `arm64.dsb_<scope>`, `arm64.isb` |
+| `Machine.TranslationMaintenance` | `[family, operation, shareability]` | `95-aarch64-barriers.md` §3.4 | `arm64.tlbi_<operation>` |
+| `Machine.AssumeMmioRegister` | `[carrier, access]` | `96-aarch64-mmio.md` §4 | `arm64.mmio_unsafe_<access>_<carrier>` |
+| `Memory.MMIORead` | `[carrier]` | `96-aarch64-mmio.md` §4 | `arm64.mmio_read_<access>_<carrier>` |
+| `Memory.MMIOWrite` | `[carrier]` | `96-aarch64-mmio.md` §4 | `arm64.mmio_write_<access>_<carrier>` |
+| `Machine.SysRegRead` | `[register]` | `97-aarch64-system-registers.md` §2 | `arm64.read_<register>` |
+| `Machine.SysRegWrite` | `[register]` | `97-aarch64-system-registers.md` §2 | `arm64.write_<register>` |
+| `Machine.EventControl` | `[operation, instruction]` | `98-aarch64-event-control.md` §2 | `arm64.daifset_irq`, `arm64.daifclr_irq`, `arm64.wfi`, `arm64.wfe`, `arm64.sev` |
+| `Machine.ControlTransfer` | `[member]` | `100-aarch64-control-transfer.md`, Effects | `arm64.eret`, `arm64.eret_x0` |
 
-Being declared makes a name writable. It does not make the check of §2
-give the class to an operation: there the effects of a function come from
-`effects` clauses, and a builtin or a machine member carries none. So
-`forbids { Memory.MMIOWrite }` is accepted, and holds today, for a function
-that calls `arm64.mmio_write_rw_u64`, unless a declaration on the path
-states the effect. Giving the operations of the semantic IR their effects in
-that check is open (the review's `effects-discipline-memory` F7).
+The last column is what the check of §2 charges. An operation's effect is
+read from the catalog row the semantic IR builds it from, through one lookup
+(`semir.LookupOperationEffect`), so `forbids { Memory.MMIOWrite }` rejects a
+function that reaches `arm64.mmio_write_rw_u64`:
+
+```text
+error[OAK-E0101]: main.oak:1:74: poke forbids Memory.MMIOWrite, which poke performs: poke -> arm64.mmio_write_rw_u64
+```
+
+An effect is charged as its class, so the check does not tell one carrier,
+order or register from another. Five classes have no operation and reach a
+clause only through the `effects` clause of a declaration: the three of
+bounded code, and volatile access, which no source operation performs yet
+(`volatile_zero` is given no effect). `TestEveryCatalogOperationHasItsEffect`
+holds the lookup to the catalogs, and
+`TestEveryMachineOperationIsChargedInTheSourceCheck` holds the check to the
+lookup, with a function for every operation.
 
 | Library class | Where it enters |
 | --- | --- |
