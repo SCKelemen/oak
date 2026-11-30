@@ -25,7 +25,7 @@ example : ((sat_extend l afterMark 64).get!.2).getD (l.assign_at.toNat+2) 0 = 1 
 
 open Lean in
 run_cmd do
-  for n in [``SignedLookup.allocated, ``LoadInitialization.prepare_seed, ``LoadInitialization.accepted,
+  for n in [``SignedLookup.allocated, ``SignedLookup.Regions.probeAddress, ``SignedLookup.Regions.probeDistinct, ``LoadInitialization.prepare_seed, ``LoadInitialization.accepted,
       ``WatchLoad.signed_frame, ``SignedLookup.mark_reads, ``SignedLookup.elimination] do
     for a in ← collectAxioms n do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains a do throwError "{n} depends on {a}"
