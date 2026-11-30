@@ -164,6 +164,18 @@ workers. All 960 timed runs reproduced the reference responses and LRAT
 certificates. The experiment was excluded from the solver.
 [Candidate patch, counters and paired CPU samples](true-blocker-cache-arm64-2026-11-30.json).
 
+
+On the two subtype obligations, main-thread sampling placed 41% of completeness
+samples and 51% of soundness samples in the native Oak propagation worker.
+Across 15 search variants, all 3,144 timed processes reproduced their reference
+stdout and LRAT bytes. Skipping redundant minimization scans saved 1.12% median
+paired CPU on completeness and 0.00% on soundness in 128 held-out pairs per
+proof. Expanding the assignment-code calculation removed a call and eight
+register saves and restores from the generated propagation path. In 96 held-out
+pairs, completeness used 0.06% more CPU and soundness used 0.08% less. These
+measurements support keeping the current search routines.
+[ARM64 profile, candidate patches and paired measurements](subtype-search-arm64-2026-11-30.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.
