@@ -7,6 +7,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/token"
 )
 
 // borrowTypeInfo retains checked expression types after local scopes close.
@@ -63,6 +64,13 @@ func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
 // the AST copy made by lowering. Distinct instantiations and shadowed
 // bindings can share a spelling or source location.
 //
+// An unannotated binding takes the annotation that spells its checked type,
+// for every type that has a spelling (declarationAnnotation). A backend
+// declares a local from its annotation and has no other source for the
+// type: without one the C backend declares `i32` (docs/spec/90-backend.md
+// section 6a), which the C compiler refuses for `s := "hello"` and narrows
+// without a word for a wider scalar.
+//
 // A binding whose checked type is `int`, the type of an integer literal
 // with no context (`x := 5`; docs/spec/25-type-inference.md section 3a),
 // stays unannotated. The C backend has no spelling for `int`: which C type
@@ -76,24 +84,141 @@ func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
 // type and the value of `rune(66)` the name `rune`; they are `u8` and `u32`
 // (docs/spec/90-backend.md section 3a), and the C backend has no spelling
 // for the alias names either.
+//
+// A binding of a typed function literal stays unannotated too: the backend
+// reads the signature the literal states (codegen/callable_bindings.go).
 func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaration) ast.Expression {
 	if stmt.Type != nil || tc == nil {
 		return stmt.Type
 	}
 	checked := tc.env.CheckedDeclarationType(stmt)
-	if primitive, ok := checked.(*PrimitiveType); ok {
-		if primitive.Name == "int" {
+	switch t := checked.(type) {
+	case *PrimitiveType:
+		if t.Name == "int" {
 			return nil
 		}
 		// A refinement constructor can share a primitive spelling. In an
 		// annotation that spelling selects the primitive, so carry the checked
 		// representation through lowering without reinterpreting the name.
-		if carrier := normalizePrimitiveName(primitive.Name); carrier != primitive.Name ||
-			primitive.Refinement != "" && conversionPrimitives[normalizePrimitiveName(primitive.Refinement)] != 0 {
+		if carrier := normalizePrimitiveName(t.Name); carrier != t.Name ||
+			t.Refinement != "" && conversionPrimitives[normalizePrimitiveName(t.Refinement)] != 0 {
 			return &ast.Identifier{Token: stmt.Token, Value: carrier}
 		}
+	case *FunctionType:
+		if literal, isLiteral := stmt.Value.(*ast.FunctionLiteral); isLiteral && (len(literal.Parameters) > 0 || literal.ReturnType != nil) {
+			return nil
+		}
+	case *RecordType:
+		// A call names the type of its result itself: the backend reads
+		// the callee's declared return type.
+		if _, isCall := stmt.Value.(*ast.InvocationExpression); isCall && t.Name == "" {
+			return nil
+		}
 	}
-	return typeExpressionFor(checked, stmt.Token)
+	return declarationAnnotation(checked, stmt.Token)
+}
+
+// declarationAnnotation spells the checked type of a binding as the type
+// syntax the parser builds for an annotation. typeExpressionFor, which the
+// array-literal and defer rewrites share, stops at names and arrays of
+// names; a binding can hold more:
+//
+//   - `string`, and `Str[E]` for another encoding (docs/spec/70-strings.md);
+//   - an instance of a generic sum type, as its application `Option[u8]`
+//     (ArgumentSpelling), and a scrutinee narrowed to one variant inside a
+//     match arm, as the sum type it still is;
+//   - the library types (`c.Ptr`, docs/spec/92-ffi.md section 2.1;
+//     `simd.U8x16`, docs/spec/93-simd.md) and `never`;
+//   - a function value, as its function type `(u8) -> u8`;
+//   - `()`, and an anonymous record shape as the shape `{ a: u8, b: u8 }`.
+//     Unit has no storage and no representation is selected for the shape
+//     (docs/spec/40-records.md section 4). A compilation that lowers for
+//     the code generator refuses a binding of either while it checks types
+//     (docs/spec/90-backend.md section 5b); the C backend's own guard
+//     reads this annotation in a tree checked without that restriction
+//     (section 6a);
+//   - an array, view or span of any of these.
+//
+// An MMIO register handle has no type syntax (`arm64.` names instruction
+// functions only). It is spelled as its representation, the `u64` address
+// bits: width and access are erased after checking (codegen/mmio.go).
+//
+// nil means the type has no spelling, and the binding stays unannotated:
+// an open record, a generic instance whose arguments have no name
+// (typeAtom), a type variable.
+func declarationAnnotation(t Type, tok token.Token) ast.Expression {
+	name := func(value string) ast.Expression {
+		return &ast.Identifier{Token: tok, Value: value}
+	}
+	switch t := t.(type) {
+	case *StringType:
+		if t.encoding() == "Utf8" {
+			return name("string")
+		}
+		return &ast.IndexExpression{TypeForm: ast.IndexGenericType, Token: tok, Left: name("Str"), Index: name(t.encoding())}
+	case *GenericType:
+		if spelled, ok := ArgumentSpelling(t); ok {
+			return spelled
+		}
+		return nil
+	case *NarrowedADTVariantType:
+		if len(t.TypeArgs) == 0 {
+			return name(t.ADTName)
+		}
+		return declarationAnnotation(&GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs}, tok)
+	case *CType, *SimdType, *NeverType:
+		return name(t.String())
+	case *UnitType:
+		return name("()")
+	case *MmioRegisterType:
+		return name("u64")
+	case *FunctionType:
+		signature := &ast.FunctionTypeExpression{Token: tok}
+		for _, parameter := range t.Parameters {
+			spelled := declarationAnnotation(parameter, tok)
+			if spelled == nil {
+				return nil
+			}
+			signature.Parameters = append(signature.Parameters, spelled)
+		}
+		if signature.Return = declarationAnnotation(t.ReturnType, tok); signature.Return == nil {
+			return nil
+		}
+		return signature
+	case *RecordType:
+		if t.Name != "" {
+			break
+		}
+		if t.Open {
+			return nil
+		}
+		shape := &ast.RecordLiteral{Token: tok, EndToken: tok, Fields: make(map[string]ast.Expression, len(t.Fields))}
+		for _, field := range t.orderedFieldNames() {
+			spelled := declarationAnnotation(t.Fields[field], tok)
+			if spelled == nil {
+				return nil
+			}
+			shape.Fields[field] = spelled
+			shape.FieldOrder = append(shape.FieldOrder, ast.RecordField{Token: tok, Name: field, Value: spelled})
+		}
+		return shape
+	case *ArrayType:
+		element := declarationAnnotation(t.ElementType, tok)
+		if element == nil {
+			return nil
+		}
+		var extent ast.Expression
+		switch {
+		case t.IsSlice:
+			extent = name("")
+		case t.IsSpan:
+			extent = name("*")
+		default:
+			extent = &ast.IntegerLiteral{Token: tok, Value: t.Length}
+		}
+		return &ast.IndexExpression{TypeForm: ast.IndexArrayType, Align: t.Align, Token: tok, Left: element, Index: extent}
+	}
+	return typeExpressionFor(t, tok)
 }
 
 // ContainsBorrowStorage examines storage, including instantiated ADT payloads.
