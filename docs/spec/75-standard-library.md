@@ -238,8 +238,12 @@ records using a pure `(T, T) -> Ordering` comparator. The comparator must
 give a consistent total ordering of the keys. Records comparing `.Equal`
 retain their original relative order, including their payloads. The
 separately borrowed scratch span holds elements of the same type.
-`sort_stable_scratch_len(n)` gives the required capacity in elements.
-It is zero through 16 elements and `n / 2` rounded down thereafter.
+`sort_stable_scratch_len(n)` gives the exact worst-case capacity in elements
+for this merge schedule. Up to 16 elements need zero scratch. For larger
+inputs, each pass merges runs of width `w = 16, 32, 64, …` while `w < n`.
+The longest right run at width `w` holds `min(w, n - w)` elements. The
+required capacity is the maximum of these lengths. It never exceeds
+`n / 2` rounded down and is nondecreasing with the batch length.
 The call returns `.Err(.ScratchTooSmall)` before changing either span
 if capacity is short. Success returns `.Ok(n)`. Scratch contents after
 a successful sort are unspecified. With adequate workspace, an already

@@ -8,11 +8,59 @@ import("testing/laws")
 account_order: (a: Entry, b: Entry): Ordering = cmp.compare(a.id.raw, b.id.raw)
 later_account_first: (a: Entry, b: Entry): Ordering = account_order(b, a)
 
+word_order: (a: u32, b: u32): Ordering = cmp.compare(a, b)
+
+// Descending, distinct words force every scheduled merge. Every required
+// scratch slot must be used at least once, even on a partial final pass.
+TestStableWorkspace: (): () {
+  rows: [257]u32
+  scratch: [129]u32
+  marker: u32 = u32(0xffffffff)
+  n: u32 = 0
+  while n <= u32(257) {
+    need: u32 = sort.sort_stable_scratch_len(n)
+    test_check(need <= n / u32(2), u32(120))
+    i: u32 = 0
+    while i < n { rows[i] = n - i; i = i + u32(1) }
+    i = u32(0)
+    while i <= need { scratch[i] = marker; i = i + u32(1) }
+    need > u32(0) ? {
+      short: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[0:n], span(&scratch)[0:need-u32(1)], word_order)
+      test_check(short ? | .Err(e) => e == sort.SortError.ScratchTooSmall | _ => false, u32(121))
+      i = u32(0)
+      while i < n { test_check(rows[i] == n-i, u32(122)); i = i + u32(1) }
+      i = u32(0)
+      while i <= need { test_check(scratch[i] == marker, u32(123)); i = i + u32(1) }
+    }
+    sorted: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[0:n], span(&scratch)[0:need], word_order)
+    test_check(sorted ? | .Ok(k) => k == n | _ => false, u32(124))
+    i = u32(0)
+    while i < n { test_check(rows[i] == i+u32(1), u32(125)); i = i + u32(1) }
+    i = u32(0)
+    while i < need { test_check(scratch[i] != marker, u32(126)); i = i + u32(1) }
+    test_check(scratch[need] == marker, u32(127))
+    n = n + u32(1)
+  }
+}
+
+// The first pair at each merge width has the longest right run at that
+// width. Use wide arithmetic to enumerate them through the top u32 bit.
+check_workspace_length: (n: u32): () {
+  count: u64 = u64(n)
+  width: u64 = 16
+  peak: u64 = 0
+  while width < count {
+    peak = cmp.max(peak, cmp.min(width, count - width))
+    width = width * u64(2)
+  }
+  test_check(u64(sort.sort_stable_scratch_len(n)) == peak, u32(128))
+}
+
 check_stable_batch: (keys: []u8, batch: u32): () {
   n: u32 = cmp.min(len(keys), u32(96))
   before: [96]Entry
   rows: [98]Entry
-  scratch: [50]Entry
+  scratch: [34]Entry // 32 reusable records plus a guard on each side
   guard: Entry = Entry { id: account_id(u32(999)), revision: u32(199) }
   rows[0] = guard
   rows[n + u32(1)] = guard
@@ -51,8 +99,20 @@ check_stable_batch: (keys: []u8, batch: u32): () {
 }
 
 TestStableRecords: (): () {
-  test_check(sort.sort_stable_scratch_len(u32(16)) == u32(0) && sort.sort_stable_scratch_len(u32(17)) == u32(8), u32(114))
+  test_check(sort.sort_stable_scratch_len(u32(16)) == u32(0) && sort.sort_stable_scratch_len(u32(17)) == u32(1), u32(114))
   test_check(sort.sort_stable_scratch_len(u32(0xffffffff)) == u32(0x7fffffff), u32(115))
+  level: u32 = 4
+  while level < u32(32) {
+    power: u32 = u32(1) << level
+    check_workspace_length(power - u32(1))
+    check_workspace_length(power)
+    check_workspace_length(power + u32(1))
+    middle: u32 = power + power / u32(2)
+    check_workspace_length(middle - u32(1))
+    check_workspace_length(middle)
+    check_workspace_length(middle + u32(1))
+    level = level + u32(1)
+  }
   keys: [65]u8
   i: u32 = 0
   while i < u32(65) {
@@ -107,6 +167,7 @@ TestStableRecords: (): () {
 
 PropertyStableRecords: (tape: []u8): () {
   choices: [1]TestChoices
+  check_workspace_length(test_u32(span(&choices), tape))
   keys: [96]u8
   n: u32 = test_range(span(&choices), tape, u32(0), u32(96))
   groups: u32 = test_range(span(&choices), tape, u32(1), u32(32))

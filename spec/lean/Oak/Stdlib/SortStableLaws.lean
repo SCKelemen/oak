@@ -1,5 +1,4 @@
-import Oak.Stdlib.SortU32Extracted
-import Lean.Elab.Tactic.Omega
+import Oak.Stdlib.SortStableWorkspace
 
 /-! Workspace bounds, failure atomicity and the ordered fast path for the
 extracted stable sort. The packed record key is in the upper 24 bits. -/
@@ -18,10 +17,20 @@ theorem sort_stable_end_spec (start width n : UInt32) (bounded : start ≤ n) (f
   · have := mt UInt32.lt_iff_toNat_lt.mpr fits
     exact ⟨n, by simp [sort_stable_end, fits], by omega⟩
 
-/-- A merge has a complete left run of width w and a right run no longer
-than w. The right run always fits the advertised half-span workspace. -/
-theorem sort_stable_merge_fits (lo width n : UInt32) (block : 16 ≤ width.toNat)
-    (live : lo.toNat + width.toNat < n.toNat) (fuel : Nat) :
+/-- The outer loop starts at width 16. Its next step either finishes at n
+or moves to the next scheduled width. -/
+theorem sort_stable_next_pass (w n : UInt32) (k : Nat) (width : w.toNat = stableRunWidth k)
+    (live : w < n) (fuel : Nat) :
+    ∃ next, sort_stable_end w w n fuel = some next ∧
+      next.toNat = min (stableRunWidth (k+1)) n.toNat := by
+  obtain ⟨next, run, pos⟩ := sort_stable_end_spec w w n (UInt32.le_of_lt live) fuel
+  exact ⟨next, run, by simpa only [width, stableRunWidth_succ] using pos⟩
+
+/-- Every actual merge, including a partial pair on a later subspan,
+fits inside the exact workspace. -/
+theorem sort_stable_merge_fits (lo width n : UInt32) (k : Nat)
+    (scheduled : width.toNat = stableRunWidth k) (live : lo.toNat + width.toNat < n.toNat)
+    (fuel : Nat) (enough : 28 ≤ fuel) :
     ∃ hi cap, sort_stable_end (lo+width) width n fuel = some hi ∧
       sort_stable_scratch_len n fuel = some cap ∧
       (hi - (lo+width)).toNat ≤ cap.toNat := by
@@ -29,21 +38,39 @@ theorem sort_stable_merge_fits (lo width n : UInt32) (block : 16 ≤ width.toNat
     rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by have := n.toNat_lt; omega)]
   have bound : lo + width ≤ n := UInt32.le_iff_toNat_le.mpr (by omega)
   obtain ⟨hi, run, endPos⟩ := sort_stable_end_spec (lo+width) width n bound fuel
-  have big : ¬n ≤ 16 := by
-    intro h
-    have := UInt32.le_iff_toNat_le.mp h
-    change n.toNat ≤ 16 at this
-    omega
-  refine ⟨hi, n/2, run, by simp [sort_stable_scratch_len, sort_stable_block, big], ?_⟩
-  rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega)), UInt32.toNat_div]
-  change hi.toNat - (lo+width).toNat ≤ n.toNat / 2
+  obtain ⟨cap, capacity, _, bounds, _⟩ := sort_stable_scratch_exact n fuel enough
+  have largest := bounds k
+  unfold stableRightRun at largest
+  refine ⟨hi, cap, run, capacity, ?_⟩
+  rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]
+  omega
+
+/-- Above the insertion cutoff, a real pair at offset zero needs the entire
+advertised workspace if merged. Its right endpoint is the one Oak computes. -/
+theorem sort_stable_peak_pair (n : UInt32) (large : 16 < n.toNat)
+    (fuel : Nat) (enough : 28 ≤ fuel) :
+    ∃ (k : Nat) (w hi cap : UInt32), w.toNat = stableRunWidth k ∧ w < n ∧
+      sort_stable_scratch_len n fuel = some cap ∧ sort_stable_end w w n fuel = some hi ∧
+      (hi-w).toNat = cap.toNat := by
+  obtain ⟨cap, capacity, _, bounds, k, peak⟩ := sort_stable_scratch_exact n fuel enough
+  have first := bounds 0
+  change min 16 (n.toNat - 16) ≤ cap.toNat at first
+  unfold stableRightRun at peak
+  have live : stableRunWidth k < n.toNat := by omega
+  let w := (stableRunWidth k).toUInt32
+  have width : w.toNat = stableRunWidth k :=
+    Nat.mod_eq_of_lt (by have := n.toNat_lt; omega)
+  have fits := UInt32.lt_iff_toNat_lt.mpr (show w.toNat < n.toNat by omega)
+  obtain ⟨hi, run, endPos⟩ := sort_stable_end_spec w w n (UInt32.le_of_lt fits) fuel
+  refine ⟨k, w, hi, cap, width, fits, capacity, run, ?_⟩
+  rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]
   omega
 
 local notation "ordered" => oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder
 local notation "scan" => oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1
 
-/-- A short workspace returns the documented error and both original arrays,
-even with zero loop fuel. -/
+/-- After sizing succeeds, a short workspace returns the documented error
+and both original arrays before running any sort loop. -/
 theorem sort_stable_short_scratch (xs scratch : Array UInt32) (need : UInt32) (fuel : Nat)
     (capacity : sort_stable_scratch_len xs.size.toUInt32 fuel = some need)
     (short : scratch.size.toUInt32 < need) :

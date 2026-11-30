@@ -8,6 +8,7 @@
 static size_t sort_count;
 static uint32_t *sort_random, *sort_sorted, *sort_reversed, *sort_work, *sort_linear;
 static uint32_t *sort_records, *sort_ordered_records, *sort_scratch;
+static uint32_t sort_scratch_len;
 
 static int compare_u32(const void *a, const void *b) {
   uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -129,7 +130,8 @@ static void setup_stable(double scale) {
   sort_setup(scale);
   sort_records = bench_alloc(sort_count * sizeof *sort_records);
   sort_ordered_records = bench_alloc(sort_count * sizeof *sort_ordered_records);
-  sort_scratch = bench_alloc((sort_count / 2) * sizeof *sort_scratch);
+  sort_scratch_len = oak_bench_stable_scratch_len((u32)sort_count);
+  sort_scratch = bench_alloc(sort_scratch_len * sizeof *sort_scratch);
   for (size_t i = 0; i < sort_count; ++i)
     sort_records[i] = (sort_random[i] & UINT32_C(0xffc00000)) | (uint32_t)i;
   memcpy(sort_ordered_records, sort_records, sort_count * sizeof *sort_records);
@@ -140,7 +142,7 @@ static uint64_t run_stable(const uint32_t *input, int backend) {
   memcpy(sort_work, input, sort_count * sizeof *sort_work);
   if (backend == 0) {
     oak_span_u32 items = {sort_work, (u32)sort_count};
-    oak_span_u32 scratch = {sort_scratch, (u32)(sort_count / 2)};
+    oak_span_u32 scratch = {sort_scratch, sort_scratch_len};
     if (oak_bench_stable(items, scratch) != sort_count) abort();
   } else {
     /* The low bits are the original position, an explicit tie-breaker for libc. */

@@ -715,7 +715,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   itself depends on the in-bounds proof of every swap).
 - The extracted stable record sort uses the upper 24 bits of a word as its key.
   `sort_stable_end_spec` proves that endpoint addition clamps without overflow,
-  and `sort_stable_merge_fits` bounds every right run by the advertised workspace.
+  and `sort_stable_next_pass` identifies the next merge width.
+  `sort_stable_scratch_exact` proves that for every `u32` input length,
+  at most 28 loop checks suffice to compute the maximum scheduled right
+  run. `sort_stable_peak_pair` identifies a first pair
+  attaining this maximum for every length above 16.
+  `sort_stable_merge_fits` covers partial pairs anywhere in a pass, and
+  `sort_stable_scratch_mono` proves that sizing once for the largest
+  batch covers every shorter batch. [Workspace proofs](../../spec/lean/Oak/Stdlib/SortStableWorkspace.lean)
   `sort_stable_short_scratch` proves that rejection preserves both arrays.
   `sort_records_sorted_spec` characterizes the view check on every representable
   input. `sort_stable_ordered` proves that an ordered input preserves both arrays

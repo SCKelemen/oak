@@ -2109,7 +2109,8 @@ the returned prefix, the key relation and a full-record equality function.
 
 To sort records by account ID while preserving revision order within an ID,
 pass a comparator to `sort_stable_by`. Use a separate scratch span of the
-same element type. A 128-record batch can reuse a 64-record scratch array.
+same element type. A fixed array of 32 scratch records covers batches of
+up to 96 records, including the final partial batch.
 
 ```oak
 account_order: (a: Entry, b: Entry): Ordering = cmp.compare(a.id, b.id)
@@ -2118,8 +2119,10 @@ sort_batch: (rows: [*]Entry, scratch: [*]Entry): Result[u32, sort.SortError] =
   sort.sort_stable_by(rows, scratch, account_order)
 ```
 
-`sort_stable_scratch_len(n)` returns zero for at most 16 elements and
-`n / 2` rounded down for larger batches. A short workspace returns
+`sort_stable_scratch_len(n)` returns the largest right-hand run the sort
+can copy. Batches of up to 16 records need no scratch, 17 need one slot,
+and 100,000 need 34,464 slots. Size the workspace once for the largest
+batch you expect and reuse it for shorter batches. A short workspace returns
 `.Err(.ScratchTooSmall)` before any writes. Success returns the input
 length. An already sorted batch costs one scan. To check a read-only
 view, call `sort.sort_is_sorted_by(rows, account_order)`. For tests with

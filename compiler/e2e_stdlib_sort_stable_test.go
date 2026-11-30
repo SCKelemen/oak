@@ -23,7 +23,7 @@ order: (a: u16, b: u16): Ordering {
 main: (): i32 {
   rows: [132]u16
   scratch: [67]u16
-  output: [261]u8
+  output: [262]u8
   n: u32 = 0
   while n <= u32(130) {
     shape: u32 = 0
@@ -46,14 +46,15 @@ main: (): i32 {
       assert(rows[0] == u16(65535) && rows[n+u32(1)] == u16(65535))
       assert(scratch[0] == u16(65534) && scratch[space+u32(1)] == u16(65534))
       output[0] = u8_trunc_u32(n)
+      output[1] = u8_trunc_u32(space)
       i = u32(0)
       while i < n {
         word: u16 = rows[i+u32(1)]
-        output[u32(1)+i*u32(2)] = u8_trunc_u16(word >> u16(8))
-        output[u32(2)+i*u32(2)] = u8_trunc_u16(word)
+        output[u32(2)+i*u32(2)] = u8_trunc_u16(word >> u16(8))
+        output[u32(3)+i*u32(2)] = u8_trunc_u16(word)
         i = i+u32(1)
       }
-      assert(host.host_write_all(host.host_stdout(), view(&output)[0:u32(1)+n*u32(2)]))
+      assert(host.host_write_all(host.host_stdout(), view(&output)[0:u32(2)+n*u32(2)]))
       shape = shape + u32(1)
     }
     n = n+u32(1)
@@ -64,6 +65,13 @@ main: (): i32 {
 func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 	var want []byte
 	for n := 0; n <= 130; n++ {
+		// Enumerate every scheduled merge independently of Oak's size formula.
+		workspace := 0
+		for width := 16; width < n; width *= 2 {
+			for mid := width; mid < n; mid += 2 * width {
+				workspace = max(workspace, min(width, n-mid))
+			}
+		}
 		for shape := range 5 {
 			type record struct{ key, position byte }
 			rows := make([]record, n)
@@ -72,7 +80,7 @@ func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 				rows[i] = record{byte(key), byte(i)}
 			}
 			slices.SortStableFunc(rows, func(a, b record) int { return cmp.Compare(a.key, b.key) })
-			want = append(want, byte(n))
+			want = append(want, byte(n), byte(workspace))
 			for _, row := range rows {
 				want = append(want, row.key, row.position)
 			}
@@ -84,6 +92,7 @@ func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 		{"unstable_insertion", "compare(items[j - u32(1)], held) == Ordering.Greater", "compare(items[j - u32(1)], held) != Ordering.Less"},
 		{"unstable_merge", "compare(items[left - u32(1)], scratch[right - u32(1)]) == Ordering.Greater", "compare(items[left - u32(1)], scratch[right - u32(1)]) != Ordering.Less"},
 		{"skip_leftover_right", "while right > u32(0) {", "while right > u32(1) {"},
+		{"overestimate_workspace", "previous < tail ? tail | previous", "n / u32(2)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{"oak.mod": "module example.com/stable\n", "main.oak": stableRecordDriver}
@@ -102,7 +111,7 @@ func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 				t.Fatalf("incomplete driver output: exit %d (abnormal %v), got %d bytes, want %d", code, abnormal, len(output), len(want))
 			}
 			if bytes.Equal([]byte(output), want) != (tc.site == "") {
-				t.Fatalf("unexpected agreement with slices.SortStableFunc on 655 inputs in %s", tc.name)
+				t.Fatalf("unexpected agreement with the stable sort and workspace oracles on 655 inputs in %s", tc.name)
 			}
 		})
 	}

@@ -31,10 +31,17 @@ pub sort_is_sorted_by[T]: (items: []T, compare: (T, T) -> Ordering effects { }):
 
 pub SortError: type = | ScratchTooSmall
 
-// Small runs use stable insertion. Larger spans need at most half their
-// length in scratch because each merge copies only its right run.
+// Insertion runs use no scratch. At each merge width the first pair has
+// the largest right run. Only the last two widths can set the maximum.
 sort_stable_block: u32 = 16
-pub sort_stable_scratch_len: (n: u32): u32 = n <= sort_stable_block ? u32(0) | n / u32(2)
+pub sort_stable_scratch_len: (n: u32): u32 {
+  n <= sort_stable_block ? { return u32(0) }
+  width: u32 = sort_stable_block
+  while width < n - width { width = width + width }
+  previous: u32 = width == sort_stable_block ? u32(0) | width / u32(2)
+  tail: u32 = n - width
+  previous < tail ? tail | previous
+}
 
 // Clamp before adding so endpoints and the doubled width fit in u32.
 sort_stable_end: (start: u32, width: u32, n: u32): u32 =

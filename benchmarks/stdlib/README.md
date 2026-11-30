@@ -25,7 +25,8 @@ for Go. Go's `slices.CompactFunc` also clears the discarded tail. Run
 `python3 benchmarks/stdlib/run.py --only sort/dedup --samples 31 --output /tmp/dedup.json`.
 
 The stable-sort workloads use 100,000 records with 1,024 possible keys.
-Oak reuses a 50,000-word scratch array. Go uses `slices.SortStableFunc`.
+Oak reuses the 34,464-word workspace reported by `sort_stable_scratch_len`,
+saving 62,144 bytes over a half-length array. Go uses `slices.SortStableFunc`.
 The libc `qsort` comparator breaks ties by original position. All three
 time the input copy, sort and checksum of every key and payload. The table
 gives the range of medians from two 31-sample runs on an M5 Max, in
@@ -33,8 +34,8 @@ nanoseconds per input record.
 
 | Input | Oak | Go | libc with position tie-breaker |
 | --- | ---: | ---: | ---: |
-| Random key order | 64.25–64.31 | 192.05–508.03 | 96.9–180.9 |
-| Already ordered | 1.65–2.02 | 4.23–5.36 | 4.4–5.0 |
+| Random key order | 45.52–64.98 | 183.89–186.49 | 65.8–86.3 |
+| Already ordered | 1.41–1.73 | 3.39–4.08 | 3.8–4.6 |
 
 Run `python3 benchmarks/stdlib/run.py --only sort/stable --samples 31 --output /tmp/stable.json`.
 

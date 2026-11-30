@@ -54,8 +54,25 @@ inductive Result_u32_SortError where
 
 def sort_stable_block : UInt32 := (16 : UInt32)
 
+def sort_stable_scratch_len.loop1 (n : UInt32) (width : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (width < (n - width))) then do
+      let width := (width + width)
+      sort_stable_scratch_len.loop1 n width fuel
+    else pure width
+
 def sort_stable_scratch_len (n : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (if (decide (n <= sort_stable_block)) then (0 : UInt32) else (n / (2 : UInt32)))
+  let r1 ← (
+    if (decide (n <= sort_stable_block)) then (do
+      pure (0 : UInt32))
+    else (do
+      let width : UInt32 := sort_stable_block
+      let width ← sort_stable_scratch_len.loop1 n width fuel
+      let previous : UInt32 := (if (width == sort_stable_block) then (0 : UInt32) else (width / (2 : UInt32)))
+      let tail : UInt32 := (n - width)
+      pure (if (decide (previous < tail)) then tail else previous)))
+  pure r1
 
 def sort_stable_end (start : UInt32) (width : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (decide (width < (n - start))) then (start + width) else n)
