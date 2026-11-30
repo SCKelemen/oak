@@ -636,6 +636,21 @@ syntax. Diagnostics must preserve that abstraction: users should normally see
 "view", "span", "owner", "buffer", and the relevant source expressions rather
 than solver-generated lifetime names.
 
+A borrow written directly as an argument has no name in the program, and
+the checker keeps its loan under a name of its own, made of the argument's
+index and the address of the call. That name is not printed. A conflict
+names the argument by its position, as it names the value a `match`
+inspects `(matched value)`:
+
+```text
+error[OAK-B0105]: 11:48: writable span "(argument 2)" cannot be created while "data" has read-only views
+```
+
+The checker's diagnostics leave it in one place, which writes the name
+this way in every title, label and note (`borrowchecker/diagnostics.go`),
+so no reporting site can print the checker's name, and with it an address
+that differs from one run to the next (section 11).
+
 When two writable spans overlap, show both ranges. When storage ends before a
 view, show both endpoints. When a resource was consumed, show the consume site,
 the later use, and any intervening alias/provenance relationship needed to explain

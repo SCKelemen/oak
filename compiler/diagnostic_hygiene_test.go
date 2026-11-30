@@ -125,10 +125,12 @@ func TestDiagnosticCorpusErrorsNameAPlace(t *testing.T) {
 
 // internalText finds what a diagnostic must not print: a name with two
 // adjacent underscores, which only the compiler can spell (modules.Reserved:
-// package-qualified names, specialization symbols, generated locals), and a
-// formatting verb that had no value ("%!s(<nil>)").
+// package-qualified names, specialization symbols, generated locals), a
+// formatting verb that had no value ("%!s(<nil>)"), and the borrow checker's
+// name for the loan of a borrow written as an argument
+// ("$argument:1:0x14000a2c0").
 func internalText(rendered string) string {
-	for _, marker := range []string{modules.Separator, "%!"} {
+	for _, marker := range []string{modules.Separator, "%!", "$argument:"} {
 		if strings.Contains(rendered, marker) {
 			return marker
 		}

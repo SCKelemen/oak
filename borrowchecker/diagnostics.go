@@ -2,6 +2,7 @@ package borrowchecker
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -73,14 +74,26 @@ func (s *diagnosticsState) errorStrings() []string {
 	s.ensure()
 	out := make([]string, 0, len(s.collector.Errors()))
 	for _, d := range s.collector.Errors() {
-		out = append(out, d.PlainText())
+		out = append(out, displayLoanNames(d.PlainText()))
 	}
 	return out
 }
 
 // Diagnostics returns the semantic borrow diagnostics. Callers should prefer
 // this over Errors(); Errors exists only as a compatibility text projection.
+// Both are the checker's way out, and both write a loan the checker named
+// for itself as a reader can place it (displayLoanNames).
 func (bc *BorrowChecker) Diagnostics() []*diagnostic.Diagnostic {
+	diagnostics := bc.recorded()
+	for _, d := range diagnostics {
+		d.MapText(displayLoanNames)
+	}
+	return diagnostics
+}
+
+// recorded are the diagnostics so far, as the checks recorded them. The
+// checker's own bookkeeping counts them; nothing prints them.
+func (bc *BorrowChecker) recorded() []*diagnostic.Diagnostic {
 	if bc == nil {
 		return nil
 	}
@@ -90,8 +103,30 @@ func (bc *BorrowChecker) Diagnostics() []*diagnostic.Diagnostic {
 	return bc.diagnostics.collector.Diagnostics()
 }
 
+// argumentLoanName is the name argumentLoan gives the loan of a borrow
+// written directly as an argument: `$argument:1:0x14000a2c0`, the index of
+// the argument and the address of the call, which keeps two calls apart.
+var argumentLoanName = regexp.MustCompile(regexp.QuoteMeta(argumentLoanPrefix) + `[0-9]+:0x[0-9a-f]+`)
+
+// displayLoanNames writes such a loan as a reader can place it, "(argument
+// 2)". The checker's name for it is nothing the program has, and with the
+// address in it a message differed from one run to the next
+// (docs/spec/15-diagnostics.md sections 4 and 11). Twenty-odd reporting
+// sites print the name of a loan and six of them printed it as it was, so
+// the name is put right here, once, for every text of every diagnostic that
+// leaves the checker.
+func displayLoanNames(text string) string {
+	if !strings.Contains(text, argumentLoanPrefix) {
+		return text
+	}
+	return argumentLoanName.ReplaceAllStringFunc(text, func(name string) string {
+		position, _ := argumentLoanPosition(name)
+		return fmt.Sprintf("(argument %d)", position)
+	})
+}
+
 func (bc *BorrowChecker) hasErrorSince(start int) bool {
-	for _, d := range bc.Diagnostics()[start:] {
+	for _, d := range bc.recorded()[start:] {
 		if d.Severity == diagnostic.SeverityError {
 			return true
 		}
