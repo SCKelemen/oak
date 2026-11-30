@@ -81,6 +81,44 @@ func TestE2EStdlibEncodingVectors(t *testing.T) {
 	}
 }
 
+// The size APIs take lengths directly, so all u32 boundaries can be tested
+// without allocating multi-gigabyte inputs or destinations.
+func TestE2EStdlibEncodingSizeLimits(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("import(std)\nmain: (): i32 {\n")
+	const maxU32 = 1<<32 - 1
+	for _, codec := range []struct {
+		name  string
+		bits  uint64
+		group uint64
+	}{{"base64", 6, 4}, {"base32", 5, 8}} {
+		lastFull := (maxU32 / codec.group) * codec.group * codec.bits / 8
+		lengths := []uint64{0, 1, maxU32}
+		for n := lastFull - 1; n <= lastFull+5; n++ {
+			lengths = append(lengths, n)
+		}
+		for _, n := range lengths {
+			for _, pad := range []bool{false, true} {
+				want := (n*8 + codec.bits - 1) / codec.bits
+				if pad {
+					want = ((want + codec.group - 1) / codec.group) * codec.group
+				}
+				call := fmt.Sprintf("%s_encoded_size(u32(%d), %t)", codec.name, n, pad)
+				if want > maxU32 {
+					fmt.Fprintf(&src, "assert(encoding_failure(%s) == u32(6))\n", call)
+				} else {
+					fmt.Fprintf(&src, "assert(encoding_ok(%s) && encoding_value(%s) == u32(%d))\n", call, call, want)
+				}
+			}
+		}
+	}
+	src.WriteString("42\n}\n")
+	code, abnormal := buildAndRun(t, "encoding_size_limits", src.String())
+	if abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
+	}
+}
+
 func TestE2EStdlibEncodingRejections(t *testing.T) {
 	src := `
 import(std)

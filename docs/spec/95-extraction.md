@@ -766,14 +766,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   When the stack is empty and the range is done, `Ord` is `SortedPrefix`
   (`sorted_of_ord0`).
 - `Oak/Stdlib/EncodingLaws.lean`: `hex_round_trip` — for every source below
-  `2^31 - 2` bytes, either symbol case, a destination that holds exactly the
+  `2^31` bytes, either symbol case, a destination that holds exactly the
   encoding, and a decode destination that holds the source, `hex_encode`
   reports the encoded length and writes the symbols and `hex_decode` of them
   reports the source length and writes the source back; proved through the
   encoder's loop, both validation loops of `hex_scan`, and the decoder's
   loop, with the symbol and value tables read in the kernel
   (`decide +kernel`). Hexadecimal strictness is proved as well:
-  `hex_decode_ok_iff` — for every source below `2^32 - 4` bytes and a
+  `hex_decode_ok_iff` — for every source below `2^32` bytes and a
   destination that holds half of it, `hex_decode` succeeds exactly when the
   source has even length and every byte is a hexadecimal digit (`AllDigits`),
   otherwise reporting `InvalidLength` or `InvalidCharacter`; the proof tracks
@@ -788,7 +788,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   destination that holds exactly the encoding (`encSize`), and a decode
   destination that holds the source, `base64_encode` reports the encoded
   length and `base64_decode` of its output reports the source length and
-  writes the source back. `b64_encode_spec` characterizes the encoder's
+  writes the source back. `base64_size_exact` proves that the size API returns
+  the mathematical output length when it fits and `SizeOverflow` otherwise, for
+  every `u32` input and both padding choices. `b64_encode_spec` characterizes the encoder's
   output position by position (symbols below `symCount`, pads after, the
   rest untouched) through the three-to-four group loop and its one- and
   two-byte tails; `unpadded_length_spec` shows the decoder's padding strip
@@ -808,7 +810,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   two digits below sixteen); `percent_decode_loop` reads each block back,
   the two digits through `upper_digits_join'` (decided over the 256 bytes).
 - `Oak/Stdlib/Base32Laws.lean`: `base32_round_trip` — for every source of at
-  most `2684354555` bytes (the library's size limit), either alphabet
+  most `2684354555` bytes (the padded size limit), either alphabet
   (standard or base32hex), padded or not, a destination that holds exactly
   the encoding (`encSize32`), and a decode destination that holds the
   source, `base32_encode` reports the encoded length and `base32_decode` of
@@ -825,11 +827,13 @@ the compiler compiles, up to the extractor and the compiler being correct:
   (`reassemble8`, the fields past a partial group being zero), and
   `dec_loop1_spec` writes the bytes back (`bytes_of_w40`). The word
   identities are `bv_decide` facts on `UInt64`; the tables are read in the
-  kernel.
+  kernel. `base32_size_exact` proves the size and overflow results for every
+  `u32` input, including the final partial group with padding disabled.
 - `Oak/Stdlib/Base64StrictLaws.lean`: `base64_decode_ok_iff` — for every text
   below `2^31 - 8` bytes, `base64_decode` succeeds iff the text is an
   encoding (`Encoded b src url pad` for some source `b` the destination
-  holds and some padding choice). `base64_decode_strict` builds the witness:
+  holds and some padding choice). For every representable input length,
+  `base64_decode_strict` builds the witness from a successful decode:
   the bytes the decoder wrote (`dst'.extract 0 n`) are a source whose
   encoding — padded iff the text carries padding — is the text; the
   converse is `base64_decode_encoded`, the decode half of the round trip,

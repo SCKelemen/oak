@@ -15,7 +15,7 @@ write loop — with the sixteen-entry symbol tables and the 256-entry value
 table read in the kernel (`decide +kernel`).
 
 The base64 and base32 codecs are covered by decided instances of the
-RFC 4648 §10 vectors; their universal round trips remain to be proved.
+RFC 4648 §10 vectors. Their round-trip proofs are in Base64Laws and Base32Laws.
 -/
 
 namespace Oak.Stdlib.Encoding
@@ -181,25 +181,41 @@ theorem encode_spec (src dst : Array UInt8) (upper : Bool) (fuel : Nat)
 
 /-! ## The validation scan -/
 
+/-- An aligned index precedes the rounded-down length exactly when all four bytes fit. -/
+theorem four_byte_group_fits {i limit : UInt32} (aligned : i.toNat % 4 = 0) :
+    i < (limit &&& ~~~3) ↔ i.toNat + 4 ≤ limit.toNat := by
+  rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_and]
+  change i.toNat < (limit.toNat &&& 4294967292) ↔ _
+  have high : (limit.toNat &&& 4294967292) / 4 = limit.toNat / 4 := by
+    rw [show 4 = 2 ^ 2 by decide, Nat.and_div_two_pow]
+    change limit.toNat / 4 &&& (2 ^ 30 - 1) = limit.toNat / 4
+    apply Nat.and_two_pow_sub_one_of_lt_two_pow
+    have := limit.toNat_lt
+    omega
+  have low : (limit.toNat &&& 4294967292) % 4 = 0 := by
+    rw [show 4 = 2 ^ 2 by decide, Nat.and_mod_two_pow]
+    exact Nat.and_zero _
+  omega
+
 /-- Every byte of `src` is a hexadecimal digit: its table value is a nibble. -/
 def AllDigits (src : Array UInt8) : Prop :=
   ∀ k, k < src.size → (HEX_VALUES.getD ((src.getD k 0).toUInt32).toNat 0).toNat < 16
 
-theorem scan_loop1 (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (hv : AllDigits src) (fuel : Nat) :
-    ∀ (acc i : UInt32), acc.toNat < 16 → i.toNat ≤ src.size → src.size - i.toNat < fuel →
-      ∃ acc' i', hex_scan.loop1 src HEX_VALUES acc i fuel = some (acc', i') ∧
+theorem scan_loop1 (src : Array UInt8) (hsize : src.size < 2 ^ 32) (hv : AllDigits src) (fuel : Nat) :
+    ∀ (acc i : UInt32), i.toNat % 4 = 0 → acc.toNat < 16 → i.toNat ≤ src.size → src.size - i.toNat < fuel →
+      ∃ acc' i', hex_scan.loop1 src HEX_VALUES acc i (src.size.toUInt32 &&& ~~~3) fuel = some (acc', i') ∧
         acc'.toNat < 16 ∧ i'.toNat ≤ src.size := by
   induction fuel with
-  | zero => intro acc i _ _ hf; omega
+  | zero => intro acc i halign _ _ hf; omega
   | succ fuel ih =>
-    intro acc i hacc hi hf
+    intro acc i halign hacc hi hf
     unfold hex_scan.loop1
     have hsz : (src.size.toUInt32).toNat = src.size := toUInt32_toNat_of_lt _ (by omega)
-    have hi4 : (i + 4).toNat = i.toNat + 4 := by
-      rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
     by_cases hle : i.toNat + 4 ≤ src.size
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = true := by
-        apply decide_eq_true; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = true := by
+        apply decide_eq_true; rw [four_byte_group_fits halign, hsz]; omega
+      have hi4 : (i + 4).toNat = i.toNat + 4 := by
+        rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
       simp only [hc, ↓reduceIte]
       have hi1 : (i + 1).toNat = i.toNat + 1 := by
         rw [UInt32.toNat_add, show (1 : UInt32).toNat = 1 by decide]; exact Nat.mod_eq_of_lt (by omega)
@@ -212,16 +228,16 @@ theorem scan_loop1 (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (hv : All
       have v2 := hv (i.toNat + 2) (by omega)
       have v3 := hv (i.toNat + 3) (by omega)
       rw [← hi1] at v1; rw [← hi2] at v2; rw [← hi3] at v3
-      apply ih _ (i + 4) _ (by rw [hi4]; exact hle) (by omega)
+      apply ih _ (i + 4) (by rw [hi4]; omega) _ (by rw [hi4]; exact hle) (by omega)
       simp only [UInt32.toNat_or, UInt8.toNat_toUInt32]
       rw [UInt8.toNat_toUInt32] at v0 v1 v2 v3
       exact or_lt16 (or_lt16 (or_lt16 (or_lt16 hacc v0) v1) v2) v3
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = false := by
-        apply decide_eq_false; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = false := by
+        apply decide_eq_false; rw [four_byte_group_fits halign, hsz]; omega
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl, hacc, hi⟩
 
-theorem scan_loop2 (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (hv : AllDigits src) (fuel : Nat) :
+theorem scan_loop2 (src : Array UInt8) (hsize : src.size < 2 ^ 32) (hv : AllDigits src) (fuel : Nat) :
     ∀ (acc i : UInt32), acc.toNat < 16 → i.toNat ≤ src.size → src.size - i.toNat < fuel →
       ∃ acc' i', hex_scan.loop2 src HEX_VALUES acc i fuel = some (acc', i') ∧ acc'.toNat < 16 := by
   induction fuel with
@@ -246,9 +262,9 @@ theorem scan_loop2 (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (hv : All
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl, hacc⟩
 
-theorem scan_spec (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (hv : AllDigits src) (fuel : Nat)
+theorem scan_spec (src : Array UInt8) (hsize : src.size < 2 ^ 32) (hv : AllDigits src) (fuel : Nat)
     (hf : src.size < fuel) : ∃ acc, hex_scan src fuel = some acc ∧ acc.toNat < 16 := by
-  obtain ⟨acc1, i1, h1, hacc1, hi1⟩ := scan_loop1 src hsize hv fuel 0 0 (by decide) (by simp) (by simp; omega)
+  obtain ⟨acc1, i1, h1, hacc1, hi1⟩ := scan_loop1 src hsize hv fuel 0 0 (by decide) (by decide) (by simp) (by simp; omega)
   obtain ⟨acc2, i2, h2, hacc2⟩ := scan_loop2 src hsize hv fuel acc1 i1 hacc1 hi1 (by omega)
   refine ⟨acc2, ?_, hacc2⟩
   unfold hex_scan
@@ -262,7 +278,7 @@ def decByte (src : Array UInt8) (k : Nat) : UInt8 :=
     (HEX_VALUES.getD ((src.getD (2 * k + 1) 0).toUInt32).toNat 0)
 
 theorem decode_loop (src : Array UInt8) (n : Nat) (needed : UInt32) (hn : needed.toNat = n)
-    (hsmall2 : 2 * n + 2 < 2 ^ 32) (fuel : Nat) :
+    (hsmall2 : 2 * n < 2 ^ 32) (fuel : Nat) :
     ∀ (dst : Array UInt8) (i at_ : UInt32),
       n ≤ dst.size → dst.size < 2 ^ 32 → i.toNat ≤ n → at_.toNat = 2 * i.toNat → n - i.toNat < fuel →
       ∃ dst' i' at', hex_decode.loop1 dst src needed HEX_VALUES i at_ fuel = some (dst', i', at') ∧
@@ -311,7 +327,7 @@ theorem decode_loop (src : Array UInt8) (n : Nat) (needed : UInt32) (hn : needed
 /-- `hex_decode` of a string of digits of even length `2n` into a destination
 of at least `n` bytes: `n` is reported and every position below it carries
 the decoded byte. -/
-theorem decode_spec (src dst : Array UInt8) (n : Nat) (hsrc : src.size = 2 * n) (hsmall2 : 2 * n + 4 < 2 ^ 32)
+theorem decode_spec (src dst : Array UInt8) (n : Nat) (hsrc : src.size = 2 * n) (hsmall2 : 2 * n < 2 ^ 32)
     (hv : AllDigits src) (hdst : n ≤ dst.size) (hdst_small : dst.size < 2 ^ 32) (fuel : Nat)
     (hf : 2 * n < fuel) :
     ∃ dst', hex_decode dst src fuel = some (.Ok n.toUInt32, dst') ∧ dst'.size = dst.size ∧
@@ -382,7 +398,7 @@ theorem decByte_encoding (src enc : Array UInt8) (upper : Bool) (k : Nat) (hk : 
 either symbol case, a destination that holds exactly the encoding, and a
 decode destination that holds the source. -/
 theorem hex_round_trip (src enc dst : Array UInt8) (upper : Bool) (fuel : Nat)
-    (hsrc : src.size + 2 < 2 ^ 31) (henc : enc.size = 2 * src.size) (hdst : src.size ≤ dst.size)
+    (hsrc : src.size < 2 ^ 31) (henc : enc.size = 2 * src.size) (hdst : src.size ≤ dst.size)
     (hdst_small : dst.size < 2 ^ 32) (hf : 2 * src.size + 8 < fuel) :
     ∃ enc' dst', hex_encode enc src upper fuel = some (.Ok (2 * src.size).toUInt32, enc') ∧
       hex_decode dst enc' fuel = some (.Ok src.size.toUInt32, dst') ∧ dst'.size = dst.size ∧
@@ -443,22 +459,22 @@ theorem value_toNat (src : Array UInt8) (k : Nat) :
     ((HEX_VALUES.getD ((src.getD k 0).toUInt32).toNat 0).toUInt32).toNat = tableValue (src.getD k 0) := by
   simp [tableValue, UInt8.toNat_toUInt32]
 
-theorem scan_loop1_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) :
-    ∀ (acc i acc' i' : UInt32), i.toNat ≤ src.size →
-      hex_scan.loop1 src HEX_VALUES acc i fuel = some (acc', i') →
+theorem scan_loop1_bit (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) :
+    ∀ (acc i acc' i' : UInt32), i.toNat % 4 = 0 → i.toNat ≤ src.size →
+      hex_scan.loop1 src HEX_VALUES acc i (src.size.toUInt32 &&& ~~~3) fuel = some (acc', i') →
       (Bit4 acc → Bit4 acc') ∧ i.toNat ≤ i'.toNat ∧ i'.toNat ≤ src.size ∧
       (∀ k, i.toNat ≤ k → k < i'.toNat → tableValue (src.getD k 0) = 16 → Bit4 acc') := by
   induction fuel with
-  | zero => intro acc i acc' i' _ h; cases h
+  | zero => intro acc i acc' i' halign _ h; cases h
   | succ fuel ih =>
-    intro acc i acc' i' hi h
+    intro acc i acc' i' halign hi h
     unfold hex_scan.loop1 at h
     have hsz : (src.size.toUInt32).toNat = src.size := toUInt32_toNat_of_lt _ (by omega)
-    have hi4 : (i + 4).toNat = i.toNat + 4 := by
-      rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
     by_cases hle : i.toNat + 4 ≤ src.size
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = true := by
-        apply decide_eq_true; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = true := by
+        apply decide_eq_true; rw [four_byte_group_fits halign, hsz]; omega
+      have hi4 : (i + 4).toNat = i.toNat + 4 := by
+        rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
       simp only [hc, ↓reduceIte] at h
       have hi1 : (i + 1).toNat = i.toNat + 1 := by
         rw [UInt32.toNat_add, show (1 : UInt32).toNat = 1 by decide]; exact Nat.mod_eq_of_lt (by omega)
@@ -466,7 +482,7 @@ theorem scan_loop1_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel
         rw [UInt32.toNat_add, show (2 : UInt32).toNat = 2 by decide]; exact Nat.mod_eq_of_lt (by omega)
       have hi3 : (i + 3).toNat = i.toNat + 3 := by
         rw [UInt32.toNat_add, show (3 : UInt32).toNat = 3 by decide]; exact Nat.mod_eq_of_lt (by omega)
-      obtain ⟨hb, hle', hbound, hk⟩ := ih _ (i + 4) acc' i' (by rw [hi4]; exact hle) h
+      obtain ⟨hb, hle', hbound, hk⟩ := ih _ (i + 4) acc' i' (by rw [hi4]; omega) (by rw [hi4]; exact hle) h
       refine ⟨fun h0 => hb (bit4_or_left _ (bit4_or_left _ (bit4_or_left _ (bit4_or_left _ h0)))), by omega, hbound, ?_⟩
       intro k hk0 hk1 hv
       by_cases hk4 : i.toNat + 4 ≤ k
@@ -481,13 +497,13 @@ theorem scan_loop1_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel
         · exact bit4_or_left _ (bit4_or_left _ (bit4_or_right _ (bit4_of_sixteen hv')))
         · exact bit4_or_left _ (bit4_or_right _ (bit4_of_sixteen hv'))
         · exact bit4_or_right _ (bit4_of_sixteen hv')
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = false := by
-        apply decide_eq_false; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = false := by
+        apply decide_eq_false; rw [four_byte_group_fits halign, hsz]; omega
       simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨id, Nat.le_refl _, hi, fun k h1 h2 _ => absurd h2 (Nat.not_lt.mpr h1)⟩
 
-theorem scan_loop2_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) :
+theorem scan_loop2_bit (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) :
     ∀ (acc i acc' i' : UInt32), i.toNat ≤ src.size →
       hex_scan.loop2 src HEX_VALUES acc i fuel = some (acc', i') →
       (Bit4 acc → Bit4 acc') ∧ src.size ≤ i'.toNat ∧
@@ -521,41 +537,41 @@ theorem scan_loop2_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel
       exact ⟨id, by omega, fun k h1 h2 _ => absurd h2 (by omega)⟩
 
 /-- A scan that sees a non-digit reports it in bit 4. -/
-theorem scan_bit (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) (acc : UInt32)
+theorem scan_bit (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) (acc : UInt32)
     (h : hex_scan src fuel = some acc) (k : Nat) (hk : k < src.size) (hv : tableValue (src.getD k 0) = 16) :
     Bit4 acc := by
   unfold hex_scan at h
   simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, bind, Prod.exists] at h
   obtain ⟨a1, i1, h1, a2, i2, h2, rfl⟩ := h
-  obtain ⟨hb1, -, hbound1, hk1⟩ := scan_loop1_bit src hsize fuel 0 0 a1 i1 (by simp) h1
+  obtain ⟨hb1, -, hbound1, hk1⟩ := scan_loop1_bit src hsize fuel 0 0 a1 i1 (by decide) (by simp) h1
   obtain ⟨hb2, -, hk2⟩ := scan_loop2_bit src hsize fuel a1 i1 a2 i2 hbound1 h2
   by_cases hki : k < i1.toNat
   · exact hb2 (hk1 k (by simp) hki hv)
   · exact hk2 k (by omega) hk hv
 
 /-- The scan loops terminate on any input with enough fuel. -/
-theorem scan_loop1_some (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) :
-    ∀ (acc i : UInt32), i.toNat ≤ src.size → src.size - i.toNat < fuel →
-      ∃ acc' i', hex_scan.loop1 src HEX_VALUES acc i fuel = some (acc', i') ∧ i'.toNat ≤ src.size := by
+theorem scan_loop1_some (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) :
+    ∀ (acc i : UInt32), i.toNat % 4 = 0 → i.toNat ≤ src.size → src.size - i.toNat < fuel →
+      ∃ acc' i', hex_scan.loop1 src HEX_VALUES acc i (src.size.toUInt32 &&& ~~~3) fuel = some (acc', i') ∧ i'.toNat ≤ src.size := by
   induction fuel with
-  | zero => intro acc i _ hf; omega
+  | zero => intro acc i halign _ hf; omega
   | succ fuel ih =>
-    intro acc i hi hf
+    intro acc i halign hi hf
     unfold hex_scan.loop1
     have hsz : (src.size.toUInt32).toNat = src.size := toUInt32_toNat_of_lt _ (by omega)
-    have hi4 : (i + 4).toNat = i.toNat + 4 := by
-      rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
     by_cases hle : i.toNat + 4 ≤ src.size
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = true := by
-        apply decide_eq_true; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = true := by
+        apply decide_eq_true; rw [four_byte_group_fits halign, hsz]; omega
+      have hi4 : (i + 4).toNat = i.toNat + 4 := by
+        rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 by decide]; exact Nat.mod_eq_of_lt (by omega)
       simp only [hc, ↓reduceIte]
-      exact ih _ (i + 4) (by rw [hi4]; exact hle) (by omega)
-    · have hc : decide (i + 4 ≤ src.size.toUInt32) = false := by
-        apply decide_eq_false; rw [UInt32.le_iff_toNat_le, hsz, hi4]; exact hle
+      exact ih _ (i + 4) (by rw [hi4]; omega) (by rw [hi4]; exact hle) (by omega)
+    · have hc : decide (i < (src.size.toUInt32 &&& ~~~3)) = false := by
+        apply decide_eq_false; rw [four_byte_group_fits halign, hsz]; omega
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl, hi⟩
 
-theorem scan_loop2_some (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) :
+theorem scan_loop2_some (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) :
     ∀ (acc i : UInt32), i.toNat ≤ src.size → src.size - i.toNat < fuel →
       ∃ acc' i', hex_scan.loop2 src HEX_VALUES acc i fuel = some (acc', i') := by
   induction fuel with
@@ -576,9 +592,9 @@ theorem scan_loop2_some (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fue
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨acc, i, rfl⟩
 
-theorem scan_some (src : Array UInt8) (hsize : src.size + 4 < 2 ^ 32) (fuel : Nat) (hf : src.size < fuel) :
+theorem scan_some (src : Array UInt8) (hsize : src.size < 2 ^ 32) (fuel : Nat) (hf : src.size < fuel) :
     ∃ acc, hex_scan src fuel = some acc := by
-  obtain ⟨a1, i1, h1, hi1⟩ := scan_loop1_some src hsize fuel 0 0 (by simp) (by simp; omega)
+  obtain ⟨a1, i1, h1, hi1⟩ := scan_loop1_some src hsize fuel 0 0 (by decide) (by simp) (by simp; omega)
   obtain ⟨a2, i2, h2⟩ := scan_loop2_some src hsize fuel a1 i1 hi1 (by omega)
   refine ⟨a2, ?_⟩
   unfold hex_scan
@@ -598,7 +614,7 @@ theorem decode_odd (src dst : Array UInt8) (fuel : Nat) (hsize : src.size < 2 ^ 
   simp [hne]
 
 /-- An even-length string with a non-digit is rejected as `InvalidCharacter`. -/
-theorem decode_non_digit (src dst : Array UInt8) (fuel : Nat) (hsize : src.size + 4 < 2 ^ 32)
+theorem decode_non_digit (src dst : Array UInt8) (fuel : Nat) (hsize : src.size < 2 ^ 32)
     (heven : src.size % 2 = 0) (hf : src.size < fuel) (k : Nat) (hk : k < src.size)
     (hv : tableValue (src.getD k 0) = 16) :
     hex_decode dst src fuel = some (.Err .InvalidCharacter, dst) := by
@@ -618,9 +634,9 @@ theorem decode_non_digit (src dst : Array UInt8) (fuel : Nat) (hsize : src.size 
   simp [heven', hscan, hnot]
 
 /-- Strictness: `hex_decode` accepts exactly the even-length strings of
-hexadecimal digits (for a source of fewer than `2^32 - 4` bytes, a
+hexadecimal digits (for a source of fewer than `2^32` bytes, a
 destination that holds the decoded bytes, and enough fuel). -/
-theorem hex_decode_ok_iff (src dst : Array UInt8) (fuel : Nat) (hsize : src.size + 4 < 2 ^ 32)
+theorem hex_decode_ok_iff (src dst : Array UInt8) (fuel : Nat) (hsize : src.size < 2 ^ 32)
     (hdst : src.size / 2 ≤ dst.size) (hdst_small : dst.size < 2 ^ 32) (hf : src.size + 8 < fuel) :
     (∃ n dst', hex_decode dst src fuel = some (.Ok n, dst')) ↔ (src.size % 2 = 0 ∧ AllDigits src) := by
   constructor

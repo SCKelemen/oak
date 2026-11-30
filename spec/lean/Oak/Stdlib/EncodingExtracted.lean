@@ -101,13 +101,13 @@ def hex_encode (dst : Array UInt8) (src : Array UInt8) (upper : Bool) (fuel : Na
       pure (r3, dst)))
   pure (r2, dst)
 
-def hex_scan.loop1 (src : Array UInt8) (values : Array UInt8) (acc : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+def hex_scan.loop1 (src : Array UInt8) (values : Array UInt8) (acc : UInt32) (i : UInt32) (full : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide ((i + (4 : UInt32)) <= (src.size.toUInt32))) then do
+    if (decide (i < full)) then do
       let acc := ((((acc ||| ((values.getD ((src.getD i.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (2 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (3 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32))
       let i := (i + (4 : UInt32))
-      hex_scan.loop1 src values acc i fuel
+      hex_scan.loop1 src values acc i full fuel
     else pure (acc, i)
 
 def hex_scan.loop2 (src : Array UInt8) (values : Array UInt8) (acc : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
@@ -123,7 +123,8 @@ def hex_scan (src : Array UInt8) (fuel : Nat) : Option (UInt32) := do
   let values : Array UInt8 := HEX_VALUES
   let acc : UInt32 := (0 : UInt32)
   let i : UInt32 := (0 : UInt32)
-  let (acc, i) ← hex_scan.loop1 src values acc i fuel
+  let full : UInt32 := ((src.size.toUInt32) &&& (~~~(3 : UInt32)))
+  let (acc, i) ← hex_scan.loop1 src values acc i full fuel
   let (acc, i) ← hex_scan.loop2 src values acc i fuel
   pure acc
 
@@ -171,8 +172,9 @@ def base64_value (unit : UInt8) (url : Bool) (fuel : Nat) : Option (UInt32) := d
   pure (if url then ((BASE64_URL_VALUES.getD (unit.toUInt32).toNat (0 : UInt8)).toUInt32) else ((BASE64_STD_VALUES.getD (unit.toUInt32).toNat (0 : UInt8)).toUInt32))
 
 def base64_encoded_size (length : UInt32) (pad : Bool) (fuel : Nat) : Option (Result_u32_EncodingError) := do
+  let limit : UInt32 := (if pad then (3221225469 : UInt32) else (3221225471 : UInt32))
   let r1 ← (
-    if (decide (length > (3221225469 : UInt32))) then (do
+    if (decide (length > limit)) then (do
       pure (Result_u32_EncodingError.Err EncodingError.SizeOverflow))
     else (do
       let groups : UInt32 := (length / (3 : UInt32))
@@ -256,13 +258,13 @@ def base64_unpadded_length (src : Array UInt8) (fuel : Nat) : Option (Result_u32
   let bad_pads : Bool := ((decide (pads > (0 : UInt32))) && (((((src.size.toUInt32) % (4 : UInt32)) != (0 : UInt32)) || (rest == (0 : UInt32))) || (rest == (1 : UInt32))))
   pure (if bad_pads then (Result_u32_EncodingError.Err EncodingError.InvalidPadding) else (Result_u32_EncodingError.Ok body))
 
-def base64_scan.loop1 (src : Array UInt8) (body : UInt32) (values : Array UInt8) (acc : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+def base64_scan.loop1 (src : Array UInt8) (values : Array UInt8) (acc : UInt32) (i : UInt32) (full : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide ((i + (4 : UInt32)) <= body)) then do
+    if (decide (i < full)) then do
       let acc := ((((acc ||| ((values.getD ((src.getD i.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (2 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)) ||| ((values.getD ((src.getD (i + (3 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32))
       let i := (i + (4 : UInt32))
-      base64_scan.loop1 src body values acc i fuel
+      base64_scan.loop1 src values acc i full fuel
     else pure (acc, i)
 
 def base64_scan.loop2 (src : Array UInt8) (body : UInt32) (values : Array UInt8) (acc : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
@@ -278,7 +280,8 @@ def base64_scan (src : Array UInt8) (body : UInt32) (url : Bool) (fuel : Nat) : 
   let values : Array UInt8 := (if url then BASE64_URL_VALUES else BASE64_STD_VALUES)
   let acc : UInt32 := (0 : UInt32)
   let i : UInt32 := (0 : UInt32)
-  let (acc, i) ← base64_scan.loop1 src body values acc i fuel
+  let full : UInt32 := (body &&& (~~~(3 : UInt32)))
+  let (acc, i) ← base64_scan.loop1 src values acc i full fuel
   let (acc, i) ← base64_scan.loop2 src body values acc i fuel
   pure acc
 
@@ -327,17 +330,17 @@ def base64_decoded_size (src : Array UInt8) (url : Bool) (fuel : Nat) : Option (
       pure r4))
   pure r2
 
-def base64_decode.loop1 (dst : Array UInt8) (src : Array UInt8) (values : Array UInt8) (body : UInt32) (i : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+def base64_decode.loop1 (dst : Array UInt8) (src : Array UInt8) (values : Array UInt8) (i : UInt32) (out : UInt32) (full : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide ((i + (4 : UInt32)) <= body)) then do
+    if (decide (i < full)) then do
       let word : UInt32 := ((((((values.getD ((src.getD i.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32) <<< (18 : UInt32)) ||| (((values.getD ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32) <<< (12 : UInt32))) ||| (((values.getD ((src.getD (i + (2 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32) <<< (6 : UInt32))) ||| ((values.getD ((src.getD (i + (3 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32))
       let dst := dst.setIfInBounds out.toNat ((word >>> (16 : UInt32)).toUInt8)
       let dst := dst.setIfInBounds (out + (1 : UInt32)).toNat ((word >>> (8 : UInt32)).toUInt8)
       let dst := dst.setIfInBounds (out + (2 : UInt32)).toNat (word.toUInt8)
       let i := (i + (4 : UInt32))
       let out := (out + (3 : UInt32))
-      base64_decode.loop1 dst src values body i out fuel
+      base64_decode.loop1 dst src values i out full fuel
     else pure (dst, i, out)
 
 def base64_decode (dst : Array UInt8) (src : Array UInt8) (url : Bool) (fuel : Nat) : Option (Result_u32_EncodingError × Array UInt8) := do
@@ -354,7 +357,8 @@ def base64_decode (dst : Array UInt8) (src : Array UInt8) (url : Bool) (fuel : N
           let body : UInt32 := (((needed / (3 : UInt32)) * (4 : UInt32)) + (if ((needed % (3 : UInt32)) == (0 : UInt32)) then (0 : UInt32) else ((needed % (3 : UInt32)) + (1 : UInt32))))
           let i : UInt32 := (0 : UInt32)
           let out : UInt32 := (0 : UInt32)
-          let (dst, i, out) ← base64_decode.loop1 dst src values body i out fuel
+          let full : UInt32 := (body &&& (~~~(3 : UInt32)))
+          let (dst, i, out) ← base64_decode.loop1 dst src values i out full fuel
           let rest : UInt32 := (body - i)
           let dst ← (if (rest == (2 : UInt32)) then (do
               let word2 : UInt32 := ((((values.getD ((src.getD i.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32) <<< (18 : UInt32)) ||| (((values.getD ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32) <<< (12 : UInt32)))
@@ -386,8 +390,9 @@ def base32_partial_bytes (symbols : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (symbols == (2 : UInt32)) then (1 : UInt32) else (if (symbols == (4 : UInt32)) then (2 : UInt32) else (if (symbols == (5 : UInt32)) then (3 : UInt32) else (if (symbols == (7 : UInt32)) then (4 : UInt32) else (0 : UInt32)))))
 
 def base32_encoded_size (length : UInt32) (pad : Bool) (fuel : Nat) : Option (Result_u32_EncodingError) := do
+  let limit : UInt32 := (if pad then (2684354555 : UInt32) else (2684354559 : UInt32))
   let r1 ← (
-    if (decide (length > (2684354555 : UInt32))) then (do
+    if (decide (length > limit)) then (do
       pure (Result_u32_EncodingError.Err EncodingError.SizeOverflow))
     else (do
       let groups : UInt32 := (length / (5 : UInt32))
