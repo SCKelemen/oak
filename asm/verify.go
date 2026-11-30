@@ -8453,7 +8453,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 	if !ok {
 		return reason, false
 	}
-	length := lo.spanLenTerm(sub.span, 32)
+	length := lo.witnessBound(sub.span) // a table whole: its declared count
 	lo.addTrap(cmpTerm("hi", start, length))
 	lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 	if lo.witnessTrapped {
@@ -9500,7 +9500,7 @@ func (lo *oakLowering) lowerExternArgument(arg ast.Expression) (string, bool) {
 			if !ok {
 				return reason, false
 			}
-			length := lo.spanLenTerm(sub.span, 32)
+			length := lo.witnessBound(sub.span) // a table whole: its declared count
 			lo.addTrap(cmpTerm("hi", start, length))
 			lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 			if lo.witnessTrapped {
@@ -9717,7 +9717,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 				if !ok {
 					return nil, reason, false
 				}
-				length := lo.spanLenTerm(sub.span, 32)
+				length := lo.witnessBound(sub.span) // a table whole: its declared count
 				lo.addTrap(cmpTerm("hi", start, length))
 				lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 				calleeSpans[param.Name.Value] = contract

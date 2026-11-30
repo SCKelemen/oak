@@ -821,6 +821,14 @@ type loopEvent struct {
 	// entry (nil: every path): the summary holds on those inputs, and the
 	// coupling proof's body premise assumes it.
 	reached *term
+	// trapsBefore, on the machine side, are the conditions of the trapping
+	// ends the executor had recorded when it reached the loop: guards
+	// evaluated before the loop on this path, or on another branch. A
+	// machine that does not trap passed every one of them, which is the
+	// premise a guard hoisted out of the loop gives the converse trap-domain
+	// obligation of the loop's iterations (decideLoopTrapDomains). A merged
+	// event keeps none.
+	trapsBefore []*term
 	// oakPath, on the Oak side, is the lowering's path condition at the
 	// loop (an arm the loop sits in): a call summary conjoins it with the
 	// machine's path at the call as the callee loop's reached condition
@@ -1342,6 +1350,11 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 		return nil, reason, false
 	}
 	ev := &loopEvent{index: eventIndex, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, reached: state.pathCondition(), at: shape.header}
+	for _, end := range x.ends {
+		if end.result == trapPath && end.cond != nil {
+			ev.trapsBefore = append(ev.trapsBefore, end.cond)
+		}
+	}
 	if n := len(x.loopStack); n > 0 {
 		ev.parent = x.loopStack[n-1]
 	}
@@ -4041,7 +4054,10 @@ func loopWitnessInputs(fn *Function, sig *ast.FunctionStatement) []map[string]ui
 	}
 	var vectors []vectorParam
 	for _, param := range sig.Parameters {
-		if _, _, isSpan := spanShape(param.Type); isSpan {
+		if _, _, isSpan := spanShapeIn(param.Type, fn.Composites); isSpan {
+			// A span of records has a length as a span of scalars does:
+			// left out, the machine's bound check stayed symbolic on a
+			// witness input while the Oak side read the length as zero.
 			names = append(names, spanLenName(param.Name.Value))
 			continue
 		}

@@ -273,8 +273,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		}
 		return true
 	}
-	for k, machine := range exec.loops {
-		oak := source.loops[k]
+	scopePremise := func(k int) *term {
 		premise := typed
 		for at := k; at >= 0; at = source.loops[at].parent - 1 {
 			ev := source.loops[at]
@@ -285,11 +284,14 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				premise = binaryTerm("and", premise, truncate(ev.cond, 1))
 			}
 		}
+		return premise
+	}
+	// The first direction in every scope, then the converse in every scope.
+	for k, machine := range exec.loops {
+		oak := source.loops[k]
+		premise := scopePremise(k)
 		if !check(premise, machine.headerTrap, oak.headerTrap) {
 			return fmt.Sprintf("loop %d header trap-domain obligation is not proven", k+1), false
-		}
-		if !covered(premise, oak.headerTrap, machine.headerTrap) {
-			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
 		}
 		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
 		// A source header trap also prevents this iteration from returning.
@@ -297,21 +299,125 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if !check(bodyPremise, machine.bodyTrap, oakTrap) {
 			return fmt.Sprintf("loop %d body trap-domain obligation is not proven", k+1), false
 		}
-		// A machine header trap likewise ends the iteration the source
-		// body traps in.
-		machineTrap := binaryTerm("or", trapOrFalse(machine.headerTrap), trapOrFalse(machine.bodyTrap))
-		if !covered(bodyPremise, oak.bodyTrap, machineTrap) {
-			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
-		}
 	}
 	rootTraps := disjoinTraps(source.traps)
 	if !check(typed, exec.trap, rootTraps) {
 		return "root trap-domain obligation around the loops is not proven", false
 	}
-	if !covered(typed, rootTraps, exec.trap) {
+	// innerFirst is the machine's own first-iteration traps of the loops
+	// directly inside a scope (0: the root), each under the machine's path
+	// to its loop: where one holds the machine traps, in that loop's first
+	// header or body. The source lowering projects its first-iteration
+	// traps to the enclosing scope (projectedTraps), and one that reaches
+	// this comparison respelled is covered by the machine's.
+	innerFirst := func(scope int) *term {
+		var out *term
+		for _, child := range exec.loops {
+			if child.parent != scope {
+				continue
+			}
+			first, known := firstIterationTrap(child, len(exec.loops))
+			if !known || first == nil {
+				continue
+			}
+			if child.reached != nil {
+				first = binaryTerm("and", truncate(child.reached, 1), truncate(first, 1))
+			}
+			if out == nil {
+				out = first
+			} else {
+				out = binaryTerm("or", out, first)
+			}
+		}
+		return out
+	}
+	withInner := func(machineTrap *term, scope int) *term {
+		inner := innerFirst(scope)
+		if inner == nil {
+			return machineTrap
+		}
+		return binaryTerm("or", trapOrFalse(machineTrap), truncate(inner, 1))
+	}
+	// hoisted is the premise a machine guard placed before a loop gives
+	// that loop's iterations: the machine has not trapped, so every
+	// trapping end it had recorded on reaching the loop was passed. Only
+	// an end of the final trap condition that speaks of no loop state
+	// counts: it is a fact of the input.
+	finalEnds := map[*term]bool{}
+	for _, end := range exec.ends {
+		if end.result == trapPath && end.cond != nil {
+			finalEnds[end.cond] = true
+		}
+	}
+	hoisted := func(machine *loopEvent) *term {
+		var out *term
+		for _, cond := range machine.trapsBefore {
+			if !finalEnds[cond] || mentionsLoopState(cond) {
+				continue
+			}
+			passed := notTerm(truncate(substitute(cond, sigma), 1))
+			if mentionsLoopState(passed) {
+				continue
+			}
+			if out == nil {
+				out = passed
+			} else {
+				out = binaryTerm("and", out, passed)
+			}
+		}
+		return out
+	}
+	coveredUnder := func(premise, passed, oakTrap, machineTrap *term) bool {
+		if covered(premise, oakTrap, machineTrap) {
+			return true
+		}
+		return passed != nil && covered(binaryTerm("and", premise, passed), oakTrap, machineTrap)
+	}
+	for k, machine := range exec.loops {
+		oak := source.loops[k]
+		premise := scopePremise(k)
+		passed := hoisted(machine)
+		if !coveredUnder(premise, passed, oak.headerTrap, machine.headerTrap) {
+			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
+		}
+		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
+		// A machine header trap likewise ends the iteration the source
+		// body traps in.
+		machineTrap := binaryTerm("or", trapOrFalse(machine.headerTrap), trapOrFalse(machine.bodyTrap))
+		if !coveredUnder(bodyPremise, passed, oak.bodyTrap, withInner(machineTrap, k+1)) {
+			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
+		}
+	}
+	if !covered(typed, rootTraps, withInner(exec.trap, 0)) {
 		return "root trap-domain obligation around the loops is not proven: Oak may trap where the machine does not", false
 	}
 	return "", true
+}
+
+// mentionsLoopState reports a term that reads a summarized loop's state: a
+// loop-carried symbol or a loop's unknown memory (loop<index>.<name>).
+func mentionsLoopState(t *term) bool {
+	seen := map[*term]bool{}
+	var walk func(*term) bool
+	walk = func(t *term) bool {
+		if t == nil || seen[t] {
+			return false
+		}
+		seen[t] = true
+		if (t.kind == termParam || t.kind == termSelect) && strings.HasPrefix(t.name, "loop") {
+			rest := t.name[len("loop"):]
+			if len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9' {
+				return true
+			}
+		}
+		for _, arg := range t.args {
+			if walk(arg) {
+				return true
+			}
+		}
+		return walk(t.cond) || walk(t.left) || walk(t.right)
+	}
+	return walk(t)
 }
 
 func trapPathsUnderReadChoice(premise, machine, oak, guard *term) bool {
