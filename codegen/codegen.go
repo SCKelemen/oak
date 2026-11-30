@@ -112,11 +112,15 @@ type CodeGenerator struct {
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
 	// targetConstants are the program's `c.const` bindings and
-	// foreignHeaders the distinct headers they name, sorted; a program with
-	// any declares its extern bindings through asm labels so the headers'
-	// own prototypes cannot conflict (docs/spec/92-ffi.md section 2.11).
+	// foreignHeaders the distinct headers they name, sorted. Their
+	// prototypes cannot conflict with an extern binding's: every binding
+	// is declared under Oak's own identifier (docs/spec/92-ffi.md sections
+	// 2.3 and 2.11).
 	targetConstants map[string]*typechecker.TargetConstant
 	foreignHeaders  []string
+	// externLabelEmitted records that the label macro of the extern
+	// declarations is defined (emitExternPrototype).
+	externLabelEmitted bool
 	// globalErrors collects top-level initializers the backend could not
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
@@ -236,6 +240,11 @@ type CodeGenerator struct {
 	// natively lowered body, which names functions by symbol: every
 	// function of such a unit keeps external linkage (externalLinkage).
 	assemblyLinked bool
+	// boundSymbols are the symbols the program's extern bindings name. A
+	// function of the program whose C name is one of them is reached
+	// through the symbol, so it keeps external linkage too
+	// (externalLinkage; docs/spec/92-ffi.md section 2.3).
+	boundSymbols map[string]bool
 	// headerItems is set while a header is written: each definition is
 	// wrapped in an include guard of its own (codegen/header.go,
 	// headerItem), and the parts of the prelude that belong to the object
@@ -326,11 +335,18 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	// Linkage is one decision for the unit, made before the first
 	// declaration of a function is written (linkage).
 	cg.assemblyLinked = cg.nativeAsm || len(cg.asmFunctions) > 0 || programCarriesAssembly(program)
+	cg.boundSymbols = make(map[string]bool)
+	for _, stmt := range program.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.ExternSymbol != "" {
+			cg.boundSymbols[fn.ExternSymbol] = true
+		}
+	}
 
 	// Target constants and the foreign headers they need (docs/spec/92-ffi.md
 	// section 2.11), before the header is emitted.
 	cg.targetConstants = make(map[string]*typechecker.TargetConstant)
 	cg.foreignHeaders = nil
+	cg.externLabelEmitted = false
 	if tc != nil {
 		seen := map[string]bool{}
 		for _, constant := range tc.TargetConstants() {
@@ -525,7 +541,7 @@ func (cg *CodeGenerator) emitEntryPoint() {
 	}
 	entry := cg.cFunctionName(cg.entryFunction)
 	if mainFn.ExternSymbol != "" && typechecker.ValidCSymbol(mainFn.ExternSymbol) {
-		entry = mainFn.ExternSymbol
+		entry = cg.externCallee(mainFn)
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
 	if cg.usesHostArgs {
@@ -2809,6 +2825,11 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 			fn.Exported || len(fn.TypeParams) > 0 || name == cg.entryFunction || valueUses[name] {
 			continue
 		}
+		// A function an extern binding names by its C name is called
+		// through its symbol, and a forced-inline helper has none.
+		if cg.boundSymbols[cg.cFunctionName(name)] {
+			continue
+		}
 		if fn.EndToken.Line <= 0 || fn.EndToken.Line-fn.Token.Line > inlineHelperLines {
 			continue
 		}
@@ -2836,7 +2857,7 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 	for _, name := range codecHotHelpers {
 		fn := functions[name]
 		if fn == nil || fn.Body == nil || fn.Receiver != nil || fn.ExternSymbol != "" || fn.AsmBacked ||
-			fn.NativeBacked || len(fn.TypeParams) > 0 || valueUses[name] {
+			fn.NativeBacked || len(fn.TypeParams) > 0 || valueUses[name] || cg.boundSymbols[cg.cFunctionName(name)] {
 			continue
 		}
 		if _, isMember := cg.trampolineMember[name]; isMember {
@@ -2858,9 +2879,10 @@ var codecHotHelpers = []string{
 
 // linkage returns the storage-class prefix for a function's prototype and
 // definition (docs/spec/90-backend.md section 9a). A function is a symbol
-// of the object only when something outside the translation unit names it:
-// an exported function, the entry function, or any function of a unit that
-// carries assembly. Every other function is OAK_PRIVATE, which is `static`,
+// of the object only when something names it by that symbol: an exported
+// function, the entry function, any function of a unit that carries
+// assembly, or one an extern binding of the program names (externalLinkage).
+// Every other function is OAK_PRIVATE, which is `static`,
 // so two Oak objects with a private function of one name link; and a
 // forced-inline helper is OAK_INLINE, `static inline` with the
 // always-inline attribute: every call inlines at every optimization level.
@@ -2887,7 +2909,11 @@ func (cg *CodeGenerator) linkage(fn *ast.FunctionStatement) string {
 //     by its symbol, past the C `main` that wraps it;
 //   - every function of a unit that carries assembly: an asm unit or a
 //     natively lowered body is assembled apart from the C text and names
-//     the functions it calls, and the ones it defines, by symbol.
+//     the functions it calls, and the ones it defines, by symbol;
+//   - a function whose C name an extern binding of the program names: the
+//     binding's declaration reaches it through the symbol, by an assembler
+//     label, and not through the C identifier (docs/spec/92-ffi.md section
+//     2.3).
 func (cg *CodeGenerator) externalLinkage(fn *ast.FunctionStatement) bool {
 	if cg.assemblyLinked {
 		return true
@@ -2895,7 +2921,7 @@ func (cg *CodeGenerator) externalLinkage(fn *ast.FunctionStatement) bool {
 	if fn == nil || fn.Name == nil || fn.Receiver != nil || len(fn.TypeParams) != 0 {
 		return false
 	}
-	if fn.Name.Value == cg.entryFunction {
+	if fn.Name.Value == cg.entryFunction || cg.boundSymbols[cg.cFunctionName(fn.Name.Value)] {
 		return true
 	}
 	return rootExport(fn) && fn.ExportSymbol == ""
@@ -4452,7 +4478,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		_, isLocal := cg.localTypes[e.Value]
 		if target := cg.programFunctions[e.Value]; target != nil && target.Receiver == nil && !isLocal {
 			if target.ExternSymbol != "" && typechecker.ValidCSymbol(target.ExternSymbol) {
-				cg.output.WriteString(cg.externCallee(target.ExternSymbol))
+				cg.output.WriteString(cg.externCallee(target))
 			} else {
 				cg.output.WriteString(cg.cFunctionName(e.Value))
 			}
@@ -4846,13 +4872,13 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
 		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
-			// extern bindings use the validated foreign symbol raw
-			// (docs/spec/92-ffi.md section 2.3). A local of the same name — a
+			// extern bindings use Oak's declaration of the validated
+			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a
 			// function-typed parameter `step` in a package whose caller also
 			// declares a root function `step` — is a call through the local.
 			if target := cg.programFunctions[ident.Value]; target.ExternSymbol != "" {
 				if typechecker.ValidCSymbol(target.ExternSymbol) {
-					cg.output.WriteString(cg.externCallee(target.ExternSymbol))
+					cg.output.WriteString(cg.externCallee(target))
 				} else {
 					cg.output.WriteString("OAK_INVALID_EXTERN_SYMBOL")
 				}
