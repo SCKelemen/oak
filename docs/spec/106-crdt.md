@@ -2494,17 +2494,65 @@ dot-store lemmas of section 9 and inherit their `bv_decide` axioms
 (`dotSeq_le`, `dot_inj`, `dot_lt_seq`); the loops of `sync_apply` and
 `sync_fits` themselves are proved without them.
 
+Receiving a deltas message
+(`spec/lean/Oak/Stdlib/CrdtSyncDeltasRefinement.lean`), forward, for a
+message that is the encoding of records — `msgOf lo hi rs`, what
+`sync_send` writes. `sync_fits_iff`: on a state whose entries are sorted,
+`sync_fits` answers `true` exactly when the record fits (`Fits`).
+`Run cap s rs k q` is the model of the loop: the records `rs` applied to
+`s` in order, each one that fits by `Applied`, until one does not fit or
+the records end; `k` were applied and the state is `q`. `Run.stopped`:
+when `k` is not all of them, the record numbered `k` does not fit `q`.
+`Run.join`: when a dot names one event — every entry of the state and of
+the records has the key one function gives its dot, and no record lists
+its new entry as removed — `q` denotes the model's join of `s` with the
+deltas of the first `k` records, in order.
+`sync_receive_deltas_msg`: **the receiver's state is one `dots_valid`
+accepts, held without a cloud, with `count` inside the storage; its log
+has the invariant; every dot of the message names an actor of its vector;
+`lo ≤ seen < hi`; and the log has sequence numbers left for the records
+from `seen` on. Then `sync_receive` returns, for every fuel from
+`slen rs + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records from `seen` on**; the `seen - lo` records
+below `seen` are skipped. `Received` is one of two things. When the first
+record from `seen` on does not fit, the answer is `Full` and the state,
+the vector, the slots and the scratch are as given. Otherwise the answer
+is a receipt, not `refused`: `k ≥ 1` records were applied, `seen`
+advanced by `k`, the storage kept its sizes, the state is a `Run` of the
+records from `seen` on, and the log has the invariant with `next` moved
+by at most `k`. `sync_send_receive_deltas` is the same statement for the
+bytes `sync_send` wrote from a log with the invariant, for
+`acked ≤ seen < sent.hi`. `Received.join`: under the conditions of
+`Run.join` the state after is again one `dots_valid` accepts and denotes
+the join of the state before with the deltas of the `k` records applied;
+and when the call stopped early, the record at the `seen` it returns does
+not fit the state it left, so that record is the one sent again. These
+theorems inherit the same three `bv_decide` axioms through
+`sync_apply_spec` and `Applied.refines`; `sync_fits_iff` and the skip loop
+do not.
+
+Five kernel-checked instances bound these statements. The message
+`01 0A 00 02 01 07 00 01 01 08 00 02` (two changes, each a new entry) at a
+store with room for one entry is a success with `seen = 1`
+(`sync_receive_later_full`); at a store with no room it is `Full`
+(`sync_receive_first_full`). Outside the conditions of `Received.join` the
+result is not the join: a record that adds and removes the same entry
+(`03 07 00 01 07 00 01`) at a state that holds it leaves no entry, where
+the join keeps it (`sync_receive_live_dead`); a record that removes
+`(8, dot 1)` at a state holding `(7, dot 1)` keeps the entry, where the
+join drops it (`sync_receive_two_keys`). And `sync_receive` does not check
+the state it is given: at a store that holds `(7, dot 1)` under a vector
+that has not seen dot 1, receiving that entry stores it twice
+(`sync_receive_unchecked_state`).
+
 Not proved: that `sync_join` computes the model's join (related to this
 section by the differential test, not by a theorem); `sync_apply` on a
 record of an accepted message that is not known to be the canonical
-encoding of the record it reads as, and the converse of `sync_fits_spec`
-(a record that fits is answered `true`); the loop of `sync_receive` over
-the records of a message — that the records applied are joined in order,
-and that `sync_receive` returns on every well-formed input; what
-`sync_send` writes for a counter below the log (the full-state message of `sync_send_state`, and its scan);
-that a successful `sync_receive`
-that stops early has applied exactly the records below the `seen` it
-returns; the protocol — that `seen` and the acknowledgements make the
+encoding of the record it reads as, and with it the receive loop on such
+a message (both are proved for the encoding `sync_send` writes); what
+`sync_send` writes for a counter below the log (the full-state message of
+`sync_send_state`, and its scan), and what `sync_receive_state` makes of
+it; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

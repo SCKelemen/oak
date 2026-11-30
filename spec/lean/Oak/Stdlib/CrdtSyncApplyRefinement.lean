@@ -15,7 +15,7 @@ specification of `dots_apply_delta` (`Applied`,
   has a slot, free or freed by a removed entry.
 * `sync_fits_spec`: `sync_fits` returns, with the entries and the vector
   as given, and when it answers `true` the record fits (`Fits`). The
-  converse is not proved.
+  converse is `sync_fits_iff` (`CrdtSyncDeltasRefinement.lean`).
 * `sync_apply_spec`: on a state `dots_valid` accepts (`DotsChecked`,
   empty cloud) and a record that fits, `sync_apply` returns the position
   after the record and a state that is `Applied` — the relation
@@ -26,9 +26,10 @@ specification of `dots_apply_delta` (`Applied`,
 * `sync_apply_join`: with it (`Applied.refines`), the state after is the
   model's join of the state before with the record's delta (`deltaOf`).
 
-Not here: the loop of `sync_receive_deltas` over the records of a message,
-`sync_join`, and a record of a message that `sync_scan` accepted but that
-is not known to be the canonical encoding of the record it reads as.
+Not here: the loop of `sync_receive_deltas` over the records of a message
+(`CrdtSyncDeltasRefinement.lean`), `sync_join`, and a record of a message
+that `sync_scan` accepted but that is not known to be the canonical
+encoding of the record it reads as.
 -/
 
 set_option maxRecDepth 8000
