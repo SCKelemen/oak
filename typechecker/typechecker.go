@@ -632,6 +632,9 @@ type TypeChecker struct {
 	// resolved, by symbol. A field that names one of them holds a reference
 	// to it by name (typechecker/mono.go recordInstanceReference).
 	recordsInstantiating map[string]bool
+	// forward holds the records that a declaration named before they were
+	// declared (typechecker/forward_records.go).
+	forward forwardRecords
 	// sums holds the generic sum declarations and the payload types of
 	// their instances (typechecker/sum_instances.go).
 	sums sumInstances
@@ -863,10 +866,11 @@ func NewWithPlatformSizes(env *object.Environment, intSize, ptrSize int) *TypeCh
 	}
 	// Add builtin type aliases
 	tc.env.borrowInfo = &borrowTypeInfo{
-		payloads:     tc.adtPayloadTypes,
-		adts:         tc.adtTypes,
-		expressions:  make(map[ast.Expression]Type),
-		declarations: make(map[*ast.VariableDeclaration]Type),
+		payloads:       tc.adtPayloadTypes,
+		adts:           tc.adtTypes,
+		expressions:    make(map[ast.Expression]Type),
+		declarations:   make(map[*ast.VariableDeclaration]Type),
+		declaredRecord: tc.forwardRecord,
 	}
 	tc.addBuiltinTypeAliases()
 	return tc
@@ -1053,6 +1057,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		tc.checkStatement(adt)
 	}
 	tc.instantiatePendingSums()
+	tc.resolveForwardRecords()
 	// Fresh abstract types of sealed imports take their identity from the
 	// declarations just resolved (typechecker/modules.go).
 	tc.registerAbstractTypes()
@@ -1909,8 +1914,17 @@ func (tc *TypeChecker) checkExpression(expr ast.Expression, expectedType ...Type
 // expression. Recursive operands call checkExpression and are value-position
 // expressions even when the enclosing invocation is itself a statement.
 func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosition bool, expectedType ...Type) (result Type) {
+	// A type read from a declaration may name a record that was declared
+	// after it (forward_records.go): the expected type and the result are
+	// the record.
+	if len(expectedType) > 0 {
+		if declared := tc.declaredRecords(expectedType[0]); declared != expectedType[0] {
+			expectedType = []Type{declared}
+		}
+	}
 	reported, failures := len(tc.Diagnostics()), tc.failures
 	defer func() {
+		result = tc.declaredRecords(result)
 		// An expression without a type that reported an error, or that
 		// holds an expression that failed, has failed (failed.go).
 		if expr != nil && result == nil && (tc.failures != failures || tc.hasErrorsSince(reported)) {
@@ -5368,6 +5382,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
+	// Either side may be read from a declaration that names a record
+	// declared after it (forward_records.go).
+	valueType, varType = tc.declaredRecords(valueType), tc.declaredRecords(varType)
 	// Each decision stands alone: what the compiled lanes refused in an
 	// earlier one is not this one's (value_types.go).
 	tc.valueTypes.refusedFlow = nil
@@ -6940,6 +6957,9 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if !tc.namesAType(ident.Value) {
 				tc.noteUnresolvedTypeName(ident)
 			}
+			// A record declared later takes the name's place where the
+			// type is read (forward_records.go).
+			tc.noteNamedBeforeDeclared(ident.Value)
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -7141,6 +7161,9 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if !tc.namesAType(ident.Value) {
 				tc.noteUnresolvedTypeName(ident)
 			}
+			// A record declared later takes the name's place where the
+			// type is read (forward_records.go).
+			tc.noteNamedBeforeDeclared(ident.Value)
 			return &ADTType{Name: ident.Value}
 		}
 	}

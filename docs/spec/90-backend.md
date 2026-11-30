@@ -825,6 +825,36 @@ Three things the rule leaves as they were:
 The rule changes with the limit: when another driver sets it, or when the
 language decides a size of its own.
 
+### 6c. The order of type definitions
+
+C needs a struct's members where a value of it is stored or read, and
+only its tag where it is pointed at. The C backend defines the program's
+records and sums in dependency order (`emitTypesInDependencyOrder`,
+`codegen/mono.go`): a record once every type its fields store is defined,
+to a fixpoint, and then each sum after the sums its payloads store. Every
+record therefore precedes every sum.
+
+A field or a payload that names a type without storing it is not part of
+that order: a view, a span and a `Buffer` hold a pointer to their element,
+and a function type names its operands (`40-records.md` §13a). The type
+named may be the one being defined, one defined later, or a sum named from
+a record. For a record or a sum that is not yet defined the backend
+writes, in this order (`codegen/forward.go`):
+
+1. `typedef struct oak_T oak_T;`, once, where the first container of `T`
+   or function type over `T` is needed;
+2. the container's own struct, which holds the pointer;
+3. the definition of `T`, where the dependency order reaches it, opened as
+   `struct oak_T {` because the typedef name is already declared (C99, the
+   dialect of §2b, has no second typedef of one name);
+4. the container's accessors, which copy an element out or step a pointer
+   by the element's size, directly after that definition.
+
+A function pointer over `T` needs step 1 alone: a declarator may name an
+incomplete type, and every call is emitted after every definition. A
+program in which no type is reached before its definition has none of
+this, and its C is what it was.
+
 ## 7. Integer semantics
 
 Backend operations must implement Oak's specified fixed-width behavior exactly.
@@ -916,6 +946,11 @@ effects { } }`) is a plain function pointer member, pointer-sized and
 pointer-aligned on the recorded LP64 target model and asserted like every
 other field; a record literal stores the named function's C symbol. No
 closure environment is ever stored (ml F4, the captured step).
+
+A function-typed payload of a sum (`Fn: type = | Apply: (u8) -> u8 |
+Skip`) is the same pointer as a member of the payload union. The
+constructor takes it, a match arm binds it, and the arm calls it through
+the binder.
 
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 

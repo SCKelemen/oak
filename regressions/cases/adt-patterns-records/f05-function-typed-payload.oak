@@ -1,0 +1,26 @@
+// A sum type may hold a function: `.Apply(inc)` stores it, the match arm
+// that binds it calls it, 39 + 1, and `.Skip` leaves its argument as it
+// is, 2. Found after the review, by the sweep of a fix for
+// `adt-patterns-records` F5: the C backend declared the payload member
+// `void Apply;` and the C compiler stopped on `field has incomplete type
+// 'void'`.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Fn: type =
+  | Apply: (u8) -> u8
+  | Skip
+
+inc: (x: u8): u8 = x + 1
+
+run: (f: Fn, x: u8): u8 = f ?
+  | .Apply(g) => g(x)
+  | .Skip => x
+
+main: (): i32 {
+  a: Fn = .Apply(inc)
+  b: Fn = .Skip
+  i32(run(a, u8(39))) + i32(run(b, u8(2)))
+}

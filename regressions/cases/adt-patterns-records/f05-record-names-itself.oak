@@ -1,0 +1,25 @@
+// A record may name itself where it does not store itself: `Step` holds a
+// function over `Step` and calls it with the record, 40 + 2, and `Node`
+// holds a view of `Node`, a pointer and a length after its byte: 24 bytes.
+// The review found a forward reference to a record read as a type with no
+// declaration (F4) and types emitted out of dependency order (F5). A
+// record that names itself still had both: the checker refused the literal
+// with `field next expects fn(Step) -> u8 (Step is a type name with no
+// declaration)`, and for `Node` the C compiler stopped on `unknown type
+// name 'oak_Node'`.
+// finding: adt-patterns-records F4; adt-patterns-records F5
+// roadmap: A9, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Step: type = struct { value: u8, next: (Step) -> u8 }
+
+Node: type = struct { value: u8, kids: []Node }
+
+bump: (s: Step): u8 = s.value + 2
+
+main: (): i32 {
+  s: Step = Step { value: 40, next: bump }
+  next: (Step) -> u8 = s.next
+  size_of[Node]() == u32(24) ? i32(next(s)) | 1
+}
