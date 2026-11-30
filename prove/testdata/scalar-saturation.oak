@@ -1,0 +1,15 @@
+clamp_signed: theorem (x: i16) {
+  low: i16 = x < i16(-128) ? i16(-128) | x
+  clamped: i16 = low > i16(127) ? i16(127) | low
+  i16(i8_saturating_i16(x)) == clamped
+}
+
+clamp_unsigned: theorem (x: u64) {
+  u64(u32_saturating_u64(x)) == (x > u64(4294967295) ? u64(4294967295) | x)
+}
+
+sat_is_trunc: theorem (x: i16) {
+  x != i16(-129) || i8_saturating_i16(x) == i8_trunc_i16(x)
+}
+
+main: (): i32 = 0

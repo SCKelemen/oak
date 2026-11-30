@@ -1,0 +1,18 @@
+guarded_increment: theorem (x: u64) {
+  x == u64(18446744073709551615) ||
+    u64_trapping_add(x, 1) == u64_saturating_add(x, 1)
+}
+
+unguarded_increment: theorem (x: u64) {
+  u64_trapping_add(x, 1) == x + u64(1)
+}
+
+decrement_min: theorem (x: i8) {
+  i8_trapping_sub(x, 1) == i8_saturating_sub(x, 1)
+}
+
+subtract_negative: theorem (x: i8) {
+  x != i8(127) || i8_saturating_sub(x, -1) == x - i8(-1)
+}
+
+main: (): i32 = 0

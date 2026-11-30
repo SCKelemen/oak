@@ -1,0 +1,31 @@
+rounds_to_zero: theorem (x: i64) {
+  x / i8(-8) == -(x / i64(8)) && x % i8(-8) == x % i64(8)
+}
+
+negative_remainder: theorem (x: i8) {
+  x != i8(-7) || x % i8(4) == i8(1)
+}
+
+negative_quotient: theorem (x: i8) {
+  x != i8(-7) || x / i8(4) == i8(-2)
+}
+
+wrapping_quotient: theorem (x: i8) {
+  x / i8(-1) == -x && x % i8(-1) == i8(0)
+}
+
+wider_signed_divisor: theorem (x: i8) {
+  x / i16(-256) == i16(0) && x % i16(-256) == i16(x)
+}
+
+divide_before_widen: theorem (x: i8) {
+  i16(x / i8(-1)) == i16(x) / i16(-1)
+}
+
+minimum_divisor: theorem (x: i64) {
+  d: i64 = i64_bits_u64(u64(1) << u64(63))
+  x == d ? (x / d == i64(1) && x % d == i64(0))
+         | (x / d == i64(0) && x % d == x)
+}
+
+main: (): i32 = 0

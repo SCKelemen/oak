@@ -27,10 +27,15 @@ import (
 // CNFFor is the named theorem's obligation as clauses, restated for the
 // decider as the ladder does. The reason names what refused the lowering.
 func CNFFor(model *compiler.SemanticModel, name string) (asm.CNF, string, error) {
+	return cnfForVersion(model, name, currentEvidenceVersion)
+}
+
+func cnfForVersion(model *compiler.SemanticModel, name string, version int) (asm.CNF, string, error) {
 	stated, callees, guards, decls, reason, err := deciderInputs(model, name)
 	if err != nil || reason != "" {
 		return asm.CNF{}, reason, err
 	}
+	decls.EvidenceVersion = version
 	cnf, reason, ok := asm.ExportCNF(stated, callees, guards, decls)
 	if !ok {
 		return asm.CNF{}, reason, nil
