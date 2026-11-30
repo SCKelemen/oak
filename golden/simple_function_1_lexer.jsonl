@@ -111,48 +111,67 @@
 {"kind":"TRIVIA","literal":" ","line":11,"column":39,"byte_start":156,"byte_end":157}
 {"kind":"}","literal":"}","line":11,"column":40,"byte_start":157,"byte_end":158}
 {"kind":"TRIVIA","literal":"\n\n","line":11,"column":41,"byte_start":158,"byte_end":160}
-{"kind":"IDENTITY","literal":"x","line":13,"column":1,"byte_start":160,"byte_end":161}
-{"kind":":","literal":":","line":13,"column":2,"byte_start":161,"byte_end":162}
-{"kind":"TRIVIA","literal":" ","line":13,"column":3,"byte_start":162,"byte_end":163}
-{"kind":"IDENTITY","literal":"i32","line":13,"column":4,"byte_start":163,"byte_end":166}
-{"kind":"TRIVIA","literal":"\n","line":13,"column":7,"byte_start":166,"byte_end":167}
-{"kind":"IDENTITY","literal":"sum","line":14,"column":1,"byte_start":167,"byte_end":170}
-{"kind":":","literal":":","line":14,"column":4,"byte_start":170,"byte_end":171}
-{"kind":"TRIVIA","literal":" ","line":14,"column":5,"byte_start":171,"byte_end":172}
-{"kind":"IDENTITY","literal":"i32","line":14,"column":6,"byte_start":172,"byte_end":175}
-{"kind":"TRIVIA","literal":" ","line":14,"column":9,"byte_start":175,"byte_end":176}
-{"kind":"=","literal":"=","line":14,"column":10,"byte_start":176,"byte_end":177}
-{"kind":"TRIVIA","literal":" ","line":14,"column":11,"byte_start":177,"byte_end":178}
-{"kind":"IDENTITY","literal":"add","line":14,"column":12,"byte_start":178,"byte_end":181}
-{"kind":"(","literal":"(","line":14,"column":15,"byte_start":181,"byte_end":182}
-{"kind":"INT","literal":"5","line":14,"column":16,"byte_start":182,"byte_end":183}
-{"kind":",","literal":",","line":14,"column":17,"byte_start":183,"byte_end":184}
-{"kind":"TRIVIA","literal":" ","line":14,"column":18,"byte_start":184,"byte_end":185}
-{"kind":"INT","literal":"3","line":14,"column":19,"byte_start":185,"byte_end":186}
-{"kind":")","literal":")","line":14,"column":20,"byte_start":186,"byte_end":187}
-{"kind":"TRIVIA","literal":"\n","line":14,"column":21,"byte_start":187,"byte_end":188}
-{"kind":"IDENTITY","literal":"x","line":15,"column":1,"byte_start":188,"byte_end":189}
-{"kind":"TRIVIA","literal":" ","line":15,"column":2,"byte_start":189,"byte_end":190}
-{"kind":"=","literal":"=","line":15,"column":3,"byte_start":190,"byte_end":191}
-{"kind":"TRIVIA","literal":" ","line":15,"column":4,"byte_start":191,"byte_end":192}
-{"kind":"IDENTITY","literal":"add","line":15,"column":5,"byte_start":192,"byte_end":195}
-{"kind":"(","literal":"(","line":15,"column":8,"byte_start":195,"byte_end":196}
-{"kind":"INT","literal":"4","line":15,"column":9,"byte_start":196,"byte_end":197}
-{"kind":",","literal":",","line":15,"column":10,"byte_start":197,"byte_end":198}
-{"kind":"TRIVIA","literal":" ","line":15,"column":11,"byte_start":198,"byte_end":199}
-{"kind":"INT","literal":"2","line":15,"column":12,"byte_start":199,"byte_end":200}
-{"kind":")","literal":")","line":15,"column":13,"byte_start":200,"byte_end":201}
-{"kind":"TRIVIA","literal":"\n","line":15,"column":14,"byte_start":201,"byte_end":202}
-{"kind":"IDENTITY","literal":"x","line":16,"column":1,"byte_start":202,"byte_end":203}
-{"kind":"TRIVIA","literal":" ","line":16,"column":2,"byte_start":203,"byte_end":204}
-{"kind":"=","literal":"=","line":16,"column":3,"byte_start":204,"byte_end":205}
-{"kind":"TRIVIA","literal":" ","line":16,"column":4,"byte_start":205,"byte_end":206}
-{"kind":"IDENTITY","literal":"add","line":16,"column":5,"byte_start":206,"byte_end":209}
-{"kind":"(","literal":"(","line":16,"column":8,"byte_start":209,"byte_end":210}
-{"kind":"INT","literal":"6","line":16,"column":9,"byte_start":210,"byte_end":211}
-{"kind":",","literal":",","line":16,"column":10,"byte_start":211,"byte_end":212}
-{"kind":"TRIVIA","literal":" ","line":16,"column":11,"byte_start":212,"byte_end":213}
-{"kind":"INT","literal":"4","line":16,"column":12,"byte_start":213,"byte_end":214}
-{"kind":")","literal":")","line":16,"column":13,"byte_start":214,"byte_end":215}
-{"kind":"TRIVIA","literal":"\n","line":16,"column":14,"byte_start":215,"byte_end":216}
-{"kind":"EOF","literal":"","line":17,"column":1,"byte_start":216,"byte_end":216}
+{"kind":"IDENTITY","literal":"main","line":13,"column":1,"byte_start":160,"byte_end":164}
+{"kind":":","literal":":","line":13,"column":5,"byte_start":164,"byte_end":165}
+{"kind":"TRIVIA","literal":" ","line":13,"column":6,"byte_start":165,"byte_end":166}
+{"kind":"(","literal":"(","line":13,"column":7,"byte_start":166,"byte_end":167}
+{"kind":")","literal":")","line":13,"column":8,"byte_start":167,"byte_end":168}
+{"kind":":","literal":":","line":13,"column":9,"byte_start":168,"byte_end":169}
+{"kind":"TRIVIA","literal":" ","line":13,"column":10,"byte_start":169,"byte_end":170}
+{"kind":"IDENTITY","literal":"i32","line":13,"column":11,"byte_start":170,"byte_end":173}
+{"kind":"TRIVIA","literal":" ","line":13,"column":14,"byte_start":173,"byte_end":174}
+{"kind":"{","literal":"{","line":13,"column":15,"byte_start":174,"byte_end":175}
+{"kind":"TRIVIA","literal":"\n  ","line":13,"column":16,"byte_start":175,"byte_end":178}
+{"kind":"IDENTITY","literal":"x","line":14,"column":3,"byte_start":178,"byte_end":179}
+{"kind":":","literal":":","line":14,"column":4,"byte_start":179,"byte_end":180}
+{"kind":"TRIVIA","literal":" ","line":14,"column":5,"byte_start":180,"byte_end":181}
+{"kind":"IDENTITY","literal":"i32","line":14,"column":6,"byte_start":181,"byte_end":184}
+{"kind":"TRIVIA","literal":"\n  ","line":14,"column":9,"byte_start":184,"byte_end":187}
+{"kind":"IDENTITY","literal":"sum","line":15,"column":3,"byte_start":187,"byte_end":190}
+{"kind":":","literal":":","line":15,"column":6,"byte_start":190,"byte_end":191}
+{"kind":"TRIVIA","literal":" ","line":15,"column":7,"byte_start":191,"byte_end":192}
+{"kind":"IDENTITY","literal":"i32","line":15,"column":8,"byte_start":192,"byte_end":195}
+{"kind":"TRIVIA","literal":" ","line":15,"column":11,"byte_start":195,"byte_end":196}
+{"kind":"=","literal":"=","line":15,"column":12,"byte_start":196,"byte_end":197}
+{"kind":"TRIVIA","literal":" ","line":15,"column":13,"byte_start":197,"byte_end":198}
+{"kind":"IDENTITY","literal":"add","line":15,"column":14,"byte_start":198,"byte_end":201}
+{"kind":"(","literal":"(","line":15,"column":17,"byte_start":201,"byte_end":202}
+{"kind":"INT","literal":"5","line":15,"column":18,"byte_start":202,"byte_end":203}
+{"kind":",","literal":",","line":15,"column":19,"byte_start":203,"byte_end":204}
+{"kind":"TRIVIA","literal":" ","line":15,"column":20,"byte_start":204,"byte_end":205}
+{"kind":"INT","literal":"3","line":15,"column":21,"byte_start":205,"byte_end":206}
+{"kind":")","literal":")","line":15,"column":22,"byte_start":206,"byte_end":207}
+{"kind":"TRIVIA","literal":"\n  ","line":15,"column":23,"byte_start":207,"byte_end":210}
+{"kind":"IDENTITY","literal":"x","line":16,"column":3,"byte_start":210,"byte_end":211}
+{"kind":"TRIVIA","literal":" ","line":16,"column":4,"byte_start":211,"byte_end":212}
+{"kind":"=","literal":"=","line":16,"column":5,"byte_start":212,"byte_end":213}
+{"kind":"TRIVIA","literal":" ","line":16,"column":6,"byte_start":213,"byte_end":214}
+{"kind":"IDENTITY","literal":"add","line":16,"column":7,"byte_start":214,"byte_end":217}
+{"kind":"(","literal":"(","line":16,"column":10,"byte_start":217,"byte_end":218}
+{"kind":"INT","literal":"4","line":16,"column":11,"byte_start":218,"byte_end":219}
+{"kind":",","literal":",","line":16,"column":12,"byte_start":219,"byte_end":220}
+{"kind":"TRIVIA","literal":" ","line":16,"column":13,"byte_start":220,"byte_end":221}
+{"kind":"INT","literal":"2","line":16,"column":14,"byte_start":221,"byte_end":222}
+{"kind":")","literal":")","line":16,"column":15,"byte_start":222,"byte_end":223}
+{"kind":"TRIVIA","literal":"\n  ","line":16,"column":16,"byte_start":223,"byte_end":226}
+{"kind":"IDENTITY","literal":"x","line":17,"column":3,"byte_start":226,"byte_end":227}
+{"kind":"TRIVIA","literal":" ","line":17,"column":4,"byte_start":227,"byte_end":228}
+{"kind":"=","literal":"=","line":17,"column":5,"byte_start":228,"byte_end":229}
+{"kind":"TRIVIA","literal":" ","line":17,"column":6,"byte_start":229,"byte_end":230}
+{"kind":"IDENTITY","literal":"add","line":17,"column":7,"byte_start":230,"byte_end":233}
+{"kind":"(","literal":"(","line":17,"column":10,"byte_start":233,"byte_end":234}
+{"kind":"INT","literal":"6","line":17,"column":11,"byte_start":234,"byte_end":235}
+{"kind":",","literal":",","line":17,"column":12,"byte_start":235,"byte_end":236}
+{"kind":"TRIVIA","literal":" ","line":17,"column":13,"byte_start":236,"byte_end":237}
+{"kind":"INT","literal":"4","line":17,"column":14,"byte_start":237,"byte_end":238}
+{"kind":")","literal":")","line":17,"column":15,"byte_start":238,"byte_end":239}
+{"kind":"TRIVIA","literal":"\n  ","line":17,"column":16,"byte_start":239,"byte_end":242}
+{"kind":"IDENTITY","literal":"sum","line":18,"column":3,"byte_start":242,"byte_end":245}
+{"kind":"TRIVIA","literal":" ","line":18,"column":6,"byte_start":245,"byte_end":246}
+{"kind":"+","literal":"+","line":18,"column":7,"byte_start":246,"byte_end":247}
+{"kind":"TRIVIA","literal":" ","line":18,"column":8,"byte_start":247,"byte_end":248}
+{"kind":"IDENTITY","literal":"x","line":18,"column":9,"byte_start":248,"byte_end":249}
+{"kind":"TRIVIA","literal":"\n","line":18,"column":10,"byte_start":249,"byte_end":250}
+{"kind":"}","literal":"}","line":19,"column":1,"byte_start":250,"byte_end":251}
+{"kind":"TRIVIA","literal":"\n","line":19,"column":2,"byte_start":251,"byte_end":252}
+{"kind":"EOF","literal":"","line":20,"column":1,"byte_start":252,"byte_end":252}

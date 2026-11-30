@@ -1,0 +1,5 @@
+f: (): i32 = 1
+
+import(std)
+
+main: (): i32 = f()

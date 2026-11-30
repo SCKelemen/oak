@@ -26,10 +26,11 @@ columns (`CrdtSeqTreeRefinement.lean`) and the insert theorems
   what `scan` returns on the entries after the parent's slot, and on the
   reversed entries before it.
 
-The `deep` clause of `Depths` is implied by the nodes being a tree (no
-node is deeper than the node count), which is not proved here; the
-theorems keep it instead. `seq_index` is not proved to establish either
-invariant.
+The `deep` clause of `Depths` holds on every valid state (`order_deep`,
+`CrdtSeqShapeRefinement.lean`: no node the traversal reaches is deeper
+than the node count); it is kept in the structure because the theorems
+here predate that proof. `seq_index` establishes both invariants
+(`CrdtSeqIndexRefinement.lean`).
 -/
 
 set_option autoImplicit false

@@ -798,14 +798,16 @@ the compiler compiles, up to the extractor and the compiler being correct:
   scan's accumulated `|||` stays below 64 on symbols; `decoded_size_spec`
   and the group loop with its tails close the decode. The kernel checks the
   24-bit word identities at each bit position and evaluates the symbol tables directly.
-- `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every source
-  below the size limit and every keep set that holds no `%` (and no `+`
+- `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every representable source
+  whose encoded output fits the destination, and every keep set that holds no `%` (and no `+`
   when `+` decodes as a space), `percent_encode` reports the length of the
   blocks it writes (`encFrom`: a kept byte as itself, any other as `%` and
   two upper-case digits) and `percent_decode` of those bytes reports the
   source length and writes the source back. `kept_spec` relates the
-  keep-set scan to `unres || anyFrom`; `percent_encode_loop` characterizes
-  the encoder position by position; `decoded_size_loop` shows the
+  keep-set scan to `unres || anyFrom`. `percent_encoded_size_spec` proves exact
+  sizing and overflow. `percent_encode_short` proves error precedence and
+  preservation of a short destination. `percent_write_loop` characterizes
+  each output position; `decoded_size_loop` shows the
   validation scan stays valid on the blocks (every `%` has three bytes and
   two digits below sixteen); `percent_decode_loop` reads each block back,
   the two digits through `upper_digits_join'` (decided over the 256 bytes).
@@ -1219,12 +1221,35 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the position, the state stays valid and the index keeps both
   invariants; `seq_insert_delta` — the returned node replayed by
   `seq_apply_insert` at a replica with the same live nodes gives the
-  same live nodes.
+  same live nodes; `seq_insert_refused` — the five refusals write
+  nothing.
+  `Oak/Stdlib/CrdtSeqShapeRefinement.lean`, `…LinkRefinement.lean`,
+  `…WalkRefinement.lean` and `…IndexRefinement.lean` are `seq_index`:
+  `seq_index_spec` — on a valid state it terminates, answers `Ok` with
+  the length of `doc` and writes an index that satisfies `Indexed` and
+  `Depths` when the nodes are a tree under the root, and answers
+  `Invalid` with the index untouched when they are not
+  (`seq_index_tree`, `seq_index_not_tree`, `rooted_iff`);
+  `seq_index_full` — too little room answers `Full`; `order_deep`,
+  `order_nodup`, `once_of_reads` — the completeness clause of `Depths`
+  and the one-slot clause of `Indexed` follow from `SeqValid` and the
+  other clauses; `seq_index_links`, `walk_node`, `seq_index_loop4` — the
+  linking loops, the threaded walk and the copying loop.
+  `Oak/Stdlib/CrdtSeqMergeRefinement.lean` is the merge:
+  `seq_merge_spec` — the merge stores the two-pointer union `seqUnion`
+  and the pointwise maximum of the vectors when the union fits;
+  `seqUnion_refines`, `seqUnion_comm`, `seqUnion_assoc`,
+  `seqUnion_idem` — the union by id is a join; `seq_merge_valid` — two
+  valid states whose records of one id agree up to the deleted bit merge
+  into a valid state, a tree when both are; `seq_merge_index` — followed
+  by `seq_index` every invariant holds; `seq_merge_comm` — the two
+  orders give the same live nodes, vector and document;
+  `seq_merge_stale_index` — a kernel-checked merge that changes no count
+  and leaves the old index wrong.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
-  (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`
-  and merge.
+  (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,

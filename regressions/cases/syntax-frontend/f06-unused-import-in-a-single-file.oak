@@ -1,0 +1,13 @@
+// An import that nothing uses is an error in a single file as it is in a
+// package directory: `oak vet` of this file reports OAK-M0107 at the import.
+// The review found a file and the directory holding only that file to be
+// different programs. The directory was refused. The file vetted and built,
+// because a file that imports a package was compiled through the route
+// written for the REPL, which lets a session import before it uses.
+// finding: examples-corpus-health F6; syntax-frontend F6
+// roadmap: A9, A18
+// probe: fixes/probes/batch5/i1-unused-import.oak
+// frontend: reject OAK-M0107
+import("host")
+
+main: (): i32 = 0

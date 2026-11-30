@@ -267,11 +267,14 @@ func (s *Session) compile(source string) (*compiler.SemanticModel, error) {
 // its declarations, and the evaluator runs them in order each time an
 // expression is evaluated, so the compilation admits statements at the top
 // level, which a source file may not hold (docs/spec/83-modules.md sections
-// 2 and 10).
+// 2 and 10). And a session imports a package in one input and uses it in a
+// later one, so the compilation waives the unused-import rule for the
+// session's own source (sections 3.3 and 10).
 func (s *Session) compilation(source string) compiler.Compilation {
 	return compiler.New().
 		WithSessionSources(s.ModuleDir, map[string]string{"repl.oak": source}).
 		WithTopLevelStatements().
+		WithImportsBeforeUse().
 		WithPlatformSizes(s.IntSize, s.PtrSize)
 }
 

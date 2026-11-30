@@ -1,5 +1,25 @@
 # Standard library benchmark results
 
+## Percent encoding on ARM64, 2026-11-30
+
+A buffer with room for three bytes per input byte lets the encoder write in
+one pass. For tighter buffers it computes the exact size before writing.
+Both paths use the same scalar check for unreserved bytes.
+
+The table shows the reduction in CPU time for mixed URL text on an M5 Max.
+The Linux ARM64 VM ran on the same machine. Native timing uses generated C
+at `-O2` with Apple Clang 21 on macOS and GCC 12 on Linux. Direct Wasm
+ran in Wasmtime 51.0.0.
+
+| Destination capacity | macOS native | Linux native | macOS Wasm | Linux Wasm | Wasm fuel, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact output length | 12.6% | 42.6% | 19.7% | 24.4% | 52,300,222 → 42,743,544 |
+| Three times the input length | 51.0% | 65.0% | 54.6% | 58.1% | 52,300,222 → 26,016,418 |
+
+Each percentage is the median of 25 alternating before-and-after pairs.
+The two-export Wasm module grew from 2,176 to 2,177 bytes.
+[Inputs, build commands, hashes and paired samples](percent-encoding-arm64-2026-11-30.json).
+
 ## Base64 and hex group bounds on ARM64, 2026-11-30
 
 The decoder now rounds the body length down to a multiple of four before its

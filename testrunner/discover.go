@@ -91,7 +91,11 @@ func (p Package) compilation() compiler.Compilation {
 		// root package's *_test.oak files join it only in this test build.
 		return compiler.New().WithPackageDir(p.Dir).WithTestFiles(true)
 	}
-	return compiler.New().WithSource(filepath.Join(p.Dir, "<oak-test-package>"), p.Source)
+	// The source is the package's files joined in name order: an import of
+	// a later file follows the declarations of an earlier one, which the
+	// placement rule of a single file would refuse
+	// (compiler.Compilation.WithJoinedFiles).
+	return compiler.New().WithSource(filepath.Join(p.Dir, "<oak-test-package>"), p.Source).WithJoinedFiles()
 }
 
 // symbol is the C name the generated translation unit gives a top-level

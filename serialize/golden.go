@@ -76,6 +76,13 @@ func SerializeToGoldenDir(name string, baseStageNum int, sourceCode string, tc *
 	// Stage 2: Parser -> AST
 	p := parser.New(scanner.New(sourceCode))
 	program := p.ParseProgram()
+	// A golden case is a source file, and the stages below are a build's:
+	// a statement at its top level would be checked here and left out of
+	// the generated C, as it was left out of a user's program
+	// (docs/spec/83-modules.md section 2, OAK-P1007). The file's rule is
+	// applied as Compilation.Parse applies it, so such a case records the
+	// error in its parser stage.
+	p.RejectTopLevelStatements(program)
 
 	// Serialize parser errors (even if there are errors, we still want to capture them)
 	parserErrors := p.Errors()

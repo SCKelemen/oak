@@ -56,8 +56,7 @@ main: (): i32 {
 }
 
 func TestProtocolStepDerivesTypedCommands(t *testing.T) {
-	src := protocolSource + `
-import(testing)
+	src := "import(testing)\n" + protocolSource + `
 step_generate: (choices: [*]TestChoices, data: []u8): VirtualIrqStep = derive.test_generate
 step_encode: (v: VirtualIrqStep): TestCommand = derive.test_encode
 step_decode: (command: TestCommand): Option[VirtualIrqStep] = derive.test_decode

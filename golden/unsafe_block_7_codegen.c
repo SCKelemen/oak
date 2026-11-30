@@ -498,3 +498,31 @@ static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) 
 /* static globals: constant-initialized, zero otherwise */
 static oak_arr_u8_16 buf = {0};
 
+/* forward declarations; OAK_PRIVATE marks a function nothing outside this
+   file names, and OAK_INLINE a private leaf helper the C compiler must
+   inline at every optimization level */
+#ifndef OAK_INLINE
+#ifdef OAK_ALL_SYMBOLS
+#define OAK_INLINE extern inline __attribute__((always_inline))
+#else
+#define OAK_INLINE static inline __attribute__((always_inline))
+#endif
+#endif
+i32 oak_main( void );
+
+// @source: unknown.oak:3:0-9:1
+// @package: main
+// @kind: function
+// @identifier: main
+// @signature: fn main() -> i32
+i32 oak_main(  ) {
+    { /* unsafe */
+      oak_span_u8 a     = (oak_span_u8){ buf.v, 16 }    ;
+      oak_span_u8 b     = (oak_span_u8){ buf.v, 16 }    ;
+    }
+    return 0  ;
+}
+
+int main(void) {
+  return (int)oak_main();
+}
