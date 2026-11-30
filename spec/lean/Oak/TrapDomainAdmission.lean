@@ -2,10 +2,15 @@
 # Non-circular admission of excluded trap inputs
 
 `asm/trap_domain.go` separately checks that machine traps imply collected
-source traps, without assuming the machine does not trap. This theorem
-states the admission rule for arbitrary result/effect observations. It
-does not establish that the Go collector, executor, or decider implements
-the premises, nor that an architectural exception cannot resume.
+source traps, without assuming the machine does not trap, and, since
+2026-11-30, that collected source traps imply machine traps. These
+theorems state the admission rule for arbitrary result/effect
+observations: first the one-way rule and what it leaves open, then the
+two-way rule and what it is worth (`admit_two_way`,
+`two_way_outcomes_equal`). They do not establish that the Go collector,
+executor, or decider implements the premises (the two-way rule needs the
+collector complete as well as sound), nor that an architectural exception
+cannot resume.
 -/
 
 namespace Oak.TrapDomainAdmission
@@ -71,8 +76,10 @@ theorem admit_two_way {Input Observation : Type}
 
 /-- What the two-way admission is worth, as outcomes: a run is `none` when
 it traps and `some` observation when it returns. If the trap predicates are
-exact for their runs, the two coverage obligations and equality on the
-machine-returning domain make the outcomes equal on every well-typed input.
+exact for their runs, the two coverage obligations and agreement wherever
+both return make the outcomes equal on every well-typed input. Without
+`coveredBack` the case of a returning machine and a trapping source stays
+open, which is the hole `one_way_admits_a_dropped_guard` exhibits.
 The trap kind and the stores made before a trap are not part of `none`:
 they are not claimed. -/
 theorem two_way_outcomes_equal {Input Observation : Type}
@@ -82,21 +89,23 @@ theorem two_way_outcomes_equal {Input Observation : Type}
     (machineExact : ∀ i, typed i → (machineTrap i ↔ machineRun i = none))
     (covered : ∀ i, typed i → machineTrap i → collectedTrap i)
     (coveredBack : ∀ i, typed i → collectedTrap i → machineTrap i)
-    (values : ∀ i, typed i → ¬ machineTrap i → machineRun i = sourceRun i) :
+    (values : ∀ i, typed i → ∀ m s, machineRun i = some m → sourceRun i = some s → m = s) :
     ∀ i, typed i → machineRun i = sourceRun i := by
   intro i hi
   cases h : machineRun i with
   | none =>
     have traps : machineTrap i := (machineExact i hi).mpr h
     exact ((collectedExact i hi).mp (covered i hi traps)).symm
-  | some o =>
-    have returns : ¬ machineTrap i := by
-      intro traps
+  | some m =>
+    cases hs : sourceRun i with
+    | none =>
+      -- The source traps and the machine returned: the converse coverage
+      -- is exactly what excludes this case.
+      have traps : machineTrap i := coveredBack i hi ((collectedExact i hi).mpr hs)
       have none := (machineExact i hi).mp traps
       rw [h] at none
       cases none
-    rw [← h]
-    exact values i hi returns
+    | some s => rw [values i hi m s h hs]
 
 /-- The comparison is of trap sets, never of individual guards. A source
 guard whose trap lies inside an earlier guard's trap (the bound of `s[0]`

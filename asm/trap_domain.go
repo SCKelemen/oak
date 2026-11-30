@@ -492,10 +492,17 @@ const smallTrapNodes = 4096
 // ordinary proof's !machineTrap premise must NEVER enter this obligation:
 // it would make the very claim being checked vacuous.
 //
-// This is a one-way, partial-correctness obligation, not equality of trap
-// behavior, exception handlers, or effects before a trap. Summarized loops
-// check their root and per-iteration scopes in decideLoopTrapDomains after
-// selecting the coupling, before admitting any value/effect proof.
+// The obligation is two-way (docs/spec/94-assembler.md §8, "Two-way
+// trap-domain admission"): once every machine trap is shown to imply a
+// source trap, every source trap must imply a machine trap
+// (oakTrapsCovered), and only then does the verdict carry the admission
+// (Verdict.trapsAdmitted) without which Verify reports no proof. A body
+// whose machine side has no trapping end is not exempt: its Oak body must
+// then trap nowhere. The claim is that the two sides trap on the same
+// inputs; it is not equality of trap kinds, exception handlers, or effects
+// before a trap. Summarized loops check their root and per-iteration
+// scopes in decideLoopTrapDomains after selecting the coupling, before
+// admitting any value/effect proof.
 func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, result Verdict) Verdict {
 	if result.Kind != VerdictProven || exec == nil || len(exec.loops) != 0 {
 		// A loop proof carries its own admission (decideLoopTrapDomains).

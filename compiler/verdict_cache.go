@@ -22,7 +22,9 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-14-system-effects"
+	// 15: the trap-domain admission is two-way; a proof stored under the
+	// one-way rule decided nothing where the Oak body traps and is not read.
+	verdictCacheNamespace     = "verdict-cache-15-two-way-traps"
 	verdictCacheFormatVersion = 4 // 4: the system effects a proof is relative to
 )
 
