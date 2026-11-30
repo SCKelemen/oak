@@ -74,7 +74,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). |
-| `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is (`20-types.md` §11.0a). |
+| `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires. |
 | `OAK-T1102` | A condition (`if`, `while`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
 | `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, signed bitwise operands or non-`Bool` logic. |
@@ -293,6 +293,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0303` | `compiler.CodeLayoutQuery` | A layout builtin, outside a claim, asks about a type that the layout model cannot place. | `40-records.md` §6b |
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
 | `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
+| `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6b |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -321,7 +322,9 @@ cases is a small tree with one of these defects.
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
-| `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a |
+| `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
+| `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
+| `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -501,8 +504,9 @@ that knows a type by its name or by a type expression of a declaration
 (`typechecker/type_spelling.go`). The equality refusal (`OAK-T0601`), the
 errors of the layout builtins, the claims and refusals of the layout
 model with its reasons (`OAK-R0302`, `OAK-R0303`), the borrow inside a
-packed record (`OAK-R0304`), with its notes and its help line, and the
-record without a layout (`OAK-R0305`) take it:
+packed record (`OAK-R0304`), with its notes and its help line, the
+record without a layout (`OAK-R0305`) and the type over the size limit
+(`OAK-R0306`) take it:
 
 ```text
 static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9
@@ -955,6 +959,17 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-11-30: the size limit has its own code
+
+A record with a field larger than the compiled lanes lay out was reported
+as a record without a layout. The limit now holds for every type the
+program lays out (`90-backend.md` §6b), under one code, and such a record
+takes it.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-R0305` | `OAK-R0306` | A record with a field, or a record as a whole, over the size limit of the target: more than 4294967295 bytes for a target with 32-bit pointers, 2^60 bytes or more for one with 64-bit pointers. `OAK-R0305` is a field with no established placement alone (`40-records.md` §6), which for a target with 64-bit pointers still includes an owned array of more bytes than a `u32` counts and fewer than 2^60. |
 
 ### 2026-11-30: one meaning for each code
 

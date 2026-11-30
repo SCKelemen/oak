@@ -75,8 +75,11 @@ var unplacedRecords = []struct {
 		want:         []string{"1:27 record R has no layout: field z: the array [0]u32 has no elements, and so no placement"},
 	},
 	{
+		// 2^32 bytes: the layout model counts a field in a u32. The type
+		// is under the limit of a 64-bit target, which is what a field over
+		// it is refused for (compiler/type_sizes.go, OAK-R0306).
 		name:         "more bytes than a u32 counts",
-		declarations: "Big: type = struct { cells: [65536][65536][65536][65536]u8 }\n",
+		declarations: "Big: type = struct { cells: [65536][65536]u8 }\n",
 		want:         []string{"1:22 record Big has no layout: field cells: the array [65536][65536]u8 is larger than a u32 can count"},
 	},
 	{

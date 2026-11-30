@@ -1,0 +1,64 @@
+// Data-dependent loops inside theorems (docs/spec/125-verification.md, the
+// decided row), stated over u32 words and arrays of them so the bit level
+// decides them. The loop is unrolled to 4, 16, then 64 iterations, each
+// running the body under the loop's condition and keeping the state
+// otherwise, and the decider proves that the loop has exited by the last
+// before the unrolled loop stands for the loop, in the Go decider and in
+// the solver written in Oak alike.
+
+// scan: the index of the first element equal to key, or 4 when none is.
+scan: (a: [4]u32, key: u32): u32 = {
+  i: u32 = 0
+  while i < u32(4) && a[i] != key { i = i + u32(1) }
+  i
+}
+
+// search2: binary search of a sorted pair; the index of key, or 2.
+search2: (xs: [2]u32, key: u32): u32 = {
+  lo: u32 = 0
+  hi: u32 = 2
+  found: u32 = 2
+  while lo < hi {
+    mid: u32 = lo + ((hi - lo) >> u32(1))
+    v: u32 = xs[mid]
+    v == key ? {
+      found = mid
+      lo = hi
+    } | {
+      v < key ? { lo = mid + u32(1) } | { hi = mid }
+    }
+  }
+  found
+}
+
+// scan_hit: an index the scan returns inside the array holds the key.
+scan_hit: theorem (a: [4]u32, key: u32) { scan(a, key) >= u32(4) || a[scan(a, key)] == key }
+
+// search_range: the search returns an index or the length.
+search_range: theorem (a: [2]u32, key: u32) { search2(a, key) <= u32(2) }
+
+// search_hit: an index the search returns holds the key.
+search_hit: theorem (a: [2]u32, key: u32) {
+  at: u32 = search2(a, key)
+  at >= u32(2) || a[at] == key
+}
+
+// halving: halving a half-word until it is at most ten leaves it so,
+// within the sixteen iterations the second unwinding reaches.
+halving: theorem (x: u32) {
+  y: u32 = x & u32(65535)
+  while y > u32(10) { y = y / u32(2) }
+  y <= u32(10)
+}
+
+// nested: an inner loop per outer iteration counts a triangle.
+nested: theorem (x: u32) {
+  y: u32 = x & u32(7)
+  total: u32 = 0
+  while y > u32(0) {
+    z: u32 = y
+    while z > u32(0) { z = z - u32(1); total = total + u32(1) }
+    y = y - u32(1)
+  }
+  total <= u32(28)
+}

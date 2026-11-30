@@ -1,0 +1,27 @@
+// A sum type that applies View to its own parameter is a template, which
+// no lane emits; whether a sum type may carry a region is not settled
+// (docs/spec/50-borrowing.md section 8c). Its instance `Msg[u8]` has the
+// payload `View[u8, u8]`, a type where a view takes a region, which a
+// compiled lane refuses where the template writes it
+// (docs/spec/90-backend.md section 5b). The interpreter never builds that
+// payload and runs the other variant, so `oak prove` decides the theorem.
+// `oak vet` accepted the program and the C compiler reported the unknown
+// type `oak_View_u8_u8`.
+// finding: type-system F5
+// roadmap: A9, A13
+// frontend: reject OAK-T1004
+// prove: decided end_is_end
+Msg[R]: type =
+  | Data: View[u8, R]
+  | End
+
+is_end: (n: u8): Bool {
+  m: Msg[u8] = .End
+  m ?
+    | .Data(v) => false
+    | .End => true
+}
+
+end_is_end: theorem (n: u8) { is_end(n) }
+
+main: (): i32 = 0
