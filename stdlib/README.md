@@ -1931,7 +1931,8 @@ length) is spent, so the worst case is O(n log n) and sorted, reversed, and
 all-equal inputs are O(n). The recursion is an explicit 48-frame stack (the
 smaller side is sorted first, so one frame per halving is outstanding).
 `sort_span_budget[T](items, depth)` exposes the budget; `sort_insertion`
-(stable) and `sort_heap` are also exported. `sort_is_sorted[T](view)` checks
+(stable) and `sort_heap` are also exported. Heap sort uses constant auxiliary
+space across the full `u32` span-length range. `sort_is_sorted[T](view)` checks
 non-decreasing order, `sort_search[T](view, key)` is a binary search returning
 `Option[u32]`, `sort_lower_bound[T](view, key)` the first index not less than
 the key (the insertion point), `sort_dedup[T](span)` compacts a sorted span
