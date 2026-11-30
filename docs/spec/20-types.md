@@ -727,7 +727,8 @@ has one is refused where it is instantiated, with what is in the way and
 where (`OAK-T1007`). None of them is a rule about generic functions: the
 same function written at the type is not refused for it.
 
-- A function declared inside the body. Declare it at package level.
+- A function declared inside the body, which a specialization does not
+  carry yet. Declare it at package level.
 - A binding with the name of a type parameter: a parameter, a local, a
   parameter of a function literal, a binder of a quantifier. The copy
   would read the name as the type.
