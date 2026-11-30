@@ -57,7 +57,6 @@ example (a : RupCheck.Assignment) : ¬ ActiveDB.Completes layout (mem opposite) 
   obtain rfl := Option.some.inj found
   rw [models a,database_models]
   simp [SatisfiesWords,RupCheck.SatisfiesClause,RupCheck.Holds,SATModel.literal]
-  cases a 0 <;> decide
 
 example (a : RupCheck.Assignment) : ActiveDB.Completes layout (mem emptyInput) a := by
   obtain ⟨rows,found,models⟩ := raw_models admit made room (words:=emptyInput) (out:=mem emptyInput) (by decide +kernel)
