@@ -1625,15 +1625,15 @@ red-black coloring. The count invariant the order-statistic theorems use
 below 2^32; two hooks of weight 2^31 pass `rb_validate` with a total that
 reads 0.
 
-`IntrusiveTreeErase.lean` proves the first part of erase for every hook
-array: `tree_unlink` of an element with at most one child removes exactly
-that element from the in-order sequence, keeps well-formedness, the search
-order, the count invariant and the cached first element, leaves hooks
-outside the tree untouched, and reports the position and the color the
-fix-up needs.
+`IntrusiveTreeErase.lean` proves the first half of erase for every hook
+array: `tree_unlink` of any element removes exactly that element from the
+in-order sequence, keeps well-formedness, the search order, the count
+invariant and the cached first element, leaves hooks outside the tree
+untouched and the element unlinked, and reports the position and the
+color the fix-up needs.
 
-Not proved for every tree: `tree_unlink` of an element with two children
-and the erase fix-up (`rb_erase_fixup`, `rb_erase`), which are decided for
+Not proved for every tree: the erase fix-up (`rb_erase_fixup`, and with it
+that `rb_erase` restores the red-black coloring), which is decided for
 every order of up to five elements and tested beyond.
 
 ## Intrusive lists and queues

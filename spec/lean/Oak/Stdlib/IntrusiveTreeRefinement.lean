@@ -74,10 +74,9 @@ elements. `tree_link_unique`, `rb_insert_unique` and the hinted
 `rb_insert_after` are in `IntrusiveTreeUnique.lean`. That `tree_validate`
 and `rb_validate` decide `Tree`, `Sorted`, the coloring and the count
 equations modulo `2 ^ 32` is proved in `IntrusiveTreeValidate.lean`.
-`tree_unlink` of an element with at most one child is proved in
-`IntrusiveTreeErase.lean`. Not proved: `tree_unlink` of an element with
-two children, `rb_erase_fixup` and `rb_erase`, the frame of the fix-up
-outside the tree, and the bulk operations.
+`tree_unlink` is proved in `IntrusiveTreeErase.lean`. Not proved:
+`rb_erase_fixup` and `rb_erase`, the frame of the fix-up outside the
+tree, and the bulk operations.
 
 The count invariant here is stronger than the one `tree_validate` checks:
 the code adds counts modulo `2 ^ 32`, and a tree whose total weight

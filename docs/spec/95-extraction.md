@@ -1288,22 +1288,29 @@ most; the kernel-decided facts use no axioms.
   `native_decide`) and `gap_not_counted` exhibit two hooks of weight
   `2 ^ 31` that pass `rb_validate` while no tree of the array is
   `Counted`.
-- `Oak/Stdlib/IntrusiveTreeErase.lean`: `tree_unlink`, in part.
-  `unlink_eq` splits the extracted function into three verbatim parts
-  (`firstCode`, `midCode`, `tailCode`). `first_spec` (the cached leftmost
-  element) and `tail_spec` (the header's key, the counts on the path from
-  the removed position to the root by `count_path_loop`, the unlinked
-  state of the removed hook; well-formedness and the count invariant of
-  the result) hold for every element. `midA_spec` and
-  `tree_unlink_one_child_spec` cover an element whose left or right link
-  is the header: the result is `Removed` (the in-order sequence without
-  the element; keys, weights and hooks outside the tree kept; search
-  order, count invariant and cached leftmost element kept), no color
-  changes, and the returned `child`, `parent` and `meta` name the subtree
-  that took the element's place and the element's color. Not proved: the
-  middle for an element with two children (the successor relink and
-  `tree_unlink.loop2`), `rb_erase_fixup` and `rb_erase`; for them the
-  decided theorems above are the evidence.
+- `Oak/Stdlib/IntrusiveTreeErase.lean`: `tree_unlink` removes exactly
+  one element, for every hook array. `unlink_eq` splits the extracted
+  function into three verbatim parts (`firstCode`, `midCode`,
+  `tailCode`). `first_spec` (the cached leftmost element) and `tail_spec`
+  (the header's key, the counts on the path from the removed position to
+  the root by `count_path_loop`, the unlinked state of the removed hook;
+  well-formedness and the count invariant of the result) hold for every
+  element and do not depend on how the middle relinked the position.
+  The middle has two cases: a missing child (`midA_spec`: the other
+  subtree takes the place) and two children (`midB_spec`: the leftmost
+  hook `y` of the right subtree, found by `desc_loop` and described by
+  `min_split`, is detached — `detach_spec`, with `pathL_retop` for the
+  path whose hole and top are relinked and `drop_loop` for
+  `tree_unlink.loop2`, which stops at `y` — and put in the place by the
+  six stores of `six_spec`). `tree_unlink_spec` joins them: the result is
+  `Removed` (the in-order sequence without the element; keys, weights and
+  hooks outside the tree kept; the element unlinked; search order, count
+  invariant and cached leftmost element kept), and the returned `child`,
+  `parent` and `meta` are the root index of the subtree now at the removed
+  position, the hook above it, and the old color of the one hook whose
+  color may have changed. Not proved: `rb_erase_fixup` and `rb_erase`
+  (that the fix-up restores the coloring); for them the decided theorems
+  above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
