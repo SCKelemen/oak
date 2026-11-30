@@ -416,6 +416,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	// as payloads.
 	cg.emitTypesInDependencyOrder(program, tc)
 	cg.preEmitContainerTypes(program)
+	cg.emitArrayEqualities(tc)
 	cg.emitFieldAccessorHelpers()
 
 	// Static globals come after type emission (record/ADT globals need
@@ -1072,11 +1073,52 @@ func (cg *CodeGenerator) equalityTerm(typ typechecker.Type, l, r string) string 
 		return fmt.Sprintf("oak_eq_string( %s, %s )", l, r)
 	case *typechecker.ArrayType:
 		if !t.IsSlice && !t.IsSpan {
-			element := cg.parseTypeExpression(typeExpressionOf(t.ElementType))
-			return fmt.Sprintf("%s( %s, %s )", cg.arrayEqualityName(element, t.Length), l, r)
+			return fmt.Sprintf("%s( %s, %s )", cg.arrayEquality(t), l, r)
 		}
 	}
 	return fmt.Sprintf("( %s == %s )", l, r)
+}
+
+// arrayEquality names the equality function of an owned array type,
+// emitting it the first time it is asked for (arrayEqualityName).
+func (cg *CodeGenerator) arrayEquality(array *typechecker.ArrayType) string {
+	element := cg.parseTypeExpression(typeExpressionOf(array.ElementType))
+	return cg.arrayEqualityName(element, array.Length)
+}
+
+// emitArrayEqualities emits the equality function of every owned array
+// type the program compares with == or != directly
+// (docs/spec/30-adts-patterns.md section 14), at file scope and ahead of
+// every body: C has no place for a function inside the function that
+// first compares two arrays. An array a sum type or record holds gets its
+// function with the aggregate's (emitRecordEquality, emitADTEquality).
+func (cg *CodeGenerator) emitArrayEqualities(tc *typechecker.TypeChecker) {
+	if tc == nil {
+		return
+	}
+	for _, array := range tc.EqualityArrays() {
+		cg.arrayEquality(array)
+	}
+}
+
+// equalityHelper names the C function an == or != at expr calls: the
+// compared sum type's or record's, the string's, or the owned array's
+// (typechecker/equality.go records which). False for scalar operands,
+// which the C operator compares.
+func (cg *CodeGenerator) equalityHelper(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
+	if tc == nil {
+		return "", false
+	}
+	if name, isAggregate := tc.EqualityType(expr.Token); isAggregate {
+		if name == "string" {
+			return "oak_eq_string", true
+		}
+		return "oak_eq_" + cg.cTypeName(name), true
+	}
+	if array, isArray := tc.EqualityArray(expr.Token); isArray {
+		return cg.arrayEquality(array), true
+	}
+	return "", false
 }
 
 // typeExpressionOf spells a checked scalar type as the AST the C type
@@ -1106,9 +1148,10 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 	if !ok {
 		return
 	}
-	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
-	cg.write("  if ( a.tag != b.tag ) { return oak_Bool_False; }\n")
-	cg.write("  switch ( a.tag ) {\n")
+	// The payload terms resolve before the function opens: a payload that
+	// is an owned array asks for its own equality function, which is
+	// emitted where it is first asked for, and that must be file scope.
+	var cases []string
 	for _, variant := range variants {
 		if variant.Payload == nil {
 			continue
@@ -1116,8 +1159,14 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 		if _, isUnit := variant.Payload.(*typechecker.UnitType); isUnit {
 			continue
 		}
-		cg.write(fmt.Sprintf("    case %s_tag_%s: return %s;\n", cName, variant.Name,
+		cases = append(cases, fmt.Sprintf("    case %s_tag_%s: return %s;\n", cName, variant.Name,
 			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
+	}
+	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
+	cg.write("  if ( a.tag != b.tag ) { return oak_Bool_False; }\n")
+	cg.write("  switch ( a.tag ) {\n")
+	for _, line := range cases {
+		cg.write(line)
 	}
 	cg.write("    default: return oak_Bool_True;\n")
 	cg.write("  }\n")
@@ -1149,9 +1198,16 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	if !ok {
 		return
 	}
-	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
+	// The field terms resolve before the function opens, as the payload
+	// terms of a sum type do (emitADTEquality): the equality function of
+	// an owned array field is emitted where it is first asked for.
+	terms := make([]string, 0, len(order))
 	for _, field := range order {
-		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field))))
+		terms = append(terms, cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field)))
+	}
+	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
+	for _, term := range terms {
+		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", term))
 	}
 	cg.write("  return oak_Bool_True;\n")
 	cg.write("}\n\n")
@@ -3990,16 +4046,13 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 	if cg.emitBytePack(expr, tc) {
 		return
 	}
-	// Equality on sum types and records calls the type's generated
-	// equality function (typechecker/equality.go records the type).
+	// Equality on sum types, records, strings and owned arrays calls the
+	// type's generated equality function (typechecker/equality.go records
+	// the type).
 	if expr.Operator == "==" || expr.Operator == "!=" {
-		if name, isAggregate := tc.EqualityType(expr.Token); isAggregate {
+		if helper, isAggregate := cg.equalityHelper(expr, tc); isAggregate {
 			if expr.Operator == "!=" {
 				cg.output.WriteString("!")
-			}
-			helper := "oak_eq_" + cg.cTypeName(name)
-			if name == "string" {
-				helper = "oak_eq_string"
 			}
 			cg.output.WriteString(helper + "( ")
 			cg.emitExpressionFragment(expr.Left, tc)

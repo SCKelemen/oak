@@ -642,6 +642,10 @@ type TypeChecker struct {
 	// sum type or record the operands have, so the backend emits that
 	// type's equality function (typechecker/equality.go).
 	equalityTypes map[tokenKey]string
+	// equalityArrays records, per `==`/`!=` operator position, the owned
+	// array type the operands have, compared element by element
+	// (typechecker/equality.go).
+	equalityArrays map[tokenKey]*ArrayType
 	// unsafeDepth counts the enclosing unsafe blocks; initializerUnderCheck
 	// is the initializer expression of the declaration being checked. Both
 	// gate the inbound buffer borrows of docs/spec/92-ffi.md section 2.7.

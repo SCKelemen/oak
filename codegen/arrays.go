@@ -122,14 +122,27 @@ func (cg *CodeGenerator) arrayTypeName(element string, length int64) string {
 }
 
 // arrayEqualityName emits, once, the element-wise equality of an owned
-// array of scalars held in a sum type or record the program compares
-// (typechecker/equality.go admits integer and Bool elements only, so `!=`
-// is exact), and returns its name.
+// array of scalars the program compares, by itself or inside a sum type
+// or record (typechecker/equality.go admits integer and Bool elements
+// only, so `!=` is exact), and returns its name.
+//
+// The function is emitted at the current output position, after the
+// wrapper typedef it takes, so every caller asks at file scope: the
+// equality function of a sum type or record resolves its terms before it
+// opens, and the arrays a body compares are emitted ahead of the bodies
+// (emitArrayEqualities). A first request that would land inside a function
+// body fails closed with a marker, as arrayTypeName does, instead of
+// emitting a function where C forbids one (the review found
+// `function definition is not allowed here`: adt-patterns-records F9).
 func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string {
 	name := cg.arrayWrapperName(element, length)
 	key := "eq:" + name
 	if !cg.types[key] {
+		if cg.emittingBodies {
+			return fmt.Sprintf("OAK_UNSUPPORTED_ARRAY_EQUALITY_POSITION(%s)", name)
+		}
 		cg.types[key] = true
+		cg.arrayTypeName(element, length)
 		cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) { for ( size_t i = 0; i < %d; ++i ) { if ( a.v[ i ] != b.v[ i ] ) { return oak_Bool_False; } } return oak_Bool_True; }\n\n", name, name, name, length))
 	}
 	return "oak_eq_" + name
