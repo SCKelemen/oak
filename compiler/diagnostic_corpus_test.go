@@ -99,6 +99,7 @@ func TestDiagnosticCorpusCoversStableSourceDiagnostics(t *testing.T) {
 		parser.CodeUnclosedBlock,
 		parser.CodeMalformedToken,
 		parser.CodeMalformedNumber,
+		parser.CodeTopLevelStatement,
 		typechecker.CodeConstraintRequirementMissing,
 		typechecker.CodeConstraintRequirementInvalid,
 		typechecker.CodeConstraintInferenceFailed,

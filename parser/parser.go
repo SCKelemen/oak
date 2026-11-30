@@ -37,9 +37,6 @@ type Parser struct {
 
 	// postfixParseFns map[token.TokenKind]postfixParseFn
 
-	// Collected trivia tokens that will be attached to the next non-trivia node
-	pendingTrivia []token.Token
-
 	// braceLiteralDisabled suppresses the TypeName { ... } composite-literal
 	// infix while parsing a statement-header expression (a while condition),
 	// where '{' opens the statement's block — Go's composite-literal rule.
@@ -63,9 +60,8 @@ func New(source token.Source) *Parser {
 		buffered = token.NewCursor(source)
 	}
 	p := &Parser{
-		source:        buffered,
-		diagnostics:   diagnostic.NewDiagnosticCollector(),
-		pendingTrivia: []token.Token{},
+		source:      buffered,
+		diagnostics: diagnostic.NewDiagnosticCollector(),
 	}
 
 	// register functions
@@ -191,9 +187,10 @@ func (p *Parser) nextToken() {
 		p.peekToken = p.source.NextToken()
 	}
 
-	// Skip trivia and comment tokens for currentToken, collecting them as we go
+	// Skip trivia and comment tokens for currentToken. They are not kept:
+	// no node takes them, and a list of every one of them was 112 bytes a
+	// token that nothing read.
 	for p.currentToken.TokenKind == token.TRIVIA || p.currentToken.TokenKind == token.COMMENT {
-		p.pendingTrivia = append(p.pendingTrivia, p.currentToken)
 		p.currentToken = p.peekToken
 		p.peekToken = p.source.NextToken()
 
@@ -215,7 +212,6 @@ func (p *Parser) nextToken() {
 
 	// Also skip trivia and comment tokens for peekToken
 	for p.peekToken.TokenKind == token.TRIVIA || p.peekToken.TokenKind == token.COMMENT {
-		p.pendingTrivia = append(p.pendingTrivia, p.peekToken)
 		p.peekToken = p.source.NextToken()
 
 		// Skip any ILLEGAL tokens that appear after trivia/comments
@@ -1395,14 +1391,6 @@ func (p *Parser) expectPeek(t token.TokenKind) bool {
 	} else {
 		p.peekError(t)
 		return false
-	}
-}
-
-// attachPendingTrivia attaches any pending trivia tokens to a node
-func (p *Parser) attachPendingTrivia(node ast.Node) {
-	if len(p.pendingTrivia) > 0 {
-		node.SetLeadingTrivia(p.pendingTrivia)
-		p.pendingTrivia = []token.Token{} // Clear pending trivia
 	}
 }
 

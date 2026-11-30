@@ -23,7 +23,7 @@ import (
 
 const (
 	verdictCacheNamespace     = "verdict-cache-12-sound-native-model"
-	verdictCacheFormatVersion = 2
+	verdictCacheFormatVersion = 3 // 3: the spelling rules a verdict used
 )
 
 type storedVerdict struct {
@@ -31,6 +31,8 @@ type storedVerdict struct {
 	Kind    asm.VerdictKind `json:"kind"`
 	Message string          `json:"message"`
 	Callees []string        `json:"callees"`
+	// Rules are the spelling rules the verdict used (asm.Verdict.Rules).
+	Rules []string `json:"rules"`
 }
 
 // decodedVerdict uses pointers so a missing or null field cannot silently
@@ -41,6 +43,7 @@ type decodedVerdict struct {
 	Kind    *asm.VerdictKind `json:"kind"`
 	Message *string          `json:"message"`
 	Callees *[]string        `json:"callees"`
+	Rules   *[]string        `json:"rules"`
 }
 
 // The verdict cache (docs/spec/94-assembler.md §9). A body's verdict is a
@@ -317,14 +320,15 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 	}
 	if stored.Version == nil || *stored.Version != verdictCacheFormatVersion ||
 		stored.Kind == nil || !validVerdictKind(*stored.Kind) ||
-		stored.Message == nil || stored.Callees == nil ||
-		!validVerdictCallees(*stored.Callees, functions, true) {
+		stored.Message == nil || stored.Callees == nil || stored.Rules == nil ||
+		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) {
 		return asm.Verdict{}, false
 	}
 	return asm.Verdict{
 		Kind:    *stored.Kind,
 		Message: *stored.Message,
 		Callees: append([]string(nil), (*stored.Callees)...),
+		Rules:   append([]string(nil), (*stored.Rules)...),
 	}, true
 }
 
@@ -332,7 +336,7 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 // into place, so a concurrent build never reads a partial one).
 func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if dir == "" || !validVerdictCacheKey(key) || !validVerdictKind(verdict.Kind) ||
-		!validVerdictCallees(verdict.Callees, nil, false) {
+		!validVerdictCallees(verdict.Callees, nil, false) || !validVerdictRules(verdict.Rules) {
 		return
 	}
 	data, err := json.Marshal(storedVerdict{
@@ -340,6 +344,7 @@ func storeVerdict(dir, key string, verdict asm.Verdict) {
 		Kind:    verdict.Kind,
 		Message: verdict.Message,
 		Callees: append([]string{}, verdict.Callees...),
+		Rules:   append([]string{}, verdict.Rules...),
 	})
 	if err != nil {
 		return
@@ -368,6 +373,19 @@ func validVerdictCacheKey(key string) bool {
 	}
 	_, err := hex.DecodeString(key)
 	return err == nil
+}
+
+// validVerdictRules accepts only names of the verifier's rule catalog, each
+// once: an entry naming a rule this compiler does not have is not read.
+func validVerdictRules(rules []string) bool {
+	seen := make(map[string]bool, len(rules))
+	for _, name := range rules {
+		if _, known := asm.RuleNamed(name); !known || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
 }
 
 func validVerdictKind(kind asm.VerdictKind) bool {

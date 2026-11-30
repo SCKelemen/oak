@@ -1,2 +1,2 @@
 import(core)
-import(math) as m
+m := import(math)

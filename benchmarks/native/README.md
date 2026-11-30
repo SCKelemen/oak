@@ -55,6 +55,76 @@ Both runs shared the machine with other workloads and used the Go CPU and
 heap profilers, `GOMAXPROCS=3`, `GOMEMLIMIT=4GiB`, `OAKCACHE=off`, and a
 fresh `TMPDIR`. The times measure compilation and candidate verification.
 
+## Bits: instruction realizations, 2026-11-29
+
+The `bits` workloads of `benchmarks/stdlib` (4,000,000 words of mixed bit
+lengths; `docs/spec/74-bits.md`) with the Oak side lowered natively. The
+lane emitted every `bits` body as its shift-and-mask sequence and every use
+as a call; it now emits the instruction each body is proved equal to, in
+the caller (`docs/spec/94-assembler.md` §9.as).
+
+The instruction counts are the primary evidence, being independent of the
+machine's load. Statically the 45 `bits` bodies fall from 726 instructions
+to 446, and the six benchmark functions from 243 to 170, with none of the
+eight calls they made to a now-realized operation left:
+
+| Function | As written | Realized |
+| --- | ---: | ---: |
+| `bench_bits_count_ones` | 24 | 15 |
+| `bench_bits_zeros` | 37 | 19 |
+| `bench_bits_reverse` | 31 | 17 |
+| `bench_bits_rotate` | 37 | 20 |
+| `bench_bits_mul_wide` | 50 | 35 |
+| `bench_bits_carry` | 64 | 64 |
+
+Nanoseconds per word on an Apple M4 Max, median with the minimum in
+parentheses, 155 samples per cell (five runs of 31). The one-minute load
+average was 564 when the run ended and above 100 throughout, so the minimum
+is the steadier figure and a difference inside a few percent is not a
+result:
+
+| Workload | As written | Realized | C backend, `-O2` | C builtins | Go `math/bits` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bits/count_ones` | 1.32 (1.29) | 0.41 (0.38) | 0.13 (0.13) | 0.14 (0.13) | 0.39 (0.34) |
+| `bits/zeros` | 11.04 (9.54) | 0.98 (0.97) | 0.41 (0.38) | 0.41 (0.38) | 0.66 (0.62) |
+| `bits/reverse` | 6.68 (5.69) | 0.97 (0.97) | 0.97 (0.91) | 0.97 (0.87) | 0.98 (0.91) |
+| `bits/rotate` | 1.96 (1.81) | 0.98 (0.91) | 0.97 (0.97) | 0.99 (0.91) | 1.06 (0.97) |
+| `bits/mul_wide` | 11.00 (7.84) | 6.28 (6.00) | 1.70 (1.66) | 1.69 (1.55) | 1.74 (1.66) |
+| `bits/carry` | 14.58 (10.24) | 16.32 (10.91) | 1.42 (1.42) | 2.06 (1.84) | 1.45 (1.35) |
+
+"As written" is the same compiler with `OAK_NATIVE_REALIZE=0`. The C
+backend column is the emitted C with its own builtin realizations
+(`docs/spec/74-bits.md` §3.1). The six checksums agree across the three Oak
+builds and with Go's. An earlier run of the same script, before the C
+builtin forms existed, is kept beside this one.
+
+- `reverse` and `rotate` are at the C backend's speed: the loop is `rbit`
+  and `rev`, or `neg`, `ror`, `ror`, where it was two calls into bodies of
+  ten to twenty-eight instructions.
+- `count_ones` is 3.2 times faster and equals Go. The C backend is three
+  times faster again; its loop is clang's at `-O2` and was not
+  disassembled for this note. The native loop counts one word a step.
+- `zeros` is ten times faster and still 2.4 times behind C: the loop
+  computes `clz` twice (the leading count and the bit length each compute
+  it) and keeps its sum in three steps where clang folds them.
+- `mul_wide` is 1.3 to 1.8 times faster and 3.7 times behind C. The
+  product is now `umulh` and `mul`, and what remains in the loop is the
+  record the two words travel through: two stores, a pair load, a pair
+  store, two loads.
+- `carry` is unchanged, as its code is: `ADCS` has no instruction
+  function. Its medians moved with the load and its minimums did not.
+
+Every `bits` body and every benchmark function is proven equal to its Oak
+body in both native builds; the script refuses to time otherwise. [All
+samples, checksums, and per-function instruction
+counts](results/bits-realizations-2026-11-29.json); [the earlier run,
+217 samples](results/bits-realizations-earlier-2026-11-29.json); [the lane
+before this change](results/bits-before-realizations-2026-11-29.json).
+
+```sh
+python3 benchmarks/native/run_bits.py --samples 31 --rounds 5 --output bits.json
+```
+
 ## Byte search and equality on ARM64
 
 `bytes.find` stops at the first match and `bytes.equal` at the first

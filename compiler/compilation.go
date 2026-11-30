@@ -169,6 +169,9 @@ type Compilation struct {
 	// entry is the entry code a stage or a driver says the output carries
 	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
 	entry entryCode
+	// topLevelStatements admits statements at the top level of the source,
+	// which a file may not hold (compiler/top_level.go).
+	topLevelStatements bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, docs/spec/90-backend.md §5a): set by
 	// Lower, and by WithCodegenChecks for a check that generates nothing.
@@ -515,6 +518,9 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
 		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		if !comp.topLevelStatements {
+			p.RejectTopLevelStatements(root)
+		}
 		if errors := syntaxErrors(p, text.Path); len(errors) != 0 {
 			return nil, &DiagnosticError{Phase: syntaxPhase, Diagnostics: errors}
 		}
@@ -739,6 +745,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// lowering, codegen, and the interpreter never see an operator.
 		if sourceCheck.unchanged == nil {
 			rewriteOperatorCalls(tree.Root, tc)
+		}
+
+		// Borrows inside packed records (compiler/packed_borrows.go): a view
+		// or span over an owned array that a packed record leaves unaligned
+		// for its elements is refused here, by the layout model, before any
+		// backend forms the pointer.
+		if err := comp.gate("layout", checkPackedBorrows(tree.Root, tc), tree.Modules); err != nil {
+			return nil, err
 		}
 
 		// static_assert (compiler/static_assert.go): Oak decides every claim

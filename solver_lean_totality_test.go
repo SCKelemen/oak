@@ -14,6 +14,7 @@ func TestLeanProjectionNeedsSourceTotality(t *testing.T) {
 read_at: (xs: []u8, pos: u32): u8 = xs[pos]
 divide: (x: u8, den: u8): u8 = x / den
 bad_read: theorem () { xs: [1]u8 = [1]u8{u8(7)}; read_at(view(&xs),u32(3)) == u8(0) }
+view_read: theorem (xs: []u8) { read_at(xs, u32(0)) == read_at(xs, u32(0)) }
 bad_div: theorem () = divide(u8(7), u8(0)) == u8(0)
 safe_div: theorem (a: u32, b: u32) { !(a < b) || a + (b-a)/u32(3) < b }
 main: (): i32 = 0
@@ -25,10 +26,12 @@ main: (): i32 = 0
 	if code != 1 {
 		t.Fatalf("status %d: %s", code, out)
 	}
-	// bad_div divides by zero: the trap refutes it on the ladder
-	// (125-verification.md section 3) before the Lean rung is asked, so
-	// no projection can award it.
-	for _, want := range []string{"open      bad_read:", "refuted   bad_div: the body traps", "source totality for array or view indexing", "proved    safe_div:"} {
+	// bad_read reads past a one-element array and bad_div divides by zero:
+	// each trap refutes its theorem on the ladder (125-verification.md
+	// section 3) before the Lean rung is asked, so no projection can award
+	// it. view_read indexes a view the ladder cannot decide, so the Lean
+	// rung's totality refusal is what keeps it open.
+	for _, want := range []string{"refuted   bad_read: the body traps", "open      view_read:", "refuted   bad_div: the body traps", "source totality for array or view indexing", "proved    safe_div:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}
