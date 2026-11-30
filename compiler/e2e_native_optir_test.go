@@ -69,15 +69,18 @@ func TestE2ENativeSelectsAndExecutesSpilledOptIR(t *testing.T) {
 // Repeated multiplication gives SSA sharing a real cost advantage. The older
 // (x+1)+(x+1) fixture can legitimately prefer native strength reduction, so it
 // does not reliably test selection of the SSA candidate.
+// The multiplier is 21 because the native lane lowers a product by a power of
+// two, or by one more than a power of two, to a shift or a shifted add (#1038):
+// with such a constant the two lanes tie and the native one is kept.
 const nativeOptIRProgram = `
 common: (x: u32): u32 {
-  left: u32 = x * u32(3)
-  right: u32 = x * u32(3)
+  left: u32 = x * u32(21)
+  right: u32 = x * u32(21)
   dead: u32 = x * u32(2)
   left + right
 }
 
-main: (): i32 = i32_bits_u32(common(u32(7)))
+main: (): i32 = i32_bits_u32(common(u32(1)))
 `
 
 func TestE2ENativeSelectsVerifiedOptimizedOptIR(t *testing.T) {
@@ -104,32 +107,33 @@ func TestE2ENativeSelectsVerifiedOptimizedOptIR(t *testing.T) {
 	}
 }
 
+// The dead products use 21 for the same reason as nativeOptIRProgram.
 const nativeNarrowOptIRProgram = `
 narrow_u8: (x: u8): u32 {
   left: u8 = x + u8(10)
   right: u8 = x + u8(10)
-  dead: u8 = x * u8(3)
+  dead: u8 = x * u8(21)
   u32(left + right)
 }
 
 narrow_i8: (x: i8): i32 {
   left: i8 = x + i8(10)
   right: i8 = x + i8(10)
-  dead: i8 = x * i8(3)
+  dead: i8 = x * i8(21)
   i32(left + right)
 }
 
 narrow_u16: (x: u16): u32 {
   left: u16 = x + u16(10)
   right: u16 = x + u16(10)
-  dead: u16 = x * u16(3)
+  dead: u16 = x * u16(21)
   u32(left + right)
 }
 
 narrow_i16: (x: i16): i32 {
   left: i16 = x + i16(10)
   right: i16 = x + i16(10)
-  dead: i16 = x * i16(3)
+  dead: i16 = x * i16(21)
   i32(left + right)
 }
 
