@@ -1278,9 +1278,16 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_receive_duplicate`, `sync_receive_refused_iff`;
   `sync_receive_seen` — `seen` only advances, within the message;
   `sync_receive_state_refines` — a full state keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncRelogRefinement.lean`: `recAt`, `recEnd` — a
+  record of a message as the model's, read with the extracted `enc_get`;
+  `sync_relog_ok` — `sync_relog` is `record` followed by the least
+  `trim` that fits; `scan_cases` — what `sync_scan` checked of a deltas
+  message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
+  `sync_apply_next`; `sync_receive_refines` — every outcome of
+  `sync_receive` keeps the log's invariant.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's joins and messages
-  (`sync_apply`, `sync_join`, `sync_relog`, `sync_send`, `sync_scan`),
+  and its delta law, the anti-entropy layer's joins and the messages it
+  sends (`sync_apply`, `sync_join`, `sync_send`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

@@ -2389,13 +2389,37 @@ the message starts after `seen`: `Refuses` of `CausalSync.tla`),
 slots as given and a log with the invariant: unchanged, or cut at
 `next + 1`).
 
+Received deltas and the log
+(`spec/lean/Oak/Stdlib/CrdtSyncRelogRefinement.lean`). The record at a
+position of a message is read into the model (`recAt`, and `recEnd` for
+the position after it) through what the extracted `enc_get` returns.
+`sync_relog_ok`: on a log with the invariant and a sequence number left,
+`sync_relog` of a record that holds an entry and is one `sync_delta_ok`
+accepts is the model's `record` followed by the least number of `trim`
+steps that makes the log fit the storage — the statement of
+`sync_record_ok`, for a record read from a message. `sync_relog` does not
+check the two conditions on the record; `sync_scan` did: `scan_cases`
+shows that a message it accepts is a state message, or a deltas message
+with a non-empty interval that ends within `2^63 - 1` and, from the
+position in the header, `hi - lo` records that each hold an entry and are
+ones `sync_delta_ok` accepts. `sync_skip_some` and `sync_apply_next`:
+`sync_skip` and `sync_apply` return the position after the record.
+`sync_receive_refines`: **every outcome of `sync_receive` keeps the
+invariant of the log** — the slot storage keeps its size; an error
+returns the slots as given; and a receipt's log has the invariant over
+the returned slots, for a model whose `next` moved forward by at most
+`seen' - seen`, the number of the sender's changes applied. The theorem
+is for every fuel that covers the storage and the records of the message
+(`len(slots) + (hi - seen) + 14`), with `sync_fits` and `sync_apply`
+opaque except for the position `sync_apply` returns.
+
 Not proved: that the Oak loops compute the model's join (`sync_apply`,
-`sync_join`, `sync_relog` and the encoding are related to this section by
-the differential test, not by a theorem); that the bytes `sync_send`
+`sync_join` and the message encoding are related to this section by
+the differential test, not by a theorem; of `sync_apply` only the
+position it returns is proved); that the bytes `sync_send`
 writes are a message `sync_scan` accepts with the interval sent (the
 LEB128 round trip over the extracted `enc_put` and `enc_get` it needs is
-proved, section 14; the header and record loops are not), and that a deltas message
-keeps the invariant of the log (`sync_relog`); the round trip of
+proved, section 14; the header and record loops are not); the round trip of
 `sync_ack_encode` and `sync_ack`; that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
