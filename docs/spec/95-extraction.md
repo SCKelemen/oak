@@ -1288,9 +1288,26 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
   `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
   written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.
+  `Oak/Stdlib/CrdtSyncWireRefinement.lean`: the deltas message as a
+  list of bytes (`encV`, `encEntry`, `encRec`, `msgOf`), `At` with its
+  frame rule, and `sync_scan_msg` — `sync_scan` accepts bytes that are
+  `msgOf lo hi records` with that header and those records, or answers
+  `ActorOutOfRange` when a dot names an actor outside the receiver's
+  range. `Oak/Stdlib/CrdtSyncSendRefinement.lean`: `slot_eq`,
+  `sync_lower_spec`, `sync_record_end_spec`, `sync_record_size_spec`,
+  `sync_record_put_spec`, `sync_send_deltas_spec`; `sync_send_scan` —
+  for a counter inside a log with the invariant, `sync_send` returns
+  `Full` and the destination as given, or writes exactly `msgOf acked hi`
+  of the logged records from `acked` on, as many as fit, which
+  `sync_scan` at the receiver accepts with that header and those
+  records; `sync_send_receive`; `sync_send_shape`, `sync_send_nothing`,
+  `sync_send_eq_state`; `sync_send_actor_out_of_range` and
+  `sync_send_full_counts_next` (kernel-checked instances: the sender
+  does not check actors, and `Full` is decided with the length of
+  `next`).
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's joins and the messages it
-  sends (`sync_apply`, `sync_join`, `sync_send`),
+  and its delta law, the anti-entropy layer's joins and its full-state
+  message (`sync_apply`, `sync_join`, `sync_send_state`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
