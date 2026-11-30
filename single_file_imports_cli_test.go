@@ -25,6 +25,8 @@ func TestSingleFileImportRules(t *testing.T) {
 		"unused/main.oak": unused,
 		"late.oak":        late,
 		"late/main.oak":   late,
+		"kept/unused.oak": unused,
+		"kept/late.oak":   late,
 	})
 	t.Chdir(root)
 	out := filepath.Join(root, "out")
@@ -52,6 +54,13 @@ func TestSingleFileImportRules(t *testing.T) {
 		{[]string{"build", "-o", out, lateDir}, fmt.Sprintf(lateLine, filepath.Join(lateDir, "main.oak"))},
 		{[]string{"run", lateDir}, fmt.Sprintf(lateLine, filepath.Join(lateDir, "main.oak"))},
 		{[]string{"prove", lateDir}, fmt.Sprintf(lateLine, filepath.Join(lateDir, "main.oak"))},
+
+		// A single file is named as the command was given it, by both
+		// rules (docs/spec/15-diagnostics.md section 2).
+		{[]string{"vet", filepath.Join("kept", "unused.oak")}, fmt.Sprintf(unusedLine, filepath.Join("kept", "unused.oak"))},
+		{[]string{"vet", filepath.Join("kept", "late.oak")}, fmt.Sprintf(lateLine, filepath.Join("kept", "late.oak"))},
+		{[]string{"vet", filepath.Join(root, "kept", "unused.oak")}, fmt.Sprintf(unusedLine, filepath.Join(root, "kept", "unused.oak"))},
+		{[]string{"vet", filepath.Join(root, "kept", "late.oak")}, fmt.Sprintf(lateLine, filepath.Join(root, "kept", "late.oak"))},
 	} {
 		command := "oak " + strings.Join(run.args, " ")
 		status, output := oak(t, run.args...)

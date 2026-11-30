@@ -201,8 +201,12 @@ func Compilation(target string) (compiler.Compilation, error) {
 	if !importsPackages(single) {
 		return single, nil
 	}
+	// The one file of the package is named as the command was given it,
+	// the name the single-source path gives it too, so that a diagnostic
+	// spells a single file one way whichever path compiles it
+	// (docs/spec/15-diagnostics.md section 2).
 	return compiler.New().WithSessionSources(filepath.Dir(target), map[string]string{
-		filepath.Base(target): string(source),
+		target: string(source),
 	}), nil
 }
 
