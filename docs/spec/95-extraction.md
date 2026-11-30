@@ -1304,10 +1304,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_send_eq_state`; `sync_send_actor_out_of_range` and
   `sync_send_full_counts_next` (kernel-checked instances: the sender
   does not check actors, and `Full` is decided with the length of
-  `next`).
+  `next`). `Oak/Stdlib/CrdtSyncApplyRefinement.lean`: `Fits`,
+  `sync_fits_spec` — `sync_fits` returns, writes nothing, and a `true`
+  answer means the record fits the state; `sync_apply_spec` — on a
+  record in place that fits a valid state without a cloud, `sync_apply`
+  leaves a state that is `Applied` (the specification of
+  `dots_apply_delta`) and returns the position after the record;
+  `sync_apply_join` — that state is the model's join with the record's
+  delta. The last two inherit the `bv_decide` axioms of the dot-store
+  lemmas they reuse.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's joins and its full-state
-  message (`sync_apply`, `sync_join`, `sync_send_state`),
+  and its delta law, the anti-entropy layer's full-state join and
+  message and its receive loop (`sync_join`, `sync_send_state`,
+  `sync_receive_deltas`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

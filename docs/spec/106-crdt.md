@@ -2473,11 +2473,35 @@ and `acked = 126`, the message for the first change alone is 8 bytes
 bytes are accepted and 8 written. `Full` therefore means "does not fit
 with the header sized for `next`", at most 9 bytes more than the message.
 
-Not proved: that the Oak loops compute the model's join (`sync_apply`,
-`sync_join` are related to this section by
-the differential test, not by a theorem; of `sync_apply` only the
-position it returns is proved); what `sync_send` writes for a counter
-below the log (the full-state message of `sync_send_state`, and its scan);
+Applying a sent record
+(`spec/lean/Oak/Stdlib/CrdtSyncApplyRefinement.lean`), for a record whose
+bytes are in place — the encoding `sync_send` writes — and a state
+`dots_valid` accepts, held without a cloud. `sync_fits_spec`: `sync_fits`
+returns, with the entries and the vector as given, and when it answers
+`true` the record fits the state (`Fits`): the removed dots are in the
+vector, the new dot is in the vector or the one after it, and a new entry
+has a slot, free or freed by a removed entry the store holds.
+`sync_apply_spec`: **on a record that fits, `sync_apply` returns the
+position after the record and leaves a state that meets the specification
+of `dots_apply_delta` for the record's delta** (`Applied`, section 9: the
+entries not listed removed, plus the new entry when its dot is new; the
+context enlarged by exactly the delta's dots; everything `dots_valid`
+checks), in storage of the same size; and a step that reports no change
+left the state as it was. `sync_apply_join`: with the conditions of
+`Applied.refines` (a dot names one event), the state after is the model's
+join of the state before with the delta. These two theorems rest on the
+dot-store lemmas of section 9 and inherit their `bv_decide` axioms
+(`dotSeq_le`, `dot_inj`, `dot_lt_seq`); the loops of `sync_apply` and
+`sync_fits` themselves are proved without them.
+
+Not proved: that `sync_join` computes the model's join (related to this
+section by the differential test, not by a theorem); `sync_apply` on a
+record of an accepted message that is not known to be the canonical
+encoding of the record it reads as, and the converse of `sync_fits_spec`
+(a record that fits is answered `true`); the loop of `sync_receive` over
+the records of a message — that the records applied are joined in order,
+and that `sync_receive` returns on every well-formed input; what
+`sync_send` writes for a counter below the log (the full-state message of `sync_send_state`, and its scan);
 that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
