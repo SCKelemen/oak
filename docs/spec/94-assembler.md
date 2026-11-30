@@ -1110,7 +1110,7 @@ Each such instruction is one uninterpreted *event*:
 | identity | the mnemonic with its register name, option, and immediate: `msr hcr_el2`, `msr daifset, #2`, `dsb ish`, `tlbi vmalls12e1is`, `isb`, `wfi`, `eret`. A system register is identified by its encoding in Arm's table (`op0, op1, CRn, CRm, op2`), so two names of one register are one identity |
 | operand values | the 64-bit value of each general-register operand: what `msr` writes, the operand of a `tlbi` that takes one; for `eret`, the registers the Oak body hands over (`arm64.eret_x0(v)`: `x0`) |
 | condition | the inputs on which the event runs: those on which no trap precedes it |
-| place | the stores made before it, span by span, in order |
+| place | the stores made before it, span by span, in order, and the loads made before it, in order |
 
 The machine side's events are the system instructions the executor meets,
 in program order. The Oak side's are the instruction functions in
@@ -1130,7 +1130,20 @@ two lists have one length and, pair by pair in order:
   the same number, and pairwise equal indices and values. A store never
   crosses an event, in either direction, even when the final memory would
   be the same (the break of a break-before-make moved below its
-  invalidation leaves the same final descriptor and is refused).
+  invalidation leaves the same final descriptor and is refused);
+- the loads before the event are the same ordered loads: the same number,
+  and pairwise the same cell (the same span at a provably equal index). A
+  load never crosses an event in either direction: a system instruction
+  may change what a load observes (a translation change, an invalidation,
+  another processor's store behind a barrier), so a read the Oak body
+  makes before an `isb`, an `msr` or a `tlbi` and the machine body makes
+  after it is not the same read, whatever the sequential memory model
+  says of its value. A load is every read a side makes through a span —
+  a parameter's, a constant table's, a frame array's. The rule is
+  conservative: a forwarded load (no instruction), a repeated one, and a
+  dead one dropped all change the count and leave the body trusted. A
+  body with events that reads a package cell is trusted (the cell read's
+  place is not recorded).
 
 Nothing in the comparison reorders, merges, drops, or duplicates an event.
 The result, the package state, the final span memory, and the trap domain
@@ -1154,14 +1167,13 @@ What is proven, and what is not:
 
 | | |
 | --- | --- |
-| Proven | the machine body issues exactly the Oak body's system instructions, each with the Oak body's operand value, in the Oak body's order, each on the inputs the Oak body issues it on, each after exactly the stores the Oak body made before it |
+| Proven | the machine body issues exactly the Oak body's system instructions, each with the Oak body's operand value, in the Oak body's order, each on the inputs the Oak body issues it on, each after exactly the stores and the span loads the Oak body made before it |
 | Trusted: meaning | what any of these instructions does — that `msr hcr_el2` changes the hypervisor configuration, that `dsb` waits, that `tlbi` invalidates, that an `isb` is where a register write takes effect, that the sequence is a correct protocol. Two bodies with the same events in the same order are equal under any meaning; no meaning is claimed |
 | Trusted: encoding | that the assembler encodes each instruction as Arm specifies (§9; the cold-entry and barrier words are pinned through Arm's decoder below) |
 | Trusted: the names | that the register an Oak function names, and the instruction the catalog gives a function, are the ones the programmer meant; and the registers an `eret` leaves to its target beyond those the Oak body hands over |
 | Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation |
 | Not claimed | the stores that precede a trap, on an input that traps (as for every body, §8); the relative order of stores to two different spans between two events |
-| Not claimed: loads | the place of a load among the events. A load's value is the stores before it, so a body that reads a span after an event the Oak body reads it before is proven: the comparison places stores, not loads. Where a system instruction changes what a load observes (a translation change, another processor's store behind a barrier) this is a gap, not a proof |
-| Not claimed: a fence off the top level | an atomic fence the Oak body reaches under a conditional, in a loop, or through an inlined call is passed over, so a machine body that performs no barrier at all is still proven against it (as before this increment) |
+| Not claimed: frame loads | the place of a load from the body's own frame (a spill reloaded, a saved register restored). The frame is the body's private memory under the seam checker's stack discipline, and the Oak body has no load to compare it with: a local is a value, not memory. A body that changes the translation of its own stack is outside what either side describes |
 
 What stays outside the model leaves the body **trusted**, with the
 reason, never proven:
@@ -1177,21 +1189,34 @@ reason, never proven:
   the verified function's own body: reached through a call, under a
   conditional, in a loop, or in a function with a result. A caller of a
   function that holds an `arm64.*` instruction function is trusted: its
-  summary does not carry the callee's events. (A caller of a function
-  whose only system effect is an atomic fence is decided as before this
-  increment, relative to that callee — `Verdict.Callees` — whose own
-  verdict carries the fence.) An atomic fence the Oak body reaches in any
-  of those places while the machine body performs a barrier itself leaves
-  the body trusted.
+  summary does not carry the callee's events.
+- **An atomic fence off the top level.** A fence the Oak lowering passes
+  over — under a conditional, in a loop, in a value, through an inlined
+  call — is compared against no barrier, so a proof may not stand on it
+  (`asm/ordering.go`, `verifyOrdering`, for every body, with or without
+  other system instructions). One case is accounted for: the machine
+  reaches the fence by a real `bl` to the same callee. Each summary of a
+  call records the fences the callee's Oak body holds; the Oak lowering
+  records, for each outermost inlined call, the fences met inside it; the
+  two must agree as multisets of (callee, barriers). The caller is then
+  proven relative to the callee (`Verdict.Callees`) and claims no system
+  effect of its own; the fence is the callee's, whose own verdict carries
+  it as a system effect when it is a top-level statement there, and is
+  trusted otherwise. Any other passed-over fence — no barrier on the
+  machine at all, the callee inlined by the machine, a call made another
+  number of times, a fence inside a loop or a conditional of the body
+  itself — leaves the body trusted. (`atomic_fence_relaxed` is not in the
+  catalog: a call to it is an unknown statement, and the body trusted.)
 - A body that also writes package state.
 - A spelling the model does not read: a barrier by its number or with an
   alias operand (`dsb #11`, `isb sy`), a register by its encoding
   (`s3_4_c1_c1_0`). Only canonical spellings are read, so that two
   identities are two instructions.
-- A difference between the stores before an event: the body is trusted,
-  not refuted. The comparison does not tell a store moved across a barrier
-  from a dead store the memory model would allow, so it calls neither a
-  bug and proves neither.
+- A difference between the stores before an event, or between the loads
+  before it: the body is trusted, not refuted. The comparison does not
+  tell a store moved across a barrier from a dead store the memory model
+  would allow, nor a moved load from a forwarded or repeated one, so it
+  calls none of them a bug and proves none.
 
 A definite difference is a **mismatch**, as for a value: another
 instruction, another count, another order, another operand value, an event
@@ -1209,7 +1234,9 @@ body without one; they are events now, and that unit is a mismatch.
 
 A last gate keeps the claim closed: a verdict of proof for a body that
 holds any of these instructions, on either side, stands only if this
-comparison named its events. A proof reached another way (a vector
+comparison named its events; and one for a body that reaches an atomic
+fence or an ordered atomic access (65 §7a), itself or through its
+callees, only if `verifyOrdering` decided them. A proof reached another way (a vector
 result, a tail step, a record result in two chunks) decided nothing about
 them and is reported trusted (`asm.Verify`).
 
@@ -1221,11 +1248,16 @@ function** (`same_state_under_any_meaning`) — the sense in which no
 meaning is claimed and none is needed. It also proves the comparison
 refuses another count (`length_eq_of_agree`), two different instructions
 changing places (`swap_refused`), a store crossing an event
-(`store_across_refused`), and an event moving across a trap
+(`store_across_refused`), a load crossing an event
+(`load_across_refused`), and an event moving across a trap
 (`condition_refused`). What Lean does not cover is the Go around it: that
 the executor and the lowering extract each side's events faithfully (every
 system instruction, once, in order, with its stores before it), and the
 decision procedure that discharges each pair. Pinned:
+`asm/ordering_test.go` (a load moved across a barrier, a translation
+change or an invalidation in either direction, repeated, or of another
+cell; a fence under a conditional, in a loop, in a value, through an
+inlined call, through a call made once of twice; the controls),
 `asm/system_effects_test.go` (each way two bodies can differ — order,
 register, value, immediate, option, a dropped, duplicated, or merged
 event, a store moved across a barrier or an invalidation in either
@@ -4454,6 +4486,11 @@ instruction already wrote its W destination in the same block. An exact
 dead-temporary scalar
 `mov rV,rS; mov wI,wzr; str rV,[rB,wI,uxtw #scale]` becomes
 `str rS,[rB]` with aliasing, width, addressing mode, and scale checked.
+Since the lowering stores a scalar span value from the register that
+already holds it (2026-12-01), the copy is usually absent, and the same rule
+has a direct form: `mov wI,wzr; str rS,[rB,wI,uxtw #scale]` becomes
+`str rS,[rB]` when wI is dead after the store, with the same checks (rS may
+be the zero register; wI is neither the base nor the value).
 `Oak.Forwarding.zero_index_store` proves the new local equality and states
 only the observed address/value pair. Every
 candidate is seam-checked, including after stale indexed facts are removed.

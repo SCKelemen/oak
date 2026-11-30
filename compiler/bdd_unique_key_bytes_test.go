@@ -65,7 +65,7 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 		// Sign-extend imm19, then scale the word displacement to bytes.
 		return pc + int(int32(word<<8)>>13)*4
 	}
-	var block, probe []uint32
+	var block, probe, loop []uint32
 	for pc := 0; pc+8 <= len(code); pc += 4 {
 		if binary.LittleEndian.Uint32(code[pc:]) != 0x6b05009f {
 			continue
@@ -91,6 +91,15 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 				trap := branchTarget(bounds, guard)
 				if guard&0xff00001f != 0x54000002 || trap < 0 || trap+4 > len(code) || binary.LittleEndian.Uint32(code[trap:]) != 0xd4200020 {
 					t.Fatal("mk first probe must branch HS to BRK #1 on an out-of-range word index")
+				}
+				// Include the complete guard-to-trap extent so Lean resolves
+				// every taken branch and backward edge in the same word image.
+				header := end + 3*4
+				if trap < end+11*4 {
+					t.Fatal("mk loop image ends before the bucket dispatch")
+				}
+				for at := header; at <= trap; at += 4 {
+					loop = append(loop, binary.LittleEndian.Uint32(code[at:]))
 				}
 				for at := end; at < end+11*4; at += 4 {
 					probe = append(probe, binary.LittleEndian.Uint32(code[at:]))
@@ -123,6 +132,7 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 	}
 	writeWords("words", block)
 	writeWords("probeWords", probe)
+	writeWords("loopWords", loop)
 	b.WriteString("\nend Oak.BDDUnique.ARM64Key\n")
 	path := filepath.Join("..", "spec", "lean", "Oak", "BDDUniqueARM64Words.lean")
 	if os.Getenv("OAK_LEAN_EXTRACT_UPDATE") == "1" {

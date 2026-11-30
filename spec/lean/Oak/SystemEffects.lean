@@ -5,7 +5,7 @@ Model for docs/spec/94-assembler.md §8 (system effects). A system-register
 write, a barrier, a TLB invalidation and an exception return have no value
 the assembler verifier's bit-vector model can state, so the verifier gives
 them no meaning. Each is an event: an identity, the inputs on which it
-runs, its operand value, and the stores made before it. The verifier
+runs, its operand value, and the stores and the loads made before it. The verifier
 compares the machine body's events with the Oak body's pair by pair, in
 order (`asm/system_effects.go`, `verifySystemEffects`).
 
@@ -16,43 +16,47 @@ do**: for every state type and every step function. Nothing here says what
 any instruction does; that stays trusted.
 
 It also proves the comparison refuses the differences it must: another
-count, another order of two different instructions, and a store that
-crosses an event.
+count, another order of two different instructions, and a store or a
+load that crosses an event.
 -/
 
 namespace Oak.SystemEffects
 
 /-- One system effect as a side performs it, over inputs `ι`: its identity,
     the inputs on which it runs (no trap before it), its operand value, and
-    the ordered stores made before it. -/
+    the ordered stores and the ordered loads made before it. -/
 structure Event (ι κ ν σ : Type) where
   key    : κ
   runs   : ι → Bool
   value  : ι → ν
   stores : ι → σ
+  loads  : ι → σ
 
 /-- What the processor is handed when an event runs. -/
 structure Step (κ ν σ : Type) where
   key    : κ
   value  : ν
   stores : σ
+  loads  : σ
 
 /-- The steps a side performs on an input, in order: its events that run. -/
 def performed {ι κ ν σ : Type} (x : ι) : List (Event ι κ ν σ) → List (Step κ ν σ)
   | [] => []
   | e :: rest =>
-    if e.runs x then ⟨e.key, e.value x, e.stores x⟩ :: performed x rest
+    if e.runs x then ⟨e.key, e.value x, e.stores x, e.loads x⟩ :: performed x rest
     else performed x rest
 
 /-- The verifier's comparison at an input: the lists have one length and,
     pair by pair in order, one identity, the same condition, and — where
-    the event runs — the same operand value and the same stores before it. -/
+    the event runs — the same operand value, the same stores before it, and
+    the same loads before it. -/
 def Agree {ι κ ν σ : Type} (x : ι) :
     List (Event ι κ ν σ) → List (Event ι κ ν σ) → Prop
   | [], [] => True
   | m :: ms, o :: os =>
     m.key = o.key ∧ m.runs x = o.runs x ∧
-      (o.runs x = true → m.value x = o.value x ∧ m.stores x = o.stores x) ∧
+      (o.runs x = true →
+        m.value x = o.value x ∧ m.stores x = o.stores x ∧ m.loads x = o.loads x) ∧
       Agree x ms os
   | _, _ => False
 
@@ -73,8 +77,8 @@ theorem performed_eq_of_agree {ι κ ν σ : Type} (x : ι) :
       simp [performed, hm, hr, ih]
     | true =>
       have hm : m.runs x = true := by rw [hruns, hr]
-      obtain ⟨hv, hs⟩ := hvalue hr
-      simp [performed, hm, hr, hkey, hv, hs, ih]
+      obtain ⟨hv, hs, hl⟩ := hvalue hr
+      simp [performed, hm, hr, hkey, hv, hs, hl, ih]
 
 /-- **The same state under any meaning.** Whatever the instructions do —
     any processor state `S`, any step function — two sides the comparison
@@ -110,7 +114,18 @@ theorem store_across_refused {ι κ ν σ : Type} (x : ι) (m o : Event ι κ ν
     ¬ Agree x [m] [o] := by
   intro h
   simp only [Agree] at h
-  exact moved (h.2.2.1 runs).2
+  exact moved (h.2.2.1 runs).2.1
+
+/-- **No load crosses an event**: an event that runs after other loads on
+    the machine than in the Oak body is refused. A system instruction may
+    change what a load observes, so a load's place among the events is
+    part of what the two sides must share. -/
+theorem load_across_refused {ι κ ν σ : Type} (x : ι) (m o : Event ι κ ν σ)
+    (runs : o.runs x = true) (moved : m.loads x ≠ o.loads x) :
+    ¬ Agree x [m] [o] := by
+  intro h
+  simp only [Agree] at h
+  exact moved (h.2.2.1 runs).2.2
 
 /-- **No event moves across a trap**: an event that runs on an input on
     one side and not on the other is refused. -/

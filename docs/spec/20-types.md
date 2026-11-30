@@ -699,7 +699,8 @@ its full type application through substitution. The instantiation cache register
 before body checking, so recursive generic
 functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
-demand explicit instantiation; unmangleable arguments fail closed.
+demand explicit instantiation; unmangleable arguments fail closed
+(`OAK-T1007`, below).
 
 A specialization is the template's syntax with each type parameter
 replaced by its argument, and nothing else differs between a generic
@@ -710,15 +711,59 @@ and everything its lowering writes (`10-syntax.md` §2e), the order a block
 declares for its reductions (`55-parallelism.md` §4). A type parameter may
 stand wherever the body names a type: in an annotation, in the type of a
 typed array literal (`[2]T{ x, x }`), as the constructor of a record
-literal (`T { a: 1 }`), in a `Type.Variant` pattern and in the annotation
-of a `try` binding (`v: T = try o`). Where the syntax holds the type by one
-name, the constructor and the pattern, the argument must be a type the
-source writes as one name; an argument written as an application
-(`Box[u8]`) has no spelling there, and that instantiation fails closed.
+literal (`T { a: 1 }`), in a `Type.Variant` pattern, in the construction of
+a variant (`T.Ok(v)`, `T.Bad`), in the parameters and the result of a
+function literal, in the binders of a quantifier (`forall (v: T) { ... }`)
+and in the annotation of a `try` binding (`v: T = try o`). Where the syntax
+holds the type by one name, the constructor, the pattern and the variant,
+the argument must be a type the source writes as one name; an argument
+written as an application (`Box[u8]`) has no spelling there, and that
+instantiation fails closed.
 Each specialization is a copy of its own, so a diagnostic in one names the
 template's file and place, however many there are, and a message names
 the specialization as the source applies the template, `drop[u8]`
-(`15-diagnostics.md` §4).
+(`15-diagnostics.md` §4). A specialization belongs to the package of its
+template whoever instantiates it: what it does with a `pub(opaque)` type of
+that package (`83-modules.md` §6.2) is done inside the package, in every
+place of its body.
+
+The body of a generic function holds what the body of any function holds:
+a function literal (`10-syntax.md` §3c) and a quantifier (`10-syntax.md`
+§3e) among the rest, each specialized with the function. `T.Variant(v)`
+and `T.Variant` construct the variant of the argument when the argument is
+a declared sum type that has the variant, as `Status.Ok(v)` does where the
+type is written (`30-adts-patterns.md`); at any other argument they are
+what the same text is at that type, a call or a field access the checker
+refuses.
+
+Three things a specialization does not carry, and a generic function that
+has one is refused where it is instantiated, with what is in the way and
+where (`OAK-T1007`). None of them is a rule about generic functions: the
+same function written at the type is not refused for it.
+
+- A function declared inside the body, which a specialization does not
+  carry yet. Declare it at package level.
+- A binding with the name of a type parameter: a parameter, a local, a
+  parameter of a function literal, a binder of a quantifier. The copy
+  would read the name as the type.
+- A function literal's capture of a parameter or an annotated local whose
+  declared type names a type parameter, or is an extensible record type
+  in a function that is a template of one (`40-records.md` §15). The
+  storage of a capture is the argument list of a callee that is cloned
+  for the call before any function is specialized
+  (`60-effects-allocation.md` §11), and such a type is not yet a type the
+  clone could take a value at. A capture of a binding of any other
+  capturable type is specialized away there, in a generic function as in
+  any other. Whether the capture should be settled on the specialization
+  instead is open.
+
+A type argument that has no name of its own is the fourth limit, and the
+call is refused under the same code: a specialization is named by its type
+arguments, and an array, a view, a span, a function type and a record
+shape that no declaration names have none. What no function written at
+the arguments would be accepted with is not a limit and is an error of
+the call: a length computed from const parameters that is no length there
+(`[N-4]T` at `N = 2`), a `Buffer` as a type argument.
 
 What a template declares about itself beyond its signature, its body and
 its effect clauses is not settled for its specializations. A `(kernel)`

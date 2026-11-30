@@ -330,6 +330,9 @@ dump_syntax: (sx: []u32, index: u32): () {
   } | { }
 }
 
+leaf_slot_matches: (p: []u32, leaves: u32, leaf: u32, bit: u32, v: u32): Bool =
+  leaf < leaves && bit < leaf_width(p, leaf) && leaf_variable(p, leaf, bit) == v
+
 // leaf_bit_of finds the leaf and bit a variable of the problem stands for
 // (leaf * 64 + bit), NONE for a select variable.
 leaf_bit_of: (p: []u32, v: u32): u32 {
@@ -339,11 +342,11 @@ leaf_bit_of: (p: []u32, v: u32): u32 {
   // before returning it; other block shapes and sparse maps use the scan.
   block: u32 = v / u32(64)
   offset: u32 = v % u32(64)
-  block < leaves && offset < leaf_width(p, block) && leaf_variable(p, block, offset) == v ? { return v }
+  leaf_slot_matches(p, leaves, block, offset, v) ? { return v }
   stride: u32 = leaves + u32(8)
-  column: u32 = v % stride
   row: u32 = v / stride
-  column < leaves && row < leaf_width(p, column) && leaf_variable(p, column, row) == v ? { return column * u32(64) + row }
+  column: u32 = v % stride
+  leaf_slot_matches(p, leaves, column, row, v) ? { return column * u32(64) + row }
   li: u32 = 0
   while li < leaves {
     width: u32 = leaf_width(p, li)
@@ -503,7 +506,7 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
     // A theorem with NaN leaves has no witness pass here: an input that
     // fails under one NaN refutes nothing (nan_leaves).
     (n < u32(0x80000000) && run_witness && nan_leaves(span(&bbuf)) == u32(0)) ? {
-      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), witness)
+      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), n, witness)
       verdict == u32(0) ? { } | {
         whole: []u32 = view(&bbuf)
         built: []u32 = subslice(whole, u32(0), n)
@@ -640,7 +643,7 @@ reorder_views: (lw: Lower, work: [*]u32, source: []u32, dest: [*]u32, n: u32, sx
 
 // witness_check runs the witness pass on the built problem and, on a
 // refutation, writes the verdict and the set leaf bits into witness.
-witness_check: (lw: Lower, w: [*]u32, b: [*]u32, witness: [*]u32): u32 {
+witness_check: (lw: Lower, w: [*]u32, b: [*]u32, used: u32, witness: [*]u32): u32 {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]
@@ -652,7 +655,7 @@ witness_check: (lw: Lower, w: [*]u32, b: [*]u32, witness: [*]u32): u32 {
     w[lw.traps_at + r] = b[root_base + r]
     r = r + u32(1)
   }
-  verdict: u32 = witness_pass(lw, w, b, nterms, ntraps, claim, leaves)
+  verdict: u32 = witness_pass(lw, w, b, nterms, ntraps, claim, leaves, used)
   verdict == u32(0) ? { } | {
     !witness_bits(lw, w, leaves, witness) ? { return u32(0) }
     witness[u32(0)] = verdict * u32(65536) + witness[u32(0)]

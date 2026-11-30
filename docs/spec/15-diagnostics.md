@@ -326,6 +326,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
+| `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -869,12 +870,65 @@ An error about something the source says names its line and column. Line
 file prints `1:1`, as the same error one line down prints `2:1`. Only a
 diagnostic built without a range names no place (`Diagnostic.HasPosition`):
 one about a file or a build as a whole, such as a root package without
-`main` (`OAK-C0201`), which names the file. A node a compiler pass built
-carries a token without a line, and a diagnostic at it names no place
-either, never line 0. `compiler/diagnostic_hygiene_test.go` holds every
-error of the diagnostic corpus to this, apart from the codes it lists with
-their reason. The module loader's errors (`83-modules.md` §8) name their
-file in the message and do not carry a range yet.
+`main` (`OAK-C0201`), which names the file. `compiler/diagnostic_hygiene_test.go`
+holds every error of the diagnostic corpus to this, apart from the codes it
+lists with their reason.
+
+A check that has no syntax in hand still names a place. The type checker's
+checks on types (the merge of an intersection's fields, a constraint looked
+up by name) and an invariant of the borrow checker's own state are reported
+at the statement or expression being checked (`typechecker/placed.go`,
+`borrowchecker.reportBorrow`); a check of a builtin borrow form is reported
+at the call, or at the argument it names:
+
+```text
+error[OAK-T0000]: 3:13: [type error] intersection type: field x has conflicting types i32 and u8
+error[OAK-B0000]: 3:27: subslice() first argument must be a view or span variable
+error[OAK-K0104]: 2:4: kernel: span y is accessed at 0, which is neither the grid position nor ...
+```
+
+The module loader names a place in one of four ways, and each report goes
+through the helper of its kind (`compiler/modules.go`). A defect in a
+source file is at a node of that file, and the file is the diagnostic's
+own, not a part of its message: `main.oak:5:21: package example.com/l/util
+has no member nope`, also for a field tag, which is a string and has no
+node of its own. A defect of a manifest is at the directive that states
+it, in that `oak.mod` (`modules.Manifest.Lines`): a module that cannot be
+found is at the `replace` directive that says where it is, or else at the
+`require` directive; a `steady` or `link` entry is at its own line; a
+directive the parser refuses is at its line. A file that cannot be read,
+or that is not UTF-8, is the diagnostic's file, with the first offending
+byte as its place. Only what is about the build as a whole names no file:
+a root directory that is not a package, a module that nothing provides
+when there is no manifest to point at.
+
+```text
+error[OAK-M0112]: app/oak.mod:4:1: module example.com/lib v0.1.0: /src/lib has no oak.mod
+```
+
+Code the compiler generates for a clause of the program (a derived body, a
+codec, the machine of a protocol, the tables of a literal set) is in no
+source file. A diagnostic about it is at the clause that asked for the
+code, says what was generated, and names a generated function by what it
+was generated for and not by its internal name:
+
+```text
+error[OAK-T0000]: 2:23: [type error] cannot widen i32 to u64 (...)
+  = note: in the code the compiler generated for derive.hash of S
+warning[OAK-D0103]: 5:53: loop in the JSON reader of Inner has no statically evident bound
+  = note: in the code the compiler generated for the JSON reader of Inner
+```
+
+A generator says what it generates and for which clause when it makes its
+builder (`compiler/generated.go`); every token of the generated syntax
+carries that record (`token.Generated`), and the projections every
+diagnostic takes its place from read it (`diagnostic.TokenToRange`,
+`diagnostic.TokenOrigin`), so no phase has to know that the code it found
+a defect in was generated. Errors of one generated body that say the same
+thing are one diagnostic, since they are at one clause. The kernel of a
+literal set is the text of `stdlib/literals.oak`: a diagnostic in it names
+that file and its own line there, as any cause inside the standard library
+does (below).
 
 A cause inside the standard library names the library's file,
 `<stdlib>/<file>`, and the line and column of that file, whether the
@@ -1045,6 +1099,20 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-11-30: a generic function that is not specialized says why
+
+Every reason a generic function had no specialization printed one message
+under the type fallback, `cannot instantiate f: type arguments must be
+mangleable concrete types`, at the call: a type argument without a name,
+which the message is about, and equally a construct of the body, a name or
+a type the copy of a specialization does not carry. Each reason now has
+its own message under one code, at the construct in the function or at
+the call for what the call gives (`20-types.md` §11.2).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000` | `OAK-T1007` | A generic function that is not specialized for a call (section 2.1). What no function written at those arguments would be accepted with keeps the fallback and has its own sentence: a length that is no length at the arguments (`[N-4]T` at `N = 2`), a type argument that is not passed to a function (a `Buffer`), and the instantiation limits (depth, count). |
 
 ### 2026-11-30: the size limit has its own code
 

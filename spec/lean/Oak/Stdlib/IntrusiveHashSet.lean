@@ -42,11 +42,12 @@ hook (`prev` at itself) is in no chain (`Table.unlinked`).
   `erase_unlinked_noop` (erasing an initialized unlinked hook changes
   nothing).
 
-## Not proved
+## Elsewhere
 
-`hash_validate`, `hash_count`, `hash_find_next`, the incremental rehash
-(`hash_rehash_step`, `hash_rehash_all`, `hash_split_*`) and the `Ok` cases
-of the safe-mode forms.
+`hash_validate`, `hash_count`, `hash_find_next` and the `Ok` cases of the
+safe-mode forms are in `Oak.Stdlib.IntrusiveHashWalk`; the incremental
+rehash (`hash_rehash_step`, `hash_rehash_all`, `hash_split_*`) is in
+`Oak.Stdlib.IntrusiveHashRehash`.
 -/
 
 namespace Oak.Stdlib.Intrusive.HashSet

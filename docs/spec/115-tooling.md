@@ -472,6 +472,31 @@ document's package is compiled and the semantic model's diagnostics —
 errors and the recorded assumptions alike, with their codes — are published
 for every open document of that package; closing a document clears them.
 
+A diagnostic is published in the document that is its file, whichever
+phase found it, the module loader's included (`15-diagnostics.md` §10). One
+that names neither a file nor a package is about the build as a whole and
+is published once, in the first open document of the package. A defect of
+a manifest is at a line of `oak.mod`: with the manifest open it is
+published there, and otherwise in the first open document, with
+`oak.mod:line:column:` at the head of its message, so a package that does
+not build is never shown as clean. A cause inside the standard library
+(`<stdlib>/...`) is in no document of the editor and is not published.
+
+Every field of a diagnostic that the protocol has a place for is published:
+
+| Field of the diagnostic | Published as |
+|---|---|
+| Range of the primary cause | `range`, in UTF-16 units |
+| Severity | `severity`: 1 error, 2 warning, 3 information, 4 hint |
+| Code | `code`; `source` is `oak` |
+| Link that explains the code | `codeDescription.href` |
+| Title | The first line of `message` |
+| What the primary label says, when the title does not say it | The next line of `message` |
+| Notes and help | A line of `message` each, `note: ...` and `help: ...` |
+| Secondary labels | `relatedInformation`, each with the document and its own range |
+| Related locations | `relatedInformation`, each with its own document |
+| Tags | `tags` |
+
 | Request | Answer |
 |---|---|
 | `textDocument/hover` | The checked type of a top-level name (`twice: fn(i32)->i32`), or the declaration of a parameter or local of the enclosing function. |

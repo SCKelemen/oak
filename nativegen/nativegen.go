@@ -10258,6 +10258,24 @@ func (g *generator) placeWithIndex(path ast.Expression, captured int) (place, er
 	return g.placeOf(path)
 }
 
+// A store may use the architectural zero register for a literal zero or the
+// element type's constructor applied to that literal. More complex constant
+// expressions retain their normal typed evaluation, including conversions.
+func isZeroStoreLiteral(value ast.Expression, elem scalar) bool {
+	if elem.isFloat || elem.isVec {
+		return false
+	}
+	if call, ok := value.(*ast.InvocationExpression); ok {
+		name, named := call.Function.(*ast.Identifier)
+		if !named || name.Value != elem.name || len(call.Arguments) != 1 {
+			return false
+		}
+		value = call.Arguments[0]
+	}
+	lit, ok := value.(*ast.IntegerLiteral)
+	return ok && lit.Value == 0
+}
+
 // elementStore lowers `v[i] = e` through a writable span.
 func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if s.Target.Dot {
@@ -10421,9 +10439,15 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if err != nil {
 		return err
 	}
-	value, err := g.expr(s.Value, &sp.elem)
-	if err != nil {
-		return err
+	// Only a constant or a speculable index is deferred past the value by
+	// captureStoreIndex. The guard reads registers without changing the
+	// source home. Store integer zero directly from the zero register.
+	value, fixedValue := 31, true
+	if !isZeroStoreLiteral(s.Value, sp.elem) {
+		value, fixedValue, err = g.operand(s.Value, sp.elem, s.Target.Index)
+		if err != nil {
+			return err
+		}
 	}
 	if r < 0 {
 		r, err = g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
@@ -10459,7 +10483,9 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if !fixed {
 		g.release(r)
 	}
-	g.release(value)
+	if !fixedValue {
+		g.release(value)
+	}
 	return nil
 }
 

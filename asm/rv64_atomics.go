@@ -130,6 +130,9 @@ func (x *pathExecutor) atomicRV64(kind string, width int, ops []Operand, state *
 	}
 	w := width * 8
 	old := x.elementIn(state, span, index, w)
+	if kind != "lr" {
+		x.noteStoreStrength(state, span, index, x.accessMnemonic)
+	}
 	// The register value of a loaded word: lr.w and the .w amos sign-extend
 	// (the W forms' convention), the .d forms fill the register.
 	widened := zeroExtend(old, 64)

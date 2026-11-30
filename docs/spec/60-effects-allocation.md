@@ -622,6 +622,17 @@ ordinary rejection.
 `compiler/e2e_closures_test.go` runs the accepted shape in both
 realizations and the rejections.
 
+The specialization is made from the declarations as they are written,
+before any generic function is instantiated. In a generic function it
+reads a capture of a parameter or local whose type names no type parameter
+as it does anywhere else, and the function is then specialized without the
+literal. A parameter or local declared with a type parameter (`x: T`) has
+no type yet that a clone could take a value at, so a literal that captures
+one reaches each specialization with its capture and is refused there
+(`OAK-T1007`, `20-types.md` §11.2), where the function written at the type
+would have had it passed. Running this specialization on a specialization
+of a generic function is open.
+
 Static higher-order specialization may eliminate a callable wrapper or closure representation only when the specialized lowering preserves the same ownership and effect semantics. It must not use specialization as a way to hide an otherwise-required allocation.
 
 ## 12. Realtime/bounded code

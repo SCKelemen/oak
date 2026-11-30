@@ -6,7 +6,7 @@ import (
 )
 
 func TestSyntheticTypeConstructorsPreserveSource(t *testing.T) {
-	s := newSynth("type-fidelity")
+	s := newSynth("type-fidelity", nil)
 	for want, expr := range map[string]ast.Expression{
 		"[]u32":           s.view(s.id("u32")),
 		"[*]u32":          s.span(s.id("u32")),

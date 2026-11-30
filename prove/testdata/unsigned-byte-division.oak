@@ -1,0 +1,25 @@
+small_quotient: theorem (x: u8, d: u8) {
+  d == u8(0) || ((x / d == u8(0)) == (x < d))
+}
+
+bounded_remainder: theorem (x: u8, d: u8) {
+  d == u8(0) || x % d < d
+}
+
+thirds: theorem (x: u8) {
+  x / u8(3) <= u8(85) && x % u8(3) < u8(3)
+}
+
+strict_thirds: theorem (x: u8) {
+  x / u8(3) < u8(85)
+}
+
+quotient_trap: theorem (d: u8) {
+  u8(255) / d <= u8(255)
+}
+
+remainder_trap: theorem (d: u8) {
+  d != u8(255) || u8(7) % (d + u8(1)) == u8(0)
+}
+
+main: (): i32 = 0

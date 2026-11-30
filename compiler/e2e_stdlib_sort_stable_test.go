@@ -91,6 +91,7 @@ func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 		{name: "library"},
 		{"unstable_insertion", "compare(items[j - u32(1)], held) == Ordering.Greater", "compare(items[j - u32(1)], held) != Ordering.Less"},
 		{"unstable_merge", "compare(items[left - u32(1)], scratch[right - u32(1)]) == Ordering.Greater", "compare(items[left - u32(1)], scratch[right - u32(1)]) != Ordering.Less"},
+		{"skip_last_scratch_copy", "while j < right {", "while j + u32(1) < right {"},
 		{"skip_leftover_right", "while right > u32(0) {", "while right > u32(1) {"},
 		{"overestimate_workspace", "previous < tail ? tail | previous", "n / u32(2)"},
 	} {

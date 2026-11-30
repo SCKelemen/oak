@@ -23,10 +23,16 @@ import (
 type synth struct {
 	context string
 	next    int
+	// generated says what the builder generates and for which clause of
+	// the program; every token carries it, so a diagnostic about the
+	// syntax is placed at that clause (compiler/generated.go).
+	generated *token.Generated
 }
 
-func newSynth(context string) *synth {
-	return &synth{context: context}
+// newSynth is the builder of one generated function. The record says what
+// is generated and which clause asked for it (generatedFor).
+func newSynth(context string, generated *token.Generated) *synth {
+	return &synth{context: context, generated: generated}
 }
 
 // tok mints a fresh token whose literal is the node's spelling.
@@ -41,6 +47,7 @@ func (s *synth) tok(kind token.TokenKind, literal string) token.Token {
 		ByteStart:       s.next,
 		ByteEnd:         s.next + 1,
 		Synthetic:       true,
+		Generated:       s.generated,
 	}
 }
 

@@ -27,8 +27,13 @@ import (
 )
 
 // IndependenceError reports a kernel whose span accesses the checker cannot
-// prove independent across grid positions (OAK-K0104).
-type IndependenceError struct{ Msg string }
+// prove independent across grid positions (OAK-K0104). Node is the access
+// that breaks the rule, where the diagnostic is reported
+// (docs/spec/15-diagnostics.md section 10).
+type IndependenceError struct {
+	Msg  string
+	Node ast.Node
+}
 
 func (e *IndependenceError) Error() string { return e.Msg }
 
@@ -121,7 +126,7 @@ type loopBound struct {
 }
 
 func (in *independenceWalk) fail(node ast.Node, format string, args ...interface{}) error {
-	return &IndependenceError{Msg: fmt.Sprintf("%s (at %s)", fmt.Sprintf(format, args...), node.String())}
+	return &IndependenceError{Msg: fmt.Sprintf("%s (at %s)", fmt.Sprintf(format, args...), node.String()), Node: node}
 }
 
 func (in *independenceWalk) block(stmts []ast.Statement, loops []loopBound) error {
@@ -533,7 +538,7 @@ func counterOnlyLast(body *ast.BlockStatement, counter string) bool {
 // position: its own independence check, guarded against a cycle.
 func (em *emitter) fusedIndependence(fn *ast.FunctionStatement, path map[string]bool) (string, error) {
 	if path[fn.Name.Value] {
-		return "", &IndependenceError{Msg: fmt.Sprintf("kernel %s is fused into itself", fn.Name.Value)}
+		return "", &IndependenceError{Msg: fmt.Sprintf("kernel %s is fused into itself", fn.Name.Value), Node: fn.Name}
 	}
 	saved := em.fusing
 	em.fusing = map[string]bool{}

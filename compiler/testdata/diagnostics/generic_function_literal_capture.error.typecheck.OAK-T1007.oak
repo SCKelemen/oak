@@ -1,0 +1,5 @@
+apply: (f: (u32) -> u32, v: u32): u32 = f(v)
+
+addx[T]: (x: T, v: u32): u32 = apply(fn(n: u32): u32 = n + u32(x), v)
+
+main: (): i32 = i32_bits_u32(addx[u8](u8(2), u32(40)))

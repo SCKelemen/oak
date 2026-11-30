@@ -32,9 +32,9 @@ bounded counter). For every input of `u32` length.
   the bounded counter behind `words_shaped`. `shaped_gcounter`,
   `shaped_pncounter`, `words_shaped_total`.
 
-`words_shaped` for the bounded counter is `bcounter_shape`, which is not
-characterized here (that the length is `n*n + n`): the theorems take its
-verdict as it is.
+`words_shaped` for the bounded counter is `bcounter_shape`; the theorems
+here take its verdict as it is, and `CrdtCodecShapeRefinement.lean`
+characterizes it (the length is `n * n + n`).
 -/
 
 set_option maxRecDepth 8000

@@ -469,6 +469,9 @@ func TokenToEndPosition(tok *token.Token) lsp.Position {
 // which names no place (HasPosition). Converting its coordinates gave line
 // 0, column 0, which no source has.
 func TokenToRange(tok *token.Token) lsp.Range {
+	if clause, generated := generatedClause(tok); generated {
+		return clause
+	}
 	if tok.Line <= 0 {
 		return lsp.Range{}
 	}
@@ -476,18 +479,69 @@ func TokenToRange(tok *token.Token) lsp.Range {
 }
 
 func TokenPairToRange(startTok, endTok *token.Token) lsp.Range {
+	if clause, generated := generatedClause(startTok); generated {
+		return clause
+	}
 	if startTok.Line <= 0 {
 		return lsp.Range{}
 	}
 	return lsp.Range{Start: TokenToPosition(startTok), End: TokenToEndPosition(endTok)}
 }
 
+// generatedClause is the place of a token of generated syntax: the clause
+// of the program that asked for the code (token.Generated). The token has
+// no line of its own, or a line of a text nobody has, so every range a
+// diagnostic takes from it is the clause's
+// (docs/spec/15-diagnostics.md section 10).
+func generatedClause(tok *token.Token) (lsp.Range, bool) {
+	generated := tok.Generated
+	if generated == nil || generated.Line <= 0 && generated.File != "" {
+		// Source text, or generated syntax that is the text of a file.
+		return lsp.Range{}, false
+	}
+	if generated.Line <= 0 {
+		// No clause asked for it: a line of the generated text would name
+		// a place in no file.
+		return lsp.Range{}, true
+	}
+	return lsp.Range{
+		Start: lsp.Position{Line: generated.Line - 1, Character: generated.Column - 1},
+		End:   lsp.Position{Line: generated.EndLine - 1, Character: generated.EndColumn - 1},
+	}, true
+}
+
+// TokenOrigin is the package and the file a diagnostic about a token
+// names: the ones the token was stamped with (token.Token.Origin), and for
+// a token of generated syntax the ones of the clause that asked for the
+// code. The stamp of generated syntax names the generated function, which
+// is a file nobody has and, for a codec, a package nobody has.
+func TokenOrigin(tok *token.Token) (pkg, file string) {
+	if generated := tok.Generated; generated != nil {
+		return generated.Package, generated.File
+	}
+	return tok.Origin()
+}
+
+// noteGenerated says what was generated, on a diagnostic about generated
+// syntax: the diagnostic is placed at the clause that asked for the code,
+// where nothing shows the code it is about.
+func (d *Diagnostic) noteGenerated(tok *token.Token) {
+	if d == nil || tok.Generated == nil || tok.Generated.What == "" {
+		return
+	}
+	d.AddNote("in the code the compiler generated for " + tok.Generated.What)
+}
+
 func NewDiagnosticFromToken(tok *token.Token, source, message string) *Diagnostic {
-	return NewDiagnostic(TokenToRange(tok), source, message)
+	d := NewDiagnostic(TokenToRange(tok), source, message)
+	d.noteGenerated(tok)
+	return d
 }
 
 func NewDiagnosticFromTokenWithCode(tok *token.Token, source, code, message string) *Diagnostic {
-	return NewDiagnosticWithCode(TokenToRange(tok), source, code, message)
+	d := NewDiagnosticWithCode(TokenToRange(tok), source, code, message)
+	d.noteGenerated(tok)
+	return d
 }
 
 // NodeToRange is the position projection of the syntax tree: the range of
@@ -567,14 +621,28 @@ func NodeToRange(node ast.Node) lsp.Range {
 
 func NewDiagnosticFromNode(node ast.Node, source, message string) *Diagnostic {
 	d := NewDiagnostic(NodeToRange(node), source, message)
-	d.Package, d.File = NodeOrigin(node)
+	d.originOf(node)
 	return d
 }
 
 func NewDiagnosticFromNodeWithCode(node ast.Node, source, code, message string) *Diagnostic {
 	d := NewDiagnosticWithCode(NodeToRange(node), source, code, message)
-	d.Package, d.File = NodeOrigin(node)
+	d.originOf(node)
 	return d
+}
+
+// originOf gives a diagnostic the package and the file of the node it is
+// about, and says what was generated when the node is generated syntax.
+func (d *Diagnostic) originOf(node ast.Node) {
+	if node == nil {
+		return
+	}
+	tok, ok := firstToken(reflect.ValueOf(node), 0)
+	if !ok {
+		return
+	}
+	d.Package, d.File = TokenOrigin(&tok)
+	d.noteGenerated(&tok)
 }
 
 // NodeFile reads the source file a node's first token was stamped with
@@ -597,7 +665,7 @@ func NodeOrigin(node ast.Node) (pkg, file string) {
 	if !ok {
 		return "", ""
 	}
-	return tok.Origin()
+	return TokenOrigin(&tok)
 }
 
 var tokenReflectType = reflect.TypeOf(token.Token{})

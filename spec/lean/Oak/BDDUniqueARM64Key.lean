@@ -79,7 +79,7 @@ private theorem run (s : State) :
   rw [assembled]
   simp only [Option.bind_eq_bind,Option.bind_some,exactOps,Option.pure_def,length]
 
-private theorem read_put (r : Registers) (q d : Reg) (v : UInt32) :
+theorem read_put (r : Registers) (q d : Reg) (v : UInt32) :
     read (put r d v) q = if q=31#5 then 0 else if q=d then v else read r q := by
   by_cases z : q=31#5
   · simp [read,readW,z]
@@ -87,7 +87,7 @@ private theorem read_put (r : Registers) (q d : Reg) (v : UInt32) :
   · subst d; simp [read,put,readW,writeW,z,BitVec.extractLsb'_setWidth_of_le (by decide : 0+32≤64)]
   · simp [read,put,readW,writeW,z,same]
 
-private theorem raw_put (r : Registers) (q d : Reg) (v : UInt32) :
+theorem raw_put (r : Registers) (q d : Reg) (v : UInt32) :
     put r d v q = if d≠31#5 ∧ q=d then v.toBitVec.zeroExtend 64 else r q := by
   simp [put,writeW]
 
@@ -172,7 +172,7 @@ private def decodeProbe : List (BitVec 32) → Option (List ProbeOp)
 def loadWord (mem : Memory) (r : Registers) (base : Reg) (off : Nat) :=
   UInt32.ofBitVec (read32 mem (((r base).toNat + off) % 2^64))
 
-private theorem load_at (mem : Memory) (r : Registers) (base : Reg) (off : Nat) (v : UInt32)
+theorem load_at (mem : Memory) (r : Registers) (base : Reg) (off : Nat) (v : UInt32)
     (fit : (r base).toNat+off < 2^64) (cell : read32 mem ((r base).toNat+off) = v.toBitVec) :
     loadWord mem r base off = v :=
   congrArg UInt32.ofBitVec ((congrArg (read32 mem) (Nat.mod_eq_of_lt fit)).trans cell)

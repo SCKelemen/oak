@@ -1633,7 +1633,42 @@ every bucket array and hook array (`IntrusiveHashSet.lean`): find returns
 a member with the hash exactly when one exists, insert, unique insert and
 erase keep the invariant (every chain well formed, every member in the
 bucket of its hash) and add or remove exactly the hook; `hash_validate`
-and the incremental rehash are tested only;
+returns true exactly when that invariant holds, `hash_count` returns the
+number of members, `hash_find` followed by `hash_find_next` visits the
+members with a hash in chain order, and the safe-mode forms return the
+stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
+`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
+hook that is linked into another bucket array is outside the proved
+cases); the incremental rehash is proved for every pair of bucket arrays
+(`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
+middle of a rehash (both arrays well formed, the buckets of the old one
+below the cursor empty, every element of the new one with an old bucket
+below the cursor) and keeps the members, the `hash_split_*` forms are
+lookup, insert, unique insert and erase on that set, and
+`hash_rehash_all` leaves a well-formed set with the same members on the
+new array; the singly linked list and the FIFO queue are proved against a
+sequence (`IntrusiveForward.lean`): `forward_insert_after`,
+`forward_push_front`, `forward_erase_after` and `forward_pop_front` insert
+after or remove after the given position, and `queue_push_back`,
+`queue_push_front` and `queue_pop_front` add at the back or the front and
+remove the oldest element, so a queue is first in, first out;
+`forward_size` and `queue_size` return the length, `forward_previous`
+finds the hook before an element and `forward_erase` removes exactly the
+given element (`IntrusiveForwardWalk.lean`); every operation of the
+counted header keeps its count equal to the length
+(`IntrusiveCounted.lean`); the timer wheel is proved for every `u64` tick
+and deadline (`IntrusiveWheel.lean`, `IntrusiveWheelTick.lean`): arming
+and cancelling add and remove exactly the given timer, a tick appends to
+the caller's list exactly the armed timers with deadline at or before the
+current tick, in slot order, and keeps the others, and over any run of
+ticks each armed timer fires once, at its deadline tick (a deadline in
+the past fires on the next tick; one further than `64^4` ticks ahead is
+re-placed when the wheel reaches it and is as exact as any other), given
+that the timer has a `deadlines` entry and that `wheel_cancel` is not
+given one of the wheel's sentinels; `forward_reverse`,
+`forward_splice_after`, `forward_validate`, `queue_append`,
+`queue_validate` and the safe-mode forms of the singly linked list and
+the queue are tested only;
 everything is tested against independent models with `validate` after
 every operation.
 
@@ -2311,9 +2346,12 @@ one test, and no store before it.
 buffer (16·N bytes in, 36·N out) over the portable 128-bit vectors of
 `docs/spec/93-simd.md`. It writes the bytes `uuid_format` writes and
 measures about four times faster per value on AArch64 (2.1 ns against
-8.5 ns), which is why it exists; it is outside the Lean extraction, so its
-evidence is a differential test under both the NEON and the portable
-lowering and a property test, not a proof. Use `uuid_format` unless
+8.5 ns), which is why it exists. Its per-value vector kernel is extracted and
+proved equal to `uuid_format` for every value
+(`spec/lean/Oak/Stdlib/UuidSimdLaws.lean`); the loop around it stores
+through `simd.store_u8x16`, which is outside the Lean extraction, so the
+evidence for the function as a whole is a differential test under both
+the NEON and the portable lowering and a property test, not a proof. Use `uuid_format` unless
 formatting is a measured cost. A vector parser built from the same
 vocabulary was within 15% of `uuid_parse` and was not kept.
 

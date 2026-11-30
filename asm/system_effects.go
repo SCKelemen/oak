@@ -31,14 +31,17 @@ import (
 //     names of one register are one identity;
 //   - the 64-bit values of its register operands (the value `msr` writes);
 //   - the condition under which it runs (it is reached, no trap before it);
-//   - the stores made before it, span by span, in order.
+//   - the stores made before it, span by span, in order;
+//   - the span loads made before it, in order (a system instruction may
+//     change what a load observes, so a load never crosses one).
 //
 // The Oak side's events are the body's instruction functions in statement
 // position, in evaluation order (semir's catalogs name the instruction of
 // each). Two bodies agree when their event lists have one length and, pair
 // by pair in order, one identity, equivalent conditions on every well-typed
 // input (so the events before a trap are the same events), equal operand
-// values where the event runs, and the same ordered stores before it.
+// values where the event runs, and the same ordered stores and the same
+// ordered loads before it.
 // Nothing reorders, merges, drops or duplicates an event, and a store
 // never crosses one. Oak.SystemEffects (Lean) proves what the comparison
 // is worth: lists that agree perform the same steps in the same order, so
@@ -66,6 +69,9 @@ type sysEvent struct {
 	// writes are the span stores made before the event, by span, oldest
 	// first.
 	writes map[string][]*spanWrite
+	// loads counts the span reads made before the event: a prefix of the
+	// side's recorded loads (spanReader.loads).
+	loads int
 	// transfer marks an exception return: control leaves the body. The
 	// machine side keeps the general registers it held (regs); the Oak
 	// side names the registers it hands over and their values (carries).
@@ -222,7 +228,7 @@ func (x *pathExecutor) systemEffect(instr Instruction, state *symbolicState) (en
 	if !ok {
 		return false, reason, false
 	}
-	event := &sysEvent{key: key, name: name, guard: notTrapped(state.trapped), writes: cloneWrites(state.writes)}
+	event := &sysEvent{key: key, name: name, guard: notTrapped(state.trapped), writes: cloneWrites(state.writes), loads: len(x.spanReader.loads)}
 	for _, reg := range regs {
 		value, bound := state.read(reg)
 		if !bound {
@@ -363,7 +369,7 @@ func (lo *oakLowering) lowerSystemEffect(expr ast.Expression, last bool) (handle
 		if !lo.systemEffects || lo.unitDepth != 1 || lo.path != nil || len(lo.inlining) != 0 || lo.quantifierTraps != nil || lo.arch == ArchRV64 || lo.sysEnded || key == "" {
 			return false, "", false
 		}
-		lo.sysEvents = append(lo.sysEvents, &sysEvent{key: key, name: key, writes: cloneWrites(lo.writes), guard: notTrapped(disjoinTraps(lo.traps))})
+		lo.sysEvents = append(lo.sysEvents, &sysEvent{key: key, name: key, writes: cloneWrites(lo.writes), loads: len(lo.spanReader.loads), guard: notTrapped(disjoinTraps(lo.traps))})
 		return true, "", true
 	}
 	call, member, isEffect := systemEffectMember(expr)
@@ -462,8 +468,10 @@ func (lo *oakLowering) lowerSystemEffect(expr ast.Expression, last bool) (handle
 		event.key, event.name = key, name
 	}
 	// The traps lowered so far are the Oak traps that precede the event
-	// (the operands' own included): it runs where none of them holds.
+	// (the operands' own included): it runs where none of them holds. The
+	// loads so far — the operands' own included — precede it too.
 	event.guard = notTrapped(disjoinTraps(lo.traps))
+	event.loads = len(lo.spanReader.loads)
 	lo.sysEvents = append(lo.sysEvents, event)
 	if event.transfer {
 		lo.sysEnded = true
@@ -539,6 +547,13 @@ func verifySystemEffects(fn *Function, sig *ast.FunctionStatement, oakBody ast.E
 	if result.Kind != VerdictProven {
 		return result
 	}
+	// The atomic fences off the top level and the strength of the atomic
+	// accesses first, for every body (asm/ordering.go).
+	ordered, decided := verifyOrdering(fn, sig, exec, result)
+	if ordered.Kind != VerdictProven {
+		return ordered
+	}
+	result.orderingDecided = decided
 	machineHas := exec != nil && exec.sysSeen
 	if !machineHas && !oakBodyHasSystemEffects(oakBody) {
 		return result
@@ -570,6 +585,9 @@ func verifySystemEffects(fn *Function, sig *ast.FunctionStatement, oakBody ast.E
 	if len(exec.cells) != 0 {
 		return trusted("package state written in a body with system instructions")
 	}
+	if exec.cellRead {
+		return trusted("a package cell read in a body with system instructions (the read's place among them is not compared)")
+	}
 	if _, isTail := tailRecursionAsLoop(sig, oakBody); isTail {
 		return trusted("system instructions in a tail-recursive body")
 	}
@@ -586,6 +604,7 @@ func verifySystemEffects(fn *Function, sig *ast.FunctionStatement, oakBody ast.E
 	for name, width := range exec.freshSyms {
 		source.fresh[name] = width
 	}
+	source.spanReader.record = true // the loads, to place them among the events
 	if reason, ok := source.lowerUnitBody(oakBody); !ok {
 		return trusted("the Oak body contains %s", reason)
 	}
@@ -598,6 +617,11 @@ func verifySystemEffects(fn *Function, sig *ast.FunctionStatement, oakBody ast.E
 	if source.sysSkipped {
 		return trusted("an atomic fence the Oak body reaches through a call, a conditional or a value, outside the system-effect model")
 	}
+	if exec.spanReader.overflow || source.spanReader.overflow || (machineHas && !exec.spanReader.record) {
+		return trusted("more loads than the system-effect comparison records")
+	}
+	machineLoads, oakLoads := exec.spanReader.loads, source.spanReader.loads
+	placed := 0 // the loads compared so far: those before the last event
 	machine, oak := exec.sysTrace, source.sysEvents
 	names := func(events []*sysEvent) string {
 		if len(events) == 0 {
@@ -687,6 +711,31 @@ func verifySystemEffects(fn *Function, sig *ast.FunctionStatement, oakBody ast.E
 			}
 			if !decided {
 				return trusted("the x%d %s hands over is not proven equal on both sides", carry.reg, at)
+			}
+		}
+		// The loads before the event: the same ordered loads. Each read a
+		// side makes through a span — a parameter's, a table's, a frame
+		// array's — is one load, named by the cell it falls through to
+		// (the entry element: the span and the index). A load never
+		// crosses an event: one moved, added or dropped leaves the body
+		// trusted, never a mismatch — a forwarded or repeated load is not
+		// told from a moved one.
+		if m.loads != o.loads || m.loads > len(machineLoads) || o.loads > len(oakLoads) || m.loads < placed {
+			return trusted("the loads before %s are not proven the same ordered loads on both sides (%d on the machine, %d in the Oak body)", at, m.loads, o.loads)
+		}
+		for ; placed < m.loads; placed++ {
+			ml, ol := machineLoads[placed], oakLoads[placed]
+			same := ml.base.width == ol.base.width
+			if same && !equalTerms(ml.base, ol.base) {
+				holds, decided := implies(active, ml.base, ol.base)
+				same = decided && holds
+			}
+			if same {
+				holds, decided := implies(active, truncate(ml.index, 32), truncate(ol.index, 32))
+				same = decided && holds
+			}
+			if !same {
+				return trusted("load %d before %s is not proven the same load on both sides", placed+1, at)
 			}
 		}
 		// The stores before the event: the same ordered stores, span by

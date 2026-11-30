@@ -1,0 +1,10 @@
+Divider: protocol = {
+  data { q: u8 }
+  init { q: u8(0) }
+  initial Run
+  divide(k: u8): Run -> Run when k != u8(0) && u8(255) / k < u8(64) then {
+    data.q = u8(255) / k
+  }
+}
+bounded: theorem (s: DividerState, d: DividerData) { d.q < u8(64) }
+main: (): i32 = 0

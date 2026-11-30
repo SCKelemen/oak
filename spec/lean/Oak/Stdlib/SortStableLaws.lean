@@ -107,6 +107,16 @@ private theorem compare_ok (a b : UInt32) :
           omega))
       simp [keyOrder, lt, eq, gt]; rfl
 
+/-- The record comparator shifts a preceding value only across a strictly smaller key. -/
+theorem sort_record_order_greater (a b : UInt32) (fuel : Nat) :
+    ∃ o, sort_record_order a b fuel = some o ∧
+      (o == Ordering.Greater) = decide (stableRecordKey b < stableRecordKey a) := by
+  refine ⟨_, compare_spec a b fuel, ?_⟩
+  have test := congrArg Bool.not (compare_ok a b)
+  by_cases le : stableRecordKey a ≤ stableRecordKey b
+  · simpa [bne, le, UInt32.not_lt.mpr le] using test
+  · simpa [bne, le, UInt32.not_le.mp le] using test
+
 local notation "mergeBack" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2
 
 /-- At every tied comparison in the extracted backward merge the later
@@ -160,11 +170,16 @@ private theorem scan_spec (xs : Array UInt32) (fits : xs.size < 2^32) (fuel : Na
       exact ⟨fun _ j start last => by have := UInt32.le_iff_toNat_le.mp ge; omega, fun _ => ge⟩
 
 /-- The borrowed-view checker returns true exactly for records in key order. -/
+theorem sort_records_sorted_spec_of_fuel (xs : Array UInt32) (fits : xs.size < 2^32)
+    (fuel : Nat) (enough : xs.size < fuel) :
+    ∃ b, sort_u32_records_sorted xs fuel = some b ∧ (b = true ↔ RecordsOrderedFrom xs 1) := by
+  obtain ⟨stop, run, iff⟩ := scan_spec xs fits fuel 1 (by decide) (by omega)
+  exact ⟨decide (xs.size.toUInt32 ≤ stop), by simp [sort_u32_records_sorted, oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder, run], by simpa using iff⟩
+
 theorem sort_records_sorted_spec (xs : Array UInt32) (fits : xs.size < 2^32) :
     ∃ b, sort_u32_records_sorted xs (xs.size+1) = some b ∧
-      (b = true ↔ RecordsOrderedFrom xs 1) := by
-  obtain ⟨stop, run, iff⟩ := scan_spec xs fits (xs.size+1) 1 (by decide) (by omega)
-  exact ⟨decide (xs.size.toUInt32 ≤ stop), by simp [sort_u32_records_sorted, oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder, run], by simpa using iff⟩
+      (b = true ↔ RecordsOrderedFrom xs 1) :=
+  sort_records_sorted_spec_of_fuel xs fits _ (by omega)
 
 /-- Already ordered input returns in its original order, including all tie
 payloads, and leaves every caller workspace element untouched. -/
