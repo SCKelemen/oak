@@ -270,8 +270,13 @@ type ADTType struct {
 }
 
 type ADTVariantDef struct {
-	Name          string
-	Payload       string   // semantic payload type spelling
+	Name    string
+	Payload string // semantic payload type spelling
+	// PayloadType is the payload's type expression as declared. The zero
+	// value of a sum, and of an instance of a generic one, is built from
+	// it (evaluator/zero.go): a spelling names only a payload that is one
+	// identifier.
+	PayloadType   ast.Expression
 	Literal       Object   // optional literal tag
 	ResultName    string   // enclosing ADT name for an explicit indexed result
 	ResultIndices []string // constructor result indices in source order
