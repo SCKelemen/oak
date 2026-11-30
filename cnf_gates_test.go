@@ -114,8 +114,6 @@ case: (kind: u32, g: u32, x: u32, y: u32, z: u32, capacity: u32, expected: []u32
  } | { }
 }
 run_cases: (count: u32): i32 {
- chunk: c.Ptr = malloc(c.Size(CHUNK))
- assert(chunk != c.null())
  bytes: [384]u8
  args: [6]u32
  expected: [96]u32
@@ -123,15 +121,14 @@ run_cases: (count: u32): i32 {
  expected_count: u32 = len(expected)
  i: u32 = 0
  while i < count {
-  assert(read_fully(chunk, span(&bytes), arg_count * u32(4)))
+  assert(read_fully(span(&bytes)[0:arg_count * u32(4)]))
   words_of(view(&bytes), span(&args), arg_count)
-  assert(read_fully(chunk, span(&bytes), expected_count * u32(4)))
+  assert(read_fully(span(&bytes)[0:expected_count * u32(4)]))
   words_of(view(&bytes), span(&expected), expected_count)
   case(args[0], args[1], args[2], args[3], args[4], args[5], view(&expected))
   i = i + 1
  }
- assert(u64(c_read(c.Int(0), chunk, c.Size(1))) == u64(0))
- free(chunk)
+ assert(stream_at_eof())
  0
 }
 `
