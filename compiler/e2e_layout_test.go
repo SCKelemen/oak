@@ -179,18 +179,22 @@ main: (): i32 {
 }
 
 // Under-alignment of a field (align below the type's natural alignment)
-// is packing semantics and fails closed: the record is never emitted
-// with a guessed layout.
+// is packing semantics and leaves the record without a layout: it is
+// refused before any backend (compiler/record_layouts.go), and behind that
+// check the emitter fails closed, so the record is never emitted with a
+// guessed layout.
 func TestE2EUnderAlignedFieldFailsClosed(t *testing.T) {
 	src := `
 Bad: type = struct {
   wide(align: 2): u64
 }
 `
-	output, err := New().WithSource("underalign.oak", src).EmitC().Get()
-	if err != nil {
-		t.Fatalf("compilation failed: %v", err)
+	_, err := New().WithSource("underalign.oak", src).EmitC().Get()
+	refused := refusedRecordLayouts(t, "EmitC", err)
+	if len(refused.Diagnostics) != 1 || refused.Diagnostics[0].Title != "record Bad has no layout: field wide declares alignment 2, below its natural alignment 8" {
+		t.Fatalf("under-aligned field: %v", err)
 	}
+	output := emitCWithoutCodegenChecks(t, "underalign.oak", src)
 	if !strings.Contains(output, "OAK_UNSUPPORTED_RECORD_LAYOUT(oak_Bad)") {
 		t.Fatalf("under-aligned field must fail closed:\n%s", output)
 	}

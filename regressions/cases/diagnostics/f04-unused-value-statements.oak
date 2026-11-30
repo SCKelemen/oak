@@ -1,0 +1,34 @@
+// A statement that has a value and uses none of it is evaluated and its
+// value dropped: a comparison, a name, a field, a call for its result, a
+// discard. The program builds without a line from the C compiler and exits
+// 42. The review found `oak build` passing clang's "expression result
+// unused" through for `n == 4`, and the re-run for a name alone. Whether
+// Oak should itself refuse a statement that has no effect is the
+// unused-result rule (docs/spec/85-discipline.md section 6), which this
+// case does not state.
+// finding: diagnostics F4
+// roadmap: A13
+// probe: diagnostics/probes/h18_eq_as_statement.oak
+// probe: verify-language/sf/j06.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+P: type = struct { a: u8, b: u32 }
+
+double: (n: i32): i32 = n + n
+
+main: (): i32 {
+  n: i32 = 3
+  b: i32 = 2
+  p: P = P { a: 1, b: 2 }
+  xs: [2]u8 = [u8(1), u8(2)]
+  n == 4
+  b
+  p.a
+  xs[1]
+  n + 1
+  !(n == 4)
+  double(n)
+  _ = double(b)
+  n + 39
+}

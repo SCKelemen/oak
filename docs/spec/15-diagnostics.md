@@ -500,13 +500,15 @@ the instantiation, because no text tells `Opt_u8` the instance from
 that knows a type by its name or by a type expression of a declaration
 (`typechecker/type_spelling.go`). The equality refusal (`OAK-T0601`), the
 errors of the layout builtins, the claims and refusals of the layout
-model with its reasons (`OAK-R0302`, `OAK-R0303`), and the borrow inside
-a packed record (`OAK-R0304`), with its notes and its help line, take it:
+model with its reasons (`OAK-R0302`, `OAK-R0303`), the borrow inside a
+packed record (`OAK-R0304`), with its notes and its help line, and the
+record without a layout (`OAK-R0305`) take it:
 
 ```text
 static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9
 size_of[Opt[string]]() has no value in Oak's layout model: tagged union Opt[string] has no layout: variant Some: the type string has no established placement
 cannot take a view of w.words: the packed record Wire[u32] aligns it to 1 byte, and its u32 elements need 4-byte alignment
+record Ring[Box[u8], 0] has no layout: field buffer: the array [0]Box[u8] has no elements, and so no placement
 ```
 
 A template is written once and reported once for each instantiation, at

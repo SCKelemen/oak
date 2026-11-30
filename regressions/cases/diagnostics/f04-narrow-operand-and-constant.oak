@@ -1,0 +1,25 @@
+// A comparison of a narrow integer with a wider constant it cannot hold is
+// made in the wider type and has its answer: 200 is below 300, and is not
+// 300. A logical not on the left of a comparison applies to its operand
+// alone. The program builds without a line from the C compiler and exits
+// 42; clang reported the first as "result of comparison of constant 300
+// with expression of type 'u8' is always true" and the second as "logical
+// not is only applied to the left hand side of this comparison".
+// finding: diagnostics F4
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  x: u8 = 200
+  y: i8 = -3
+  a: Bool = true
+  b: Bool = false
+  r: i32 = 0
+  x < u16(300) ? { r = r + 1 }
+  x == u16(300) ? { r = r + 100 }
+  y > i16(-200) ? { r = r + 2 }
+  !a == b ? { r = r + 4 }
+  !a != !b ? { r = r + 8 }
+  r + 27
+}

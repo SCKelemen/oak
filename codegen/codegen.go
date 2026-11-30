@@ -4313,8 +4313,52 @@ func (cg *CodeGenerator) emitStatementExpression(expr ast.Expression, tc *typech
 		return
 	}
 	expr = cg.sequence(expr, tc)
-	cg.emitExpressionFragment(expr, tc)
+	// A statement that has a value drops it, and the C says so with a cast
+	// to void. `n == 4`, a bare `b` and `_ = f(x)` are statements of Oak
+	// (whether the first two should be is the unused-result rule,
+	// docs/spec/85-discipline.md section 6, and not the emitter's to
+	// decide); emitted as `( n == 4 );` and `b;` they made the C compiler
+	// answer a valid program with "expression result unused".
+	if cg.statementHasValue(expr, tc) {
+		cg.output.WriteString("(void)( ")
+		cg.emitExpressionFragment(expr, tc)
+		cg.output.WriteString(" )")
+	} else {
+		cg.emitExpressionFragment(expr, tc)
+	}
 	cg.write(";\n")
+}
+
+// checkedType is the type the checker recorded for an expression, nil when
+// it recorded none.
+func (cg *CodeGenerator) checkedType(expr ast.Expression, tc *typechecker.TypeChecker) typechecker.Type {
+	if tc == nil {
+		return nil
+	}
+	var checked typechecker.Type
+	if tok, positioned := ast.ExpressionToken(expr); positioned {
+		checked, _ = tc.ExpressionTypeAt(tok)
+	}
+	if checked == nil && tc.Env() != nil {
+		checked = tc.Env().CheckedExpressionType(expr)
+	}
+	return checked
+}
+
+// statementHasValue reports whether an expression statement leaves a value
+// behind: every expression but one of the unit type (a call made for its
+// effect) or of the type never (a call that does not return). An expression
+// the checker recorded no type for is taken by its form: a call is left as
+// the call it is, and anything else is a value.
+func (cg *CodeGenerator) statementHasValue(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	switch cg.checkedType(expr, tc).(type) {
+	case nil:
+		_, isCall := expr.(*ast.InvocationExpression)
+		return !isCall
+	case *typechecker.UnitType, *typechecker.NeverType:
+		return false
+	}
+	return true
 }
 
 // arithmeticHelpers names the prelude helper family for each total operator.
@@ -4406,16 +4450,166 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 			return
 		}
 	}
+	// A comparison of one read with itself has its answer in Oak, and C
+	// compilers report the comparison ("self-comparison always evaluates to
+	// true"): the answer is emitted.
+	if constant, decided := cg.selfComparison(expr, tc); decided {
+		cg.output.WriteString(constant)
+		return
+	}
 	// C style: space around operators, parentheses for grouping
 	if !bare {
 		cg.output.WriteString("( ")
 	}
-	cg.emitExpressionFragment(expr.Left, tc)
+	cg.emitComparisonOperand(expr, expr.Left, true, tc)
 	cg.output.WriteString(fmt.Sprintf(" %s ", expr.Operator))
-	cg.emitExpressionFragment(expr.Right, tc)
+	cg.emitComparisonOperand(expr, expr.Right, false, tc)
 	if !bare {
 		cg.output.WriteString(" )")
 	}
+}
+
+// comparisonOperators are the operators whose result is a Bool about two
+// operands of one type.
+var comparisonOperators = map[string]bool{"==": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true}
+
+// integerComparisonType is the machine integer type a comparison compares
+// in: the type its operands promote to, which the checker recorded
+// (typechecker.recordArithmetic; docs/spec/20-types.md section 11.1). It
+// reports false for a comparison of anything else.
+func (cg *CodeGenerator) integerComparisonType(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
+	if tc == nil || !comparisonOperators[expr.Operator] {
+		return "", false
+	}
+	name, known := tc.ArithmeticType(expr.Token)
+	if !known || typechecker.IsFloatName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// emitComparisonOperand emits one operand of the plain C operator. Two
+// shapes of operand are valid C that a C compiler reports all the same, and
+// are spelled so that it has nothing to report:
+//
+//   - An operand narrower than the type the comparison is made in is
+//     converted to that type explicitly. C converts it implicitly to the
+//     same effect, and then reports a constant peer the narrow type cannot
+//     hold: `x < u16(300)` over a u8 was `( x < ((u16)( 300 )) )`, "result
+//     of comparison of constant 300 with expression of type 'u8' is always
+//     true".
+//   - A logical not on the left of a comparison or a bitwise operator is
+//     parenthesized: `!a == b` was `( !( a ) == b )`, "logical not is only
+//     applied to the left hand side of this comparison".
+func (cg *CodeGenerator) emitComparisonOperand(expr *ast.InfixExpression, operand ast.Expression, left bool, tc *typechecker.TypeChecker) {
+	if wide, isInteger := cg.integerComparisonType(expr, tc); isInteger && !typechecker.IsLiteralOnlyExpression(operand) {
+		if own, isPrimitive := cg.checkedType(operand, tc).(*typechecker.PrimitiveType); isPrimitive {
+			if narrow := tc.FixedWidthName(own.Name); narrow != "" && narrow != wide {
+				cg.output.WriteString(fmt.Sprintf("((%s)( ", wide))
+				cg.emitExpressionFragment(operand, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
+		}
+	}
+	if left && cg.startsWithLogicalNot(operand, tc) {
+		switch expr.Operator {
+		case "==", "!=", "<", "<=", ">", ">=", "&", "|", "^":
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(operand, tc)
+			cg.output.WriteString(" )")
+			return
+		}
+	}
+	cg.emitExpressionFragment(operand, tc)
+}
+
+// startsWithLogicalNot reports an operand whose C begins with `!`: a prefix
+// not, and an inequality of aggregates, which is the negated call of their
+// equality function.
+func (cg *CodeGenerator) startsWithLogicalNot(operand ast.Expression, tc *typechecker.TypeChecker) bool {
+	switch e := operand.(type) {
+	case *ast.PrefixExpression:
+		return e.Operator == "!"
+	case *ast.InfixExpression:
+		if e.Operator == "!=" {
+			_, isAggregate := cg.equalityHelper(e, tc)
+			return isAggregate
+		}
+	}
+	return false
+}
+
+// selfComparison decides a comparison whose two operands are one read
+// (sameRead) of a value that equals itself: a machine integer, a Bool, a
+// function, a foreign integer or pointer. `x == x`, `x <= x` and `x >= x`
+// are true and `x != x`, `x < x` and `x > x` are false; a float is left to
+// the C operator, since NaN is not equal to itself.
+func (cg *CodeGenerator) selfComparison(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
+	if !comparisonOperators[expr.Operator] || !cg.sameRead(expr.Left, expr.Right, tc) {
+		return "", false
+	}
+	if _, isLiteral := expr.Left.(*ast.IntegerLiteral); isLiteral {
+		// Two equal integer literals are a constant expression of C as
+		// they stand, and no compiler reports them.
+		return "", false
+	}
+	if _, isInteger := cg.integerComparisonType(expr, tc); !isInteger {
+		switch operand := cg.checkedType(expr.Left, tc).(type) {
+		case *typechecker.BoolType, *typechecker.FunctionType:
+		case *typechecker.CType:
+			spelling := cg.parseTypeExpression(&ast.Identifier{Value: operand.String()})
+			if strings.Contains(spelling, "float") || strings.Contains(spelling, "double") {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	switch expr.Operator {
+	case "==", "<=", ">=":
+		return "oak_Bool_True", true
+	}
+	return "oak_Bool_False", true
+}
+
+// sameRead reports whether two operands read one thing and evaluate nothing
+// else: one name, one literal, one field of a same read, or one element of
+// a same read at a same index the checker proved in range, which is
+// emitted as the bare subscript (emitCoreIndex). A call, a checked index
+// and an operator are not reads: each is evaluated, and may trap.
+func (cg *CodeGenerator) sameRead(left, right ast.Expression, tc *typechecker.TypeChecker) bool {
+	switch l := left.(type) {
+	case *ast.Boolean:
+		r, same := right.(*ast.Boolean)
+		return same && l.Value == r.Value
+	case *ast.IntegerLiteral:
+		r, same := right.(*ast.IntegerLiteral)
+		return same && l.Value == r.Value && l.Wide == r.Wide && l.CheckedU128 == r.CheckedU128
+	case *ast.Identifier:
+		r, same := right.(*ast.Identifier)
+		if !same || l.Value != r.Value {
+			return false
+		}
+		// A name a catch-all arm binds is spelled as its scrutinee.
+		_, aliased := cg.matchAliases[l.Value]
+		return !aliased
+	case *ast.IndexExpression:
+		r, same := right.(*ast.IndexExpression)
+		if !same || !l.Dot || !r.Dot {
+			return false
+		}
+		lf, lNamed := l.Index.(*ast.Identifier)
+		rf, rNamed := r.Index.(*ast.Identifier)
+		return lNamed && rNamed && lf.Value == rf.Value && cg.sameRead(l.Left, r.Left, tc)
+	case *ast.InvocationExpression:
+		r, same := right.(*ast.InvocationExpression)
+		if !same || !isCoreIndex(l) || !isCoreIndex(r) || tc == nil || !tc.IndexProven(l.Token) || !tc.IndexProven(r.Token) {
+			return false
+		}
+		return cg.sameRead(l.Arguments[0], r.Arguments[0], tc) && cg.sameRead(l.Arguments[1], r.Arguments[1], tc)
+	}
+	return false
 }
 
 // emitCondition emits the condition of an if or while: an infix at the

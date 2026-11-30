@@ -404,8 +404,11 @@ func TestLayoutBuiltinRefusesWhatTheModelCannotPlace(t *testing.T) {
 	const declarations = `import(std)
 Opt[T]: type = Some: T | None
 Msg: type = Text: string | Empty
-Named: type = struct { name: string, n: u8 }
 `
+	// A record without a layout is refused where code is generated for it
+	// (compiler/record_layouts.go), so it is declared only beside the
+	// builtins that ask about it, which are refused first.
+	const named = "Named: type = struct { name: string, n: u8 }\n"
 	for query, reason := range map[string]string{
 		"size_of[string]()":      "size_of[string]() has no value in Oak's layout model: the type string has no established placement",
 		"align_of[[4]string]()":  "align_of[[4]string]() has no value in Oak's layout model: the type [4]string has no established placement",
@@ -421,11 +424,15 @@ Named: type = struct { name: string, n: u8 }
 		// more bytes than a u32 counts.
 		"size_of[[2](u32) -> u32]()": "size_of[[2]fn(u32) -> u32]() has no value in Oak's layout model: the type [2]fn(u32) -> u32 has no established placement",
 		"size_of[Buffer[f32]]()":     "size_of[Buffer[f32]]() has no value in Oak's layout model: the type Buffer[f32] has no established placement",
-		"size_of[[0]u8]()":           "size_of[[0]u8]() has no value in Oak's layout model: the type [0]u8 has no established placement",
+		"size_of[[0]u8]()":           "size_of[[0]u8]() has no value in Oak's layout model: the array [0]u8 has no elements, and so no placement",
 		"size_of[[2147483648]u32]()": "size_of[[2147483648]u32]() has no value in Oak's layout model: the array [2147483648]u32 is larger than a u32 can count",
 	} {
-		call := declarations + "main: (): i32 {\n  n: u32 = " + query + "\n  i32_bits_u32(n)\n}\n"
-		claim := declarations + "static_assert(" + query + " == u32(16))\nmain: (): i32 = 0\n"
+		header := declarations
+		if strings.Contains(query, "Named") {
+			header += named
+		}
+		call := header + "main: (): i32 {\n  n: u32 = " + query + "\n  i32_bits_u32(n)\n}\n"
+		claim := header + "static_assert(" + query + " == u32(16))\nmain: (): i32 = 0\n"
 		for emitter, emit := range map[string]func(Compilation) error{
 			"Check": func(comp Compilation) error { _, err := comp.Check().Get(); return err },
 			"EmitC": func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
