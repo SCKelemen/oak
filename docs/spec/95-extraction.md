@@ -1260,6 +1260,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_record_invalid`, `sync_record_ok` — `sync_record` is total on a
   log with the invariant, its refusals write nothing, and a logged delta
   is `record` followed by the least `trim` that fits the storage.
+  `sync_collect_spec` — the records numbered below the least of `next`
+  and the acknowledged counters leave, and no other.
+  `Oak/Stdlib/CrdtSyncReceiveRefinement.lean`: `sync_ack_spec`,
+  `sync_ack_advances`, `sync_ack_bounded`, `sync_ack_refusal_lowers`;
+  the guard of `sync_receive` in terms of the scanned header —
+  `sync_receive_malformed`, `sync_receive_refuses`,
+  `sync_receive_duplicate`, `sync_receive_refused_iff`;
+  `sync_receive_seen` — `seen` only advances, within the message;
+  `sync_receive_state_refines` — a full state keeps the log's invariant.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's joins and messages
   (`sync_apply`, `sync_join`, `sync_relog`, `sync_send`, `sync_scan`),

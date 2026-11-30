@@ -29,11 +29,12 @@ a model of the log that mirrors the variables `c`, `base` and `D` of
   returns the log; otherwise the result refines `record` followed by `k`
   `trim` steps, where `k` is the least number of oldest records whose
   removal makes the new record fit the storage.
-* `sync_collect_*`: `sync_collect` computes the least of `log.next` and the
-  acknowledged counters, and drops exactly the records numbered below it.
-* `sync_ack_*`: what `sync_ack` returns in terms of the bytes read.
-* `sync_receive_guard`: the causal-delivery guard of `sync_receive` in terms
-  of the header `sync_scan` returns.
+* `sync_collect_spec`: `sync_collect` computes the least of `log.next` and
+  the acknowledged counters (`lowOf`), and drops exactly the records
+  numbered below it.
+
+`CrdtSyncReceiveRefinement.lean` continues with `sync_ack` and the guard of
+`sync_receive`.
 
 Every theorem is over the extracted functions, for every input that meets
 the stated hypotheses and every sufficient fuel.
@@ -910,5 +911,239 @@ theorem sync_open_refines (slots : Array SyncSlot) (hs : slots.size < 2 ^ 32) (n
 theorem Refines.covers_slots (h : Refines slots log m) :
     log.base.toNat + m.recs.length = log.next.toNat ∧ log.slots.toNat = slen m.recs :=
   ⟨by rw [h.base, h.next]; exact h.covers, h.slots_len⟩
+
+/-! ## `sync_collect` -/
+
+/-- The least of `n` and the counters `as`. -/
+def lowOf (n : Nat) (as : List UInt64) : Nat := as.foldl (fun a x => min a x.toNat) n
+
+theorem lowOf_le (as : List UInt64) : ∀ n, lowOf n as ≤ n := by
+  induction as with
+  | nil => intro n; exact Nat.le_refl _
+  | cons x as ih => intro n; exact Nat.le_trans (ih _) (Nat.min_le_left _ _)
+
+theorem lowOf_le_mem (as : List UInt64) : ∀ n x, x ∈ as → lowOf n as ≤ x.toNat := by
+  induction as with
+  | nil => intro n x hx; simp at hx
+  | cons y as ih =>
+    intro n x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact Nat.le_trans (lowOf_le as _) (Nat.min_le_right _ _)
+    · exact ih _ x hx
+
+/-- The least is attained: it is `n` or one of the counters. -/
+theorem lowOf_attained (as : List UInt64) : ∀ n, lowOf n as = n ∨ ∃ x ∈ as, lowOf n as = x.toNat := by
+  induction as with
+  | nil => intro n; exact Or.inl rfl
+  | cons y as ih =>
+    intro n
+    rcases ih (min n y.toNat) with h | ⟨x, hx, h⟩
+    · by_cases hny : n ≤ y.toNat
+      · exact Or.inl (by show lowOf (min n y.toNat) as = n; rw [h]; exact Nat.min_eq_left hny)
+      · exact Or.inr ⟨y, List.mem_cons_self, by
+          show lowOf (min n y.toNat) as = y.toNat; rw [h]; exact Nat.min_eq_right (by omega)⟩
+    · exact Or.inr ⟨x, List.mem_cons_of_mem _ hx, h⟩
+
+/-- The first loop of `sync_collect` folds `min_merge` over the counters. -/
+theorem collect_loop1 (acked : Array UInt64) (ha : acked.size < 2 ^ 32) (fuel : Nat) :
+    ∀ (low : UInt64) (i : UInt32), i.toNat ≤ acked.size → acked.size - i.toNat < fuel →
+    ∃ low' i', sync_collect.loop1 acked low i fuel = some (low', i') ∧
+      low'.toNat = lowOf low.toNat (acked.toList.drop i.toNat) := by
+  induction fuel with
+  | zero => intro low i _ hf; omega
+  | succ fuel ih =>
+    intro low i hi hf
+    unfold sync_collect.loop1
+    have hN := size_toUInt32 acked ha
+    by_cases hlt : i.toNat < acked.size
+    · have hcd : decide (i < acked.size.toUInt32) = true :=
+        decide_eq_true (by rw [UInt32.lt_iff_toNat_lt, hN]; exact hlt)
+      have hi1 := toNat_succ i (by omega)
+      simp only [hcd, ↓reduceIte, min_merge, Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+      obtain ⟨low', i', heq, hlow⟩ := ih (if decide (acked.getD i.toNat 0 < low) then acked.getD i.toNat 0 else low)
+        (i + 1) (by omega) (by omega)
+      refine ⟨low', i', heq, ?_⟩
+      rw [hlow, hi1, drop_cons_getD acked i.toNat 0 hlt]
+      show _ = lowOf (min low.toNat (acked.getD i.toNat 0).toNat) _
+      congr 1
+      by_cases hc : acked.getD i.toNat 0 < low
+      · rw [if_pos (decide_eq_true hc)]
+        rw [UInt64.lt_iff_toNat_lt] at hc
+        exact (Nat.min_eq_right (by omega)).symm
+      · rw [if_neg (by rw [decide_eq_true_eq]; exact hc)]
+        rw [UInt64.lt_iff_toNat_lt] at hc
+        exact (Nat.min_eq_left (by omega)).symm
+    · have hcd : decide (i < acked.size.toUInt32) = false :=
+        decide_eq_false (by rw [UInt32.lt_iff_toNat_lt, hN]; exact hlt)
+      simp only [hcd, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨low, i, rfl, ?_⟩
+      rw [drop_size acked i.toNat (by omega)]; rfl
+
+/-- The scan loop of `sync_collect` stops at the first slot of the record
+numbered `low`. -/
+theorem collect_loop2 (h : Refines slots log m) (low : UInt64) (K : Nat) (hK : K ≤ m.recs.length)
+    (hlow : low.toNat = m.base + K) (fuel : Nat) :
+    ∀ d : UInt32, d.toNat ≤ slen (m.recs.take K) → slen (m.recs.take K) - d.toNat < fuel →
+    ∃ d', sync_collect.loop2 slots log low d fuel = some d' ∧ d'.toNat = slen (m.recs.take K) := by
+  induction fuel with
+  | zero => intro d _ hf; omega
+  | succ fuel ih =>
+    intro d h1 hf
+    unfold sync_collect.loop2
+    simp only [sync_seq_eq, Option.bind_eq_bind, Option.bind_some]
+    have hS := h.slots_len
+    have hle := slen_take_le m.recs K
+    by_cases hin : d.toNat < slen (m.recs.take K)
+    · obtain ⟨j, hj, hj1, hj2⟩ := slen_locate m.recs (d.toNat + 1) (by omega) (by omega)
+      have hjK : j < K := by
+        apply Classical.byContradiction
+        intro hn
+        have := slen_take_mono m.recs K j (by omega)
+        omega
+      have hcur := h.seq_at j d.toNat hj (by omega) (by omega)
+      have hcd : decide (d < log.slots) = true := decide_eq_true (UInt32.lt_iff_toNat_lt.mpr (by omega))
+      have hcl : decide (sq (slots.getD d.toNat default) < low) = true :=
+        decide_eq_true (by rw [UInt64.lt_iff_toNat_lt, hcur, hlow]; omega)
+      simp only [hcd, hcl, Bool.and_self, ↓reduceIte]
+      have hclt := log.slots.toNat_lt
+      have hd := toNat_succ d (by omega)
+      exact ih (d + 1) (by omega) (by omega)
+    · have hdP : d.toNat = slen (m.recs.take K) := by omega
+      by_cases hend : d.toNat < log.slots.toNat
+      · have hk1 : K < m.recs.length := by
+          apply Classical.byContradiction
+          intro hn
+          rw [slen_take_all m.recs K (by omega)] at hdP
+          omega
+        have hne := h.nonempty _ (List.getElem_mem hk1)
+        have hcur := h.seq_at K d.toNat hk1 (by omega) (by rw [slen_take_succ m.recs K hk1]; omega)
+        have hcl : decide (sq (slots.getD d.toNat default) < low) = false :=
+          decide_eq_false (by rw [UInt64.lt_iff_toNat_lt, hcur, hlow]; omega)
+        simp only [hcl, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨d, rfl, hdP⟩
+      · have hcd : decide (d < log.slots) = false :=
+          decide_eq_false (fun hh => hend (UInt32.lt_iff_toNat_lt.mp hh))
+        simp only [hcd, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨d, rfl, hdP⟩
+
+/-- The move loop of `sync_collect` (the loop of `sync_room`). -/
+theorem collect_loop3 (log : SyncLog) (drop : UInt32) (fuel : Nat) :
+    ∀ (items : Array SyncSlot) (k : UInt32), drop.toNat ≤ k.toNat → k.toNat ≤ log.slots.toNat →
+    log.slots.toNat ≤ items.size → log.slots.toNat - k.toNat < fuel →
+    ∃ out k', sync_collect.loop3 items log drop k fuel = some (out, k') ∧ out.size = items.size ∧
+      ∀ p, out.getD p default =
+        if k.toNat - drop.toNat ≤ p ∧ p < log.slots.toNat - drop.toNat
+        then items.getD (p + drop.toNat) default else items.getD p default := by
+  induction fuel with
+  | zero => intro items k _ _ _ hf; omega
+  | succ fuel ih =>
+    intro items k hg hi hc hf
+    unfold sync_collect.loop3
+    by_cases hlt : k.toNat < log.slots.toNat
+    · have hcd : decide (k < log.slots) = true := decide_eq_true (UInt32.lt_iff_toNat_lt.mpr hlt)
+      simp only [hcd, ↓reduceIte]
+      have hclt := log.slots.toNat_lt
+      have hi1 := toNat_succ k (by omega)
+      have hsub : (k - drop).toNat = k.toNat - drop.toNat :=
+        UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr hg)
+      obtain ⟨out, k', heq, hsz, hread⟩ := ih (items.setIfInBounds (k - drop).toNat (items.getD k.toNat default))
+        (k + 1) (by omega) (by omega) (by rw [Array.size_setIfInBounds]; exact hc) (by omega)
+      refine ⟨out, k', heq, by rw [hsz, Array.size_setIfInBounds], fun p => ?_⟩
+      rw [hread p, hi1, hsub, getD_set, getD_set]
+      by_cases hp : k.toNat + 1 - drop.toNat ≤ p ∧ p < log.slots.toNat - drop.toNat
+      · rw [if_pos hp, if_neg (by omega), if_pos (by omega)]
+      · rw [if_neg hp]
+        by_cases hpi : p = k.toNat - drop.toNat
+        · rw [if_pos ⟨hpi.symm, by omega⟩, if_pos (by omega)]
+          congr 1; omega
+        · rw [if_neg (by omega), if_neg (by omega)]
+    · have hcd : decide (k < log.slots) = false :=
+        decide_eq_false (fun h => hlt (UInt32.lt_iff_toNat_lt.mp h))
+      simp only [hcd, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨items, k, rfl, rfl, fun p => ?_⟩
+      rw [if_neg (by omega)]
+
+/-- Moving the slots of the records from the `K`-th on to the front gives
+a log that refines `trim K`. -/
+theorem refines_shift (h : Refines slots log m) (K : Nat) (hK : K ≤ m.recs.length) (d : UInt32)
+    (hd : d.toNat = slen (m.recs.take K)) (first : UInt64) (hfirst : first.toNat = m.base + K)
+    (out : Array SyncSlot) (hsz : out.size = slots.size)
+    (hread : ∀ p, out.getD p default =
+      if d.toNat - d.toNat ≤ p ∧ p < log.slots.toNat - d.toNat
+      then slots.getD (p + d.toNat) default else slots.getD p default) :
+    Refines out ⟨log.next, first, log.slots - d⟩ (m.trim K) := by
+  have hS := h.slots_len
+  have hfit := h.fits
+  have hPle := slen_take_le m.recs K
+  have hds : (log.slots - d).toNat = log.slots.toNat - d.toNat :=
+    UInt32.toNat_sub_of_le _ _ (by rw [UInt32.le_iff_toNat_le]; omega)
+  have hsplit := slen_split m.recs K
+  have hcov := h.covers
+  have hbase : first = log.base + UInt64.ofNat (m.recs.take K).length := by
+    apply UInt64.toNat.inj
+    have hb := h.base
+    have hn := h.bound
+    rw [hfirst, UInt64.toNat_add, UInt64.toNat_ofNat', List.length_take, Nat.min_eq_left hK, hb]
+    rw [Nat.mod_eq_of_lt (a := K) (by omega), Nat.mod_eq_of_lt (by omega)]
+  refine ⟨by rw [hsz]; exact h.size, by rw [hsz]; show (log.slots - d).toNat ≤ _; omega, h.next,
+    hfirst, by show m.base + K + (m.recs.drop K).length = m.next; simp; omega, h.bound,
+    fun r hr => h.nonempty r (List.mem_of_mem_drop hr), fun r hr => h.ok r (List.mem_of_mem_drop hr), ?_⟩
+  show out.toList.take (log.slots - d).toNat = flat first (m.recs.drop K)
+  apply take_eq_of_getD out default _ (by rw [hsz]; omega)
+  · rw [flat_length]; omega
+  · intro p hp
+    rw [hread p, if_pos (by omega), hbase]
+    have hsl := h.slot_at (p + d.toNat) (by omega)
+    rw [← List.take_append_drop K m.recs, flat_append,
+      List.getElem?_append_right (by rw [flat_length]; omega), flat_length] at hsl
+    rw [← hsl]
+    congr 1; omega
+
+/-- **`sync_collect` drops exactly the acknowledged prefix.** On a log
+with the invariant the call succeeds; with `low` the least of `log.next`
+and the acknowledged counters, the result refines the model with its
+records numbered below `low` trimmed — none when `low` is not above
+`base`, and then the log and the slots are returned as given — and so has
+the invariant. -/
+theorem sync_collect_spec (h : Refines slots log m) (acked : Array UInt64) (ha : acked.size < 2 ^ 32)
+    (fuel : Nat) (hf : slots.size + acked.size + 2 ≤ fuel) :
+    ∃ log' out, sync_collect slots log acked fuel = some (.Ok log', out) ∧
+      Refines out log' (m.trim (lowOf m.next acked.toList - m.base)) ∧ out.size = slots.size ∧
+      log'.next = log.next ∧ (lowOf m.next acked.toList ≤ m.base → log' = log ∧ out = slots) := by
+  have hN := size_toUInt32 slots h.size
+  have hfit := h.fits
+  have hS := h.slots_len
+  have hc1 : decide (log.slots > slots.size.toUInt32) = false :=
+    decide_eq_false (by
+      show ¬ slots.size.toUInt32 < log.slots
+      rw [UInt32.lt_iff_toNat_lt, hN]; omega)
+  obtain ⟨low, i', hl1, hlow⟩ := collect_loop1 acked ha fuel log.next 0 (Nat.zero_le _)
+    (by show acked.size - 0 < fuel; omega)
+  rw [show (0 : UInt32).toNat = 0 from rfl, List.drop_zero, h.next] at hlow
+  unfold sync_collect
+  simp only [hc1, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind, Option.pure_def, hl1,
+    Option.bind_some]
+  by_cases hle : lowOf m.next acked.toList ≤ m.base
+  · have hcd : decide (low ≤ log.base) = true :=
+      decide_eq_true (by rw [UInt64.le_iff_toNat_le, hlow, h.base]; exact hle)
+    simp only [hcd, ↓reduceIte, Option.bind_some]
+    refine ⟨log, slots, rfl, ?_, rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
+    rw [Nat.sub_eq_zero_of_le hle]
+    exact h
+  · have hcd : decide (low ≤ log.base) = false :=
+      decide_eq_false (by rw [UInt64.le_iff_toNat_le, hlow, h.base]; exact hle)
+    simp only [hcd, Bool.false_eq_true, ↓reduceIte]
+    have hln := lowOf_le acked.toList m.next
+    have hcov := h.covers
+    have hK : lowOf m.next acked.toList - m.base ≤ m.recs.length := by omega
+    have hPle := slen_take_le m.recs (lowOf m.next acked.toList - m.base)
+    obtain ⟨d, hl2, hd⟩ := collect_loop2 h low _ hK (by rw [hlow]; omega) fuel 0 (Nat.zero_le _)
+      (by show _ - 0 < fuel; omega)
+    obtain ⟨out, k', hl3, hsz, hread⟩ := collect_loop3 log d fuel slots d (Nat.le_refl _) (by omega)
+      hfit (by omega)
+    rw [hl2]
+    simp only [Option.bind_some, hl3]
+    exact ⟨_, out, rfl, refines_shift h _ hK d hd low (by rw [hlow]; omega) out hsz hread, hsz, rfl,
+      fun hh => absurd hh hle⟩
 
 end Oak.Stdlib.Crdt.SyncRefinement

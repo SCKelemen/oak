@@ -2336,10 +2336,42 @@ refines `record` followed by `k` `trim` steps and so has the invariant,
 and `k` is the least number of oldest records whose removal makes the log
 fit the storage** (all of them and the new record, when the delta alone
 is larger than the storage: the log is cut).
+`sync_collect_spec`: on a log with the invariant `sync_collect` succeeds
+and **drops exactly the records numbered below the least of `next` and
+the acknowledged counters** (`lowOf`; counters above `next` are harmless,
+and with none the whole log goes), returning the log and the slots as
+given when that number is not above `base`; the result has the invariant.
+
+Acknowledgements and the guard
+(`spec/lean/Oak/Stdlib/CrdtSyncReceiveRefinement.lean`), for every input
+and every fuel. `sync_ack_spec`: an accepted acknowledgement carries a
+number within `log.next`; the new counter is that number when the
+neighbor refused and the greater of the old counter and the number
+otherwise. `sync_ack_advances`: an acknowledgement that is not a refusal
+only advances the counter; `sync_ack_bounded`: a counter within `next`
+stays within it; `sync_ack_refusal_lowers`: a refusal can lower it (the
+counter 5 and the bytes `01 0C 03 01` give 3, kernel-checked), as 15.5
+says it must. In terms of the header `sync_scan` returns:
+`sync_receive_malformed` (a message the scan rejects is rejected with
+that error and nothing is written), `sync_receive_refuses` (**an interval
+that starts after `seen` is refused**: the receipt carries the count, the
+log and `seen` as given, and nothing is written),
+`sync_receive_duplicate` (a message at or below `seen` changes nothing),
+`sync_receive_refused_iff` (a successful call says `refused` exactly when
+the message starts after `seen`: `Refuses` of `CausalSync.tla`),
+`sync_receive_seen` (`seen` only advances, and never past the message's
+`hi`), and `sync_receive_state_refines` (a full-state message returns the
+slots as given and a log with the invariant: unchanged, or cut at
+`next + 1`).
 
 Not proved: that the Oak loops compute the model's join (`sync_apply`,
 `sync_join`, `sync_relog` and the encoding are related to this section by
-the differential test, not by a theorem); that a successful `sync_receive`
+the differential test, not by a theorem); that the bytes `sync_send`
+writes are a message `sync_scan` accepts with the interval sent (it needs
+the LEB128 round trip over the extracted `enc_put` and `enc_get`, which
+is proved on the hand model `Codec` only), and that a deltas message
+keeps the invariant of the log (`sync_relog`); the round trip of
+`sync_ack_encode` and `sync_ack`; that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
