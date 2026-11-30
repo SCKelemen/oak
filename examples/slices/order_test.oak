@@ -1,0 +1,121 @@
+package main
+
+import(testing)
+import("bytes")
+import("slices")
+import("cmp")
+
+// Fold from the back. Every unequal pair overrides the decision made by
+// later elements, including the initial decision from the two lengths.
+reference_order: (a: []u32, b: []u32): Ordering {
+  result: Ordering = cmp.compare(len(a), len(b))
+  i: u32 = cmp.min(len(a), len(b))
+  while i > u32(0) {
+    i = i - u32(1)
+    a[i] != b[i] ? { result = cmp.compare(a[i], b[i]) }
+  }
+  result
+}
+
+word_order: (a: u32, b: u32): Ordering = cmp.compare(a, b)
+
+check_order: (a: []u32, b: []u32): () {
+  expected: Ordering = reference_order(a, b)
+  test_check(slices.order(a, b) == expected, u32(70))
+  test_check(slices.order(b, a) == cmp.reverse(expected), u32(71))
+  test_check(slices.order_by(a, b, word_order) == expected, u32(72))
+  test_check(slices.equal(a, b) == cmp.is_equal(expected), u32(73))
+}
+
+// Codes 1..15 enumerate all binary strings of lengths zero through three.
+binary_words: (dst: [*]u32, code: u32): u32 {
+  bits: u32 = code
+  n: u32 = 0
+  while bits > u32(1) {
+    dst[n] = (bits & u32(1)) << u32(31)
+    bits = bits >> u32(1)
+    n = n + u32(1)
+  }
+  n
+}
+
+TestSliceOrder: (): () {
+  a: [3]u32
+  b: [3]u32
+  i: u32 = 1
+  while i < u32(16) {
+    n: u32 = binary_words(span(&a), i)
+    j: u32 = 1
+    while j < u32(16) {
+      m: u32 = binary_words(span(&b), j)
+      check_order(view(&a)[0:n], view(&b)[0:m])
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+}
+
+PropertySliceOrder: (tape: []u8): () {
+  choices: [1]TestChoices
+  a: [18]u32
+  b: [18]u32
+  c: [18]u32
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  m: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  k: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  shared: u32 = test_range(span(&choices), tape, u32(0), u32(16))
+  i: u32 = 0
+  while i < u32(16) {
+    a[i+u32(1)] = i
+    b[i+u32(2)] = i
+    c[i] = i
+    i >= shared ? {
+      a[i+u32(1)] = test_range(span(&choices), tape, u32(0), u32(3))
+      b[i+u32(2)] = test_range(span(&choices), tape, u32(0), u32(3))
+      c[i] = test_range(span(&choices), tape, u32(0), u32(3))
+    }
+    i = i + u32(1)
+  }
+  x: []u32 = view(&a)[1:n+u32(1)]
+  y: []u32 = view(&b)[2:m+u32(2)]
+  z: []u32 = view(&c)[0:k]
+  check_order(x, y)
+  cmp.is_less_or_equal(slices.order(x, y)) && cmp.is_less_or_equal(slices.order(y, z)) ? {
+    test_check(cmp.is_less_or_equal(slices.order(x, z)), u32(74))
+  }
+}
+
+FuzzSliceOrder: (data: []u8): () {
+  len(data) == u32(0) ? { return }
+  split: u32 = u32(data[0]) % len(data)
+  a: []u8 = data[1:split+u32(1)]
+  b: []u8 = data[split+u32(1):len(data)]
+  test_check(slices.order(a, b) == bytes.order(a, b), u32(75))
+}
+
+// Compare two keys a chunk at a time. A chunk ending before the decision
+// makes the caller advance to the next chunk, including at exact boundaries.
+SimSliceOrder: (tape: []u8): () {
+  choices: [1]TestChoices
+  a: [32]u32
+  b: [32]u32
+  n: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  m: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  bad: u32 = test_range(span(&choices), tape, u32(0), u32(32))
+  i: u32 = 0
+  while i < u32(32) {
+    a[i] = u32(65536)+i
+    b[i] = i == bad ? u32(7) | a[i]
+    i = i + u32(1)
+  }
+  end: u32 = cmp.min(n, m)
+  at: u32 = 0
+  result: Ordering = .Equal
+  while at < end && cmp.is_equal(result) {
+    next: u32 = at + test_range(span(&choices), tape, u32(1), end-at)
+    result = slices.order(view(&a)[at:next], view(&b)[at:next])
+    at = next
+  }
+  result = cmp.then(result, cmp.compare(n,m))
+  test_check(result == reference_order(view(&a)[0:n], view(&b)[0:m]), u32(76))
+}

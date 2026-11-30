@@ -27,8 +27,7 @@ import (
 func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeChecker) {
 	cg.globalTypes = make(map[string]localContainer)
 	cg.mutatedGlobals = mutatedGlobals(program)
-	cg.foldEnv = object.NewEnvironment()
-	cg.foldEnv.SetCheckedTypes(tc)
+	cg.foldEnv = evaluator.NewConstantEnvironment(program, tc)
 	cg.constantGlobals = make(map[string]bool)
 	if cg.nativeGlobals == nil {
 		cg.nativeGlobals = make(map[string]bool)
@@ -231,9 +230,13 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	if typeName, isIdent := decl.Type.(*ast.Identifier); isIdent {
 		cg.foldTypeHint = typeName.Value
 	}
+	failures := len(cg.globalErrors)
 	cg.emitFileScopeInitializer(decl.Value, tc)
 	cg.foldTypeHint = ""
 	cg.output.WriteString(";\n")
+	if len(cg.globalErrors) != failures {
+		return
+	}
 	// A constant global is readable by the constant initializers after it:
 	// bind its value in the fold environment. A measured constant is not
 	// one: its value is the load's.

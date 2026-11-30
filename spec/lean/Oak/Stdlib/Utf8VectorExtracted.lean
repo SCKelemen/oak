@@ -27,11 +27,9 @@ def table_high2 : Array UInt8 := (#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : 
 
 def incomplete_max : Array UInt8 := (#[(255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (255 : UInt8), (239 : UInt8), (223 : UInt8), (191 : UInt8)] : Array UInt8)
 
-def UTF8_LEAD : Array UInt8 := ((#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8)] ++ #[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (2 : UInt8), (19 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (3 : UInt8), (35 : UInt8), (3 : UInt8), (3 : UInt8), (52 : UInt8), (4 : UInt8), (4 : UInt8), (4 : UInt8), (68 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
+def UTF8_LEAD : Array UInt8 := ((#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8)] ++ #[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (19 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (35 : UInt8), (11 : UInt8), (11 : UInt8), (68 : UInt8), (12 : UInt8), (12 : UInt8), (12 : UInt8), (132 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
 
-def UTF8_SECOND_LO : Array UInt8 := (#[(128 : UInt8), (160 : UInt8), (128 : UInt8), (144 : UInt8), (128 : UInt8), (128 : UInt8), (128 : UInt8), (128 : UInt8)] : Array UInt8)
-
-def UTF8_SECOND_HI : Array UInt8 := (#[(191 : UInt8), (191 : UInt8), (159 : UInt8), (191 : UInt8), (143 : UInt8), (191 : UInt8), (191 : UInt8), (191 : UInt8)] : Array UInt8)
+def UTF8_SECOND : Array UInt8 := ((#[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)] ++ #[(168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
 
 def special_cases (high1 : (Vector UInt8 16)) (low1 : (Vector UInt8 16)) (high2 : (Vector UInt8 16)) (input : (Vector UInt8 16)) (prev1 : (Vector UInt8 16)) (fuel : Nat) : Option ((Vector UInt8 16)) := do
   let r2 := high1
@@ -180,43 +178,46 @@ def ascii_end.loop2 (src : Array UInt8) (at_ : UInt32) : Nat → Option (UInt32)
 def ascii_end (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
   let at_ : UInt32 := start
   let at_ ← ascii_end.loop1 src at_ fuel
-  let at_ ← ascii_end.loop2 src at_ fuel
+  let at_ ← (if ((decide ((src.size.toUInt32) >= (16 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (16 : UInt32))))) then (do
+      let bits : UInt32 := (Oak.Simd.Bytes16.mask (Oak.Simd.Bytes16.load src at_))
+      let at_ := (at_ + (Oak.Simd.ctz32 bits))
+      pure at_)
+    else (do
+      let at_ ← ascii_end.loop2 src at_ fuel
+      pure at_))
   pure at_
 
-def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+def utf8_multibyte_width (info : UInt32) (second : UInt8) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let width : UInt32 := (info &&& (7 : UInt32))
-  let kind : UInt32 := ((info >>> (4 : UInt32)) &&& (7 : UInt32))
-  pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
+  let classes : UInt32 := ((UTF8_SECOND.getD (second.toUInt32).toNat (0 : UInt8)).toUInt32)
+  pure (if ((classes &&& info) == (0 : UInt32)) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))
 
-def step_tail (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+def step_tail (src : Array UInt8) (at_ : UInt32) (info : UInt32) (fuel : Nat) : Option (UInt32) := do
   let remaining : UInt32 := ((src.size.toUInt32) - at_)
-  let second : UInt32 := (if (decide (remaining > (1 : UInt32))) then ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
+  let second : UInt8 := (if (decide (remaining > (1 : UInt32))) then (src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) else (0 : UInt8))
   let third : UInt32 := (if (decide (remaining > (2 : UInt32))) then ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
   let fourth : UInt32 := (if (decide (remaining > (3 : UInt32))) then ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
-  let r1 ← utf8_sequence_width ((src.getD at_.toNat (0 : UInt8)).toUInt32) second third fourth fuel
+  let r1 ← utf8_multibyte_width info second third fourth fuel
   let width : UInt32 := r1
   pure (if (decide (width > remaining)) then at_ else (at_ + width))
 
 def step (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD ((src.getD at_.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)
   let r1 ← (
-    if (decide ((src.size.toUInt32) >= (4 : UInt32))) then (do
+    if (decide (info <= (1 : UInt32))) then (do
+      pure (at_ + info))
+    else (do
       let r2 ← (
-        if (decide (at_ < ((src.size.toUInt32) - (4 : UInt32)))) then (do
-          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
-          let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
+        if ((decide ((src.size.toUInt32) >= (4 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (4 : UInt32))))) then (do
+          let second : UInt8 := (src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8))
           let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
           let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
-          let r3 ← utf8_sequence_width lead second third fourth fuel
-          let width : UInt32 := r3
-          pure (at_ + width))
+          let r3 ← utf8_multibyte_width info second third fourth fuel
+          pure (at_ + r3))
         else (do
-          let r4 ← step_tail src at_ fuel
+          let r4 ← step_tail src at_ info fuel
           pure r4))
-      pure r2)
-    else (do
-      let r5 ← step_tail src at_ fuel
-      pure r5))
+      pure r2))
   pure r1
 
 def scalar_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UInt32) (stop : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
@@ -386,20 +387,24 @@ def count.loop1 (src : Array UInt8) (at_ : UInt32) (total : UInt32) (well_formed
   | fuel + 1 => do
     if ((decide (at_ < (src.size.toUInt32))) && well_formed) then do
       let (at_, total, well_formed) ← (if (decide ((src.getD at_.toNat (0 : UInt8)) < (128 : UInt8))) then (do
-          let next : UInt32 := (at_ + (1 : UInt32))
-          let r1 ← (
-            if ((decide (next < (src.size.toUInt32))) && (decide ((src.getD next.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
-              let r2 ← ascii_end src at_ fuel
-              pure r2)
+          let end_ : UInt32 := (at_ + (1 : UInt32))
+          let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+              let end_ := (end_ + (1 : UInt32))
+              let end_ ← (if ((decide (end_ < (src.size.toUInt32))) && (decide ((src.getD end_.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+                  let r1 ← ascii_end src at_ fuel
+                  let end_ := r1
+                  pure end_)
+                else (do
+                  pure end_))
+              pure end_)
             else (do
-              pure next))
-          let end_ : UInt32 := r1
+              pure end_))
           let total := (total + (end_ - at_))
           let at_ := end_
           pure (at_, total, well_formed))
         else (do
-          let r3 ← step src at_ fuel
-          let next : UInt32 := r3
+          let r2 ← step src at_ fuel
+          let next : UInt32 := r2
           let (at_, total, well_formed) ← (if (next == at_) then (do
               let well_formed := false
               pure (at_, total, well_formed))
@@ -417,5 +422,15 @@ def count (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error) := do
   let well_formed : Bool := true
   let (at_, total, well_formed) ← count.loop1 src at_ total well_formed fuel
   pure (if well_formed then (Result_u32_Error.Ok total) else (Result_u32_Error.Err Error.InvalidEncoding))
+
+def utf8_sequence_width (first : UInt32) (second : UInt8) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+  let r1 ← (
+    if (decide (info <= (1 : UInt32))) then (do
+      pure info)
+    else (do
+      let r2 ← utf8_multibyte_width info second third fourth fuel
+      pure r2))
+  pure r1
 
 end Oak.Stdlib.Utf8Vector

@@ -4,8 +4,8 @@ import("net/status")
 
 pub Stream: type = struct { id: i64 }
 
-native_net_stream_io: (id: c.Int64, data: c.Ptr, data_len: c.Size, write: c.UInt32, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_io")
-native_net_stream_finish: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_finish")
+native_net_stream_io: (id: c.Int64, data: c.Ptr, data_len: c.Size, write: c.UInt32, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_net_stream_io")
+native_net_stream_finish: (id: c.Int64): c.Int64 effects { Host.Write, Os.Syscall, Thread.Block } = c.extern("oak_net_stream_finish")
 native_net_stream_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_close")
 
 pub read: (stream: Stream, dst: [*]u8, timeout_ms: u32): Result[u32, status.Code] =

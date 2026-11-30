@@ -1,0 +1,1040 @@
+{
+  "host": "Darwin ARM64, Apple M5 Max, macOS 26.6",
+  "compiler_revision": "b6332487ecaf3e2372ed5271768c612a50b68954",
+  "compiler_sha256": "3bd11421713ba7d79069ae446fc0a13499ea7a96319b9bf5a835da0086ce59ad",
+  "solver_revision": "259ddf2657faa97cf87ce251c336e6c0c587c4ba",
+  "question": "Does specializing binary and ternary blocker misses improve complete Oak proof-process CPU time on the five standard CNF obligations?",
+  "result": "Keep the general production search. Improvements changed across proofs, build lanes or repeat runs. A direct ternary branch grows the selected native worker by 372 bytes.",
+  "build": "Check out the solver revision and stage prove/solver/*.oak and *.oakasm in one package, replacing main.oak with hosted/main.oak. Build every solver with the compiler identified here at the default hosted -O1, and again with --native and OAK_NATIVE_ONLY set to native_workers. Apply each candidate diff only in the staged package. CPU samples use uninstrumented binaries.",
+  "native_workers": [
+    "sat_watch",
+    "sat_propagate",
+    "sat_mark_clause",
+    "sat_analyze_from",
+    "sat_heap_up",
+    "sat_heap_down",
+    "sat_record_word",
+    "sat_record_learnt",
+    "sat_record_words"
+  ],
+  "source": {
+    "baseline": {
+      "source_sha256": "2e4ce4e99307311688d9ff2d5c6fdeaa77203c5851caeb9e029c4cb38e21cd7f",
+      "binaries": {
+        "hosted": {
+          "sha256": "14208d3b5da6465670c6acaf9d265dcb2996c230011502f5b37e47b205b8e689",
+          "worker_span_to_next_text_symbol_bytes": 960
+        },
+        "native": {
+          "sha256": "911eca9f6092d023be54c923c5cb0f2e792576fbe688e478c7e3e11dc96159da",
+          "worker_span_to_next_text_symbol_bytes": 1368
+        }
+      }
+    },
+    "binary": {
+      "source_sha256": "3cf21a0a34cc33e157839c9436e8527da81d5188b97ba80819197d227945e2e2",
+      "binaries": {
+        "hosted": {
+          "sha256": "fa7828898a26e42167c4e5200a8ccd99f66019f597b93627b012039ad3f19f84",
+          "worker_span_to_next_text_symbol_bytes": 964
+        },
+        "native": {
+          "sha256": "a9192c2e10a5f860af33468600378ce42bd384936affc0c142332d17c572b68b",
+          "worker_span_to_next_text_symbol_bytes": 1388
+        }
+      },
+      "change": "A nonblocked binary clause goes directly to the existing unit/conflict branch. Move the clause start/slot/cursor reads inside length > 2.",
+      "unified_diff": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -585,36 +585,39 @@\n       } | {\n         c: u32 = (node >> u32(1))\n-        k: u32 = (node & u32(1))\n-        start: u32 = mem[l.starts_at + c]\n         n: u32 = mem[l.lengths_at + c]\n-        // Look for a replacement watch among the unwatched literals.\n-        // On wider input, resume after the last replacement. On input of\n-        // width at most three, an original clause has at most one possible\n-        // replacement. Keep a stable order in its learned clauses too:\n-        // order changes the search path under a finite conflict budget.\n-        // Either policy visits the whole suffix before declaring a unit.\n-        remaining: u32 = n - u32(2)\n-        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n-        while remaining > u32(0) && !moved {\n-          candidate: u32 = mem[l.store_at + start + j]\n-          value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n-          wanted: u32 = sat_lit_true(candidate)\n-          value == u32(0) || value == wanted ? {\n-            mem[l.store_at + start + j] = falsified\n-            mem[l.store_at + start + k] = candidate\n-            // The opposite watch now uses the replacement as its blocker.\n-            mem[l.watch_block_at + (node ^ u32(1))] = candidate\n-            // Unlink from the falsified literal's list, push onto the\n-            // candidate's.\n-            prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n-            mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n-            mem[l.watch_head_at + candidate] = node\n-            moved = true\n-          } | { }\n-          j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n-          remaining = remaining - u32(1)\n-        }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+        n > u32(2) ? {\n+          k: u32 = (node & u32(1))\n+          start: u32 = mem[l.starts_at + c]\n+          // Look for a replacement watch among the unwatched literals.\n+          // On wider input, resume after the last replacement. On input of\n+          // width at most three, an original clause has at most one possible\n+          // replacement. Keep a stable order in its learned clauses too:\n+          // order changes the search path under a finite conflict budget.\n+          // Either policy visits the whole suffix before declaring a unit.\n+          remaining: u32 = n - u32(2)\n+          j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n+          while remaining > u32(0) && !moved {\n+            candidate: u32 = mem[l.store_at + start + j]\n+            value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n+            wanted: u32 = sat_lit_true(candidate)\n+            value == u32(0) || value == wanted ? {\n+              mem[l.store_at + start + j] = falsified\n+              mem[l.store_at + start + k] = candidate\n+              // The opposite watch now uses the replacement as its blocker.\n+              mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+              // Unlink from the falsified literal's list, push onto the\n+              // candidate's.\n+              prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n+              mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n+              mem[l.watch_head_at + candidate] = node\n+              moved = true\n+            } | { }\n+            j = j + u32(1)\n+            j == n ? { j = u32(2) } | { }\n+            remaining = remaining - u32(1)\n+          }\n+          moved ? { mem[l.remap_at + c] = j } | { }\n+        } | { }\n+        moved ? { } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    },
+    "ternary": {
+      "source_sha256": "b51cef90f47e6ef0cc801f3ca3bbd95f852df927aa1bebf55538cf5b82ff3b71",
+      "binaries": {
+        "hosted": {
+          "sha256": "4a2d21734224574053c117518c3ef9845cd59ae1a4bc0d15b075a545bbba928d",
+          "worker_span_to_next_text_symbol_bytes": 1212
+        },
+        "native": {
+          "sha256": "47ba96cc030ce717cbbe76d00a7b97cb5e7f26b23ef5f76c3d129b18a1834d67",
+          "worker_span_to_next_text_symbol_bytes": 1740
+        }
+      },
+      "change": "Length 3 has one replacement slot. Test index 2 directly and publish cursor 2 on a move. Keep the general loop for other widths.",
+      "unified_diff": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -585,21 +585,13 @@\n       } | {\n         c: u32 = (node >> u32(1))\n+        n: u32 = mem[l.lengths_at + c]\n         k: u32 = (node & u32(1))\n         start: u32 = mem[l.starts_at + c]\n-        n: u32 = mem[l.lengths_at + c]\n-        // Look for a replacement watch among the unwatched literals.\n-        // On wider input, resume after the last replacement. On input of\n-        // width at most three, an original clause has at most one possible\n-        // replacement. Keep a stable order in its learned clauses too:\n-        // order changes the search path under a finite conflict budget.\n-        // Either policy visits the whole suffix before declaring a unit.\n-        remaining: u32 = n - u32(2)\n-        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n-        while remaining > u32(0) && !moved {\n-          candidate: u32 = mem[l.store_at + start + j]\n+        n == u32(3) ? {\n+          candidate: u32 = mem[l.store_at + start + u32(2)]\n           value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n           wanted: u32 = sat_lit_true(candidate)\n           value == u32(0) || value == wanted ? {\n-            mem[l.store_at + start + j] = falsified\n+            mem[l.store_at + start + u32(2)] = falsified\n             mem[l.store_at + start + k] = candidate\n             // The opposite watch now uses the replacement as its blocker.\n@@ -610,11 +602,39 @@\n             mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n             mem[l.watch_head_at + candidate] = node\n+            mem[l.remap_at + c] = u32(2)\n             moved = true\n           } | { }\n-          j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n-          remaining = remaining - u32(1)\n+        } | {\n+          // Look for a replacement watch among the unwatched literals.\n+          // On wider input, resume after the last replacement. On input of\n+          // width at most three, an original clause has at most one possible\n+          // replacement. Keep a stable order in its learned clauses too:\n+          // order changes the search path under a finite conflict budget.\n+          // Either policy visits the whole suffix before declaring a unit.\n+          remaining: u32 = n - u32(2)\n+          j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n+          while remaining > u32(0) && !moved {\n+            candidate: u32 = mem[l.store_at + start + j]\n+            value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n+            wanted: u32 = sat_lit_true(candidate)\n+            value == u32(0) || value == wanted ? {\n+              mem[l.store_at + start + j] = falsified\n+              mem[l.store_at + start + k] = candidate\n+              // The opposite watch now uses the replacement as its blocker.\n+              mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+              // Unlink from the falsified literal's list, push onto the\n+              // candidate's.\n+              prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n+              mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n+              mem[l.watch_head_at + candidate] = node\n+              moved = true\n+            } | { }\n+            j = j + u32(1)\n+            j == n ? { j = u32(2) } | { }\n+            remaining = remaining - u32(1)\n+          }\n+          moved ? { mem[l.remap_at + c] = j } | { }\n         }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+        moved ? { } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    },
+    "both": {
+      "source_sha256": "729fc4c81842ab5b6fe2b4af70a2d6bdc4d4902b9e3c3d35739a2f987d4a3553",
+      "binaries": {
+        "hosted": {
+          "sha256": "d6c8a04b5878f5ff71b5098175758f49de859fd66dd11867dc5e4e9ce53289ab",
+          "worker_span_to_next_text_symbol_bytes": 1216
+        },
+        "native": {
+          "sha256": "a95e1dd632ace3ddd20e6112b518231bb3af2cf834b5cac6acfd6d9ca209b443",
+          "worker_span_to_next_text_symbol_bytes": 1752
+        }
+      },
+      "change": "Apply both width branches before the general loop.",
+      "unified_diff": "--- a/prove/solver/sat.oak\n+++ b/prove/solver/sat.oak\n@@ -585,36 +585,58 @@\n       } | {\n         c: u32 = (node >> u32(1))\n-        k: u32 = (node & u32(1))\n-        start: u32 = mem[l.starts_at + c]\n         n: u32 = mem[l.lengths_at + c]\n-        // Look for a replacement watch among the unwatched literals.\n-        // On wider input, resume after the last replacement. On input of\n-        // width at most three, an original clause has at most one possible\n-        // replacement. Keep a stable order in its learned clauses too:\n-        // order changes the search path under a finite conflict budget.\n-        // Either policy visits the whole suffix before declaring a unit.\n-        remaining: u32 = n - u32(2)\n-        j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n-        while remaining > u32(0) && !moved {\n-          candidate: u32 = mem[l.store_at + start + j]\n-          value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n-          wanted: u32 = sat_lit_true(candidate)\n-          value == u32(0) || value == wanted ? {\n-            mem[l.store_at + start + j] = falsified\n-            mem[l.store_at + start + k] = candidate\n-            // The opposite watch now uses the replacement as its blocker.\n-            mem[l.watch_block_at + (node ^ u32(1))] = candidate\n-            // Unlink from the falsified literal's list, push onto the\n-            // candidate's.\n-            prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n-            mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n-            mem[l.watch_head_at + candidate] = node\n-            moved = true\n-          } | { }\n-          j = j + u32(1)\n-          j == n ? { j = u32(2) } | { }\n-          remaining = remaining - u32(1)\n-        }\n-        moved ? { mem[l.remap_at + c] = j } | {\n+        n > u32(2) ? {\n+          k: u32 = (node & u32(1))\n+          start: u32 = mem[l.starts_at + c]\n+          n == u32(3) ? {\n+            candidate: u32 = mem[l.store_at + start + u32(2)]\n+            value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n+            wanted: u32 = sat_lit_true(candidate)\n+            value == u32(0) || value == wanted ? {\n+              mem[l.store_at + start + u32(2)] = falsified\n+              mem[l.store_at + start + k] = candidate\n+              // The opposite watch now uses the replacement as its blocker.\n+              mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+              // Unlink from the falsified literal's list, push onto the\n+              // candidate's.\n+              prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n+              mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n+              mem[l.watch_head_at + candidate] = node\n+              mem[l.remap_at + c] = u32(2)\n+              moved = true\n+            } | { }\n+          } | {\n+            // Look for a replacement watch among the unwatched literals.\n+            // On wider input, resume after the last replacement. On input of\n+            // width at most three, an original clause has at most one possible\n+            // replacement. Keep a stable order in its learned clauses too:\n+            // order changes the search path under a finite conflict budget.\n+            // Either policy visits the whole suffix before declaring a unit.\n+            remaining: u32 = n - u32(2)\n+            j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }\n+            while remaining > u32(0) && !moved {\n+              candidate: u32 = mem[l.store_at + start + j]\n+              value: u32 = mem[l.assign_at + (candidate >> u32(1))]\n+              wanted: u32 = sat_lit_true(candidate)\n+              value == u32(0) || value == wanted ? {\n+                mem[l.store_at + start + j] = falsified\n+                mem[l.store_at + start + k] = candidate\n+                // The opposite watch now uses the replacement as its blocker.\n+                mem[l.watch_block_at + (node ^ u32(1))] = candidate\n+                // Unlink from the falsified literal's list, push onto the\n+                // candidate's.\n+                prev == SAT_NONE ? { mem[l.watch_head_at + falsified] = next } | { mem[l.watch_next_at + prev] = next }\n+                mem[l.watch_next_at + node] = mem[l.watch_head_at + candidate]\n+                mem[l.watch_head_at + candidate] = node\n+                moved = true\n+              } | { }\n+              j = j + u32(1)\n+              j == n ? { j = u32(2) } | { }\n+              remaining = remaining - u32(1)\n+            }\n+            moved ? { mem[l.remap_at + c] = j } | { }\n+          }\n+        } | { }\n+        moved ? { } | {\n           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }\n         }\n"
+    }
+  },
+  "inputs": "The five fixed binary CNF requests from the combined-proof-runtime release-compiler experiment. Each record was rechecked with Go CheckLRATWordsAgainst using the ordered clauses in stdout, and with the Oak LRAT kernel. Both checkers agreed on every addition/deletion count.",
+  "counter_method": "Only in a separate hosted build, instrument C emitted from baseline Oak with uint64 counters at watch entry, the hit branch and the blocker-miss clause length load. Run unchanged five binary CNF frames. Assert stdout and complete binary LRAT record equal the checked reference byte-for-byte in every case. Counts partition visits exactly. Width bins count only cache misses.",
+  "short_clause_semantics": "WatchSearch.binary_clause and WatchSearch.ternary_clause characterize the production extracted suffix search at widths two and three. TestOakSATPropagationDifferential also passed all 298 calls for each candidate with the hosted worker. The mixed workers were admitted by the native verifier on 92 concrete inputs and exercised on all five complete proof requests.",
+  "frames": {
+    "align_up_minimal_8": {
+      "visits": 163200,
+      "blocked": 88852,
+      "binary": 28966,
+      "ternary": 37621,
+      "wide": 7761,
+      "frame_sha256": "ba1cd37f41050ad084b3ff41d0e1a9d7f74c4303807486be90b94636ee732ed7",
+      "out_sha256": "0cf753ab837dc0cc1673b55877f60ae775f57de35e958a3bd75d2affcf17e3bb",
+      "record_sha256": "ae6f97c1804a9b1d3345965a6f60506e55fd1d50cf6d8d201acffa7d66d859d0",
+      "lrat_additions": 1394,
+      "lrat_deletions": 1527
+    },
+    "is_subtype_complete": {
+      "visits": 1252405,
+      "blocked": 752059,
+      "binary": 121965,
+      "ternary": 224759,
+      "wide": 153622,
+      "frame_sha256": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+      "out_sha256": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+      "record_sha256": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527",
+      "lrat_additions": 6568,
+      "lrat_deletions": 6701
+    },
+    "is_subtype_sound": {
+      "visits": 1569514,
+      "blocked": 967694,
+      "binary": 136695,
+      "ternary": 268025,
+      "wide": 197100,
+      "frame_sha256": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+      "out_sha256": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+      "record_sha256": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5",
+      "lrat_additions": 7058,
+      "lrat_deletions": 6685
+    },
+    "offset_under_bound": {
+      "visits": 5231850,
+      "blocked": 2998828,
+      "binary": 359679,
+      "ternary": 961945,
+      "wide": 911398,
+      "frame_sha256": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+      "out_sha256": "ae8962ef955caaa10fc9a6f6623915e64d1210e3b6d9acf20c54dceea498a910",
+      "record_sha256": "adaf1af04e80a8ed73c1e98efb8df12333d7de5765594cdf1f88080efb760af6",
+      "lrat_additions": 19714,
+      "lrat_deletions": 14439
+    },
+    "subtraction_under_bounds": {
+      "visits": 5912853,
+      "blocked": 3439945,
+      "binary": 404661,
+      "ternary": 1169982,
+      "wide": 898265,
+      "frame_sha256": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+      "out_sha256": "5ae836e9a77a9bb5775f0dd1b8c8a227106dd8c38acbc81c5f9f599799931352",
+      "record_sha256": "fc1394fec7c6f382cf3a65c822a89fcff9872c1086ee9985a709f6449271c357",
+      "lrat_additions": 23381,
+      "lrat_deletions": 20242
+    }
+  },
+  "pair_method": "Start a fresh CNF process with the binary frame on stdin and a new binary record for every sample. In each batch, rotate executable order among proofs and reverse successive cycles. Shuffle the five proofs with seed 19053 for screening and 43601 for confirmation. The confirmation also shifts the initial binary order by one. Every process, including warmups, must return the reference stdout and LRAT bytes. CPU is child user plus system, recorded in microseconds alongside wall time. Negative paired deltas indicate less CPU time. Local load varied.",
+  "experiments": {
+    "screen-hosted": {
+      "rounds": 11,
+      "warmup_rounds": 1,
+      "lane": "hosted",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 35905,
+              "candidate_cpu_median_us": 35143,
+              "paired_cpu_delta_median_percent": -1.374,
+              "candidate_faster_pairs": 7
+            },
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 35905,
+              "candidate_cpu_median_us": 34999,
+              "paired_cpu_delta_median_percent": -0.993,
+              "candidate_faster_pairs": 8
+            },
+            "both": {
+              "n": 11,
+              "baseline_cpu_median_us": 35905,
+              "candidate_cpu_median_us": 35995,
+              "paired_cpu_delta_median_percent": 0.997,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [36551, 38505, 33754, 37422, 38285, 35350, 35905, 32370, 35912, 33952, 31799],
+              "wall_us": [45657, 49895, 45789, 89359, 53633, 48247, 44291, 41885, 44532, 50143, 43874]
+            },
+            "binary": {
+              "child_cpu_us": [34577, 35872, 35143, 38224, 37759, 34793, 36119, 35261, 32380, 32110, 31511],
+              "wall_us": [42918, 48467, 47979, 50298, 67619, 43466, 45044, 50531, 90188, 44574, 39936]
+            },
+            "ternary": {
+              "child_cpu_us": [34401, 35527, 35767, 38771, 37654, 34999, 35584, 33760, 31373, 32277, 31621],
+              "wall_us": [42835, 98053, 50211, 52235, 76297, 43695, 48187, 138797, 54343, 44236, 39902]
+            },
+            "both": {
+              "child_cpu_us": [35995, 37997, 38158, 37795, 37734, 36139, 34128, 33293, 32387, 34661, 32506],
+              "wall_us": [45664, 65097, 84778, 58411, 58205, 55161, 42394, 41450, 42424, 45346, 44420]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 32586,
+              "candidate_cpu_median_us": 32938,
+              "paired_cpu_delta_median_percent": -0.652,
+              "candidate_faster_pairs": 6
+            },
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 32586,
+              "candidate_cpu_median_us": 32890,
+              "paired_cpu_delta_median_percent": -1.291,
+              "candidate_faster_pairs": 7
+            },
+            "both": {
+              "n": 11,
+              "baseline_cpu_median_us": 32586,
+              "candidate_cpu_median_us": 33233,
+              "paired_cpu_delta_median_percent": -0.107,
+              "candidate_faster_pairs": 6
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [34999, 30563, 34431, 33930, 33565, 33626, 32113, 31692, 32586, 30050, 29280],
+              "wall_us": [47140, 44749, 53921, 53054, 50328, 52896, 43786, 60311, 51817, 45170, 42555]
+            },
+            "binary": {
+              "child_cpu_us": [34418, 34318, 33865, 34908, 33346, 31970, 31365, 32708, 32938, 29786, 29286],
+              "wall_us": [65145, 67885, 51627, 58389, 44110, 42200, 71180, 52673, 51576, 46672, 52563]
+            },
+            "ternary": {
+              "child_cpu_us": [35054, 35921, 33937, 34418, 33079, 32890, 32102, 31035, 31826, 29662, 30577],
+              "wall_us": [68050, 62369, 48915, 48563, 46476, 161241, 42287, 43994, 43211, 44401, 40093]
+            },
+            "both": {
+              "child_cpu_us": [34256, 34850, 34636, 35115, 33529, 31879, 31479, 30780, 33233, 29340, 29718],
+              "wall_us": [52525, 67631, 59195, 51649, 58861, 42361, 42983, 59565, 46263, 39171, 38128]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 5887,
+              "candidate_cpu_median_us": 5825,
+              "paired_cpu_delta_median_percent": 1.082,
+              "candidate_faster_pairs": 5
+            },
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 5887,
+              "candidate_cpu_median_us": 5731,
+              "paired_cpu_delta_median_percent": -2.084,
+              "candidate_faster_pairs": 8
+            },
+            "both": {
+              "n": 11,
+              "baseline_cpu_median_us": 5887,
+              "candidate_cpu_median_us": 5848,
+              "paired_cpu_delta_median_percent": 0.289,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [5951, 5887, 6652, 6313, 5547, 5679, 5771, 6027, 5425, 6351, 5199],
+              "wall_us": [13898, 13044, 13288, 14553, 11808, 13311, 12289, 12954, 13090, 13363, 10162]
+            },
+            "binary": {
+              "child_cpu_us": [5825, 6445, 6477, 6680, 5607, 6148, 5392, 5202, 6446, 5220, 5478],
+              "wall_us": [15501, 16004, 16824, 19106, 13376, 14097, 10946, 11510, 47395, 11651, 11286]
+            },
+            "ternary": {
+              "child_cpu_us": [5827, 5875, 6464, 5619, 6103, 5858, 5563, 5358, 5731, 5362, 5188],
+              "wall_us": [14314, 14164, 13974, 20997, 13179, 12782, 13872, 11605, 14604, 11389, 10666]
+            },
+            "both": {
+              "child_cpu_us": [5799, 5974, 6075, 5767, 5907, 5995, 6102, 5591, 5797, 5848, 5214],
+              "wall_us": [13457, 13930, 12810, 11333, 12197, 12252, 12330, 11589, 13679, 14084, 11037]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 117318,
+              "candidate_cpu_median_us": 116281,
+              "paired_cpu_delta_median_percent": -1.171,
+              "candidate_faster_pairs": 8
+            },
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 117318,
+              "candidate_cpu_median_us": 116878,
+              "paired_cpu_delta_median_percent": -0.837,
+              "candidate_faster_pairs": 8
+            },
+            "both": {
+              "n": 11,
+              "baseline_cpu_median_us": 117318,
+              "candidate_cpu_median_us": 115766,
+              "paired_cpu_delta_median_percent": -1.436,
+              "candidate_faster_pairs": 9
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [122939, 119078, 115230, 122986, 117318, 119060, 121555, 114311, 102213, 107778, 104206],
+              "wall_us": [134142, 128420, 214062, 203254, 140275, 142999, 134768, 125506, 119593, 118632, 117328]
+            },
+            "binary": {
+              "child_cpu_us": [121965, 117684, 120266, 125580, 114881, 118446, 116281, 112650, 112662, 105749, 102417],
+              "wall_us": [135626, 130683, 199284, 412649, 153977, 130973, 124295, 129061, 161444, 118967, 108507]
+            },
+            "ternary": {
+              "child_cpu_us": [121799, 116878, 114869, 121142, 118973, 118063, 119033, 115380, 105853, 106289, 103911],
+              "wall_us": [134366, 128211, 128335, 184721, 136107, 133322, 136889, 127163, 121130, 118814, 114766]
+            },
+            "both": {
+              "child_cpu_us": [116572, 119078, 119379, 118511, 114824, 119030, 115766, 112669, 102135, 105944, 104065],
+              "wall_us": [127289, 138339, 172358, 270777, 129641, 130723, 125742, 121009, 137187, 121155, 116833]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 134509,
+              "candidate_cpu_median_us": 136917,
+              "paired_cpu_delta_median_percent": -0.382,
+              "candidate_faster_pairs": 6
+            },
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 134509,
+              "candidate_cpu_median_us": 135946,
+              "paired_cpu_delta_median_percent": 1.46,
+              "candidate_faster_pairs": 3
+            },
+            "both": {
+              "n": 11,
+              "baseline_cpu_median_us": 134509,
+              "candidate_cpu_median_us": 133237,
+              "paired_cpu_delta_median_percent": 0.924,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [134509, 135298, 134906, 139335, 139786, 133990, 137532, 130317, 130497, 128398, 122481],
+              "wall_us": [186724, 147524, 197277, 184420, 158351, 192485, 144491, 146687, 149838, 177291, 132780]
+            },
+            "binary": {
+              "child_cpu_us": [139094, 128537, 137959, 143560, 137792, 136917, 137006, 131246, 124983, 126787, 119539],
+              "wall_us": [180804, 143569, 230475, 431347, 173717, 147113, 148278, 186406, 147651, 150378, 128052]
+            },
+            "ternary": {
+              "child_cpu_us": [135541, 132858, 138659, 143406, 136601, 135946, 137660, 132905, 136044, 130613, 119197],
+              "wall_us": [149859, 155639, 211250, 327394, 145165, 145316, 157857, 174974, 143476, 166644, 133458]
+            },
+            "both": {
+              "child_cpu_us": [137712, 138150, 131448, 143954, 138686, 130260, 137391, 133237, 132102, 121997, 123613],
+              "wall_us": [147950, 153376, 272614, 285651, 146687, 141083, 150724, 148476, 149933, 142465, 130468]
+            }
+          }
+        }
+      }
+    },
+    "binary-native": {
+      "rounds": 11,
+      "warmup_rounds": 1,
+      "lane": "mixed_arm64",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 40791,
+              "candidate_cpu_median_us": 41043,
+              "paired_cpu_delta_median_percent": 1.061,
+              "candidate_faster_pairs": 4
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [39118, 38504, 39921, 39822, 38388, 40791, 41939, 41300, 42449, 42038, 42630],
+              "wall_us": [47694, 48637, 48777, 48051, 46986, 52177, 50444, 60213, 76423, 53785, 52019]
+            },
+            "binary": {
+              "child_cpu_us": [41043, 41846, 40576, 40269, 40192, 40011, 42384, 40569, 41151, 41392, 42876],
+              "wall_us": [48571, 54125, 48777, 47980, 48566, 57365, 56703, 52507, 68965, 57042, 52039]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 36766,
+              "candidate_cpu_median_us": 37019,
+              "paired_cpu_delta_median_percent": 2.081,
+              "candidate_faster_pairs": 4
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [34193, 38297, 34845, 35611, 35856, 39792, 38532, 35720, 38738, 36766, 38754],
+              "wall_us": [44029, 47048, 45159, 47282, 48199, 62645, 53267, 48411, 58399, 50521, 70958]
+            },
+            "binary": {
+              "child_cpu_us": [35709, 37080, 35545, 36520, 37010, 37019, 39674, 37851, 39544, 35861, 38441],
+              "wall_us": [49042, 46922, 43692, 46045, 52773, 62511, 62198, 51972, 90309, 49404, 49294]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 6425,
+              "candidate_cpu_median_us": 6625,
+              "paired_cpu_delta_median_percent": 3.587,
+              "candidate_faster_pairs": 3
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [5780, 6680, 6053, 6209, 6323, 6161, 6425, 6774, 7621, 7601, 7550],
+              "wall_us": [10863, 12638, 12554, 12554, 53249, 14787, 14768, 17470, 17394, 20235, 16968]
+            },
+            "binary": {
+              "child_cpu_us": [6127, 6065, 6392, 6729, 6572, 6382, 6644, 6690, 6625, 8011, 7576],
+              "wall_us": [13381, 12675, 14419, 14453, 52032, 14435, 14450, 14530, 13744, 26624, 14150]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 139212,
+              "candidate_cpu_median_us": 140505,
+              "paired_cpu_delta_median_percent": 1.496,
+              "candidate_faster_pairs": 4
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [139418, 139371, 139212, 137869, 134249, 141562, 140938, 135988, 130155, 134738, 145507],
+              "wall_us": [147625, 148528, 146636, 143722, 197651, 196942, 156173, 151091, 174740, 164505, 448341]
+            },
+            "binary": {
+              "child_cpu_us": [141503, 142311, 140505, 143157, 139104, 139693, 135920, 143277, 135450, 134570, 144802],
+              "wall_us": [148198, 153852, 148349, 151745, 175512, 149667, 151511, 165800, 199709, 196414, 602656]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 11,
+              "baseline_cpu_median_us": 158996,
+              "candidate_cpu_median_us": 162822,
+              "paired_cpu_delta_median_percent": 2.142,
+              "candidate_faster_pairs": 2
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [163241, 163565, 153763, 158996, 159819, 161257, 163444, 158589, 150850, 153276, 156822],
+              "wall_us": [169786, 173416, 184200, 168413, 180333, 224456, 177436, 179835, 237154, 209718, 343556]
+            },
+            "binary": {
+              "child_cpu_us": [162822, 163667, 157057, 163378, 165116, 159913, 164414, 164951, 155267, 162196, 159531],
+              "wall_us": [169959, 171236, 168080, 169788, 174770, 183607, 216723, 176482, 182456, 260864, 392317]
+            }
+          }
+        }
+      }
+    },
+    "ternary-native": {
+      "rounds": 11,
+      "warmup_rounds": 1,
+      "lane": "mixed_arm64",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 33391,
+              "candidate_cpu_median_us": 32905,
+              "paired_cpu_delta_median_percent": -1.515,
+              "candidate_faster_pairs": 8
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [32022, 32514, 33391, 32666, 32064, 32956, 33642, 35758, 35812, 36420, 36250],
+              "wall_us": [37868, 39394, 43286, 40871, 38455, 38665, 41598, 42467, 49665, 44266, 44579]
+            },
+            "ternary": {
+              "child_cpu_us": [32603, 31868, 33378, 32171, 32503, 32083, 32905, 35259, 33944, 35092, 36301],
+              "wall_us": [44267, 37944, 41143, 38909, 38829, 39042, 39852, 40936, 75262, 42229, 43342]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 30606,
+              "candidate_cpu_median_us": 30379,
+              "paired_cpu_delta_median_percent": 0.778,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [30958, 29387, 30606, 29209, 30482, 30054, 29710, 32109, 33986, 34594, 34013],
+              "wall_us": [39618, 37329, 39619, 38182, 39016, 37863, 38940, 40864, 49009, 46343, 46293]
+            },
+            "ternary": {
+              "child_cpu_us": [29689, 30247, 31887, 29964, 30379, 29382, 29941, 34569, 31955, 34475, 35030],
+              "wall_us": [37630, 38804, 72185, 39418, 39792, 38687, 38398, 42480, 46444, 47112, 45291]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 5330,
+              "candidate_cpu_median_us": 5276,
+              "paired_cpu_delta_median_percent": -0.099,
+              "candidate_faster_pairs": 6
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [5330, 5291, 5392, 5335, 5093, 4956, 5033, 5008, 5863, 6034, 5734],
+              "wall_us": [10104, 10437, 10299, 9880, 9649, 9515, 15908, 9617, 10944, 11869, 11154]
+            },
+            "ternary": {
+              "child_cpu_us": [4929, 5371, 5185, 5091, 4982, 5136, 5276, 5438, 5324, 6028, 5823],
+              "wall_us": [9002, 16995, 9938, 9786, 9773, 9799, 10009, 10549, 11080, 12171, 11826]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 111933,
+              "candidate_cpu_median_us": 111916,
+              "paired_cpu_delta_median_percent": 0.205,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [108803, 111933, 111618, 113181, 109046, 107891, 111004, 119364, 117743, 126032, 123196],
+              "wall_us": [117666, 123319, 117871, 122718, 116172, 114101, 145960, 151387, 127434, 135780, 133522]
+            },
+            "ternary": {
+              "child_cpu_us": [109596, 109517, 112290, 109747, 108666, 108987, 111916, 119609, 113934, 123331, 123829],
+              "wall_us": [118165, 116318, 118489, 117179, 115253, 121646, 123265, 129962, 132718, 131892, 135941]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 11,
+              "baseline_cpu_median_us": 127322,
+              "candidate_cpu_median_us": 128798,
+              "paired_cpu_delta_median_percent": -0.04,
+              "candidate_faster_pairs": 6
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [125906, 127322, 126314, 126074, 126531, 126131, 128927, 135742, 137311, 144033, 144865],
+              "wall_us": [134418, 139025, 135234, 139014, 134645, 133723, 137853, 146731, 150576, 154814, 158206]
+            },
+            "ternary": {
+              "child_cpu_us": [126487, 129156, 126374, 126024, 126003, 126180, 128798, 134236, 140355, 139450, 141066],
+              "wall_us": [135205, 137222, 134224, 135193, 134142, 134718, 136654, 142727, 156518, 155905, 150825]
+            }
+          }
+        }
+      }
+    },
+    "screen-n": {
+      "rounds": 9,
+      "warmup_rounds": 1,
+      "lane": "mixed_arm64",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 9,
+              "baseline_cpu_median_us": 40180,
+              "candidate_cpu_median_us": 40820,
+              "paired_cpu_delta_median_percent": 0.647,
+              "candidate_faster_pairs": 4
+            },
+            "ternary": {
+              "n": 9,
+              "baseline_cpu_median_us": 40180,
+              "candidate_cpu_median_us": 40425,
+              "paired_cpu_delta_median_percent": 1.188,
+              "candidate_faster_pairs": 3
+            },
+            "both": {
+              "n": 9,
+              "baseline_cpu_median_us": 40180,
+              "candidate_cpu_median_us": 41118,
+              "paired_cpu_delta_median_percent": -0.047,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [39906, 38026, 40180, 40652, 39850, 39973, 41411, 43747, 42280],
+              "wall_us": [47334, 51098, 57828, 63721, 52958, 48217, 54060, 132186, 160064]
+            },
+            "binary": {
+              "child_cpu_us": [40820, 38272, 40020, 39126, 40250, 40924, 43282, 42482, 42081],
+              "wall_us": [52689, 51490, 65165, 55316, 53106, 48395, 55033, 230793, 66112]
+            },
+            "ternary": {
+              "child_cpu_us": [40425, 38205, 39242, 41428, 41193, 40448, 44141, 39506, 40189],
+              "wall_us": [49271, 52640, 139302, 69336, 53813, 51891, 68402, 97538, 62602]
+            },
+            "both": {
+              "child_cpu_us": [39499, 36655, 42119, 39997, 39736, 41118, 45255, 43797, 42260],
+              "wall_us": [52358, 51010, 80815, 83558, 51697, 54243, 84033, 174803, 212383]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 9,
+              "baseline_cpu_median_us": 37448,
+              "candidate_cpu_median_us": 38822,
+              "paired_cpu_delta_median_percent": 0.808,
+              "candidate_faster_pairs": 4
+            },
+            "ternary": {
+              "n": 9,
+              "baseline_cpu_median_us": 37448,
+              "candidate_cpu_median_us": 37553,
+              "paired_cpu_delta_median_percent": -0.822,
+              "candidate_faster_pairs": 6
+            },
+            "both": {
+              "n": 9,
+              "baseline_cpu_median_us": 37448,
+              "candidate_cpu_median_us": 37732,
+              "paired_cpu_delta_median_percent": 0.758,
+              "candidate_faster_pairs": 4
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [36633, 36601, 39120, 36293, 39140, 40911, 38793, 37110, 37448],
+              "wall_us": [47659, 68826, 63894, 51127, 109156, 58195, 64712, 51328, 70734]
+            },
+            "binary": {
+              "child_cpu_us": [36330, 33684, 39436, 37201, 40722, 39282, 40383, 38822, 36324],
+              "wall_us": [50451, 53511, 87344, 57462, 70974, 62577, 55064, 67885, 52081]
+            },
+            "ternary": {
+              "child_cpu_us": [36339, 38287, 37553, 39537, 41027, 39454, 36702, 36216, 37140],
+              "wall_us": [46959, 68260, 60409, 57278, 56776, 59447, 56431, 58887, 123072]
+            },
+            "both": {
+              "child_cpu_us": [37004, 33921, 36744, 36716, 38096, 39223, 42506, 38101, 37732],
+              "wall_us": [46530, 56708, 69224, 50318, 72516, 54026, 96526, 105894, 63468]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 9,
+              "baseline_cpu_median_us": 6556,
+              "candidate_cpu_median_us": 6505,
+              "paired_cpu_delta_median_percent": -3.098,
+              "candidate_faster_pairs": 6
+            },
+            "ternary": {
+              "n": 9,
+              "baseline_cpu_median_us": 6556,
+              "candidate_cpu_median_us": 6738,
+              "paired_cpu_delta_median_percent": -0.313,
+              "candidate_faster_pairs": 6
+            },
+            "both": {
+              "n": 9,
+              "baseline_cpu_median_us": 6556,
+              "candidate_cpu_median_us": 6918,
+              "paired_cpu_delta_median_percent": 1.336,
+              "candidate_faster_pairs": 4
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [6282, 6013, 7033, 6977, 6556, 6512, 6290, 7070, 7312],
+              "wall_us": [13071, 11316, 16395, 16093, 15409, 13932, 14756, 28029, 14161]
+            },
+            "binary": {
+              "child_cpu_us": [6054, 6644, 6299, 6331, 6460, 6688, 6561, 6851, 6505],
+              "wall_us": [13103, 11919, 14418, 16665, 15060, 13179, 14802, 21547, 24679]
+            },
+            "ternary": {
+              "child_cpu_us": [5924, 6011, 7011, 6585, 6605, 6785, 6892, 6738, 7158],
+              "wall_us": [11431, 11620, 14668, 16292, 15484, 15650, 44625, 14652, 14953]
+            },
+            "both": {
+              "child_cpu_us": [6661, 7095, 6941, 6874, 6651, 6599, 6918, 6972, 7185],
+              "wall_us": [12318, 14214, 16200, 15758, 14146, 13645, 15352, 16501, 20006]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 9,
+              "baseline_cpu_median_us": 137986,
+              "candidate_cpu_median_us": 137078,
+              "paired_cpu_delta_median_percent": 0.958,
+              "candidate_faster_pairs": 3
+            },
+            "ternary": {
+              "n": 9,
+              "baseline_cpu_median_us": 137986,
+              "candidate_cpu_median_us": 137782,
+              "paired_cpu_delta_median_percent": -0.148,
+              "candidate_faster_pairs": 5
+            },
+            "both": {
+              "n": 9,
+              "baseline_cpu_median_us": 137986,
+              "candidate_cpu_median_us": 136828,
+              "paired_cpu_delta_median_percent": -0.13,
+              "candidate_faster_pairs": 5
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [137986, 140760, 138824, 129990, 133205, 131599, 132432, 139196, 140781],
+              "wall_us": [148027, 150994, 610470, 655919, 437451, 344571, 286455, 821826, 1508053]
+            },
+            "binary": {
+              "child_cpu_us": [141906, 137700, 137886, 134361, 137078, 132024, 136226, 140529, 133800],
+              "wall_us": [160510, 146075, 812061, 435976, 486736, 179027, 352662, 746917, 1041665]
+            },
+            "ternary": {
+              "child_cpu_us": [137782, 139821, 137463, 128799, 139777, 131373, 136319, 139302, 141971],
+              "wall_us": [146222, 149259, 401974, 198672, 214706, 207089, 419273, 698423, 1193199]
+            },
+            "both": {
+              "child_cpu_us": [137807, 138489, 130606, 133602, 136828, 140900, 131297, 134689, 142259],
+              "wall_us": [147156, 146536, 411886, 437373, 434420, 565266, 143876, 513068, 1005508]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "binary": {
+              "n": 9,
+              "baseline_cpu_median_us": 157879,
+              "candidate_cpu_median_us": 157812,
+              "paired_cpu_delta_median_percent": 0.227,
+              "candidate_faster_pairs": 4
+            },
+            "ternary": {
+              "n": 9,
+              "baseline_cpu_median_us": 157879,
+              "candidate_cpu_median_us": 155030,
+              "paired_cpu_delta_median_percent": -0.954,
+              "candidate_faster_pairs": 8
+            },
+            "both": {
+              "n": 9,
+              "baseline_cpu_median_us": 157879,
+              "candidate_cpu_median_us": 156938,
+              "paired_cpu_delta_median_percent": 0.295,
+              "candidate_faster_pairs": 3
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [157879, 146963, 152609, 154829, 150490, 158954, 161895, 162864, 157927],
+              "wall_us": [167060, 213784, 676552, 585170, 401362, 338212, 721478, 1082941, 1126239]
+            },
+            "binary": {
+              "child_cpu_us": [156193, 146049, 153727, 155181, 157812, 158520, 171298, 158286, 158838],
+              "wall_us": [167148, 348676, 491355, 565723, 323697, 346725, 574412, 1598772, 888656]
+            },
+            "ternary": {
+              "child_cpu_us": [156772, 145561, 151744, 153349, 160478, 158164, 152465, 158893, 155030],
+              "wall_us": [168988, 337245, 464908, 592055, 563127, 205071, 493647, 489147, 1208825]
+            },
+            "both": {
+              "child_cpu_us": [159089, 156564, 149608, 156938, 157754, 159357, 152275, 155579, 158393],
+              "wall_us": [174408, 167664, 484640, 404879, 558997, 571297, 527646, 775732, 1481609]
+            }
+          }
+        }
+      }
+    },
+    "confirm-h": {
+      "rounds": 25,
+      "warmup_rounds": 1,
+      "lane": "hosted",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 36456,
+              "candidate_cpu_median_us": 36900,
+              "paired_cpu_delta_median_percent": 1.261,
+              "candidate_faster_pairs": 10
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [35476, 32525, 30912, 32847, 31676, 37389, 36456, 36618, 38283, 37927, 36098, 37394, 38967, 35867, 35402, 37365, 35478, 35899, 35488, 36485, 39289, 39392, 36522, 36394, 37971],
+              "wall_us": [52840, 210402, 183085, 44930, 107566, 212514, 194146, 206826, 104785, 176643, 51134, 50125, 85886, 48420, 47949, 50780, 152041, 61550, 386032, 53703, 67380, 56598, 46447, 46060, 54535]
+            },
+            "ternary": {
+              "child_cpu_us": [37024, 33014, 31043, 30116, 33296, 37245, 38665, 39525, 36716, 36993, 36619, 36934, 38213, 36039, 36769, 39384, 37065, 36861, 36679, 36945, 37405, 39145, 36014, 36900, 36718],
+              "wall_us": [52389, 149475, 56520, 111661, 201337, 108920, 230932, 104132, 58168, 287405, 58350, 61933, 104892, 56173, 100419, 77863, 284008, 53190, 241658, 146840, 85041, 74768, 45490, 47422, 68697]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 33301,
+              "candidate_cpu_median_us": 34345,
+              "paired_cpu_delta_median_percent": 3.743,
+              "candidate_faster_pairs": 8
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [29392, 31420, 27627, 28352, 28553, 33893, 33047, 35028, 32139, 32198, 34056, 32994, 31177, 32984, 36786, 35831, 33906, 33301, 35189, 32025, 35466, 35202, 33877, 35286, 33914],
+              "wall_us": [47352, 66186, 60252, 41472, 160416, 125600, 176219, 105005, 177952, 157662, 106191, 44707, 51100, 43993, 52058, 67214, 393585, 46298, 111505, 52382, 71594, 53916, 59686, 51721, 71767]
+            },
+            "ternary": {
+              "child_cpu_us": [29520, 34888, 27010, 29414, 30020, 36258, 33828, 33888, 33995, 34516, 32157, 30667, 37317, 34697, 34872, 37172, 34263, 34568, 35775, 34160, 35043, 34345, 36665, 36985, 32886],
+              "wall_us": [47317, 81693, 133058, 46429, 385587, 191104, 473236, 106344, 303641, 237555, 53280, 59143, 79474, 69990, 62720, 89988, 162915, 175422, 181753, 53922, 97457, 45047, 184841, 53186, 49567]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 6223,
+              "candidate_cpu_median_us": 6184,
+              "paired_cpu_delta_median_percent": -2.052,
+              "candidate_faster_pairs": 16
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [5931, 5484, 5573, 5504, 5359, 5326, 5861, 6811, 6299, 6390, 6231, 6379, 6271, 6223, 6334, 5698, 6145, 6385, 7699, 6706, 6868, 5900, 6080, 6135, 6874],
+              "wall_us": [14476, 15217, 27876, 10923, 30404, 13926, 162476, 132261, 85839, 341367, 16991, 13686, 14744, 13867, 52139, 13739, 199988, 887616, 51083, 18476, 70348, 11743, 16239, 14073, 20566]
+            },
+            "ternary": {
+              "child_cpu_us": [6209, 6113, 5081, 5404, 6125, 5159, 5790, 6306, 6116, 6402, 5937, 5793, 5926, 5737, 6204, 6222, 6184, 6676, 6914, 6688, 6456, 6940, 5784, 6320, 6499],
+              "wall_us": [14625, 18811, 15008, 12425, 29322, 51823, 52472, 98897, 278444, 352069, 12020, 12879, 23728, 12532, 55267, 14447, 69387, 227025, 310648, 20713, 29735, 12233, 11853, 13558, 17816]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 119006,
+              "candidate_cpu_median_us": 119682,
+              "paired_cpu_delta_median_percent": -0.97,
+              "candidate_faster_pairs": 13
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [109765, 104111, 101348, 103508, 102692, 104784, 119703, 116747, 123564, 125205, 118031, 118076, 122148, 121444, 129503, 119506, 122912, 119006, 117062, 128965, 121901, 125166, 118852, 111706, 121251],
+              "wall_us": [710085, 824374, 775297, 652394, 1085803, 1559677, 880242, 556495, 551493, 381216, 377969, 319493, 457167, 657646, 440778, 416408, 402385, 392213, 252078, 595671, 373469, 561299, 397654, 236420, 479563]
+            },
+            "ternary": {
+              "child_cpu_us": [116805, 96155, 97893, 97196, 104940, 105340, 119938, 120786, 125334, 123990, 119682, 116375, 119484, 117980, 123878, 120415, 117219, 122523, 120971, 112629, 126395, 121450, 117321, 119767, 119857],
+              "wall_us": [663277, 837153, 518489, 697868, 933356, 1599207, 783816, 595289, 491253, 496840, 497261, 246526, 389321, 415691, 378907, 608375, 326113, 518063, 670047, 168413, 522786, 568877, 399092, 323069, 551556]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 137163,
+              "candidate_cpu_median_us": 139843,
+              "paired_cpu_delta_median_percent": 0.791,
+              "candidate_faster_pairs": 11
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [135747, 121205, 123245, 130961, 107412, 127448, 144573, 143446, 136494, 141137, 140763, 139506, 135508, 145699, 143032, 138897, 139044, 141774, 135664, 137300, 135749, 137163, 134464, 137567, 132095],
+              "wall_us": [483935, 672362, 1210579, 453160, 631439, 789936, 536372, 932144, 347466, 854267, 645888, 482702, 511029, 498117, 495748, 423149, 612282, 652168, 607740, 668533, 362238, 407193, 362065, 370433, 392021]
+            },
+            "ternary": {
+              "child_cpu_us": [142607, 132971, 114438, 126416, 114414, 144524, 145145, 136801, 149494, 142253, 134109, 135414, 136825, 140278, 140520, 134036, 140689, 139843, 135376, 142698, 142443, 139756, 141433, 140229, 130434],
+              "wall_us": [635016, 903925, 861937, 596634, 1416921, 565074, 701995, 747305, 796450, 977043, 739728, 499268, 547127, 235418, 406174, 148905, 540001, 416857, 844862, 531935, 664814, 456079, 391333, 520006, 513789]
+            }
+          }
+        }
+      }
+    },
+    "confirm-n": {
+      "rounds": 25,
+      "warmup_rounds": 1,
+      "lane": "mixed_arm64",
+      "cases": {
+        "is_subtype_sound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 41701,
+              "candidate_cpu_median_us": 41320,
+              "paired_cpu_delta_median_percent": 0.887,
+              "candidate_faster_pairs": 11
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [42362, 42857, 41550, 43594, 43870, 42057, 42660, 40628, 44058, 42779, 45721, 40772, 41567, 40238, 42104, 41296, 41701, 41401, 42973, 40284, 40446, 39208, 40840, 43709, 41038],
+              "wall_us": [58348, 59839, 66537, 67391, 65203, 75689, 59537, 48640, 58277, 51092, 69672, 50803, 64293, 48611, 53512, 48388, 95394, 49696, 53884, 47064, 49133, 77013, 50993, 287247, 84560]
+            },
+            "ternary": {
+              "child_cpu_us": [44979, 43237, 40457, 39895, 38516, 43069, 41320, 40283, 43511, 43347, 46190, 41559, 41320, 40360, 44354, 40765, 39713, 43135, 42906, 41308, 41038, 40768, 41277, 45972, 40746],
+              "wall_us": [65899, 62169, 53826, 54366, 62668, 89561, 95624, 48400, 55692, 55590, 84862, 49331, 51687, 63424, 63791, 57242, 75527, 70836, 54282, 50375, 48837, 95190, 53273, 239064, 71668]
+            }
+          }
+        },
+        "is_subtype_complete": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 38560,
+              "candidate_cpu_median_us": 38776,
+              "paired_cpu_delta_median_percent": 1.698,
+              "candidate_faster_pairs": 11
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [41727, 40253, 37578, 39914, 39443, 38350, 40273, 36566, 38933, 39240, 37718, 39208, 38275, 38189, 38729, 39307, 35963, 39583, 38560, 37704, 38755, 36061, 38021, 38187, 37135],
+              "wall_us": [57915, 60612, 49301, 87562, 54470, 56083, 57020, 93737, 84413, 53003, 49653, 98549, 57676, 54736, 60735, 50546, 77836, 68909, 99931, 48800, 52781, 49415, 121257, 365639, 176201]
+            },
+            "ternary": {
+              "child_cpu_us": [38909, 41446, 37532, 40160, 38444, 39001, 39511, 37712, 40056, 38135, 40759, 37242, 37926, 38927, 43007, 37801, 37219, 40671, 37220, 39217, 38693, 38127, 34151, 40050, 38776],
+              "wall_us": [50646, 73643, 46787, 57026, 55667, 51872, 58432, 51711, 77328, 48426, 74926, 79390, 65433, 50464, 78279, 52190, 61276, 93353, 74133, 47913, 52263, 48768, 135772, 191665, 578147]
+            }
+          }
+        },
+        "align_up_minimal_8": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 6647,
+              "candidate_cpu_median_us": 6786,
+              "paired_cpu_delta_median_percent": 1.535,
+              "candidate_faster_pairs": 9
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [6753, 7246, 6892, 6330, 7046, 6617, 6641, 6693, 7378, 6616, 6702, 7214, 6647, 6211, 7375, 6813, 6510, 6625, 6743, 6288, 6503, 6556, 6432, 6674, 6522],
+              "wall_us": [15486, 17414, 26531, 13059, 15190, 14429, 14498, 15081, 15008, 14224, 16012, 15452, 14216, 14314, 27640, 15329, 14758, 18592, 15568, 15391, 13849, 13038, 16088, 87858, 16073]
+            },
+            "ternary": {
+              "child_cpu_us": [6716, 6725, 6393, 6567, 7698, 6793, 6607, 6655, 7549, 6483, 6786, 6989, 6749, 6255, 6885, 6959, 7050, 6647, 7127, 6882, 6353, 6817, 6567, 7041, 6938],
+              "wall_us": [18874, 15569, 13918, 15697, 17578, 14319, 13106, 14571, 15957, 14065, 14832, 13853, 13650, 15517, 17604, 14539, 15899, 13044, 32154, 15310, 14850, 12915, 16170, 75294, 17260]
+            }
+          }
+        },
+        "offset_under_bound": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 140963,
+              "candidate_cpu_median_us": 140460,
+              "paired_cpu_delta_median_percent": -0.688,
+              "candidate_faster_pairs": 14
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [141257, 140232, 138768, 137398, 142468, 141312, 150440, 141452, 137162, 139443, 145021, 140704, 142789, 139067, 143619, 139539, 140139, 139859, 141201, 142891, 143578, 140963, 140828, 134813, 142892],
+              "wall_us": [506881, 534194, 526732, 629289, 601633, 635688, 576944, 471748, 527913, 368751, 310172, 302996, 214892, 183063, 191879, 246526, 433132, 478087, 500436, 255576, 367202, 269975, 382603, 588018, 1281214]
+            },
+            "ternary": {
+              "child_cpu_us": [133437, 129753, 135794, 136453, 141821, 142530, 140460, 138621, 139073, 142056, 139321, 141856, 139022, 140771, 141514, 136120, 141866, 147215, 141788, 139339, 134840, 141978, 142257, 143792, 140254],
+              "wall_us": [320970, 142494, 430722, 413139, 603876, 502026, 505225, 419789, 551932, 600442, 372157, 355988, 254651, 274536, 210809, 403101, 389874, 684887, 412874, 292206, 331477, 243231, 513169, 583227, 1386706]
+            }
+          }
+        },
+        "subtraction_under_bounds": {
+          "summary_paired_cpu": {
+            "ternary": {
+              "n": 25,
+              "baseline_cpu_median_us": 162752,
+              "candidate_cpu_median_us": 161947,
+              "paired_cpu_delta_median_percent": -0.034,
+              "candidate_faster_pairs": 13
+            }
+          },
+          "samples": {
+            "baseline": {
+              "child_cpu_us": [161090, 164519, 157604, 157516, 181987, 165131, 156987, 159388, 164344, 165992, 169557, 163405, 155086, 163775, 170810, 161886, 161802, 161125, 159540, 162752, 166101, 164260, 159009, 163912, 155636],
+              "wall_us": [604050, 598306, 768330, 550033, 915691, 587779, 619172, 440682, 650959, 487570, 680187, 379146, 317239, 274133, 497496, 445749, 602544, 598787, 474180, 340258, 316703, 392958, 843111, 720689, 553746]
+            },
+            "ternary": {
+              "child_cpu_us": [161036, 162582, 162535, 165350, 165013, 167232, 153361, 161057, 161947, 161472, 161136, 161778, 158975, 164960, 166219, 164261, 164507, 162321, 160052, 161099, 164071, 158707, 160860, 172459, 152707],
+              "wall_us": [655682, 497068, 746110, 707047, 737901, 842298, 514148, 526782, 502782, 523969, 377103, 272986, 402370, 266889, 284628, 563534, 540015, 714211, 435299, 265988, 326350, 285045, 673655, 918555, 639570]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -10,21 +10,22 @@ import "github.com/SCKelemen/oak/asm"
 // register it stored, a load records the register it loaded into. A later
 // load of the same word at the same width, while the register has not been
 // written since, is the register's value already — the load becomes a
-// `mov` into its destination, or nothing when the destination is that
-// register (the increment of a record field, `ldr; add; str; ldr`, reads
-// its own result). Every write of a register drops the words it held and
+// `mov` into its destination. A W load must clear the upper bits even
+// when the holder is the destination, unless they are already known zero.
+// Every write of a register drops the words it held and
 // the words addressed through it; a store drops the words under every
 // other base (two bases may address the same memory) and the words it
 // overlaps under its own; a label (paths meet), a call (the callee owns the
 // scratch registers and may write memory through a span), an sp move, and
-// a truncation of the emitted items drop them all. The meaning is
-// unchanged: the word and the register hold the same value at the
-// forwarded load (Oak.Forwarding.load_store, held_survives).
+// a truncation of the emitted items drop them all. The
+// forwarded load uses the stored bits at its own width
+// (Oak.AArch64SpillMemory.word_load_after_store and elide_word_reload_iff).
 
 // heldSlot is the register a memory word's value is in, and its width.
 type heldSlot struct {
-	reg  int
-	wide bool
+	reg          int
+	wide         bool
+	zeroExtended bool // the holder's upper 32 bits are known zero
 }
 
 // heldKey addresses a word: a base register (sp as spBase) and an offset.
@@ -112,28 +113,27 @@ func (g *generator) forward(ins asm.Instruction) (asm.Instruction, bool) {
 			}
 			if ins.Mnemonic == "str" {
 				g.forgetSlots(base, m.Offset, size)
-				g.hold(key, heldSlot{reg: r.Num, wide: wide})
+				g.hold(key, heldSlot{reg: r.Num, wide: wide, zeroExtended: lastWroteW(g.items, r.Num)})
 				return ins, true
 			}
-			if h, ok := g.held[key]; ok && (h.wide == wide || (h.wide && !wide)) {
-				// The word held at the same width, or its low half: a
-				// 32-bit load from a slot a 64-bit register was stored to
-				// reads that register's low word (little-endian).
-				if h.reg == r.Num {
+			if h, ok := g.held[key]; ok && (h.wide || !wide) {
+				// A W load reads the low word of either width on little-endian ARM64.
+				if h.reg == r.Num && (wide || h.zeroExtended) {
 					return ins, false
 				}
 				g.forget(r.Num)
-				if h.wide == wide {
-					g.hold(key, h)
-				}
 				src := wr(h.reg)
 				if wide {
 					src = xr(h.reg)
+				} else if h.reg == r.Num {
+					// The W self-move can change Xr. Only its low word still
+					// represents the stored value after this instruction.
+					g.hold(key, heldSlot{reg: r.Num, zeroExtended: true})
 				}
 				return g.ins("mov", r, src), true
 			}
 			g.forget(r.Num)
-			g.hold(key, heldSlot{reg: r.Num, wide: wide})
+			g.hold(key, heldSlot{reg: r.Num, wide: wide, zeroExtended: !wide})
 			return ins, true
 		}
 	}

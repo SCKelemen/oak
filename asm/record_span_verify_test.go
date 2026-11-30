@@ -229,3 +229,48 @@ func TestVerifyRecordSpanArrayCopy(t *testing.T) {
 		}
 	}
 }
+
+// The two branches can trap on precisely the same inputs in either order.
+// A final-bound-first machine body cannot be certified for a source store
+// that must run its RHS assertion first.
+func TestVerifyDeclinesAggregateStoreTrapOrder(t *testing.T) {
+	const decl = "update: (dst: [*]Word, slot: u32, n: u32) -> ()"
+	const source = "Word: type = struct { v: u32 }\n" + decl + " { dst[slot] = n > 0 ? { assert(false); Word { v: n } } | Word { v: 0 } }"
+	parser := parser.New(layout.New(scanner.New(source)))
+	program := parser.ParseProgram()
+	if errs := parser.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	spec := program.Statements[1].(*ast.FunctionStatement)
+	unit, errs := ParseUnit("reversed.oakasm", decl+` = {
+  bind x0, w1 = dst
+  bind w2 = slot
+  bind w3 = n
+  clobber x9
+  cmp w2, w1
+  b.hs bounds
+  cmp w3, #0
+  b.ne assertion
+  add x9, x0, w2, uxtw #2
+  str wzr, [x9]
+  ret
+bounds:
+  brk #1
+assertion:
+  brk #1
+}
+`)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	fn := unit.Functions[0]
+	fn.Records = map[string]*ast.RecordLiteral{"Word": program.Statements[0].(*ast.ADTType).Variants[0].Literal.(*ast.RecordLiteral)}
+	fn.Composites = map[string]Composite{"Word": {Size: 4, Fields: []CompositeField{{Name: "v", Offset: 0, Size: 4, Scalar: "u32"}}}}
+	if findings := Check(fn, spec, nil); len(findings) != 0 {
+		t.Fatal(findings)
+	}
+	got := Verify(fn, spec, spec.Body)
+	if got.Kind != VerdictTrusted || !strings.Contains(got.Message, "observable RHS before its final bounds check") {
+		t.Fatalf("reversed trap order: %s (%s)", got.Kind, got.Message)
+	}
+}
