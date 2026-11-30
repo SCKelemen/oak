@@ -103,7 +103,49 @@ function that never names a global holds no loan of it
 
 ## 2a. Alignment facts on views and spans
 
-A view or span type may carry an **alignment fact**: `[* align 4096]u8` is
+**The base of a view or span is aligned for its elements.** A view or span
+is a pointer to its element type and a length (§1), and an element is read
+and written through it as an aligned access, in the function that took the
+borrow and in every function the view is passed to. The emitted C
+dereferences a `u64 *`, and an access through one whose address is not a
+multiple of eight is undefined behavior in C: a fault on a target that
+requires alignment, and a license for aligned vector moves on one that does
+not. A view's type does not say where its storage came from, so no later
+access can tell such a base from an aligned one. The rule is therefore kept
+where the borrow is taken, and it holds of every view and span a borrow
+yields, whatever fact its type carries.
+
+Storage is aligned for its type everywhere but inside a `struct(packed)`
+record (`40-records.md` §6a): a binding sits at its type's alignment, a
+natural record places each field at that field's alignment, an owned array
+places its elements at multiples of their size, `subslice` moves a base by
+whole elements, and `view_as` and `span_as` require the alignment of their
+target (§8d). A packed record places its fields back to back, so a
+`[4]u64` after a `u8` begins at offset one. A borrow of an owned array
+whose place goes through a packed record — `span(&p.words)`,
+`view(&rows[i].header.ids)`, the slice `p.words[a:b]` — is admitted only
+where the layout shows the array aligned for its elements: the alignment
+of the outermost packed record on the place, and every field offset and
+element size from that record down to the array, are multiples of the
+element's alignment.
+
+So a `[5]u8` field of a packed record is borrowed like any other field, as
+is a field holding an array of packed records, and so is `words: [4]u64`
+at offset eight of a `struct(packed, align: 8)`. The `[4]u64` at offset
+one is refused where the borrow is written (`OAK-R0304`). The diagnostic
+states the alignment the record leaves the array and the alignment its
+elements need, and names the two ways to write the program: copy the field
+into a local and borrow the local (a local that was spanned is assigned
+back), or declare the record without `packed`. The layout model decides
+(`compiler/packed_borrows.go`, over the placements of `40-records.md`
+§6a), so the offsets are the ones the emitted C asserts. Reading and
+writing the field itself — `p.words[i]`, `p.words[i] = x`,
+`w: [4]u64 = p.words` — is not a borrow: the access goes through the
+record, whose packing the C compiler knows, and it stays legal
+(`compiler/packed_borrows_test.go`). A base that foreign code supplies
+(`92-ffi.md` §2.7, §2.8) is that code's to align.
+
+A view or span type may also carry an **alignment fact**: `[* align 4096]u8` is
 a span whose base address is a multiple of 4096, `[align 64]f32` a view
 whose base is a multiple of 64 (a nonzero power-of-two `u32`). The fact is
 a property of the type, not of the representation — the `{base, len}`
@@ -120,8 +162,9 @@ the checker owns it end to end:
   [16]u8 }` gives `span(&line.cells)` the type `[* align 64]u8`. A second
   field without its own alignment carries only the element's. A
   `struct(packed)` record gives its fields no element fact — they sit back
-  to back, so a `[4]u64` after a `u8` is at offset one — and only the
-  record's own declared alignment, at offset zero, survives.
+  to back, and the checker reads no offsets — so a borrow there that the
+  rule above admits has only the record's own declared alignment, at
+  offset zero.
 - **Weakened freely, strengthened never.** A span with a fact stands where
   a weaker or absent fact is required — `region: [*]u8 = aligned` and
   every existing `[*]u8` parameter accept it — and the plain `[*]u8` is
@@ -731,8 +774,10 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   yields a `[]U` over the same storage when `len(rows) * K` fits in a
   `u32`. A larger length traps at the cast. A zero-length view stays
   empty. A nonempty view with a misaligned base traps before any scalar
-  access. This can occur when an outer packed record embeds the source
-  array at an unaligned offset. The writable form `span_as[U](s)` applies
+  access. No borrow the checker admits has one: an owned array that an
+  outer packed record embeds at an unaligned offset is not borrowed (§2a).
+  The check stands for a base from outside the checker's reach, such as a
+  descriptor foreign code built. The writable form `span_as[U](s)` applies
   the same rules to a span `[*]R` and yields `[*]U`. A direct
   `span_as[U](span(&owner))` holds the exclusive loan of `owner` until
   the scalar span leaves scope. The interpreter rejects this writable

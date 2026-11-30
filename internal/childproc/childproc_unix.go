@@ -61,6 +61,47 @@ func (c *child) signal(sig os.Signal) {
 	_ = c.cmd.Process.Signal(sig)
 }
 
+// A signal sent to a process group reaches the processes the kernel finds
+// in the group when it walks it. Darwin does not hold a fork against that
+// walk: a process that a member of the group is creating meanwhile is not
+// signaled, and when the signal kills its parent it lives on in the group,
+// where nothing ends it. A leader that forks in a loop loses a process this
+// way about once in ten kills of its group (Darwin 25.3). Linux delivers a
+// signal sent to several processes to both sides of a fork in flight
+// (since 4.19). A test worker forks once per case, so for `oak test` this
+// is the ordinary state of a group that has to end.
+//
+// So where a fork escapes a signal, a group that this package ends is
+// looked at again until no process of it is alive, and its leader is not
+// collected before: the uncollected leader keeps its process id, which is
+// the group's number, from going to another process, and kill reports an
+// error (EPERM) for a group that holds nothing else.
+var forkEscapes = runtime.GOOS == "darwin"
+
+// settle returns once no process of the child's group is alive, or at the
+// limit. It is for a child that leads a group and has not been collected;
+// for any other, and where no fork escapes a signal, it returns at once.
+// Until kill is closed it only looks, since the group was signaled and has
+// its grace period; from then on it kills what it finds.
+func (c *child) settle(kill <-chan struct{}, limit time.Duration) {
+	if !forkEscapes || !c.group || c.pid <= 1 {
+		return
+	}
+	deadline := time.Now().Add(limit)
+	for pause := time.Millisecond; ; pause = min(2*pause, 16*time.Millisecond) {
+		sig := syscall.Signal(0)
+		select {
+		case <-kill:
+			sig = syscall.SIGKILL
+		default:
+		}
+		if syscall.Kill(-c.pid, sig) != nil || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(pause)
+	}
+}
+
 // endedBy reports the signal that ended the command whose Wait returned
 // err.
 func endedBy(err error) (syscall.Signal, bool) {
@@ -123,8 +164,14 @@ func termination(sig syscall.Signal) Termination {
 // and when it is gone, however it went, the pipe ends and the watchdog
 // kills the children still recorded: the process group of a child that
 // leads one, else the process alone, and that only while it is still in
-// the group it was started in. Then the watchdog exits. On a normal exit
-// nothing is recorded and it kills nothing.
+// the group it was started in. Where a fork escapes a signal (forkEscapes)
+// a group is killed until nothing of it is alive. Then the watchdog exits.
+// On a normal exit nothing is recorded and it kills nothing.
+//
+// The pipe also ends when the process gives the watchdog up, after a write
+// that did not complete (write). The process is alive then, and its
+// children are its own to end: a watchdog that is still the child of the
+// process it serves kills nothing.
 //
 // The watchdog costs a second start of this executable, so it is started
 // only once a child has run for watchdogDelay: a compiler that hits the
@@ -140,6 +187,15 @@ var (
 	// watchdogWrite bounds one write to the pipe, in case the watchdog
 	// was stopped and the pipe has filled.
 	watchdogWrite = time.Second
+)
+
+const (
+	// watchdogOrphaned is how long the watchdog waits, after its pipe
+	// ended, to see that the process it serves is gone (orphaned).
+	watchdogOrphaned = 2 * time.Second
+	// watchdogSettle bounds the watchdog's kills of a group that keeps
+	// something alive.
+	watchdogSettle = 2 * time.Second
 )
 
 type watchdog struct {
@@ -277,17 +333,51 @@ func watch() {
 			delete(recorded, pid)
 		}
 	}
-	if lines.Err() != nil {
-		// Not the end of the pipe: the process may be alive, and its
-		// children are not this one's to kill on a guess.
+	if lines.Err() != nil || !orphaned() {
+		// Not the end of the process: it may be alive, and its children
+		// are not this one's to kill on a guess.
 		os.Exit(1)
 	}
-	for pid, group := range recorded {
-		if group == pid {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-		} else if current, err := syscall.Getpgid(pid); err == nil && current == group {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+	deadline := time.Now().Add(watchdogSettle)
+	for pause := time.Millisecond; ; pause = min(2*pause, 16*time.Millisecond) {
+		alive := false
+		for pid, group := range recorded {
+			if group == pid {
+				if syscall.Kill(-pid, syscall.SIGKILL) == nil {
+					// Something of the group was there to be killed; where
+					// a fork escapes the signal, look again.
+					alive = true
+					continue
+				}
+			} else if current, err := syscall.Getpgid(pid); err == nil && current == group {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			delete(recorded, pid)
 		}
+		if !alive || !forkEscapes || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(pause)
 	}
 	os.Exit(0)
+}
+
+// orphaned reports whether the process the watchdog serves is gone: the
+// watchdog is its child, so it has a new parent then. A process closes its
+// descriptors before it hands its children on, so the answer is awaited
+// for watchdogOrphaned after the pipe ended; a parent that is still there
+// by then is alive and closed the pipe itself.
+func orphaned() bool {
+	served, err := strconv.Atoi(os.Args[2])
+	if err != nil {
+		return false
+	}
+	deadline := time.Now().Add(watchdogOrphaned)
+	for pause := time.Millisecond; os.Getppid() == served; pause = min(2*pause, 16*time.Millisecond) {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(pause)
+	}
+	return true
 }

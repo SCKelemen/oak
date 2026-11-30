@@ -64,7 +64,7 @@ func TestPipelineEmitsCForSoundPrograms(t *testing.T) {
 
 // Recorded unsafe assumptions pass the default profile and reject in strict.
 func TestStrictProfilePromotesWarnings(t *testing.T) {
-	src := "buf: [16]u8\nunsafe {\na: [*]u8 = span(&buf)\nb: [*]u8 = span(&buf)\n}\n"
+	src := "buf: [16]u8\nmain: (): i32 {\nunsafe {\na: [*]u8 = span(&buf)\nb: [*]u8 = span(&buf)\n}\n0\n}\n"
 	if _, err := emit(t, "", src); err != nil {
 		t.Fatalf("unsafe-admitted overlap must compile in the default profile: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestStrictProfilePromotesWarnings(t *testing.T) {
 // obligation that passes the default profile and rejects in strict; the
 // canonical bounded shape passes both.
 func TestStrictProfileRejectsUnboundedLoops(t *testing.T) {
-	unbounded := "i: i32 = 0\nwhile true {\ni = i + 1\n}\n"
+	unbounded := "main: (): i32 {\ni: i32 = 0\nwhile true {\ni = i + 1\n}\ni\n}\n"
 	if _, err := emit(t, "", unbounded); err != nil {
 		t.Fatalf("unbounded loop must pass the default profile as an obligation: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestStrictProfileRejectsUnboundedLoops(t *testing.T) {
 		t.Fatalf("expected OAK-D0103 in strict rejection, got: %v", err)
 	}
 
-	bounded := "i: i32 = 0\nwhile i < 10 {\ni = i + 1\n}\n"
+	bounded := "main: (): i32 {\ni: i32 = 0\nwhile i < 10 {\ni = i + 1\n}\ni\n}\n"
 	if _, err := emit(t, "strict", bounded); err != nil {
 		t.Fatalf("canonical bounded loop must pass the strict profile: %v", err)
 	}

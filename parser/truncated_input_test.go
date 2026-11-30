@@ -24,9 +24,9 @@ func TestTruncatedInputReportsParseError(t *testing.T) {
 		{"infix as prefix", "bad10: i32 = 5 ** 3", "unknown operator", 1, 17},
 		// A token required after the end of the input is reported at the
 		// end, not at the positionless token a source answers with beyond it.
-		{"unclosed struct declaration", "P: type = struct { x: i32\n", "expected next token to be '}'", 2, 1},
+		{"unclosed struct declaration", "P: type = struct { x: i32\n", "expected '}', found end of input", 2, 1},
 		{"unclosed group after an operator", "main: (): i32 = (1 +\n", "expected next token to be ')'", 2, 1},
-		{"conditional without arms", "main: (): i32 = 1 ?", "expected next token to be 'IDENTITY'", 1, 20},
+		{"conditional without arms", "main: (): i32 = 1 ?", "expected a pattern, found end of input", 1, 20},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

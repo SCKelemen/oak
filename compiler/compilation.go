@@ -169,6 +169,13 @@ type Compilation struct {
 	// entry is the entry code a stage or a driver says the output carries
 	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
 	entry entryCode
+	// topLevelStatements admits statements at the top level of the source,
+	// which a file may not hold (compiler/top_level.go).
+	topLevelStatements bool
+	// codegenChecks holds the program to what the code generator lowers
+	// (compiler/match_lowering.go, docs/spec/90-backend.md §5a): set by
+	// Lower, and by WithCodegenChecks for a check that generates nothing.
+	codegenChecks bool
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -511,6 +518,9 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
 		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		if !comp.topLevelStatements {
+			p.RejectTopLevelStatements(root)
+		}
 		if errors := syntaxErrors(p, text.Path); len(errors) != 0 {
 			return nil, &DiagnosticError{Phase: syntaxPhase, Diagnostics: errors}
 		}
@@ -737,12 +747,29 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			rewriteOperatorCalls(tree.Root, tc)
 		}
 
+		// Borrows inside packed records (compiler/packed_borrows.go): a view
+		// or span over an owned array that a packed record leaves unaligned
+		// for its elements is refused here, by the layout model, before any
+		// backend forms the pointer.
+		if err := comp.gate("layout", checkPackedBorrows(tree.Root, tc), tree.Modules); err != nil {
+			return nil, err
+		}
+
 		// static_assert (compiler/static_assert.go): Oak decides every claim
 		// here, with its own arithmetic and layout model, before the first
 		// backend runs, so a false claim is the same diagnostic on every
 		// lane and a claim that holds reaches none of them.
 		if err := comp.gate("static_assert", decideStaticAsserts(tree.Root, tc), tree.Modules); err != nil {
 			return nil, err
+		}
+
+		// Match shapes the code generator does not lower yet
+		// (compiler/match_lowering.go): reported here, before the first
+		// backend runs, so `oak vet` says what `oak build` says.
+		if comp.codegenChecks {
+			if err := comp.gate("patterns", checkMatchLowering(tree.Root), tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		// The native backend lowers the ordinary functions it reaches into
@@ -921,7 +948,10 @@ func (comp Compilation) SemanticModel() Stage[*SemanticModel] {
 }
 
 // Lower parses, checks, and lowers high-level operations to the core AST.
+// What it returns is for the code generator, so the check holds the program
+// to what the generator lowers (compiler/match_lowering.go).
 func (comp Compilation) Lower() Stage[*LoweredProgram] {
+	comp.codegenChecks = true
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {
 		ice.Enter(ice.Lower)
 		return &LoweredProgram{

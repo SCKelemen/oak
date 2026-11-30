@@ -1,3 +1,6 @@
-buf: [16]u8
-reader: []u8 = buf[0:8]
-buf[0] = u8(1)
+main: (): i32 {
+  buf: [16]u8
+  reader: []u8 = buf[0:8]
+  buf[0] = u8(1)
+  i32(reader[0])
+}

@@ -191,8 +191,13 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 	// Report in name order, not map order, so the diagnostics are the same
 	// on every run.
 	for _, name := range slices.Sorted(maps.Keys(declarations)) {
-		if !declarations[name].AsmBacked {
-			report("function %s is declared without a definition and no asm unit provides its body (docs/spec/94-assembler.md)", name)
+		if declaration := declarations[name]; !declaration.AsmBacked {
+			// Reported at the declaration: of the findings here it is the
+			// one about a place in the Oak source and not about a unit. It
+			// had no position, for the commonest cause there is, a
+			// function written without its `=` and body.
+			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNode(declaration, "asm",
+				fmt.Sprintf("function %s is declared without a definition and no asm unit provides its body (docs/spec/94-assembler.md)", name)))
 		}
 	}
 	return functions, verdicts, diagnostics

@@ -155,6 +155,7 @@ func TestVerdictCacheRoundTripsDependencies(t *testing.T) {
 		Kind:    asm.VerdictProven,
 		Message: "proof line one\nproof line two",
 		Callees: []string{"leaf", "unicodeλ"},
+		Rules:   []string{"rotate_spelling", "high_product"},
 	}
 	functions := map[string]*ast.FunctionStatement{
 		"leaf":     {},
@@ -163,7 +164,8 @@ func TestVerdictCacheRoundTripsDependencies(t *testing.T) {
 	storeVerdict(dir, key, want)
 	got, ok := cachedVerdict(dir, key, functions)
 	if !ok || got.Kind != want.Kind || got.Message != want.Message ||
-		strings.Join(got.Callees, "\x00") != strings.Join(want.Callees, "\x00") {
+		strings.Join(got.Callees, "\x00") != strings.Join(want.Callees, "\x00") ||
+		strings.Join(got.Rules, "\x00") != strings.Join(want.Rules, "\x00") || !got.Beyond() {
 		t.Fatalf("cached verdict = %#v, %v; want %#v, true", got, ok, want)
 	}
 	got.Callees[0] = "mutated"
@@ -181,16 +183,20 @@ func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 		data string
 	}{
 		{name: "legacy v1", data: "1\nlegacy proof"},
-		{name: "wrong version", data: `{"version":1,"kind":1,"message":"proof","callees":[]}`},
-		{name: "missing callees", data: `{"version":2,"kind":1,"message":"proof"}`},
-		{name: "null callees", data: `{"version":2,"kind":1,"message":"proof","callees":null}`},
-		{name: "invalid kind", data: `{"version":2,"kind":9,"message":"proof","callees":[]}`},
-		{name: "empty callee", data: `{"version":2,"kind":1,"message":"proof","callees":[""]}`},
-		{name: "duplicate callee", data: `{"version":2,"kind":1,"message":"proof","callees":["leaf","leaf"]}`},
-		{name: "unknown callee", data: `{"version":2,"kind":1,"message":"proof","callees":["other"]}`},
-		{name: "unknown field", data: `{"version":2,"kind":1,"message":"proof","callees":[],"proof":true}`},
-		{name: "trailing data", data: `{"version":2,"kind":1,"message":"proof","callees":[]} false`},
-		{name: "truncated", data: `{"version":2,"kind":1`},
+		{name: "wrong version", data: `{"version":2,"kind":1,"message":"proof","callees":[],"rules":[]}`},
+		{name: "missing callees", data: `{"version":3,"kind":1,"message":"proof","rules":[]}`},
+		{name: "null callees", data: `{"version":3,"kind":1,"message":"proof","callees":null,"rules":[]}`},
+		{name: "invalid kind", data: `{"version":3,"kind":9,"message":"proof","callees":[],"rules":[]}`},
+		{name: "empty callee", data: `{"version":3,"kind":1,"message":"proof","callees":[""],"rules":[]}`},
+		{name: "duplicate callee", data: `{"version":3,"kind":1,"message":"proof","callees":["leaf","leaf"],"rules":[]}`},
+		{name: "unknown callee", data: `{"version":3,"kind":1,"message":"proof","callees":["other"],"rules":[]}`},
+		{name: "unknown field", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[],"proof":true}`},
+		{name: "trailing data", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":[]} false`},
+		{name: "truncated", data: `{"version":3,"kind":1`},
+		{name: "missing rules", data: `{"version":3,"kind":1,"message":"proof","callees":[]}`},
+		{name: "null rules", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":null}`},
+		{name: "unknown rule", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":["no_such_rule"]}`},
+		{name: "duplicate rule", data: `{"version":3,"kind":1,"message":"proof","callees":[],"rules":["high_product","high_product"]}`},
 	}
 	for i, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

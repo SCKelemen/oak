@@ -6607,6 +6607,17 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			return lo.elementUnderIndex(base, e.Index, lo.rootIsParam(e.Left))
 		}
 		if k < 0 || k >= base.typ.length {
+			// A constant index past the end traps wherever the read is
+			// reached (125-verification.md section 3). A theorem's lowering
+			// records the trap as an obligation, which refutes the theorem
+			// where the read is reached, and the read takes the first
+			// element, whose value no execution that reaches it uses;
+			// elsewhere the lowering declines (prove/solver/lower.oak,
+			// indexed_block, spells the same rule).
+			if read && lo.trapsTracked && base.typ.length > 0 {
+				lo.addTrap(constTerm(1, 1))
+				return base.elems[0], "", true
+			}
 			return nil, fmt.Sprintf("the index %d past [%d]", k, base.typ.length), false
 		}
 		return base.elems[k], "", true
@@ -9754,6 +9765,31 @@ func instructionFunction(call *ast.InvocationExpression) (op string, width int, 
 	return "", 0, false
 }
 
+// binaryInstructionFunction recognizes a call to a two-operand scalar arm64
+// instruction function — the variable rotation and the high product — and
+// names the verifier's term, the one the ISA lowering gives `ror` with a
+// register count and `umulh` (asm/isa_semantics.go).
+func binaryInstructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
+	access, isDot := call.Function.(*ast.IndexExpression)
+	if !isDot || !access.Dot || len(call.Arguments) != 2 {
+		return "", 0, false
+	}
+	library, isLibrary := access.Left.(*ast.Identifier)
+	member, isMember := access.Index.(*ast.Identifier)
+	if !isLibrary || !isMember || library.Value != "arm64" {
+		return "", 0, false
+	}
+	switch member.Value {
+	case "rorv32":
+		return "ror", 32, true
+	case "rorv64":
+		return "ror", 64, true
+	case "umulh":
+		return "umulh", 64, true
+	}
+	return "", 0, false
+}
+
 // declareTables makes the program's constant tables readable as spans:
 // T[k] is the element term the asm side's load through `adrl`/`la` gives,
 // len(T) the constant element count.
@@ -10247,6 +10283,21 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				return nil, reason, false
 			}
 			value := binaryTerm(member, truncate(operand, memberWidth), constTerm(0, memberWidth))
+			if memberWidth < width {
+				return zeroExtend(value, width), "", true
+			}
+			return truncate(value, width), "", true
+		}
+		if member, memberWidth, isInstruction := binaryInstructionFunction(e); isInstruction {
+			left, reason, ok := lo.lower(e.Arguments[0], memberWidth)
+			if !ok {
+				return nil, reason, false
+			}
+			right, reason, ok := lo.lower(e.Arguments[1], memberWidth)
+			if !ok {
+				return nil, reason, false
+			}
+			value := binaryTerm(member, truncate(left, memberWidth), truncate(right, memberWidth))
 			if memberWidth < width {
 				return zeroExtend(value, width), "", true
 			}
@@ -11051,6 +11102,9 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		if _, w, isInstruction := instructionFunction(e); isInstruction {
 			return w, false, true
 		}
+		if _, w, isInstruction := binaryInstructionFunction(e); isInstruction {
+			return w, false, true
+		}
 		if len(e.Arguments) == 1 {
 			return lo.operandContract(e.Arguments[0])
 		}
@@ -11150,6 +11204,19 @@ func witnessInputs(params []string, widths map[string]int) []map[string]uint64 {
 // verdict is proof only when both are proven, otherwise the first that
 // is not.
 func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Verdict {
+	// The spelling rules that fire are recorded for this run alone, among
+	// whatever verifications run beside it (asm/rules.go).
+	var verdict Verdict
+	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
+	verdict.Rules = rules
+	if verdict.Kind == VerdictProven {
+		verdict.Message += rulesNote(verdict.Rules)
+	}
+	return verdict
+}
+
+// verifyUnit is Verify without the record of the rules used.
+func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Verdict {
 	if fn == nil {
 		return Verdict{Kind: VerdictTrusted, Message: "unsupported native verifier function: nil"}
 	}
@@ -12283,6 +12350,11 @@ type canonicalTable struct {
 	done  map[*term]*term
 	bit   map[*term]*term
 	masks map[canonicalMask]map[*term]*term
+	// run is the verification the table's rules are recorded in, found
+	// the first time one fires (asm/rules.go): a table is made and used
+	// within one verification, on its goroutine.
+	run      *ruleRun
+	runFound bool
 }
 
 type canonicalMask struct {
@@ -12369,7 +12441,7 @@ func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term 
 		left, right, cond := canonicalMemo(t.left, memo, boolean), canonicalMemo(t.right, memo, boolean), canonicalMemo(t.cond, memo, boolean)
 		switch t.kind {
 		case termBinary:
-			out = canonicalBitwise(t, left, right)
+			out = canonicalBitwiseIn(memo, t, left, right)
 			if out == nil && t.op == "mul" && left.width == t.width {
 				switch {
 				case right.kind == termConst && right.value != 0 && right.value&(right.value-1) == 0:

@@ -280,6 +280,7 @@ import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BitsLaws
 import Oak.Stdlib.BitsRealization
+import Oak.Stdlib.BitsInstructions
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
@@ -334,6 +335,8 @@ import Oak.Stdlib.IntrusiveTreeColoring
 import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveTreeValidate
 import Oak.Stdlib.IntrusiveTreeErase
+import Oak.Stdlib.IntrusiveTreeEraseFixup
+import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17

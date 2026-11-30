@@ -80,6 +80,21 @@ package-level declarations of all files share one package scope, exported or
 not, and imports are package-scoped (section 3.3). `*_test.oak` files belong to
 the package only when the build is a test build (`110-testing.md`).
 
+A file holds its package clause, its imports (section 3.2), and package-level
+declarations: functions and methods, bindings, types, interfaces, tag schemas,
+protocols, `literals` and `concurrent` declarations, nested modules (section
+3.5), and `static_assert` claims (`40-records.md` §6b), which the compiler
+decides and never runs. **Nothing at the top level of a file runs.** A program
+starts at `main` (`90-backend.md` §3a), and a top-level binding is static
+storage whose initializer is a constant (`60-effects-allocation.md` §10a). A
+statement at the top level is therefore a syntax error at its first token
+(`OAK-P1007`, `15-diagnostics.md` §2): an assignment, a call or any other
+expression, a discard, a block, a loop, a `break`, an `unsafe` block. It is
+never accepted and then left out of the program. The body of a nested module
+is held to the same rule, and `return` and `defer` outside a function are
+syntax errors of their own (`10-syntax.md` §2e, §4b). A REPL session is the
+one program in which a statement at the top level runs (section 10).
+
 A package function has one declaration per name, including generic
 functions. Its parameter types and return type do not distinguish
 declarations. Each receiver type has its own method names. Two receiver
@@ -738,7 +753,12 @@ Every token of every package is stamped with `package#file` in its
 `SemanticContext`, keeping position-keyed resolution records distinct across
 packages (the mechanism the stdlib and generic instantiation already use),
 telling the type checker which package a projection comes from, and letting
-every diagnostic name the file and position of its primary cause.
+every diagnostic name the file and position of its primary cause. The tokens
+of a specialization are the template's, with the instance after the stamp
+(`package#file|instance`); a reader of the stamp takes the package and the
+file from before the `|` (`token.Token.Origin`), so a diagnostic, a `#line`
+directive and a failed assertion in a generic function name the file the
+function is written in.
 
 A generic package instance has identity `path@atom,atom` (arguments resolved
 to primitive names, constants, or internal type names). Import paths contain
@@ -892,8 +912,13 @@ into a package stops being reserved.
   borrow, and discipline gates, and expressions are evaluated by the
   tree-walking evaluator over the elaborated program. `pub`, sealed imports,
   fresh abstract types, generic packages, and derived declarations behave as
-  in a build; the only session-specific rule is that an import may be
-  submitted before it is used. The session's machine-sized types have the
+  in a build. Two rules are specific to a session. An import may be
+  submitted before it is used. And an input may be a statement, such as an
+  assignment or a loop, which a source file cannot hold (section 2): the
+  session keeps it in its source (`Compilation.WithTopLevelStatements`),
+  and the evaluator runs that source in order each time an expression is
+  evaluated. The packages a session imports are files, under the file's
+  rule. The session's machine-sized types have the
   host target's data model (`90-backend.md` §2a), so an expression
   evaluates to what the built program computes; `:intsize` and `:ptrsize`
   report the widths and override them for the session.

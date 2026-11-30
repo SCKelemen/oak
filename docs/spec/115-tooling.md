@@ -69,13 +69,13 @@ asks to keep stays).
 | `oak build [-o out] [--entry name] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [--debug] [--sanitize[=list]] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. `--entry name` selects a top-level `(): i32` function as the process entry for a C or Oak-linked executable. Calls to `main` retain their source meaning, and native entry reachability starts at the selected function. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, an ad-hoc signed Mach-O executable that dyld enters at `main` on darwin/arm64, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub (refused for darwin); the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body in the proof-cache directory (section 3.2; `compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). `--lines` puts `#line` directives in the C so C diagnostics name Oak lines; `--debug` also writes DWARF debug information that maps the executable to Oak source lines for lldb and gdb: absolute `#line` files and the C compiler's `-g`, the `.dSYM` bundle beside the executable on macOS, debug sections kept on WASI (`90-backend.md` §10). `--debug` needs the C link: with `--link oak` or `--verified` it is refused, since the Oak assembler writes no DWARF yet. `--sanitize` instruments the executable with sanitizers (section 1a). |
 | `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [--sanitize[=list]] [dir\|file.oak] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). `--sanitize` runs the program under sanitizers (section 1a). |
 | `oak install [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
-| `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). |
+| `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). The program is also held to what the code generator lowers (`90-backend.md` §5a), so a program vet accepts is not one a build then refuses for a shape the backend lacks. |
 | `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU; `--sanitize` runs the cases under sanitizers (section 1a). Theorems in the test files are listed (`--list`) and counted, not discharged. |
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
 | `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`), those of a directory's `*_test.oak` files included (§4.2 there). |
 | `oak doc [--package P] [dir] [name]` | `go doc` | The public declarations of the module's packages (or one package) with their canonical types, from the API snapshot; a name filters. |
-| `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
+| `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone, with exit status 1, whether or not formatting would change it. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
 | `oak list [--json] [--deps] [dir\|pattern]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. |
 | `oak mod <subcommand>` | `go mod` | Module maintenance, section 2; `oak mod` alone lists the subcommands. |
 | `oak clean [--cache] [--modcache]` | `go clean -cache/-modcache` | `--cache` removes the build cache and the proof caches (sections 3.1 and 3.2); `--modcache` empties the module cache; one of the two is required. Only an explicit `$OAKMODCACHE` that is a directory is touched; the tool never guesses a location to delete. |
@@ -86,9 +86,10 @@ asks to keep stays).
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
-**Signals.** `oak build`, `oak run`, `oak install` and `oak prove` start
-other programs: the target's C compiler, the program, the solver, an
-external SAT solver, Lean. None of them outlives the command. On SIGINT,
+**Signals.** `oak build`, `oak run`, `oak install`, `oak prove` and `oak
+test` start other programs: the target's C compiler, the program, the
+solver, an external SAT solver, Lean, the test program and its resident
+workers. None of them outlives the command. On SIGINT,
 SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
 signal to every program it started and kills what is still running half a
 second later, or at once when a second signal arrives; it removes its
@@ -105,8 +106,25 @@ When oak is killed in a way it cannot act on (SIGKILL), the programs it
 started are killed all the same, by a watchdog process (`oak
 --ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
 files stay. The watchdog starts once a program has run for a quarter of a
-second. `oak test` is outside this rule: its runner bounds every process
-it starts with a timeout (`110-testing.md`).
+second.
+
+A process group is ended as a whole. Where the system can miss a process
+that is being forked while its group is signaled (Darwin does; Linux
+delivers the signal to both sides of the fork), a group that oak ends is
+looked at again until nothing of it is alive, and its leader is not
+collected before, so that the group's number cannot have passed to another
+process.
+
+For `oak test` the programs are the C compiler, the process of a case, and
+the resident workers with the case each one forks (`110-testing.md`,
+"Resident workers"); a worker leads a process group of its own. Its scratch
+is the build directory of a package's test program, which holds the report
+file of every case, and the temporary file a result is written through.
+The results themselves are not scratch and stay, each one complete because
+it is renamed into place: a replay artifact recorded for a failing test
+under `testdata/oak/`, and the state of a campaign (`--campaign`). A case
+that the signal ended is not a failure: the run gives no verdict on it and
+records nothing for it.
 
 **A program that a signal ended.** `oak run` then exits with 128 plus the
 signal's number, as a shell reports the program run directly: 133 where a

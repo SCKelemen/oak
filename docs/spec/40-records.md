@@ -252,6 +252,23 @@ Semantics (`semir.RecordLayoutWithSpec`, the transliteration of
   land an `Atomic[T]` cell unaligned, and misaligned C11 `_Atomic` access
   is undefined behavior. The checker rejects the declaration and the
   backend independently fails closed.
+- An **owned array in a packed record is borrowed only where it is
+  aligned**: `view(&p.field)`, `span(&p.field)` and the slice
+  `p.field[a:b]` make a pointer to the array's element type, which every
+  access through the view dereferences as an aligned one. The borrow is
+  admitted when the record's alignment and the array's offset are
+  multiples of the element's alignment — a byte array anywhere, a
+  `[4]u64` at offset eight of a `struct(packed, align: 8)` — and refused
+  otherwise (`OAK-R0304`), in the record itself, in an array or view of
+  such records, and through any nesting of records around or inside it
+  (`50-borrowing.md` §2a). Reading or writing the field through the record
+  (`p.field[i]`, `p.field[i] = x`, copying it into a local) is always
+  legal: the emitted C accesses the member of the packed struct. Where a
+  store holds its destination's address while its later operands run
+  (`90-backend.md` §15), and the destination is inside a packed record,
+  the pointer's target is the destination's type at alignment 1
+  (`codegen/packed_places.go`), so the store is defined wherever the
+  record put the field.
 - The spec is part of a record template and carries to every
   instantiation (`Slot[T]: type = struct(align: 16) { value: T }`).
 - Nesting composes through the ordinary representation registry: a packed
@@ -379,8 +396,9 @@ static_assert(align_of[Line]() == u32(64))
   WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). Legal at top level and
-  inside functions.
+  runtime condition is an error: use `assert`). Legal inside functions and
+  at the top level of a file, where it is the one call a file may hold
+  (`83-modules.md` §2).
 - **Oak decides the claim**, in the Check stage, after type checking and
   before any backend runs (`compiler/static_assert.go`). The claim is
   evaluated as the program would evaluate it: each operator wraps at its
@@ -610,6 +628,8 @@ Borrowing a field preserves ownership/aliasing facts about the containing storag
 
 A view/span of a field or subrange cannot manufacture an independent owner. Derived borrows retain provenance to the owning object/region.
 
+A view/span of a field is a pointer to the field's elements, so the field must be aligned for them. Every field of a natural record is. A field of a packed record (§6a) is borrowed only where its layout shows it aligned, and refused otherwise with `OAK-R0304` (`50-borrowing.md` §2a).
+
 For a semantic shape constraint, field access is resolved against the concrete specialized type before executable lowering; the constraint itself does not contain runtime storage.
 
 The exact borrow rules are specified in `50-borrowing.md`.
@@ -651,7 +671,10 @@ Closed record types continue to use exact shape matching where exact identity is
 `==` and `!=` on values of a declared record type compare field by field
 in declaration order, each field by its type's own equality
 (`30-adts-patterns.md` §14 lists the admitted types). An anonymous record
-shape has no equality: declare the shape as a struct to compare it. The
+shape has no equality: declare the shape as a struct to compare it. An
+instantiation of a generic record has none either. The
 comparison is refused (`OAK-T0601`) when any field's type has none, rather
-than compared by identity or by bytes; padding never takes part.
+than compared by identity or by bytes; padding never takes part. A float
+field compares as a float does alone (IEEE), so a record that holds a NaN
+differs from every record, its own copy included.
 

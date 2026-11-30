@@ -357,7 +357,11 @@ func explainUnqualifiedNames(tree *SyntaxTree, diags []*diagnostic.Diagnostic) {
 	}
 	var index map[site]*ast.Identifier
 	for _, d := range diags {
-		if d == nil || (d.Code != typechecker.CodeUndefinedName && d.Code != typechecker.CodeUnknownType) {
+		// A diagnostic is matched to the identifier at its position. One
+		// without a position has none, and neither has an identifier a
+		// compiler pass built: both have the zero range, and matching on
+		// it would restate a diagnostic with the name of an unrelated node.
+		if d == nil || !d.HasPosition() || (d.Code != typechecker.CodeUndefinedName && d.Code != typechecker.CodeUnknownType) {
 			continue
 		}
 		if index == nil {
@@ -368,7 +372,7 @@ func explainUnqualifiedNames(tree *SyntaxTree, diags []*diagnostic.Diagnostic) {
 				}
 				pkg, file := diagnostic.NodeOrigin(id)
 				key := site{pkg: pkg, file: file, rng: diagnostic.NodeToRange(id)}
-				if _, present := index[key]; !present {
+				if _, present := index[key]; !present && key.rng != (lsp.Range{}) {
 					index[key] = id
 				}
 			}}).walk(reflect.ValueOf(tree.Root), false)
