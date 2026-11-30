@@ -12,6 +12,14 @@ func evalAssertValues(name string, wantEqual bool, args []object.Object) object.
 		return newError("%s expects exactly two arguments: got and want, got %d", name, len(args))
 	}
 	got, want := args[0], args[1]
+	// An operation's NaN is unequal to everything and prints as "NaN",
+	// whichever NaN it is (nan_observation.go, useAssert).
+	if some, isSome := got.(object.SomeNaN); isSome {
+		got = some.Carried()
+	}
+	if some, isSome := want.(object.SomeNaN); isSome {
+		want = some.Carried()
+	}
 	var equal bool
 	switch g := got.(type) {
 	case *object.Integer, *object.U128:
