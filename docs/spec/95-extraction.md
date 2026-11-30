@@ -1285,6 +1285,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
   `sync_apply_next`; `sync_receive_refines` — every outcome of
   `sync_receive` keeps the log's invariant.
+  `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
+  `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
+  written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's joins and the messages it
   sends (`sync_apply`, `sync_join`, `sync_send`),

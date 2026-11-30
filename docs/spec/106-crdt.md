@@ -2413,14 +2413,24 @@ is for every fuel that covers the storage and the records of the message
 (`len(slots) + (hi - seen) + 14`), with `sync_fits` and `sync_apply`
 opaque except for the position `sync_apply` returns.
 
+The acknowledgement round trip
+(`spec/lean/Oak/Stdlib/CrdtSyncAckRefinement.lean`).
+`sync_ack_round_trip`: in a destination with room, `sync_ack_encode`
+writes 3 bytes plus the LEB128 length of `seen` and nothing after them,
+and **`sync_ack` on exactly those bytes reads what was written**: an
+error when `seen` is above the sender's `next`, the counter `seen` with
+`refused` set when the receipt was a refusal, and the greater of the old
+counter and `seen` otherwise (`ackOf`). `sync_ack_encode_full`: a
+destination without that room is refused with `Full` and returned as
+given.
+
 Not proved: that the Oak loops compute the model's join (`sync_apply`,
 `sync_join` and the message encoding are related to this section by
 the differential test, not by a theorem; of `sync_apply` only the
 position it returns is proved); that the bytes `sync_send`
 writes are a message `sync_scan` accepts with the interval sent (the
 LEB128 round trip over the extracted `enc_put` and `enc_get` it needs is
-proved, section 14; the header and record loops are not); the round trip of
-`sync_ack_encode` and `sync_ack`; that a successful `sync_receive`
+proved, section 14; the header and record loops are not); that a successful `sync_receive`
 that stops early has applied exactly the records below the `seen` it
 returns; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
