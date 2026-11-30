@@ -198,7 +198,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 			comp = comp.WithElisionAudit()
 		}
 		comp = comp.WithEntryReachable() // oak run builds an executable
-		code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
+		out, err := emitFor(comp, asmMode, tgt, o.cpu)
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
@@ -207,15 +207,10 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 			fmt.Fprintf(stderr, "oak run: %v\n", err)
 			return 1
 		}
-		buildInputs, err := comp.BuildInputs()
-		if err != nil {
-			fmt.Fprintf(stderr, "%v\n", err)
-			return 1
-		}
 		var feManifest *buildcache.FrontendManifest
 		if feState.eligible {
-			defaultOut := defaultOutputName(dir, tgt, buildInputs.RootPackage, buildInputs.RootModule)
-			if prepared, ok := prepareFrontendManifest(feState, buildInputs, defaultOut); ok {
+			defaultOut := defaultOutputName(dir, tgt, out.Inputs.RootPackage, out.Inputs.RootModule)
+			if prepared, ok := prepareFrontendManifest(feState, out.Inputs, defaultOut); ok {
 				feManifest = prepared
 			}
 		}
@@ -224,7 +219,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 			fmt.Fprintf(stderr, "oak run: %v\n", err)
 			return 1
 		}
-		_, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, code, object, buildInputs.Links, binary)
+		_, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, binary)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak run: %v\n", err)
 			return 1
