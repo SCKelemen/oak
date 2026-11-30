@@ -171,8 +171,6 @@ type synFunction struct {
 type syntaxWriter struct {
 	lo        *oakLowering
 	functions map[string]*ast.FunctionStatement
-	// literalConstants are the constants a name may read (constant).
-	literalConstants map[string]bool
 	order     []*synFunction
 	byName    map[string]*synFunction
 	types     []*synType
@@ -188,6 +186,8 @@ type syntaxWriter struct {
 	// theorem is the leaf `name@qk`, appended after the parameters' leaves
 	// (asm/verify.go lowerQuantifier names the Go decider's the same way).
 	quantifiers int
+	// literalConstants are the constants a name may read (constant).
+	literalConstants map[string]bool
 }
 
 // ExportSyntax serializes the theorem and its callees for the Oak
