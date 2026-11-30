@@ -198,10 +198,14 @@ code is generated, after type checking and before any backend runs
 | --- | --- |
 | `OAK-R0305` | Every declared record, and every instantiation of a record template, has a layout. The error is at the field and gives the record, the field and the reason: `record Person has no layout: field name: the type string has no established placement`. |
 
-`oak build`, `oak run`, `oak test` and `oak vet` apply the rule
-(`115-tooling.md` §2), so a program vet accepts is not one a build then
-cannot lay out. An instantiation is reported under the spelling it was
-written with (`Ring[u8, 0]`), at the template's field. A record that only
+A compilation that lowers for the code generator applies the rule
+(emitted C, a native build, an object, an executable: `oak build`, `oak
+run`, `oak test`), and `oak vet` applies it too (`115-tooling.md` §2), so
+a program vet accepts is not one a build then cannot lay out. The
+WebAssembly emission (`oak build --target core/wasm32`) does not lower for
+that generator and does not apply it. An instantiation is reported as the
+source applies its template (`Ring[u8, 0]`, `15-diagnostics.md` §4), at
+the template's field. A record that only
 holds such a record by value, in a field or in the payload of a tagged
 union field, is not reported beside it: the cause is the inner record. A
 tagged union with an unplaced payload is not refused. It is a value inside
