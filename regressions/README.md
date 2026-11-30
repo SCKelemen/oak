@@ -117,7 +117,11 @@ not run.
 | `native` | The same values as `build`, for the program built with `--native`. State it only where the native result is the point. |
 | `prove` | `<status> <theorem>`, one line per theorem. The status is `decided`, `proved`, `refuted` or `open`, or several joined by a bar. A false theorem, or one whose body traps, is `refuted|open`: it must never be reported settled. |
 
-A program the front end must reject has only the `frontend` line.
+A program the front end must reject has no `build`, `sanitize` or `native`
+line. It may have `prove` lines: `oak vet` is held to what the code generator
+lowers and `oak prove` is not, so a program that only the compiled lanes
+refuse (`docs/spec/90-backend.md` §5b) is rejected by the one and its
+theorems are decided by the other. Such a case states both.
 
 ## The ledger
 

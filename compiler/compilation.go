@@ -173,8 +173,9 @@ type Compilation struct {
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
 	// codegenChecks holds the program to what the code generator lowers
-	// (compiler/match_lowering.go, docs/spec/90-backend.md §5a): set by
-	// Lower, and by WithCodegenChecks for a check that generates nothing.
+	// (compiler/match_lowering.go, compiler/value_types.go,
+	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
+	// for a check that generates nothing.
 	codegenChecks bool
 	// checkerObserver is handed each type checker the check stage makes,
 	// before it checks anything. A rejection returns diagnostics and no
@@ -686,6 +687,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if comp.checkerObserver != nil {
 				comp.checkerObserver(tc)
 			}
+			// The compiled lanes' restrictions on value types apply to a
+			// compilation held to what the code generator lowers, and to no
+			// other (compiler/value_types.go).
+			comp.holdToCompiledLanes(tc)
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -720,7 +725,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
 			explainUnqualifiedNames(tree, tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
-			if err := comp.gate("typecheck", typeDiagnostics, tree.Modules); err != nil {
+			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
 		}
@@ -976,7 +981,8 @@ func (comp Compilation) SemanticModel() Stage[*SemanticModel] {
 
 // Lower parses, checks, and lowers high-level operations to the core AST.
 // What it returns is for the code generator, so the check holds the program
-// to what the generator lowers (compiler/match_lowering.go).
+// to what the generator lowers (compiler/match_lowering.go,
+// compiler/value_types.go).
 func (comp Compilation) Lower() Stage[*LoweredProgram] {
 	comp.codegenChecks = true
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {

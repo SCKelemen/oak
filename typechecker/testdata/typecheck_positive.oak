@@ -59,8 +59,11 @@ id_str: string = identity("hello")
 Person: type = { name: string, age: i32 }
 Employee: type = { id: u32 }
 Manager: type = Person & Employee
+Staff: type = struct { name: string, age: i32, id: u32 }
+badge[T: Manager]: (member: T): u32 = member.id
 
-mgr: Manager = { name: "Alice", age: 30, id: 123 }
+mgr: Staff = Staff { name: "Alice", age: 30, id: 123 }
+mgr_id: u32 = badge(mgr)
 
 // 12. Method calls
 Point: type = struct { x: i32, y: i32 }

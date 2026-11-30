@@ -1,0 +1,28 @@
+// A struct at a position whose type is a declared shape is refused where
+// the code generator lowers: each declared record is its own representation
+// in the C backend, which neither converts an `AB` to a `u8_ab` nor
+// specializes `sum` for it (docs/spec/90-backend.md section 5b). The
+// interpreter runs the call, so `oak prove` decides both theorems. Whether
+// the language has the flow is open (docs/spec/20-types.md section 5.1).
+// The review found `oak vet` accepting the program and the C compiler
+// refusing `oak_AB` for a parameter of `oak_u8_ab`.
+// finding: type-system F8
+// roadmap: A13
+// probe: type-system/probes/a/k23_shape_value.oak
+// frontend: reject OAK-T1101
+// prove: decided sums_ab
+// prove: decided sums_ba
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+BA: type = struct { b: u8, a: u8 }
+
+sum: (v: u8_ab): u8 = v.a + v.b
+
+sums_ab: theorem (x: u8) { sum(AB { a: 40, b: 2 }) == u8(42) }
+sums_ba: theorem (x: u8) { sum(BA { b: 2, a: 40 }) == u8(42) }
+
+main: (): i32 = {
+  x: AB = AB { a: 1, b: 2 }
+  y: BA = BA { b: 4, a: 3 }
+  i32(sum(x)) + i32(sum(y))
+}
