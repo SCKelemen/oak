@@ -1206,6 +1206,11 @@ and 31.09% for soundness. The native `bdd_apply` occupied 575 instructions
 and a 384-byte frame. The C-backed function occupied 454 instructions and
 a 192-byte frame. The machine verifier still marks both full native BDD
 workers as trusted.
+
+After the division-lowering changes at `8ed9c788`, twelve further pairs
+against the original baseline used 3.59% and 3.88% less CPU for completeness
+and soundness, respectively. Both subtype node counts, exact proof records
+and machine-verifier verdicts matched the initial integrated build.
 [Solver binaries, worker selection, paired samples and correctness checks](witness-bdd-span-stores-arm64-2026-12-01.json).
 
 Two standalone programs also exercised the emitter. In 128 paired runs, the

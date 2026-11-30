@@ -877,6 +877,11 @@
     "rc-direct": "7687387d460d2882e5c0f329f1e0f1428e30e1dba0ff0ee22e356347619b8fab"
   },
   "release_check": {
+    "merged_driver_sha256": "f0d80ec51c1c6e270ea291c9c645a55d2b4b2d0804d8213f78523b5abaa9aa08",
+    "merged_executable_sha256": "c4e5fcae5894408d48b9b746d415d6f6161fb73014cb8666c4e44ed62525cb75",
+    "all_mapped_sections_sha256": "2e660047d7a8dbcbaec73d462943282e316237b359bd35e6ad5675af2234fa62",
+    "merged_rebuild": "All mapped Mach-O sections, all twelve verifier verdicts and the public outputs of the five timed requests matched the timed candidate.",
+    "local_tests": "Default Lean build (720 jobs), witness graph and ARM64 collision kernel controls, actual-object regeneration, compiler span-store width controls, solver scheduler/terminal checks, and the complete Go typechecker, nativegen and prove package tests passed.",
     "merged_production_commit": "a2db36241f8a6800639e31ee1b2f15626310d093",
     "source": "Same production compiler and solver sources as the merged commit. All arena, bit-level, certificate and return-value controls were rerun with the release candidate.",
     "source_base": "e307ff15007dd04e227cf4f9eb9c63718e161af1",
@@ -910,6 +915,110 @@
           "text_address": "0x1000b6a34",
           "static_bl_opcodes": 4
         }
+      }
+    }
+  },
+  "subsequent_branch_check": {
+    "commit": "8ed9c7883dbf8d2b4174c57addd5d941ec5ab937",
+    "change": "Subsequent division lowering on specification. This separate confirmation includes the additional upstream changes since a2db3624.",
+    "driver_sha256": "da91e4bb9d84c89cf83cc9d8597f1a569358a9464691bfe7dff61375b8fd2c9b",
+    "baseline_binary_sha256": "22f2888880a7e840958fb85826f13ebcdaad57fda6df6ab9832405c6395396b6",
+    "candidate_binary_sha256": "aa07b62017cb963d383a566aff68f3e7b57c324004cdc51c223d5883decb7ad0",
+    "seed": 17119,
+    "selection_and_verdicts": "Same twelve native workers and identical per-worker machine-verifier verdicts.",
+    "checks": "The shell and Go agreed on both subtype laws. Both exact clause frames produced the same proof bytes. The 512-formula suite matched in all ten modes. Public witness graph, serialized-problem, division and exact ARM64 object controls passed.",
+    "certificate_frames": {
+      "is_subtype_complete": {
+        "cnf_frame_sha256": "ce726d9e624504057a16eb20532fe7c0b6343fd1e0b3d33dfe4b210273633d17",
+        "cnf_frame_bytes": 1060532,
+        "protocol_header": [
+          265129,
+          2000000,
+          202049536,
+          0
+        ],
+        "binaries": {
+          "base-direct": {
+            "cnf_stdout": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+            "record": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+            "lrat_stdout": "lrat 0 6037 6736"
+          },
+          "latest-direct": {
+            "cnf_stdout": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+            "record": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+            "lrat_stdout": "lrat 0 6037 6736"
+          }
+        }
+      },
+      "is_subtype_sound": {
+        "cnf_frame_sha256": "e6599d64a12a2e57836134b81c7ff23e067e3782b019bcd3b5c09e9a7fabfb4e",
+        "cnf_frame_bytes": 369208,
+        "protocol_header": [
+          92298,
+          2000000,
+          69289984,
+          0
+        ],
+        "binaries": {
+          "base-direct": {
+            "cnf_stdout": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+            "record": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+            "lrat_stdout": "lrat 0 7004 6709"
+          },
+          "latest-direct": {
+            "cnf_stdout": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+            "record": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+            "lrat_stdout": "lrat 0 7004 6709"
+          }
+        }
+      }
+    },
+    "laws": {
+      "is_subtype_complete": {
+        "paired_medians_pct": [
+          -3.59,
+          -3.232,
+          -20.116,
+          -3.875
+        ],
+        "cpu_wins": 8,
+        "samples": [
+          [1, [1074022, 1124488, 8106435809, 4139859435], [1016660, 1062908, 6470800803, 3835799704]],
+          [1, [964398, 1005564, 8102779931, 3890216523], [964758, 1000988, 6474387183, 3869205182]],
+          [1, [1000844, 1049310, 8117327546, 3995947743], [1010063, 1050616, 6478245612, 3934921477]],
+          [0, [917335, 949319, 8103845166, 3869879242], [890434, 927764, 6473432754, 3726477671]],
+          [0, [952034, 987303, 8097850572, 3893089297], [944034, 979808, 6468218373, 3831653257]],
+          [0, [905118, 947668, 8091872306, 3714531799], [1007739, 1061910, 6486876384, 4110615845]],
+          [1, [1169125, 1358575, 8130872979, 4201348454], [1080990, 1139037, 6495901129, 3856865753]],
+          [1, [1147892, 1226635, 8127110467, 4101736372], [1099128, 1169895, 6497524648, 3843611256]],
+          [0, [1148280, 1197633, 8116661065, 4214411579], [1097301, 1147413, 6481005140, 4043957182]],
+          [1, [1052803, 1094582, 8112258181, 4215717265], [1066535, 1177887, 6510384728, 4074124948]],
+          [0, [1087189, 1144437, 8107648768, 4304922002], [1008311, 1060389, 6476018374, 4014618294]],
+          [0, [1133991, 1204693, 8105092622, 4437344374], [1074494, 1144498, 6474863824, 3972252663]]
+        ]
+      },
+      "is_subtype_sound": {
+        "paired_medians_pct": [
+          -3.878,
+          -3.877,
+          -15.57,
+          -2.778
+        ],
+        "cpu_wins": 9,
+        "samples": [
+          [0, [537109, 562960, 4308242684, 2116118202], [545850, 576614, 3637814027, 2115627207]],
+          [0, [516693, 540272, 4309431314, 2007160731], [502299, 525822, 3640349420, 2005202857]],
+          [0, [552710, 598928, 4319695680, 2257937862], [543713, 585791, 3651061439, 2130687383]],
+          [0, [470273, 490231, 4311296769, 1972965883], [451161, 471814, 3639301013, 1889311001]],
+          [1, [455927, 474837, 4303792244, 1859750003], [457191, 481445, 3635334254, 1881828904]],
+          [1, [560168, 590826, 4306457472, 2059424377], [525740, 557861, 3636902495, 2028655762]],
+          [1, [574997, 611721, 4308009586, 2070250816], [532969, 557614, 3634074650, 1895210543]],
+          [0, [594209, 622585, 4319611451, 2129826707], [567704, 597704, 3642935673, 2004247052]],
+          [1, [597467, 638754, 4327503772, 2154788193], [572911, 603540, 3651953737, 2072890520]],
+          [0, [587756, 634822, 4317248208, 2245554989], [558371, 589120, 3640007450, 2134352580]],
+          [1, [550199, 601002, 4314383287, 2201679203], [529885, 562518, 3642421177, 2163050855]],
+          [1, [543498, 572519, 4306737633, 1898944681], [558831, 589880, 3636384357, 2035179663]]
+        ]
       }
     }
   }
