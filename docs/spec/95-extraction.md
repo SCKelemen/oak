@@ -1526,10 +1526,37 @@ most; the kernel-decided facts use no axioms.
   error and the unchanged array, or the normal-mode operation and a
   `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
   of a tree under another header of the same hook array passes the check
-  and does not return within fuel 66 (kernel evaluation). Not steps of
-  `Reach`: the bulk operations, `tree_set_weight` and `rb_try_erase` on a
-  hook linked under another header, and any step that takes the total
-  weight to `2 ^ 32` or more.
+  and does not return within fuel 66 (kernel evaluation).
+  `good_build_sorted`: `rb_build_sorted` on an empty `Good` tree and a
+  run of distinct hooks in range, none the header, with non-decreasing
+  keys and total weight below `2 ^ 32`, gives a `Good` tree whose
+  in-order sequence is the run; it is a step of `Reach` (fuel `n + 34`).
+  Not steps of `Reach`: `tree_clear_unlink`, `tree_set_weight` and
+  `rb_try_erase` on a hook linked under another header, and any step that
+  takes the total weight to `2 ^ 32` or more.
+- `Oak/Stdlib/IntrusiveTreeBuild.lean`: the bulk build. `build order lo m`
+  is the median-split tree of the run `order[lo .. lo + m)` and
+  `inorder_build` its in-order sequence, the run. `painted_colored`: with
+  `2 ^ k ≤ m + 1 ≤ 2 ^ (k + 1)`, painting the hooks deeper than `k`
+  levels red gives a red-black subtree of black height `k`.
+  `tree_bits_spec`: `tree_bits m` is the bit length of `m`. The loop is
+  cut into `step_two`, `step_left`, `step_leaf` (one iteration at a hook
+  with two children, a left child, no child) and `up` (the step after a
+  finished subtree: its count joins its parent's, then the climb;
+  `up_stop`, `up_step`, `up_top`). `walk`, by strong induction on the
+  length of the run: started at a pending hook (run bounds in its child
+  fields, depth in its balance word) the loop builds the subtree of the
+  run in one iteration per hook and continues with `up`.
+  `rb_build_sorted_spec`: for every hook array and nonempty run of
+  distinct hooks in range, none the header, with total weight below
+  `2 ^ 32`, and fuel `n + 34`, the result spells `build order 0 n` with
+  exact cached first element, size and counts and the red-black
+  coloring; keys and weights are kept and hooks outside the run other
+  than the header are untouched. The hooks of the run need not be
+  unlinked. Evaluation: raw stores are folded into `upd` by `set_parent`,
+  `set_left`, `set_right`, `set_meta`, `set_cw` inside the same `simp
+  only` that rewrites the conditions; without the fold the twelve stores
+  of one iteration make a term on which `rfl` does not terminate.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

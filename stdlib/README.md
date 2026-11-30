@@ -1670,9 +1670,22 @@ sets the header's count and `rb_validate` rejects the array
 same hook array: on an element of another tree it does not return within
 the fuel that suffices for every element (`try_erase_foreign_stuck`).
 
-Not proved for every tree: the bulk operations, and that the
-count equations modulo 2^32 survive insert and erase when the total
-weight does not fit in 32 bits.
+`IntrusiveTreeBuild.lean` proves the bulk build for every hook array:
+`rb_build_sorted` on a nonempty run of distinct hooks in range, none of
+them the header, with total weight below 2^32, returns (fuel `n + 34`) the
+median-split tree of the run: its in-order sequence is the run, the cached
+first element, the size, the counts and the red-black coloring hold, keys
+and weights are kept, and hooks outside the run other than the header are
+untouched (`rb_build_sorted_spec`). On an empty tree and a run whose keys
+are non-decreasing the result is accepted by `rb_validate`
+(`good_build_sorted`), and the call is a step of the histories above. The
+hooks of the run need not be unlinked: every link, balance word and count
+of a hook of the run is overwritten. The total weight bound is the
+caller's: the code does not check it.
+
+Not proved for every tree: `tree_clear_unlink` and `tree_find_batch`, and
+that the count equations modulo 2^32 survive insert and erase when the
+total weight does not fit in 32 bits.
 
 ## Intrusive lists and queues
 
