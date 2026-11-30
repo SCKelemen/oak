@@ -1633,7 +1633,13 @@ every bucket array and hook array (`IntrusiveHashSet.lean`): find returns
 a member with the hash exactly when one exists, insert, unique insert and
 erase keep the invariant (every chain well formed, every member in the
 bucket of its hash) and add or remove exactly the hook; `hash_validate`
-and the incremental rehash are tested only;
+returns true exactly when that invariant holds, `hash_count` returns the
+number of members, `hash_find` followed by `hash_find_next` visits the
+members with a hash in chain order, and the safe-mode forms return the
+stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
+`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
+hook that is linked into another bucket array is outside the proved
+cases); the incremental rehash is tested only;
 everything is tested against independent models with `validate` after
 every operation.
 

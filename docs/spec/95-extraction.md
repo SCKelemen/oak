@@ -1916,7 +1916,27 @@ most; the kernel-decided facts use no axioms.
   `hash_insert_unique_spec`, `hash_erase_spec`, `hash_buckets_init_spec`
   and `hash_node_init_spec` are the statements on the extraction;
   `member_insert` and `member_erase` read them as set operations.
-  `hash_validate` and the incremental rehash are not covered.
+- `Oak/Stdlib/IntrusiveHashWalk.lean`: the walks over a `Table`.
+  `flat ch n` concatenates the chains of buckets `0 .. n - 1`; on a
+  `Table` it has no repetition, lists exactly the members and is no
+  longer than the hook array (`Table.flat_nodup`, `Table.member_flat`,
+  `Table.flat_le`). `hash_count_spec` returns its length.
+  `hash_find_first` and `hash_find_next_spec` return `firstWith`, the
+  first hook of a list that stores the hash (`NIL` when none does), of
+  the bucket's chain and of the part of the chain after the hook.
+  `hash_validate_decides`: for arrays of any contents whose sizes fit
+  `u32`, with fuel above `buckets.size + nodes.size + 3`, the validator
+  returns and is true exactly when some `ch` makes the arrays a `Table`.
+  `validate_loop2` is the inner loop from any state (it keeps `ok`
+  exactly when the links spell a chain of the bucket within the
+  remaining step budget), `Chain.unique` identifies that chain with the
+  one of a given `Table`, and `Table.flat_le` shows the budget is never
+  exceeded on a `Table`. `hash_try_insert_table`,
+  `hash_try_insert_unique_table` and `hash_try_erase_table` are the
+  safe-mode forms on a `Table` for every hook index.
+  `try_erase_stale_drops_member` is a kernel-evaluated witness that the
+  `prev != i` check of `hash_try_erase` does not establish membership.
+  The incremental rehash is not covered.
 
 ## 7. Next
 
