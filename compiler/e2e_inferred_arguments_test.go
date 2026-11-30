@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/modules"
 )
 
 // Type arguments that nothing gives: the three points the fix of
@@ -89,6 +91,32 @@ func TestUndeterminedSumArgumentsFollowTheCompilation(t *testing.T) {
 				t.Fatalf("the interpreter gives %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// The sum type of an imported package is held like a local one. The name
+// the checker sees is the package's internal one, and a command prints it
+// demangled, as DiagnosticError.Error does.
+func TestUndeterminedArgumentsOfAnImportedSumType(t *testing.T) {
+	files := map[string]string{"main.oak": "package main\n\nimport(\"example.com/arity/shapes\")\n\nmain: (): i32 {\n  m := shapes.Maybe.None\n  0\n}\n"}
+	for name, text := range typeArgumentModule {
+		files[name] = text
+	}
+	dir := writeModule(t, files)
+	_, err := New().WithPackageDir(dir).WithCodegenChecks().Check().Get()
+	var rejected *DiagnosticError
+	if !errors.As(err, &rejected) || rejected.Phase != "values" || len(rejected.Diagnostics) != 1 {
+		t.Fatalf("held to the code generator: want one diagnostic of the values phase, got %v", err)
+	}
+	d := rejected.Diagnostics[0]
+	if string(d.Code) != "OAK-T1005" || !strings.Contains(modules.DemangleText(d.Message), "variable m: type parameter T of example.com/arity/shapes.Maybe is not determined") {
+		t.Fatalf("want OAK-T1005 naming the package's sum type, got %s", modules.DemangleText(d.PlainText()))
+	}
+	if line := d.Range.Start.Line + 1; line != 6 {
+		t.Fatalf("reported on line %d, want the binding's line 6", line)
+	}
+	if _, err := New().WithPackageDir(dir).Check().Get(); err != nil {
+		t.Fatalf("a compilation that only checks refuses the program: %v", err)
 	}
 }
 
