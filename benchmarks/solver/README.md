@@ -1174,3 +1174,45 @@ against the exact original ordered formulas. The measurement record contains
 the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
 build commands, source and binary hashes, phase samples and oracle details.
 [ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
+
+## Witness checking, BDD batching and ARM64 span stores
+
+The baseline and candidate both execute twelve Oak-native solver workers on
+an Apple M5 Max. The candidate deduplicates scalar witness terms after checking
+the first assignment, batches BDD stack transitions between scheduling boundaries,
+and lets checked span stores use an existing source register. Each timing covers
+one full Oak source-to-verdict request, including witness checking and certificate
+generation. The compiler runs before timing.
+
+| Full Oak request | Median paired CPU | Median paired elapsed | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −5.94% | −7.96% | −20.03% |
+| Subtype soundness | −4.38% | −4.88% | −15.54% |
+| Alignment | +2.22% | +1.37% | −0.57% |
+| Offset | −0.16% | −0.77% | −2.42% |
+| Subtraction | −0.89% | −1.73% | −1.59% |
+
+Each subtype proof used less CPU in all 20 pairs. The 95% sign intervals
+for the median CPU change were −7.86% to −4.98% for completeness and
+−5.41% to −3.18% for soundness. The three smaller workloads' CPU intervals
+included zero. Both subtype proofs produced byte-identical clause formulas
+and LRAT records. The candidate matched the public Go-cross-checked shell's
+output, exit status, and Lean projection bytes on all 22 specification files.
+
+A separate 16-pair comparison kept all source and the ten SAT and certificate
+workers fixed and changed how the two BDD functions were compiled. Using
+Oak-native `bdd_apply` and `mk` increased CPU by 25.77% for completeness
+and 31.09% for soundness. The native `bdd_apply` occupied 575 instructions
+and a 384-byte frame. The C-backed function occupied 454 instructions and
+a 192-byte frame. The machine verifier still marks both full native BDD
+workers as trusted.
+[Solver binaries, worker selection, paired samples and correctness checks](witness-bdd-span-stores-arm64-2026-12-01.json).
+
+Two standalone programs also exercised the emitter. In 128 paired runs, the
+indexed-store workload used 3.16% less median CPU (95% sign interval 2.01–5.70%
+less). Each process checked 4,096 words and both canaries after 6,291,456
+stores. Instruction count was essentially flat. The standard-library slice-fill
+program had identical native objects and both entry paths matched the independent
+C and Go checksum. The final compiler produced the same linked code for both
+programs as the compiler used for the timings.
+[Standalone program samples and code identities](../native/results/span-store-runtime-arm64-2026-11-30.json).

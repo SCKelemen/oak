@@ -1,0 +1,916 @@
+{
+  "host": "Apple M5 Max, macOS 26.6 arm64, Go 1.27.3. Other work was running on the host.",
+  "baseline_compiler_and_source": "724c83a8",
+  "candidate_bdd_sha256": "b3a8299d172218d262e6b39a65da72e6bca6ad5e3481ab06f609c52971c5a253",
+  "method": "Same selected workers within each performance comparison. Warm each law and executable. Select a balanced randomized order for each law, then randomize law order in each round. Each process runs the Oak source through the solver until its public verdict. Every stdout matches a held-out oak prove --solver self --cross go reference. CPU is child user+system time from getrusage around Darwin time -l, including its wrapper. Elapsed includes launch and output collection. Retired instructions and cycles come from time -l for the solver process. Build and cross-check time are excluded.",
+  "sample_columns": [
+    "order (0 baseline first, 1 candidate first)",
+    "baseline vector",
+    "candidate vector"
+  ],
+  "vector": [
+    "CPU microseconds",
+    "elapsed microseconds",
+    "instructions retired",
+    "cycles elapsed"
+  ],
+  "sources": {
+    "is_subtype_complete": {
+      "sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "cross_checked_stdout": [
+        "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    },
+    "is_subtype_sound": {
+      "sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "cross_checked_stdout": [
+        "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    },
+    "align_up_minimal_8": {
+      "sha256": "6203500d1ac4fc027e7b3192546855871a73e173eb1c7bad6647082b324ad001",
+      "cross_checked_stdout": [
+        "decided   align_up_minimal_8: at the bit level (2098 BDD nodes); an LRAT certificate of 2921 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    },
+    "offset_under_bound": {
+      "sha256": "d4ac61b660757142a29c8e304da0d455a07dce638a1b41ee387e157e878f1132",
+      "cross_checked_stdout": [
+        "decided   offset_under_bound: at the bit level (70097 BDD nodes); an LRAT certificate of 42412 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    },
+    "subtraction_under_bounds": {
+      "sha256": "10ea84ab683459bfc086cf5f30992b4f43a8b21c9a05661cf763f101c0d8e5d9",
+      "cross_checked_stdout": [
+        "decided   subtraction_under_bounds: at the bit level (85877 BDD nodes); an LRAT certificate of 79726 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    }
+  },
+  "binaries": {
+    "base-direct": {
+      "sha256": "22f2888880a7e840958fb85826f13ebcdaad57fda6df6ab9832405c6395396b6",
+      "workers": [
+        "mk",
+        "bdd_apply",
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_symbols": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 588,
+          "linked_bytes_sha256": "c1ebf66bbfb2db4a04fef66254b45d69640416b2cb40a6bb039899fc1b9a1a50",
+          "text_address": "0x1000b617c",
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 1916,
+          "linked_bytes_sha256": "b316a4c57af2a29d5731e5faa708eb8f917f08e23c91ab681c5a856fbff220ac",
+          "text_address": "0x1000b63c8",
+          "static_bl_opcodes": 4
+        }
+      }
+    },
+    "integrated-direct": {
+      "sha256": "1ece2a3d7f5ea5485c4e73d29260cd7deadee8fe96e18ae1c153b3ee68eeadaa",
+      "workers": [
+        "mk",
+        "bdd_apply",
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_symbols": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 576,
+          "linked_bytes_sha256": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+          "text_address": "0x1000b67f4",
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 2300,
+          "linked_bytes_sha256": "b88056d996c3c8fba010e014671376e1d8b9a413cc49103a7303e986a1a2bdcc",
+          "text_address": "0x1000b6a34",
+          "static_bl_opcodes": 4
+        }
+      }
+    },
+    "integrated-mixed": {
+      "sha256": "c8843f2f0b810414a2d5184a284c413a4e5315d50293c0dac1b82c7e19603b39",
+      "workers": [
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_symbols": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 444,
+          "linked_bytes_sha256": "4d3e207d6ca1cf651f8d3d7dd6fc8046fe70e971cff23bd499017a56342ad182",
+          "text_address": "0x100002128",
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 1816,
+          "linked_bytes_sha256": "db294fa0196c1779d027f5d806593db4578f5ba7a7c2c637ca79a1197c88fd8e",
+          "text_address": "0x100000a68",
+          "static_bl_opcodes": 2
+        }
+      }
+    }
+  },
+  "experiments": [
+    {
+      "seed": 17117,
+      "before": "base-direct",
+      "after": "integrated-direct",
+      "laws": {
+        "is_subtype_complete": {
+          "n": 20,
+          "cpu_wins": 20,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
+          "paired_median_sign_intervals_pct": [
+            [
+              -7.857,
+              -4.975
+            ],
+            [
+              -10.309,
+              -2.707
+            ],
+            [
+              -20.117,
+              -19.936
+            ],
+            [
+              -9.315,
+              -4.906
+            ]
+          ],
+          "paired_medians_pct": [
+            -5.945,
+            -7.956,
+            -20.029,
+            -7.075
+          ],
+          "baseline_median_cpu_us": 1296134.0,
+          "candidate_median_cpu_us": 1209861.0,
+          "samples": [
+            [1, [1346601, 3229547, 8131008234, 4424657839], [1226996, 2518333, 6485987423, 3973266978]],
+            [1, [1321252, 2963518, 8123408597, 4322914064], [1230719, 2642821, 6500906272, 4008636757]],
+            [0, [1350132, 2985276, 8150417800, 4427241971], [1232329, 2582748, 6518023225, 4003274894]],
+            [0, [1314015, 2844347, 8121110981, 4273637687], [1240158, 2601994, 6505386840, 4006589851]],
+            [1, [1297305, 2394849, 8135964453, 4205081384], [1238425, 2499592, 6506947316, 3998792909]],
+            [1, [1296523, 2329879, 8117356867, 4249391946], [1213689, 2167367, 6488227396, 3927187977]],
+            [0, [1326400, 2565003, 8132320983, 4354234189], [1190359, 2245497, 6494465132, 3902172346]],
+            [0, [1288354, 2453744, 8122460729, 4096518683], [1224258, 2263766, 6506508350, 4008874706]],
+            [1, [1308868, 2296240, 8140284272, 4246053874], [1206033, 2289337, 6494385408, 3854579217]],
+            [1, [1274060, 2083915, 8141817890, 4170922320], [1225081, 2240417, 6518678851, 4073029338]],
+            [0, [1314650, 2166216, 8147041771, 4400452398], [1258126, 2107584, 6515206617, 4301192938]],
+            [1, [1293229, 2038512, 8129831885, 4294870297], [1201023, 1871954, 6488205318, 3894819384]],
+            [0, [1306310, 2003823, 8123382206, 4385947189], [1195169, 1755309, 6493202078, 3829501729]],
+            [0, [1260144, 1913199, 8133921885, 4119121890], [1187205, 1839308, 6497586728, 3835762726]],
+            [1, [1262341, 1953923, 8133624968, 4166185558], [1201448, 1754253, 6506212006, 3957040594]],
+            [0, [1295745, 1993090, 8138469411, 4208991394], [1217728, 1787629, 6516021073, 4149080955]],
+            [1, [1244237, 1714286, 8127548440, 4154247721], [1204866, 1773262, 6509125465, 3973759977]],
+            [0, [1266723, 1738203, 8104035945, 4256917518], [1192383, 1640981, 6496829823, 3984045750]],
+            [0, [1239821, 1573582, 8097970237, 4261458984], [1134319, 1425065, 6468691347, 3727733636]],
+            [1, [1220592, 1529604, 8097021126, 4255256633], [1149220, 1493535, 6471716683, 3877564215]]
+          ]
+        },
+        "is_subtype_sound": {
+          "n": 20,
+          "cpu_wins": 20,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
+          "paired_median_sign_intervals_pct": [
+            [
+              -5.409,
+              -3.184
+            ],
+            [
+              -9.634,
+              -1.221
+            ],
+            [
+              -15.643,
+              -15.466
+            ],
+            [
+              -6.866,
+              -1.792
+            ]
+          ],
+          "paired_medians_pct": [
+            -4.383,
+            -4.879,
+            -15.545,
+            -4.529
+          ],
+          "baseline_median_cpu_us": 648014.5,
+          "candidate_median_cpu_us": 625740.5,
+          "samples": [
+            [1, [685427, 1434264, 4311134160, 2240237631], [654074, 1388351, 3644147401, 2131802952]],
+            [1, [696991, 1434686, 4341866970, 2291881514], [650969, 1361269, 3653945357, 2179293860]],
+            [0, [681354, 1568591, 4336263748, 2175259101], [639587, 1343034, 3664096282, 2025902732]],
+            [1, [646694, 1250859, 4327918431, 2054804432], [625717, 1263607, 3658547276, 1955310803]],
+            [1, [665560, 1241993, 4328665009, 2128607965], [632181, 1106829, 3652071340, 2090469967]],
+            [1, [644796, 1141939, 4311854963, 2013629959], [631778, 1127999, 3654363711, 1992785341]],
+            [0, [657083, 1120374, 4307953461, 2184515920], [637194, 1068391, 3663191297, 2132931921]],
+            [0, [663129, 1151738, 4321086756, 2134332528], [627262, 1064245, 3647521987, 2044311830]],
+            [0, [683032, 1175495, 4335329806, 2214942025], [628700, 1041391, 3652952293, 1998055511]],
+            [0, [652401, 1249518, 4327609789, 1984248921], [615674, 1041993, 3656286765, 1869629325]],
+            [0, [658053, 1015659, 4336423804, 2174221410], [627792, 934346, 3658441336, 1998451976]],
+            [0, [639079, 1030416, 4328508780, 2043036463], [612286, 883779, 3636120946, 1985057267]],
+            [0, [634209, 907816, 4307835731, 2036766844], [625764, 927006, 3645428162, 2061918324]],
+            [0, [634786, 878644, 4325005361, 1993612573], [601898, 849586, 3658108253, 1847984240]],
+            [1, [628319, 870427, 4328829539, 1942414108], [615787, 853961, 3648207143, 1998989835]],
+            [1, [649335, 912228, 4332853011, 2120084138], [600166, 850113, 3648393129, 1837410144]],
+            [0, [642320, 843344, 4333319215, 2054700304], [619848, 858328, 3665469966, 2009171152]],
+            [1, [623709, 786598, 4338459984, 1900316523], [622925, 826044, 3659788387, 1979271534]],
+            [1, [596486, 720875, 4305512578, 1804607106], [577494, 735204, 3636136261, 1875875575]],
+            [1, [615635, 798735, 4305442898, 2007419785], [590996, 721782, 3636278826, 1867334867]]
+          ]
+        },
+        "align_up_minimal_8": {
+          "n": 20,
+          "cpu_wins": 8,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
+          "paired_median_sign_intervals_pct": [
+            [
+              -3.858,
+              4.005
+            ],
+            [
+              -5.896,
+              11.474
+            ],
+            [
+              -0.647,
+              -0.292
+            ],
+            [
+              -14.777,
+              6.004
+            ]
+          ],
+          "paired_medians_pct": [
+            2.224,
+            1.372,
+            -0.57,
+            -0.38
+          ],
+          "baseline_median_cpu_us": 9517.0,
+          "candidate_median_cpu_us": 9619.5,
+          "samples": [
+            [0, [10411, 19275, 62107314, 17822129], [10163, 19412, 61740935, 19035498]],
+            [1, [9911, 25860, 61965109, 22659357], [9946, 23016, 61619546, 18937710]],
+            [1, [9532, 20365, 61911953, 21648151], [9786, 23427, 61736790, 20792177]],
+            [1, [9502, 21849, 61858984, 17329512], [9894, 24356, 61936392, 18370033]],
+            [0, [9381, 19708, 62016763, 23033673], [9657, 19506, 61711064, 23052152]],
+            [1, [8772, 18618, 61885459, 21700696], [9582, 21660, 61524776, 17996078]],
+            [0, [9468, 20744, 62023412, 21854196], [9749, 23348, 61503358, 17928555]],
+            [1, [9296, 19403, 61851337, 22508912], [9906, 21249, 61729352, 18199863]],
+            [0, [9895, 25398, 62116998, 19372125], [9274, 21157, 61596427, 19460314]],
+            [0, [9571, 18742, 62026211, 17509687], [9092, 19123, 61522127, 22156149]],
+            [1, [9098, 19212, 61832462, 22186358], [9314, 19021, 61601859, 22200440]],
+            [0, [10078, 18541, 61913051, 18255864], [10076, 19651, 61512211, 19316520]],
+            [0, [10512, 24016, 61822455, 18101067], [9408, 18809, 61642223, 23305916]],
+            [0, [9565, 20453, 61841863, 23009776], [9196, 19247, 61586449, 22460111]],
+            [1, [9584, 23194, 61908950, 17641822], [8835, 21645, 61543225, 22005727]],
+            [0, [9102, 18972, 61947292, 22447502], [10010, 20496, 61576599, 18071242]],
+            [1, [8738, 17821, 61881798, 22144800], [9088, 21338, 61725923, 21962537]],
+            [1, [9742, 21734, 62945615, 22906470], [9944, 21590, 61567549, 19521668]],
+            [1, [8334, 16909, 61850975, 21262138], [9409, 19772, 61764710, 19277909]],
+            [0, [9479, 22607, 62038257, 18638764], [8584, 16816, 61552685, 20647505]]
+          ]
+        },
+        "offset_under_bound": {
+          "n": 20,
+          "cpu_wins": 11,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
+          "paired_median_sign_intervals_pct": [
+            [
+              -2.188,
+              0.926
+            ],
+            [
+              -5.069,
+              2.766
+            ],
+            [
+              -2.449,
+              -2.377
+            ],
+            [
+              -3.797,
+              3.684
+            ]
+          ],
+          "paired_medians_pct": [
+            -0.163,
+            -0.771,
+            -2.415,
+            -0.817
+          ],
+          "baseline_median_cpu_us": 177675.0,
+          "candidate_median_cpu_us": 176993.0,
+          "samples": [
+            [1, [181390, 222198, 1504443453, 543964002], [177109, 208359, 1468665045, 518111444]],
+            [1, [174239, 236343, 1505927500, 524257083], [178832, 258518, 1469053629, 494101364]],
+            [0, [178699, 294828, 1507963098, 552008172], [180354, 250097, 1467214364, 533089539]],
+            [0, [177184, 229199, 1505642371, 519504470], [173308, 220362, 1468544444, 512019712]],
+            [0, [177893, 232615, 1504641772, 545645221], [177264, 220824, 1467925606, 527494969]],
+            [1, [179571, 240651, 1502553535, 504386658], [174626, 190550, 1466065558, 522966834]],
+            [0, [178084, 232884, 1505048959, 583265292], [173920, 192926, 1466932946, 539467299]],
+            [0, [172707, 184969, 1501125868, 483572210], [177017, 199287, 1468307041, 496679541]],
+            [1, [174743, 235838, 1504767496, 496243303], [176213, 205594, 1466845115, 530784679]],
+            [0, [180593, 196268, 1502332570, 509574482], [180770, 194276, 1465050019, 467664543]],
+            [1, [180161, 192645, 1501911746, 494412205], [180043, 197810, 1467105120, 492853218]],
+            [1, [177457, 188098, 1501636326, 486747667], [177536, 191106, 1466122437, 540146247]],
+            [1, [178890, 191119, 1501736220, 493657565], [175592, 187680, 1465486067, 487147952]],
+            [0, [177299, 186850, 1501523597, 468847114], [176836, 188578, 1465424050, 475591158]],
+            [0, [179906, 190439, 1501734795, 468507250], [175843, 189435, 1466042962, 489690935]],
+            [1, [179280, 195715, 1503563987, 503579666], [176969, 188159, 1468432646, 531202945]],
+            [0, [175757, 187435, 1502102259, 500051835], [184242, 195002, 1465601960, 477707758]],
+            [0, [173519, 188091, 1504425072, 524573974], [179490, 193293, 1468069666, 504656444]],
+            [1, [171379, 185751, 1501452011, 529495259], [163016, 202874, 1466047271, 529304300]],
+            [1, [160677, 171373, 1501879445, 503874046], [163059, 207999, 1465823739, 529627794]]
+          ]
+        },
+        "subtraction_under_bounds": {
+          "n": 20,
+          "cpu_wins": 14,
+          "sign_interval_one_based_ranks": [
+            6,
+            15
+          ],
+          "sign_interval_nominal_coverage": 0.9586105346679688,
+          "paired_median_sign_intervals_pct": [
+            [
+              -1.535,
+              0.128
+            ],
+            [
+              -3.689,
+              -0.611
+            ],
+            [
+              -1.609,
+              -1.556
+            ],
+            [
+              -1.765,
+              1.802
+            ]
+          ],
+          "paired_medians_pct": [
+            -0.894,
+            -1.73,
+            -1.588,
+            0.435
+          ],
+          "baseline_median_cpu_us": 340040.5,
+          "candidate_median_cpu_us": 338616.5,
+          "samples": [
+            [1, [337963, 594339, 3015815811, 1028630408], [338396, 583189, 2969034216, 1067082229]],
+            [0, [349696, 674659, 3020429152, 1056424196], [345801, 654143, 2973423136, 1083737569]],
+            [0, [342865, 578182, 3018641104, 1034080958], [341952, 604566, 2974085788, 1048861194]],
+            [0, [347573, 617489, 3021319522, 1083192189], [340290, 652555, 2975901855, 1039059586]],
+            [1, [334127, 540154, 3016952477, 1076764151], [335986, 494986, 2968397723, 1082054983]],
+            [1, [340930, 590646, 3019525279, 1044948727], [343175, 568857, 2969358635, 1048910629]],
+            [0, [343688, 618667, 3018566225, 1094144602], [348104, 553765, 2973091197, 1124550402]],
+            [1, [336553, 476402, 3016013164, 1027547871], [331386, 493674, 2968821014, 1039366112]],
+            [0, [337696, 507722, 3015427502, 1063688280], [332591, 475951, 2970899215, 1051163052]],
+            [0, [343974, 498781, 3017944702, 1075452131], [341276, 491957, 2970081880, 1064370301]],
+            [1, [343718, 450606, 3017770501, 1085788584], [339603, 443473, 2968807339, 1038696102]],
+            [1, [340047, 436970, 3015627907, 1003054557], [336633, 413257, 2967827193, 1021131176]],
+            [0, [332265, 407599, 3015116154, 1000242825], [341479, 405110, 2967139756, 1017155621]],
+            [0, [337856, 404390, 3015450733, 1026917066], [332415, 404991, 2967367914, 994968669]],
+            [1, [344217, 409553, 3016793950, 1008832912], [333302, 409009, 2966898519, 986393015]],
+            [0, [341068, 400508, 3018456543, 1013728056], [335164, 363869, 2969923917, 974883616]],
+            [1, [333091, 368568, 3017652071, 1016505115], [332485, 365726, 2968295877, 998566139]],
+            [1, [340034, 382232, 3015583677, 951187533], [338837, 377007, 2967721558, 979706616]],
+            [0, [334191, 355166, 3015283189, 993319270], [327994, 342386, 2966709364, 991867590]],
+            [1, [333799, 369910, 3014888580, 944328016], [338934, 361047, 2966983492, 996322886]]
+          ]
+        }
+      }
+    },
+    {
+      "seed": 17118,
+      "before": "integrated-mixed",
+      "after": "integrated-direct",
+      "laws": {
+        "is_subtype_complete": {
+          "n": 16,
+          "cpu_wins": 0,
+          "sign_interval_one_based_ranks": [
+            4,
+            13
+          ],
+          "sign_interval_nominal_coverage": 0.978729248046875,
+          "paired_median_sign_intervals_pct": [
+            [
+              24.853,
+              26.423
+            ],
+            [
+              22.041,
+              34.23
+            ],
+            [
+              23.355,
+              23.891
+            ],
+            [
+              24.593,
+              28.972
+            ]
+          ],
+          "paired_medians_pct": [
+            25.768,
+            29.35,
+            23.541,
+            27.341
+          ],
+          "baseline_median_cpu_us": 975186.5,
+          "candidate_median_cpu_us": 1225182.5,
+          "samples": [
+            [1, [975809, 1954655, 5261734670, 3185484210], [1227991, 2469396, 6493888855, 3968878788]],
+            [0, [1011390, 2328342, 5253470193, 3355200619], [1232729, 2727482, 6477751146, 4009476628]],
+            [1, [974564, 2180802, 5258391334, 3126183174], [1260912, 2933956, 6524161351, 4040201569]],
+            [0, [987502, 2115118, 5262315339, 3196100885], [1232928, 2595495, 6495245180, 4021155314]],
+            [1, [965027, 1933546, 5270971480, 3063674013], [1224294, 2757717, 6502765878, 3922508641]],
+            [0, [985077, 2138973, 5251669564, 3123573443], [1259393, 2645691, 6509925664, 4198687991]],
+            [0, [976572, 2012995, 5250770764, 3199163173], [1226071, 2321951, 6475197274, 4073575666]],
+            [1, [983900, 1924667, 5254081321, 3204933714], [1237741, 2525883, 6481197478, 4025176297]],
+            [0, [964068, 1703800, 5250337311, 3122796314], [1218802, 2504434, 6492732549, 3976891273]],
+            [1, [964148, 1692968, 5249078902, 3215444308], [1202227, 2272466, 6503120449, 3937977669]],
+            [0, [969894, 1823484, 5258516126, 3095435446], [1213621, 2225402, 6482767471, 3965765350]],
+            [0, [962977, 1741230, 5236233151, 3115194032], [1216575, 2298980, 6480157598, 3942907399]],
+            [1, [982236, 1884264, 5249675506, 3158556503], [1234846, 2160776, 6503907399, 4155870352]],
+            [1, [952049, 1676468, 5256401990, 2993835737], [1201356, 2183042, 6496713369, 3861205473]],
+            [1, [958390, 1550036, 5253885708, 3107848764], [1205051, 1991546, 6487834375, 3971037791]],
+            [0, [982571, 1577873, 5255467913, 3302679167], [1220686, 2066168, 6499898538, 4027459680]]
+          ]
+        },
+        "is_subtype_sound": {
+          "n": 16,
+          "cpu_wins": 0,
+          "sign_interval_one_based_ranks": [
+            4,
+            13
+          ],
+          "sign_interval_nominal_coverage": 0.978729248046875,
+          "paired_median_sign_intervals_pct": [
+            [
+              29.652,
+              33.512
+            ],
+            [
+              28.849,
+              41.523
+            ],
+            [
+              25.54,
+              25.822
+            ],
+            [
+              30.259,
+              38.825
+            ]
+          ],
+          "paired_medians_pct": [
+            31.093,
+            35.996,
+            25.759,
+            33.477
+          ],
+          "baseline_median_cpu_us": 479117.5,
+          "candidate_median_cpu_us": 630941.5,
+          "samples": [
+            [0, [490042, 988090, 2908705108, 1500512309], [654492, 1619675, 3653205380, 2083078716]],
+            [1, [486598, 955618, 2907453704, 1553543534], [638759, 1304343, 3646284917, 2104565742]],
+            [0, [477508, 865503, 2902506220, 1465597727], [638640, 1255262, 3651981746, 2099746108]],
+            [1, [481096, 981903, 2903453327, 1512291064], [629828, 1185870, 3643782118, 2000783795]],
+            [1, [490052, 1012647, 2913989094, 1544959598], [645993, 1487047, 3658640121, 2061894985]],
+            [1, [477919, 894009, 2905071976, 1493700006], [633880, 1173010, 3647026635, 2063997723]],
+            [0, [470476, 780783, 2897339263, 1527607461], [632604, 1094224, 3642172987, 2026450235]],
+            [0, [476477, 770000, 2892858175, 1432205391], [623647, 1043343, 3637952492, 1992710701]],
+            [1, [476321, 787995, 2905177620, 1505493622], [622156, 998473, 3653596306, 1961067986]],
+            [1, [482613, 810197, 2894643012, 1569245102], [622720, 1141995, 3640672417, 2001150666]],
+            [1, [473752, 758161, 2891426116, 1447759084], [632055, 1047999, 3646144000, 2041977245]],
+            [1, [480316, 780308, 2893020919, 1561579301], [625850, 1104312, 3639396607, 2004799573]],
+            [0, [476438, 799664, 2893037708, 1478089645], [636101, 1081806, 3666300449, 2029804276]],
+            [0, [482766, 837082, 2915361608, 1536393471], [614832, 936992, 3653470088, 2001285617]],
+            [0, [472481, 663040, 2901451123, 1471599668], [612583, 893642, 3649035067, 1964518518]],
+            [0, [484423, 707825, 2898316874, 1616787250], [621169, 912023, 3648484099, 1991970253]]
+          ]
+        }
+      }
+    }
+  ],
+  "production_witness_source": {
+    "driver.oak": "8ae2ea06213ae0a5a0d7a68c481631ec75f28f84a7d2be59d999b8ef44a13452",
+    "lower.oak": "37a2c5a9e4767ced564ba92acf6c1226638a4ac142985295bcbf92bc0cae6dff"
+  },
+  "emitter_patch_sha256": "d8d6c9d75392c6c2123f02e453a18f32f0be89482bf9b933a250e799ad919c3e",
+  "emitter_compiler_sha256": "6da70e2229c2303cb35e80bdd0ef6a6a28245fa892a1c4e08cc5613e83167f18",
+  "placement_note": "The 17118 comparison uses the same source and emitter for both binaries and adds bdd_apply and mk to the ten selected SAT and certificate workers. Positive deltas mean Oak-native BDD workers used more resources on this workload.",
+  "captured_formulas_and_proof_records": {
+    "is_subtype_complete": {
+      "problem": "c57c73e719411b4a994f359de4dfb5d0027a5919b9c7c45a5bf3d88856aa6188",
+      "formula": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+      "record": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+      "config": "1ecc10e5581c4f036687f230875559b180aa8f8ae8c45b90ce660d85d3660f38",
+      "go_replay": {
+        "additions": 6037,
+        "deletions": 6736,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 92768,
+          "clauses": 6690,
+          "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+          "vars": 2139
+        },
+        "public_step_count": 12773,
+        "record": {
+          "bytes": 614372,
+          "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+        },
+        "truncation_rejected": true
+      }
+    },
+    "is_subtype_sound": {
+      "problem": "9c7b90ac51e359070def7079a5ee221f51b1525436d4aa41a936df4e64b8c412",
+      "formula": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+      "record": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+      "config": "7bb2f5199b20645391a0051bab2baf43af1575a51fe90715328c45b7fdc39c9d",
+      "go_replay": {
+        "additions": 7004,
+        "deletions": 6709,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 91008,
+          "clauses": 6558,
+          "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+          "vars": 2103
+        },
+        "public_step_count": 13713,
+        "record": {
+          "bytes": 764396,
+          "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+        },
+        "truncation_rejected": true
+      }
+    }
+  },
+  "native_cnf_and_lrat": {
+    "is_subtype_complete": {
+      "cnf_frame_sha256": "ce726d9e624504057a16eb20532fe7c0b6343fd1e0b3d33dfe4b210273633d17",
+      "cnf_frame_bytes": 1060532,
+      "protocol_header": [
+        265129,
+        2000000,
+        202049536,
+        0
+      ],
+      "binaries": {
+        "base-direct": {
+          "cnf_stdout": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+          "record": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+          "lrat_stdout": "lrat 0 6037 6736"
+        },
+        "integrated-direct": {
+          "cnf_stdout": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+          "record": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+          "lrat_stdout": "lrat 0 6037 6736"
+        }
+      }
+    },
+    "is_subtype_sound": {
+      "cnf_frame_sha256": "e6599d64a12a2e57836134b81c7ff23e067e3782b019bcd3b5c09e9a7fabfb4e",
+      "cnf_frame_bytes": 369208,
+      "protocol_header": [
+        92298,
+        2000000,
+        69289984,
+        0
+      ],
+      "binaries": {
+        "base-direct": {
+          "cnf_stdout": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+          "record": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+          "lrat_stdout": "lrat 0 7004 6709"
+        },
+        "integrated-direct": {
+          "cnf_stdout": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+          "record": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+          "lrat_stdout": "lrat 0 7004 6709"
+        }
+      }
+    }
+  },
+  "truth_tables": [
+    [
+      2,
+      false,
+      {
+        "2": 512
+      },
+      "2aafb34c6b9461682d63a46df24d449bd0f18965c76a67d74179a5666d587c3a"
+    ],
+    [
+      2,
+      true,
+      {
+        "2": 409
+      },
+      "2744eccb28dd7174f5e8137ef497a1c7f4e0979868e24cab5ae1135b688c5a83"
+    ],
+    [
+      7,
+      false,
+      {
+        "2": 407,
+        "1": 66,
+        "0": 39
+      },
+      "4c614883d43a21cc350e143bb75afd69e6f4c88e7329c4c53ef593d4c38e9b3c"
+    ],
+    [
+      7,
+      true,
+      {
+        "1": 49,
+        "2": 331,
+        "0": 29
+      },
+      "ff5f928c8ceb8358cef3a8b4458d7088e778b2ae3c3140ab6d6a5215cbd3e416"
+    ],
+    [
+      17,
+      false,
+      {
+        "2": 259,
+        "1": 168,
+        "0": 85
+      },
+      "af16e7701310ce359260f54863c44ff4a403c4c4bcae6cb229042fd844e3a8f8"
+    ],
+    [
+      17,
+      true,
+      {
+        "1": 135,
+        "2": 206,
+        "0": 68
+      },
+      "418fd2c103829c6537ba25b2d83455a49619a4d38aff67ff524b142c00c0fa34"
+    ],
+    [
+      128,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      128,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ],
+    [
+      4096,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      4096,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ]
+  ],
+  "direct_source_corpus": [
+    [
+      "adts.oak",
+      "ba8e796c719844142e759eefacbde1df23c276fc8dccf8a05af179020d9d3aa7",
+      "3d10f0a071fb9f4b0b98db83c69973e573608b640c82a17365a2a15994b80c6e"
+    ],
+    [
+      "aggregate_equality.oak",
+      "8b8925f6b34854f6518effa5d73f9d37a12bcdd7b7b93c02d9b8a38ad2b429f9",
+      "25c9343f7b2c066373687374175efdb46e0a746969d66b569745b9c08886e515"
+    ],
+    [
+      "arithmetic.oak",
+      "a549e54bc7736ed2f3cf1e8f2af5aed5b279c536b175954b9ac5b494bfd4442d",
+      "8996af270c7a56c3ddeffac7e85cbafb9fec4a44210b79457a9772b9f746bf01"
+    ],
+    [
+      "constants.oak",
+      "ab13e802aa7798d22ea586544897e73a58352b4dfda9ff11b2d5538078bbea0a",
+      "bb67b3f0fc49e90c498f6c6621d0233a7a8ba8d37dea3027f2f04536c00d0bdc"
+    ],
+    [
+      "discharge.oak",
+      "69709e3df003ccefa052e4245f3b25b4ec16a79d35d6303e440ba56f4aa11375",
+      "72935454c90a121dfbd443bb440e8ccc1739a67bca45fefdca296f10de6a1085"
+    ],
+    [
+      "effects.oak",
+      "d4cd831461a291c42f5d86a99e8e34f590198e918c37197340df5da2d3195b5a",
+      "973df1ab8c62c555666b6c0812ca96617e93af5a27955f551f95a5282fb51be3"
+    ],
+    [
+      "extents.oak",
+      "85ab6324b9cf7f2f705523d2aede35cb2bf9df1f683dd1d7e369e97310b34b7e",
+      "44feced3713eef3dc3c6296197183983cd0bf8c05b23b95c89bbb544a899af47"
+    ],
+    [
+      "extents_lean.oak",
+      "00849fa546e81617cf50025efa3b9cfe15b97d53cac1eb17aee978b39c661fff",
+      "70065933807dd4ccc6012d50e8ca8071768f724d21ce0b01069dfd048cc124f3"
+    ],
+    [
+      "floats.oak",
+      "4ca290d11c92037cff3d4701c8891b46f9bcbe585928cbf3f1d93956ccdf2758",
+      "92e691c2c50b98c6d8e2c00d0fba456fe9d0e110733938eec387d393edc63b2e"
+    ],
+    [
+      "generalization.oak",
+      "2db01b7f0e40c2c453bbfc8773bb137519e10a878ae302570803646ef63a5634",
+      "2f902c41c3422a364701a3ee77611228f3f47395743748dc9197efaf3040a961"
+    ],
+    [
+      "intrinsics.oak",
+      "47094a9b57dab0e7106cda2b82e520da6ce6c368fe3092ad716ae3adc8caae46",
+      "f1b241ad8a654cfe9688494f5b32d740343eb57c2875f99e67a20ee675db547f"
+    ],
+    [
+      "lattice.oak",
+      "57fcf7efe6c75cbe074158b636bafa376f98391ae8c0df0bad8e5145a1ac57ba",
+      "1fb7ffc4f89d27036923a6967b5a6b86345c23edc59f03986778e4e7a9f2e6a2"
+    ],
+    [
+      "layout.oak",
+      "50c542594937e7e355b989329ef70d2a88541e92dd352bd77b58a2f312ad66c6",
+      "db81863a525af1748294c705f23ed735eb5991ff5ebb1bc93b0121d320599fb8"
+    ],
+    [
+      "loops.oak",
+      "a69445510b3e04d4e4eaf9a8abf8f3a29346d45251567f37d520197aee3fd2d8",
+      "360e41f219c259f13992c70e1fbf5828c24148ad57e300b761ce5fd0bf29bbc2"
+    ],
+    [
+      "machines.oak",
+      "d14c205addd7660f47d7a9dfcf8ae23decb4dcf7981bc35f842bf212bb5196e8",
+      "ab1f58340953c98c7b199f4a741223ce3ac846aebb9bc1d7591285a2d1fbed67"
+    ],
+    [
+      "mono.oak",
+      "952eb84b1939401e624cb72202d93a08d79d815a3556b41bf23dbe822024a7dc",
+      "9c12543b54c2dbff6b48c876f2fe988c60559e78a7472a75ded0dadc4cc28d00"
+    ],
+    [
+      "patterns.oak",
+      "e1df6b9a62a3a1d0d63ad0039153d8e65f240c0da08e42278bd2ded84f21643f",
+      "2856f4c0780c5c36003aa0f0b7fa5826ac335690fdf904c5881a332cb16c3dc2"
+    ],
+    [
+      "protocols.oak",
+      "016dd3a3363c70c1e32cbf9a494c7a46ae99a3fd0f74c7454828d466f5342f4c",
+      "11f12ba54b51868cb0073749fa3b5fc966d46402d6687348f251de3b8a995f0c"
+    ],
+    [
+      "quantifiers.oak",
+      "6210e54045445b1fa542eeea2f0882b160064ea83020172f505a13b4e271ba3c",
+      "b171a981f52b91ba91f4954a2f69075a20e52959b1edd3cd4c3dceb0cd6c172b"
+    ],
+    [
+      "shapes.oak",
+      "28e8fcd9e29dba4aa6ab64aa2de36212f25d79c9b4e7b7e7cc9b694ba4d404ed",
+      "4a522bf9a91a256ca97288a89bea9ac848dd50b18eea8d17cc5c6e5ff7ce72cf"
+    ],
+    [
+      "sums.oak",
+      "89325dcb01a5307736028d5613a21b03e271fbc42179213b65098988fb328e61",
+      "6705dbe852bbae570a9e1ac5bdc43c0f69b3e1af304888adb6da86dfff484175"
+    ],
+    [
+      "witnesses.oak",
+      "2ab4c9ffccb9b2d16c67cb9b44190604517f90b934b151db8c051dcaa21d2ec9",
+      "9678588f8e84bec15dd9a7d4a7cb7f6e2218de314d68a717607acf4639e09e7c"
+    ]
+  ],
+  "corpus_columns": [
+    "spec/oak filename",
+    "stdout sha256",
+    "extracted Lean sha256"
+  ],
+  "qualified_compiler_sha256": "c996073890acf92b8fbdc096c2e234560dfbfc013b26a00d683fcfe124f022e5",
+  "qualified_source_patch_sha256": "b1630cc56bcb6770c1a748857c7c43196e5ca910f079cd71ba8c18abe7ff09d7",
+  "rebuilt_solver_sha256": "d7585d31ca0d374f28bb98fbfcd436805a918785799076ca74162714e669fcab",
+  "text_sha256": {
+    "integrated-direct": "7687387d460d2882e5c0f329f1e0f1428e30e1dba0ff0ee22e356347619b8fab",
+    "qualified-direct": "7687387d460d2882e5c0f329f1e0f1428e30e1dba0ff0ee22e356347619b8fab",
+    "rc-direct": "7687387d460d2882e5c0f329f1e0f1428e30e1dba0ff0ee22e356347619b8fab"
+  },
+  "release_check": {
+    "merged_production_commit": "a2db36241f8a6800639e31ee1b2f15626310d093",
+    "source": "Same production compiler and solver sources as the merged commit. All arena, bit-level, certificate and return-value controls were rerun with the release candidate.",
+    "source_base": "e307ff15007dd04e227cf4f9eb9c63718e161af1",
+    "compiler_sha256": "80474c7a1e39db2b9b83bfd26121786f97ca70532bdfd3e831430cfeabbc80e3",
+    "binary": {
+      "sha256": "c4e5fcae5894408d48b9b746d415d6f6161fb73014cb8666c4e44ed62525cb75",
+      "workers": [
+        "mk",
+        "bdd_apply",
+        "sat_watch",
+        "sat_propagate",
+        "sat_heap_up",
+        "sat_heap_down",
+        "sat_mark_clause",
+        "sat_analyze_from",
+        "sat_subsume",
+        "sat_record_word",
+        "sat_record_words",
+        "sat_record_learnt"
+      ],
+      "bdd_symbols": {
+        "mk": {
+          "linked_extent_bytes_including_alignment": 576,
+          "linked_bytes_sha256": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+          "text_address": "0x1000b67f4",
+          "static_bl_opcodes": 0
+        },
+        "bdd_apply": {
+          "linked_extent_bytes_including_alignment": 2300,
+          "linked_bytes_sha256": "b88056d996c3c8fba010e014671376e1d8b9a413cc49103a7303e986a1a2bdcc",
+          "text_address": "0x1000b6a34",
+          "static_bl_opcodes": 4
+        }
+      }
+    }
+  }
+}
