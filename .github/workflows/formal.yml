@@ -99,6 +99,7 @@ jobs:
           go build -o "$RUNNER_TEMP/oak-scheduler" .
           python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
           python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_scheduled_binary_check.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
