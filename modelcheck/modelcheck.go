@@ -9,7 +9,8 @@
 // exactly one at a time, and a switch is a direct handoff with no
 // operating-system wakeup. The scheduling points are the atomic operations
 // (evaluator.MemoryObserver), where a thread yields: between two of them it
-// runs alone. Plain element reads and writes are recorded too, so every
+// runs alone. Plain reads and writes of array elements, record fields and
+// scalar package globals are recorded too, so every
 // execution becomes a semir.MemoryExecution whose happens-before decides
 // the data races. For a data-race-free program, switching only at
 // synchronization operations reaches every outcome of interleaving
@@ -501,6 +502,13 @@ type fieldKey struct {
 	field  string
 }
 
+// globalKey names a scalar package global: the root scope that binds it
+// and its name.
+type globalKey struct {
+	scope *object.Environment
+	name  string
+}
+
 // eventInfo is a recorded event's provenance, for reports.
 type eventInfo struct {
 	operation string
@@ -559,6 +567,11 @@ func (o observer) Element(array *object.Array, index int, write bool, pos token.
 		return // the path to an atomic cell, not a data access
 	}
 	o.x.recordPlain(o.t, elementKey{array: array, index: index}, write, pos)
+}
+
+func (o observer) Global(scope *object.Environment, name string, write bool, pos token.Token) {
+	o.x.abandon()
+	o.x.recordPlain(o.t, globalKey{scope: scope, name: name}, write, pos)
 }
 
 func (o observer) Field(record *object.Record, field string, write bool, pos token.Token) {

@@ -127,7 +127,8 @@ tests alone builds none. Each execution:
 - starts the threads, one at a time, switching only at atomic operations;
 - lets each atomic load read any store its thread may still see, not only
   the latest;
-- records every plain element and record-field access;
+- records every plain access to an array element, a record field or a
+  scalar package global;
 - runs `check` once every thread has finished.
 
 The executions are every sequence of decisions within the bounds, explored
@@ -195,9 +196,10 @@ read-modify-write or a compare-exchange, failed or not, reads the latest
 store. So three kinds of outcome are not generated: those that need
 modification order to disagree with execution order (2+2W), a failed
 compare-exchange that read an older store, and load buffering, where a load
-reads a store its writer makes later. Plain accesses are tracked for array
-elements and record fields, not for scalar globals. A schedule in which a
-spinning thread runs while another could is not explored, so a spin loop
+reads a store its writer makes later. Plain accesses through a view are
+tracked per element of the array it views; a global that holds an
+aggregate is tracked per element and field, not as a whole. A schedule in
+which a spinning thread runs while another could is not explored, so a spin loop
 with its own bound is explored only as far as it gives up after the others
 run.
 

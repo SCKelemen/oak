@@ -97,15 +97,14 @@ layout in every frame whose slot is still empty.
 
 * `quotient_remove` and `quotient_shift_out`: that a removal preserves
   `QfRep` and removes exactly one copy of the fingerprint, and that it
-  answers `.NotPresent` exactly when the fingerprint is absent. The lookup
-  half of `quotient_remove` is the code `run_start_spec` and `find_spec`
-  already cover; the open part is a cell-by-cell statement of
-  `quotient_shift_out` (with its run-owner scan) and the layout with one
-  index deleted, the mirror image of `shift_in_loop` and `layout_insert`.
+  answers `.NotPresent` exactly when the fingerprint is absent, are in
+  `ProbabilisticFiltersQuotientRemove.lean` (`quotient_remove_correct`,
+  `quotient_remove_not_present_iff`).
 * That `M` is determined by the storage (two `QfRep` facts about one
-  storage have the same multiset). `quotient_contains_correct` gives this
-  at membership level for fingerprints of keys, and `total` is the count
-  cells.
+  storage have the same multiset), and that a layout from one empty slot
+  gives the layout from every other: both are in
+  `ProbabilisticFiltersQuotientReframe.lean` (`qfRep_unique`,
+  `layout_reframe_mult`, `qfRep_of_frame`).
 * The canonical-layout claim as an equation between storages (two
   histories with the same multiset leave identical slots), and
   `quotient_sized` and the false-positive rate.

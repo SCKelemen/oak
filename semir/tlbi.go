@@ -13,11 +13,7 @@ type Arm64TLBISpec struct {
 }
 
 func (s Arm64TLBISpec) Effect() Effect {
-	return Effect{
-		Namespace:  "Machine",
-		Name:       "TranslationMaintenance",
-		Parameters: []string{"tlbi", s.Operation, s.Shareability},
-	}
+	return effectMachineTranslationMaintenance.Effect("tlbi", s.Operation, s.Shareability)
 }
 
 // LookupArm64TLBI is deliberately a closed lookup: Oak source cannot supply
