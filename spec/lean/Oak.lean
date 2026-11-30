@@ -112,6 +112,7 @@ import Oak.BorrowStateRefinement
 import Oak.GlobalBorrowEffects
 import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
+import Oak.BoundedLattice
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
