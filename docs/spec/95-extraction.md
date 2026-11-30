@@ -1484,9 +1484,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `gset_encode_decode`; and the counter wrappers
   (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
   and the sequence codecs are not refined.
+  `Oak/Stdlib/CrdtSyncStateRefinement.lean` is the full-state message
+  against the byte model `stateMsg` (`01 0B hi` then `encDots` with an
+  empty cloud): `sync_send_state_spec`, `sync_send_state_outcomes` —
+  every outcome of `sync_send` for a counter below the log's base;
+  `sync_scan_state_spec`, `sync_scan_state_of` — the scan is total on an
+  input not typed as deltas, and a state it accepts is canonical
+  (`StateMsg`); `sync_scan_state_encoded`; `sync_send_state_scan` — the
+  receiver's scan accepts the bytes the sender wrote, with the state
+  header for `log.next`, holding the sender's state. Three standard
+  axioms only.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the anti-entropy layer's full-state join and
-  message (`sync_join`, `sync_send_state`, `sync_receive_state`),
+  its receive path (`sync_join`, `sync_receive_state`),
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

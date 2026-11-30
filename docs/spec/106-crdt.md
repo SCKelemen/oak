@@ -2645,11 +2645,36 @@ conditions above, `sync_receive` returns for every fuel from
 `Received` for the records the message reads as, from `seen` on** —
 nothing is assumed about who wrote the bytes.
 
+The full-state message is refined the same way
+(`spec/lean/Oak/Stdlib/CrdtSyncStateRefinement.lean`), against one byte
+model: `stateMsg hi es vv` is `01 0B`, the shortest encoding of `hi`,
+then `encDots es vv []` of section 14. `sync_send_state_spec` and
+`sync_send_state_outcomes`: **for a counter below the log's base,
+`sync_send` has three outcomes** — `Invalid` when `dots_valid` refuses
+the state with an empty cloud, `Full` when `dst` is shorter than
+`stateMsg log.next` of the state, both with `dst` as given; otherwise
+exactly those bytes from position 0, every later byte as it was, and the
+result `(length, log.next, full)`. `sync_scan_state_spec`: **on an input
+whose type byte is not `0A`, `sync_scan` returns for every fuel from
+`2 * len(src) + 32` on, and a header it accepts is a `StateMsg`** —
+`lo = 0`, `0 < hi ≤ 2^63 - 1`, the embedded dot store `Accepted`
+(section 14) with no cloud, and the input byte for byte `stateMsg hi` of
+the state it holds; `sync_scan_state_of` gives the same for any accepted
+header of kind state. `sync_scan_state_encoded` is the converse: every
+`stateMsg hi` of a state `dots_valid` accepts without a cloud, with
+`0 < hi ≤ 2^63 - 1`, is accepted, whatever `actors` is (the replica
+count of a state message is checked by `sync_receive`, not by the scan),
+and holds that state. `sync_send_state_scan` composes them: **the bytes
+`sync_send` wrote for a counter below the base of a log with
+`next ≤ 2^63 - 1` are accepted by `sync_scan` with the state header for
+`log.next`, holding the sender's entries and vector.** The bound on
+`next` is the precondition of `sync_open` and part of the log's
+invariant; a state message numbered above it is refused by the scan.
+These theorems depend on the three standard axioms only.
+
 Not proved: that `sync_join` computes the model's join (related to this
-section by the differential test, not by a theorem); what
-`sync_send` writes for a counter below the log (the full-state message of
-`sync_send_state`, and its scan), and what `sync_receive_state` makes of
-it; the protocol — that `seen` and the acknowledgements make the
+section by the differential test, not by a theorem), and so what
+`sync_receive_state` makes of a state message; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

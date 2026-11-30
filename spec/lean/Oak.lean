@@ -198,6 +198,7 @@ import Oak.Stdlib.CrdtCodecEncodeRefinement
 import Oak.Stdlib.CrdtCodecDecodeRefinement
 import Oak.Stdlib.CrdtCodecWordsRefinement
 import Oak.Stdlib.CrdtCodecSetRefinement
+import Oak.Stdlib.CrdtSyncStateRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
