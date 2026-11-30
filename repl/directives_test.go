@@ -27,7 +27,9 @@ func transcript(t *testing.T, lines ...string) string {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	Start(in, out)
+	// One file for both streams, so that an error stands where it was
+	// written among the prompts and the values.
+	Run(Options{In: in, Out: out, Err: out})
 	written, err := os.ReadFile(outPath)
 	if err != nil {
 		t.Fatal(err)

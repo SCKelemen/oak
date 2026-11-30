@@ -359,13 +359,32 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
 	// The checker resolves a package's types before checking its initializers.
 	bindRefinements(program, env, nil)
-	for _, statement := range program.Statements {
+	// It declares a package's functions before it checks any body, so they
+	// do not depend on their order, and it appends the instances of a
+	// generic function after the statements that call them. The functions
+	// are therefore bound before the first statement runs: a session's
+	// expression calls `plus[u8]` as a build does.
+	var functions []object.Object
+	for i, statement := range program.Statements {
+		if fn, isFunction := statement.(*ast.FunctionStatement); isFunction && fn.Name != nil {
+			if functions == nil {
+				functions = make([]object.Object, len(program.Statements))
+			}
+			functions[i] = evalFunctionStatement(fn, env)
+		}
+	}
+	for i, statement := range program.Statements {
 		switch decl := statement.(type) {
 		case *ast.REPLCommand:
 			continue // handled by the REPL
 		case *ast.ADTType:
 			if decl.Refinement != nil {
 				result = NULL // already bound above
+				continue
+			}
+		case *ast.FunctionStatement:
+			if functions != nil && functions[i] != nil {
+				result = functions[i] // already bound above
 				continue
 			}
 		}
@@ -1322,7 +1341,23 @@ func call(function object.Object, args []object.Object, evaluation object.Evalua
 func applyFunction(fn object.Object, args []object.Object, evaluation object.Evaluation) object.Object {
 	switch fn := fn.(type) {
 	case *object.Function:
+		// Under a session's Control (object.Control) this call takes one
+		// of the frames the session admits and keeps it until it returns,
+		// whatever chain of tail calls runs in it: the bound is on the
+		// interpreter's stack, which a tail call does not use. And each
+		// body is a point where the evaluation can be asked to stop, so
+		// a tail recursion without an end stops as a loop does.
+		control := fn.Env.Control()
+		if control != nil {
+			if !control.Enter() {
+				return newError("%s", recursionMessage(control.MaxDepth))
+			}
+			defer control.Leave()
+		}
 		for {
+			if control.Interrupted() {
+				return newError(interruptedMessage)
+			}
 			if realization, selected := selectRealization(fn); selected {
 				return applyFunction(realization, args, evaluation)
 			}
@@ -1360,6 +1395,20 @@ func applyFunction(fn object.Object, args []object.Object, evaluation object.Eva
 	default:
 		return newError("not a function: %s", fn.Type())
 	}
+}
+
+// A session holds a Control over what it evaluates (object.Control). The
+// evaluation can be asked to stop: a loop asks before each iteration, a
+// call before each body it runs, a tail call's included, and a quantifier
+// before each assignment, so that a loop or a tail recursion without an end
+// and an enumeration of a wide domain stop. And calls nest only so deep: a
+// call that is not in tail position runs on the interpreter's own stack
+// (applyFunction), and the calls in progress there are bounded. Both end
+// the evaluation with an error like any other, and it unwinds.
+const interruptedMessage = "interrupted"
+
+func recursionMessage(depth int) string {
+	return fmt.Sprintf("recursion is more than %d calls deep, not counting the calls in tail position, which take no stack", depth)
 }
 
 func extendFunctionEnv(fn *object.Function, args []object.Object, evaluation object.Evaluation) *object.Environment {
@@ -1711,7 +1760,11 @@ func evalIfStatement(is *ast.IfStatement, env *object.Environment) object.Object
 func evalWhileStatement(ws *ast.WhileStatement, env *object.Environment) object.Object {
 	var result object.Object = NULL
 
+	control := env.Control()
 	for {
+		if control.Interrupted() {
+			return newError(interruptedMessage)
+		}
 		condition := Eval(ws.Condition, env)
 		if isAbrupt(condition) {
 			return condition
