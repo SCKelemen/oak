@@ -713,6 +713,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   budget of one on the reversed sixteen; its universal laws are the two
   entries below (the extraction drops an out-of-range store, so permutation
   itself depends on the in-bounds proof of every swap).
+- The extracted stable record sort uses the upper 24 bits of a word as its key.
+  `sort_stable_end_spec` proves that endpoint addition clamps without overflow,
+  and `sort_stable_merge_fits` bounds every right run by the advertised workspace.
+  `sort_stable_short_scratch` proves that rejection preserves both arrays.
+  `sort_records_sorted_spec` characterizes the view check on every representable
+  input. `sort_stable_ordered` proves that an ordered input preserves both arrays
+  with sufficient workspace. `sort_stable_merge_tie` shows that each tied
+  backward merge step takes the full right record for the later slot.
+  [SortStableLaws.lean](../../spec/lean/Oak/Stdlib/SortStableLaws.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.

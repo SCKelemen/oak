@@ -2107,6 +2107,25 @@ in your own program, give `laws.law_dedup_by` a snapshot of the input,
 the returned prefix, the key relation and a full-record equality function.
 [Runnable Oak tests](../examples/sort/dedup_test.oak)
 
+To sort records by account ID while preserving revision order within an ID,
+pass a comparator to `sort_stable_by`. Use a separate scratch span of the
+same element type. A 128-record batch can reuse a 64-record scratch array.
+
+```oak
+account_order: (a: Entry, b: Entry): Ordering = cmp.compare(a.id, b.id)
+
+sort_batch: (rows: [*]Entry, scratch: [*]Entry): Result[u32, sort.SortError] =
+  sort.sort_stable_by(rows, scratch, account_order)
+```
+
+`sort_stable_scratch_len(n)` returns zero for at most 16 elements and
+`n / 2` rounded down for larger batches. A short workspace returns
+`.Err(.ScratchTooSmall)` before any writes. Success returns the input
+length. An already sorted batch costs one scan. To check a read-only
+view, call `sort.sort_is_sorted_by(rows, account_order)`. For tests with
+duplicate keys, `laws.law_stable_sort_by` checks the complete output
+against the original records. [Runnable example with tagged IDs](../examples/sort/stable_test.oak)
+
 ## Variable-length integers
 
 `varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned
@@ -3075,6 +3094,7 @@ laws apply to records as well as scalars. Functions and operations:
 Use `law_total_order_views` for comparators on whole views and
 `law_equal_range_by` for a sorted lookup's half-open result.
 `law_dedup_by` checks the compacted prefix against the original records.
+`law_stable_sort_by` checks a stable permutation against a snapshot.
 Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
 `law_join_order`, `law_meet_order` (the induced order, the bound, the least or
 greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,

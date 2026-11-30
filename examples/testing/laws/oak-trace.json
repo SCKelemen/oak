@@ -31,6 +31,7 @@
             "30": "bounded",
             "31": "lattice",
             "32": "distributive_lattice",
+            "33": "stable_sort",
             "40": "exhaustive",
             "41": "exclusive",
             "42": "classifies",

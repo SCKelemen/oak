@@ -14,6 +14,10 @@ inductive Ordering where
   | Greater
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive SortError where
+  | ScratchTooSmall
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 structure SortPivot where
   index : UInt32
   hint : UInt32
@@ -42,6 +46,19 @@ inductive Option_u32 where
   | Some (payload : UInt32)
   | None
   deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u32_SortError where
+  | Ok (payload : UInt32)
+  | Err (payload : SortError)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def sort_stable_block : UInt32 := (16 : UInt32)
+
+def sort_stable_scratch_len (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (decide (n <= sort_stable_block)) then (0 : UInt32) else (n / (2 : UInt32)))
+
+def sort_stable_end (start : UInt32) (width : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (decide (width < (n - start))) then (start + width) else n)
 
 def sort_bit_length.loop1 (bits : UInt32) (rest : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
@@ -785,6 +802,183 @@ def sort_u32_search_by (items : Array UInt32) (key : UInt16) (fuel : Nat) : Opti
 
 def sort_same_group (left : UInt32) (right : UInt32) (fuel : Nat) : Option (Bool) := do
   pure ((left >>> (8 : UInt32)) == (right >>> (8 : UInt32)))
+
+def sort_record_order (left : UInt32) (right : UInt32) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← (
+    if (decide ((left >>> (8 : UInt32)) < (right >>> (8 : UInt32)))) then (do
+      pure Ordering.Less)
+    else (do
+      let r2 ← sort_same_group left right fuel
+      pure (if r2 then Ordering.Equal else Ordering.Greater)))
+  pure r1
+
+def oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1 (items : Array UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide (i < (items.size.toUInt32))) then (do
+        let r2 ← sort_record_order (items.getD (i - (1 : UInt32)).toNat (0 : UInt32)) (items.getD i.toNat (0 : UInt32)) fuel
+        pure (r2 != Ordering.Greater))
+      else (do
+        pure false))
+    if r1 then do
+      let i := (i + (1 : UInt32))
+      oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1 items i fuel
+    else pure i
+
+def oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder (items : Array UInt32) (fuel : Nat) : Option (Bool) := do
+  let i : UInt32 := (1 : UInt32)
+  let i ← oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1 items i fuel
+  pure (decide (i >= (items.size.toUInt32)))
+
+def sort_u32_records_sorted (items : Array UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder items fuel
+  pure r1
+
+def oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2 (items : Array UInt32) (lo : UInt32) (held : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide (j > lo)) then (do
+        let r2 ← sort_record_order (items.getD (j - (1 : UInt32)).toNat (0 : UInt32)) held fuel
+        pure (r2 == Ordering.Greater))
+      else (do
+        pure false))
+    if r1 then do
+      let items := items.setIfInBounds j.toNat (items.getD (j - (1 : UInt32)).toNat (0 : UInt32))
+      let j := (j - (1 : UInt32))
+      oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2 items lo held j fuel
+    else pure (items, j)
+
+def oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1 (items : Array UInt32) (lo : UInt32) (hi : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < hi)) then do
+      let held : UInt32 := (items.getD i.toNat (0 : UInt32))
+      let j : UInt32 := i
+      let (items, j) ← oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2 items lo held j fuel
+      let items ← (if (decide (j < i)) then (do
+          let items := items.setIfInBounds j.toNat held
+          pure items)
+        else (do
+          pure items))
+      let i := (i + (1 : UInt32))
+      oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1 items lo hi i fuel
+    else pure (items, i)
+
+def oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder (items : Array UInt32) (lo : UInt32) (hi : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let i : UInt32 := (lo + (1 : UInt32))
+  let (items, i) ← oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1 items lo hi i fuel
+  pure ((), items)
+
+def oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1 (items : Array UInt32) (scratch : Array UInt32) (mid : UInt32) (right : UInt32) (j : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < right)) then do
+      let scratch := scratch.setIfInBounds j.toNat (items.getD (mid + j).toNat (0 : UInt32))
+      let j := (j + (1 : UInt32))
+      oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1 items scratch mid right j fuel
+    else pure (scratch, j)
+
+def oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2 (items : Array UInt32) (scratch : Array UInt32) (lo : UInt32) (right : UInt32) (left : UInt32) (dst : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (left > lo)) && (decide (right > (0 : UInt32)))) then do
+      let dst := (dst - (1 : UInt32))
+      let r1 ← sort_record_order (items.getD (left - (1 : UInt32)).toNat (0 : UInt32)) (scratch.getD (right - (1 : UInt32)).toNat (0 : UInt32)) fuel
+      let (items, right, left) ← (if (r1 == Ordering.Greater) then (do
+          let left := (left - (1 : UInt32))
+          let items := items.setIfInBounds dst.toNat (items.getD left.toNat (0 : UInt32))
+          pure (items, right, left))
+        else (do
+          let right := (right - (1 : UInt32))
+          let items := items.setIfInBounds dst.toNat (scratch.getD right.toNat (0 : UInt32))
+          pure (items, right, left)))
+      oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2 items scratch lo right left dst fuel
+    else pure (items, right, left, dst)
+
+def oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3 (items : Array UInt32) (scratch : Array UInt32) (right : UInt32) (dst : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (right > (0 : UInt32))) then do
+      let right := (right - (1 : UInt32))
+      let dst := (dst - (1 : UInt32))
+      let items := items.setIfInBounds dst.toNat (scratch.getD right.toNat (0 : UInt32))
+      oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3 items scratch right dst fuel
+    else pure (items, right, dst)
+
+def oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder (items : Array UInt32) (scratch : Array UInt32) (lo : UInt32) (mid : UInt32) (hi : UInt32) (fuel : Nat) : Option (Unit × Array UInt32 × Array UInt32) := do
+  let right : UInt32 := (hi - mid)
+  let j : UInt32 := (0 : UInt32)
+  let (scratch, j) ← oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1 items scratch mid right j fuel
+  let left : UInt32 := mid
+  let dst : UInt32 := hi
+  let (items, right, left, dst) ← oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2 items scratch lo right left dst fuel
+  let (items, right, dst) ← oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3 items scratch right dst fuel
+  pure ((), items, scratch)
+
+def oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1 (items : Array UInt32) (n : UInt32) (width : UInt32) (lo : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (lo < n)) then do
+      let r5 ← sort_stable_end lo width n fuel
+      let return__binding_1 : UInt32 := r5
+      let (r6, items) ← oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder items lo return__binding_1 fuel
+      let lo := return__binding_1
+      oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1 items n width lo fuel
+    else pure (items, lo)
+
+def oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3 (items : Array UInt32) (scratch : Array UInt32) (n : UInt32) (width : UInt32) (lo : UInt32) : Nat → Option (Array UInt32 × Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (width < (n - lo))) then do
+      let mid : UInt32 := (lo + width)
+      let r7 ← sort_stable_end mid width n fuel
+      let return__binding_2 : UInt32 := r7
+      let r8 ← sort_record_order (items.getD (mid - (1 : UInt32)).toNat (0 : UInt32)) (items.getD mid.toNat (0 : UInt32)) fuel
+      let (items, scratch) ← (if (r8 == Ordering.Greater) then (do
+          let (r9, items, scratch) ← oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder items scratch lo mid return__binding_2 fuel
+          pure (items, scratch))
+        else (do
+          pure (items, scratch)))
+      let lo := return__binding_2
+      oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3 items scratch n width lo fuel
+    else pure (items, scratch, lo)
+
+def oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2 (items : Array UInt32) (scratch : Array UInt32) (n : UInt32) (width : UInt32) (lo : UInt32) : Nat → Option (Array UInt32 × Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (width < n)) then do
+      let lo := (0 : UInt32)
+      let (items, scratch, lo) ← oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3 items scratch n width lo fuel
+      let r10 ← sort_stable_end width width n fuel
+      let width := r10
+      oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2 items scratch n width lo fuel
+    else pure (items, scratch, width, lo)
+
+def oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder (items : Array UInt32) (scratch : Array UInt32) (fuel : Nat) : Option (Result_u32_SortError × Array UInt32 × Array UInt32) := do
+  let n : UInt32 := (items.size.toUInt32)
+  let r1 ← sort_stable_scratch_len n fuel
+  let (r2, items, scratch) ← (
+    if (decide ((scratch.size.toUInt32) < r1)) then (do
+      pure ((Result_u32_SortError.Err SortError.ScratchTooSmall), items, scratch))
+    else (do
+      let r3 ← oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder items fuel
+      let (r4, items, scratch) ← (
+        if r3 then (do
+          pure ((Result_u32_SortError.Ok n), items, scratch))
+        else (do
+          let width : UInt32 := sort_stable_block
+          let lo : UInt32 := (0 : UInt32)
+          let (items, lo) ← oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1 items n width lo fuel
+          let (items, scratch, width, lo) ← oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2 items scratch n width lo fuel
+          pure ((Result_u32_SortError.Ok n), items, scratch)))
+      pure (r4, items, scratch)))
+  pure (r2, items, scratch)
+
+def sort_u32_stable_records (items : Array UInt32) (scratch : Array UInt32) (fuel : Nat) : Option (Result_u32_SortError × Array UInt32 × Array UInt32) := do
+  let (r1, items, scratch) ← oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder items scratch fuel
+  pure (r1, items, scratch)
 
 def oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1 (items : Array UInt32) (n : UInt32) (kept : UInt32) : Nat → Option (UInt32)
   | 0 => none

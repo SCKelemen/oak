@@ -233,6 +233,21 @@ most 32 comparisons. To find all occurrences in one call, use
 fields equal the insertion position. These operations accept the same pure
 comparator, use constant auxiliary space, and allocate no storage.
 
+`sort.sort_stable_by(items, scratch, compare)` orders a writable span of
+records using a pure `(T, T) -> Ordering` comparator. The comparator must
+give a consistent total ordering of the keys. Records comparing `.Equal`
+retain their original relative order, including their payloads. The
+separately borrowed scratch span holds elements of the same type.
+`sort_stable_scratch_len(n)` gives the required capacity in elements.
+It is zero through 16 elements and `n / 2` rounded down thereafter.
+The call returns `.Err(.ScratchTooSmall)` before changing either span
+if capacity is short. Success returns `.Ok(n)`. Scratch contents after
+a successful sort are unspecified. With adequate workspace, an already
+ordered input needs one forward scan and leaves both spans untouched.
+The sort makes O(n log n) comparisons in the worst case and allocates
+no memory. `sort.sort_is_sorted_by(view, compare)` checks the same
+ordering on a borrowed view and stops at the first descent.
+
 `sort.sort_dedup_by(items, same)` takes a writable `[*]T` and a pure
 equivalence relation `(T, T) -> Bool`. It keeps the original first element
 of each consecutive run in order, even when a key reappears after a different
