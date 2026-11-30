@@ -169,6 +169,9 @@ type Compilation struct {
 	// entry is the entry code a stage or a driver says the output carries
 	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
 	entry entryCode
+	// topLevelStatements admits statements at the top level of the source,
+	// which a file may not hold (compiler/top_level.go).
+	topLevelStatements bool
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -511,6 +514,9 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
 		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		if !comp.topLevelStatements {
+			p.RejectTopLevelStatements(root)
+		}
 		if errors := syntaxErrors(p, text.Path); len(errors) != 0 {
 			return nil, &DiagnosticError{Phase: syntaxPhase, Diagnostics: errors}
 		}

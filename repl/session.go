@@ -214,10 +214,21 @@ func (s *Session) compile(source string) (*compiler.SemanticModel, error) {
 	return s.compileWith(source, false)
 }
 
-func (s *Session) compileWith(source string, strict bool) (*compiler.SemanticModel, error) {
-	comp := compiler.New().
+// compilation is the session's source as an in-memory root package. A
+// session keeps the statements it was given, an assignment or a loop, among
+// its declarations, and the evaluator runs them in order each time an
+// expression is evaluated, so the compilation admits statements at the top
+// level, which a source file may not hold (docs/spec/83-modules.md sections
+// 2 and 10).
+func (s *Session) compilation(source string) compiler.Compilation {
+	return compiler.New().
 		WithSessionSources(s.ModuleDir, map[string]string{"repl.oak": source}).
+		WithTopLevelStatements().
 		WithPlatformSizes(s.IntSize, s.PtrSize)
+}
+
+func (s *Session) compileWith(source string, strict bool) (*compiler.SemanticModel, error) {
+	comp := s.compilation(source)
 	if strict {
 		comp = comp.WithProfile("strict")
 	}
@@ -233,10 +244,7 @@ func (s *Session) Obligations() ([]*diagnostic.Diagnostic, error) {
 	if len(s.imports) == 0 && len(s.declarations) == 0 {
 		return nil, nil
 	}
-	comp := compiler.New().
-		WithSessionSources(s.ModuleDir, map[string]string{"repl.oak": s.Source()}).
-		WithPlatformSizes(s.IntSize, s.PtrSize)
-	model, err := comp.SemanticModel().Get()
+	model, err := s.compilation(s.Source()).SemanticModel().Get()
 	if err != nil {
 		return nil, err
 	}
