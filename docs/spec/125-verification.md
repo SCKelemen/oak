@@ -1432,6 +1432,7 @@ On rejection, `decide_complete` verifies the returned countermodel and
 `dnf_countermodel_first` verifies that every earlier left clause was covered.
 The Lean module `Oak.BoundedLattice` checks coverage, decision and witness
 properties of the extracted Oak functions for any fuel of at least nine.
+These bitvector proofs use Lean’s standard `bv_decide` native LRAT replay.
 
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |
