@@ -494,6 +494,29 @@ push_frame: (l: Layout, mem: [*]u32, sp: u32, op: u32, x: u32, y: u32): () {
 // result directly.
 apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 = mem[l.state_at + STATE_MODE] == u32(1) ? { cnf_apply(l, mem, op, x0, y0) } | { mem[l.state_at + STATE_SCHEDULED] != u32(0) ? { scheduled_op(l, mem, op, x0, y0, u32(0)) } | { bdd_apply(l, mem, op, x0, y0) } }
 
+// The first transition already passed work_tick. Further transitions can run
+// until fuel runs out or the next cancel_tick would read the bitmap.
+apply_batch_extra: (state_at: u32, mem: [*]u32): u32 {
+  limit: u32 = u32(4095)
+  stream_cancel_enabled ? {
+    limit = stream_cancel_ticks < limit ? { limit - stream_cancel_ticks } | { u32(0) }
+  } | { }
+  mem[state_at + STATE_SCHEDULED] != u32(0) ? {
+    fuel: u32 = mem[state_at + STATE_FUEL]
+    fuel < limit ? { limit = fuel } | { }
+  } | { }
+  limit
+}
+
+apply_charge_extra: (state_at: u32, mem: [*]u32, used: u32): () {
+  used > u32(0) ? {
+    mem[state_at + STATE_SCHEDULED] != u32(0) ? {
+      mem[state_at + STATE_FUEL] = mem[state_at + STATE_FUEL] - used
+    } | { }
+    stream_cancel_enabled ? { stream_cancel_ticks = stream_cancel_ticks + used } | { }
+  } | { }
+}
+
 bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
   result: u32 = BDD_FALSE
   sp: u32 = 1
@@ -504,83 +527,91 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
   push_frame(l, mem, u32(0), op, x0, y0)
   }
   while sp > u32(0) && work_tick(l.state_at, mem) {
-    exceeded_now: Bool = mem[l.state_at + STATE_EXCEEDED] != u32(0)
-    f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
-    phase: u32 = mem[f + u32(3)]
-    x: u32 = mem[f + u32(1)]
-    y: u32 = mem[f + u32(2)]
-    exceeded_now ? {
-      sp = u32(0)
-      result = BDD_FALSE
-    } | {
-      phase == u32(0) ? {
-        // Separate nonterminal node IDs cannot trigger a Boolean terminal fold.
-        t: u32 = (x > BDD_TRUE && y > BDD_TRUE && (x ^ y) > u32(1)) ? { NONE } | { terminal_case(op, x, y) }
-        t != NONE ? {
-          sp = sp - u32(1)
-          result = t
-        } | {
-          cx: u32 = x > y ? { y } | { x }
-          cy: u32 = x > y ? { x } | { y }
-          cached: u32 = cache_get(l, mem, op, cx, cy)
-          cached != NONE ? {
+    extra: u32 = apply_batch_extra(l.state_at, mem)
+    left: u32 = extra + u32(1)
+    while left > u32(0) && sp > u32(0) {
+      left = left - u32(1)
+      exceeded_now: Bool = mem[l.state_at + STATE_EXCEEDED] != u32(0)
+      f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
+      phase: u32 = mem[f + u32(3)]
+      x: u32 = mem[f + u32(1)]
+      y: u32 = mem[f + u32(2)]
+      exceeded_now ? {
+        sp = u32(0)
+        result = BDD_FALSE
+      } | {
+        phase == u32(0) ? {
+          // Separate nonterminal node IDs cannot trigger a Boolean terminal fold.
+          t: u32 = (x > BDD_TRUE && y > BDD_TRUE && (x ^ y) > u32(1)) ? { NONE } | { terminal_case(op, x, y) }
+          t != NONE ? {
             sp = sp - u32(1)
-            result = cached
+            result = t
           } | {
-            // Cofactors of an edge are the node's, complemented when the
-            // edge is (Oak.BddComplement.cofactor_complement).
-            nx: u32 = cx >> u32(1)
-            ny: u32 = cy >> u32(1)
-            px: u32 = cx & u32(1)
-            py: u32 = cy & u32(1)
-            vx: u32 = mem[l.var_at + nx]
-            vy: u32 = mem[l.var_at + ny]
-            v: u32 = vx
-            xl: u32 = cx
-            xh: u32 = cx
-            yl: u32 = cy
-            yh: u32 = cy
-            // Expand both edges when their top variable is the same.
-            vx <= vy ? {
-              xl = mem[l.low_at + nx] ^ px
-              xh = mem[l.high_at + nx] ^ px
-            } | { v = vy }
-            vy <= vx ? {
-              yl = mem[l.low_at + ny] ^ py
-              yh = mem[l.high_at + ny] ^ py
-            } | { }
-            mem[f + u32(1)] = cx
-            mem[f + u32(2)] = cy
-            mem[f + u32(3)] = u32(1)
-            mem[f + u32(4)] = v
-            mem[f + u32(5)] = xh
-            mem[f + u32(6)] = yh
+            cx: u32 = x > y ? { y } | { x }
+            cy: u32 = x > y ? { x } | { y }
+            cached: u32 = cache_get(l, mem, op, cx, cy)
+            cached != NONE ? {
+              sp = sp - u32(1)
+              result = cached
+            } | {
+              // Cofactors of an edge are the node's, complemented when the
+              // edge is (Oak.BddComplement.cofactor_complement).
+              nx: u32 = cx >> u32(1)
+              ny: u32 = cy >> u32(1)
+              px: u32 = cx & u32(1)
+              py: u32 = cy & u32(1)
+              vx: u32 = mem[l.var_at + nx]
+              vy: u32 = mem[l.var_at + ny]
+              v: u32 = vx
+              xl: u32 = cx
+              xh: u32 = cx
+              yl: u32 = cy
+              yh: u32 = cy
+              // Expand both edges when their top variable is the same.
+              vx <= vy ? {
+                xl = mem[l.low_at + nx] ^ px
+                xh = mem[l.high_at + nx] ^ px
+              } | { v = vy }
+              vy <= vx ? {
+                yl = mem[l.low_at + ny] ^ py
+                yh = mem[l.high_at + ny] ^ py
+              } | { }
+              mem[f + u32(1)] = cx
+              mem[f + u32(2)] = cy
+              mem[f + u32(3)] = u32(1)
+              mem[f + u32(4)] = v
+              mem[f + u32(5)] = xh
+              mem[f + u32(6)] = yh
+              sp >= l.stack_cap ? {
+                mem[l.state_at + STATE_EXCEEDED] = u32(1)
+              } | {
+                push_frame(l, mem, sp, op, xl, yl)
+                sp = sp + u32(1)
+              }
+            }
+          }
+        } | {
+          phase == u32(1) ? {
+            mem[f + u32(7)] = result
+            mem[f + u32(3)] = u32(2)
             sp >= l.stack_cap ? {
               mem[l.state_at + STATE_EXCEEDED] = u32(1)
             } | {
-              push_frame(l, mem, sp, op, xl, yl)
+              push_frame(l, mem, sp, op, mem[f + u32(5)], mem[f + u32(6)])
               sp = sp + u32(1)
             }
-          }
-        }
-      } | {
-        phase == u32(1) ? {
-          mem[f + u32(7)] = result
-          mem[f + u32(3)] = u32(2)
-          sp >= l.stack_cap ? {
-            mem[l.state_at + STATE_EXCEEDED] = u32(1)
           } | {
-            push_frame(l, mem, sp, op, mem[f + u32(5)], mem[f + u32(6)])
-            sp = sp + u32(1)
+            r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], result)
+            cache_put(l, mem, op, x, y, r)
+            sp = sp - u32(1)
+            result = r
           }
-        } | {
-          r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], result)
-          cache_put(l, mem, op, x, y, r)
-          sp = sp - u32(1)
-          result = r
         }
       }
     }
+    // work_tick charged the first transition. An early return can leave
+    // part of the window unused.
+    apply_charge_extra(l.state_at, mem, extra - left)
   }
   mem[l.state_at + STATE_SP] = stream_cancelled ? { u32(0) } | { sp }
   mem[l.state_at + STATE_RESULT] = result
