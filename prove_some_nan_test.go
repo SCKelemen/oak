@@ -408,6 +408,22 @@ keep: (): Bool = u128(1) == u128(1)
 	if len(verdicts) != len(families) {
 		t.Fatalf("oak prove reported %d of %d theorems:\n%s", len(verdicts), len(families), out)
 	}
+	// The family exists to exercise one path of the prover; a change to
+	// what the lowerings take can move it to another, on which every
+	// assertion below still passes. Hold it to its path.
+	wideNames, narrowNames := map[string]bool{}, map[string]bool{}
+	for _, f := range families {
+		if f.narrow {
+			narrowNames[f.name] = true
+		} else {
+			wideNames[f.name] = true
+		}
+	}
+	if guard == "" {
+		onLoweredPath(t, out, wideNames, narrowNames)
+	} else {
+		onTrackedPath(t, out, wideNames, narrowNames)
+	}
 	// A refuted theorem's counterexample: the claim must be false there in
 	// every lane, since it is refuted only when it fails for every NaN.
 	counterexample := regexp.MustCompile(`(?m)^refuted\s+([A-Za-z0-9_]+): counterexample [pq] ?= ?(\d+)`)
@@ -560,5 +576,117 @@ keep: (): Bool = u128(1) == u128(1)
 	t.Logf("%d claims: %d decided, %d refuted (%d counterexamples run in every lane), %d open; the lanes disagree on %d, none of them decided", len(families), counts["decided"], counts["refuted"], len(refutations), counts["open"], laneSplit)
 	if counts["decided"] == 0 || counts["open"] == 0 || laneSplit == 0 {
 		t.Errorf("the family does not exercise the rule: %v decided/refuted/open, %d lane splits", counts, laneSplit)
+	}
+}
+
+// The two paths of the differential's families, told apart by what only
+// one of them does. A u32 theorem is decided or refuted at the bit level
+// when a lowering takes it, and is open with the lowering's refusal when
+// none does. A u8 theorem is settled by the exhaustive rung either way,
+// but on the lowered claim the rung knows what the tracked interpreter
+// alone cannot: that the NaN of an operation over a quiet operand is quiet
+// (nanPathSentinel), and so decides a claim the tracked path leaves open.
+
+const (
+	// nanPathSentinel is decided on the lowered path and open on the
+	// tracked one: sNaN * 1.0 over a quiet operand yields a quiet NaN.
+	nanPathSentinel = "mul_one__nan_is_quiet__quiet"
+	// nanPathWideSentinel is decided at the bit level when a lowering
+	// takes the family, and open when none does.
+	nanPathWideSentinel = "mul_one__two_applications_same"
+
+	exhaustiveDecided = "all 256 cases"
+	exhaustiveDepends = "an operation yields a NaN and the claim depends on which"
+	bitLevelDecided   = "at the bit level"
+	bitLevelRefused   = "(bit-level: the body contains"
+)
+
+// pathRows counts, among the named theorems, the rows whose text holds
+// each of the given marks.
+func pathRows(out string, names map[string]bool, marks ...string) map[string]int {
+	counts := map[string]int{}
+	_, rows := nanReachRows(out)
+	for name, row := range rows {
+		if !names[name] {
+			continue
+		}
+		for _, mark := range marks {
+			if strings.Contains(row, mark) {
+				counts[mark]++
+			}
+		}
+	}
+	return counts
+}
+
+// onTrackedPath fails when the family is not settled by the tracked
+// interpreter alone: no lowering may take its theorems.
+func onTrackedPath(t *testing.T, out string, wide, narrow map[string]bool) {
+	t.Helper()
+	verdicts, rows := nanReachRows(out)
+	wideRows := pathRows(out, wide, bitLevelDecided, bitLevelRefused, "word-level")
+	if wideRows[bitLevelDecided] != 0 || wideRows["word-level"] != 0 {
+		t.Errorf("the family left the tracked path: %d of its u32 theorems are settled at the bit level and %d by word-level normalization, so a lowering takes them (is the guard still something neither lowering takes?)", wideRows[bitLevelDecided], wideRows["word-level"])
+	}
+	if wideRows[bitLevelRefused] != len(wide) {
+		t.Errorf("the family left the tracked path: %d of its %d u32 theorems carry a lowering's refusal, want all of them", wideRows[bitLevelRefused], len(wide))
+	}
+	narrowRows := pathRows(out, narrow, exhaustiveDecided, exhaustiveDepends)
+	if narrowRows[exhaustiveDecided] < 100 || narrowRows[exhaustiveDepends] < 100 {
+		t.Errorf("the family left the tracked path: the exhaustive rung decided %d of its u8 theorems over all 256 cases and left %d open on a NaN, want at least 100 of each", narrowRows[exhaustiveDecided], narrowRows[exhaustiveDepends])
+	}
+	if verdicts[nanPathSentinel] != "open" || !strings.Contains(rows[nanPathSentinel], exhaustiveDepends) {
+		t.Errorf("the family left the tracked path: %s is %q, which only the lowered claim can tell (a NaN over a quiet operand is quiet); the tracked interpreter leaves it open:\n%s", nanPathSentinel, verdicts[nanPathSentinel], rows[nanPathSentinel])
+	}
+	if verdicts[nanPathWideSentinel] != "open" {
+		t.Errorf("the family left the tracked path: %s is %q, so a lowering takes it:\n%s", nanPathWideSentinel, verdicts[nanPathWideSentinel], rows[nanPathWideSentinel])
+	}
+}
+
+// onLoweredPath fails when the family is not settled on the lowered claim:
+// both lowerings must take its theorems.
+func onLoweredPath(t *testing.T, out string, wide, narrow map[string]bool) {
+	t.Helper()
+	verdicts, rows := nanReachRows(out)
+	wideRows := pathRows(out, wide, bitLevelDecided, bitLevelRefused)
+	if wideRows[bitLevelDecided] < 20 || wideRows[bitLevelRefused] != 0 {
+		t.Errorf("the family left the lowered path: %d of its u32 theorems are decided at the bit level (want at least 20) and %d carry a lowering's refusal (want none)", wideRows[bitLevelDecided], wideRows[bitLevelRefused])
+	}
+	narrowRows := pathRows(out, narrow, exhaustiveDecided, exhaustiveDepends, bitLevelRefused)
+	if narrowRows[exhaustiveDecided] < 100 || narrowRows[bitLevelRefused] != 0 {
+		t.Errorf("the family left the lowered path: the exhaustive rung decided %d of its u8 theorems over all 256 cases (want at least 100) and %d carry a lowering's refusal (want none)", narrowRows[exhaustiveDecided], narrowRows[bitLevelRefused])
+	}
+	if verdicts[nanPathSentinel] != "decided" || !strings.Contains(rows[nanPathSentinel], exhaustiveDecided) {
+		t.Errorf("the family left the lowered path: %s is %q, and the lowered claim decides it (a NaN over a quiet operand is quiet); only the tracked interpreter leaves it open:\n%s", nanPathSentinel, verdicts[nanPathSentinel], rows[nanPathSentinel])
+	}
+	if verdicts[nanPathWideSentinel] != "decided" || !strings.Contains(rows[nanPathWideSentinel], bitLevelDecided) {
+		t.Errorf("the family left the lowered path: %s is %q, want decided at the bit level:\n%s", nanPathWideSentinel, verdicts[nanPathWideSentinel], rows[nanPathWideSentinel])
+	}
+}
+
+// keepStaysOutOfTheLowerings holds a probe family's guard to its purpose.
+// prelude defines keep(), which the family's theorems call so that neither
+// lowering takes them, and nan(), an operation's NaN made from numbers.
+// Two sentinels over that prelude (which must load no NaN into a global:
+// in such a package a tracked observation stands on either path) tell the
+// paths apart: the quiet bit of nan() is decided on the lowered claim — a
+// NaN made from numbers is quiet — and open to the tracked interpreter,
+// which only sees its bits read; and a u64 theorem is decided at the bit
+// level when a lowering takes it, and carries the lowering's refusal when
+// none does.
+func keepStaysOutOfTheLowerings(t *testing.T, prelude string) {
+	t.Helper()
+	const sentinels = `
+path_sentinel_quiet: theorem (k: u8) { keep() && (u64_bits_f64(nan()) & u64(0x0008000000000000)) != u64(0) }
+path_sentinel_wide: theorem (x: u64) { keep() && (is_nan(nan()) || x == u64(5)) }
+main: (): i32 = 0
+`
+	_, out := proveVerdicts(t, "path.oak", prelude+sentinels)
+	verdicts, rows := nanReachRows(out)
+	if verdicts["path_sentinel_quiet"] != "open" || !strings.Contains(rows["path_sentinel_quiet"], exhaustiveDepends) {
+		t.Errorf("the family left the tracked path: keep() no longer keeps a theorem out of the lowerings. path_sentinel_quiet is %q, which only the lowered claim can tell (a NaN made from numbers is quiet); the tracked interpreter leaves it open:\n%s", verdicts["path_sentinel_quiet"], rows["path_sentinel_quiet"])
+	}
+	if verdicts["path_sentinel_wide"] != "open" || !strings.Contains(rows["path_sentinel_wide"], bitLevelRefused) {
+		t.Errorf("the family left the tracked path: keep() no longer keeps a theorem out of the lowerings. path_sentinel_wide is %q, want open with a lowering's refusal:\n%s", verdicts["path_sentinel_wide"], rows["path_sentinel_wide"])
 	}
 }
