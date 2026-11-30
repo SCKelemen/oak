@@ -1,0 +1,34 @@
+// A record literal and the payload of a generic sum take their type
+// arguments from the result their function declares: `box(b)` is a
+// Box[u32] and `some(b)` an Opt[u32], so the sums below are u32 sums and
+// the program exits 7. Found after the review: the source inliner put the
+// literal and the constructor where the calls stood, in bindings with no
+// annotation. `oak vet` accepted the program and `oak build` refused it:
+// `record literal Box needs its type arguments from context` and
+// `variant Some payload: expected T, got u8`.
+// finding: library-language-requests-2026-11 D21
+// roadmap: A3, A4
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided instances_of_the_declared_result
+Box[T]: type = struct { a: T }
+
+Opt[T]: type = Some: T | None
+
+box: (v: u8): Box[u32] = Box { a: v }
+
+some: (v: u8): Opt[u32] = Opt.Some(v)
+
+doubled: (b: u8): u32 {
+  p := box(b)
+  m := some(b)
+  held: u32 = m ?
+    | .Some(v) => v + v
+    | .None => 0
+  p.a + p.a + held
+}
+
+instances_of_the_declared_result: theorem (b: u8) { doubled(b) == u32(b) * 4 }
+
+main: (): i32 = doubled(200) == 800 ? 7 | 1

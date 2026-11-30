@@ -1,0 +1,33 @@
+// A binding inferred from a call has the type the function declares, whether
+// or not the compiler inlines the call: `n` is a u32 of 200, `m` is 400, and
+// the program exits 7. Found after the review: the source inliner put the
+// helper's tail where the call stood, and the binding was then inferred from
+// the argument, a u8. The sum wrapped to 144 and the program exited 1 on the
+// C lane at every optimization level and on the native lane, while
+// `oak prove` decided the theorem below.
+// finding: library-language-requests-2026-11 D21
+// roadmap: A3, A4
+// probe: fixes/probes/batch5/w1-inline-result-type.oak
+// probe: fixes/probes/batch5/w2-theorem.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided wide_sum
+wide: (v: u8): u32 = v
+
+sum: (b: u8): u32 {
+  n := wide(b)
+  n + n
+}
+
+wide_sum: theorem (b: u8) { sum(b) == u32(b) + u32(b) }
+
+main: (): i32 {
+  b: u8 = 200
+  n := wide(b)
+  m := n + n
+  (m > 150) ?
+    | true => 7
+    | false => 1
+}

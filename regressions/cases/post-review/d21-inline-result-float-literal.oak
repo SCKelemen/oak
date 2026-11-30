@@ -1,0 +1,23 @@
+// A floating-point literal body has the float type its function declares:
+// 16777217 is not an f32, so `big()` is 16777216, and a binding inferred
+// from the call is an f32 that equals it. The program exits 7. Found after
+// the review: the source inliner put the literal where the call stood, and
+// with no expected type it was an f64, which holds 16777217: the comparison
+// was false and the program exited 1 with no diagnostic.
+// finding: library-language-requests-2026-11 D21
+// roadmap: A3, A4
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided the_literal_is_an_f32
+big: (): f32 = 16777217.0
+
+rounded: (): Bool {
+  x := big()
+  x == 16777216.0
+}
+
+the_literal_is_an_f32: theorem () { rounded() }
+
+main: (): i32 = rounded() ? 7 | 1
