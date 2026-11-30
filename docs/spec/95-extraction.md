@@ -741,6 +741,13 @@ the compiler compiles, up to the extractor and the compiler being correct:
   with sufficient workspace. `sort_stable_merge_tie` shows that each tied
   backward merge step takes the full right record for the later slot.
   [SortStableLaws.lean](../../spec/lean/Oak/Stdlib/SortStableLaws.lean)
+  `sort_stable_insert_window` proves that every nonempty insertion window
+  becomes a sorted permutation and its prefix and suffix stay intact. For
+  each key, filtering the result yields the original sequence of full records.
+  `sort_stable_short_spec` proves these ordering and stability guarantees
+  through the public entry point for every batch of length `n ≤ 16`.
+  Fuel `2n + 4` suffices, and every scratch element keeps its initial value.
+  [Insertion proofs](../../spec/lean/Oak/Stdlib/SortStableInsertion.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.
