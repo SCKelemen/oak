@@ -1061,6 +1061,9 @@ func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
 // or at a header whose initial tail condition was independently proved true,
 // then continues past the exit.
 func (x *pathExecutor) loopEvent(shape loopShape, exit Instruction, state *symbolicState, forceSource bool) (*term, *pathEffects, string, bool) {
+	if reason, ok := x.noteControl(); !ok {
+		return nil, nil, reason, false
+	}
 	post, reason, ok := x.summarizeLoop(shape, exit, state)
 	if !ok {
 		return nil, nil, reason, false
