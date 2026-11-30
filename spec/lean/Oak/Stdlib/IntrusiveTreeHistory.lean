@@ -10,9 +10,9 @@ The closing corollary of the red-black tree refinement
 `IntrusiveTreeUnique.lean`, `IntrusiveTreeValidate.lean`,
 `IntrusiveTreeErase.lean`, `IntrusiveTreeEraseFixup.lean`): the hook array
 after any sequence of the extracted `rb_insert_equal`, `rb_insert_unique`,
-`rb_insert_after`, `rb_link_after`, `rb_link_before` and `rb_erase`,
-started from `tree_init`, spells a tree that the package's own validator
-accepts.
+`rb_insert_after`, `rb_link_after`, `rb_link_before`, `rb_erase` and
+`tree_set_weight`, started from `tree_init`, spells a tree that the
+package's own validator accepts.
 
 ## What is proved
 
@@ -31,6 +31,15 @@ accepts.
   before, not greater than the key of the element directly after); an
   erase takes an element. 66 exceeds `2 * log2 (n + 1) + 1` for every `n`
   below `2 ^ 32`.
+- `good_set_weight`: `tree_set_weight` on an element, with fuel at least
+  66 and the new total weight below `2 ^ 32`, keeps `Good`.
+  `good_set_weight_unlinked`: on a hook in range that is not the header
+  and is unlinked (its parent link is itself; `elem_parent_ne`: so it is
+  not an element), for any weight and fuel, it sets the hook's weight and
+  count, changes nothing else, and keeps `Good`.
+  `set_weight_header_rejected`: on the header itself it is not admissible;
+  after `tree_init` it sets the header's count and `rb_validate` returns
+  false (evaluated in the kernel).
 - `Reach h ns`: `ns` is the hook array after such a sequence.
   `reach_good`, and from it `reach_valid` (a reached array spells a tree
   that is `Valid` and `RedBlack`, of height at most `2 * log2 (n + 1)`
@@ -47,8 +56,9 @@ accepts.
 
 Histories whose total weight reaches `2 ^ 32`: the count equations modulo
 `2 ^ 32` that `tree_validate` checks are proved to be kept only through
-the count invariant without overflow. `tree_set_weight`, the `rb_try_*`
-forms and the bulk operations are not steps of `Reach`.
+the count invariant without overflow. `tree_set_weight` on a hook linked
+under another header of the same hook array, the `rb_try_*` forms and the
+bulk operations are not steps of `Reach`.
 -/
 
 namespace Oak.Stdlib.Intrusive.TreeHistory
@@ -357,17 +367,126 @@ theorem good_link_before {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good n
     exact ⟨ns', t', e, good_of_fixed hg hfx (fixed_sorted ht hg.valid.sorted hfx hih hpre hpost)
       hrb' hw, hfx.new⟩
 
+/-! ## `tree_set_weight` -/
+
+/-- An element's parent link is not the element itself: the test by which
+the package tells a linked hook from an unlinked one. -/
+theorem elem_parent_ne {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
+    {i : UInt32} (hi : i ∈ t.inorder) : (rd ns i).parent ≠ i := by
+  obtain ⟨pre, rest, he⟩ := List.append_of_mem hi
+  obtain ⟨c, l, r, e, hpre, hrest, hs, hp⟩ := ht.at he
+  have hn2 := ht.nodup
+  rw [e, inorder_plug] at hn2
+  simp only [T.inorder] at hn2
+  have hih : i ≠ h := (shape_mem ht.shape i hi).1
+  have hic : i ∉ before c ++ after c := by grind
+  rcases path_parent hp with ⟨_, e2, _⟩ | ⟨_, _, _, e2⟩
+  · rw [e2]; exact hih.symm
+  · exact mem_ne e2 hic
+
+/-- **`tree_set_weight` on an element keeps `Good`** when the new total
+weight is below `2 ^ 32`. -/
+theorem good_set_weight {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    {i : UInt32} (hi : i ∈ t.inorder) (w : UInt32)
+    (hb : wsum ns t - (rd ns i).weight.toNat + w.toNat < 4294967296) (fuel : Nat)
+    (hf : 66 ≤ fuel) :
+    ∃ ns', tree_set_weight ns h i w fuel = some ((), ns') ∧ Good ns' h t ∧
+      (rd ns' i).weight = w ∧ (∀ j, j ≠ i → (rd ns' j).weight = (rd ns j).weight) := by
+  have ht := hg.valid.tree
+  have hfl := fuel_ok ht hf
+  obtain ⟨pre, rest, he⟩ := List.append_of_mem hi
+  obtain ⟨ns', e, ht', hc', hrb', _, hwi, hwo, hall, hout, _⟩ :=
+    tree_set_weight_balanced ht hg.counted hg.rb he w hb fuel (by omega)
+  have hh : rd ns' h = rd ns h := hout h (fun hm => (shape_mem ht.shape h hm).1 rfl)
+  refine ⟨ns', e, ⟨valid_of ht' ?_ ?_ hc' ?_ ?_ ?_, hrb', hc'⟩, hwi, hwo⟩
+  · exact pairwise_key_congr (fun j _ => (hall j).2.1) hg.valid.sorted
+  · unfold FirstCached
+    rw [hh]
+    exact hg.valid.first
+  · rw [hh]; exact hg.valid.size
+  · rw [hh]; exact hg.valid.black
+  · rw [hh]; exact hg.valid.count
+
+/-- **`tree_set_weight` on an unlinked hook keeps `Good`**: the hook gets
+the weight, its count becomes the weight, and nothing else changes. No
+bound on the weight is needed: the hook is not an element. -/
+theorem good_set_weight_unlinked {ns : Array TreeNode} {h : UInt32} {t : T} (hg : Good ns h t)
+    {i : UInt32} (hi : i.toNat < ns.size) (hih : i ≠ h) (hpar : (rd ns i).parent = i)
+    (w : UInt32) (fuel : Nat) :
+    ∃ ns', tree_set_weight ns h i w fuel = some ((), ns') ∧ Good ns' h t ∧
+      rd ns' i = { rd ns i with weight := w, count := w } ∧
+      (∀ j, j ≠ i → rd ns' j = rd ns j) := by
+  have ht := hg.valid.tree
+  have hit : i ∉ t.inorder := fun hm => elem_parent_ne ht hm hpar
+  obtain ⟨n1, en1⟩ : ∃ n1, n1 = upd ns i (fun n => { n with weight := w }) := ⟨_, rfl⟩
+  have hsz1 : n1.size = ns.size := by rw [en1]; exact size_upd _ _ _
+  have hn1 : ∀ k, rd n1 k = if k = i then { rd ns i with weight := w } else rd ns k := by
+    intro k; rw [en1, rd_upd _ _ _ _ hi]
+  obtain ⟨ns', en2⟩ : ∃ n2, n2 = upd n1 i (fun n => { n with count := w }) := ⟨_, rfl⟩
+  have hsz : ns'.size = ns.size := by rw [en2, size_upd]; exact hsz1
+  have hrd : ∀ k, rd ns' k =
+      if k = i then { rd ns i with weight := w, count := w } else rd ns k := by
+    intro k
+    rw [en2, rd_upd _ _ _ _ (by rw [hsz1]; exact hi), hn1, hn1]
+    by_cases hk : k = i <;> simp [hk]
+  have e : tree_set_weight ns h i w fuel = some ((), ns') := by
+    have hp1 : (rd n1 i).parent = i := by rw [hn1, if_pos rfl]; exact hpar
+    rw [en2]
+    rw [en1] at hp1 ⊢
+    unfold tree_set_weight
+    simp only [getD_rd]
+    simp only [upd] at hp1 ⊢
+    simp only [hp1, beq_self_eq_true, ↓reduceIte]
+    rfl
+  have hoff : ∀ j, j ≠ i → rd ns' j = rd ns j := fun j hj => by rw [hrd, if_neg hj]
+  have hin : ∀ j ∈ t.inorder, rd ns' j = rd ns j := fun j hj => hoff j (mem_ne hj hit)
+  have hh : rd ns' h = rd ns h := hoff h hih.symm
+  have hl : ∀ j, SameLinks ns ns' j := by
+    intro j
+    rw [SameLinks, hrd]
+    by_cases hji : j = i
+    · rw [hji]; simp
+    · simp [hji]
+  have hm : ∀ j, (rd ns' j).meta_ = (rd ns j).meta_ := by
+    intro j
+    rw [hrd]
+    by_cases hji : j = i
+    · rw [hji]; simp
+    · simp [hji]
+  have hk : ∀ j, (rd ns' j).key = (rd ns j).key := by
+    intro j
+    rw [hrd]
+    by_cases hji : j = i
+    · rw [hji]; simp
+    · simp [hji]
+  have hc' : TreeRefinement.Counted ns' t :=
+    counted_congr_on (fun j hj => by rw [hin j hj]) (fun j hj => by rw [hin j hj]) hg.counted
+  refine ⟨ns', e, ⟨valid_of (ht.links hsz hl) ?_ ?_ hc' ?_ ?_ ?_, ?_, hc'⟩, ?_, hoff⟩
+  · exact pairwise_key_congr (fun j _ => hk j) hg.valid.sorted
+  · unfold FirstCached
+    rw [hh]
+    exact hg.valid.first
+  · rw [hh]; exact hg.valid.size
+  · rw [hh]; exact hg.valid.black
+  · rw [hh]; exact hg.valid.count
+  · exact ⟨by rw [hm]; exact hg.rb.header, (black_congr (fun j _ => hm j)).mpr hg.rb.root,
+      colored_congr (fun j _ => hm j) hg.rb.colored⟩
+  · rw [hrd, if_pos rfl]
+
 /-! ## Histories -/
 
 /-- The hook arrays reached from `tree_init` by the extracted
 `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`,
-`rb_link_before` and `rb_erase`, each run to completion with fuel at least
-66 on an admissible argument: an insert takes a hook in range that is not
+`rb_link_before`, `rb_erase` and `tree_set_weight`, each run to completion
+(with fuel at least 66 where a descent or a climb needs it) on an
+admissible argument: an insert takes a hook in range that is not
 the header and not an element, whose weight keeps the total weight below
 `2 ^ 32`; `rb_insert_after` takes a finger that is `NIL` or an element;
 `rb_link_after` and `rb_link_before` take a position that is `NIL` or an
 element and a hook whose key agrees with that position (`KeyFits`: they
-compare no keys); an erase takes an element. -/
+compare no keys); an erase takes an element; `tree_set_weight` takes an
+element and a weight that keeps the total below `2 ^ 32`, or an unlinked
+hook in range that is not the header and any weight. -/
 inductive Reach (h : UInt32) : Array TreeNode → Prop
   | init {ns ns' : Array TreeNode} {fuel : Nat} : ns.size < 4294967296 → h.toNat < ns.size →
       tree_init ns h fuel = some ((), ns') → Reach h ns'
@@ -402,6 +521,13 @@ inductive Reach (h : UInt32) : Array TreeNode → Prop
   | erase {ns ns' : Array TreeNode} {z : UInt32} {fuel : Nat} : Reach h ns →
       (∀ t, Tree ns h t → z ∈ t.inorder) →
       66 ≤ fuel → rb_erase ns h z fuel = some ((), ns') → Reach h ns'
+  | setWeight {ns ns' : Array TreeNode} {i w : UInt32} {fuel : Nat} : Reach h ns →
+      (∀ t, Tree ns h t →
+        i ∈ t.inorder ∧ wsum ns t - (rd ns i).weight.toNat + w.toNat < 4294967296) →
+      66 ≤ fuel → tree_set_weight ns h i w fuel = some ((), ns') → Reach h ns'
+  | setWeightUnlinked {ns ns' : Array TreeNode} {i w : UInt32} {fuel : Nat} : Reach h ns →
+      i.toNat < ns.size → i ≠ h → (rd ns i).parent = i →
+      tree_set_weight ns h i w fuel = some ((), ns') → Reach h ns'
 
 /-- **Every reached hook array spells a `Good` tree.** -/
 theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t, Good ns h t := by
@@ -452,6 +578,19 @@ theorem reach_good {h : UInt32} {ns : Array TreeNode} (hr : Reach h ns) : ∃ t,
     have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
     rw [e3]
     exact ⟨t2, hg2⟩
+  | setWeight _ hadm hf e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, e2, hg2, _⟩ :=
+      good_set_weight hg (hadm t hg.valid.tree).1 _ (hadm t hg.valid.tree).2 _ hf
+    have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
+    rw [e3]
+    exact ⟨t, hg2⟩
+  | setWeightUnlinked _ hi hih hpar e ih =>
+    obtain ⟨t, hg⟩ := ih
+    obtain ⟨ns2, e2, hg2, _⟩ := good_set_weight_unlinked hg hi hih hpar _ _
+    have e3 := (Prod.mk.inj (Option.some.inj (e.symm.trans e2))).2
+    rw [e3]
+    exact ⟨t, hg2⟩
 
 /-- **Histories stay valid and balanced.** The hook array after any
 sequence of the extracted inserts and erases from `tree_init` spells a
@@ -504,5 +643,15 @@ theorem link_before_unfit_rejected :
 /-- `rb_insert_after` with the same finger and hook: accepted. -/
 theorem insert_after_unfit_accepted :
     unfitRun (fun a => rb_insert_after a 0 1 2 8) = some true := by decide
+
+/-- `tree_set_weight` on the header after `tree_init` sets the header's
+count, which the validator requires to be zero: rejected. The header is
+not a hook whose weight may be set. -/
+theorem set_weight_header_rejected :
+    (do
+      let (_, a) ← tree_init unfitNodes 0 8
+      let (_, a) ← tree_set_weight a 0 0 1 8
+      let (b, _) ← rb_validate a 0 20
+      pure b) = some false := by decide
 
 end Oak.Stdlib.Intrusive.TreeHistory

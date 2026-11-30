@@ -1373,9 +1373,17 @@ most; the kernel-decided facts use no axioms.
   key condition is needed and the package does not check it:
   `link_after_unfit_rejected` and `link_before_unfit_rejected` evaluate
   in the kernel a positional link of a hook with key 3 after an element
-  with key 5, and `rb_validate` returns false on the result. Not steps of
-  `Reach`: `tree_set_weight`, the `rb_try_*` forms, the bulk operations,
-  and any step that takes the total weight to `2 ^ 32` or more.
+  with key 5, and `rb_validate` returns false on the result.
+  `tree_set_weight` is a step in two forms: `good_set_weight` (an element
+  and a weight that keeps the total below `2 ^ 32`) and
+  `good_set_weight_unlinked` (a hook in range that is not the header and
+  whose parent link is itself, any weight: only that hook's weight and
+  count change; `elem_parent_ne` shows such a hook is not an element).
+  `set_weight_header_rejected`: on the header after `tree_init` it sets
+  the header's count and `rb_validate` returns false. Not steps of
+  `Reach`: the `rb_try_*` forms, the bulk operations, `tree_set_weight`
+  on a hook linked under another header, and any step that takes the
+  total weight to `2 ^ 32` or more.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

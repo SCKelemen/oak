@@ -1646,20 +1646,25 @@ kept, given fuel above `2 * log2 (n + 1)` for `n` elements.
 
 `IntrusiveTreeHistory.lean` closes the loop: the hook array after any
 sequence of `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`,
-`rb_link_after`, `rb_link_before` and `rb_erase` from `tree_init` (each
-with fuel at least 66; inserts of hooks that are in range, not the header
+`rb_link_after`, `rb_link_before`, `rb_erase` and `tree_set_weight` from
+`tree_init` (each with fuel at least 66; inserts of hooks that are in range, not the header
 and not already elements, with the total weight staying below 2^32; a
 finger or position that is `NIL` or an element; for `rb_link_after` and
 `rb_link_before`, which compare no keys, a hook whose key is not less
 than the key of the element directly before the position and not greater
-than the key of the element directly after; erases of elements) spells a
+than the key of the element directly after; erases of elements;
+`tree_set_weight` on an element with the total weight staying below 2^32,
+or on an unlinked hook that is not the header) spells a
 tree that `rb_validate` accepts, of height at most `2 * log2 (n + 1)`.
 The key condition of the positional links is the caller's: linking a hook
 with key 3 directly after an element with key 5 gives an array that
-`rb_validate` rejects (`link_after_unfit_rejected`).
+`rb_validate` rejects (`link_after_unfit_rejected`). The header is not a
+hook whose weight may be set: `tree_set_weight` on it after `tree_init`
+sets the header's count and `rb_validate` rejects the array
+(`set_weight_header_rejected`).
 
-Not proved for every tree: `rb_try_erase`, the bulk operations, histories
-that also use `tree_set_weight`, and that the
+Not proved for every tree: `rb_try_erase`, the bulk operations, and that
+the
 count equations modulo 2^32 survive insert and erase when the total
 weight does not fit in 32 bits.
 
