@@ -502,9 +502,9 @@ static inline oak_view_u8 oak_str_bytes(string value) {
 #endif
 #define OAK_EXTERN_LABEL__(x) #x
 #define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
-#define OAK_EXTERN_LABEL(name) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) name
-extern long oak_extern_write( int fd, void * data, size_t count ) __asm__(OAK_EXTERN_LABEL("write"));
-extern int oak_extern_puts( const char * s ) __asm__(OAK_EXTERN_LABEL("puts"));
+#define OAK_EXTERN_LABEL(symbol) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) OAK_EXTERN_LABEL_(symbol)
+extern long oak_extern_write( int fd, void * data, size_t count ) __asm__(OAK_EXTERN_LABEL(write));
+extern int oak_extern_puts( const char * s ) __asm__(OAK_EXTERN_LABEL(puts));
 OAK_PRIVATE void oak_emit( oak_view_u8 bytes );
 i32 oak_main( void );
 

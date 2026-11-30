@@ -73,17 +73,17 @@ func TestE2EExternsBesideLibraryDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL("strlen"));`,
-		`extern int oak_extern_c_abs( int a ) __asm__(OAK_EXTERN_LABEL("abs"));`,
+		`extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL(strlen));`,
+		`extern int oak_extern_c_abs( int a ) __asm__(OAK_EXTERN_LABEL(abs));`,
 		// Two bindings of one symbol are two declarations: each has its
 		// binding's name, so their types never meet.
-		`extern int oak_extern_c_puts( const char * s ) __asm__(OAK_EXTERN_LABEL("puts"));`,
-		`extern int oak_extern_c_puts_raw( void * s ) __asm__(OAK_EXTERN_LABEL("puts"));`,
+		`extern int oak_extern_c_puts( const char * s ) __asm__(OAK_EXTERN_LABEL(puts));`,
+		`extern int oak_extern_c_puts_raw( void * s ) __asm__(OAK_EXTERN_LABEL(puts));`,
 		"oak_extern_c_strlen( ",
 		"oak_apply( oak_extern_c_abs, ",
 		// printf is bound by its one fixed parameter: declared variadic,
 		// called through a wrapper of the binding's own type.
-		`extern int oak_extern__c_printf( const char * fmt, ... ) __asm__(OAK_EXTERN_LABEL("printf"));`,
+		`extern int oak_extern__c_printf( const char * fmt, ... ) __asm__(OAK_EXTERN_LABEL(printf));`,
 		"static inline int oak_extern_c_printf( const char * fmt ) { return oak_extern__c_printf( fmt ); }",
 	} {
 		if !strings.Contains(emitted, want) {
@@ -224,11 +224,11 @@ main: (): i32 {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`extern int oak_extern__c_open( const char * path, int flags, ... ) __asm__(OAK_EXTERN_LABEL("open"));`,
+		`extern int oak_extern__c_open( const char * path, int flags, ... ) __asm__(OAK_EXTERN_LABEL(open));`,
 		"static inline int oak_extern_c_open( const char * path, int flags ) { return oak_extern__c_open( path, flags ); }",
-		`extern int oak_extern__c_fcntl( int fd, int cmd, ... ) __asm__(OAK_EXTERN_LABEL("fcntl"));`,
+		`extern int oak_extern__c_fcntl( int fd, int cmd, ... ) __asm__(OAK_EXTERN_LABEL(fcntl));`,
 		// creat is not variadic: one declaration, no wrapper.
-		`extern int oak_extern_c_creat( const char * path, int mode ) __asm__(OAK_EXTERN_LABEL("creat"));`,
+		`extern int oak_extern_c_creat( const char * path, int mode ) __asm__(OAK_EXTERN_LABEL(creat));`,
 	} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("emitted C lacks %q:\n%s", want, emitted)
@@ -364,9 +364,10 @@ main: (): i32 {
 }
 
 // An asm unit's blocks spell their symbols with OAK_ASM_SYMBOL, which
-// stringifies a bare token; an extern declaration's label is a string. The
-// two macros have their own names, so a unit with both is one consistent
-// translation unit whatever order its parts are emitted in.
+// stringifies its token as written; an extern declaration's label
+// stringifies its token after macro replacement. The two macros have their
+// own names, so a unit with both is one consistent translation unit
+// whatever order its parts are emitted in.
 func TestE2EExternsBesideAnAsmUnit(t *testing.T) {
 	requireArm64Host(t)
 	comp := New().WithSource("asm_extern.oak", `
@@ -390,7 +391,7 @@ add_asm: (left, right: u32) -> u32 = {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"OAK_ASM_SYMBOL(oak_add_asm)", `__asm__(OAK_EXTERN_LABEL("abs"))`, "#define OAK_EXTERN_LABEL(name)", "#define OAK_ASM_SYMBOL(name)"} {
+	for _, want := range []string{"OAK_ASM_SYMBOL(oak_add_asm)", `__asm__(OAK_EXTERN_LABEL(abs))`, "#define OAK_EXTERN_LABEL(symbol)", "#define OAK_ASM_SYMBOL(name)"} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("emitted C lacks %q:\n%s", want, emitted)
 		}
@@ -421,5 +422,87 @@ main: (): i32 = magnitude(i32(-38))
 `
 	if code, abnormal := buildAndRun(t, "local_symbol", src); abnormal || code != 42 {
 		t.Fatalf("exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// A function of the program bound under its own C name is reached through
+// its symbol, so it keeps one whether or not it is `pub`
+// (docs/spec/90-backend.md section 9a). A private function is otherwise
+// internal to the unit, and a short one is a forced-inline helper with no
+// code of its own: the label then named a symbol nothing defined, and the
+// program did not link.
+func TestE2EExternBindsAFunctionOfTheProgram(t *testing.T) {
+	for _, tc := range []struct{ name, declaration string }{
+		{"a private leaf", "twice: (x: i32): i32 = x + x"},
+		{"a pub function", "pub twice: (x: i32): i32 = x + x"},
+		{"a private function with a loop", `twice: (x: i32): i32 {
+  n: i32 = 0
+  i: i32 = 0
+  while i < 2 {
+    n = n + x
+    i = i + 1
+  }
+  n
+}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.declaration + `
+again: (x: c.Int32): c.Int32 = c.extern("oak_twice")
+other: (x: i32): i32 = x + 1
+main: (): i32 { twice(1) + i32(again(c.Int32(i32(20)))) + other(-1) }
+`
+			emitted, err := New().WithSource("own.oak", src).EmitC().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The bound function is a symbol of the unit; the one beside
+			// it, which nothing names by symbol, is not.
+			if !regexp.MustCompile(`(?m)^i32 oak_twice\( i32 x \);`).MatchString(emitted) {
+				t.Errorf("oak_twice is not declared with external linkage:\n%s", emitted)
+			}
+			if !regexp.MustCompile(`(?m)^OAK_(PRIVATE|INLINE) i32 oak_other\( i32 x \);`).MatchString(emitted) {
+				t.Errorf("oak_other is not internal:\n%s", emitted)
+			}
+			if !strings.Contains(emitted, `extern int32_t oak_extern_again( int32_t x ) __asm__(OAK_EXTERN_LABEL(oak_twice));`) {
+				t.Errorf("the binding is not declared by label:\n%s", emitted)
+			}
+			for _, flags := range [][]string{nil, {"-O2"}} {
+				if _, code, abnormal := buildAndRunOutput(t, "own", src, flags...); abnormal || code != 42 {
+					t.Fatalf("cc %v: exit = (%d, abnormal=%v), want 42", flags, code, abnormal)
+				}
+			}
+		})
+	}
+}
+
+// The label is the symbol after macro replacement, so a C host that defines
+// the symbol as a macro when it compiles the unit gives the binding its own
+// function, as it could when the binding was declared under the symbol
+// (tools/solver-wasi/build.sh compiles the solver with
+// -Dread=oak_solver_read). The program binds a symbol nothing defines, and
+// links only because the build names `abs` in its place. A function-like
+// macro of the name does not apply, as a header's `putchar(c)` would not:
+// the build defines `llabs(x)` as a call of nothing, and the binding of
+// `llabs` is still the library's function.
+func TestE2EExternSymbolRedirectedByAMacro(t *testing.T) {
+	const src = `
+magnitude: (x: c.Int): c.Int = c.extern("oak_probe_magnitude")
+distance: (x: c.Int64): c.Int64 = c.extern("llabs")
+
+main: (): i32 {
+  far: c.Int64 = distance(c.Int64(i64(-33)))
+  i32(magnitude(c.Int(i32(-9)))) + i32_trunc_i64(i64(far))
+}
+`
+	emitted, err := New().WithSource("redirected.oak", src).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emitted, "__asm__(OAK_EXTERN_LABEL(oak_probe_magnitude));") {
+		t.Fatalf("the symbol is not a token of the label:\n%s", emitted)
+	}
+	_, code, abnormal := buildAndRunOutput(t, "redirected", src, "-Doak_probe_magnitude=abs", "-Dllabs(x)=oak_probe_no_such_function(x)")
+	if abnormal || code != 42 {
+		t.Fatalf("exit = (%d, abnormal=%v), want 42: abs for the redirected symbol, llabs for its own", code, abnormal)
 	}
 }

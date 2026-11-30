@@ -58,9 +58,9 @@ main: (): i32 {
 		"static const int oak_const_CLOCK_MONOTONIC = CLOCK_MONOTONIC;",
 		"static const int oak_const_CLOCK_REALTIME = CLOCK_REALTIME;",
 		"read_clock( oak_const_CLOCK_MONOTONIC )",
-		`oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL("clock_gettime"))`,
+		`oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL(clock_gettime))`,
 		"oak_extern_clock_gettime( id, ",
-		`__asm__(OAK_EXTERN_LABEL("strlen"))`,
+		`__asm__(OAK_EXTERN_LABEL(strlen))`,
 	} {
 		if !strings.Contains(generated, want) {
 			t.Fatalf("generated C lacks %q:\n%s", want, generated)
@@ -86,7 +86,7 @@ main: (): i32 { u64(strlen(c.String("abc"))) == u64(3) ? 42 | 0 }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(generated, `extern uint64_t oak_extern_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL("strlen"));`) {
+	if !strings.Contains(generated, `extern uint64_t oak_extern_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL(strlen));`) {
 		t.Fatalf("labeled extern declaration missing:\n%s", generated)
 	}
 	if strings.Contains(generated, "extern uint64_t strlen(") {

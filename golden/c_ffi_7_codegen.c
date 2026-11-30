@@ -494,8 +494,8 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
 #endif
 #define OAK_EXTERN_LABEL__(x) #x
 #define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
-#define OAK_EXTERN_LABEL(name) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) name
-extern int oak_extern_putchar( int ch ) __asm__(OAK_EXTERN_LABEL("putchar"));
+#define OAK_EXTERN_LABEL(symbol) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) OAK_EXTERN_LABEL_(symbol)
+extern int oak_extern_putchar( int ch ) __asm__(OAK_EXTERN_LABEL(putchar));
 i32 oak_main( void );
 
 // @source: unknown.oak:3:0-7:1

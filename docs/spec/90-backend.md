@@ -1051,6 +1051,11 @@ into one program.
 - the entry function (§3a), because the start code of a freestanding image
   calls `oak_main` by name, past the C `main` that wraps it; and that C
   `main`;
+- a function of the program that an extern binding names by its C name
+  (`again: (x: c.Int32): c.Int32 = c.extern("oak_twice")` beside a
+  `twice`): the binding's declaration reaches it through the symbol, by an
+  assembler label, and not through the C identifier (`92-ffi.md` §2.3), so
+  the function keeps the symbol whether or not it is `pub`;
 - the weak hooks of the host boundary (§2a) and of the measured constants
   (`60-effects-allocation.md` §10b): `oak_host_write`, `oak_host_read`,
   `oak_host_entropy`, `oak_host_pages_map`, `oak_host_pages_unmap`,

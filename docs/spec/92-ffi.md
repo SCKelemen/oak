@@ -123,7 +123,8 @@ Rules (diagnostics `OAK-F01xx`):
   shims (`oak_host_…`, `oak_test_host_…`, `oak_time_native_…`) are the
   exception: they exist to be bound. The C stage reports these; a function
   of the program may be bound under its own C name, where the label names
-  the definition's symbol.
+  the definition's symbol, which the function then keeps (`90-backend.md`
+  §9a).
 - **F0103** — `c.extern` is only a definition; it cannot appear as an
   expression anywhere else.
 - Extern bindings take no variadic parameter, no generic parameters, and no
@@ -192,11 +193,12 @@ it is an identifier of Oak's, `oak_extern_` and the binding's name, bound to
 the symbol by an assembler label, and every call names that identifier:
 
 ```c
-extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL("strlen"));
+extern uint64_t oak_extern_c_strlen( const char * s ) __asm__(OAK_EXTERN_LABEL(strlen));
 ```
 
-`OAK_EXTERN_LABEL` prepends the target's `__USER_LABEL_PREFIX__` (`_` on
-Darwin, nothing on Linux and Wasm). The reason is what else is in the unit.
+`OAK_EXTERN_LABEL` spells the symbol as a string, after the target's
+`__USER_LABEL_PREFIX__` (`_` on Darwin, nothing on Linux and Wasm). The
+reason is what else is in the unit.
 The generated C includes the C library's headers for its own runtime
 (`<stdio.h>`, `<stdlib.h>`, `<string.h>` in every hosted unit, `<math.h>`
 where the program uses floats) and a target constant's header where the
@@ -212,16 +214,24 @@ call to the one symbol. What follows from that:
   it. A mismatch between the binding and the true symbol is a
   foreign-contract violation, exactly like a wrong prototype in C, and no
   C compiler reports it.
-- **The call reaches the symbol.** A macro or an inline function a header
-  provides under the same name is never used, so `putchar` is the
-  library's function and not a header's macro for it. A function that
-  exists only as a macro (`isnan`, `major`) has no symbol and cannot be
-  bound. A header's renaming of a function to another symbol is not
-  applied either: on darwin/amd64 `<sys/stat.h>` declares `stat` as the
-  symbol `stat$INODE64`, and a binding of `stat` is the older function of
-  that name. And the C compiler may not recognize a library function it
-  knows by name: on Darwin a call of `strlen` or `sqrt` is made where C's
-  own would have been folded or expanded in place.
+- **The call reaches the symbol.** An inline function or a function-like
+  macro a header provides under the same name is never used, so `putchar`
+  is the library's function and not a header's macro for it. A function
+  that exists only as such a macro (`isnan`, `major`) has no symbol and
+  cannot be bound. A header's renaming of a function to another symbol by
+  a label of its own is not applied either: on darwin/amd64 `<sys/stat.h>`
+  declares `stat` as the symbol `stat$INODE64`, and a binding of `stat` is
+  the older function of that name. And the C compiler may not recognize a
+  library function it knows by name: on Darwin a call of `strlen` or
+  `sqrt` is made where C's own would have been folded or expanded in
+  place.
+- **An object-like macro of the symbol's name still applies**, as it does
+  to any identifier of the unit: the label is the symbol after macro
+  replacement. None of the C libraries Oak targets defines one for a
+  function in the headers the generated C includes. A build can:
+  `-Dread=oak_solver_read` on the C compiler's command line binds every
+  `read` of the program to the host's own function, which is how the WASI
+  solver is given its `read` (`tools/solver-wasi/build.sh`).
 - **Two bindings of one symbol are two declarations**, each under its own
   binding's name, so `puts` taking `c.String` and `puts` taking `c.Ptr`
   stand in one program.
@@ -1291,7 +1301,7 @@ bound to the symbol by an assembler label** (§2.3), in a program with
 target constants as in any other:
 
 ```c
-extern int oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL("clock_gettime"));
+extern int oak_extern_clock_gettime( int id, void * ts ) __asm__(OAK_EXTERN_LABEL(clock_gettime));
 ```
 
 Every call names `oak_extern_clock_gettime`. The prototype Oak asserts is

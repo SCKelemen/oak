@@ -740,10 +740,17 @@ var hostBoundaryShims = map[string]bool{
 // externLabelPrelude precedes the first extern declaration of a unit. The
 // macro spells a foreign symbol as the assembler knows it: the target's
 // user-label prefix ("_" on Mach-O, nothing on ELF and Wasm), then the
-// name. Its own name, beside the asm units' OAK_ASM_SYMBOL (which
-// stringifies a bare token) and the labels of addressed globals and of the
-// host boundary. A C compiler without assembler labels has no way to keep
-// the two declarations apart and stops here.
+// name. The symbol is written as a token and stringified after macro
+// replacement, so an object-like macro of its name applies to it as it did
+// when the binding was declared under the symbol: a C host that compiles
+// the unit with -Dread=oak_solver_read gives every binding of `read` its
+// own function (tools/solver-wasi/build.sh). A function-like macro of the
+// name, a header's `putchar(c)`, does not apply: the token is not followed
+// by a parenthesis. The macro has its own name, beside the asm units'
+// OAK_ASM_SYMBOL (which stringifies its token as written) and the labels
+// of addressed globals and of the host boundary. A C compiler without
+// assembler labels has no way to keep the two declarations apart and stops
+// here.
 const externLabelPrelude = `/* extern bindings (docs/spec/92-ffi.md section 2.3): each is declared under
    Oak's own identifier and bound to its foreign symbol by an assembler
    label, so what a header declares under the symbol's name stands beside it */
@@ -752,7 +759,7 @@ const externLabelPrelude = `/* extern bindings (docs/spec/92-ffi.md section 2.3)
 #endif
 #define OAK_EXTERN_LABEL__(x) #x
 #define OAK_EXTERN_LABEL_(x) OAK_EXTERN_LABEL__(x)
-#define OAK_EXTERN_LABEL(name) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) name
+#define OAK_EXTERN_LABEL(symbol) OAK_EXTERN_LABEL_(__USER_LABEL_PREFIX__) OAK_EXTERN_LABEL_(symbol)
 `
 
 // emitExternPrototype emits the foreign declaration an extern binding
@@ -824,11 +831,11 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 	}
 	callee := cg.externCallee(fn)
 	if !variadic {
-		cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_EXTERN_LABEL(\"%s\"));\n", returnType, callee, list, symbol))
+		cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_EXTERN_LABEL(%s));\n", returnType, callee, list, symbol))
 		return
 	}
 	declared := cg.externVariadicDeclaration(fn)
-	cg.write(fmt.Sprintf("extern %s %s( %s, ... ) __asm__(OAK_EXTERN_LABEL(\"%s\"));\n", returnType, declared, list, symbol))
+	cg.write(fmt.Sprintf("extern %s %s( %s, ... ) __asm__(OAK_EXTERN_LABEL(%s));\n", returnType, declared, list, symbol))
 	result := "return "
 	if returnType == "void" {
 		result = ""
