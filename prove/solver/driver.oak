@@ -482,7 +482,8 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
   // The data-dependent loops unrolled to 4, 16, then 64 iterations, until
   // the check proves every loop exited by then (the Go lowering's
   // theoremUnwindings); past the last, a loop stays outside the lowering
-  // (reason 24).
+  // (reason 24), and so does one whose check exceeded the budget, at the
+  // iterations it did (REASON_UNWIND_BUDGET).
   n: u32 = lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(4))
   n = n == NONE - REASON_UNWIND ? { lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(16)) } | { n }
   n = n == NONE - REASON_UNWIND ? { lower_unwound(lw, work_raw, built_raw, sx, budget, order, u32(64)) } | { n }
@@ -545,16 +546,20 @@ lower_unwound: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget:
 // lowered and its diagram built. Proven, the theorem is lowered with
 // every quantifier term standing for its quantifier and every unrolled
 // loop for its loop, in the order asked for. Otherwise a theorem with an
-// unrolled loop comes back as REASON_UNWIND for more iterations, and one
-// whose quantifier body may trap stays outside the lowering as such a
-// body was before (reason 55): a trap at an assignment the enumeration
-// reaches would refute it, one past the deciding assignment never runs,
-// and the ordered enumeration is the Go interpreter's.
+// unrolled loop comes back as REASON_UNWIND for more iterations when the
+// check is refuted, and as REASON_UNWIND_BUDGET when it exceeded the
+// budget, which more iterations only enlarge; one whose quantifier body
+// may trap stays outside the lowering as such a body was before (reason
+// 55): a trap at an assignment the enumeration reaches would refute it,
+// one past the deciding assignment never runs, and the ordered
+// enumeration is the Go interpreter's.
 discharge_obligations: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: u32, order: u32, unwind: u32, looping: Bool): u32 {
   check: u32 = lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, ORDER_INTERLEAVED, LOWER_REACH, unwind)
-  proven: Bool = check < u32(0x80000000) && solve_bounded(lw, built_raw, check, budget) == STATUS_PROVEN
-  proven ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED, unwind) } | {
-    check >= u32(0x80000000) ? { check } | { looping ? { NONE - REASON_UNWIND } | { NONE - u32(55) } }
+  status: u32 = check < u32(0x80000000) ? { solve_bounded(lw, built_raw, check, budget) } | { STATUS_EXCEEDED }
+  status == STATUS_PROVEN ? { lower_mode_in_oak(lw, work_raw, built_raw, sx, budget, order, LOWER_DISCHARGED, unwind) } | {
+    check >= u32(0x80000000) ? { check } | {
+      !looping ? { NONE - u32(55) } | { status == STATUS_REFUTED ? { NONE - REASON_UNWIND } | { NONE - REASON_UNWIND_BUDGET } }
+    }
   }
 }
 
@@ -709,15 +714,21 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
     } | { }
     i = i + u32(1)
   }
+  status: u32 = eval_terms_bounded(lw, w, b, nterms, WITNESS_QUANT_STEP_BUDGET + u32(2))
   fails: Bool = true
-  eval_terms(lw, w, b, nterms) ? {
+  status >= u32(2) ? {
     fails = (term_value(lw, w, claim) & u64(1)) != u64(1)
     r: u32 = 0
     while r < ntraps {
       fails = fails || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
       r = r + u32(1)
     }
-  } | { }
+  } | {
+    // On quantifier step-budget exhaustion (status == 0), a bit-exact problem
+    // with no uninterpreted KIND_FLOAT terms keeps the BDD's counterexample;
+    // any problem with uninterpreted operations fails closed (unconfirmed).
+    status == u32(0) ? { fails = !problem_has_float(lw, w, b, nterms) } | { }
+  }
   fails
 }
 

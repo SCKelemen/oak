@@ -23,16 +23,18 @@ import (
 // in one lowerNativeBodies pass. All fields are read-only once constructed
 // so parallel function workers read them without synchronization.
 type nativeMaterializationShared struct {
-	programKey string
-	fnStrings  map[string]string
-	laneTail   []byte
-	declTail   []byte
-	globalsPtr uintptr
-	globalsLen int
-	aggPtr     uintptr
-	aggLen     int
-	tablesPtr  uintptr
-	tablesLen  int
+	programKey    string
+	fnStrings     map[string]string
+	directCallees map[string][]string
+	calleeDigests map[string]string
+	laneTail      []byte
+	declTail      []byte
+	globalsPtr    uintptr
+	globalsLen    int
+	aggPtr        uintptr
+	aggLen        int
+	tablesPtr     uintptr
+	tablesLen     int
 }
 
 func mapIdentity[K comparable, V any](m map[K]V) (uintptr, int) {
@@ -60,6 +62,7 @@ func newNativeMaterializationShared(
 		}
 	}
 	programKey := nativeMaterializationProgramKeyWith(functions, fnStrings, records, adts, constants)
+	directCallees, calleeDigests := buildCalleeDigestGraph(functions, fnStrings)
 	var laneTail bytes.Buffer
 	writeNativeLaneEnv(&laneTail, globals, aggregates, tables)
 	var declTail bytes.Buffer
@@ -70,16 +73,18 @@ func newNativeMaterializationShared(
 	aPtr, aLen := mapIdentity(aggregates)
 	tPtr, tLen := mapIdentity(tables)
 	return &nativeMaterializationShared{
-		programKey: programKey,
-		fnStrings:  fnStrings,
-		laneTail:   laneTail.Bytes(),
-		declTail:   declTail.Bytes(),
-		globalsPtr: gPtr,
-		globalsLen: gLen,
-		aggPtr:     aPtr,
-		aggLen:     aLen,
-		tablesPtr:  tPtr,
-		tablesLen:  tLen,
+		programKey:    programKey,
+		fnStrings:     fnStrings,
+		directCallees: directCallees,
+		calleeDigests: calleeDigests,
+		laneTail:      laneTail.Bytes(),
+		declTail:      declTail.Bytes(),
+		globalsPtr:    gPtr,
+		globalsLen:    gLen,
+		aggPtr:        aPtr,
+		aggLen:        aLen,
+		tablesPtr:     tPtr,
+		tablesLen:     tLen,
 	}
 }
 

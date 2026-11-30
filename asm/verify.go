@@ -2240,16 +2240,20 @@ func executeBodyHalf(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 // executeBodyChunk is executeBody delivering, for a record result of two
 // register chunks (9 to 16 bytes: x0 and x1, a0 and a1), the given chunk.
 func executeBodyChunk(fn *Function, sig *ast.FunctionStatement, concrete map[string]uint64, half, chunk int) (*term, *pathExecutor, string, bool) {
+	return executeBodyChunkWithMode(fn, sig, concrete, half, chunk, false)
+}
+
+func executeBodyChunkWithMode(fn *Function, sig *ast.FunctionStatement, concrete map[string]uint64, half, chunk int, abstractAllPure bool) (*term, *pathExecutor, string, bool) {
 	// Every path to its end first: the result is then a select tree on the
 	// branch conditions, which the decision splits well. Past the path
 	// budget the body runs again merging its paths at their joins
 	// (joinPoints), linear in the forks rather than exponential.
-	result, exec, reason, ok := executeBodyChunkJoining(fn, sig, concrete, half, chunk, false)
+	result, exec, reason, ok := executeBodyChunkJoiningWithMode(fn, sig, concrete, half, chunk, false, abstractAllPure)
 	if !ok && (strings.HasPrefix(reason, "more paths than the verifier's budget") || (exec != nil && exec.incompatibleLoopPaths)) {
 		// A fork can make a later loop constant on one arm and symbolic
 		// on the other. Joining the incoming values lets the shared site
 		// run once with its full input. All proof obligations are rebuilt.
-		return executeBodyChunkJoining(fn, sig, concrete, half, chunk, true)
+		return executeBodyChunkJoiningWithMode(fn, sig, concrete, half, chunk, true, abstractAllPure)
 	}
 	if ok && exec != nil && !exec.loopsInLayoutOrder() {
 		if os.Getenv("OAK_VERIFY_TRACE") != "" {
@@ -2260,7 +2264,7 @@ func executeBodyChunk(fn *Function, sig *ast.FunctionStatement, concrete map[str
 		// | {loop}` then a loop): the events are numbered out of the Oak
 		// body's order. Merging at the joins numbers them as the Oak side
 		// does; when that run fails, the first stands.
-		if joined, joinedExec, joinedReason, joinedOK := executeBodyChunkJoining(fn, sig, concrete, half, chunk, true); joinedOK {
+		if joined, joinedExec, joinedReason, joinedOK := executeBodyChunkJoiningWithMode(fn, sig, concrete, half, chunk, true, abstractAllPure); joinedOK {
 			return joined, joinedExec, joinedReason, joinedOK
 		}
 	}
@@ -2268,6 +2272,10 @@ func executeBodyChunk(fn *Function, sig *ast.FunctionStatement, concrete map[str
 }
 
 func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete map[string]uint64, half, chunk int, joins bool) (*term, *pathExecutor, string, bool) {
+	return executeBodyChunkJoiningWithMode(fn, sig, concrete, half, chunk, joins, false)
+}
+
+func executeBodyChunkJoiningWithMode(fn *Function, sig *ast.FunctionStatement, concrete map[string]uint64, half, chunk int, joins, abstractAllPure bool) (*term, *pathExecutor, string, bool) {
 	state := &symbolicState{arch: fn.Arch, regs: map[int]*term{}, notes: &pathNotes{}}
 	params := map[string]RegClass{}
 	var resultArea []compositeLeaf // a record result returned through memory: its leaves
@@ -2584,7 +2592,7 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 			return nil, nil, "alignment directives", false
 		}
 	}
-	exec := &pathExecutor{items: fn.Items, labels: labels, resultClass: resultClass, spans: spans, declared: declared, concrete: concrete != nil, env: concrete, records: composites, arch: fn.Arch, globals: fn.Globals, fn: fn, notes: state.notes, recordSpans: recordSpans}
+	exec := &pathExecutor{items: fn.Items, labels: labels, resultClass: resultClass, spans: spans, declared: declared, concrete: concrete != nil, env: concrete, records: composites, arch: fn.Arch, globals: fn.Globals, fn: fn, notes: state.notes, recordSpans: recordSpans, abstractAllPureCalls: abstractAllPure}
 	exec.resultReg = Register{Class: resultClass, Num: chunk}
 	exec.resultHalf = half
 	exec.floatResult = floatResult
@@ -2687,6 +2695,15 @@ type pathExecutor struct {
 	// appliedCallees records opaque calls in the machine execution, including
 	// calls encountered while expanding another callee's Oak body.
 	appliedCallees map[string]bool
+	// abstractAllPureCalls enables Tier-1 compositional summaries for all pure
+	// finite callees regardless of bit-width, avoiding transitive re-inlining
+	// along deep call chains.
+	abstractAllPureCalls bool
+	// hasNonAbstractTrap records whether any trap in exec.trap came from a
+	// concrete machine trap path or an expanded callee rather than purely from
+	// abstract call:callee:trap applications.
+	hasNonAbstractTrap bool
+	pureMemo           map[pureCallKey]bool
 	// probing: the loop summarizer is running a body once to discover the
 	// frame slots its indexed stores reach (summarizeLoop); a call is then
 	// a clobber of the caller-saved registers, not summarized (its summary
@@ -4350,6 +4367,7 @@ func (x *pathExecutor) runAll(state *symbolicState) (*term, *pathEffects, string
 		}
 		chains[k] = chain
 		if e.result == trapPath {
+			x.hasNonAbstractTrap = true
 			cond := e.cond
 			if cond == nil {
 				cond = constTerm(1, 1)
@@ -5644,6 +5662,10 @@ type oakLowering struct {
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
+	// abstractAllPureCalls enables Tier-1 compositional summaries for all pure
+	// finite callees regardless of bit-width.
+	abstractAllPureCalls bool
+	pureMemo             map[pureCallKey]bool
 	// nans, set for a theorem, gives every application of a floating-point
 	// operation a NaN of its own where its result is one (asm/floats_nan.go;
 	// docs/spec/20-types.md section 11.3.3). The verifier leaves it nil:
@@ -11620,13 +11642,38 @@ func describeEnvSorted(env map[string]uint64) string {
 }
 
 // verifyChunk is Verify for one result chunk (0 for a scalar or a
-// one-chunk record).
-func verifyChunk(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int) (result Verdict) {
-	verdict, exec := verifyChunkJoining(fn, sig, oakBody, chunk, false)
+// one-chunk record). It first tries Tier 1 compositional verification where
+// every pure finite callee is summarized as an uninterpreted application so
+// verification scales O(1) per function along deep call chains; if Tier 1 does
+// not prove or refute (for example when an optimization relies on a small
+// callee's body or a concrete mismatch needs witnessing), it falls back to
+// Tier 2 with the standard call-expansion policy.
+func verifyChunk(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int) Verdict {
+	verdict, exec := verifyChunkSingle(fn, sig, oakBody, chunk, true)
+	if verdict.Kind == VerdictProven || verdict.Kind == VerdictMismatch || exec == nil || len(exec.appliedCallees) == 0 {
+		return verdict
+	}
+	fallback, _ := verifyChunkSingle(fn, sig, oakBody, chunk, false)
+	return fallback
+}
+
+func verifyChunkSingle(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, abstractAllPure bool) (result Verdict, exec *pathExecutor) {
+	verdict, exec := verifyChunkJoiningWithMode(fn, sig, oakBody, chunk, false, abstractAllPure)
 	// Also covers a deferred span-memory decision: no later Proven return
 	// may bypass the independent trap-domain obligation.
 	defer func() {
 		result = verifyTrapDomain(fn, sig, oakBody, exec, result)
+		// In Tier 1, machineTrapsWhereOakYields was deferred until after
+		// verifyTrapDomain: if the proof succeeded, machineTrap => oakTrap is
+		// formally established and no concrete trap counterexample can exist.
+		// If it did not prove and there are no abstracted callees (so Tier 2
+		// will not re-run), check concrete trap witnesses now.
+		if abstractAllPure && result.Kind != VerdictProven && result.Kind != VerdictMismatch &&
+			exec != nil && exec.trap != nil && len(exec.loops) == 0 && len(exec.appliedCallees) == 0 {
+			if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult); found {
+				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}
+			}
+		}
 		// The system effects are decided last, over a body whose values,
 		// memory and trap domain are proven (asm/system_effects.go).
 		result = verifySystemEffects(fn, sig, oakBody, exec, result)
@@ -11648,31 +11695,35 @@ func verifyChunk(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expressio
 		if os.Getenv("OAK_VERIFY_TRACE") != "" {
 			fmt.Fprintf(os.Stderr, "verify %s: the span memories were not proven; running again merging at the joins\n", fn.Name)
 		}
-		if joined, joinedExec := verifyChunkJoining(fn, sig, oakBody, chunk, true); joined.Kind == VerdictProven || joined.Kind == VerdictMismatch {
+		if joined, joinedExec := verifyChunkJoiningWithMode(fn, sig, oakBody, chunk, true, abstractAllPure); joined.Kind == VerdictProven || joined.Kind == VerdictMismatch {
 			exec = joinedExec
-			return joined
+			return joined, exec
 		}
 		if exec != nil && exec.deferredSpans != nil {
 			// The first run left its memory decision (the logs differed
 			// in length) for after the joined run: decided now.
-			return verdictWithCallees(exec.deferredSpans(), exec.summarized)
+			return verdictWithCallees(exec.deferredSpans(), exec.summarized), exec
 		}
 	}
-	return verdict
+	return verdict, exec
 }
 
 // verifyChunkJoining is verifyChunk with the paths run to their ends
 // (joins false: the fold along the fork tree, executeBodyChunk) or merged
 // at their joins (executeBodyChunkJoining).
 func verifyChunkJoining(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, joins bool) (Verdict, *pathExecutor) {
+	return verifyChunkJoiningWithMode(fn, sig, oakBody, chunk, joins, false)
+}
+
+func verifyChunkJoiningWithMode(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, joins, abstractAllPure bool) (Verdict, *pathExecutor) {
 	var asmTerm *term
 	var exec *pathExecutor
 	var reason string
 	var ok bool
 	if joins {
-		asmTerm, exec, reason, ok = executeBodyChunkJoining(fn, sig, nil, 0, chunk, true)
+		asmTerm, exec, reason, ok = executeBodyChunkJoiningWithMode(fn, sig, nil, 0, chunk, true, abstractAllPure)
 	} else {
-		asmTerm, exec, reason, ok = executeBodyChunk(fn, sig, nil, 0, chunk)
+		asmTerm, exec, reason, ok = executeBodyChunkWithMode(fn, sig, nil, 0, chunk, abstractAllPure)
 	}
 	if ok && exec != nil && exec.joins == nil {
 		exec.deferMemory = true
@@ -11696,6 +11747,8 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 	lowering := prepareLowering(fn, sig, nil)
 	lowering.expandCallApplications = expandCalls || len(exec.appliedCallees) == 0
 	lowering.allowedApplications = exec.appliedCallees
+	lowering.abstractAllPureCalls = exec.abstractAllPureCalls
+	lowering.pureMemo = exec.pureMemo
 	lowering.resultChunk = chunk
 	lowering.machineTrap = exec.trap
 	for _, event := range exec.loops {
@@ -11727,7 +11780,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 	// independent symbolic implication. A body with data-dependent loops
 	// runs every witness input in verifyLoops, where the same check applies.
 	trapClaim := func() (Verdict, bool) {
-		if exec.trap == nil || len(exec.loops) > 0 || len(lowering.loops) > 0 {
+		if exec.trap == nil || exec.abstractAllPureCalls || len(exec.loops) > 0 || len(lowering.loops) > 0 {
 			return Verdict{}, false
 		}
 		if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult); found {
@@ -12934,6 +12987,90 @@ func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term 
 	return out
 }
 
+// canonicalIteCond normalizes a conditional's condition to a canonical
+// polarity so that `ite(c, a, b)` and `ite(!c, b, a)` — e.g. machine `b.ls`
+// against Oak `>` (`hi`), or a 1-bit `xor(c, 1)` — spell one term. Every
+// flipped pair in negatedCondition is an exact Boolean complement under
+// conditionFromFlags for all flag kinds ("", "add:", "and:") and widths.
+func canonicalIteCond(cond *term) (*term, bool) {
+	swapped := false
+	for cond != nil && cond.kind == termBinary && cond.op == "xor" && cond.width == 1 {
+		if cond.right != nil && cond.right.kind == termConst && cond.right.value == 1 && cond.left != nil && cond.left.width == 1 {
+			cond = cond.left
+			swapped = !swapped
+			continue
+		}
+		if cond.left != nil && cond.left.kind == termConst && cond.left.value == 1 && cond.right != nil && cond.right.width == 1 {
+			cond = cond.right
+			swapped = !swapped
+			continue
+		}
+		break
+	}
+	if cond != nil && cond.kind == termCmp && cond.left != nil && cond.right != nil {
+		kind, bare := splitFlagsKind(cond.op)
+		canonBare := bare
+		flip := false
+		switch bare {
+		case "cs":
+			canonBare = "hs"
+		case "cc":
+			canonBare = "hs"
+			flip = true
+		case "ne":
+			canonBare = "eq"
+			flip = true
+		case "lo":
+			canonBare = "hs"
+			flip = true
+		case "ls":
+			canonBare = "hi"
+			flip = true
+		case "lt":
+			canonBare = "ge"
+			flip = true
+		case "le":
+			canonBare = "gt"
+			flip = true
+		case "pl":
+			canonBare = "mi"
+			flip = true
+		case "vc":
+			canonBare = "vs"
+			flip = true
+		}
+		if canonBare != bare || cond.width != 1 {
+			op := canonBare
+			if kind != "" {
+				op = kind + ":" + canonBare
+			}
+			cond = &term{kind: termCmp, width: 1, op: op, left: cond.left, right: cond.right}
+			if flip {
+				swapped = !swapped
+			}
+		}
+	}
+	return cond, swapped
+}
+
+// normalizeCmpOp canonicalizes ARM synonym condition codes (`cs` -> `hs`,
+// `cc` -> `lo`) while preserving any flag-source prefix (`add:`, `and:`).
+func normalizeCmpOp(op string) string {
+	kind, bare := splitFlagsKind(op)
+	switch bare {
+	case "cs":
+		bare = "hs"
+	case "cc":
+		bare = "lo"
+	default:
+		return op
+	}
+	if kind != "" {
+		return kind + ":" + bare
+	}
+	return bare
+}
+
 func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, width int, note string) Verdict {
 	asmTerm = canonical(truncate(asmTerm, width))
 	oakTerm = canonical(adaptWidth(oakTerm, width))
@@ -12974,6 +13111,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// it visits a bounded number of nodes — the witnesses are the early
 	// refutation, the decision below is the proof.
 	evaluator := newTermEvaluator(asmTerm, oakTerm, domain)
+	evaluator.quantBudget = witnessQuantifierStepBudget
 	inputs := witnessInputs(names, params)
 	if abstractCalls {
 		// Application values are arbitrary interpretations, not executable
@@ -12994,12 +13132,21 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			continue
 		}
 		evaluator.begin()
-		if domain != nil && evaluator.eval(domain, env)&1 == 0 {
-			continue
+		if domain != nil {
+			dom := evaluator.eval(domain, env)
+			if evaluator.quantAborted {
+				break
+			}
+			if dom&1 == 0 {
+				continue
+			}
 		}
-		checked = true
 		got := evaluator.eval(asmTerm, env)
 		want := evaluator.eval(oakTerm, env)
+		if evaluator.quantAborted {
+			break
+		}
+		checked = true
 		if got != want {
 			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), got, want, asmTerm, oakTerm)}
 		}

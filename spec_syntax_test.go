@@ -8,8 +8,23 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/prove"
 )
+
+// The source parser keeps its continuations in its frame stack. A call
+// cycle that relies on the system compiler's tail calls defeats that bound.
+func TestOakParserTailCycles(t *testing.T) {
+	model, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range model.Diagnostics {
+		if d.Code == string(discipline.CodeTailRecursionObligation) && filepath.Base(d.File) == "tree.oak" {
+			t.Error(d.PlainText())
+		}
+	}
+}
 
 // TestOakSyntaxAgrees compares the syntax table the serializer written in
 // Oak builds for every pending theorem of the corpus with the Go

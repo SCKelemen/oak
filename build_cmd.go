@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -262,6 +264,75 @@ func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error)
 // the target; asmGiven reports whether --asm named it, fromPattern that no
 // argument named the package itself: a pattern reached it.
 func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven, fromPattern bool) (status int) {
+	// Front-end build cache fast path: when building a single executable or
+	// relocatable object on the C link route, verify the recorded source
+	// files, directories, manifests, link inputs, and environment before
+	// touching the compiler front end or C compiler.
+	feEligible := !tgt.CoreWasm() && o.link == "c" && !o.native && !o.verified && !o.verifyFresh && !o.optReport && !o.emitC && !strings.HasSuffix(o.output, ".c") && o.header == "" && o.lean == "" && o.metal == "" && !(o.debug && tgt.OS == target.OSDarwin)
+	var feState frontendLookupState
+	if feEligible {
+		prelimObjectOutput := false
+		if o.output != "" {
+			prelimObjectOutput = strings.HasSuffix(o.output, ".o") && !tgt.Freestanding()
+		} else if abs, absErr := filepath.Abs(dir); absErr == nil {
+			if info, statErr := os.Stat(dir); statErr == nil {
+				if info.IsDir() {
+					if strings.HasSuffix(filepath.Base(abs), ".o") {
+						feEligible = false
+					}
+				} else if !tgt.Freestanding() && !tgt.WASI() {
+					prelimObjectOutput = strings.HasSuffix(strings.TrimSuffix(filepath.Base(abs), ".oak"), ".o")
+				}
+			}
+		}
+		if feEligible {
+			prelimAsmMode := o.asm
+			if prelimObjectOutput {
+				if asmGiven && prelimAsmMode == "native" {
+					fmt.Fprintln(stderr, "oak build: object output (-o name.o) inlines the asm units; --asm native would need a second object")
+					return 2
+				}
+				prelimAsmMode = "c"
+			}
+			spec := frontendBuildSpec{
+				input:        dir,
+				target:       tgt,
+				cpu:          effectiveCPU(o.cpu),
+				optLevel:     cOptLevel,
+				debug:        o.debug,
+				lines:        o.lines || o.debug,
+				sanitize:     o.sanitize,
+				profile:      o.profile,
+				entry:        o.entry,
+				asmMode:      prelimAsmMode,
+				objectOutput: prelimObjectOutput,
+			}
+			hit, state, ok := lookupFrontendBuild(spec)
+			feState = state
+			if ok {
+				output := o.output
+				if output == "" {
+					output = hit.defaultOutput
+				}
+				if output != "" {
+					delivered, err := deliverCachedArtifact(hit.binary, output, hit.drvObject)
+					if err != nil {
+						fmt.Fprintf(stderr, "oak build: %v\n", err)
+						return 1
+					}
+					if delivered {
+						frontendCacheHits.Add(1)
+						fmt.Fprintf(stdout, "Built %s -> %s (cached)\n", dir, output)
+						if hit.stderr != "" {
+							_, _ = io.WriteString(stderr, hit.stderr)
+						}
+						return 0
+					}
+				}
+			}
+		}
+	}
+	frontendCompiles.Add(1)
 	comp, err := pkgargs.Compilation(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
@@ -269,7 +340,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	// A build that succeeds says which tail calls it left as calls
 	// (buildReports; docs/spec/85-discipline.md section 2).
-	notes := newBuildReports(stderr)
+	var diagBuf bytes.Buffer
+	diagStderr := io.MultiWriter(stderr, &diagBuf)
+	notes := newBuildReports(diagStderr)
 	defer func() {
 		if status == 0 {
 			notes.flush()
@@ -498,7 +571,6 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	// build is a cross build; the host is only the default target.
 	// In native mode the C carries prototypes for the units the object
 	// realizes; the inline-__asm__ C emitted above is for --emit-c only.
-	var object []byte
 	if !objectOutput {
 		// An executable: native lowering covers what main reaches.
 		comp = comp.WithEntryReachable()
@@ -508,15 +580,17 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		// (docs/spec/90-backend.md §3a).
 		comp = comp.WithEntryWrapper()
 	}
-	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
+	out, err := emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	inputs, err := comp.LinkInputs()
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
+	var feManifest *buildcache.FrontendManifest
+	if feState.eligible {
+		defaultOut := defaultOutputName(dir, tgt, out.Inputs.RootPackage, out.Inputs.RootModule)
+		if prepared, ok := prepareFrontendManifest(feState, out.Inputs, defaultOut); ok {
+			feManifest = prepared
+		}
 	}
 	drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: o.cpu}, nil, nil)
 	if err != nil {
@@ -526,16 +600,22 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if objectOutput {
 		drv.Object = true
 	}
-	cached, err := compileC(stdout, stderr, tgt, drv, code, object, inputs, output)
+	cached, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, output)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
 	}
 	if cached {
 		fmt.Fprintf(stdout, "Built %s -> %s (cached)\n", dir, output)
-		return 0
+	} else {
+		fmt.Fprintf(stdout, "Built %s -> %s\n", dir, output)
 	}
-	fmt.Fprintf(stdout, "Built %s -> %s\n", dir, output)
+	notes.flush()
+	if feManifest != nil && exeKey != "" {
+		feManifest.ExeKey = exeKey
+		feManifest.Stderr = diagBuf.String()
+		_ = buildcache.StoreFrontend(*feManifest)
+	}
 	return 0
 }
 

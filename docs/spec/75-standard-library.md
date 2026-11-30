@@ -681,6 +681,53 @@ bytes written from that offset. Complete the refill before moving the reader
 or asking for another outcome.
 [Public examples](../../stdlib/README.md#buffered-lines-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
 
+### Buffered bytes and tokens
+
+A `LineReader[N]` also serves delimited tokens and raw bytes. Every form
+reads the same unread bytes in stream order, so line, token and byte forms
+may follow one another on one reader. Each form has the stop rules of the
+line reader. Bytes that arrive with a stop are read first. EOF is sticky.
+Each other stop is returned once with its original status and cause, and the
+next call retries the source. No form allocates.
+
+`next_until(reader, read, delim)` returns a `ReadLine` and
+`poll_until(reader, delim)` a `Poll`, with the meanings they have for lines.
+`.Token(range)` is the bytes before the first `delim`. The token excludes the
+delimiter and consumes it. No other byte is special, so a CR stays in the
+token. At EOF the remaining nonempty bytes are a final token, and `.End`
+follows. When `N` buffered bytes hold no delimiter before EOF is known, the
+result is `.NeedSpace(N)` and nothing is consumed. A search resumes where it
+stopped only for the delimiter it was searching for. A search for any other
+delimiter starts at the first unread byte, so across refills each byte is
+examined a bounded number of times per delimiter.
+
+`peek(reader, read, n)` returns a `Peek` and consumes nothing.
+`.Bytes(range)` identifies exactly `n` bytes in `reader[0].data`. A request
+for zero bytes succeeds without reading the source. A request with `n > N`
+returns `.NeedSpace(N)` without reading the source. When the stream ends
+with fewer than `n` unread bytes the result is `.Short(range)`, which
+identifies all of them and may be empty. A peek may move the unread bytes
+within the storage, which invalidates earlier ranges. `poll_peek(reader, n)`
+returns `.Peek(outcome)` or `.Fill(offset)`, with the fill contract of
+`poll_line`.
+
+`buffered(reader)` is the number of unread bytes held. `take(reader, dst)`
+copies the first `min(len(dst), buffered)` of them to the front of `dst` and
+consumes them. `discard(reader, n)` consumes `min(n, buffered)` bytes. Both
+return that count and neither reads the source.
+
+`read_full(reader, read, dst)` fills `dst` from the buffered bytes and then
+from the source, and returns a `stream.Transfer`. Its count is the prefix of
+`dst` written. The status is `Ready` exactly when the count is `len(dst)`.
+`End` reports a short read at EOF. Any other status is a stop of the source,
+and passing `dst[count:len(dst)]` continues the same request. A stop that
+arrives with the last bytes of a request stays pending for the next
+operation that needs input. While the buffer is empty and at least `N` bytes
+are still wanted, the source reads into `dst` directly. A direct read obeys
+the refill rules: a count beyond the offered bytes commits none and fails
+with cause zero, and a zero-byte ready read becomes a stall.
+[Public examples](../../stdlib/README.md#buffered-bytes-and-tokens-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
+
 ### Buffered output
 
 A zero-initialized `bufio.Writer[N]` with `N >= 1` owns a fixed array and

@@ -330,6 +330,13 @@ sync_send_deltas: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64): Res
 // Err(.ShapeMismatch) when len(slots) is not log.slots; Err(.Full) when
 // `dst` cannot hold the state, or one record; Err(.Invalid) when the state
 // is not a valid dot store with an empty cloud. Nothing is written on error.
+//
+// Not checked here: that the logged dots name actors the receiver knows. A
+// receiver whose vector is shorter than an actor in the message answers
+// Err(.ActorOutOfRange), so the replicas must agree on the replica count.
+// The room for the deltas is counted with the header as long as it gets
+// (`hi` = log.next): Err(.Full) can be returned for a `dst` that would hold
+// the one-record message with up to 8 bytes to spare.
 pub sync_send: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64, entries: []Dotted, vv: []u64): Result[SyncSent, Error] {
   log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
     acked >= log.next ? { .Ok(SyncSent { bytes: u32(0), hi: log.next, full: false }) } | {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SCKelemen/oak/target"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -151,7 +152,9 @@ type Compilation struct {
 	packageDir   string
 	includeTests bool
 	moduleCache  string
-	sessionFiles map[string]string
+	// buildSnapshot belongs to one emission or BuildInputs call.
+	buildSnapshot *buildSourceSnapshot
+	sessionFiles  map[string]string
 	// replaces overlays `replace` directives on the root manifest in memory
 	// (oak mod try, docs/spec/82-package-semver.md section 8).
 	replaces map[string]string
@@ -231,6 +234,46 @@ func (comp Compilation) LinkInputs() ([]LinkInput, error) {
 		return nil, nil
 	}
 	return tree.Modules.Links, nil
+}
+
+// BuildInputs resolves the compilation's native link inputs together with
+// every source file, manifest, package directory, and module-cache entry
+// consulted while loading it.
+func (comp Compilation) BuildInputs() (BuildInputs, error) {
+	comp.buildSnapshot = newBuildSourceSnapshot()
+	return comp.Parse().Map(comp.inputsForTree).Get()
+}
+
+func (comp Compilation) inputsForTree(tree *SyntaxTree) BuildInputs {
+	var out BuildInputs
+	if m := tree.Modules; m != nil {
+		out = BuildInputs{
+			Files:         m.SourceFiles,
+			Dirs:          m.SourceDirs,
+			AbsentFiles:   m.AbsentFiles,
+			NoSourceDirs:  m.NoSourceDirs,
+			CachedModules: m.CachedModules,
+			Links:         m.Links,
+			RootPackage:   m.RootPackage,
+			RootModule:    m.RootModule,
+		}
+	} else {
+		for _, input := range append([]SourceText{comp.source}, comp.options.AsmUnits...) {
+			if input.Path == "" {
+				continue
+			}
+			if abs, err := filepath.Abs(input.Path); err == nil {
+				out.Files = append(out.Files, abs)
+				comp.buildSnapshot.record(abs, input.Text)
+			}
+		}
+		sort.Strings(out.Files)
+	}
+	if !comp.buildSnapshot.changed {
+		out.FileDigests = comp.buildSnapshot.files
+		out.DirFiles = comp.buildSnapshot.dirs
+	}
+	return out
 }
 
 // SyntaxTree is a parsed Oak source file.
@@ -1071,45 +1114,7 @@ func (comp Compilation) Lower() Stage[*LoweredProgram] {
 
 // EmitC runs the current C backend through the same fluent compilation value.
 func (comp Compilation) EmitC() Stage[string] {
-	if _, err := comp.requireBackend(target.BackendC, "EmitC"); err != nil {
-		return Failure[string](err)
-	}
-	comp.options.InlineHelpers = true
-	return comp.Lower().Then(func(lowered *LoweredProgram) (string, error) {
-		ice.Enter(ice.Codegen)
-		for _, stmt := range lowered.Root.Statements {
-			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
-				return "", fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
-			}
-		}
-		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
-			return "", err
-		}
-		if err := checkExportInternalNames(lowered.Root, comp.options.PackageName); err != nil {
-			return "", err
-		}
-		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
-		generator.SetEntryFunction(lowered.Model.Tree.entryName())
-		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
-		generator.SetNativeAsm(comp.options.NativeAsm)
-		generator.SetTailGroups(lowered.Model.TailGroups)
-		generator.SetStrictAdmission(comp.options.Profile == "strict")
-		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
-		generator.SetLineDirectives(comp.options.LineDirectives)
-		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
-		if lowered.Model.Tree.Modules != nil {
-			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
-		}
-		generator.SetSourceText(lowered.Model.Tree.Source.Text)
-		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
-		if err != nil {
-			return "", err
-		}
-		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
-			return "", err
-		}
-		return code, nil
-	})
+	return comp.emitC("EmitC", nil).Map(func(out CBuildOutput) string { return out.C })
 }
 
 // HostObjectFormat is the relocatable object format of the host platform:
@@ -1135,28 +1140,51 @@ type NativeOutput struct {
 // EmitNative emits the C with asm units as prototypes and the companion
 // object holding their machine code, in one pass over the program.
 func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] {
-	if _, err := comp.requireBackend(target.BackendC, "EmitNative"); err != nil {
-		return Failure[NativeOutput](err)
+	return comp.emitC("EmitNative", &format).Map(func(out CBuildOutput) NativeOutput { return out.NativeOutput })
+}
+
+// CBuildOutput carries the code and link inputs from one lowering of a program.
+type CBuildOutput struct {
+	NativeOutput
+	Inputs BuildInputs
+}
+
+// EmitCBuild generates C and records the source inputs used for that emission.
+// WithNativeAsm adds a companion object in the target's object format.
+func (comp Compilation) EmitCBuild() Stage[CBuildOutput] {
+	comp.buildSnapshot = newBuildSourceSnapshot()
+	if comp.options.NativeAsm {
+		format := ObjectFormat(comp.options.Target)
+		return comp.emitC("EmitCBuild", &format)
+	}
+	return comp.emitC("EmitCBuild", nil)
+}
+
+func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[CBuildOutput] {
+	if _, err := comp.requireBackend(target.BackendC, entry); err != nil {
+		return Failure[CBuildOutput](err)
 	}
 	comp.options.InlineHelpers = true
-	comp.options.NativeAsm = true
-	return comp.Lower().Then(func(lowered *LoweredProgram) (NativeOutput, error) {
+	if companion != nil {
+		comp.options.NativeAsm = true
+	}
+	return comp.Lower().Then(func(lowered *LoweredProgram) (CBuildOutput, error) {
 		ice.Enter(ice.Codegen)
 		for _, stmt := range lowered.Root.Statements {
 			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
-				return NativeOutput{}, fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
+				return CBuildOutput{}, fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
 			}
 		}
 		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
-			return NativeOutput{}, err
+			return CBuildOutput{}, err
 		}
 		if err := checkExportInternalNames(lowered.Root, comp.options.PackageName); err != nil {
-			return NativeOutput{}, err
+			return CBuildOutput{}, err
 		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
-		generator.SetNativeAsm(true)
+		generator.SetNativeAsm(comp.options.NativeAsm)
 		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
@@ -1168,26 +1196,31 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
-			return NativeOutput{}, err
+			return CBuildOutput{}, err
 		}
 		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
-			return NativeOutput{}, err
+			return CBuildOutput{}, err
 		}
-		if len(lowered.Model.AsmFunctions) == 0 {
+		out := CBuildOutput{NativeOutput: NativeOutput{C: code}}
+		if comp.buildSnapshot != nil {
+			out.Inputs = comp.inputsForTree(lowered.Model.Tree)
+		}
+		if companion == nil || len(lowered.Model.AsmFunctions) == 0 {
 			// Nothing to assemble for this target: no companion object (an
 			// empty one would still declare a machine).
-			return NativeOutput{C: code}, nil
+			return out, nil
 		}
 		generator.SetNativeGlobals(asm.AddressedGlobals(lowered.Model.AsmFunctions))
 		encoded, err := asm.EncodeFunctions(lowered.Model.AsmFunctions, generator.AsmSymbol)
 		if err != nil {
-			return NativeOutput{}, fmt.Errorf("asm: %w", err)
+			return CBuildOutput{}, fmt.Errorf("asm: %w", err)
 		}
-		object, err := asm.WriteObjectFor(comp.options.Target.AsmArch(), format, encoded, comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName)))
+		object, err := asm.WriteObjectFor(comp.options.Target.AsmArch(), *companion, encoded, comp.objectOptions(nativeData(lowered.Model.NativeData, generator.CFunctionName)))
 		if err != nil {
-			return NativeOutput{}, err
+			return CBuildOutput{}, err
 		}
-		return NativeOutput{C: code, Object: object}, nil
+		out.Object = object
+		return out, nil
 	})
 }
 

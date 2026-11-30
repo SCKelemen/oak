@@ -52,8 +52,8 @@ pub FUSE_MAX_SEGMENT: u32 = 262144
 pub FUSE_MAX_SEGMENTS: u32 = 16381
 
 // fuse_valid: a power-of-two segment length in 4..2^18 and 1..16381
-// segments, so (segment_count + 2) * segment_length cells fit a u32 (the
-// reference geometry never needs more segments than that for a u32 count).
+// segments, so (segment_count + 2) * segment_length cells fit a u32 (key
+// counts above 3817515691 need more; fuse_sized answers .InvalidConfig).
 pub fuse_valid: (cfg: Fuse): Bool = cfg.segment_length >= u32(4) && cfg.segment_length <= FUSE_MAX_SEGMENT && (cfg.segment_length & (cfg.segment_length - u32(1))) == u32(0) && cfg.segment_count >= u32(1) && cfg.segment_count <= FUSE_MAX_SEGMENTS
 
 // fuse_cells: the fingerprint storage length the configuration needs.
