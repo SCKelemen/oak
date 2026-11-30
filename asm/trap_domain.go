@@ -286,6 +286,19 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 					continue
 				}
 			}
+			// The machine's small ends alone, as the first direction tries
+			// the small source traps: implying their disjunction implies the
+			// whole, and the end that answers a source bound is usually one
+			// of them (`len < 16 or 96 g > len - 16` for the Oak side's
+			// `96 g + 16 > len`), where the whole condition of a nest's
+			// scope is past the allowance.
+			if !never && smallTerms(path) {
+				if small, some := smallTraps(machine); some {
+					if holds, decided := newImplies()(path, small, constTerm(1, 1)); decided && holds {
+						continue
+					}
+				}
+			}
 			if !never && decideAbstractingShared(premise, truncate(trap, 1), machine, widthOf, true) {
 				continue
 			}
