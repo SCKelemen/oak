@@ -18,10 +18,13 @@ import (
 // it over a small domain, refutes it with a counterexample, or leaves it
 // for Lean — the author's claim put to the same test as any theorem.
 //
-// The obligations are generated only where `==` is defined and finite: an
-// operand type that is a declared record whose fields are fixed-width
-// integers or Bool. Records with other fields (floats, views) keep their
-// laws stated by the REPL's :lean alone.
+// The obligations are generated where `==` is the equality the law means:
+// an operand type that is a fixed-width integer or Bool, or a declared
+// record whose fields are. A float operand keeps its laws stated by the
+// REPL's :lean alone, and so does a record with a float or view field:
+// IEEE `==` is no equality of values (a NaN equals nothing), and a float
+// law is the author's permission to regroup, not a fact
+// (docs/spec/10-syntax.md section 14a).
 
 // lawTheoremSuffixes are the theorem names a law states, per law.
 var lawTheoremSuffixes = map[string][]string{
@@ -50,8 +53,9 @@ func IsLawObligation(name string) (string, bool) {
 
 var decidableFieldTypes = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "i8": true, "i16": true, "i32": true, "i64": true, "Bool": true}
 
-// lawOperandDecidable reports whether the operand type is a declared record
-// of decidable scalar fields, so `==` is defined on it.
+// lawOperandDecidable reports whether the operand type is a decidable
+// scalar, or a declared record of decidable scalar fields, so `==` is the
+// equality the law means.
 func lawOperandDecidable(typ ast.Expression, records map[string]*ast.RecordLiteral) bool {
 	name, isIdent := typ.(*ast.Identifier)
 	if !isIdent {

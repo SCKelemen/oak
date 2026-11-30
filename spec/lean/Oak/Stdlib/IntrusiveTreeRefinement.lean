@@ -76,8 +76,10 @@ and `rb_validate` decide `Tree`, `Sorted`, the coloring and the count
 equations modulo `2 ^ 32` is proved in `IntrusiveTreeValidate.lean`.
 `tree_unlink` is proved in `IntrusiveTreeErase.lean` and the erase fix-up
 in `IntrusiveTreeEraseFixup.lean`, whose header says what is and is not
-proved about `rb_erase`. Not proved: the frame of the insert fix-up
-outside the tree, and the bulk operations.
+proved about `rb_erase`. The bulk operations are in
+`IntrusiveTreeBuild.lean` (`rb_build_sorted`) and `IntrusiveTreeBulk.lean`
+(`tree_clear_unlink`, `tree_find_batch`). Not proved: the frame of the
+insert fix-up outside the tree.
 
 The count invariant here is stronger than the one `tree_validate` checks:
 the code adds counts modulo `2 ^ 32`, and a tree whose total weight

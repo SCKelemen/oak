@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func startLoggedServer(t *testing.T) (*client, *serverLog) {
 		c.notify("exit", nil)
 		select {
 		case err := <-c.done:
-			if err != nil {
+			if err != nil && !errors.Is(err, ErrExitWithoutShutdown) {
 				t.Errorf("the session ended with %v", err)
 			}
 		case <-time.After(5 * time.Second):

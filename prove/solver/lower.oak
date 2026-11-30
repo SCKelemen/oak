@@ -1133,6 +1133,11 @@ REASON_QUANT_REACH: u32 = 59
 // loops too, and a loop it does not prove to have exited may with more
 // iterations (driver.oak lower_in_oak).
 REASON_UNWIND: u32 = 60
+// The check of an unrolled loop exceeded the node budget: more iterations
+// only make it larger, so the loop stays outside the lowering
+// (driver.oak discharge_obligations; the Go lowering's
+// dischargeObligations).
+REASON_UNWIND_BUDGET: u32 = 61
 
 // close_quantifier_traps takes the trap conditions a quantifier body
 // recorded, from the count at its entry. The quantifier term is the body
