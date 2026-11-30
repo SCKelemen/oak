@@ -434,6 +434,7 @@ import Oak.SATLoadedReduction
 import Oak.SATRawModels
 import Oak.SATInsertAssignments
 import Oak.SolverLaws
+import Oak.SATEliminationReplay
 import Oak.Tseitin
 import Oak.TseitinCNF
 import Oak.CNFBuilderTrace
