@@ -239,6 +239,23 @@ Rules:
 - A literal with no array or view context (`xs = [1, 2]` with `xs`
   undeclared, a literal passed where a scalar is expected) is rejected; the
   compiler does not guess a shape.
+- **Not settled:** a literal with no context that is a value all the same:
+  the initializer of an unannotated declaration (`xs := [1, 2]`) and the
+  operand of `len` or of an index (`len([a, b])`, `[a, b][i]`). The rule
+  above would reject it, and the implementation never has. The checker
+  types the literal as a read-only view of its own storage, `[]T` with `T`
+  the common type of the elements, and keeps that type apart from every
+  declared type: the binding is indexed, measured, copied and sliced, and
+  it is not passed or returned where a `[]T` or a `[N]T` is expected
+  (`OAK-T1101`), nor stored in a field of either type, though a slice of
+  it is a `[]T`. The borrow checker has the binding borrow the literal's
+  storage, so a literal that no one name owns (the value of a conditional,
+  an element of another bare literal) is refused (`OAK-B0109`). `oak prove`
+  and the REPL evaluate such a binding, and the C lane lowers it as the
+  view context below does, with the storage in the enclosing block, or
+  static at the top level (`90-backend.md` §6a). Whether the literal is
+  rejected as the rule says, stays a view, or becomes an owned `[N]T` is
+  undecided.
 - A literal in a view or span context denotes call-local storage: the C
   backend lowers it to a view over a C99 array compound literal, whose
   lifetime is the enclosing block (`90-backend.md` §10), long enough for
