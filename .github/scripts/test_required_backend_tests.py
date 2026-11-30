@@ -254,7 +254,7 @@ class RequiredBackendTests(unittest.TestCase):
             "native-object": {"TestNativeBitwiseObjectLean"},
             "native-image": {"TestNativeBitwiseImageLean"},
             "strict-entry": {"TestRV64StrictEntryBitwiseCompilerMatchesLean", "TestRV64StrictEntryToolchainSelection"},
-            "cross-compiler": {"TestE2EInferredValueNativeRV64UnderQEMU", "TestE2EDispatchSelectsSVEUnderQEMU", "TestE2EFreestandingPartialLink", "TestE2ENativeConstantTablesExecutable", "TestRingsCrossTargets"},
+            "cross-compiler": {"TestE2EInferredValueNativeRV64UnderQEMU", "TestE2EDispatchSelectsSVEUnderQEMU", "TestE2EFreestandingPartialLink", "TestE2ENativeConstantTablesExecutable", "TestRingsCrossTargets", "TestCrossDispatchProbeLinuxRISCV64"},
             "cross-testrunner": {"TestForeignTargetRunsUnderEmulator", "TestTargetFlagBuildsWithoutRunning"},
             "lean-compiler": {"TestLeanFloatBitsAgreeWithHost", "TestE2ELeanFunctionArguments", "TestE2ELeanReduceLanesFunctionArgument", "TestE2ELeanNestedAssignment"},
             "lean-cli": {"TestBuildLeanNamespace"},
