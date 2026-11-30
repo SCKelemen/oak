@@ -7,7 +7,7 @@ import (
 
 func TestBDDStorageAtNodeBudget(t *testing.T) {
 	b := newBDD(6)
-	if b.apply(opOr, bddTrue, bddFalse) != bddTrue || cap(b.unique.slots) != 0 || cap(b.memo.entries) != 0 {
+	if b.apply(opOr, bddTrue, bddFalse) != bddTrue || cap(b.unique) != 0 || cap(b.memo.entries) != 0 {
 		t.Fatal("terminal operation allocated a table or returned the wrong edge")
 	}
 	x, y := b.variable(0), b.variable(1)
@@ -26,6 +26,34 @@ func TestBDDStorageAtNodeBudget(t *testing.T) {
 	if b.variable(4) != bddFalse || !b.exceeded || len(b.nodes) != b.budget {
 		t.Fatal("new node admitted past budget")
 	}
+}
+
+// These two distinct normalized triples have the same 32-bit hash. They
+// must stay distinct, and keep their original edges when the table grows.
+func TestBDDUniqueCollisionAcrossGrowth(t *testing.T) {
+	b := newBDD(bddInitialTableCapacity + 8)
+	child := b.variable(bddTerminalVar - 1)
+	first := b.mk(5, bddTrue, bddFalse)
+	second := b.mk(448674988, b.not(child), bddFalse)
+	if first == second {
+		t.Fatal("two distinct keys received the same edge")
+	}
+	check := func() {
+		t.Helper()
+		count := len(b.nodes)
+		if b.mk(5, bddTrue, bddFalse) != first || b.mk(448674988, b.not(child), bddFalse) != second ||
+			b.mk(448674988, child, bddTrue) != b.not(second) || len(b.nodes) != count {
+			t.Fatal("looking up a colliding key or its complement lost its canonical edge")
+		}
+	}
+	check()
+	for i := range bddInitialTableCapacity {
+		b.variable(i + 16)
+	}
+	if len(b.unique) <= bddInitialTableCapacity || b.exceeded {
+		t.Fatal("expected the unique table to grow within the node budget")
+	}
+	check()
 }
 
 // TestBDDBoundedCacheKeepsDiagrams checks that the operation cache is a

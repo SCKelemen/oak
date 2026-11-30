@@ -6,8 +6,10 @@
 // nonces and identifiers from a generator is reproducible from its seed.
 // The operating system's entropy only seeds it, at the platform edge
 // (entropynative); a test or a simulation seeds it from the tape
-// (entropysim). See CRYPTO.md for this library's experimental status: no
-// constant-time or secure-erasure claim is made.
+// (entropysim). See CRYPTO.md for this library's experimental status:
+// drbg_uninstantiate and working buffers erase their storage with
+// volatile_zero, while full ABI/register erasure and constant-time proofs
+// remain experimental.
 //
 // Seeds: instantiation takes entropy_input || nonce || personalization as
 // one view, and reseeding entropy_input || additional_input; at least 32
@@ -90,12 +92,12 @@ update: (k: [*]u8, v: [*]u8, provided: []u8): () {
 }
 
 // drbg_instantiate seeds the generator from entropy_input || nonce ||
-// personalization (10.1.2.3). False, leaving the state uninstantiated, for
-// a seed shorter than 32 bytes.
+// personalization (10.1.2.3). False, erasing and leaving the state
+// uninstantiated, for a seed shorter than 32 bytes.
 pub drbg_instantiate: (state: [*]Drbg, seed: []u8): Bool {
   assert(len(state) == u32(1))
   len(seed) < u32(32) ? {
-    state[0].instantiated = false
+    volatile_zero(state)
     false
   } | {
     k: [32]u8

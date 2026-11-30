@@ -51,7 +51,7 @@ func IsLawObligation(name string) (string, bool) {
 	return "", false
 }
 
-var decidableFieldTypes = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "i8": true, "i16": true, "i32": true, "i64": true, "Bool": true}
+var decidableFieldTypes = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "u128": true, "i8": true, "i16": true, "i32": true, "i64": true, "Bool": true}
 
 // lawOperandDecidable reports whether the operand type is a decidable
 // scalar, or a declared record of decidable scalar fields, so `==` is the

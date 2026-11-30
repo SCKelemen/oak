@@ -219,6 +219,9 @@ var rv64ALUImmW = map[string]string{"addiw": "add", "slliw": "shl", "srliw": "sh
 
 // stepRV64 executes one non-control instruction.
 func (x *pathExecutor) stepRV64(instr Instruction, state *symbolicState) (string, bool) {
+	// The instruction whose ordering form a span access takes (asm/ordering.go).
+	x.accessMnemonic = instr.Mnemonic
+	defer func() { x.accessMnemonic = "" }()
 	if rv64VectorShapes[instr.Mnemonic] != "" {
 		// The vector file under a fixed configuration (asm/rv64_verify_vector.go);
 		// vfmv.v.f/vfmv.f.s cross into the floating-point file from here.
@@ -613,6 +616,7 @@ func (x *pathExecutor) spanStoreRV64(src Register, mem Memory, width int, state 
 		return "unbound register read", false
 	}
 	state.writes = appendWrite(state.writes, span, index, truncate(value, width*8), nil)
+	x.noteStoreStrength(state, span, index, x.accessMnemonic)
 	return "", true
 }
 

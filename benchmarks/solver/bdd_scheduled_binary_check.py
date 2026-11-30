@@ -35,7 +35,8 @@ def worker(directory, external=False):
     # supplies an arbitrary result (one byte read and nonzero) at each reached poll.
     poll = once(driver["cancel_poll"], PREAD, "    polls = polls + u32(1)\n    stream_cancelled = reported")
     parts = ["package main", cnf["CNF_INITIAL_SLOTS"]]
-    parts.extend(bdd[n] for n in SHARED + ["charge_quantum", "work_tick_polled", "scheduled_binary", "bdd_apply"])
+    parts.extend(bdd[n] for n in SHARED + ["charge_quantum", "work_tick_polled", "apply_batch_extra", "apply_charge_extra",
+                                        "scheduled_binary", "bdd_apply"])
     parts.extend(driver[n] for n in ["stream_cancel_enabled", "stream_cancelled", "stream_cancel_ticks", "cancel_tick"])
     setup = SETUP
     if external:
@@ -50,10 +51,10 @@ def worker(directory, external=False):
 def factor_iteration(lean):
     """Name dormant branches to keep kernel conversion bounded. The emitted
     equality checks the complete unchanged production iteration by rfl."""
-    _, separator, tail = lean.partition("def bdd_apply.loop1 ")
+    _, separator, tail = lean.partition("def bdd_apply.loop2 ")
     if not separator:
-        raise ValueError("the extracted worker has no first loop")
-    loop = tail.split("\ndef bdd_apply ", 1)[0]
+        raise ValueError("the extracted worker has no batch loop")
+    loop = tail.split("\ndef bdd_apply.loop1 ", 1)[0]
     signature, body = loop.split("  | fuel + 1 => ", 1)
     args, result = signature.split(" : Nat → ", 1)
     result = result.splitlines()[0]
@@ -78,10 +79,10 @@ def factor_iteration(lean):
         definitions.append(f"private def {name} {params} : Option (Array UInt32 × UInt32 × UInt32) := "
                            + body[start + 1:end])
         body = body[:start] + f"({name} l mem op x y phase result sp f fuel)" + body[end + 1:]
-    values = "l mem op stream_cancel_enabled stream_cancelled stream_cancel_ticks reported polls result sp"
+    values = "l mem op result sp left"
     definitions.append(f"private def iteration {args} (fuel : Nat) : {result} := {body.rstrip()}")
     definitions.append(f"theorem actual_iteration {args} (fuel : Nat) :\n"
-                       f"  bdd_apply.loop1 {values} (fuel+1) = iteration {values} fuel := rfl")
+                       f"  bdd_apply.loop2 {values} (fuel+1) = iteration {values} fuel := rfl")
     return "namespace Terminal\n" + "\n\n".join(definitions) + "\nend Terminal\n"
 
 

@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/machine"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/opt"
@@ -184,11 +185,17 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		keptLane  nativegen.Lane
 		keptFacts *opt.Facts
 		keptWeak  *opt.Verdict
-		spent     []*nativeDriver // every driver the job ran, for the tallies
 		report    *opt.Report
 		search    opt.Search
-		selection *opt.Selection
-		err       error
+		// Only the selected body and its evidence survive the parallel search.
+		candidate   *opt.Candidate
+		validation  opt.Verdict
+		proof       asm.Verdict
+		verified    int
+		fromCache   int
+		allocations machine.ReallocationCacheStats
+		assembly    string
+		err         error
 	}
 	type nativeBodyItem struct {
 		name           string
@@ -371,40 +378,43 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	if workers > len(jobs) {
 		workers = len(jobs)
 	}
-	if workers < 1 || os.Getenv("OAK_NATIVE_DUMP") != "" {
+	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
+	dump := os.Getenv("OAK_NATIVE_DUMP") != ""
+	if workers < 1 || dump {
 		workers = 1
 	}
 	runJob := func(job *nativeBodyJob) {
-		job.selection, job.err = job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.lane)), job.facts, job.driver)
-		job.spent = append(job.spent, job.driver)
-		if job.err != nil || job.kept == nil {
-			return
+		// Workers own these drivers. Leaving either in the job retains its
+		// discarded assembly candidates and lowering caches until every
+		// function in the package has finished.
+		driver, kept := job.driver, job.kept
+		job.driver, job.kept = nil, nil
+		selected, err := job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.lane)), job.facts, driver)
+		job.verified, job.fromCache = driver.verifiedCount, driver.fromCacheCount
+		if err == nil && kept != nil && selected.Verdict.Outcome != opt.Proven && selected.Verdict.Outcome != opt.Refused {
+			// A body containing a realization (its own or a callee's) may
+			// ship only with proof (docs/spec/90-backend.md §16 rule 3).
+			// Judge the as-written lowering under its original call map and
+			// keep that result, along with the reason for the fallback.
+			weak := selected.Verdict
+			job.keptWeak = &weak
+			driver = kept
+			selected, err = job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.keptLane)), job.keptFacts, driver)
+			job.verified += driver.verifiedCount
+			job.fromCache += driver.fromCacheCount
 		}
-		weak := job.selection.Verdict
-		if weak.Outcome == opt.Proven || weak.Outcome == opt.Refused {
-			return
+		if timing {
+			job.allocations = driver.compileSession.ReallocationStats()
 		}
-		// The body holds a realization's instructions — its own, or those
-		// of the functions it calls — and the verifier did not prove it.
-		// Only a proven verdict ships a body other than the plain lowering
-		// of what was written (opt.Search.RequireProven,
-		// docs/spec/90-backend.md §16 rule 3), and a realization is such a
-		// change: the body is lowered again as it would be with no
-		// realization in the program — its own body and its callees' as
-		// written, a call to an instruction helper left a call, which the
-		// verifier summarizes at the callee's written body on both sides,
-		// as it does any call — and that form is the one kept, whatever
-		// its verdict. So a realization never costs a body its proof, and
-		// never ships in a body that has none.
-		//
-		// This runs inside the body's own job: it reads only the job's
-		// first selection and inputs fixed before the parallel phase, so
-		// its result is the same under any schedule, and it shares the
-		// phase's workers instead of following them sequentially.
-		job.spent = append(job.spent, job.kept)
-		second, err := job.search.Run(job.fn.Name.Value, opt.Identity(nativegen.PlainLane(job.keptLane)), job.keptFacts, job.kept)
-		job.keptWeak = &weak
-		job.selection, job.err, job.driver = second, err, job.kept
+		job.err = err
+		if err == nil {
+			job.candidate, job.validation = selected.Candidate, selected.Verdict
+			body := job.candidate.Body.(*asm.Function)
+			job.proof = driver.verdicts[body]
+			if dump {
+				job.assembly = driver.describe(body)
+			}
+		}
 	}
 	if workers == 1 {
 		for idx := range jobs {
@@ -433,8 +443,6 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	}
 	// Phase 3 (sequential, in exact declaration order): merge remarks,
 	// diagnostics, AST flags, verdicts, and lowered functions deterministically.
-	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
-	dump := os.Getenv("OAK_NATIVE_DUMP") != ""
 	for _, item := range items {
 		if item.jobIndex < 0 {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason)))
@@ -444,12 +452,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		job := &jobs[item.jobIndex]
 		fn := job.written
 		realization := job.realization
-		driver := job.driver
 		report.Remarks = append(report.Remarks, job.report.Remarks...)
-		for _, ran := range job.spent {
-			verified += ran.verifiedCount
-			fromCache += ran.fromCacheCount
-		}
+		verified += job.verified
+		fromCache += job.fromCache
 		if realization != nil && job.keptWeak == nil {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", describeRealization(fn.Name.Value, realization)))
 		}
@@ -458,7 +463,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		} else if job.keptWeak != nil {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s keeps its calls (with its callees' instructions in place it was judged %s: %s)", fn.Name.Value, job.keptWeak.Outcome, job.keptWeak.Message)))
 		}
-		if stats := driver.compileSession.ReallocationStats(); timing && stats.Requests > 0 {
+		if stats := job.allocations; timing && stats.Requests > 0 {
 			fmt.Fprintf(os.Stderr, "timing: %s allocation reuse: %d/%d hits, %d entries, %d retained payload bytes\n",
 				fn.Name.Value, stats.Hits, stats.Requests, stats.Entries, stats.PayloadBytes)
 		}
@@ -471,21 +476,20 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, job.err)))
 			continue
 		}
-		selection := job.selection
-		asmFn := selection.Candidate.Body.(*asm.Function)
-		chosen := selection.Candidate.Config.(nativegen.Lane)
+		asmFn := job.candidate.Body.(*asm.Function)
+		chosen := job.candidate.Config.(nativegen.Lane)
 		if dump {
 			// A debugging aid: the lowered assembly of every function, as the
 			// checker sees it.
-			fmt.Fprint(os.Stderr, driver.describe(asmFn))
+			fmt.Fprint(os.Stderr, job.assembly)
 		}
-		if selection.Verdict.Outcome == opt.Refused {
-			for _, finding := range selection.Verdict.Findings {
+		if job.validation.Outcome == opt.Refused {
+			for _, finding := range job.validation.Findings {
 				diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: the checker refuses the lowering of %s: %s", fn.Name.Value, finding)))
 			}
 			continue
 		}
-		for _, reason := range setAsideReasons(job.report, fn.Name.Value, selection.Candidate) {
+		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+reason))
 		}
 		// Layer A's rewrites and their obligations (nativegen/rewrite.go,
@@ -500,7 +504,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %d element guard(s) elided under the checker's own facts", fn.Name.Value, elided)))
 			}
 		}
-		verdict := driver.verdicts[asmFn]
+		verdict := job.proof
 		// A body compared against a callee's realization rests on the rules
 		// the realization was proved under, whether or not one fired in
 		// its own comparison.

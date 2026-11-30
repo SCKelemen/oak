@@ -22,7 +22,8 @@
 enum {
     OAK_IO_ERR_NOT_FOUND = 1, OAK_IO_ERR_EXISTS = 2, OAK_IO_ERR_ACCESS = 3, OAK_IO_ERR_BUSY = 4,
     OAK_IO_ERR_NO_SPACE = 5, OAK_IO_ERR_INVALID = 6, OAK_IO_ERR_CLOSED = 7, OAK_IO_ERR_TOO_LARGE = 8,
-    OAK_IO_ERR_INTERRUPTED = 9, OAK_IO_ERR_CANCELED = 10, OAK_IO_ERR_IO_FAILED = 11
+    OAK_IO_ERR_INTERRUPTED = 9, OAK_IO_ERR_CANCELED = 10, OAK_IO_ERR_IO_FAILED = 11,
+    OAK_IO_PATH_MAX = 4096
 };
 
 static int64_t oak_io_last_errno = 0;
@@ -32,7 +33,7 @@ static int64_t oak_io_fail(int err) {
     switch (err) {
     case ENOENT: return -OAK_IO_ERR_NOT_FOUND;
     case EEXIST: return -OAK_IO_ERR_EXISTS;
-    case EACCES: case EPERM: return -OAK_IO_ERR_ACCESS;
+    case EACCES: case EPERM: case EROFS: return -OAK_IO_ERR_ACCESS;
     case EBUSY: case EAGAIN: return -OAK_IO_ERR_BUSY;
     case ENOSPC: case EDQUOT: return -OAK_IO_ERR_NO_SPACE;
     case EINVAL: case ENAMETOOLONG: case ENOTDIR: case EISDIR: return -OAK_IO_ERR_INVALID;
@@ -46,11 +47,12 @@ static int64_t oak_io_fail(int err) {
 
 int64_t oak_io_host_last_errno(void) { return oak_io_last_errno; }
 
-// A path is one to 64 bytes ending in NUL with no other NUL: the Oak side
-// checks it, and so does every hook here before the bytes are a C string
-// (docs/spec/120-io.md section 2, "Paths").
+// A path is one to 4096 bytes (4095 bytes plus NUL, matching POSIX PATH_MAX)
+// ending in NUL with no other NUL: the Oak side checks it, and so does every
+// hook here before the bytes are a C string (docs/spec/120-io.md section 2,
+// "Paths").
 static int oak_io_path_ok(const uint8_t *path, size_t len) {
-    if (path == 0 || len == 0 || len > 64 || path[len - 1] != 0) return 0;
+    if (path == 0 || len == 0 || len > OAK_IO_PATH_MAX || path[len - 1] != 0) return 0;
     return memchr(path, 0, len - 1) == 0;
 }
 
@@ -197,7 +199,7 @@ int64_t oak_io_host_truncate(int64_t fd, int64_t size) {
 int64_t oak_io_host_readdir(uint8_t *buf, size_t len, size_t dir_len) {
     // The directory's path is the window's first dir_len bytes (NUL-ended);
     // the entries are written into the rest.
-    if (buf == 0 || dir_len == 0 || dir_len > len || buf[dir_len - 1] != 0) return -OAK_IO_ERR_INVALID;
+    if (buf == 0 || dir_len > len || !oak_io_path_ok(buf, dir_len)) return -OAK_IO_ERR_INVALID;
     const uint8_t *path = buf;
     uint8_t *out = buf + dir_len;
     size_t out_len = len - dir_len;
@@ -223,9 +225,9 @@ int64_t oak_io_host_readdir(uint8_t *buf, size_t len, size_t dir_len) {
 }
 
 // The old name is the window's first from_len bytes and the new name the
-// rest; both must end in NUL within their part.
+// rest; both must be valid NUL-ended paths within their part.
 int64_t oak_io_host_rename(const uint8_t *buf, size_t len, size_t from_len) {
-    if (buf == 0 || from_len == 0 || from_len >= len || buf[from_len - 1] != 0 || buf[len - 1] != 0) return -OAK_IO_ERR_INVALID;
+    if (buf == 0 || from_len >= len || !oak_io_path_ok(buf, from_len) || !oak_io_path_ok(buf + from_len, len - from_len)) return -OAK_IO_ERR_INVALID;
     if (rename((const char *)buf, (const char *)(buf + from_len)) != 0) return oak_io_fail(errno);
     return 0;
 }
