@@ -94,10 +94,11 @@ jobs:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
         run: go test . -run '^TestOakSAT(Model|Propagation(Extraction|Differential)|HeapDownExtraction|HeapRebuildExtraction|Enqueue|Backtrack|Subsumption|EliminationStack|ProbingReusedWorkspace)' -count=1 -timeout=10m -v
 
-      - name: Prove the BDD scheduler fast path from its Oak source
+      - name: Prove the BDD scheduler and apply fast paths from their Oak source
         run: |
           go build -o "$RUNNER_TEMP/oak-scheduler" .
           python3 benchmarks/solver/bdd_tick_dispatch.py prove/solver --oak "$RUNNER_TEMP/oak-scheduler"
+          python3 benchmarks/solver/bdd_apply_cofactors.py prove/solver/bdd.oak --oak "$RUNNER_TEMP/oak-scheduler"
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
