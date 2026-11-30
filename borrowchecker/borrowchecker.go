@@ -113,6 +113,9 @@ type BorrowChecker struct {
 	returnBindings map[*ast.Identifier]*returnBinding
 	// Private descriptor keys must also be fresh across nested functions.
 	nextBorrowScope uint64
+	// checking is the statement being checked, where a diagnostic that
+	// has no node of its own is reported (reportBorrow).
+	checking ast.Statement
 
 	// unsafeDepth tracks lexical unsafe-block nesting (Oak.Unsafe.Scope).
 	// Inside an unsafe boundary the checker may admit exactly the
@@ -153,9 +156,10 @@ func (bc *BorrowChecker) ClearErrors() {
 }
 
 // addError is the migration fallback for borrow checks that have not yet been
-// assigned a specific stable code. New checks should call reportBorrow.
-func (bc *BorrowChecker) addError(msg string) {
-	bc.reportBorrow(nil, CodeBorrowGeneric, msg)
+// assigned a specific stable code. New checks should call reportBorrow. The
+// node is what the message is about: the call, or the argument it names.
+func (bc *BorrowChecker) addError(node ast.Node, msg string) {
+	bc.reportBorrow(node, CodeBorrowGeneric, msg)
 }
 
 // CheckProgram performs borrow checking on a program
@@ -194,6 +198,9 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 
 // checkStatement checks a statement for borrow violations
 func (bc *BorrowChecker) checkStatement(stmt ast.Statement, env *typechecker.TypeEnvironment) {
+	outer := bc.checking
+	bc.checking = stmt
+	defer func() { bc.checking = outer }()
 	switch s := stmt.(type) {
 	case *ast.VariableDeclaration:
 		bc.checkVariableDeclaration(s, env)
@@ -651,7 +658,9 @@ func (bc *BorrowChecker) recomputeOwnerStatesFromActiveBorrows() {
 		if !ok {
 			// The impossible state has no abstract representation
 			// (Oak.BorrowStateRefinement.both_kinds_flagged).
-			bc.addError(fmt.Sprintf("owner '%s' has both views and spans (should be impossible)", owner))
+			// An invariant of the checker's own state has no syntax to
+			// point at: it is reported at the statement being checked.
+			bc.addError(bc.checking, fmt.Sprintf("owner '%s' has both views and spans (should be impossible)", owner))
 			continue
 		}
 		bc.ownerStates[owner] = state
@@ -1072,13 +1081,13 @@ func (bc *BorrowChecker) checkSliceExpression(slice *ast.SliceExpression, env *t
 					if targetVar != "" {
 						// We need to find the owner - for now, treat as subslice of unknown source
 						// In a full implementation, we'd track the source borrow
-						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a view but owner is unknown", borrowDisplayName(targetVar), ident.Value))
+						bc.addError(ident, fmt.Sprintf("cannot create subslice '%s': source '%s' is a view but owner is unknown", borrowDisplayName(targetVar), ident.Value))
 					}
 					return
 				} else if arrType.IsSpan {
 					// This is a [*]T (span) - treat as existing borrow for subslice
 					if targetVar != "" {
-						bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is a span but owner is unknown", borrowDisplayName(targetVar), ident.Value))
+						bc.addError(ident, fmt.Sprintf("cannot create subslice '%s': source '%s' is a span but owner is unknown", borrowDisplayName(targetVar), ident.Value))
 					}
 					return
 				}
@@ -1671,7 +1680,7 @@ func outOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (operand *
 // checkViewCall handles view() calls: creates a read-only borrow
 func (bc *BorrowChecker) checkViewCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 1 {
-		bc.addError("view() expects exactly one argument")
+		bc.addError(call, "view() expects exactly one argument")
 		return
 	}
 
@@ -1715,7 +1724,7 @@ func borrowOperandRegion(operand ast.Expression, env *typechecker.TypeEnvironmen
 // checkSpanCall handles span() calls: creates a unique writable borrow
 func (bc *BorrowChecker) checkSpanCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 1 {
-		bc.addError("span() expects exactly one argument")
+		bc.addError(call, "span() expects exactly one argument")
 		return
 	}
 
@@ -1739,7 +1748,7 @@ func (bc *BorrowChecker) checkSpanCall(call *ast.InvocationExpression, env *type
 // checkSubsliceCall handles subslice() calls: creates a derived borrow
 func (bc *BorrowChecker) checkSubsliceCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 3 {
-		bc.addError("subslice() expects exactly three arguments (view/span, start, len)")
+		bc.addError(call, "subslice() expects exactly three arguments (view/span, start, len)")
 		return
 	}
 
@@ -1747,7 +1756,7 @@ func (bc *BorrowChecker) checkSubsliceCall(call *ast.InvocationExpression, env *
 	// binding (cursor.data — docs/spec/50-borrowing.md sections 8b, 8c).
 	sourceName, ok := fieldPath(call.Arguments[0])
 	if !ok {
-		bc.addError("subslice() first argument must be a view or span variable")
+		bc.addError(call.Arguments[0], "subslice() first argument must be a view or span variable")
 		return
 	}
 	if targetVar == "" {
@@ -1776,7 +1785,7 @@ func (bc *BorrowChecker) checkSubsliceCall(call *ast.InvocationExpression, env *
 // checkViewAsCall handles view_as() calls: creates a derived view borrow with different element type
 func (bc *BorrowChecker) checkViewAsCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 1 {
-		bc.addError("view_as() expects exactly one argument")
+		bc.addError(call, "view_as() expects exactly one argument")
 		return
 	}
 
@@ -1799,7 +1808,7 @@ func (bc *BorrowChecker) checkViewAsCall(call *ast.InvocationExpression, env *ty
 					bc.createSubsliceWithRegion(ident.Value, targetVar, nil, call)
 				}
 			} else {
-				bc.addError("view_as() argument must be a view ([]T), got span ([*]T)")
+				bc.addError(ident, "view_as() argument must be a view ([]T), got span ([*]T)")
 			}
 		} else {
 			// Check type from environment
@@ -1808,22 +1817,22 @@ func (bc *BorrowChecker) checkViewAsCall(call *ast.InvocationExpression, env *ty
 					if arrType.IsSlice {
 						// This is a []T but not tracked - might be from outer scope
 						// For now, we'll allow it but can't track the owner
-						bc.addError(fmt.Sprintf("view_as() argument '%s' is a view but owner is unknown (may be from outer scope)", ident.Value))
+						bc.addError(ident, fmt.Sprintf("view_as() argument '%s' is a view but owner is unknown (may be from outer scope)", ident.Value))
 					} else {
-						bc.addError("view_as() argument must be a view ([]T)")
+						bc.addError(ident, "view_as() argument must be a view ([]T)")
 					}
 				}
 			}
 		}
 	} else {
-		bc.addError("view_as() argument must be a view variable")
+		bc.addError(call.Arguments[0], "view_as() argument must be a view variable")
 	}
 }
 
 // checkSpanAsCall handles span_as() calls: creates a derived span borrow with different element type
 func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 1 {
-		bc.addError("span_as() expects exactly one argument")
+		bc.addError(call, "span_as() expects exactly one argument")
 		return
 	}
 
@@ -1850,7 +1859,7 @@ func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *ty
 					bc.createSubsliceWithRegion(ident.Value, targetVar, nil, call)
 				}
 			} else {
-				bc.addError("span_as() argument must be a span ([*]T), got view ([]T)")
+				bc.addError(ident, "span_as() argument must be a span ([*]T), got view ([]T)")
 			}
 		} else {
 			// Check type from environment
@@ -1858,15 +1867,15 @@ func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *ty
 				if arrType, ok := scheme.Type.(*typechecker.ArrayType); ok {
 					if arrType.IsSpan {
 						// This is a [*]T but not tracked - might be from outer scope
-						bc.addError(fmt.Sprintf("span_as() argument '%s' is a span but owner is unknown (may be from outer scope)", ident.Value))
+						bc.addError(ident, fmt.Sprintf("span_as() argument '%s' is a span but owner is unknown (may be from outer scope)", ident.Value))
 					} else {
-						bc.addError("span_as() argument must be a span ([*]T)")
+						bc.addError(ident, "span_as() argument must be a span ([*]T)")
 					}
 				}
 			}
 		}
 	} else {
-		bc.addError("span_as() argument must be a span variable")
+		bc.addError(call.Arguments[0], "span_as() argument must be a span variable")
 	}
 }
 
@@ -2116,7 +2125,7 @@ func (bc *BorrowChecker) createSubslice(sourceBorrowName, subsliceName string) {
 func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName string, newRegion *Region, origin ast.Node) {
 	sourceInfo, exists := bc.activeBorrows[sourceBorrowName]
 	if !exists {
-		bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is not a borrow", borrowDisplayName(subsliceName), sourceBorrowName))
+		bc.addError(origin, fmt.Sprintf("cannot create subslice '%s': source '%s' is not a borrow", borrowDisplayName(subsliceName), sourceBorrowName))
 		return
 	}
 	bc.createDerivedBorrow(sourceBorrowName, subsliceName, newRegion, origin, sourceInfo.kind)

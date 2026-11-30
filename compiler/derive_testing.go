@@ -306,7 +306,7 @@ func (d *deriver) testGenerateHelper(name, typeName string, decl *ast.ADTType, n
 	if !ok {
 		return nil, false
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("test_generate", typeName))
 	// variant == u32(0) ? { v0 } | variant == u32(1) ? { v1 } | ... | { vlast }
 	var chain ast.Expression
 	for i := len(variants) - 1; i >= 0; i-- {
@@ -349,7 +349,7 @@ func (d *deriver) testEncodeHelper(name, typeName string, decl *ast.ADTType, nod
 	if !ok {
 		return nil, false
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("test_encode", typeName))
 	arms := make([]*ast.MatchArm, 0, len(variants))
 	for i, v := range variants {
 		words := []ast.Expression{s.u32(0), s.u32(0)}
@@ -374,7 +374,7 @@ func (d *deriver) testDecodeHelper(name, typeName string, decl *ast.ADTType, nod
 	if !ok {
 		return nil, false
 	}
-	s := newSynth(d.helperContext(decl, name))
+	s := newSynth(d.helperContext(decl, name), d.generatedFor("test_decode", typeName))
 	var chain ast.Expression = s.block(s.expr(s.variant("None", nil)))
 	for i := len(variants) - 1; i >= 0; i-- {
 		v := variants[i]

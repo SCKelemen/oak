@@ -257,7 +257,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 	var nextTerms []string
 	// The effective guards (index bounds conjoined) are built with a
 	// synth whose tokens never reach the module text.
-	guardSynth := newSynth(helperContext(decl.Name.Token.SemanticContext, m.name+"TLA"))
+	guardSynth := newSynth(helperContext(decl.Name.Token.SemanticContext, m.name+"TLA"), generatedFor(decl.Name, "protocol %s", m.name))
 	for _, step := range m.steps {
 		head := variantName(step.name)
 		payload := ""
