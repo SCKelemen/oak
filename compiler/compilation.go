@@ -800,13 +800,16 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if err := comp.gate("patterns", checkMatchLowering(tree.Root), tree.Modules); err != nil {
 				return nil, err
 			}
-			// Records without a layout (compiler/record_layouts.go): a
-			// backend emits a struct for every record, so one the layout
-			// model cannot place is refused here, with its field and the
-			// reason, instead of stopping the C compiler on the emitter's
-			// marker (docs/spec/40-records.md section 6). The interpreter
-			// and `oak prove` need no layout and do not ask.
-			if err := comp.gate("layout", checkRecordLayouts(tree.Root, tc), tree.Modules); err != nil {
+			// Types a compiled lane cannot lay out. One that is larger than
+			// the largest object of the target (compiler/type_sizes.go,
+			// docs/spec/90-backend.md section 6a) and a record with a field
+			// the layout model cannot place (compiler/record_layouts.go,
+			// docs/spec/40-records.md section 6) are refused here, each
+			// with its reason, instead of stopping the C compiler: on
+			// "array is too large", or on the emitter's marker. The
+			// interpreter and `oak prove` lay nothing out and do not ask.
+			layouts := append(checkTypeSizes(tree.Root, tc, comp.options.Target), checkRecordLayouts(tree.Root, tc)...)
+			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
 			}
 		}

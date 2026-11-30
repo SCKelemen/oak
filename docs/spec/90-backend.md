@@ -522,13 +522,143 @@ representation resolved
 
 The backend may lower only from a representation state sufficient for the operation it is performing. It must fail closed rather than fabricate offsets or sizes.
 
-A record whose representation cannot be resolved does not reach a backend: a compilation that lowers for the code generator refuses it first, with `OAK-R0305` at the field that has no placement (`40-records.md` §6), and `oak vet` applies the same rule. The emitter's own refusal, a marker that stops the C compiler, stays behind that check as the backstop.
+A record whose representation cannot be resolved does not reach a backend: a compilation that lowers for the code generator refuses it first, with `OAK-R0305` at the field that has no placement (`40-records.md` §6), and `oak vet` applies the same rule. The emitter's own refusal, a marker that stops the C compiler, stays behind that check as the backstop. A type too large for the target is refused in the same phase, with its own code (§6a).
 
 Target layout computes sizes, alignment, padding and offsets from ordered struct fields plus explicit representation constraints. The backend must not derive representation field order from unordered maps.
 
 FFI/wire/persisted layouts require explicit stable representation contracts rather than relying on incidental target ABI layout.
 
 A shape constraint may be satisfied by concrete types with different layouts because shape satisfaction is about semantic members, not offsets. Specialization resolves field accesses against each concrete representation.
+
+## 6a. The largest type a compiled lane lays out
+
+A compiled lane gives a size to every type a program names: the type of a
+global, a local, a parameter or a result, a field, a payload, the element
+of a view. The C backend spells each one in C, an owned array as a
+structure around a C array ("Owned arrays as values", below), and a C
+compiler has a largest type it lays out. A type over it used to reach the
+user as the C compiler's error: `a: [65536][65536][65536][65536]u8` passed
+`oak vet` and was clang's `array is too large (65536 elements)`.
+
+A compilation that lowers for the code generator therefore refuses such a
+type, after type checking and before any backend runs, with one error at
+each declaration that writes one:
+
+| Code | Rule |
+| --- | --- |
+| `OAK-R0306` | No type the program lays out is larger than the limit of the target it is built for: 4294967295 bytes (2^32 - 1) for a target with 32-bit pointers, 1152921504606846975 bytes (2^60 - 1) for a target with 64-bit pointers. The error gives the type, its size, the target and the limit: `the type [65536][65536][65536][65536]u8 is 18446744073709551616 bytes, and a type built for darwin/arm64 is at most 1152921504606846975 bytes`. |
+
+**The limit is the C lane's.** The native lanes build beside the C backend
+and leave to it what they do not lower, so they have it too. It is not a
+rule of the language: the language does not say how large a type may be,
+and whether it should is not settled. The two numbers are what the C
+compilers Oak drives lay out, measured on 2026-11-30 with Apple clang
+21.0.0 (clang-2100.1.1.101) for darwin/arm64 and with clang 21.1.8, the
+one `zig cc` 0.16.0 runs, for linux/arm64, linux/riscv64, linux/amd64,
+freestanding/arm and wasip1/wasm32:
+
+- **32-bit pointers, 2^32 - 1 bytes:** the largest count the target's
+  `size_t` holds. `[4294967295]u8` compiles; `[65536][65536]u8`, which is
+  2^32 bytes, is `array is too large`. That is all clang refuses there. A
+  structure whose members are each under 2^32 bytes and which is larger
+  as a whole compiles, with a size that wrapped: `sizeof` of two members
+  of 2^31 bytes and one byte is 1. The limit is what keeps such a record
+  or tagged union from a build.
+- **64-bit pointers, 2^60 - 1 bytes.** clang counts the size of a type in
+  bits, in 64 of them. It refuses an array type of 2^61 bytes or more
+  wherever one is written (`array is too large`), and a structure of 2^60
+  bytes or more wherever it lays the structure out (`structure ... is too
+  large, which exceeds maximum allowed size of 1152921504606846976 bytes`):
+  as the type of a local, a parameter, a member or an object the program
+  names, and under `sizeof`. An owned array is emitted as a structure, so
+  the second bound is the one a program meets.
+  `[1073741823][1073741825]u8`, which is 2^60 - 1 bytes, compiles as a
+  local, a parameter, a global the program reads and the operand of
+  `sizeof`; `[1073741824][1073741824]u8`, which is 2^60, compiles as none
+  of them.
+
+The number belongs to the C driver (`compiler/type_sizes.go`,
+`typeSizeLimit`): a driver with a lower bound has to lower it there. GCC
+documents `PTRDIFF_MAX` and was not measured.
+`TestTypeSizeLimitIsTheCCompilers` compiles both sides of the 64-bit
+boundary with the C compiler on `PATH`.
+
+Between 2^60 and 2^61 bytes the C compiler says nothing about a structure
+it never lays out: the type of a global the program does not name, of a
+parameter of a function it does not emit, of the element of a view it does
+not index. `big: [1073741824][1073741824]u8` builds while `main` leaves
+`big` alone, and is the C compiler's error once `main` reads `big[0][0]`.
+The limit holds for those as well: it is one number for a type, wherever
+the type is written and whatever the rest of the program does with it.
+
+**The size** is the one the placement rules give: `40-records.md` §6 and
+§6a for a record, `92-ffi.md` §2.6 for a tagged union, the element's size
+times the length for an owned array, and a pointer at the width of the
+target's data model (§2a). It is counted without a bound. A size is a
+product of lengths, 2^64 for the type above, and a count held in a machine
+word wraps to a small number: before this rule the layout model placed
+`[4611686018427387904]u32` as a field of 0 bytes, `size_of` of that type
+answered 0, and a `static_assert` that the record around it and a `u8` is
+4 bytes passed. A member the placement rules have no size for (a `string`,
+a foreign `c` type) is left out of a record or a tagged union and counted
+as one byte in an array. The error then says `at least`, and the count
+refuses no type for a size it does not have.
+
+**Where the rule applies.** One function decides it
+(`layoutModel.oversize`, `compiler/type_sizes.go`), for:
+
+- the type of a global and of a local, declared or inferred;
+- the type of a parameter, a receiver and a result, of a function and of a
+  function literal;
+- a field of a record and a payload of a tagged union, declared or an
+  instantiation of a template, and then the record or the union as a
+  whole;
+- the element of a view, a span, a `Buffer` or an owned array and the
+  parameters and the result of a function type, inside any of those;
+- the type of a `size_of`, `align_of` or `offset_of` query, which is
+  `OAK-R0303` with the same sentence as its reason (`40-records.md` §6b).
+
+An instance of a generic function is checked as the function it is, so a
+type argument that reaches one of those positions is checked there. A type
+that is over the limit only because it holds a record or a tagged union
+that is over it is not reported beside that one: the cause is the
+declaration of the inner type. A record over the limit is `OAK-R0306` and
+not `OAK-R0305` (`40-records.md` §6).
+
+`oak vet` applies the rule too (`115-tooling.md` §2), with the limit of the
+host, the target it checks for. A check that generates no code keeps a
+program that declares such a type: `Compilation.Check`, `oak prove`, the
+REPL, the language server. The interpreter lays nothing out; it makes a
+value when it evaluates one. `oak build --link oak` lowers for the code
+generator and is held to the rule. The core/wasm32 lane (`91-wasm.md`) is
+not, as in §5b.
+
+Three things the rule leaves as they were:
+
+- **A 64-bit target has two bounds.** The layout model counts in a `u32`
+  (`40-records.md` §6): a field of a record and a layout builtin stop at
+  4294967295 bytes (`OAK-R0305`, `OAK-R0303`), while a global, a local, a
+  parameter and a payload above that are laid out by the C compiler and
+  build. One bound is either the lower one for every type, or a layout
+  model that counts in the target's size type with `size_of`, `align_of`
+  and `offset_of` that return it. That is not decided.
+- **The number of elements.** A view and a span hold their length in a
+  `u32` (`40-records.md` §6b), and a length that a const parameter binds
+  or a fold computes is refused above the `u32` range (`20-types.md`
+  §11.0). A literal length above it is not refused by the language or by
+  this rule, which bounds bytes: `[4294967296]u8` is under the limit of a
+  64-bit target. A global or a local of that type still stops in the C
+  compiler, which counts the elements of its initializer in 32 bits.
+- **What a process can hold.** A type under the limit can be larger than
+  the stack it is declared on, or than what the platform loads. On
+  darwin/arm64 a local of 1 GiB that the program reads ends the process
+  with a stack fault, and a global of 2 GiB or more builds and is not
+  loaded; both are seen at `--opt 0`, because at the default level the C
+  compiler removes an object it can show unused. Nothing checks that a
+  local fits its stack or that a global can be loaded.
+
+The rule changes with the limit: when another driver sets it, or when the
+language decides a size of its own.
 
 ## 7. Integer semantics
 

@@ -1,14 +1,18 @@
-// A record with more bytes than a u32 counts has no layout, and Oak says so
-// before any backend runs: OAK-R0305, with the record, the field and the
-// reason. The review found the program accepted and the record reported by
-// the C compiler, as an array of negative size named
-// `oak_record_oak_Big_has_no_supported_C_layout`. A layout builtin that asks
-// about such a record is refused on its own account (OAK-R0303); this
-// program declares the record and asks nothing.
+// A record with a field of more bytes than the compiled lanes lay out for
+// the target is refused by Oak before any backend runs: OAK-R0306, at the
+// field, with the type, its size, the target and the limit
+// (docs/spec/90-backend.md section 6a). The review found the program
+// accepted and the record reported by the C compiler, as an array of
+// negative size named `oak_record_oak_Big_has_no_supported_C_layout`. The
+// first fix reported it as a record without a layout (OAK-R0305); the size
+// limit then took one code for every type, and this header changed with it
+// (docs/spec/15-diagnostics.md, Changes). A layout builtin that asks about
+// such a record is refused on its own account (OAK-R0303); this program
+// declares the record and asks nothing.
 // finding: compiler-pipeline F5; diagnostics F4
 // roadmap: A13
 // probe: compiler-pipeline/ice/sz.oak
-// frontend: reject OAK-R0305
+// frontend: reject OAK-R0306
 Big: type = struct { cells: [65536][65536][65536][65536]u8 }
 
 main: (): i32 {

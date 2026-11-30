@@ -1,0 +1,20 @@
+// A sum whose payload has more bytes than the compiled lanes lay out for
+// the target is refused by Oak before any backend runs: OAK-R0306, at the
+// variant, with the type, its size, the target and the limit
+// (docs/spec/90-backend.md section 6a). The review's finding was closed for
+// a record field only: this program, which never makes a value of the sum,
+// was still accepted by `oak vet`, and `oak build` stopped in the C
+// compiler on `array is too large (65536 elements)`. `oak prove` lays
+// nothing out and decides the theorem.
+// finding: compiler-pipeline F5
+// roadmap: A13
+// probe: fixes/probes/batch5/a8b-huge-payload.oak
+// frontend: reject OAK-R0306
+// prove: decided same
+Big: type =
+  | Has: [65536][65536][65536][65536]u8
+  | Not
+
+same: theorem (x: u8) { x + u8(0) == x }
+
+main: (): i32 = 0
