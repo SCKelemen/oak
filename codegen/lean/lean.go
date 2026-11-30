@@ -1124,12 +1124,16 @@ func (em *emitter) writeBack(written []string, lines *[]string) {
 	})
 	for _, name := range windows {
 		alias, _ := em.scope.alias(name)
-		if alias.whole {
-			*lines = append(*lines, fmt.Sprintf("%slet %s := %s", em.indent, ident(alias.owner), ident(name)))
-		} else {
-			*lines = append(*lines, fmt.Sprintf("%slet %s := ((%s.extract 0 %s) ++ %s ++ (%s.extract (%s + %s.size) %s.size))",
-				em.indent, ident(alias.owner), ident(alias.owner), alias.low, ident(name), ident(alias.owner), alias.low, ident(name), ident(alias.owner)))
-		}
+		em.writeWindow(name, alias, lines)
+	}
+}
+
+func (em *emitter) writeWindow(name string, alias spanAlias, lines *[]string) {
+	if alias.whole {
+		*lines = append(*lines, fmt.Sprintf("%slet %s := %s", em.indent, ident(alias.owner), ident(name)))
+	} else {
+		*lines = append(*lines, fmt.Sprintf("%slet %s := ((%s.extract 0 %s) ++ %s ++ (%s.extract (%s + %s.size) %s.size))",
+			em.indent, ident(alias.owner), ident(alias.owner), alias.low, ident(name), ident(alias.owner), alias.low, ident(name), ident(alias.owner)))
 	}
 }
 
@@ -1267,7 +1271,11 @@ func (em *emitter) statementInner(stmt ast.Statement, lines *[]string) error {
 				return nil
 			}
 			// A call in statement position is evaluated for its span effects.
-			if _, err := em.expr(call, ""); err != nil {
+			if window, owner := em.directWindow(call); window != nil && em.scope.isSpan(owner) {
+				if err := em.windowStatement(call, window, owner); err != nil {
+					return err
+				}
+			} else if _, err := em.expr(call, ""); err != nil {
 				return err
 			}
 			*lines = append(*lines, hoisted...)
@@ -1734,6 +1742,9 @@ func rootIdentifier(expr ast.Expression) string {
 // such writes from loop and arm write sets (oak #186).
 func (em *emitter) callWrites(call *ast.InvocationExpression) []string {
 	owners := spanArguments(call)
+	if _, owner := em.directWindow(call); owner != "" {
+		owners = append(owners, owner)
+	}
 	_, state := em.callState(call)
 	owners = append(owners, state...)
 	route, routed := em.routes[em.fnKey][call]
@@ -1787,6 +1798,64 @@ func addressOf(expr ast.Expression) string {
 		return id.Value
 	}
 	return ""
+}
+
+// A standalone call with a single span parameter has no sibling arguments
+// to alias or reorder. A pure callee with respect to package state also has
+// no implicit global argument that could alias the owner.
+func (em *emitter) directWindow(call *ast.InvocationExpression) (*ast.InvocationExpression, string) {
+	if len(call.Arguments) != 1 || (call.CheckedBinding != ast.CallPackageBinding && call.CheckedBinding != ast.CallSelf) {
+		return nil, ""
+	}
+	window, ok := call.Arguments[0].(*ast.InvocationExpression)
+	if !ok || window.CheckedBinding != ast.CallIntrinsic {
+		return nil, ""
+	}
+	callee, ok := window.Function.(*ast.Identifier)
+	if !ok || callee.Value != "subslice" || len(window.Arguments) != 3 {
+		return nil, ""
+	}
+	route, ok := em.routes[em.fnKey][call]
+	if !ok || len(em.touched[route.target]) != 0 {
+		return nil, ""
+	}
+	fn := em.functions[route.target]
+	if fn == nil || fn.Receiver != nil || len(fn.Parameters) != 1 || !isSpanType(fn.Parameters[0].Type) {
+		return nil, ""
+	}
+	owner, ok := window.Arguments[0].(*ast.Identifier)
+	if !ok {
+		return nil, ""
+	}
+	return window, owner.Value
+}
+
+// Bind the offset before forming the window, use the normal threaded call,
+// then splice the returned array into the owner. The surrounding statement
+// handles transitive writeback if the owner itself is a named window.
+func (em *emitter) windowStatement(call, window *ast.InvocationExpression, owner string) error {
+	preparations := len(*em.hoisted)
+	start, err := em.indexTerm(window.Arguments[1])
+	if err != nil {
+		return err
+	}
+	count, err := em.indexTerm(window.Arguments[2])
+	if err != nil {
+		return err
+	}
+	if len(*em.hoisted) != preparations {
+		return fmt.Errorf("writable argument %s has a bound that needs a do binding, which is outside the extracted subset (bind the bounds to locals first)", window.String())
+	}
+	low, part := em.freshTemp(), em.freshTemp()
+	*em.hoisted = append(*em.hoisted,
+		fmt.Sprintf("%slet %s : Nat := %s", em.indent, low, start),
+		fmt.Sprintf("%slet %s := (%s.extract %s (%s + %s))", em.indent, part, ident(owner), low, low, count))
+	route := em.routes[em.fnKey][call]
+	if _, err := em.bindCall(route.target, em.defName(em.functions[route.target]), []string{part}, []string{part}); err != nil {
+		return err
+	}
+	em.writeWindow(part, spanAlias{owner: owner, low: low}, em.hoisted)
+	return nil
 }
 
 // ---- expressions ----
@@ -2522,6 +2591,10 @@ func (em *emitter) extractedCall(key, name string, params []*ast.FunctionParamet
 			rebinds = append(rebinds, ident(owner))
 		}
 	}
+	return em.bindCall(key, name, args, rebinds)
+}
+
+func (em *emitter) bindCall(key, name string, args, rebinds []string) (string, error) {
 	// The callee's package state: passed from the caller's bindings and
 	// rebound from the result (docs/spec/95-extraction.md section 3).
 	for _, g := range em.touched[key] {
@@ -2888,7 +2961,7 @@ func (em *emitter) freshTemp() string {
 	for {
 		em.temps++
 		name := fmt.Sprintf("r%d", em.temps)
-		if !em.userNames[name] {
+		if !em.userNames[name] && em.globals[name] == nil && em.functions[name] == nil && em.adts[name] == nil {
 			return name
 		}
 	}

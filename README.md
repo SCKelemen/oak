@@ -19,6 +19,16 @@ work in progress.
 > Older top-level design documents and historical examples may use superseded
 > syntax or describe unimplemented designs.
 
+**Documentation:** [Install](docs/install.md) ·
+[Tour of Oak](docs/tour/README.md) ·
+[Proving with Oak](docs/proving/README.md) ·
+[CLI Manual](docs/cli/README.md) ·
+[Editors & LSP](docs/editors.md) ·
+[Specification](docs/spec/README.md) ·
+[Glossary](docs/spec/GLOSSARY.md) ·
+[Changelog](CHANGELOG.md) ·
+[Contributing](CONTRIBUTING.md)
+
 - [Getting started](#getting-started)
 - [Language essentials](#language-essentials)
 - [Compilation and targets](#compilation-and-targets)
@@ -63,7 +73,8 @@ it does not print anything.
 # Inspect the generated C.
 ./build/oak build --emit-c -o build/demo.c demo.oak
 
-# Run a package from the repository.
+# Run a package from the repository (exits with status 42 by design, the
+# example's computed result).
 ./build/oak run examples/modules
 ```
 
@@ -289,12 +300,19 @@ verdict. The [status matrix](docs/spec/STATUS.md) is the detailed evidence map.
 
 The CLI includes `build`, `run`, `install`, `vet`, `test`, `prove`, `protocol`,
 `list`, `doc`, `fmt`, `env`, `version`, `clean`, `autocomplete`, `repl`, `lsp`,
-and module/dependency/API commands under `mod`. `oak fmt` is a parse-preserving
-whitespace canonicalizer, not a general reflowing pretty-printer. The
-[VS Code extension](editors/vscode/README.md) connects the language server.
+and module/dependency/API commands under `mod` — see the
+[CLI manual](docs/cli/README.md) for every flag, environment variable, and exit
+code. `oak fmt` is a parse-preserving whitespace canonicalizer, not a general
+reflowing pretty-printer. `oak lsp --stdio` serves diagnostics, hover,
+go-to-definition, completion, formatting, and proof CodeLens to editors; see
+[docs/editors.md](docs/editors.md) and the
+[VS Code extension](editors/vscode/README.md).
 
 ```sh
 ./build/oak vet examples/modules
+./build/oak list std
+./build/oak doc bytes
+./build/oak prove --json laws.oak
 ./build/oak test --run '^TestEpoch$' examples/time
 ./build/oak test --list examples/testing
 ```
@@ -344,7 +362,9 @@ target, toolchain, and semantic contract; it is not a language-wide ranking.
 
 | Location | Purpose |
 | --- | --- |
-| [docs/spec](docs/spec/README.md) | Normative language/tooling contracts, stability, and verification status |
+| [docs/tour](docs/tour/README.md), [docs/proving](docs/proving/README.md) | Compiled 12-chapter Tour of Oak and live-verified Proving with Oak guide |
+| [docs/install.md](docs/install.md), [docs/cli](docs/cli/README.md), [docs/editors.md](docs/editors.md) | Installation, complete CLI reference, and editor/LSP configuration |
+| [docs/spec](docs/spec/README.md) | Normative language/tooling contracts, [glossary](docs/spec/GLOSSARY.md), stability, and verification status |
 | [compiler](compiler/), [semir](semir/), [optir](optir/) | Compilation pipeline, semantic representation, and optimization IR |
 | [codegen](codegen/), [nativegen](nativegen/), [machine](machine/), [wasm](wasm/) | C/Metal, native machine, and Wasm emission |
 | [asm](asm/), [asm/selfhost](asm/selfhost/README.md) | Production assembly/verification/linking and Oak bootstrap components |

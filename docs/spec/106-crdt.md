@@ -1908,10 +1908,35 @@ gaps and strictly increasing lists are in bijection (`ungaps_gaps`,
 `gaps_ungaps`, `asc_ungaps`); and two strictly sorted lists with the same
 members have the same G-Set bytes (`encodeSet_canonical`).
 
+The integers themselves are proved over the extraction, at any offset and
+for every `u64` (`spec/lean/Oak/Stdlib/CrdtVarintRefinement.lean`; the
+lengths and bytes are `nbytes` and `byteOf` of `VarintLaws.lean`).
+`enc_get_eq`: `enc_get` is total and, above 11, independent of the fuel.
+`enc_put_spec`: where the encoding fits the destination from `o` on,
+`enc_put` writes the LEB128 encoding of the value there, returns the
+position after it, and leaves every other byte as it was.
+`enc_get_encoded`: over bytes that are an encoding of `v` at a position
+that is not zero, `enc_get` returns `v` and the position after it.
+`enc_get_canonical`: **a read that succeeds consumed exactly the
+canonical (shortest) encoding of the value it returns**, inside the
+source. `enc_get_congr`: a read depends only on the bytes it consumes.
+`enc_round_trip`: what `enc_put` writes at `o`, `enc_get` reads back at
+`o` as the same value and the same end, which is `o` plus the length
+`enc_size` reports, and the bytes outside are untouched. The two
+hypotheses of the round trip are needed: `enc_get` refuses position zero
+(`enc_get_zero`; zero is how it reports a failed read, and every caller
+writes after the two-byte header), and `enc_put` does not check that the
+encoding fits (`enc_put_short`, kernel-checked: 300 written at position 1
+of a two-byte destination is not read back; every encoder compares
+`enc_size` with the destination first). The proof moves `enc_get`'s
+multi-byte path, the crdt extraction's copy of `varint_decode`, to the
+`varint` package's decoder at offset zero on the bytes from `o` on
+(`varint_decode_shift`) and reuses that module's theorems.
+
 Not proved: that the Oak loops compute the model's functions (the scan,
 fill, size and put loops are related to it by the tests above, not by a
-theorem); anything about the 64-bit width in the model (the ten-byte
-limit, the gap that would pass `2^64 - 1`); the round trip and canonicity
+theorem; the integers they read and write are, above); anything about
+the 64-bit width in the model (the gap that would pass `2^64 - 1`); the round trip and canonicity
 of the LWW-Element-Set, the dot store and the sequence, which have no
 model here; that a decoded state satisfies `*_valid` (tested on every
 accepted decode, compiled and under the fuzz targets); that a decoder
@@ -2108,7 +2133,9 @@ mutator produces (a zero dot, removed entries out of order).
 - otherwise the records from `acked` on, as many whole records as fit:
   record after record is taken while the header (sized as if `hi` were
   `next`) and the records so far fit `dst`. `hi` is `acked` plus the
-  number of records taken; `Full` when not one fits.
+  number of records taken; `Full` when not one fits. The dots are not
+  checked against a replica count here: that is the receiver's check
+  (`ActorOutOfRange`).
 
 `acked` is whatever the caller passes. The acknowledged counter is the
 safe choice; a sender may pass a later one to send ahead of the
@@ -2364,16 +2391,187 @@ the message starts after `seen`: `Refuses` of `CausalSync.tla`),
 slots as given and a log with the invariant: unchanged, or cut at
 `next + 1`).
 
-Not proved: that the Oak loops compute the model's join (`sync_apply`,
-`sync_join`, `sync_relog` and the encoding are related to this section by
-the differential test, not by a theorem); that the bytes `sync_send`
-writes are a message `sync_scan` accepts with the interval sent (it needs
-the LEB128 round trip over the extracted `enc_put` and `enc_get`, which
-is proved on the hand model `Codec` only), and that a deltas message
-keeps the invariant of the log (`sync_relog`); the round trip of
-`sync_ack_encode` and `sync_ack`; that a successful `sync_receive`
-that stops early has applied exactly the records below the `seen` it
-returns; the protocol — that `seen` and the acknowledgements make the
+Received deltas and the log
+(`spec/lean/Oak/Stdlib/CrdtSyncRelogRefinement.lean`). The record at a
+position of a message is read into the model (`recAt`, and `recEnd` for
+the position after it) through what the extracted `enc_get` returns.
+`sync_relog_ok`: on a log with the invariant and a sequence number left,
+`sync_relog` of a record that holds an entry and is one `sync_delta_ok`
+accepts is the model's `record` followed by the least number of `trim`
+steps that makes the log fit the storage — the statement of
+`sync_record_ok`, for a record read from a message. `sync_relog` does not
+check the two conditions on the record; `sync_scan` did: `scan_cases`
+shows that a message it accepts is a state message, or a deltas message
+with a non-empty interval that ends within `2^63 - 1` and, from the
+position in the header, `hi - lo` records that each hold an entry and are
+ones `sync_delta_ok` accepts. `sync_skip_some` and `sync_apply_next`:
+`sync_skip` and `sync_apply` return the position after the record.
+`sync_receive_refines`: **every outcome of `sync_receive` keeps the
+invariant of the log** — the slot storage keeps its size; an error
+returns the slots as given; and a receipt's log has the invariant over
+the returned slots, for a model whose `next` moved forward by at most
+`seen' - seen`, the number of the sender's changes applied. The theorem
+is for every fuel that covers the storage and the records of the message
+(`len(slots) + (hi - seen) + 14`; `sync_receive_keeps` states it for
+every fuel from `len(slots) + 2^63 + 14` on, which covers every message),
+with `sync_fits` and `sync_apply` opaque except for the position
+`sync_apply` returns.
+
+The acknowledgement round trip
+(`spec/lean/Oak/Stdlib/CrdtSyncAckRefinement.lean`).
+`sync_ack_round_trip`: in a destination with room, `sync_ack_encode`
+writes 3 bytes plus the LEB128 length of `seen` and nothing after them,
+and **`sync_ack` on exactly those bytes reads what was written**: an
+error when `seen` is above the sender's `next`, the counter `seen` with
+`refused` set when the receipt was a refusal, and the greater of the old
+counter and `seen` otherwise (`ackOf`). `sync_ack_encode_full`: a
+destination without that room is refused with `Full` and returned as
+given.
+
+The deltas message, sent and scanned
+(`spec/lean/Oak/Stdlib/CrdtSyncWireRefinement.lean`,
+`spec/lean/Oak/Stdlib/CrdtSyncSendRefinement.lean`). The wire format of
+section 15.3 is written down as lists of bytes: `encV` (canonical LEB128),
+`encEntry`, `encRec`, and `msgOf lo hi records` (`01 0A lo hi`, then the
+records). `sync_scan_msg`: on bytes that are exactly `msgOf lo hi records`,
+with `hi - lo` records that each hold an entry and are ones
+`sync_delta_ok` accepts, `lo < hi` and `hi <= 2^63 - 1`, `sync_scan`
+returns the header `(deltas, lo, hi)` when every dot names an actor below
+the receiver's replica count and `ActorOutOfRange` otherwise, and the
+records at the header's position read back as `records` (`recsAt`): the
+converse of `scan_cases`. On the sender, for a log with the invariant:
+`sync_lower_spec` (the binary search returns the first slot of the record
+numbered `acked`), `sync_record_end_spec`, `sync_record_size_spec` (the
+size is the length of the record's bytes), `sync_record_put_spec` and
+`sync_send_deltas_spec` (the bytes written are `msgOf acked hi` of the
+records taken). `sync_send_scan`: **for a log with the invariant whose
+slots are exactly the storage and a counter inside the log
+(`base <= acked < next`), `sync_send` either returns `Full` with the
+destination as given — and then the header, counted with the length of
+`next`, and the record numbered `acked` do not fit — or sends `n >= 1`
+records: `hi = acked + n`, the destination keeps its size and every byte
+from `bytes` on, its first `bytes` bytes are exactly `msgOf acked hi` of
+the `n` records of the log from the one numbered `acked` on, the record
+after them (if the log holds one) did not fit, and `sync_scan` of exactly
+those bytes at a receiver returns the header `(deltas, acked, hi)` with
+those records, or `ActorOutOfRange` when one of their dots names an actor
+at or above the receiver's replica count.** `sync_send_receive` restates
+the guard for the sender: the message is refused exactly when `acked` is
+above the receiver's `seen`, and `seen` advances at most to the `hi` the
+sender reported. `sync_send_shape`, `sync_send_nothing` and
+`sync_send_eq_state` are the other branches (a log that is not the storage,
+a neighbor that has acknowledged everything, a counter below the log).
+Two kernel-checked instances mark what the theorem does not promise.
+`sync_send_actor_out_of_range`: the sender does not check actors — a log
+holding a change by actor 5 is sent, and a receiver with two actors
+answers `ActorOutOfRange`; replicas that exchange deltas must agree on the
+replica count, or the larger one's changes are undeliverable to the
+smaller. `sync_send_full_counts_next`: with the changes 126 and 127 logged
+and `acked = 126`, the message for the first change alone is 8 bytes
+(`01 0A 7E 7F 01 07 00 01`), and a destination of 8 bytes is refused with
+`Full`, because the room is counted with the two bytes of `next = 128`; 9
+bytes are accepted and 8 written. `Full` therefore means "does not fit
+with the header sized for `next`", at most 9 bytes more than the message.
+
+Applying a sent record
+(`spec/lean/Oak/Stdlib/CrdtSyncApplyRefinement.lean`), for a record whose
+bytes are in place — the encoding `sync_send` writes — and a state
+`dots_valid` accepts, held without a cloud. `sync_fits_spec`: `sync_fits`
+returns, with the entries and the vector as given, and when it answers
+`true` the record fits the state (`Fits`): the removed dots are in the
+vector, the new dot is in the vector or the one after it, and a new entry
+has a slot, free or freed by a removed entry the store holds.
+`sync_apply_spec`: **on a record that fits, `sync_apply` returns the
+position after the record and leaves a state that meets the specification
+of `dots_apply_delta` for the record's delta** (`Applied`, section 9: the
+entries not listed removed, plus the new entry when its dot is new; the
+context enlarged by exactly the delta's dots; everything `dots_valid`
+checks), in storage of the same size; and a step that reports no change
+left the state as it was. `sync_apply_join`: with the conditions of
+`Applied.refines` (a dot names one event), the state after is the model's
+join of the state before with the delta. These two theorems rest on the
+dot-store lemmas of section 9 and inherit their `bv_decide` axioms
+(`dotSeq_le`, `dot_inj`, `dot_lt_seq`); the loops of `sync_apply` and
+`sync_fits` themselves are proved without them.
+
+Receiving a deltas message
+(`spec/lean/Oak/Stdlib/CrdtSyncDeltasRefinement.lean`), forward, for a
+message that is the encoding of records — `msgOf lo hi rs`, what
+`sync_send` writes. `sync_fits_iff`: on a state whose entries are sorted,
+`sync_fits` answers `true` exactly when the record fits (`Fits`).
+`Run cap s rs k q` is the model of the loop: the records `rs` applied to
+`s` in order, each one that fits by `Applied`, until one does not fit or
+the records end; `k` were applied and the state is `q`. `Run.stopped`:
+when `k` is not all of them, the record numbered `k` does not fit `q`.
+`Run.join`: when a dot names one event — every entry of the state and of
+the records has the key one function gives its dot, and no record lists
+its new entry as removed — `q` denotes the model's join of `s` with the
+deltas of the first `k` records, in order.
+`sync_receive_deltas_msg`: **the receiver's state is one `dots_valid`
+accepts, held without a cloud, with `count` inside the storage; its log
+has the invariant; every dot of the message names an actor of its vector;
+`lo ≤ seen < hi`; and the log has sequence numbers left for the records
+from `seen` on. Then `sync_receive` returns, for every fuel from
+`slen rs + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records from `seen` on**; the `seen - lo` records
+below `seen` are skipped. `Received` is one of two things. When the first
+record from `seen` on does not fit, the answer is `Full` and the state,
+the vector, the slots and the scratch are as given. Otherwise the answer
+is a receipt, not `refused`: `k ≥ 1` records were applied, `seen`
+advanced by `k`, the storage kept its sizes, the state is a `Run` of the
+records from `seen` on, and the log has the invariant with `next` moved
+by at most `k`. `sync_send_receive_deltas` is the same statement for the
+bytes `sync_send` wrote from a log with the invariant, for
+`acked ≤ seen < sent.hi`. `Received.join`: under the conditions of
+`Run.join` the state after is again one `dots_valid` accepts and denotes
+the join of the state before with the deltas of the `k` records applied;
+and when the call stopped early, the record at the `seen` it returns does
+not fit the state it left, so that record is the one sent again. These
+theorems inherit the same three `bv_decide` axioms through
+`sync_apply_spec` and `Applied.refines`; `sync_fits_iff` and the skip loop
+do not.
+
+Five kernel-checked instances bound these statements. The message
+`01 0A 00 02 01 07 00 01 01 08 00 02` (two changes, each a new entry) at a
+store with room for one entry is a success with `seen = 1`
+(`sync_receive_later_full`); at a store with no room it is `Full`
+(`sync_receive_first_full`). Outside the conditions of `Received.join` the
+result is not the join: a record that adds and removes the same entry
+(`03 07 00 01 07 00 01`) at a state that holds it leaves no entry, where
+the join keeps it (`sync_receive_live_dead`); a record that removes
+`(8, dot 1)` at a state holding `(7, dot 1)` keeps the entry, where the
+join drops it (`sync_receive_two_keys`). And `sync_receive` does not check
+the state it is given: at a store that holds `(7, dot 1)` under a vector
+that has not seen dot 1, receiving that entry stores it twice
+(`sync_receive_unchecked_state`).
+
+An accepted deltas message is canonical
+(`spec/lean/Oak/Stdlib/CrdtSyncCanonRefinement.lean`).
+`sync_scan_canonical`: **the bytes of a deltas message `sync_scan`
+accepts are exactly `msgOf lo hi rs`** for the header's interval and the
+`hi - lo` records read from the header's position — the version, the
+type, the shortest encodings of `lo` and `hi`, then each record as its
+head and its entries, and nothing else; the interval is not empty and
+ends within `2^63 - 1`, and every record holds an entry and is one
+`sync_delta_ok` accepts. It follows from `enc_get` accepting only the
+shortest encoding and from the two bounds the scan checks on every item
+(`item_canon`: an actor below `DOT_ACTOR_LIMIT` and a sequence number
+within `DOT_SEQ_MAX` make the item the encoding of the entry it
+denotes). An interval of records therefore has one accepted encoding.
+`scan_records_at`: each record of an accepted message is in place, so
+`sync_fits_iff`, `sync_apply_spec` and `sync_apply_join` hold at every
+record of every accepted message. `sync_receive_deltas_accepted`: **for
+any bytes `sync_scan` accepts as a deltas message, under the receiver
+conditions above, `sync_receive` returns for every fuel from
+`len(src) + len(entries) + len(slots) + 17` on, and the outcome is
+`Received` for the records the message reads as, from `seen` on** —
+nothing is assumed about who wrote the bytes.
+
+Not proved: that `sync_join` computes the model's join (related to this
+section by the differential test, not by a theorem); what
+`sync_send` writes for a counter below the log (the full-state message of
+`sync_send_state`, and its scan), and what `sync_receive_state` makes of
+it; the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

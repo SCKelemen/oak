@@ -52,8 +52,9 @@ structure ReaderState where
   end_ : UInt32
   cursor : Cursor
   last : Transfer
+  sought : UInt8
   deriving Repr, BEq, DecidableEq
-instance : Inhabited ReaderState := ⟨{ start := (0 : UInt32), end_ := (0 : UInt32), cursor := (default : Cursor), last := (default : Transfer) }⟩
+instance : Inhabited ReaderState := ⟨{ start := (0 : UInt32), end_ := (0 : UInt32), cursor := (default : Cursor), last := (default : Transfer), sought := (0 : UInt8) }⟩
 
 structure Range where
   start : UInt32
@@ -70,6 +71,18 @@ inductive ReadLine where
 
 inductive Poll where
   | Line (payload : ReadLine)
+  | Fill (payload : UInt32)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Peek where
+  | Bytes (payload : Range)
+  | Short (payload : Range)
+  | NeedSpace (payload : UInt32)
+  | Stopped (payload : Transfer)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive PeekPoll where
+  | Peek (payload : Peek)
   | Fill (payload : UInt32)
   deriving Repr, Inhabited, BEq, DecidableEq
 
@@ -262,6 +275,20 @@ def relocated (s : ReaderState) (fuel : Nat) : Option (ReaderState) := do
   let next := { next with end_ := (s.end_ - s.start) }
   pure next
 
+def seeking (s : ReaderState) (delim : UInt8) (fuel : Nat) : Option (ReaderState) := do
+  let next : ReaderState := s
+  let next ← (if (s.sought != delim) then (do
+      let next := { next with cursor := ({ searched := (0 : UInt32) } : Cursor) }
+      let next := { next with sought := delim }
+      pure next)
+    else (do
+      pure next))
+  pure next
+
+def find_pending (data : Array UInt8) (s : ReaderState) (done : UInt32) (delim : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← find (data.extract (s.start + done).toNat s.end_.toNat) delim fuel
+  pure r1
+
 def copy_into.loop1 (dst : Array UInt8) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -281,6 +308,10 @@ def copy_into (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Res
       let (dst, i) ← copy_into.loop1 dst src n i fuel
       pure ((Result_u32_CopyError.Ok n), dst)))
   pure (r1, dst)
+
+def copy_live (dst : Array UInt8) (src : Array UInt8) (start : UInt32) (n : UInt32) (fuel : Nat) : Option (Unit × Array UInt8) := do
+  let (r1, dst) ← copy_into dst (src.extract start.toNat (start + n).toNat) fuel
+  pure ((), dst)
 
 def copy_pending (dst : Array UInt8) (src : Array UInt8) (s : ReaderState) (fuel : Nat) : Option (Unit × Array UInt8) := do
   let (r1, dst) ← copy_into dst (src.extract s.start.toNat s.end_.toNat) fuel

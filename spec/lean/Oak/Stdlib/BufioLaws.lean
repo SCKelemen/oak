@@ -294,10 +294,10 @@ theorem read_accepted (s : ReaderState) (capacity : UInt32) (t : Transfer) (fuel
       rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
     exact ⟨exactAdd, by change (s.end_ + t.count).toNat ≤ capacity.toNat; omega⟩
 
-/-- Relocating the unread bytes preserves their length, search cursor and
-pending stream outcome. -/
+/-- Relocating the unread bytes preserves their length, search cursor, its
+delimiter and the pending stream outcome. -/
 theorem relocate_unread (s : ReaderState) (fuel : Nat) (valid : s.start ≤ s.end_) :
-    relocated s fuel = some ⟨0, (s.end_.toNat - s.start.toNat).toUInt32, s.cursor, s.last⟩ := by
+    relocated s fuel = some ⟨0, (s.end_.toNat - s.start.toNat).toUInt32, s.cursor, s.last, s.sought⟩ := by
   have sub := UInt32.toNat_sub_of_le _ _ valid
   simp [relocated, ← sub]
 
@@ -307,7 +307,8 @@ theorem consume_line (s : ReaderState) (item : Line) (fuel : Nat)
     (valid : s.start ≤ s.end_) (fits : item.advance ≤ s.end_ - s.start) :
     let next := s.start + item.advance
     after_line s item fuel =
-      some (if next = s.end_ then ⟨0, 0, ⟨0⟩, s.last⟩ else ⟨next, s.end_, ⟨0⟩, s.last⟩) ∧
+      some (if next = s.end_ then ⟨0, 0, ⟨0⟩, s.last, s.sought⟩
+        else ⟨next, s.end_, ⟨0⟩, s.last, s.sought⟩) ∧
       next.toNat = s.start.toNat + item.advance.toNat := by
   dsimp only
   constructor
@@ -317,6 +318,13 @@ theorem consume_line (s : ReaderState) (item : Line) (fuel : Nat)
     change s.start.toNat ≤ s.end_.toNat at valid
     have bound := s.end_.toNat_lt
     rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
+
+/-- A search resumes at its cursor only for the delimiter that produced it.
+Any other delimiter starts again at the first unread byte. -/
+theorem seek_cursor (s : ReaderState) (delim : UInt8) (fuel : Nat) :
+    seeking s delim fuel = some
+      (if s.sought = delim then s else { s with cursor := ⟨0⟩, sought := delim }) := by
+  by_cases h : s.sought = delim <;> simp [seeking, h]
 
 /-- Every sink outcome keeps its progress and cause, with the two exceptions
 of an overcount and an unexplained zero on a nonempty request. -/

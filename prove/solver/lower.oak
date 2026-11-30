@@ -1133,6 +1133,11 @@ REASON_QUANT_REACH: u32 = 59
 // loops too, and a loop it does not prove to have exited may with more
 // iterations (driver.oak lower_in_oak).
 REASON_UNWIND: u32 = 60
+// The check of an unrolled loop exceeded the node budget: more iterations
+// only make it larger, so the loop stays outside the lowering
+// (driver.oak discharge_obligations; the Go lowering's
+// dischargeObligations).
+REASON_UNWIND_BUDGET: u32 = 61
 
 // close_quantifier_traps takes the trap conditions a quantifier body
 // recorded, from the count at its entry. The quantifier term is the body
@@ -3481,6 +3486,11 @@ fill_witness: (lw: Lower, w: [*]u32, b: [*]u32, k: u32, leaves: u32, m: u32): ()
 leaf_value: (lw: Lower, w: [*]u32, li: u32): u64 = (u64(w[lw.snap_at + li * u32(2) + u32(1)]) << u64(32)) | u64(w[lw.snap_at + li * u32(2)])
 term_value: (lw: Lower, w: [*]u32, t: u32): u64 = (u64(w[lw.leaves_at + t * u32(2) + u32(1)]) << u64(32)) | u64(w[lw.leaves_at + t * u32(2)])
 
+// WITNESS_QUANT_STEP_BUDGET bounds total quantifier body iterations across a
+// witness pass or counterexample confirmation (prover-performance finding 3).
+// Exhaustion aborts inconclusively without producing a refutation or proof.
+WITNESS_QUANT_STEP_BUDGET: u32 = 8192
+
 // eval_terms evaluates every term in order under the leaf values (the
 // leaf store holds the values, two words per term), an operation term as
 // its IEEE value (float_eval); false when a term is outside the evaluator
@@ -3494,8 +3504,19 @@ term_value: (lw: Lower, w: [*]u32, t: u32): u64 = (u64(w[lw.leaves_at + t * u32(
 // the next value, or closes at the deciding value — false under forall,
 // true under exists — or at the domain's end. Nested quantifiers open
 // frames of their own inside the restart.
-eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
+eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool =
+  eval_terms_bounded(lw, w, b, nterms, u32(0)) >= u32(2)
+
+// eval_terms_bounded evaluates every term in order with an optional
+// deterministic quantifier-iteration budget. When budget == 0, evaluation is
+// unbounded and returns 2 on completion or 1 when a term is outside the
+// evaluator. When budget >= 2, (budget - 2) quantifier body iterations remain:
+// exhaustion returns 0 (aborted, inconclusive), an unsupported term returns 1,
+// and completion returns the remaining budget (>= 2) for the next input.
+eval_terms_bounded: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, budget: u32): u32 {
   ok: Bool = true
+  aborted: Bool = false
+  rem: u32 = budget == u32(0) ? { u32(2) } | { budget }
   t: u32 = 0
   qsp: u32 = 0
   while t < nterms && ok {
@@ -3513,13 +3534,19 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
       active: Bool = qsp > u32(0) && w[lw.argv_at + (qsp - u32(1)) * u32(3)] == t
       !active ? {
         (qsp >= MAX_QFRAMES || qw > u32(16)) ? { ok = false } | {
-          fr: u32 = lw.argv_at + qsp * u32(3)
-          w[fr] = t
-          w[fr + u32(1)] = u32(0)
-          qsp = qsp + u32(1)
-          w[lw.snap_at + leaf * u32(2)] = u32(0)
-          w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
-          next = bb
+          (budget != u32(0) && rem <= u32(2)) ? {
+            aborted = true
+            ok = false
+          } | {
+            budget != u32(0) ? { rem = rem - u32(1) } | { }
+            fr: u32 = lw.argv_at + qsp * u32(3)
+            w[fr] = t
+            w[fr + u32(1)] = u32(0)
+            qsp = qsp + u32(1)
+            w[lw.snap_at + leaf * u32(2)] = u32(0)
+            w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
+            next = bb
+          }
         }
       } | {
         fr: u32 = lw.argv_at + (qsp - u32(1)) * u32(3)
@@ -3530,10 +3557,16 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
           value = (decided != universal) ? { u64(1) } | { u64(0) }
           qsp = qsp - u32(1)
         } | {
-          w[fr + u32(1)] = v
-          w[lw.snap_at + leaf * u32(2)] = v
-          w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
-          next = bb
+          (budget != u32(0) && rem <= u32(2)) ? {
+            aborted = true
+            ok = false
+          } | {
+            budget != u32(0) ? { rem = rem - u32(1) } | { }
+            w[fr + u32(1)] = v
+            w[lw.snap_at + leaf * u32(2)] = v
+            w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
+            next = bb
+          }
         }
       }
     } | {
@@ -3553,7 +3586,19 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
     w[lw.leaves_at + t * u32(2) + u32(1)] = u32_trunc_u64(value >> u64(32))
     t = next
   }
-  ok
+  ok ? { rem } | { aborted ? { u32(0) } | { u32(1) } }
+}
+
+// problem_has_float reports whether the lowered problem contains any
+// uninterpreted float or non-power-of-two division term (KIND_FLOAT).
+problem_has_float: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
+  has: Bool = false
+  t: u32 = 0
+  while t < nterms && !has {
+    tkind(lw, w, b, t) == KIND_FLOAT ? { has = true } | { }
+    t = t + u32(1)
+  }
+  has
 }
 
 // mentioned_leaves lists the leaves some parameter term reads (path
@@ -3589,11 +3634,13 @@ witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim:
   w[lw.path_at] = u32(0x7F4A7C15)
   w[lw.path_at + u32(1)] = u32(0x9E3779B9)
   total: u32 = witness_count(m)
+  rem: u32 = WITNESS_QUANT_STEP_BUDGET + u32(2)
   k: u32 = 0
   verdict: u32 = 0
   while k < total && verdict == u32(0) {
     fill_witness(lw, w, b, k, leaves, m)
-    eval_terms(lw, w, b, nterms) ? {
+    rem = eval_terms_bounded(lw, w, b, nterms, rem)
+    rem >= u32(2) ? {
       r: u32 = 0
       while r < ntraps && verdict == u32(0) {
         verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(4) } | { u32(0) }

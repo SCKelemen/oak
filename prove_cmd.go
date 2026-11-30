@@ -23,12 +23,12 @@ import (
 
 // proveOptions are the flags of `oak prove`.
 type proveOptions struct {
-	solverModule                         string
-	lean, leanBinary, solver, cnf, cross string
-	synthesize, candidates               string
-	certify, replay                      string
-	check, witness, synthesisJSON        bool
-	cases, conflicts, synthesisRounds    int
+	solverModule                           string
+	lean, leanBinary, solver, cnf, cross   string
+	synthesize, candidates                 string
+	certify, replay                        string
+	check, witness, synthesisJSON, jsonOut bool
+	cases, conflicts, synthesisRounds      int
 
 	// timeout is --timeout: the limit on the whole command's running
 	// time, zero for none.
@@ -46,7 +46,7 @@ const proveTimeoutStatus = 124
 func newProveCommand() *clix.Command {
 	cmd := clix.NewCommand("prove")
 	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
-	cmd.Usage = "oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
+	cmd.Usage = "oak prove [--json] [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
 	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors, 124 when --timeout expires first."
 	var o proveOptions
 	var target string
@@ -80,6 +80,7 @@ func newProveCommand() *clix.Command {
 	str(&o.candidates, "candidates", "", "with --synthesize or --certify, read a JSON array of candidate predicate strings")
 	integer(&o.synthesisRounds, "synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
 	boolean(&o.synthesisJSON, "synthesis-json", "with --synthesize, print the structured evidence and candidate feedback")
+	boolean(&o.jsonOut, "json", "emit structured JSON proof verdicts to stdout")
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or law file (default .)", Positional: true},
 		Value:       &target,
@@ -148,7 +149,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 	}
 	target = filepath.Clean(target)
 	if o.certify != "" || o.replay != "" {
-		if o.certify == "" || !given || (*solver != "oak" && *solver != "sat") || *cross != "go" || *synthesize != "" || *witness || *leanOut != "" || *cnfDir != "" || *synthesisJSON || *synthesisRounds < 0 || (o.replay != "" && (*candidates != "" || *synthesisRounds != 0)) || *cases < 0 || *conflicts < 0 {
+		if o.certify == "" || !given || (*solver != "oak" && *solver != "sat") || *cross != "go" || *synthesize != "" || *witness || *leanOut != "" || *cnfDir != "" || *synthesisJSON || o.jsonOut || *synthesisRounds < 0 || (o.replay != "" && (*candidates != "" || *synthesisRounds != 0)) || *cases < 0 || *conflicts < 0 {
 			fmt.Fprintln(stderr, "usage: oak prove --certify theorem [--replay evidence.json] [--cases N] file.oak")
 			return 2
 		}
@@ -159,13 +160,17 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *synthesize != "" {
-		if !given || *solver != "go" || *cross != "go" || *leanOut != "" || *check || *witness || *cnfDir != "" {
+		if !given || *solver != "go" || *cross != "go" || *leanOut != "" || *check || *witness || *cnfDir != "" || o.jsonOut {
 			fmt.Fprintln(stderr, "usage: oak prove --solver go --synthesize theorem [--candidates predicates.json] [--synthesis-rounds N] [--synthesis-json] [--cases N] file.oak")
 			return 2
 		}
 		return synthesizeCommand(target, *synthesize, *candidates, *cases, *synthesisRounds, *synthesisJSON, stdout, stderr)
 	}
 	if *solver == "self" {
+		if o.jsonOut {
+			fmt.Fprintln(stderr, "oak prove: --json is not supported with --solver self")
+			return 2
+		}
 		// The prover written in Oak (prove/solver/shell.oak): the file to
 		// the rows, with the Go ladder as the cross-check when asked.
 		return selfProve(target, *cases, *conflicts, *cross == "go", *leanOut, *witness, stdout, stderr)
@@ -203,14 +208,27 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(results) == 0 {
+		if o.jsonOut {
+			encoded, err := prove.FormatJSON(nil)
+			if err != nil {
+				fmt.Fprintf(stderr, "oak prove: json: %v\n", err)
+				return 2
+			}
+			_, _ = stdout.Write(encoded)
+			return 0
+		}
 		fmt.Fprintln(stdout, "oak prove: no theorems")
 		return 0
+	}
+	infoOut := stdout
+	if o.jsonOut {
+		infoOut = stderr
 	}
 	if *solver == "sat" || *cnfDir != "" {
 		// The certificate rung (prove_sat.go): the clauses of every
 		// bit-level obligation, a SAT solver when one is installed, and its
 		// certificate checked twice before a row changes.
-		results = certificateRung(model, results, *solver == "sat", *cnfDir, *conflicts, stdout)
+		results = certificateRung(model, results, *solver == "sat", *cnfDir, *conflicts, infoOut)
 	}
 	if *solver == "oak" || *solver == "wasm" {
 		// The Oak solver (prove/solver/bdd.oak) decides the bit-level rung:
@@ -336,21 +354,33 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *witness {
-		skips, err := witnesses(comp, results, *cases, stdout, stderr)
+		skips, err := witnesses(comp, results, *cases, infoOut, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: witness: %v\n", err)
 			return 2
 		}
 		if skips != "" {
-			fmt.Fprintf(stdout, "oak prove: witness left to the interpreter: %s\n", skips)
+			fmt.Fprintf(infoOut, "oak prove: witness left to the interpreter: %s\n", skips)
 		}
 	}
+	prove.AttachLocations(results, model)
 	exit := 0
 	for _, r := range results {
-		fmt.Fprintf(stdout, "%-9s %s: %s\n", r.Status, r.Name, r.Detail)
 		if !r.Advisory && r.Status != prove.Decided && r.Status != prove.Proved {
 			exit = 1
 		}
+	}
+	if o.jsonOut {
+		encoded, err := prove.FormatJSON(results)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak prove: json: %v\n", err)
+			return 2
+		}
+		_, _ = stdout.Write(encoded)
+		return exit
+	}
+	for _, r := range results {
+		fmt.Fprintf(stdout, "%-9s %s: %s\n", r.Status, r.Name, r.Detail)
 	}
 	fmt.Fprintf(stdout, "oak prove: %s\n", prove.Summary(results))
 	if *leanOut != "" {

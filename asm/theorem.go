@@ -385,8 +385,8 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 		return undecided("the body has a data-dependent loop")
 	}
 	if len(lowering.reach) > 0 || len(lowering.unwound) > 0 {
-		if refusal := lowering.dischargeObligations(assume); refusal != nil {
-			return nil, refusal, len(lowering.unwound) > 0
+		if refusal, refuted := lowering.dischargeObligations(assume); refusal != nil {
+			return nil, refusal, refuted && len(lowering.unwound) > 0
 		}
 	}
 	// Unsigned division is an uninterpreted function of its operands, so
@@ -445,19 +445,26 @@ func (lo *oakLowering) theoremOver(claim *term, traps []*term) *loweredTheorem {
 //     unrolled to (lo.unwound, unwindLoop), so the unrolled loop is the
 //     loop.
 //
-// nil means both hold; otherwise the theorem is open at the bit level, and
-// lowerTheorem unrolls the loops further while it can.
-func (lo *oakLowering) dischargeObligations(assume *term) *Decision {
+// nil means both hold; otherwise the theorem is open at the bit level.
+// refuted reports an input at which an obligation holds, a loop still
+// running among them: lowerTheorem then unrolls the loops further while it
+// can. A check that exceeded the node budget is not unrolled further, since
+// more iterations only make it larger.
+func (lo *oakLowering) dischargeObligations(assume *term) (refusal *Decision, refuted bool) {
 	obligations := disjoinTraps(append(append([]*term{}, lo.reach...), lo.unwound...))
 	assume = binaryTerm("and", assume, unsignedDivisionFacts([]*term{obligations}))
 	claim, _ := assembleTheoremRoots(assume, notTerm(obligations), nil)
 	decision := decideLowered(lo.theoremOver(claim, nil))
 	if decision.Kind == DecisionProven {
-		return nil
+		return nil, false
 	}
+	refuted = decision.Kind == DecisionRefuted
 	var kinds []string
-	if len(lo.unwound) > 0 {
+	switch {
+	case len(lo.unwound) > 0 && refuted:
 		kinds = append(kinds, fmt.Sprintf("a loop may run more than %d iterations", lo.unwinding))
+	case len(lo.unwound) > 0:
+		kinds = append(kinds, fmt.Sprintf("the decider could not show that every loop exits within %d iterations", lo.unwinding))
 	}
 	if len(lo.reach) > 0 {
 		kinds = append(kinds, "a quantifier body may trap before or after its deciding assignment")
@@ -470,7 +477,7 @@ func (lo *oakLowering) dischargeObligations(assume *term) *Decision {
 	default:
 		message += " (" + decision.Message + ")"
 	}
-	return &Decision{Kind: DecisionUndecided, Message: message}
+	return &Decision{Kind: DecisionUndecided, Message: message}, refuted
 }
 
 // unsignedDivisionFacts conjoins, for every unsigned division in the
@@ -598,9 +605,13 @@ func rebuilt(simplified, lowered *loweredTheorem) bool {
 	return false
 }
 
-// witnessEvaluationBudget bounds the quantifier body evaluations of the
-// witness pass over all its inputs.
-const witnessEvaluationBudget = uint64(1) << 20
+// witnessEvaluationBudget bounds the static quantifier-cost estimate used to
+// size witness inputs; witnessQuantifierStepBudget enforces a hard deterministic
+// runtime cap on total quantifier body iterations across a witness pass.
+const (
+	witnessEvaluationBudget     = uint64(1) << 20
+	witnessQuantifierStepBudget = int64(8192)
+)
 
 // quantifierEvaluations estimates the quantifier body evaluations one
 // evaluation of the terms costs: a quantifier is its binder's domain times
@@ -655,16 +666,13 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 	inputs := witnessInputs(lowered.programNames(), widths)
 	// A bounded quantifier is enumerated on every input: two nested u8
 	// binders are 65,536 body evaluations per input and 18 million over the
-	// fixed inputs, 13 s before the first diagram, and three binders did not
-	// finish (review: prover-performance finding 3). The pass is a filter
-	// that only refutes, and the diagrams decide alike without it, so it
-	// keeps the leading inputs (the boundary values first) that fit the
-	// budget.
-	cost := quantifierEvaluations(append([]*term{t}, traps...), map[*term]uint64{})
-	if allowed := witnessEvaluationBudget / cost; allowed < uint64(len(inputs)) {
-		inputs = inputs[:allowed]
-	}
+	// fixed inputs, and three u8 or two u16 binders hang before the first
+	// diagram (review: prover-performance finding 3). Enforce a deterministic
+	// runtime step budget across the witness pass: when exhausted, evaluation
+	// aborts inconclusively (never treated as refuted, proved, or trapped) and
+	// falls straight through to the sound word-level and BDD deciders.
 	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
+	evaluator.quantBudget = witnessQuantifierStepBudget
 	claimHasApplication := theoremHasGeneralApplication(t, nil)
 	trapHasApplication := make([]bool, len(traps))
 	for i, trap := range traps {
@@ -679,7 +687,11 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 			if trapHasApplication[i] {
 				continue
 			}
-			if fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env)); known && fires != 0 {
+			val, completed := evaluator.evaluateBounded(trap, env)
+			if !completed {
+				return Decision{}, false
+			}
+			if fires, known := lowered.settled(trap, env, val); known && fires != 0 {
 				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, true
 			}
 		}
@@ -688,7 +700,11 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 		}
 		// An input refutes when the claim is false there whichever NaN
 		// an operation yields; one that depends on the NaN is passed over.
-		if holds, known := lowered.settled(t, env, evaluator.evaluate(t, env)); known && holds != 1 {
+		val, completed := evaluator.evaluateBounded(t, env)
+		if !completed {
+			return Decision{}, false
+		}
+		if holds, known := lowered.settled(t, env, val); known && holds != 1 {
 			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, true
 		}
 	}
@@ -869,7 +885,16 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under an uninterpreted application; its evidence interpretation cannot establish a source-level trap"}, false
 			}
 			env := bl.counterexample(bits[0], bddFalse)
-			fires, known := lowered.settled(trap, env, evaluator.evaluate(trap, env))
+			evaluator.quantBudget = witnessQuantifierStepBudget
+			evaluator.quantSteps, evaluator.quantAborted = 0, false
+			val, completed := evaluator.evaluateBounded(trap, env)
+			if !completed {
+				if hasUninterpreted(trap) || lowered.dependent[trap] || termContainsSelect(trap) {
+					return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
+				}
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, false
+			}
+			fires, known := lowered.settled(trap, env, val)
 			if !known {
 				return Decision{Kind: DecisionUndecided, Message: "the body traps at the assignment the diagrams chose only for some of the NaNs an operation may yield there (docs/spec/20-types.md section 11.3.3)"}, false
 			}
@@ -894,7 +919,16 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ under an uninterpreted application; its evidence interpretation cannot establish a source-level counterexample"}, false
 	}
 	env := bl.counterexample(bits[0], bddTrue)
-	holds, known := lowered.settled(t, env, evaluator.evaluate(t, env))
+	evaluator.quantBudget = witnessQuantifierStepBudget
+	evaluator.quantSteps, evaluator.quantAborted = 0, false
+	val, completed := evaluator.evaluateBounded(t, env)
+	if !completed {
+		if hasUninterpreted(t) || lowered.dependent[t] || termContainsSelect(t) {
+			return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
+		}
+		return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, false
+	}
+	holds, known := lowered.settled(t, env, val)
 	if !known {
 		return Decision{Kind: DecisionUndecided, Message: nanDependent}, false
 	}

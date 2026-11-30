@@ -219,13 +219,18 @@ typed form `[N]T{ ... }` or `[]T{ ... }` the author could have written, in
 every position those are legal:
 
 ```oak
+Point: type = struct { x: f32, y: f32 }
+
 sum3: (xs: [3]u32): u32 = xs[0] + xs[1] + xs[2]
 dims: (shape: []u32): u32 = len(shape)
-
-xs: [3]u32 = [1, 2, 3]
-total: u32 = sum3([4, 5, 6])          // an owned [3]u32 argument
-rank: u32 = dims([28, 28])            // a view over two u32
 corners: (): [2]Point = [Point { x: 0.0, y: 0.0 }, Point { x: 1.0, y: 2.0 }]
+
+example: (): u32 {
+  xs: [3]u32 = [1, 2, 3]
+  total: u32 = sum3([4, 5, 6])          // an owned [3]u32 argument
+  rank: u32 = dims([28, 28])            // a view over two u32
+  sum3(xs) + total + rank
+}
 ```
 
 Rules:
@@ -258,7 +263,7 @@ Rules:
   undecided.
 - A literal in a view or span context denotes call-local storage: the C
   backend lowers it to a view over a C99 array compound literal, whose
-  lifetime is the enclosing block (`90-backend.md` §10), long enough for
+  lifetime is the enclosing block (`90-backend.md` §12a), long enough for
   the call or initializer it appears in and no longer. Such a view cannot be
   returned or stored beyond that block — the borrow rules of
   `50-borrowing.md` apply to it as to any view of a local.
@@ -561,7 +566,8 @@ must produce the declared result.
 ```oak
 inc := fn(x: u32): u32 = x + 1
 add: (u32, u32) -> u32 = fn(a: u32, b: u32): u32 { a + b }
-total := apply(fn(x: u32): u32 = x * 2, total)
+total: u32 = 3
+total = apply(fn(x: u32): u32 = x * 2, total)
 say := fn(): () = {}
 ```
 
@@ -911,7 +917,7 @@ The default `struct` policy is the natural ordered representation specified in `
 Named value construction remains:
 
 ```oak
-p := Point { x: 1, y: 2 }
+p := Point { x: 1.0, y: 2.0 }
 ```
 
 The value-construction braces do not themselves select a representation; the value's type does.
@@ -960,9 +966,14 @@ language; record composition remains a separate definition-time operation.
 
 ## 10. Unsafe
 
-Unsafe code is visibly scoped:
+Unsafe code is visibly scoped. In the implemented language, `unsafe { ... }`
+guards explicit low-level operations such as foreign buffer borrows
+(`c.borrow`, `c.borrow_mut`, `c.borrow_string`; see `92-ffi.md` §2.7). Raw
+pointer types (`*T`) and pointer dereference (`p.*`) are **direction** and are
+not yet parsed:
 
-```oak
+```text
+// Direction (unimplemented pointer dereference sketch):
 unsafe {
   p.* = value
 }
@@ -1152,11 +1163,16 @@ their elements. `oak prove` (`125-verification.md` §3) states each law as a
 theorem named `law_<function>_<law>` — `law_merge_associative`,
 `law_merge_identity_left`, `law_merge_identity_right`,
 `law_merge_idempotent` — over the operand type, for operators and plain
-functions alike, and runs the discharge
-ladder: when the operand is a record of `u8`, `u16`, `Bool`, or a
-refinement of those small enough for `--cases`, the law is decided
-exhaustively or refuted with the counterexample operands; a larger operand
-leaves the theorem open for Lean. The REPL's `:lean` states the same
+functions alike, wherever `==` on the operand type is the equality the law
+means: a fixed-width integer or `Bool`, or a declared record of those. It
+runs the discharge ladder on each: an operand small enough for `--cases`
+is decided exhaustively, a larger one at the bit level, a false law is
+refuted with the counterexample operands (`minus` over `u32` declared
+associative: `counterexample a=0, b=1, c=1`), and one the ladder does not
+settle stays open for Lean. A float operand's laws, and a record's with a
+float or view field, are not stated: IEEE `==` is no equality of values (a
+NaN equals nothing), and a float law is the permission to regroup that the
+paragraphs above describe; the REPL's `:lean` states them. The REPL's `:lean` states the same
 theorems over the extracted definition (`95-extraction.md`), each with the
 shape its law fixes (`identity` binds the element through the fuel monad
 before the application), so the claim can be proved rather than repeated.

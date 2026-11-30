@@ -330,6 +330,13 @@ sync_send_deltas: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64): Res
 // Err(.ShapeMismatch) when len(slots) is not log.slots; Err(.Full) when
 // `dst` cannot hold the state, or one record; Err(.Invalid) when the state
 // is not a valid dot store with an empty cloud. Nothing is written on error.
+//
+// Not checked here: that the logged dots name actors the receiver knows. A
+// receiver whose vector is shorter than an actor in the message answers
+// Err(.ActorOutOfRange), so the replicas must agree on the replica count.
+// The room for the deltas is counted with the header as long as it gets
+// (`hi` = log.next): Err(.Full) can be returned for a `dst` that would hold
+// the one-record message with up to 8 bytes to spare.
 pub sync_send: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64, entries: []Dotted, vv: []u64): Result[SyncSent, Error] {
   log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
     acked >= log.next ? { .Ok(SyncSent { bytes: u32(0), hi: log.next, full: false }) } | {
@@ -701,6 +708,11 @@ sync_receive_state: (entries: [*]Dotted, size: u32, vv: [*]u64, log: SyncLog, sr
 // neighbor's changes already applied here. `scratch` and `scratch_vv` hold a
 // decoded full state: as many entries as the neighbor's store, and len(vv)
 // words; their contents after a call are unspecified.
+//
+// The state is one dots_valid accepts, held without a cloud: that is the
+// caller's to keep, and it is not checked here. A dot names one event: a
+// delta whose dot the state holds under another key, or that lists its new
+// entry as removed, is applied as written and the result is not the join.
 //
 //   - A message that starts after `seen` (lo > seen) would skip changes: it
 //     is refused. Nothing changes; the receipt says `refused`, and the

@@ -1,5 +1,10 @@
 # Oak Type Universe
 
+> **Historical design note (superseded).** This early draft may contain
+> superseded concepts. For the current normative type system rules, see
+> [`docs/spec/20-types.md`](docs/spec/20-types.md) and
+> [`docs/spec/STATUS.md`](docs/spec/STATUS.md).
+
 This document defines the **semantic model of types** in Oak:
 
 * What a type *is* (as a set of values).

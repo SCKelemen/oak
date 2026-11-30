@@ -24,10 +24,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/parser"
@@ -57,8 +60,32 @@ func wirePos(p lsp.Position) wirePosition { return wirePosition{Line: p.Line, Ch
 
 func wireRng(r lsp.Range) wireRange { return wireRange{Start: wirePos(r.Start), End: wirePos(r.End)} }
 
-// MaxMessageBytes bounds one JSON-RPC message.
+// MaxMessageBytes bounds one JSON-RPC message body.
 const MaxMessageBytes = 16 << 20
+
+// MaxHeaderLineBytes bounds a single LSP header line so a hostile stream
+// cannot exhaust memory before a newline arrives.
+const MaxHeaderLineBytes = 64 << 10
+
+// MaxHeaderCount bounds the number of headers in a single LSP frame.
+const MaxHeaderCount = 64
+
+// MaxSourceBytes bounds the size of any on-disk source or manifest file the
+// server will inspect or read while analyzing a package directory.
+const MaxSourceBytes = 16 << 20
+
+// ErrExitWithoutShutdown is returned by Serve when an `exit` notification
+// arrives without a preceding `shutdown` request (LSP 3.17).
+var ErrExitWithoutShutdown = errors.New("exit received without prior shutdown")
+
+// JSON-RPC 2.0 and LSP error codes (jsonRPCInternalError lives in
+// internal_error.go).
+const (
+	jsonRPCInvalidRequest       = -32600
+	jsonRPCMethodNotFound       = -32601
+	jsonRPCInvalidParams        = -32602
+	jsonRPCServerNotInitialized = -32002
+)
 
 // Server is one language server session over a reader/writer pair.
 type Server struct {
@@ -66,25 +93,69 @@ type Server struct {
 	out io.Writer
 	log io.Writer
 
+	initialized  bool
+	shuttingDown bool
+
 	mu     sync.Mutex
 	docs   map[string]string // absolute path -> text
 	models map[string]*analysis
 	// checked is each package directory's last model that compiled:
 	// completion reads it while the document is mid-edit and does not.
 	checked map[string]*compiler.SemanticModel
+
+	// Per-document metadata, single-file fallback caches (for flat
+	// directories of unrelated .oak files), and unopened-file tracking.
+	docVersions    map[string]int
+	docURIs        map[string]string
+	fileModels     map[string]*analysis
+	fileChecked    map[string]*compiler.SemanticModel
+	publishedFiles map[string]map[string]bool
+
+	prover         *proverState
+	proofCacheHits atomic.Int64
 }
 
-// analysis is the last compilation of a package directory.
+// analysis is the last compilation of a package directory or single file.
 type analysis struct {
 	model *compiler.SemanticModel
 	err   error
+}
+
+func newServer(in io.Reader, out, log io.Writer) *Server {
+	if log == nil {
+		log = io.Discard
+	}
+	return &Server{
+		in:             bufio.NewReaderSize(in, 1<<16),
+		out:            out,
+		log:            log,
+		docs:           map[string]string{},
+		models:         map[string]*analysis{},
+		checked:        map[string]*compiler.SemanticModel{},
+		docVersions:    map[string]int{},
+		docURIs:        map[string]string{},
+		fileModels:     map[string]*analysis{},
+		fileChecked:    map[string]*compiler.SemanticModel{},
+		publishedFiles: map[string]map[string]bool{},
+	}
+}
+
+func serverVersion() string {
+	if v := ice.Version(); v != "" && v != "dev" {
+		return v
+	}
+	return "0.1.0"
 }
 
 // Serve runs a session until `exit`, the input closes, or a malformed frame
 // arrives (which ends the session with an error rather than being partially
 // processed).
 func Serve(in io.Reader, out, log io.Writer) error {
-	s := &Server{in: bufio.NewReaderSize(in, 1<<16), out: out, log: log, docs: map[string]string{}, models: map[string]*analysis{}, checked: map[string]*compiler.SemanticModel{}}
+	s := newServer(in, out, log)
+	return s.serve()
+}
+
+func (s *Server) serve() error {
 	for {
 		body, err := s.readFrame()
 		if err != nil {
@@ -97,12 +168,22 @@ func Serve(in io.Reader, out, log io.Writer) error {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
 		}
 		if err := json.Unmarshal(body, &message); err != nil {
 			return fmt.Errorf("malformed JSON-RPC message: %w", err)
 		}
+		// Ignore JSON-RPC responses sent by the client (id with result/error
+		// and no method) instead of treating them as unknown requests.
+		if message.Method == "" && message.ID != nil && (message.Result != nil || message.Error != nil) {
+			continue
+		}
 		if message.Method == "exit" {
-			return nil
+			if s.shuttingDown {
+				return nil
+			}
+			return ErrExitWithoutShutdown
 		}
 		if exit := s.handle(message.ID, message.Method, message.Params); exit {
 			return nil
@@ -110,17 +191,26 @@ func Serve(in io.Reader, out, log io.Writer) error {
 	}
 }
 
-// readFrame reads one Content-Length framed message.
+// readFrame reads one Content-Length framed message with bounded header line
+// lengths and header counts.
 func (s *Server) readFrame() ([]byte, error) {
 	length := -1
+	headers := 0
 	for {
-		line, err := s.in.ReadString('\n')
+		line, err := readHeaderLine(s.in)
 		if err != nil {
+			if errors.Is(err, io.EOF) && headers > 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
 			return nil, err
 		}
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break
+		}
+		headers++
+		if headers > MaxHeaderCount {
+			return nil, fmt.Errorf("header count exceeds %d", MaxHeaderCount)
 		}
 		name, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -145,6 +235,33 @@ func (s *Server) readFrame() ([]byte, error) {
 		return nil, err
 	}
 	return body, nil
+}
+
+// readHeaderLine reads a single '\n'-terminated header line capped at
+// MaxHeaderLineBytes without unbounded buffering.
+func readHeaderLine(r *bufio.Reader) (string, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > MaxHeaderLineBytes {
+			return "", fmt.Errorf("header line exceeds %d bytes", MaxHeaderLineBytes)
+		}
+		if err == nil {
+			if len(buf) == 0 {
+				return string(frag), nil
+			}
+			buf = append(buf, frag...)
+			return string(buf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf = append(buf, frag...)
+			continue
+		}
+		if errors.Is(err, io.EOF) && (len(buf) > 0 || len(frag) > 0) {
+			return "", io.ErrUnexpectedEOF
+		}
+		return "", err
+	}
 }
 
 func (s *Server) send(payload interface{}) {
@@ -178,7 +295,7 @@ func (s *Server) notify(method string, params interface{}) {
 }
 
 // semanticTokenTypes is the legend, in index order.
-var semanticTokenTypes = []string{"keyword", "function", "variable", "type", "string", "number", "comment", "operator", "namespace", "property"}
+var semanticTokenTypes = []string{"keyword", "function", "variable", "type", "string", "number", "comment", "operator", "namespace", "property", "enumMember"}
 
 const (
 	tokKeyword = iota
@@ -191,59 +308,103 @@ const (
 	tokOperator
 	tokNamespace
 	tokProperty
+	tokEnumMember
 )
+
+// contentChange is one element of textDocument/didChange's contentChanges.
+type contentChange struct {
+	Range *wireRange `json:"range"`
+	Text  string     `json:"text"`
+}
 
 // dispatch handles one message; it reports whether the session should end.
 func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMessage) bool {
+	if s.shuttingDown {
+		if id != nil {
+			s.replyError(id, jsonRPCInvalidRequest, "invalid request: server is shutting down")
+		}
+		return false
+	}
+	if !s.initialized && method != "initialize" {
+		if id != nil {
+			s.replyError(id, jsonRPCServerNotInitialized, "server not initialized")
+		}
+		return false
+	}
+	if method == "" {
+		if id != nil {
+			s.replyError(id, jsonRPCInvalidRequest, "invalid request: missing method")
+		}
+		return false
+	}
 	switch method {
 	case "initialize":
+		if s.initialized {
+			s.replyError(id, jsonRPCInvalidRequest, "invalid request: server already initialized")
+			return false
+		}
+		s.initialized = true
 		s.reply(id, map[string]interface{}{
 			"capabilities": map[string]interface{}{
-				"textDocumentSync":       1,
-				"hoverProvider":          true,
-				"definitionProvider":     true,
-				"documentSymbolProvider": true,
-				"completionProvider":     map[string]interface{}{"triggerCharacters": []string{"."}},
+				"textDocumentSync":           1,
+				"hoverProvider":              true,
+				"definitionProvider":         true,
+				"referencesProvider":         true,
+				"documentSymbolProvider":     true,
+				"documentFormattingProvider": true,
+				"completionProvider":         map[string]interface{}{"triggerCharacters": []string{"."}},
+				"signatureHelpProvider":      map[string]interface{}{"triggerCharacters": []string{"(", ","}},
+				"codeLensProvider":           map[string]interface{}{"resolveProvider": false},
+				"executeCommandProvider":     map[string]interface{}{"commands": []string{cmdProveFile, cmdProveTheorem}},
 				"semanticTokensProvider": map[string]interface{}{
 					"legend": map[string]interface{}{"tokenTypes": semanticTokenTypes, "tokenModifiers": []string{}},
 					"full":   true,
 				},
 			},
-			"serverInfo": map[string]string{"name": "oak"},
+			"serverInfo": map[string]string{"name": "oak", "version": serverVersion()},
 		})
 	case "initialized", "$/cancelRequest", "textDocument/willSave", "workspace/didChangeConfiguration":
 	case "shutdown":
+		s.shuttingDown = true
 		s.reply(id, nil)
 	case "textDocument/didOpen":
 		var p struct {
 			TextDocument struct {
-				URI  string `json:"uri"`
-				Text string `json:"text"`
+				URI     string `json:"uri"`
+				Version *int   `json:"version"`
+				Text    string `json:"text"`
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.open(path, p.TextDocument.Text)
+			s.didOpen(path, p.TextDocument.URI, p.TextDocument.Version, p.TextDocument.Text)
 		}
 	case "textDocument/didChange":
 		var p struct {
 			TextDocument struct {
-				URI string `json:"uri"`
+				URI     string `json:"uri"`
+				Version *int   `json:"version"`
 			} `json:"textDocument"`
-			ContentChanges []struct {
-				Text string `json:"text"`
-			} `json:"contentChanges"`
+			ContentChanges []contentChange `json:"contentChanges"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok && len(p.ContentChanges) != 0 {
-			s.open(path, p.ContentChanges[len(p.ContentChanges)-1].Text)
+			s.didChange(path, p.TextDocument.URI, p.TextDocument.Version, p.ContentChanges)
 		}
 	case "textDocument/didSave":
 		var p struct {
 			TextDocument struct {
 				URI string `json:"uri"`
 			} `json:"textDocument"`
+			Text *string `json:"text"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.analyze(filepath.Dir(path))
+			if p.Text != nil {
+				s.mu.Lock()
+				s.docs[path] = *p.Text
+				s.mu.Unlock()
+			}
+			dir := filepath.Dir(path)
+			s.onDidSave(path)
+			s.reanalyzeOtherDirs(dir)
 		}
 	case "textDocument/didClose":
 		var p struct {
@@ -252,25 +413,41 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.mu.Lock()
-			delete(s.docs, path)
-			s.mu.Unlock()
-			s.notify("textDocument/publishDiagnostics", map[string]interface{}{"uri": fileURI(path), "diagnostics": []interface{}{}})
+			s.didClose(path, p.TextDocument.URI)
 		}
+	case "workspace/didChangeWatchedFiles":
+		var p struct {
+			Changes []struct {
+				URI  string `json:"uri"`
+				Type int    `json:"type"`
+			} `json:"changes"`
+		}
+		_ = json.Unmarshal(params, &p)
+		s.reanalyzeOpenDirs()
 	case "textDocument/hover":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.hover(path, p.Position))
+			s.reply(id, s.richHover(path, p.Position))
 		}
 	case "textDocument/definition":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.definition(path, p.Position))
+			s.reply(id, s.richDefinition(path, p.Position))
+		}
+	case "textDocument/references":
+		var p referencesParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.references(path, p.Position, p.Context.IncludeDeclaration))
 		}
 	case "textDocument/completion":
 		var p positionParams
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
 			s.reply(id, s.completion(path, p.Position))
+		}
+	case "textDocument/signatureHelp":
+		var p positionParams
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.signatureHelp(path, p.Position))
 		}
 	case "textDocument/documentSymbol":
 		var p struct {
@@ -279,7 +456,16 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, s.documentSymbols(path))
+			s.reply(id, s.richDocumentSymbols(path))
+		}
+	case "textDocument/formatting":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+		}
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.formatDocument(path))
 		}
 	case "textDocument/semanticTokens/full":
 		var p struct {
@@ -288,11 +474,32 @@ func (s *Server) dispatch(id json.RawMessage, method string, params json.RawMess
 			} `json:"textDocument"`
 		}
 		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
-			s.reply(id, map[string]interface{}{"data": s.semanticTokens(path)})
+			s.reply(id, map[string]interface{}{"data": s.richSemanticTokens(path)})
+		}
+	case "textDocument/codeLens":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+		}
+		if path, ok := s.decode(id, params, &p, p.TextDocument.URI); ok {
+			s.reply(id, s.codeLenses(path))
+		}
+	case "workspace/executeCommand":
+		var p struct {
+			Command   string            `json:"command"`
+			Arguments []json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			s.replyError(id, -32602, "invalid params: "+err.Error())
+		} else if result, rpcErr := s.executeCommand(p.Command, p.Arguments); rpcErr != nil {
+			s.replyError(id, rpcErr.code, rpcErr.message)
+		} else {
+			s.reply(id, result)
 		}
 	default:
 		if id != nil {
-			s.replyError(id, -32601, "method not found: "+method)
+			s.replyError(id, jsonRPCMethodNotFound, "method not found: "+method)
 		}
 	}
 	return false
@@ -357,30 +564,577 @@ func fileURI(path string) string {
 
 // open records a document and re-analyzes its package.
 func (s *Server) open(path, text string) {
+	s.didOpen(path, "", nil, text)
+}
+
+func (s *Server) didOpen(path, rawURI string, version *int, text string) {
 	s.mu.Lock()
 	s.docs[path] = text
+	if rawURI != "" {
+		s.docURIs[path] = rawURI
+	}
+	if version != nil {
+		s.docVersions[path] = *version
+	} else {
+		delete(s.docVersions, path)
+	}
 	s.mu.Unlock()
 	s.analyze(filepath.Dir(path))
 }
 
+func (s *Server) didChange(path, rawURI string, version *int, changes []contentChange) {
+	s.mu.Lock()
+	current, wasOpen := s.docs[path]
+	if !wasOpen && changes[0].Range != nil {
+		s.mu.Unlock()
+		return
+	}
+	updated, ok := applyContentChanges(current, changes)
+	if !ok {
+		s.mu.Unlock()
+		fmt.Fprintf(s.log, "oak lsp: ignoring invalid incremental range edit for %s\n", path)
+		return
+	}
+	s.docs[path] = updated
+	if rawURI != "" {
+		s.docURIs[path] = rawURI
+	}
+	if version != nil {
+		s.docVersions[path] = *version
+	}
+	s.mu.Unlock()
+	dir := filepath.Dir(path)
+	s.analyze(dir)
+	s.reanalyzeDependents(dir)
+}
+
+func (s *Server) didClose(path, rawURI string) {
+	dir := filepath.Dir(path)
+	s.mu.Lock()
+	uri := s.docURIs[path]
+	if uri == "" {
+		if rawURI != "" {
+			uri = rawURI
+		} else {
+			uri = fileURI(path)
+		}
+	}
+	delete(s.docs, path)
+	delete(s.docVersions, path)
+	delete(s.docURIs, path)
+	delete(s.fileModels, path)
+	delete(s.fileChecked, path)
+
+	dirHasOpen := false
+	allOpen := make([]string, 0, len(s.docs))
+	for openPath := range s.docs {
+		allOpen = append(allOpen, openPath)
+		if filepath.Dir(openPath) == dir {
+			dirHasOpen = true
+		}
+	}
+
+	var toClear []string
+	if !dirHasOpen {
+		// Evict all cached models for dir when its last open document closes
+		// so resident memory does not grow unboundedly across directories.
+		delete(s.models, dir)
+		delete(s.checked, dir)
+		for p := range s.fileModels {
+			if filepath.Dir(p) == dir {
+				delete(s.fileModels, p)
+			}
+		}
+		for p := range s.fileChecked {
+			if filepath.Dir(p) == dir {
+				delete(s.fileChecked, p)
+			}
+		}
+		prev := s.publishedFiles[dir]
+		delete(s.publishedFiles, dir)
+		for p := range prev {
+			if !isAnyOpen(p, allOpen) && !s.trackedInOtherDirLocked(p, dir) {
+				toClear = append(toClear, p)
+			}
+		}
+		sort.Strings(toClear)
+	}
+	s.mu.Unlock()
+
+	for _, p := range toClear {
+		s.publishDiagnostics(fileURI(p), nil, []map[string]interface{}{})
+	}
+	s.publishDiagnostics(uri, nil, []map[string]interface{}{})
+	s.reanalyzeOpenDirs()
+}
+
+// applyContentChanges applies full or UTF-16 ranged LSP edits sequentially.
+func applyContentChanges(text string, changes []contentChange) (string, bool) {
+	for _, ch := range changes {
+		if ch.Range == nil {
+			text = ch.Text
+			continue
+		}
+		var ok bool
+		text, ok = applyRangeEdit(text, *ch.Range, ch.Text)
+		if !ok {
+			return "", false
+		}
+	}
+	return text, true
+}
+
+// applyRangeEdit replaces the UTF-16 range [rng.Start, rng.End) in text.
+func applyRangeEdit(text string, rng wireRange, replacement string) (string, bool) {
+	if rng.Start.Line < 0 || rng.Start.Character < 0 || rng.End.Line < 0 || rng.End.Character < 0 {
+		return "", false
+	}
+	if rng.End.Line < rng.Start.Line || (rng.End.Line == rng.Start.Line && rng.End.Character < rng.Start.Character) {
+		return "", false
+	}
+	start := utf16PosToByteOffset(text, rng.Start)
+	end := utf16PosToByteOffset(text, rng.End)
+	if start > end || start < 0 || end > len(text) {
+		return "", false
+	}
+	return text[:start] + replacement + text[end:], true
+}
+
+// utf16PosToByteOffset converts a 0-based (line, UTF-16 character) LSP
+// position to a UTF-8 byte offset in text.
+func utf16PosToByteOffset(text string, pos wirePosition) int {
+	if pos.Line <= 0 && pos.Character <= 0 {
+		return 0
+	}
+	line := 0
+	lineStart := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\r' || text[i] == '\n' {
+			if line == pos.Line {
+				return lineStart + clampUTF16Offset(text[lineStart:i], pos.Character)
+			}
+			if text[i] == '\r' && i+1 < len(text) && text[i+1] == '\n' {
+				i++
+			}
+			line++
+			lineStart = i + 1
+		}
+	}
+	if line == pos.Line {
+		return lineStart + clampUTF16Offset(text[lineStart:], pos.Character)
+	}
+	return len(text)
+}
+
+func clampUTF16Offset(line string, utf16Offset int) int {
+	if utf16Offset <= 0 {
+		return 0
+	}
+	off := lsp.UTF16ToUTF8Offset(line, utf16Offset)
+	if off < 0 {
+		return 0
+	}
+	if off > len(line) {
+		return len(line)
+	}
+	return off
+}
+
+func (s *Server) uriFor(path string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if uri, ok := s.docURIs[path]; ok && uri != "" {
+		return uri
+	}
+	return fileURI(path)
+}
+
+func (s *Server) publishDiagnostics(uri string, version *int, diags []map[string]interface{}) {
+	if diags == nil {
+		diags = []map[string]interface{}{}
+	}
+	params := map[string]interface{}{
+		"uri":         uri,
+		"diagnostics": diags,
+	}
+	if version != nil {
+		params["version"] = *version
+	}
+	s.notify("textDocument/publishDiagnostics", params)
+}
+
+func (s *Server) reanalyzeOpenDirs() {
+	s.mu.Lock()
+	seen := map[string]bool{}
+	var dirs []string
+	for path := range s.docs {
+		dir := filepath.Dir(path)
+		if !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		s.analyze(dir)
+	}
+}
+
+func (s *Server) reanalyzeOtherDirs(skipDir string) {
+	s.mu.Lock()
+	seen := map[string]bool{skipDir: true}
+	var dirs []string
+	for path := range s.docs {
+		dir := filepath.Dir(path)
+		if !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		s.analyze(dir)
+	}
+}
+
+func (s *Server) reanalyzeDependents(changedDir string) {
+	s.mu.Lock()
+	changedPkg := packagePathOf(s.models[changedDir], s.checked[changedDir])
+	seen := map[string]bool{changedDir: true}
+	var dirs []string
+	for path := range s.docs {
+		otherDir := filepath.Dir(path)
+		if seen[otherDir] {
+			continue
+		}
+		seen[otherDir] = true
+		a := s.models[otherDir]
+		if a == nil || a.model == nil || changedPkg == "" || packageDependsOn(a.model, s.checked[otherDir], changedPkg) {
+			dirs = append(dirs, otherDir)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		s.analyze(dir)
+	}
+}
+
+func packagePathOf(a *analysis, checked *compiler.SemanticModel) string {
+	for _, m := range []*compiler.SemanticModel{analysisModel(a), checked} {
+		if m != nil && m.Tree != nil && m.Tree.Modules != nil && m.Tree.Modules.RootPackage != "" {
+			return m.Tree.Modules.RootPackage
+		}
+	}
+	return ""
+}
+
+func analysisModel(a *analysis) *compiler.SemanticModel {
+	if a == nil {
+		return nil
+	}
+	return a.model
+}
+
+func packageDependsOn(current, checked *compiler.SemanticModel, targetPkg string) bool {
+	for _, m := range []*compiler.SemanticModel{current, checked} {
+		if m == nil || m.Tree == nil || m.Tree.Modules == nil {
+			continue
+		}
+		for _, pkg := range m.Tree.Modules.Packages {
+			if pkg == targetPkg {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// validatePackageDir inspects on-disk `.oak`, `.oakasm`, and manifest files
+// in dir (and any enclosing oak.mod) before handing dir to the compiler.
+// Refusing FIFOs, devices, sockets, symlink loops, and oversized files keeps
+// the server from blocking indefinitely or exhausting memory.
+func validatePackageDir(dir string, overlay map[string]string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	hasLocalManifest := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		isOak := strings.HasSuffix(name, ".oak")
+		isAsm := strings.HasSuffix(name, ".oakasm")
+		isManifest := name == modules.ManifestFile
+		if !isOak && !isAsm && !isManifest {
+			continue
+		}
+		if isManifest {
+			hasLocalManifest = true
+		}
+		fullPath := filepath.Join(dir, name)
+		if isOak {
+			if abs, err := filepath.Abs(fullPath); err == nil {
+				if _, overlaid := overlay[abs]; overlaid {
+					continue
+				}
+			}
+		}
+		if err := validateSourcePath(fullPath, name); err != nil {
+			return err
+		}
+	}
+	if hasLocalManifest {
+		return nil
+	}
+	// Also guard enclosing oak.mod manifests walked by the module loader.
+	cur := filepath.Dir(dir)
+	for cur != "" && cur != dir {
+		candidate := filepath.Join(cur, modules.ManifestFile)
+		if _, err := os.Lstat(candidate); err == nil {
+			if err := validateSourcePath(candidate, candidate); err != nil {
+				return err
+			}
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return nil
+}
+
+func validateSourcePath(fullPath, label string) error {
+	linfo, err := os.Lstat(fullPath)
+	if err != nil {
+		return fmt.Errorf("cannot inspect %s: %w", label, err)
+	}
+	if linfo.IsDir() {
+		return nil
+	}
+	info := linfo
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		sinfo, err := os.Stat(fullPath)
+		if err != nil {
+			return fmt.Errorf("unreadable symlink %s: %w", label, err)
+		}
+		if sinfo.IsDir() {
+			return nil
+		}
+		info = sinfo
+	}
+	mode := info.Mode()
+	if !mode.IsRegular() {
+		return fmt.Errorf("refusing to read non-regular file %s (%s)", label, fileModeKind(mode))
+	}
+	if info.Size() > MaxSourceBytes {
+		return fmt.Errorf("refusing to read %s: size %d bytes exceeds %d-byte limit", label, info.Size(), MaxSourceBytes)
+	}
+	return nil
+}
+
+func safeReadSourceFile(path string) ([]byte, error) {
+	if err := validateSourcePath(path, filepath.Base(path)); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+func fileModeKind(mode os.FileMode) string {
+	switch {
+	case mode&os.ModeNamedPipe != 0:
+		return "named pipe"
+	case mode&os.ModeDevice != 0:
+		return "device"
+	case mode&os.ModeSocket != 0:
+		return "socket"
+	default:
+		return mode.Type().String()
+	}
+}
+
+// isPackageClauseDisagreement reports whether err failed package loading due
+// to sibling files declaring disagreeing package clauses (OAK-M0103), as in
+// flat directories of standalone programs like `stdlib/` and `examples/`.
+func isPackageClauseDisagreement(err error) bool {
+	var diagErr *compiler.DiagnosticError
+	if !errors.As(err, &diagErr) || diagErr == nil {
+		return false
+	}
+	for _, d := range diagErr.Diagnostics {
+		if d == nil || d.Code != compiler.CodePackageClause {
+			continue
+		}
+		msg := d.Title
+		if msg == "" {
+			msg = d.Message
+		}
+		if strings.Contains(msg, "disagrees with") || strings.Contains(msg, "a sibling declares") {
+			return true
+		}
+	}
+	return false
+}
+
+// dirHasDisagreeingPackages reports whether dir contains `.oak` files with at
+// least two different leading package clauses (with a missing clause counting
+// as "main", matching the module loader). Detecting this upfront handles flat
+// directories like `stdlib/` and `examples/` even when an unrelated sibling
+// file fails to parse before package-clause checking runs.
+func dirHasDisagreeingPackages(dir string, overlay map[string]string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	firstPkg := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".oak") {
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		var text string
+		if abs, err := filepath.Abs(fullPath); err == nil {
+			if overlaid, ok := overlay[abs]; ok {
+				text = overlaid
+			}
+		}
+		if text == "" {
+			data, err := readSourcePrefix(fullPath, 64<<10)
+			if err != nil {
+				continue
+			}
+			text = string(data)
+		}
+		pkg := filePackageName(text)
+		if firstPkg == "" {
+			firstPkg = pkg
+		} else if pkg != firstPkg {
+			return true
+		}
+	}
+	return false
+}
+
+func readSourcePrefix(path string, maxBytes int64) ([]byte, error) {
+	if err := validateSourcePath(path, filepath.Base(path)); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
+// filePackageName scans only the leading non-comment tokens of text to read
+// its package clause, returning "main" when omitted (matching the loader).
+func filePackageName(text string) string {
+	sc := scanner.New(text)
+	for {
+		tok := sc.NextToken()
+		if tok.TokenKind == token.TRIVIA || tok.TokenKind == token.COMMENT {
+			continue
+		}
+		if tok.TokenKind != token.PACKAGE {
+			return "main"
+		}
+		for {
+			next := sc.NextToken()
+			if next.TokenKind == token.TRIVIA || next.TokenKind == token.COMMENT {
+				continue
+			}
+			if next.TokenKind == token.IDENT && next.Literal != "" {
+				return next.Literal
+			}
+			return "main"
+		}
+	}
+}
+
 // analyze compiles the package at dir with the open documents overlaid and
-// publishes diagnostics for every open document of that package.
+// publishes diagnostics for every open document of that package and any
+// unopened workspace .oak files that carry errors.
 func (s *Server) analyze(dir string) {
 	s.mu.Lock()
 	overlay := map[string]string{}
 	var open []string
+	var allOpen []string
+	versions := map[string]*int{}
+	uris := map[string]string{}
 	for path, text := range s.docs {
 		overlay[path] = text
+		allOpen = append(allOpen, path)
+		if uri, ok := s.docURIs[path]; ok && uri != "" {
+			uris[path] = uri
+		} else {
+			uris[path] = fileURI(path)
+		}
 		if filepath.Dir(path) == dir {
 			open = append(open, path)
+			if v, ok := s.docVersions[path]; ok {
+				ver := v
+				versions[path] = &ver
+			}
 		}
 	}
 	s.mu.Unlock()
+	if len(open) == 0 {
+		return
+	}
+	sort.Strings(open)
+
+	uriLookup := func(p string) string {
+		if u, ok := uris[p]; ok {
+			return u
+		}
+		return fileURI(p)
+	}
+
+	if guardErr := validatePackageDir(dir, overlay); guardErr != nil {
+		toClear := s.updatePublishedUnopened(dir, nil, allOpen)
+		s.mu.Lock()
+		s.models[dir] = &analysis{err: guardErr}
+		for _, p := range open {
+			delete(s.fileModels, p)
+		}
+		s.mu.Unlock()
+		for _, p := range toClear {
+			s.publishDiagnostics(fileURI(p), nil, []map[string]interface{}{})
+		}
+		all := []*diagnostic.Diagnostic{failureDiagnostic(open[0], guardErr)}
+		for i, path := range open {
+			s.publishDiagnostics(uriLookup(path), versions[path], lspDiagnosticsForDoc(all, path, dir, overlay[path], i == 0, uriLookup))
+		}
+		return
+	}
+
+	if dirHasDisagreeingPackages(dir, overlay) {
+		s.analyzeFlatDir(dir, open, allOpen, overlay, versions, uriLookup, nil)
+		return
+	}
+
 	model, err := s.checkPackage(dir, overlay)
+	if isPackageClauseDisagreement(err) {
+		s.analyzeFlatDir(dir, open, allOpen, overlay, versions, uriLookup, err)
+		return
+	}
+
 	s.mu.Lock()
 	s.models[dir] = &analysis{model: model, err: err}
 	if model != nil {
 		s.checked[dir] = model
+	}
+	for _, p := range open {
+		delete(s.fileModels, p)
+		delete(s.fileChecked, p)
 	}
 	s.mu.Unlock()
 
@@ -393,13 +1147,179 @@ func (s *Server) analyze(dir string) {
 		all = append(all, diagErr.Diagnostics...)
 	} else if err != nil && len(open) != 0 {
 		// A failure without diagnostics (a manifest problem, an unreadable
-		// dependency): attach it to the first open document.
+		// dependency): attach it to the first open document (open is sorted).
 		all = append(all, failureDiagnostic(open[0], err))
 	}
-	sort.Strings(open)
-	for i, path := range open {
-		s.notify("textDocument/publishDiagnostics", map[string]interface{}{"uri": fileURI(path), "diagnostics": lspDiagnostics(all, path, dir, i == 0)})
+
+	// Collect unopened workspace .oak files that carry error diagnostics.
+	unopenedPaths := collectUnopenedErrorFiles(all, dir, allOpen)
+	newPublished := map[string]bool{}
+	type pendingPublish struct {
+		uri   string
+		diags []map[string]interface{}
 	}
+	var unopenedPublishes []pendingPublish
+	for _, p := range unopenedPaths {
+		diags := lspDiagnosticsForDoc(all, p, dir, "", false, uriLookup)
+		if hasErrorDiagnostic(diags) {
+			newPublished[p] = true
+			unopenedPublishes = append(unopenedPublishes, pendingPublish{uri: fileURI(p), diags: diags})
+		}
+	}
+	toClear := s.updatePublishedUnopened(dir, newPublished, allOpen)
+
+	// Publish cleared and errored unopened files BEFORE open documents so that
+	// clients/tests awaiting the open document observe the full pass cleanly.
+	for _, p := range toClear {
+		s.publishDiagnostics(fileURI(p), nil, []map[string]interface{}{})
+	}
+	for _, pub := range unopenedPublishes {
+		s.publishDiagnostics(pub.uri, nil, pub.diags)
+	}
+	for i, path := range open {
+		s.publishDiagnostics(uriLookup(path), versions[path], lspDiagnosticsForDoc(all, path, dir, overlay[path], i == 0, uriLookup))
+	}
+}
+
+// analyzeFlatDir handles directories whose `.oak` files declare disagreeing
+// package clauses (e.g. `stdlib/`, `examples/`, or scratch folders) by
+// checking each open file individually, matching `oak vet <file>`.
+func (s *Server) analyzeFlatDir(dir string, open, allOpen []string, overlay map[string]string, versions map[string]*int, uriLookup func(string) string, pkgErr error) {
+	toClear := s.updatePublishedUnopened(dir, nil, allOpen)
+	s.mu.Lock()
+	s.models[dir] = &analysis{err: pkgErr}
+	s.mu.Unlock()
+	for _, p := range toClear {
+		s.publishDiagnostics(fileURI(p), nil, []map[string]interface{}{})
+	}
+	for _, path := range open {
+		text := overlay[path]
+		fmodel, ferr := s.checkSingleFile(path, text, overlay)
+		s.mu.Lock()
+		s.fileModels[path] = &analysis{model: fmodel, err: ferr}
+		if fmodel != nil {
+			s.fileChecked[path] = fmodel
+			if len(open) == 1 {
+				s.checked[dir] = fmodel
+			}
+		}
+		s.mu.Unlock()
+
+		var fileAll []*diagnostic.Diagnostic
+		if fmodel != nil {
+			fileAll = append(fileAll, fmodel.Diagnostics...)
+		}
+		var diagErr *compiler.DiagnosticError
+		if errors.As(ferr, &diagErr) {
+			fileAll = append(fileAll, diagErr.Diagnostics...)
+		} else if ferr != nil {
+			fileAll = append(fileAll, failureDiagnostic(path, ferr))
+		}
+		s.publishDiagnostics(uriLookup(path), versions[path], lspDiagnosticsForDoc(fileAll, path, dir, text, true, uriLookup))
+	}
+}
+
+func (s *Server) updatePublishedUnopened(dir string, newPublished map[string]bool, allOpen []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.publishedFiles[dir]
+	if len(newPublished) == 0 {
+		delete(s.publishedFiles, dir)
+	} else {
+		s.publishedFiles[dir] = newPublished
+	}
+	var toClear []string
+	for p := range prev {
+		if containsSameFile(newPublished, p) || isAnyOpen(p, allOpen) || s.trackedInOtherDirLocked(p, dir) {
+			continue
+		}
+		toClear = append(toClear, p)
+	}
+	sort.Strings(toClear)
+	return toClear
+}
+
+func (s *Server) trackedInOtherDirLocked(path, skipDir string) bool {
+	for d, files := range s.publishedFiles {
+		if d == skipDir {
+			continue
+		}
+		if containsSameFile(files, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectUnopenedErrorFiles(all []*diagnostic.Diagnostic, dir string, allOpen []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range all {
+		if d == nil {
+			continue
+		}
+		file := resolveDiagnosticFile(d.File, dir)
+		if file == "" {
+			rawTitle := d.Title
+			if rawTitle == "" {
+				rawTitle = d.Message
+			}
+			if embedded, _, hasFile := extractTitleFile(rawTitle); hasFile {
+				file = resolveDiagnosticFile(embedded, dir)
+			}
+		}
+		if file == "" || strings.HasPrefix(file, "<") || !strings.HasSuffix(file, ".oak") {
+			continue
+		}
+		if isAnyOpen(file, allOpen) || containsSameFile(seen, file) {
+			continue
+		}
+		seen[file] = true
+		out = append(out, file)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasErrorDiagnostic(diags []map[string]interface{}) bool {
+	for _, d := range diags {
+		if sev, ok := d["severity"].(int); ok && sev == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func isAnyOpen(path string, openPaths []string) bool {
+	for _, op := range openPaths {
+		if sameFilePath(path, op) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsSameFile(set map[string]bool, path string) bool {
+	if set[path] {
+		return true
+	}
+	for existing := range set {
+		if sameFilePath(existing, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func docLineCount(text string) int {
+	if text == "" {
+		return 0
+	}
+	lines := strings.Count(text, "\n")
+	if !strings.HasSuffix(text, "\n") {
+		lines++
+	}
+	return lines
 }
 
 // sameFilePath reports whether a and b refer to the same file on disk,
@@ -450,6 +1370,14 @@ func extractTitleFile(text string) (file, prefix string, ok bool) {
 
 // lspDiagnostics renders the diagnostics that belong to path.
 func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string, isFirstOpen bool) []map[string]interface{} {
+	return lspDiagnosticsForDoc(all, path, dir, "", isFirstOpen, fileURI)
+}
+
+func lspDiagnosticsForDoc(all []*diagnostic.Diagnostic, path, dir, text string, isFirstOpen bool, uriFor func(string) string) []map[string]interface{} {
+	if uriFor == nil {
+		uriFor = fileURI
+	}
+	maxLines := docLineCount(text)
 	out := []map[string]interface{}{}
 	seen := map[string]bool{}
 	for _, d := range all {
@@ -473,8 +1401,18 @@ func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string, isFirstOpen 
 					continue
 				}
 				stripPrefix = prefix
-			} else if d.Package != "" || !(sameFilePath(filepath.Dir(path), dir) && (isOnlyDocument(path, dir) || isFirstOpen)) {
-				continue
+			} else {
+				// Never publish spliced-prelude or out-of-range file-less
+				// diagnostics onto a user document.
+				if d.Package != "" {
+					continue
+				}
+				if maxLines > 0 && d.Range.Start.Line >= maxLines {
+					continue
+				}
+				if !(sameFilePath(filepath.Dir(path), dir) && (isOnlyDocument(path, dir) || isFirstOpen)) {
+					continue
+				}
 			}
 		}
 		message := d.Title
@@ -498,7 +1436,7 @@ func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string, isFirstOpen 
 				continue
 			}
 			related = append(related, map[string]interface{}{
-				"location": wireLocation{URI: fileURI(path), Range: wireRng(label.Range)},
+				"location": wireLocation{URI: uriFor(path), Range: wireRng(label.Range)},
 				"message":  labelText,
 			})
 		}
@@ -518,9 +1456,9 @@ func lspDiagnostics(all []*diagnostic.Diagnostic, path, dir string, isFirstOpen 
 			}
 			relURI := rel.Location.URI
 			if relURI == "" {
-				relURI = fileURI(path)
+				relURI = uriFor(path)
 			} else if !strings.Contains(relURI, "://") {
-				relURI = fileURI(resolveDiagnosticFile(relURI, dir))
+				relURI = uriFor(resolveDiagnosticFile(relURI, dir))
 			}
 			related = append(related, map[string]interface{}{
 				"location": wireLocation{URI: relURI, Range: wireRng(rel.Location.Range)},
@@ -635,6 +1573,47 @@ func (s *Server) modelFor(dir string) *compiler.SemanticModel {
 	return nil
 }
 
+// modelForFile returns the current semantic model for path, checking a
+// per-file fallback analysis (flat directories) before the directory model.
+func (s *Server) modelForFile(path string) *compiler.SemanticModel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.fileModels[path]; a != nil {
+		return a.model
+	}
+	if a := s.models[filepath.Dir(path)]; a != nil {
+		return a.model
+	}
+	return nil
+}
+
+// parseProgram parses text through the layout normalizer so indentation-style
+// Oak bodies receive the same AST structure as explicitly braced bodies.
+func parseProgram(text string) *ast.Program {
+	return parser.New(layout.New(scanner.New(text))).ParseProgram()
+}
+
+type sliceTokenSource struct {
+	tokens []token.Token
+	index  int
+}
+
+func (s *sliceTokenSource) NextToken() token.Token {
+	for s.index < len(s.tokens) {
+		tok := s.tokens[s.index]
+		s.index++
+		if tok.TokenKind == token.COMMENT || tok.TokenKind == token.TRIVIA {
+			continue
+		}
+		return tok
+	}
+	return token.Token{TokenKind: token.EOF}
+}
+
+func parseProgramFromTokens(tokens []token.Token) *ast.Program {
+	return parser.New(layout.New(&sliceTokenSource{tokens: tokens})).ParseProgram()
+}
+
 // hover reports the type of the identifier under the cursor.
 func (s *Server) hover(path string, position lsp.Position) interface{} {
 	text, ok := s.document(path)
@@ -650,7 +1629,7 @@ func (s *Server) hover(path string, position lsp.Position) interface{} {
 	rendered := ""
 	if index > 0 && tokens[index-1].TokenKind == token.DOT {
 		rendered = fmt.Sprintf("%s: member", name)
-	} else if model := s.modelFor(filepath.Dir(path)); model != nil && model.TypeChecker != nil {
+	} else if model := s.modelForFile(path); model != nil && model.TypeChecker != nil {
 		if scheme, ok := model.TypeChecker.Env().Get(name); ok && scheme != nil && scheme.Type != nil {
 			rendered = fmt.Sprintf("%s: %s", name, modules.DemangleText(scheme.Type.String()))
 		}
@@ -681,13 +1660,13 @@ func tokenRange(tok token.Token) lsp.Range {
 // localDeclaration renders a parameter or local declaration of name in the
 // function enclosing position, from the document's own syntax.
 func localDeclaration(text, name string, position lsp.Position) string {
-	program := parser.New(scanner.New(text)).ParseProgram()
+	program := parseProgram(text)
 	if program == nil {
 		return ""
 	}
 	for _, stmt := range program.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || !enclosesLine(fn, position.Line+1) {
+		if !ok || fn == nil || !enclosesLine(fn, position.Line+1) {
 			continue
 		}
 		for _, parameter := range fn.Parameters {
@@ -697,7 +1676,7 @@ func localDeclaration(text, name string, position lsp.Position) string {
 		}
 		rendered := ""
 		walkDeclarations(fn.Body, func(decl *ast.VariableDeclaration) {
-			if decl.Name == nil || decl.Name.Value != name || rendered != "" {
+			if decl == nil || decl.Name == nil || decl.Name.Value != name || rendered != "" {
 				return
 			}
 			if decl.Type != nil {
@@ -718,14 +1697,14 @@ func localDeclaration(text, name string, position lsp.Position) string {
 // declaredSignature renders a top-level declaration of name from the
 // document's syntax alone.
 func declaredSignature(text, name string) string {
-	program := parser.New(scanner.New(text)).ParseProgram()
+	program := parseProgram(text)
 	if program == nil {
 		return ""
 	}
 	for _, stmt := range program.Statements {
 		switch d := stmt.(type) {
 		case *ast.FunctionStatement:
-			if d.Name == nil || d.Name.Value != name {
+			if d == nil || d.Name == nil || d.Name.Value != name {
 				continue
 			}
 			params := make([]string, 0, len(d.Parameters))
@@ -745,7 +1724,7 @@ func declaredSignature(text, name string) string {
 			}
 			return fmt.Sprintf("%s: (%s)%s", name, strings.Join(params, ", "), result)
 		case *ast.VariableDeclaration:
-			if d.Name != nil && d.Name.Value == name {
+			if d != nil && d.Name != nil && d.Name.Value == name {
 				if d.Type != nil {
 					return fmt.Sprintf("%s: %s", name, d.Type.String())
 				}
@@ -757,11 +1736,11 @@ func declaredSignature(text, name string) string {
 				return fmt.Sprintf("%s := %s", name, truncate(d.Value.String(), 60))
 			}
 		case *ast.ADTType:
-			if d.Name != nil && d.Name.Value == name {
+			if d != nil && d.Name != nil && d.Name.Value == name {
 				return name + ": type"
 			}
 		case *ast.InterfaceType:
-			if d.Name != nil && d.Name.Value == name {
+			if d != nil && d.Name != nil && d.Name.Value == name {
 				return name + ": interface"
 			}
 		}
@@ -769,20 +1748,41 @@ func declaredSignature(text, name string) string {
 	return ""
 }
 
+// truncate shortens text to at most limit runes without splitting a UTF-8
+// code point.
 func truncate(text string, limit int) string {
-	if len(text) <= limit {
-		return text
+	if limit <= 0 {
+		if text == "" {
+			return ""
+		}
+		return "…"
 	}
-	return text[:limit] + "…"
+	count := 0
+	for i := range text {
+		if count == limit {
+			return text[:i] + "…"
+		}
+		count++
+	}
+	return text
 }
 
 // enclosesLine reports whether a function's source span covers the 1-based
 // line.
 func enclosesLine(fn *ast.FunctionStatement, line int) bool {
+	if fn == nil {
+		return false
+	}
 	start := fn.Token.Line
 	end := fn.EndToken.Line
 	if end == 0 {
 		end = start
+	}
+	// Layout normalization stamps a synthetic closing '}' at column 1 of the
+	// next top-level declaration or EOF line; exclude that boundary line so it
+	// does not overlap the following declaration.
+	if fn.EndToken.Synthetic && fn.EndToken.Column <= 1 && end > start {
+		end--
 	}
 	return start <= line && line <= end
 }
@@ -794,39 +1794,48 @@ func walkDeclarations(expr ast.Expression, visit func(*ast.VariableDeclaration))
 	walkStmt = func(stmt ast.Statement) {
 		switch s := stmt.(type) {
 		case *ast.VariableDeclaration:
+			if s == nil {
+				return
+			}
 			visit(s)
 			walkExpr(s.Value)
 		case *ast.WhileStatement:
-			if s.Body != nil {
+			if s != nil && s.Body != nil {
 				for _, inner := range s.Body.Statements {
 					walkStmt(inner)
 				}
 			}
 		case *ast.BlockStatement:
-			for _, inner := range s.Statements {
-				walkStmt(inner)
+			if s != nil {
+				for _, inner := range s.Statements {
+					walkStmt(inner)
+				}
 			}
 		case *ast.UnsafeBlock:
-			if s.Body != nil {
+			if s != nil && s.Body != nil {
 				for _, inner := range s.Body.Statements {
 					walkStmt(inner)
 				}
 			}
 		case *ast.ExpressionStatement:
-			walkExpr(s.Expression)
+			if s != nil {
+				walkExpr(s.Expression)
+			}
 		}
 	}
 	walkExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.BlockExpression:
-			if e.Block != nil {
+			if e != nil && e.Block != nil {
 				for _, inner := range e.Block.Statements {
 					walkStmt(inner)
 				}
 			}
 		case *ast.MatchExpression:
-			for _, arm := range e.Arms {
-				walkExpr(arm.Body)
+			if e != nil {
+				for _, arm := range e.Arms {
+					walkExpr(arm.Body)
+				}
 			}
 		}
 	}
@@ -850,7 +1859,7 @@ func declarations(program *ast.Program) []declarationSite {
 	for _, stmt := range program.Statements {
 		switch d := stmt.(type) {
 		case *ast.FunctionStatement:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				kind := 12
 				if d.Receiver != nil {
 					kind = 6
@@ -858,11 +1867,11 @@ func declarations(program *ast.Program) []declarationSite {
 				out = append(out, declarationSite{d.Name.Value, kind, d.Name.Token, d.EndToken})
 			}
 		case *ast.VariableDeclaration:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				out = append(out, declarationSite{d.Name.Value, 13, d.Name.Token, d.Name.Token})
 			}
 		case *ast.ADTType:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				kind := 10
 				if len(d.Variants) == 1 && d.Variants[0] != nil && d.Variants[0].Literal != nil {
 					kind = 23
@@ -870,15 +1879,15 @@ func declarations(program *ast.Program) []declarationSite {
 				out = append(out, declarationSite{d.Name.Value, kind, d.Name.Token, d.Name.Token})
 			}
 		case *ast.InterfaceType:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				out = append(out, declarationSite{d.Name.Value, 11, d.Name.Token, d.Name.Token})
 			}
 		case *ast.ModuleDeclaration:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				out = append(out, declarationSite{d.Name.Value, 2, d.Name.Token, d.Name.Token})
 			}
 		case *ast.TagDeclaration:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				out = append(out, declarationSite{d.Name.Value, 7, d.Name.Token, d.Name.Token})
 			}
 		}
@@ -900,34 +1909,34 @@ func (s *Server) definition(path string, position lsp.Position) interface{} {
 		return nil
 	}
 	name := tok.Literal
-	program := parser.New(scanner.New(text)).ParseProgram()
+	program := parseProgram(text)
 	// Locals first.
 	if program != nil {
 		for _, stmt := range program.Statements {
 			fn, ok := stmt.(*ast.FunctionStatement)
-			if !ok || !enclosesLine(fn, position.Line+1) {
+			if !ok || fn == nil || !enclosesLine(fn, position.Line+1) {
 				continue
 			}
 			for _, parameter := range fn.Parameters {
 				if parameter != nil && parameter.Name != nil && parameter.Name.Value == name {
-					return wireLocation{URI: fileURI(path), Range: wireRng(tokenRange(parameter.Name.Token))}
+					return wireLocation{URI: s.uriFor(path), Range: wireRng(tokenRange(parameter.Name.Token))}
 				}
 			}
 			var site *token.Token
 			walkDeclarations(fn.Body, func(decl *ast.VariableDeclaration) {
-				if decl.Name != nil && decl.Name.Value == name && site == nil && decl.Name.Token.Line <= position.Line+1 {
+				if decl != nil && decl.Name != nil && decl.Name.Value == name && site == nil && decl.Name.Token.Line <= position.Line+1 {
 					t := decl.Name.Token
 					site = &t
 				}
 			})
 			if site != nil {
-				return wireLocation{URI: fileURI(path), Range: wireRng(tokenRange(*site))}
+				return wireLocation{URI: s.uriFor(path), Range: wireRng(tokenRange(*site))}
 			}
 		}
 	}
 	for _, decl := range declarations(program) {
 		if decl.name == name {
-			return wireLocation{URI: fileURI(path), Range: wireRng(tokenRange(decl.tok))}
+			return wireLocation{URI: s.uriFor(path), Range: wireRng(tokenRange(decl.tok))}
 		}
 	}
 	// Other files of the package.
@@ -946,15 +1955,15 @@ func (s *Server) definition(path string, position lsp.Position) interface{} {
 		}
 		otherText, ok := s.document(other)
 		if !ok {
-			data, err := os.ReadFile(other)
+			data, err := safeReadSourceFile(other)
 			if err != nil {
 				continue
 			}
 			otherText = string(data)
 		}
-		for _, decl := range declarations(parser.New(scanner.New(otherText)).ParseProgram()) {
+		for _, decl := range declarations(parseProgram(otherText)) {
 			if decl.name == name {
-				return wireLocation{URI: fileURI(other), Range: wireRng(tokenRange(decl.tok))}
+				return wireLocation{URI: s.uriFor(other), Range: wireRng(tokenRange(decl.tok))}
 			}
 		}
 	}
@@ -968,14 +1977,21 @@ func (s *Server) documentSymbols(path string) interface{} {
 		return []interface{}{}
 	}
 	out := []map[string]interface{}{}
-	for _, decl := range declarations(parser.New(scanner.New(text)).ParseProgram()) {
+	for _, decl := range declarations(parseProgram(text)) {
 		selection := tokenRange(decl.tok)
 		full := selection
 		if decl.end.Line != 0 && (decl.end.Line > decl.tok.Line || (decl.end.Line == decl.tok.Line && decl.end.EndColumn > decl.tok.EndColumn)) {
-			full.End = lsp.Position{Line: decl.end.EndLine - 1, Character: decl.end.EndColumn - 1}
-			if decl.end.EndLine == 0 {
-				full.End = lsp.Position{Line: decl.end.Line - 1, Character: decl.end.Column}
+			endLine := decl.end.EndLine
+			endCol := decl.end.EndColumn
+			if endLine == 0 {
+				endLine = decl.end.Line
+				endCol = decl.end.Column + 1
 			}
+			if decl.end.Synthetic && decl.end.Column <= 1 && endLine > decl.tok.Line {
+				endLine--
+				endCol = 1
+			}
+			full.End = lsp.Position{Line: endLine - 1, Character: endCol - 1}
 		}
 		out = append(out, map[string]interface{}{
 			"name":           decl.name,
@@ -1002,7 +2018,7 @@ func (s *Server) semanticTokens(path string) []uint32 {
 		return []uint32{}
 	}
 	tokens := tokensOf(text)
-	program := parser.New(scanner.New(text)).ParseProgram()
+	program := parseProgramFromTokens(tokens)
 	functions, types, namespaces := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, decl := range declarations(program) {
 		switch decl.kind {
@@ -1025,6 +2041,7 @@ func (s *Server) semanticTokens(path string) []uint32 {
 			}
 		}
 	}
+	var lengths []int
 	data := []uint32{}
 	prevLine, prevStart := 0, 0
 	for i, tok := range tokens {
@@ -1068,16 +2085,21 @@ func (s *Server) semanticTokens(path string) []uint32 {
 		case tok.TokenKind >= token.LCHEV && tok.TokenKind <= token.LOR && tok.TokenKind != token.COMMA && tok.TokenKind != token.DOT && tok.TokenKind != token.COLON && tok.TokenKind != token.SEMI:
 			kind = tokOperator
 		}
-		if kind < 0 || tok.Line != tok.EndLine && tok.EndLine != 0 && tok.EndLine != tok.Line {
-			if kind < 0 {
-				continue
-			}
+		if kind < 0 {
+			continue
 		}
 		line, start := tok.Line-1, tok.Column-1
 		length := tok.EndColumn - tok.Column
 		if tok.EndLine != tok.Line {
 			// First line only: to the end of the line the token starts on.
-			length = lineLength(text, line) - start
+			if lengths == nil {
+				lengths = lineLengths(text)
+			}
+			lineLen := 0
+			if line >= 0 && line < len(lengths) {
+				lineLen = lengths[line]
+			}
+			length = lineLen - start
 		}
 		if length <= 0 || line < prevLine || (line == prevLine && start < prevStart) {
 			continue
@@ -1093,13 +2115,36 @@ func (s *Server) semanticTokens(path string) []uint32 {
 	return data
 }
 
-// lineLength is the UTF-16 length of the 0-based line.
-func lineLength(text string, line int) int {
-	lines := strings.Split(text, "\n")
-	if line < 0 || line >= len(lines) {
-		return 0
+// lineLengths computes the UTF-16 length of every 0-based line in text in a
+// single O(N) pass, excluding trailing CR/LF terminators.
+func lineLengths(text string) []int {
+	lengths := make([]int, 0, strings.Count(text, "\n")+1)
+	start := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			end := i
+			if end > start && text[end-1] == '\r' {
+				end--
+			}
+			lengths = append(lengths, utf16LineLength(text[start:end]))
+			start = i + 1
+		}
 	}
-	return lsp.UTF8ToUTF16Offset(lines[line], len(lines[line]))
+	end := len(text)
+	if end > start && text[end-1] == '\r' {
+		end--
+	}
+	lengths = append(lengths, utf16LineLength(text[start:end]))
+	return lengths
+}
+
+func utf16LineLength(line string) int {
+	for i := 0; i < len(line); i++ {
+		if line[i] >= 0x80 {
+			return lsp.UTF8ToUTF16Offset(line, len(line))
+		}
+	}
+	return len(line)
 }
 
 // ServeStdio runs the server on the process's standard streams.

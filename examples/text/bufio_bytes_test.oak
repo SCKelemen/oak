@@ -1,0 +1,230 @@
+package main
+
+import(testing)
+import("bufio")
+import("bytes")
+import("stream")
+
+stop_ok: (t: stream.Transfer): Bool =
+  t.status ? | .Canceled => true | .Blocked => t.count == u32(0) | .Failed => t.cause == i32(-7) | _ => false
+
+range_is: (data: []u8, r: bufio.Range, want: []u8): Bool = bytes.equal(data[r.start:r.end], want)
+
+// Interleave peeks, copies, discards, delimited tokens and lines on one
+// reader and compare each result with a position in the input. Every
+// outcome moves on to the next operation, so a search can meet the cursor
+// an earlier search for another delimiter left behind.
+bytes_agree: (input: []u8, tape: []u8, pos: [*]u32, step: [*]u32): Bool {
+  state: [1]bufio.LineReader[16]
+  scratch: [19]u8
+  delim: u8 = len(input) > u32(0) ? input[len(input) / u32(2)] | u8(0)
+  expected: u32 = 0
+  turn: u32 = 0
+  while true {
+    held: u32 = bufio.buffered(span(&state))
+    held > u32(16) || expected + held != pos[0] ? { return false }
+    left: u32 = len(input) - expected
+    want: u32 = (turn * u32(7) + len(input)) % u32(19)
+    kind: u32 = turn % u32(4)
+    kind < u32(2) ? {
+      bufio.poll_peek(span(&state), want) ? | .Fill(at) => {
+        t: stream.Transfer = refill_reader(pos, step, input, tape, span(&state[0].data), at)
+        bufio.supply(span(&state), t)
+      } | .Peek(r) => {
+        r ? | .Bytes(range) => {
+          want > left || range.end - range.start != want ? { return false }
+          !range_is(view(&state[0].data), range, input[expected:expected + want]) ? { return false }
+          kind == u32(0) ? {
+            bufio.discard(span(&state), want) != want ? { return false }
+          } | {
+            bufio.take(span(&state), span(&scratch)[u32(0):want]) != want ? { return false }
+            !starts_with(view(&scratch), input[expected:expected + want]) ? { return false }
+          }
+          expected = expected + want
+        } | .Short(range) => {
+          return left < want && pos[0] == len(input) && range_is(view(&state[0].data), range, input[expected:len(input)])
+        } | .NeedSpace(n) => {
+          n != u32(16) || want <= u32(16) ? { return false }
+        } | .Stopped(t) => {
+          !stop_ok(t) ? { return false }
+        }
+        turn = turn + u32(1)
+      }
+    } | {
+      sep: u8 = kind == u32(2) ? delim | u8(10)
+      polled: bufio.Poll = kind == u32(2) ? bufio.poll_until(span(&state), delim) | bufio.poll_line(span(&state))
+      polled ? | .Fill(at) => {
+        t: stream.Transfer = refill_reader(pos, step, input, tape, span(&state[0].data), at)
+        bufio.supply(span(&state), t)
+      } | .Line(r) => {
+        r ? | .Token(token) => {
+          expected == len(input) ? { return false }
+          stop: u32 = expected
+          while stop < len(input) && input[stop] != sep { stop = stop + u32(1) }
+          end: u32 = kind == u32(3) && stop > expected && input[stop - u32(1)] == u8(13) ? stop - u32(1) | stop
+          !range_is(view(&state[0].data), token, input[expected:end]) ? { return false }
+          expected = stop < len(input) ? stop + u32(1) | stop
+        } | .NeedSpace(n) => {
+          // Sixteen buffered bytes hold no delimiter. Drop them, as a length limit would.
+          n != u32(16) || held != u32(16) ? { return false }
+          i: u32 = expected
+          while i < expected + u32(16) {
+            input[i] == sep ? { return false }
+            i = i + u32(1)
+          }
+          bufio.discard(span(&state), u32(16)) != u32(16) ? { return false }
+          expected = expected + u32(16)
+        } | .Stopped(t) => {
+          !stop_ok(t) ? { return false }
+        } | .End => { return expected == len(input) && pos[0] == len(input) }
+        turn = turn + u32(1)
+      }
+    }
+  }
+  false
+}
+
+PropertyBufioBytes: (input: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  test_check(bytes_agree(input, str_bytes(""), span(&pos), span(&step)), u32(490))
+}
+
+SimBufioBytesRefills: (tape: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  input: []u8 = str_bytes("len=5;hello\r\nkey:value;an undelimited run of thirty-two bytes!;\n\n;tail")
+  test_check(bytes_agree(input, tape, span(&pos), span(&step)), u32(491))
+}
+
+FuzzBufioBytes: (data: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  mid: u32 = len(data) / u32(2)
+  test_check(bytes_agree(data[mid:len(data)], data[u32(0):mid], span(&pos), span(&step)), u32(492))
+}
+
+// Deliver the input three bytes at a time. The final read reports End.
+by_threes: (pos: [*]u32, input: []u8, data: [*]u8, at: u32): stream.Transfer {
+  dst: [*]u8 = data[at:len(data)]
+  n: u32 = len(dst) < u32(3) ? len(dst) | u32(3)
+  stream.read(pos, input, dst[u32(0):n])
+}
+
+peek_threes: (r: [*]bufio.LineReader[8], pos: [*]u32, input: []u8, n: u32): bufio.Peek {
+  while true {
+    bufio.poll_peek(r, n) ? | .Peek(outcome) => { return outcome } | .Fill(at) => {
+      t: stream.Transfer = by_threes(pos, input, span(&r[0].data), at)
+      bufio.supply(r, t)
+    }
+  }
+  .NeedSpace(u32(0))
+}
+
+until_threes: (r: [*]bufio.LineReader[8], pos: [*]u32, input: []u8, delim: u8): bufio.ReadLine {
+  while true {
+    bufio.poll_until(r, delim) ? | .Line(outcome) => { return outcome } | .Fill(at) => {
+      t: stream.Transfer = by_threes(pos, input, span(&r[0].data), at)
+      bufio.supply(r, t)
+    }
+  }
+  .End
+}
+
+starts_with: (data: []u8, want: []u8): Bool =
+  len(data) >= len(want) && bytes.equal(data[u32(0):len(want)], want)
+
+peeked: (p: bufio.Peek, data: []u8, want: []u8): Bool =
+  p ? | .Bytes(r) => range_is(data, r, want) | _ => false
+
+TestBufioBytesBounds: (): () {
+  r: [1]bufio.LineReader[8]
+  pos: [1]u32
+  out: [9]u8
+  input: []u8 = str_bytes("abcdefghijklmn")
+  // An empty request needs no bytes, and a full buffer is the largest request.
+  test_check(peeked(peek_threes(span(&r), span(&pos), input, u32(0)), view(&r[0].data), str_bytes("")) && pos[0] == u32(0), u32(493))
+  test_check(peeked(peek_threes(span(&r), span(&pos), input, u32(8)), view(&r[0].data), str_bytes("abcdefgh")), u32(494))
+  test_check(pos[0] == u32(8) && bufio.buffered(span(&r)) == u32(8), u32(495))
+  too_long: Bool = peek_threes(span(&r), span(&pos), input, u32(9)) ? | .NeedSpace(n) => n == u32(8) | _ => false
+  test_check(too_long && pos[0] == u32(8), u32(496))
+  // After a partial discard the same request moves the unread bytes down.
+  test_check(bufio.discard(span(&r), u32(3)) == u32(3) && bufio.buffered(span(&r)) == u32(5), u32(497))
+  test_check(peeked(peek_threes(span(&r), span(&pos), input, u32(8)), view(&r[0].data), str_bytes("defghijk")), u32(498))
+  test_check(bufio.take(span(&r), span(&out)[u32(0):u32(2)]) == u32(2) && out[0] == u8(100) && out[1] == u8(101), u32(499))
+  t: stream.Transfer = bufio.read_full(span(&r), never_read, span(&out)[u32(0):u32(4)])
+  test_check(stream.is_ready(t.status) && t.count == u32(4) && starts_with(view(&out), str_bytes("fghi")), u32(500))
+  test_check(bufio.buffered(span(&r)) == u32(2) && pos[0] == u32(11), u32(501))
+  // The delimiter arrives in a later fill than the start of its token, as
+  // the last byte buffered.
+  test_check(reader_token(until_threes(span(&r), span(&pos), input, u8(110)), view(&r[0].data), str_bytes("jklm")), u32(502))
+  test_check(bufio.buffered(span(&r)) == u32(0) && pos[0] == u32(14), u32(503))
+  // The input ends inside a request wider than the buffer. The count is
+  // the delivered prefix, and the end stays in force without another read.
+  t = bufio.read_full(span(&r), last_three, span(&out))
+  test_check(t.status ? | .End => t.count == u32(3) && starts_with(view(&out), str_bytes("abc")) | _ => false, u32(504))
+  short: Bool = bufio.peek(span(&r), never_read, u32(1)) ? | .Short(range) => range.start == range.end | _ => false
+  test_check(short && bufio.buffered(span(&r)) == u32(0), u32(505))
+  test_check(bufio.next_until(span(&r), never_read, u8(110)) ? | .End => true | _ => false, u32(506))
+  test_check(bufio.discard(span(&r), u32(1)) == u32(0) && bufio.take(span(&r), span(&out)) == u32(0), u32(507))
+}
+
+blocked_now: (dst: [*]u8): stream.Transfer = stream.blocked(u32(0))
+
+// A request of at least the capacity reads into the destination itself,
+// so this source never sees the four-byte buffer.
+wide_only: (dst: [*]u8): stream.Transfer {
+  test_check(len(dst) > u32(4), u32(508))
+  i: u32 = 0
+  while i < len(dst) {
+    dst[i] = u8(120)
+    i = i + u32(1)
+  }
+  stream.ready(len(dst))
+}
+
+TestBufioBytesStops: (): () {
+  r: [1]bufio.LineReader[8]
+  out: [12]u8
+  // The bytes delivered with a failure are read before it is reported, once.
+  t: stream.Transfer = bufio.read_full(span(&r), failed_batch, span(&out)[u32(0):u32(3)])
+  test_check(stream.is_ready(t.status) && t.count == u32(3) && starts_with(view(&out), str_bytes("a\n\n")), u32(509))
+  p: bufio.Peek = bufio.peek(span(&r), never_read, u32(4))
+  test_check(p ? | .Stopped(s) => { s.status ? | .Failed => s.count == u32(5) && s.cause == i32(-9) | _ => false } | _ => false, u32(510))
+  test_check(peeked(bufio.peek(span(&r), never_read, u32(2)), view(&r[0].data), str_bytes("xy")), u32(511))
+  t = bufio.read_full(span(&r), end_with_cr, span(&out)[u32(0):u32(4)])
+  test_check(t.status ? | .End => t.count == u32(3) && starts_with(view(&out), str_bytes("xy\r")) | _ => false, u32(512))
+  t = bufio.read_full(span(&r), never_read, span(&out))
+  test_check(t.status ? | .End => t.count == u32(0) | _ => false, u32(513))
+
+  // A stop keeps the bytes already delivered, and a retry continues after them.
+  q: [1]bufio.LineReader[8]
+  t = bufio.read_full(span(&q), blocked_now, span(&out)[u32(0):u32(2)])
+  test_check(t.status ? | .Blocked => t.count == u32(0) | _ => false, u32(514))
+  t = bufio.read_full(span(&q), three_bytes, span(&out)[u32(0):u32(2)])
+  test_check(stream.is_ready(t.status) && t.count == u32(2) && bufio.buffered(span(&q)) == u32(1), u32(515))
+  p = bufio.peek(span(&q), no_progress, u32(2))
+  test_check(p ? | .Stopped(s) => { s.status ? | .Stalled => true | _ => false } | _ => false, u32(516))
+  p = bufio.peek(span(&q), overcount, u32(2))
+  test_check(p ? | .Stopped(s) => { s.status ? | .Failed => s.count == u32(0) && s.cause == i32(0) | _ => false } | _ => false, u32(517))
+  test_check(bufio.buffered(span(&q)) == u32(1), u32(518))
+
+  // A line search that asked for more input does not hide the bytes it
+  // passed from a search for another delimiter.
+  bufio.poll_line(span(&q)) ? | .Fill(at) => {
+    q[0].data[at] = u8(98)
+    q[0].data[at + u32(1)] = u8(99)
+    bufio.supply(span(&q), stream.ready(u32(2)))
+  } | _ => { test_check(false, u32(519)) }
+  test_check(bufio.poll_line(span(&q)) ? | .Fill(at) => at == u32(5) | _ => false, u32(520))
+  bufio.supply(span(&q), stream.blocked(u32(0)))
+  test_check(reader_token(bufio.next_until(span(&q), never_read, u8(98)), view(&q[0].data), str_bytes("c")), u32(521))
+
+  // An empty buffer and a wide request skip the buffer. A bad count commits nothing.
+  small: [1]bufio.LineReader[4]
+  t = bufio.read_full(span(&small), wide_only, span(&out)[u32(0):u32(6)])
+  test_check(stream.is_ready(t.status) && t.count == u32(6) && out[0] == u8(120) && out[5] == u8(120), u32(522))
+  test_check(bufio.buffered(span(&small)) == u32(0), u32(523))
+  t = bufio.read_full(span(&small), overcount, span(&out)[u32(0):u32(4)])
+  test_check(t.status ? | .Failed => t.count == u32(0) && t.cause == i32(0) | _ => false, u32(524))
+}

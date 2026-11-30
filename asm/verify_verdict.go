@@ -18,6 +18,14 @@ type Verdict struct {
 	// Go implementation is not, so the verdict rests on it; Beyond reports
 	// one the decider could not itself confirm.
 	Rules []string
+	// SystemEffects names, in order, the system instructions of a body
+	// proven under the system-effect model (asm/system_effects.go): the
+	// body performs exactly these, with the Oak body's operand values, in
+	// order with its stores. What each instruction does, its encoding and
+	// its register name are not proven; a consumer that admits only proof
+	// without such a trusted part (compiler.verifiedProfile) holds the
+	// body back. Empty for every other verdict.
+	SystemEffects []string
 }
 
 // verdictWithCallees attaches the exact dependency union accumulated by

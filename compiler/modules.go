@@ -17,11 +17,14 @@ package compiler
 // type checker, borrow checker, lowering, and backend never see an import.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -248,6 +251,52 @@ type ModuleInfo struct {
 	// StandardLibrary marks the loaded standard library packages, which have
 	// no module and are judged under the default profile.
 	StandardLibrary map[string]bool
+	// SourceFiles lists the absolute paths of every disk file read during
+	// loading (.oak, .oakasm, oak.mod), sorted and deduplicated.
+	SourceFiles []string
+	// SourceDirs lists every package directory scanned for source files during
+	// loading, sorted by path.
+	SourceDirs []SourceDirInput
+	// AbsentFiles lists manifest paths checked and found absent during module
+	// lookup (ancestor oak.mod searches and vendor/<mod>/oak.mod overrides).
+	AbsentFiles []string
+	// NoSourceDirs lists nested-module conflict directories that held no .oak
+	// files during loading.
+	NoSourceDirs []string
+	// CachedModules lists module cache directories verified during loading.
+	CachedModules []CachedModuleInput
+}
+
+// SourceDirInput is a package directory scanned for source files during module
+// loading.
+type SourceDirInput struct {
+	Path         string
+	IncludeAsm   bool
+	IncludeTests bool
+}
+
+// CachedModuleInput is a dependency directory loaded from $OAKMODCACHE.
+type CachedModuleInput struct {
+	Dir          string
+	PinnedDigest string
+}
+
+// BuildInputs describes every file system input observed while loading a
+// compilation's sources, manifests, and native link inputs.
+type BuildInputs struct {
+	// FileDigests holds the SHA-256 of the consumed bytes for each path in Files.
+	// It is nil if repeated reads observed different contents or directory entries.
+	FileDigests map[string]string
+	// DirFiles lists the filenames selected from each scanned package directory.
+	DirFiles      map[string][]string
+	Files         []string
+	Dirs          []SourceDirInput
+	AbsentFiles   []string
+	NoSourceDirs  []string
+	CachedModules []CachedModuleInput
+	Links         []LinkInput
+	RootPackage   string
+	RootModule    string
 }
 
 // ImportQualifier is one qualified import of a package: the alias it binds
@@ -413,6 +462,103 @@ type moduleLoader struct {
 	// compilation admits statements at their top level
 	// (compiler/top_level.go). Every other source is a file.
 	statements bool
+	// File-system inputs consulted during loading, for front-end build caching.
+	sourceFiles   map[string]bool
+	sourceDirs    map[string]SourceDirInput
+	absentFiles   map[string]bool
+	noSourceDirs  map[string]bool
+	cachedModules map[string]CachedModuleInput
+}
+
+// A loader can visit one source more than once, e.g. for generic packages.
+// Different observations cannot describe a reusable build.
+type buildSourceSnapshot struct {
+	dirs    map[string][]string
+	files   map[string]string
+	changed bool
+}
+
+func newBuildSourceSnapshot() *buildSourceSnapshot {
+	return &buildSourceSnapshot{files: make(map[string]string), dirs: make(map[string][]string)}
+}
+
+func (s *buildSourceSnapshot) record(path, text string) {
+	sum := sha256.Sum256([]byte(text))
+	digest := hex.EncodeToString(sum[:])
+	if old, ok := s.files[path]; ok && old != digest {
+		s.changed = true
+	}
+	s.files[path] = digest
+}
+
+func (l *moduleLoader) recordFile(path, text string) {
+	if path == "" {
+		return
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		l.sourceFiles[abs] = true
+		if snap := l.comp.buildSnapshot; snap != nil {
+			snap.record(abs, text)
+		}
+	}
+}
+
+func (l *moduleLoader) recordDir(dir string, names []string, includeAsm, includeTests bool) {
+	if dir == "" || dir == "<stdlib>" {
+		return
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	prev := l.sourceDirs[abs]
+	if snap := l.comp.buildSnapshot; snap != nil {
+		files := slices.Clone(names)
+		if includeAsm {
+			for _, unit := range l.comp.options.AsmUnits {
+				path, err := filepath.Abs(unit.Path)
+				if err == nil && filepath.Dir(path) == abs {
+					files = append(files, filepath.Base(path))
+				}
+			}
+			sort.Strings(files)
+		}
+		if old, ok := snap.dirs[abs]; ok && !slices.Equal(old, files) {
+			snap.changed = true
+		}
+		snap.dirs[abs] = files
+	}
+	prev.Path = abs
+	prev.IncludeAsm = prev.IncludeAsm || includeAsm
+	prev.IncludeTests = prev.IncludeTests || includeTests
+	l.sourceDirs[abs] = prev
+}
+
+func (l *moduleLoader) recordAbsentFile(path string) {
+	if path == "" {
+		return
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		l.absentFiles[abs] = true
+	}
+}
+
+func (l *moduleLoader) recordNoSourceDir(dir string) {
+	if dir == "" {
+		return
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		l.noSourceDirs[abs] = true
+	}
+}
+
+func (l *moduleLoader) recordCachedModule(dir, pinnedDigest string) {
+	if dir == "" {
+		return
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		l.cachedModules[abs] = CachedModuleInput{Dir: abs, PinnedDigest: pinnedDigest}
+	}
 }
 
 // WithPackageDir configures a whole-package build: dir is compiled as the
@@ -504,16 +650,26 @@ func (comp Compilation) WithSessionSources(moduleDir string, files map[string]st
 
 func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 	loader := &moduleLoader{
-		comp:     comp,
-		cache:    comp.moduleCache,
-		located:  map[string]*moduleRoot{},
-		packages: map[string]*loadedPackage{},
-		opaque:   map[string]string{},
-		sealed:   map[string]map[string]bool{},
-		abstract: map[string]string{},
+		comp:          comp,
+		cache:         comp.moduleCache,
+		located:       map[string]*moduleRoot{},
+		packages:      map[string]*loadedPackage{},
+		opaque:        map[string]string{},
+		sealed:        map[string]map[string]bool{},
+		abstract:      map[string]string{},
+		sourceFiles:   map[string]bool{},
+		sourceDirs:    map[string]SourceDirInput{},
+		absentFiles:   map[string]bool{},
+		noSourceDirs:  map[string]bool{},
+		cachedModules: map[string]CachedModuleInput{},
 	}
 	if loader.cache == "" {
 		loader.cache = os.Getenv("OAKMODCACHE")
+	}
+	if comp.sessionFiles == nil {
+		for _, unit := range comp.options.AsmUnits {
+			loader.recordFile(unit.Path, unit.Text)
+		}
 	}
 	if comp.sessionFiles != nil {
 		tree, ok := loader.loadSession(comp.packageDir, comp.sessionFiles)
@@ -702,6 +858,9 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 	sort.Strings(names)
 	l.statements = l.comp.topLevelStatements
 	for _, name := range names {
+		if info, err := os.Stat(name); err == nil && info.Mode().IsRegular() {
+			l.recordFile(name, files[name])
+		}
 		file, parsed := l.parseFile(name, files[name])
 		if !parsed {
 			return nil, false
@@ -743,6 +902,7 @@ func (l *moduleLoader) findModuleRoot(dir string) (*moduleRoot, bool) {
 			l.located[manifest.Path] = l.root
 			return l.root, true
 		}
+		l.recordAbsentFile(candidate)
 		parent := filepath.Dir(current)
 		if parent == current {
 			return nil, false
@@ -766,7 +926,9 @@ func (l *moduleLoader) readManifest(path string) (modules.Manifest, bool) {
 		l.report(CodeManifest, nil, "%s: %v", path, err)
 		return modules.Manifest{}, false
 	}
-	manifest, err := modules.ParseManifest(string(text))
+	source := string(text)
+	l.recordFile(path, source)
+	manifest, err := modules.ParseManifest(source)
 	if err != nil {
 		l.report(CodeManifest, nil, "%s: %v", filepath.Dir(path), err)
 		return modules.Manifest{}, false
@@ -827,18 +989,21 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 		// directives and the cache, so a build from a vendored tree needs
 		// neither (docs/spec/83-modules.md section 4.3).
 		dir = vendored
-	} else if replacement, replaced := l.root.Manifest.Replaces[path]; replaced {
-		dir = replacement
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(l.root.Dir, filepath.FromSlash(dir))
-		}
 	} else {
-		if l.cache == "" {
-			l.report(CodeManifest, nil, "module %s v%s is required but no replace directive and no module cache ($OAKMODCACHE) provide it", path, version)
-			return nil, false
+		l.recordAbsentFile(filepath.Join(vendored, modules.ManifestFile))
+		if replacement, replaced := l.root.Manifest.Replaces[path]; replaced {
+			dir = replacement
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(l.root.Dir, filepath.FromSlash(dir))
+			}
+		} else {
+			if l.cache == "" {
+				l.report(CodeManifest, nil, "module %s v%s is required but no replace directive and no module cache ($OAKMODCACHE) provide it", path, version)
+				return nil, false
+			}
+			dir = filepath.Join(l.cache, filepath.FromSlash(path)+"@v"+version.String())
+			fromCache = true
 		}
-		dir = filepath.Join(l.cache, filepath.FromSlash(path)+"@v"+version.String())
-		fromCache = true
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -869,6 +1034,9 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 	if manifest.Path != path {
 		l.report(CodeManifest, nil, "module at %s declares path %q but was required as %q", dir, manifest.Path, path)
 		return nil, false
+	}
+	if fromCache {
+		l.recordCachedModule(dir, pinnedDigest)
 	}
 	return &moduleRoot{Dir: dir, Manifest: manifest}, true
 }
@@ -951,6 +1119,9 @@ func (l *moduleLoader) readSource(path string) (string, error) {
 	if len(l.comp.overlay) != 0 {
 		if abs, err := filepath.Abs(path); err == nil {
 			if text, ok := l.comp.overlay[abs]; ok {
+				if l.comp.buildSnapshot != nil {
+					l.recordFile(path, text)
+				}
 				return text, nil
 			}
 		}
@@ -959,7 +1130,9 @@ func (l *moduleLoader) readSource(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	text := string(data)
+	l.recordFile(path, text)
+	return text, nil
 }
 
 // loadPackage reads a package directory, checks its clause and imports, and
@@ -1005,6 +1178,7 @@ func (l *moduleLoader) loadPackageInstance(dir, path, template string, arguments
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	l.recordDir(dir, names, isRoot && l.comp.sessionFiles == nil, isRoot && l.comp.includeTests)
 	if len(names) == 0 {
 		l.report(CodeImportUnresolvable, nil, "package %s: directory %s contains no .oak files", path, dir)
 		return nil
@@ -1288,6 +1462,9 @@ func (l *moduleLoader) extractNestedModules(pkg *loadedPackage) bool {
 				d.AddHelp("keep one of them")
 				ok = false
 				continue
+			}
+			if pkg.Dir != "<stdlib>" {
+				l.recordNoSourceDir(childDir)
 			}
 			childPath := pkg.Path + "/" + name
 			if _, loaded := l.packages[childPath]; loaded {
@@ -2453,7 +2630,32 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		exports[path] = pkg.Exports
 	}
 	links := l.collectLinks(moduleOf)
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers}
+	sourceFiles := make([]string, 0, len(l.sourceFiles))
+	for file := range l.sourceFiles {
+		sourceFiles = append(sourceFiles, file)
+	}
+	sort.Strings(sourceFiles)
+	sourceDirs := make([]SourceDirInput, 0, len(l.sourceDirs))
+	for _, dir := range l.sourceDirs {
+		sourceDirs = append(sourceDirs, dir)
+	}
+	sort.Slice(sourceDirs, func(i, j int) bool { return sourceDirs[i].Path < sourceDirs[j].Path })
+	absentFiles := make([]string, 0, len(l.absentFiles))
+	for file := range l.absentFiles {
+		absentFiles = append(absentFiles, file)
+	}
+	sort.Strings(absentFiles)
+	noSourceDirs := make([]string, 0, len(l.noSourceDirs))
+	for dir := range l.noSourceDirs {
+		noSourceDirs = append(noSourceDirs, dir)
+	}
+	sort.Strings(noSourceDirs)
+	cachedModules := make([]CachedModuleInput, 0, len(l.cachedModules))
+	for _, cm := range l.cachedModules {
+		cachedModules = append(cachedModules, cm)
+	}
+	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,
