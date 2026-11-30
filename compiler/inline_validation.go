@@ -37,7 +37,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		tc := newChecker()
 		checkTypes(tc, source.Root)
 		explainUnqualifiedNames(&source, tc.Diagnostics())
-		if err := comp.gate("typecheck", tc.Diagnostics(), source.Modules); err != nil {
+		if err := comp.gateTypes(tc, tc.Diagnostics(), source.Modules); err != nil {
 			return err
 		}
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, tc.Diagnostics()...)

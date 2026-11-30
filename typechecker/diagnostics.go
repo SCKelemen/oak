@@ -77,6 +77,7 @@ func (tc *TypeChecker) addCodedError(node ast.Node, code, format string, args ..
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", code, message)
 	}
+	tc.explainRecordFlow(d, args)
 	tc.diagnostics.AddDiagnostic(d)
 }
 

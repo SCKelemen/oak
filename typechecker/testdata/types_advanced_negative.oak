@@ -19,7 +19,7 @@ bad: Color = .Purple
 
 // 4. A value cannot inhabit an arbitrary static intersection
 bad: i32 & string = i32(42)
-// EXPECT_TYPE_ERROR: expected type i32 & string
+// EXPECT_TYPE_ERROR: i32 & string is not a value type
 
 // 5. A generic call must satisfy its selected parameter type
 identity[T]: (x: T): T = x
@@ -30,8 +30,11 @@ bad: i32 = identity[string](42)
 Named: type = { label: u32 }
 Aged: type = { age: i32 }
 Person: type = Named & Aged
-bad: Person = { label: 4 }
-// EXPECT_TYPE_ERROR: missing field age
+OnlyNamed: type = struct { label: u32 }
+age_of[T: Person]: (record: T): i32 = record.age
+only: OnlyNamed = OnlyNamed { label: 4 }
+bad: i32 = age_of(only)
+// EXPECT_TYPE_ERROR: does not satisfy `T: Person`
 
 // 7. An instantiated generic view constructor requires an address
 bad_view[T]: (a: [4]T): []T = view(a)
@@ -43,3 +46,10 @@ bad: []u8 = bad_view(bytes)
 Option[T]: type = | Some: T | None
 bad: Option[i32] = .Maybe(42)
 // EXPECT_TYPE_ERROR: variant Maybe not found
+
+// 9. A composed record is a constraint, never the type of a value
+Named: type = { label: u32 }
+Aged: type = { age: i32 }
+Person: type = Named & Aged
+bad: Person = { label: 4, age: 30 }
+// EXPECT_TYPE_ERROR: Person is not a value type
