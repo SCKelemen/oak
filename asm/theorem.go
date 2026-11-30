@@ -606,6 +606,15 @@ func decideLowered(lowered *loweredTheorem) Decision {
 			return decision
 		}
 	}
+	// Past the budget, the claim over its control (controlSkeleton): a
+	// proof there is a proof of the theorem; a refutation or the budget
+	// again is no verdict.
+	if skeleton := controlSkeleton(simplified); skeleton != nil {
+		if decision, decided := raceOrders(skeleton); decided && decision.Kind == DecisionProven {
+			decision.Message = strings.Replace(decision.Message, "at the bit level", "at the bit level over the control skeleton", 1)
+			return decision
+		}
+	}
 	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
 }
 

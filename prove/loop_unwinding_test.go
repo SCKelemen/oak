@@ -102,6 +102,17 @@ search4: (xs: [4]u32, key: u32): u32 = {
 
 search4_range: theorem (a: [4]u32, key: u32) { search4(a, key) <= u32(4) }
 
+search4_hit: theorem (a: [4]u32, key: u32) {
+  at: u32 = search4(a, key)
+  at >= u32(4) || a[at] == key
+}
+
+stepped: theorem (x: u32, y: u32) {
+  i: u32 = 0
+  while i < u32(16) { i = i + ((x * y) | u32(1)) }
+  i >= u32(16)
+}
+
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -114,11 +125,19 @@ main: (): i32 = 0
 		// It exits for every x, past 64 iterations for most: the bit
 		// level cannot show it, so the row is open there.
 		"countdown": Open,
-		// It exits within three iterations, but the check that it has by
-		// four exceeds the node budget; more iterations would only enlarge
-		// the check, so the loop is not unrolled further and the row is
-		// open after one attempt.
-		"search4_range": Open,
+		// It exits within three iterations whatever its comparisons say,
+		// and its result is one of its midpoints: past the node budget,
+		// both the check that it has exited by four and the claim hold
+		// over the control skeleton (asm/skeleton.go).
+		"search4_range": Decided,
+		// The exit check holds over the skeleton too, but the claim relates
+		// the result to the array's values, which the skeleton forgets,
+		// and the concrete diagram exceeds the budget.
+		"search4_hit": Open,
+		// Refuted at four iterations (an even product steps by one), the
+		// loop is unrolled to sixteen, where the check needs the product's
+		// diagram and exceeds the budget; it is not unrolled further.
+		"stepped": Open,
 	}
 	if len(results) != len(want) {
 		t.Fatalf("got %d results, want %d: %+v", len(results), len(want), results)
@@ -142,8 +161,16 @@ main: (): i32 = 0
 				t.Errorf("%s: detail %q, want the unwinding named", r.Name, r.Detail)
 			}
 		case "search4_range":
-			if !strings.Contains(r.Detail, "could not show that every loop exits within 4 iterations") || !strings.Contains(r.Detail, "node budget") {
-				t.Errorf("%s: detail %q, want the check's budget at 4 iterations", r.Name, r.Detail)
+			if !strings.Contains(r.Detail, "at the bit level over the control skeleton") {
+				t.Errorf("%s: detail %q, want the control skeleton's proof", r.Name, r.Detail)
+			}
+		case "search4_hit":
+			if strings.Contains(r.Detail, "loop") || !strings.Contains(r.Detail, "exceeded its node budget") {
+				t.Errorf("%s: detail %q, want the claim's budget with the loop discharged", r.Name, r.Detail)
+			}
+		case "stepped":
+			if !strings.Contains(r.Detail, "could not show that every loop exits within 16 iterations") || !strings.Contains(r.Detail, "node budget") {
+				t.Errorf("%s: detail %q, want the check's budget at 16 iterations", r.Name, r.Detail)
 			}
 		default:
 			if !strings.Contains(r.Detail, "bit level") {
