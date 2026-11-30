@@ -1018,7 +1018,7 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version, pin
 	if fromCache {
 		_, hasRecord := os.Stat(filepath.Join(dir, modules.RecordFile))
 		if pinnedDigest != "" || hasRecord == nil {
-			if state, detail := modules.VerifyCachedEntry(dir, pinnedDigest); state != "ok" {
+			if state, detail := modules.VerifyCachedEntryInCache(l.cache, dir, pinnedDigest); state != "ok" {
 				l.report(CodeManifest, nil, "module %s v%s: cached entry failed verification (%s: %s)", path, version, state, detail)
 				return nil, false
 			}

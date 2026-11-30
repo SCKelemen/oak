@@ -106,7 +106,21 @@ main: (): i32 {
 		}
 		fmt.Fprintf(&source, "assert(u32(calls()) == u32(%d) && u32(outstanding()) == u32(0) && u32(bad()) == u32(0))\n", calls)
 	}
-	source.WriteString("fixture_free(b2)\nfixture_free(b1)\nfixture_free(b0)\n0\n}\n")
+	source.WriteString(`fixture_free(b2)
+fixture_free(b1)
+fixture_free(b0)
+// Fail each source, parser and proof allocation while the caller requests Lean output.
+site: u32 = 0
+while site < u32(12) {
+  reset_mask(c.UInt32(u32(1) << site))
+  assert(shell_main() == i32(2))
+  assert(u32(calls()) > site && outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
+  site = site + u32(1)
+}
+write_flush()
+0
+}
+`)
 	if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(source.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +141,25 @@ main: (): i32 {
 	if out, err := exec.CommandContext(ctx, cc, "-std=c99", "-O1", "-o", bin, cpath, shim, "-lm").CombinedOutput(); err != nil {
 		t.Fatalf("cc: %v\n%s", err, out)
 	}
-	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
+	law := filepath.Join(dir, "law.oak")
+	if err := os.WriteFile(law, []byte("identity: theorem (x: u32) { x == x }\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	projection := filepath.Join(dir, "law.lean")
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Env = append(os.Environ(), "OAK_PROVE_FILE="+law, "OAK_PROVE_LEAN="+projection)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("allocation failure: %v\n%s", err, out)
 	}
-	t.Log("checked all eight BDD allocation masks for one, two and three variants and all four CNF/SAT masks")
+	want := "oak prove: could not allocate source buffer\n" +
+		strings.Repeat("oak prove: could not allocate source parser workspace\n", 3) +
+		strings.Repeat("oak prove: could not allocate proof workspace\n", 8)
+	if string(out) != want {
+		t.Fatalf("unexpected output after allocation failures:\n%s", out)
+	}
+	if _, err := os.Stat(projection); !os.IsNotExist(err) {
+		t.Fatalf("expected no Lean projection, stat returned %v", err)
+	}
+	t.Log("checked BDD and CNF/SAT allocation masks and each of the 12 file-prover workspace failures")
 }

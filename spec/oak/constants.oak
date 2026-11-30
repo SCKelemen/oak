@@ -1,0 +1,23 @@
+// Named constants (docs/spec/125-verification.md section 7): a global with
+// a literal initializer, read by a theorem or by a function it calls, is
+// its literal at the declared type in both serializers and in both Lean
+// projections (prove/solver/syntax.oak sr_constant and asm/syntax.go
+// constant; prove/solver/lean.oak emit_constants and codegen/lean
+// emitGlobals). A Bool constant reads in condition position like `true`.
+
+CAP: u32 = 8
+BIAS: i32 = -3
+WIDE: u64 = 18446744073709551615
+SMALL: u8 = 200
+ON: Bool = true
+
+scaled: (x: u32): u32 = (x & u32(7)) + CAP
+
+under_cap: theorem (x: u32) { (x & u32(7)) < CAP }
+in_callee: theorem (x: u32) { scaled(x) >= CAP }
+negative: theorem (x: i32) { x < i32(0) - i32(2147483645) || x + BIAS < x }
+wide: theorem (x: u64) { (x >> u64(1)) < WIDE }
+small: theorem (x: u32) { u32(SMALL) + (x & u32(31)) <= u32(231) }
+flag: theorem (x: u32) { (ON && (x & u32(1)) == u32(1)) || (x & u32(1)) <= u32(0) }
+
+main: (): i32 = 0

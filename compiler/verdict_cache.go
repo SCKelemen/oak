@@ -23,11 +23,12 @@ import (
 
 const (
 	verdictCacheNamespace     = "verdict-cache-14-system-effects"
-	verdictCacheFormatVersion = 4 // 4: the system effects a proof is relative to
+	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
 type storedVerdict struct {
 	Version int             `json:"version"`
+	Key     string          `json:"key"`
 	Kind    asm.VerdictKind `json:"kind"`
 	Message string          `json:"message"`
 	Callees []string        `json:"callees"`
@@ -42,9 +43,10 @@ type storedVerdict struct {
 
 // decodedVerdict uses pointers so a missing or null field cannot silently
 // become the zero value. In particular, every cache entry must state its
-// callee dependency list even when that list is empty.
+// key and callee dependency list even when that list is empty.
 type decodedVerdict struct {
 	Version *int             `json:"version"`
+	Key     *string          `json:"key"`
 	Kind    *asm.VerdictKind `json:"kind"`
 	Message *string          `json:"message"`
 	Callees *[]string        `json:"callees"`
@@ -540,6 +542,7 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 		return asm.Verdict{}, false
 	}
 	if stored.Version == nil || *stored.Version != verdictCacheFormatVersion ||
+		stored.Key == nil || *stored.Key != key ||
 		stored.Kind == nil || !validVerdictKind(*stored.Kind) ||
 		stored.Message == nil || stored.Callees == nil || stored.Rules == nil || stored.Effects == nil ||
 		!validVerdictCallees(*stored.Callees, functions, true) || !validVerdictRules(*stored.Rules) ||
@@ -565,6 +568,7 @@ func storeVerdict(dir, key string, verdict asm.Verdict) {
 	}
 	data, err := json.Marshal(storedVerdict{
 		Version:       verdictCacheFormatVersion,
+		Key:           key,
 		Kind:          verdict.Kind,
 		Message:       verdict.Message,
 		Callees:       append([]string{}, verdict.Callees...),

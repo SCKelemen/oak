@@ -128,7 +128,7 @@ run_cases: (count: u32): i32 {
   case(args[0], args[1], args[2], args[3], args[4], args[5], view(&expected))
   i = i + 1
  }
- assert(stream_at_eof())
+ assert(read_at_eof(c.Int(0)))
  0
 }
 `

@@ -185,17 +185,6 @@ copy_header: (h: []u32): [4]u32 {
   out
 }
 
-CHUNK: u32 = 65536
-
-// copy_chunk copies a chunk just read into the destination bytes.
-copy_chunk: (chunk: []u8, got: u32, dest: [*]u8, at: u32): () {
-  i: u32 = 0
-  while i < got {
-    dest[at + i] = chunk[i]
-    i = i + u32(1)
-  }
-}
-
 // A short pipe read may stop anywhere, even in the middle of a word.
 read_fully: (dest: [*]u8): Bool {
   done: u32 = 0
@@ -209,10 +198,10 @@ read_fully: (dest: [*]u8): Bool {
   ok
 }
 
-stream_at_eof: (): Bool {
+read_at_eof: (fd: c.Int): Bool {
   extra: [1]u8
   dst: [*]u8 = span(&extra)
-  u64(c_read(c.Int(0), c.span_mut_of(dst))) == u64(0)
+  u64(c_read(fd, c.span_mut_of(dst))) == u64(0)
 }
 
 // Decode count little-endian words into the beginning of the destination.
@@ -251,7 +240,7 @@ read_final_words: (words: [*]u32, start: u32): Bool {
     ok = read_fully(span(&block)[0:tail * u32(4)])
     ok ? { words_of(view(&block), words[at:len(words)], tail) }
   }
-  ok && stream_at_eof()
+  ok && read_at_eof(c.Int(0))
 }
 
 solve_one: (l: Layout, mem: [*]u32, p: []u32, index: u32, lowered: u32): () {
