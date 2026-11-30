@@ -1,0 +1,12 @@
+// A compiled lane compares two records through the equality function of
+// one declared type (docs/spec/90-backend.md section 5b). The interpreter
+// compares two declared records with the same fields field by field; a
+// compilation that generates code refuses the pair before C emission.
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+
+main: (): i32 {
+  s: AB = AB { a: 1, b: 2 }
+  v: u8_ab = u8_ab { a: 1, b: 2 }
+  s == v ? 0 | 1
+}

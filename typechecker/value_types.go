@@ -16,16 +16,23 @@ package typechecker
 // representation, so they are refused for every command: any, never
 // outside a result, a meet in an annotation, an interface.
 //
-// The second is a restriction of the compiled lanes. These have a meaning,
-// and the interpreter runs them; no compiled lane represents them yet, and
-// what the language says of them is undecided: an anonymous record value,
-// an extensible record as the type of a binding, a composed record as a
-// value, a zero-sized value, and a record value at a position of another
-// declared record (compiledLanesRefuseFlow; section 5.1 has the open
-// decision). They are refused so that no backend is asked to lay out what
-// it cannot, which is what makes `oak vet` and `oak build` agree. The whole
-// second part is behind one switch, SetCompiledLaneChecks, so that a
-// command that generates no code can run without it.
+// The second is a restriction of the compiled lanes
+// (docs/spec/90-backend.md section 5b): the lanes that lower for the code
+// generator, which are the C backend and the native lanes beside it. These
+// values have a meaning, and the interpreter runs them; the C backend does
+// not represent them yet, and what the language says of them is undecided:
+// an anonymous record value, an extensible record as the type of a binding,
+// a composed record as a value, a zero-sized value, and a record value at a
+// position of another declared record (compiledLanesRefuseFlow; section 5.1
+// has the open decision). They are refused so that no backend is asked to
+// lay out what it cannot, which is what makes `oak vet` and `oak build`
+// agree. The whole second part is behind one switch, SetCompiledLaneChecks,
+// which the compilation sets from whether it is held to what the code
+// generator lowers; a command that generates no code (`oak prove`, the
+// REPL) checks without it, and so does the core/wasm32 lane, which has its
+// own admission. The checker remembers which of its diagnostics are the
+// second part's (CompiledLaneRefusal), and the compilation reports those
+// as a phase of their own.
 
 import (
 	"fmt"
@@ -54,13 +61,36 @@ type valueTypeState struct {
 	// admitUncompiled turns the restrictions of the compiled lanes off
 	// (SetCompiledLaneChecks). The zero value keeps them on.
 	admitUncompiled bool
+	// refusals holds the diagnostics that report a restriction of the
+	// compiled lanes: the ones a check with the restrictions off does not
+	// make (CompiledLaneRefusal).
+	refusals map[*diagnostic.Diagnostic]bool
+	// reportedAtApplication counts the applications being instantiated
+	// whose argument was reported where the application is written
+	// (instantiateApplication).
+	reportedAtApplication int
+	// refusedFlow is the record flow that the last assignability decision
+	// refused for the compiled lanes alone, until the diagnostic that
+	// reports it takes it (explainRecordFlow); nil when the last decision
+	// was the language's.
+	refusedFlow *refusedRecordFlow
+}
+
+// refusedRecordFlow is a record value at a position of another declared
+// record, which the language admits and the compiled lanes refuse.
+type refusedRecordFlow struct {
+	value, target *RecordType
 }
 
 // SetCompiledLaneChecks sets whether the checker refuses what has a
-// meaning and no compiled representation yet: the second table of
-// docs/spec/20-types.md section 3.2. It is on unless a caller turns it
-// off. With it off the checker admits those values as the interpreter
-// runs them, and refuses only what the language rules out.
+// meaning and no compiled representation yet: the restriction of
+// docs/spec/90-backend.md section 5a, which docs/spec/20-types.md section
+// 3.2 lists beside the rule. It is on unless a caller turns it off, so a
+// checker made without a compilation is held to what the code generator
+// lowers; the compilation sets it for every checker it makes
+// (compiler/value_types.go). With it off the checker admits those values
+// as the interpreter runs them, and refuses only what the language rules
+// out.
 func (tc *TypeChecker) SetCompiledLaneChecks(on bool) {
 	tc.valueTypes.admitUncompiled = !on
 }
@@ -69,6 +99,26 @@ func (tc *TypeChecker) SetCompiledLaneChecks(on bool) {
 // lanes are on (SetCompiledLaneChecks).
 func (tc *TypeChecker) CompiledLaneChecks() bool {
 	return !tc.valueTypes.admitUncompiled
+}
+
+// CompiledLaneRefusal reports whether d is one of this checker's
+// diagnostics that reports a restriction of the compiled lanes and not a
+// rule of the language: a diagnostic the same program does not receive when
+// it is checked with SetCompiledLaneChecks(false). The compilation reports
+// these as a phase of their own (compiler/value_types.go).
+func (tc *TypeChecker) CompiledLaneRefusal(d *diagnostic.Diagnostic) bool {
+	return d != nil && tc.valueTypes.refusals[d]
+}
+
+// noteCompiledLaneRefusal records d as a restriction of the compiled lanes.
+func (tc *TypeChecker) noteCompiledLaneRefusal(d *diagnostic.Diagnostic) {
+	if d == nil {
+		return
+	}
+	if tc.valueTypes.refusals == nil {
+		tc.valueTypes.refusals = make(map[*diagnostic.Diagnostic]bool)
+	}
+	tc.valueTypes.refusals[d] = true
 }
 
 type valueTypeDefectKind int
@@ -86,6 +136,12 @@ const (
 	defectComposedRecord
 	defectEmptyRecord
 )
+
+// compiledLanes reports whether the defect is a restriction of the
+// compiled lanes, and not the language's.
+func (kind valueTypeDefectKind) compiledLanes() bool {
+	return kind >= defectAnonymousRecord
+}
 
 // valueTypeDefect is the component of a written type that is not a value
 // type: how the message names it, why no value has it, and what to write
@@ -208,7 +264,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: name,
-			reason:    "it is a record composition, which selects no representation, and no compiled lane stores one (docs/spec/20-types.md section 3.2)",
+			reason:    "it is a record composition, which selects no representation, and no compiled lane stores one (docs/spec/90-backend.md section 5b)",
 			help:      fmt.Sprintf("declare the storage as a struct with those fields, `%s`; a composition is a constraint, [T: %s]", structDeclarationSpelling(name, record), name),
 		}
 	}
@@ -218,7 +274,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: "the extensible record " + shapeSpelling(record),
-			reason:    "no compiled lane stores an extensible record; it constrains the parameter of a function declaration (docs/spec/20-types.md section 3.2)",
+			reason:    "no compiled lane stores an extensible record; it constrains the parameter of a function declaration (docs/spec/90-backend.md section 5b)",
 			help:      "name a declared record, or take the value through a function declared with this parameter type",
 		}
 	}
@@ -231,7 +287,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			whole:     true,
 			spelled:   record.String(),
 			component: "the record shape " + shapeSpelling(record),
-			reason:    "no compiled lane lays out a shape that no declaration names (docs/spec/20-types.md section 3.2)",
+			reason:    "no compiled lane lays out a shape that no declaration names (docs/spec/90-backend.md section 5b)",
 			help:      fmt.Sprintf("declare it and use the name, `%s`; to accept any record with these fields, constrain a type parameter with the declared shape", structDeclarationSpelling("Name", record)),
 		}
 	}
@@ -240,7 +296,7 @@ func (tc *TypeChecker) recordValueTypeDefect(record *RecordType) *valueTypeDefec
 			kind:      defectEmptyRecord,
 			whole:     true,
 			component: record.Name,
-			reason:    "it has no fields, and no compiled lane represents a zero-sized value (docs/spec/20-types.md section 3.2)",
+			reason:    "it has no fields, and no compiled lane represents a zero-sized value (docs/spec/90-backend.md section 5b)",
 			help:      fmt.Sprintf("use %s as a phantom type argument, write () for the unit value, or give the record a field", record.Name),
 		}
 	}
@@ -295,6 +351,9 @@ func (tc *TypeChecker) requireValueType(node ast.Node, subject string, typ Type,
 }
 
 func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ Type, defect *valueTypeDefect) {
+	if defect.kind.compiledLanes() && tc.valueTypes.reportedAtApplication > 0 {
+		return
+	}
 	component := defect.component
 	if !defect.whole && typ != nil {
 		// The written type names the component as source does: a record
@@ -332,34 +391,34 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 		}
 	}
 	d.AddHelp(defect.help)
+	if defect.kind.compiledLanes() {
+		tc.noteCompiledLaneRefusal(d)
+	}
 	tc.diagnostics.AddDiagnostic(d)
 }
 
-// requireFieldType is requireValueType for a record's field, with one
-// difference: a field may have a record type that has no fields. Such a
-// field is the zero-sized field of the layout laws (docs/spec/40-records.md
-// section 6). The interpreter and the prover carry a record that has one.
-// No compiled lane places it: the layout model gives the record no layout
-// (a layout builtin over it is OAK-R0303), and the C backend fails the
-// record closed, as section 6 says of every field it cannot place.
+// requireFieldType is requireValueType for a record's field. A field whose
+// type is a record with no fields is the zero-sized field of the layout
+// laws (docs/spec/40-records.md section 6): the interpreter and the prover
+// carry a record that has one, and no compiled lane places it, so it is
+// refused with the other zero-sized values while CompiledLaneChecks is on.
+// Before the restriction the layout model gave the enclosing record no
+// layout and the C backend failed it closed, in the C compiler.
 func (tc *TypeChecker) requireFieldType(node ast.Node, subject string, typ Type) bool {
-	defect := tc.valueTypeDefect(typ, false)
-	if defect == nil || (defect.kind == defectEmptyRecord && defect.whole) {
-		return true
-	}
-	tc.reportValueTypeDefect(node, subject, typ, defect)
-	return false
+	return tc.requireValueType(node, subject, typ, false)
 }
 
 // requireFunctionTypeArgument checks a type argument of a generic function
 // where the call names or infers it. A function's type parameter becomes
-// the type of whatever the body declares with it, so an argument that is
-// never a value type is refused here. A record with no fields is admitted:
-// it may be a phantom, and the specialized function is checked like any
-// other, so a parameter or a binding of that type is reported there.
+// the type of whatever the body declares with it, so an argument the
+// language rules out is refused here. An argument that only the compiled
+// lanes refuse is not: the function may never make a value of it (a record
+// with no fields is a phantom there), and the specialized function is
+// checked like any other, so a parameter, a result or a binding of that
+// type is reported in it.
 func (tc *TypeChecker) requireFunctionTypeArgument(node ast.Node, function string, index int, argument Type) bool {
 	defect := tc.valueTypeDefect(argument, false)
-	if defect == nil || defect.kind == defectEmptyRecord {
+	if defect == nil || defect.kind.compiledLanes() {
 		return true
 	}
 	tc.reportValueTypeDefect(node, fmt.Sprintf("type argument %d of %s", index+1, function), argument, defect)
@@ -369,22 +428,39 @@ func (tc *TypeChecker) requireFunctionTypeArgument(node ast.Node, function strin
 // requireValueTypeArguments checks the arguments of a generic record's
 // application, where it is written: each argument the declaration puts in a
 // field must be a value type. A phantom argument is not checked
-// (docs/spec/20-types.md section 9). A record with no fields is left to the
-// instantiated fields, where it may be a zero-sized field (requireFieldType)
-// and is reported when the template stores it any other way.
-func (tc *TypeChecker) requireValueTypeArguments(node ast.Node, name string, arguments []Type) bool {
+// (docs/spec/20-types.md section 9). It reports whether the language admits
+// the application, and whether it reported an argument that only the
+// compiled lanes refuse. Such an application is still a type, as it is with
+// the restriction off, so the caller instantiates it and no error of the
+// language's follows from the refusal (instantiateApplication).
+func (tc *TypeChecker) requireValueTypeArguments(node ast.Node, name string, arguments []Type) (admitted, restricted bool) {
 	for index, argument := range arguments {
 		if !tc.typeParameterHoldsValue(name, index) {
 			continue
 		}
 		defect := tc.valueTypeDefect(argument, false)
-		if defect == nil || (defect.kind == defectEmptyRecord && defect.whole) {
+		if defect == nil {
 			continue
 		}
 		tc.reportValueTypeDefect(node, fmt.Sprintf("type argument %d of %s", index+1, name), argument, defect)
-		return false
+		if !defect.kind.compiledLanes() {
+			return false, restricted
+		}
+		restricted = true
 	}
-	return true
+	return true, restricted
+}
+
+// instantiateApplication instantiates a generic record's application whose
+// arguments requireValueTypeArguments admitted. When an argument was
+// reported there as the compiled lanes' to refuse, the fields that hold it
+// are the same cause, and are not reported a second time at the template.
+func (tc *TypeChecker) instantiateApplication(template *ast.ADTType, arguments []Type, restricted bool) *RecordType {
+	if restricted {
+		tc.valueTypes.reportedAtApplication++
+		defer func() { tc.valueTypes.reportedAtApplication-- }()
+	}
+	return tc.instantiateRecordTemplate(template, arguments)
 }
 
 // noteComposedRecord remembers that record is what the composition
@@ -535,11 +611,13 @@ func declaredRecordFlowRefused(valueType, targetType Type) bool {
 }
 
 // compiledLanesRefuseFlow is the restriction of the compiled lanes on
-// record flow. Each declared record is its own representation, and no
-// compiled lane converts one to another or specializes the function that
-// receives it, so while CompiledLaneChecks is on a record value is refused
-// at a position of another declared record. The interpreter runs the flow
-// into a declared shape, and whether the language has it is undecided
+// record flow. Each declared record is its own representation in the C
+// backend, which neither converts one to another nor specializes the
+// function that receives it, so while CompiledLaneChecks is on a record
+// value is refused at a position of another declared record. The
+// interpreter runs the flow into a declared shape, and so do the two lanes
+// that lower a record to its fields, the native lane linked by the Oak
+// assembler alone and core/wasm32; whether the language has it is undecided
 // (docs/spec/20-types.md section 5.1: constraint-only, or implicit
 // specialization). The form every lane runs is the constraint, where the
 // function is specialized for the record. A struct position refuses every
@@ -549,20 +627,31 @@ func (tc *TypeChecker) compiledLanesRefuseFlow(valueType, targetType Type) bool 
 	return tc.CompiledLaneChecks() && declaredRecordFlowRefused(valueType, targetType)
 }
 
-// shapeFlowWithoutRestriction reports whether value would flow to target
-// if the compiled lanes had no restriction: target is a declared shape and
-// value lists exactly its fields at its types, in any order. It is the
-// flow the restriction refuses and the language may come to admit.
-func shapeFlowWithoutRestriction(value, target *RecordType) bool {
-	if target.Struct || len(value.Fields) != len(target.Fields) {
+// compiledLanesAloneRefused reports whether the assignability decision
+// just made refused a flow that the language admits. A position that
+// reports the mismatch and would otherwise leave its expression without a
+// type goes on as the language has it, so the restriction is the only error
+// the flow receives and no error of the language's follows from it.
+func (tc *TypeChecker) compiledLanesAloneRefused() bool {
+	return tc.valueTypes.refusedFlow != nil
+}
+
+// refuseDeclaredRecordComparison reports `==` or `!=` between values of two
+// declared records, which is the same restriction as compiledLanesRefuseFlow
+// at the one position where no value flows: the operands have the same
+// fields, the interpreter compares them field by field, and a compiled lane
+// compares through the equality function of one declared type
+// (docs/spec/30-adts-patterns.md section 14.1), to which the other operand
+// is a different representation. It reports whether it refused.
+func (tc *TypeChecker) refuseDeclaredRecordComparison(expr *ast.InfixExpression, leftType, rightType Type) bool {
+	if !tc.compiledLanesRefuseFlow(rightType, leftType) {
 		return false
 	}
-	for name, required := range target.Fields {
-		actual, present := value.Fields[name]
-		if !present || !latticeAtomIdentical(actual, required) {
-			return false
-		}
-	}
+	left, right := leftType.(*RecordType), rightType.(*RecordType)
+	d := tc.addTypeDiagnostic(expr, CodeOperandTypes, fmt.Sprintf("[type error] operator %s requires operands of one declared record, got %s and %s", expr.Operator, left.Name, right.Name))
+	tc.noteCompiledLaneRefusal(d)
+	d.AddNote(fmt.Sprintf("%s and %s are separate declared records, and no compiled lane compares one with the other: the comparison is refused for every command held to the code generator, until the language decides it (docs/spec/90-backend.md section 5b)", left.Name, right.Name))
+	d.AddHelp(fmt.Sprintf("give both operands one declared type: build one record from the fields of the other, `%s { ... }` or `%s { ... }`, or compare the fields", left.Name, right.Name))
 	return true
 }
 
@@ -606,30 +695,33 @@ func declaredRecordSpellings(args []interface{}) []interface{} {
 	return out
 }
 
-// explainRecordFlow adds, to a diagnostic that reports a flow the compiled
-// lanes refuse, that it is their restriction and what to write instead. A
-// mismatch says what its position expects, naming the position's type
-// before the value's, or what cannot be assigned to it, naming the value
-// first when it reads "cannot assign V to"; a message of another kind that
-// happens to name two records is left as it is, and so is a mismatch the
-// language makes, such as any record at a struct position.
-func (tc *TypeChecker) explainRecordFlow(d *diagnostic.Diagnostic, format string, args []interface{}) {
-	if !tc.CompiledLaneChecks() {
+// explainRecordFlow marks the diagnostic that reports a flow the compiled
+// lanes refused as their restriction, and adds what the restriction is and
+// what to write instead. The flow is the one the last assignability
+// decision refused for the lanes alone, and d reports it when it names the
+// two records of that decision, whatever its position's wording: an
+// argument, a binding, a field, an operand of a bound operator. Any other
+// diagnostic leaves the decision behind, so a mismatch the language makes,
+// such as any record at a struct position, is never explained as the
+// lanes'.
+func (tc *TypeChecker) explainRecordFlow(d *diagnostic.Diagnostic, args []interface{}) {
+	refused := tc.valueTypes.refusedFlow
+	tc.valueTypes.refusedFlow = nil
+	if refused == nil || !tc.CompiledLaneChecks() {
 		return
 	}
-	if !strings.Contains(format, "expect") && !strings.Contains(format, "cannot assign") {
+	namesValue, namesTarget := false, false
+	for _, arg := range args {
+		if record, isRecord := arg.(*RecordType); isRecord && record != nil {
+			namesValue = namesValue || record.Name == refused.value.Name
+			namesTarget = namesTarget || record.Name == refused.target.Name
+		}
+	}
+	if !namesValue || !namesTarget {
 		return
 	}
-	target, value, found := mismatchedRecordPair(args)
-	if !found {
-		return
-	}
-	if strings.Contains(format, "cannot assign %s to") {
-		target, value = value, target
-	}
-	if !shapeFlowWithoutRestriction(value, target) {
-		return
-	}
-	d.AddNote(fmt.Sprintf("%s and %s are separate declared records: no compiled lane converts one to the other, and the flow is refused where code is generated until the language decides it (docs/spec/20-types.md section 5.1)", value.Name, target.Name))
+	value, target := refused.value, refused.target
+	tc.noteCompiledLaneRefusal(d)
+	d.AddNote(fmt.Sprintf("%s and %s are separate declared records, and the C backend converts neither to the other: the flow is refused for every command held to the code generator, until the language decides it (docs/spec/90-backend.md section 5b)", value.Name, target.Name))
 	d.AddHelp(fmt.Sprintf("build the %s from the fields, `%s { ... }`, or accept every record with those fields through a constraint on a type parameter, [T: %s]", target.Name, target.Name, target.Name))
 }

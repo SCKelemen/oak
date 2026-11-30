@@ -1,0 +1,18 @@
+// Two structs with no fields are two types: an `Other` is not a `Marker`
+// (docs/spec/40-records.md section 11, docs/spec/20-types.md section 5.1).
+// That is the language's, on every command. The review found both empty
+// structs taken for Unit and so for each other, so that the call passed
+// `oak vet`, and the C compiler refusing a record with no layout.
+// finding: type-system F9; adt-patterns-records F12
+// roadmap: A13
+// probe: type-system/probes/t1/e01_empty_struct_identity.oak
+// frontend: reject OAK-T1101
+Marker: type = struct { }
+Other: type = struct { }
+
+f: (m: Marker): i32 = 1
+
+main: (): i32 = {
+  o: Other
+  f(o)
+}

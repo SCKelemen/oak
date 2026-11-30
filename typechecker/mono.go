@@ -596,10 +596,11 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 	}
 	// An argument the template stores in a field is the type of a value
 	// (docs/spec/20-types.md section 3.2).
-	if !tc.requireValueTypeArguments(expr, name, args) {
+	admitted, restricted := tc.requireValueTypeArguments(expr, name, args)
+	if !admitted {
 		return nil, true
 	}
-	if instantiated := tc.instantiateRecordTemplate(template, args); instantiated != nil {
+	if instantiated := tc.instantiateApplication(template, args, restricted); instantiated != nil {
 		return instantiated, true
 	}
 	if open {

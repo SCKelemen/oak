@@ -316,8 +316,12 @@ func ParseCase(name string, source []byte) (Case, error) {
 		return Case{}, fmt.Errorf("%s: the header states no frontend verdict", name)
 	case c.Sanitize && c.Build == nil:
 		return Case{}, fmt.Errorf("%s: sanitize needs a build line: the sanitized program must give that result", name)
-	case !c.Frontend.Accept && (c.Build != nil || c.Native != nil || len(c.Prove) != 0):
-		return Case{}, fmt.Errorf("%s: a program the front end must reject has no build, native or prove expectation", name)
+	case !c.Frontend.Accept && (c.Build != nil || c.Native != nil):
+		// A prove line is not excluded: `oak vet` is held to what the code
+		// generator lowers, and `oak prove` is not, so a program that only
+		// the compiled lanes refuse is rejected by the one and decided by
+		// the other (docs/spec/90-backend.md §5b).
+		return Case{}, fmt.Errorf("%s: a program the front end must reject has no build or native expectation", name)
 	}
 	return c, nil
 }

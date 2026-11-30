@@ -108,7 +108,7 @@ only a value type may be the type of a binding, a parameter, a result, a
 record field, an array, view or span element, a sum-type payload, or a type
 argument that a generic declaration puts in one of those positions.
 
-**The language.** This specification gives four kinds of type no
+**The rule.** This specification gives four kinds of type no
 representation, so none of them is a value type. The checker refuses them
 in those positions for every command, with `OAK-T0901`:
 
@@ -119,42 +119,32 @@ in those positions for every command, with `OAK-T0901`:
 | `A & B` in an annotation | §3.1: a meet is not a runtime value. `&` composes records in a type declaration (§7) and joins constraints (§8). | A declared `struct` with the fields of both, or the constraint `[T: A & B]`. |
 | An interface | §8: it is a predicate over types. | The constraint `[T: Reader]`. |
 
-**The compiled lanes.** Five kinds of value have a meaning and no compiled
-representation yet. The interpreter carries every one of them: before the
-restriction below, `oak prove` decided theorems that used them and the REPL
-evaluated them. No lane that generates code has a representation for them,
-and a build that reached one stopped in the C compiler. These are
-restrictions of the compiled lanes, not rules of the language, and what the
-language says of each is undecided:
+**A restriction of the compiled lanes.** Five kinds of value are not ruled
+out above. They have a meaning, and the interpreter carries every one of
+them: `oak prove` decides theorems that use them and the REPL evaluates
+them. The C backend has no representation for them, and a build that
+reached one stopped in the C compiler. So a compilation that lowers for the
+code generator refuses them, and so does `oak vet`, which is held to what
+the code generator lowers. `90-backend.md` §5b owns the restriction: its
+codes, the commands it applies to, and the lanes that are not held to it.
+It is not a rule of the language, and what the language says of each value
+is undecided:
 
 | Value | Refused as | What is undecided | What every lane runs |
 | --- | --- | --- | --- |
-| A struct, or another declared record, at a position whose type is a declared shape | `OAK-T1101` | §5.1: constraint-only, or implicit specialization. | The constraint form, `sum[T: u8_ab]`. |
+| A struct, or another declared record, at a position whose type is a declared shape, and `==` or `!=` between the two | `OAK-T1101`, `OAK-T1103` | §5.1: constraint-only, or implicit specialization. | The constraint form, `sum[T: u8_ab]`. |
 | An anonymous record value: a shape that no declaration names as the type of a value (`x: { a: u8 }`, `x := { a: 1 }`), and a literal whose field is read before any position types it (`{ a: 1 }.a`) | `OAK-T0901` | Its layout: field order is not part of a shape's identity (`40-records.md` §1). | A declared record. A literal that names no type takes the type of its position, so `p: Point = { x: 1, y: 2 }` constructs a `Point`. |
 | An extensible record as the type of a binding, `e: { r \| a: u8 } = s` | `OAK-T0901` | Whether an extensible record is ever storage. `40-records.md` §15 specifies it as a constraint on the parameter of a function. | A declared record, or a function declared with that parameter. |
 | A composed record as a value, `p: Point3 = Point3 { x: 1, y: 2, z: 3 }` with `Point3: type = Point2 & { z: i32 }` | `OAK-T0901` | Which representation a composition has: §7 and `40-records.md` §10 leave it to a selection that no form makes yet. | A `struct` declared with those fields. The composed name is a constraint on every lane. |
-| A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
-
-The restriction is one switch on the checker
-(`typechecker.SetCompiledLaneChecks`), so that the commands that generate
-code apply it and the interpreter need not. It is on for every command
-today: `oak vet`, `oak build` and `oak run` refuse these values, which is
-what makes `oak vet` and `oak build` agree, and so do `oak prove` and the
-REPL, which ran them before the restriction existed and are to run them
-again once the compilation sets the switch for each command.
+| A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
 
 Both tables are decided where the type is written: at each of the positions
 of the first paragraph, for the annotated and for the inferred type of a
 binding, and where a record literal makes a value before any position types
 it, which is a construction `T { ... }` and a literal whose field is read
 directly. `OAK-T0901` names the component that is refused and what to write
-instead.
-
-One position admits a value of the second table while the switch is on: a
-record's field may be a record with no fields. That is the zero-sized field
-of the layout laws (`40-records.md` §6), which holds no data. The
-interpreter and the prover carry a record that has one, and no compiled
-lane places it (`40-records.md` §11).
+instead. A value of the second table leaves the expression it is in typed
+as the language types it, so the restriction is the only error it causes.
 
 A type argument is in a value position when the generic declaration writes
 its parameter in a field or a payload: directly, as an element, in a
@@ -162,11 +152,13 @@ function type, or as an argument that another declaration holds. A
 parameter the declaration never writes there is a phantom (§9), and its
 argument is not the type of any value: with `Fresh: type = struct { }` and
 `Segment[S]: type = struct { id: u32 }`, `Segment[Fresh]` is a value type
-with the layout of `id`. A type argument of a generic function that is one
-of the types of the two tables is refused where the function is
-instantiated, with one exception: a record with no fields may be a phantom
-there, and the instantiated function is checked like any other, so a
-parameter or a binding of that type is reported in it.
+with the layout of `id`. An argument in a value position is checked where
+the application is written. A type argument of a generic function that the
+rule excludes is refused where the function is instantiated. One that only
+the compiled lanes refuse is not refused there: the instantiated function is
+checked like any other, so a parameter, a result or a binding of that type
+is reported in it, and a function that makes no value of it is admitted, as
+a record with no fields is when it is a phantom.
 
 ## 4. ADTs are tagged sums, not ordinary union values
 
@@ -247,16 +239,19 @@ differ), but both flow into `u8_ab` positions. Anonymous shapes and shape
 identity. Grouped field names (`a, b: u8`) declare each name at the shared
 type, in written order.
 
-**This is the design under discussion, and no compiled lane has it.** The
-interpreter runs `sum(x)` with `x: AB`, so `oak prove` decides theorems
-that call `sum` with an `AB` and with a `BA`. The C backend emitted
-`oak_AB` for a parameter of type `oak_u8_ab`, and the build stopped in the
-C compiler. Until the decision below is made, a struct at a position whose
-type is a declared shape is refused where code is generated
-(`OAK-T1101`), and so is one declared shape at a position of another,
-which §5 excludes and this section's "named or not" admits. It is a
-restriction of the compiled lanes (§3.2). What every lane runs is the
-constraint form, where `sum` is specialized for each struct:
+**This is the design under discussion, and the C backend does not have
+it.** The interpreter runs `sum(x)` with `x: AB`, so `oak prove` decides
+theorems that call `sum` with an `AB` and with a `BA`. Two lanes that lower
+a record to its fields build the call as well: the native lane linked by
+the Oak assembler alone, and core/wasm32. The C backend emitted `oak_AB`
+for a parameter of type `oak_u8_ab`, and the build stopped in the C
+compiler. Until the decision below is made, a compilation that lowers for
+the code generator refuses a struct at a position whose type is a declared
+shape (`OAK-T1101`), one declared shape at a position of another, which §5
+excludes and this section's "named or not" admits, and `==` between the two
+(`OAK-T1103`). It is a restriction of the compiled lanes (§3.2,
+`90-backend.md` §5b), not a rule. What every lane runs is the constraint
+form, where `sum` is specialized for each struct:
 
 ```oak
 sum[T: u8_ab]: (v: T): u8 = v.a + v.b  // one sum for AB, one for BA
@@ -264,7 +259,7 @@ sum[T: u8_ab]: (v: T): u8 = v.a + v.b  // one sum for AB, one for BA
 
 The decision is open, and it is the owner's:
 
-- **Constraint-only.** A shape is satisfied in a constraint position and nowhere else, and a position whose type is a declared shape takes values of that declaration. This is what the compiled lanes implement.
+- **Constraint-only.** A shape is satisfied in a constraint position and nowhere else, and a position whose type is a declared shape takes values of that declaration. This is what the C backend implements.
 - **Implicit specialization.** A struct that flows to a shape-typed position specializes the function, as the constraint form does and as an extensible-record parameter does (`40-records.md` §15).
 
 ## 6. Structs select runtime product representation

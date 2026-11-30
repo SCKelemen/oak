@@ -2,7 +2,7 @@
 // members of both components, and is specialized for the struct that stores
 // them (docs/spec/40-records.md section 10). The review found the composed
 // record accepted as a value and refused by the C compiler; this is the
-// position it has a meaning in.
+// form every lane runs.
 // finding: adt-patterns-records F8; type-system F8
 // roadmap: A13
 // probe: adt-patterns-records/p/r3b.oak

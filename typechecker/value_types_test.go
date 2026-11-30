@@ -5,19 +5,30 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/lsp"
 )
 
-// checkValueTypes checks one program as every command does today, with
-// the restrictions of the compiled lanes on, and returns its error
-// diagnostics.
+// checkValueTypes checks one program as a compilation that generates code
+// does (`oak vet`, `oak build`), with the restrictions of the compiled
+// lanes on, and returns its error diagnostics. It also holds the program
+// to the two parts of the judgment (requireRefusalsKeptApart).
 func checkValueTypes(t *testing.T, source string) []*diagnostic.Diagnostic {
 	t.Helper()
+	requireRefusalsKeptApart(t, source)
 	return checkValueTypesWith(t, source, true)
 }
 
 // checkValueTypesWith checks one program with the restrictions of the
 // compiled lanes on or off (SetCompiledLaneChecks).
 func checkValueTypesWith(t *testing.T, source string, compiledLaneChecks bool) []*diagnostic.Diagnostic {
+	t.Helper()
+	errors, _ := checkValueTypesBy(t, source, compiledLaneChecks)
+	return errors
+}
+
+// checkValueTypesBy is checkValueTypesWith, and returns the checker, which
+// knows which of the errors are restrictions of the compiled lanes.
+func checkValueTypesBy(t *testing.T, source string, compiledLaneChecks bool) ([]*diagnostic.Diagnostic, *TypeChecker) {
 	t.Helper()
 	tc := setupTypeChecker(source)
 	tc.SetCompiledLaneChecks(compiledLaneChecks)
@@ -28,7 +39,37 @@ func checkValueTypesWith(t *testing.T, source string, compiledLaneChecks bool) [
 			errors = append(errors, d)
 		}
 	}
-	return errors
+	return errors, tc
+}
+
+// requireRefusalsKeptApart holds one program to what the compilation relies
+// on when it reports the compiled lanes' restrictions as a phase of their
+// own (compiler/value_types.go): with the restrictions off the checker
+// marks nothing, and with them on every error it does not mark is one the
+// language makes, an error the same program receives with them off. A
+// restriction therefore never leaves an unmarked error behind it, which
+// would be reported as the language's.
+func requireRefusalsKeptApart(t *testing.T, source string) {
+	t.Helper()
+	type site struct {
+		code, title string
+		at          lsp.Range
+	}
+	language := map[site]bool{}
+	off, checker := checkValueTypesBy(t, source, false)
+	for _, d := range off {
+		if checker.CompiledLaneRefusal(d) {
+			t.Errorf("with the compiled-lane checks off, %s is marked as their refusal: %s\n%s", d.Code, d.Title, source)
+		}
+		language[site{d.Code, d.Title, d.Range}] = true
+	}
+	on, checker := checkValueTypesBy(t, source, true)
+	for _, d := range on {
+		if checker.CompiledLaneRefusal(d) || language[site{d.Code, d.Title, d.Range}] {
+			continue
+		}
+		t.Errorf("with the compiled-lane checks on, %s is not marked as their refusal and the language does not make it: %s\n%s\nwith the checks off:\n%s", d.Code, d.Title, source, diagnosticTexts(off))
+	}
 }
 
 func diagnosticTexts(diagnostics []*diagnostic.Diagnostic) string {
@@ -112,11 +153,21 @@ func TestTypesWithoutRepresentationAreNotValueTypes(t *testing.T) {
 		{"empty struct binding", marker + "main: (): i32 = { m: Marker; 0 }\n", "variable m: Marker is not a value type"},
 		{"empty struct parameter", marker + "f: (m: Marker): i32 = 1\n", "parameter m of f: Marker is not a value type"},
 		{"empty struct result", marker + "g: (): () = {}\nmk: (): Marker = g()\n", "function mk: result: Marker is not a value type"},
+		// A zero-sized field (docs/spec/40-records.md section 6): the
+		// record that holds one has no layout on a compiled lane.
+		{"empty struct field", marker + "S: type = struct { m: Marker, n: u8 }\nn_of: (s: S): u8 = s.n\n", "record type S field m: Marker is not a value type"},
+		{"empty struct field of a shape", marker + "S: type = { m: Marker, n: u8 }\n", "record type S field m: Marker is not a value type"},
+		{"empty struct field of a template", marker + "Box[T]: type = struct { v: T, n: u8 }\nn_of: (b: Box[Marker]): u8 = b.n\n", "type argument 1 of Box: Marker is not a value type"},
+		{"anonymous shape record argument", "Box[T]: type = struct { v: T, n: u8 }\nn_of: (b: Box[{ a: u8 }]): u8 = b.n\n", "type argument 1 of Box: the record shape { a: u8 } is not a value type"},
+		{"composed record argument", composed + "Box[T]: type = struct { v: T, n: u8 }\nn_of: (b: Box[Point3]): u8 = b.n\n", "type argument 1 of Box: Point3 is not a value type"},
 		{"empty struct element field", marker + "S: type = struct { ms: [2]Marker, n: u8 }\n", "record type S field ms: Marker (in [2]Marker) is not a value type"},
 		{"empty struct element", marker + "main: (): i32 = { xs: [4]Marker; 7 }\n", "variable xs: Marker (in [4]Marker) is not a value type"},
 		{"empty struct payload", marker + "T: type = | A: Marker | B\n", "ADT T variant A: payload: Marker is not a value type"},
 		{"empty struct stored argument", marker + option + "main: (): i32 = { o: Option[Marker] = .None; 7 }\n", "variable o: Marker (in Option[Marker]) is not a value type"},
-		{"empty struct stored record argument", marker + "Row[T]: type = struct { vs: [2]T }\nmain: (): i32 = { r: Row[Marker]; 7 }\n", "record type Row field vs: Marker (in [2]Marker) is not a value type"},
+		{"empty struct stored record argument", marker + "Row[T]: type = struct { vs: [2]T }\nmain: (): i32 = { r: Row[Marker]; 7 }\n", "type argument 1 of Row: Marker is not a value type"},
+		{"empty struct through a nested application", marker + "Box[T]: type = struct { v: T, n: u8 }\nOuter[T]: type = struct { b: Box[T] }\nn_of: (o: Outer[Marker]): u8 = o.b.n\n", "type argument 1 of Outer: Marker is not a value type"},
+		{"empty struct function argument", marker + "keep[T]: (x: T, n: u32): u32 = n\nmk: (): Marker = Marker { }\nmain: (): i32 = i32_bits_u32(keep(mk(), 7))\n", "Marker is not a value type"},
+		{"composed function argument", composed + "x_of[T]: (p: T, n: i32): i32 = n\nmain: (): i32 = { p: Point3 = Point3 { x: 1, y: 2, z: 3 }; x_of(p, 4) }\n", "Point3 is not a value type"},
 		{"empty struct construction", marker + "main: (): i32 = { Marker { }; 7 }\n", "record literal Marker: Marker is not a value type"},
 		{"empty shape binding", "E: type = { }\nmain: (): i32 = { e: E; 0 }\n", "variable e: E is not a value type"},
 	}
@@ -174,9 +225,6 @@ func TestValueTypesAdmitted(t *testing.T) {
 		{"phantom function argument", "Fresh: type = struct { }\nSegment[S]: type = struct { id: u32 }\nmake[S]: (id: u32): Segment[S] = Segment { id: id }\nmain: (): i32 = { s: Segment[Fresh] = make[Fresh](7); i32_bits_u32(s.id) }\n"},
 		{"phantom through a nested application", "Fresh: type = struct { }\nIdx[S]: type = struct { raw: u32 }\nOption[T]: type = | Some: T | None\nmain: (): i32 = { o: Option[Idx[Fresh]] = .None; 0 }\n"},
 		{"empty declaration alone", "Marker: type = struct { }\nE: type = { }\nmain: (): i32 = 7\n"},
-		// A zero-sized field (docs/spec/40-records.md section 6).
-		{"empty struct field", "Marker: type = struct { }\nS: type = struct { m: Marker, n: u8 }\nn_of: (s: S): u8 = s.n\n"},
-		{"empty struct field of a template", "Marker: type = struct { }\nBox[T]: type = struct { v: T, n: u8 }\nn_of: (b: Box[Marker]): u8 = b.n\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,11 +235,14 @@ func TestValueTypesAdmitted(t *testing.T) {
 	}
 }
 
-// A record value flows only to a position of its own declared type
-// (docs/spec/20-types.md sections 5 and 5.1). The review found a struct
-// accepted where a declared shape was expected, and one declared shape where
-// another was, in every position; the C compiler then refused the two
-// different structs.
+// The compiled lanes refuse a record value at a position of another
+// declared record, and `==` between two declared records
+// (docs/spec/90-backend.md section 5b, docs/spec/20-types.md section 5.1).
+// The review found a struct accepted where a declared shape was expected,
+// and one declared shape where another was, in every position; the C
+// compiler then refused the two different structs. Each position reports
+// the flow in its own words, the report is marked as the lanes', and the
+// language admits the program: the interpreter runs it.
 func TestDeclaredRecordsDoNotInterchange(t *testing.T) {
 	const decls = "A: type = { x: u8, y: u32 }\nS: type = struct { x: u8, y: u32 }\n"
 	tests := []struct {
@@ -209,13 +260,39 @@ func TestDeclaredRecordsDoNotInterchange(t *testing.T) {
 		{"element", decls + "main: (): i32 = { s: S = S { x: 1, y: 7 }; xs: [2]A = [s, s]; i32(xs[1].x) }\n", "array element 0: expected type A, got S"},
 		{"payload", decls + "Opt: type = | Some: A | None\nmain: (): i32 = { s: S = S { x: 1, y: 7 }; o: Opt = .Some(s); 0 }\n", "A"},
 		{"arm", decls + "main: (): i32 = { s: S = S { x: 4, y: 7 }; a: A = A { x: 1, y: 2 }; b: A = true ? s | a; i32(b.x) }\n", "expected type A, got S"},
+		{"match arm", decls + "Pick: type = | L | R\nchoose: (p: Pick, s: S, a: A): A = p ? | .L => s | .R => a\n", "match arm: expected type A, got S"},
+		{"global", decls + "g: A = S { x: 4, y: 7 }\nmain: (): i32 = i32(g.x)\n", "expected type A, got S"},
+		{"field assignment", decls + "Outer: type = struct { inner: A, n: u8 }\nmain: (): i32 = { o: Outer = Outer { inner: A { x: 1, y: 2 }, n: 0 }; o.inner = S { x: 5, y: 2 }; i32(o.inner.x) }\n", "cannot assign S to field inner of type A"},
+		{"element assignment", decls + "main: (): i32 = { xs: [2]A = [A { x: 1, y: 2 }, A { x: 3, y: 4 }]; xs[0] = S { x: 6, y: 2 }; i32(xs[0].x) }\n", "cannot assign S to element type A"},
+		{"template field", decls + "Box[T]: type = struct { v: T }\nmain: (): i32 = { b: Box[A] = Box { v: S { x: 9, y: 2 } }; i32(b.v.x) }\n", "field v expects A, got S"},
+		{"inferred type argument", decls + "id[T]: (x: T): T = x\nuse: (a: A): u8 = a.x\nmain: (): i32 = i32(use(id(S { x: 4, y: 2 })))\n", "argument 1: expected A, got S"},
+		{"explicit type argument", decls + "id[T]: (x: T): T = x\nmain: (): i32 = i32(id[A](S { x: 4, y: 2 }).x)\n", "expected A, got S"},
+		{"receiver", decls + "x_of: (a: A): u8 = a.x\nmain: (): i32 = { s: S = S { x: 4, y: 2 }; i32(s.x_of()) }\n", "expected A, got S"},
+		{"pipeline", decls + "x_of: (a: A): u8 = a.x\nmain: (): i32 = { s: S = S { x: 4, y: 2 }; i32(s |> x_of()) }\n", "expected A, got S"},
+		{"bound operator operand", decls + "operator(+) add: (l: A, r: A): u8 = l.x + r.x\nmain: (): i32 = { s: S = S { x: 1, y: 2 }; a: A = A { x: 3, y: 4 }; i32(a + s) }\n", "right operand S does not match A"},
+		{"function literal result", decls + "main: (): i32 = { g := fn(s: S): A = s; i32(g(S { x: 4, y: 2 }).x) }\n", "expected return type A, got S"},
+		{"function literal argument", decls + "apply: (g: (A) -> u8, a: A): u8 = g(a)\nmain: (): i32 = i32(apply(fn(a: A): u8 = a.x, S { x: 4, y: 2 }))\n", "argument 2: expected A, got S"},
+		{"method argument", decls + "Pick: type = | L | R\nfn (p: Pick) x_of(a: A): u8 = a.x\nmain: (): i32 = { p: Pick = .L; i32(p.x_of(S { x: 4, y: 2 })) }\n", "expected A, got S"},
+		{"equality", decls + "main: (): i32 = { s: S = S { x: 1, y: 2 }; a: A = A { x: 1, y: 2 }; s == a ? 1 | 0 }\n", "operator == requires operands of one declared record, got S and A"},
+		{"inequality", "Meters: type = { v: u8 }\nFeet: type = { v: u8 }\nmain: (): i32 = { m: Meters = Meters { v: 1 }; f: Feet = Feet { v: 1 }; m != f ? 1 | 0 }\n", "operator != requires operands of one declared record, got Meters and Feet"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errors := checkValueTypes(t, tt.source)
+			errors, checker := checkValueTypesBy(t, tt.source, true)
 			text := diagnosticTexts(errors)
 			if len(errors) == 0 || !strings.Contains(text, tt.want) {
 				t.Fatalf("want a mismatch that says %q for\n%s\ngot:\n%s", tt.want, tt.source, text)
+			}
+			// The flow is the compiled lanes' to refuse, in every position:
+			// each error is marked as theirs, and the language admits the
+			// program.
+			for _, d := range errors {
+				if !checker.CompiledLaneRefusal(d) {
+					t.Errorf("%s is not marked as a refusal of the compiled lanes: %s", d.Code, d.Title)
+				}
+			}
+			if admitted := checkValueTypesWith(t, tt.source, false); len(admitted) != 0 {
+				t.Errorf("refused with the compiled-lane checks off:\n%s\n%s", tt.source, diagnosticTexts(admitted))
 			}
 		})
 	}
@@ -274,9 +351,10 @@ func TestRefusedRecordLiteralIsTheOnlyError(t *testing.T) {
 // The judgment has two parts (docs/spec/20-types.md section 3.2). What the
 // language rules out is refused whatever the switch says. What has a
 // meaning and no compiled representation is refused while the switch is
-// on, which is the default, and admitted with it off, as the checker
-// admitted it before the restriction existed: that is how the interpreter
-// behind `oak prove` and the REPL runs these programs.
+// on, which is how the compilation sets it for `oak vet` and for a build,
+// and admitted with it off, as the checker admitted it before the
+// restriction existed: that is how the interpreter behind `oak prove` and
+// the REPL runs these programs.
 func TestCompiledLaneChecksAreOneSwitch(t *testing.T) {
 	const shapes = "u8_ab: type = { a, b: u8 }\nAB: type = struct { a: u8, b: u8 }\nBA: type = struct { b: u8, a: u8 }\nsum: (v: u8_ab): u8 = v.a + v.b\n"
 	const composed = "Point2: type = struct { x: u8, y: u8 }\nPoint3: type = Point2 & { z: u8 }\n"
@@ -341,11 +419,11 @@ func TestCompiledLaneChecksAreOneSwitch(t *testing.T) {
 	// The message for a flow that only the compiled lanes refuse says so.
 	// A mismatch that the language makes does not.
 	text := diagnosticTexts(checkValueTypesWith(t, compiledLanes[2].source, true))
-	if !strings.Contains(text, "no compiled lane converts one to the other") || !strings.Contains(text, "[T: u8_ab]") {
+	if !strings.Contains(text, "the C backend converts neither to the other") || !strings.Contains(text, "[T: u8_ab]") {
 		t.Fatalf("a flow the compiled lanes refuse is not explained:\n%s", text)
 	}
 	text = diagnosticTexts(checkValueTypesWith(t, language[4].source, true))
-	if strings.Contains(text, "no compiled lane") || !strings.Contains(text, "expected type AB, got u8_ab") {
+	if strings.Contains(text, "the C backend converts") || !strings.Contains(text, "expected type AB, got u8_ab") {
 		t.Fatalf("a nominal mismatch is explained as a restriction of the compiled lanes:\n%s", text)
 	}
 }

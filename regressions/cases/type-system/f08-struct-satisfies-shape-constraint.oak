@@ -1,7 +1,7 @@
 // A struct satisfies a record shape in a constraint position, whatever the
 // order of its fields, and the function is specialized for it
 // (docs/spec/20-types.md section 5.1): 1 + 2 + 3 + 4 is 10. This is the form
-// that the review's program of finding F8 is written in now; the review
+// of the review's program of finding F8 that every lane runs; the review
 // found the value-position form accepted and refused by the C compiler.
 // finding: type-system F8
 // roadmap: A13

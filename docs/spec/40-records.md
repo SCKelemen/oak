@@ -139,10 +139,11 @@ satisfy `u8_ab`. The representation choice is never part of `Shape`.
 
 Whether a struct may also flow to a position whose type is the shape, a
 parameter declared `v: u8_ab`, is undecided (`20-types.md` §5.1). The
-interpreter runs that flow and no compiled lane lowers it, so it is refused
-where code is generated until the decision is made (`20-types.md` §3.2).
-What every lane runs is the shape as a constraint,
-`sum[T: u8_ab]: (v: T): u8`, which is specialized for each struct.
+interpreter runs that flow and the C backend does not lower it, so a
+compilation that lowers for the code generator refuses it until the
+decision is made (`90-backend.md` §5b). What every lane runs is the shape
+as a constraint, `sum[T: u8_ab]: (v: T): u8`, which is specialized for each
+struct.
 
 This is the earlier Oak distinction between the **type layer** and the **layout layer**, made explicit in the modern Semantic IR.
 
@@ -558,12 +559,14 @@ No form selects one yet. A composed record constrains a type parameter,
 `[T: Point3]`, as any shape does, on every lane. As a value it has a
 meaning, which the interpreter runs, and no compiled representation: the C
 backend emitted a struct with a tag and none of the members. So, as a
-restriction of the compiled lanes (`20-types.md` §3.2), a composed record
-written as the type of a binding, a parameter, a result, a field, an
-element or a payload, or constructed as `Point3 { ... }`, is refused with
-`OAK-T0901`, which gives the `struct` declaration that stores those
-members: `Point3: type = struct { x: i32, y: i32, z: i32 }`. Which
-representation a composition has is undecided.
+restriction of the compiled lanes (`90-backend.md` §5b), a compilation that
+lowers for the code generator refuses a composed record written as the type
+of a binding, a parameter, a result, a field, an element or a payload, or
+constructed as `Point3 { ... }`. The diagnostic is `OAK-T0901`, and it
+gives the `struct` declaration that stores those members:
+`Point3: type = struct { x: i32, y: i32, z: i32 }`. `oak prove` and the
+REPL still carry the value. Which representation a composition has is
+undecided.
 
 ## 11. Empty records, empty structs, and Unit
 
@@ -577,13 +580,15 @@ Named empty marker types are useful as phantom tags even when a selected runtime
 
 No compiled lane represents a zero-sized value on its own yet. The
 interpreter and the prover carry one, and a build stopped in the C
-compiler. So, as a restriction of the compiled lanes (`20-types.md` §3.2),
-a record with no fields is refused as the type of a binding, a parameter, a
-result, an element or a payload, and its construction is refused
-(`OAK-T0901`). Whether an empty struct may be a value, and how a compiled
-lane carries one, is undecided. A layout builtin has no number for it on
-any lane: the layout model places no record without fields, so
-`size_of[Fresh]()` is refused with the model's reason (`OAK-R0303`, §6b).
+compiler. So, as a restriction of the compiled lanes (`90-backend.md` §5b),
+a compilation that lowers for the code generator refuses a record with no
+fields as the type of a binding, a parameter, a result, a field, an element
+or a payload, and refuses its construction (`OAK-T0901`). `oak prove` and
+the REPL still carry the value. Whether an empty struct may be a value, and
+how a compiled lane carries one, is undecided. A layout builtin has no
+number for it on any lane: the layout model places no record without
+fields, so `size_of[Fresh]()` is refused with the model's reason
+(`OAK-R0303`, §6b).
 
 As a phantom type argument it is what this section says, on every lane:
 with `Fresh: type = struct { }` and `Sealed: type = struct { }`,
@@ -594,8 +599,10 @@ A field whose type is a record with no fields is the zero-sized field of
 §6: it holds no data and takes no bytes. The interpreter and the prover
 carry a record that has one. No compiled lane places the field: the layout
 model gives the record no layout, so a layout builtin over it is
-`OAK-R0303`, and the C backend fails the record closed, as §6 says of every
-field it cannot place.
+`OAK-R0303`, and the C backend failed the record closed in the C compiler,
+as §6 says of every field it cannot place, whether or not the program used
+the record. The field is therefore one of the positions of the restriction
+above.
 
 ## 12. Metadata: typed field tags
 

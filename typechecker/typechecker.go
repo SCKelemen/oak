@@ -936,7 +936,7 @@ func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{
 			message,
 		)
 	}
-	tc.explainRecordFlow(d, format, args)
+	tc.explainRecordFlow(d, args)
 	tc.diagnostics.AddDiagnostic(d)
 }
 
@@ -1473,17 +1473,25 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.addError(expr, "operator %s: %s is not a two-parameter function", expr.Operator, callee)
 		return nil
 	}
+	// An operand that only the compiled lanes refuse leaves the call typed
+	// as written, so the refusal is the only error (value_types.go).
 	if !tc.isAssignable(leftType, fnType.Parameters[0]) {
+		lanesAlone := tc.compiledLanesAloneRefused()
 		tc.addError(expr.Left, "operator %s (%s): left operand %s does not match %s", expr.Operator, callee, leftType, fnType.Parameters[0])
-		return nil
+		if !lanesAlone {
+			return nil
+		}
 	}
 	rightType := tc.checkExpression(expr.Right, fnType.Parameters[1])
 	if rightType == nil {
 		return nil
 	}
 	if !tc.isAssignable(rightType, fnType.Parameters[1]) {
+		lanesAlone := tc.compiledLanesAloneRefused()
 		tc.addError(expr.Right, "operator %s (%s): right operand %s does not match %s", expr.Operator, callee, rightType, fnType.Parameters[1])
-		return nil
+		if !lanesAlone {
+			return nil
+		}
 	}
 	if tc.operatorCalls == nil {
 		tc.operatorCalls = make(map[tokenKey]string)
@@ -2249,6 +2257,12 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		if !tc.checkAggregateEquality(expr, leftType) {
 			return nil
 		}
+		// Two declared records with the same fields compare field by
+		// field in the interpreter. A compiled lane compares through the
+		// equality function of one declared type, so it refuses the pair
+		// (typechecker/value_types.go). The expression is a Bool all the
+		// same, so the refusal is the only error.
+		tc.refuseDeclaredRecordComparison(expr, leftType, rightType)
 		return &BoolType{}
 	case "&&", "||":
 		// Short-circuit Boolean connectives (docs/spec/10-syntax.md): both
@@ -2796,13 +2810,19 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	tc.env = oldEnv
 
 	if typed && !tc.isAssignable(returnType, declaredReturn) {
+		// A result that only the compiled lanes refuse leaves the literal
+		// with its declared type, so the refusal is the only error
+		// (value_types.go).
+		lanesAlone := tc.compiledLanesAloneRefused()
 		if _, unitBody := returnType.(*UnitType); !(unitBody && fn.ReturnType == nil) {
 			if returnType.Equals(declaredReturn) && !tc.alignmentAssignable(returnType, declaredReturn) {
 				tc.addError(fn, "function literal: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", declaredReturn, returnType)
 			} else {
 				tc.addCodedError(fn, CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
 			}
-			return nil
+			if !lanesAlone {
+				return nil
+			}
 		}
 	}
 	if typed && !tc.alignmentAssignable(returnType, declaredReturn) {
@@ -5243,6 +5263,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
+	// Each decision stands alone: what the compiled lanes refused in an
+	// earlier one is not this one's (value_types.go).
+	tc.valueTypes.refusedFlow = nil
 	switch value := valueType.(type) {
 	case *NeverType:
 		// Bottom flows to every target (Oak.TypeLattice.bottom_le).
@@ -5275,13 +5298,25 @@ func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
 // directional and recursive; Type.Equals is broader and cannot safely decide
 // lattice identity or nested value flow.
 func (tc *TypeChecker) representationPreservingAssignable(valueType, targetType Type) bool {
-	// Two declared records are two representations, and no compiled lane
-	// converts between them: a restriction of the compiled lanes, until
-	// the language decides the flow (docs/spec/20-types.md section 5.1;
-	// value_types.go).
-	if tc.compiledLanesRefuseFlow(valueType, targetType) {
+	if !tc.languageAdmitsFlow(valueType, targetType) {
 		return false
 	}
+	// Two declared records are two representations, and the C backend
+	// converts neither to the other: a restriction of the compiled lanes,
+	// until the language decides the flow (docs/spec/20-types.md section
+	// 5.1; value_types.go). The language admits this flow, so the refusal
+	// is the lanes' alone, and the diagnostic that reports it is marked as
+	// theirs (explainRecordFlow).
+	if tc.compiledLanesRefuseFlow(valueType, targetType) {
+		tc.valueTypes.refusedFlow = &refusedRecordFlow{value: valueType.(*RecordType), target: targetType.(*RecordType)}
+		return false
+	}
+	return true
+}
+
+// languageAdmitsFlow is representationPreservingAssignable without the
+// restriction of the compiled lanes: the relation of the language.
+func (tc *TypeChecker) languageAdmitsFlow(valueType, targetType Type) bool {
 	if latticeAtomIdentical(valueType, targetType) {
 		return true
 	}
