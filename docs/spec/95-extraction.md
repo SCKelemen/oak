@@ -1504,9 +1504,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sync_join_checked` — it is valid and denotes `DotStore.join` (this one
   inherits the `bv_decide` axioms of `CrdtMergeRefinement.lean`);
   `sync_join_count_spec` — the count of that join, nothing written.
+  `Oak/Stdlib/CrdtSyncReceiveStateRefinement.lean` is the receive path
+  of a state message: `StateOutcome` — every outcome, in the order the
+  code decides; `sync_receive_state_spec`; `StateOutcome.checked` — the
+  state after is valid and denotes `DotStore.join`;
+  `sync_receive_state_accepted` — `sync_receive` on any state message
+  `sync_scan` accepts returns for a stated fuel with that outcome;
+  `sync_send_receive_state` — the same for the bytes `sync_send` wrote;
+  and four kernel-checked instances (`sync_receive_state_joins`,
+  `sync_receive_state_full`, `sync_receive_state_unsorted`,
+  `sync_receive_state_sorted`).
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's receive path of a full
-  state (`sync_receive_state`),
+  and its delta law,
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).

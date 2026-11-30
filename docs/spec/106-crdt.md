@@ -2699,8 +2699,51 @@ three `bv_decide` axioms of `CrdtMergeRefinement.lean` through
 `dotsJoinState_checked` and `dotsJoinState_refines`; the other theorems
 depend on the three standard axioms only.
 
-Not proved: what `sync_receive_state` makes of a state message (the
-decode into the scratch, then this join); the protocol — that `seen` and the acknowledgements make the
+Receiving a state message composes the three
+(`spec/lean/Oak/Stdlib/CrdtSyncReceiveStateRefinement.lean`).
+`StateOutcome` states what receiving the state `B` numbered `hi` does, in
+the order the code decides: `ShapeMismatch`, nothing written, when `B` is
+for another replica count than `len(vv)` or the scratch vector has
+another length; `Full`, nothing written, when `B` has more entries than
+the scratch holds; `Full` with the entries and the vector as given when
+the join has more entries than the store holds (the scratch then holds
+the decoded state); otherwise a receipt, not `refused`, with
+`seen = hi`, the receiver's state equal to `dotsJoinState` of its state
+and `B`, and the log as given when that join is the receiver's state and
+cut at `next + 1` otherwise. `sync_receive_state_spec`:
+**`sync_receive_state` returns and its outcome is `StateOutcome`**, for
+the header of an accepted state message and a receiver whose entries are
+sorted. `StateOutcome.checked`: when the receiver's state is one
+`dots_valid` accepts, the state after is again one and denotes
+`DotStore.join` of the two (the received state is one by
+`StateMsg.checked`). `sync_receive_state_accepted`: **for any bytes
+`sync_scan` accepts as a state message, with `seen < hi`,
+`log.next < 2^63 - 1`, the count inside the entries and the log inside
+its storage, `sync_receive` returns for every fuel from
+`2 * len(src) + len(entries) + len(scratch) + len(vv) + 32` on, returns
+the slots as given, and its outcome is `StateOutcome` for the state the
+message holds** — nothing is assumed about who wrote the bytes. With
+`sync_receive_state_refines` above, the log keeps its invariant.
+`sync_send_receive_state`: **the bytes `sync_send` wrote for a counter
+below its log's base, received, give `StateOutcome` for the sender's
+entries and vector, numbered with the sender's `next`.** The entry
+statements depend on the three standard axioms; `StateOutcome.checked`
+inherits the three `bv_decide` axioms of `CrdtMergeRefinement.lean`.
+
+Four kernel-checked instances bound these statements. The state
+`(7, dot (0, 1))` under the vector `(1, 0)`, numbered 3, at a receiver
+holding `(5, dot (1, 1))` under `(0, 1)` leaves both entries, the vector
+`(1, 1)`, `seen = 3` and the log cut at 1 (`sync_receive_state_joins`);
+at a store with room for one entry it is `Full` with the entry and the
+vector as they were (`sync_receive_state_full`). And the receiver's
+entries must be sorted, which `sync_receive` does not check: a store
+holding `(9, dot 1)` then `(7, dot 2)`, out of order, under the vector
+`(2)`, receiving the state `(7, dot 2)` under `(2)`, ends with no entry,
+where the join keeps `(7, dot 2)` (`sync_receive_state_unsorted`; with
+the two entries in order the call keeps it,
+`sync_receive_state_sorted`).
+
+Not proved: the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

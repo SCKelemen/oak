@@ -538,9 +538,6 @@ theorem bmerge_right (y : Dotted) (ra rb : List Dotted)
     have := h x ra' rfl
     rw [bmerge]; simp [this]
 
-theorem toNat_pred (b : UInt32) (h : 0 < b.toNat) : (b - 1).toNat = b.toNat - 1 := by
-  rw [UInt32.toNat_sub_of_le b 1 (by rw [UInt32.le_iff_toNat_le]; exact h)]; rfl
-
 theorem take_reverse_succ (X : Array Dotted) (k : Nat) (h : 0 < k) (hk : k ≤ X.size) :
     (X.toList.take k).reverse = X.getD (k - 1) default :: (X.toList.take (k - 1)).reverse := by
   have := take_succ_getD X (k - 1) (by omega)
