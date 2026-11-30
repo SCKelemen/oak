@@ -1201,11 +1201,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `seq_delete_spec` — a local delete erases the element at its position
   and returns its delta (`seq_delete_delta`); `applyDeletes_converges` —
   deletes converge.
+  `Oak/Stdlib/CrdtSeqTreeRefinement.lean`, `…PlaceRefinement.lean`,
+  `…InsertRefinement.lean` and `…ApplyRefinement.lean` are the remote
+  insert: `Depths` — the invariant of the two depth columns, which the
+  deletes keep (`seq_apply_delete_depths`, `seq_delete_depths`);
+  `seq_place_spec` — what `seq_place` writes; `orderC_insert` — the
+  order with a new leaf is the old one with the leaf at the slot the
+  column search finds (`scan_siblings`, `seq_right_slot_spec`,
+  `seq_left_slot_spec`); `seq_apply_insert_new` — a well-formed new node
+  whose parent and right origin are held is inserted, the state stays
+  valid, the index keeps `Indexed` and `Depths`, the order is the old
+  one with the node at that slot and `doc` gains exactly its value;
+  `seq_apply_insert_held` — a held node gets the delta's deleted bit;
+  `seq_apply_insert_refused` — the refusals write nothing.
   Not over the extraction: the error outcomes of `ormap_counter_inc`
   and its delta law, the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model), and the sequence's `seq_index`,
-  inserts and merge.
+  local insert and merge.
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…QuotientInvariant.lean`,
