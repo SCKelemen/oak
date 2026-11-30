@@ -65,7 +65,7 @@ func TestScalarRefinementIntroductionRejected(t *testing.T) {
 		{"negated literal", "Rise: type = i16 where value >= i16(0)\nmain: (): i32 = { t: Rise = -5; i32(t) }",
 			typechecker.CodeRefinementLiteral, "literal -5 is outside the refinement Rise", 2, 29},
 		{"application bound", "IrqId[N: u32]: type = u16 where value < N\nmain: (): i32 = { i: IrqId[4] = 4; i32(i) }",
-			typechecker.CodeRefinementLiteral, "literal 4 is outside the refinement IrqId_4", 2, 33},
+			typechecker.CodeRefinementLiteral, "literal 4 is outside the refinement IrqId[4]", 2, 33},
 		// The discharge does not evaluate 128-bit arithmetic, so the
 		// predicate is undecided and the literal is refused, not assumed.
 		{"undecided predicate", "Big: type = u128 where value * u128(2) < u128(100)\nmain: (): i32 = { b: Big = 5; i32_bits_u32(u32_trunc_u128(b)) }",

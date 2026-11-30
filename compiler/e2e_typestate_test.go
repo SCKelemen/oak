@@ -95,7 +95,7 @@ func checkTypestate(t *testing.T, name, src string) error {
 func TestTypestateIllegalTransitionIsTypeError(t *testing.T) {
 	src := strings.Replace(typestateProgram, "gone: Segment[Evicted] = evict(offload(publish(fresh)))", "p: Segment[Published] = publish(fresh)\n  gone: Segment[Evicted] = evict(p)", 1)
 	err := checkTypestate(t, "illegal", src)
-	if err == nil || !strings.Contains(err.Error(), "expected Segment_Offloaded, got Segment_Published") {
+	if err == nil || !strings.Contains(err.Error(), "expected Segment[Offloaded], got Segment[Published]") {
 		t.Fatalf("evict on a Published handle must be a type error, got %v", err)
 	}
 	// The consumed handle is dead in its old state.

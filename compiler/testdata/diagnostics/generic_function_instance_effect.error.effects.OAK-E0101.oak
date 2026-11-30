@@ -1,0 +1,7 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+
+gmid[T]: (x: T, ch: c.Int): c.Int = sys(ch)
+
+hot: (): i32 forbids { Os.Syscall } = i32(gmid(u32(1), c.Int(33)))
+
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

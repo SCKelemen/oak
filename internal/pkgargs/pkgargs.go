@@ -181,7 +181,10 @@ func relativeOrAbs(dir string) string {
 // package by path, such as import("host"), compiles as a one-file root
 // package: its imports resolve through the module enclosing its directory
 // and the standard library, as a package directory's would, and sibling
-// files are not part of it.
+// files are not part of it. Either way the file is under the import rules
+// of a file (docs/spec/83-modules.md section 3, compiler/import_rules.go):
+// the in-memory route is the REPL's too, and a file asks for neither of
+// the things a session asks of it.
 func Compilation(target string) (compiler.Compilation, error) {
 	info, err := os.Stat(target)
 	if err != nil {
@@ -198,8 +201,12 @@ func Compilation(target string) (compiler.Compilation, error) {
 	if !importsPackages(single) {
 		return single, nil
 	}
+	// The one file of the package is named as the command was given it,
+	// the name the single-source path gives it too, so that a diagnostic
+	// spells a single file one way whichever path compiles it
+	// (docs/spec/15-diagnostics.md section 2).
 	return compiler.New().WithSessionSources(filepath.Dir(target), map[string]string{
-		filepath.Base(target): string(source),
+		target: string(source),
 	}), nil
 }
 

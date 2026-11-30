@@ -16,6 +16,10 @@ func setupTypeChecker(input string) *TypeChecker {
 	return New(env)
 }
 
+// parseProgram parses input with the parser's own grammar, which admits a
+// statement at the top level (see parseSyntaxSpec): the checker is tested
+// on statements as a block and a session hold them. A source file is not
+// read this way.
 func parseProgram(input string) *ast.Program {
 	l := scanner.New(input)
 	p := parser.New(l)

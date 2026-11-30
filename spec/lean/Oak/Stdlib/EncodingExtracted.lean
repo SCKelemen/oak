@@ -627,7 +627,8 @@ def base32_decode (dst : Array UInt8) (src : Array UInt8) (hex : Bool) (fuel : N
   pure (r2, dst)
 
 def percent_unreserved (unit : UInt8) (fuel : Nat) : Option (Bool) := do
-  pure ((((((((decide (unit >= (65 : UInt8))) && (decide (unit <= (90 : UInt8)))) || ((decide (unit >= (97 : UInt8))) && (decide (unit <= (122 : UInt8))))) || ((decide (unit >= (48 : UInt8))) && (decide (unit <= (57 : UInt8))))) || (unit == (45 : UInt8))) || (unit == (46 : UInt8))) || (unit == (95 : UInt8))) || (unit == (126 : UInt8)))
+  let lower : UInt8 := (unit ||| (32 : UInt8))
+  pure ((decide ((lower - (97 : UInt8)) < (26 : UInt8))) || (if (decide (unit < (64 : UInt8))) then ((((288054454291267584 : UInt64) >>> ((unit &&& (63 : UInt8)).toUInt64)) &&& (1 : UInt64)) != (0 : UInt64)) else ((unit == (95 : UInt8)) || (unit == (126 : UInt8)))))
 
 def percent_kept.loop1 (unit : UInt8) (keep : Array UInt8) (found : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
   | 0 => none
@@ -645,65 +646,70 @@ def percent_kept (unit : UInt8) (keep : Array UInt8) (fuel : Nat) : Option (Bool
   let (found, i) ← percent_kept.loop1 unit keep found i fuel
   pure found
 
-def percent_encoded_size.loop1 (src : Array UInt8) (keep : Array UInt8) (total : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+def percent_encoded_size.loop1 (src : Array UInt8) (keep : Array UInt8) (total : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < (src.size.toUInt32))) then do
-      let r2 ← percent_kept (src.getD i.toNat (0 : UInt8)) keep fuel
-      let total := (total + (if r2 then (1 : UInt32) else (3 : UInt32)))
+      let r1 ← percent_kept (src.getD i.toNat (0 : UInt8)) keep fuel
+      let total := (total + (if r1 then (1 : UInt64) else (3 : UInt64)))
       let i := (i + (1 : UInt32))
       percent_encoded_size.loop1 src keep total i fuel
     else pure (total, i)
 
 def percent_encoded_size (src : Array UInt8) (keep : Array UInt8) (fuel : Nat) : Option (Result_u32_EncodingError) := do
-  let r1 ← (
-    if (decide ((src.size.toUInt32) > (1431655765 : UInt32))) then (do
-      pure (Result_u32_EncodingError.Err EncodingError.SizeOverflow))
-    else (do
-      let total : UInt32 := (0 : UInt32)
-      let i : UInt32 := (0 : UInt32)
-      let (total, i) ← percent_encoded_size.loop1 src keep total i fuel
-      pure (Result_u32_EncodingError.Ok total)))
-  pure r1
+  let total : UInt64 := (0 : UInt64)
+  let i : UInt32 := (0 : UInt32)
+  let (total, i) ← percent_encoded_size.loop1 src keep total i fuel
+  pure (if (decide (total > (4294967295 : UInt64))) then (Result_u32_EncodingError.Err EncodingError.SizeOverflow) else (Result_u32_EncodingError.Ok (total.toUInt32)))
 
-def percent_encode.loop1 (dst : Array UInt8) (src : Array UInt8) (keep : Array UInt8) (i : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+def percent_write.loop1 (dst : Array UInt8) (src : Array UInt8) (keep : Array UInt8) (i : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < (src.size.toUInt32))) then do
-      let r4 ← percent_kept (src.getD i.toNat (0 : UInt8)) keep fuel
-      let (dst, out) ← (if r4 then (do
-          let dst := dst.setIfInBounds out.toNat (src.getD i.toNat (0 : UInt8))
+      let unit : UInt8 := (src.getD i.toNat (0 : UInt8))
+      let r1 ← percent_kept unit keep fuel
+      let (dst, out) ← (if r1 then (do
+          let dst := dst.setIfInBounds out.toNat unit
           let out := (out + (1 : UInt32))
           pure (dst, out))
         else (do
           let dst := dst.setIfInBounds out.toNat (37 : UInt8)
-          let r5 ← hex_digit ((src.getD i.toNat (0 : UInt8)) >>> (4 : UInt8)) true fuel
-          let dst := dst.setIfInBounds (out + (1 : UInt32)).toNat r5
-          let r6 ← hex_digit ((src.getD i.toNat (0 : UInt8)) &&& (15 : UInt8)) true fuel
-          let dst := dst.setIfInBounds (out + (2 : UInt32)).toNat r6
+          let r2 ← hex_digit (unit >>> (4 : UInt8)) true fuel
+          let dst := dst.setIfInBounds (out + (1 : UInt32)).toNat r2
+          let r3 ← hex_digit (unit &&& (15 : UInt8)) true fuel
+          let dst := dst.setIfInBounds (out + (2 : UInt32)).toNat r3
           let out := (out + (3 : UInt32))
           pure (dst, out)))
       let i := (i + (1 : UInt32))
-      percent_encode.loop1 dst src keep i out fuel
+      percent_write.loop1 dst src keep i out fuel
     else pure (dst, i, out)
 
+def percent_write (dst : Array UInt8) (src : Array UInt8) (keep : Array UInt8) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let i : UInt32 := (0 : UInt32)
+  let out : UInt32 := (0 : UInt32)
+  let (dst, i, out) ← percent_write.loop1 dst src keep i out fuel
+  pure (out, dst)
+
 def percent_encode (dst : Array UInt8) (src : Array UInt8) (keep : Array UInt8) (fuel : Nat) : Option (Result_u32_EncodingError × Array UInt8) := do
-  let r1 ← percent_encoded_size src keep fuel
-  let size : Result_u32_EncodingError := r1
-  let (r2, dst) ← (match size with
-    | (.Err reason) => (do
-      pure ((Result_u32_EncodingError.Err reason), dst))
-    | (.Ok needed) => (do
-      let (r3, dst) ← (
-        if (decide (needed > (dst.size.toUInt32))) then (do
-          pure ((Result_u32_EncodingError.Err EncodingError.DestinationTooSmall), dst))
-        else (do
-          let i : UInt32 := (0 : UInt32)
-          let out : UInt32 := (0 : UInt32)
-          let (dst, i, out) ← percent_encode.loop1 dst src keep i out fuel
-          pure ((Result_u32_EncodingError.Ok needed), dst)))
-      pure (r3, dst)))
-  pure (r2, dst)
+  let (r1, dst) ← (
+    if (decide ((src.size.toUInt32) <= ((dst.size.toUInt32) / (3 : UInt32)))) then (do
+      let (r2, dst) ← percent_write dst src keep fuel
+      pure ((Result_u32_EncodingError.Ok r2), dst))
+    else (do
+      let r3 ← percent_encoded_size src keep fuel
+      let (r4, dst) ← (match r3 with
+        | (.Err oak_try_err_1) => (do
+          pure ((Result_u32_EncodingError.Err oak_try_err_1), dst))
+        | (.Ok needed) => (do
+          let (r5, dst) ← (
+            if (decide (needed > (dst.size.toUInt32))) then (do
+              pure ((Result_u32_EncodingError.Err EncodingError.DestinationTooSmall), dst))
+            else (do
+              let (r6, dst) ← percent_write dst src keep fuel
+              pure ((Result_u32_EncodingError.Ok r6), dst)))
+          pure (r5, dst)))
+      pure (r4, dst)))
+  pure (r1, dst)
 
 def percent_decoded_size.loop1 (src : Array UInt8) (total : UInt32) (i : UInt32) (valid : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
   | 0 => none

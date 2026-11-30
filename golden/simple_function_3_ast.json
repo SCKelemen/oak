@@ -307,222 +307,307 @@
       }
     },
     {
-      "type": "VariableDeclaration",
+      "type": "FunctionStatement",
       "data": {
-        "name": "x",
-        "type": "i32"
+        "body": {
+          "type": "BlockExpression",
+          "data": {
+            "block": {
+              "type": "BlockStatement",
+              "data": {
+                "statements": [
+                  {
+                    "type": "VariableDeclaration",
+                    "data": {
+                      "name": "x",
+                      "type": "i32"
+                    },
+                    "position": {
+                      "line": 14,
+                      "column": 3,
+                      "byte_start": 178,
+                      "byte_end": 179
+                    }
+                  },
+                  {
+                    "type": "VariableDeclaration",
+                    "data": {
+                      "name": "sum",
+                      "type": "i32",
+                      "value": {
+                        "type": "InvocationExpression",
+                        "data": {
+                          "arguments": [
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 5
+                              },
+                              "position": {
+                                "line": 15,
+                                "column": 18,
+                                "byte_start": 202,
+                                "byte_end": 203
+                              }
+                            },
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 3
+                              },
+                              "position": {
+                                "line": 15,
+                                "column": 21,
+                                "byte_start": 205,
+                                "byte_end": 206
+                              }
+                            }
+                          ],
+                          "function": {
+                            "type": "Identifier",
+                            "data": {
+                              "value": "add"
+                            },
+                            "position": {
+                              "line": 15,
+                              "column": 14,
+                              "byte_start": 198,
+                              "byte_end": 201
+                            }
+                          }
+                        },
+                        "position": {
+                          "line": 15,
+                          "column": 17,
+                          "byte_start": 201,
+                          "byte_end": 202
+                        }
+                      }
+                    },
+                    "position": {
+                      "line": 15,
+                      "column": 3,
+                      "byte_start": 187,
+                      "byte_end": 190
+                    }
+                  },
+                  {
+                    "type": "AssignmentStatement",
+                    "data": {
+                      "name": {
+                        "type": "Identifier",
+                        "data": {
+                          "value": "x"
+                        },
+                        "position": {
+                          "line": 16,
+                          "column": 3,
+                          "byte_start": 210,
+                          "byte_end": 211
+                        }
+                      },
+                      "value": {
+                        "type": "InvocationExpression",
+                        "data": {
+                          "arguments": [
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 4
+                              },
+                              "position": {
+                                "line": 16,
+                                "column": 11,
+                                "byte_start": 218,
+                                "byte_end": 219
+                              }
+                            },
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 2
+                              },
+                              "position": {
+                                "line": 16,
+                                "column": 14,
+                                "byte_start": 221,
+                                "byte_end": 222
+                              }
+                            }
+                          ],
+                          "function": {
+                            "type": "Identifier",
+                            "data": {
+                              "value": "add"
+                            },
+                            "position": {
+                              "line": 16,
+                              "column": 7,
+                              "byte_start": 214,
+                              "byte_end": 217
+                            }
+                          }
+                        },
+                        "position": {
+                          "line": 16,
+                          "column": 10,
+                          "byte_start": 217,
+                          "byte_end": 218
+                        }
+                      }
+                    },
+                    "position": {
+                      "line": 16,
+                      "column": 3,
+                      "byte_start": 210,
+                      "byte_end": 211
+                    }
+                  },
+                  {
+                    "type": "AssignmentStatement",
+                    "data": {
+                      "name": {
+                        "type": "Identifier",
+                        "data": {
+                          "value": "x"
+                        },
+                        "position": {
+                          "line": 17,
+                          "column": 3,
+                          "byte_start": 226,
+                          "byte_end": 227
+                        }
+                      },
+                      "value": {
+                        "type": "InvocationExpression",
+                        "data": {
+                          "arguments": [
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 6
+                              },
+                              "position": {
+                                "line": 17,
+                                "column": 11,
+                                "byte_start": 234,
+                                "byte_end": 235
+                              }
+                            },
+                            {
+                              "type": "IntegerLiteral",
+                              "data": {
+                                "value": 4
+                              },
+                              "position": {
+                                "line": 17,
+                                "column": 14,
+                                "byte_start": 237,
+                                "byte_end": 238
+                              }
+                            }
+                          ],
+                          "function": {
+                            "type": "Identifier",
+                            "data": {
+                              "value": "add"
+                            },
+                            "position": {
+                              "line": 17,
+                              "column": 7,
+                              "byte_start": 230,
+                              "byte_end": 233
+                            }
+                          }
+                        },
+                        "position": {
+                          "line": 17,
+                          "column": 10,
+                          "byte_start": 233,
+                          "byte_end": 234
+                        }
+                      }
+                    },
+                    "position": {
+                      "line": 17,
+                      "column": 3,
+                      "byte_start": 226,
+                      "byte_end": 227
+                    }
+                  },
+                  {
+                    "type": "ExpressionStatement",
+                    "data": {
+                      "expression": {
+                        "type": "InfixExpression",
+                        "data": {
+                          "left": {
+                            "type": "Identifier",
+                            "data": {
+                              "value": "sum"
+                            },
+                            "position": {
+                              "line": 18,
+                              "column": 3,
+                              "byte_start": 242,
+                              "byte_end": 245
+                            }
+                          },
+                          "operator": "+",
+                          "right": {
+                            "type": "Identifier",
+                            "data": {
+                              "value": "x"
+                            },
+                            "position": {
+                              "line": 18,
+                              "column": 9,
+                              "byte_start": 248,
+                              "byte_end": 249
+                            }
+                          }
+                        },
+                        "position": {
+                          "line": 18,
+                          "column": 7,
+                          "byte_start": 246,
+                          "byte_end": 247
+                        }
+                      }
+                    },
+                    "position": {
+                      "line": 18,
+                      "column": 3,
+                      "byte_start": 242,
+                      "byte_end": 245
+                    }
+                  }
+                ]
+              },
+              "position": {
+                "line": 13,
+                "column": 15,
+                "byte_start": 174,
+                "byte_end": 175
+              }
+            }
+          },
+          "position": {
+            "line": 13,
+            "column": 15,
+            "byte_start": 174,
+            "byte_end": 175
+          }
+        },
+        "name": "main",
+        "parameters": [],
+        "return_type": "i32"
       },
       "position": {
         "line": 13,
         "column": 1,
         "byte_start": 160,
-        "byte_end": 161
-      }
-    },
-    {
-      "type": "VariableDeclaration",
-      "data": {
-        "name": "sum",
-        "type": "i32",
-        "value": {
-          "type": "InvocationExpression",
-          "data": {
-            "arguments": [
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 5
-                },
-                "position": {
-                  "line": 14,
-                  "column": 16,
-                  "byte_start": 182,
-                  "byte_end": 183
-                }
-              },
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 3
-                },
-                "position": {
-                  "line": 14,
-                  "column": 19,
-                  "byte_start": 185,
-                  "byte_end": 186
-                }
-              }
-            ],
-            "function": {
-              "type": "Identifier",
-              "data": {
-                "value": "add"
-              },
-              "position": {
-                "line": 14,
-                "column": 12,
-                "byte_start": 178,
-                "byte_end": 181
-              }
-            }
-          },
-          "position": {
-            "line": 14,
-            "column": 15,
-            "byte_start": 181,
-            "byte_end": 182
-          }
-        }
-      },
-      "position": {
-        "line": 14,
-        "column": 1,
-        "byte_start": 167,
-        "byte_end": 170
-      }
-    },
-    {
-      "type": "AssignmentStatement",
-      "data": {
-        "name": {
-          "type": "Identifier",
-          "data": {
-            "value": "x"
-          },
-          "position": {
-            "line": 15,
-            "column": 1,
-            "byte_start": 188,
-            "byte_end": 189
-          }
-        },
-        "value": {
-          "type": "InvocationExpression",
-          "data": {
-            "arguments": [
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 4
-                },
-                "position": {
-                  "line": 15,
-                  "column": 9,
-                  "byte_start": 196,
-                  "byte_end": 197
-                }
-              },
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 2
-                },
-                "position": {
-                  "line": 15,
-                  "column": 12,
-                  "byte_start": 199,
-                  "byte_end": 200
-                }
-              }
-            ],
-            "function": {
-              "type": "Identifier",
-              "data": {
-                "value": "add"
-              },
-              "position": {
-                "line": 15,
-                "column": 5,
-                "byte_start": 192,
-                "byte_end": 195
-              }
-            }
-          },
-          "position": {
-            "line": 15,
-            "column": 8,
-            "byte_start": 195,
-            "byte_end": 196
-          }
-        }
-      },
-      "position": {
-        "line": 15,
-        "column": 1,
-        "byte_start": 188,
-        "byte_end": 189
-      }
-    },
-    {
-      "type": "AssignmentStatement",
-      "data": {
-        "name": {
-          "type": "Identifier",
-          "data": {
-            "value": "x"
-          },
-          "position": {
-            "line": 16,
-            "column": 1,
-            "byte_start": 202,
-            "byte_end": 203
-          }
-        },
-        "value": {
-          "type": "InvocationExpression",
-          "data": {
-            "arguments": [
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 6
-                },
-                "position": {
-                  "line": 16,
-                  "column": 9,
-                  "byte_start": 210,
-                  "byte_end": 211
-                }
-              },
-              {
-                "type": "IntegerLiteral",
-                "data": {
-                  "value": 4
-                },
-                "position": {
-                  "line": 16,
-                  "column": 12,
-                  "byte_start": 213,
-                  "byte_end": 214
-                }
-              }
-            ],
-            "function": {
-              "type": "Identifier",
-              "data": {
-                "value": "add"
-              },
-              "position": {
-                "line": 16,
-                "column": 5,
-                "byte_start": 206,
-                "byte_end": 209
-              }
-            }
-          },
-          "position": {
-            "line": 16,
-            "column": 8,
-            "byte_start": 209,
-            "byte_end": 210
-          }
-        }
-      },
-      "position": {
-        "line": 16,
-        "column": 1,
-        "byte_start": 202,
-        "byte_end": 203
+        "byte_end": 164
       }
     }
   ],

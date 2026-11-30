@@ -408,9 +408,6 @@ type moduleLoader struct {
 	preludeCore bool
 	asmUnits    []SourceText
 	parameters  []typechecker.ParameterObligation
-	// session relaxes the unused-import rule for the root package: a REPL
-	// imports first and uses later.
-	session     bool
 	obligations []typechecker.SignatureObligation
 	// statements is set while a session's own sources are parsed, when the
 	// compilation admits statements at their top level
@@ -490,10 +487,15 @@ func (comp Compilation) WithReplace(path, dir string) Compilation {
 	return comp
 }
 
-// WithSessionSources configures an in-memory root package (the REPL's
-// session): files are named sources, and imports resolve through the module
-// enclosing moduleDir (the working directory, typically) as if the package
-// lived at `<module path>/repl`. Nothing is written to disk.
+// WithSessionSources configures an in-memory root package: files are named
+// sources, and imports resolve through the module enclosing moduleDir (the
+// working directory, typically) as if the package lived at
+// `<module path>/repl`. Nothing is written to disk. It is the REPL's
+// session, and the one-file package a single file with package imports is
+// compiled as (internal/pkgargs). The sources are held to a file's rules
+// like those of a package directory; what a session needs beside them it
+// asks for: statements at the top level (WithTopLevelStatements) and
+// imports ahead of their use (WithImportsBeforeUse).
 func (comp Compilation) WithSessionSources(moduleDir string, files map[string]string) Compilation {
 	comp.packageDir = moduleDir
 	comp.sessionFiles = files
@@ -564,6 +566,16 @@ func (l *moduleLoader) reportAt(code string, file string, node ast.Node, format 
 		title = file + ": " + title
 	}
 	return l.report(code, node, "%s", title)
+}
+
+// reportIn records a diagnostic at node in file. The file is the
+// diagnostic's own, so it is rendered `file:line:column` as a diagnostic of
+// a later phase is, where reportAt leaves the file in the message. The
+// import rules' two codes (OAK-M0107, OAK-M0111) are reported this way.
+func (l *moduleLoader) reportIn(code string, file string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
+	d := l.report(code, node, format, args...)
+	d.File = file
+	return d
 }
 
 // load drives the build: module root, package graph, order, elaboration.
@@ -655,15 +667,14 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 	return l.merge(order, rootPkg), true
 }
 
-// loadSession builds an in-memory root package (the REPL session) inside the
-// module enclosing moduleDir, or outside any module when there is none.
+// loadSession builds an in-memory root package (WithSessionSources) inside
+// the module enclosing moduleDir, or outside any module when there is none.
 func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*SyntaxTree, bool) {
 	absDir, err := filepath.Abs(moduleDir)
 	if err != nil {
 		l.report(CodeManifest, nil, "session directory %s: %v", moduleDir, err)
 		return nil, false
 	}
-	l.session = true
 	rootPath := "main"
 	if root, found := l.findModuleRoot(absDir); found {
 		if !l.locateDependencies() {
@@ -1424,12 +1435,7 @@ func (l *moduleLoader) checkPackageClause(pkg *loadedPackage) bool {
 
 // declarationsOf returns a file's statements after its package clause.
 func declarationsOf(file *packageFile) []ast.Statement {
-	if len(file.Root.Statements) != 0 {
-		if _, isClause := file.Root.Statements[0].(*ast.PackageStatement); isClause {
-			return file.Root.Statements[1:]
-		}
-	}
-	return file.Root.Statements
+	return afterPackageClause(file.Root.Statements)
 }
 
 // collectDeclarations builds the export table and the rename map.
@@ -1519,15 +1525,16 @@ func declarationMember(stmt ast.Statement) (name string, kind modules.MemberKind
 func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 	ok := true
 	for _, file := range pkg.Files {
-		declarationsStarted := false
+		// Imports precede declarations in a file (section 3.2), whichever
+		// import it is: the bootstrap imports too (import_rules.go).
+		var placement importPlacement
 		for _, stmt := range declarationsOf(file) {
-			imp, isImport := stmt.(*ast.ImportStatement)
-			if !isImport {
-				declarationsStarted = true
+			imp, late := placement.next(stmt)
+			if imp == nil {
 				continue
 			}
-			if declarationsStarted {
-				l.reportAt(CodeImportPlacement, file.Path, imp, "imports must precede declarations")
+			if late {
+				l.diagnostics = append(l.diagnostics, lateImport(imp, file.Path))
 				ok = false
 			}
 			if imp.Path == nil {
@@ -1543,7 +1550,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 			}
 			if bootstrapImports[path] {
 				if imp.Alias != nil || imp.Signature != nil {
-					l.reportAt(CodeImportPlacement, file.Path, imp, "the bootstrap import %s is unqualified and cannot be bound or sealed", path)
+					l.reportIn(CodeImportPlacement, file.Path, imp, "the bootstrap import %s is unqualified and cannot be bound or sealed", path)
 					ok = false
 					continue
 				}
@@ -1552,7 +1559,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 			}
 			if imp.Open {
 				if imp.Signature != nil || imp.Alias != nil {
-					l.reportAt(CodeImportPlacement, file.Path, imp, "an open import cannot be bound or sealed")
+					l.reportIn(CodeImportPlacement, file.Path, imp, "an open import cannot be bound or sealed")
 					ok = false
 					continue
 				}
@@ -1561,7 +1568,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 					binding.Path = l.instancePath(pkg, imp.Path.Value, imp.Arguments, file, imp)
 				}
 				if existing, dup := pkg.Imports["*"+binding.Path]; dup {
-					l.reportAt(CodeImportAlias, file.Path, imp, "package %q is already opened (in %s)", path, existing.File)
+					l.reportIn(CodeImportAlias, file.Path, imp, "package %q is already opened (in %s)", path, existing.File)
 					ok = false
 					continue
 				}
@@ -1571,7 +1578,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 			}
 			if len(imp.Names) != 0 {
 				if imp.Signature != nil {
-					l.reportAt(CodeImportPlacement, file.Path, imp, "a selective import cannot be sealed")
+					l.reportIn(CodeImportPlacement, file.Path, imp, "a selective import cannot be sealed")
 					ok = false
 					continue
 				}
@@ -1591,17 +1598,17 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 						continue
 					}
 					if _, declared := pkg.Exports[name.Value]; declared {
-						l.reportAt(CodeImportAlias, file.Path, name, "selective import %q collides with a package-level declaration", name.Value)
+						l.reportIn(CodeImportAlias, file.Path, name, "selective import %q collides with a package-level declaration", name.Value)
 						ok = false
 						continue
 					}
 					if _, dup := pkg.Selective[name.Value]; dup {
-						l.reportAt(CodeImportAlias, file.Path, name, "selective import %q is bound twice", name.Value)
+						l.reportIn(CodeImportAlias, file.Path, name, "selective import %q is bound twice", name.Value)
 						ok = false
 						continue
 					}
 					if _, isAlias := pkg.Imports[name.Value]; isAlias {
-						l.reportAt(CodeImportAlias, file.Path, name, "selective import %q collides with an import alias", name.Value)
+						l.reportIn(CodeImportAlias, file.Path, name, "selective import %q collides with an import alias", name.Value)
 						ok = false
 						continue
 					}
@@ -1631,21 +1638,21 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 				continue
 			}
 			if typechecker.CompilerKnownLibrary(alias) || alias == "derive" {
-				l.reportAt(CodeImportAlias, file.Path, imp, "import alias %q is a compiler-known library name", alias)
+				l.reportIn(CodeImportAlias, file.Path, imp, "import alias %q is a compiler-known library name", alias)
 				ok = false
 				continue
 			}
 			if _, declared := pkg.Exports[alias]; declared {
-				l.reportAt(CodeImportAlias, file.Path, imp, "import alias %q collides with a package-level declaration", alias)
+				l.reportIn(CodeImportAlias, file.Path, imp, "import alias %q collides with a package-level declaration", alias)
 				ok = false
 				continue
 			}
 			if existing, dup := pkg.Imports[alias]; dup {
 				if existing.Path != path {
-					l.reportAt(CodeImportAlias, file.Path, imp, "import alias %q already binds %q (in %s)", alias, existing.Path, existing.File)
+					l.reportIn(CodeImportAlias, file.Path, imp, "import alias %q already binds %q (in %s)", alias, existing.Path, existing.File)
 					ok = false
 				} else if imp.Signature != nil || existing.Signature != nil {
-					l.reportAt(CodeImportAlias, file.Path, imp, "import %q is bound in more than one file with a signature; seal it once", path)
+					l.reportIn(CodeImportAlias, file.Path, imp, "import %q is bound in more than one file with a signature; seal it once", path)
 					ok = false
 				}
 				continue
@@ -1655,7 +1662,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 				binding.Path = l.instancePath(pkg, imp.Path.Value, imp.Arguments, file, imp)
 			}
 			if _, selective := pkg.Selective[alias]; selective {
-				l.reportAt(CodeImportAlias, file.Path, imp, "import alias %q collides with a selective import", alias)
+				l.reportIn(CodeImportAlias, file.Path, imp, "import alias %q collides with a selective import", alias)
 				ok = false
 				continue
 			}
@@ -1807,7 +1814,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 					return
 				}
 				if _, isAlias := pkg.Imports[id.Value]; isAlias {
-					d := l.reportAt(CodeImportAlias, file.Path, id, "%s is an imported package, not a value; use %s.member", id.Value, id.Value)
+					d := l.reportIn(CodeImportAlias, file.Path, id, "%s is an imported package, not a value; use %s.member", id.Value, id.Value)
 					d.AddNote("import aliases are package-scoped names and cannot be redeclared or passed around")
 					return
 				}
@@ -1838,8 +1845,11 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 	}
 	for _, alias := range sortedAliases(pkg.Imports) {
 		binding := pkg.Imports[alias]
-		if !binding.Used && !(l.session && pkg.IsRoot) {
-			d := l.reportAt(CodeImportAlias, binding.File, binding.Statement, "import %q is unused", binding.Path)
+		// An import nothing uses is an error (section 3.3) in every package
+		// but the root of a session that asked to import before it uses
+		// (WithImportsBeforeUse): a REPL's, and no single file's.
+		if !binding.Used && !(l.comp.importsBeforeUse && l.comp.sessionFiles != nil && pkg.IsRoot) {
+			d := l.reportIn(CodeImportAlias, binding.File, binding.Statement, "import %q is unused", binding.Path)
 			d.AddHelp("remove the import or use one of its members")
 		}
 		l.collectObligations(pkg, binding)

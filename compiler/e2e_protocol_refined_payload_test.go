@@ -34,8 +34,7 @@ func TestE2EProtocolRefinedPayload(t *testing.T) {
 	// an admitted value, packed as its base word, and decoded only when
 	// the predicate admits the word (compiled with the testing host's
 	// externs, which only `oak test` links).
-	derived := refinedProtocolSource + `
-import(testing)
+	derived := "import(testing)\n" + refinedProtocolSource + `
 step_generate: (choices: [*]TestChoices, data: []u8): ReplStep = derive.test_generate
 step_encode: (v: ReplStep): TestCommand = derive.test_encode
 step_decode: (command: TestCommand): Option[ReplStep] = derive.test_decode
