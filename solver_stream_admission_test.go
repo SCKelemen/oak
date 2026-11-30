@@ -79,7 +79,7 @@ func TestOakCNFRecordFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, reason, err := prove.ProblemFor(model, "advance_step", "interleaved", asm.NodeBudget)
+	p, reason, err := prove.ProblemFor(model, "advance_mask_bound", "interleaved", asm.NodeBudget)
 	if err != nil || reason != "" {
 		t.Fatalf("lower theorem: %s, %v", reason, err)
 	}
@@ -88,6 +88,20 @@ func TestOakCNFRecordFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := append([]uint32{uint32(len(p.Words)), uint32(asm.NodeBudget), uint32(p.Terms)*6144 + 65536, OakSATBudget}, p.Words...)
+	// The failure paths below are reached only by a claim the clause engine
+	// has to refute: one the lowering folds to a constant asks for no record.
+	// With a record that can be written, this claim must be refuted by search.
+	t.Run("recorded", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, solver)
+		cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+filepath.Join(t.TempDir(), "record"))
+		cmd.Stdin = bytes.NewReader(encodeSolverTestWords(frame))
+		out, err := cmd.CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("s UNSATISFIABLE")) || bytes.Contains(out, []byte("s CONSTANT")) {
+			t.Fatalf("the claim no longer reaches the clause engine, so the record failures below test nothing: %v\n%s", err, out[max(0, len(out)-256):])
+		}
+	})
 	for name, path := range map[string]string{"directory": t.TempDir(), "overlong": strings.Repeat("x", 1100)} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
