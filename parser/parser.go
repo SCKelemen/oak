@@ -2483,6 +2483,21 @@ func (p *Parser) parseEffectNameList() ([]*ast.EffectName, bool) {
 			return nil, false
 		}
 		effect.Name = p.currentToken.Literal
+		if p.peekTokenIs(token.LBRACK) {
+			// A clause names a class and never an instance of one
+			// (docs/spec/60-effects-allocation.md section 2c): the
+			// class covers each of its instances, and the notation
+			// `Memory.MMIOWrite[u32]` is the specification's, not
+			// source syntax. The list is skipped so that the clause
+			// reports this once.
+			p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, fmt.Sprintf("an effect clause names a class and never an instance: write %s, which covers every instance of the class (docs/spec/60-effects-allocation.md section 2c)", effect.String()))
+			for !p.peekTokenIs(token.RBRACK) && !p.peekTokenIs(token.RBRACE) && !p.peekTokenIs(token.EOF) {
+				p.nextToken()
+			}
+			if p.peekTokenIs(token.RBRACK) {
+				p.nextToken()
+			}
+		}
 		names = append(names, effect)
 		if p.peekTokenIs(token.COMMA) {
 			p.nextToken()

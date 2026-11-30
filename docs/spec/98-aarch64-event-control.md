@@ -26,6 +26,14 @@ of this v1 surface.
 
 `sev` sends an architectural event. It does not by itself publish ordinary memory under Oak's language memory model.
 
+Each operation projects to:
+
+```text
+Machine.EventControl[operation, instruction]
+```
+
+where `operation` is `daifset`, `daifclr`, `wfi`, `wfe` or `sev` and `instruction` is the instruction it names (`semir.Arm64EventControlSpec`). An effect clause writes the class, `Machine.EventControl` (`60-effects-allocation.md` §2c).
+
 ## 3. Ordering boundary
 
 None of these operations is an Oak memory barrier.
