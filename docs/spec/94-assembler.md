@@ -4153,6 +4153,31 @@ its constant element count takes the span-parameter alias, and `len` over
 the callee's parameter resolves through the alias to the table's count, so
 `table_sum` is proven too (`compiler/e2e_native_tables_test.go`).
 
+**The whole table's bound through the alias (2026-11-30).** The machine
+side of such a call binds the callee's parameter with the length the ABI
+passes, the constant element count (`summarizeCallAt`). The Oak side
+resolved `len` through the alias, but took the bound of the callee's index
+from a table of the parameter's own spelling (`witnessBound`), and so
+spelled the bound of `set[i]` under `feed_prepared(c, bytes,
+view(&hits_literal_bytes), …)` as the free symbol
+`len(hits_literal_bytes)`. The machine's trap `starts[0] hs 6` then implied
+no source trap, and a literal set's generated `name_feed` and its caller
+were trusted ("loop 1 body trap-domain obligation is not proven"). Worse, a
+parameter spelled like another table took that table's count, and a
+correct call was reported as a mismatch. The index bound of a span
+parameter that aliases a root whole (no derived extent of its own) is now
+the root's declared count, read from the table's or the top-level array's
+declaration and never from the machine. The trap-domain obligation is
+unchanged and decides the same implication, between the constant the
+machine passes and the constant the source declares: a call that passes a
+shorter length traps where Oak does not and is refused
+(`asm/table_view_call_bounds_test.go`); a longer length traps only where
+Oak already traps, which the one-way trap-domain admission rule leaves
+without a result obligation. `hits_feed` and the `main` that feeds two chunks are
+proven under the verified profile, each resting on its callees taken at
+their Oak bodies and so on their own verdicts
+(`TestE2EVerifiedLiteralStream`).
+
 An owned frame array of records passed the same way (`span(&t)` over `t:
 [2]Table`, `view(&stages)` over an array of stages) binds each element's
 leaves from the frame at their offsets inside the element — the layout
