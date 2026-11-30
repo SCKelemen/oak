@@ -821,3 +821,43 @@ Holding the BDD improvement fixed, adding the signed cache changed whole-request
 CPU by +0.78% on completeness and −0.68% on soundness. This measurement includes
 the BDD work that precedes the SAT solver. [Build identities, three-way comparisons
 and paired timings](combined-subtype-arm64-2026-11-30.json).
+
+## BDD apply child results on ARM64
+
+The binary BDD apply worker now carries a completed child's edge in its existing
+result register. The parent saves the low result when starting the high child
+and passes the returning high edge directly to node construction. The scheduler
+already saves the register across a pause.
+
+| Source-to-verdict confirmation | Pairs | Median paired CPU change | Median paired instruction change |
+| --- | ---: | ---: | ---: |
+| Subtype completeness, direct Oak ARM64 apply | 12 | −6.82% | −5.21% |
+| Subtype soundness, direct Oak ARM64 apply | 12 | −9.45% | −5.94% |
+| Subtype completeness, hosted apply in the 11-worker solver | 20 | −0.69% | −1.94% |
+| Subtype soundness, hosted apply in the 11-worker solver | 20 | −2.54% | −2.35% |
+
+Both direct ARM64 workloads used less CPU in all 12 confirmation pairs. Wall
+time on the shared M5 Max rose 3.00% for completeness and fell 18.04% for
+soundness. With hosted apply, the corresponding wall changes were +9.94% and
+−2.87%. Three shorter layout and extent controls changed CPU use by +0.89%,
+−1.65% and +2.44%. Each run matched its Go-corroborated verdict, BDD node
+count and LRAT step count. The direct worker retained its existing trusted
+native verdict for the cancellation FFI. [Builds, oracles and raw pairs](bdd-apply-return-arm64-2026-11-30.json).
+
+The Lean proof compares the two child-return protocols at every finite
+transition boundary, allowing arbitrary effectful lookup and node publication.
+It preserves the return value, callback state and live stack depth. The compiled
+differential checks the production workers on all 768 binary operations over
+two-variable Boolean functions under 13 schedules, including varying fuel and
+cancellation. At each boundary it compares the result, poll count, live frame
+fields, scheduler words, node tables and cache. [Continuation theorem](../../spec/lean/Oak/BddApplyReturn.lean).
+
+To repeat the comparison, save the baseline worker and run the differential with
+the current Oak compiler. On ARM64, add `--native` to select the candidate apply
+worker for direct code generation.
+
+```sh
+git show ac4e0508:prove/solver/bdd.oak > /tmp/oak-bdd-apply-before.oak
+python3 benchmarks/solver/bdd_apply_return_check.py /tmp/oak-bdd-apply-before.oak \
+  prove/solver/bdd.oak --oak /path/to/oak
+```

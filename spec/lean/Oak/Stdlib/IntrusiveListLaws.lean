@@ -25,11 +25,11 @@ three touched are unchanged). Safe mode is characterized completely: each
 `list_try_*` returns the stated error and the array unchanged, or `Ok`
 and the normal-mode result.
 
-Not proved here: `list_reverse`, `list_merge`, `list_sort`,
-`list_validate`, `list_is_sorted` (loops other than `links_init`), and
-`list_splice_range`. Their evidence is the differential test
+Not proved here: the loops other than `links_init`, and
+`list_splice_range` (`IntrusiveListRange.lean`). `IntrusiveListLoops.lean`
+states which of the loops are proved; for the rest the evidence is the differential test
 `TestE2EStdlibIntrusiveListTrace` and the decided cases at the end of this
-file. `list_size` is proved in `IntrusiveListLoops.lean`.
+file.
 -/
 
 namespace Oak.Stdlib.Intrusive

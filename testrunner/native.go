@@ -294,6 +294,9 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	}
 	var source strings.Builder
 	inputLimit := packageInputLimit(pkg, cfg.MaxBytes)
+	if cfg.replayHarnessMaxBytes != 0 {
+		inputLimit = cfg.replayHarnessMaxBytes
+	}
 	fmt.Fprintf(&source, "#define OAK_COMMAND_LIMIT %d\n#define OAK_MAX_BYTES %d\n#define OAK_OUTPUT_LIMIT %d\n", min(commandLimit, cfg.MaxBytes/commandWidth), inputLimit, outputLimit)
 	source.WriteString(nativePreamble)
 	source.WriteString("\n#define main oak_test_application_entry\n")
