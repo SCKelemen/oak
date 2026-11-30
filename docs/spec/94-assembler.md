@@ -31,7 +31,8 @@ is pending); the design sections remain normative for the rest.
 An asm function is declared and defined with Oak's ordinary declaration
 form — the interface is a function type, the definition is an instruction
 block. The Oak side declares the interface (definition-less, legal exactly
-when an asm unit or an Oak fallback provides the body):
+when an asm unit or an Oak fallback provides the body; a declaration with
+neither is `OAK-C0401`, reported at the declaration):
 
 ```oak
 add_asm: (left, right: u32) -> u32
@@ -179,7 +180,9 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   definition-less Oak declaration of identical signature (structural
   comparison; mismatch, missing declaration, missing unit, and duplicate
   definitions are `asm`-phase errors). Body-less declarations are legal
-  syntax only for this purpose.
+  syntax only for this purpose. A missing unit is `OAK-C0401`; the other
+  reports of the stitcher have no code of their own yet and carry the
+  fallback `OAK-C0000` (`15-diagnostics.md` §2.1).
 - **Directives.** `bind <reg> = <param>` (written, never inferred; must be
   the AAPCS64 contract register at the parameter's width class — `w0` for
   `u32`, `x0` for `u64`, `v0` for `simd.*`), `clobber <regs>`, `frame N`
