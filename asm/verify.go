@@ -1973,6 +1973,11 @@ type symbolicState struct {
 	// which survives the scaling and the add that rewrite the register
 	// (`slli rI, rI, s; add rI, rB, rI`, asm/rv64_frame_index.go).
 	termBounds map[*term]uint64
+	// trapped is the condition under which a trap guard passed so far on
+	// this path was taken (nil: none passed), and sysEvents the system
+	// effects the path has performed, oldest first (asm/system_effects.go).
+	trapped   *term
+	sysEvents []*sysEvent
 }
 
 type frameSlot struct {
@@ -2817,6 +2822,14 @@ type pathExecutor struct {
 	// freshCount numbers the unspecified lane values of the RV64 vector
 	// model (asm/rv64_verify_vector.go freshLane).
 	freshCount int
+	// System effects (asm/system_effects.go): sysSeen once any path ran a
+	// system instruction as an event, controlSeen once any path forked,
+	// summarized a loop or made a call (the two never meet in one body:
+	// the later of them is refused), sysEnds the paths that reached their
+	// end, and sysTrace the events of the last of them.
+	sysSeen, controlSeen bool
+	sysEnds              int
+	sysTrace             []*sysEvent
 }
 
 // compositeArg is a record or union parameter: its scalar leaves and size
@@ -3033,7 +3046,7 @@ func (s *symbolicState) clone() *symbolicState {
 			termBounds[t] = bound
 		}
 	}
-	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path}
+	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path, trapped: s.trapped, sysEvents: s.sysEvents[:len(s.sysEvents):len(s.sysEvents)]}
 }
 
 // pathNode is one fork on a path: the condition (1 bit) the path took
@@ -3883,6 +3896,19 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 		if x.steps > stepBudget || (x.concrete && x.steps > witnessStepBudget) {
 			return nil, nil, "more instructions than the verifier's unrolling budget (a loop whose trip count depends on the inputs)", false
 		}
+		if systemEffectMnemonics[instr.Mnemonic] && x.arch != ArchRV64 {
+			// A system instruction: one uninterpreted event of the path,
+			// in order (asm/system_effects.go). An exception return ends
+			// the path as a return does, with no result.
+			ended, reason, ok := x.systemEffect(instr, state)
+			if !ok {
+				return nil, nil, atInstruction(reason, instr), false
+			}
+			if ended {
+				return x.end(unitResult, state)
+			}
+			continue
+		}
 		switch instr.Mnemonic {
 		case "ret":
 			if x.checkTailFrame && !tailFrameRestored(state) {
@@ -3941,6 +3967,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			return nil, nil, "", true
 		case "bl":
 			x.callAt = pc
+			if reason, ok := x.noteControl(); !ok {
+				return nil, nil, reason, false
+			}
 			if reason, ok := x.summarizeCall(instr, state); !ok {
 				return nil, nil, atInstruction(reason, instr), false
 			}
@@ -3966,6 +3995,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			target, ok := x.labels[name]
 			if !ok {
 				if x.tailJumps != nil {
+					if reason, ok := x.noteControl(); !ok {
+						return nil, nil, reason, false
+					}
 					x.tailJumps = append(x.tailJumps, tailJump{target: name, state: state})
 					return nil, nil, "", true
 				}
@@ -4016,6 +4048,13 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 				// leave the domain); this path continues past it under the
 				// bound the guard establishes, no fork recorded.
 				x.ends = append(x.ends, pathEnd{result: trapPath, cond: conjoin(state.pathCondition(), truncate(cond, 1)), path: state.path})
+				// The path goes on where the guard was not taken: a system
+				// effect past it runs only there (asm/system_effects.go).
+				if state.trapped == nil {
+					state.trapped = truncate(cond, 1)
+				} else {
+					state.trapped = binaryTerm("or", truncate(state.trapped, 1), truncate(cond, 1))
+				}
 				state.noteTrapGuard(instr)
 				// The trapping side is an end, counted against the guards'
 				// own budget (guardBudget), not the paths': the path goes
@@ -4033,6 +4072,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			// path condition — and continues once; without a join, or a
 			// backward branch (an unrecognized loop unfolding until the
 			// budgets stop it), each side runs to its end.
+			if reason, ok := x.noteControl(); !ok {
+				return nil, nil, reason, false
+			}
 			fork := &forkMark{pc: pc, cond: cond}
 			parent := state.path
 			takenState := state.clone()
@@ -4191,6 +4233,7 @@ type pathEnd struct {
 
 // end records a path that returned result from state.
 func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffects, string, bool) {
+	x.noteSystemTrace(state)
 	x.ends = append(x.ends, pathEnd{result: result, effects: state.effects(), path: state.path})
 	return nil, nil, "", true
 }
@@ -4198,6 +4241,7 @@ func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffe
 // endWords records a path that returned the words of a record result
 // through memory: the first is the path's result, the rest ride along.
 func (x *pathExecutor) endWords(words []*term, state *symbolicState) (*term, *pathEffects, string, bool) {
+	x.noteSystemTrace(state)
 	x.ends = append(x.ends, pathEnd{result: words[0], more: words[1:], effects: state.effects(), path: state.path})
 	return nil, nil, "", true
 }
@@ -4535,6 +4579,16 @@ func (x *pathExecutor) mergeTwo(cond *term, a, b *symbolicState) (*symbolicState
 	}
 	out.globals = x.mergeCells(cond, a.globals, b.globals)
 	out.writes = mergeWrites(cond, a.writes, b.writes)
+	// No system effect follows a fork (pathExecutor.noteControl), so the
+	// merged path's trap condition is kept only for completeness.
+	switch {
+	case a.trapped != nil && b.trapped != nil:
+		out.trapped = binaryTerm("or", truncate(a.trapped, 1), truncate(b.trapped, 1))
+	case a.trapped != nil:
+		out.trapped = a.trapped
+	default:
+		out.trapped = b.trapped
+	}
 	switch {
 	case a.unknownFrom != nil && b.unknownFrom != nil:
 		from := *a.unknownFrom
@@ -5810,6 +5864,21 @@ type oakLowering struct {
 	// (asm.Function.Constants): an identifier naming one is that value.
 	constants map[string]Constant
 	types     map[string]*oakType
+	// System effects (asm/system_effects.go). systemEffects admits the
+	// instruction functions with an effect among the top-level statements
+	// of the body (prepareLowering sets it for the verified function's own
+	// lowering; a callee's summary never has it); unitDepth counts the unit
+	// bodies being lowered (1: the function's own); sysEvents are the
+	// events so far, in evaluation order; sysEnded follows an exception
+	// return.
+	systemEffects bool
+	unitDepth     int
+	sysEvents     []*sysEvent
+	sysEnded      bool
+	// sysSkipped: an atomic fence was lowered where no event is recorded
+	// (reached through a call, in a conditional or a loop, in a value):
+	// the event list is then not the body's whole.
+	sysSkipped bool
 }
 
 // oakLocal is a typed local of a statement body: its current symbolic
@@ -11414,6 +11483,14 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 	var verdict Verdict
 	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
 	verdict.Rules = rules
+	if verdict.Kind == VerdictProven && len(verdict.SystemEffects) == 0 && hasSystemEffects(fn, oakBody) {
+		// A body with system instructions is proven only through the
+		// event model (verifySystemEffects, which names the events): a
+		// verdict that reached proof by another way decided nothing about
+		// them, and "unknown" is not proof.
+		verdict = Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
+			Message: fmt.Sprintf("asm unit %s: not verified (system instructions on a path the system-effect model does not decide) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
+	}
 	if verdict.Kind == VerdictProven {
 		verdict.Message += rulesNote(verdict.Rules)
 	}
@@ -11597,6 +11674,9 @@ func verifyChunkSingle(fn *Function, sig *ast.FunctionStatement, oakBody ast.Exp
 				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}
 			}
 		}
+		// The system effects are decided last, over a body whose values,
+		// memory and trap domain are proven (asm/system_effects.go).
+		result = verifySystemEffects(fn, sig, oakBody, exec, result)
 	}()
 	if verdict.Kind == VerdictWitnessed && strings.Contains(verdict.Message, "(the span ") {
 		// The span memories were not proven equal with every path run to
@@ -11848,6 +11928,7 @@ func prepareLowering(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 	lowering.declareTables(fn.Tables)
 	lowering.declareGlobalArrays(fn.Globals)
 	lowering.concrete = concrete
+	lowering.systemEffects = true
 	lowering.returnSlot = fn.ResultSlot
 	for _, obj := range fn.FrameObjects {
 		if local := frameSpanLocal(obj.Name); local != "" && obj.Elem > 0 && obj.Size/obj.Elem >= spanArrayFieldElements {
@@ -12177,11 +12258,24 @@ func (lo *oakLowering) lowerUnitBody(body ast.Expression) (string, bool) {
 	if lo.locals == nil {
 		lo.locals = map[string]*oakLocal{}
 	}
-	for _, stmt := range block.Block.Statements {
+	lo.unitDepth++
+	defer func() { lo.unitDepth-- }()
+	for index, stmt := range block.Block.Statements {
+		if lo.sysEnded {
+			return "a statement after an exception return", false
+		}
 		switch s := stmt.(type) {
 		case *ast.ExpressionStatement:
 			if match, isMatch := s.Expression.(*ast.MatchExpression); isMatch {
 				if reason, ok := lo.lowerConditionalStatement(match); !ok {
+					return reason, false
+				}
+				continue
+			}
+			if handled, reason, ok := lo.lowerSystemEffect(s.Expression, index == len(block.Block.Statements)-1); handled {
+				// An instruction function with an effect: one event of the
+				// body, in order (asm/system_effects.go).
+				if !ok {
 					return reason, false
 				}
 				continue
