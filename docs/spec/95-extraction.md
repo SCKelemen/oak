@@ -94,7 +94,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `views[id].shape[d] = v`, nested field/element stores | rebuild the target path from its leaf to the named owner: update `shape` with `setIfInBounds`, replace the record's field, then store the record back into `views`. Other fields and elements are preserved; loops, branches, span windows and package state thread the owner as for a direct store |
 | `is_valid_utf8(v)` | `Oak.Utf8Exec.valid v` — the same Table 3-7 decision procedure over the carrier (section 3), imported only when used |
 | `^x` | `~~~x`, the complement over the operand's width |
-| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` — the window as the array it views (section 3 on the clamp); bound to a writable span it is a window written back like a slice (the row above), and passed directly as a writable argument it is refused (section 3a) |
+| `subslice(v, start, n)` | `v.extract start.toNat (start.toNat + n.toNat)` gives the window as an array, with the clamp described in section 3. Binding a writable window gives it the slice writeback from the row above. A call statement `clear(subslice(dst, start, n))` also writes back to its named writable span under the single-argument rule in section 3a |
 | `f32`, `f64` | `Float32`, `Float` — the host's binary32 and binary64 (section 3) |
 | `1.5`, `0x1p-126` (a float literal) | `Float.ofBits (0x3FF8000000000000 : UInt64)`: the checker's own rounding of the text to its width (`typechecker.FloatLiteralValue`, correct from the exact value), spelled by bit pattern so Lean parses no decimal |
 | `a + b`, `a * b`, `a / b`, `-x`, `a < b`, `a == b` on floats | the same operators on `Float`/`Float32`: one IEEE rounding each, `-x` the sign flip (`0 - x` would lose the sign of zero), comparisons and equality as IEEE (`NaN == NaN` is false) |
@@ -177,6 +177,7 @@ Modeled (the write reaches the owner):
 | `s: [*]T = span(&owner)`, `owner` a local array or package state | the whole owner, written back by assignment |
 | `s: [*]T = other`, `other` a span variable | the whole of `other`, written back by assignment |
 | the same four with the type inferred (`s := subslice(owner, a, n)`) | as annotated; the checked type decides that the binding is a span |
+| a package function call `clear(subslice(dst, a, n))` as a statement in a block, with a single span parameter | `dst` must name a writable span in scope. Both bounds must extract as pure terms, and the callee must be independent of mutable package state. The emitter binds the start once, takes the window of length `n`, and splices the callee's returned array into `dst` at that start. An enclosing loop or arm carries the updated owner. Named ancestor windows receive the write in the same order as for a named local |
 | a window of a window, to any depth, in any mix of the forms above | each write-back is followed by its owner's, innermost first |
 | sibling windows of one span, live together | each is spliced into its own range; the borrow checker has proved the ranges disjoint (`50-borrowing.md` section 7) |
 | a window declared or written inside a loop, a conditional arm, or a match arm | the window's owner joins the write set of the loop helper or arm |
@@ -196,7 +197,7 @@ Refused, with the function and the binding named:
 | a span chosen by a conditional or match | the owner depends on the path taken |
 | a span bound from a record field or any other expression (`subslice(h.data, a, n)`, `r.data`) | the owner is not a variable |
 | a **local** record holding a span (`t: MutTensor2 = tensor_mut_of(span(&buf), ...)`) | its stores would stay in the record; a function that takes such a record as a parameter is modeled, and so is the function that builds and returns one |
-| a window, slice, or field passed directly as a writable argument (`fill(subslice(dst, a, n), v)`, `fill(dst[a:b], v)`, `fill(h.data, v)`) | the argument names no owner to rebind; bind the window to a local first |
+| a directly passed writable window outside the standalone single-span rule (including `fill(subslice(dst, a, n), v)`, calls inside expressions, or calls whose bounds need a do binding), a bracket slice such as `fill(dst[a:b], v)`, or a field such as `fill(h.data, v)` | use a named writable window with a tracked owner where section 3a admits its declaration |
 | a match pattern that binds a span payload | the payload's owner is not tracked |
 | assignment to a span variable | a borrow keeps the owner it was declared with |
 | one owner passed as two writable arguments | the two results would compete for one owner |
