@@ -8,7 +8,9 @@ import("crypto/subtle")
 // u32-length views bound the total SHA input well below its 2^61-byte limit.
 // Writes exactly 32 bytes; short output fails without writing. Inputs and
 // output must have disjoint storage (enforced by ordinary Oak borrowing).
-// Stack copies of keys and intermediate states are not securely erased yet.
+// Local key blocks, pads, digests, and hash-state locals are erased with
+// volatile_zero before return; full ABI/register copy erasure remains future
+// compiler/runtime work (see CRYPTO.md).
 pub sum256_parts: (key: []u8, a: []u8, b: []u8, c: []u8, out: [*]u8): Bool {
   len(out) < u32(32) ? { false } | {
     block: [64]u8
@@ -18,7 +20,7 @@ pub sum256_parts: (key: []u8, a: []u8, b: []u8, c: []u8, out: [*]u8): Bool {
       i = i + u32(1)
     }
     len(key) > u32(64) ? {
-      hash.sha256(key, span(&block))
+      _ = hash.sha256(key, span(&block))
     } | {
       i = u32(0)
       while i < len(key) {
@@ -34,21 +36,25 @@ pub sum256_parts: (key: []u8, a: []u8, b: []u8, c: []u8, out: [*]u8): Bool {
       outer_pad[i] = block[i] ^ u8(92)
       i = i + u32(1)
     }
-    inner: hash.Sha256State = hash.sha256_init()
-    inner = hash.sha256_update(inner, view(&inner_pad))
-    inner = hash.sha256_update(inner, a)
-    inner = hash.sha256_update(inner, b)
-    inner = hash.sha256_update(inner, c)
+    inner: [1]hash.Sha256State
+    inner[0] = hash.sha256_init()
+    inner[0] = hash.sha256_update(inner[0], view(&inner_pad))
+    inner[0] = hash.sha256_update(inner[0], a)
+    inner[0] = hash.sha256_update(inner[0], b)
+    inner[0] = hash.sha256_update(inner[0], c)
     digest: [32]u8
-    hash.sha256_final(inner, span(&digest))
-    outer: hash.Sha256State = hash.sha256_init()
-    outer = hash.sha256_update(outer, view(&outer_pad))
-    outer = hash.sha256_update(outer, view(&digest))
-    ok: Bool = hash.sha256_final(outer, out)
+    _ = hash.sha256_final(inner[0], span(&digest))
+    outer: [1]hash.Sha256State
+    outer[0] = hash.sha256_init()
+    outer[0] = hash.sha256_update(outer[0], view(&outer_pad))
+    outer[0] = hash.sha256_update(outer[0], view(&digest))
+    ok: Bool = hash.sha256_final(outer[0], out)
     volatile_zero(span(&block))
     volatile_zero(span(&inner_pad))
     volatile_zero(span(&outer_pad))
     volatile_zero(span(&digest))
+    volatile_zero(span(&inner))
+    volatile_zero(span(&outer))
     ok
   }
 }
@@ -63,7 +69,7 @@ pub sum256: (key: []u8, message: []u8, out: [*]u8): Bool {
 pub verify256: (key: []u8, message: []u8, tag: []u8): Bool {
   len(tag) != u32(32) ? { false } | {
     expected: [32]u8
-    sum256(key, message, span(&expected))
+    _ = sum256(key, message, span(&expected))
     same: Bool = subtle.equal(view(&expected), tag)
     volatile_zero(span(&expected))
     same

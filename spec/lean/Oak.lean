@@ -194,6 +194,15 @@ import Oak.Stdlib.CrdtSyncSendRefinement
 import Oak.Stdlib.CrdtSyncApplyRefinement
 import Oak.Stdlib.CrdtSyncDeltasRefinement
 import Oak.Stdlib.CrdtSyncCanonRefinement
+import Oak.Stdlib.CrdtCodecEncodeRefinement
+import Oak.Stdlib.CrdtCodecDecodeRefinement
+import Oak.Stdlib.CrdtCodecWordsRefinement
+import Oak.Stdlib.CrdtCodecSetRefinement
+import Oak.Stdlib.CrdtCodecLwwSetRefinement
+import Oak.Stdlib.CrdtCodecShapeRefinement
+import Oak.Stdlib.CrdtSyncStateRefinement
+import Oak.Stdlib.CrdtSyncJoinRefinement
+import Oak.Stdlib.CrdtSyncReceiveStateRefinement
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
@@ -273,6 +282,7 @@ import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
 import Oak.Stdlib.UuidSharedExtracted
+import Oak.Stdlib.UuidSimdExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
 
 import Oak.Stdlib.TestingPropertyExtracted
@@ -315,6 +325,9 @@ import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.SortSearchLaws
 import Oak.Stdlib.SortDedupLaws
+import Oak.Stdlib.SortStableLaws
+import Oak.Stdlib.SortStableInsertion
+import Oak.Stdlib.SortStablePair
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
@@ -336,6 +349,12 @@ import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
 import Oak.Stdlib.UuidSharedLaws
+import Oak.Stdlib.UuidBytesLaws
+import Oak.Stdlib.UuidTextLaws
+import Oak.Stdlib.UuidFormsLaws
+import Oak.Stdlib.UuidSharedSequential
+import Oak.Stdlib.UuidSimdLaws
+import Oak.Stdlib.SyncWordLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientInvariant
@@ -378,6 +397,21 @@ import Oak.Stdlib.IntrusiveTreeBuild
 import Oak.Stdlib.IntrusiveTreeBulk
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
+import Oak.Stdlib.IntrusiveHeap
+import Oak.Stdlib.IntrusiveHeapValidate
+import Oak.Stdlib.IntrusiveHeapBuild
+import Oak.Stdlib.IntrusiveHeapSafe
+import Oak.Stdlib.IntrusiveHashSet
+import Oak.Stdlib.IntrusiveHashWalk
+import Oak.Stdlib.IntrusiveHashRehash
+import Oak.Stdlib.IntrusiveForward
+import Oak.Stdlib.IntrusiveForwardWalk
+import Oak.Stdlib.IntrusiveCounted
+import Oak.Stdlib.IntrusiveWheelPlace
+import Oak.Stdlib.IntrusiveWheelSlots
+import Oak.Stdlib.IntrusiveWheelModel
+import Oak.Stdlib.IntrusiveWheel
+import Oak.Stdlib.IntrusiveWheelTick
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate
@@ -407,6 +441,7 @@ import Oak.BddApplyReturn
 import Oak.BDDUnique
 import Oak.BDDUniqueInit
 import Oak.BDDUniqueARM64Key
+import Oak.BDDUniqueARM64Probe
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
@@ -547,6 +582,7 @@ import Oak.SolverAllocation
 import Oak.ProblemVariableWindows
 import Oak.SolverDomain
 import Oak.WitnessEvidence
+import Oak.WitnessGraph
 
 import Oak.NativeTarget
 import Oak.RecordUnificationBoundary

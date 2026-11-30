@@ -1505,8 +1505,13 @@ func syntaxFields(typ reflect.Type) []int {
 
 // Scalars, including all the fields of a source token, need no recursive
 // work during a walk or after a shallow copy. Unexported fields and arrays
-// have always been opaque to both operations.
+// have always been opaque to both operations. A token's record of what
+// generated it (token.Generated) is shared and never changed: no walk
+// descends into it, and a copy of the token shares it.
 func syntaxHasReferences(typ reflect.Type) bool {
+	if typ == tokenType {
+		return false
+	}
 	switch typ.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		return true

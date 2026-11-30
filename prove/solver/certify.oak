@@ -222,20 +222,26 @@ certify_over: (whole: []u32, n0: u32, node_budget: u32, out: [*]u32): () {
                       kept: u32 = 0
                       node: u32 = 1
                       nodes: u32 = region_view[clause_layout.state_at + STATE_COUNT]
-                      while node < nodes && kept + u32(4) < len(out) {
+                      complete: Bool = true
+                      while node < nodes && complete {
                         key: u32 = region_view[clause_layout.var_at + node]
                         (key & CNF_VAR_KEY) != u32(0) && (key & CNF_ITE_KEY) == u32(0) && sat_view[sl.assign_at + node - u32(1)] == u32(2) ? {
                           lb: u32 = leaf_bit_of(p, key ^ CNF_VAR_KEY)
-                          lb == NONE ? { } | {
-                            out[u32(4) + kept] = lb
-                            kept = kept + u32(1)
+                          lb != NONE ? {
+                            complete = u32(4) + kept < len(out)
+                            complete ? {
+                              out[u32(4) + kept] = lb
+                              kept = kept + u32(1)
+                            }
                           }
                         } | { }
                         node = node + u32(1)
                       }
-                      marked: u32 = mentioned_marks(p, out, u32(4) + kept)
-                      out[u32(3)] = marked - u32(4)
-                      out[u32(0)] = CERT_MODEL
+                      complete ? {
+                        marked: u32 = mentioned_marks(p, out, u32(4) + kept)
+                        out[u32(3)] = marked - u32(4)
+                        out[u32(0)] = CERT_MODEL
+                      } | { out[u32(0)] = CERT_MODEL_UNCONFIRMED }
                     } | { out[u32(0)] = CERT_MODEL_UNCONFIRMED }
                   } | { }
                 }

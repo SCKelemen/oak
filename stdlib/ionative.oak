@@ -10,16 +10,26 @@
 // trivially) and blocks in the system calls it makes.
 //
 // The binding is the trust boundary (92-ffi.md §2.3). Audit list of this
-// package's bindings: oak_io_host_open, oak_io_host_create,
-// oak_io_host_close, oak_io_host_pread, oak_io_host_pwrite,
-// oak_io_host_fsync, oak_io_host_fsyncdir, oak_io_host_truncate,
-// oak_io_host_readdir, oak_io_host_rename, oak_io_host_stat,
-// oak_io_host_unlink, oak_io_host_last_errno. Link the shim (or your
-// oak_io_host_open_direct (path bytes, length) -> fd | -error     open(2) with O_DIRECT, or F_NOCACHE
-// oak_io_host_aligned (region, length, alignment) -> 0 | 1         reads no byte
-// oak_io_host_mkdir (path bytes, length) -> 0 | -error             mkdir(2), mode 0755
-// own) into any program that imports this package; a Sim test package
-// rejects it, since its externs are undeclared there.
+// package's bindings:
+//   oak_io_host_open (path, len) -> fd | -error
+//   oak_io_host_open_read (path, len) -> fd | -error
+//   oak_io_host_open_direct (path, len) -> fd | -error     open(2) with O_DIRECT, or F_NOCACHE
+//   oak_io_host_create (path, len) -> fd | -error
+//   oak_io_host_close (fd) -> 0 | -error
+//   oak_io_host_pread (fd, buf, len, offset) -> bytes | -error
+//   oak_io_host_pwrite (fd, buf, len, offset) -> bytes | -error
+//   oak_io_host_fsync (fd, data_only) -> 0 | -error
+//   oak_io_host_fsyncdir (path, len) -> 0 | -error
+//   oak_io_host_truncate (fd, size) -> 0 | -error
+//   oak_io_host_readdir (buf, len, dir_len) -> bytes | -error
+//   oak_io_host_rename (buf, len, from_len) -> 0 | -error
+//   oak_io_host_stat (fd) -> size | -error
+//   oak_io_host_unlink (path, len) -> 0 | -error
+//   oak_io_host_mkdir (path, len) -> 0 | -error            mkdir(2), mode 0755
+//   oak_io_host_aligned (region, len, align) -> 0 | 1      reads no byte
+//   oak_io_host_last_errno () -> errno
+// Link the shim (or your own) into any program that imports this package;
+// a Sim test package rejects it, since its externs are undeclared there.
 package ionative
 
 pub IoFile: type = struct { slot: u32 }
@@ -164,12 +174,11 @@ ionative_completion: (tag: u64, raw: i64): IoCompletion {
   raw < i64(0) ? { IoCompletion { tag: tag, result: u32(0), error: u32_trunc_u64(u64_bits_i64(i64(0) - raw)) } } | { IoCompletion { tag: tag, result: u32_trunc_u64(u64_bits_i64(raw)), error: u32(0) } }
 }
 
-// A path window is well formed when it lies in the region, is one to 32
-// bytes long, ends in NUL, and holds no other NUL — the same rule as the
-// simulated realization (docs/spec/120-io.md section 2, "Paths"), so a
-// program tested there names files the same way here; checked again in
-// the shim before the bytes reach the operating system.
-ionative_path_bytes: (): u32 = u32(64)
+// A path window is well formed when it lies in the region, is one to 4096
+// bytes long (4095 bytes plus NUL, matching POSIX PATH_MAX), ends in NUL,
+// and holds no other NUL (docs/spec/120-io.md section 2, "Paths"); checked
+// again in the shim before the bytes reach the operating system.
+ionative_path_bytes: (): u32 = u32(4096)
 ionative_path_ok: (ring: [*]IoRing, region: [*]u8, base: u32, n: u32): Bool {
   base <= ring[0].region_len && n <= ring[0].region_len - base && n > u32(0) && n <= ionative_path_bytes() && region[base + n - u32(1)] == u8(0) ? {
     clean: Bool = true
@@ -245,9 +254,10 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
   } | {
   op == io_op_stat() ? {
     raw: i64 = i64(ionative_host_stat(c.Int64(ionative_fds[slot])))
-    // The size is also written into the window, little-endian, when it
-    // holds eight bytes.
-    raw >= i64(0) && in_region && n >= u32(8) ? {
+    has_window: Bool = in_region && n >= u32(8)
+    // The exact 64-bit size is written into the window, little-endian, when
+    // it lies in the region and holds at least eight bytes.
+    raw >= i64(0) && has_window ? {
       size: u64 = u64_bits_i64(raw)
       i: u32 = u32(0)
       while i < u32(8) {
@@ -255,9 +265,12 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
         i = i + u32(1)
       }
     }
-    // The result is a u32: a size above it is TooLarge, never truncated
-    // (the window carries the full u64).
-    raw > i64(4294967295) ? { IoCompletion { tag: tag, result: u32(0), error: io_err_too_large() } } | { ionative_completion(tag, raw) }
+    // Sizes <= u32::MAX fit in `result`. For sizes >= 4 GiB, succeed with
+    // saturated `result` (0xffffffff) when an 8-byte window received the full
+    // u64 size, and report TooLarge only when no 8-byte window was supplied.
+    raw > i64(4294967295) ? {
+      has_window ? { IoCompletion { tag: tag, result: u32(4294967295), error: u32(0) } } | { IoCompletion { tag: tag, result: u32(0), error: io_err_too_large() } }
+    } | { ionative_completion(tag, raw) }
   } | {
   request.offset > u64(9223372036854775807) ? { IoCompletion { tag: tag, result: u32(0), error: io_err_too_large() } } | {
   op == io_op_truncate() ? {

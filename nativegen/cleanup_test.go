@@ -162,6 +162,57 @@ func TestCleanupZeroIndexStore(t *testing.T) {
 	}
 }
 
+// The direct form of rule 5: the value is stored from its own register (or
+// the zero register), so only the materialized zero index goes.
+func TestCleanupDirectZeroIndexStore(t *testing.T) {
+	out, n := cleanupText(t, "  mov w9, wzr\n  str x2, [x0, w9, uxtw #3]\n  ret")
+	if n != 1 || !strings.Contains(out, "str x2, [x0]") || strings.Contains(out, "mov w9") {
+		t.Fatalf("a direct zero-index store must drop the index (%d removed):\n%s", n, out)
+	}
+	out, n = cleanupText(t, "  mov w9, wzr\n  str xzr, [x0, w9, uxtw #3]\n  ret")
+	if n != 1 || !strings.Contains(out, "str xzr, [x0]") {
+		t.Fatalf("a zero stored at index zero must be the zero register at the base (%d removed):\n%s", n, out)
+	}
+	out, n = cleanupText(t, "  mov w9, wzr\n  str w2, [x0, w9, uxtw #2]\n  ret")
+	if n != 1 || !strings.Contains(out, "str w2, [x0]") {
+		t.Fatalf("a 32-bit direct zero-index store must use the matching scale (%d removed):\n%s", n, out)
+	}
+	// The stale indexed fact goes with the index operand.
+	index := asm.Register{Class: asm.ClassW, Num: 9}
+	indexMove := asm.Instruction{Mnemonic: "mov", Operands: []asm.Operand{index, asm.Register{Class: asm.ClassW, Num: 31}}}
+	store := asm.Instruction{Mnemonic: "str", Operands: []asm.Operand{
+		asm.Register{Class: asm.ClassX, Num: 2}, asm.Memory{
+			Base: asm.Register{Class: asm.ClassX, Num: 0}, Index: &index,
+			Mode: asm.MemOffset, Extend: "uxtw", Shift: 3,
+		},
+	}, CheckedFacts: []asm.CheckedFactRef{{ID: "stale", Operand: 1}}}
+	if folded, _, ok := foldDirectZeroIndexStore(indexMove, store); !ok || folded.CheckedFacts != nil {
+		t.Fatalf("the direct store must fold and drop stale indexed facts: %#v", folded.CheckedFacts)
+	}
+	for name, body := range map[string]string{
+		"wrong scale":         "  mov w9, wzr\n  str x2, [x0, w9, uxtw #2]",
+		"wrong scale, w":      "  mov w9, wzr\n  str w2, [x0, w9, uxtw #3]",
+		"wrong extend":        "  mov x9, xzr\n  str x2, [x0, x9, lsl #3]",
+		"nonzero index":       "  movz w9, #1\n  str x2, [x0, w9, uxtw #3]",
+		"index from a reg":    "  mov w9, w3\n  str x2, [x0, w9, uxtw #3]",
+		"live index":          "  mov w9, wzr\n  str x2, [x0, w9, uxtw #3]\n  add w0, w9, #1",
+		"index is base":       "  mov w0, wzr\n  str x2, [x0, w0, uxtw #3]",
+		"index is value":      "  mov w9, wzr\n  str x9, [x0, w9, uxtw #3]",
+		"another index":       "  mov w9, wzr\n  str x2, [x0, w10, uxtw #3]",
+		"nonzero offset":      "  mov w9, wzr\n  str x2, [x0, #8]",
+		"a load, not store":   "  mov w9, wzr\n  ldr x2, [x0, w9, uxtw #3]",
+		"byte store":          "  mov w9, wzr\n  strb w2, [x0, w9, uxtw]",
+		"instruction between": "  mov w9, wzr\n  add x2, x2, #1\n  str x2, [x0, w9, uxtw #3]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, _ := cleanupText(t, body+"\n  ret")
+			if strings.Contains(out, ", [x0]") {
+				t.Fatalf("near miss unexpectedly became the direct base store:\n%s", out)
+			}
+		})
+	}
+}
+
 // Rule 6: a Bool materialized only to be branched on becomes the branch
 // on the flags; one read again, or one tested after another instruction,
 // stays.

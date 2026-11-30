@@ -64,6 +64,7 @@ pub DEDUP: u64 = 29
 pub BOUNDED: u64 = 30
 pub LATTICE: u64 = 31
 pub DISTRIBUTIVE_LATTICE: u64 = 32
+pub STABLE_SORT: u64 = 33
 pub EXHAUSTIVE: u64 = 40
 pub EXCLUSIVE: u64 = 41
 pub CLASSIFIES: u64 = 42
@@ -270,6 +271,28 @@ pub law_dedup_by[T]: (before: []T, prefix: []T, same_run: (T, T) -> Bool effects
     i = i + u32(1)
   }
   hold(kept == len(prefix), DEDUP, CLAUSE_BOUND, id)
+}
+
+// For small test inputs, derive each record's stable rank from the original
+// sequence. Equality checks the whole record, including any non-key fields.
+pub law_stable_sort_by[T]: (before: []T, after: []T, compare: (T, T) -> Ordering effects { }, same_value: (T, T) -> Bool effects { }, id: u32): () {
+  len(before) != len(after) ? { hold(false, STABLE_SORT, CLAUSE_BOUND, id); return }
+  i: u32 = 0
+  while i < len(before) {
+    rank: u32 = 0
+    j: u32 = 0
+    while j < len(before) {
+      order: Ordering = compare(before[j], before[i])
+      order == Ordering.Less || (order == Ordering.Equal && j < i) ? { rank = rank + u32(1) }
+      j = j + u32(1)
+    }
+    rank >= len(after) || !same_value(before[i], after[rank]) ? {
+      note_input(i)
+      hold(false, STABLE_SORT, CLAUSE_RESULT, id)
+      return
+    }
+    i = i + u32(1)
+  }
 }
 
 // connex (a "complete" or total relation): any two elements are related

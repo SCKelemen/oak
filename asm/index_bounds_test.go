@@ -2,8 +2,34 @@ package asm
 
 import (
 	"math/rand"
+	"strconv"
 	"testing"
 )
+
+// Each conditional shares earlier results, as reads through conditional stores
+// do. Reset the term caches before each walk to include the first analysis.
+func BenchmarkSignificantBitsSharedDAG(b *testing.B) {
+	for _, depth := range []int{256, 4096, 32768} {
+		b.Run(strconv.Itoa(depth), func(b *testing.B) {
+			guard := paramTerm("guard", 1)
+			terms := make([]term, depth+1)
+			terms[0] = term{kind: termConst, width: 64, value: 1 << 43}
+			for i := 1; i < len(terms); i++ {
+				terms[i] = term{kind: termIte, width: 64, cond: guard, left: &terms[i-1], right: &terms[i/2]}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for j := range terms {
+					terms[j].sigBits = 0
+				}
+				if got := significantBits(&terms[depth]); got != 44 {
+					b.Fatalf("significant bits = %d, want 44", got)
+				}
+			}
+		})
+	}
+}
 
 // Independently evaluate mixed-width DAGs under every small input valuation.
 // This exercises truncation, overflow, ITE joins, and unsupported operations.
@@ -123,6 +149,21 @@ func TestLoopMemoryRewriteRecomputesIndexBounds(t *testing.T) {
 	rewritten := renameLoopMemory(offset, "loop1.buffer", []*spanWrite{{memory: zeroMemory}}, "buffer", 8, map[*term]*term{})
 	if b := boundsAt(rewritten, 8, map[*term]indexBounds{}); b != (indexBounds{}) || significantBits(rewritten) != 0 {
 		t.Fatalf("zero-filled memory retained earlier index bounds: %+v", b)
+	}
+}
+
+func TestSignificantBitsMemoWidths(t *testing.T) {
+	guard := paramTerm("guard", 1)
+	narrow := iteTerm(guard, constTerm(0, 32), constTerm(1<<31, 32))
+	memo := map[*term]int{}
+	if n := significantBitsMemo(narrow, memo); n != 32 || len(memo) != 0 {
+		t.Fatalf("32-bit bound = %d, temporary entries = %d", n, len(memo))
+	}
+
+	wide := paramTerm("wide", 128)
+	mixed := iteTerm(guard, wide, constTerm(0, 128))
+	if n := significantBitsMemo(mixed, memo); n != 128 || memo[wide] != 128 || memo[mixed] != 128 {
+		t.Fatalf("wide bound = %d, temporary bounds = %v", n, memo)
 	}
 }
 

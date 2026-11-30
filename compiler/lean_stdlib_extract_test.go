@@ -209,6 +209,16 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// The word arithmetic of the shared generator; the entry point is an
 	// atomic compare-exchange loop, outside the subset.
 	{name: "uuidshared", file: "UuidSharedExtracted.lean", namespace: "Oak.Stdlib.UuidShared", deps: []string{"random", "encoding", "uuid"}, rootsFile: "uuidshared.oak", excludeRoots: []string{"uuidshared_v7"}},
+	// The vector kernel of uuidsimd_format: `chunk`, and the three calls the
+	// loop body makes with the package's tables, restated as drivers so that
+	// the tables are extracted with them. uuidsimd_format itself stores
+	// through simd.store_u8x16, which is outside the extracted subset.
+	{name: "uuidsimd", file: "UuidSimdExtracted.lean", namespace: "Oak.Stdlib.UuidSimd", deps: []string{"random", "encoding", "uuid"}, driver: `
+drive_digits: (upper: Bool): simd.U8x16 = upper ? { simd.load_u8x16(view(&HEX_UPPER), u32(0)) } | { simd.load_u8x16(view(&HEX_LOWER), u32(0)) }
+drive_chunk_a: (value: simd.U8x16, upper: Bool): simd.U8x16 = chunk(value, drive_digits(upper), simd.load_u8x16(view(&SOURCE_A), u32(0)), simd.load_u8x16(view(&HIGH_A), u32(0)), simd.load_u8x16(view(&LOW_A), u32(0)), simd.load_u8x16(view(&OUTSIDE_A), u32(0)), simd.load_u8x16(view(&HYPHEN_A), u32(0)))
+drive_chunk_b: (value: simd.U8x16, upper: Bool): simd.U8x16 = chunk(value, drive_digits(upper), simd.load_u8x16(view(&SOURCE_B), u32(0)), simd.load_u8x16(view(&HIGH_B), u32(0)), simd.load_u8x16(view(&LOW_B), u32(0)), simd.load_u8x16(view(&OUTSIDE_B), u32(0)), simd.load_u8x16(view(&HYPHEN_B), u32(0)))
+drive_chunk_c: (value: simd.U8x16, upper: Bool): simd.U8x16 = chunk(value, drive_digits(upper), simd.load_u8x16(view(&SOURCE_C), u32(0)), simd.load_u8x16(view(&HIGH_C), u32(0)), simd.load_u8x16(view(&LOW_C), u32(0)), simd.load_u8x16(view(&OUTSIDE_C), u32(0)), simd.load_u8x16(view(&HYPHEN_C), u32(0)))
+`, excludeRoots: []string{"uuidsimd_format"}},
 	// The four `_shared` functions read and write Atomic[u64] cells, which the
 	// extraction fails closed on; their probe functions shared_word and
 	// shared_bit are pure and extracted.
@@ -283,6 +293,10 @@ sort_u32_upper_bound_by: (items: []u32, key: u16): u32 = sort_upper_bound_by(ite
 sort_u32_equal_range_by: (items: []u32, key: u16): SortRange = sort_equal_range_by(items, key, sort_compare_key)
 sort_u32_search_by: (items: []u32, key: u16): Option[u32] = sort_search_by(items, key, sort_compare_key)
 sort_same_group: (left: u32, right: u32): Bool = (left >> u32(8)) == (right >> u32(8))
+sort_record_order: (left: u32, right: u32): Ordering =
+  (left >> u32(8)) < (right >> u32(8)) ? .Less | (sort_same_group(left, right) ? .Equal | .Greater)
+sort_u32_records_sorted: (items: []u32): Bool = sort_is_sorted_by(items, sort_record_order)
+sort_u32_stable_records: (items: [*]u32, scratch: [*]u32): Result[u32, SortError] = sort_stable_by(items, scratch, sort_record_order)
 sort_u32_dedup_by_group: (items: [*]u32): u32 = sort_dedup_by(items, sort_same_group)
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }

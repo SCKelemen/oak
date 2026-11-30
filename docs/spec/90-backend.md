@@ -154,6 +154,11 @@ target decides is:
   WASI target links a command module (`name.wasm`) whose `_start` runs
   `main` and exits with its status (`Oak.Target.wasip1_profile`).
   `framework` manifest lines apply to Darwin targets, not Darwin hosts.
+- **stack probes**: every driver for a Linux target is passed
+  `-fstack-clash-protection`, under which a frame larger than a page is
+  allocated a page at a time and every page is touched, so that a frame
+  the stack has no room for ends the program at the guard page below the
+  stack (§2c).
 
 **Freestanding builds and the host boundary.** The object needs no libc:
 `<math.h>` is included only when hosted (the float code needs `signbit`,
@@ -367,6 +372,151 @@ only beside `pagesnative`. `TestCrossEmitterLibraryCalls`
 (`compiler/e2e_cross_libc_test.go`) builds a program that reaches every row
 for the three Linux targets, and the cross-targets job runs it under an
 emulator.
+
+## 2c. Stack probes
+
+A local array is a C array in its function's frame, and a C compiler
+allocates a frame by one subtraction from the stack pointer. A hosted
+target keeps a guard below every stack: a page or more of memory that is
+not mapped. A frame larger than the guard can carry the stack pointer past
+it, into whatever is mapped below, and the function then reads and writes
+memory that is not its stack without a fault. A compiler that is asked for
+stack probes allocates a large frame a page at a time and touches each
+page, so the first page that is not stack is the guard, and a frame the
+stack has no room for ends the program there.
+
+Every driver for a **Linux** target is passed `-fstack-clash-protection`
+(`toolchain.StackProbeFlags`): `OAK_CC`, the host's `cc`, `zig cc`, a cross
+`clang` and a GNU cross compiler, in `oak build`, `oak run`, `oak install`,
+`oak test`, the prover's compiled witness and the Oak solver. The flag is
+one of the driver's arguments. It follows `OAK_CFLAGS`, as the dialect does
+(§2b), so an argument there does not take it from a build, and it is in the
+build cache's key with the rest of the flag list (`115-tooling.md` §3.1).
+A GNU cross compiler for linux/arm64 is passed
+`--param=stack-clash-protection-guard-size=12` beside it (below). No other
+target is passed the flag: clang implements it for no other target Oak
+has and answers `argument unused during compilation` where it does not,
+and a build passes no line of the C compiler through. C that Oak writes
+for a user to compile (`--emit-c`, `oak test --emit-fuzz-harness`) is
+probed when that user's compiler is asked.
+
+**What the compilers do** was read from the assembly, on 2026-11-30, for
+the C of a function with a local array of 4 KiB, of 64 KiB and of 1 MiB,
+compiled with the arguments `oak build` passes at `--opt 0` to `--opt 3`.
+The compilers: `zig cc` 0.16.0 (which runs clang 21.1.8), LLVM clang
+23.1.1, Apple clang 21.0.0 (clang-2100.1.1.101) and GNU gcc 16.2.0 for
+`riscv64-elf`. No program was run for a Linux target: the host of the
+measurement is darwin/arm64 and has no user-mode emulator.
+
+| Target | Compiler | Without the flag, a frame of 1 MiB is | With it |
+| --- | --- | --- | --- |
+| linux/amd64 | zig cc, clang | `subq $1048576, %rsp`, no probe | a loop of `subq $4096, %rsp` and `movq $0, (%rsp)` |
+| linux/arm64 | zig cc, clang | `sub sp, sp, #256, lsl #12`, no probe | a loop of `sub sp, sp, #1, lsl #12` and `str xzr, [sp]` (clang 23.1: `ldr xzr, [sp]`) |
+| linux/riscv64 | zig cc, clang | `sub sp, sp, a0`, the frame's size in `a0`, no probe | a loop of `sub sp, sp, t2`, a page in `t2`, and `sd zero, 0(sp)` |
+| freestanding/riscv64 | gcc | `add sp,sp,t0`, no probe | a loop of `sub sp,sp,t0` and `sd zero,1024(sp)`; Oak does not pass it there |
+| darwin/arm64, darwin/amd64 | Apple clang | a call to `___chkstk_darwin` with the frame's size, before the subtraction | `argument unused`, the same assembly |
+| darwin/arm64, darwin/amd64 | zig cc, clang | one subtraction, no probe | `argument unused`, the same assembly |
+| the five freestanding targets, wasip1/wasm32 | zig cc, clang | one subtraction, no probe | `argument unused`, the same assembly |
+
+The 64 KiB frame is allocated as the 1 MiB frame is, in every row, and the
+unoptimized frame as the optimized one (`zig cc` hands clang `-O2` for
+`-O1`, and its assembly for `-O1`, `-O2` and `-O3` is one). A frame of
+about a page, the 4 KiB array's, is one probe or none by how the compiler
+splits it: one on linux/arm64, one on linux/amd64 where it is more than a
+page and none where it is exactly one, none on linux/riscv64, which steps
+496 bytes for the saved registers first.
+
+- **clang** implements the flag for a Linux target on x86-64 from release
+  11, on AArch64 from release 18 and on RISC-V from release 20 (its
+  driver's sources); `zig cc` 0.15 is the first on clang 20. An older one
+  answers `argument unused` for that target on every build and probes
+  nothing there, and one before release 11 does not know the flag.
+- **gcc** has the flag from release 8 and implements it whatever the
+  operating system, which is why the table has a freestanding row for it:
+  the only GNU compiler at hand was `riscv64-elf-gcc`. For **AArch64** it
+  assumes a guard of 64 KiB and allocates a frame of up to 63 KiB without
+  a probe; `--param=stack-clash-protection-guard-size=12` names a guard of
+  4 KiB (gcc 14's `aarch64.cc`; the same parameter at 16 makes
+  `riscv64-elf-gcc` 16.2 step by 64 KiB). A thread of the musl that
+  `zig cc` links has a stack of 128 KiB over a guard of 8 KiB, so the GNU
+  cross compiler for linux/arm64 is passed the parameter. No AArch64 gcc
+  was at hand: that argument list is tested, and nothing was built with
+  it. The host's `cc` and `OAK_CC` are compilers Oak does not identify (a
+  build-cache hit starts none, §2b), and clang answers the parameter with
+  `argument unused`, so they are passed the flag alone. Where one of them
+  is gcc for AArch64, a frame under 64 KiB is not probed, unless it is
+  `OAK_CC` and `OAK_CFLAGS` carries the parameter.
+
+**Darwin.** On a Mac the host's `cc` is Apple's clang, which probes without
+being asked: a local array of 1 GiB, written and read, builds and is ended
+by `SIGSEGV` on darwin/arm64 (run on 2026-11-30). A Darwin target that is
+not the host is compiled by `zig cc` or a cross clang (§2a), which emit no
+probe there and take no flag that adds one: `-fstack-clash-protection` is
+unused, `zig cc` consumes `-fstack-check` without handing it to clang, and
+LLVM clang ignores it. So darwin/amd64 built on an arm64 Mac, and a Darwin
+target built on another host, have frames without probes. This is not
+closed.
+
+**Freestanding targets.** The object is linked by its user with the user's
+own startup and linker script (§2a), and its stack is whatever that
+startup gives it. This specification names no stack size, no guard and no
+probe for a freestanding program, and what a frame that leaves that stack
+does is not settled. Nothing is passed: zig and clang implement no probe
+for a freestanding target, and a GNU compiler alone would then build what
+the other drivers do not.
+
+**WASI.** clang implements no probe for WebAssembly. The module `zig cc`
+links keeps its stack below its data: the stack pointer starts at
+16,777,216, where the first data segment begins. A frame that leaves the
+stack therefore leaves linear memory, and the access traps: a local array
+of 32 MiB at `--opt 0` ends with `memory access out of bounds` under Node
+26.13 (run on 2026-11-30). A module linked by clang against another
+sysroot was not read.
+
+**The native lanes** do not probe: a frame they lower is shorter than a
+page. The AArch64 lane lowers a body whose frame is at most 4,080 bytes and
+the RV64 lane one of at most 2,032 (§16, `94-assembler.md` §9). A body with
+a larger frame is left to the C backend, where it is compiled under the
+flag as any other, and `--link oak`, which has no C backend, refuses the
+program (`<function> stayed with the C backend`).
+
+**What a user sees** when a frame does not fit is the fault and nothing of
+Oak's. On darwin/arm64, where it was run, the program is ended by
+`SIGSEGV`: `oak run` names the signal and exits with 139 (`115-tooling.md`
+§1), and a program started directly has what its shell says. A message
+would take a handler that runs on a stack of its own and tells a fault at
+the guard from any other; none is installed.
+
+**Not settled.** What exhausting the stack means in the language is not
+decided: §2 of `85-discipline.md` bounds the depth of calls and says
+nothing of the size of a frame, and no chapter makes a frame the stack has
+no room for a trap. Until it is decided, the implementation asks for
+probes as this section says, which turns a write below the stack into a
+fault where a compiler can be asked, and refuses no program.
+
+**The cost** is a few instructions in each function whose frame is a page
+or more. The C of 205 programs of the standard library's end-to-end tests
+(53 of `compiler`'s `TestE2EStdlib…`, emitted for the target) was compiled
+to objects with `zig cc` 0.16.0 and the arguments of a build, without and
+with the flag. For linux/arm64, 204 of them, one not compiling within five
+minutes: 2,816,388 bytes of code without the flag and 1,724 more with it,
+which is 431 instructions on 704,097, or 0.06%; 112 programs grew, by one
+to eight instructions each. The 79 whose C is under 500 KB grew by 932
+bytes on 929,948 for linux/arm64 (0.10%), by 2,238 on 1,088,887 for
+linux/amd64 (0.21%), and, 78 of them, by 582 on 907,668 for linux/riscv64
+(0.06%). At run time a probe is one store for each page of a frame at each
+call; that was not measured.
+
+**Tests.** `toolchain.TestStackProbesAskedOfEveryDriver` resolves every
+kind of driver for every target against stand-in compilers and reads the
+argument list. `TestLinuxBuildsAskForStackProbes` records what `oak build`,
+`oak run` and `oak test` pass a stand-in compiler for a Linux target, and
+`TestBuildAndTestShareTheCDialect` what the host's build and test harness
+pass. `compiler.TestCrossStackProbesLinuxTargets` compiles a 64 KiB and a
+1 MiB frame with `zig cc` for the three Linux targets at `-O0` to `-O3`,
+with the arguments a build passes, and reads the assembly: the frame is
+allocated in steps of one page, each followed by a probe, and by no larger
+step. The cross-targets job runs it with its own zig.
 
 ## 3. No hidden runtime
 

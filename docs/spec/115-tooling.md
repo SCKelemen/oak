@@ -298,7 +298,7 @@ report, and gives a sanitized case ten times the default timeout, at least
 | `OAKOPT` | `--opt`'s variable: the C compiler optimization level for executables when `--opt` is not given, `0`..`3`; default `1`; another value is a usage error. `oak build --opt 0` against `--opt 2` on a hot loop measures what the C compiler expressed and Oak did not (`05-ergonomics-and-cost.md`, the mechanical backend); `oak run` and `oak install` take `--opt` too. |
 | `OAKCPU` | `--cpu`'s variable: the processor when `--cpu` is not given, spelled for the C compiler that is found (`90-backend.md` §2a, "The processor, for each driver") and read by the asm lane (`94-assembler.md` §9), never passed to a `core/wasm32` build; default: the target's (`cortex_m4` for `freestanding/arm`, soft-float `generic_rv32`/`generic_rv64` for freestanding RISC-V, the toolchain baseline elsewhere). |
 | `OAK_OPT_REPORT` | Set (to any value), the native lane prints its optimization report for every compilation, as `oak build --opt-report` does; the compiler reads it itself. |
-| `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. It is also `oak test --cc`'s variable, the host compiler of the test harness. |
+| `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace), which the dialect and, for a Linux target, the request for stack probes follow (`90-backend.md` §2b, §2c). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. It is also `oak test --cc`'s variable, the host compiler of the test harness. |
 | `OAK_CC_ENV` | Names of environment variables the C compiler reads besides those the build cache knows compilers to read (section 3.1), separated by white space. The cache's key holds each named variable's value, so a compiler with settings of its own (a wrapper script named by `OAK_CC`) is not served what it built under other settings. |
 | `OAK_SYSROOT` | The sysroot a cross `clang` needs for a hosted target. |
 | `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run --target` executes a foreign Linux program or a WASI module with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH for Linux; `wasmtime run --dir=.` for `wasip1/wasm32`), and its arguments split on whitespace. |
@@ -471,6 +471,31 @@ absolute path, and nothing is ever written. On open, change, and save the
 document's package is compiled and the semantic model's diagnostics —
 errors and the recorded assumptions alike, with their codes — are published
 for every open document of that package; closing a document clears them.
+
+A diagnostic is published in the document that is its file, whichever
+phase found it, the module loader's included (`15-diagnostics.md` §10). One
+that names neither a file nor a package is about the build as a whole and
+is published once, in the first open document of the package. A defect of
+a manifest is at a line of `oak.mod`: with the manifest open it is
+published there, and otherwise in the first open document, with
+`oak.mod:line:column:` at the head of its message, so a package that does
+not build is never shown as clean. A cause inside the standard library
+(`<stdlib>/...`) is in no document of the editor and is not published.
+
+Every field of a diagnostic that the protocol has a place for is published:
+
+| Field of the diagnostic | Published as |
+|---|---|
+| Range of the primary cause | `range`, in UTF-16 units |
+| Severity | `severity`: 1 error, 2 warning, 3 information, 4 hint |
+| Code | `code`; `source` is `oak` |
+| Link that explains the code | `codeDescription.href` |
+| Title | The first line of `message` |
+| What the primary label says, when the title does not say it | The next line of `message` |
+| Notes and help | A line of `message` each, `note: ...` and `help: ...` |
+| Secondary labels | `relatedInformation`, each with the document and its own range |
+| Related locations | `relatedInformation`, each with its own document |
+| Tags | `tags` |
 
 | Request | Answer |
 |---|---|

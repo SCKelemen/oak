@@ -510,6 +510,12 @@ pub text_equal_ascii_fold: (left: []u8, right: []u8): Bool {
 }
 pub text_match_at: (src: []u8, needle: []u8, offset: u32): Bool =
   bytes.match_at(src, needle, offset)
+// text_has_prefix and text_has_suffix validate both byte views on every call
+// and trap on malformed UTF-8 (via text_require). For repeated prefix/suffix
+// checks in a loop over already-validated text, validate once with
+// str_from_utf8 and use strings.has_prefix / strings.has_suffix /
+// strings.match_at (or bytes.has_prefix / bytes.has_suffix) for O(len(pattern))
+// work without re-scanning the tail.
 pub text_has_prefix: (src: []u8, prefix: []u8): Bool {
   text_require(src)
   text_require(prefix)

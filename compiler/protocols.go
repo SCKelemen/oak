@@ -1343,7 +1343,7 @@ func (m *protocolMachine) resourceFacts(functions map[string]*ast.FunctionStatem
 // that mutates it through a span.
 func (m *protocolMachine) project() []ast.Statement {
 	ctx := m.decl.Name.Token.SemanticContext
-	s := newSynth(helperContext(ctx, m.name))
+	s := newSynth(helperContext(ctx, m.name), generatedFor(m.decl.Name, "protocol %s", m.name))
 	stateType := m.name + "State"
 	stepType := m.name + "Step"
 	dataType := m.name + "Data"

@@ -26,6 +26,10 @@ type Verdict struct {
 	// without such a trusted part (compiler.verifiedProfile) holds the
 	// body back. Empty for every other verdict.
 	SystemEffects []string
+	// orderingDecided: the body's atomic fences and the strength of its
+	// atomic accesses were decided for this proof (asm/ordering.go); a
+	// proof of a body that reaches either without it is not reported.
+	orderingDecided bool
 }
 
 // verdictWithCallees attaches the exact dependency union accumulated by

@@ -151,6 +151,9 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	// More parameters than the registers hold are read from the caller's
 	// outgoing area below (the shared layout), so their count is no bar.
 	lo := newLowering(callee)
+	// The fences this summary passes over are the callee's, reached by
+	// this call (asm/ordering.go).
+	defer func() { x.noteFenceSite(name, lo.passedFences) }()
 	lo.trapDomainTracked = true
 	lo.importingMachineLoops = true
 	if x.env != nil && traps == &x.callTraps && (path == nil || path.kind == termConst && path.value&1 != 0) {

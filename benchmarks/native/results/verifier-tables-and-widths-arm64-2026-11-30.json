@@ -1,0 +1,107 @@
+{
+  "implementations": {
+    "baseline": "64c444e7fd64ee1a3eafcbfe8e27bb0a779550a9",
+    "packed_table": "34013b5fe2b1d3f91245a1ba51f0e31d349e17cd",
+    "width_memo": "c198217436f638e496dc62c39b5807321edfa956"
+  },
+  "environment": {
+    "go": "1.27.1",
+    "macos": "macOS 26.6 ARM64 on an Apple M5 Max",
+    "linux": "Debian 12 ARM64 in Docker on the same Mac",
+    "wasm": "Go js/wasm verifier in Node 24.22.3 on the Mac",
+    "load": "Shared machine with concurrent workloads. Compare paired runs within each target."
+  },
+  "method": {
+    "order": "Baseline first in even-numbered pairs, candidate first in odd-numbered pairs, starting at pair zero. Arrays follow chronological pair order.",
+    "circuit": "Six pairs of BenchmarkBDDMul12 with one CPU and -benchtime=300ms. Each iteration builds both 12-bit products in a fresh diagram and requires their equality to reduce to true. The two compilers were built on the baseline source with only the table implementation changed.",
+    "width": "Six pairs of BenchmarkSignificantBitsSharedDAG/32768 with one CPU and -benchtime=300ms, comparing packed_table with width_memo. Each measured iteration includes clearing the term caches and checking the resulting bound of 44.",
+    "compiler": "Five pairs compiling the same prove/solver package with OAK_NATIVE_ONLY=leaf_slot_matches,leaf_bit_of, GOMAXPROCS=2, OAKCACHE=off, a fresh proof cache, and oak build --native --emit-c. CPU is user plus system time of the compiler process. RSS is its peak resident set."
+  },
+  "multiplication": {
+    "nodes_including_terminal": 1063805,
+    "sha256_nodes_and_witnesses": "69b5884bde4a32c822c239d00f37815c247ef7856cc612e5fe6003ad24eef63b",
+    "cross_check": "Checked 1024 input pairs modulo 4096. Hashed node triples in arena order, then edge and both input words for a satisfying path for every result bit and its complement. Hash words are little-endian uint32. Digest matched before and after on both ARM64 hosts and after on js/wasm.",
+    "samples": {
+      "darwin": {
+        "before": {
+          "ns_per_op": [611565167, 532983917, 671191875, 733640291, 719595625, 635420833],
+          "bytes_per_op": 239293432
+        },
+        "packed": {
+          "ns_per_op": [535400250, 760573875, 635378958, 398837792, 651907542, 707899333],
+          "bytes_per_op": 206001128
+        }
+      },
+      "linux": {
+        "before": {
+          "ns_per_op": [312322833, 327721667, 292446104, 293488084, 299526958, 302206584],
+          "bytes_per_op": 239293432
+        },
+        "packed": {
+          "ns_per_op": [280097688, 267656604, 268998604, 269924625, 277284771, 276133354],
+          "bytes_per_op": 206001128
+        }
+      },
+      "wasm": {
+        "before": {
+          "ns_per_op": [1915299584, 1242639872, 1434995712, 1401271040, 1832061952, 2979363840],
+          "bytes_per_op": 239293432
+        },
+        "packed": {
+          "ns_per_op": [1844930304, 1201235456, 1303811840, 1279877888, 1820401408, 4039718144],
+          "bytes_per_op": 206001128
+        }
+      }
+    }
+  },
+  "shared_conditional_width": {
+    "darwin": {
+      "packed_table": {
+        "ns_per_op": [2756926, 2714994, 2663574, 2586472, 2560754, 2598961],
+        "bytes_per_op": 2364792,
+        "allocations_per_op": 273
+      },
+      "width_memo": {
+        "ns_per_op": [360789, 349437, 345792, 342965, 324939, 358235],
+        "bytes_per_op": 0,
+        "allocations_per_op": 0
+      }
+    },
+    "linux": {
+      "packed_table": {
+        "ns_per_op": [3277580, 3626949, 3514534, 3542439, 3502872, 3716365],
+        "bytes_per_op": 2364792,
+        "allocations_per_op": 273
+      },
+      "width_memo": {
+        "ns_per_op": [510296, 510092, 474275, 512056, 453646, 517812],
+        "bytes_per_op": 0,
+        "allocations_per_op": 0
+      }
+    }
+  },
+  "compiler": {
+    "darwin": {
+      "before": {
+        "cpu_seconds": [10.531361, 11.041913, 10.553415, 10.506364, 10.380116],
+        "peak_rss_mib": [1467.75, 1542.031, 1468.281, 1444.016, 1485.844]
+      },
+      "packed": {
+        "cpu_seconds": [10.134898, 10.562632, 10.16248, 10.364589, 10.200181],
+        "peak_rss_mib": [1460.203, 1494.844, 1379.516, 1401.25, 1428.469]
+      },
+      "generated_c_with_arm64_sha256": "5fd963fef3b4ccea0892f5e62bfdd56389533e43c5d0f45fe7cf53d343a07d82"
+    },
+    "linux": {
+      "before": {
+        "cpu_seconds": [12.037834, 12.116999, 12.91824, 14.627848, 13.724028],
+        "peak_rss_mib": [1322.273, 1415.164, 1460.961, 1444.461, 1243.785]
+      },
+      "packed": {
+        "cpu_seconds": [11.668425, 11.40796, 13.881291, 12.597902, 13.636344],
+        "peak_rss_mib": [1359.613, 1451.242, 1312.023, 1306.652, 1345.535]
+      },
+      "generated_c_with_arm64_sha256": "5fd963fef3b4ccea0892f5e62bfdd56389533e43c5d0f45fe7cf53d343a07d82"
+    }
+  }
+}

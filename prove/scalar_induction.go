@@ -136,12 +136,8 @@ func scalarInduction(subject *synthesisSubject, retained []string, version int) 
 	if err != nil {
 		return nil, err
 	}
-	reconstruct := asm.ScalarSourceCNF
-	if version < 3 {
-		reconstruct = asm.UnsignedScalarSourceCNF
-	}
 	for _, name := range names {
-		cnf, err := reconstruct(fns[name], model.TypeChecker)
+		cnf, err := asm.ScalarInductionCNF(fns[name], model.TypeChecker, version)
 		if errors.Is(err, asm.ErrScalarFragment) {
 			return nil, nil
 		}
@@ -192,9 +188,14 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		}
 	case *ast.InvocationExpression:
 		id, ok := e.Function.(*ast.Identifier)
+		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(id.Value, syntax.version) != "" {
+			a, aOK := child(e.Arguments[0])
+			b, bOK := child(e.Arguments[1])
+			return id.Value + "(" + a + ", " + b + ")", aOK && bOK
+		}
 		if ok && len(e.Arguments) == 1 {
 			constructor := syntax.scalarType(id.Value) && id.Value != "Bool"
-			if constructor || syntax.version >= 3 && scalarConversionName(id.Value) {
+			if constructor || scalarConversionName(id.Value, syntax.version) {
 				arg, ok := child(e.Arguments[0])
 				return id.Value + "(" + arg + ")", ok
 			}
@@ -208,8 +209,14 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		if syntax.version < 2 && (e.Operator == "<<" || e.Operator == ">>") {
 			return "", false
 		}
+		if e.Operator == "*" && syntax.version < 6 {
+			return "", false
+		}
+		if (e.Operator == "/" || e.Operator == "%") && syntax.version < 7 {
+			return "", false
+		}
 		switch e.Operator {
-		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "&", "|", "^", "<<", ">>":
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 			a, ok := child(e.Left)
 			b, bok := child(e.Right)
 			return "(" + a + " " + e.Operator + " " + b + ")", ok && bok

@@ -1150,6 +1150,8 @@ func (s *Server) analyze(dir string) {
 		// dependency): attach it to the first open document (open is sorted).
 		all = append(all, failureDiagnostic(open[0], err))
 	}
+	// A defect of a manifest that is not open has no document of its own.
+	all = manifestDiagnostics(all, dir, func(file string) bool { _, isOpen := overlay[file]; return isOpen })
 
 	// Collect unopened workspace .oak files that carry error diagnostics.
 	unopenedPaths := collectUnopenedErrorFiles(all, dir, allOpen)
@@ -1320,6 +1322,37 @@ func docLineCount(text string) int {
 		lines++
 	}
 	return lines
+}
+
+// manifestDiagnostics rewrites the diagnostics of a manifest that is not
+// open. A defect of oak.mod is at a line of oak.mod (compiler/modules.go,
+// reportDirective) and fails the build of every package of its module: with
+// only source files open there is no document that is its file, and the
+// editor would show a package that does not build as clean. Such a
+// diagnostic becomes one about the package as a whole, which lspDiagnostics
+// publishes in the first open document, with its place in the manifest at
+// the head of its message. An open manifest keeps it at its line.
+func manifestDiagnostics(all []*diagnostic.Diagnostic, dir string, isOpen func(string) bool) []*diagnostic.Diagnostic {
+	out := make([]*diagnostic.Diagnostic, 0, len(all))
+	for _, d := range all {
+		if d == nil || filepath.Base(d.File) != modules.ManifestFile || isOpen(resolveDiagnosticFile(d.File, dir)) {
+			out = append(out, d)
+			continue
+		}
+		whole := *d
+		place := modules.ManifestFile
+		if d.HasPosition() {
+			place = fmt.Sprintf("%s:%d:%d", place, d.Range.Start.Line+1, d.Range.Start.Character+1)
+		}
+		title := d.Title
+		if title == "" {
+			title = d.Message
+		}
+		whole.Title, whole.Message = place+": "+title, ""
+		whole.File, whole.Package, whole.Range, whole.Labels = "", "", lsp.Range{}, nil
+		out = append(out, &whole)
+	}
+	return out
 }
 
 // sameFilePath reports whether a and b refer to the same file on disk,

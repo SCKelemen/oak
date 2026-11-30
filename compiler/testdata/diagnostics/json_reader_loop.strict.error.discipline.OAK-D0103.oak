@@ -1,0 +1,7 @@
+import(std)
+
+Inner: type = struct { a: i32, b: Bool }
+
+read: (src: []u8): Result[Inner, JsonDecodeError] = decode[Inner, Json](src)
+
+main: (): i32 = 0

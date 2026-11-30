@@ -120,7 +120,7 @@ func findLake() string {
 // faithfulCorpus is the shared input set. Every case prints one line of
 // decimal numbers separated by single spaces, prefixed by the case name.
 type faithfulCorpus struct {
-	sortInputs   [][]uint32 // each 1..24 elements
+	sortInputs   [][]uint32 // mostly short, with one 65-element merge case
 	varintValues []uint64
 	bytesInputs  [][]byte // each 1..20 bytes, hex/base64
 	seeds        []uint64
@@ -169,6 +169,12 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 		}
 		c.sortInputs = append(c.sortInputs, items)
 	}
+	// Equal keys cross both full merge runs and a one-element final run.
+	mergeKeys := make([]uint32, 65)
+	for i := range mergeKeys {
+		mergeKeys[i] = uint32((len(mergeKeys) - i) % 7)
+	}
+	c.sortInputs = append(c.sortInputs, mergeKeys)
 	for i := 0; i < 60; i++ {
 		bits := uint(1 + rng.Intn(64))
 		v := rng.Uint64()
@@ -340,7 +346,8 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	c.pathInputs = []string{
 		"", ".", "/", "a/b/c", "a//b", "a/./b", "a/../b", "/../a", "abc/../..", "/a/b/../../..", "abc/def/..", ".//..//a",
 	}
-	// sorts: 3 sorts and grouped dedup per input; varint: encode+decode lines; bytes: hex enc/dec,
+	// Sorts include three scalar sorts, grouped dedup and stable record sort.
+	// Varint has encode+decode lines; bytes: hex enc/dec,
 	// b64 enc/dec; random: one line per seed; hash: crc and sha per input;
 	// f64: format, fixed, and eleven math functions per value; f32: format
 	// plus exp_f32/sin_f32; texts: parse f64 and f32; kernels: five
@@ -348,7 +355,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	// text: validate, count, and a decode scan per input; grapheme: one
 	// boundary chain per input; normalize: nfc, nfd, is_nfc per input; url:
 	// one line per reference; path: one line per path.
-	c.lines = 4*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
+	c.lines = 5*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
 		13*len(c.f64Bits) + 3*len(c.f32Bits) + 2*len(c.floatTexts) + 7*len(c.kernelVecs) + 2*len(c.mathPairs) +
 		4*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
 	return c
@@ -463,6 +470,8 @@ put_nl: (): () {
   put(u8(10))
 }
 same_sort_group: (a: u32, b: u32): Bool = (a >> u32(8)) == (b >> u32(8))
+stable_key_order: (a: u32, b: u32): Ordering =
+  (a >> u32(8)) < (b >> u32(8)) ? .Less | (same_sort_group(a, b) ? .Equal | .Greater)
 put_u32s: (items: []u32): () {
   i: u32 = 0
   while i < len(items) { put_sep(); put_u64(u64(items[i]))
@@ -494,6 +503,12 @@ put_f32: (x: f32): () { put_sep(); put_u64(bits_f32(x)) }
 		fmt.Fprintf(&b, "  rows: [%d]u32 = %s\n", len(items), oakU32Array(packedSortRecords(items)))
 		b.WriteString("  count: u32 = sort.sort_dedup_by(span(&rows), same_sort_group)\n")
 		fmt.Fprintf(&b, "  put_text(text_literal(\"dedup %d\")); put_u32s(view(&rows)[0:count]); put_nl()\n", i)
+		fmt.Fprintf(&b, "  ordered_rows: [%d]u32 = %s\n", len(items), oakU32Array(packedSortRecords(items)))
+		fmt.Fprintf(&b, "  scratch: [%d]u32\n", max(1, len(items)/2))
+		b.WriteString("  need: u32 = sort.sort_stable_scratch_len(len(view(&ordered_rows)))\n")
+		b.WriteString("  result: Result[u32, sort.SortError] = sort.sort_stable_by(span(&ordered_rows), span(&scratch)[0:need], stable_key_order)\n")
+		b.WriteString("  assert(result ? | .Ok(n) => n == len(view(&ordered_rows)) | _ => false)\n")
+		fmt.Fprintf(&b, "  put_text(text_literal(\"stable %d\")); put_sep(); put_u64(u64(need)); put_u32s(view(&ordered_rows)); put_nl()\n", i)
 		b.WriteString("}\n")
 	}
 	// Varint.
@@ -720,6 +735,19 @@ def showDedup (name : String) (r : Option (UInt32 × Array UInt32)) : String :=
   match r with
   | some (n, xs) => name ++ showU32s (xs.extract 0 n.toNat)
   | none => name ++ " none"
+
+def sortLines (i : Nat) (keys records : Array UInt32) : IO Unit := do
+  IO.println (showSort s!"sort_heap {i}" (Oak.Stdlib.SortU32.sort_u32_heap keys fuel))
+  IO.println (showSort s!"sort_span {i}" (Oak.Stdlib.SortU32.sort_u32_span keys fuel))
+  IO.println (showSort s!"sort_insertion {i}" (Oak.Stdlib.SortU32.sort_u32_insertion keys fuel))
+  IO.println (showDedup s!"dedup {i}" (Oak.Stdlib.SortU32.sort_u32_dedup_by_group records fuel))
+  let some need := Oak.Stdlib.SortU32.sort_stable_scratch_len records.size.toUInt32 fuel
+    | throw (IO.userError "stable sort workspace calculation failed")
+  let scratch := Array.replicate need.toNat 0
+  match Oak.Stdlib.SortU32.sort_u32_stable_records records scratch fuel with
+  | some (.Ok n, xs, _) =>
+      IO.println (if n.toNat = records.size then s!"stable {i} {need.toNat}" ++ showU32s xs else "wrong length")
+  | _ => IO.println "sort failed"
 
 def varintWritten (r : Oak.Stdlib.Varint.Result_u32_VarintError) : UInt32 :=
   match r with
@@ -957,11 +985,7 @@ def pathLine (i : Nat) (src : Array UInt8) : IO Unit := do
 def main : IO Unit := do
 `)
 	for i, items := range c.sortInputs {
-		arr := leanU32Array(items)
-		fmt.Fprintf(&b, "  IO.println (showSort \"sort_heap %d\" (Oak.Stdlib.SortU32.sort_u32_heap %s fuel))\n", i, arr)
-		fmt.Fprintf(&b, "  IO.println (showSort \"sort_span %d\" (Oak.Stdlib.SortU32.sort_u32_span %s fuel))\n", i, arr)
-		fmt.Fprintf(&b, "  IO.println (showSort \"sort_insertion %d\" (Oak.Stdlib.SortU32.sort_u32_insertion %s fuel))\n", i, arr)
-		fmt.Fprintf(&b, "  IO.println (showDedup \"dedup %d\" (Oak.Stdlib.SortU32.sort_u32_dedup_by_group %s fuel))\n", i, leanU32Array(packedSortRecords(items)))
+		fmt.Fprintf(&b, "  sortLines %d %s %s\n", i, leanU32Array(items), leanU32Array(packedSortRecords(items)))
 	}
 	for i, v := range c.varintValues {
 		fmt.Fprintf(&b, "  varintLines %d (%d : UInt64)\n", i, v)
