@@ -41,8 +41,9 @@ private theorem four {p : UInt32 → Prop} (h0 : p 0) (h1 : p 1) (h2 : p 2) (h3 
   · exact (show i = 2 from UInt32.toNat_inj.mp h) ▸ h2
   · exact (show i = 3 from UInt32.toNat_inj.mp h) ▸ h3
 
-private theorem physical (other : UInt32) (h : other = 0 ∨ other = 1) : Physical arena (input other) 0 true := by
-  rcases h with rfl | rfl <;> constructor <;> first | decide +kernel | (intros; unfold Fits; decide +kernel)
+private theorem physical (other : UInt32) : Physical arena (input other) 0 true := by
+  have size : (input other).size = 82 := by rw [input,SignedLookup.size_reserve]; rfl
+  constructor <;> first | decide | (intros; unfold Fits; rw [size]; decide)
 
 private theorem depicted (other : UInt32) (h : other = 0 ∨ other = 1) : Represented arena (input other) (watch other) 0 := by
   rcases h with rfl | rfl <;> constructor <;> first | exact SignedLookup.of_checks (by decide +kernel) | decide +kernel | apply four <;> decide +kernel
@@ -71,12 +72,12 @@ example : ∃ out, SATEnqueue.Enqueued arena (input 0) out 5 0 ∧
     (∀ a, Extends arena out a ↔ Extends arena (input 0) a ∧ RupCheck.SatisfiesClause a (clauseAt arena (input 0) 0)) ∧
     sat_propagate.loop2 arena (input 0) SAT_NONE 5 2 true 0 SAT_NONE 0 5 =
       sat_propagate.loop2 arena out SAT_NONE 6 2 true 0 0 SAT_NONE 4 :=
-  (unit_sound 5 2 SAT_NONE 4 (by decide) (physical 0 (Or.inl rfl)) (by rfl) (depicted 0 (Or.inl rfl)) (exhausted 0 (Or.inl rfl))
+  (unit_sound 5 2 SAT_NONE 4 (by decide) (physical 0) (by rfl) (depicted 0 (Or.inl rfl)) (exhausted 0 (Or.inl rfl))
     (by constructor <;> decide +kernel) (by decide) rfl (by constructor <;> decide +kernel)).2
 
 example (a : RupCheck.Assignment) (ext : Extends arena (input 1) a) :
     ¬ RupCheck.SatisfiesClause a (clauseAt arena (input 1) 0) :=
-  (conflict_sound 5 2 SAT_NONE 4 (by decide) (physical 1 (Or.inr rfl)) (by rfl) (depicted 1 (Or.inr rfl)) (exhausted 1 (Or.inr rfl))
+  (conflict_sound 5 2 SAT_NONE 4 (by decide) (physical 1) (by rfl) (depicted 1 (Or.inr rfl)) (exhausted 1 (Or.inr rfl))
     (by constructor <;> decide +kernel) (by decide) (by decide) (by decide)).1 a ext
 
 -- Both Boolean values for the free and unrelated variables extend the same input.

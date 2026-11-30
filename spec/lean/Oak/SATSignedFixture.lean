@@ -15,6 +15,17 @@ def reserve (l : SatLayout) (m : Array UInt32) : Array UInt32 :=
   let cut := l.literal_state_at.toNat
   fixture l (m.extract 0 cut ++ Array.replicate (2*l.vars.toNat) 0 ++ m.extract cut m.size)
 
+theorem size_fixture (l : SatLayout) (m : Array UInt32) : (fixture l m).size = m.size := by
+  unfold fixture
+  apply List.foldlRecOn (motive := fun out : Array UInt32 => out.size = m.size)
+  · rfl
+  · intro out h i _
+    simpa using h
+
+theorem size_reserve (l : SatLayout) (m : Array UInt32) : (reserve l m).size = m.size + 2*l.vars.toNat := by
+  simp [reserve,size_fixture]
+  omega
+
 /-- Finite checker for concrete arenas, including arenas with noncanonical or
 eliminated assignments outside their active clause database. -/
 def checks (l : SatLayout) (m : Array UInt32) : Bool :=
