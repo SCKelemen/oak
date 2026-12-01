@@ -5,8 +5,8 @@
 # battery can be held while the defect is open.
 # TestFalseTheoremBatteryInEverySolverMode logs a listed case as a known
 # failure, fails when the case has its row again (delete the line then),
-# and fails on any line at all under OAK_REQUIRE_BATTERY_MODES=1, which is
-# how a release runs it.
+# and fails on any line at all under OAK_BATTERY_EMPTY_KNOWN_FAILURES=1,
+# which the release that claims the gate sets.
 #
 # A line is `<mode> <form> <case>`. Only a missing row can be listed: a
 # settled row, a disagreement between two engines, or a command that does

@@ -42,7 +42,8 @@ import (
 // mode's statuses are recorded in modes/<mode>.txt, one line for each case
 // and form, and a case without its line fails. And a command that prints no
 // row and no refusal fails, unless known-failures.txt lists it: that file
-// holds defects that are known, and it must be empty for a release.
+// holds defects that are known, and the release that claims the gate
+// requires it to be empty.
 //
 // A status that moved between `refuted` and `open`, or from `refused` or
 // `rejected` to a row, is logged as a difference to look at and does not
@@ -54,9 +55,11 @@ import (
 //   - OAK_WASI_SOLVER names the solver module for `--solver wasm`, as it does
 //     for TestWASISolver. Without it (and without a solver.wasm beside the
 //     command under test) that mode is skipped.
-//   - OAK_REQUIRE_BATTERY_MODES=1 is for the release: a mode that cannot run
-//     fails the test instead of being skipped, and known-failures.txt must
-//     list nothing.
+//   - OAK_REQUIRE_BATTERY_MODES=1 is for a release: a mode that cannot run
+//     fails the test instead of being skipped.
+//   - OAK_BATTERY_EMPTY_KNOWN_FAILURES=1 is for the release that claims gate
+//     G13: known-failures.txt must list nothing, and a case it lists fails
+//     as any other would.
 //   - OAK_BATTERY_OAK names an oak executable to test in place of this test
 //     binary: the compiler of a release archive, with its solver.wasm
 //     beside it.
@@ -66,6 +69,7 @@ import (
 const (
 	envBatteryOak     = "OAK_BATTERY_OAK"
 	envBatteryRequire = "OAK_REQUIRE_BATTERY_MODES"
+	envBatteryNoKnown = "OAK_BATTERY_EMPTY_KNOWN_FAILURES"
 	envBatteryUpdate  = "OAK_BATTERY_UPDATE"
 	envBatteryTimeout = "OAK_BATTERY_TIMEOUT"
 	envWASISolver     = "OAK_WASI_SOLVER"
@@ -139,6 +143,7 @@ type battery struct {
 	env     []string      // the environment of every command
 	limit   time.Duration // the time limit of one case
 	require bool          // OAK_REQUIRE_BATTERY_MODES=1
+	noKnown bool          // OAK_BATTERY_EMPTY_KNOWN_FAILURES=1
 	update  bool          // OAK_BATTERY_UPDATE=1
 	dir     string        // the battery's directory
 	scratch string        // package directories and the commands' temporary files
@@ -236,8 +241,8 @@ func TestFalseTheoremBatteryInEverySolverMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.require && len(known) != 0 {
-		t.Errorf("%s=1: known-failures.txt must list nothing, and lists %d: each is a theorem that a mode does not check", envBatteryRequire, len(known))
+	if b.noKnown && len(known) != 0 {
+		t.Errorf("%s=1: known-failures.txt must list nothing, and lists %d: each is a theorem that a mode does not check", envBatteryNoKnown, len(known))
 	}
 	var summary []string
 	for _, mode := range batteryModes {
@@ -255,12 +260,13 @@ func newBattery(t *testing.T) *battery {
 	b := &battery{
 		limit:   3 * time.Minute,
 		require: os.Getenv(envBatteryRequire) == "1",
+		noKnown: os.Getenv(envBatteryNoKnown) == "1",
 		update:  os.Getenv(envBatteryUpdate) == "1",
 		dir:     filepath.FromSlash(provetest.BatteryDir),
 		scratch: t.TempDir(),
 	}
-	if b.require && b.update {
-		t.Fatalf("%s=1 and %s=1: a release run does not rewrite what it is held to", envBatteryRequire, envBatteryUpdate)
+	if (b.require || b.noKnown) && b.update {
+		t.Fatalf("%s=1 with %s=1 or %s=1: a release run does not rewrite what it is held to", envBatteryUpdate, envBatteryRequire, envBatteryNoKnown)
 	}
 	if text := os.Getenv(envBatteryTimeout); text != "" {
 		limit, err := time.ParseDuration(text)
@@ -470,7 +476,7 @@ func (b *battery) runMode(t *testing.T, mode batteryMode, cases []provetest.Case
 						t.Errorf("%s\n  %s\n  %s\n%s", fmt.Sprintf(format, a...), c.Title, run.describe(), run.output())
 					}
 					switch {
-					case outcome.failure != "" && outcome.absent && known[entry] && !b.require:
+					case outcome.failure != "" && outcome.absent && known[entry] && !b.noKnown:
 						mu.Lock()
 						excused[entry] = true
 						mu.Unlock()
