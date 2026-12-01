@@ -1,0 +1,6 @@
+// A u64 constant with its top bit set is large, not negative: 2^63 is not
+// below 256.
+// theorem: f_big_lt
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_big_lt: theorem (x: u8) { u64(0x8000000000000000) < u64(x) + u64(1) }

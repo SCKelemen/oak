@@ -1,0 +1,5 @@
+// Negative zero compares equal to zero and has its sign bit set.
+// theorem: t
+// go: refuted
+t: theorem (x: f64) { x != f64(0.0) || u64_bits_f64(x) == u64(0) }
+main: (): i32 = 0

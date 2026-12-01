@@ -1,0 +1,17 @@
+// The match is a statement that stores through a span: bump(0) adds 1, not
+// 111.
+// theorem: f_m_bump
+// go: refuted
+// probe: prove-engine/m/m1.oak
+bump: (n: u32, out: [*]i32): () {
+  n ?
+    | 0 => { out[0] = out[0] + 1 }
+    | 1 => { out[0] = out[0] + 10 }
+    | _ => { out[0] = out[0] + 100 }
+}
+
+f_m_bump: theorem (n: u8) {
+  acc: [1]i32 = [0]
+  bump(u32(n), span(&acc))
+  acc[0] == (n == u8(0) ? 111 | (n == u8(1) ? 110 | 100))
+}

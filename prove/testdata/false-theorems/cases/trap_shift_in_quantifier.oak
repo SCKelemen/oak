@@ -1,0 +1,7 @@
+// The shift under the binder traps for counts from 8 to 63, which the
+// guard admits.
+// theorem: q_fa_shift8
+// go: open
+// probe: prove-engine/bat/i_loops.oak
+// probe: prove-engine/bat/qlaw.oak
+q_fa_shift8: theorem (y: u8) { forall (x: u8) { x >= u8(64) || (y >> x) <= y } }

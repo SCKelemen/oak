@@ -1,0 +1,5 @@
+// False at one value of 2^64.
+// theorem: f_w_one
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_one: theorem (x: u64) { x != u64(0xDEADBEEFCAFEBABE) }

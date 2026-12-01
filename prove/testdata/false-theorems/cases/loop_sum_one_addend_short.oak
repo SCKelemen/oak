@@ -1,0 +1,14 @@
+// A hundred addends of x are 100 * x, not 99 * x. The body loops 100
+// times.
+// theorem: f_loop_sum
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+f_loop_sum: theorem (x: u32) {
+  s: u32 = 0
+  i: u32 = 0
+  while i < u32(100) {
+    s = s + x
+    i = i + u32(1)
+  }
+  s == x * u32(99)
+}

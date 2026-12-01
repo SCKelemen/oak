@@ -1,0 +1,5 @@
+// A view may hold three elements or more.
+// theorem: false_len
+// go: open
+// probe: prove-engine/lean1/l3.oak
+false_len: theorem (xs: []u8) { len(xs) < u32(3) }

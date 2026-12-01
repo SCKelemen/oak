@@ -1,0 +1,6 @@
+// Truncation of a u128 to u64 drops the high half: at x = 2^64 the round
+// trip gives 0.
+// theorem: t
+// go: refuted
+t: theorem (x: u128) { u128(u64_trunc_u128(x)) == x }
+main: (): i32 = 0

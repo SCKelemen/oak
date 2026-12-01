@@ -1,0 +1,5 @@
+// Two binders named x, each with its own scope: both sides fail at y = 0.
+// theorem: f_q_scope
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_scope: theorem (y: u8) { forall (x: u8) { x <= y } || exists (x: u8) { x > y && x == u8(0) } }

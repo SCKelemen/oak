@@ -1,0 +1,5 @@
+// Doubling a byte wraps: at x = 128 the sum is 0.
+// theorem: f_double_ge
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_double_ge: theorem (x: u8) { x + x >= x }

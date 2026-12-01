@@ -1,0 +1,5 @@
+// A universal claim that fails late in the binder's domain, at x = 200.
+// theorem: t
+// go: refuted
+t: theorem () { forall (x: u8) { x < u8(200) } }
+main: (): i32 = 0

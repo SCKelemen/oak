@@ -1,0 +1,6 @@
+// Subtraction is not commutative at 128 bits either: 1 - 0 is not 0 - 1.
+// The declared law is false.
+// theorem: law_bad_sub128_commutative
+// go: refuted
+bad_sub128: (a: u128, b: u128): u128 laws { commutative } = a - b
+main: (): i32 = 0
