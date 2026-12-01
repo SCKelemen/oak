@@ -4023,6 +4023,20 @@ call that returns one has written nothing.
   shared. A replica that applies only contiguous intervals never lacks a
   node's parent or right origin, so no delta is retried. Tested against a
   model; not proved and not measured.
+- **Causal stability** (section 15.11), for the one dot-store type that
+  keeps entries for what is gone: a removed element of a remove-wins set
+  holds its remove entry until `rwset_forget_delta(entries, count, vv,
+  matrix, elem, dead)` removes it, which it does only when every entry of
+  the element is causally stable: every member has reported a vector that
+  covers it (`stable_encode(dst, actor, vv)` writes a report,
+  `stable_receive(matrix, vv, src)` keeps the latest of each member in a
+  matrix of `n * n` words), and this replica holds everything each member
+  had created by its report (`stable_dot(matrix, vv, dot)` is the rule).
+  Forgetting is a delta like any other and goes to `sync_record`; reads do
+  not change. The membership is the vector's actors, fixed. A sequence
+  keeps its tombstones: its insert rule names deleted nodes, and section
+  15.11 says what reclaiming them would need. Tested against the history
+  of adds and removes; not proved and not measured.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
