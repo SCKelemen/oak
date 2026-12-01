@@ -206,7 +206,7 @@ the tree it was meant to have: the original's declarations with the new
 spellings, in the other order, with the new ones among them; for a body,
 the same declarations by name.
 
-Four transformations write a program another way that the specification
+Five transformations write a program another way that the specification
 calls **the same tree**: a conditional and its match, a loop body in braces
 and by indentation, an operand in parentheses. Their twins are held to the
 original's tree, node by node, and by nothing of where a node stands or
@@ -266,9 +266,8 @@ main: (): i32 = i32_bits_u32(pick(u32(1), u32(2)))
 Where it stands says nothing (`docs/spec/83-modules.md` section 2), and
 that is the point of the place: a compiler that reads the declarations in
 order meets the copy after the original and before the calls further down.
-With the compiler of 2026-12-01 this twin gives 2, and gives 1, as the
-source says, when the added function stands at the end of the file or
-before `pick`.
+Until #1269 this twin gave 2, and gave 1, as the source says, when the
+added function stood at the end of the file or before `pick`.
 
 The copy has **another body**, so that a compiler which takes the copy for
 the original gives another result: a constant for a result that is a

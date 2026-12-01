@@ -182,6 +182,30 @@ a directory. So the twin is right and its original is not:
 and the review wrote it to be refused (`EXPECT: reject`). Two functions
 and two bindings under one name are refused both ways (`OAK-T1003`).
 
+finding: session-name-declared-later
+by hand: a program the session does not take as it stands has no session to hold a twin to, and 26 of the 610 are left out of the lane for this
+where: docs/spec/83-modules.md sections 2 and 10
+owner: the session's check of an input (repl/session.go)
+A session does not take a function that calls one declared further down:
+    main: (): i32 = i32_bits_u32(helper(u32(2)))
+    helper: (x: u32): u32 = x + u32(40)
+    gives: theorem () { main() == i32(42) }
+The lanes:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                builds, and the program exits 42
+    oak repl                 does not take `main` (`OAK-T1001`, `undefined variable: helper`)
+Section 2 gives the declarations of a package one scope, and section 10
+says of a session that its declarations behave as in a build, "and a
+function may be declared after the statement that calls it". The session
+checks each input against what it has, and `docs/spec/115-tooling.md`
+section 1 has an input that does not check change nothing: so `main` is
+gone when `helper` arrives. The same holds for a type named before it is
+declared (`OAK-T1002`). One of the two sentences is to give way, and that
+is the maintainer's; until then a twin whose declarations stand in another
+order is not put to the session.
+
 finding: record-literal-as-a-statement
 by hand: `block-around-tail` puts no block where the braces would read as a record, so no twin has the form
 where: docs/spec/90-backend.md section 5b; docs/spec/115-tooling.md section 1, `oak vet`; docs/spec/10-syntax.md section 4c
