@@ -1,0 +1,22 @@
+// The twin of the case beside this one, with a name the program may
+// write: its function is its own, the builtin is the library's validator
+// in every lane, the built program returns 1, and `oak prove` decides
+// that it does. Refusing the reserved sequence must not refuse this.
+// finding: library-language-requests-2026-11 D39
+// roadmap: A13, B4, L1
+// frontend: accept
+// build: exit 1
+// sanitize: clean
+// prove: decided ascii_is_valid
+utf8_valid: (s: []u8): Bool = false
+
+f: (): u32 {
+  a: [1]u8 = [65]
+  is_valid_utf8(view(&a)) ? u32(1) | u32(0)
+}
+
+ascii_is_valid: theorem () { f() == u32(1) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}
