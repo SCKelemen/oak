@@ -22,7 +22,7 @@
 // Reporting. The failure signature is invariant:<id>, the caller's id and
 // nothing else. Before failing, the law records one trace event (id
 // laws.TRACE): payload a is the law's code, payload b the clause within
-// the law that failed, with the case indices of a case-analysis failure
+// the law that failed, with case indices or comparator operand positions
 // in bits 8..31 and 32..55 (the constants below);
 // examples/testing/laws/oak-trace.json is the schema that prints them by
 // name. Laws with two failure modes worth telling apart at the signature
@@ -65,6 +65,7 @@ pub BOUNDED: u64 = 30
 pub LATTICE: u64 = 31
 pub DISTRIBUTIVE_LATTICE: u64 = 32
 pub STABLE_SORT: u64 = 33
+pub COMPARATOR: u64 = 34
 pub EXHAUSTIVE: u64 = 40
 pub EXCLUSIVE: u64 = 41
 pub CLASSIFIES: u64 = 42
@@ -112,6 +113,7 @@ pub CLAUSE_OVERLAP: u64 = 26
 pub CLAUSE_RANGE: u64 = 27
 pub CLAUSE_UNREACHED: u64 = 28
 pub CLAUSE_WITHIN: u64 = 29
+pub CLAUSE_REVERSE: u64 = 30
 
 // Payload a is the index of the first offending element in an enumerated
 // domain or in the view passed to law_equal_range_by.
@@ -131,8 +133,8 @@ note_input: (index: u32): () {
   testing_trace(TRACE_INPUT, u64(index), u64(0))
 }
 
-// The clause word of a case-analysis failure: the clause in the low byte,
-// the first case index in bits 8..31 and the second in bits 32..55.
+// A clause with two input or case positions: the clause in the low byte,
+// the first index in bits 8..31 and the second in bits 32..55.
 case_clause: (clause: u64, first: u32, second: u32): u64 =
   clause | (u64(first) << u64(8)) | (u64(second) << u64(32))
 
@@ -224,6 +226,42 @@ pub law_total_order_views[T]: (a: []T, b: []T, c: []T, le: ([]T, []T) -> Bool ef
   hold(le(a, b) || le(b, a), TOTAL_ORDER, CLAUSE_TOTAL, id)
   hold(!(le(a, b) && le(b, a)) || eq(a, b), TOTAL_ORDER, CLAUSE_ANTISYMMETRIC, id)
   hold(!(le(a, b) && le(b, c)) || le(a, c), TOTAL_ORDER, CLAUSE_TRANSITIVE, id)
+}
+
+// A strict comparison must change sign on reversal. A tie must stay tied.
+reversed_pair: (forward: Ordering, backward: Ordering): Bool = forward ?
+  | .Less => backward == .Greater
+  | .Equal => backward == .Equal
+  | .Greater => backward == .Less
+
+// The three directed edges a->b->c->a of a ranked triple either tie
+// throughout, or include both an increase and a decrease.
+comparator_clause: (aa: Ordering, bb: Ordering, cc: Ordering, ab: Ordering, ba: Ordering,
+    bc: Ordering, cb: Ordering, ca: Ordering, ac: Ordering): u64 {
+  aa != .Equal ? { return case_clause(CLAUSE_REFLEXIVE, u32(0), u32(0)) }
+  bb != .Equal ? { return case_clause(CLAUSE_REFLEXIVE, u32(1), u32(1)) }
+  cc != .Equal ? { return case_clause(CLAUSE_REFLEXIVE, u32(2), u32(2)) }
+  !reversed_pair(ab, ba) ? { return case_clause(CLAUSE_REVERSE, u32(0), u32(1)) }
+  !reversed_pair(bc, cb) ? { return case_clause(CLAUSE_REVERSE, u32(1), u32(2)) }
+  !reversed_pair(ca, ac) ? { return case_clause(CLAUSE_REVERSE, u32(2), u32(0)) }
+  less: Bool = ab == .Less || bc == .Less || ca == .Less
+  greater: Bool = ab == .Greater || bc == .Greater || ca == .Greater
+  less == greater ? u64(0) | CLAUSE_TRANSITIVE
+}
+
+// Check the sort comparator on every ordered pair of three samples.
+// Equal keys may have distinct payloads.
+pub law_comparator[T]: (a: T, b: T, c: T, compare: (T, T) -> Ordering effects { }, id: u32): () {
+  clause: u64 = comparator_clause(compare(a, a), compare(b, b), compare(c, c),
+    compare(a, b), compare(b, a), compare(b, c), compare(c, b), compare(c, a), compare(a, c))
+  hold(clause == u64(0), COMPARATOR, clause, id)
+}
+
+// Compare whole borrowed views using a specialization on their element type.
+pub law_comparator_views[T]: (a: []T, b: []T, c: []T, compare: ([]T, []T) -> Ordering effects { }, id: u32): () {
+  clause: u64 = comparator_clause(compare(a, a), compare(b, b), compare(c, c),
+    compare(a, b), compare(b, a), compare(b, c), compare(c, b), compare(c, a), compare(a, c))
+  hold(clause == u64(0), COMPARATOR, clause, id)
 }
 
 RangeCheck: type = Valid | InvalidBounds | Mismatch: u32

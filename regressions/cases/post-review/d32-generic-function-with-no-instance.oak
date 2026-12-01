@@ -1,0 +1,12 @@
+// A generic function bound where nothing gives it a function type has no
+// instance to be, and `oak vet` says so: OAK-T1005, at the name. The
+// review's `type-system` F12 (`q04`) as it was written: it passed `oak vet`
+// and stopped the build on `codegen: inferred callable f has no supported C
+// signature`, a message with no code and no place.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/generic_as_value.oak
+// frontend: reject OAK-T1005
+identity[T]: (value: T): T = value
+
+main: (): i32 = { f := identity; a: u32 = f(u32(1)); b: Bool = f(true); (a == 1 && b) ? 0 | 1 }

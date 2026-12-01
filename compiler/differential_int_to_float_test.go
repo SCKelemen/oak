@@ -166,3 +166,115 @@ hex: (v: u64): () {
 		}
 	}
 }
+
+// A u128 rounds once to a float too (`f32_round_u128`, `f64_round_u128`):
+// at run time and in a global's constant initializer, compiled and
+// interpreted, to math/big's exact rounding of the 128-bit value, an
+// overflow past the largest finite f32 to infinity. The interpreter had no
+// case for a u128 operand, so a conversion failed there ("requires a u128
+// operand, got U128"), a global's initializer did not fold, and the build
+// refused a program vet accepted.
+func TestDifferentialU128ToFloatRoundsOnce(t *testing.T) {
+	type input struct{ hi, lo uint64 }
+	inputs := []input{
+		{0, 5},
+		{1, 1},                           // 2^64 + 1
+		{1 << 63, 1<<39 | 1},             // 2^127 + 2^103 + 1: above an f32 tie
+		{1 << 63, 1 << 39},               // 2^127 + 2^103: an f32 tie, to even
+		{1 << 36, 1<<12 | 1},             // 2^100 + 2^76 + 1
+		{1 << 36, 1<<47 | 1},             // 2^100 + 2^47 + 1: above an f64 tie
+		{math.MaxUint64, math.MaxUint64}, // 2^128 - 1: infinity as an f32
+		{math.MaxUint64, 1 << 63},        // 2^128 - 2^63: past the f32 overflow threshold too
+	}
+	exact := func(in input, width int) uint64 {
+		v := new(big.Int).SetUint64(in.hi)
+		v.Lsh(v, 64)
+		v.Or(v, new(big.Int).SetUint64(in.lo))
+		f := new(big.Float).SetMode(big.ToNearestEven)
+		if width == 32 {
+			x, _ := f.SetPrec(24).SetInt(v).Float32()
+			return uint64(math.Float32bits(x))
+		}
+		x, _ := f.SetPrec(53).SetInt(v).Float64()
+		return math.Float64bits(x)
+	}
+	// Integer literals stop at 64 bits: the halves, joined.
+	literal := func(in input) string {
+		return fmt.Sprintf("((u128(u64(0x%x)) << u128(64)) | u128(u64(0x%x)))", in.hi, in.lo)
+	}
+	var src strings.Builder
+	src.WriteString(`putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+hex: (v: u64): () {
+  shift: u64 = 64
+  i: u32 = 0
+  while i < 16 {
+    shift = shift - 4
+    d: u64 = (v >> shift) & 15
+    ch: u64 = d < 10 ? d + 48 | d + 87
+    _ = putchar(c.Int(i32_bits_u32(u32_trunc_u64(ch))))
+    i = i + 1
+  }
+  _ = putchar(c.Int(10))
+}
+
+to32: (x: u128): u64 = u64(u32_bits_f32(f32_round_u128(x)))
+to64: (x: u128): u64 = u64_bits_f64(f64_round_u128(x))
+`)
+	for k, in := range inputs {
+		fmt.Fprintf(&src, "global32_%d: u64 = u64(u32_bits_f32(f32_round_u128(%s)))\n", k, literal(in))
+		fmt.Fprintf(&src, "global64_%d: u64 = u64_bits_f64(f64_round_u128(%s))\n", k, literal(in))
+	}
+	src.WriteString("\nmain: (): i32 {\n")
+	for k, in := range inputs {
+		fmt.Fprintf(&src, "  hex(to32(%s))\n  hex(to64(%s))\n  hex(global32_%d)\n  hex(global64_%d)\n", literal(in), literal(in), k, k)
+	}
+	src.WriteString("  0\n}\n")
+	stdout, code, abnormal := buildAndRunOutput(t, "u128tofloat", src.String())
+	if abnormal || code != 0 {
+		t.Fatalf("compiled program exited (%d, abnormal=%v)", code, abnormal)
+	}
+	lines := strings.Fields(stdout)
+	if len(lines) != 4*len(inputs) {
+		t.Fatalf("compiled program printed %d results, want %d:\n%s", len(lines), 4*len(inputs), stdout)
+	}
+	model, err := New().WithSource("u128tofloat.oak", src.String()).Check().Get()
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
+	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
+		if e, isErr := result.(*object.Error); isErr {
+			t.Fatalf("interpreter error evaluating program: %s", e.Message)
+		}
+	}
+	interpret := func(expr string) uint64 {
+		result := evaluator.Eval(parser.New(layout.New(scanner.New(expr))).ParseProgram(), env)
+		integer, ok := result.(*object.Integer)
+		if !ok {
+			t.Fatalf("%s returned %s", expr, result.Inspect())
+		}
+		return uint64(integer.Value)
+	}
+	for k, in := range inputs {
+		for j, c := range []struct {
+			what, expr string
+			width      int
+		}{
+			{"f32 at run time", "to32(" + literal(in) + ")", 32},
+			{"f64 at run time", "to64(" + literal(in) + ")", 64},
+			{"f32 as a global", fmt.Sprintf("global32_%d", k), 32},
+			{"f64 as a global", fmt.Sprintf("global64_%d", k), 64},
+		} {
+			want := exact(in, c.width)
+			compiled, err := strconv.ParseUint(lines[4*k+j], 16, 64)
+			if err != nil {
+				t.Fatalf("bad hex %q", lines[4*k+j])
+			}
+			if interpreted := interpret(c.expr); compiled != want || interpreted != want {
+				t.Errorf("%s of %s: reference %#x, compiled %#x, interpreter %#x", c.what, literal(in), want, compiled, interpreted)
+			}
+		}
+	}
+}

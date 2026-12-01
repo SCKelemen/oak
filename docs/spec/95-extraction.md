@@ -74,7 +74,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `g(args)` | `let (r, spans...) ← g args fuel`, hoisted before the statement; the span owners are rebound — and such a rebinding inside a loop body or a conditional arm is a write of that loop or arm, so the owner is in the tuple the helper returns (oak #186). A **record parameter holding a span field** (`MutTensor2`, written through `t.data[i] = v`) is threaded the same way: the callee returns the record with its array updated and the caller rebinds the record variable, so a store inside `tensor_set` reaches `tensor_matmul`'s caller |
 | `s: [*]T = items[a:b]`, `s: [*]T = subslice(items, a, n)`, `s: [*]T = span(&buf)`, `s: [*]T = other` (a writable window; the annotation may be inferred) | `let s := items.extract a b` plus `let s_lo : Nat := a`; after every statement that rebinds `s` (a store, a call), the window is written back — `let items := (items.extract 0 s_lo) ++ s ++ (items.extract (s_lo + s.size) items.size)`, or `let buf := s` for a whole span or a span variable — innermost window first through nested windows, and the owner joins the enclosing write sets, because in Oak the window aliases the owner's storage. Section 3a lists every aliasing shape and whether it is modeled or refused |
 | `assert(c)` | `let () ← if c then pure () else none` |
-| `name: theorem (params) { e }` | the `def` of the function it is, then `theorem name_holds (params) (fuel : Nat) : name params fuel = some true` with the automatic script of `125-verification.md` §5; the module imports `Std.Tactic.BVDecide` when it states one |
+| `name: theorem (params) { e }` | the `def` of the function it is, then `theorem name_holds (params) (fuel : Nat) : name params fuel = some true` with the attempted proof of `125-verification.md` §5. A loop reached at zero fuel yields `none`. For a handwritten sufficient-fuel theorem, import a definitions-only extraction of its ordinary function roots. The generated theorem module imports `Std.Tactic.BVDecide` |
 | `E: type = A \| B: T` | `inductive E where \| A \| B (payload : T)` deriving `Repr, Inhabited, BEq, DecidableEq` |
 | `R: type = struct { h: [8]u32, n: u32 }` | `structure R where ...` deriving `Repr, BEq, DecidableEq` with an explicit `instance : Inhabited R := ⟨{ h := Array.replicate 8 0, n := 0 }⟩`: the zero record an uninitialized `r: R` denotes, a fixed array field being its N zeroes rather than the empty array `deriving Inhabited` would choose (section 3) |
 | `Result[u32, E]`, `Option[Item]` | one inductive per instantiation the checker recorded, under its mangled name: `Result_u32_E`, `Option_Item` — the concrete tagged union the C backend emits (codegen/mono.go); templates are never emitted |
@@ -1251,8 +1251,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   accepts with a range holding exactly the dropped entries the state
   after satisfies `DotsChecked` and denotes `DotStore.clear`
   (`clearState_checked`, `clearState_refines`).
-  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
-  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fuel above the entry, cloud and dead
   lengths plus three, every outcome of `dots_apply_delta`:
   `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
   written, or `Ok` with a live state that is `Applied` (checked again,
@@ -1316,7 +1315,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `awset_add_delta_law`, `awset_remove_delta_law`,
   `mvreg_write_delta_law`, `rwset_add_delta_law`,
   `rwset_remove_delta_law`, `ormap_put_delta_law`,
-  `ormap_remove_delta_law`), for a count below `2^32 - 1`.
+  `ormap_remove_delta_law`).
   `Oak/Stdlib/CrdtMapCounterRefinement.lean` adds the increment of the
   counter-valued map, the one mutator that is not a single `dots_assign`
   or `dots_clear`: `ormap_counter_event_refines` — on a state
@@ -1379,15 +1378,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   linking loops, the threaded walk and the copying loop.
   `Oak/Stdlib/CrdtSeqMergeRefinement.lean` is the merge:
   `seq_merge_spec` — the merge stores the two-pointer union `seqUnion`
-  and the pointwise maximum of the vectors when the union fits;
+  and the pointwise maximum of the vectors when the union fits and has at
+  most `SEQ_SLOT` nodes, and marks the index it is given;
   `seqUnion_refines`, `seqUnion_comm`, `seqUnion_assoc`,
   `seqUnion_idem` — the union by id is a join; `seq_merge_valid` — two
   valid states whose records of one id agree up to the deleted bit merge
   into a valid state, a tree when both are; `seq_merge_index` — followed
   by `seq_index` every invariant holds; `seq_merge_comm` — the two
   orders give the same live nodes, vector and document;
-  `seq_merge_stale_index` — a kernel-checked merge that changes no count
-  and leaves the old index wrong.
+  `seq_merge_oversize`, `seq_merge_ok_slots` — a larger union is `Full`
+  with nothing written; `marked_reads`, `marked_fits`, `seq_merge_marks`
+  — no read and no mutator accepts the index a successful merge returns,
+  until `seq_index` rebuilds it; `seq_merge_marks_instance` — the
+  kernel-checked merge that changes no count and used to leave the old
+  index wrong.
   `Oak/Stdlib/CrdtVarintRefinement.lean` is the LEB128 integers of the
   encoding over the extracted `enc_put`, `enc_get` and `enc_size`, at
   any offset: `enc_get_eq` (total, fuel-independent), `enc_put_spec`,
@@ -1942,15 +1946,18 @@ most; the kernel-decided facts use no axioms.
   the header's count and `rb_validate` returns false. The safe-mode
   forms are steps for every hook index (the inserts given only that the
   total weight stays below `2 ^ 32` when the hook is inserted, the erase
-  given that the hook is not linked outside the tree):
+  with no condition):
   `rb_try_insert_equal_ok`, `rb_try_insert_unique_ok` and
-  `rb_try_erase_ok` (on an argument that passes the check the safe-mode
-  form is the normal-mode form), `good_try_insert_equal`,
+  `rb_try_erase_ok` (on an argument that passes the check, and for the
+  erase the membership walk, the safe-mode form is the normal-mode
+  form), `rb_try_erase_refused` (when the walk returns false the erase
+  is `Err NotLinked` and the array is unchanged), `good_try_insert_equal`,
   `good_try_insert_unique` and `good_try_erase` (on a `Good` tree: an
   error and the unchanged array, or the normal-mode operation and a
-  `Good` result). `try_erase_foreign_stuck`: `rb_try_erase` of an element
-  of a tree under another header of the same hook array passes the check
-  and does not return within fuel 66 (kernel evaluation).
+  `Good` result; the erase returns `Ok` exactly for an element).
+  `try_erase_foreign_refused`: `rb_try_erase` of an element of a tree
+  under another header of the same hook array returns `Err NotLinked`
+  and changes nothing (kernel evaluation).
   `good_build_sorted`: `rb_build_sorted` on an empty `Good` tree and a
   run of distinct hooks in range, none the header, with non-decreasing
   keys and total weight below `2 ^ 32`, gives a `Good` tree whose
@@ -1961,9 +1968,17 @@ most; the kernel-decided facts use no axioms.
   `good_clear_unlink`: `tree_clear_unlink` on a well-formed tree gives
   the empty `Good` tree; `tree_clear` and `tree_clear_unlink` (fuel at
   least twice the size of the hook array) are steps of `Reach`.
-  Not steps of `Reach`: `tree_set_weight` and `rb_try_erase` on a hook
-  linked under another header, and any step that takes the total weight
-  to `2 ^ 32` or more.
+  Not steps of `Reach`: `tree_set_weight` on a hook linked under
+  another header, and any step that takes the total weight to `2 ^ 32`
+  or more.
+- `Oak/Stdlib/IntrusiveTreeOwns.lean`: `rb_owns`, the membership walk of
+  `rb_try_erase` (parent links from the hook, each checked against the
+  parent's child links, at most 64 steps). On a well-formed `RedBlack`
+  tree, for every hook index other than the header and fuel at least 66:
+  `rb_owns_mem` (true on an element; the height bound
+  `2 * log2 (n + 1) ≤ 64` shows the step limit cuts no element off) and
+  `rb_owns_not_mem` (false on any other hook, whatever its links).
+  `rb_owns_total`: it returns for any hook array.
 - `Oak/Stdlib/IntrusiveTreeBuild.lean`: the bulk build. `build order lo m`
   is the median-split tree of the run `order[lo .. lo + m)` and
   `inorder_build` its in-order sequence, the run. `painted_colored`: with
@@ -2082,8 +2097,12 @@ most; the kernel-decided facts use no axioms.
   exceeded on a `Table`. `hash_try_insert_table`,
   `hash_try_insert_unique_table` and `hash_try_erase_table` are the
   safe-mode forms on a `Table` for every hook index.
-  `try_erase_stale_drops_member` is a kernel-evaluated witness that the
-  `prev != i` check of `hash_try_erase` does not establish membership.
+  `hash_holds_spec`: the membership walk of `hash_try_erase` (the chain
+  of the hook's bucket from its head) returns true exactly for a hook in
+  a chain, so `hash_try_erase_table` gives `Err NotLinked` and unchanged
+  arrays for every hook in no chain, whatever its links (fuel above
+  `nodes.size`). `try_erase_stale_refused` is the kernel-evaluated
+  instance: a hook in no chain whose `prev` link names a member.
 - `Oak/Stdlib/IntrusiveHashRehash.lean`: the incremental rehash.
   `Split old new nodes cursor co cn` is the invariant of a set in the
   middle of one: a `Table` on each bucket array over the same hooks, the
@@ -2100,9 +2119,11 @@ most; the kernel-decided facts use no axioms.
   `rehash_loop1` is the outer loop; `hash_rehash_step_spec` keeps `Split`
   and the members with fuel above `old.size + nodes.size` and returns the
   cursor `min old.size (cursor + budget)`; `hash_rehash_all_spec` ends in
-  a `Table` on `new` with the members of `old`. `try_erase_wrong_array`
-  and `rehash_into_empty_loses` are kernel-evaluated witnesses of two
-  conditions that are not checked.
+  a `Table` on `new` with the members of `old`.
+  `try_erase_wrong_array_refused` (kernel evaluation): during a rehash,
+  `hash_try_erase` given `old` for a hook that has moved to `new` is
+  `Err NotLinked` and changes nothing. `rehash_into_empty_loses` is a
+  kernel-evaluated witness of a condition that is not checked.
 - `Oak/Stdlib/IntrusiveForward.lean`: the singly linked list and the FIFO
   queue against a sequence. `Fn next i` reads a link; `Seg nx m t x xs`
   says that following `nx` from `x` spells `xs` and then reaches `t`;

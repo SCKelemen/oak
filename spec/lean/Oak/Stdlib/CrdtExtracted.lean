@@ -171,6 +171,50 @@ structure SyncJoined where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited SyncJoined := ⟨{ count := (0 : UInt32), changed := false }⟩
 
+structure SeqOp where
+  insert : Bool
+  node : SeqNode
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqOp := ⟨{ insert := false, node := (default : SeqNode) }⟩
+
+structure SeqDot where
+  dot : UInt64
+  ok : Bool
+  next : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqDot := ⟨{ dot := (0 : UInt64), ok := false, next := (0 : UInt32) }⟩
+
+structure SeqRead where
+  op : SeqOp
+  ok : Bool
+  next : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqRead := ⟨{ op := (default : SeqOp), ok := false, next := (0 : UInt32) }⟩
+
+structure SeqSyncHead where
+  kind : UInt32
+  lo : UInt64
+  hi : UInt64
+  at_ : UInt32
+  state : SeqHead
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqSyncHead := ⟨{ kind := (0 : UInt32), lo := (0 : UInt64), hi := (0 : UInt64), at_ := (0 : UInt32), state := (default : SeqHead) }⟩
+
+structure SeqStep where
+  ok : Bool
+  error : Error
+  count : UInt32
+  changed : Bool
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqStep := ⟨{ ok := false, error := (default : Error), count := (0 : UInt32), changed := false }⟩
+
+structure SeqSyncPlan where
+  total : UInt64
+  changed : Bool
+  agrees : Bool
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqSyncPlan := ⟨{ total := (0 : UInt64), changed := false, agrees := false }⟩
+
 inductive Result_Bool_CausalFrontierError where
   | Ok (payload : Bool)
   | Err (payload : CausalFrontierError)
@@ -208,6 +252,11 @@ inductive Result_SeqHead_Error where
 
 inductive Result_SeqNode_Error where
   | Ok (payload : SeqNode)
+  | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_SeqSyncHead_Error where
+  | Ok (payload : SeqSyncHead)
   | Err (payload : Error)
   deriving Repr, Inhabited, BEq, DecidableEq
 
@@ -328,6 +377,10 @@ def ENC_SYNC_ACK : UInt32 := (12 : UInt32)
 def SYNC_LIVE : UInt64 := (9223372036854775808 : UInt64)
 
 def SYNC_SEQ_MAX : UInt64 := (9223372036854775807 : UInt64)
+
+def ENC_SYNC_SEQ_DELTAS : UInt32 := (13 : UInt32)
+
+def ENC_SYNC_SEQ_STATE : UInt32 := (14 : UInt32)
 
 def vv_merge.loop1 (dst : Array UInt64) (src : Array UInt64) (i : UInt32) : Nat → Option (Array UInt64 × UInt32)
   | 0 => none
@@ -1770,7 +1823,7 @@ def dots_clear (entries : Array Dotted) (count : UInt32) (lo : UInt32) (hi : UIn
 def delta_count (delta : Result_Delta_Error) (fuel : Nat) : Option (Result_u32_Error) := do
   pure (match delta with | (.Ok d) => (Result_u32_Error.Ok d.count) | (.Err e) => (Result_u32_Error.Err e))
 
-def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array UInt64) (cloud : Array UInt64) (dead : Array Dotted) (in_range : Bool) (need : UInt32) (tight : Bool) (frees : Bool) (i : UInt32) : Nat → Option (Array Dotted × Array UInt64 × Array UInt64 × Bool × UInt32 × Bool × UInt32)
+def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array UInt64) (cloud : Array UInt64) (dead : Array Dotted) (in_range : Bool) (need : UInt64) (tight : Bool) (frees : Bool) (i : UInt32) : Nat → Option (Array Dotted × Array UInt64 × Array UInt64 × Bool × UInt64 × Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (in_range && (decide (i < (dead.size.toUInt32)))) then do
@@ -1789,7 +1842,7 @@ def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array
             else (do
               pure false))
           let need ← (if r11 then (do
-              let need := (need + (1 : UInt32))
+              let need := (need + (1 : UInt64))
               pure need)
             else (do
               pure need))
@@ -1854,7 +1907,7 @@ def dots_apply_delta (entries : Array Dotted) (size : DotSize) (vv : Array UInt6
           pure ((r7 - (vv.getD r8.toNat (0 : UInt64))) != (1 : UInt64)))
         else (do
           pure false))
-      let need : UInt32 := (if r6 then (1 : UInt32) else (0 : UInt32))
+      let need : UInt64 := (if r6 then (1 : UInt64) else (0 : UInt64))
       let tight : Bool := (fresh && (size.count == (entries.size.toUInt32)))
       let frees : Bool := false
       let i : UInt32 := (0 : UInt32)
@@ -1864,7 +1917,7 @@ def dots_apply_delta (entries : Array Dotted) (size : DotSize) (vv : Array UInt6
           pure ((Result_DotSize_Error.Err Error.ActorOutOfRange), entries, vv, cloud, i))
         else (do
           let (r18, entries, vv, cloud, i) ← (
-            if ((decide (need > ((cloud.size.toUInt32) - size.cloud))) || (tight && (!frees))) then (do
+            if ((decide (need > (((cloud.size.toUInt32) - size.cloud).toUInt64))) || (tight && (!frees))) then (do
               pure ((Result_DotSize_Error.Err Error.Full), entries, vv, cloud, i))
             else (do
               let count : UInt32 := size.count
@@ -2569,17 +2622,18 @@ def seq_union_into (dst : Array SeqNode) (a : Array SeqNode) (b : Array SeqNode)
   let (dst, j, k) ← seq_union_into.loop3 dst b j k fuel
   pure (k, dst)
 
-def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64) := do
+def seq_merge_nodes (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64) := do
   let (r1, dst, dst_vv) ← (
     if (((a_vv.size.toUInt32) != (dst_vv.size.toUInt32)) || ((b_vv.size.toUInt32) != (dst_vv.size.toUInt32))) then (do
       pure ((Result_u32_Error.Err Error.ShapeMismatch), dst, dst_vv))
     else (do
+      let room : UInt64 := (if (decide ((dst.size.toUInt32) < SEQ_SLOT)) then ((dst.size.toUInt32).toUInt64) else (SEQ_SLOT.toUInt64))
       let r2 ← (
-        if (decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) <= ((dst.size.toUInt32).toUInt64))) then (do
+        if (decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) <= room)) then (do
           pure true)
         else (do
           let r3 ← seq_union_count a b fuel
-          pure (decide (r3 <= ((dst.size.toUInt32).toUInt64)))))
+          pure (decide (r3 <= room))))
       let (r4, dst, dst_vv) ← (
         if r2 then (do
           let (r5, dst_vv) ← causal_frontier_join_into dst_vv a_vv b_vv fuel
@@ -2589,6 +2643,20 @@ def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) 
           pure ((Result_u32_Error.Err Error.Full), dst, dst_vv)))
       pure (r4, dst, dst_vv)))
   pure (r1, dst, dst_vv)
+
+def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (index : Array UInt32) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64 × Array UInt32) := do
+  let (r1, dst, dst_vv) ← seq_merge_nodes dst dst_vv a a_vv b b_vv fuel
+  let (r2, index) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), index))
+    | (.Ok count) => (do
+      let index ← (if ((index.size.toUInt32) != (0 : UInt32)) then (do
+          let index := index.setIfInBounds 0 SEQ_NONE
+          pure index)
+        else (do
+          pure index))
+      pure ((Result_u32_Error.Ok count), index)))
+  pure (r2, dst, dst_vv, index)
 
 def seq_index.loop1 (scratch : Array UInt32) (nx : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none
@@ -5639,5 +5707,619 @@ def sync_ack (log : SyncLog) (acked : UInt64) (src : Array UInt8) (fuel : Nat) :
           pure (Result_SyncAcked_Error.Ok ({ acked := r5, refused := false } : SyncAcked))))
       pure r4))
   pure r3
+
+def seq_op_delete (id_ : UInt64) (fuel : Nat) : Option (SeqOp) := do
+  pure ({ insert := false, node := ({ id_ := id_, parent := (0 : UInt64), right := (0 : UInt64), value := (0 : UInt64), flags := (0 : UInt64) } : SeqNode) } : SeqOp)
+
+def seq_sync_op (slots : Array SyncSlot) (from_ : UInt32) (fuel : Nat) : Option (SeqOp) := do
+  let r1 ← (
+    if (((slots.getD from_.toNat (default : SyncSlot)).seq &&& SYNC_LIVE) != (0 : UInt64)) then (do
+      let parent : UInt64 := (slots.getD (from_ + (1 : UInt32)).toNat (default : SyncSlot)).key
+      let right : UInt64 := (slots.getD (from_ + (1 : UInt32)).toNat (default : SyncSlot)).dot
+      pure ({ insert := true, node := ({ id_ := (slots.getD from_.toNat (default : SyncSlot)).dot, parent := parent, right := right, value := (slots.getD from_.toNat (default : SyncSlot)).key, flags := (if ((parent != (0 : UInt64)) && (right == parent)) then (0 : UInt64) else SEQ_RIGHT) } : SeqNode) } : SeqOp))
+    else (do
+      let r2 ← seq_op_delete (slots.getD from_.toNat (default : SyncSlot)).dot fuel
+      pure r2))
+  pure r1
+
+def seq_sync_log (slots : Array SyncSlot) (log : SyncLog) (op : SeqOp) (fuel : Nat) : Option (SyncLog × Array SyncSlot) := do
+  let need : UInt32 := (if op.insert then (2 : UInt32) else (1 : UInt32))
+  let (r1, slots) ← (
+    if (decide (need > (slots.size.toUInt32))) then (do
+      pure (({ next := (log.next + (1 : UInt64)), base := (log.next + (1 : UInt64)), slots := (0 : UInt32) } : SyncLog), slots))
+    else (do
+      let (r2, slots) ← sync_room slots log need fuel
+      let room : SyncLog := r2
+      let at_ : UInt32 := room.slots
+      let slots ← (if op.insert then (do
+          let slots := slots.setIfInBounds at_.toNat ({ seq := (log.next ||| SYNC_LIVE), key := op.node.value, dot := op.node.id_ } : SyncSlot)
+          let slots := slots.setIfInBounds (at_ + (1 : UInt32)).toNat ({ seq := log.next, key := op.node.parent, dot := op.node.right } : SyncSlot)
+          pure slots)
+        else (do
+          let slots := slots.setIfInBounds at_.toNat ({ seq := log.next, key := (0 : UInt64), dot := op.node.id_ } : SyncSlot)
+          pure slots))
+      pure (({ next := (log.next + (1 : UInt64)), base := room.base, slots := (at_ + need) } : SyncLog), slots)))
+  pure (r1, slots)
+
+def seq_sync_record_insert (slots : Array SyncSlot) (log : SyncLog) (node : SeqNode) (fuel : Nat) : Option (Result_SyncLog_Error × Array SyncSlot) := do
+  let (r1, slots) ← (
+    if (decide (log.slots > (slots.size.toUInt32))) then (do
+      pure ((Result_SyncLog_Error.Err Error.ShapeMismatch), slots))
+    else (do
+      let (r2, slots) ← (
+        if (decide (log.next >= SYNC_SEQ_MAX)) then (do
+          pure ((Result_SyncLog_Error.Err Error.Overflow), slots))
+        else (do
+          let r3 ← seq_node_ok node fuel
+          let r4 ← seq_is_deleted node fuel
+          let (r5, slots) ← (
+            if ((!r3) || r4) then (do
+              pure ((Result_SyncLog_Error.Err Error.Invalid), slots))
+            else (do
+              let (r6, slots) ← seq_sync_log slots log ({ insert := true, node := node } : SeqOp) fuel
+              pure ((Result_SyncLog_Error.Ok r6), slots)))
+          pure (r5, slots)))
+      pure (r2, slots)))
+  pure (r1, slots)
+
+def seq_sync_record_delete (slots : Array SyncSlot) (log : SyncLog) (id_ : UInt64) (fuel : Nat) : Option (Result_SyncLog_Error × Array SyncSlot) := do
+  let (r1, slots) ← (
+    if (decide (log.slots > (slots.size.toUInt32))) then (do
+      pure ((Result_SyncLog_Error.Err Error.ShapeMismatch), slots))
+    else (do
+      let (r2, slots) ← (
+        if (decide (log.next >= SYNC_SEQ_MAX)) then (do
+          pure ((Result_SyncLog_Error.Err Error.Overflow), slots))
+        else (do
+          let r3 ← dot_seq id_ fuel
+          let (r4, slots) ← (
+            if (r3 == (0 : UInt64)) then (do
+              pure ((Result_SyncLog_Error.Err Error.Invalid), slots))
+            else (do
+              let r5 ← seq_op_delete id_ fuel
+              let (r6, slots) ← seq_sync_log slots log r5 fuel
+              pure ((Result_SyncLog_Error.Ok r6), slots)))
+          pure (r4, slots)))
+      pure (r2, slots)))
+  pure (r1, slots)
+
+def seq_op_head (op : SeqOp) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← (
+    if (!op.insert) then (do
+      pure (0 : UInt64))
+    else (do
+      let r2 ← seq_is_right op.node fuel
+      pure (if (!r2) then (1 : UInt64) else (if (op.node.right == (0 : UInt64)) then (2 : UInt64) else (3 : UInt64)))))
+  pure r1
+
+def seq_dot_size (dot : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← dot_actor dot fuel
+  let r2 ← enc_size (r1.toUInt64) fuel
+  let r3 ← dot_seq dot fuel
+  let r4 ← enc_size r3 fuel
+  pure (r2 + r4)
+
+def seq_dot_put (dst : Array UInt8) (at_ : UInt32) (dot : UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let r1 ← dot_actor dot fuel
+  let (r2, dst) ← enc_put dst at_ (r1.toUInt64) fuel
+  let r3 ← dot_seq dot fuel
+  let (r4, dst) ← enc_put dst r2 r3 fuel
+  pure (r4, dst)
+
+def seq_op_size (op : SeqOp) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← seq_op_head op fuel
+  let head : UInt64 := r1
+  let r2 ← seq_dot_size op.node.id_ fuel
+  let size : UInt64 := ((1 : UInt64) + r2)
+  let size ← (if (head != (0 : UInt64)) then (do
+      let r3 ← seq_dot_size op.node.parent fuel
+      let r4 ← enc_size op.node.value fuel
+      let size := ((size + r3) + r4)
+      pure size)
+    else (do
+      pure size))
+  let size ← (if (head == (3 : UInt64)) then (do
+      let r5 ← seq_dot_size op.node.right fuel
+      let size := (size + r5)
+      pure size)
+    else (do
+      pure size))
+  pure size
+
+def seq_op_put (dst : Array UInt8) (start : UInt32) (op : SeqOp) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let r1 ← seq_op_head op fuel
+  let head : UInt64 := r1
+  let (r2, dst) ← enc_put dst start head fuel
+  let (r3, dst) ← seq_dot_put dst r2 op.node.id_ fuel
+  let at_ : UInt32 := r3
+  let (dst, at_) ← (if (head != (0 : UInt64)) then (do
+      let (r4, dst) ← seq_dot_put dst at_ op.node.parent fuel
+      let at_ := r4
+      pure (dst, at_))
+    else (do
+      pure (dst, at_)))
+  let (dst, at_) ← (if (head == (3 : UInt64)) then (do
+      let (r5, dst) ← seq_dot_put dst at_ op.node.right fuel
+      let at_ := r5
+      pure (dst, at_))
+    else (do
+      pure (dst, at_)))
+  let (dst, at_) ← (if (head != (0 : UInt64)) then (do
+      let (r6, dst) ← enc_put dst at_ op.node.value fuel
+      let at_ := r6
+      pure (dst, at_))
+    else (do
+      pure (dst, at_)))
+  pure (at_, dst)
+
+def seq_dot_get (src : Array UInt8) (at_ : UInt32) (root : Bool) (fuel : Nat) : Option (SeqDot) := do
+  let r1 ← enc_get src at_ fuel
+  let actor : VarintValue := r1
+  let r2 ← enc_get src actor.next fuel
+  let seq : VarintValue := r2
+  let ok : Bool := ((((seq.next != (0 : UInt32)) && (decide (actor.value < (DOT_ACTOR_LIMIT.toUInt64)))) && (decide (seq.value <= DOT_SEQ_MAX))) && ((seq.value != (0 : UInt64)) || (root && (actor.value == (0 : UInt64)))))
+  let r3 ← (
+    if ok then (do
+      let r4 ← dot_pack (actor.value.toUInt32) seq.value fuel
+      pure r4)
+    else (do
+      pure (0 : UInt64)))
+  pure ({ dot := r3, ok := ok, next := seq.next } : SeqDot)
+
+def seq_op_get (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (SeqRead) := do
+  let r1 ← enc_get src at_ fuel
+  let head : VarintValue := r1
+  let r2 ← seq_dot_get src head.next false fuel
+  let id_ : SeqDot := r2
+  let r3 ← (
+    if (head.value == (0 : UInt64)) then (do
+      let r4 ← seq_op_delete id_.dot fuel
+      pure ({ op := r4, ok := id_.ok, next := id_.next } : SeqRead))
+    else (do
+      let r5 ← seq_dot_get src id_.next (head.value != (1 : UInt64)) fuel
+      let parent : SeqDot := r5
+      let r6 ← (
+        if (head.value == (3 : UInt64)) then (do
+          let r7 ← seq_dot_get src parent.next false fuel
+          pure r7)
+        else (do
+          pure ({ dot := (if (head.value == (1 : UInt64)) then parent.dot else (0 : UInt64)), ok := true, next := parent.next } : SeqDot)))
+      let right : SeqDot := r6
+      let r8 ← enc_get src right.next fuel
+      let value : VarintValue := r8
+      let node : SeqNode := ({ id_ := id_.dot, parent := parent.dot, right := right.dot, value := value.value, flags := (if (head.value == (1 : UInt64)) then (0 : UInt64) else SEQ_RIGHT) } : SeqNode)
+      let r9 ← (
+        if (((((decide (head.value <= (3 : UInt64))) && id_.ok) && parent.ok) && right.ok) && (value.next != (0 : UInt32))) then (do
+          let r10 ← seq_node_ok node fuel
+          pure r10)
+        else (do
+          pure false))
+      pure ({ op := ({ insert := true, node := node } : SeqOp), ok := r9, next := value.next } : SeqRead)))
+  pure r3
+
+def seq_op_ranged (op : SeqOp) (actors : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← dot_actor op.node.id_ fuel
+  let r2 ← (
+    if (decide (r1 < actors)) then (do
+      let r3 ← (
+        if (op.node.parent == (0 : UInt64)) then (do
+          pure true)
+        else (do
+          let r4 ← dot_actor op.node.parent fuel
+          pure (decide (r4 < actors))))
+      pure r3)
+    else (do
+      pure false))
+  let r5 ← (
+    if r2 then (do
+      let r6 ← (
+        if (op.node.right == (0 : UInt64)) then (do
+          pure true)
+        else (do
+          let r7 ← dot_actor op.node.right fuel
+          pure (decide (r7 < actors))))
+      pure r6)
+    else (do
+      pure false))
+  pure r5
+
+def seq_sync_scan_deltas.loop1 (src : Array UInt8) (lo : UInt64) (hi : UInt64) (actors : UInt32) (at_ : UInt32) (ok : Bool) (ranged : Bool) (n : UInt64) : Nat → Option (UInt32 × Bool × Bool × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (n < (hi - lo)))) then do
+      let r1 ← seq_op_get src at_ fuel
+      let read : SeqRead := r1
+      let ok := read.ok
+      let r2 ← (
+        if ranged then (do
+          let r3 ← (
+            if (!ok) then (do
+              pure true)
+            else (do
+              let r4 ← seq_op_ranged read.op actors fuel
+              pure r4))
+          pure r3)
+        else (do
+          pure false))
+      let ranged := r2
+      let at_ := read.next
+      let n := (n + (1 : UInt64))
+      seq_sync_scan_deltas.loop1 src lo hi actors at_ ok ranged n fuel
+    else pure (at_, ok, ranged, n)
+
+def seq_sync_scan_deltas (src : Array UInt8) (start : UInt32) (lo : UInt64) (hi : UInt64) (actors : UInt32) (fuel : Nat) : Option (Result_SeqSyncHead_Error) := do
+  let at_ : UInt32 := start
+  let ok : Bool := ((decide (lo < hi)) && (decide (hi <= SYNC_SEQ_MAX)))
+  let ranged : Bool := true
+  let n : UInt64 := (0 : UInt64)
+  let (at_, ok, ranged, n) ← seq_sync_scan_deltas.loop1 src lo hi actors at_ ok ranged n fuel
+  pure (if (((ok && (at_ != (0 : UInt32))) && (at_ == (src.size.toUInt32))) && (n == (hi - lo))) then (if ranged then (Result_SeqSyncHead_Error.Ok ({ kind := ENC_SYNC_SEQ_DELTAS, lo := lo, hi := hi, at_ := start, state := ({ actors := (0 : UInt32), count := (0 : UInt32) } : SeqHead) } : SeqSyncHead)) else (Result_SeqSyncHead_Error.Err Error.ActorOutOfRange)) else (Result_SeqSyncHead_Error.Err Error.Invalid))
+
+def seq_sync_scan (src : Array UInt8) (actors : UInt32) (fuel : Nat) : Option (Result_SeqSyncHead_Error) := do
+  let r1 ← (
+    if ((decide ((src.size.toUInt32) < ENC_HEAD)) || (((src.getD 0 (0 : UInt8)).toUInt32) != ENC_VERSION)) then (do
+      pure (Result_SeqSyncHead_Error.Err Error.Invalid))
+    else (do
+      let r2 ← (
+        if (((src.getD 1 (0 : UInt8)).toUInt32) == ENC_SYNC_SEQ_DELTAS) then (do
+          let r3 ← enc_get src ENC_HEAD fuel
+          let lo : VarintValue := r3
+          let r4 ← enc_get src lo.next fuel
+          let hi : VarintValue := r4
+          let r5 ← (
+            if (hi.next == (0 : UInt32)) then (do
+              pure (Result_SeqSyncHead_Error.Err Error.Invalid))
+            else (do
+              let r6 ← seq_sync_scan_deltas src hi.next lo.value hi.value actors fuel
+              pure r6))
+          pure r5)
+        else (do
+          let r7 ← enc_get src (if (((src.getD 1 (0 : UInt8)).toUInt32) == ENC_SYNC_SEQ_STATE) then ENC_HEAD else (0 : UInt32)) fuel
+          let hi : VarintValue := r7
+          let r8 ← (
+            if (((hi.next == (0 : UInt32)) || (hi.value == (0 : UInt64))) || (decide (hi.value > SYNC_SEQ_MAX))) then (do
+              pure (Result_SeqSyncHead_Error.Err Error.Invalid))
+            else (do
+              let r9 ← seq_scan (src.extract hi.next.toNat (src.size.toUInt32).toNat) fuel
+              pure (match r9 with | (.Err e) => (Result_SeqSyncHead_Error.Err Error.Invalid) | (.Ok head) => (Result_SeqSyncHead_Error.Ok ({ kind := ENC_SYNC_SEQ_STATE, lo := (0 : UInt64), hi := hi.value, at_ := hi.next, state := head } : SeqSyncHead)))))
+          pure r8))
+      pure r2))
+  pure r1
+
+def seq_sync_send_state (dst : Array UInt8) (log : SyncLog) (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (Result_SyncSent_Error × Array UInt8) := do
+  let r1 ← seq_valid nodes vv fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_SyncSent_Error.Err Error.Invalid), dst))
+    else (do
+      let r3 ← enc_size log.next fuel
+      let r4 ← seq_size nodes vv fuel
+      let (r5, dst) ← (
+        if (decide ((((ENC_HEAD.toUInt64) + r3) + r4) > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_SyncSent_Error.Err Error.Full), dst))
+        else (do
+          let (r6, dst) ← enc_open_put dst ENC_SYNC_SEQ_STATE fuel
+          let (r7, dst) ← enc_put dst r6 log.next fuel
+          let at_ : UInt32 := r7
+          let rest : Array UInt8 := (dst.extract at_.toNat (dst.size.toUInt32).toNat)
+          let rest_lo : Nat := at_.toNat
+          let (r8, rest) ← seq_put rest nodes vv fuel
+          let n : UInt32 := r8
+          let dst := ((dst.extract 0 rest_lo) ++ rest ++ (dst.extract (rest_lo + rest.size) dst.size))
+          pure ((Result_SyncSent_Error.Ok ({ bytes := (at_ + n), hi := log.next, full := true } : SyncSent)), dst)))
+      pure (r5, dst)))
+  pure (r2, dst)
+
+def seq_sync_send_deltas.loop1 (dst : Array UInt8) (slots : Array SyncSlot) (used : UInt64) (end_ : UInt32) (records : UInt64) (more : Bool) : Nat → Option (UInt64 × UInt32 × UInt64 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (more && (decide (end_ < (slots.size.toUInt32)))) then do
+      let r4 ← seq_sync_op slots end_ fuel
+      let op : SeqOp := r4
+      let r5 ← seq_op_size op fuel
+      let size : UInt64 := r5
+      let (used, end_, records, more) ← (if (decide ((used + size) <= ((dst.size.toUInt32).toUInt64))) then (do
+          let used := (used + size)
+          let end_ := (end_ + (if op.insert then (2 : UInt32) else (1 : UInt32)))
+          let records := (records + (1 : UInt64))
+          pure (used, end_, records, more))
+        else (do
+          let more := false
+          pure (used, end_, records, more)))
+      seq_sync_send_deltas.loop1 dst slots used end_ records more fuel
+    else pure (used, end_, records, more)
+
+def seq_sync_send_deltas.loop2 (dst : Array UInt8) (slots : Array SyncSlot) (end_ : UInt32) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < end_)) then do
+      let r10 ← seq_sync_op slots i fuel
+      let op : SeqOp := r10
+      let (r11, dst) ← seq_op_put dst at_ op fuel
+      let at_ := r11
+      let i := (i + (if op.insert then (2 : UInt32) else (1 : UInt32)))
+      seq_sync_send_deltas.loop2 dst slots end_ at_ i fuel
+    else pure (dst, at_, i)
+
+def seq_sync_send_deltas (dst : Array UInt8) (slots : Array SyncSlot) (log : SyncLog) (acked : UInt64) (fuel : Nat) : Option (Result_SyncSent_Error × Array UInt8) := do
+  let r1 ← sync_lower slots acked fuel
+  let from_ : UInt32 := r1
+  let r2 ← enc_size acked fuel
+  let r3 ← enc_size log.next fuel
+  let used : UInt64 := (((ENC_HEAD.toUInt64) + r2) + r3)
+  let end_ : UInt32 := from_
+  let records : UInt64 := (0 : UInt64)
+  let more : Bool := true
+  let (used, end_, records, more) ← seq_sync_send_deltas.loop1 dst slots used end_ records more fuel
+  let (r6, dst) ← (
+    if (records == (0 : UInt64)) then (do
+      pure ((Result_SyncSent_Error.Err Error.Full), dst))
+    else (do
+      let (r7, dst) ← enc_open_put dst ENC_SYNC_SEQ_DELTAS fuel
+      let (r8, dst) ← enc_put dst r7 acked fuel
+      let at_ : UInt32 := r8
+      let (r9, dst) ← enc_put dst at_ (acked + records) fuel
+      let at_ := r9
+      let i : UInt32 := from_
+      let (dst, at_, i) ← seq_sync_send_deltas.loop2 dst slots end_ at_ i fuel
+      pure ((Result_SyncSent_Error.Ok ({ bytes := at_, hi := (acked + records), full := false } : SyncSent)), dst)))
+  pure (r6, dst)
+
+def seq_sync_send (dst : Array UInt8) (slots : Array SyncSlot) (log : SyncLog) (acked : UInt64) (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (Result_SyncSent_Error × Array UInt8) := do
+  let (r1, dst) ← (
+    if (log.slots != (slots.size.toUInt32)) then (do
+      pure ((Result_SyncSent_Error.Err Error.ShapeMismatch), dst))
+    else (do
+      let (r2, dst) ← (
+        if (decide (acked >= log.next)) then (do
+          pure ((Result_SyncSent_Error.Ok ({ bytes := (0 : UInt32), hi := log.next, full := false } : SyncSent)), dst))
+        else (do
+          let (r3, dst) ← (
+            if (decide (acked < log.base)) then (do
+              let (r4, dst) ← seq_sync_send_state dst log nodes vv fuel
+              pure (r4, dst))
+            else (do
+              let (r5, dst) ← seq_sync_send_deltas dst slots log acked fuel
+              pure (r5, dst)))
+          pure (r3, dst)))
+      pure (r2, dst)))
+  pure (r1, dst)
+
+def seq_sync_apply (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64) (index : Array UInt32) (op : SeqOp) (fuel : Nat) : Option (SeqStep × Array SeqNode × Array UInt64 × Array UInt32) := do
+  let (r1, nodes, vv, index) ← (
+    if op.insert then (do
+      let (r2, nodes, vv, index) ← seq_apply_insert nodes count vv index op.node fuel
+      pure ((match r2 with | (.Err e) => ({ ok := false, error := e, count := count, changed := false } : SeqStep) | (.Ok n) => ({ ok := true, error := Error.Invalid, count := n, changed := (n != count) } : SeqStep)), nodes, vv, index))
+    else (do
+      let (r3, nodes, index) ← seq_apply_delete nodes count index op.node.id_ fuel
+      pure ((match r3 with | (.Err e) => ({ ok := false, error := e, count := count, changed := false } : SeqStep) | (.Ok changed) => ({ ok := true, error := Error.Invalid, count := count, changed := changed } : SeqStep)), nodes, vv, index)))
+  pure (r1, nodes, vv, index)
+
+def seq_sync_receive_deltas.loop1 (seen : UInt64) (src : Array UInt8) (at_ : UInt32) (seq : UInt64) : Nat → Option (UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (seq < seen)) then do
+      let r1 ← seq_op_get src at_ fuel
+      let at_ := r1.next
+      let seq := (seq + (1 : UInt64))
+      seq_sync_receive_deltas.loop1 seen src at_ seq fuel
+    else pure (at_, seq)
+
+def seq_sync_receive_deltas.loop2 (nodes : Array SeqNode) (vv : Array UInt64) (index : Array UInt32) (slots : Array SyncSlot) (src : Array UInt8) (head : SeqSyncHead) (at_ : UInt32) (seq : UInt64) (count : UInt32) (grown : SyncLog) (refusal : Error) (more : Bool) : Nat → Option (Array SeqNode × Array UInt64 × Array UInt32 × Array SyncSlot × UInt32 × UInt64 × UInt32 × SyncLog × Error × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (more && (decide (seq < head.hi))) then do
+      let r2 ← seq_op_get src at_ fuel
+      let read : SeqRead := r2
+      let (r3, nodes, vv, index) ← seq_sync_apply nodes count vv index read.op fuel
+      let step : SeqStep := r3
+      let (slots, at_, seq, count, grown, refusal, more) ← (if step.ok then (do
+          let (slots, grown) ← (if step.changed then (do
+              let (r4, slots) ← seq_sync_log slots grown read.op fuel
+              let grown := r4
+              pure (slots, grown))
+            else (do
+              pure (slots, grown)))
+          let count := step.count
+          let at_ := read.next
+          let seq := (seq + (1 : UInt64))
+          pure (slots, at_, seq, count, grown, refusal, more))
+        else (do
+          let refusal := step.error
+          let more := false
+          pure (slots, at_, seq, count, grown, refusal, more)))
+      seq_sync_receive_deltas.loop2 nodes vv index slots src head at_ seq count grown refusal more fuel
+    else pure (nodes, vv, index, slots, at_, seq, count, grown, refusal, more)
+
+def seq_sync_receive_deltas (nodes : Array SeqNode) (size : UInt32) (vv : Array UInt64) (index : Array UInt32) (slots : Array SyncSlot) (log : SyncLog) (seen : UInt64) (src : Array UInt8) (head : SeqSyncHead) (fuel : Nat) : Option (Result_SyncReceipt_Error × Array SeqNode × Array UInt64 × Array UInt32 × Array SyncSlot) := do
+  let at_ : UInt32 := head.at_
+  let seq : UInt64 := head.lo
+  let (at_, seq) ← seq_sync_receive_deltas.loop1 seen src at_ seq fuel
+  let count : UInt32 := size
+  let grown : SyncLog := log
+  let refusal : Error := Error.Invalid
+  let more : Bool := true
+  let (nodes, vv, index, slots, at_, seq, count, grown, refusal, more) ← seq_sync_receive_deltas.loop2 nodes vv index slots src head at_ seq count grown refusal more fuel
+  pure ((if (seq == seen) then (Result_SyncReceipt_Error.Err refusal) else (Result_SyncReceipt_Error.Ok ({ count := count, log := grown, seen := seq, refused := false } : SyncReceipt))), nodes, vv, index, slots)
+
+def seq_sync_plan.loop1 (nodes : Array SeqNode) (count : UInt32) (other : Array SeqNode) (n : UInt32) (i : UInt32) (j : UInt32) (total : UInt64) (changed : Bool) (agrees : Bool) : Nat → Option (UInt32 × UInt32 × UInt64 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < count)) && (decide (j < n))) then do
+      let x : SeqNode := (nodes.getD i.toNat (default : SeqNode))
+      let y : SeqNode := (other.getD j.toNat (default : SeqNode))
+      let (i, j, changed, agrees) ← (if (decide (x.id_ < y.id_)) then (do
+          let i := (i + (1 : UInt32))
+          pure (i, j, changed, agrees))
+        else (do
+          let (i, j, changed, agrees) ← (if (decide (y.id_ < x.id_)) then (do
+              let changed := true
+              let j := (j + (1 : UInt32))
+              pure (i, j, changed, agrees))
+            else (do
+              let r1 ← seq_is_right x fuel
+              let r2 ← seq_is_right y fuel
+              let agrees := ((((agrees && (x.parent == y.parent)) && (x.right == y.right)) && (x.value == y.value)) && (r1 == r2))
+              let r3 ← seq_is_deleted y fuel
+              let r4 ← seq_is_deleted x fuel
+              let changed := (changed || (r3 && (!r4)))
+              let i := (i + (1 : UInt32))
+              let j := (j + (1 : UInt32))
+              pure (i, j, changed, agrees)))
+          pure (i, j, changed, agrees)))
+      let total := (total + (1 : UInt64))
+      seq_sync_plan.loop1 nodes count other n i j total changed agrees fuel
+    else pure (i, j, total, changed, agrees)
+
+def seq_sync_plan.loop2 (vv : Array UInt64) (other_vv : Array UInt64) (changed : Bool) (k : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (k < (vv.size.toUInt32))) then do
+      let changed := (changed || (decide ((vv.getD k.toNat (0 : UInt64)) < (other_vv.getD k.toNat (0 : UInt64)))))
+      let k := (k + (1 : UInt32))
+      seq_sync_plan.loop2 vv other_vv changed k fuel
+    else pure (changed, k)
+
+def seq_sync_plan (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64) (other : Array SeqNode) (n : UInt32) (other_vv : Array UInt64) (fuel : Nat) : Option (SeqSyncPlan × Array SeqNode × Array UInt64 × Array SeqNode × Array UInt64) := do
+  let i : UInt32 := (0 : UInt32)
+  let j : UInt32 := (0 : UInt32)
+  let total : UInt64 := (0 : UInt64)
+  let changed : Bool := false
+  let agrees : Bool := true
+  let (i, j, total, changed, agrees) ← seq_sync_plan.loop1 nodes count other n i j total changed agrees fuel
+  let changed := (changed || (decide (j < n)))
+  let total := ((total + ((count - i).toUInt64)) + ((n - j).toUInt64))
+  let k : UInt32 := (0 : UInt32)
+  let (changed, k) ← seq_sync_plan.loop2 vv other_vv changed k fuel
+  pure (({ total := total, changed := changed, agrees := agrees } : SeqSyncPlan), nodes, vv, other, other_vv)
+
+def seq_sync_join.loop1 (nodes : Array SeqNode) (other : Array SeqNode) (i : UInt32) (j : UInt32) (k : UInt32) : Nat → Option (Array SeqNode × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j > (0 : UInt32))) then do
+      let y : SeqNode := (other.getD (j - (1 : UInt32)).toNat (default : SeqNode))
+      let (nodes, i, j) ← (if ((decide (i > (0 : UInt32))) && (decide ((nodes.getD (i - (1 : UInt32)).toNat (default : SeqNode)).id_ >= y.id_))) then (do
+          let x : SeqNode := (nodes.getD (i - (1 : UInt32)).toNat (default : SeqNode))
+          let i := (i - (1 : UInt32))
+          let (nodes, j) ← (if (x.id_ == y.id_) then (do
+              let r1 ← seq_join x y fuel
+              let nodes := nodes.setIfInBounds (k - (1 : UInt32)).toNat r1
+              let j := (j - (1 : UInt32))
+              pure (nodes, j))
+            else (do
+              let nodes := nodes.setIfInBounds (k - (1 : UInt32)).toNat x
+              pure (nodes, j)))
+          pure (nodes, i, j))
+        else (do
+          let nodes := nodes.setIfInBounds (k - (1 : UInt32)).toNat y
+          let j := (j - (1 : UInt32))
+          pure (nodes, i, j)))
+      let k := (k - (1 : UInt32))
+      seq_sync_join.loop1 nodes other i j k fuel
+    else pure (nodes, i, j, k)
+
+def seq_sync_join.loop2 (vv : Array UInt64) (other_vv : Array UInt64) (a : UInt32) : Nat → Option (Array UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (a < (vv.size.toUInt32))) then do
+      let r2 ← max_merge (vv.getD a.toNat (0 : UInt64)) (other_vv.getD a.toNat (0 : UInt64)) fuel
+      let vv := vv.setIfInBounds a.toNat r2
+      let a := (a + (1 : UInt32))
+      seq_sync_join.loop2 vv other_vv a fuel
+    else pure (vv, a)
+
+def seq_sync_join (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64) (other : Array SeqNode) (n : UInt32) (other_vv : Array UInt64) (total : UInt32) (fuel : Nat) : Option (Unit × Array SeqNode × Array UInt64 × Array SeqNode × Array UInt64) := do
+  let i : UInt32 := count
+  let j : UInt32 := n
+  let k : UInt32 := total
+  let (nodes, i, j, k) ← seq_sync_join.loop1 nodes other i j k fuel
+  let a : UInt32 := (0 : UInt32)
+  let (vv, a) ← seq_sync_join.loop2 vv other_vv a fuel
+  pure ((), nodes, vv, other, other_vv)
+
+def seq_sync_receive_state (nodes : Array SeqNode) (size : UInt32) (vv : Array UInt64) (index : Array UInt32) (log : SyncLog) (src : Array UInt8) (head : SeqSyncHead) (scratch : Array SeqNode) (scratch_vv : Array UInt64) (words : Array UInt32) (fuel : Nat) : Option (Result_SyncReceipt_Error × Array SeqNode × Array UInt64 × Array UInt32 × Array SeqNode × Array UInt64 × Array UInt32) := do
+  let (r1, nodes, vv, index, scratch, scratch_vv, words) ← (
+    if ((head.state.actors != (vv.size.toUInt32)) || ((scratch_vv.size.toUInt32) != (vv.size.toUInt32))) then (do
+      pure ((Result_SyncReceipt_Error.Err Error.ShapeMismatch), nodes, vv, index, scratch, scratch_vv, words))
+    else (do
+      let (r2, nodes, vv, index, scratch, scratch_vv, words) ← (
+        if (decide (head.state.count > (scratch.size.toUInt32))) then (do
+          pure ((Result_SyncReceipt_Error.Err Error.Full), nodes, vv, index, scratch, scratch_vv, words))
+        else (do
+          let n : UInt32 := head.state.count
+          let (r3, scratch, scratch_vv) ← seq_fill scratch scratch_vv (src.extract head.at_.toNat (src.size.toUInt32).toNat) head.state fuel
+          let (r4, nodes, vv, scratch, scratch_vv) ← seq_sync_plan nodes size vv scratch n scratch_vv fuel
+          let plan : SeqSyncPlan := r4
+          let (r5, nodes, vv, index, scratch, scratch_vv, words) ← (
+            if (!plan.agrees) then (do
+              pure ((Result_SyncReceipt_Error.Err Error.Invalid), nodes, vv, index, scratch, scratch_vv, words))
+            else (do
+              let (r6, nodes, vv, index, scratch, scratch_vv, words) ← (
+                if (!plan.changed) then (do
+                  pure ((Result_SyncReceipt_Error.Ok ({ count := size, log := log, seen := head.hi, refused := false } : SyncReceipt)), nodes, vv, index, scratch, scratch_vv, words))
+                else (do
+                  let r7 ← seq_scratch_words (plan.total.toUInt32) fuel
+                  let (r8, nodes, vv, index, scratch, scratch_vv, words) ← (
+                    if (((decide (plan.total > ((nodes.size.toUInt32).toUInt64))) || (decide (plan.total > (SEQ_SLOT.toUInt64)))) || (decide (r7 > ((words.size.toUInt32).toUInt64)))) then (do
+                      pure ((Result_SyncReceipt_Error.Err Error.Full), nodes, vv, index, scratch, scratch_vv, words))
+                    else (do
+                      let total : UInt32 := (plan.total.toUInt32)
+                      let (r9, index, words) ← seq_index (scratch.extract (0 : UInt32).toNat n.toNat) index words fuel
+                      let (r10, nodes, vv, index, scratch, scratch_vv, words) ← (match r9 with
+                        | (.Err e) => (do
+                          pure ((Result_SyncReceipt_Error.Err Error.Invalid), nodes, vv, index, scratch, scratch_vv, words))
+                        | (.Ok visible) => (do
+                          let (r11, nodes, vv, scratch, scratch_vv) ← seq_sync_join nodes size vv scratch n scratch_vv total fuel
+                          let index := index.setIfInBounds 0 SEQ_NONE
+                          let (r12, index, words) ← seq_index (nodes.extract (0 : UInt32).toNat total.toNat) index words fuel
+                          pure ((match r12 with | (.Err e) => (Result_SyncReceipt_Error.Err e) | (.Ok length) => (Result_SyncReceipt_Error.Ok ({ count := total, log := ({ next := (log.next + (1 : UInt64)), base := (log.next + (1 : UInt64)), slots := (0 : UInt32) } : SyncLog), seen := head.hi, refused := false } : SyncReceipt))), nodes, vv, index, scratch, scratch_vv, words)))
+                      pure (r10, nodes, vv, index, scratch, scratch_vv, words)))
+                  pure (r8, nodes, vv, index, scratch, scratch_vv, words)))
+              pure (r6, nodes, vv, index, scratch, scratch_vv, words)))
+          pure (r5, nodes, vv, index, scratch, scratch_vv, words)))
+      pure (r2, nodes, vv, index, scratch, scratch_vv, words)))
+  pure (r1, nodes, vv, index, scratch, scratch_vv, words)
+
+def seq_sync_receive (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64) (index : Array UInt32) (slots : Array SyncSlot) (log : SyncLog) (seen : UInt64) (src : Array UInt8) (scratch : Array SeqNode) (scratch_vv : Array UInt64) (words : Array UInt32) (fuel : Nat) : Option (Result_SyncReceipt_Error × Array SeqNode × Array UInt64 × Array UInt32 × Array SyncSlot × Array SeqNode × Array UInt64 × Array UInt32) := do
+  let r1 ← seq_sync_scan src (vv.size.toUInt32) fuel
+  let (r2, nodes, vv, index, slots, scratch, scratch_vv, words) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_SyncReceipt_Error.Err e), nodes, vv, index, slots, scratch, scratch_vv, words))
+    | (.Ok head) => (do
+      let (r3, index) ← (
+        if ((decide (count > (nodes.size.toUInt32))) || (decide (log.slots > (slots.size.toUInt32)))) then (do
+          pure (true, index))
+        else (do
+          let (r4, index) ← seq_index_fits (nodes.size.toUInt32) count index fuel
+          pure ((!r4), index)))
+      let (r5, nodes, vv, index, slots, scratch, scratch_vv, words) ← (
+        if r3 then (do
+          pure ((Result_SyncReceipt_Error.Err Error.ShapeMismatch), nodes, vv, index, slots, scratch, scratch_vv, words))
+        else (do
+          let (r6, nodes, vv, index, slots, scratch, scratch_vv, words) ← (
+            if (decide (head.lo > seen)) then (do
+              pure ((Result_SyncReceipt_Error.Ok ({ count := count, log := log, seen := seen, refused := true } : SyncReceipt)), nodes, vv, index, slots, scratch, scratch_vv, words))
+            else (do
+              let (r7, nodes, vv, index, slots, scratch, scratch_vv, words) ← (
+                if (decide (head.hi <= seen)) then (do
+                  pure ((Result_SyncReceipt_Error.Ok ({ count := count, log := log, seen := seen, refused := false } : SyncReceipt)), nodes, vv, index, slots, scratch, scratch_vv, words))
+                else (do
+                  let (r8, nodes, vv, index, slots, scratch, scratch_vv, words) ← (
+                    if ((decide (log.next >= SYNC_SEQ_MAX)) || ((head.kind == ENC_SYNC_SEQ_DELTAS) && (decide ((head.hi - seen) > (SYNC_SEQ_MAX - log.next))))) then (do
+                      pure ((Result_SyncReceipt_Error.Err Error.Overflow), nodes, vv, index, slots, scratch, scratch_vv, words))
+                    else (do
+                      let (r9, nodes, vv, index, slots, scratch, scratch_vv, words) ← (
+                        if (head.kind == ENC_SYNC_SEQ_STATE) then (do
+                          let (r10, nodes, vv, index, scratch, scratch_vv, words) ← seq_sync_receive_state nodes count vv index log src head scratch scratch_vv words fuel
+                          pure (r10, nodes, vv, index, slots, scratch, scratch_vv, words))
+                        else (do
+                          let (r11, nodes, vv, index, slots) ← seq_sync_receive_deltas nodes count vv index slots log seen src head fuel
+                          pure (r11, nodes, vv, index, slots, scratch, scratch_vv, words)))
+                      pure (r9, nodes, vv, index, slots, scratch, scratch_vv, words)))
+                  pure (r8, nodes, vv, index, slots, scratch, scratch_vv, words)))
+              pure (r7, nodes, vv, index, slots, scratch, scratch_vv, words)))
+          pure (r6, nodes, vv, index, slots, scratch, scratch_vv, words)))
+      pure (r5, nodes, vv, index, slots, scratch, scratch_vv, words)))
+  pure (r2, nodes, vv, index, slots, scratch, scratch_vv, words)
 
 end Oak.Stdlib.Crdt

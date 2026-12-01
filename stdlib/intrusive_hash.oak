@@ -230,14 +230,29 @@ pub hash_try_insert_unique: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Resul
     }
   }
 }
-// hash_try_erase: Err(NotLinked) when hook i is self-linked. It tests the
-// hook's prev link, not membership of this bucket array: a hook with a
-// stale prev, or one linked under another bucket array (for example the
-// other side of a rehash), is not detected and is unlinked through its
-// stale links.
+// hash_holds: true when hook i is on the chain of its hash's bucket in
+// this bucket array. It walks the chain from the bucket's head, so a hook
+// with stale links, or one linked under another bucket array (for example
+// the other side of a rehash), is not taken for an element. The walk stays
+// in range and ends within len(nodes) steps for any hook contents.
+hash_holds: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Bool {
+  n: u32 = len(nodes)
+  x: u32 = buckets[hash_bucket(buckets, nodes[i].hash)]
+  steps: u32 = 0
+  while x != i && x < n && steps < n {
+    x = nodes[x].next
+    steps = steps + u32(1)
+  }
+  x == i
+}
+
+// hash_try_erase: Err(NotLinked) when hook i is not an element of the set
+// over `buckets`: self-linked, holding stale links, or linked under
+// another bucket array (hash_holds). It costs a walk of the chain up to i
+// more than hash_erase: expected O(1) at a bounded load factor.
 pub hash_try_erase: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Result[u32, Error] {
   i >= len(nodes) || len(buckets) == u32(0) ? { .Err(.OutOfBounds) } | {
-    nodes[i].prev == i ? { .Err(.NotLinked) } | {
+    nodes[i].prev == i || !hash_holds(buckets, nodes, i) ? { .Err(.NotLinked) } | {
       hash_erase(buckets, nodes, i)
       .Ok(i)
     }

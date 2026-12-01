@@ -25,8 +25,16 @@ package codegen
 // of a program can be spelled that way, so nothing is reserved for it
 // (codegen/identifiers.go).
 //
-// Only an element is named. A function type that has a declarator keeps
-// it, and the C of a program with no function-typed element is unchanged.
+// The result of a function is the other position without a declarator of
+// its own: the type is written as a word ahead of the function's name,
+// `u32 oak_f( ... )`, and a declarator for a function type would have to
+// hold the whole function (`u32 (*oak_pick( void ))( u32 )`). So a result
+// takes the same word (resultCType). It was spelled `void` too:
+// `pick: (): (u32) -> u32` was `void oak_pick( void )`, and a call the
+// inliner did not remove stopped in the C compiler.
+//
+// Only an element and a result are named. A function type that has a
+// declarator keeps it, and the C of a program with neither is unchanged.
 
 import (
 	"fmt"
@@ -44,6 +52,15 @@ func (cg *CodeGenerator) elementCType(element ast.Expression) string {
 		return cg.functionPointerName(fn)
 	}
 	return cg.parseTypeExpression(element)
+}
+
+// resultCType is the C spelling of a function's result where a prototype,
+// a definition or a wrapper writes it ahead of the function's name: the
+// type's own spelling, and for a function type the name of its pointer
+// type. Results are walked with the other type positions before the bodies
+// (preEmitContainerTypes), so the name is defined at file scope.
+func (cg *CodeGenerator) resultCType(result ast.Expression) string {
+	return cg.elementCType(result)
 }
 
 // functionPointerName names the pointer type of an Oak function type,

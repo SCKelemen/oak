@@ -13,7 +13,7 @@ open ARM64Key (Reg read put raw_put read_put loadWord Physical)
 open ARM64Probe (Op walk block decoded step operand holds image load_put_other Frame Live successor)
 open ARM64Hit (Column NodeView Match)
 
-private def dispatch (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def dispatch (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   walk code mem ARM64Hit.occupiedPCs 8 r
 private theorem dispatch_run {mem : Memory} {r : Registers} {e mask hash : UInt32}
     (bucket : read r 26#5 = e) (live : e ≠ 0) (tag : read r 24#5 = hash)
@@ -24,7 +24,7 @@ private theorem dispatch_run {mem : Memory} {r : Registers} {e mask hash : UInt3
   simp (disch := decide) [guard,ARM64Hit.occupiedOps,List.foldlM,step,operand,holds,ARM64Hit.selected,
     read_put,bucket,live,tag,field]
 
-private def compareAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (s : Nat × Registers) := do
+def compareAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (s : Nat × Registers) := do
   if s.1=90 then return s
   guard (s.1=p)
   walk code mem (ARM64Hit.fieldPCs p) p s.2
@@ -44,13 +44,13 @@ private theorem compare_run {r : Registers} {mem : Memory} {p off : Nat} {w : Re
 private theorem compared (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :
     compareAt code mem p (90,r) = some (90,r) := rfl
 
-private def nextPCs := [90,91,92,93]
+def nextPCs := [90,91,92,93]
 private def nextOps : List (Nat × Op) :=
   [(90,.add 12 23 (.literal 1)),(91,.field 11 19 20),(92,.mask 23 12 11),(93,.jump 0)]
 private theorem nextDecode : decoded image nextPCs = some nextOps := by decide +kernel
 private def resumed (r : Registers) (h mask : UInt32) :=
   put (put (put r 12 (h+1)) 11 mask) 23 ((h+1) &&& mask)
-private def advance (code : Array (BitVec 32)) (mem : Memory) (s : Nat × Registers) := do
+def advance (code : Array (BitVec 32)) (mem : Memory) (s : Nat × Registers) := do
   guard (s.1=90)
   block code mem nextPCs 90 0 s.2
 private theorem advance_run {r : Registers} {mem : Memory} {h mask : UInt32}
@@ -80,7 +80,7 @@ private theorem Scratch.readAt {r out} (f : Scratch r out) (q : Reg) (keep : q �
     read out q = read r q := by simp only [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,f q keep]
 private theorem Scratch.frame {r out} (f : Scratch r out) : Frame r out := by
   intro q keep; apply f
-  revert keep; exact (by decide +kernel : ∀ q : Reg, q ∈ ([3,6,7,19,20,21,22,30]:List Reg) →
+  revert keep; exact (by decide +kernel : ∀ q : Reg, q ∈ ([3,6,7,19,20,21,22,28,29,30]:List Reg) →
     q ∉ ([11,12,26,27]:List Reg)) q
 private theorem Scratch.check {r out} (f : Scratch r out) (base n word : UInt32) :
     Scratch r (ARM64Hit.checked out base n word) :=
@@ -215,7 +215,7 @@ def rounds (code : Array (BitVec 32)) (mem : Memory) : Nat → Registers → Opt
   | 0,r => some r
   | k+1,r => do let next ← round code mem r; rounds code mem k next
 
-private theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l a hash v lo hi k h last)
+theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l a hash v lo hi k h last)
     (live : Live l a mem r h hash) (var : read r 3#5=v) (low : read r 7#5=lo) (high : read r 22#5=hi)
     (nodes : ∀ n : UInt32, n<l.cap → NodeView l a mem r n) :
     ∃ out, rounds image mem k r = some out ∧ Live l a mem out last hash ∧ Frame r out := by
@@ -231,7 +231,7 @@ private theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l
     exact ⟨out,by simp only [rounds,run,Option.bind_eq_bind,Option.bind_some,finish],reached,
       fun q keep => (fr' q keep).trans (fr q keep)⟩
 
-private theorem mixed_source {l a hash v lo hi k h last} (path : Rejections l a hash v lo hi k h last)
+theorem mixed_source {l a hash v lo hi k h last} (path : Rejections l a hash v lo hi k h last)
     (flip : UInt32) (fuel : Nat) :
     Oak.CNFEmission.mk.loop1 l a v flip lo hi hash h NONE (fuel+k) =
       Oak.CNFEmission.mk.loop1 l a v flip lo hi hash last NONE fuel := by
@@ -257,7 +257,8 @@ theorem home_hit {l a mem k last} (s : ARM64Key.State) (p : Physical l a s mem)
     (aligned : s.sp.toNat%16=0) (room : s.sp.toNat+80<2^64) (fuel : Nat) :
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, homeReturning k mem s = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      ARM64Hit.Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk l a (read s.regs 3#5) (read s.regs 4#5) (read s.regs 5#5) (fuel+2+k) = some (edge,a) := by
   obtain ⟨start,setup,homes,live⟩ := ARM64Probe.home_homes s (ARM64Probe.View.physical p g space)
   have allNodes (n : UInt32) (valid : n<l.cap) : NodeView l a mem start n := by

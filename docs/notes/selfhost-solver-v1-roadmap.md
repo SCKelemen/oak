@@ -45,10 +45,12 @@ records share a source file. CI checks the extra v10 preservation obligation
 and rejects changed widths, guards and source hashes. The release gates still
 require candidate-specific evidence. [CLI tests](../../prove_evidence_test.go) · [Mode and operation profile](../spec/125-verification.md#replayable-safety-evidence)
 
-**Next PR.** Connect the checked AST for unsigned widening, wrapping addition
-and comparison to the source terms used in the translation obligation. Use the
-two widening laws and a guarded trap from step 2 as acceptance cases. This is
-the first dependency of the whole source-to-CNF proof.
+**Next PR.** Connect unsigned parameter, literal and widening terms from the
+source reader to the existing checked word-to-bit projection. Show that each
+low bit reads the declared parameter and that widening fills every added bit
+with zero. Exercise the connection on actual reader output with two distinct
+parameters and a nonzero high input bit. Then extend it to carries in wrapping
+addition and to comparison results. [Named inputs](../../spec/lean/Oak/CNFWordInput.lean) · [Word projection](../../spec/lean/Oak/CNFWordProjection.lean)
 
 **Experiments.** Keep vivification opt-in. The existing trial grew proofs on
 all three compiler obligations and found no end-to-end speedup. Reconsider
@@ -168,7 +170,12 @@ no claim about fresh CI execution.
 
 **Exit:** Compose checked source semantics with generated terms, including path hypotheses, traps, widths, signedness, aggregates, calls and loop limits for the frozen profile.
 
-**Current:** Differential corpora exist; whole source-to-term semantic refinement remains open.
+**Current:** Lean proves value and reachable-trap agreement for unsigned
+widening, wrapping addition, comparisons and guarded assertions. Formal CI
+checks the terms from the Go reader against an independent projection of
+the checked AST on the widening laws, all sixteen operand-width pairs and
+a short-circuited assertion. The full frozen profile remains open.
+[Semantic proof](../../spec/lean/Oak/ScalarSourceTerms.lean) · [Correspondence tests](../../asm/scalar_source_lean_test.go)
 
 **Starting evidence:** [`prove/solver/tree.oak`](../../prove/solver/tree.oak), [`prove/solver/syntax.oak`](../../prove/solver/syntax.oak), [`prove/solver/lower.oak`](../../prove/solver/lower.oak).
 

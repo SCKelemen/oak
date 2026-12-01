@@ -154,8 +154,12 @@ func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string 
 // and global declaration types, and the type annotations of array literals
 // wherever they appear in expressions. Type declarations (records, tagged
 // unions) resolve their own member types when they are emitted, in
-// dependency order (codegen/mono.go).
-func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression)) {
+// dependency order (codegen/mono.go). visitResult is called as well for
+// the result type of every function, declared at package level or inside
+// a body, and of every typed function literal: the one position that
+// writes its type as a word ahead of a name the type does not hold
+// (codegen/function_types.go).
+func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression), visitResult func(ast.Expression)) {
 	var walkStmt func(stmt ast.Statement)
 	var walkExpr func(expr ast.Expression)
 	walkBlock := func(block *ast.BlockStatement) {
@@ -201,6 +205,10 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 		case *ast.BlockExpression:
 			walkBlock(e.Block)
 		case *ast.FunctionLiteral:
+			if e.ReturnType != nil {
+				visit(e.ReturnType)
+				visitResult(e.ReturnType)
+			}
 			walkBlock(e.Body)
 		case *ast.MatchExpression:
 			walkExpr(e.Scrutinee)
@@ -237,6 +245,7 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 			}
 			if s.ReturnType != nil {
 				visit(s.ReturnType)
+				visitResult(s.ReturnType)
 			}
 			walkExpr(s.Body)
 		case *ast.WhileStatement:

@@ -212,6 +212,16 @@ forms accept a pure `(T, K) -> Bool`. They visit elements in search order,
 pass the element first, and stop as soon as the comparison succeeds.
 All six use constant auxiliary space.
 
+`sort.sort_first_true(n, predicate)` searches the indices in `[0, n)`.
+The pure `(u32) -> Bool` predicate must be false on a prefix and true on
+the remaining suffix. The result is the length of the false prefix. An
+empty or entirely false domain returns `n`. An entirely true nonempty
+domain returns zero. The search uses constant space, accepts every
+`u32` length, and calls the predicate at most 32 times, always with an
+index below `n`. For `n == 0` it makes no calls. A predicate can read
+borrowed views or compute its answer directly from the index. This
+follows the index-predicate convention of [Go’s sort.Search](https://pkg.go.dev/sort#Search).
+
 For binary search, `sort.sort_lower_bound_by(items, key, compare)` and
 `sort.sort_search_by(items, key, compare)` take a borrowed `[]T`, a key of
 type `K`, and a pure `(T, K) -> Ordering`. For a given key, comparison

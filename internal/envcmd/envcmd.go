@@ -90,6 +90,7 @@ var variables = []variable{
 		return ""
 	}},
 	{"OAK_BACKTRACE", "print the compiler's Go stack after an internal compiler error (OAK-I0001) when set to anything but 0", func() string { return os.Getenv("OAK_BACKTRACE") }},
+	{"OAK_STATS", "print one line of counters of the work a command did (tokens, type checks, bytes of C) on standard error when it ends, when set to anything but 0", func() string { return os.Getenv("OAK_STATS") }},
 	{"OAKROOT", "the module root of the working directory (derived)", moduleRoot},
 }
 

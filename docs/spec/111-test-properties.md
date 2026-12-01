@@ -92,7 +92,8 @@ telling apart in the signature takes two ids (`law_partition`, `law_decides`,
 **What a failure says.** Before failing, a law records one trace event with id
 `laws.TRACE` (1279350611, the bytes `LAWS`): payload `a` is the law's code and
 payload `b` the clause that failed in its low byte, with the two case indices
-of a case-analysis failure in bits 8..31 and 32..55. The whole-domain forms,
+of a case-analysis failure or the operand positions of a comparator failure
+in bits 8..31 and 32..55. The whole-domain forms,
 equal-range row failures and missing or incorrect run representatives first
 record `laws.TRACE_INPUT` with the offending element's index in payload `a`.
 A consistency verdict records `consistency.TRACE`
@@ -149,6 +150,8 @@ reassociation; these functions are the executable check of such a claim.
 | `law_partial_order(a, b, c, le, eq, id)` | reflexive, antisymmetric up to `eq`, transitive |
 | `law_total_order(a, b, c, le, eq, id)` | total (connex), antisymmetric, transitive |
 | `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
+| `law_comparator(a, b, c, compare, id)` | all nine results agree with a single ranking of the three operands, allowing ties |
+| `law_comparator_views(a, b, c, compare, id)` | the same law for a comparator on borrowed `[]T` views |
 | `law_equal_range_by(items, key, bounds, compare, id)` | ordered, in-bounds endpoints and the expected ordering before, within and after the half-open range |
 | `law_dedup_by(before, prefix, same_run, same_value, id)` | the prefix contains exactly the first original value from each adjacent run |
 | `law_stable_sort_by(before, after, compare, same_value, id)` | every original record occurs at its stable rank in the output |
@@ -157,10 +160,24 @@ reassociation; these functions are the executable check of such a claim.
 For `law_total_order_views[T]`, both callbacks receive two complete
 `[]T` views. Empty views, proper prefixes, and overlapping windows are
 valid inputs. `TestViewOrder` in `examples/testing/laws/algebra_test.oak`
-uses three prefixes of one word array. `FuzzStringOrder` in
-`examples/text/string_order_test.oak` tests views into an arbitrary byte
-tape. Failures report the same total-order law and clause IDs as the
-value form.
+uses three prefixes of one word array. Failures report the same total-order
+law and clause IDs as the value form.
+
+For a three-way sort comparator, pass the callback directly, for example
+`laws.law_comparator(a, b, c, account_order, u32(129))`. The law makes
+nine calls, one per ordered pair of input positions, and uses constant
+space. Distinct records may compare `.Equal` when their keys tie.
+Generate triples with repeated keys and different payloads to exercise ties.
+The view form takes the same arguments and borrows each view for the call.
+[String and byte-view examples](../../examples/text/string_order_test.oak)
+
+A failure records `COMPARATOR` (34). `CLAUSE_REFLEXIVE` identifies an
+operand that fails to tie with itself. `CLAUSE_REVERSE` identifies a pair
+whose outcomes disagree on reversal. Both clauses report zero-based input
+positions in the trace fields `first` and `second`. `CLAUSE_TRANSITIVE`
+uses all three inputs and includes cycles and inconsistent ties. Lean
+proves that the checker accepts exactly the tables obtained by assigning
+each operand a rank from 0 to 2 and comparing the ranks pairwise. [Comparator proof](../../spec/lean/Oak/Stdlib/ComparatorCheckLaws.lean)
 
 `law_equal_range_by[T, K]` checks a proposed `sort.SortRange` for one lookup
 key. Reversed endpoints or an end past `len(items)` fail with `CLAUSE_RANGE`
@@ -728,10 +745,11 @@ of `simulation.linearizable`).
   backward, a counter join that keeps one side, sequence deltas delivered
   without retry — and each must fail one of its stated invariants.
 - *Laws, known-bad, and mutation of a system under test*
-  (`TestLawsCatchMutations`, 33 mutants): each changes one line — subtraction
+  (`TestLawsCatchMutations`, 34 mutants): each changes one line — subtraction
   for addition, xor for union, a view comparator that omits pairs, equates
-  distinct prefixes or cycles on three lengths, a last-writer-wins merge
-  without a total tiebreak, a gap and an overlap at a boundary, an unreachable class, a
+  distinct prefixes or cycles on three lengths, a three-way comparator with
+  inconsistent ties, a last-writer-wins merge without a total tiebreak, a
+  gap and an overlap at a boundary, an unreachable class, a
   missing and an overlapping transition, an unsound and an incomplete
   recognizer, a ledger without deduplication or without its funds check, a
   store that updates in place or acknowledges before its last sync — and must

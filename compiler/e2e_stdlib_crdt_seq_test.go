@@ -133,7 +133,7 @@ main: (): i32 {
         a: []crdt.SeqNode = view(&wn)
         b: []crdt.SeqNode = view(&sn)
         d: [*]crdt.SeqNode = span(&dn)
-        res: Result[u32, crdt.Error] = crdt.seq_merge(d[u32(0):cap], span(&dv), a[u32(0):c], view(&wv), b[u32(0):cnt[s]], view(&sv))
+        res: Result[u32, crdt.Error] = crdt.seq_merge(d[u32(0):cap], span(&dv), span(&wi), a[u32(0):c], view(&wv), b[u32(0):cnt[s]], view(&sv))
         code = code_u32(res)
         c = value_u32(res, c)
       }
@@ -141,6 +141,9 @@ main: (): i32 {
         copy_nodes(span(&wn), u32(0), view(&dn), u32(0), u32($CAP))
         copy_words(span(&wv), u32(0), view(&dv), u32(0), u32($R))
         a: []crdt.SeqNode = view(&wn)
+        // The merge marked the replica's index: nothing reads through it
+        // until it is rebuilt.
+        assert(code_u32(crdt.seq_len(a[u32(0):c], view(&wi))) == u64(1))
         assert(code_u32(crdt.seq_index(a[u32(0):c], span(&wi), span(&sc))) == u64(0))
       }
       // A failed merge must not have written the destination: it is
@@ -1059,7 +1062,7 @@ func TestE2EStdlibCrdtSeq(t *testing.T) {
 	t.Run("errors_write_nothing", func(t *testing.T) {
 		t.Parallel()
 		got := crdtRun(t, "crdt_seq_errors", crdtDriverPrelude+crdtSeqErrors)
-		if !strings.HasSuffix(strings.TrimRight(got, "\n"), crdtLine([]uint64{7})) {
+		if !strings.HasSuffix(strings.TrimRight(got, "\n"), crdtLine([]uint64{8})) {
 			t.Fatalf("the error script stopped early:\n%s", tailLines(got, 3))
 		}
 	})
@@ -1142,7 +1145,20 @@ rd: (n: []crdt.SeqNode, c: u32, x: []u32, out: [*]u64, ow: u32): Result[u32, crd
 valid: (n: []crdt.SeqNode, c: u32, v: []u64): Bool = crdt.seq_valid(n[u32(0):c], v)
 idx: (n: []crdt.SeqNode, c: u32, x: [*]u32, xw: u32, sc: [*]u32, sw: u32): Result[u32, crdt.Error] = crdt.seq_index(n[u32(0):c], x[u32(0):xw], sc[u32(0):sw])
 mrg: (d: [*]crdt.SeqNode, dv: [*]u64, a: []crdt.SeqNode, ac: u32, av: []u64, b: []crdt.SeqNode, bc: u32, bv: []u64): Result[u32, crdt.Error] {
-  crdt.seq_merge(d, dv, a[u32(0):ac], av, b[u32(0):bc], bv)
+  none: [1]u32
+  crdt.seq_merge(d, dv, span(&none)[u32(0):u32(0)], a[u32(0):ac], av, b[u32(0):bc], bv)
+}
+mrgx: (d: [*]crdt.SeqNode, dv: [*]u64, x: [*]u32, a: []crdt.SeqNode, av: []u64, b: []crdt.SeqNode, bv: []u64): Result[u32, crdt.Error] {
+  crdt.seq_merge(d, dv, x, a[u32(0):u32(1)], av, b[u32(0):u32(1)], bv)
+}
+same_index: (x: []u32, y: []u32): Bool {
+  ok: Bool = true
+  i: u32 = 0
+  while i < len(x) {
+    ok = ok && x[i] == y[i]
+    i = i + u32(1)
+  }
+  ok
 }
 ok_u32: (r: Result[u32, crdt.Error]): u32 = value_u32(r, u32(4294967295))
 
@@ -1361,6 +1377,44 @@ main: (): i32 {
   }
   assert(d[0].value == u64(500) && d[0].flags == u64(3) && dv[0] == v[0] && dv[1] == v[1])
   mark(u64(7))
+  // seq_merge and the index. Two replicas hold one node; one deleted it.
+  // Their join has the same count as the replica that still shows it, so
+  // that replica's index would pass the header test and show the deleted
+  // element. A merge that fails leaves the index as it was; one that
+  // succeeds marks it, and every indexed call is refused until seq_index
+  // has run.
+  g: [8]crdt.SeqNode
+  gv: [2]u64
+  gx: [34]u32
+  g1: crdt.SeqNode = node_of(crdt.seq_insert(span(&g), u32(0), span(&gv), span(&gx), u32(0), u32(0), u64(7)))
+  h: [8]crdt.SeqNode = g
+  hx: [34]u32 = gx
+  assert(code_u64(del(span(&h), u32(1), span(&hx), u32(0))) == u64(0) && h[0].flags == u64(3))
+  assert(ok_u32(vis(view(&g), u32(1), view(&gx))) == u32(1))
+  gx0: [34]u32 = gx
+  m: [8]crdt.SeqNode
+  mv: [2]u64
+  assert(code_u32(mrgx(span(&m)[u32(0):u32(0)], span(&mv), span(&gx), view(&g), view(&gv), view(&h), view(&gv))) == u64(4))
+  assert(code_u32(mrgx(span(&m), span(&mv), span(&gx), view(&g), view(&v3), view(&h), view(&gv))) == u64(1))
+  assert(same_index(view(&gx), view(&gx0)) && m[0].id == u64(0) && mv[0] == u64(0))
+  assert(ok_u32(mrgx(span(&m), span(&mv), span(&gx), view(&g), view(&gv), view(&h), view(&gv))) == u32(1))
+  assert(m[0].id == g1.id && m[0].flags == u64(3) && mv[0] == u64(1))
+  assert(gx[0] == u32(4294967295) && gx[1] == gx0[1] && gx[9] == gx0[9])
+  assert(code_u32(vis(view(&m), u32(1), view(&gx))) == u64(1))
+  assert(code_u32(rd(view(&m), u32(1), view(&gx), span(&out), u32(8))) == u64(1))
+  assert(ins(span(&m), u32(8), u32(1), span(&mv), span(&gx), u32(34), u32(0), u32(0)) == u64(1))
+  assert(code_u64(del(span(&m), u32(1), span(&gx), u32(0))) == u64(1))
+  assert(code_bool(adel(span(&m), u32(1), span(&gx), u32(34), g1.id)) == u64(1))
+  assert(code_u32(ains(span(&m), u32(8), u32(1), span(&mv), span(&gx), a1)) == u64(1))
+  assert(ok_u32(idx(view(&m), u32(1), span(&gx), u32(34), span(&sc), u32(50))) == u32(0))
+  assert(ok_u32(vis(view(&m), u32(1), view(&gx))) == u32(0))
+  assert(ok_u32(rd(view(&m), u32(1), view(&gx), span(&out), u32(8))) == u32(0))
+  // A one-word index is marked too; an empty one is accepted.
+  one: [1]u32
+  assert(ok_u32(mrgx(span(&m), span(&mv), span(&one), view(&g), view(&gv), view(&h), view(&gv))) == u32(1))
+  assert(one[0] == u32(4294967295))
+  assert(ok_u32(mrgx(span(&m), span(&mv), span(&one)[u32(0):u32(0)], view(&g), view(&gv), view(&h), view(&gv))) == u32(1))
+  mark(u64(8))
   42
 }
 `

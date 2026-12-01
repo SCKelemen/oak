@@ -361,8 +361,12 @@ and Oak has no target constant for it.
 (the language refuses), and unlocking is not checked against the locking
 thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
 or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
-count below zero, completing a once that is not running, an unbalanced
-sequence write. There is no poisoning.
+count past 2^31 − 1 or below zero, counting a reader when 2^28 are counted,
+completing a once that is not running, an unbalanced sequence write. A
+trap does not first publish a state that lets another thread in: the check
+is made on the value a compare-exchange then replaces, or (the two reader
+fetch-adds) the word left behind is shown to admit nobody. There is no
+poisoning.
 
 **Under contention.** No primitive is fair: a running thread may take a
 lock ahead of the waiter that was just woken, so progress is guaranteed
@@ -1637,9 +1641,9 @@ returns true exactly when that invariant holds, `hash_count` returns the
 number of members, `hash_find` followed by `hash_find_next` visits the
 members with a hash in chain order, and the safe-mode forms return the
 stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
-`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
-hook that is linked into another bucket array is outside the proved
-cases); the incremental rehash is proved for every pair of bucket arrays
+`hash_try_erase` walks the chain of the hook's bucket, so a hook that is
+in no chain of the bucket array it is given, whatever its links, gets
+`NotLinked` and nothing changes); the incremental rehash is proved for every pair of bucket arrays
 (`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
 middle of a rehash (both arrays well formed, the buckets of the old one
 below the cursor empty, every element of the new one with an old bucket
@@ -1767,9 +1771,12 @@ hook whose weight may be set: `tree_set_weight` on it after `tree_init`
 sets the header's count and `rb_validate` rejects the array
 (`set_weight_header_rejected`).
 
-`rb_try_erase` does not detect a hook linked under another header of the
-same hook array: on an element of another tree it does not return within
-the fuel that suffices for every element (`try_erase_foreign_stuck`).
+`rb_try_erase` returns `Ok` exactly for an element of the tree it is
+given: it walks the parent links to the header and checks each against
+the parent's child links (`rb_owns`, `IntrusiveTreeOwns.lean`), so a hook
+with stale links, or an element of a tree under another header of the
+same hook array, gets `NotLinked` and nothing changes
+(`try_erase_foreign_refused`).
 
 `IntrusiveTreeBuild.lean` proves the bulk build for every hook array:
 `rb_build_sorted` on a nonempty run of distinct hooks in range, none of
@@ -2082,6 +2089,19 @@ is. On an Apple M4 Max (`benchmarks/stdlib`, 100k u32), `sort_span` runs at
 0.92× Go's `slices.Sort` on random input, 1.1× on reversed, and 1.4× on
 sorted (heapsort was 1.2×, 21×, and 22×).
 
+Use `sort_first_true` when you have a count and a predicate on indices.
+For example, find the first deadline at or after a cutoff in a borrowed
+view of nondecreasing timestamps.
+
+```oak
+first_due_at_or_after: (deadlines: []u64, cutoff: u64): u32 =
+  sort.sort_first_true(len(deadlines), fn(i: u32): Bool = deadlines[i] >= cutoff)
+```
+
+The result is `len(deadlines)` if every timestamp precedes the cutoff.
+For small test inputs, scan from the start until the predicate first
+succeeds and compare that index with the search result. [Packed byte keys, full-width indices and fuzz tests](../examples/sort/first_true_test.oak)
+
 Use `sort_lower_bound_by` to find where a key belongs and `sort_search_by`
 to retrieve the first matching record. A pure comparator takes the stored
 element first and the lookup key second. For example, a table sorted by ID
@@ -2160,7 +2180,9 @@ and 100,000 need 34,464 slots. Size the workspace once for the largest
 batch you expect and reuse it for shorter batches. A short workspace returns
 `.Err(.ScratchTooSmall)` before any writes. Success returns the input
 length. An already sorted batch costs one scan. To check a read-only
-view, call `sort.sort_is_sorted_by(rows, account_order)`. For tests with
+view, call `sort.sort_is_sorted_by(rows, account_order)`. In a property
+test, pass three generated rows to `laws.law_comparator(a, b, c, account_order, id)`
+to check the ordering, including ties on distinct records. For tests with
 duplicate keys, `laws.law_stable_sort_by` checks the complete output
 against the original records. [Runnable example with tagged IDs](../examples/sort/stable_test.oak)
 
@@ -2617,10 +2639,13 @@ values; the table (`grapheme_table`, 1631 ranges) is generated from the
 checked-in extract `unicode17_grapheme.json` by `generate_grapheme.py`, and
 the extract from the UCD files by `extract_grapheme.py`.
 
-The rules run as a state machine — `GraphemeState { prev, ri_run, pict,
-conjunct }` with `grapheme_initial`, `grapheme_breaks(state, props)` and
-`grapheme_advance(state, props)` exported — so each decision is one table
-lookup and a bounded state, no allocation, no recursion, no lookback.
+For adjacent ASCII bytes, only CR followed by LF forms a pair. The counter
+counts boundaries within 16-byte ASCII blocks and carries the final byte’s
+grapheme class across each block boundary. It decodes each non-ASCII scalar
+once. For other input, the state machine uses
+`grapheme_initial`, `grapheme_breaks(state, props)` and
+`grapheme_advance(state, props)` with a Unicode property lookup and bounded
+state. Both paths operate on the caller's view without allocating.
 `spec/lean/Oak/GraphemeBreak.lean` states the rules GB3 to GB13 and GB999
 as scans over the preceding text (`ruleBreak`, the annex's wording) and the
 machine as `breaks`/`advance` folded over the text (`machineBreak`), and
@@ -3132,7 +3157,9 @@ laws apply to records as well as scalars. Functions and operations:
 `law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
 `law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
-Use `law_total_order_views` for comparators on whole views and
+Use `law_comparator` for a callback returning `Ordering` and
+`law_comparator_views` when its operands are borrowed views.
+Use `law_total_order_views` for Boolean order and equality on views and
 `law_equal_range_by` for a sorted lookup's half-open result.
 `law_dedup_by` checks the compacted prefix against the original records.
 `law_stable_sort_by` checks a stable permutation against a snapshot.
@@ -3928,8 +3955,10 @@ call that returns one has written nothing.
   a visible position and returns the new node, which is its delta;
   `seq_delete(nodes, count, index, position)` returns the deleted id, its
   delta; `seq_len(nodes, index)`, `seq_read(nodes, index, out)`;
-  `seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` joins two states, after which
-  the caller rebuilds the destination's index;
+  `seq_merge(dst, dst_vv, index, a, a_vv, b, b_vv)` joins two states and
+  marks `index` (the destination's, or an empty span) so that nothing
+  reads through it until `seq_index` has rebuilt it; a union above
+  `2^31 - 1` nodes is `Full`;
   `seq_apply_insert(nodes, count, vv, index, node)` and
   `seq_apply_delete(nodes, count, index, id)` apply deltas in any order
   and any number of times, except that a delta whose parent, right origin
@@ -3983,7 +4012,17 @@ call that returns one has written nothing.
   durable, the log and the acknowledged counters need not be. Measured:
   387 ns per change sent, validated, applied, logged again and
   acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
-  bytes of log per change. Sequences are not covered.
+  bytes of log per change. Sequences travel under the same algorithm
+  (section 15.10): `seq_sync_record_insert(slots, log, node)` and
+  `seq_sync_record_delete(slots, log, id)` log what `seq_insert` and
+  `seq_delete` returned, `seq_sync_send(dst, slots, log, acked, nodes,
+  vv)` writes the operations a neighbor lacks or the full state, and
+  `seq_sync_receive(nodes, count, vv, index, slots, log, seen, src,
+  scratch, scratch_vv, words)` applies or refuses a message and keeps the
+  index current; the log, the acknowledgements and `sync_collect` are
+  shared. A replica that applies only contiguous intervals never lacks a
+  node's parent or right origin, so no delta is retried. Tested against a
+  model; not proved and not measured.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store

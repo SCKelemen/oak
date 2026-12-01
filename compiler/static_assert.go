@@ -40,11 +40,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -413,9 +413,10 @@ func (d *staticAsserts) untypedReadings(claim ast.Expression) string {
 	return found.readings
 }
 
-// untypedVisits counts the nodes isUntyped has visited, for the scaling
-// test of the claims (a count of work, as the counters of inline.go are).
-var untypedVisits atomic.Uint64
+// untypedVisits counts the nodes isUntyped has visited, with the nodes the
+// literal-only question visits: the two are one question in two forms, and
+// one of the process's counters (internal/stats).
+var untypedVisits = &stats.LiteralOnlyVisits
 
 // isUntyped reports whether an expression is built from integer literals
 // alone, with signs, complements and operators: no operand brings a type.
